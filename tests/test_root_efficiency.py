@@ -208,8 +208,13 @@ def test_the_efficiency_is_passed_over_total_or_the_posterior_s_mean(counts):
 
 
 def test_the_posterior_mode_is_quoted_when_the_object_asks_for_it():
+    """ROOT's mode is ``(a - 1) / (a + b - 2)`` held inside [0, 1], not the mean: for these two
+    bins under a flat prior the 6.40 oracle answers 0.42342342342342343 (47/111) and **0** - the
+    first bin's mean is 0.4247787610619469 and the second's 0.045454545454545456, so neither
+    number is the mean, and a bin with nothing passed has no interior mode to quote at all."""
     modal = made([47, 0], [111, 20], bits=POSTERIOR_MODE, fStatisticOption=7)
-    assert modal.values().tolist() == pytest.approx([47 / 111, 1 / 22])  # a peak, and none
+    assert modal.values().tolist() == pytest.approx([47 / 111, 0.0])
+    assert modal.values().tolist() != pytest.approx([48 / 113, 1 / 22])
 
 
 def test_the_error_bars_are_the_distance_to_each_end(counts):
