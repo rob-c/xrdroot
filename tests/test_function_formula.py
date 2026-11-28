@@ -227,7 +227,9 @@ def test_a_formula_read_keeps_the_names_it_came_with():
         ("sign(-2)", (), (), -1),
         ("TMath::Sign(3,-1)", (), (), -3),
         ("binomial(5,2)", (), (), 10),
-        ("TMath::Binomial(2,5)", (), (), 0),
+        # ROOT answers its signaling NaN where there is no such choice: the 6.40 oracle prints
+        # nan for TMath::Binomial(5,7) and TMath::Binomial(-1,0), so five of two is no different
+        ("TMath::Binomial(2,5)", (), (), None),
         ("1<2", (), (), 1),
         ("2<1", (), (), 0),
         ("1<=1", (), (), 1),

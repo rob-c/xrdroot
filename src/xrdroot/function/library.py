@@ -102,19 +102,29 @@ _PARTIALS: dict[str, Partials] = {
 
 
 def _sign(a: Array, b: Array | None = None) -> Array:
-    """``TMath::Sign(a, b)``; with one argument, as older formulas write it, the sign alone."""
+    """``TMath::Sign(a, b)``; with one argument, as older formulas write it, the sign alone.
+
+    The two-argument form is ``copysign``, not a comparison: ROOT gives ``a`` the sign of ``b``
+    including a **negative zero**, which the 6.40 oracle states - ``TMath::Sign(-3, -0.0)`` is -3
+    where ``TMath::Sign(3, 0.0)`` is 3, and ``b >= 0`` would call both of them positive.
+    """
     if b is None:
         return np.sign(a)
-    return np.where(np.asarray(b) >= 0, np.abs(a), -np.abs(a))
+    return np.copysign(np.abs(np.asarray(a)), np.asarray(b))
 
 
 def _binomial(n: Array, k: Array) -> Array:
-    """``TMath::Binomial``: ways of choosing ``k`` of ``n``, zero where there are none."""
+    """``TMath::Binomial``: ways of choosing ``k`` of ``n``, a NaN where there is no such choice.
+
+    ROOT answers its signaling NaN rather than zero where ``n`` or ``k`` is negative or ``k``
+    exceeds ``n`` - measured on the 6.40 oracle: ``TMath::Binomial(5, 2)`` is 10 while
+    ``Binomial(5, 7)`` and ``Binomial(-1, 0)`` both print ``nan``.
+    """
 
     def one(count: float, chosen: float) -> float:
         whole, part = int(count), int(chosen)
         if whole < 0 or part < 0 or part > whole:
-            return 0.0
+            return math.nan
         return float(math.comb(whole, part))
 
     return np.vectorize(one, otypes=[np.float64])(n, k)
