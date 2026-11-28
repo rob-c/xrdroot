@@ -562,3 +562,17 @@ def test_the_gsl_solver_base_is_root_maths_own_named_class():
     assert ROOT.Math.GSLRootFinder().Name() == "GSL"
     assert issubclass(ROOT.Math.GSLRootFinder, ROOT.Math.IRootFinderMethod)
     assert issubclass(ROOT.Math.GSLRootFinderDeriv, ROOT.Math.IRootFinderMethod)
+
+
+def test_the_integrator_defaults_are_settable_and_read_back():
+    """``IntegratorOneDimOptions`` keeps the choice a tutorial makes before integrating."""
+    from xrdroot.pyroot.core import rmath
+
+    options = rmath.IntegratorOneDimOptions
+    was = options.GetDefaultIntegrator()
+    options.SetDefaultIntegrator("Gauss")
+    assert options.GetDefaultIntegrator() == "Gauss"
+    options.SetDefaultRelTolerance(1e-6)
+    options.SetDefaultAbsTolerance(1e-9)
+    assert options.GetDefaultRelTolerance() == 1e-6 and options.GetDefaultAbsTolerance() == 1e-9
+    options.SetDefaultIntegrator(was)

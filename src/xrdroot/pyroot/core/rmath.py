@@ -462,6 +462,42 @@ class GSLMinimizer1D:
         return "brent"
 
 
+class IntegratorOneDimOptions:
+    """``ROOT::Math::IntegratorOneDimOptions``: how a one-dimensional integral is computed.
+
+    A tutorial sets the default integrator - ``SetDefaultIntegrator("Gauss")`` - before any
+    integral is made; the choice and the tolerances are kept and read back here.
+    """
+
+    _integrator: ClassVar[str] = "Gauss"
+    _rel_tolerance: ClassVar[float] = 1.0e-9
+    _abs_tolerance: ClassVar[float] = 1.0e-12
+
+    @classmethod
+    def SetDefaultIntegrator(cls, name: Any) -> None:
+        cls._integrator = str(name)
+
+    @classmethod
+    def GetDefaultIntegrator(cls) -> str:
+        return cls._integrator
+
+    @classmethod
+    def SetDefaultRelTolerance(cls, value: float) -> None:
+        cls._rel_tolerance = float(value)
+
+    @classmethod
+    def GetDefaultRelTolerance(cls) -> float:
+        return cls._rel_tolerance
+
+    @classmethod
+    def SetDefaultAbsTolerance(cls, value: float) -> None:
+        cls._abs_tolerance = float(value)
+
+    @classmethod
+    def GetDefaultAbsTolerance(cls) -> float:
+        return cls._abs_tolerance
+
+
 class MinimizerOptions:
     """``ROOT::Math::MinimizerOptions``: the minimiser a fit uses, which is Minuit2's MIGRAD here.
 
@@ -636,6 +672,7 @@ __all__ = sorted(
         "GradFunctor",
         "GradFunctor1D",
         "IntegratorOneDim",
+        "IntegratorOneDimOptions",
         "LFSR",
         "QuasiRandomNiederreiter",
         "QuasiRandomSobol",
