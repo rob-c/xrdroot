@@ -417,7 +417,7 @@ class Operations:
         from ...reshaping import projection_profile
 
         axes = "".join(letter for letter in str(option).lower() if letter in "xyz")
-        return _kept(projection_profile(self._xrd, axes, f"{self.GetName()}_pf{axes}"))
+        return _kept(projection_profile(self._xrd, axes, f"{self.GetName()}_p{axes}"))
 
     def ProfileX(
         self, name: str = "_pfx", firstybin: int = 1, lastybin: int = -1, option: str = ""

@@ -472,7 +472,10 @@ def projection_profile(histogram: Histogram, axes: str, name: str | None) -> Any
     """``TH3::Project3DProfile``: a ``TProfile2D`` of the third axis' mean in bins of two.
 
     Each bin holds the mean of the axis summed over, weighted by the contents of the bins it
-    sums; the axes kept keep their labels and ranges, as ``DoProjection`` keeps them.
+    sums; the axes kept keep their labels and ranges, as ``DoProjection`` keeps them. ROOT names
+    the profile ``<histogram>_p<axes>`` and titles it ``<title> profile <axes> projection`` -
+    measured on the 6.40 oracle, which prints ``cube_pyx`` and ``a cube profile yx projection`` for
+    a cube called ``cube`` - and the letters are read the way ``DoProjection`` reads them.
     """
     from .profile import Profile
 
@@ -491,9 +494,9 @@ def projection_profile(histogram: Histogram, axes: str, name: str | None) -> Any
     sums = (grid * over).sum(axis=-1)
     means = np.divide(sums, weights, out=np.zeros_like(sums), where=weights != 0)
     made = Profile.book(
-        name or histogram.name + "_pf",
+        name or f"{histogram.name}_p{axes}",
         *[_spec(histogram.axes[axis]) for axis in kept],
-        title=histogram.title,
+        title=f"{histogram.title} profile {axes} projection",
         labels=[histogram.axes[axis].title for axis in kept],
     )
     xs = np.repeat(histogram.axes[kept[0]].root_centers()[1:-1], made.axes[1].nbins)
