@@ -618,6 +618,7 @@ paths = [
     "tests/test_function_language_engine.py",
     "tests/test_fillrandom_engine.py",
     "tests/test_legendre_polynomials_engine.py",
+    "tests/test_efficiency_bayes_engine.py",
 ]
 support = ["tests/conftest.py", "tests/refmachine.py", "tests/rootrandom.py"]
 confcutdir = "tests"

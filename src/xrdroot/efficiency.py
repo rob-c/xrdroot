@@ -9,7 +9,9 @@ same way and with the same defaults read out of the object.
 Dividing the two histograms and propagating their errors is the one way not
 to do it: an event in the numerator is also in the denominator, and the
 interval that pretends otherwise runs past one and has no width at zero.
-Every method here is one of ROOT's, and none of them can leave [0, 1].
+Every method here is one of ROOT's, and no interval it works out can leave
+[0, 1] - the posterior *mode* is ROOT's own quotient, clipped, so it sits on
+an end whenever ROOT's does.
 
 The Beta quantile the exact and Bayesian intervals need is worked out here,
 by a continued fraction and a guarded Newton step, rather than by SciPy,
@@ -288,6 +290,21 @@ def _same(one: float, other: float, tolerance: float) -> bool:
     return abs(one - other) <= 0.5 * tolerance * (abs(one) + abs(other))
 
 
+def _posterior_mode(a: Any, b: Any) -> Any:
+    """The mode of a Beta(a, b) posterior, held in [0, 1] as ROOT's ``TEfficiency`` holds it.
+
+    ROOT quotes ``(a - 1) / (a + b - 2)`` and clips the answer to the unit interval, which the
+    6.40 oracle states in three shapes: a Beta(0.5, 5.5) asks for -0.125 and answers 0, a
+    Beta(4.5, 0.5) asks for 1.17 and answers 1, and a Beta(1, 1) - where the quotient is 0/0 -
+    answers the mean, 0.5.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mode = (a - 1.0) / (a + b - 2.0)
+    # a zero spread is a signed infinity, or 0/0 for Beta(1, 1), whose mode is its mean
+    centred = np.where(np.isnan(mode), a / (a + b), mode)
+    return np.clip(centred, 0.0, 1.0)
+
+
 def _filled_with_weights(passed: Histogram, total: Histogram) -> bool:
     """``TEfficiency::CheckWeights``: whether the sums of weights are not simply counts."""
     if passed._sumw2() is None and total._sumw2() is None:
@@ -404,7 +421,8 @@ class Efficiency(Displayed):
 
         ``passed / total``, and zero where nothing was tried; for a Bayesian
         method the mean of the posterior instead - or its mode, if the object
-        was told to quote that - which is not zero even for an empty bin.
+        was told to quote that, which ROOT clips to the unit interval - so an
+        empty bin is not zero.
         """
         chosen = self._chosen(method)
         passed, total = self._counts(flow)
@@ -413,9 +431,7 @@ class Efficiency(Displayed):
         alpha, beta = self._priors(chosen, passed.shape, flow)
         a, b = passed + alpha, total - passed + beta
         if self._bits & POSTERIOR_MODE:
-            peaked = (a > 1) & (b > 1)
-            mode = np.divide(a - 1, a + b - 2, out=np.zeros_like(a), where=peaked)
-            return np.where(peaked, mode, a / (a + b))
+            return _posterior_mode(a, b)
         return a / (a + b)
 
     def intervals(
