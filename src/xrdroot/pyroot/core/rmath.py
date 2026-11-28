@@ -672,7 +672,6 @@ __all__ = sorted(
         "GradFunctor",
         "GradFunctor1D",
         "IntegratorOneDim",
-        "IntegratorOneDimOptions",
         "LFSR",
         "QuasiRandomNiederreiter",
         "QuasiRandomSobol",
