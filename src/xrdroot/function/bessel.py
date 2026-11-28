@@ -27,14 +27,25 @@ NODES = 160
 CUTOFF = 60.0
 
 
-#: The Gauss-Legendre nodes and weights every integral is summed with, on [0, 1].
-_POINTS, _FACTORS = np.polynomial.legendre.leggauss(NODES)
-_NODES, _WEIGHTS = 0.5 * (_POINTS + 1.0), 0.5 * _FACTORS
+#: The Gauss-Legendre nodes and weights every integral is summed with, on [0, 1] - built
+#: once, the first time a Bessel function is asked for: 160 nodes cost 60 ms at import, and
+#: most scripts never ask.
+_QUADRATURE: tuple[Array, Array] | None = None
+
+
+def _quadrature() -> tuple[Array, Array]:
+    """The nodes and weights, made on first use and kept."""
+    global _QUADRATURE
+    if _QUADRATURE is None:
+        points, factors = np.polynomial.legendre.leggauss(NODES)
+        _QUADRATURE = (0.5 * (points + 1.0), 0.5 * factors)
+    return _QUADRATURE
 
 
 def _period(integrand: Any) -> Array:
     """The integral over ``[0, pi]`` of a smooth integrand."""
-    return math.pi * (integrand(math.pi * _NODES) * _WEIGHTS).sum(axis=-1)
+    nodes, weights = _quadrature()
+    return math.pi * (integrand(math.pi * nodes) * weights).sum(axis=-1)
 
 
 def _tail(x: Array, integrand: Any, decay: Array | None = None) -> Array:
@@ -43,9 +54,10 @@ def _tail(x: Array, integrand: Any, decay: Array | None = None) -> Array:
     top = np.arccosh(np.maximum(CUTOFF / np.maximum(x, 1e-300), 1.0)) + 1.0
     if decay is not None:
         top = np.minimum(top, CUTOFF / np.maximum(decay, 1e-300) + 1.0)
+    nodes, weights = _quadrature()
     with np.errstate(all="ignore"):
-        values = integrand(top[..., None] * _NODES)
-    return top * (values * _WEIGHTS).sum(axis=-1)
+        values = integrand(top[..., None] * nodes)
+    return top * (values * weights).sum(axis=-1)
 
 
 def _arguments(nu: Array, x: Array) -> tuple[Array, Array]:

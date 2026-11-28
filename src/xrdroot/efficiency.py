@@ -20,7 +20,6 @@ than one part in 10^12 over the ranges an efficiency is ever computed at.
 from __future__ import annotations
 
 import math
-import statistics
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -186,6 +185,8 @@ def beta_quantile(p: float, a: float, b: float) -> float:
 
 
 def _normal_quantile(p: float) -> float:
+    import statistics
+
     return statistics.NormalDist().inv_cdf(p)
 
 

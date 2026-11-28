@@ -11,7 +11,6 @@ distribution function, to the last bit a double holds.
 from __future__ import annotations
 
 import math
-import statistics
 from collections.abc import Callable
 
 from ..efficiency import beta_quantile, regularized_beta
@@ -53,6 +52,8 @@ def normal_quantile(p: float, sigma: float = 1.0) -> float:
     """The ``x`` a Gaussian of width ``sigma`` falls below with chance ``p``."""
     if p <= 0.0 or p >= 1.0:
         return -math.inf if p <= 0.0 else math.inf
+    import statistics
+
     return sigma * statistics.NormalDist().inv_cdf(p)
 
 

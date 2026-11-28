@@ -25,13 +25,23 @@ way in as well, so a damaged LZ4 block is refused instead of decoded.
 
 from __future__ import annotations
 
-import lzma
 import zlib
 from collections.abc import Callable
+from typing import Any
 
+#: ``lzma`` is imported where a block needs it: it compiles 66 ms of tables, and most files
+#: are zlib or zstd.
 from .errors import FormatError, UnsupportedFeatureError
 
 __all__ = ["decompress", "compress", "algorithm", "spelled", "CODES", "old_block"]
+
+
+def _lzma() -> Any:
+    """The ``lzma`` module, imported the first time a block uses it."""
+    import lzma
+
+    return lzma
+
 
 HEADER = 9
 #: The most a single block may hold: its lengths are three-byte fields.
@@ -401,8 +411,12 @@ def _packed(chunk: bytes, algorithm: str, level: int) -> bytes:
         return zlib.compress(chunk, level)
     if algorithm == "lzma":
         dictionary = max(len(chunk) // 4, LZMA_DICT_MIN)
-        filters = [{"id": lzma.FILTER_LZMA2, "preset": level, "dict_size": dictionary}]
-        return lzma.compress(chunk, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, filters=filters)
+        module = _lzma()
+        filters = [{"id": module.FILTER_LZMA2, "preset": level, "dict_size": dictionary}]
+        packed: bytes = module.compress(
+            chunk, format=module.FORMAT_XZ, check=module.CHECK_CRC32, filters=filters
+        )
+        return packed
     if algorithm == "lz4":
         return _pack_lz4(chunk, level)
     return _zstd_pack(chunk, min(2 * level, ZSTD_MAX_LEVEL))
@@ -490,7 +504,7 @@ def decompress(data: bytes, size: int) -> bytes:
         elif tag == b"CS":
             out += _old(block, unpacked)
         elif tag == b"XZ":
-            out += lzma.decompress(block)
+            out += _lzma().decompress(block)
         elif tag == b"L4":
             out += _unpack_lz4(block, unpacked)
         elif tag == b"ZS":

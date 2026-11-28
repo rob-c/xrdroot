@@ -11,7 +11,6 @@ here is that, the binning's single-precision running sums included.
 
 from __future__ import annotations
 
-import statistics
 from typing import Any
 
 import numpy as np
@@ -32,7 +31,12 @@ SQRT2 = 1.414213562
 #: The furthest the cumulant is let go from 0 and 1, and ``ErfInverse``'s argument from +-1.
 CUMULANT_EDGE, ERF_EDGE = 10e-10, 0.99999999
 
-_inverse = np.vectorize(statistics.NormalDist().inv_cdf, otypes=[np.float64])
+def _inverse(values: Any) -> Any:
+    """The inverse normal CDF, element-wise - ``statistics`` costs 300 ms at import, so it is
+    imported the first time a cumulant is converted back."""
+    import statistics
+
+    return np.vectorize(statistics.NormalDist().inv_cdf, otypes=[np.float64])(values)
 
 
 def _edges(values: Any, weights: Any) -> list[float]:
