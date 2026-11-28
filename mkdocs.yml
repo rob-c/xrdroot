@@ -57,6 +57,7 @@ nav:
       - "What a std::set branch target needs": instructions/what-a-std-set-branch-target-needs-three-seams-not-one.md
       - "The class a streamer list names is written from ROOT's header": instructions/the-class-a-streamer-list-names-is-written-from-root-s-header-md.md
       - "Rank a whole-kind run by reason, then check the fix at the base": instructions/rank-a-whole-kind-run-by-reason-then-check-the-fix-at-the-base.md
+      - "A component with no test scope cannot be measured": instructions/a-component-with-no-test-scope-cannot-be-measured-declare-one.md
       - "An unqualified call looks in the class first, and the guard is two parts": instructions/an-unqualified-call-looks-in-the-class-before-the-namespace-but.md
       - "A component's isolation scope is what the checker admits": instructions/a-component-s-isolation-scope-is-what-the-checker-admits-md.md
       - "A component module at 0 % coverage is made in code, or its protocol stubbed": instructions/a-component-module-at-zero-coverage-is-made-in-code-or-stubbed.md
@@ -75,6 +76,7 @@ nav:
       - "A projection and a profile read the letters opposite ways": gotchas/a-projection-and-a-profile-read-the-same-letters-in-opposite.md
       - "TMath::Sign is a copysign, and Binomial answers NaN": gotchas/root-s-tmath-sign-is-a-copysign-even-of-a-negative-zero-and.md
       - "Three density corners answer nan": discoveries/three-root-density-corners-answer-nan-where-the-limit-is-a.md
+      - "A TObject bit word is a u32 on the wire": gotchas/a-tobject-s-bit-word-on-the-wire-is-a-u32-and-tref-picks-its.md
       - "TF1::Integral sums numerically on a nan": discoveries/tf1-integral-falls-back-to-a-numeric-sum-when-the-closed-form.md
       - "An isolated run has a coverage floor": discoveries/an-isolated-component-run-has-a-structural-coverage-floor-at-the.md
       - "Vary compiles its expression where it is given": gotchas/vary-compiles-its-expression-where-it-is-given.md
