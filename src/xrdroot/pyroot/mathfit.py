@@ -239,6 +239,72 @@ class TMinuit:
         if step:
             self._step[index] = float(step)
 
+    def _diagonal(self, least: np.ndarray, steps: np.ndarray, centre: float) -> np.ndarray:
+        """The second derivative of the cost along each parameter on its own."""
+        size = len(least)
+        second = np.zeros(size)
+        for row in range(size):
+            step = steps[row] * np.eye(size)[row]
+            second[row] = (
+                self._value(least + step) - 2.0 * centre + self._value(least - step)
+            ) / (steps[row] ** 2)
+        return second
+
+    def _mixed(self, least: np.ndarray, steps: np.ndarray, row: int, column: int) -> float:
+        """The second derivative across two parameters, from the four corners about them."""
+        size = len(least)
+        across = steps[column] * np.eye(size)[column]
+        along = steps[row] * np.eye(size)[row]
+        corners = (
+            self._value(least + along + across)
+            - self._value(least + along - across)
+            - self._value(least - along + across)
+            + self._value(least - along - across)
+        )
+        return float(corners / (4.0 * steps[row] * steps[column]))
+
+    def _covariance(self) -> np.ndarray | None:
+        """The covariance the minimum implies, from a numeric Hessian of the cost there.
+
+        Minuit builds it from the search's own second derivatives; a simplex has none, so it
+        is measured here by stepping each parameter about the minimum it stopped at - and a
+        delta of one in the cost is one standard deviation, which is the factor of two.
+        """
+        if self._values is None or self._fcn is None:
+            return None
+        least = np.asarray(self._values, dtype=float)
+        steps = np.maximum(np.abs(self._step) * 1e-3, 1e-8)
+        centre = self._value(least)
+        second = np.diag(self._diagonal(least, steps, centre))
+        for row in range(len(least)):
+            for column in range(row + 1, len(least)):
+                second[row, column] = second[column, row] = self._mixed(least, steps, row, column)
+        try:
+            return 2.0 * np.linalg.inv(second)
+        except np.linalg.LinAlgError:
+            return None
+
+    def Contour(self, npoints: int = 50, par1: int = 0, par2: int = 1) -> _typing.Any:
+        """``Contour``: the ellipse at the current ``ERRDEF``, as a closed ``TGraph``.
+
+        ROOT traces a real scan over the two parameters; for a cost that is quadratic near its
+        minimum the contour is an ellipse of the covariance, scaled by ``SetErrorDef``.
+        """
+        from .core.graphs import TGraph
+
+        covariance = self._covariance()
+        if covariance is None or self._values is None:
+            return TGraph(0)
+        first, second = int(par1), int(par2)
+        a = float(np.sqrt(max(covariance[first, first], 0.0)))
+        b = float(np.sqrt(max(covariance[second, second], 0.0)))
+        rho = float(covariance[first, second]) / (a * b) if a and b else 0.0
+        scale = float(np.sqrt(self._errd))
+        angles = np.linspace(0.0, 2.0 * np.pi, int(npoints) + 1)
+        xs = self._values[first] + scale * (a * np.cos(angles) - rho * b * np.sin(angles))
+        ys = self._values[second] + scale * b * np.sqrt(max(1.0 - rho * rho, 0.0)) * np.sin(angles)
+        return TGraph(np.asarray(xs), np.asarray(ys))
+
     def SetErrorDef(self, value: float) -> None:
         """``SetErrorDef``: the delta the contour is drawn at - ``1`` is one standard deviation."""
         self._errd = float(value)
@@ -280,12 +346,15 @@ class TMinuit:
     def _value(self, values: _typing.Sequence[float]) -> float:
         """``FCN`` in ROOT's shape: it writes the value through ``f``, or returns it.
 
-        ROOT passes ``f`` by reference, which Python cannot do; a one-element list is what a
-        macro's ``f = ...`` becomes once translated, so both that and a returned value work.
+        ROOT passes ``f`` by reference, which Python cannot do: a translated macro writes
+        ``f.value = chisq``, so the cell handed in is what the value comes back through - and
+        a callable that returns the value instead works too.
         """
-        held = [1.0e30]
+        from ..cppstd.cells import Cell
+
+        held = Cell(1.0e30, "double")
         back = self._fcn(self._npars, None, held, np.asarray(values, dtype=float), 0)
-        return float(back if back is not None else held[0])
+        return float(back if back is not None else held.value)
 
     def _simplex_step(
         self, simplex: list[np.ndarray], costs: list[float]

@@ -791,3 +791,52 @@ def test_a_dataset_built_from_numpy_columns_keeps_its_events():
     assert made.numEntries() == 2
     derived = ROOT.RooDataSet.from_numpy({"y": np.array([2.0, 4.0])})  # observables from ranges
     assert derived.numEntries() == 2
+
+
+def test_a_minuit_fcn_writes_through_the_cell_a_macro_is_handed():
+    """A translated macro writes ``f.value``, so the value comes back through a cell."""
+    minuit = ROOT.TMinuit(1)
+
+    def cost(npar, gin, f, pars, flag):
+        f.value = (pars[0] - 2.0) ** 2  # as xrdroot's translator emits ``double &f``
+
+    minuit.SetFCN(cost)
+    minuit.mnparm(0, "a", 0.0, 0.1, 0.0, 0.0)
+    minuit.Migrad()
+    assert abs(minuit.GetParameterValue(0) - 2.0) < 1e-3
+
+
+def test_a_minuit_contour_is_an_ellipse_at_the_error_definition():
+    """``Contour``: a closed ``TGraph`` whose radius grows with ``SetErrorDef``."""
+    minuit = ROOT.TMinuit(2)
+
+    def cost(npar, gin, f, pars, flag):
+        f.value = (pars[0] - 3.0) ** 2 + (pars[1] + 1.0) ** 2
+
+    minuit.SetFCN(cost)
+    minuit.mnparm(0, "a", 0.0, 0.1, 0.0, 0.0)
+    minuit.mnparm(1, "b", 0.0, 0.1, 0.0, 0.0)
+    minuit.Migrad()
+    one = minuit.Contour(20, 0, 1)
+    assert one.GetN() == 21  # closed: the last point is the first one again
+    assert round(one.GetPointX(0), 6) == round(minuit.GetParameterValue(0) + 1.0, 6)
+    minuit.SetErrorDef(4)
+    wider = minuit.Contour(20, 0, 1)
+    assert wider.GetPointX(0) > one.GetPointX(0)
+
+
+def test_a_minuit_contour_before_a_fit_and_with_a_singular_cost_is_empty():
+    """No minimum yet, or a cost that does not depend on a parameter, gives an empty graph."""
+    unfitted = ROOT.TMinuit(1)
+    assert unfitted.Contour(10, 0, 1).GetN() == 0
+
+    flat = ROOT.TMinuit(2)
+
+    def cost(npar, gin, f, pars, flag):
+        f.value = (pars[0] - 1.0) ** 2  # nothing depends on pars[1], so the Hessian is singular
+
+    flat.SetFCN(cost)
+    flat.mnparm(0, "a", 0.0, 0.1, 0.0, 0.0)
+    flat.mnparm(1, "b", 0.0, 0.1, 0.0, 0.0)
+    flat.Migrad()
+    assert flat.Contour(10, 0, 1).GetN() == 0
