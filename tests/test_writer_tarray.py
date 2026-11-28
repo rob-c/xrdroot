@@ -760,3 +760,34 @@ def test_a_vector_d_names_itself_the_class_root_writes_and_lists_its_elements():
     vector[0], vector[1], vector[2] = 1.5, 2.5, -0.5
     assert vector.ClassName() == "TVectorT<double>"
     assert vector.members == {"fNrows": 3, "fRowLwb": 0, "fElements": [1.5, 2.5, -0.5]}
+
+
+def test_a_minuit_takes_the_legacy_command_line_and_reports_its_state():
+    """``mnexcm``/``mnparm``/``mnstat`` are the C-style calls ``Ifit.C`` makes."""
+    minuit = ROOT.TMinuit(2)
+
+    def cost(npar, gin, f, pars, flag):
+        f[0] = (pars[0] - 3.0) ** 2 + (pars[1] + 1.0) ** 2
+
+    minuit.SetFCN(cost)
+    minuit.mnexcm("SET ERR", [2], 1, 0)
+    minuit.mnparm(0, "a1", 0.0, 0.1, 0.0, 0.0)
+    minuit.mnparm(1, "a2", 0.0, 0.1, 0.0, 0.0)
+    minuit.mnexcm("MIGRAD", [500, 1.0], 2, 0)
+    minuit.mnexcm("SET PRI", [1], 1, 0)  # a SET command this search does not act on
+    minuit.mnexcm("EXIT", [], 0, 0)  # nor any command it does not know
+    assert minuit.GetErrorDef() == 2.0
+    _least, _edm, errdef, nvpar, nparx, status = minuit.mnstat()
+    assert nvpar == 2 and nparx == 2 and status == 0 and errdef == 2.0
+    assert abs(minuit.GetParameterValue(0) - 3.0) < 1e-3
+    assert abs(minuit.GetParameterValue(1) + 1.0) < 1e-3
+
+
+def test_a_dataset_built_from_numpy_columns_keeps_its_events():
+    """``RooDataSet::from_numpy``: one observable per column, and the count that came in."""
+    import numpy as np
+
+    made = ROOT.RooDataSet.from_numpy({"x": np.array([0.5, 1.5])}, ["x"], name="d")
+    assert made.numEntries() == 2
+    derived = ROOT.RooDataSet.from_numpy({"y": np.array([2.0, 4.0])})  # observables from ranges
+    assert derived.numEntries() == 2

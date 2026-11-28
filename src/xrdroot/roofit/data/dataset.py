@@ -42,6 +42,30 @@ def _column_of(source: Any, name: str) -> np.ndarray[Any, Any]:
     return np.asarray(tree.arrays([name])[name], dtype=np.float64)
 
 
+def _observables_from(
+    arrays: dict[str, np.ndarray[Any, Any]], observables: Any
+) -> list[Any]:
+    """The variables a column-built dataset keeps: those given, or one per column by its range."""
+    from ..variables import RooRealVar
+
+    if observables is None:
+        return [
+            RooRealVar(key, key, float(np.min(values)), float(np.max(values)))
+            for key, values in arrays.items()
+        ]
+    return [
+        one if not isinstance(one, str)
+        else RooRealVar(
+            one, one, float(np.min(arrays[one])), float(np.max(arrays[one]))
+        )
+        for one in (_name_of(one) for one in as_list(observables))
+    ]
+
+
+def _name_of(one: Any) -> str:
+    return one if isinstance(one, str) else str(one.GetName())
+
+
 class RooDataSet(RooAbsData):
     """Unbinned events, each with a value of every variable and, optionally, a weight."""
 
@@ -146,6 +170,34 @@ class RooDataSet(RooAbsData):
         self._columns = {k: v[keep] for k, v in self._columns.items()}
         if self._weights is not None:
             self._weights = self._weights[keep]
+
+    @classmethod
+    def from_numpy(
+        cls,
+        columns: dict[str, Any],
+        observables: Any = None,
+        name: str = "data",
+        title: str = "RooDataSet",
+        weight_name: str | None = None,
+        weight: Any = None,
+    ) -> RooDataSet:
+        """``RooDataSet::from_numpy``: a dataset built from columns held as numpy arrays.
+
+        The observables may be named (as ROOT's Python RooFit allows) or left out, in which
+        case one is made per column from that column's own range. A weight column, when named,
+        goes in through ``WeightVar`` so the dataset keeps its weights.
+        """
+        from ..cmdargs import RooCmdArg
+
+        arrays = {key: np.asarray(value, dtype=np.float64) for key, value in columns.items()}
+        kept = _observables_from(arrays, observables)
+        extra = (RooCmdArg("WeightVar", weight_name),) if weight_name else ()
+        made = cls(name, title, kept, *extra)
+        made.add_columns(
+            {one.GetName(): arrays[one.GetName()] for one in kept},
+            None if weight is None else np.asarray(weight, dtype=np.float64),
+        )
+        return made
 
     def add(self, row: Any, weight: float = 1.0, weightError: float = 0.0) -> None:
         """One more event: the values ``row`` holds now, weighing ``weight`` if weights are kept."""

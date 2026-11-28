@@ -217,6 +217,8 @@ class TMinuit:
         self._errors: np.ndarray | None = None
         self._status = 0
         self._print_level = 0
+        self._errd = 1.0
+        self._least = 0.0
 
     def SetFCN(self, fcn: _typing.Any) -> None:
         """The function minimised: ``fcn(npar, gin, f, par, iflag)`` as ROOT calls it."""
@@ -236,6 +238,39 @@ class TMinuit:
         self._start[index] = float(start)
         if step:
             self._step[index] = float(step)
+
+    def SetErrorDef(self, value: float) -> None:
+        """``SetErrorDef``: the delta the contour is drawn at - ``1`` is one standard deviation."""
+        self._errd = float(value)
+
+    def GetErrorDef(self) -> float:
+        return self._errd
+
+    def mnparm(
+        self, index: int, name: str, start: float, step: float,
+        low: float, high: float, ierflg: _typing.Any = None,
+    ) -> None:
+        """``mnparm``: the C-style ``DefineParameter`` the legacy macros call."""
+        self.DefineParameter(index, name, start, step, low, high)
+
+    def mnexcm(
+        self, command: str, arglist: _typing.Any = None, narg: int = 0,
+        ierflg: _typing.Any = None,
+    ) -> None:
+        """``mnexcm``: Minuit's command line - ``SET ERR`` and ``MIGRAD`` are the usual two."""
+        said = str(command).upper()
+        arguments = [] if arglist is None else list(arglist)
+        if said.startswith("SET ERR") and arguments:
+            self.SetErrorDef(float(arguments[0]))
+        elif said.startswith("MIGRAD"):
+            self.Migrad()
+        elif said.startswith("SET"):
+            return  # the rest of SET's parameters change a search this one does not run
+
+    def mnstat(self, *into: _typing.Any) -> tuple[float, float, float, int, int, int]:
+        """``mnstat``: the minimum, the EDM, the error definition and the parameter counts."""
+        least = float(self._least)
+        return least, 0.0, self._errd, self._npars, self._npars, self._status
 
     def Command(self, command: str) -> None:
         """ROOT's command interface - ``MIGRAD`` is the one the tutorials use."""
@@ -287,6 +322,7 @@ class TMinuit:
             if np.max(np.abs(np.array(simplex) - simplex[0])) < 1e-9:
                 break
         self._values = np.asarray(simplex[0], dtype=float)
+        self._least = float(costs[0])
         self._status = 0
         return self._status
 
