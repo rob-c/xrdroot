@@ -6947,3 +6947,73 @@ is **still red on the same five `tests/test_writer_tarray.py` failures** another
 one-element array - with `lint`, `docs`, `distribution` and `test (ubuntu-latest, 3.10)` green.
 **Fourth round running that the trunk's red is that one file.** Nothing in rounds 159-162 touches
 it.
+
+## Round 163's close - TFormula's grammar, FillRandom from a histogram, and the Legendre polynomials
+
+**What the round did.** Three test files and one engine fix, all inside the `hist` component:
+`tests/test_function_language_engine.py` (20), `tests/test_fillrandom_engine.py` (20) and
+`tests/test_legendre_polynomials_engine.py` (40). Every number in them was measured first - the two
+random ones against the 6.40.04 oracle at the seeds named, the Legendre table against
+`ROOT::Math::legendre`/`assoc_legendre`/`sph_legendre` printed with `%.17g`.
+
+**`function/language.py` is TFormula's own text, not the expression compiler.** `Function`
+normalises a formula before the grammar sees it - it expands the shapes, renames the parameters and
+rewrites `x[0]`/`x[1]`/`x[2]` as `x`/`y`/`z` - so the spacing rules had to be measured on `parse`
+itself. Two measurements decided the file: `x & y` is refused as `'x&y'` with the `&` at character
+**1**, because the spaces are already gone, and `1 2` is **twelve** through `Function` where `parse`
+stops at the second number and names character 2. Everything else the grammar turns down has its own
+sentence and is asserted verbatim: a missing `:` "at character 3, where there is the end", an empty
+formula, a closing bracket where a value belongs, a bracket left open, the five physical constants
+ROOT has changed between releases, `t` with no `TF4` to hold it, a name that is no variable,
+constant or function, `x[3]` refused by the normaliser *and* by the grammar in the same words, a
+parameter name the formula does not carry (listing the names it has, or `none by name`), a call of
+the wrong arity in ROOT's own plural (`takes 1 arguments`, and `TMath::Gaus takes 1 to 4`), and a
+call of a name no library here holds, naming the three libraries it searched.
+
+**`fillrandom.py` is ROOT's own two branches.** `TH1::FillRandom(TH1*)` draws one entry at a time
+until *more than* ten a bin are asked for, when every bin takes a Poisson count and entries are then
+added, or taken away, to reach exactly `n`. The oracle's numbers are the assertions: 62, 141, 210,
+268 and 319 at seed 42; the sums of squares 64, 142, 210, 270 and 321 with `GetEntries`
+**993.04865938430987** under `Sumw2`; 65, 150, 216, 269 and 300 with `GetEntries` 1000 at seed 2,
+where the counts fall short and forty-four entries are added; 50 entries still one draw at a time
+and 51 a Poisson count; an uneven axis integrated over its own edges. The quirk worth remembering is
+in the doc: **a removal leaves `fEntries` behind and an addition raises it**, so `GetEntries` is the
+Poisson counts' sum and not `n`.
+
+**The Legendre families and the one fix.** `ROOT::Math`'s three are GSL's, and the whole oracle table
+is now asserted - exactly where the answer is a quotient of exacts (every value at x = 1/2 with an
+even order), within `rel=1e-14` where a `sqrt(1 - x*x)` enters, because GSL's recurrence and this
+one part by a place or two in the last digit. Building the table found a real gap:
+`sph_legendre(1, 2, 0.5)` raised `ValueError` from `math.factorial(l - m)` where ROOT's GSL prints a
+domain error and answers **nan** - measured for `Y_1^2`, `Y_0^3` and `Y_2^3`. The `m > l` check
+lived only in `assoc_legendre`, which `sph_legendre` calls *after* its normalisation; it now sits
+where the factorials are.
+
+**Measured**: `function/language.py` **19 -> 0**, `fillrandom.py` **26 -> 0** and
+`function/legendres.py` **14 -> 0**, all three at 100 %; isolation **777 -> 857 passed** (exit 0),
+the scope **40 -> 43 files**, the component's own-scope total **286 -> 222** over **27 modules**
+(2 003 at round 142, so **89 % closed**).
+
+**The gate, seven commands, each read for its own exit status, measured twice.** At the round's
+own tree: part 1 **14 701 passed, 0 failed** (99.75 % by design, `W0-112`), part 2 44 passed,
+the report **`TOTAL 128204 0 32202 0 100%`**. After the rebase onto another session's
+`f2fcafe7`: part 1 **14 706 passed, 0 failed**, part 2 44 passed, **`TOTAL 128225 0 32206 0
+100%`** - the five extra tests are that session's `tests/test_cli_cp.py`, and every reading of
+the run is green. ruff over the whole tree, mypy 1 070 files, maintainability 34 416
+functions in 1 873 files, components 0 undeclared, and `mkdocs build --strict` - each exit
+0, the last after the round's two new pages went into the nav.
+
+**A note on the machine**: it opened at a load average of 6.4, the gate ran through 15.6 to 26.2,
+and part 1 took 5 m 28 s.
+
+**Two gotchas, for the next reader**:
+`docs/gotchas/th1-fillrandom-s-poisson-branch-leaves-getentries-behind.md` - the Poisson branch's
+counts, squares and the `GetEntries` a removal leaves behind, with the oracle's numbers for two
+seeds; and `docs/gotchas/root-s-gsl-special-functions-answer-nan-for-a-domain-error.md` - ROOT's
+GSL-backed special functions answer nan where GSL refuses, so a `ValueError` is a divergence unless
+ROOT raises too.
+
+**Two queue rows opened**: `W0-278` - `TH1::FillRandom(name)` reads any name as a formula over the
+axis where ROOT prints `Unknown function` and fills nothing; `W0-279` - the isolation boundary
+admits no declared support module, so a hist-level test file that imports `rootrandom` cannot join
+the scope.
