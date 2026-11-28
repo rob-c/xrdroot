@@ -624,6 +624,12 @@ paths = [
     "tests/test_function_numeric_engine.py",
     "tests/test_distribution_guards_engine.py",
     "tests/test_densities_engine.py",
+    "tests/test_bessel_special_functions_engine.py",
+    "tests/test_analytic_landau_tails_engine.py",
+    "tests/test_stacks_result_saved_engine.py",
+    "tests/test_filling_graphmath_tail_engine.py",
+    "tests/test_module_tails_engine.py",
+    "tests/test_minuit_contour_engine.py",
 ]
 support = ["tests/conftest.py", "tests/refmachine.py", "tests/rootrandom.py"]
 confcutdir = "tests"

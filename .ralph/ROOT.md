@@ -7218,3 +7218,73 @@ not a number to copy.
 
 **Two queue rows opened**: `W0-285` (the three nan corners, recorded rather than silently taken) and
 `W0-286` (the continuous Poisson extension against the discrete `TMath::Poisson`).
+
+## Round 167's close - eleven modules closed in six files, and the scope down to 50 statements
+
+**What the round did.** Six test files, **71 tests**, all inside the `hist` component, and every
+single number read off the 6.40 oracle before it was asserted. The round was asked for in the
+plainest terms - "if it needs a measured engine test file, make one" - so it made six of them, and
+the component's own-scope total went **123 -> 50** over **21 -> 3 modules**.
+
+**One measurement corrected a guess, again.** ``ROOT::Math::inc_gamma`` and ``inc_gamma_c`` are the
+*regularised* pair: they add to **1**, not to ``tgamma(2.5)``. The test was written the other way
+round and the oracle settled it in one line - 0.69378108158672158 + 0.30621891841327842.
+
+**One layer was two layers.** A zero-width Landau answers **nan** from the closed form and **0**
+from ``TF1::Integral``, because ROOT falls back to a numeric sum when the closed form is a nan; a
+zero-width Gaussian answers nan from both, because GSL's numeric integral fails as well. The test
+pins both layers and says which is which, and the round recorded the discovery as
+``docs/discoveries/tf1-integral-falls-back-to-a-numeric-sum-when-the-closed-form.md``.
+
+**Contours have three answers, not two.** ``Minuit2Minimizer::Contour`` gives 20 points at a
+stationary minimum, ``None`` with ``Invalid function minimum`` for an invalid one, and - the case
+that is easy to miss - ``None`` with ``Invalid result from MnContours`` when the minimum is *valid*
+but sits against a parameter's limit, so the contour runs out of the allowed region and MnContours
+returns fewer points than were asked for. All three are measured, and the third is the reason the
+count is checked at all.
+
+**The integer walk.** An integer histogram filled with weights of **both** signs cannot be summed
+and clipped at the end - a bin may leave ``Int_t``'s limit and come back - so it is walked: (3, -5,
+4) into one bin leaves 2, where (-3, -5) into another leaves -8 and never leaves the limit. That
+line had never run.
+
+**A wrong tool, and what it cost.** The round's first attempt at fixing long docstring lines was a
+Python reflow script, and it **mangled all five test files** - unterminated strings in every one of
+them, 530 ruff errors, and no git copy to fall back on because the files were new. They were
+rewritten whole (which is the recorded rule: a test file is rewritten whole, never patched line by
+line), and the long lines were then fixed one at a time through ``edit`` with exact unique text.
+The cost was about twenty minutes and one bad scare; the lesson is the rule that was already in
+``TODO.md``.
+
+**Measured**: isolation **910 -> 980 passed** (``cov-hist3.log``, exit 0), the scope **49 -> 55
+files**, and the own-scope total **123 -> 50**: ``formula/select.py`` 20, ``formula/parser.py`` 15,
+``formula/loops.py`` 15 and nothing else. Eleven modules reached **0** this round:
+``function/rootmath.py``, ``graphmath.py``, ``stacks.py``, ``fit/result.py``, ``moments.py``,
+``function/saved.py``, ``function/mathformula.py``, ``filling.py``, ``fit/minuit.py``,
+``formula/names.py``, ``formula/formula.py`` and the six single-statement modules.
+
+**The gate, seven commands, each read for its own exit status.** Part 1 **14 838 passed, 0
+failed** (99.73 % by design, ``W0-112``); part 2 44 passed passed; ``coverage report``
+**``TOTAL 128337 0 32228 0 100%``**. ruff over the whole tree, mypy 1 070 files, maintainability 34 583
+functions in 1 885 files, components 0 undeclared, and ``mkdocs build --strict`` - each
+exit 0.
+
+**What is left, and the plan for it.** The three remaining modules are the ``TTree::Draw``
+expression machinery, and each of their uncovered statements needs a *branch object* rather than a
+number:
+
+* ``formula/select.py`` reads ``branch.leaf.title`` (its ``m[3][3]`` sizes), ``branch.length``,
+  ``branch.is_jagged``, ``branch.typename`` (its ``list[...]`` nesting) and ``found.chain`` for the
+  first file of a chain. Twelve functions, twenty statements.
+* ``formula/parser.py`` reads a ``Whole`` for the object paths - ``dims``, ``tested``, ``member``,
+  ``holds`` - which is what ``Names(names, whole)`` carries, and the three refusals that follow
+  from it (a name leading *into* an object, a method of an object held whole, a member the object
+  does not have) are exactly the sentences a user would see.
+* ``formula/loops.py`` reads a ``Layout``/``Space`` pair - the dims and offsets of a 2-D column -
+  and its last two lines are the cursor's ``spread`` on a second pass.
+
+So the next round builds a **stand-in branch** and a **stand-in whole** in the test file, exactly
+as the component's own instruction says a module with no path in from the engine is covered:
+``docs/instructions/a-component-module-at-0-coverage-is-made-in-code-or-stubbed.md``. Those
+objects are small - five attributes each - and once they exist all fifty statements are ordinary
+assertions on refusals and shaped columns, which is the last of the hist scope.
