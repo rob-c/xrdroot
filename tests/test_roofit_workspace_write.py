@@ -178,15 +178,17 @@ def test_files_that_cannot_be_opened_return_false(tmp_path):
 
 
 def test_unsupported_models_are_refused_before_an_existing_file_is_truncated(tmp_path):
+    """A class the writer does not lay out is refused, and the file it was given survives."""
     x = ROOT.RooRealVar("x", "x", 0., 10.)
-    slope = ROOT.RooRealVar("slope", "slope", -.2)
-    model = ROOT.RooExponential("e", "e", x, slope)
+    mean = ROOT.RooRealVar("mean", "mean", 0.)
+    sigma = ROOT.RooRealVar("sigma", "sigma", 1.)
+    model = ROOT.RooBreitWigner("e", "e", x, mean, sigma)
     made = ROOT.RooWorkspace("w", "w")
     made.Import(model)
     filename = tmp_path / "existing.root"
     filename.write_bytes(b"Existing content must survive an unsupported export.")
     before = filename.read_bytes()
-    with pytest.raises(UnsupportedFeatureError, match="Writing the workspace class RooExponential"):
+    with pytest.raises(UnsupportedFeatureError, match="Writing the workspace class RooBreitWigner"):
         made.writeToFile(str(filename))
     assert filename.read_bytes() == before
 

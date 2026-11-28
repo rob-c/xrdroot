@@ -62,6 +62,7 @@ class Nodes:
         methods = {
             "RooRealVar": self.variable,
             "RooGaussian": self.gaussian,
+            "RooExponential": self.exponential,
             "RooChebychev": self.chebychev,
             "RooAddPdf": self.add_pdf,
             "RooConstVar": self.constant,
@@ -187,6 +188,13 @@ class Nodes:
         for name in ("x", "mean", "sigma"):
             put(made, name, self.proxy(made, "RooTemplateProxy<RooAbsReal>",
                                        name, getattr(obj, name)))
+
+    def exponential(self, obj: Any, made: Streamed) -> None:
+        """``RooExponential``: the observable, the coefficient, and whether ``c`` is negated."""
+        for name in ("x", "c"):
+            put(made, name, self.proxy(made, "RooTemplateProxy<RooAbsReal>",
+                                       name, getattr(obj, name)))
+        put(made, "_negateCoefficient", obj._negate)
 
     def chebychev(self, obj: Any, made: Streamed) -> None:
         put(made, "_x", self.proxy(made, "RooTemplateProxy<RooAbsReal>", "x", obj.x))
