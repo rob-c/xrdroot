@@ -7158,3 +7158,63 @@ rows, the mermaid of the two branches, and the note that `TF1::Integral` takes n
 against, so its numbers are the mathematics' and a `ROOT::Math::Integrator` comparison is the next
 step if one is wanted; `W0-284` - `TMath::Binomial` truncates a fractional `k` here and ROOT's own
 answer for `Binomial(5, 2.7)` is unmeasured.
+
+## Round 166's close - the edges of every distribution, and three ROOT corners that answer nan
+
+**What the round did.** Two test files (13 tests), all inside the `hist` component, and every number
+read off the 6.40 oracle first: `tests/test_distribution_guards_engine.py` for
+`function/distributions.py`'s guards and `tests/test_densities_engine.py` for the five densities in
+`function/densities.py` no test had called.
+
+**The guards are the whole of the first file.** Every density in that module opens with a test for a
+point outside its support and every quantile with the probability at an end, and those arms were the
+module's last fourteen statements. The oracle settles each: a density outside its support is 0, a gamma
+at its start is `1/theta` for a shape of one, `chisquared_quantile(0, 4)` is 0,
+`tdistribution_quantile` is -inf at 0, inf at 1 and exactly 0 at a half, an F density at zero is 0 for
+four numerator degrees and **inf** for one, and a beta's density at an end is 3 at both ends of
+`Beta(1, 3)` and `Beta(3, 1)`, 0 where the shape above one sits there and inf where it is below.
+
+**Three corners disagree with ROOT, and the disagreement is ROOT's own arithmetic.** An F density at
+zero with two numerator degrees, and a binomial mass at a chance of 0 or 1, are the limit of a
+``0 * log 0``; ROOT prints **nan** where the limit is **1**. The test asserts the limit and quotes
+ROOT's nan beside it - matching ROOT would mean shipping a nan for a probability that is one - and
+`W0-285` records the decision. `W0-286` is the same question in a different shape: ROOT's
+``ROOT::Math::poisson_pdf`` is the *continuous* extension and answers 1.8657048094941935e-10 at x = -1,
+while ``TMath::Poisson(-1, 2.5)`` - the discrete mass a formula's ``TMath::Poisson`` reaches - is 0,
+which is what this engine answers.
+
+**The second file is five densities in TMath's own argument order** - ``GammaDist(x, gamma, mu,
+beta)`` is the gamma of shape ``gamma`` and scale ``beta`` *from* ``mu``, and ``LogNormal(x, sigma,
+theta, m)`` is the log-normal of ``log(x - theta)`` about ``log m``. Every number is the oracle's:
+0.2706705664732254, 0.15261382604754581, 0.18393972058572117 and its integral
+0.81606027941427883, and 0.25471964643671763 at the Breit-Wigner's resonance.
+
+**A guess the objects corrected, and it is the round's most useful line.** The relativistic
+Breit-Wigner was asserted symmetric about its mass, and the engine disagreed with the test: a width
+below the resonance is **0.052078167716701658** and a width above it **0.049843381873585918** - both
+the oracle's, and not equal, because the form is a function of ``x^2 - m^2`` and stepping down leaves
+a smaller numerator for TMath to divide by. The assertion was corrected against the oracle rather
+than the engine being changed, and the docstring now says why.
+
+**Measured**: `function/distributions.py` **14 -> 0** and `function/densities.py` **10 -> 0**, both at
+100 % in the scope's union; isolation **897 -> 910 passed** (exit 0), the scope **47 -> 49 files**, the
+component's own-scope total **147 -> 123** over **21 modules** (2 003 at round 142, so **94 %
+closed**).
+
+**The gate, seven commands, each read for its own exit status.** Part 1 **14 764 passed, 0
+failed** (99.75 % by design, `W0-112`); part 2 44 passed passed; `coverage report`
+**`TOTAL 128295 0 32218 0 100%`**. ruff over the whole tree, mypy 1 070 files, maintainability 34 511
+functions in 1 879 files, components 0 undeclared, and `mkdocs build --strict` - each exit 0,
+the last after the round's new page went into the nav.
+
+**A note on the machine**: the load average was 12-33 all round (another session's work), so part 1
+took 5 m 47 s; the coverage figure does not depend on the load and ruff/mypy/maintainability do
+not either.
+
+**A discovery, for the next reader**:
+`docs/discoveries/three-root-density-corners-answer-nan-where-the-limit-is-a.md` - the four measured
+corners, the mermaid of the two mechanisms, and the rule that a nan from ROOT's log-space formula is
+not a number to copy.
+
+**Two queue rows opened**: `W0-285` (the three nan corners, recorded rather than silently taken) and
+`W0-286` (the continuous Poisson extension against the discrete `TMath::Poisson`).

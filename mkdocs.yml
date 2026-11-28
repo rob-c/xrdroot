@@ -74,6 +74,7 @@ nav:
       - "A posterior mode is a clipped quotient": gotchas/root-s-posterior-mode-is-a-clipped-quotient-not-the-mean.md
       - "A projection and a profile read the letters opposite ways": gotchas/a-projection-and-a-profile-read-the-same-letters-in-opposite.md
       - "TMath::Sign is a copysign, and Binomial answers NaN": gotchas/root-s-tmath-sign-is-a-copysign-even-of-a-negative-zero-and.md
+      - "Three density corners answer nan": discoveries/three-root-density-corners-answer-nan-where-the-limit-is-a.md
       - "Vary compiles its expression where it is given": gotchas/vary-compiles-its-expression-where-it-is-given.md
       - "A missing typedef reads as a missing ROOT class": discoveries/a-missing-typedef-reads-as-a-missing-root-class.md
       - "std::tie translates but needs a runtime target": discoveries/std-tie-translates-but-needs-a-runtime-target.md
