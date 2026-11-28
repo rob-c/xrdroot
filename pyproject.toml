@@ -572,6 +572,15 @@ confcutdir = "tests"
 
 # The histogram scope adds the engine's own tests to the same root fixtures: a
 # graph's drawing and a canvas full of paves must work with nothing above hist.
+# The io scope is the tree and file layer with nothing above it: reading a record, a key or a
+# branch must work with only core and hist beneath. Its files are selected by reading their
+# xrdroot imports - a file that reaches pyroot, pycxx or an engine built on io is not one of these.
+[tool.xrdroot.components.tests.io]
+components = ["io"]
+paths = ["tests/test_reference_readers_engine.py"]
+support = ["tests/conftest.py", "tests/refmachine.py", "tests/rootrandom.py"]
+confcutdir = "tests"
+
 [tool.xrdroot.components.tests.hist]
 components = ["hist"]
 paths = [
