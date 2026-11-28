@@ -7017,3 +7017,30 @@ ROOT raises too.
 axis where ROOT prints `Unknown function` and fills nothing; `W0-279` - the isolation boundary
 admits no declared support module, so a hist-level test file that imports `rootrandom` cannot join
 the scope.
+
+### Round 163 at the pushed tip, and the one failure the gate read there
+
+The round landed on `main` as **`22d44d76`** (`git ls-remote origin main` verified), after a
+rebase onto another session's `d5cf140d`; the diff against `origin/main` is exactly the ten
+files this round changed, checked with `git diff --name-status origin/main HEAD`.
+
+The gate at that tip read **14 705 passed with one failure**, and the failure is
+`tests/test_tmva_learn_pytorch.py::test_the_real_pytorchs_regression_learns_a_target_that_is_
+linear_in_two_variables`: its bound is `mse < 0.1 * var` and the trained network came out at
+135.99189802213587 against 134.8112409501277 - a fifth of a percent over. **It is flaky, not
+this round's**: the same file passed in the whole-suite run just before the push (14 706
+passed, 0 failed), it passed four times in a row alone at the pushed tip, and nothing this
+round touches is in TMVA's path. `W0-280` records it: the model's initialisation is unseeded
+and the margin is 0.2 %, so the honest fix is a seeded model or a bound with the measured
+spread beside it - not a looser number without a reason.
+
+`coverage report` at the tip is still **`TOTAL 128225 0 32206 0 100%`**, ruff, mypy (1 070
+files), maintainability (34 429 functions in 1 873 files), components (0 undeclared) and
+`mkdocs --strict` all exit 0 there.
+
+**The trunk is red for another session's file, a fifth round running**: `f2fcafe7`'s CI run
+(46172016681) failed on all four pytest jobs in `src/xrdroot/pyroot/mathfit.py:154` -
+`TypeError: only 0-dimensional arrays can be converted to Python scalars`, which is `W0-104`'s
+NumPy-2 trap - while `lint`, `docs`, `distribution` and `test (ubuntu-latest, 3.10)` are green.
+This round's own run is 46173652017; its component steps are what to read if `pytest` is
+cancelled by the next push.
