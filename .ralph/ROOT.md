@@ -7108,3 +7108,53 @@ the two names, and ROOT's contents for the fixture.
 hundred terms at a million counts on each side and raises where ROOT answers 0.5, so an efficiency
 with a bin of that size cannot quote an interval; `W0-282` - `kShortestInterval` is still refused by
 name, and this round's mode and prior work is the ground ROOT's own walk needs.
+
+## Round 165's close - a copysign, a NaN, and two more modules at 100 %
+
+**What the round did.** Two test files (12 tests), two engine fixes and one corrected assertion, all
+inside the `hist` component: `tests/test_function_library_engine.py` and
+`tests/test_function_numeric_engine.py`. Every number in them was measured first - the TMath name
+against the 6.40 oracle, the quadrature and the derivatives against the mathematics, since ROOT has
+no infinite-limit `TF1::Integral` to compare with.
+
+**Two divergences, both in `TMath`'s corners.** `TMath::Sign(a, b)` is a **copysign**, not a
+comparison: the oracle's `TMath::Sign(-3, -0.0)` is **-3** where `TMath::Sign(3, 0.0)` is 3, and
+`b >= 0` - what this engine wrote - calls both positive. And `TMath::Binomial(n, k)` answers ROOT's
+signaling **NaN** where there is no such choice: `Binomial(5, 7)` and `Binomial(-1, 0)` both print
+`nan`, where this engine returned 0. Both are ROOT's rule now, and the seven oracle rows are pinned.
+
+**The second file is the shapes no test had taken**: an integral over the whole line, the two ends
+that need no quadrature, and `RichardsonDerivator`'s second and third derivatives - including a
+column of steps answered element-wise, which is what `GradientPar` asks for.
+
+**The gate's part 1 found the test that had pinned the old zero**: `tests/test_function_formula.py`
+carried `("TMath::Binomial(2,5)", (), (), 0)`, and ROOT answers nan for a choice of more than were
+offered. The row is `None` - that file's own spelling for NaN - with the oracle's two measurements
+beside it.
+
+**Measured**: `function/library.py` **13 -> 0** and `function/numeric.py` **14 -> 0**, both at 100 %
+in the scope's union; isolation **885 -> 897 passed** (exit 0), the scope **45 -> 47 files**, the
+component's own-scope total **174 -> 147** over **23 modules** (2 003 at round 142, so **93 %
+closed**).
+
+**The gate, seven commands, each read for its own exit status, measured twice.** At the round's
+own tree: part 1 **14 749 passed, 0 failed** (99.76 % by design, `W0-112`), part 2 44 passed, the
+report **`TOTAL 128254 0 32208 0 100%`**. After the rebase onto another session's `0e3f5150`:
+part 1 **14 749 passed, 0 failed**, part 2 44 passed, **`TOTAL 128258 0 32210 0 100%`** - the
+four extra statements are that session's `RooExponential` workspace commit, and every reading of
+the run is green. ruff over the whole tree, mypy 1 070 files, maintainability 34 485
+functions in 1 877 files, components 0 undeclared, and `mkdocs build --strict` - each exit
+0, the last after the round's new page went into the nav. The round's *first* gate run is what
+named the pinned `Binomial` row; the second is the green one quoted above.
+
+**A note on the machine**: it ran at a load average of 12-22, another session's own coverage gate
+going beside this one, so part 1 took 4 m 37 s.
+
+**A gotcha, for the next reader**:
+`docs/gotchas/root-s-tmath-sign-is-a-copysign-even-of-a-negative-zero-and.md` - the seven oracle
+rows, the mermaid of the two branches, and the note that `TF1::Integral` takes no infinite limit.
+
+**Two queue rows opened**: `W0-283` - the quadrature over `(-inf, inf)` has no oracle to be checked
+against, so its numbers are the mathematics' and a `ROOT::Math::Integrator` comparison is the next
+step if one is wanted; `W0-284` - `TMath::Binomial` truncates a fractional `k` here and ROOT's own
+answer for `Binomial(5, 2.7)` is unmeasured.
