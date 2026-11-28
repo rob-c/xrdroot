@@ -840,3 +840,16 @@ def test_a_minuit_contour_before_a_fit_and_with_a_singular_cost_is_empty():
     flat.mnparm(1, "b", 0.0, 0.1, 0.0, 0.0)
     flat.Migrad()
     assert flat.Contour(10, 0, 1).GetN() == 0
+
+
+def test_a_foam_reads_back_into_xrdroot_as_well_as_into_root(tmp_path):
+    """``fCells`` is a ``TStreamerLoop``: its count is the member its title names."""
+    path = tmp_path / "foam-roundtrip.root"
+    with xrdroot.create(str(path)) as handle:
+        foam = ROOT.TFoam("FoamX")
+        foam.SetkDim(2)
+        foam.SetnCells(50)
+        handle["FoamX"] = foam
+    with xrdroot.open_root(str(path)) as handle:
+        read = handle["FoamX"]
+    assert _find(read, "fNCells") == 50 and _find(read, "fDim") == 2
