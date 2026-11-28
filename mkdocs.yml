@@ -71,6 +71,8 @@ nav:
       - "A shape goes into a formula in place": gotchas/a-shape-goes-into-a-formula-in-place-so-x-gaus-0-divides-only.md
       - "FillRandom leaves GetEntries behind": gotchas/th1-fillrandom-s-poisson-branch-leaves-getentries-behind.md
       - "GSL answers nan for a domain error": gotchas/root-s-gsl-special-functions-answer-nan-for-a-domain-error.md
+      - "A posterior mode is a clipped quotient": gotchas/root-s-posterior-mode-is-a-clipped-quotient-not-the-mean.md
+      - "A projection and a profile read the letters opposite ways": gotchas/a-projection-and-a-profile-read-the-same-letters-in-opposite.md
       - "Vary compiles its expression where it is given": gotchas/vary-compiles-its-expression-where-it-is-given.md
       - "A missing typedef reads as a missing ROOT class": discoveries/a-missing-typedef-reads-as-a-missing-root-class.md
       - "std::tie translates but needs a runtime target": discoveries/std-tie-translates-but-needs-a-runtime-target.md

@@ -7044,3 +7044,67 @@ files), maintainability (34 429 functions in 1 873 files), components (0 undecla
 NumPy-2 trap - while `lint`, `docs`, `distribution` and `test (ubuntu-latest, 3.10)` are green.
 This round's own run is 46173652017; its component steps are what to read if `pytest` is
 cancelled by the next push.
+
+## Round 164's close - ROOT's posterior mode, a profile's name, and two more modules at 100 %
+
+**What the round did.** Two test files, two engine fixes and one corrected assertion, all inside the
+`hist` component: `tests/test_efficiency_bayes_engine.py` (20 tests) and
+`tests/test_reshaping_profiles_engine.py` (8). Every number in them was read off the 6.40 oracle
+first - `TEfficiency`'s own answers for the same two histograms, and `TH3::Project3DProfile`'s for
+the same cube.
+
+**The divergence.** `TEfficiency::GetEfficiency` with the posterior-mode bit answers
+`(a - 1) / (a + b - 2)` **held inside [0, 1]**: a Beta(0.5, 5.5) bin asks for -0.125 and ROOT answers
+0, a Beta(4.5, 0.5) one asks for 1.17 and answers 1, and only Beta(1, 1) - where the quotient is 0/0
+- answers its mean. This engine fell back to the mean wherever either shape was not above one, so
+every bin with `a == 1` or `b == 1` was wrong: a 0-of-4 bin under a flat prior read 0.1 where ROOT
+reads 0, and a 3-of-3 one read 0.8 where ROOT reads 1. `_posterior_mode` is ROOT's rule now, and the
+test pins all seven shapes the oracle gave.
+
+**The gate found the test that had pinned the old answer**, which is the round's own verification
+working: `tests/test_root_efficiency.py`'s `test_the_posterior_mode_is_quoted_when_the_object_asks_for_it`
+asserted 1/22 for a bin of 0 of 20, which is the *mean*. The oracle answers **0** there and
+0.42342342342342343 for the other bin (whose mean is 0.4247787610619469), so the assertion is
+corrected to ROOT's numbers with those four values in its docstring - not loosened: the test still
+says the mode is quoted and still distinguishes it from the mean in both bins.
+
+**The second fix is a name and a title, which ROOT's own test does read.** A profile of a cube called
+`cube`, titled `a cube`, is `cube_pyx` and `a cube profile yx projection`; this engine wrote `cube_pf`
+with the histogram's own title, and the `TH3` wrapper appended the letters after `_pf`, so even the
+name was two characters off. Both are ROOT's spelling now, in the engine and in the wrapper.
+
+**The measurement that shaped the second file.** `Project3D("yx")` and `Project3DProfile("yx")` read
+the same two letters in **opposite** directions - the projection keeps the first letter as its y
+axis, the profile reverses them to profile along z on an x-by-y grid - which is why
+`projection_profile` calls `kept.reverse()` and `projection` does not. Both are asserted, with ROOT's
+contents for its own cube.
+
+**Measured**: `efficiency.py` **28 -> 0** and `reshaping.py` **20 -> 0**, both at 100 % in the
+scope's union; isolation **857 -> 885 passed** (exit 0), the scope **43 -> 45 files**, the
+component's own-scope total **222 -> 174** over **25 modules** (2 003 at round 142, so **91 %
+closed**).
+
+**The gate, seven commands, each read for its own exit status, measured twice.** At the round's
+own tree: part 1 **14 734 passed, 0 failed** (99.75 % by design, `W0-112`), part 2 44 passed, the
+report **`TOTAL 128228 0 32206 0 100%`**. After the rebase onto another session's `ec8e5598`:
+part 1 **14 737 passed, 0 failed**, part 2 44 passed, **`TOTAL 128254 0 32208 0 100%`** - the
+three extra tests are that session's `TPaveStats`/`TLegend`/`TDatime`/`TVectorD` feature, and
+every reading of the run is green. ruff over the whole tree, mypy 1 070 files, maintainability 34 462
+functions in 1 875 files, components 0 undeclared, and `mkdocs build --strict` - each exit
+0, the last after the round's two new pages went into the nav. The round's *first* gate run is what
+named the pinned assertion; the second is the green one quoted above.
+
+**A note on the machine**: it opened at a load average of 24, another session ran a whole-suite
+coverage loop through the middle of the round (135 at its worst, which is why the scope's 885 tests
+took 2 m 24 s), and part 1 of the gate took 5 m 23 s.
+
+**Two gotchas, for the next reader**:
+`docs/gotchas/root-s-posterior-mode-is-a-clipped-quotient-not-the-mean.md` - the seven measured
+shapes of the mode, with the mermaid of its two branches; and
+`docs/gotchas/a-projection-and-a-profile-read-the-same-letters-in-opposite.md` - the two directions,
+the two names, and ROOT's contents for the fixture.
+
+**Two queue rows opened**: `W0-281` - `regularized_beta`'s continued fraction runs out of its five
+hundred terms at a million counts on each side and raises where ROOT answers 0.5, so an efficiency
+with a bin of that size cannot quote an interval; `W0-282` - `kShortestInterval` is still refused by
+name, and this round's mode and prior work is the ground ROOT's own walk needs.
