@@ -40,5 +40,7 @@ def assoc_legendre(l: int, m: int, x: float) -> float:
 def sph_legendre(l: int, m: int, theta: float) -> float:
     """``ROOT::Math::sph_legendre``: the spherical harmonic ``Y_l^m(theta, 0)``, with its phase."""
     l, m = int(l), abs(int(m))
+    if m > l:
+        return math.nan  # no harmonic of an order past its degree, as ROOT's GSL answers
     norm = math.sqrt((2 * l + 1) / (4 * math.pi) * math.factorial(l - m) / math.factorial(l + m))
     return float((-1) ** m * norm * assoc_legendre(l, m, math.cos(theta)))
