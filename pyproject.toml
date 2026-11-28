@@ -577,7 +577,10 @@ confcutdir = "tests"
 # xrdroot imports - a file that reaches pyroot, pycxx or an engine built on io is not one of these.
 [tool.xrdroot.components.tests.io]
 components = ["io"]
-paths = ["tests/test_reference_readers_engine.py"]
+paths = [
+  "tests/test_chain_engine.py",
+  "tests/test_reference_readers_engine.py",
+]
 support = ["tests/conftest.py", "tests/refmachine.py", "tests/rootrandom.py"]
 confcutdir = "tests"
 
