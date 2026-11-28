@@ -44,6 +44,22 @@ def _values(args: tuple[Any, ...]) -> tuple[int, np.ndarray[Any, Any]]:
 class TVectorD(TObject):
     """``TVectorD``: doubles counted from a lower bound."""
 
+    #: ROOT keeps a ``TVectorD`` as a ``TVectorT<double>`` - the typedef is not a class.
+    classname = "TVectorT<double>"
+
+    def ClassName(self) -> str:
+        """``ClassName``: the class ROOT actually writes a ``TVectorD`` as."""
+        return self.classname
+
+    @property
+    def members(self) -> dict[str, Any]:
+        """The members ROOT writes: the row count, its lower bound, and the elements."""
+        return {
+            "fNrows": len(self._v),
+            "fRowLwb": self._lwb,
+            "fElements": [float(value) for value in self._v],
+        }
+
     def __init__(self, *args: Any) -> None:
         super().__init__()
         self._lwb, self._v = _values(args)

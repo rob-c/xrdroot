@@ -730,3 +730,33 @@ def test_a_foam_writes_itself_through_the_current_directory(tmp_path):
     opened.Close()
     with xrdroot.open_root(str(path)) as handle:
         assert "FoamX" in handle.classnames()
+
+
+def test_a_legend_and_a_stat_box_are_written_by_their_members(tmp_path):
+    """``TLegend`` and ``TPaveStats`` keep their members flat, so the writer carries them."""
+    for name in ("TLegend", "TPaveStats"):
+        path = tmp_path / f"{name}.root"
+        with xrdroot.create(str(path)) as handle:
+            handle["o"] = getattr(ROOT, name)()
+        with xrdroot.open_root(str(path)) as handle:
+            assert "o" in handle.classnames()
+
+
+def test_a_datime_packs_its_date_the_way_root_s_readers_unpack_it():
+    """``fDatime`` is ROOT's own packing: the year since 1995, then month, day, hour, min, sec."""
+    made = ROOT.TDatime(2020, 1, 2, 3, 4, 5)
+    packed = made.members["fDatime"]
+    assert (packed >> 26) + 1995 == 2020
+    assert (packed << 6 & 0xFFFFFFFF) >> 28 == 1
+    assert (packed << 10 & 0xFFFFFFFF) >> 27 == 2
+    assert (packed << 15 & 0xFFFFFFFF) >> 27 == 3
+    assert (packed << 20 & 0xFFFFFFFF) >> 26 == 4
+    assert (packed << 26 & 0xFFFFFFFF) >> 26 == 5
+
+
+def test_a_vector_d_names_itself_the_class_root_writes_and_lists_its_elements():
+    """A ``TVectorD`` is written as ``TVectorT<double>``: count, lower bound, then elements."""
+    vector = ROOT.TVectorD(3)
+    vector[0], vector[1], vector[2] = 1.5, 2.5, -0.5
+    assert vector.ClassName() == "TVectorT<double>"
+    assert vector.members == {"fNrows": 3, "fRowLwb": 0, "fElements": [1.5, 2.5, -0.5]}

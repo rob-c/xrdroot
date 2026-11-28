@@ -558,13 +558,13 @@ COUNTED_ARRAY_STYPE = 48
 ARTIFICIAL_STYPE = 300
 
 #: The classes whose array and artificial members the flat-member cast leaves alone.
-SKIPPED_IN_CAST = frozenset({"TFoam"})
+SKIPPED_IN_CAST = frozenset({"TFoam", "TVectorT<double>"})
 
 #: The classes that describe an element and do not write it, each proven by io_matrix.
 ARTIFICIAL_SKIPPED = frozenset({"TFoam"})
 
 #: The classes whose counted arrays are written from the row, each proven by io_matrix.
-COUNTED_ARRAYS = frozenset({"TFoam"})
+COUNTED_ARRAYS = frozenset({"TFoam", "TVectorT<double>"})
 
 #: The member an element's title counts itself by: ``"[fDim] Internal parameters..."``.
 _COUNTED_BY = re.compile(r"\[([A-Za-z_][A-Za-z0-9_]*)\]")
@@ -1569,6 +1569,11 @@ MEMBERED = (
     "TArrow",
     "TAnnotation",
     "TFoam",
+    "TPaveStats",
+    "TPaveLabel",
+    "TLegend",
+    "TDatime",
+    "TVectorT<double>",
 )
 
 

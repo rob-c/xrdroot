@@ -81,12 +81,17 @@ DEFAULT_CLASSES = (
     "TLorentzVector",
     "TMatrixD",
     "TRandom3",
+    "TPaveStats",
+    "TLegend",
+    "TDatime",
+    "TVectorD",
 )
 
 
 #: Classes ROOT reports under a template spelling: ``TMatrixD`` is a typedef of
 #: ``TMatrixT<double>``, so a key holding one is the same class by another name.
 ALIASES = {
+    "TVectorD": "TVectorT<double>",
     "TMatrixD": "TMatrixT<double>",
     "TMatrixF": "TMatrixT<float>",
     "TMatrixDSym": "TMatrixTSym<double>",

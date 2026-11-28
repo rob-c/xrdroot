@@ -147,6 +147,26 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 class TDatime(TObject):
     """``TDatime``: a date and time to the second, local, as ROOT keeps it."""
 
+    classname = "TDatime"
+
+    @property
+    def members(self) -> dict[str, Any]:
+        """The member ROOT writes: ``fDatime``, the date and time in one word.
+
+        Its packing is ROOT's own, read off ``TDatime.h``'s getters: the year since 1995 in
+        the top six bits, then month (4), day (5), hour (5), minute (6) and second (6).
+        """
+        at = self._t
+        packed = (
+            ((at.tm_year - 1995) << 26)
+            | (at.tm_mon << 22)
+            | (at.tm_mday << 17)
+            | (at.tm_hour << 12)
+            | (at.tm_min << 6)
+            | at.tm_sec
+        )
+        return {"fDatime": packed}
+
     def __init__(self, *args: Any) -> None:
         super().__init__()
         self.Set(*args)
