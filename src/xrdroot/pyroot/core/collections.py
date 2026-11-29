@@ -977,6 +977,15 @@ class TObjString(TNamed):
     def GetString(self) -> str:
         return self.GetName()
 
+    def Print(self, *rest: Any) -> None:
+        """``Print``: ``TObjString = two``, as ROOT's ``TObjString::Print`` writes it.
+
+        Its parent's listing - ``OBJ: TObjString\ttwo\t`` - is the one every ``TNamed`` answers,
+        and ROOT's own override for this class is this one line, so a macro that prints a
+        ``TObjString`` reads its string and nothing else.
+        """
+        print(f"TObjString = {self.GetName()}")
+
     def String(self) -> TString:
         """``String``: the string, as ROOT's ``const TString &`` - a ``TString`` rather than a
         Python string, so that ``String() + "*"`` is a ``TString`` too and answers ``Data``."""

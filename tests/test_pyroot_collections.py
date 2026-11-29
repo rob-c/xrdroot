@@ -327,6 +327,17 @@ def test_an_obj_string_is_a_string_in_a_list():
     )
 
 
+def test_an_obj_string_prints_the_one_line_root_prints(capsys):
+    """ROOT overrides ``Print`` for a ``TObjString`` - measured on the 6.40 oracle, which answers
+    ``TObjString = two`` where its ``TNamed`` parent lists ``OBJ: TNamed\tn\tt``. A directory's
+    ``Get`` handed a ``TObjString`` is printed by ``roottest/root/io/directory/execRecursiveGet``,
+    so the parent's listing is a reference difference, not a detail.
+    """
+    ROOT.TObjString("two").Print()
+    ROOT.TNamed("n", "t").Print()
+    assert capsys.readouterr().out == "TObjString = two\nOBJ: TNamed\tn\tt\n"
+
+
 def test_a_tstring_changes_in_place_as_roots_does():
     s = ROOT.TString("Hello World")
     s.ReplaceAll("o", "0")
