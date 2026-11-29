@@ -97,14 +97,43 @@ STRINGS = (*_generic.STRINGS, "TString")
 _generic.TYPE_ALIASES["TString"] = "string"
 
 
+def _split_outside(text: str, separator: str) -> list[str]:
+    """Split where the separator is outside every template argument."""
+    parts, start, depth = [], 0, 0
+    for index, char in enumerate(text):
+        depth += (char == "<") - (char == ">")
+        if depth == 0 and text.startswith(separator, index):
+            parts.append(text[start:index])
+            start = index + len(separator)
+    parts.append(text[start:])
+    return parts
+
+
+def _root_type_part(owner: Any, part: str) -> Any:
+    """One ``::`` step of a type name: a name, or a template instantiated with its arguments."""
+    base, bracket, rest = part.partition("<")
+    found = getattr(owner, base, None) if base.isidentifier() else None
+    if not bracket or found is None:
+        return found
+    if not rest.endswith(">"):
+        return None
+    arguments = _split_outside(rest[:-1], ",")
+    try:
+        return found[arguments[0] if len(arguments) == 1 else tuple(arguments)]
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 def _resolve_root_type(name: str) -> type | None:
     """The class a C++ type name is, among ROOT's names - or among the classes the interpreter
     declared, which is how ``ArrayHolderT<int>`` of a macro is found."""
     import xrdroot.pyroot as ROOT
 
     found: Any = ROOT
-    for part in name.removeprefix("ROOT::").split("::"):
-        found = getattr(found, part, None) if part.isidentifier() else None
+    for part in _split_outside(name.removeprefix("ROOT::"), "::"):
+        found = _root_type_part(found, part)
+        if found is None:
+            break
     if isinstance(found, type):
         return found
     from .core.declared import find_class

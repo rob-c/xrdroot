@@ -37,6 +37,8 @@ __all__ = [
     "RhoZPhiVector",
     "XYVector",
     "Polar2DVector",
+    "DisplacementVector2D",
+    "PositionVector2D",
     "VectorUtil",
 ]
 
@@ -153,6 +155,10 @@ DERIVED_4D: dict[str, Callable[[Quad], float]] = {
 for _name, _others in ALIASES.items():
     for _other in _others:
         DERIVED_4D[_other] = DERIVED_4D[_name]
+for _name, _others in {"Mag2": ("mag2",), "Perp2": ("perp2",), "Eta": ("eta",),
+                       "Phi": ("phi",), "Theta": ("theta",)}.items():  # fmt: skip
+    for _other in _others:
+        DERIVED_4D[_other] = DERIVED_4D[_name]
 
 
 @functools.cache
@@ -190,6 +196,8 @@ class _Vector:
     DERIVED: ClassVar[dict[str, Callable[[Any], float]]] = {}
     SYSTEMS: ClassVar[dict[str, Any]] = {}
     SETTABLE: tuple[str, ...] = ()
+    #: How many numbers the vector keeps: 2, 3 or 4, as ROOT's ``Dimension()`` answers.
+    DIMENSION = 3
 
     def __init__(self, *args: Any) -> None:
         if len(args) == 1 and isinstance(args[0], _Vector):
@@ -229,6 +237,36 @@ class _Vector:
         return next(key for key, (names, _, _) in self.SYSTEMS.items() if name in names)
 
     def Coordinates(self) -> Any:
+        return self
+
+    def Dimension(self) -> int:
+        """``Dimension()``: how many numbers the vector keeps."""
+        return self.DIMENSION
+
+    def Mag2(self) -> float:
+        """``Mag2()``: the squared length, three-vector or four-vector."""
+        return float(self.DERIVED["Mag2"](self._cartesian()))
+
+    def Perp2(self) -> float:
+        """``Perp2()``: the squared transverse length."""
+        x = self._cartesian()
+        return float(x[0] * x[0] + x[1] * x[1])
+
+    def Unit(self) -> Any:
+        """``Unit()``: the same direction at unit length, or the vector itself when it has none."""
+        c = self._cartesian()
+        length = math.sqrt(sum(value * value for value in c))
+        return self._made(tuple(value / length for value in c)) if length else self._made(c)
+
+    def unit(self) -> Any:
+        """Floating turn in the vector's plane, keeping the other components."""
+        return self.Unit()
+
+    def Rotate(self, angle: float) -> Any:
+        """``Rotate(angle)``: turn the vector in its plane, in place."""
+        x, y = self._cartesian()[:2]
+        cos, sin = math.cos(float(angle)), math.sin(float(angle))
+        self._set_cartesian((x * cos - y * sin, x * sin + y * cos, *self._cartesian()[2:]))
         return self
 
     def SetCoordinates(self, *values: Any) -> Any:
@@ -290,6 +328,18 @@ class _Vector:
     def __rmul__(self, a: Any) -> Any:
         return self * a
 
+    def _assign(self, other: _Vector) -> Any:
+        """``operator=``: the other vector's numbers, in this vector's own coordinates."""
+        self._set_cartesian(other._cartesian())
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    def __itruediv__(self, a: float) -> Any:
+        self._set_cartesian(tuple(value / float(a) for value in self._cartesian()))
+        return self
+
     def __truediv__(self, a: float) -> Any:
         divisor = float(a)
         return self._made(tuple(value / divisor for value in self._cartesian()))
@@ -336,6 +386,7 @@ class LorentzVector(_Vector):
     SYSTEM = "PxPyPzE4D"
     NAMES = SYSTEMS_4D["PxPyPzE4D"][0]
     DERIVED = DERIVED_4D
+    DIMENSION = 4
     SYSTEMS = SYSTEMS_4D
     SETTABLE = ("Px", "Py", "Pz", "E", "M", "Pt", "Eta", "Phi")
 
@@ -351,6 +402,26 @@ class LorentzVector(_Vector):
         return self
 
     SetXYZT = SetPxPyPzE
+
+    def SetX(self, value: float) -> Any:
+        """``SetX``: the x component, whichever system the vector is kept in."""
+        self._set("Px", float(value))
+        return self
+
+    def SetY(self, value: float) -> Any:
+        """``SetY``: the y component."""
+        self._set("Py", float(value))
+        return self
+
+    def SetZ(self, value: float) -> Any:
+        """``SetZ``: the z component."""
+        self._set("Pz", float(value))
+        return self
+
+    def SetT(self, value: float) -> Any:
+        """``SetT``: the time component, which GenVector calls the energy."""
+        self._set("E", float(value))
+        return self
 
     def Dot(self, other: _Vector) -> float:
         a, b = self._cartesian(), other._cartesian()
@@ -490,7 +561,8 @@ DERIVED_3D: dict[str, Callable[[Any], float]] = {
     "Theta": lambda x: _to_polar(x)[1],
 }
 for _name, _others in {"X": ("x",), "Y": ("y",), "Z": ("z",), "R": ("Mag", "r"),
-                       "Rho": ("Perp", "rho")}.items():  # fmt: skip
+                       "Rho": ("Perp", "rho"), "Mag2": ("mag2",), "Perp2": ("perp2",),
+                       "Eta": ("eta",), "Phi": ("phi",), "Theta": ("theta",)}.items():  # fmt: skip
     for _other in _others:
         DERIVED_3D[_other] = DERIVED_3D[_name]
 
@@ -579,16 +651,26 @@ DERIVED_2D: dict[str, Callable[[Any], float]] = {
     "Mag2": lambda x: x[0] ** 2 + x[1] ** 2,
     "Phi": _phi,
 }
+for _name, _others in {"X": ("x",), "Y": ("y",), "R": ("r",), "Mag2": ("mag2",),
+                       "Phi": ("phi",)}.items():  # fmt: skip
+    for _other in _others:
+        DERIVED_2D[_other] = DERIVED_2D[_name]
 
 
 class XYVector(_Vector):
     """``XYVector``: a vector in the plane, Cartesian."""
 
+    DIMENSION = 2
     SYSTEM = "Cartesian2D"
     NAMES = SYSTEMS_2D["Cartesian2D"][0]
     DERIVED = DERIVED_2D
     SYSTEMS = SYSTEMS_2D
     SETTABLE = ("X", "Y", "R", "Phi")
+
+    def SetXY(self, x: float, y: float) -> Any:
+        """``SetXY(x, y)``: both Cartesian components of a two-vector."""
+        self._set_cartesian((float(x), float(y)))
+        return self
 
     def Unit(self) -> Any:
         length = math.hypot(*self._cartesian())
@@ -602,8 +684,33 @@ class Polar2DVector(XYVector):
     NAMES = SYSTEMS_2D["Polar2D"][0]
 
 
+class DisplacementVector2D(XYVector):
+    """``DisplacementVector2D``: a vector in the plane, in the coordinates a template names."""
+
+    def __class_getitem__(cls, system: Any) -> Any:
+        wanted = str(getattr(system, "__name__", system))
+        if "Polar2D" in wanted:
+            return Polar2DVector
+        if "Cartesian2D" in wanted:
+            return XYVector
+        raise TypeError(f"ROOT::Math has no two-vector coordinates {wanted!r}")
+
+
+class PositionVector2D(XYVector):
+    """``PositionVector2D``: a point in the plane, in the coordinates a template names."""
+
+    def __class_getitem__(cls, system: Any) -> Any:
+        wanted = str(getattr(system, "__name__", system))
+        if "Polar2D" in wanted:
+            return Polar2DVector
+        if "Cartesian2D" in wanted:
+            return XYVector
+        raise TypeError(f"ROOT::Math has no point coordinates {wanted!r}")
+
+
 for _kind in (DisplacementVector3D, XYZVector, PositionVector3D, XYZPoint, Polar3DVector,
-              RhoEtaPhiVector, RhoZPhiVector, XYVector, Polar2DVector):  # fmt: skip
+              RhoEtaPhiVector, RhoZPhiVector, XYVector, Polar2DVector,
+              DisplacementVector2D, PositionVector2D):  # fmt: skip
     _dress(_kind)
 
 
