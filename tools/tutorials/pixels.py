@@ -91,35 +91,51 @@ def _blocks(off: Any, size: int) -> Any:
     return kept.reshape(rows, size, columns, size).sum(axis=(1, 3))
 
 
-def compare(expected: Path, actual: Path, margins: Margins | None = None) -> Report:
-    """How the two pictures differ, and whether that is inside the margins."""
-    import numpy as np
-
-    held = margins or Margins()
-    one, two = decoded(expected), decoded(actual)
-    if one.shape != two.shape:
-        return Report(False, f"sizes {one.shape[1::-1]} and {two.shape[1::-1]} differ")
-    delta = np.abs(one.astype(int) - two.astype(int)).max(axis=2)
-    off = delta > held.tolerance
-    fraction = float(off.mean())
-    counts = _blocks(off, held.block)
-    worst = (0, 0, 0.0)
-    if counts.size:
-        row, column = np.unravel_index(int(counts.argmax()), counts.shape)
-        worst = (int(column), int(row), float(counts[row, column] / (held.block**2)))
-    measured = (round(fraction, 6), int(delta.max(initial=0)), round(float(delta.mean()), 4), worst)
+def _reasons(measured: tuple, held: Margins) -> list[str]:
+    """Every margin the measurement breaks, in the order the report names them."""
+    fraction, best, _mean, worst, concentrated = measured
     broken = []
-    if measured[1] > held.hard:
-        broken.append(f"a pixel differs by {measured[1]}")
+    if best > held.hard:
+        broken.append(f"a pixel differs by {best}")
     if fraction > held.allowed:
         broken.append(f"{fraction:.4%} of pixels are off")
     if worst[2] > held.block_allowed:
         broken.append(f"block at {worst[0]},{worst[1]} is {worst[2]:.0%} off")
-    total = int(off.sum())
-    concentrated = float(counts.max() / total) if total and counts.size else 0.0
-    if total > held.spot and concentrated > held.concentration:
+    if concentrated > held.concentration:
         broken.append(f"{concentrated:.0%} of the difference sits in one block")
-    return Report(not broken, "; ".join(broken), *measured, round(concentrated, 4))
+    return broken
+
+
+def _measure(one: Any, two: Any, held: Margins) -> tuple:
+    """The five numbers the verdict is made of: fraction, worst, mean, worst block, spread."""
+    import numpy as np
+
+    delta = np.abs(one.astype(int) - two.astype(int)).max(axis=2)
+    off = delta > held.tolerance
+    counts = _blocks(off, held.block)
+    total = int(off.sum())
+    worst = (0, 0, 0.0)
+    if counts.size:
+        row, column = np.unravel_index(int(counts.argmax()), counts.shape)
+        worst = (int(column), int(row), float(counts[row, column] / (held.block**2)))
+    spread = float(counts.max() / total) if total and counts.size else 0.0
+    if total <= held.spot:
+        spread = 0.0  # too few pixels to call it a move rather than a speck
+    return (
+        round(float(off.mean()), 6), int(delta.max(initial=0)),
+        round(float(delta.mean()), 4), worst, round(spread, 4),
+    )  # fmt: skip
+
+
+def compare(expected: Path, actual: Path, margins: Margins | None = None) -> Report:
+    """How the two pictures differ, and whether that is inside the margins."""
+    held = margins or Margins()
+    one, two = decoded(expected), decoded(actual)
+    if one.shape != two.shape:
+        return Report(False, f"sizes {one.shape[1::-1]} and {two.shape[1::-1]} differ")
+    measured = _measure(one, two, held)
+    broken = _reasons(measured, held)
+    return Report(not broken, "; ".join(broken), *measured)
 
 
 def report_lines(report: Report) -> list[str]:
