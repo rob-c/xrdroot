@@ -7411,3 +7411,56 @@ and `test` on ubuntu 3.10/3.11/3.12/3.13 and macos 3.12 (run `46218306764`) - wh
 green matrix since the NumPy-2 breakage appeared, and the fact the round was for. The two fixes were
 each verified in a venv built the way CI builds one (`numpy 2.4.6`) *before* the push, so the CI
 result is a confirmation and not a discovery.
+
+## Round 179's close
+
+**The row's premise was wrong, and ROOT's own reference said so in two lines.**
+
+`W0-287` read "the writer lays out no `ROOT::Math::SMatrix` member - 4 tests - one layout in the
+writer, and ROOT's own file is the oracle for it". The round opened by reading the reference the
+tests compare against, and `cms-00/test1.ref` line 1975 is
+
+```
+Warning in <TStreamerInfo::Build>: LHCb::Track: ROOT::Math::SMatrix<double,2,5,ROOT::Math::MatRepStd<double,2,5> > has no streamer or dictionary, data member "m_projections_file" will not be saved
+Warning in <TStreamerInfo::Build>: ROOT::Math::SMatrix<double,2,5,ROOT::Math::MatRepStd<double,2,5> >: ROOT::Math::MatRepStd<double,2,5> has no streamer or dictionary, data member "fRep" will not be saved
+```
+
+ROOT does not lay the member out at all: its `TStreamerInfo::Build` keeps a member only where the
+member's class answers with a **streamer**, and `SMatrix`'s numbers live in a `MatRepStd` ROOT has a
+dictionary for and no streamer of. So nothing of the member is in the record, nothing is read back,
+and the class's layout is its other members. **Laying it out would have been wrong**: 80 bytes ROOT
+never writes, in every `LHCb::Track` of a file this kit made.
+
+**What landed.** `winfo.UNSTREAMED` names the classes for which that is true - the one member a
+layout of each names and the class that member's type is - measured first on the 6.40 oracle:
+`TClass::GetClass("ROOT::Math::SMatrix<double,2,5,ROOT::Math::MatRepStd<double,2,5> >")` answers
+version 1, checksum `0x1e8c1191`, one member `fRep` of type 62, and `MatRepStd<double,2,5>` version
+1, `0x4b6449c0`, `double fArray[10]` of type 28 - the two levels the ref's two warnings describe.
+`wdeclared.Catalogue._elements` leaves such a member out of the layout and records it;
+`_drops` adds the second line, since ROOT builds the holding class's own layout too; and
+`pyroot/core/declared._published` prints both, in ROOT's words and ROOT's order, where the layout is
+published - the `io` layers emit no messages, so the wrapper is where a warning belongs.
+
+**Measured.** The family whole at the tip: **22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44 -
+round 177's figures to the test, and that is the honest result: the two SMatrix tests moved from the
+*layout* wall to the next one, `test1.cxx:146`, `the branch 'TestVectorP.' holds a std::vector of
+pair<int,double>`. `read_test1` and `read_reflex_test1` follow their fixture, so `W0-287`'s four
+tests are now four tests behind `W0-271`. The two areas that share this writer were re-measured
+whole and are the ledger's figures: `io/tree` 18/0/0/2, `io/newstl` 19/11/2 of 32.
+
+**+2 unit tests**, and they are the round's durable half: the layout of a class holding an `SMatrix`
+is its other members, with `dropped` naming both levels; and the two warning lines are ROOT's,
+character for character, out of `capsys`. The second test writes such an object through a branch and
+reads it back, its ints intact - so the read path drops the member by construction, since the layout
+in memory is the same one.
+
+**What the next round should take, and it is now one feature for ten tests.** `W0-271` is a branch of
+a `std::vector<std::pair<A,B>>`: ROOT writes it as a `TBranchElement` whose leaf is the container -
+one count per entry, then each element's members, the element being twelve bytes with no size of its
+own - and this kit's branch writer lays out one count per entry of a *number* only, which is why it
+refuses a container of objects. The six `01/*` tests have been behind this since round 103; the four
+`cms-00` tests arrived this round. The store already knows how to hand the writer a run of
+fixed-layout elements (`Store.joined` for a leaf list); the writer has no column kind for one.
+
+**The gate** is below. The machine was at a load average of 26-49 for it (another session), so what
+is quotable is the test statuses and the static gates; the coverage figure was re-read once.
