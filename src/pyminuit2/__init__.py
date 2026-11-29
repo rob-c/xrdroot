@@ -878,7 +878,8 @@ class MnMinos:
         lower = self._crossing(parameters, centre, target, -1.0, step)
         upper = self._crossing(parameters, centre, target, 1.0, step)
         parameters.Release(self._name)
-        return (target + lower, UP), (target + upper, UP)
+        up = self._up()
+        return (target + lower, up), (target + upper, up)
 
     def _minimum(self, parameters: MnUserParameters) -> float:
         """The profile minimum: everything but the named parameter free, as Minos leaves it.
@@ -888,14 +889,24 @@ class MnMinos:
         """
         return MnMigrad(self._fcn, parameters, 1, 1e-10)().FVal()
 
+    def _up(self) -> float:
+        """The function's own error definition, which is what a MINOS crossing is measured in.
+
+        ``SetErrorDef(4)`` on the FCN makes a one-parameter interval twice as wide; taking the
+        module's ``UP`` instead would ignore it and answer a chi-square's ``1`` whatever was set.
+        """
+        given = getattr(self._fcn, "Up", None)
+        return float(given()) if given is not None else UP
+
     def _crossing(self, parameters: MnUserParameters, centre: float, target: float,
                   sign: float, step: float) -> float:  # fmt: skip
         """Where ``profile(x) - centre`` reaches ``up``, found by bisection either side."""
+        up = self._up()
         inside, outside = 0.0, None
         for _ in range(200):
             outside = inside + sign * step
             parameters.SetValue(self._name, target + outside)
-            if self._minimum(parameters) - centre > UP:
+            if self._minimum(parameters) - centre > up:
                 break
             inside = outside
         parameters.SetValue(self._name, target)
@@ -904,7 +915,7 @@ class MnMinos:
         for _ in range(40):
             middle = 0.5 * (inside + outside)
             parameters.SetValue(self._name, target + middle)
-            if self._minimum(parameters) - centre > UP:
+            if self._minimum(parameters) - centre > up:
                 outside = middle
             else:
                 inside = middle
