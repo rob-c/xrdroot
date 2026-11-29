@@ -507,12 +507,19 @@ class MnMigrad:
             made.append(0.0 if (at_low and slope > 0) or (at_high and slope < 0) else slope)
         return made
 
-    def _seeded(self, values: list[float], step: float = 1e-4) -> list[list[float]]:
-        """The inverse of the Hessian's diagonal, which scales one coordinate against another."""
+    def _seeded(self, values: list[float]) -> list[list[float]]:
+        """The inverse of the Hessian's diagonal, which scales one coordinate against another.
+
+        The difference step is relative to the parameter, not absolute. A fixed ``1e-4`` is
+        catastrophic once a value is of order 600: the second difference of a chi-square over
+        that step is rounding, not curvature, so the metric comes out wrong and the fit stalls
+        inside its starting point.
+        """
         size = len(values)
         centre = self._problem.value(values)
         metric = [[0.0] * size for _ in range(size)]
         for index in range(size):
+            step = 1e-4 * max(1.0, abs(values[index]))
             forward, backward = list(values), list(values)
             forward[index] += step
             backward[index] -= step
