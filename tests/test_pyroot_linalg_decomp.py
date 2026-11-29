@@ -33,6 +33,46 @@ def test_every_decomposition_solves_inverts_and_gives_the_determinant(kind: str)
     assert 0.5 <= d1.value < 1 and decomp.Condition() == decomp.GetCondition() > 1
 
 
+@pytest.mark.parametrize(("diagonal", "tol", "mantissa", "exponent"), [
+    ([1024.0], 0.1, 0.25, 12.0),
+    ([2.0, 3.0, 4.0], 0.1, 0.09375, 8.0),
+    ([-2.0, -3.0], 0.1, 0.375, 4.0),
+    ([-2.0, 3.0], 0.1, -0.375, 4.0),
+    ([3.0, 4.0, 5.0], 0.1, 0.234375, 8.0),
+    ([4.0, 4.0], 0.1, 0.0625, 8.0),
+    ([4.0], 0.1, 0.25, 4.0),
+    ([0.3], 0.1, 0.3, 0.0),
+    ([0.1], 0.1, 0.0, 0.0),
+    ([0.0], 0.1, 0.0, 0.0),
+    ([2.0, 0.0, 4.0], 0.1, 0.0, 0.0),
+    ([1e-8], 1e-9, 0.16777216, -24.0),
+    ([1e-300, 1e-300], 1e-310, 0.0, -408.0),
+    ([1e300], 0.1, 2.420369946780824e178, 404.0),
+    ([1e300, 1e300], 0.1, float("inf"), 408.0),
+    ([1e-200, 1e-200], 1e-300, 6.6105596879024855e-278, -408.0),
+])  # fmt: skip
+def test_the_diagonal_product_is_the_mantissa_and_power_of_two_root_returns(
+    diagonal: list[float], tol: float, mantissa: float, exponent: float,
+) -> None:
+    """``TDecompBase::DiagProd`` is ROOT's own loop, with its two hundred-step caps: each row
+    here is the oracle's answer for the same vector, including the row where the product of
+    two denormals is flushed to zero and the one where a second huge element overflows the
+    running product to infinity while the exponent still advances by four."""
+    d1, d2 = Cell(0.0), Cell(0.0)
+    assert ROOT.TDecompBase.DiagProd(ROOT.TVectorD(diagonal), tol, d1, d2) is None
+    assert (d1.value, d2.value) == (mantissa, exponent)
+
+
+def test_an_empty_diagonal_is_the_product_one() -> None:
+    """C++'s empty product, and one local handed back without the other."""
+    d1, d2 = Cell(0.0), Cell(0.0)
+    ROOT.TDecompBase.DiagProd(ROOT.TVectorD(0), 0.1, d1, d2)
+    assert (d1.value, d2.value) == (1.0, 0.0)
+    only = Cell(0.0)
+    ROOT.TDecompBase.DiagProd(ROOT.TVectorD([4.0]), 0.1, only)
+    assert only.value == 0.25
+
+
 def test_a_decomposition_of_what_has_none_says_so() -> None:
     singular = ROOT.TDecompLU(ROOT.TMatrixD(2, 2))
     assert not singular.Decompose()
