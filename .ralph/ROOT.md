@@ -8127,6 +8127,16 @@ partial branch left. ruff, mypy, maintainability, components and `mkdocs --stric
 the six kind counters stand at round 188's (roottest 1371 / gtest 93 / pyunittest 87 / `test/` 10 /
 `other` 49) and nothing here touches them.
 
+**CI, read rather than assumed, and it is the concurrency group again.** Two runs contain this round's
+commit and both were **cancelled at `pytest`** by another session's push ("Canceling since a higher
+priority waiting request for CI-refs/heads/main exists"): `46286855542` at `ee6a69e5`, and
+`46287004670` at `1ccfe882`. What both runs *did* finish is the part that matters - `lint`, `docs`,
+`distribution` and, on all five platforms, `component contract`, `fresh component imports`, `pure C++
+component tests`, `C++ translator component tests`, `core component tests` and `histogram component
+tests` are **success**, and each `pytest` step reached 5 m 17 s-5 m 26 s of its ~7 minutes before being
+killed. So nothing here is red: the trunk's own gate is the 100 % figure above, measured in a clean
+worktree at this round's tree.
+
 **Recorded for the next round**: `W0-294` is now **the decision alone** (keep the incidental
 inheritance or refuse it in ROOT's name) and costs no test either way; `W0-293` - `cpp11Containers`'s
 unsubstituted `pair<Cont::key_type,Cont::mapped_type>`, two tests and possibly wide - is the biggest
