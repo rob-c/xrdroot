@@ -2303,8 +2303,7 @@ def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | N
     if not spelled.startswith("complex<"):
         return described  # a class with no Python object of its own: its members, by name
     made = containers.class_for(spelled)
-    if made is None:
-        return described
+    assert made is not None, spelled
     return lambda buf: made(*_complex_parts(described(buf)))
 
 

@@ -27,7 +27,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as _np
 
@@ -1066,69 +1066,57 @@ class _CollectionKey:
         which is a key *and* a value, is refused separately: a key of the wrong bytes is worse
         than the sentence that says so.
         """
-        from ...cppstd import containers
-        from ...errors import UnsupportedFeatureError
-
         spelled = str(getattr(type(obj), "__cpp_name__", ""))
-        found = containers.class_for(spelled)
-        if found is None or not _a_container(found) or type(obj) is not found:
-            # A class a macro declared that *derives* from a container is that class, whose own
-            # members the declaration path above writes - not the container. A ``complex<double>``
-            # is no container either, though the factory answers one: it is written by the value
-            # path, as one object.
+        if not _a_container_object(obj, spelled):
             return None
-        listed = _kinds_of(found)
+        listed = _kinds_of(_class_of(spelled))
         numbers = [_number(one) for one in listed]
-        from typing import cast
-
         if numbers == [None]:
             # One kind, and it is a class: every item is the record that class streams, which
             # the value path already writes for one such value on its own.
-            return _CollectionKey(
-                spelled,
-                list(cast("Any", obj)),
-                str(getattr(listed[0], "__cpp_name__", "")) or None,
-            )
-        if any(one is None for one in numbers):
-            raise UnsupportedFeatureError(
-                f"the key {called!r} holds a {spelled}, whose items are a key and a value of "
-                f"which one is no number and no string, and such a map is written with a "
-                f"dictionary of the whole collection and a streamer of each item, which this "
-                f"writer does not build: write the two runs into branches of their own"
-            )
-        return _CollectionKey(
-            spelled,
-            [tuple(one) if len(listed) > 1 else one for one in cast("Any", obj)],
-        )
+            return _object_key(obj, spelled, listed[0])
+        if None in numbers:
+            _refuse_map(called, spelled)
+        return _numbers_key(obj, spelled, listed)
 
     def root_payload(
         self, keylen: int
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
         """The key's bytes, the ROOT classes it reaches, and their descriptions."""
+        if self.described is not None:
+            return self._object_payload(keylen)
+        return self._number_payload(), (), {}
+
+    def _object_payload(
+        self, keylen: int
+    ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
+        """One record per item, each the whole class as :class:`_ValueObject` writes one value.
+
+        The key counts them and adds no head of its own, which is what the 6.40 oracle put in a
+        ``list<complex<double> >`` key byte for byte.
+        """
+        assert self.described is not None
+        written = [
+            _ValueObject(self.described, item).root_payload(keylen) for item in self.items
+        ]
+        body = b"".join(one for one, _classes, _carried in written)
+        carried = {key: value for _one, _held, held in written for key, value in held.items()}
+        reached = tuple(name for _one, classes, _c in written for name in classes)
+        return struct.pack(">I", len(self.items)) + body, reached, carried
+
+    def _number_payload(self) -> bytes:
+        """Every item as the numbers or strings its container's class holds, as one run each."""
         kinds = _kinds_of(_class_of(self.classname))
         code = _number(kinds[0]) if len(kinds) == 1 else None
-        if self.described is not None:
-            # One record per item, each the whole class as `_ValueObject` writes one value: the
-            # key counts them and adds no head of its own - which is what the 6.40 oracle put in
-            # a `list<complex<double> >` key, byte for byte.
-            written = [_ValueObject(self.described, item).root_payload(keylen) for item in self.items]
-            body = b"".join(one for one, _classes, _carried in written)
-            carried = {key: bytes_ for _one, _c, held in written for key, bytes_ in held.items()}
-            reached = tuple(name for _one, classes, _c in written for name in classes)
-            return struct.pack(">I", len(self.items)) + body, reached, carried
+        body: bytes
         if code is not None and code != "s":
             # One array for the whole run: a `std::vector<int>` of twenty-five million is one
             # conversion, not twenty-five million `struct.pack`s - `io/TFile/FlipOver` writes
             # nineteen of those into one file.
             body = _np.asarray(self.items, dtype=_BIG_ENDIAN[code]).tobytes()
         else:
-            body = b"".join(
-                b"".join(_item(one, value) for one, value in zip(kinds, item, strict=False))
-                if isinstance(item, tuple)
-                else _item(kinds[0], item)
-                for item in self.items
-            )
-        return struct.pack(">I", len(self.items)) + body, (), {}
+            body = b"".join(_key_items(kinds, item) for item in self.items)
+        return struct.pack(">I", len(self.items)) + body
 
 
 #: The ``struct`` code one number of a container's key item takes, by its dtype's name: a key
@@ -1178,6 +1166,57 @@ def _a_container(found: type) -> bool:
     class for ``complex<double>`` too, and that one has no item kind at all.
     """
     return any(one is not None for one in _kinds_of(found))
+
+
+def _a_container_object(obj: Any, spelled: str) -> bool:
+    """Is this object exactly the standard container its own C++ name spells?
+
+    A class a macro declared that *derives* from a container is that class, whose own members
+    the declaration path above writes - not the container. A ``complex<double>`` is no container
+    either, though the factory answers one: it is written as one object, by the value path.
+    """
+    from ...cppstd import containers
+
+    found = containers.class_for(spelled)
+    return found is not None and _a_container(found) and type(obj) is found
+
+
+def _numbers_key(obj: Any, spelled: str, listed: tuple[Any, ...]) -> _CollectionKey:
+    """A key of a container of numbers or strings: a map's item is its key and then its value."""
+    from typing import cast
+
+    return _CollectionKey(
+        spelled,
+        [tuple(one) if len(listed) > 1 else one for one in cast("Any", obj)],
+    )
+
+
+def _object_key(obj: Any, spelled: str, kind: Any) -> _CollectionKey:
+    """A key of a container whose one item kind is a class: each item is that class's record."""
+    from typing import cast
+
+    return _CollectionKey(
+        spelled, list(cast("Any", obj)), str(getattr(kind, "__cpp_name__", "")) or None
+    )
+
+
+def _refuse_map(called: str, spelled: str) -> NoReturn:
+    """A map whose key or value is a class: ROOT writes a pair of them, which nothing here does."""
+    from ...errors import UnsupportedFeatureError
+
+    raise UnsupportedFeatureError(
+        f"the key {called!r} holds a {spelled}, whose items are a key and a value of which one "
+        f"is no number and no string, and such a map is written with a dictionary of the whole "
+        f"collection and a streamer of each item, which this writer does not build: write the "
+        f"two runs into branches of their own"
+    )
+
+
+def _key_items(kinds: tuple[Any, ...], item: Any) -> bytes:
+    """One key item as its numbers or strings: a map's key and then its value, or the one kind."""
+    if isinstance(item, tuple):
+        return b"".join(_item(one, value) for one, value in zip(kinds, item, strict=False))
+    return _item(kinds[0], item)
 
 
 def _number(kind: Any) -> str | None:

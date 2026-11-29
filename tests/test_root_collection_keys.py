@@ -196,3 +196,33 @@ def test_a_string_item_is_read_one_at_a_time_and_a_count_past_the_bytes_is_refus
     # A string item is no fixed width, so it takes the one-at-a-time path and asks for no bytes.
     one = Buffer(b"\x02ab")
     assert _whole_run(one, 1, string, lambda buf: buf.take(buf.u8()).decode()) == ["ab"]
+
+
+def test_a_map_with_a_class_on_one_side_is_refused_by_name(tmp_path):
+    """A map's item is a key and then a value, each its own class's record, and this writer
+    builds neither: it names the collection rather than writing half of a pair."""
+    held = ROOT.std.map("int", "TNamed")()
+    held[1] = ROOT.TNamed("one", "a name")
+    handle = ROOT.TFile(str(tmp_path / "byclass.root"), "RECREATE")
+
+    with pytest.raises(UnsupportedFeatureError, match="whose items are a key and a value"):
+        handle.WriteObject(held, "byclass")
+    handle.Close()
+
+
+def test_a_vector_of_strings_is_a_count_and_then_each_length_and_its_characters(tmp_path):
+    """A string item has no fixed width, so it is its one-byte length and then its characters -
+    ROOT's ``00 00 00 02 | 02 61 62 | 01 63`` for ``{"ab", "c"}``."""
+    path = tmp_path / "vs.root"
+    held = ROOT.std.vector("string")()
+    held.push_back("ab")
+    held.push_back("c")
+    handle = ROOT.TFile(str(path), "RECREATE")
+    assert handle.WriteObject(held, "vs") == 1
+    handle.Close()
+
+    with open_root(str(path)) as root:
+        key = root._keys[0]
+        raw = path.read_bytes()[key.seek_key + key.keylen : key.seek_key + key.nbytes]
+        assert raw.hex(" ") == "00 00 00 02 02 61 62 01 63"
+        assert list(root["vs"]) == ["ab", "c"]
