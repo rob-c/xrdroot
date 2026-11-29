@@ -329,6 +329,14 @@
    "z",
    "~Cartesian3D<float>"
   ],
+  "ROOT::Math::ChebyshevApprox": [
+   "ChebyshevApprox",
+   "Deriv",
+   "EvalErr",
+   "Integral",
+   "operator()",
+   "~ChebyshevApprox"
+  ],
   "ROOT::Math::Cylindrical3D<Double32_t>": [
    "Cylindrical3D<double>",
    "Eta",
@@ -544,6 +552,18 @@
    "YMax",
    "YMin",
    "ZOuterValue"
+  ],
+  "ROOT::Math::Derivator": [
+   "Derivator",
+   "Error",
+   "Eval",
+   "EvalBackward",
+   "EvalCentral",
+   "EvalForward",
+   "Result",
+   "SetFunction",
+   "Status",
+   "~Derivator"
   ],
   "ROOT::Math::DisplacementVector2D<ROOT::Math::Cartesian2D<Double32_t>,ROOT::Math::DefaultCoordinateSystemTag>": [
    "Coordinates",
@@ -1574,6 +1594,52 @@
    "HasGradient",
    "operator()"
   ],
+  "ROOT::Math::GSLIntegrator": [
+   "Error",
+   "GSLIntegrator",
+   "GetType",
+   "GetTypeName",
+   "Integral",
+   "IntegralCauchy",
+   "IntegralLow",
+   "IntegralUp",
+   "NEval",
+   "Options",
+   "Result",
+   "SetAbsTolerance",
+   "SetFunction",
+   "SetIntegrationRule",
+   "SetOptions",
+   "SetRelTolerance",
+   "Status",
+   "Type",
+   "operator=",
+   "~GSLIntegrator"
+  ],
+  "ROOT::Math::GSLMCIntegrator": [
+   "Error",
+   "GSLMCIntegrator",
+   "GetType",
+   "GetTypeName",
+   "Integral",
+   "NEval",
+   "Options",
+   "Result",
+   "SetAbsTolerance",
+   "SetFunction",
+   "SetOptions",
+   "SetRelTolerance",
+   "Status",
+   "Type",
+   "operator=",
+   "~GSLMCIntegrator"
+  ],
+  "ROOT::Math::GSLMinimizer": [
+   "GSLMinimizer",
+   "MinValue",
+   "Minimize",
+   "SetFunction"
+  ],
   "ROOT::Math::GSLMinimizer1D": [
    "FValMinimum",
    "GSLMinimizer1D",
@@ -1583,6 +1649,17 @@
    "SetFunction",
    "Status",
    "XMinimum"
+  ],
+  "ROOT::Math::GSLMultiRootFinder": [
+   "AddFunction",
+   "GSLMultiRootFinder",
+   "Solve"
+  ],
+  "ROOT::Math::GSLNLSMinimizer": [
+   "GSLNLSMinimizer",
+   "MinValue",
+   "Minimize",
+   "SetFunction"
   ],
   "ROOT::Math::GSLRootFinder": [
    "GSLRootFinder",
@@ -1599,6 +1676,31 @@
    "Root",
    "SetFunction",
    "Solve"
+  ],
+  "ROOT::Math::GSLSimAnFunc": [
+   "Energy",
+   "GSLSimAnFunc",
+   "Step",
+   "operator=",
+   "~GSLSimAnFunc"
+  ],
+  "ROOT::Math::GSLSimAnMinimizer": [
+   "GSLSimAnMinimizer",
+   "MinValue",
+   "Minimize",
+   "SetFunction"
+  ],
+  "ROOT::Math::GSLSimAnParams": [
+   "GSLSimAnParams",
+   "operator=",
+   "~GSLSimAnParams"
+  ],
+  "ROOT::Math::GSLSimAnnealing": [
+   "GSLSimAnnealing",
+   "Params",
+   "SetParams",
+   "Solve",
+   "~GSLSimAnnealing"
   ],
   "ROOT::Math::GenVector_detail::BitReproducible": [
    "BitReproducible",
@@ -1811,6 +1913,17 @@
    "SetDefaultAbsTolerance",
    "SetDefaultIntegrator",
    "SetDefaultRelTolerance"
+  ],
+  "ROOT::Math::Interpolator": [
+   "Deriv",
+   "Deriv2",
+   "Eval",
+   "Integ",
+   "Interpolator",
+   "SetData",
+   "Type",
+   "TypeGet",
+   "~Interpolator"
   ],
   "ROOT::Math::Inverter<0>": [
    "operator="
@@ -3314,6 +3427,11 @@
    "operator[]",
    "~MatRepSym<float,7>"
   ],
+  "ROOT::Math::MathMoreLib": [
+   "MathMoreLib",
+   "operator=",
+   "~MathMoreLib"
+  ],
   "ROOT::Math::Minimizer": [
    "Clear",
    "Edm",
@@ -3359,6 +3477,18 @@
    "SetDefaultPrintLevel",
    "SetDefaultStrategy",
    "SetDefaultTolerance"
+  ],
+  "ROOT::Math::MiserParameters": [
+   "MakeIOptions",
+   "MiserParameters",
+   "SetDefaultValues",
+   "operator=",
+   "~MiserParameters"
+  ],
+  "ROOT::Math::PlainParameters": [
+   "PlainParameters",
+   "operator=",
+   "~PlainParameters"
   ],
   "ROOT::Math::Polar2D<Double32_t>": [
    "GetCoordinates",
@@ -7318,6 +7448,13 @@
    "operator[]",
    "~SVector<float,7>"
   ],
+  "ROOT::Math::VegasParameters": [
+   "MakeIOptions",
+   "SetDefaultValues",
+   "VegasParameters",
+   "operator=",
+   "~VegasParameters"
+  ],
   "ROOT::Math::gv_detail::ERROR_This_Rotation_Conversion_is_NOT_Supported": [
    "ERROR_This_Rotation_Conversion_is_NOT_Supported",
    "operator=",
@@ -8030,6 +8167,15 @@
    "Write",
    "ls"
   ],
+  "TFitter": [
+   "Clear",
+   "GetMinuit",
+   "GetNumberFreeParameters",
+   "GetNumberTotalParameters",
+   "SetFCN",
+   "SetMaxIterations",
+   "TFitter"
+  ],
   "THaarMatrixT<double>": [
    "AppendPad",
    "Class",
@@ -8395,6 +8541,32 @@
    "SetFormula",
    "StoreData",
    "TLinearFitter"
+  ],
+  "TLinearMinimizer": [
+   "Clear",
+   "Edm",
+   "Errors",
+   "GetMinosError",
+   "MaxFunctionCalls",
+   "MaxIterations",
+   "MinValue",
+   "Minimize",
+   "NCalls",
+   "NDim",
+   "PrintLevel",
+   "SetFunction",
+   "SetLimitedVariable",
+   "SetMaxFunctionCalls",
+   "SetMaxIterations",
+   "SetPrintLevel",
+   "SetStrategy",
+   "SetTolerance",
+   "SetVariable",
+   "Status",
+   "Strategy",
+   "TLinearMinimizer",
+   "Tolerance",
+   "X"
   ],
   "TMatrixDEigen": [
    "Class",
@@ -9628,6 +9800,32 @@
    "mnparm",
    "mnstat"
   ],
+  "TMinuitMinimizer": [
+   "Clear",
+   "Edm",
+   "Errors",
+   "GetMinosError",
+   "MaxFunctionCalls",
+   "MaxIterations",
+   "MinValue",
+   "Minimize",
+   "NCalls",
+   "NDim",
+   "PrintLevel",
+   "SetFunction",
+   "SetLimitedVariable",
+   "SetMaxFunctionCalls",
+   "SetMaxIterations",
+   "SetPrintLevel",
+   "SetStrategy",
+   "SetTolerance",
+   "SetVariable",
+   "Status",
+   "Strategy",
+   "TMinuitMinimizer",
+   "Tolerance",
+   "X"
+  ],
   "TRandom": [
    "AppendPad",
    "Binomial",
@@ -10203,13 +10401,13 @@
  "schema": "xrdroot-maths/1",
  "totals": {
   "classes": {
-   "missing": 241,
-   "present": 426,
+   "missing": 222,
+   "present": 445,
    "refused": 1
   },
   "methods": {
-   "missing": 3054,
-   "present": 9347
+   "missing": 3551,
+   "present": 9507
   }
  }
 }

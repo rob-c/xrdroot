@@ -23,6 +23,7 @@ FAMILIES = (
     "colors",
     "cformat",
     "messages",
+    "minuit",
     "objects",
     "reflection",
     "classedit",
