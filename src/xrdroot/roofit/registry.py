@@ -43,6 +43,7 @@ MODULES = {
     "numintconfig": ["RooNumIntConfig"],
     "numgenconfig": ["RooNumGenConfig"],
     "messages": ["RooMsgService"],
+    "hs3": ["RooJSONFactoryWSTool"],
     "pdf": ["RooAbsPdf"],
     "pdfs.addmodel": ["RooAddModel"],
     "pdfs.addpdf": ["RooAddPdf", "RooRecursiveFraction"],
