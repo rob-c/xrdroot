@@ -36,6 +36,7 @@ exclude_docs: |
 
 nav:
   - Home: index.md
+  - "Spelling: maths, never math": rules/spell-it-maths-never-math-and-everything-else-british.md
   - ROOT files: root.md
   - Components:
       - Overview: components/index.md

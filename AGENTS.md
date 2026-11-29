@@ -248,6 +248,12 @@ Hard rules:
 
 ## House style
 
+- **British spelling, and "maths", never "math"** — in prose, docstrings, comments,
+  commit messages and every new name: `xrdroot.maths`, `MathsCore`, `MathsMore`,
+  *behaviour*, *centre*, *initialise*. ROOT's own names are quoted as they are
+  (`ROOT::Math`, `libMathCore`); `xrdroot.math`, `xrdroot.mathcore` and
+  `xrdroot.mathmore` exist only as shims that re-export the same objects. The rule
+  is `docs/rules/spell-it-maths-never-math-and-everything-else-british.md`.
 - Docstrings are prose explaining *why*, not restating the signature.
   Constants carry `#:` comments.
 - Refusals are full sentences that say what is unsupported and what to do

@@ -20,6 +20,17 @@ a time through `xrdclient`, so a hundred-gigabyte file on the other side of the
 world is walked from a laptop and costs the entries you asked for rather than
 the file.
 
+## Spelling
+
+This project spells it **maths**, never *math* — and *behaviour*, *colour*,
+*centre*, *initialise* — in its prose, its docstrings and every new public name:
+`xrdroot.maths`, `xrdroot.mathscore`, `xrdroot.mathsmore`. ROOT's own spelling is
+quoted as it is (`ROOT::Math`, `libMathCore`), and the American names
+`xrdroot.math`, `xrdroot.mathcore` and `xrdroot.mathmore` are shims that
+re-export the same objects, so ROOT-style code keeps working. The full rule:
+[Spell it maths, never
+math](docs/rules/spell-it-maths-never-math-and-everything-else-british.md).
+
 ```python
 frame = tree.arrays(["pt", "eta"], library="pd")    # or "ak", "pa", "pl"
 spectrum = f["h_pt"].to_hist()                       # a hist.Hist, flow and all
