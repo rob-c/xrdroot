@@ -7714,3 +7714,55 @@ the test, and round 182's own ten tests (`tests/test_pyroot_trees_pairs.py`,
 **A note on the machine**: it was opened at a load average of **130** - another project's builds - so
 the harness was measured for **statuses** and the gate read for its exit statuses, not its timings
 (`W0-103`).
+## Round 184's close
+
+**Last round's one step was written, measured - and it was the wrong class.**
+
+Round 183 ended with a precise handover: a branch of a `std::vector<ClassA>` is written and the
+reader refuses the file because *"this file's streamer information does not describe its layout"*, so
+the spec must answer `declared()`/`classes()` with the element class's `Layout`, exactly as `Split`
+does for a branch of an object. This round wrote that.
+
+**What was written.** `addresses._declared_fields` reads a macro class's rows off its `_cxx_layout_`
+(`('ClassA', (), (('a1','int','',()), ('a2','double','',())))`) and maps each C++ type to its `array`
+code; `store._described_element` hands the spec `wclasses.declared`'s `Layout` for the element;
+`Pairs.declared()`/`classes()` answer it; `PairsColumn` takes the class's **checksum** and writes the
+head `[u32 byte count|BYTE_COUNT][u16 version|MEMBER_WISE][i16 0][u32 checksum][u32 count]` (a pair's
+row says `i16 1` instead, and `3503608756` does not fit an `i32`, which one run said); and
+`writer.carried_entries` learned a name no `winfo` layout describes, since a macro class's description
+arrives through `carried` rather than `INFOS`.
+
+**And the measurement says it registers.** With `WritableTree.classes`/`declared` wrapped, a write of
+three `ClassA`s prints
+
+```
+classes:  ('TTree', 'TBranch', 'TBranchElement', 'TLeafElement', 'ClassA')
+carried:  [('ClassA', 1)]
+```
+
+- the file **does** describe the element.
+
+**The reader still refuses it, and its sentence names the class it wants.** `'TestVectorA' holds
+vector<ClassA >, which is a C++ type this reader does not decode: this file's streamer information
+does not describe its layout`. The class that has to be described is the **container**, not the
+element: a `vector<pair<A,B>>` has a description by construction - `winfo`'s `PAIRS` and its `INFOS`
+entry - and a `vector<ClassA >` has none. So the gap is one of two round-sized pieces, and the row now
+says which:
+
+- describe the container as ROOT's `TStreamerSTL` does - an element naming `ClassA`, with the STL type
+  bits - or
+- write ROOT's **split** shape for it, which round 181 measured on the oracle: a count leaf `name_`,
+  then one variable-length leaf per member titled `member[name_]`. This kit's reader already decodes
+  that shape as a `Group`, so it needs no reader work at all.
+
+**Reverted rather than shipped**, for the reason `W0-63` gives: a file that neither this kit nor ROOT
+can read is worse than the refusal it replaces. The tree is exactly its base's, and the measurement is
+the round's product - the specification round 183 left is now closed, and the gap it hid is named.
+
+**0 harness PASS moved and none lost.** `io/datamodelevolution` measured whole after the revert is
+**22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44 (`.../a1`, `--jobs 2`), round 183's figures to
+the test, and round 182's ten tests pass.
+
+**What the next attempt has that this one did not**: the head's bytes, the checksum and its unsigned
+width, the member codes, the fact that the element's own description is *not* enough, and the shape
+that needs no reader work.
