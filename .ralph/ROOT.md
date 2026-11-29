@@ -7339,3 +7339,12 @@ support item assignment` in a macro's generated code.
 layout in the writer, and ROOT's own file is the oracle for it. `W0-288` (2) and `W0-289` (1)
 after it, then `W0-238`'s overload selection, which is the last wall of `stl/{WriteFile,ReadFile}`
 (2 tests) and the same road as `W0-271`'s branch of a `std::vector<std::pair<A,B>>` (6).
+
+**Round 177's CI, read rather than assumed.** The push landed (`6ecffc5c`) and its run
+`46214852900` had `docs`, `distribution` and `lint` green with the five `test` jobs still going at
+the round's close. The run it sits on - `9e9fbdad`, another session's (`gh run view 46213743837
+--log-failed`) - is red on four platforms for **two NumPy 2 incompatibilities in code no round
+here wrote**: `np.trapz` (removed in NumPy 2) in the convolution tests, and
+`pyroot/mathfit.py:154`'s `float(<1-element array>)`. The local venv is NumPy 1.26.4, where both
+pass, so only CI can see them. That is `W0-290`, and it is the first thing round 178 should fix:
+four of eight jobs are red for it, and one of the two is a line.
