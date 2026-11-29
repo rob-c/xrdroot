@@ -317,7 +317,7 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.rootobject", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
 depends = ["cppstd"]
 hard = ["numpy", "xrdclient"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
