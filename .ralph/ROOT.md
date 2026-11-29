@@ -7659,3 +7659,58 @@ single container leaf, the twelve-byte head and its two blocks, a non-number pai
 **Why no PASS.** Ten tests that write *and read* a branch whose neighbour is still refused cannot pass;
 `TestVectorA` is the next wall, and it is a row of a class's members rather than a pair's two numbers -
 the same column with a `Split` row instead of two codes.
+## Round 183's close
+
+**The class half of `W0-271` measured to the one piece it is missing, and reverted at that piece.**
+
+Round 182 wrote a `std::vector<std::pair<A,B>>` branch in ROOT's own bytes and moved the ten tests
+of `io/datamodelevolution` from `test1.cxx:123` (the pair) to `:125` - `TestVectorA`, a
+`vector<ClassA>` of a class the macro declared. That is the same feature: a run of fixed-layout rows,
+a class's members instead of a pair's two numbers. This round took it as far as it goes without
+breaking a promise.
+
+**What already fits.** The `ROWS` column, the member-wise blocks and the specification round 182
+measured are all generic. Feeding them a class needed three facts, each now measured rather than
+guessed:
+
+- a macro class's rows are its `_cxx_layout_`: `('ClassA', (), (('a1', 'int', '', ()), ('a2',
+  'double', '', ())))` - the Python attribute names and the C++ types, which `cppstd.objects.DTYPES`
+  maps to the `array` codes the column writes;
+- its checksum is what `catalogue_for("ClassA").written_as("ClassA")` answers - `(version 0,
+  checksum 3503608756, elements)` - and `3503608756` does not fit an `i32`, which the first head's
+  `struct.pack` said in one run;
+- so the head is **`[u32 byte count | BYTE_COUNT][u16 version | MEMBER_WISE][i16 0][u32
+  checksum][u32 count]`**, the `i16` being the word that says *which* of a pair's missing version
+  and a class's checksum follows - `interp._sequence` reads `if buf.i16() <= 0: buf.u32()`.
+
+With those the branch **is written**: a `TFile` gets its `TestVectorA` branch of three `ClassA`s and
+the file opens.
+
+**What stops it, and it is the round's finding.** This kit's own reader refuses the file:
+
+```
+'TestVectorA' holds vector<ClassA >, which is a C++ type this reader does not decode: this
+file's streamer information does not describe its layout
+```
+
+The bytes are right; the **description** is missing. A branch's spec answers `declared()` (the
+`Layout`s a file must carry) and `classes()` (the names in its streamer list), and `Pairs` answers
+neither for a class - `Split` does, with the `Layout` that `pyroot`'s `declaration_of(cls)` makes and
+`objects.py` passes to it. `Pairs` is built by `store.spec()` in `pyroot/trees`, so the same is
+available to it. That is the whole of what is left, and it is now written down as the row's first
+step.
+
+**Why it was reverted rather than shipped.** A file that carries a class it does not describe is
+worse than the refusal it replaces: the refusal names what is unsupported and what to do instead,
+while the file would be unreadable by this kit *and* by ROOT, and the harness's ten tests would move
+from a named gap to a bad file (`W0-63`). So the tree is exactly its base's, and the measurement -
+which is the round's product - is what the next attempt starts from.
+
+**0 harness PASS moved and none lost.** `io/datamodelevolution` measured whole after the revert is
+**22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44 (`.../a1`, `--jobs 2`), round 182's figures to
+the test, and round 182's own ten tests (`tests/test_pyroot_trees_pairs.py`,
+`tests/test_root_split_branch_name.py`) still pass.
+
+**A note on the machine**: it was opened at a load average of **130** - another project's builds - so
+the harness was measured for **statuses** and the gate read for its exit statuses, not its timings
+(`W0-103`).
