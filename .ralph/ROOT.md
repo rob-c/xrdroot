@@ -7971,3 +7971,83 @@ paths.
 `ruff` exit 0; `mypy` 1 070 files; maintainability **34 784 functions in 1 897 files pass**; components
 12 803 imports and 0 undeclared; `mkdocs --strict` exit 0 with the new page in the nav. The gate named
 two uncovered statements in the key reader's refusal arm and one test now reaches them.
+
+
+---
+
+## Round 188 - a container key of a class is each item's own record, and `std::sort`'s slice write-back was building a pair of pairs
+
+**The row's premise was wrong again, and the measurement said what to do instead.** `W0-255`/`W0-292` said
+"the writer cannot write an STL container as a file key" and, after round 187, "two item shapes left".
+Measured on the 6.40 oracle first - `WriteObject(&list<complex<double> >, "cd")` needs a `rootcling`
+collection proxy before ROOT will write it at all - the answer is that an item which is a **class** is not a
+shape: it is that class's own streamed record, once per item.
+
+```
+00 00 00 02                                                      count = 2
+40 00 00 16  00 00  db 23 71 a1   3ff0…(1.0) 4000…(2.0)          item 0
+40 00 00 16  00 00  db 23 71 a1   4008…(3.0) 4010…(4.0)          item 1
+```
+
+`0x16 = 22` is the byte count **after** the `u32`; `u16 0` says the class has no version of its own and the
+`u32` after it is the class's checksum (`complex<double>` v1 `3676533153`, `complex<float>` `777799176`,
+both two `TStreamerBasicType` members `_real`/`_imag`); the members then come in declaration order, and
+because each item is its own record they are **not** gathered across items - that is the *branch* shape, not
+a key's.
+
+**The work was smaller than four rounds of pricing it.** `_ValueObject` already wrote exactly those ten
+bytes for one `complex<double>` - the round's first probe printed `400000160000db2371a1…` and the oracle's
+item is the same ten bytes - so a container key is `[u32 count]` and then one `_ValueObject` payload per
+item: `_CollectionKey` gained `described` and `_object_payload`, `of()` learned that a container is what
+`_kinds_of` answers a kind for (a `complex<double>` is no container, though the factory spells one), and the
+reader's `_key_object` reads an item by the same `_streamed(_members(...))` step `whole_object` uses, with
+`containers.class_for` turning a `complex<...>`'s two numbers back into the complex the container holds.
+`reflection._modelled` gained `_a_complex`, because ROOT's own libraries carry a streamer of it and a file
+describing one must open with no `TClass::Init` warning.
+
+**Both directions, on the oracle.** This kit writes ROOT's own 56 bytes for two `complex<double>` and
+`00 00 00 01 | 40 00 00 0e 00 00 2e 5c 46 08 | 3fc0 0000 | 4020 0000` for one `complex<float>`; ROOT reads
+this kit's file back as `cd size=2: (1,2) (3,4)` / `cf size=1: (1.5,2.5)`; this kit reads ROOT's file as
+the two complexes. `tests/data/complex-key-6.40.root` is ROOT's, written through a `rootcling` dictionary,
+and `tests/data/complex_key.h` carries the three commands.
+
+**Under the row, a real defect.** With the key written, `io/cpp11Containers`'s `fillHistoAssoCont` failed in
+NumPy: `_ObjectVector.__setitem__` had **no slice arm**, so `std::sort`'s `container[start:end] = values`
+converted the *list* of elements as if it were one element - two `pair<int,TH1F>` became one
+`pair<pair<...>,pair<...>>`, and converting its first member (an `int`) was handed a pair. One `isinstance`
+and a per-value comprehension fix it; `unorderedMap` then ran on to `:325`.
+
+**Nothing lost, and every wall moved.** `io/cpp11Containers` + `io/datamodelevolution/stl` is **7 PASS / 2
+FAIL / 4 UNSUPPORTED** of 13 either side (`.../base`, `.../a2`), `io/newstl` **19 / 11 / 2** of 32
+unchanged - and all six failures changed wall: `forwardList`/`unorderedSet` off the `complexDCont` refusal and
+onto *a Histogram stands where an object of a class should be written*; `unorderedMap`/`Names` off the NumPy
+`ValueError` and onto `W0-293`'s unsubstituted `pair<Cont::key_type,Cont::mapped_type>`; `stl/WriteFile` and
+`ReadFile` off the key and onto the **branch** of a `vector<Values>`, which is `W0-271` and was never this
+row.
+
+**+6 unit tests.** `tests/test_root_collection_keys.py` 10 -> 14 (ROOT's complex keys; this kit's bytes
+against the oracle's; a `vector<TNamed>` key read as its member rows - round 187's refusal, rewritten as the
+stronger contract; a `map<int,TNamed>` refused by name; a `vector<string>` key's
+`00 00 00 02 02 61 62 01 63`), `tests/test_cppstd_containers.py` +2. One doc:
+`docs/gotchas/a-class-standing-where-a-container-key-s-item-goes-is-its-own.md`.
+
+**The trunk was carrying junk, and the round took it out.** `80cef42c` (the TKDE writer) committed the
+forty-three files its run left in the working directory - `tkde*.pdf`, `dimuon_spectrum.pdf`, four logs,
+`parts.json`, and `gate.sh`, a previous round's gate script naming another worktree. Removing them was right;
+putting `maintainability.json` in the same sweep was **wrong** - it is the maintainability check's *policy*
+file, and the gate said so with a `FileNotFoundError` before anything was pushed. It is restored and the
+`chore:` commit rewritten to say what it removes and why that one stays.
+
+**Gate, every exit status read, on the rebased tip.** part 1 **14 960 passed, 0 failed** (174.72 s, 99.78 %
+by design); part 2 44 passed and `coverage report` **`TOTAL 128836 0 32344 0 100%`**; `ruff` exit 0; `mypy`
+1 070 files; maintainability **34 875 functions in 1 902 files pass**; components 1 070 modules / 12 806
+imports / 0 undeclared; `mkdocs --strict` exit 0. The gate named the round's own three regressions and each
+was fixed rather than excused: `_CollectionKey.of` at npath 576 and `root_payload` at npath 1820 (both
+split), an unused import, and two uncovered lines - one of which was **dead code** (`made is None` for a
+`complex<...>` the factory has just spelled) and the other a `vector<string>` key nothing wrote, now pinned
+against ROOT's bytes.
+
+**Recorded for the next round**: `W0-293` (the template substitution, worth more than its two tests if it
+generalises), `W0-255` and `W0-292` re-priced **off** the key - both now wait on `W0-271` or on a `TH1F`
+item, and `W0-271`'s remaining step is unchanged: a branch of a container of a declared class, which
+`stl/WriteFile` needs too.
