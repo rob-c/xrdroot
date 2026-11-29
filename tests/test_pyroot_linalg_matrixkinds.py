@@ -1,0 +1,319 @@
+"""``TMatrixTBase``, the views, the sparse matrices, the eigen-solvers and the two extra
+decompositions, member by member."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import xrdroot.pyroot as ROOT
+
+
+def test_the_base_class_answers_the_norms_and_the_element_actions():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[0][1], matrix[1][0], matrix[1][1] = 1.0, -2.0, 3.0, -4.0
+    base = ROOT.TMatrixTBase(matrix.values)
+    assert base.ColNorm() == pytest.approx(6)
+    assert base.RowNorm() == pytest.approx(7)
+    assert base.Norm1() == pytest.approx(6)
+    assert base.NormInf() == pytest.approx(7)
+    assert base.E2Norm() == pytest.approx(30)
+    assert base.NonZeros() == 4
+    assert base.Sum() == pytest.approx(-2)
+    assert (base.Max(), base.Min()) == pytest.approx((3, -4))
+    assert base.Determinant() == pytest.approx(2)
+
+
+def test_the_base_class_rewrites_its_elements_in_place():
+    matrix = ROOT.TMatrixTBase(np.array([[1.0, -2.0], [3.0, -4.0]]))
+    matrix.Abs()
+    assert matrix.values.tolist() == [[1.0, 2.0], [3.0, 4.0]]
+    matrix.Sqr()
+    assert matrix.values.tolist() == [[1.0, 4.0], [9.0, 16.0]]
+    matrix.Sqrt()
+    assert matrix.values.tolist() == [[1.0, 2.0], [3.0, 4.0]]
+    matrix.Apply(lambda value: value * 2)
+    assert matrix.values.tolist() == [[2.0, 4.0], [6.0, 8.0]]
+    matrix.UnitMatrix()
+    assert matrix.values.tolist() == [[1.0, 0.0], [0.0, 1.0]]
+    matrix.Zero()
+    assert matrix.NonZeros() == 0
+    matrix.Randomize()
+    assert matrix.values.min() >= 0.0 and matrix.values.max() < 1.0
+
+
+def test_the_base_class_reads_and_writes_the_array_it_hands_out():
+    matrix = ROOT.TMatrixTBase(np.array([[1.0, 2.0], [3.0, 4.0]]))
+    assert matrix.GetNoElements() == 4
+    assert (matrix.GetRowUpb(), matrix.GetColUpb()) == (1, 1)
+    assert list(matrix.GetMatrixArray()) == [1.0, 2.0, 3.0, 4.0]
+    filled = [0.0] * 4
+    assert list(matrix.GetMatrix2Array(filled)) == [1.0, 2.0, 3.0, 4.0]
+    assert filled == [1.0, 2.0, 3.0, 4.0]
+    matrix.SetMatrixArray([5.0, 6.0, 7.0, 8.0])
+    assert matrix.values.tolist() == [[5.0, 6.0], [7.0, 8.0]]
+
+
+def test_the_base_class_reads_and_writes_a_window_of_itself():
+    matrix = ROOT.TMatrixTBase(np.array([[5.0, 6.0], [7.0, 8.0]]))
+    window = ROOT.TMatrixD(1, 1)
+    assert matrix.GetSub(0, 0, 0, 0, window).values.tolist() == [[5.0]]
+    assert window.values.tolist() == [[5.0]]
+    assert matrix.GetSub(0, 0, 0, 0).values.tolist() == [[5.0]]
+    matrix.SetSub(1, 1, np.array([[9.0]]))
+    assert matrix[1][1] == pytest.approx(9)
+    assert matrix.IsSymmetric() is False
+    before = matrix.values.copy()
+    matrix.Shift(0, 1)
+    assert matrix.values.tolist() == np.roll(before, 1, axis=1).tolist()
+    assert matrix.ResizeTo(3, 3).values.shape == (3, 3)
+    assert matrix.MakeValid() is matrix and matrix.IsValid() is True
+    assert matrix.Invalidate() is matrix and matrix.IsOwner() is True
+
+
+def test_a_flat_view_reads_and_writes_the_matrix_it_belongs_to():
+    matrix = ROOT.TMatrixD(2, 2)
+    flat = ROOT.TMatrixTFlat(matrix)
+    flat._assign([1.0, 2.0, 3.0, 4.0])
+    assert matrix[0][1] == pytest.approx(2)
+    assert flat[2] == pytest.approx(3)
+    assert len(flat) == 4
+    assert flat.GetMatrix() is matrix
+    assert list(flat.GetPtr()) == [1.0, 2.0, 3.0, 4.0]
+    flat[2] = 30.0
+    assert matrix[1][0] == pytest.approx(30)
+    flat *= 2
+    assert matrix[0][0] == pytest.approx(2)
+    flat += 1
+    assert matrix[0][0] == pytest.approx(3)
+    assert flat._destruct() is None
+
+
+def test_a_constant_flat_view_cannot_be_written():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0] = 3.0
+    constant = ROOT.TMatrixTFlat_const(matrix)
+    constant[0] = 99.0
+    assert matrix[0][0] == pytest.approx(3)
+
+
+def test_a_sub_matrix_view_takes_the_update_root_takes():
+    matrix = ROOT.TMatrixD(3, 3)
+    sub = ROOT.TMatrixTSub(matrix, 0, 1, 0, 1)
+    assert (sub.GetNrows(), sub.GetNcols(), sub.GetRowOff(), sub.GetColOff()) == (2, 2, 0, 0)
+    assert sub.GetMatrix() is matrix
+    sub._assign([[1.0, 2.0], [3.0, 4.0]])
+    assert matrix[1][1] == pytest.approx(4)
+    assert sub(0, 1) == pytest.approx(2)
+    assert sub[0] == pytest.approx([1, 2])
+    sub[0, 1] = 20.0
+    assert matrix[0][1] == pytest.approx(20)
+    sub *= 2
+    sub += 1
+    assert matrix[0][0] == pytest.approx(3)
+    sub.Rank1Update([1.0, 1.0], 0.5)
+    assert matrix[0][0] == pytest.approx(3.5)
+    assert sub._destruct() is None
+
+
+def test_a_constant_sub_matrix_cannot_be_written():
+    matrix = ROOT.TMatrixD(3, 3)
+    matrix[0][0] = 3.5
+    constant = ROOT.TMatrixTSub_const(matrix, 0, 1, 0, 1)
+    constant[0, 0] = 99.0
+    assert matrix[0][0] == pytest.approx(3.5)
+
+
+def test_a_sparse_matrix_keeps_only_what_is_not_zero():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[0, 0] = 1.0
+    sparse[1, 2] = 2.0
+    sparse[0, 0] = 0.0
+    assert sparse.NonZeros() == 1
+    assert sparse(1, 2) == pytest.approx(2)
+    assert sparse(2, 2) == 0
+    assert sparse.GetNoElements() == 9
+    sparse.Print()
+    assert sparse._destruct() is None
+
+
+def test_a_sparse_matrix_counts_its_shape_and_its_indices():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[1, 2] = 2.0
+    assert (sparse.GetNrows(), sparse.GetNcols()) == (3, 3)
+    assert (sparse.GetRowLwb(), sparse.GetColLwb()) == (0, 0)
+    assert sparse.GetRowIndexArray() == [1]
+    assert sparse.GetColIndexArray() == [2]
+    assert sparse.Sum() == pytest.approx(2)
+
+
+def test_a_sparse_matrix_rewrites_its_entries():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[0, 0] = -2.0
+    assert sparse.Abs().Sum() == pytest.approx(2)
+    assert sparse.Sqr().Sum() == pytest.approx(4)
+    assert sparse.Sqrt().Sum() == pytest.approx(2)
+    assert sparse.Apply(lambda value: value * 10).Sum() == pytest.approx(20)
+
+
+def _sparse_and_dense():
+    """A two by two sparse matrix with two entries, and the diagonal dense one it multiplies."""
+    sparse = ROOT.TMatrixTSparse(2, 2)
+    sparse[0, 0] = 1.0
+    sparse[0, 1] = 2.0
+    other = ROOT.TMatrixD(2, 2)
+    other[0][0] = 3.0
+    other[1][1] = 4.0
+    return sparse, other
+
+
+def test_a_sparse_matrix_multiplies_and_transposes():
+    sparse, other = _sparse_and_dense()
+    assert sparse.Mult(other)(0, 1) == pytest.approx(8)
+    assert sparse.T()(1, 0) == pytest.approx(2)
+    assert sparse.Transpose()(1, 0) == pytest.approx(2)
+
+
+def test_a_sparse_matrix_takes_a_shape_and_a_copy():
+    sparse, other = _sparse_and_dense()
+    assert sparse.Use(4, 4).GetNrows() == 4
+    assert sparse.SetSparseIndex(5, 5).GetNcols() == 5
+    assert sparse.SetSparseIndexAB(ROOT.TMatrixD(2, 2), other).GetNrows() == 2
+    assert ROOT.TMatrixTSparse(sparse).NonZeros() == sparse.NonZeros()
+    assert ROOT.TMatrixTSparse(2, 2).SetSparseIndex().GetNrows() == 2
+
+
+def test_a_sparse_matrix_is_copied_and_cleared():
+    sparse = ROOT.TMatrixTSparse(2, 2)
+    sparse[0, 0] = 1.0
+    assert sparse.SetRowIndexArray([0]) is sparse
+    assert sparse.SetColIndexArray([1]) is sparse
+    copy = ROOT.TMatrixTSparse(2, 2)
+    copy._assign(sparse)
+    assert copy.NonZeros() == sparse.NonZeros()
+    assert sparse.Clear().NonZeros() == 0
+    assert sparse.Zero().NonZeros() == 0
+
+
+def test_a_sparse_row_is_a_view_that_writes_through():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[0, 1] = 2.0
+    row = ROOT.TMatrixTSparseRow(sparse, 0)
+    assert row.GetMatrix() is sparse
+    assert row.GetRowIndex() == 0
+    assert row.GetNindex() == 3
+    assert list(row.GetDataPtr()) == [0, 2, 0]
+    assert row.GetColPtr() == [0, 1, 2]
+    assert row[1] == pytest.approx(2)
+    row[1] = 5.0
+    assert sparse(0, 1) == pytest.approx(5)
+    row._assign([1.0, 1.0, 1.0])
+    assert sparse(0, 0) == pytest.approx(1)
+    assert row._destruct() is None
+
+
+def test_a_constant_sparse_row_cannot_be_written():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[0, 0] = 1.0
+    constant = ROOT.TMatrixTSparseRow_const(sparse, 0)
+    constant[0] = 99.0
+    assert sparse(0, 0) == pytest.approx(1)
+
+
+def test_a_sparse_diagonal_is_a_view_that_writes_through():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    diagonal = ROOT.TMatrixTSparseDiag(sparse)
+    sparse[0, 0] = 3.0
+    assert diagonal.GetNdiags() == 3
+    assert diagonal.GetMatrix() is sparse
+    assert list(diagonal.GetDataPtr()) == [3, 0, 0]
+    diagonal[1] = 4.0
+    assert sparse(1, 1) == pytest.approx(4)
+    diagonal._assign([7.0, 8.0, 9.0])
+    assert sparse(2, 2) == pytest.approx(9)
+    assert diagonal[2] == pytest.approx(9)
+    assert diagonal._destruct() is None
+    fixed = ROOT.TMatrixTSparseDiag(sparse, 2)
+    assert fixed.GetNdiags() == 2
+    constant_diagonal = ROOT.TMatrixTSparseDiag_const(sparse)
+    constant_diagonal[0] = 99.0
+    assert sparse(0, 0) == pytest.approx(7)
+
+
+def test_a_sparse_row_and_diagonal_scale_in_place():
+    sparse = ROOT.TMatrixTSparse(3, 3)
+    sparse[0, 0] = 1.0
+    row = ROOT.TMatrixTSparseRow(sparse, 0)
+    row *= 2
+    assert sparse(0, 0) == pytest.approx(2)
+    row += 1
+    assert sparse(0, 0) == pytest.approx(3)
+    diagonal = ROOT.TMatrixTSparseDiag(sparse)
+    diagonal *= 2
+    assert sparse(0, 0) == pytest.approx(6)
+    diagonal += 1
+    assert sparse(0, 0) == pytest.approx(7)
+
+
+def test_the_eigen_solvers_give_lapacks_numbers():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[0][1], matrix[1][0], matrix[1][1] = 2.0, 0.0, 0.0, 3.0
+    eigen = ROOT.TMatrixDEigen(matrix)
+    assert sorted(eigen.GetEigenValuesRe()) == pytest.approx([2, 3])
+    assert list(eigen.GetEigenValuesIm()) == pytest.approx([0, 0])
+    assert eigen.GetEigenVectors().shape == (2, 2)
+    assert eigen.GetEigenValues().shape == (2,)
+    symmetric = ROOT.TMatrixDSymEigen(matrix)
+    assert sorted(symmetric.GetEigenValuesRe()) == pytest.approx([2, 3])
+    assert symmetric.GetEigenVectors().shape == (2, 2)
+    other = ROOT.TMatrixDEigen()
+    other._assign(eigen)
+    assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])
+    assert eigen._destruct() is None
+
+
+def test_a_decomposition_reports_its_condition_and_its_determinant():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[1][1] = 2.0, 4.0
+    base = ROOT.TDecompBase(matrix)
+    assert base.Decompose() is True
+    assert base.GetCondition() == pytest.approx(2)
+    assert base.GetDet1() == pytest.approx(8)
+    assert base.GetDet2() == 0
+    assert base.Condition() == pytest.approx(2)
+    assert base.GetTol() == pytest.approx(2.2e-16)
+    base.SetTol(1e-9)
+    assert base.GetTol() == pytest.approx(1e-9)
+
+
+def test_the_sparse_decomposition_counts_its_entries_and_keeps_its_verbosity():
+    sparse = ROOT.TMatrixTSparse(2, 2)
+    sparse[0, 0] = 2.0
+    sparse[1, 1] = 4.0
+    decomposition = ROOT.TDecompSparse(sparse)
+    assert decomposition.NonZeros() == 2
+    assert decomposition.GetVerbose() is False
+    decomposition.SetVerbose()
+    assert decomposition.GetVerbose() is True
+    decomposition.SetVerbose(False)
+    assert decomposition.GetVerbose() is False
+    decomposition.SetMatrix(ROOT.TMatrixD(2, 2))
+    assert decomposition.NonZeros() == 0
+
+
+def test_an_empty_sparse_decomposition_has_nothing_in_it():
+    empty = ROOT.TDecompSparse()
+    assert empty.NonZeros() == 0
+
+
+def test_every_template_name_is_the_class_that_answers_it():
+    for name in ("TMatrixTBase", "TMatrixTFlat", "TMatrixTFlat_const", "TMatrixTSub",
+                 "TMatrixTSub_const", "TMatrixTSparse", "TMatrixTSparseRow",
+                 "TMatrixTSparseRow_const", "TMatrixTSparseDiag", "TMatrixTSparseDiag_const",
+                 "TMatrixDEigen", "TMatrixDSymEigen", "TDecompBase", "TDecompSparse",
+                 "TMatrixTLazy", "TMatrixTSymLazy", "THaarMatrixT", "THilbertMatrixT",
+                 "THilbertMatrixTSym", "TMatrixTRow", "TMatrixTRow_const",
+                 "TMatrixTColumn", "TMatrixTColumn_const", "TMatrixTDiag",
+                 "TMatrixTDiag_const"):  # fmt: skip
+        made = getattr(ROOT, name)
+        assert made["double"] is made
