@@ -1,5 +1,8 @@
 """Reading ROOT files, in Python, over the same connection as everything else.
 
+This project spells it "maths", never "math": :mod:`xrdroot.maths` is its arithmetic,
+``xrdroot.math`` only a shim for ROOT's spelling.
+
     >>> import xrdroot
     >>> with xrdroot.open_root("root://eos.example.org//store/events.root") as f:  # doctest: +SKIP
     ...     tree = f["Events"]
