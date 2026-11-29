@@ -144,3 +144,17 @@ def test_a_chain_built_from_an_open_file_names_where_that_file_came_from() -> No
     with open_root(str(DATA / "chain.1.root")) as given:
         joined = Chain("tree", [given])
         assert joined._links[0].portable() == str(DATA / "chain.1.root")
+
+
+def test_a_tree_s_root_record_weighs_it_without_writing_it_again() -> None:
+    """``root_record`` streams the tree into a **measuring** buffer - what ``TTree::Print`` counts -
+    and answers the record's unpacked and compressed lengths, opening nothing and writing no key."""
+    data = io.BytesIO()
+    with create(data) as out:
+        tree = out.tree("events", {"x": int, "y": float})
+        tree.fill(x=1, y=0.5)
+        tree.fill(x=2, y=1.5)
+        unpacked, packed = tree.root_record()
+    assert unpacked > packed > 0
+    with open_root(io.BytesIO(data.getvalue())) as back:
+        assert back["events"].num_entries == 2
