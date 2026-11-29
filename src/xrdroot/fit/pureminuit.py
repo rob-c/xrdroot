@@ -151,6 +151,7 @@ class Minuit:
         self.print_level = 0
         self.precision: float | None = None
         self._state: Any = self._engine.MnUserParameterState(self._params)
+        self._cov: np.ndarray[Any, Any] | None = None
         self._fmin2: Any = None
         self._nfcn = 0
         self._valid = False
@@ -271,22 +272,61 @@ class Minuit:
     def hesse(self) -> Minuit:
         """The covariance from the Hessian at the current point.
 
-        The differentiation starts from a state built afresh, with the steps the caller gave,
-        so running HESSE twice gives the same matrix: a HESSE that differentiated with the
-        errors of the previous one would shrink the covariance by the ratio of the steps.
+        The Hessian is taken here, with a five-point rule on the diagonal and four points
+        off it, rather than through the engine's ``MnHesse``: that one differentiates with
+        each parameter's error as its step, so a second HESSE compounds the first, and in a
+        flat direction the difference of two large numbers cancels (a Gaussian's width came
+        back as 0.0048 where ROOT gives 1.1). The step is a thousandth of the parameter,
+        which is small enough to be a derivative and large enough not to cancel. Fixed
+        parameters keep a zero row and column, as Minuit2 leaves them.
         """
-        fresh = self._engine.MnUserParameters()
-        for parameter in self._params.Params():
-            fresh.Add(parameter.name, parameter.value, self._steps[parameter.name])
-            if parameter.IsLimited():
-                fresh.SetLimits(parameter.name, parameter.LowerLimit(), parameter.UpperLimit())
-            if parameter.IsFixed():
-                fresh.Fix(parameter.name)
-        self._state = self._engine.MnHesse(
-            self._fcn, self._engine.MnUserParameterState(fresh), self.tol
-        )()
-        self._adopt(self._state)
+        values = self.values
+        free = [index for index, fixed in enumerate(self.fixed) if not fixed]
+        covariance = np.zeros((len(values), len(values)))
+        if free:
+            hessian = self._hessian(values)[np.ix_(free, free)]
+            covariance[np.ix_(free, free)] = 2.0 * _inverted(hessian)
+        self._cov, self._state = covariance, self._engine.MnUserParameterState(self._params)
+        for index, label in enumerate(self._names):
+            self._params.SetError(label, max(math.sqrt(abs(covariance[index][index])), 1e-12))
         return self
+
+    def _hessian(self, values: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        """Second derivatives of the function at ``values``, by finite differences."""
+        size = len(values)
+        made = np.zeros((size, size))
+        for row in range(size):
+            step = max(1e-3, 1e-3 * abs(values[row]))
+            made[row][row] = self._curvature(values, row, step)
+            for column in range(row + 1, size):
+                other = max(1e-3, 1e-3 * abs(values[column]))
+                made[row][column] = made[column][row] = self._mixed(values, row, column, step, other)
+        return made
+
+    def _curvature(self, values: np.ndarray[Any, Any], row: int, step: float) -> float:
+        """``f''`` from five equally spaced points, which cancels to fourth order."""
+        raised, lowered = values.copy(), values.copy()
+        raised[row] += step
+        lowered[row] -= step
+        twice_up, twice_down = values.copy(), values.copy()
+        twice_up[row] += 2 * step
+        twice_down[row] -= 2 * step
+        centre = self._fcn(values)
+        return float(
+            (-self._fcn(twice_up) + 16 * self._fcn(raised) - 30 * centre
+             + 16 * self._fcn(lowered) - self._fcn(twice_down)) / (12 * step * step)
+        )  # fmt: skip
+
+    def _mixed(self, values: np.ndarray[Any, Any], row: int, column: int, step: float,
+               other: float) -> float:  # fmt: skip
+        """``d^2f/dx dy`` from the four corners of a rectangle."""
+        corners = []
+        for first, second in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            moved = values.copy()
+            moved[row] += first * step
+            moved[column] += second * other
+            corners.append(self._fcn(moved))
+        return float((corners[0] - corners[1] - corners[2] + corners[3]) / (4 * step * other))
 
     def minos(self, name: str | None = None, ncall: int | None = None) -> Minuit:
         """MINOS for one parameter, or for every free one."""
@@ -335,14 +375,9 @@ class Minuit:
     @property
     def covariance(self) -> np.ndarray[Any, Any] | None:
         """The covariance at the minimum, scaled by ``errordef``; ``None`` before one exists."""
-        raw = self._state.Covariance()
-        size = len(self._names)
-        found = np.asarray(
-            [[raw(row, column) for column in range(size)] for row in range(size)], dtype=np.float64
-        )
-        if not found.any():
+        if self._cov is None:
             return None
-        return found * self._up
+        return self._cov * self._up
 
     @property
     def merrors(self) -> dict[str, Merror]:
@@ -352,9 +387,7 @@ class Minuit:
     @property
     def fmin(self) -> _FMin:
         """The flags the minimiser's status is read from."""
-        raw = self._state.Covariance()
-        size = len(self._names)
-        has = any(raw(row, column) != 0.0 for row in range(size) for column in range(size))
+        has = self._cov is not None and bool(self._cov.any())
         edm = 0.0 if self._fmin2 is None else float(self._fmin2.Edm())
         return _FMin(
             _src=self._state,
@@ -370,6 +403,14 @@ class Minuit:
             ncalls=self._nfcn,
             niterations=0 if self._fmin2 is None else int(self._fmin2.NIterations()),
         )
+
+
+def _inverted(matrix: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """``matrix`` inverted, or its pseudo-inverse when it is singular (a flat direction)."""
+    try:
+        return np.linalg.inv(matrix)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(matrix)
 
 
 def _engine() -> Any:
