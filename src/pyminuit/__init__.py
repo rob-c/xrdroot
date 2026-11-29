@@ -1,0 +1,300 @@
+"""``pyminuit``: Minuit in Python, with no compiled extension and no ROOT.
+
+Two things live here and they are two generations of the same program.
+
+:mod:`pyminuit.minuit1` is **Minuit 1** - the Fortran-derived program CERN's ``TMinuit``
+is - written out with its own commands and its own warts: the parameter transformations
+``SET LIMITS`` implies, ``MIGRAD``'s variable metric and line search, ``SIMPLEX``,
+``HESSE``, ``MINOS``, ``SCAN``, ``CONTOURS``, and the ``SET ERR``/``SET STR`` words that
+change them. It is pinned against ROOT's ``TMinuit``, which is the oracle for it.
+
+``Minuit`` is the **``iminuit``-compatible** minimiser - ``Minuit(fcn, values)``,
+``.migrad()``, ``.minos()``, ``.values``/``.errors``/``.fval`` - run by
+:mod:`pyminuit2`, Minuit2's algorithms in Python. It is what replaced the ``iminuit``
+wheel in this project: the same surface, no compiled dependency.
+
+The C++ never runs here. ``src/pyminuit2/oracle`` and ROOT's own ``TMinuit`` are
+*oracles*: their answers are recorded as fixtures and compared, and nothing links them.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from . import core
+from .minuit1 import TMinuit
+
+__all__ = ["Minuit", "MinosError", "TMinuit", "Minuit1", "core", "migrad"]
+__version__ = "1.0.0"
+
+#: Minuit 1 itself, under the name this package gives the first generation.
+Minuit1 = TMinuit
+
+
+class MinosError:
+    """``Minuit.merrors[name]``: one parameter's MINOS interval, as ``iminuit`` reports it."""
+
+    def __init__(self, number: int, name: str, lower: float, upper: float, minimum: float,
+                 is_valid: bool = True) -> None:  # fmt: skip
+        self.number, self.name = int(number), str(name)
+        self.lower, self.upper = float(lower), float(upper)
+        self.min = float(minimum)
+        self.is_valid = bool(is_valid)
+
+    def __repr__(self) -> str:
+        return f"MinosError({self.name}: {self.min:+.6g} {self.lower:+.6g} {self.upper:+.6g})"
+
+
+class _Flags:
+    """``Minuit.fmin``: the checks ``Minuit2Minimizer::ExamineMinimum`` reads, as fields."""
+
+    def __init__(self, found: Any = None) -> None:
+        self._found = found
+        self.is_valid = bool(getattr(found, "is_valid", False))
+        self.edm = float(getattr(found, "edm", 0.0))
+        self.fval = float(getattr(found, "fval", 0.0))
+        self.has_posdef_covar = bool(getattr(found, "has_posdef_covar", False))
+        self.has_made_posdef_covar = bool(getattr(found, "has_made_posdef_covar", False))
+        self.hesse_failed = bool(getattr(found, "hesse_failed", False))
+        self.is_above_max_edm = bool(getattr(found, "is_above_max_edm", False))
+        self.has_reached_call_limit = bool(getattr(found, "has_reached_call_limit", False))
+
+
+class Minuit:
+    """``Minuit(fcn, values, name=...)``: ``iminuit``'s minimiser, run by ``pyminuit2``.
+
+    ``fcn`` takes the parameter vector as a sequence of floats and answers the function
+    to minimise; ``errordef`` is 1 for a chi-square and 0.5 for a negative log-likelihood.
+    ``migrad()`` minimises, ``hesse()`` builds the covariance at the minimum, ``minos()``
+    profiles each free parameter, and ``values``/``errors``/``covariance``/``fval``/``fmin``
+    read what they found. ``limits`` are ``(low, high)`` pairs (infinite for none) and
+    ``fixed`` a flag per parameter, exactly as ``iminuit`` takes them.
+    """
+
+    def __init__(self, fcn: Any, values: Any = (), name: Any = (), **given: Any) -> None:
+        self._fcn = fcn
+        self._values = [float(each) for each in values]
+        self._names = tuple(name) or tuple(f"x{index}" for index in range(len(self._values)))
+        self._errors = [0.1] * len(self._values)
+        self._limits = [(-float("inf"), float("inf"))] * len(self._values)
+        self._fixed = [False] * len(self._values)
+        self._errordef = float(given.get("errordef", 1.0))
+        self._tol = float(given.get("tol", 0.1))
+        self._strategy = int(given.get("strategy", 1))
+        self._state: Any = None
+        self._found: Any = None
+        self._fmin = _Flags()
+        self._merrors: dict[str, MinosError] = {}
+        self._ncalls = 0
+        self._covariance: list[list[float]] | None = None
+        if len(self._names) != len(self._values):
+            raise ValueError(
+                f"{len(self._names)} names for {len(self._values)} values, which is not one name "
+                "for each parameter"
+            )
+
+    # -- the settings `fit/minuit.py` sets ------------------------------------------
+
+    @property
+    def errordef(self) -> float:
+        return self._errordef
+
+    @errordef.setter
+    def errordef(self, value: float) -> None:
+        self._errordef = float(value)
+
+    @property
+    def tol(self) -> float:
+        return self._tol
+
+    @tol.setter
+    def tol(self, value: float) -> None:
+        self._tol = float(value)
+
+    @property
+    def strategy(self) -> int:
+        return self._strategy
+
+    @strategy.setter
+    def strategy(self, value: int) -> None:
+        self._strategy = int(value)
+
+    @property
+    def values(self) -> list[float]:
+        return list(self._values)
+
+    @values.setter
+    def values(self, given: Any) -> None:
+        self._values = [float(each) for each in given]
+
+    @property
+    def errors(self) -> list[float]:
+        return list(self._errors)
+
+    @errors.setter
+    def errors(self, given: Any) -> None:
+        found = [float(each) for each in given]
+        if len(found) != len(self._values):
+            raise ValueError(f"{len(found)} errors for {len(self._values)} parameters")
+        self._errors = found
+
+    @property
+    def limits(self) -> list[tuple[float, float]]:
+        return list(self._limits)
+
+    @limits.setter
+    def limits(self, given: Any) -> None:
+        found = [(float(low), float(high)) for low, high in given]
+        if len(found) != len(self._values):
+            raise ValueError(f"{len(found)} limits for {len(self._values)} parameters")
+        self._limits = found
+
+    @property
+    def fixed(self) -> list[bool]:
+        return list(self._fixed)
+
+    @fixed.setter
+    def fixed(self, given: Any) -> None:
+        found = [bool(each) for each in given]
+        if len(found) != len(self._values):
+            raise ValueError(f"{len(found)} flags for {len(self._values)} parameters")
+        self._fixed = found
+
+    @property
+    def covariance(self) -> list[list[float]] | None:
+        return self._covariance
+
+    @property
+    def fval(self) -> float:
+        return self._fmin.fval
+
+    @property
+    def fmin(self) -> _Flags:
+        return self._fmin
+
+    @property
+    def valid(self) -> bool:
+        return self._fmin.is_valid
+
+    @property
+    def nfcn(self) -> int:
+        return self._ncalls
+
+    @property
+    def merrors(self) -> dict[str, MinosError]:
+        return dict(self._merrors)
+
+    @property
+    def parameters(self) -> list[str]:
+        return list(self._names)
+
+    # -- the minimisation itself ----------------------------------------------------
+
+    def _parameters(self) -> Any:
+        """The state built from the settings, which is what ``pyminuit2`` minimises."""
+        parameters = core.MnUserParameters()
+        for index, name in enumerate(self._names):
+            low, high = self._limits[index]
+            if low > high:
+                raise ValueError(f"the limits of {name} are ({low}, {high}), low above high")
+            parameters.Add(name, self._values[index], self._errors[index])
+            if low < high:
+                parameters.SetLimits(name, low, high)
+            if self._fixed[index]:
+                parameters.Fix(name)
+        return parameters
+
+    def migrad(self, ncall: Any = None, iterate: Any = 1, use_simplex: bool = False) -> Any:
+        """``migrad()``: MIGRAD from the current values; ``iterate`` times, as Minuit2's ``M``."""
+        limit = 0 if ncall is None else int(ncall)
+        found = None
+        for _ in range(max(1, int(iterate))):
+            made = core.MnMigrad(self._fcn, core.MnUserParameterState(self._parameters()),
+                                 core.MnStrategy(self._strategy))  # fmt: skip
+            found = made(limit, self._tol)
+            self._absorb(found)
+            if use_simplex and not found.is_valid:
+                made_simplex = core.MnSimplex(self._fcn, found.state,
+                                              core.MnStrategy(self._strategy))  # fmt: skip
+                found = made_simplex(limit, self._tol)
+                self._absorb(found)
+        self._found = found
+        return found
+
+    def simplex(self, ncall: Any = None) -> Any:
+        """``simplex()``: the minimisation by Nelder and Mead's simplex."""
+        made = core.MnSimplex(self._fcn, core.MnUserParameterState(self._parameters()),
+                              core.MnStrategy(self._strategy))  # fmt: skip
+        self._absorb(made(0 if ncall is None else int(ncall), self._tol))
+        return self._found
+
+    def scan(self, ncall: Any = None) -> Any:
+        """``scan()``: each parameter stepped, keeping the lowest point."""
+        made = core.MnScan(self._fcn, core.MnUserParameterState(self._parameters()),
+                           core.MnStrategy(self._strategy))  # fmt: skip
+        self._absorb(made(0 if ncall is None else int(ncall), self._tol))
+        return self._found
+
+    def hesse(self) -> Any:
+        """``hesse()``: the covariance from the Hessian at the current point."""
+        if self._found is None:
+            self.migrad()
+        state = core.MnHesse(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+                             self._tol)(0)  # fmt: skip
+        self._found.state = state
+        self._absorb(self._found)
+        return state
+
+    def minos(self, *names: Any, ncall: Any = None) -> dict[str, MinosError]:
+        """``minos()``: MINOS's interval for every free parameter, for those it finds one."""
+        if self._found is None:
+            self.migrad()
+        looking = [str(each) for each in names] or [
+            name for name, fixed in zip(self._names, self._fixed, strict=True) if not fixed]
+        made = core.MnMinos(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+                            self._tol)  # fmt: skip
+        self._merrors = {}
+        for index, name in enumerate(self._names):
+            if name not in looking:
+                continue
+            record = made(index, 0 if ncall is None else int(ncall), self._tol)
+            self._merrors[name] = MinosError(record.number, name, record.lower, record.upper,
+                                             record.minimum, record.is_valid)  # fmt: skip
+        return dict(self._merrors)
+
+    def mncontour(self, x: Any, y: Any, npoints: Any = 20, *rest: Any) -> list[Any]:
+        """``mncontour(x, y, npoints)``: the contour round the minimum in two parameters."""
+        if self._found is None:
+            self.migrad()
+        made = core.MnContours(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+                               self._tol)  # fmt: skip
+        _first, _second, points = made(int(x), int(y), int(npoints))
+        return list(points)
+
+    def _absorb(self, found: Any) -> None:
+        """Take the minimisation's answer as this object's state."""
+        self._found = found
+        self._fmin = _Flags(found)
+        state = getattr(found, "state", None)
+        if getattr(state, "_parameters", None) is not None:
+            self._values = [float(state._parameters.Value(name)) for name in self._names]
+            self._errors = [float(state._parameters.Params()[at].error)
+                            for at in range(len(self._names))]  # fmt: skip
+        self._covariance = _covariance_of(state)
+        self._ncalls = int(getattr(found, "ncalls", self._ncalls))
+
+
+def _covariance_of(state: Any) -> list[list[float]] | None:
+    """A state's covariance as rows, or nothing where it has none."""
+    held = state.Covariance() if state is not None and hasattr(state, "Covariance") else None
+    size = held.Nrow() if hasattr(held, "Nrow") else 0
+    if not size:
+        return None
+    return [[float(held(row, column)) for column in range(size)] for row in range(size)]
+
+
+def migrad(fcn: Any, values: Any, **given: Any) -> Any:
+    """``migrad(fcn, values)``: a one-call ``Minuit`` that minimises from ``values``."""
+    made = Minuit(fcn, values, **given)
+    made.migrad()
+    return made

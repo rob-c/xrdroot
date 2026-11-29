@@ -1,6 +1,6 @@
 {
   "what": "upstream Minuit2 compiled standalone (no ROOT), strategy 2, its own default EDM goal",
-  "recorded_with": "src/iminuit2/oracle/build.sh; ./minuit2-oracle PROBLEM",
+  "recorded_with": "src/pyminuit2/oracle/build.sh; ./minuit2-oracle PROBLEM",
   "line": {"valid": true, "fval": 0.10700000000000019, "edm": 8.99e-17,
            "params": [1.0399999932347264, 1.9900000029272293],
            "errors": [0.77459666916618519, 0.31622776597918356],

@@ -1,4 +1,4 @@
-"""``iminuit2``: Minuit2's own C++ API in Python, with no ROOT and nothing compiled at runtime.
+"""``pyminuit2``: Minuit2's own C++ API in Python, with no ROOT and nothing compiled at runtime.
 
 The names are Minuit2's - ``MnUserParameters``, ``MnMigrad``, ``MnHesse``, ``MnMinos``,
 ``MnScan``, ``MnSimplex``, ``FunctionMinimum`` - and the algorithm is Minuit's: a
@@ -8,8 +8,8 @@ fits a parabola to the function along the step and jumps to its minimum, and Min
 ``2 * up`` times the inverse Hessian, and ``MnMinos`` the profile interval either side.
 
 Every number here is checked against CERN ROOT's own Minuit2: the fixtures in
-``tests/test_iminuit2_oracle.py`` are ROOT's answers for the same problems, recorded in
-``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
+``tests/test_pyminuit2_oracle.py`` are ROOT's answers for the same problems, recorded in
+``docs/architecture/pyminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
 """
 
 from __future__ import annotations

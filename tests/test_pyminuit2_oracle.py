@@ -1,11 +1,11 @@
-"""``iminuit2`` against CERN ROOT's own Minuit2.
+"""``pyminuit2`` against CERN ROOT's own Minuit2.
 
 Every number in ``ORACLE`` was printed by ROOT 6.40.04 (``~/.local/root-oracle``) fitting the
 same points with a ``TF1`` through ``TGraph.Fit``, which is Minuit2 with ROOT's default
 settings - ``MinimizerOptions.SetDefaultTolerance(1e-16)``, ``SetDefaultStrategy(2)`` and *two*
 ``Fit`` passes, the second starting from the first answer, which is how Minuit2 is driven to its
 own fixed point - so that both sides converge to the same minimum; the command is in
-``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
+``docs/architecture/pyminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
 ROOT scales ``GetParError`` by ``sqrt(chi2/ndf)``; Minuit2's own covariance - which
 ``MnHesse`` gives - is the un-scaled one, so both are checked.
 """
@@ -16,7 +16,7 @@ import math
 
 import pytest
 
-import iminuit2 as m2
+import pyminuit2 as m2
 
 LINE = [(0.0, 1.1), (1.0, 2.9), (2.0, 5.2), (3.0, 6.8), (4.0, 9.1)]
 CURVED = [(0.0, 2.0), (1.0, 1.35), (2.0, 0.92), (3.0, 0.62), (4.0, 0.42)]
@@ -221,7 +221,7 @@ def test_the_contour_is_the_covariance_ellipse_at_one_up():
 
 
 def test_the_standalone_minuit2_agrees_on_the_line_and_rosenbrock():
-    """The second verifier: upstream Minuit2 built with no ROOT at all (src/iminuit2/oracle).
+    """The second verifier: upstream Minuit2 built with no ROOT at all (src/pyminuit2/oracle).
 
     Its fixtures are `minuit2-standalone.json`, recorded by `oracle/build.sh` and
     `./minuit2-oracle PROBLEM`. The line agrees to the last digits; Rosenbrock is compared at

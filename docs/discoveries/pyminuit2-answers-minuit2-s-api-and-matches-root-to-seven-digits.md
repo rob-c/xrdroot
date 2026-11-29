@@ -1,14 +1,14 @@
 ---
-title: "iminuit2 answers Minuit2's API, and matches ROOT to seven digits"
+title: "pyminuit2 answers Minuit2's API, and matches ROOT to seven digits"
 kind: "discovery"
-summary: "iminuit2 answers MnMigrad/MnHesse/MnMinos/MnSimplex/MnScan in pure Python and matches ROOT's Minuit2 to 7e-11 on a line fit; the oracle recipe is recorded."
-tags: [minuit2, iminuit2, oracle, bfgs, minos, hessian]
+summary: "pyminuit2 answers MnMigrad/MnHesse/MnMinos/MnSimplex/MnScan in pure Python and matches ROOT's Minuit2 to 7e-11 on a line fit; the oracle recipe is recorded."
+tags: [minuit2, pyminuit2, oracle, bfgs, minos, hessian]
 created: "2026-11-29T17:47:50.319Z"
 updated: "2026-11-29T17:47:50.319Z"
 ---
-`src/iminuit2/` now answers Minuit2's C++ API in pure Python and is checked against CERN ROOT's own Minuit2: `MnUserParameters`, `MnUserParameterState`, `MnUserCovariance`, `MinuitParameter`, `MnStrategy`, `FunctionMinimum`, `MnMigrad` (BFGS with a parabolic line search and Minuit's EDM), `MnSimplex`, `MnScan`, `MnHesse` and `MnMinos`. Nine tests in `tests/test_iminuit2_oracle.py` compare it with numbers ROOT 6.40.04 printed, and all pass.
+`src/pyminuit2/` now answers Minuit2's C++ API in pure Python and is checked against CERN ROOT's own Minuit2: `MnUserParameters`, `MnUserParameterState`, `MnUserCovariance`, `MinuitParameter`, `MnStrategy`, `FunctionMinimum`, `MnMigrad` (BFGS with a parabolic line search and Minuit's EDM), `MnSimplex`, `MnScan`, `MnHesse` and `MnMinos`. Nine tests in `tests/test_pyminuit2_oracle.py` compare it with numbers ROOT 6.40.04 printed, and all pass.
 
-| problem | ROOT Minuit2 | iminuit2 | agreement |
+| problem | ROOT Minuit2 | pyminuit2 | agreement |
 |---|---|---|---|
 | line `[0]+[1]x`, 5 points | a 1.0399999999995875, b 1.9899999999998057 | a 1.03999999992985, b 1.9899999998088713 | 7e-11 |
 | line covariance (unscaled) | √0.6, √0.1 | 0.7745966647, 0.3162277646 | 1e-8 |
@@ -22,20 +22,20 @@ flowchart LR
   migrad["MnMigrad: BFGS + parabolic line search<br/>EDM = g B g / 2"] --> min["FunctionMinimum"]
   hesse["MnHesse: 2·up·H⁻¹"] --> cov["MnUserCovariance"]
   minos["MnMinos: profile, parameter fixed"] --> interval["(par ± err, up)"]
-  oracle["ROOT 6.40.04 TF1 fits<br/>recorded in this doc"] -.->|tests/test_iminuit2_oracle.py| min
+  oracle["ROOT 6.40.04 TF1 fits<br/>recorded in this doc"] -.->|tests/test_pyminuit2_oracle.py| min
 ```
 
 ## Recording the oracle again
 
 ```bash
-cat > ~/.cache/iminuit2_oracle.py <<'PY'
+cat > ~/.cache/pyminuit2_oracle.py <<'PY'
 import array, ROOT
 xs = array.array("d", [0.0, 1, 2, 3, 4]); ys = array.array("d", [1.1, 2.9, 5.2, 6.8, 9.1])
 g = ROOT.TGraph(5, xs, ys); f = ROOT.TF1("f", "[0]+[1]*x", 0, 4)
 f.SetParameter(0, 0); f.SetParameter(1, 0); g.Fit(f, "Q0N")
 print([f.GetParameter(i) for i in range(2)], [f.GetParError(i) for i in range(2)], f.GetChisquare(), f.GetNDF())
 PY
-~/.local/root-oracle/bin/python ~/.cache/iminuit2_oracle.py
+~/.local/root-oracle/bin/python ~/.cache/pyminuit2_oracle.py
 ```
 
 ## Two things a reader must know

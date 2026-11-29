@@ -2,7 +2,7 @@
 title: "A fit oracle must be recorded at a tolerance both sides can reach"
 kind: "gotcha"
 summary: "ROOT's TF1 stops at EDM 0.1, so a converged implementation looks 5e-2 wrong against it; record with SetDefaultTolerance(1e-12)+SetDefaultStrategy(2) and the gap drops to 1e-9."
-tags: [minuit2, iminuit2, oracle, tolerance, differential-testing, bfgs]
+tags: [minuit2, pyminuit2, oracle, tolerance, differential-testing, bfgs]
 created: "2026-11-29T18:11:58.309Z"
 updated: "2026-11-29T18:11:58.309Z"
 ---
@@ -19,7 +19,7 @@ ROOT TF1 at default settings        ROOT TF1 at tolerance 1e-12
 ```
 
 ```bash
-# ~/.cache/iminuit2_oracle_tight.py - record the oracle at 1e-12, strategy 2
+# ~/.cache/pyminuit2_oracle_tight.py - record the oracle at 1e-12, strategy 2
 import array, ROOT
 ROOT.Math.MinimizerOptions.SetDefaultTolerance(1e-12)
 ROOT.Math.MinimizerOptions.SetDefaultStrategy(2)
