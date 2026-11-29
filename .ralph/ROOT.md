@@ -8047,6 +8047,13 @@ split), an unused import, and two uncovered lines - one of which was **dead code
 `complex<...>` the factory has just spelled) and the other a `vector<string>` key nothing wrote, now pinned
 against ROOT's bytes.
 
+**CI green, all eight jobs** - run `46282332322` completed `success` on `0ffbfcf0`: `docs` (28 s),
+`distribution` (29 s), `lint` (1 m 54 s: ruff, mypy `--strict`, maintainability to zero) and the six `test`
+jobs (3.10 7 m 55 s, 3.11 6 m 15 s, 3.12 7 m 14 s, 3.13 7 m 37 s, macos 3.12 8 m 46 s). The 3.10-3.13 jobs
+resolve **NumPy 2**, so the round's `_np.asarray`/slice work is proved where the local venv's 1.26 cannot see
+it (`W0-291`). This is the first green run since `b7070b00`: the seven between it and here were all
+*cancelled* by the concurrency group, never red.
+
 **Recorded for the next round**: `W0-293` (the template substitution, worth more than its two tests if it
 generalises), `W0-255` and `W0-292` re-priced **off** the key - both now wait on `W0-271` or on a `TH1F`
 item, and `W0-271`'s remaining step is unchanged: a branch of a container of a declared class, which
