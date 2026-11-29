@@ -20,6 +20,7 @@ import sys
 from typing import Any, ClassVar
 from weakref import WeakKeyDictionary
 
+from ...cppstd import typenames
 from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
@@ -28,7 +29,7 @@ from .messages import message
 from .objects import TNamed, TObject
 
 #: How ROOT shortens a type name - ``TClassEdit::ShortType`` - which is what a class is
-#: called by, since ``TClass::GetClass`` is asked for a name in any of its spellings.
+#: named by once :func:`_known_as` has normalised it as ROOT registers one.
 short_type = TClassEdit.ShortType
 
 __all__ = [
@@ -391,9 +392,14 @@ def _lost(mine: Layout, on_file: Layout) -> list[Element]:
 
 
 def _known_as(name: str) -> str:
-    """The name a class is known by: the type shortened, without ``std::``, as ROOT keeps the
-    one name for a class whatever spelling it was asked for with."""
-    return short_type(name).replace("std::", "").strip()
+    """The name a class is known by: the type normalised, without ``std::``, as ROOT keeps the
+    one name for a class whatever spelling it was asked for with.
+
+    ``TClassEdit::GetNormalizedName`` is the function ROOT registers a class under, and it is
+    what ``TClass::GetClass`` answers with - including a type's own ``const`` in front, so a
+    ``vector<Data<int const> >`` is asked for and answered as ``vector<Data<const int> >``.
+    """
+    return typenames.normalize_name(name).replace("std::", "").strip()
 
 
 def forget_dictionaries() -> None:

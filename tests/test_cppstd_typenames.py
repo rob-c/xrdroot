@@ -108,3 +108,61 @@ def test_the_interpreter_echoes_a_type_name_it_is_asked_about() -> None:
     assert cell.value == "vector<int>"
     assert ROOT.gInterpreter.GetInterpreterTypeName("list<string>", 1) == "list<string>"
     assert ROOT.gInterpreter.GetMapfile() is None
+
+
+#: ``TClassEdit::GetNormalizedName``'s answers, read off the 6.40 oracle with
+#: ``ROOT.TClassEdit.GetNormalizedName(ROOT.std.string(), name)``.
+NORMALISED = [
+    ("vector<Data<int const> >", "vector<Data<const int> >"),
+    ("vector<Data<const int> >", "vector<Data<const int> >"),
+    ("Data<int const>", "Data<const int>"),
+    ("int const", "const int"),
+    ("const int", "const int"),
+    ("unsigned int const", "const unsigned int"),
+    ("int* const", "int*const"),
+    ("const char*", "const char*"),
+    ("vector<int> const", "const vector<int>"),
+    ("vector<const Data<int> >", "vector<const Data<int> >"),
+    ("pair<const string,Data<int> >", "pair<const string,Data<int> >"),
+    ("vector<pair<int,double> >", "vector<pair<int,double> >"),
+    ("map<int const,double>", "map<const int,double>"),
+]
+
+
+def test_a_types_own_const_moves_to_the_front_as_root_registers_it() -> None:
+    """``GetNormalizedName`` is the function ``TClass::GetClass`` answers with, and the one thing
+    it does that ``ShortType`` does not is put the type's **own** ``const`` in front - so a class
+    asked for as ``vector<Data<int const> >`` is called ``vector<Data<const int> >``, which is
+    what ``roottest/root/io/tclass/InterpActualClass`` compares. A constant *pointer*
+    (``int* const``) keeps its ``const`` against the star and ROOT writes it ``int*const``.
+    """
+    for written, expected in NORMALISED:
+        assert typenames.normalize_name(written) == expected, written
+
+
+def test_the_shortening_alone_leaves_the_const_where_it_was_written() -> None:
+    """``ShortType`` reorders nothing - measured on the same oracle, which answers
+    ``vector<Data<int const> >`` unchanged - so the two functions are not one."""
+    assert typenames.short_type("vector<Data<int const> >") == "vector<Data<int const> >"
+    assert typenames.short_type("int const") == "int const"
+
+
+def test_the_normalised_name_is_asked_for_and_handed_back() -> None:
+    """Both forms of the call: ROOT's ``GetNormalizedName(string&, string_view)``, which writes
+    into the ``std::string`` it is given, and the one-name form this kit adds for a caller with
+    no local to write into.
+    """
+    from xrdroot.pyroot.stl import std
+
+    held = std.string()
+    assert ROOT.TClassEdit.GetNormalizedName(held, "vector<Data<int const> >") == (
+        "vector<Data<const int> >")
+    assert str(held) == "vector<Data<const int> >"
+    assert ROOT.TClassEdit.GetNormalizedName("int const") == "const int"
+
+
+def test_a_ta_class_asked_for_with_a_const_argument_is_named_as_root_names_it() -> None:
+    """The class a name is looked up by is the normalised one, so both spellings are one class -
+    and the name is ROOT's, which is what the roottest's own reference prints."""
+    for asked in ("vector<Data<int const>>", "vector<Data<const int> >"):
+        assert ROOT.TClass.GetClass(asked).GetName() == "vector<Data<const int> >"

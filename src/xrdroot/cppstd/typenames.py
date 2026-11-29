@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["TypeName", "parse", "render", "short_type", "name_for_io"]
+__all__ = ["TypeName", "parse", "render", "short_type", "name_for_io", "normalize_name"]
 
 #: The template arguments that are the standard library's own defaults, which a shortened
 #: name leaves out: an allocator, and the character traits of a string.
@@ -146,3 +146,43 @@ def _is_standard(node: TypeName) -> bool:
 def name_for_io(text: str) -> str:
     """``TClassEdit::GetNameForIO(name)``: the name a member of that type is read by."""
     return render(_converted(parse(text), True))
+
+
+def normalize_name(text: str) -> str:
+    """``TClassEdit::GetNormalizedName(name)``: the name ROOT registers a class under.
+
+    Everything ``ShortType`` does, and the one thing it does not: a type's **own** ``const``
+    goes in front of it, at every level of a template. Measured against the 6.40 oracle -
+    ``GetNormalizedName`` writes ``int const`` as ``const int``, ``vector<int> const`` as
+    ``const vector<int>`` and ``vector<Data<int const> >`` as ``vector<Data<const int> >``,
+    while ``int* const`` - a constant *pointer*, not a constant ``int`` - keeps its ``const``
+    where it is and is written ``int*const``. ``ShortType`` itself reorders nothing.
+    """
+    return render(_const_hoisted(_shortened(parse(text), 0)))
+
+
+def _const_hoisted(node: TypeName) -> TypeName:
+    """One node of a name with its own ``const`` in front."""
+    arguments = [_const_hoisted(argument) for argument in node.arguments]
+    if node.arguments:
+        modifiers, outer = _own_const(node.modifiers)
+        return TypeName(("const " if outer else "") + node.name, arguments, modifiers)
+    name, outer = _own_const(node.name)
+    return TypeName(("const " if outer else "") + name, [], node.modifiers)
+
+
+def _own_const(text: str) -> tuple[str, bool]:
+    """``text`` without the ``const`` that belongs to the type itself, and whether it had one.
+
+    ``int const`` gives ``("int", True)``; ``int* const`` gives ``("int*const", False)``, the
+    ``const`` being the pointer's own and ROOT writing it against the star; and a leading
+    ``const`` - ``const int``, ``const char*`` - is the type's already and stays where it is.
+    """
+    words = text.split()
+    if not words or words[-1] != "const":
+        return text, False
+    if len(words) == 1:
+        return "", True
+    if words[-2].endswith(("*", "&")):
+        return " ".join(words[:-1]) + "const", False
+    return " ".join(words[:-1]), True
