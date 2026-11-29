@@ -117,7 +117,7 @@ guess, and a guess about layout is how physics data gets misread.
 
 from __future__ import annotations
 
-__all__ = ["ARRAY_LAYOUTS", "INFOS", "SUBVERSIONS", "WRITER_VERSION"]
+__all__ = ["ARRAY_LAYOUTS", "INFOS", "SUBVERSIONS", "UNSTREAMED", "WRITER_VERSION"]
 
 #: The ROOT version the donor descriptions came from, written into the header.
 WRITER_VERSION = 60806
@@ -145,6 +145,22 @@ SUBVERSIONS = {
 #: and class for a ``TStreamerBasicPointer``, and the kind of container and
 #: of what it holds for a ``TStreamerSTL``.
 Element = tuple[str, str, str, int, int, int, int, tuple[int, ...], str, tuple[object, ...]]
+
+#: The classes ROOT has a **dictionary** for and no streamer of what they hold, and the one member
+#: a layout of each names. ``Math/SMatrix.h``'s ``SMatrix<T,D1,D2>`` keeps its numbers in a
+#: ``MatRepStd<T,D1,D2>`` that ROOT has no dictionary of, so ``TStreamerInfo::Build`` warns of the
+#: member naming it and leaves it out of the layout: nothing of the member is written, and nothing
+#: of it is read back. Measured on the 6.40 oracle, whose own ``io/datamodelevolution`` reference
+#: carries the two lines it prints - ``LHCb::Track``'s member first, the matrix's own second:
+#:
+#:   Warning in <TStreamerInfo::Build>: LHCb::Track: ROOT::Math::SMatrix<double,2,5,
+#:   ROOT::Math::MatRepStd<double,2,5> > has no streamer or dictionary, data member
+#:   "m_projections_file" will not be saved
+#:
+#: Each entry is the member a layout of the class names and the class that member's type is.
+UNSTREAMED: dict[str, tuple[str, str]] = {
+    "ROOT::Math::SMatrix": ("fRep", "ROOT::Math::MatRepStd"),
+}
 
 #: What ROOT 6.40.04 says a file describes of the arrays it builds its histograms on - the
 #: ``TArray`` a class of a program's holds by value as ``TArrayF fArrayF`` or by pointer as

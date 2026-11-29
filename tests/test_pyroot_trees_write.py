@@ -420,3 +420,74 @@ def test_a_branch_of_a_pair_splits_into_its_two_members() -> None:
     assert [leaves.At(i).GetTitle() for i in range(leaves.GetEntries())] == ["first/i", "second/d"]
     tree.Fill()
     assert pair.first == 7 and pair.second == 2.5
+
+
+#: A class of a macro's holding one of ROOT's own: ``Math/SMatrix.h``'s matrix keeps its numbers in
+#: a ``MatRepStd`` that ROOT has no dictionary of, so ROOT's ``TStreamerInfo::Build`` warns of the
+#: member and leaves it out of the class's layout - nothing of it in the record, nothing read back.
+UNSTREAMED_SOURCE = r"""
+#include "Math/SMatrix.h"
+class Has { public: int fBefore; ROOT::Math::SMatrix<double,2,5> fM; int fAfter; };
+"""
+
+
+def test_a_member_of_a_class_root_has_no_streamer_of_is_left_out_with_root_s_warning(capsys):
+    """ROOT keeps a member only where ``clm->GetStreamer()`` answers for its class.
+
+    ``LHCb::Track``'s ``ROOT::Math::SMatrix<double,2,5>`` is a class ROOT has a *dictionary* for
+    and no streamer of the ``MatRepStd`` it holds, so its own reference prints two warnings and the
+    member is in no layout: ``io/datamodelevolution``'s ``cms-00/test1.ref`` line 1975 onwards is
+    that pair of lines, word for word, and the class here stands in for ``LHCb::Track``.
+    """
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pyroot.core.declared import catalogue_of, find_class
+
+    run_source(UNSTREAMED_SOURCE, "unstreamed.C")
+    catalogue = catalogue_of(find_class("Has"))
+    assert [element[1] for element in catalogue.info("Has")[2]] == ["fBefore", "fAfter"]
+    assert catalogue.dropped == [
+        ("Has", "fM", "ROOT::Math::SMatrix<double,2,5,ROOT::Math::MatRepStd<double,2,5> >"),
+        (
+            "ROOT::Math::SMatrix<double,2,5,ROOT::Math::MatRepStd<double,2,5> >",
+            "fRep",
+            "ROOT::Math::MatRepStd<double,2,5>",
+        ),
+    ]
+    assert capsys.readouterr().err.splitlines() == [
+        "Warning in <TStreamerInfo::Build>: Has: ROOT::Math::SMatrix<double,2,5,"
+        'ROOT::Math::MatRepStd<double,2,5> > has no streamer or dictionary, data member "fM" '
+        "will not be saved",
+        "Warning in <TStreamerInfo::Build>: ROOT::Math::SMatrix<double,2,5,"
+        "ROOT::Math::MatRepStd<double,2,5> >: ROOT::Math::MatRepStd<double,2,5> has no streamer "
+        'or dictionary, data member "fRep" will not be saved',
+    ]
+
+
+def test_a_declared_class_with_an_unstreamed_member_is_written_and_read_without_it(tmp_path):
+    """The member is in no layout, so a record of the class is its two ints and nothing else.
+
+    ROOT reads such a file the same way - ``Build`` drops the member on the reading side too -
+    so this kit's own round trip must agree with itself and with ROOT: the objects either side
+    hold the ints that were filled and a default-made matrix, and the record is the ints' bytes.
+    """
+    from xrdroot.cppstd.cells import Cell as MacroCell
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pyroot.core.declared import find_class
+    from xrdroot.pyroot.trees import wrap
+
+    run_source(UNSTREAMED_SOURCE, "unstreamed.C")
+    made = find_class("Has")()
+    made.fBefore, made.fAfter = 3, 4
+    tree = TTree("t", "")
+    tree.Branch("h", MacroCell(made))
+    tree.Fill()
+    path = tmp_path / "out.root"
+    with xrdroot.create(str(path)) as handle:
+        tree.SetDirectory(handle)
+        assert tree.Write() > 0
+    with xrdroot.open_root(str(path)) as handle:
+        back = MacroCell(find_class("Has")())
+        read = wrap(handle["t"])
+        assert read.SetBranchAddress("h", back) == 0
+        assert read.GetEntry(0) > 0
+    assert (back.value.fBefore, back.value.fAfter) == (3, 4)

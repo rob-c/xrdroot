@@ -24,7 +24,7 @@ from typing import Any, NamedTuple
 
 from .errors import UnsupportedFeatureError
 from .wclasses import TYPES, checksum
-from .winfo import INFOS, Element
+from .winfo import INFOS, UNSTREAMED, Element
 
 __all__ = ["Field", "Declaration", "Spelled", "Catalogue", "parse_type", "normalised",
            "CARRIED_LAYOUTS"]
@@ -290,6 +290,10 @@ class Catalogue:
         self._plans: dict[str, tuple[int, int | None, tuple[Element, ...]]] = {}
         #: The names settled as no class of the program's, and how many there were then.
         self._absent: dict[str, int] = {}
+        #: The members ROOT leaves out of a layout because their class has no streamer, as the
+        #: owner's name, the member's and the type ROOT spells: a write says so in ROOT's words,
+        #: which is what the wrapper does with these.
+        self.dropped: list[tuple[str, str, str]] = []
 
     # -- what a class is ----------------------------------------------------------
 
@@ -406,6 +410,10 @@ class Catalogue:
         for field in declared.fields:
             if field.comment.startswith("!"):
                 continue  # transient: ``//!``
+            unsaved = _unsaveable(field)
+            if unsaved is not None:
+                self.dropped.extend(_drops(declared.name, field.name, unsaved))
+                continue
             found.append(self._member(declared, field, field.name in counters))
         return tuple(found)
 
@@ -871,6 +879,35 @@ def _complex_element(field: Field, name: str, size: int, dims: tuple[int, ...]) 
     return ("TStreamerObjectAny", field.name, field.comment, ANY + OFFSET_L if dims else ANY,
             size * 2 * length, length if dims else 0, len(dims),
             (*dims, *NO_DIMS)[:5] if dims else NO_DIMS, name, ())  # fmt: skip
+
+
+def _unsaveable(field: Field) -> tuple[str, str, str] | None:
+    """A member ROOT cannot save, as its class, the member and that member's own type, or ``None``.
+
+    ``TStreamerInfo::Build`` keeps a member only where ``clm->GetStreamer()`` answers for its class,
+    and ``LHCb::Track``'s ``ROOT::Math::SMatrix<double,2,5>`` is a class ROOT has a dictionary for
+    and no streamer of the ``MatRepStd`` it holds - so ``Build`` warns of the member and leaves it
+    out of the layout: no bytes of it written, and none of it read back. Only a member held by
+    value whose type names one of :data:`~.winfo.UNSTREAMED`'s classes is this question; every
+    other shape is the member rules' own, and a class the program declared has a layout here.
+    """
+    found = parse_type(field.spelled)
+    if found.stars or field.dims or found.name in STL_KINDS:
+        return None
+    held = UNSTREAMED.get(found.name)
+    if held is None:
+        return None
+    inner = streamer_name(Spelled(held[1], found.args, 0))
+    named = ",".join(arg.text() for arg in found.args)
+    return (f"{found.name}<{named},{inner} >", held[0], inner)
+
+
+def _drops(owner: str, member: str, unsaved: tuple[str, str, str]) -> list[tuple[str, str, str]]:
+    """What a write says about a member ROOT cannot save: the owner's member, and then the class
+    it names its own - ROOT lays that class out too, having a dictionary for it, and finds the
+    member the class holds unnamed by any streamer."""
+    holding, inner_member, inner = unsaved
+    return [(owner, member, holding), (holding, inner_member, inner)]
 
 
 def _pair(name: str) -> Declaration:

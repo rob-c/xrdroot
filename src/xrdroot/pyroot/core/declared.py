@@ -271,11 +271,25 @@ def _published(catalogue: Catalogue, found: dict[str, Declaration]) -> Catalogue
     read, so a file written by another vintage of the class is read with the description in
     memory rather than with the file's own account of it. Nothing below ``pyroot`` can reach a
     class the program declared, so the layout is published where the read can find it.
+
+    A member ROOT's ``TStreamerInfo::Build`` leaves out - a class it has a dictionary for and no
+    streamer of what that class holds - is reported here in ROOT's own words: the catalogue records
+    it while the layout is worked out, and this is the layer that can print.
     """
     from ...interp import declare
+    from .messages import message
 
     for name in found:
         declare(name, catalogue.info(name))
+    for owner, member, typename in catalogue.dropped:
+        message(
+            "Warning",
+            "TStreamerInfo::Build",
+            '%s: %s has no streamer or dictionary, data member "%s" will not be saved',
+            owner,
+            typename,
+            member,
+        )
     return catalogue
 
 
