@@ -310,3 +310,9 @@ def test_the_transformation_base_and_the_matrix_helpers_are_assigned():
     for helper in (M.MnEigen(), M.MnPosDef(), M.MnCovarianceSqueeze()):
         assert helper._assign(helper) is helper
         assert helper._destruct() is None
+
+
+def test_the_three_names_the_dictionary_lists_inside_a_class():
+    assert M.MnPrint.Oneline is not None
+    assert M.FunctionMinimum.Data is not None
+    assert M.VariableMetricMinimizer.BFGSType is not None
