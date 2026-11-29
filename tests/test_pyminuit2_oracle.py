@@ -247,3 +247,23 @@ def test_the_standalone_minuit2_agrees_on_the_line_and_rosenbrock():
                         parameters, 2, 1e-8)()  # fmt: skip
     assert (rosen.UserState().Par("x"), rosen.UserState().Par("y")) == pytest.approx(
         recorded["rosenbrock"]["params"], abs=2e-3)
+
+def test_migrad_lands_on_a_correlated_minimum_to_machine_precision():
+    """A rotated quadratic: its Hessian is off-diagonal, so a diagonal Newton step cannot land."""
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.1)
+    parameters.Add("b", 0.0, 0.1)
+    def rotated(values):
+        return (values[0] + values[1] - 3.0) ** 2 + (values[0] - values[1] - 1.0) ** 2
+    found = m2.MnMigrad(rotated, parameters, 1, 0.1)()
+    assert (found.UserState().Par("a"), found.UserState().Par("b")) == pytest.approx((2.0, 1.0),
+                                                                                    abs=1e-9)
+
+
+def test_a_minimum_answers_with_the_covariance_it_was_found_with():
+    """Minuit2's MnMigrad runs a Hesse pass at the minimum unless the strategy is low."""
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.1)
+    found = m2.MnMigrad(lambda values: (values[0] - 2.0) ** 2, parameters, 1, 0.1)()
+    assert found.UserState().Covariance()(0) == pytest.approx(1.0)
+    assert found.UserState().Par("a") == pytest.approx(2.0, abs=1e-9)

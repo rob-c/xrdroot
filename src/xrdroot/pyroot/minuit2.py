@@ -256,6 +256,12 @@ class MnUserParameters:
         return [MinuitParameter(held) for held in self._state]
 
     def Params(self) -> Any:
+        """``Params()``: every parameter as a record, as ROOT's ``std::vector<MinuitParameter>``
+        holds them; ``Values()`` is the values alone."""
+        return [MinuitParameter(held) for held in self._state]
+
+    def Values(self) -> Any:
+        """``Values()``: the parameter values alone, which is what a scan steps along."""
         return _vector(held.value for held in self._state)
 
     def Errors(self) -> Any:
@@ -518,7 +524,7 @@ class MnScan(MnApplication):
         """``Scan(par[, steps, low, high])``: the function along one parameter, from its value
         and then ``steps`` points; over two errors each side unless a range is given.
         The parameter is left at the lowest point found."""
-        values = list(self._state.Params())
+        values = list(self._state.Values())
         here = MinuitParameter(self._state._state[int(par)])
         low, high = float(low), float(high)
         if low >= high:

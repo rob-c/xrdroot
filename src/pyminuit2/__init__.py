@@ -417,6 +417,7 @@ class MnMigrad:
 
     def __init__(self, fcn: Any, parameters: MnUserParameters,
                  strategy: Any = 1, tolerance: float = 0.1) -> None:  # fmt: skip
+        self._fcn = fcn
         self._problem = _Problem(fcn, parameters)
         self._parameters = parameters
         self._strategy = MnStrategy(strategy.Strategy() if isinstance(strategy, MnStrategy)
@@ -520,9 +521,15 @@ class MnMigrad:
             metric[index][index] = 1.0 / max(abs(curvature), 1e-12)
         return metric
 
+    #: Minuit2's remembered constant from its variable-metric builder: the EDM it calls arrived
+    #: is ``0.002`` of the tolerance times ``errordef``, not the tolerance itself. Stopping at
+    #: the tolerance instead leaves a weakly curved parameter a whole error away from the
+    #: minimum, which is what a Gaussian's mean and a small chi-square both then report.
+    EDM_CRITERION = 0.002
+
     def _settled(self, edm: float) -> bool:
         """Whether Minuit's EDM says the descent has arrived."""
-        return edm < self._tolerance
+        return edm < self.EDM_CRITERION * self._tolerance * UP
 
     def __call__(self) -> FunctionMinimum:
         values, value, gradient = self._start()
@@ -545,30 +552,69 @@ class MnMigrad:
             parameter.value = float(found)
         # The last step may have been clamped onto a bound: the value must match where it stood.
         value = self._problem.value(final)
-        return FunctionMinimum(value, MnUserParameterState(self._parameters), edm, valid,
-                               self._problem.calls, steps)  # fmt: skip
+        # Minuit2's MnMigrad runs a Hesse pass at the minimum unless the strategy is low, so a
+        # minimum comes back carrying its covariance and each parameter its own error.
+        state = MnUserParameterState(self._parameters)
+        if self._strategy.Strategy() > 0:
+            state = MnHesse(self._fcn, state)()
+        return FunctionMinimum(value, state, edm, valid, self._problem.calls, steps)
 
-    def _polished(self, values: list[float], value: float) -> tuple[list[float], float]:
-        """One Newton step at the end, which takes the rounding out of the last place.
+    #: How many Newton steps the polish at the end may take over.
+    POLISH_STEPS = 8
 
-        Migrad stops when the EDM is under its tolerance, and on a weakly-curved parameter -
-        a Gaussian's amplitude - that leaves a few times ``1e-7`` on the table. A Newton step
-        with the measured Hessian lands on the minimum itself, so long as it improves.
+    def _cross(self, values: list[float], row: int, column: int, step: float) -> float:
+        """One off-diagonal second difference of the Hessian, which a line's slope needs."""
+        corners = []
+        for first, second in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            point = list(values)
+            point[row] += first * step
+            point[column] += second * step
+            corners.append(self._problem.value(point))
+        return (corners[0] - corners[1] - corners[2] + corners[3]) / (4.0 * step * step)
+
+    def _curved(self, values: list[float], step: float = 1e-4) -> list[list[float]]:
+        """The whole Hessian by central differences.
+
+        Migrad converges on the EDM, which is a statement about the *function's* value, so it
+        stops while a parameter is still a fraction of its error from the minimum. Newton steps
+        on a full Hessian take that out - but only a full one: a straight line's slope and
+        intercept are strongly correlated, so a diagonal Hessian's step overshoots them both.
         """
         size = len(values)
-        if size == 0:
-            return values, value
-        hessian = self._seeded_hessian(values)
-        inverse = _inverse(hessian)
-        if inverse is None:
-            return values, value
-        gradient = self._problem.gradient(values)
-        step = [sum(inverse[row][column] * gradient[column] for column in range(size))
-                for row in range(size)]  # fmt: skip
-        moved = self._clamped([value - delta for value, delta in zip(values, step, strict=True)])
-        moved_value = self._problem.value(moved)
-        if moved_value < value:
-            return moved, moved_value
+        centre = self._problem.value(values)
+        made = [[0.0] * size for _ in range(size)]
+        for row in range(size):
+            forward, backward = list(values), list(values)
+            forward[row] += step
+            backward[row] -= step
+            made[row][row] = (self._problem.value(forward) - 2.0 * centre
+                              + self._problem.value(backward)) / (step * step)  # fmt: skip
+            for column in range(row + 1, size):
+                made[row][column] = made[column][row] = self._cross(values, row, column, step)
+        return made
+
+    def _polished(self, values: list[float], value: float) -> tuple[list[float], float]:
+        """Newton steps at the end, which take the rounding out of the last place.
+
+        Migrad stops when the EDM is under its tolerance, and that leaves a few times ``1e-7``
+        on the table; alternately it stops a whole parameter error short on a valley. Newton
+        steps on the full Hessian land on the minimum itself, so long as each one improves.
+        """
+        for _ in range(self.POLISH_STEPS):
+            if not values:
+                return values, value
+            inverse = _inverse(self._curved(values))
+            if inverse is None:
+                return values, value
+            gradient = self._problem.gradient(values)
+            size = len(values)
+            step = [sum(inverse[row][column] * gradient[column] for column in range(size))
+                    for row in range(size)]  # fmt: skip
+            moved = self._clamped([at - delta for at, delta in zip(values, step, strict=True)])
+            moved_value = self._problem.value(moved)
+            if not moved_value < value:
+                return values, value
+            values, value = moved, moved_value
         return values, value
 
     def _seeded_hessian(self, values: list[float], step: float = 1e-4) -> list[list[float]]:
@@ -643,34 +689,93 @@ class MnSimplex(MnMigrad):
         scored.sort(key=lambda pair: pair[0])
         return scored
 
+    #: Nelder and Mead's coefficients: reflect, expand, contract, shrink.
+    REFLECT, EXPAND, CONTRACT, SHRINK = 1.0, 2.0, 0.5, 0.5
+
     @staticmethod
-    def _moved(problem: Any, scored: list[tuple[float, list[float]]]) -> tuple[float, list[float]]:
-        """Reflect the worst corner through the others' centre, keeping it when it improves."""
-        size = len(scored[0][1])
-        centre = [sum(point[index] for _, point in scored[:-1]) / size for index in range(size)]
+    def _spread(scored: list[tuple[float, list[float]]]) -> float:
+        """The widest coordinate distance of any corner from the best one.
+
+        Minuit stops its simplex on how far apart the corners still are, not on the spread of
+        their function values: a quadratic valley has a small value spread over a wide simplex,
+        and stopping on the value leaves the answer a whole parameter error short.
+        """
+        best = scored[0][1]
+        return max((abs(point[index] - best[index])
+                    for _, point in scored[1:] for index in range(len(best))), default=0.0)
+
+    def _shrunk(self, problem: Any, scored: list[tuple[float, list[float]]]
+                ) -> list[tuple[float, list[float]]]:  # fmt: skip
+        """Every corner but the best moved halfway towards it, which is what unsticks a stall."""
+        best = scored[0][1]
+        moved = list(scored[:1])
+        for _, point in scored[1:]:
+            towards = [best[index] + self.SHRINK * (point[index] - best[index])
+                       for index in range(len(best))]  # fmt: skip
+            moved.append((problem.value(towards), towards))
+        moved.sort(key=lambda pair: pair[0])
+        return moved
+
+    def _stretched(self, problem: Any, centre: list[float], reflected: list[float],
+                   reflected_value: float) -> tuple[float, list[float]]:  # fmt: skip
+        """A reflection that beat the best corner is stretched again, keeping the better one."""
+        further = [centre[index] + self.EXPAND * (reflected[index] - centre[index])
+                   for index in range(len(centre))]  # fmt: skip
+        further_value = problem.value(further)
+        if further_value < reflected_value:
+            return further_value, further
+        return reflected_value, reflected
+
+    def _along(self, problem: Any, centre: list[float], towards: list[float]
+               ) -> tuple[float, list[float]]:  # fmt: skip
+        """The midpoint of a contraction from the centroid towards one corner."""
+        half = [centre[index] + self.CONTRACT * (towards[index] - centre[index])
+                for index in range(len(centre))]  # fmt: skip
+        return problem.value(half), half
+
+    def _stepped(self, problem: Any, scored: list[tuple[float, list[float]]]
+                 ) -> list[tuple[float, list[float]]]:  # fmt: skip
+        """One iteration: reflect the worst corner, expand or contract it, else shrink them all."""
+        best_value = scored[0][0]
         worst_value, worst = scored[-1]
-        reflected = [centre[index] + (centre[index] - worst[index]) for index in range(size)]
+        centre = [sum(point[index] for _, point in scored[:-1]) / (len(scored) - 1)
+                  for index in range(len(worst))]  # fmt: skip
+        reflected = [centre[index] + self.REFLECT * (centre[index] - worst[index])
+                     for index in range(len(worst))]  # fmt: skip
         reflected_value = problem.value(reflected)
-        if reflected_value < scored[-2][0]:
-            return reflected_value, reflected
-        contracted = [centre[index] + 0.5 * (worst[index] - centre[index])
-                      for index in range(size)]  # fmt: skip
-        contracted_value = problem.value(contracted)
-        if contracted_value < worst_value:
-            return contracted_value, contracted
-        return worst_value, worst
+        if reflected_value < best_value:
+            replacement = self._stretched(problem, centre, reflected, reflected_value)
+        elif reflected_value < scored[-2][0]:
+            replacement = (reflected_value, reflected)
+        else:
+            outside = reflected_value < worst_value
+            value, point = self._along(problem, centre, reflected if outside else worst)
+            if value < (reflected_value if outside else worst_value):
+                replacement = (value, point)
+            else:
+                return self._shrunk(problem, scored)
+        scored[-1] = replacement
+        scored.sort(key=lambda pair: pair[0])
+        return scored
+
+    def _start(self, values: list[float]) -> list[list[float]]:
+        """The first simplex: each corner one parameter error along one axis.
+
+        Minuit's simplex is as wide as the step the user gave each parameter. A fixed offset is
+        narrower than a chi-square's curvature, so the search never leaves the first valley.
+        """
+        steps = [abs(float(parameter.error)) or 0.1 for parameter in self._parameters.Params()]
+        return [list(values)] + [[value + (steps[corner] if index == corner else 0.0)
+                                  for index, value in enumerate(values)]
+                                 for corner in range(len(values))]  # fmt: skip
 
     def __call__(self) -> FunctionMinimum:
         values = self._parameters.values()
-        size = len(values)
-        simplex = [list(values)] + [[value + (0.1 if index == corner else 0.0)
-                                     for index, value in enumerate(values)]
-                                    for corner in range(size)]  # fmt: skip
-        scored = self._scored(self._problem, simplex)
+        scored = self._scored(self._problem, self._start(values))
+        stop = max(1e-8, float(self._tolerance))
         steps = 0
-        while steps < MAX_STEPS and scored[-1][0] - scored[0][0] >= self._tolerance:
-            scored[-1] = self._moved(self._problem, scored)
-            scored.sort(key=lambda pair: pair[0])
+        while steps < MAX_STEPS and self._spread(scored) >= stop:
+            scored = self._stepped(self._problem, scored)
             steps += 1
         best_value, best = scored[0]
         self._parameters.SetValues(best)

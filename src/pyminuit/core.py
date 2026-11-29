@@ -128,6 +128,13 @@ class Found:
         """``Params()``: the minimum's parameter records, as a state lists them."""
         return list(self._parameters.Params())
 
+    def Covariance(self) -> Any:
+        """``Covariance()``: the covariance the minimum was found with, as its state holds it."""
+        held = getattr(self.state, "Covariance", None)
+        if held is not None:
+            return held()
+        return _CovarianceView(getattr(self.state, "covariance", None) or [])
+
 
 def _found(minimum: Any, up: float, goal: float) -> Found:
     """``pyminuit2``'s ``FunctionMinimum`` as the record an ``iminuit`` caller reads."""
