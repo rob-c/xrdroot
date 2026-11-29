@@ -7766,3 +7766,79 @@ the test, and round 182's ten tests pass.
 **What the next attempt has that this one did not**: the head's bytes, the checksum and its unsigned
 width, the member codes, the fact that the element's own description is *not* enough, and the shape
 that needs no reader work.
+
+## Round 185's close
+
+**The reader's side of `W0-271` was never touched, and it was half the feature.**
+
+Rounds 181-184 spent four rounds on the *writer* of a `std::vector<ClassA>` branch: round 181 measured
+ROOT's two shapes, round 182 did the pair half, rounds 183 and 184 wrote the class half and reverted it
+because the file could not be read afterwards. R184's last words were that the reader wants the
+**container** described and a macro class's container has none. All four rounds changed `wbranch`,
+`wcolumns`, `store`, `writer`; **none touched `interp.py`**. That was the gap.
+
+**Measured the oracle before writing anything.** `tests/data/vector_of_class.h` (a `VectorItem` of an
+`int` and a `double`) plus the `#pragma link` lines `rootcling` needs, a one-command dictionary build,
+and `tests/data/vector_of_class.C` writes **both** shapes into `tests/data/vector-of-class-6.40.root`.
+ROOT 6.40.04's `TTree::Print()` names them:
+
+```
+*Br 0 :split     : Int_t split_        *    *Br 1 :split.fInt    : Int_t fInt[split_]      *
+*Br 2 :split.fDouble : Double_t fDouble[split_] *    *Br 3 :whole : vector<VectorItem>     *
+```
+
+and `GetStreamerInfoList()` describes `VectorItem` (version 1, checksum `0xdd1c5674`) and **no
+`vector<VectorItem>` at all**. The whole entry, dumped from its basket:
+
+```
+40 00 00 30 | 40 0a | 00 00 | dd 1c 56 74 | 00 00 00 03 | fInt x3      | fDouble x3
+byte count  | ver 10| i16 0 | item's      | how many    | every item's | every item's
+                       checksum
+```
+
+The `i16` is the same discriminator a `std::vector<std::pair<A,B>>` carries as `1` - which is why a pair
+needs no checksum there and a class does - and the members are **member-major**. ROOT reads its own file
+back as `(0,0.000) (10,1.500) (20,3.000)`.
+
+**What landed.** `7ef39956`: `interp._whole_container` hands a branch's type to `_container_step`, the
+member-wise column reader a container held inside a described class already goes through - so the shape
+rounds 183/184 could not describe is read by machinery that had been there all along. The base refuses
+with R184's sentence word for word; the tip answers
+
+```
+whole: [[{'fInt': 0, 'fDouble': 0.0}, {'fInt': 10, 'fDouble': 1.5}, {'fInt': 20, 'fDouble': 3.0}]]
+```
+
+and a container of a class the file does *not* describe keeps its refusal by class. The split shape of
+the same branch was already decoded as a `Group`, and it is pinned in the same test so neither shape can
+regress alone.
+
+**And the gate found this loop's own break.** `5eea121a`: `pyroot/trees/tree.py::_declared` has been at
+`npath=256` against a limit of 200 since **round 182**, and rounds 182-184 all ran their coverage gate
+with the maintainability test **deselected** because another session's `tools/tutorials/pixels.py` was
+red. The deselect hid every violation, including this loop's. `_leaf_code` and `_sized_leaf` take the two
+decisions out of it; `python tools/maintainability.py check` now names `pixels.py` alone.
+
+**0 harness PASS moved and none lost.** `roottest/root/io/*` measured **whole** at the tip - 770 tests,
+`--jobs 4`, 814 s, load average 31 rising - is **527 PASS / 125 FAIL / 37 DIFF / 81 UNSUPPORTED**, and
+against `tools/rootsuite/baseline.json` **0 PASS lost, 0 gained**. `io/datamodelevolution` unchanged at
+**22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44.
+
+**Gate, every exit status read - on the rebased tip and with no deselect.** part 1 **14 935 passed,
+0 failed** (221.32 s, `-n 2` under load 16, 99.78 % by design), part 2 44, **`TOTAL 128578 0 32278 0 100%`**;
+`ruff` exit 0; `mypy` 1 070 files; `components` 12 793 imports, 0 undeclared; `mkdocs --strict` exit 0 either
+side of the two new pages; and **maintainability exit 0** - `34735 functions in 1895 files pass` - because
+another session fixed `pixels.py::compare` on `main` at `a326dab4` while this round ran, so the deselect that
+had been hiding this loop's own break was no longer needed and the gate ran whole. Part 1's count
+rose by six, not four: `test_merge_infos.py` and `test_root_update.py` parametrize over every
+`tests/data/*.root`, and the new fixture is swept by both - and passes.
+
+**What the next attempt has that this one did not.** The reader is done and oracle-pinned, so `W0-271` is
+**writer-only** work. And the row is re-priced from *one feature* to **the whole object-write family**,
+measured: `tree.py::_undeclared` refuses `std::vector<ItemA>` and `std::vector<ItemA*>` with the same
+sentence at the same place (neither address has a `dtype`), so landing the value case moves
+`01/test1.cxx:125` to `:132` and no test passes; and `01/DataModelV1.h`'s classes are polymorphic, inherit
+(`ClassA : ClassABase`, `ClassB : ClassA`) and hold a **class member** (`ClassAIns m_d`), so a branch's
+rows must flatten a base's members and a nested object, for values and for pointers. New row `W0-292`:
+`stl/WriteFile` and `stl/ReadFile` stop at `::Print(fValues)`, where five `Print` overloads exist and the
+`Values` one is chosen for a `vector<Values>` - `W0-238`'s overload selection, two tests.
