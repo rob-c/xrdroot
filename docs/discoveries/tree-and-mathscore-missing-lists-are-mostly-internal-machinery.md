@@ -47,3 +47,17 @@ flowchart LR
 | `ROOT::Math::DistSampler` | sampling from a distribution object |
 
 The rest — `TBufferSQL`, `TBasketSQL`, `TArrayProxy`, `TBranchProxy`, `TFormLeafInfo*` — are the C++ sides of readers and SQL baskets that xrdroot implements differently; naming them would be decoration, and several are template instantiations that cannot exist in Python at all.
+
+## The plain names, measured (not estimated)
+
+Filtering `"::" not in name and "<" not in name` over the same dump:
+
+| library | plain names missing | of how many missing | what they are |
+|---|---|---|---|
+| **MathCore** | **2** | 114 | `TRandomEngine` (an abstract base no macro instantiates), `TStatistic` (a mean/variance accumulator) |
+| **Tree** | 41 | 61 | `TLeafB`/`TLeafC`/`TLeafD`/`TLeafI`/`TLeafS`/`TLeafO`/… leaf classes, `TTreeCache`/`TTreeCacheUnzip`, `TTreeCloner`, SQL baskets (`TBasketSQL`, `TBufferSQL`, `TTreeSQL`), `TSelectorList`/`TSelectorScalar`, `TTreeRow`/`TTreeResult` |
+| **TreePlayer** | 31 | 122 | twelve `TFormLeafInfo*` classes, `TTreePlayer`, `TTreeFormulaManager`, `TTreeIndex`/`TChainIndex`, `TTreePerfStats`, `TSelectorDraw`, `TMPWorkerTree*` |
+
+`TEntryList` is **already implemented** (`src/xrdroot/pyroot/trees/entrylist.py`, 298 lines) — the earlier list of "worth implementing" names was written from ROOT's manual, not from this dump, and two of them were already present. Measure before promising.
+
+So MathCore is *two classes* short, not 114; its 112 templates (`TRandomGen<…>`, `TKDTree<int,float>`) cannot exist in Python.
