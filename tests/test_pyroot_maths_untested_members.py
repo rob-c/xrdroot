@@ -51,3 +51,36 @@ def test_the_mixin_squared_length_agrees_with_every_vector_that_overrides_it() -
         ROOT.Math.RhoZPhiVector(5.0, 12.0, 0.0),
     ):
         assert genvector._Vector.Mag2(made) == pytest.approx(made.Mag2())
+
+
+def test_a_two_dimensional_vector_squared_across_is_its_two_components() -> None:
+    """``Perp2`` is the 3-D base's, which a 2-D vector happens to inherit: (3, 4) is 25 across.
+
+    ROOT has no ``Perp2`` on a 2-D vector at all - ``ROOT::Math::XYVector(3, 4).Perp2()`` does
+    not compile, ``no member named 'Perp2' in 'ROOT::Math::DisplacementVector2D<...>'`` - so
+    this pins the answer the inheritance gives, beside ``Mag2``'s equal 25, until the exposure
+    is decided (`W0-294`).
+    """
+    from xrdroot.pyroot.core import genvector
+
+    made = ROOT.Math.XYVector(3.0, 4.0)
+
+    assert made.Perp2() == pytest.approx(25.0) == genvector._Vector.Perp2(made)
+    assert made.Mag2() == pytest.approx(25.0)  # in two dimensions "across" is the length
+
+
+def test_a_lorentz_vector_at_unit_length_divides_all_four_numbers_by_the_ir_length() -> None:
+    """``Unit`` is the base's, which the four-vectors inherit: (3, 4, 0, 12) is 13 long and
+    every component is divided by it, the energy too.
+
+    ROOT has no ``Unit`` on a four-vector - ``ROOT::Math::PxPyPzEVector(3, 4, 0, 12).Unit()``
+    does not compile, ``no member named 'Unit' in 'ROOT::Math::LorentzVector<...>'``. A vector
+    of no length is returned unchanged rather than divided by a zero, as the 3-D ``Unit`` does.
+    """
+    made = ROOT.Math.PxPyPzEVector(3.0, 4.0, 0.0, 12.0).Unit()
+
+    assert (made.Px(), made.Py(), made.Pz(), made.E()) == pytest.approx(
+        (0.230769, 0.307692, 0.0, 0.923077), abs=1e-6
+    )
+    empty = ROOT.Math.PxPyPzEVector(0.0, 0.0, 0.0, 0.0).Unit()
+    assert (empty.Px(), empty.Py(), empty.Pz(), empty.E()) == (0.0, 0.0, 0.0, 0.0)

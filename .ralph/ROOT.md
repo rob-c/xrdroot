@@ -2198,6 +2198,13 @@ For the round's work, the evidence is, in this order:
   **`TOTAL 130587 5 32652 1 99%`** - the five statements above, plus one *branch*
   `src/xrdroot/pyroot/linalg/matrixkinds.py:164->167`, which is `f06c5c9f`'s and appeared minutes before
   this line was written. Logs: `~/.cache/xrdroot-runs/ralph-round-202611291509/final/part{1,2}d.log`.
+- Round 189's result of them, at `9fc76c05` plus this round's three tests: part 1 **15 085 passed, 0
+  failed**, part 2 **44 passed, exit 0**, and `coverage report` **`TOTAL 130587 0 32652 0 100%`** -
+  the six spots another session's `dacb9c93`/`f06c5c9f` left (`genvector.py` 252-253 and 257-259,
+  `matrixkinds.py` 164->167) are covered, so `main`'s coverage gate is green for the first time since
+  round 187. ruff, mypy, maintainability, components and `mkdocs --strict` exit 0. The logs are
+  `~/.cache/xrdroot-runs/ralph-round-202611291647/gate2/` (`part1.log`, `part2.log`, `exits.txt`), and
+  the same script (`gate.sh` beside them) re-runs them.
 - Round 51's result of them, at `4227df45`: **`TOTAL 119561 0 29992 0 100%`** - 12 983 passed then 44 passed - at a
   load average of 19-26; ruff clean, mypy 1020 files, maintainability 31 217 functions, components 1019 modules /
   0 undeclared. `/tmp/r51/gate1.log` is the first command's output.
@@ -8083,3 +8090,45 @@ it (`W0-291`). This is the first green run since `b7070b00`: the seven between i
 generalises), `W0-255` and `W0-292` re-priced **off** the key - both now wait on `W0-271` or on a `TH1F`
 item, and `W0-271`'s remaining step is unchanged: a branch of a container of a declared class, which
 `stl/WriteFile` needs too.
+
+## Round 189's close
+
+**The trunk is 100 % again - it had been coverage-red since another session's `dacb9c93`, and the six
+spots were all reachable in one test each.** Round 188 recorded the misses and left them as a decision
+(`W0-294`); the cost of leaving them is that *every* session's CI is red, because coverage is the one
+gate that reads the whole suite. So this round's work is the six spots, and nothing else.
+
+**What the gate said at `main`, and it is the round's base measurement** (`…/gate/part2.log`): part 1
+**15 082 passed, 0 failed**; part 2 44 passed; `coverage report` **`TOTAL 130587 5 32652 1 99%`** with
+exactly two files named - `pyroot/core/genvector.py` 252-253, 257-259 (5 statements) and
+`pyroot/linalg/matrixkinds.py` 164->167 (1 partial branch). ruff, mypy, maintainability, components and
+`mkdocs --strict` were green there, so coverage was the whole of the red.
+
+**What was added, and why it is three tests rather than a decision.** The five statements are the
+`_Vector` base's `Perp2` and `Unit`, which the 2-D and Lorentz families inherit *incidentally* - the
+base exists for the 3-D vectors, where ROOT does have both - and the branch is
+`GetMatrix2Array(dest=None)`'s "no destination" arm. Deleting the two methods would change another
+session's live contract for a divergence nothing exercises, so the round covered them and said so:
+
+- `tests/test_pyroot_maths_untested_members.py` +2: a 2-D vector's `Perp2` is 25 for (3, 4), equal to
+  its `Mag2`; a four-vector's `Unit` divides **all four** numbers by their length, (3, 4, 0, 12) being
+  13 long and coming back as `0.230769 0.307692 0 0.923077`, with a vector of no length returned
+  unchanged rather than divided by a zero. Each docstring carries ROOT's own compile error, measured in
+  round 188, and names `W0-294` as the row that decides the exposure.
+- `tests/test_pyroot_linalg_matrixkinds.py` +1: `GetMatrix2Array()` with no destination hands the
+  elements back, and with one copies them in - ROOT's overload takes the destination, so the default is
+  noted as this kit's.
+
+**Measured** (`…/gate2/`, the round's own tree): part 1 **15 085 passed, 0 failed** (144 s at a load of
+11-17), part 2 44 passed and `coverage report` **`TOTAL 130587 0 32652 0 100%`** - no miss and no
+partial branch left. ruff, mypy, maintainability, components and `mkdocs --strict` exit 0.
+
+**No harness run, and why**: the round changed two test files and no engine code, so no test can move;
+the six kind counters stand at round 188's (roottest 1371 / gtest 93 / pyunittest 87 / `test/` 10 /
+`other` 49) and nothing here touches them.
+
+**Recorded for the next round**: `W0-294` is now **the decision alone** (keep the incidental
+inheritance or refuse it in ROOT's name) and costs no test either way; `W0-293` - `cpp11Containers`'s
+unsubstituted `pair<Cont::key_type,Cont::mapped_type>`, two tests and possibly wide - is the biggest
+priced code item left, and `W0-271`'s branch of a container of a declared class is still the biggest
+(10 tests plus `stl/WriteFile`).
