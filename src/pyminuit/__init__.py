@@ -285,9 +285,16 @@ class Minuit:
 
 
 def _covariance_of(state: Any) -> list[list[float]] | None:
-    """A state's covariance as rows, or nothing where it has none."""
-    held = state.Covariance() if state is not None and hasattr(state, "Covariance") else None
-    size = held.Nrow() if hasattr(held, "Nrow") else 0
+    """A state's covariance as rows, or nothing where it has none.
+
+    Two shapes are met: :mod:`pyminuit2`'s ``Covariance()``, whose size is ``Nrow()``, and
+    this package's own state, whose ``covariance`` answers ``nrow`` and ``cov[i, j]``.
+    """
+    if state is None:
+        return None
+    held = state.Covariance() if hasattr(state, "Covariance") else getattr(
+        state, "covariance", None)  # fmt: skip
+    size = int(held.Nrow()) if hasattr(held, "Nrow") else int(getattr(held, "nrow", 0))
     if not size:
         return None
     return [[float(held(row, column)) for column in range(size)] for row in range(size)]

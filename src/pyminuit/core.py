@@ -350,9 +350,129 @@ class MnPrint:
     global_level: ClassVar[int] = 0
 
 
-#: The state, the parameters and the covariance are ``pyminuit2``'s own.
+
+
+class _Trafo:
+    """``state.trafo``: a parameter's number from its name, and how many are free."""
+
+    def __init__(self, state: MnUserParameterState) -> None:
+        self._state = state
+
+    def index(self, which: Any) -> int:
+        """``trafo.index(name)``: the number a name is kept under."""
+        names = [entry.name for entry in self._state._parameters.Params()]
+        if str(which) not in names:
+            raise RuntimeError(f"there is no parameter called {which!r}")
+        return names.index(str(which))
+
+    @property
+    def variable_parameters(self) -> int:
+        """How many parameters the minimiser moves."""
+        return sum(1 for entry in self._state._parameters.Params() if not entry.fixed)
+
+
+class _CovarianceView:
+    """``state.covariance``: ``nrow`` and ``cov[i, j]``, which is how ``iminuit`` reads one."""
+
+    def __init__(self, rows: list[list[float]]) -> None:
+        self._rows = rows
+
+    @property
+    def nrow(self) -> int:
+        return len(self._rows)
+
+    def __getitem__(self, key: Any) -> float:
+        row, column = key
+        return float(self._rows[int(row)][int(column)])
+
+
+class MnUserParameterState:
+    """The mutable parameter state ``iminuit._core`` hands a caller - ``add``, ``fix``,
+    ``covariance`` - over :mod:`pyminuit2`'s parameters and Minuit2's covariance.
+
+    This is the shape ``xrdroot``'s ``ROOT::Minuit2`` layer is written against: a state you
+    *build* with ``add`` and *fix* by number, whose ``trafo`` maps a name to a number and
+    whose ``covariance`` answers ``nrow`` and ``cov[i, j]``.
+    """
+
+    def __init__(self, given: Any = None) -> None:
+        source = getattr(given, "_parameters", None)
+        self._parameters = (
+            pyminuit2.MnUserParameters()
+            if source is None
+            else _copied(source))
+        self._covariance: list[list[float]] | None = _rows_of(given)
+        self._valid = bool(getattr(given, "is_valid", True))
+
+    def add(self, name: Any, value: Any, error: Any = 0.1, low: Any = None,
+            high: Any = None) -> None:  # fmt: skip
+        """``add(name, value[, error[, low, high]])``: a parameter, a constant without an error."""
+        self._parameters.Add(str(name), float(value), float(error))
+        if low is not None and high is not None:
+            self._parameters.SetLimits(str(name), float(low), float(high))
+
+    def fix(self, index: Any) -> None:
+        """``fix(i)``: hold parameter ``i`` at its value."""
+        self._parameters.Fix(self._name(index))
+
+    def release(self, index: Any) -> None:
+        """``release(i)``: let parameter ``i`` move again."""
+        self._parameters.Release(self._name(index))
+
+    def _name(self, index: Any) -> str:
+        return str([entry.name for entry in self._parameters.Params()][int(index)])
+
+    @property
+    def trafo(self) -> _Trafo:
+        return _Trafo(self)
+
+    @property
+    def is_valid(self) -> bool:
+        return self._valid
+
+    @property
+    def has_covariance(self) -> bool:
+        return self._covariance is not None
+
+    @property
+    def covariance(self) -> _CovarianceView | None:
+        return None if self._covariance is None else _CovarianceView(self._covariance)
+
+    def Params(self) -> list[Any]:
+        return self._parameters.Params()
+
+    def Value(self, name: Any) -> float:
+        return float(self._parameters.Value(str(name)))
+
+    def values(self) -> list[float]:
+        return self._parameters.values()
+
+
+def _copied(source: Any) -> Any:
+    """A fresh ``MnUserParameters`` holding what ``source`` holds, limits and fixes and all."""
+    made = pyminuit2.MnUserParameters()
+    entries = source.Params() if hasattr(source, "Params") else list(source)
+    for entry in entries:
+        made.Add(entry.name, entry.value, entry.error or 0.1)
+        if entry.LowerLimit() > -math.inf or entry.UpperLimit() < math.inf:
+            made.SetLimits(entry.name, entry.LowerLimit(), entry.UpperLimit())
+        if entry.fixed:
+            made.Fix(entry.name)
+    return made
+
+
+def _rows_of(given: Any) -> list[list[float]] | None:
+    """The covariance rows a given state holds, if it holds any."""
+    held = getattr(given, "covariance", None)
+    if held is None:
+        return None
+    size = int(getattr(held, "nrow", 0))
+    if not size:
+        return None
+    return [[float(held[row, column]) for column in range(size)] for row in range(size)]
+
+#: The parameters alone are ``pyminuit2``'s own; the *state* is the mutable one above.
 MnUserParameters = pyminuit2.MnUserParameters
-MnUserParameterState = pyminuit2.MnUserParameterState
 MnUserCovariance = pyminuit2.MnUserCovariance
 MinuitParameter = pyminuit2.MinuitParameter
 MnStrategy = pyminuit2.MnStrategy
