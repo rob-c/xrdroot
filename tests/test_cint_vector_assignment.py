@@ -150,6 +150,13 @@ def test_a_braced_list_stored_into_a_number_is_still_converted_to_it() -> None:
     assert run_source(source, "f.C", root=ROOT) == 3
 
 
+def test_a_braced_list_stored_into_a_class_builds_the_class() -> None:
+    """C++ builds a temporary of the target's own type from a braced list and assigns it, so
+    an aggregate of the macro's keeps its class rather than becoming a Python list."""
+    source = "struct P { int a; int b; };\nint f() { P p; p = {1, 2}; return p.b; }"
+    assert run_source(source, "f.C", root=ROOT) == 2
+
+
 class _Rows(list[Any]):
     def __init__(self, value: Any, events: list[str]) -> None:
         super().__init__([value])

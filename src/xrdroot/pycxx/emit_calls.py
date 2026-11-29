@@ -768,23 +768,16 @@ class CallEmitter(ExprEmitter):
         if ctype is None or ctype.is_array:
             return self.value(node)
         if isinstance(node, InitList) and node.ctype is None:
-            braced = self._braced_store(ctype, node)
-            if braced is not None:
-                return braced
+            if is_container(ctype):
+                # ``fVec = {17., 18.}`` where ``fVec`` is a ``std::vector``: C++ picks the
+                # container's ``initializer_list`` assignment, so the target stays one.
+                items = ", ".join(self.value(item) for item in node.items)
+                return self._container_of(ctype, items)
+            if ctype.scalar:
+                return self.store(ctype, node.items[0]) if node.items else zero(ctype)
         if ctype.scalar:
             return self._arithmetic_store(ctype, node)
         return self._object_store(ctype, node)
-
-    def _braced_store(self, ctype: CType, node: InitList) -> str | None:
-        """A braced list stored into ``ctype``: a number, or - the target's own type being a
-        container - the ``initializer_list`` assignment C++ picks for it, so that
-        ``fVec = {17., 18.}`` leaves a ``std::vector`` where a member of one is declared."""
-        if ctype.scalar:
-            return self.store(ctype, node.items[0]) if node.items else zero(ctype)
-        if not is_container(ctype):
-            return None
-        items = ", ".join(self.value(item) for item in node.items)
-        return self._container_of(ctype, items)
 
     def _object_store(self, ctype: CType, node: Expr) -> str:
         """``node`` stored into an object: a string class made of a C string, built to be
@@ -817,6 +810,9 @@ class CallEmitter(ExprEmitter):
 
     def _built_from(self, ctype: CType, node: Expr) -> str | None:
         """``node`` as the object ``ctype`` builds of it, or ``None`` when it builds none."""
+        braced = self._from_a_braced_list(ctype, node)
+        if braced is not None:
+            return braced
         if ctype.pointer and _is_null(node):
             # ``char *p = 0`` is the null pointer as much as ``TObject *o = 0`` is: ROOT's own
             # MainEvent.C leaves an unused argument null and asks ``if (arg)`` before using it.
@@ -826,6 +822,14 @@ class CallEmitter(ExprEmitter):
         if self._converted_from_pointer(ctype, node) or self._converted_from_class(ctype, node):
             return f"{self.class_expr(ctype)}({self.value(node)})"
         return None
+
+    def _from_a_braced_list(self, ctype: CType, node: Expr) -> str | None:
+        """``p = {1, 2}`` of a class: C++ builds a ``P`` from the braced list and assigns it, so
+        the variable keeps its class where a Python list would have taken its place."""
+        if not isinstance(node, InitList) or node.ctype is not None or ctype.pointer:
+            return None
+        items = ", ".join(self.value(item) for item in node.items)
+        return f"{self.class_expr(ctype)}({items})"
 
     def _made_string(self, ctype: CType, node: Expr) -> bool:
         """Is a C string stored into one of the dialect's string classes - ``TString s;
