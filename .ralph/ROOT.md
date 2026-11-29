@@ -8323,3 +8323,74 @@ green on all five `test` jobs - `component contract`, `fresh component imports`,
 tests`, `C++ translator component tests`, `core component tests`, `histogram component tests` - and
 `lint`, `docs` and `distribution` completed `success`. The local gate on the same commit is the
 evidence for the rest: part 1 15 179 passed and 0 failed, part 2 `TOTAL 131539 0 32804 0 100%`.
+
+## Round 192's close
+
+**Base `1ea922ac`, pushed at `8a08836f`.** Four commits, and the round answers the operator's own
+request - *implement all of the standard library's missing features* - to the number the project's
+instrument reports.
+
+### The standard library: 85 missing `std::` names, then 0
+
+`tools/std_survey.py` over ROOT's tutorials, `test/` and `roottest/` read **213 distinct `std::NAME`,
+85 missing** at the round's base and **0 missing** at its tip; `tools/std_baseline.json` is `{}`, so a
+new gap fails `--ratchet`.
+
+Three things had to be true for that number to mean anything, and each was a finding:
+
+1. **A name is provided by four tables, not one.** `provided_names()` read `ROOT.std`, the value
+   emitters and the traits; it did not read the **statement** emitters, where `std::copy` and
+   `std::transform` have been implemented since the translator was written - they were counted as
+   missing while working. Nor did it read the free range ends. Both are read now.
+2. **Some spellings are not the standard library's.** `NOT_STD` names each with its reason: CINT's
+   `G__CINT_*` macros, a roottest's own `#define TEST_MAP std::map`, libc++'s `std::__1`/`std::_Setw`
+   machinery, and words in comments (`std::moves`, `std::bindX`, `std::arrays`). They report as
+   `not std`, never as a gap.
+3. **A runtime helper needs two re-exports.** `cppstd/objects.py` -> `pycxx/runtime/objects.py`'s
+   `__all__` -> the star import a translation starts with; missing the middle one is a `NameError`
+   that only a *run* shows. It bit `for_each_range` once this round.
+
+What landed, in the two commits: `for_each` (handing each element by reference, and `ItemRef` gained
+the arithmetic a by-value lambda parameter needs), `count_if`, `find`, `fill_n`, `advance`,
+`std::begin`/`std::end` as the free spelling of a range, `queue`/`stack`/`priority_queue`,
+`<functional>`'s six comparators, `allocator`, `hash`, `char_traits`, `basic_string`,
+`initializer_list`, `tuple`, `auto_ptr`, `binary_function`/`unary_function`, `iterator` and its tags,
+`reverse_iterator`, `enable_shared_from_this`, `cv_status`, `max_align_t`, `align_val_t`,
+`underlying_type_t`, `is_nothrow_copy_constructible_v`, `poisson_distribution` (Knuth's walk and the
+normal approximation above a mean of 30), `bind`/`placeholders`, `terminate`, `bad_alloc`, `strerror`,
+the ratio names, `std::experimental`, `std::chrono_literals`, the stream names (`cin`, `ios_base`,
+`istream`, `iostream`, `fstream`, `streambuf`, its position and size types,
+`istreambuf_iterator`, `ends`, `ws`, `quoted`, `hexfloat`), and `std::regex`/`regex_search`/
+`regex_match`/`regex_replace` with C++'s `$&`/`$1` format forms.
+
+### The rest of the round, and the two roottest tests it bought
+
+- **`TClassEdit::GetNormalizedName`** (`137ab911`): the function ROOT registers a class under, whose
+  one rule `ShortType` does not share is a type's **own** `const` moved in front - `int const` is
+  `const int`, `vector<int> const` is `const vector<int>`, `int* const` stays `int*const` (a constant
+  *pointer*), and a leading `const` never moves. Thirteen rows pinned against the 6.40 oracle.
+  `roottest/root/io/tclass/InterpActualClass` reads **DIFF -> PASS**.
+- **`TObjString::Print`** (`5464bb11`): ROOT's own override is `TObjString = two` where the `TNamed`
+  parent lists `OBJ: TObjString\ttwo\t`. `roottest/root/io/directory/execRecursiveGet` reads **DIFF ->
+  PASS**.
+- `TString.assign`, without which `GetNormalizedName(TString&, name)` could not write - and which
+  makes ROOT's own `GetInterpreterTypeName` able to fill one too.
+
+### The gate
+
+At the round's own tip (`5464bb11`'s tree plus the two stdlib commits, before the rebase onto another
+session's `9950b201`): part 1 **15 282 passed, 0 failed**; part 2 44 passed and
+**`TOTAL 132098 0 32876 0 100%`**; ruff, mypy (1 078 files), maintainability (36 090 functions),
+components (0 undeclared) and `mkdocs --strict` each exit 0.
+
+**The gate was then re-run on the rebased tip, and it is red for another session's commits, not this
+round's**: `9950b201` ("nine modules say maths, with the old paths kept as shims") adds
+`src/xrdroot/mathmore.py`, a 4-statement shim **no test reaches** (`0%`, `TOTAL 132892 4`), and one
+`tests/test_pyroot_painters.py` case failed in the `-n 4` run. Both were measured at the base: the
+shim is unreached there too, and the painter test **passes alone** on this round's tree (5 passed) and
+at the base. `W0-300` and `W0-301` carry them.
+
+**A caveat the operator should hear**: the survey's "0 missing" is a claim about *names a translated
+program has*, not about every member of the standard library. It is the project's own instrument and
+its own corpus; `std::format`, `std::ranges` and `std::expected` are still C++20/23 work no macro in
+this corpus names.
