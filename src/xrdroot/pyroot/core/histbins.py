@@ -363,7 +363,7 @@ class Bins:
 
     def GetBinErrorLow(self, *args: Any) -> float:
         """``GetBinErrorLow``: how far below the content its Poisson interval reaches, if asked."""
-        from .rmath import gamma_quantile
+        from .maths import gamma_quantile
 
         alpha = self._poisson_alpha()
         content = None if alpha is None else self._count(args, "GetBinErrorLow")
@@ -374,7 +374,7 @@ class Bins:
 
     def GetBinErrorUp(self, *args: Any) -> float:
         """``GetBinErrorUp``: how far above the content its Poisson interval reaches, if asked."""
-        from .rmath import gamma_quantile_c
+        from .maths import gamma_quantile_c
 
         alpha = self._poisson_alpha()
         content = None if alpha is None else self._count(args, "GetBinErrorUp")

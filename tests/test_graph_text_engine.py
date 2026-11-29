@@ -8,7 +8,7 @@ harness run.
 
 The other half is the graph's own arithmetic: ``Eval`` between points and past the ends,
 ``Integral`` as the polygon's area, the mean and the spread of either axis, and a layered graph's
-``GetErrorY``. Those are ``graphmath``'s answers, which round 146 measured against ROOT; what is
+``GetErrorY``. Those are ``graphmaths``'s answers, which round 146 measured against ROOT; what is
 tested here is that the graph hands them the right graph and the right axis.
 
 Everything is a plain NumPy array and a dictionary, and the one file this reads is written by the
@@ -140,7 +140,7 @@ def test_a_text_file_is_read_column_by_column_and_a_missing_one_is_no_columns(tm
 
 
 def test_a_graph_answers_its_own_arithmetic_on_the_axis_it_is_given():
-    """The graph's methods are ``graphmath``'s, handed this graph and the axis asked for:
+    """The graph's methods are ``graphmaths``'s, handed this graph and the axis asked for:
     ``Eval`` between the points and past the ends, ``Integral`` the polygon's area, and the mean
     and spread of x or of y."""
     found = Graph.new("g", [0, 1, 2], [0, 10, 40])

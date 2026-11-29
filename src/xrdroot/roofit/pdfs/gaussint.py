@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 from ...random import libm
-from .. import mathfuncs as mf
+from .. import mathsfuncs as mf
 from ..cerf import eval_cerf
 from .gaussmodel import ROOT2, ROOTPI
 from .resolution import COS, COSH, EXP, LIN, NONE, SIN, SINH, basis_sign, basis_type

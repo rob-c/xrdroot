@@ -4,7 +4,7 @@ ROOT keeps one layer of y errors for each source - a statistical one and a
 systematic one - each with a line and a fill of its own, and adds the layers
 up as the graph was told to: the first alone, the square sum of all of them,
 or their absolute sum. What they add up to is what ``GetErrorY`` answers, and
-it is ``xrdroot.graphmath`` that works it out, the same arithmetic the reading
+it is ``xrdroot.graphmaths`` that works it out, the same arithmetic the reading
 side has always done - so a graph written here and read back sums its layers
 exactly as one ROOT wrote does.
 """
@@ -18,7 +18,7 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ...graph import Graph, text_delimiter
-from ...graphmath import layer_sum
+from ...graphmaths import layer_sum
 from ..core.graphs import TGraph
 from ..core.objects import ATTRIBUTES, TAttFill, TAttLine
 from ..core.wrapping import adopt, register

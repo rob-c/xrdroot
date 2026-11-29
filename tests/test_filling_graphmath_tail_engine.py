@@ -1,4 +1,4 @@
-"""``filling``'s two odd corners, and the walk ``graphmath`` takes when points are out of order.
+"""``filling``'s two odd corners, and the walk ``graphmaths`` takes when points are out of order.
 
 An **integer** histogram saturates, and ``TH1::Fill`` of several entries at once is not the same as
 filling them one at a time: ROOT adds each weight to the bin it lands in, and the bin saturates at
@@ -15,7 +15,7 @@ A ``TProfile2D`` filled one entry at a time adds a **cross moment** - ``fTsumwxy
 fill never built, so ``one_terms``' two-coordinate line was never reached: at (2, 3) weighted 1 it
 is 6.
 
-``graphmath``'s last three are ``Eval``'s walk, which only runs when the points are **not** in
+``graphmaths``'s last three are ``Eval``'s walk, which only runs when the points are **not** in
 increasing order (a sorted graph is answered by one binary search). Its arms: no point above
 ``x``, so the low side becomes both; no point below it, symmetrically; and two nearest points at the
 same ``x``, where no slope can be drawn and ROOT answers the lower one's ``y``.
@@ -32,7 +32,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from xrdroot import graphmath
+from xrdroot import graphmaths
 from xrdroot.filling import fill_profile_one, one_terms
 from xrdroot.graph import Graph
 from xrdroot.hist import Histogram
@@ -104,23 +104,23 @@ def _unsorted() -> Any:
 
 def test_evaluating_below_every_point_extrapolates_along_the_lowest_line() -> None:
     """Past the low end ROOT runs on along the lowest two points - for ``y = x``, ``y = x``."""
-    assert graphmath.evaluate(_unsorted(), -5.0) == -5.0
+    assert graphmaths.evaluate(_unsorted(), -5.0) == -5.0
 
 
 def test_evaluating_above_every_point_extrapolates_along_the_highest_line() -> None:
     """And past the high end: the branch where no point is above, so the low side becomes both."""
-    assert graphmath.evaluate(_unsorted(), 9.0) == 9.0
+    assert graphmaths.evaluate(_unsorted(), 9.0) == 9.0
 
 
 def test_evaluating_on_a_point_answers_that_point() -> None:
     """The earliest point with that exact x wins, which is the walk's first arm."""
-    assert graphmath.evaluate(_unsorted(), 0.0) == 0.0
+    assert graphmaths.evaluate(_unsorted(), 0.0) == 0.0
 
 
 def test_a_graph_whose_two_nearest_points_share_an_x_answers_the_first_of_them() -> None:
     """No slope can be drawn between two points at one x, so ROOT answers the lower one's y."""
     doubled = Graph.new("doubled", [1.0, 1.0], [7.0, 9.0])
-    assert graphmath.evaluate(doubled, 5.0) == 9.0
+    assert graphmaths.evaluate(doubled, 5.0) == 9.0
 
 
 def test_a_graph_of_one_point_has_no_area() -> None:

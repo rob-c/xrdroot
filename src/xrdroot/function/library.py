@@ -239,4 +239,4 @@ PHYSICAL = ("g", "h", "k", "sigma", "r")
 
 
 # Register after CALLS exists: the engine is complete before any PyROOT wrapper is imported.
-from . import mathformula as _mathformula  # noqa: E402, F401 - ROOT::Math formula names
+from . import mathsformula as _mathformula  # noqa: E402, F401 - ROOT::Math formula names

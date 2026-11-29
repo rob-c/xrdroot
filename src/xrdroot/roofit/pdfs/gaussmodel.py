@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 
 from ...random import libm
-from .. import mathfuncs as mf
+from .. import mathsfuncs as mf
 from ..cerf import eval_cerf
 from ..real import Context
 from .basic import ref

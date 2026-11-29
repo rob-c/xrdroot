@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 
 from ..random import libm
-from . import mathfuncs as mf
+from . import mathsfuncs as mf
 
 __all__ = ["eval_cerf", "eval_cerf_approx", "faddeeva_fast"]
 

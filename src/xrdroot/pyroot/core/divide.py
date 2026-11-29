@@ -27,8 +27,8 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ...function.distributions import normal_quantile
+from .maths import beta_cdf_c, beta_pdf, beta_quantile
 from .messages import message
-from .rmath import beta_cdf_c, beta_pdf, beta_quantile
 
 __all__ = ["divide"]
 

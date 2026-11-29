@@ -2,7 +2,7 @@
 title: "Core parity is measured against ROOT's headers, and 166 gaps are closed"
 kind: "instruction"
 summary: "Use `tools/core_survey.py` (with `tools/core_api.json` and `tools/core_baseline.json`) to measure `core` against ROOT's header API; the first batch closed 166 of 180 gaps, leaving 14 named."
-tags: [core, tmath, random, math, survey, parity, bessel]
+tags: [core, tmaths, random, math, survey, parity, bessel]
 created: "2026-11-28T16:40:21.259Z"
 updated: "2026-11-28T16:40:21.259Z"
 ---

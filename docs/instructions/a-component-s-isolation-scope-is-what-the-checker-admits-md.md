@@ -63,4 +63,4 @@ python -m pytest $(sed -n '/components.tests.hist/,/^\[/p' pyproject.toml | grep
     --cov=xrdroot --cov-report=term-missing
 ```
 
-For `hist` that read **43 modules, 2 003 unexercised statements** — `formula.select` 186, `fit.fraction` 106, `sparse` 102, `scatterplot` 101, `function.ndtri` 35 at zero, `formula.objects` 15 %, `graphmath` 15 %. A module the component owns and its own scope never runs is the work list.
+For `hist` that read **43 modules, 2 003 unexercised statements** — `formula.select` 186, `fit.fraction` 106, `sparse` 102, `scatterplot` 101, `function.ndtri` 35 at zero, `formula.objects` 15 %, `graphmaths` 15 %. A module the component owns and its own scope never runs is the work list.

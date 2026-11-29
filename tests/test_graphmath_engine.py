@@ -20,7 +20,7 @@ import pytest
 
 from xrdroot import UnsupportedFeatureError
 from xrdroot.graph import Graph
-from xrdroot.graphmath import (
+from xrdroot.graphmaths import (
     ABS_SUM,
     ONLY_FIRST,
     SQUARE_SUM,

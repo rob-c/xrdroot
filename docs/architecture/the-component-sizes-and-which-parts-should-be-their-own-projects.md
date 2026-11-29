@@ -93,7 +93,7 @@ Same distribution, more components, every one between 0.5 k and 7 k lines:
 | `roofit-fit` | `roofit/fitting/` | 2 928 | roofit-core |
 
 `pyroot/core/` (24 k) splits by surface: `reflection` 2 233, `jsonbuffer` 1 400, `files` 1 080,
-`declared` 983, `mathtools` 894, `collections` 869, `funcs` 726, `graphs` 688, `troot` 680,
+`declared` 983, `mathstools` 894, `collections` 869, `funcs` 726, `graphs` 688, `troot` 680,
 `tkde` 607, `vectors` 560.
 
 ## 4. The distribution set

@@ -175,7 +175,7 @@ _SUBMODULES = frozenset({
     "geom",
     "graph",
     "graph2d",
-    "graphmath",
+    "graphmaths",
     "graphsmooth",
     "hist",
     "histfactory",

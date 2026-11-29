@@ -14,17 +14,17 @@ import numpy as np
 import pytest
 
 import xrdroot
-from xrdroot.function import Function, legendres, mathformula, rootmath
+from xrdroot.function import Function, legendres, mathsformula, rootmath
 from xrdroot.function.library import CALLS
 
 
 @pytest.mark.parametrize("name", rootmath.__all__)
 def test_scalar_math_functions_keep_their_pyroot_compatibility_identity(name):
-    legacy = importlib.import_module("xrdroot.pyroot.core.rmath")
+    legacy = importlib.import_module("xrdroot.pyroot.core.maths")
     expected = getattr(rootmath, name)
     assert getattr(legacy, name) is expected
     assert name in legacy.__all__
-    assert pickle.loads(f"cxrdroot.pyroot.core.rmath\n{name}\n.".encode()) is expected
+    assert pickle.loads(f"cxrdroot.pyroot.core.maths\n{name}\n.".encode()) is expected
 
 
 @pytest.mark.parametrize("name", ["legendre", "assoc_legendre", "sph_legendre"])
@@ -34,12 +34,12 @@ def test_the_old_legendre_module_reexports_the_same_scalar_functions(name):
 
 
 def test_pyroot_keeps_its_configuration_and_vector_wrappers_in_the_legacy_namespace():
-    legacy = importlib.import_module("xrdroot.pyroot.core.rmath")
+    legacy = importlib.import_module("xrdroot.pyroot.core.maths")
     genvector = importlib.import_module("xrdroot.pyroot.core.genvector")
     defaults = importlib.import_module("xrdroot.fit.defaults")
     assert legacy.MinimizerOptions._defaults is defaults.DEFAULTS
-    assert legacy.MinimizerOptions.__module__ == "xrdroot.pyroot.core.rmath"
-    assert legacy.MathMoreLibrary.__module__ == "xrdroot.pyroot.core.rmath"
+    assert legacy.MinimizerOptions.__module__ == "xrdroot.pyroot.core.maths"
+    assert legacy.MathMoreLibrary.__module__ == "xrdroot.pyroot.core.maths"
     for name in genvector.__all__:
         assert getattr(legacy, name) is getattr(genvector, name)
     assert legacy.__all__ == sorted(set(legacy.__all__))
@@ -47,15 +47,15 @@ def test_pyroot_keeps_its_configuration_and_vector_wrappers_in_the_legacy_namesp
 
 
 def test_legacy_formula_helpers_share_the_engine_registry_without_replacing_existing_calls():
-    legacy = importlib.import_module("xrdroot.pyroot.core.mathformula")
+    legacy = importlib.import_module("xrdroot.pyroot.core.mathsformula")
     for name in ("_arity", "_functions", "_vectorised", "register"):
-        assert getattr(legacy, name) is getattr(mathformula, name)
+        assert getattr(legacy, name) is getattr(mathsformula, name)
     before = dict(CALLS)
     legacy.register()
     assert CALLS.keys() == before.keys()
     assert all(CALLS[name] is call for name, call in before.items())
     expected = {name for name in rootmath.__all__ if name[:1].islower()}
-    assert mathformula._functions().keys() == expected
+    assert mathsformula._functions().keys() == expected
     assert {f"ROOT::Math::{name}" for name in expected} <= CALLS.keys()
 
 
@@ -87,7 +87,7 @@ def test_formula_registration_and_roofit_normalization_work_without_pyroot_or_th
                     raise AssertionError("The engine imported " + fullname)
 
         sys.meta_path.insert(0, BlockAdapters())
-        from xrdroot.function import Function, mathformula, rootmath
+        from xrdroot.function import Function, mathsformula, rootmath
         from xrdroot.function.library import CALLS
         from xrdroot.roofit.collections import RooArgSet
         from xrdroot.roofit.pdfs.chisquare import RooNonCentralChiSquare
@@ -97,7 +97,7 @@ def test_formula_registration_and_roofit_normalization_work_without_pyroot_or_th
         expected = {"ROOT::Math::" + name for name in rootmath.__all__ if name[:1].islower()}
         assert expected <= CALLS.keys()
         calls = dict(CALLS)
-        mathformula.register()
+        mathsformula.register()
         assert all(CALLS[name] is call for name, call in calls.items())
         function = Function("f", "ROOT::Math::normal_pdf(x, 1.5, 0.2)", range=(-5, 5))
         assert float(function(0.5)) == rootmath.normal_pdf(0.5, 1.5, 0.2)

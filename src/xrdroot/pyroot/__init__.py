@@ -37,7 +37,7 @@ EAGER = (
     "stringutils",
     "trees",
     "graphics",
-    "mathfit",
+    "mathsfit",
 )
 
 #: The modules gathered when a name one of them exports is first asked for: RooFit, RooStats,
@@ -80,6 +80,7 @@ LATER = (
     "_pythonization",
     "uhi",
     "cmdlineutils",
+    "sql",
 )
 
 #: The modules the namespace is made from, in order: a later one's name wins.
