@@ -22,6 +22,8 @@ from ...function.rootmath import *  # noqa: F403 - scalar ROOT::Math compatibili
 from ...function.rootmath import __all__ as _scalars
 from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors and matrices
 from ..linalg.smatrix import __all__ as _linear
+from .coordinates import *  # noqa: F403 - the coordinate systems a vector is built on
+from .coordinates import __all__ as _coordinates
 from .fitdata import WrappedMultiTF1  # noqa: F401 - ROOT::Math's, by name
 from .funcbase import *  # noqa: F403 - ROOT's function interfaces, which macros derive from
 from .funcbase import IGenFunction
@@ -57,6 +59,8 @@ from .randoms import (  # noqa: F401 - ROOT::Math's generators, by name
     QuasiRandomSobol,
     RandomMT,
 )
+from .rotations import *  # noqa: F403 - GenVector's rotations, boosts and translations
+from .rotations import __all__ as _rotations
 
 #: The fraction of an interval a golden-section search keeps: ``(3 - sqrt 5) / 2``, as
 #: GSL's ``GSL_MIN_GOLDEN_RATIO`` and ROOT's ``GSLMinimizer1D`` use it.
@@ -665,6 +669,8 @@ __all__ = sorted(
     [name for name, value in list(globals().items()) if _exported(name, value)]
     + list(_scalars)
     + list(_vectors)
+    + list(_coordinates)
+    + list(_rotations)
     + list(_interfaces)
     + list(_linear)
     + [

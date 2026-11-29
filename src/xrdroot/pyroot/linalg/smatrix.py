@@ -28,6 +28,15 @@ import numpy as np
 from ...cppstd.cells import store
 
 __all__ = [
+    "SMatrixNoInit",
+    "RowOffsets",
+    "Inverter",
+    "FastInverter",
+    "meta_dot",
+    "meta_mag",
+    "meta_row_dot",
+    "meta_col_dot",
+    "meta_matrix_dot",
     "MatRepStd",
     "MatRepSym",
     "SMatrix",
@@ -62,7 +71,10 @@ def _is_number(value: Any) -> bool:
 
 def _is_dimension(value: Any) -> bool:
     """Whether ``value`` is a dimension a subscript gave, rather than the element type or the
-    representation - which are names, and travel as C++ text."""
+    representation - which are names, and travel as C++ text. A translated type hands its sizes
+    over as the digits of ``SMatrix<double,3,3>``, so those count too."""
+    if isinstance(value, str):
+        return value.strip().isdigit()
     return isinstance(value, (int, np.integer))
 
 
@@ -182,17 +194,93 @@ class _Cursor:
 
 
 class _Shape:
-    """``MatRepStd<T, D1, D2>`` and ``MatRepSym<T, D>``: only the shape they name is kept."""
+    """``MatRepStd<T, D1, D2>`` and ``MatRepSym<T, D>``: the shape, and the numbers they store.
+
+    ROOT's ``MatRepStd`` holds every element in one array and ``MatRepSym`` holds the upper
+    triangle, so the two differ in how an index pair becomes an offset - which is what
+    :meth:`__call__` and the ``off`` family of members answer here.
+    """
 
     _kind = "std"
 
-    def __init__(self, rows: int, cols: int) -> None:
+    def __init__(self, rows: int, cols: int, values: Any = None) -> None:
         self.rows, self.cols = rows, cols
+        stored = rows * cols if self._kind == "std" else _triangle_size(rows)
+        self._values = [0.0] * stored if values is None else [float(v) for v in values]
+        if len(self._values) != stored:
+            raise TypeError(f"a {self._kind} representation of {rows} by {cols} stores "
+                            f"{stored} numbers, not {len(self._values)}")
+
+    #: How many numbers the representation stores: ``kSize`` in ROOT.
+    @property
+    def kSize(self) -> int:
+        return len(self._values)
+
+    @property
+    def kRows(self) -> int:
+        return self.rows
+
+    @property
+    def kCols(self) -> int:
+        return self.cols
+
+    def _offset(self, row: int, column: int) -> int:
+        if self._kind == "std":
+            return row * self.cols + column
+        return MatRepSym.off2(row, column)
+
+    def __call__(self, row: int, column: int) -> float:
+        """``operator()(i, j)``: one element, through the representation's own offset."""
+        if not (0 <= row < self.rows and 0 <= column < self.cols):
+            raise IndexError(f"({row}, {column}) is outside a {self.rows} by {self.cols} matrix")
+        return self._values[self._offset(row, column)]
+
+    def __setitem__(self, index: int, value: Any) -> None:
+        self._values[int(index)] = float(value)
 
     @classmethod
     def __class_getitem__(cls, spec: Any) -> _Shape:
         _, *dims = spec if isinstance(spec, tuple) else (None, spec)
         return cls(int(dims[0]), int(dims[-1]))
+
+    def __getitem__(self, index: int) -> float:
+        """``operator[](i)``: the i-th stored number - a diagonal one, for a symmetric shape."""
+        at = int(index) if self._kind == "std" else MatRepSym.off0(int(index))
+        return self._values[at]
+
+    def apply(self, index: int) -> float:
+        """``apply(i)``: the i-th stored number, as ROOT's metafunctions read one."""
+        return self[index]
+
+    def Array(self) -> list[float]:
+        """``Array()``: the stored numbers, in the order the representation keeps them."""
+        return list(self._values)
+
+    def _assign(self, other: Any) -> Any:
+        self._values = list(other.Array() if isinstance(other, _Shape) else other._values)
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    def __iadd__(self, other: Any) -> Any:
+        self._values = [a + b for a, b in zip(self._values, other._values, strict=False)]
+        return self
+
+    def __isub__(self, other: Any) -> Any:
+        self._values = [a - b for a, b in zip(self._values, other._values, strict=False)]
+        return self
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Shape) and (self.rows, self.cols, self._values) == (
+            other.rows, other.cols, other._values)
+
+    def __ne__(self, other: object) -> bool:
+        return not self == other
+
+    #: A representation is a container of numbers, so it compares by them; its hash is its
+    #: identity, because the numbers it holds change - and a shape is looked up in a cache.
+    __hash__ = object.__hash__
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self.rows}, {self.cols})"
@@ -206,6 +294,29 @@ class MatRepSym(_Shape):
     """``MatRepSym<T, D>``: a matrix that stores one triangle and mirrors the other."""
 
     _kind = "sym"
+
+    @staticmethod
+    def off0(index: int) -> int:
+        """``off0(i)``: where the row ``i`` starts in the triangle, ``i(i+1)/2``."""
+        return index * (index + 1) // 2
+
+    @staticmethod
+    def off2(row: int, column: int) -> int:
+        """``off2(i, j)``: the offset of an element, whichever triangle it is in."""
+        return MatRepSym.off0(row) + column if column < row else MatRepSym.off0(column) + row
+
+    def off1(self, index: int) -> int:
+        """``off1(k)``: the offset of the k-th element of the square, counting row-major."""
+        return MatRepSym.off2(index // self.cols, index % self.cols)
+
+    def off(self, index: int) -> int:
+        """``off(i)``: the offset of row ``i``'s diagonal element, ``i(i+1)/2``."""
+        return MatRepSym.off0(index)
+
+    @staticmethod
+    def offset(row: int, column: int) -> int:
+        """``offset(i, j)``: the same offset ``operator()`` uses."""
+        return MatRepSym.off2(row, column)
 
 
 #: The representations a fourth template argument names, by the C++ name a macro writes.
@@ -399,6 +510,62 @@ class SVector:
         """The scalar product with another vector of the same size."""
         return Dot(self, other)
 
+    def Dim(self) -> int:
+        """``Dim()``: how many elements the vector holds, which is its size at compile time."""
+        return self.kSize
+
+    def At(self, index: int) -> Any:
+        """``At(i)``: one element, without the bounds check a ``[]`` read would make in C++."""
+        return self._values[int(index)]
+
+    def Array(self) -> list[Any]:
+        """``Array()``: the elements themselves, in order."""
+        return list(self._values)
+
+    def apply(self, index: int) -> Any:
+        """``apply(i)``: the i-th element, as ROOT's metafunctions read one."""
+        return self._values[int(index)]
+
+    def IsInUse(self, where: Any) -> bool:
+        """``IsInUse(p)``: whether a pointer ROOT would be given points into this vector.
+
+        There are no pointers here, so ``where`` is the index ``Array()`` would have been
+        taken at: ``v.IsInUse(2)`` of a three-vector is true and ``v.IsInUse(3)`` is not.
+        """
+        return isinstance(where, int) and 0 <= where < self.kSize
+
+    def Print(self) -> str:
+        """``Print()``: the vector as ``operator<<`` writes it, which is what ROOT's returns."""
+        return str(self)
+
+    def Unit(self) -> Any:
+        """``Unit()``: this vector at unit length, or itself when it has no length."""
+        length = math.sqrt(float(self.Mag2()))
+        return self / length if length else type(self)(*self._values)
+
+    def _assign(self, other: SVector) -> Any:
+        self._values = list(other._values)
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    def __iadd__(self, other: Any) -> Any:
+        self._values = list(self.__add__(other)._values)
+        return self
+
+    def __isub__(self, other: Any) -> Any:
+        self._values = list(self.__sub__(other)._values)
+        return self
+
+    def __imul__(self, other: Any) -> Any:
+        self._values = list(self.__mul__(other)._values)
+        return self
+
+    def __itruediv__(self, other: Any) -> Any:
+        self._values = list(self.__truediv__(other)._values)
+        return self
+
     def Mag2(self) -> Any:
         """The squared length, which ROOT keeps in the element type."""
         return self.Dot(self)
@@ -488,6 +655,89 @@ class SMatrix:
 
     def __call__(self, row: int, col: int) -> Any:
         return self._values[row * self.kCols + col]
+
+    def At(self, row: int, col: int = -1) -> Any:
+        """``At(i, j)``: one element, and ``At(k)``: the k-th stored number."""
+        if col < 0:
+            return self._values[int(row)]
+        return self(*((row, col) if isinstance(row, int) else row))
+
+    def Array(self) -> list[Any]:
+        """``Array()``: every element, row by row, as ROOT's storage holds them."""
+        return list(self._values)
+
+    def apply(self, index: int) -> Any:
+        """``apply(k)``: the k-th stored number, as ROOT's metafunctions read one."""
+        return self._values[int(index)]
+
+    def IsInUse(self, where: Any) -> bool:
+        """``IsInUse(p)``: whether a pointer ROOT would be given points into this matrix - here,
+        whether the index ``Array()`` would have been taken at is one of its own."""
+        return isinstance(where, int) and 0 <= where < len(self._values)
+
+    def Print(self) -> str:
+        """``Print()``: the matrix as ``operator<<`` writes it."""
+        return str(self)
+
+    def Det(self) -> Any:
+        """``Det()``: the determinant, ROOT's own spelling."""
+        return self.Determinant()
+
+    def Det2(self) -> Any:
+        """``Det2()``: the determinant for a matrix small enough for ROOT's closed form, which is
+        the same number as :meth:`Det`."""
+        return self.Determinant()
+
+    def InvertChol(self) -> bool:
+        """``InvertChol()``: invert a symmetric positive-definite matrix by Cholesky, in place."""
+        inverse = self._cholesky_inverse()
+        if inverse is None:
+            return False
+        self._values = list(inverse)
+        return True
+
+    def InverseChol(self) -> Any:
+        """``InverseChol()``: the Cholesky inverse, or the matrix unchanged when there is none."""
+        inverse = self._cholesky_inverse()
+        made = type(self)(list(self._values))
+        if inverse is not None:
+            made._values = list(inverse)
+        return made
+
+    def _cholesky_inverse(self) -> list[Any] | None:
+        """The inverse of a symmetric matrix by Cholesky, or ``None`` when it is not definite."""
+        if self.kRows != self.kCols or not self._symmetric:
+            return None
+        try:
+            lower = np.linalg.cholesky(self._array())
+        except np.linalg.LinAlgError:
+            return None
+        inverse = np.linalg.inv(lower) @ np.linalg.inv(lower).T
+        return [self._element(value) for value in inverse.ravel().tolist()]
+
+    def _assign(self, other: Any) -> Any:
+        self._values = list(other._values)
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    def __iadd__(self, other: Any) -> Any:
+        self._values = list(self.__add__(other)._values)
+        return self
+
+    def __isub__(self, other: Any) -> Any:
+        self._values = list(self.__sub__(other)._values)
+        return self
+
+    def __imul__(self, other: Any) -> Any:
+        """``operator*=``: the product, in place - by a number, a vector or a matrix."""
+        self._values = list(self.__mul__(other)._values)
+        return self
+
+    def __itruediv__(self, other: Any) -> Any:
+        self._values = list(self.__truediv__(other)._values)
+        return self
 
     def __setcall__(self, row: int, col: int, value: Any) -> None:
         """``m(i, j) = value``, which the translator hands over rather than indexing."""
@@ -719,6 +969,41 @@ class SMatrix:
             return self._values
         return [self(row, col) for col in range(self.kCols) for row in range(col + 1)]
 
+    class SMatrixRow:
+        """``SMatrix::SMatrixRow``: one writable row, as ``m[i]`` hands it over."""
+
+        def __init__(self, matrix: Any, row: int) -> None:
+            self._matrix, self._row = matrix, int(row)
+
+        def __getitem__(self, column: int) -> Any:
+            return self._matrix(self._row, column)
+
+        def __setitem__(self, column: int, value: Any) -> None:
+            self._matrix[self._row, column] = value
+
+        def _assign(self, other: Any) -> Any:
+            for column, value in enumerate(other):
+                self[column] = value
+            return self
+
+        def _destruct(self) -> None:
+            """ROOT's destructor, which has nothing to free here."""
+
+    class SMatrixRow_const:
+        """``SMatrix::SMatrixRow_const``: one row to read, as a constant ``m[i]`` hands it over."""
+
+        def __init__(self, matrix: Any, row: int) -> None:
+            self._matrix, self._row = matrix, int(row)
+
+        def __getitem__(self, column: int) -> Any:
+            return self._matrix(self._row, column)
+
+        def _assign(self, other: Any) -> Any:
+            return self
+
+        def _destruct(self) -> None:
+            """ROOT's destructor, which has nothing to free here."""
+
     def begin(self) -> _Cursor:
         """A cursor at the first stored element, so a range built from
         ``(m.begin(), m.end())`` reads the matrix as ROOT's iterators hand it over."""
@@ -769,6 +1054,11 @@ class AssignSym:
             for col in range(row + 1):
                 lhs[row, col] = rhs[row, col]
 
+    def _assign(self, other: Any) -> Any:
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
 
 def Transpose(matrix: SMatrix) -> SMatrix:
     """``Transpose(A)``: the mirrored matrix, which is what ``A.Transpose()`` makes too."""
@@ -843,3 +1133,230 @@ def SMatrixIdentity(like: Any = None) -> Any:
     for at in range(min(identity.kRows, identity.kCols)):
         identity[at, at] = 1
     return identity
+
+
+# ROOT's ``SMatrixIdentity`` and ``AssignSym`` are tag classes; here the first is the helper
+# above, so it answers the two members a tag has - an assignment and a destructor - as no-ops.
+for _member in ("_assign", "_destruct"):
+    setattr(SMatrixIdentity, _member, lambda self, other=None: None)
+
+
+class SMatrixNoInit:
+    """``SMatrixNoInit``: the tag that builds an ``SMatrix`` without initialising its storage."""
+
+    def _assign(self, other: Any) -> Any:
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+
+class RowOffsets:
+    """``RowOffsets<D>``: where each element of a symmetric ``D`` by ``D`` square is stored.
+
+    ROOT's ``MatRepSym`` answers an element's offset by a table built at compile time; this
+    is that table, and ``RowOffsets<4>(1, 2)`` gives the index ``MatRepSym`` would use.
+    """
+
+    _size = 2
+
+    def __class_getitem__(cls, size: Any) -> Any:
+        return _row_offsets(int(size))
+
+    def __init__(self) -> None:
+        self._offsets = [MatRepSym.off2(index // self._size, index % self._size)
+                         for index in range(self._size * self._size)]
+
+    def __call__(self, row: int, column: int) -> int:
+        """``operator()(i, j)``: the offset of that element."""
+        return self._offsets[row * self._size + column]
+
+    def apply(self, index: int) -> int:
+        """``apply(k)``: the offset the k-th row-major element has."""
+        return self._offsets[index]
+
+    def _assign(self, other: Any) -> Any:
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+
+#: The ``RowOffsets<D>`` classes made so far, by their size.
+_OFFSETS: dict[int, type] = {}
+
+
+def _row_offsets(size: int) -> type:
+    """The ``RowOffsets<D>`` class of that size, made once."""
+    made = _OFFSETS.get(size)
+    if made is None:
+        made = type(f"RowOffsets_{size}", (RowOffsets,), {"_size": size})
+        _OFFSETS[size] = made
+    return made
+
+
+class Inverter:
+    """``Inverter<N>``: ROOT's general fixed-size inverse, by Gauss-Jordan elimination."""
+
+    _size = 0
+
+    def _assign(self, other: Any) -> Any:
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    def __class_getitem__(cls, size: Any) -> Any:
+        return _shaped_size(Inverter, int(size))
+
+    @classmethod
+    def Invert(cls, matrix: Any, target: Any = None) -> Any:
+        """``Invert(m)``/``Invert(m, im)``: the inverse, or ``None`` when the matrix is singular."""
+        values = _square_values(matrix)
+        inverse = _gauss_jordan(values)
+        if inverse is None:
+            return None
+        made = _square_matrix(inverse)
+        if target is None:
+            return made
+        for row, values_row in enumerate(inverse):
+            for column, value in enumerate(values_row):
+                target[row, column] = value
+        return True
+
+
+class FastInverter(Inverter):
+    """``FastInverter<N>``: the inverse ROOT computes for a small matrix in closed form."""
+
+    def __class_getitem__(cls, size: Any) -> Any:
+        return _shaped_size(FastInverter, int(size))
+
+
+#: The fixed-size inverter classes made so far, by name and size.
+_SIZED: dict[tuple[str, int], type] = {}
+
+
+def _shaped_size(base: Any, size: int) -> type:
+    """The ``Inverter<N>``/``FastInverter<N>`` class of that size, made once."""
+    key = (base.__name__, size)
+    made = _SIZED.get(key)
+    if made is None:
+        made = type(f"{base.__name__}_{size}", (base,), {"_size": size})
+        _SIZED[key] = made
+    return made
+
+
+def _square_values(matrix: Any) -> list[list[float]]:
+    """A matrix as a list of rows of numbers, however it was given."""
+    rows = getattr(matrix, "kRows", None) or getattr(matrix, "rows", None)
+    if rows is None:
+        return [[float(value) for value in row] for row in matrix]
+    return [[float(matrix[row, column]) for column in range(matrix.kCols)] for row in range(rows)]
+
+
+def _square_matrix(values: list[list[float]]) -> Any:
+    """An ``SMatrix`` of the given numbers, of the size they make."""
+    size = len(values)
+    made = _matrix(float, size, size)()
+    for row, row_values in enumerate(values):
+        for column, value in enumerate(row_values):
+            made[row, column] = value
+    return made
+
+
+def _gauss_jordan(values: list[list[float]]) -> list[list[float]] | None:
+    """The inverse of a square matrix by Gauss-Jordan elimination, or ``None`` if singular."""
+    size = len(values)
+    work = [list(map(float, row)) + [float(i == j) for j in range(size)]
+            for i, row in enumerate(values)]  # fmt: skip
+    for column in range(size):
+        if not _pivot(work, column):
+            return None
+        _eliminate(work, column)
+    return [row[size:] for row in work]
+
+
+def _pivot(work: list[list[float]], column: int) -> bool:
+    """Swap the largest remaining pivot into place, or say the matrix is singular."""
+    best = max(range(column, len(work)), key=lambda row: abs(work[row][column]))
+    if abs(work[best][column]) < 1e-300:
+        return False
+    work[column], work[best] = work[best], work[column]
+    return True
+
+
+def _eliminate(work: list[list[float]], column: int) -> None:
+    """Scale the pivot row to one and clear its column in every other row."""
+    work[column] = [value / work[column][column] for value in work[column]]
+    for row in range(len(work)):
+        factor = work[row][column]
+        if row != column and factor:
+            work[row] = [a - factor * b for a, b in zip(work[row], work[column], strict=False)]
+
+
+class _MetaDot:
+    """The compile-time dot products ROOT's expression templates recurse through."""
+
+    def __class_getitem__(cls, depth: Any) -> Any:
+        """``meta_dot<N>`` is this class: how deep ROOT unfolded it changes no answer here."""
+        return cls
+
+    def _assign(self, other: Any) -> Any:
+        return self
+
+    def _destruct(self) -> None:
+        """ROOT's destructor, which has nothing to free here."""
+
+    @staticmethod
+    def f(one: Any, other: Any, offset: int = 0) -> float:
+        """``f(a, b, offset)``: the sum of the products ROOT's metafunction unfolds to."""
+        return float(sum(one.apply(offset + index) * other.apply(index)
+                         for index in range(_stored(one))))
+
+
+class meta_dot(_MetaDot):
+    """``meta_dot<N>``: the whole dot product of two stored runs."""
+
+
+class meta_mag(_MetaDot):
+    """``meta_mag<N>``: the squared length a stored run has, its own dot product."""
+
+    @staticmethod
+    def f(one: Any, other: Any = None, offset: int = 0) -> float:
+        return float(sum(one.apply(index) ** 2 for index in range(_stored(one))))
+
+
+class meta_row_dot(_MetaDot):
+    """``meta_row_dot<N>``: one row of a matrix times a vector."""
+
+    @staticmethod
+    def f(one: Any, other: Any, offset: int = 0) -> float:
+        return float(sum(one.apply(offset + index) * other.apply(index)
+                         for index in range(_stored(other))))
+
+
+class meta_col_dot(_MetaDot):
+    """``meta_col_dot<N>``: one column of a matrix times a vector."""
+
+    @staticmethod
+    def f(one: Any, other: Any, offset: int = 0) -> float:
+        columns = getattr(one, "kCols", _stored(other))
+        return float(sum(one.apply(columns * index + offset) * other.apply(index)
+                         for index in range(_stored(other))))
+
+
+class meta_matrix_dot(_MetaDot):
+    """``meta_matrix_dot<N>``: one element of a matrix product, by its row-major offset."""
+
+    @staticmethod
+    def f(one: Any, other: Any, offset: int = 0) -> float:
+        columns = getattr(other, "kCols", 1)
+        return float(sum(
+            one.apply(offset // columns * getattr(one, "kCols", columns) + index)
+            * other.apply(columns * index + offset % columns)
+            for index in range(columns)))
+
+
+def _stored(value: Any) -> int:
+    """How many numbers a stored run holds: a vector's size, or a shape's."""
+    return int(getattr(value, "kSize", len(getattr(value, "_values", ()))))
