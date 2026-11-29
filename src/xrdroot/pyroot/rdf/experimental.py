@@ -152,6 +152,14 @@ class _Experimental:
     RSample = RSample
     RMetaData = RMetaData
 
+    @staticmethod
+    def AddProgressBar(frame: Any) -> None:
+        """``Experimental::AddProgressBar``: a terminal progress bar, which a batch run has not.
+
+        The bar is drawn on stderr while an event loop runs; xrdroot's loops are not
+        interactive, so the call is accepted and does nothing.
+        """
+
     def __getattr__(self, name: str) -> Any:
         if name == "Distributed":
             from .. import _distrdf

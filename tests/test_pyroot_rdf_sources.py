@@ -13,6 +13,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
+from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pycint.execute import run_source
 
 #: A small ROOT file of the tests' own.
@@ -143,3 +144,36 @@ def test_the_rest_of_roots_csv_options_are_keywords_of_from_csv(tmp_path: Any) -
     (tmp_path / "wide.csv").write_text("a,b\n1,2,3\n")
     with pytest.raises(ValueError, match="has 3 fields where the file has 2 columns"):
         ROOT.RDF.FromCSV(str(tmp_path / "wide.csv"))
+
+
+def test_a_frame_is_built_from_a_pandas_data_frame() -> None:
+    """``RDF.FromPandas``: one DataFrame in, one column per column of its own."""
+    pandas = pytest.importorskip("pandas")
+    frame = ROOT.RDF.FromPandas(pandas.DataFrame({"x": [1.0, 2.0, 3.0], "y": [4, 5, 6]}))
+    expect((frame.Count().GetValue(), 3), (frame.Sum("y").GetValue(), 15.0),
+           (list(frame.GetColumnNames()), ["x", "y"]))  # fmt: skip
+
+
+def test_a_progress_bar_is_accepted_and_does_nothing_in_a_batch() -> None:
+    """``Experimental::AddProgressBar`` draws on a terminal; a batch run has none."""
+    frame = ROOT.RDF.FromNumpy({"x": np.array([1.0, 2.0])})
+    assert ROOT.RDF.Experimental.AddProgressBar(frame) is None
+    assert frame.Count().GetValue() == 2
+
+
+def test_save_graph_writes_dot_text_and_a_file_when_named(tmp_path: Any) -> None:
+    """``RDF.SaveGraph``: the computation as DOT, and the same text on disk."""
+    frame = ROOT.RDF.FromNumpy({"x": np.array([1.0, 2.0])}).Filter("x > 0", "positive")
+    text = ROOT.RDF.SaveGraph(frame)
+    assert text.startswith("digraph {") and '"positive"' in text
+    target = tmp_path / "graph.dot"
+    written = ROOT.RDF.SaveGraph(frame, str(target))
+    assert written == text and target.read_text() == text
+
+
+def test_several_named_pandas_frames_are_refused_in_a_sentence() -> None:
+    """``FromPandas`` of a dict of samples is not supported: say so, and name the way round it."""
+    pandas = pytest.importorskip("pandas")
+    frames = {"one": pandas.DataFrame({"x": [1.0]}), "two": pandas.DataFrame({"x": [2.0]})}
+    with pytest.raises(UnsupportedFeatureError, match="FromPandas of several named"):
+        ROOT.RDF.FromPandas(frames)

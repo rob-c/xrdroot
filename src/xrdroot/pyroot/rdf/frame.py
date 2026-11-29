@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from ... import rdf as _rdf
+from ...errors import UnsupportedFeatureError
 from ...tree import Jagged
 from ..stl import is_vector
 from ..trees import hooks
@@ -347,6 +348,49 @@ def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
     return RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
 
 
+def _save_graph(node: Any, output_file: str = "") -> str:
+    """``ROOT::RDF::SaveGraph``: the computation as DOT text, and a file when one is named.
+
+    ROOT draws every node it was built from. xrdroot knows the chain each frame is: a
+    selector names its parent, so walking back from this node and reversing gives the
+    filters and definitions in the order they were asked for.
+    """
+    chain: list[str] = []
+    step = getattr(getattr(node, "_inner", None), "_node", None)
+    while step is not None:
+        name = getattr(step, "name", "")
+        if name:
+            chain.append(str(name))
+        step = getattr(step, "parent", None)
+    lines = ["digraph {", "  node [shape=rectangle];", '  "Head" [label="Head"];']
+    previous = "Head"
+    for index, name in enumerate(reversed(chain)):
+        lines.append(f'  "node{index}" [label="{name}"];')
+        lines.append(f'  "{previous}" -> "node{index}";')
+        previous = f"node{index}"
+    lines.append('  "Output" [label="Output"];')
+    lines.append(f'  "{previous}" -> "Output";')
+    lines.append("}")
+    text = "\n".join(lines) + "\n"
+    if output_file:
+        with open(str(output_file), "w", encoding="utf-8") as written:
+            written.write(text)
+    return text
+
+
+def _from_pandas(frames: Any) -> RDataFrame:
+    """``RDF::FromPandas``: a frame per pandas ``DataFrame``, a column for each of its own."""
+    single = not isinstance(frames, dict)
+    given = {"t": frames} if single else {str(key): value for key, value in frames.items()}
+    if single:
+        columns = {str(name): given["t"][name].to_numpy() for name in given["t"].columns}
+        return _from_numpy(columns)
+    raise UnsupportedFeatureError(
+        "RDF::FromPandas of several named pandas DataFrames is not supported: pass one "
+        "DataFrame, or build a frame per sample with RDF.FromNumpy instead."
+    )
+
+
 def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
@@ -398,6 +442,8 @@ class _RDF:
 
     RunGraphs = staticmethod(_run_graphs)
     FromNumpy = staticmethod(_from_numpy)
+    FromPandas = staticmethod(_from_pandas)
+    SaveGraph = staticmethod(_save_graph)
     MakeNumpyDataFrame = staticmethod(_from_numpy)
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)
