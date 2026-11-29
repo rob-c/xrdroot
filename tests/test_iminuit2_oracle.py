@@ -155,3 +155,36 @@ def test_the_state_the_strategy_and_the_minimum_report_what_root_reports():
     assert m2.FCNBase().Up() == 1.0
     with pytest.raises(NotImplementedError):
         m2.FCNBase()([1.0])
+
+
+def test_a_parameter_carries_its_limits_and_the_transformation_between_them():
+    parameters = m2.MnUserParameters()
+    parameters.Add("b", 2.0, 1.0)
+    parameters.SetLimits("b", 1.9, 2.1)
+    bounded = parameters["b"]
+    assert bounded.IsLimited() is True
+    assert (bounded.LowerLimit(), bounded.UpperLimit()) == (1.9, 2.1)
+    # The internal coordinate of the middle is zero, and the mapping round-trips.
+    assert bounded._transformed(2.0) == pytest.approx(0.0, abs=1e-12)
+    assert bounded._forwarded(0.0) == pytest.approx(2.0)
+    for forwarded in (1.95, 2.0, 2.05):
+        assert bounded._forwarded(bounded._transformed(forwarded)) == pytest.approx(forwarded)
+    # One-sided limits use the square-root transformation, as Minuit's do.
+    parameters.SetLimits("b", 0.0, None)
+    assert parameters["b"]._forwarded(parameters["b"]._transformed(3.0)) == pytest.approx(3.0)
+    parameters.SetLimits("b", None, 5.0)
+    assert parameters["b"]._forwarded(parameters["b"]._transformed(3.0)) == pytest.approx(3.0)
+
+
+def test_the_contour_is_the_covariance_ellipse_at_one_up():
+    minimum = fits(line, ("a", "b"), (0.0, 0.0))
+    state = m2.MnHesse(line, minimum.UserState())()
+    points = m2.MnContours(line, state)("a", "b")
+    assert len(points) == m2.MnContours.POINTS
+    # The two ends on each axis are the Hessian's errors away from the minimum.
+    firsts = [point[0] for point in points]
+    seconds = [point[1] for point in points]
+    assert max(firsts) - min(firsts) == pytest.approx(2 * math.sqrt(0.6), rel=1e-6)
+    # The second axis is sampled off its exact extreme at 20 points, hence the looser bound.
+    assert max(seconds) - min(seconds) == pytest.approx(2 * math.sqrt(0.1), rel=1e-3)
+    assert len(m2.MnContours(line, state)("a", "b", 7)) == 7

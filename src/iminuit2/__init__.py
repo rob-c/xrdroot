@@ -24,6 +24,7 @@ __all__ = [
     "MinuitParameter",
     "MnHesse",
     "MnMigrad",
+    "MnContours",
     "MnMinos",
     "MnScan",
     "MnSimplex",
@@ -54,13 +55,15 @@ class FCNBase:
 
 @dataclass
 class MinuitParameter:
-    """``MinuitParameter``: one parameter, as Minuit keeps it."""
+    """``MinuitParameter``: one parameter, as Minuit keeps it, with its limits if it has any."""
 
     number: int
     name: str
     value: float
     error: float = 0.1
     fixed: bool = False
+    lower: float | None = None
+    upper: float | None = None
 
     def IsFixed(self) -> bool:
         """``IsFixed()``: whether ``Fix()`` holds the parameter."""
@@ -71,8 +74,48 @@ class MinuitParameter:
         return False
 
     def IsLimited(self) -> bool:
-        """``IsLimited()``: whether it has bounds - none, in this build."""
-        return False
+        """``IsLimited()``: whether it has bounds."""
+        return self.lower is not None or self.upper is not None
+
+    def LowerLimit(self) -> float:
+        """``LowerLimit()``: the low end, or ``-inf`` when it is unbounded below."""
+        return -math.inf if self.lower is None else self.lower
+
+    def UpperLimit(self) -> float:
+        """``UpperLimit()``: the high end, or ``+inf``."""
+        return math.inf if self.upper is None else self.upper
+
+    def _transformed(self, forwarded: float) -> float:
+        """Minuit's ``MinimTransformVariable``: the internal value the minimiser moves.
+
+        A parameter bounded on both sides is moved through ``sin``; bounded on one side
+        through a square root, which is ``MnUserTransformation``'s three cases.
+        """
+        if self.lower is not None and self.upper is not None:
+            span, middle = self.upper - self.lower, 0.5 * (self.upper + self.lower)
+            return math.asin(max(-1.0, min(1.0, (forwarded - middle) / (0.5 * span))))
+        if self.lower is not None:
+            return math.sqrt(max(0.0, forwarded - self.lower))
+        if self.upper is not None:
+            return math.sqrt(max(0.0, self.upper - forwarded))
+        return forwarded
+
+    def _forwarded(self, internal: float) -> float:
+        """The external value of one internal value, the inverse of :meth:`_transformed`.
+
+        The internal coordinate is clamped to the range the transformation is monotone on -
+        ``sin`` folds back beyond a quarter turn - which is what Minuit's ``SinParameter-
+        Transformation`` does for the same reason.
+        """
+        if self.lower is not None and self.upper is not None:
+            span, middle = self.upper - self.lower, 0.5 * (self.upper + self.lower)
+            clamped = max(-0.5 * math.pi, min(0.5 * math.pi, internal))
+            return middle + 0.5 * span * math.sin(clamped)
+        if self.lower is not None:
+            return self.lower + internal * internal
+        if self.upper is not None:
+            return self.upper - internal * internal
+        return internal
 
 
 class MnUserCovariance:
@@ -137,6 +180,12 @@ class MnUserParameters:
     def SetError(self, name: Any, error: float) -> None:
         """``SetError(name, e)``: a parameter's error."""
         self._named(name).error = float(error)
+
+    def SetLimits(self, name: Any, lower: Any = None, upper: Any = None) -> None:
+        """``SetLimits(name, lo, hi)``: bounds, either of which may be left out."""
+        parameter = self._named(name)
+        parameter.lower = None if lower is None else float(lower)
+        parameter.upper = None if upper is None else float(upper)
 
     def Value(self, name: Any) -> float:
         """``Value(name)``: that value."""
@@ -273,11 +322,18 @@ class _Problem:
         self.calls = 0
 
     def value(self, free: list[float]) -> float:
-        """The function at the free parameters given, the fixed ones put back in place."""
+        """The function at the internal coordinates given, mapped out and fixed ones put back.
+
+        A bounded parameter is moved internally and mapped through its transformation, which
+        is what keeps it inside its limits however far the minimiser steps.
+        """
         self.calls += 1
         full, remaining = [], iter(free)
         for parameter in self._parameters.Params():
-            full.append(parameter.value if parameter.fixed else next(remaining))
+            if parameter.fixed:
+                full.append(parameter.value)
+            else:
+                full.append(parameter._forwarded(next(remaining)))
         return float(self._fcn(full))
 
     def gradient(self, free: list[float], step: float = 1e-6) -> list[float]:
@@ -381,32 +437,85 @@ class MnMigrad:
                 self._metric[row][column] += (moved[row] * moved[column] / curvature
                                               - scaled[row] * scaled[column] / spread)  # fmt: skip
 
+    def _start(self) -> tuple[list[float], float, list[float]]:
+        """The internal starting point, the function there, and the gradient."""
+        values = [parameter._transformed(parameter.value)
+                  for parameter in self._parameters.free()]
+        self._metric = [[float(row == column) for column in range(len(values))]
+                        for row in range(len(values))]  # fmt: skip
+        return values, self._problem.value(values), self._problem.gradient(values)
+
+    def _settled(self, edm: float) -> bool:
+        """Whether Minuit's EDM says the descent has arrived."""
+        return edm < self._tolerance
+
     def __call__(self) -> FunctionMinimum:
-        values = self._parameters.values()
-        size = len(values)
-        self._metric = [[float(row == column) for column in range(size)] for row in range(size)]
-        value = self._problem.value(values)
-        gradient = self._problem.gradient(values)
+        values, value, gradient = self._start()
         edm, steps, valid = math.inf, 0, False
-        while steps < MAX_STEPS:
+        while steps < MAX_STEPS and not self._settled(edm):
             direction = self._direction(gradient)
-            slope = sum(gradient[index] * direction[index] for index in range(size))
-            edm = 0.5 * abs(slope)
-            if edm < self._tolerance:
+            edm = 0.5 * abs(sum(gradient[index] * direction[index]
+                                for index in range(len(direction))))  # fmt: skip
+            if self._settled(edm):
                 valid = True
                 break
-            trial, trial_value = self._search(values, direction, value, slope)
-            if trial_value >= value:
+            stepped = self._step(values, direction, value, edm, gradient)
+            if stepped is None:
                 break
-            trial_gradient = self._problem.gradient(trial)
-            moved = [new - old for new, old in zip(trial, values, strict=True)]
-            change = [new - old for new, old in zip(trial_gradient, gradient, strict=True)]
-            self._bfgs(moved, change)
-            values, value, gradient = trial, trial_value, trial_gradient
+            values, value, gradient = stepped
             steps += 1
-        self._parameters.SetValues(values)
-        state = MnUserParameterState(self._parameters)
-        return FunctionMinimum(value, state, edm, valid, self._problem.calls, steps)
+        for parameter, internal in zip(self._parameters.free(), values, strict=True):
+            parameter.value = parameter._forwarded(internal)
+        return FunctionMinimum(value, MnUserParameterState(self._parameters), edm, valid,
+                               self._problem.calls, steps)  # fmt: skip
+
+    def _step(self, values: list[float], direction: list[float], value: float, edm: float,
+              gradient: list[float]) -> tuple[list[float], float, list[float]] | None:  # fmt: skip
+        """One accepted descent step, or nothing when the line search cannot improve."""
+        trial, trial_value = self._search(values, direction, value, -2.0 * edm)
+        if trial_value >= value:
+            return None
+        trial_gradient = self._problem.gradient(trial)
+        moved = [new - old for new, old in zip(trial, values, strict=True)]
+        change = [new - old for new, old in zip(trial_gradient, gradient, strict=True)]
+        self._bfgs(moved, change)
+        return trial, trial_value, trial_gradient
+
+
+class MnContours:
+    """``MnContours``: the contour two parameters' covariance traces at one ``up``.
+
+    For a quadratic problem - a chi-square near its minimum, which is where Minuit's
+    covariance is defined - the contour is an ellipse, and that is what this returns:
+    ``points`` on it, in parameter space, at ``up`` standard deviations.
+    """
+
+    #: How many points the ellipse is sampled at, as ROOT's default contour resolves it.
+    POINTS = 20
+
+    def __init__(self, fcn: Any, state: MnUserParameterState, tolerance: Any = 0.1) -> None:
+        self._fcn, self._state = fcn, state
+        self._tolerance = float(tolerance)
+
+    def __call__(self, first: Any, second: Any, points: Any = None) -> list[tuple[float, float]]:
+        parameters = self._state._parameters
+        names = [parameter.name for parameter in parameters.Params()]
+        rows = [names.index(str(first)), names.index(str(second))]
+        covariance = self._state.Covariance()
+        centre = [parameters.Value(str(first)), parameters.Value(str(second))]
+        a, b = math.sqrt(max(covariance(rows[0]), 0.0)), math.sqrt(max(covariance(rows[1]), 0.0))
+        rho = 0.0
+        if a > 0 and b > 0:
+            rho = covariance(rows[0], rows[1]) / (a * b)
+        count = int(points or self.POINTS)
+        made = []
+        for index in range(count):
+            angle = 2.0 * math.pi * index / count
+            # The covariance ellipse at ``sqrt(up)`` radii, which is Minuit's contour.
+            x = a * math.cos(angle)
+            y = b * (rho * math.cos(angle) + math.sqrt(max(0.0, 1 - rho * rho)) * math.sin(angle))
+            made.append((centre[0] + math.sqrt(UP) * x, centre[1] + math.sqrt(UP) * y))
+        return made
 
 
 class MnSimplex(MnMigrad):
