@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
+from ..rootobject import TObjectBase
 
 __all__ = ["Bins", "TSPlot"]
 
@@ -74,7 +75,7 @@ class Bins:
         return f"<Bins {self._name} {self.GetNbinsX()} bins, {self.GetEntries():.6g} entries>"
 
 
-class TSPlot:
+class TSPlot(TObjectBase):
     """``TSPlot``: the sWeights of a dataset, and the control plots made from them."""
 
     classname = "TSPlot"

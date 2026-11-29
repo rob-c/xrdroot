@@ -19,6 +19,7 @@ import copy
 import inspect
 from typing import Any
 
+from ...rootobject import TObjectBase
 from . import hooks
 from .colors import BITS
 from .strings import MemberString, TString
@@ -237,7 +238,7 @@ def renamed(obj: Any) -> None:
     RENAMED += 1
 
 
-class TObject:
+class TObject(TObjectBase):
     """``TObject``: the root of ROOT's classes, and of every class here."""
 
     #: What ``ClassDef`` says of the class, which is a ``TObject``'s title.
