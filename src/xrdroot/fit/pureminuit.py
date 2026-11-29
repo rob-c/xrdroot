@@ -250,11 +250,37 @@ class Minuit:
 
     def migrad(self, ncall: int | None = None, iterate: int = 5,
                use_simplex: bool = True) -> Minuit:  # fmt: skip
-        """MIGRAD, then a HESSIAN for the covariance, as iminuit's ``migrad`` does."""
+        """MIGRAD, then a HESSIAN for the covariance, as iminuit's ``migrad`` does.
+
+        A minimisation that ended worse than it started is run again from the start behind a
+        SIMPLEX. Minuit2's ``IsValid`` is EDM's opinion and can be satisfied by a step that
+        left the valley altogether - a two-dimensional Gaussian's amplitude ran to ``-3e6``
+        with the flag set - so the function's own value is checked as well, which is what
+        ``Minuit2Minimizer::Minimize``'s retry does when the first MIGRAD comes back invalid.
+        """
+        start = self.values.copy()
+        before = self._fcn(start)
         if use_simplex:
             self._engine.MnSimplex(self._fcn, self._params, self.strategy, self.tol)()
         found = self._engine.MnMigrad(self._fcn, self._params, self.strategy, self.tol)()
         self._took(found)
+        # iminuit's ``iterate``: MIGRAD again from where it stopped, while it is still finding
+        # something. One pass walks a hostile landscape slowly - a two-dimensional Gaussian
+        # started a million times too high was still 1e4 above its minimum after one - so the
+        # passes are what turn a convergent rate into a converged answer.
+        for _ in range(max(int(iterate), 1) - 1):
+            if self.fval is None:
+                break
+            previous = self.fval
+            found = self._engine.MnMigrad(self._fcn, self._params, self.strategy, self.tol)()
+            self._took(found)
+            if self.fval is None or previous - self.fval <= 1e-10 * max(abs(previous), 1.0):
+                break
+        if not self._valid or (self.fval is not None and self.fval > before):
+            self.values = start
+            self._engine.MnSimplex(self._fcn, self._params, self.strategy, self.tol)()
+            found = self._engine.MnMigrad(self._fcn, self._params, self.strategy, self.tol)()
+            self._took(found)
         if self._valid:
             self.hesse()
         return self
