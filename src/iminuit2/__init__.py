@@ -330,10 +330,7 @@ class _Problem:
         self.calls += 1
         full, remaining = [], iter(free)
         for parameter in self._parameters.Params():
-            if parameter.fixed:
-                full.append(parameter.value)
-            else:
-                full.append(parameter._forwarded(next(remaining)))
+            full.append(parameter.value if parameter.fixed else next(remaining))
         return float(self._fcn(full))
 
     def gradient(self, free: list[float], step: float = 1e-6) -> list[float]:
@@ -400,6 +397,8 @@ class MnMigrad:
         """The parabolic line search: halve until it descends, then jump to the parabola's foot."""
         alpha, trial, trial_value = 1.0, values, value
         for _ in range(MAX_SHRINKS):
+            # A step that would leave a parameter's bounds is clamped onto them, which is
+            # how a probe that asks for more than the range is answered.
             trial = [value + alpha * move for value, move in zip(values, direction, strict=True)]
             trial_value = self._problem.value(trial)
             if trial_value <= value + 1e-4 * alpha * slope:
@@ -438,12 +437,50 @@ class MnMigrad:
                                               - scaled[row] * scaled[column] / spread)  # fmt: skip
 
     def _start(self) -> tuple[list[float], float, list[float]]:
-        """The internal starting point, the function there, and the gradient."""
-        values = [parameter._transformed(parameter.value)
-                  for parameter in self._parameters.free()]
-        self._metric = [[float(row == column) for column in range(len(values))]
-                        for row in range(len(values))]  # fmt: skip
+        """The starting point in the parameters' own coordinates, the function there, the gradient.
+
+        The metric is seeded from the diagonal of the Hessian, which is what Minuit's
+        ``MnSeedGenerator`` does: without it a parameter whose scale differs from its
+        neighbours is stepped far too fast.
+        """
+        values = self._clamped(self._parameters.values())
+        self._metric = self._seeded(values)
         return values, self._problem.value(values), self._problem.gradient(values)
+
+    def _clamped(self, values: list[float]) -> list[float]:
+        """The values inside their parameters' limits, which is how a bound is kept."""
+        made = []
+        for parameter, value in zip(self._parameters.free(), values, strict=True):
+            low, high = parameter.LowerLimit(), parameter.UpperLimit()
+            made.append(max(low, min(high, float(value))))
+        return made
+
+    def _projected(self, gradient: list[float], values: list[float]) -> list[float]:
+        """The gradient with any component pointing out of a bound at which it sits removed.
+
+        That is Minuit's "parameter at limit": the descent may not push a parameter past its
+        bound, so the component along that push is not a direction to move in.
+        """
+        made = []
+        for parameter, slope, value in zip(self._parameters.free(), gradient, values, strict=True):
+            at_low = value <= parameter.LowerLimit()
+            at_high = value >= parameter.UpperLimit()
+            made.append(0.0 if (at_low and slope > 0) or (at_high and slope < 0) else slope)
+        return made
+
+    def _seeded(self, values: list[float], step: float = 1e-4) -> list[list[float]]:
+        """The inverse of the Hessian's diagonal, which scales one coordinate against another."""
+        size = len(values)
+        centre = self._problem.value(values)
+        metric = [[0.0] * size for _ in range(size)]
+        for index in range(size):
+            forward, backward = list(values), list(values)
+            forward[index] += step
+            backward[index] -= step
+            curvature = (self._problem.value(forward) - 2.0 * centre
+                         + self._problem.value(backward)) / (step * step)  # fmt: skip
+            metric[index][index] = 1.0 / max(abs(curvature), 1e-12)
+        return metric
 
     def _settled(self, edm: float) -> bool:
         """Whether Minuit's EDM says the descent has arrived."""
@@ -464,8 +501,11 @@ class MnMigrad:
                 break
             values, value, gradient = stepped
             steps += 1
-        for parameter, internal in zip(self._parameters.free(), values, strict=True):
-            parameter.value = parameter._forwarded(internal)
+        final = self._clamped(values)
+        for parameter, found in zip(self._parameters.free(), final, strict=True):
+            parameter.value = float(found)
+        # The last step may have been clamped onto a bound: the value must match where it stood.
+        value = self._problem.value(final)
         return FunctionMinimum(value, MnUserParameterState(self._parameters), edm, valid,
                                self._problem.calls, steps)  # fmt: skip
 
@@ -475,7 +515,7 @@ class MnMigrad:
         trial, trial_value = self._search(values, direction, value, -2.0 * edm)
         if trial_value >= value:
             return None
-        trial_gradient = self._problem.gradient(trial)
+        trial_gradient = self._projected(self._problem.gradient(trial), trial)
         moved = [new - old for new, old in zip(trial, values, strict=True)]
         change = [new - old for new, old in zip(trial_gradient, gradient, strict=True)]
         self._bfgs(moved, change)
