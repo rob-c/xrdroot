@@ -328,3 +328,91 @@ def test_pyfumili_speaks_root_s_own_names() -> None:
     covariance = made.GetCovarianceMatrix()
     assert covariance[1][1] == pytest.approx(SLOPE_ERROR**2, rel=1e-6)
     assert made() is made.fit
+
+
+# -- pinned to ROOT 6.40.04's own TMinuit, measured on the oracle ----------------------
+
+
+def test_the_line_fit_is_what_root_s_own_tminuit_answers() -> None:
+    """The oracle is the Minuit instance in CERN-ROOT. Run through
+    ``~/.local/root-oracle/bin/python`` with ``TMinuit(2)``, ``SetFCN``, ``mnparm``,
+    ``Migrad()`` and ``mnhess()`` on this same five-point line, ROOT 6.40.04 answers
+
+        a = 1.0200000000001914 +/- 0.7745966690309144
+        b = 2.010000000000094  +/- 0.31622776593215024
+        fmin = 0.05099999999999997, edm = 1.65e-24, errdef = 1.0
+
+    and those are the numbers asserted here.
+    """
+    made = pyminuit.TMinuit(2)
+    made.SetFCN(_chi2)
+    made.mnparm(0, "a", 0.0, 0.1)
+    made.mnparm(1, "b", 0.0, 0.1)
+    made.Migrad()  # ROOT 6.40's own spelling
+    made.mnhess()
+    fmin, fedm, errdef, _npari, _nparx, istat = made.mnstat()
+    assert made.GetParameter(0) == pytest.approx(1.0200000000001914, rel=1e-9)
+    assert made.GetParameter(1) == pytest.approx(2.010000000000094, rel=1e-9)
+    assert made.GetErrors() == pytest.approx([0.7745966690309144, 0.31622776593215024],
+                                             rel=1e-8)  # fmt: skip
+    assert fmin == pytest.approx(0.05099999999999997, abs=1e-12)
+    assert fedm < 1e-12 and errdef == 1.0 and istat == 0
+
+
+def test_the_parabola_is_what_root_s_own_tminuit_answers() -> None:
+    """ROOT 6.40.04's ``TMinuit`` on ``(a-2)**2 + (b+1)**2`` from ``(0, 0)`` answers
+    ``a = 1.9999999997202242 +/- 1.0000000000001505`` and
+    ``b = -0.9999999998601121 +/- 1.0000000000000315`` with ``fmin = 9.78e-20``."""
+    made = pyminuit.TMinuit(2)
+    made.SetFCN(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2)
+    made.mnparm(0, "a", 0.0, 0.1)
+    made.mnparm(1, "b", 0.0, 0.1)
+    made.Migrad()
+    made.mnhess()
+    assert made.GetParameter(0) == pytest.approx(1.9999999997202242, abs=1e-8)
+    assert made.GetParameter(1) == pytest.approx(-0.9999999998601121, abs=1e-8)
+    assert made.GetErrors() == pytest.approx([1.0000000000001505, 1.0000000000000315],
+                                             rel=1e-9)  # fmt: skip
+    assert made.mnstat()[0] < 1e-15
+
+
+def test_a_parameter_stopped_on_its_limit_is_istat_three_as_root_says() -> None:
+    """ROOT 6.40.04's ``TMinuit`` on ``(a-3.5)**2`` with ``a`` limited to ``[-5, 1]`` answers
+    ``a = 0.9999999999861964``, ``fmin = 6.250000000069018`` and ``istat = 3``."""
+    made = pyminuit.TMinuit(1)
+    made.SetFCN(lambda v: (v[0] - 3.5) ** 2)
+    made.mnparm(0, "a", 0.0, 0.1, -5.0, 1.0)
+    made.Migrad()
+    assert made.GetParameter(0) == pytest.approx(0.9999999999861964, abs=1e-8)
+    assert made.mnstat()[0] == pytest.approx(6.250000000069018, rel=1e-9)
+    assert made.mnstat()[5] == 3
+    assert made.mnpout(0)[3:] == (-5.0, 1.0)
+
+
+def test_the_names_root_s_own_tminuit_answers_are_here() -> None:
+    """``dir(ROOT.TMinuit)`` on the 6.40 oracle: the capitalised ``Migrad``, the
+    Fortran-level ``mnmigr``/``mnhess``/``mnmnos``/``mnsimp``/``mnscan``/``mncler``/
+    ``mnset``, and ``Clear``/``Command``/``DefineParameter``/``Release``/
+    ``GetNumFreePars``/``mncont``."""
+    made = pyminuit.TMinuit(2)
+    made.SetFCN(_chi2)
+    assert made.DefineParameter(0, "a", 0.0, 0.1) == 0
+    assert made.DefineParameter(1, "b", 0.0, 0.1) == 0
+    made.Migrad()
+    made.mnimpr()
+    made.mnhess()
+    made.mnmnos()
+    made.mnsimp()
+    made.mnscan(5)
+    assert made.GetNumFreePars() == 2
+    made.FixParameter(0)
+    assert made.GetNumFreePars() == 1 and made.GetNumFixedPars() == 1
+    made.Release(0)
+    assert made.GetNumFreePars() == 2
+    assert made.Command("MIGRAD") == 0
+    assert len(made.mncont(0, 1, 6)) == 6
+    with pytest.raises(Exception, match="mnseek is Minuit 1's random search"):
+        made.mnseek()
+    made.mnset()
+    made.mncler()
+    assert made.GetNumPars() == 0

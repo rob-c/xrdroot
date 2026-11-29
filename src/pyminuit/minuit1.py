@@ -21,6 +21,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from xrdroot.errors import UnsupportedFeatureError
+
 __all__ = ["TMinuit", "SCAN_POINTS", "TRANSFORMATIONS"]
 
 #: How many points ``SCAN`` takes over its range, which is ``TMinuit``'s ``SCAN`` default.
@@ -397,9 +399,24 @@ class TMinuit:
             errdef=self._up,
             npari=self.GetNumPars(),
             nparx=len(self._variables()),
-            istat=0 if minimum.IsValid() else 1,
+            istat=self._status(minimum),
             calls=self._calls,
         )
+
+    def _status(self, minimum: Any) -> int:
+        """``mnstat``'s ``istat``: 3 when a parameter stopped on a limit, else 0 or 1.
+
+        Measured on ROOT 6.40's ``TMinuit``: a minimum outside a bounded parameter's range
+        comes back ``istat = 3`` with the parameter on the bound.
+        """
+        if any(math.isfinite(each.low) or math.isfinite(each.high)
+               for each in self._parameters):  # fmt: skip
+            on_a_bound = any(
+                min(abs(each.value - each.low), abs(each.value - each.high)) <= 1e-6
+                for each in self._variables())  # fmt: skip
+            if on_a_bound:
+                return 3
+        return 0 if minimum.IsValid() else 1
 
     def _migrad(self) -> None:
         """MIGRAD: the variable-metric minimisation, run over the parameters' own coordinates.
@@ -470,6 +487,81 @@ class TMinuit:
             parameters.SetLimits(moving[0].name, low, high)
         made = pyminuit2.MnScan(self._value, parameters, pyminuit2.MnStrategy(self._strategy))
         self._adopt(made())
+
+    # -- the names ROOT 6.40's TMinuit answers ---------------------------------------
+
+    def Migrad(self) -> None:
+        """``Migrad()``: ROOT 6.40's spelling of ``migrad()``."""
+        self.migrad()
+
+    def mnmigr(self) -> None:
+        """``mnmigr()``: the Fortran-level name of the same minimisation."""
+        self.migrad()
+
+    def mnimpr(self) -> None:
+        """``mnimpr()``: MIGRAD again from where it stopped - ROOT's improvement pass."""
+        self.migrad()
+
+    def mnhess(self) -> None:
+        """``mnhess()``: HESSE under its Fortran-level name."""
+        self.hesse()
+
+    def mnmnos(self) -> None:
+        """``mnmnos()``: MINOS under its Fortran-level name."""
+        self.minos()
+
+    def mnsimp(self) -> None:
+        """``mnsimp()``: SIMPLEX under its Fortran-level name."""
+        self.simplex()
+
+    def mnscan(self, nstep: Any = SCAN_POINTS, low: Any = 0.0, high: Any = 0.0) -> None:
+        """``mnscan(nstep, low, high)``: the scan under its Fortran-level name."""
+        self.scan(nstep, low, high)
+
+    def mncler(self) -> None:
+        """``mncler()``: every parameter and command forgotten, as ``CLEAR`` does."""
+        self.mnexcm("CLEAR", [], 0, 0)
+
+    def Clear(self) -> None:
+        """``Clear()``: ROOT's own name for ``mncler``."""
+        self.mncler()
+
+    def mnset(self) -> None:
+        """``mnset()``: Minuit 1's ``SET`` prompt - a no-op here, as no prompt is read."""
+        self.mnexcm("SET", [], 0, 0)
+
+    def mnseek(self) -> None:
+        """``mnseek()``: Minuit 1's random search, which this implementation does not do."""
+        raise UnsupportedFeatureError(
+            "TMinuit::mnseek is Minuit 1's random search over a parameter's range, which "
+            "xrdroot's pyminuit does not implement; use migrad() from a chosen start instead"
+        )
+
+    def Command(self, command: Any) -> int:
+        """``Command(word)``: one Minuit 1 command word, as ``mnexcm`` runs it."""
+        return self.mnexcm(str(command), [], 0, 0)
+
+    def DefineParameter(self, index: Any, name: Any, value: Any, step: Any, low: Any = 0.0,
+                        high: Any = 0.0) -> int:  # fmt: skip
+        """``DefineParameter(i, name, value, step[, low, high])``: ``mnparm`` under ROOT's name."""
+        return self.mnparm(index, name, value, step, low, high)
+
+    def Release(self, index: Any) -> None:
+        """``Release(i)``: ROOT 6.40's name for ``ReleaseParameter``."""
+        self.ReleaseParameter(index)
+
+    def GetNumFreePars(self) -> int:
+        """``GetNumFreePars()``: how many parameters the minimiser moves."""
+        return len(self._variables())
+
+    def mncont(self, first: Any, second: Any, points: Any = 20) -> list[Any]:
+        """``mncont(ix, iy, npoints)``: the contour round the minimum, in two parameters."""
+        import pyminuit2
+
+        state = pyminuit2.MnUserParameterState(self._engine())
+        names = [each.name for each in self._parameters]
+        made = pyminuit2.MnContours(self._value, state, self._tolerance)
+        return list(made(names[int(first)], names[int(second)], int(points)))
 
     # -- what a caller reads back ----------------------------------------------------
 
