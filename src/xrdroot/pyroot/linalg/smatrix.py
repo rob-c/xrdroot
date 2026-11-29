@@ -25,6 +25,8 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.cells import store
+
 __all__ = [
     "MatRepStd",
     "MatRepSym",
@@ -601,6 +603,39 @@ class SMatrix:
             return False
         self._values = [self._element(v) for v in inverse.ravel().tolist()]
         return True
+
+    def InvertFast(self) -> bool:
+        """ROOT's ``InvertFast``: Cramer's rule, which finds the inverse this kit's factorization
+        does - ROOT documents the fast one as the *less* accurate of the two, not as a different
+        answer, so the two calls are one here."""
+        return self.Invert()
+
+    def Inverse(self, ifail: Any = None) -> SMatrix:
+        """``Inverse(ifail)``: a matrix that is the inverse, and ``ifail`` says whether it worked.
+
+        ROOT's contract, from ``Math/SMatrix.h``: "in case the inversion fails the current matrix
+        is returned", and "ifail will be set to 0 when inversion is successful" - so a singular
+        matrix comes back unchanged with ``ifail`` 1, and a caller that never reads ``ifail``
+        still holds a matrix rather than nothing.
+        """
+        return self._inverse(ifail, fast=False)
+
+    def InverseFast(self, ifail: Any = None) -> SMatrix:
+        """``InverseFast(ifail)``: the same contract as :meth:`Inverse`, by the fast rule."""
+        return self._inverse(ifail, fast=True)
+
+    def _inverse(self, ifail: Any, *, fast: bool) -> SMatrix:
+        made = self._copy()
+        worked = made.InvertFast() if fast else made.Invert()
+        store(ifail, 0 if worked else 1)
+        return made if worked else self._copy()
+
+    def _copy(self) -> SMatrix:
+        """A matrix of the same shape and values - what ``Inverse`` hands back, since ROOT's
+        returns a new one and leaves the matrix it was called on as it was."""
+        made: SMatrix = _matrix(self._element, self.kRows, self.kCols, self._symmetric)()
+        made._values = list(self._values)
+        return made
 
     def Place_in_row(self, vector: SVector, row: int, col: int) -> None:
         """Write ``vector`` into the row starting at ``(row, col)``."""

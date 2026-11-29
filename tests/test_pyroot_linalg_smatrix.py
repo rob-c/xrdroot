@@ -367,3 +367,100 @@ def test_a_result_that_is_not_a_symmetric_matrix_is_refused_by_name():
         AssignSym.Evaluate(SMatrix["double", 2, 2](), SMatrix["double", 2, 2]())
     with pytest.raises(TypeError, match="takes a symmetric SMatrix"):
         AssignSym.Evaluate(SVector["double", 2](1, 2), SMatrix["double", 2, 2]())
+
+
+def test_inverse_hands_back_a_new_matrix_and_says_through_ifail_that_it_worked():
+    """``SMatrix::Inverse(int &ifail)`` - ROOT's numbers, measured on the 6.40 oracle.
+
+    The macro it answers is ``matrix_op.h:202``, ``result = mtmp.Inverse(ifail)``, whose
+    ``ifail`` is a plain ``int`` the call writes through: so a local is a cell here, and the
+    matrix the call is made on is left as it was - ROOT returns a matrix of its own.
+    """
+    from xrdroot.cppstd.cells import Cell
+
+    matrix = SMatrix["double", 2, 2](4, 7, 2, 6)
+    ifail = Cell(5)
+    made = matrix.Inverse(ifail)
+    assert ifail.value == 0
+    got = [made(i, j) for i in range(2) for j in range(2)]
+    # the exact inverse is [[6,-7],[-2,4]]/10; np.linalg.inv answers it to within its own
+    # rounding (0.6000000000000001), which ROOT's %.6f prints as the same 0.6
+    assert got == pytest.approx([0.6, -0.7, -0.2, 0.4], rel=1e-15)
+    assert [matrix(i, j) for i in range(2) for j in range(2)] == [4.0, 7.0, 2.0, 6.0]
+
+
+def test_a_singular_matrix_comes_back_unchanged_with_ifail_saying_so():
+    """``Math/SMatrix.h``: "in case the inversion fails the current matrix is returned" - so the
+    caller always holds a matrix, and ``ifail`` 1 is the whole report of the failure."""
+    from xrdroot.cppstd.cells import Cell
+
+    singular = SMatrix["double", 2, 2](1, 2, 2, 4)
+    ifail = Cell(0)
+    made = singular.Inverse(ifail)
+    assert ifail.value == 1
+    assert [made(i, j) for i in range(2) for j in range(2)] == [1.0, 2.0, 2.0, 4.0]
+
+
+def test_the_fast_inverse_is_the_same_inverse_in_place_and_out_of_place():
+    """``InvertFast``/``InverseFast`` are ROOT's Cramer rule: the less accurate of its two
+    algorithms, never a different answer, and the same ``ifail`` contract."""
+    from xrdroot.cppstd.cells import Cell
+
+    in_place = SMatrix["double", 2, 2](4, 7, 2, 6)
+    assert in_place.InvertFast() is True
+    assert [in_place(i, j) for i in range(2) for j in range(2)] == pytest.approx(
+        [0.6, -0.7, -0.2, 0.4], rel=1e-15
+    )
+    ifail = Cell(4)
+    made = SMatrix["double", 2, 2](4, 7, 2, 6).InverseFast(ifail)
+    assert ifail.value == 0
+    assert [made(i, j) for i in range(2) for j in range(2)] == pytest.approx(
+        [0.6, -0.7, -0.2, 0.4], rel=1e-15
+    )
+
+
+#: A macro that inverts a matrix and reports ``ifail`` through its own return: the dialect's
+#: out-parameter table is what makes the local a cell, and the number says both what ``ifail``
+#: became and what the inverse's corner is, to three decimals.
+INVERSE_MACRO = r"""
+#include "Math/SMatrix.h"
+int inverse() {
+   ROOT::Math::SMatrix<double,2,2> m;
+   m(0,0) = 4; m(0,1) = 7; m(1,0) = 2; m(1,1) = 6;
+   int ifail = 5;
+   ROOT::Math::SMatrix<double,2,2> r = m.Inverse(ifail);
+   return ifail * 1000 + (int)(r(0,0) * 1000 + 0.5);
+}
+"""
+
+#: The same call on a matrix that cannot be inverted: ROOT hands the matrix back as it was, so
+#: the answer is ``ifail`` 1 x 1000 plus the corner still being 1.000000 x 1000 - 2000.
+SINGULAR_MACRO = r"""
+#include "Math/SMatrix.h"
+int singular() {
+   ROOT::Math::SMatrix<double,2,2> s;
+   s(0,0) = 1; s(0,1) = 2; s(1,0) = 2; s(1,1) = 4;
+   int ifail = 0;
+   ROOT::Math::SMatrix<double,2,2> q = s.Inverse(ifail);
+   return ifail * 1000 + (int)(q(0,0) * 1000 + 0.5);
+}
+"""
+
+
+def test_a_macros_ifail_local_is_a_cell_so_the_call_writes_a_zero_through_it():
+    """``Inverse``'s one argument is ``int &``, so the macro's own local is a cell.
+
+    That is what ``matrix_op.h``'s benchmark needs - ``result = mtmp.Inverse(ifail)`` passes a
+    plain local - and ROOT's own run of this macro answers the same 600: ``ifail`` 0 and the
+    inverse's corner 0.600000.
+    """
+    from xrdroot.pycint.execute import run_source
+
+    assert run_source(INVERSE_MACRO, "inverse.C") == 600
+
+
+def test_a_macros_ifail_local_hears_about_a_singular_matrix_through_the_same_cell():
+    """ROOT's run answers 2000 here: ``ifail`` 1, and the matrix handed back as it was."""
+    from xrdroot.pycint.execute import run_source
+
+    assert run_source(SINGULAR_MACRO, "singular.C") == 2000

@@ -7478,3 +7478,62 @@ concentration"), which no round here touched. (3) The round's own change is clea
 **NumPy-2 venv** round 178 built as well as under the dev venv: `tests/test_pyroot_trees_write.py`
 and `tests/test_root_declared_objects.py` are 160 passed on numpy 2.4.6, so the one thing the local
 gate cannot see was checked by hand.
+## Round 180's close
+
+**One ROOT contract landed, and three walls priced from a fresh ranking.** The round opened with a
+decision the queue had already made for it: round 179's close named `W0-271` (a branch of a
+`std::vector<std::pair<A,B>>`, ten tests) as the biggest measured prize. It needs a **new column
+kind** - one count per entry and then each element's members, across `store.py`, `wtree`,
+`layout.py` and the reader - which is a dedicated round's work, not this one's. So the round took
+`W0-256` instead and ranked the kind again from round 177's whole run.
+
+**What landed.** ROOT's `Math/SMatrix.h` has four forms of an inversion and this kit had one:
+`Invert()`/`InvertFast()` invert in place and answer `bool`; `Inverse(int &ifail)` and
+`InverseFast(int &ifail)` hand a **new** matrix back, with `ifail` **0** where it worked and the
+matrix **unchanged** where it did not - "in case the inversion fails the current matrix is
+returned". `InvertFast`, `Inverse` and `InverseFast` are here now, and the two out-of-place forms
+write `ifail` through `cppstd.cells.store`, so a macro's own `int` local is a cell: the dialect's
+`out_parameters` gains `("Inverse", 1)` and `("InverseFast", 1)`, which is how
+`matrix_op.h:202`'s `result = mtmp.Inverse(ifail)` passes a plain local. `InverseFast` is the same
+call as `Invert`, because ROOT documents Cramer's rule as the *less accurate* of its two
+algorithms, never as a different answer.
+
+**Measured against the oracle first**, on a macro that asks all three: the inverse of
+`[[4,7],[2,6]]` prints `0.600000 -0.700000 -0.200000 0.400000`, the matrix the call was made on is
+left as it was (`4.000000 6.000000`), and a singular matrix comes back with `ifail` 1 and its
+corner still `1.000000`. The 6.40 oracle's own run of the same macro prints the same three lines,
+character for character.
+
+**The wall it moved is priced out of reach, and that is the round's other product.**
+`math/smatrix/Operations` used to stop at `matrix_op.h:202`'s `'SMatrix_5_5_0' object has no
+attribute 'Inverse'`; it now stops at `:268`'s `ROOT has Add` - and it takes **210.1 s of the 300 s
+cap** at a load average of 113. Lifting its next refusal would buy a **TIMEOUT, not a PASS**
+(`W0-149`'s trap, measured for this program at last), so the honest row is "a benchmark first, a
+feature second", and its cost must come down before its wall is worth lifting.
+
+**The ranking, rebuilt from round 177's whole-kind run, says there is no cheap bucket left in this
+kind.** The eleven `io/evolution/versions/AddVersion-*` rows are stale refs (`W0-253`, a decision);
+seven `JupyROOT` programs are the missing `jupyter` package; the rest are chains, and the round
+measured three of them to their next named step rather than guessing:
+
+- **`00/test1`** (3 tests): every differing line is `Collection ... size=16` where this kit prints
+  the entry count - ROOT's `TObjArray::GetSize()` is `fSize`, the room - **and**
+  `ACache::zcalc 1` where the ref has 0, which is a `//!` transient whose `#pragma read` rule sets
+  it (`00/DataModelV1.h:22`, `:103`). Two features, not the "two values" the row said.
+- **`meta/evolution/execBaseClass_v2`** (5 tests): five lines only ours, all of them the
+  `#pragma read` machinery - `CreateReadMemberWiseActions`' checksum warning and a
+  `CheckByteCount` desync, because ROOT converts a v1 object into the v2 class and this kit reads
+  the bytes at the current layout. That is **8 tests behind one feature** with `W0-259`'s `zcalc`.
+- **`misc/writeTree`** (2 tests): with the dangling pointer in place the write stops on our own
+  sentence about a collection's entry not naming the class the file said. The chain is measured to
+  three steps - a `Record` naming a declared class, the branch's catalogue describing it, and the
+  place that has to describe it being where the entries are read, since the catalogue is built
+  from `MyClass` before the array holds anything.
+
+**+4 unit tests** (37 in the `SMatrix` file): the out-of-place inverse with `ifail` 0 and the
+original untouched; the singular case's unchanged matrix and `ifail` 1; `InvertFast`/`InverseFast`
+giving the same answer; and two translated macros whose `int ifail` local the call writes through -
+ROOT's own numbers, `600` and `2000`.
+
+**0 harness PASS moved and none lost.** `math/smatrix/*` measured whole at the base is **0 PASS /
+3 FAIL / 1 UNSUPPORTED** of 4, and its three remaining walls are each named above.

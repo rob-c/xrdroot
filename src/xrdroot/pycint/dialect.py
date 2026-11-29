@@ -175,6 +175,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``ROOT::TMetaUtils::GetCppName(name, text)`` fills the string the macro hands it, which is
     # how ROOT's own unit test reads the name back.
     ("GetCppName", 2): (0,),
+    # ``SMatrix::Inverse(int &ifail)`` sets ``ifail`` to 0 where the inversion worked and to 1
+    # where it did not (``Math/SMatrix.h``), so the macro's own local is a cell - and a macro
+    # that never reads it is no worse off, since the matrix is handed back either way.
+    ("Inverse", 1): (0,),
+    ("InverseFast", 1): (0,),
     ("DecodeNameCycle", 3): (2,),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),
