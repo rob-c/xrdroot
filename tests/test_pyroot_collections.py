@@ -383,7 +383,10 @@ def test_a_tstring_is_searched_as_roots_is():
         (s.CountChar("e"), 2),
         (s.CountChar(ord("T")), 1),
         (s.CompareTo("some text", 1), 0),
+        # Against text it is a sign, and against a ``TString`` ``memcmp``'s byte difference.
         (s.CompareTo("A"), 1),
+        (s.CompareTo(ROOT.TString("A")), ord("S") - ord("A")),
+        (ROOT.TString("za").CompareTo(ROOT.TString("ab")), 25),
         (bool(s.EqualTo("Some Text")), True),
         (s(0), "S"),
         (s(5, 4), "Text"),
@@ -729,3 +732,11 @@ def test_an_obj_strings_string_is_a_tstring_that_adds_and_answers_data():
     relies on: ``(osBranch->String() + "*").Data()`` is the branch-status wildcard."""
     text = ROOT.TObjString("r1")
     assert (text.String() + "*").Data() == "r1*"
+
+
+def test_compare_to_of_two_tstrings_agrees_on_a_case_insensitive_comparison() -> None:
+    """``CompareTo(TString, kIgnoreCase)`` folds case; two equal prefixes then the length's sign."""
+    folded = ROOT.TString("ab").CompareTo(ROOT.TString("AB"), ROOT.TString.kIgnoreCase)
+    assert folded == 0
+    assert ROOT.TString("abc").CompareTo(ROOT.TString("ab")) == 1
+    assert ROOT.TString("ab").CompareTo(ROOT.TString("abd")) == -1

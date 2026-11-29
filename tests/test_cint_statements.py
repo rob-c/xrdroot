@@ -18,7 +18,9 @@ def printed(capsys: pytest.CaptureFixture[str], body: str) -> str:
     ("body", "text"),
     [
         ('char b[8]; snprintf(b, 4, "%d", 123456); printf("%s\\n", b);', "123\n"),
-        ('char b[8]; strcpy(b, "abc"); strncpy(b, "wxyz", 2); printf("%s\\n", b);', "wx\n"),
+        # ``strncpy`` writes two characters over "abc" and leaves the rest: "wxc", as clang++
+        # prints it - only ``strcpy`` reaches the terminator.
+        ('char b[8]; strcpy(b, "abc"); strncpy(b, "wxyz", 2); printf("%s\\n", b);', "wxc\n"),
         ('char b[8] = "ab"; strncat(b, "cdef", 2); printf("%s\\n", b);', "abcd\n"),
         ('int a = 1, b = 2; std::swap(a, b); printf("%d %d\\n", a, b);', "2 1\n"),
         (
@@ -115,10 +117,6 @@ def test_a_void_function_returns_nothing_and_a_function_stored_in_one_returns_it
         ("char b[4]; sprintf(b);", "a C string function with too few arguments"),
         ("std::swap(a);", "std::swap of other than two things"),
         ("std::getline(in);", "std::getline without a string to read into"),
-        (
-            "auto x = std::max_element(v.begin(), v.end());",
-            r"std::max_element\(\) where its result",
-        ),
         ("std::string s; s.reserve(3);", r"std::string::reserve\(\)"),
     ],
 )
@@ -126,6 +124,15 @@ def test_statements_without_python_that_does_the_same_are_refused(body: str, why
     source = "void t() {\n" + body + "\n}\n"
     with pytest.raises(Refusal, match=why):
         translate(source, "t.C")
+
+
+def test_max_element_gives_an_iterator_a_program_may_difference_and_dereference() -> None:
+    """``std::max_element`` answers an iterator, so ``*`` reads the element and ``- begin()``
+    the place it is at - both of which the runtime's iterator already does."""
+    python = translate("void t() { auto x = std::max_element(v.begin(), v.end()); }", "t.C")
+    assert "x = extreme_range(ROOT.v, 0, None, True)" in python
+    dereferenced = translate("void t() { auto x = *std::max_element(v.begin(), v.end()); }", "t.C")
+    assert "x = max(ROOT.v[0:])" in dereferenced  # the element itself, in one pass
 
 
 def test_sprintf_into_a_buffer_the_caller_passed_writes_into_it_in_place() -> None:

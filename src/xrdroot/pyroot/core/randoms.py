@@ -17,9 +17,11 @@ at once, the same numbers ``n`` calls would give.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from ... import random as xrandom
+from ...errors import UnsupportedFeatureError
 from .objects import TNamed
 from .refs import store, store_many
 
@@ -70,6 +72,19 @@ class TRandom(TNamed):
 
     def GetSeed(self) -> int:
         return int(self._xrd.get_seed())
+
+    def GetState(self) -> Any:
+        """``GetState``: the generator's state - ROOT hands back the words it keeps it in."""
+        state = dict(self._xrd.state)
+        return state.get("fState", list(state.values()))
+
+    def WriteRandom(self, path: str) -> None:
+        """``WriteRandom(path)``: the generator's seed written to a file, as ROOT writes it."""
+        Path(str(path)).write_text(f"{self.GetSeed()}\n", encoding="utf-8")
+
+    def ReadRandom(self, path: str) -> None:
+        """``ReadRandom(path)``: the seed read back from the file ``WriteRandom`` wrote."""
+        self.SetSeed(int(Path(str(path)).read_text(encoding="utf-8").strip() or 0))
 
     def Rndm(self, i: Any = 0, n: Any = None) -> Any:
         """``Rndm``: uniform in (0, 1], never zero. ``Rndm(i)``'s ``i`` is ROOT's ignored
@@ -150,6 +165,36 @@ class TRandom1(TRandom):
     def __init__(self, seed: int = 4357, lux: int = 3, *, engine: Any = None) -> None:
         super().__init__(seed, engine=engine)
 
+    def GetLuxury(self) -> int:
+        """``GetLuxury``: ROOT's ``fLuxury`` - the RANLUX level this generator runs at."""
+        return int(self._xrd._luxury)
+
+    def GetTheSeeds(self) -> list[int]:
+        """``GetTheSeeds``: ROOT's ``fTheSeeds`` - the 24 words the generator is running on."""
+        return [int(word) for word in self._xrd._history()]
+
+    @staticmethod
+    def GetTableSeeds(index: int = 0) -> list[int]:
+        """``GetTableSeeds(seeds, index)``: ROOT's seed tableau entry ``index``.
+
+        ROOT's C++ tableau holds two words per entry; this port keeps the one word an entry
+        seeds with, which is all a generator made without a seed needs.
+        """
+        from ...random.ranlux import SEED_TABLE
+
+        return [int(SEED_TABLE[int(index) % len(SEED_TABLE)])]
+
+    def SetSeed2(self, first: int, second: int) -> None:
+        raise UnsupportedFeatureError(
+            "TRandom1::SetSeed2 seeds RANLUX from ROOT's two-word inner state, which this "
+            "generator does not keep; use SetSeed, whose stream is ROOT's"
+        )
+
+    def SetSeeds(self, seeds: Any, luxury: int = 3) -> None:
+        raise UnsupportedFeatureError(
+            "TRandom1::SetSeeds restores the 24-word RANLUX state, which this generator takes "
+            "through its state property; use SetSeed, whose stream is ROOT's"
+        )
 
 class TRandom2(TRandom):
     """``TRandom2``: L'Ecuyer's maximally equidistributed Tausworthe generator."""

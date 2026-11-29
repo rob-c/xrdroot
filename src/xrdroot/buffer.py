@@ -66,9 +66,11 @@ class Named(dict[str, Any]):
 def gather(data: bytes, starts: Any, lengths: Any) -> bytes:
     """The runs ``data[start:start + length]`` for every pair, end to end.
 
-    This is how a basket's entries come out when they do not sit one after
-    another at a fixed stride: one index built in C and one take, rather than
-    a slice and a copy per entry.
+    This is how a basket's entries come out when they do not sit one after another at a fixed
+    stride. Three shapes, cheapest first: one run or a chain of them that abuts - which is what
+    reading a whole basket gives - is a single slice; otherwise the runs are either spread thinly
+    through the basket, where one index built in C and one take beats a mask, or packed densely,
+    where a byte mask that steps up and down costs a byte per byte of basket instead of eight.
     """
     starts = np.asarray(starts, dtype=np.int64)
     lengths = np.asarray(lengths, dtype=np.int64)
@@ -76,12 +78,11 @@ def gather(data: bytes, starts: Any, lengths: Any) -> bytes:
     starts, lengths = starts[kept], lengths[kept]
     if not len(starts):
         return b""
-    raw = np.frombuffer(data, np.uint8)
     ends = starts + lengths
-    if np.all(starts[1:] >= ends[:-1]):
-        # In order and apart, which is every basket's case: a byte mask that
-        # steps up where a run starts and down where it ends costs a byte per
-        # byte of basket, where an index would cost eight.
+    if np.all(ends[:-1] == starts[1:]):
+        return bytes(data[int(starts[0]) : int(ends[-1])])
+    raw = np.frombuffer(data, np.uint8)
+    if np.all(starts[1:] >= ends[:-1]) and int(lengths.sum()) * 2 > len(raw):
         steps = np.zeros(len(raw) + 1, np.int8)
         steps[starts] += 1
         steps[ends] -= 1
@@ -464,9 +465,7 @@ class Buffer:
         self.refs[start + MAP_OFFSET] = obj
         return obj
 
-    def _classed(
-        self, classes: dict[str, Any], name: str, start: int, end: int | None
-    ) -> Any:
+    def _classed(self, classes: dict[str, Any], name: str, start: int, end: int | None) -> Any:
         """The object ``name`` names, read by ``classes`` or stepped over if it is not there.
 
         A record that does come back is handed on with the name in front of it kept, because

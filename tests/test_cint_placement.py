@@ -37,7 +37,7 @@ def test_an_object_built_in_a_slot_is_put_there_and_is_the_new_expressions_value
     }
     """
     text = translate(source, "t.C")
-    assert "construct_at(ar, i, Hit(10 * i))" in text
+    assert "construct_at(ar, i, Hit(i32(10 * i)))" in text
     run_source(source, "t.C", root=root)
     assert capsys.readouterr().out == "20 7 1\n"
 

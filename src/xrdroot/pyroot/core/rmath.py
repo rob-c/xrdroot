@@ -10,14 +10,20 @@ from __future__ import annotations
 
 import cmath
 import math
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import numpy as np
 
 from ...delaunay import Delaunay
+from ...errors import UnsupportedFeatureError
 from ...fit.defaults import DEFAULTS, minimizer_algo, minimizer_type, set_minimizer
 from ...function.rootmath import *  # noqa: F403 - scalar ROOT::Math compatibility exports
 from ...function.rootmath import __all__ as _scalars
+from ...numerics import BrentMinimizer1D as _BrentMinimizer1D
+from ...numerics import GaussLegendre as _GaussLegendre
+from ...numerics import gauss_legendre
+from .chebyshev import ChebyshevApprox  # noqa: F401 - ROOT::Math's, by name
 from .fitdata import WrappedMultiTF1  # noqa: F401 - ROOT::Math's, by name
 from .funcbase import *  # noqa: F403 - ROOT's function interfaces, which macros derive from
 from .funcbase import IGenFunction
@@ -246,6 +252,129 @@ class Integrator(_Integrator):
         return super().Integral(*args)
 
 
+def _value_of(fn: Any) -> Callable[[float], float]:
+    """The function of one number a ROOT tool takes: a callable, a ``TF1``, or an ``IGenFunction``.
+
+    ROOT hands its integrators and minimisers an ``IGenFunction &``; a macro of ROOT's passes a
+    ``TF1``, and a translated one a callable. All three are the same thing here.
+    """
+    if callable(fn):
+        def called(x: float) -> float:
+            return float(fn(x))
+
+        return called
+    for name in ("DoEval", "Eval"):
+        found = getattr(fn, name, None)
+        if callable(found):
+            def evaluated(x: float, found: Any = found) -> float:
+                return float(found(x))
+
+            return evaluated
+    raise TypeError(f"{fn!r} is no function of one number")
+
+
+class GaussIntegrator:
+    """``ROOT::Math::GaussIntegrator``: the fixed Gauss-Legendre rule, ten points by default.
+
+    ROOT's ``GaussIntegrator`` is ``GaussLegendreIntegrator`` with an order of twice
+    ``fNumberPoints`` plus one, and no error estimate of its own: ``Error`` is the precision it
+    was asked for, which a caller compares against ``Result``.
+    """
+
+    #: ROOT's ``fNumberPoints``: ten points, so twenty-one abscissae.
+    DEFAULT_POINTS = 10
+
+    def __init__(self, points: int = DEFAULT_POINTS) -> None:
+        self._points = int(points)
+        self._f: Callable[[float], float] | None = None
+        self._abs_tol = 1e-15
+        self._rel_tol = 1e-15
+        self._result = 0.0
+        self._absolute = False
+
+    def _order(self) -> int:
+        return 2 * self._points + 1
+
+    def SetFunction(self, fn: Any) -> None:
+        self._f = _value_of(fn)
+
+    def SetNumberPoints(self, points: int) -> None:
+        self._points = int(points)
+
+    def SetRelTolerance(self, tolerance: float) -> None:
+        self._rel_tol = float(tolerance)
+
+    def SetAbsTolerance(self, tolerance: float) -> None:
+        self._abs_tol = float(tolerance)
+
+    def AbsValue(self, absolute: bool = True) -> None:
+        """``AbsValue``: whether the integral is of ``|f|``, as ROOT's ``IIntegrator`` has it."""
+        self._absolute = bool(absolute)
+
+    def Integral(self, *args: Any) -> float:
+        """``Integral(a, b)``, or ``Integral(f, a, b)`` with the function given here."""
+        if len(args) == 3:
+            self.SetFunction(args[0])
+            args = args[1:]
+        if self._f is None:
+            raise ValueError("GaussIntegrator.Integral before SetFunction")
+        fn = base = self._f
+        if self._absolute:
+            def magnitude(x: float) -> float:
+                return abs(base(x))
+
+            fn = magnitude
+        self._result = gauss_legendre(fn, float(args[0]), float(args[1]), self._order())
+        return self._result
+
+    def IntegralUp(self, up: float) -> float:
+        return self.Integral(0.0, up)
+
+    def IntegralLow(self, low: float) -> float:
+        return self.Integral(low, 0.0)
+
+    def IntegralCauchy(self, *args: Any) -> float:
+        """``IntegralCauchy``: ROOT's Cauchy principal value, which the rule itself has not."""
+        raise UnsupportedFeatureError(
+            "GaussIntegrator::IntegralCauchy integrates around a singularity, which this "
+            "Gauss-Legendre rule cannot; use ROOT::Math::Integrator, whose adaptive rule can"
+        )
+
+    def Result(self) -> float:
+        return self._result
+
+    def Error(self) -> float:
+        return abs(self._result) * self._rel_tol + self._abs_tol
+
+    def Status(self) -> int:
+        return 0
+
+    def Options(self) -> dict[str, Any]:
+        return {"Integrator": "Gauss", "Points": self._points,
+                "AbsTolerance": self._abs_tol, "RelTolerance": self._rel_tol}  # fmt: skip
+
+    def SetOptions(self, options: Any = None) -> None:
+        for name, value in (getattr(options, "items", lambda: [])() or []):
+            if name in ("Points", "NumberPoints"):
+                self._points = int(value)
+
+
+class GaussLegendreIntegrator(_GaussLegendre):
+    """``ROOT::Math::GaussLegendreIntegrator``: the Gauss-Legendre rule of the order set."""
+
+    def SetFunction(self, fn: Any) -> None:
+        super().SetFunction(_value_of(fn))
+
+
+class BrentMinimizer1D(_BrentMinimizer1D):
+    """``ROOT::Math::BrentMinimizer1D``: MathCore's one-dimensional minimiser, over a function."""
+
+    def SetFunction(self, fn: Any, xlow: float, xup: float) -> None:
+        """``SetFunction``: the function - a callable, a ``TF1`` or an ``IGenFunction`` by ref."""
+        self._value = _value_of(fn)
+        _BrentMinimizer1D.SetFunction(self, self._value, xlow, xup)
+
+
 class IntegrationOneDim:
     """``ROOT::Math::IntegrationOneDim``: which rule ``Integrator`` integrates with."""
 
@@ -356,6 +485,28 @@ class AdaptiveIntegratorMultiDim(IntegratorMultiDim):
     The arguments are ``(function, absTol, relTol, maxPts)``; they are ROOT's to accept,
     and the lattice above is what answers, as it answers ``kADAPTIVE``.
     """
+
+    def SetSize(self, size: int) -> None:
+        """``SetSize``: how many lattice points an axis starts from, ROOT's ``fSize``."""
+        self._size = int(size)
+
+    def SetMinPts(self, points: int) -> None:
+        """``SetMinPts``: the fewest points the rule may sample, ROOT's ``fMinPts``."""
+        self._min_points = int(points)
+
+    def DoIntegral(self, low: Any, high: Any, *rest: Any) -> float:
+        """``DoIntegral(low, high, n)``: the integral over the box the two arrays span."""
+        return float(self.Integral(low, high))
+
+    def RelError(self) -> float:
+        """``RelError``: the error the last integral's own comparison of lattices gives."""
+        return float(getattr(self, "_rel_error", 0.0))
+
+    def Options(self) -> dict[str, Any]:
+        return dict(getattr(self, "_options", {}))
+
+    def SetOptions(self, options: Any = None) -> None:
+        self._options = dict(getattr(options, "items", lambda: [])() or {})
 
 
 class WrappedTF1(IGenFunction):

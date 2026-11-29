@@ -62,8 +62,10 @@ def method(source: str) -> str:
         ("int x = y ? 1 : throw 2;", "throw(2)"),
         ('std::string *s = new std::string("x");', "s = str('x')"),
         ("bool b; float f; double d; char c; TH1F *h;", "b = False"),
-        ("int k = 5; int m = -k + ~k + +k;", "m = -k + ~k + +k"),
-        ("unsigned u = 3; unsigned v = u << 2; unsigned w = u >> 1;", "v = u << 2"),
+        # An ``int`` sum is 32-bit arithmetic, so each addition is the runtime's wrap of it.
+        ("int k = 5; int m = -k + ~k + +k;", "m = i32(i32(-k + ~k) + +k)"),
+        # A left shift of an ``unsigned`` can carry past 32 bits, and a right shift cannot.
+        ("unsigned u = 3; unsigned v = u << 2; unsigned w = u >> 1;", "v = u32(u << 2)"),
         ("bool ok = !h; bool bad = !x;", "bad = not ROOT.x"),
         ("TH1F *h = nullptr; bool ok = !h; if (h && !h->IsZombie()) {}", "if h is not None and"),
         # 8 bytes into an object is no object here: refused as it runs unless the offset is 0

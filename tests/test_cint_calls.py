@@ -203,7 +203,6 @@ def test_calls_are_written_as_their_python(source: str, fragment: str) -> None:
         ("auto s = std::accumulate(v.begin());", "std::accumulate with 1 arguments"),
         ("std::sort(v.begin(), w.end());", "a range whose two ends are in different containers"),
         ("std::sort(it, other);", "an iterator this translator cannot follow back"),
-        ("std::unique_ptr<TH1F> p; long n = p.use_count();", r"the smart pointer's use_count\(\)"),
     ],
 )
 def test_calls_with_no_python_that_does_the_same_are_refused(source: str, why: str) -> None:

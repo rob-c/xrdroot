@@ -245,6 +245,45 @@ class RootFinder:
         """``Iterations``: how many steps the last ``Solve`` took."""
         return self._iterations
 
+    def SetMethod(self, kind: int) -> None:
+        """``SetMethod``: the solver ROOT's ``EType`` names, which ``Solve`` then runs."""
+        self._kind = int(kind)
+
+    def Status(self) -> int:
+        """``Status``: GSL's codes - ``GSL_SUCCESS`` when the root is as good as asked for,
+        ``GSL_CONTINUE`` while a bracketing solver still has room to halve, and a failure
+        code before any function was given."""
+        if self._fn is None or math.isnan(self._root):
+            return -1
+        value = abs(float(self._fn(self._root)))
+        if len(self._bounds) >= 2 and self._bounds[0] <= self._root <= self._bounds[1]:
+            converged = self._bounds[1] - self._bounds[0] <= 1e-12 * max(1.0, abs(self._root))
+        else:
+            converged = value <= 1e-10 * max(1.0, abs(self._root))
+        return 0 if converged else 1
+
+    def Iterate(self) -> int:
+        """``Iterate``: one more step of the search, then ``Status``.
+
+        GSL's own loop is ``SetFunction`` then ``Iterate`` until ``Status`` says it converged;
+        a bracketing solver halves the bracket it holds, and Newton's takes a step from the
+        point it has.
+        """
+        if self._fn is None:
+            return -1
+        if len(self._bounds) >= 2:
+            low, high = self._bounds[0], self._bounds[1]
+            below = self._fn(low) < 0
+            middle = 0.5 * (low + high)
+            low, high = (middle, high) if (self._fn(middle) < 0) == below else (low, middle)
+            self._bounds = (low, high)
+            self._root = 0.5 * (low + high)
+        else:
+            self._root = self._newton(self._bounds[0], 1)
+            self._bounds = (self._root,)
+        self._iterations += 1
+        return self.Status()
+
     def SetFunction(self, fn: Any, *bounds: float) -> bool:
         """``SetFunction(f, low, high)`` to bracket, or ``(f, start)`` for Newton's method."""
         self._fn, self._bounds = fn, tuple(float(value) for value in bounds)

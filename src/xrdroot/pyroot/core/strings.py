@@ -29,6 +29,27 @@ def _text(value: Any) -> str:
     return str(value)
 
 
+def _text_compare(mine: str, theirs: str, case: int) -> int:
+    """``CompareTo(const char *)``: the sign of the first difference, then of the length."""
+    mine, theirs = _cased(mine, case), _cased(theirs, case)
+    for ours, others in zip(mine, theirs, strict=False):
+        if ours != others:
+            return 1 if ours > others else -1
+    return (len(mine) > len(theirs)) - (len(mine) < len(theirs))
+
+
+def _string_compare(mine: str, theirs: str, case: int) -> int:
+    """``CompareTo(const TString &)``: ``memcmp``'s byte difference, then the length's sign."""
+    if case:
+        return _text_compare(mine, theirs, case)
+    ours, others = mine.encode("utf-8"), theirs.encode("utf-8")
+    shortest = min(len(ours), len(others))
+    for index in range(shortest):
+        if ours[index] != others[index]:
+            return ours[index] - others[index]
+    return (len(ours) > len(others)) - (len(ours) < len(others))
+
+
 def _cased(text: str, case: int) -> str:
     return text.lower() if case == TString.kIgnoreCase else text
 
@@ -174,8 +195,16 @@ class TString:
         return self._s.count(chr(c) if isinstance(c, int) else _text(c))
 
     def CompareTo(self, other: Any, case: int = 0) -> int:
-        mine, theirs = _cased(self._s, case), _cased(_text(other), case)
-        return (mine > theirs) - (mine < theirs)
+        """ROOT's two comparisons, which differ in more than their names.
+
+        Against text - ``s.CompareTo("cd")`` - it is the *sign* of the first differing
+        character, then of the length. Against another ``TString`` it is ``memcmp``'s byte
+        difference, so ``"za".CompareTo(TString("ab"))`` is 25 and not 1. Both are ROOT's own
+        code, and a caller sorting by the magnitude of one is reading a real number.
+        """
+        if isinstance(other, TString):
+            return _string_compare(self._s, other._s, case)
+        return _text_compare(self._s, _text(other), case)
 
     def EqualTo(self, other: Any, case: int = 0) -> bool:
         return self.CompareTo(other, case) == 0

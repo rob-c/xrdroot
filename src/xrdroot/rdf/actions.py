@@ -154,8 +154,8 @@ class Custom(Action):
             self.helper.Exec(slot, *[column[row] for column in columns])
         return None
 
-    def add(self, acc: Any, part: Any) -> Any:
-        return None
+    #: No ``add``: a helper is told every entry by ``partial`` itself and the loop is
+    #: sequential, so there is never a second part to merge into the first.
 
     def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
         self.helper.Finalize()
