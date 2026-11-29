@@ -32,21 +32,35 @@ name, as the rest of ``xrdroot.pyroot`` refuses what it does not have.
 
 from __future__ import annotations
 
+import bisect
 import copy
+import operator
 import re
 import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 
 from . import bitset as _bitset
+from . import chrono as _chrono
 from . import filesystem as _filesystem
 from . import random as _random
 from . import references as _references
+from . import regex as _regex
 from . import span as _span
 from . import stdlib as _stdlib
+from . import stdutil as _stdutil
 from . import threads as _threads
+from . import variant as _variant
+from .objects import CppOutOfRange
+from .optional import make_optional
+from .optional import optional as _Optional
+from .stdutil import allocator as _Allocator
+from .stdutil import char_traits as _CharTraits
+from .stdutil import initializer_list as _Initializer
+from .strings import strerror as _strerror
+from .variant import variant as _Variant
 from .vectorassign import register as _register_vector_assignment
 from .vectorvalue import assigned as _assign_vector_value
 from .vectorvalue import converted as _vector_value
@@ -298,6 +312,8 @@ def _class_type(given: type) -> Any:
 def cpp_name(kind: Any) -> str:
     """How C++ spells an element type: ``float``, ``string``, ``vector<int>`` - and a class a
     translation declared by the name its own layout carries."""
+    if isinstance(kind, str):
+        return kind  # already a C++ spelling: a template argument the translator wrote
     if isinstance(kind, np.dtype):
         name = _DTYPE_NAMES.get(kind.num)
         return CPP_NAMES[name if name is not None else kind.name]
@@ -382,6 +398,18 @@ class string:
 
     def __lt__(self, other: Any) -> bool:
         return self._text < str(other)
+
+    def __le__(self, other: Any) -> bool:
+        return self._text <= str(other)
+
+    def __gt__(self, other: Any) -> bool:
+        return self._text > str(other)
+
+    def __ge__(self, other: Any) -> bool:
+        return self._text >= str(other)
+
+    def __ne__(self, other: Any) -> bool:
+        return not self.__eq__(other)
 
     def size(self) -> int:
         return len(self._text)
@@ -565,6 +593,336 @@ class _Template:
         if self._name == "vector" and len(arguments) == 2 and not any(map(_is_type, arguments)):
             return _ranged_vector(self, arguments[0], arguments[1])
         return self[arguments]
+
+
+class _AllocatorTemplate:
+    """``std::allocator<T>``: a class per element type, whose blocks hold that type's values."""
+
+    def __repr__(self) -> str:
+        return "<std.allocator template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        kind = cpp_name(arguments)
+        if kind not in self._made:
+            self._made[kind] = type(
+                f"allocator<{kind}>", (_Allocator,), {"__slots__": (), "element": kind}
+            )  # fmt: skip
+        return self._made[kind]
+
+    _made: ClassVar[dict[str, type]] = {}
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self[arguments[0] if arguments else "char"]
+
+
+class _InitializerTemplate:
+    """``std::initializer_list<T>``: a class per element type, holding the braced list."""
+
+    def __repr__(self) -> str:
+        return "<std.initializer_list template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        kind = cpp_name(arguments)
+        if kind not in self._made:
+            def __init__(self: Any, *items: Any) -> None:
+                """``{1, 2, 3}`` or a braced list handed over whole, as a declaration sees it."""
+                one = len(items) == 1 and isinstance(items[0], (list, tuple))
+                whole = items[0] if one else items
+                list.__init__(self, whole)
+
+            self._made[kind] = type(
+                f"initializer_list<{kind}>", (_Initializer,),
+                {"__slots__": (), "element": kind, "__init__": __init__},
+            )  # fmt: skip
+        return self._made[kind]
+
+    _made: ClassVar[dict[str, type]] = {}
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self[arguments[0] if arguments else "int"]
+
+
+class _BasicStringTemplate:
+    """``std::basic_string<char, traits, allocator>``: ``std::string``, by its own spelling."""
+
+    #: Kept like every other template's, so the test harness can save and restore it.
+    _made: ClassVar[dict[Any, Any]] = {}
+
+    def __repr__(self) -> str:
+        return "<std.basic_string template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        return string
+
+    def __call__(self, *arguments: Any) -> Any:
+        return string
+
+
+class _TagTemplate:
+    """A deprecated functor tag - ``std::binary_function<A, B, R>`` - which is one empty class."""
+
+    #: Kept like every other template's, so the test harness can save and restore it.
+    _made: ClassVar[dict[Any, Any]] = {}
+
+    def __init__(self, base: type) -> None:
+        self._base = base
+
+    def __repr__(self) -> str:
+        return f"<std.{self._base.__name__} template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        return self._base
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self._base
+
+
+class _CharTraitsTemplate:
+    """``std::char_traits<char>``: the one class of characters this kit's strings hold."""
+
+    #: Kept like every other template's, so the test harness can save and restore it.
+    _made: ClassVar[dict[Any, Any]] = {}
+
+    def __repr__(self) -> str:
+        return "<std.char_traits template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        return _CharTraits
+
+    def __call__(self, *arguments: Any) -> Any:
+        return _CharTraits
+
+
+class queue:
+    """``std::queue<T>``: push at the back, pop from the front, read either end.
+
+    A queue is an adaptor over a container in C++, and over a Python list here: the same
+    elements, with the operations a program names. ``pop`` answers nothing, as C++'s does -
+    reading what it took away is what ``front`` was for.
+    """
+
+    __slots__ = ("_items",)
+
+    #: The type of the elements, which the template instance's class is given.
+    element: Any = None
+
+    def __init__(self, *given: Any) -> None:
+        self._items: list[Any] = list(given[0]) if given else []
+
+    def __repr__(self) -> str:
+        return f"queue({self._items!r})"
+
+    def push(self, value: Any) -> None:
+        self._items.append(value)
+
+    def emplace(self, *args: Any) -> None:
+        """``emplace``: the element built from the arguments - one value here."""
+        self._items.append(args[0] if len(args) == 1 else args)
+
+    def pop(self) -> None:
+        if not self._items:
+            raise CppOutOfRange("pop on an empty queue")
+        del self._items[0]
+
+    def front(self) -> Any:
+        return self._items[0]
+
+    def back(self) -> Any:
+        return self._items[-1]
+
+    def empty(self) -> bool:
+        return not self._items
+
+    def size(self) -> int:
+        return len(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def swap(self, other: queue) -> None:
+        self._items, other._items = other._items, self._items
+
+
+class stack:
+    """``std::stack<T>``: push on top, pop off it, read the top."""
+
+    __slots__ = ("_items",)
+
+    #: The type of the elements, which the template instance's class is given.
+    element: Any = None
+
+    def __init__(self, *given: Any) -> None:
+        self._items: list[Any] = list(given[0]) if given else []
+
+    def __repr__(self) -> str:
+        return f"stack({self._items!r})"
+
+    def push(self, value: Any) -> None:
+        self._items.append(value)
+
+    def emplace(self, *args: Any) -> None:
+        self._items.append(args[0] if len(args) == 1 else args)
+
+    def pop(self) -> None:
+        if not self._items:
+            raise CppOutOfRange("pop on an empty stack")
+        self._items.pop()
+
+    def top(self) -> Any:
+        return self._items[-1]
+
+    def empty(self) -> bool:
+        return not self._items
+
+    def size(self) -> int:
+        return len(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def swap(self, other: stack) -> None:
+        self._items, other._items = other._items, self._items
+
+
+class priority_queue:
+    """``std::priority_queue<T>``: the largest element on top - the smallest with ``greater``.
+
+    C++'s comparator says which element is *outranked*, so the default ``less`` keeps the
+    largest on top; ``std::priority_queue<T, C, std::greater<T>>`` turns it round, which the
+    template instance's class records as :attr:`_smallest_first`.
+    """
+
+    __slots__ = ("_items",)
+
+    #: The type of the elements, which the template instance's class is given.
+    element: Any = None
+    #: Whether the comparator is a ``greater``, which puts the smallest on top.
+    _smallest_first = False
+
+    def __init__(self, *given: Any) -> None:
+        self._items: list[Any] = []
+        for value in given[0] if given else []:
+            self.push(value)
+
+    def __repr__(self) -> str:
+        return f"priority_queue({self._items!r})"
+
+    def push(self, value: Any) -> None:
+        """``push``: the value appended, then sifted up past what it outranks."""
+        self._items.append(value)
+        hole = len(self._items) - 1
+        while hole > 0:
+            parent = (hole - 1) // 2
+            if not self._outranks(self._items[hole], self._items[parent]):
+                break
+            self._items[parent], self._items[hole] = self._items[hole], self._items[parent]
+            hole = parent
+
+    def emplace(self, *args: Any) -> None:
+        self.push(args[0] if len(args) == 1 else args)
+
+    def _outranks(self, one: Any, other: Any) -> bool:
+        """Does ``one`` go above ``other`` in this queue's order?"""
+        return bool(other > one) if self._smallest_first else bool(one > other)
+
+    def pop(self) -> None:
+        if not self._items:
+            raise CppOutOfRange("pop on an empty priority_queue")
+        self._items[0] = self._items[-1]
+        self._items.pop()
+        hole = 0
+        while True:
+            child = 2 * hole + 1
+            if child >= len(self._items):
+                return
+            if child + 1 < len(self._items) and self._outranks(
+                self._items[child + 1], self._items[child]
+            ):
+                child += 1
+            if not self._outranks(self._items[child], self._items[hole]):
+                return
+            self._items[hole], self._items[child] = self._items[child], self._items[hole]
+            hole = child
+
+    def top(self) -> Any:
+        return self._items[0]
+
+    def empty(self) -> bool:
+        return not self._items
+
+    def size(self) -> int:
+        return len(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def swap(self, other: priority_queue) -> None:
+        self._items, other._items = other._items, self._items
+
+
+class _AdaptorTemplate:
+    """``std::queue<T>``, ``std::stack<T>``, ``std::priority_queue<T>``: a class per element."""
+
+    def __init__(self, name: str, base: type) -> None:
+        self._name = name
+        self._base = base
+        self._made: dict[tuple[Any, ...], type] = {}
+
+    def __repr__(self) -> str:
+        return f"<std.{self._name} template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        given = arguments if isinstance(arguments, tuple) else (arguments,)
+        key = tuple(cpp_name(each) for each in given)
+        if not key:
+            raise TypeError(f"std::{self._name} takes an element type, and was given none")
+        if key not in self._made:
+            smallest = any("greater" in each for each in key[2:3])
+            spelled = ", ".join(key)
+            self._made[key] = type(
+                f"{self._name}<{spelled}>", (self._base,),
+                {"__slots__": (), "__cpp_params__": key, "_smallest_first": smallest,
+                 "__cpp_name__": f"std::{self._name}<{spelled}>"},
+            )  # fmt: skip
+        return self._made[key]
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self[arguments]
+
+
+class _VariantTemplate:
+    """``std::variant<T...>``: the class of each list of alternatives the program names."""
+
+    def __init__(self) -> None:
+        self._made: dict[tuple[Any, ...], type] = {}
+
+    def __repr__(self) -> str:
+        return "<std.variant template>"
+
+    def __getitem__(self, arguments: Any) -> Any:
+        given = arguments if isinstance(arguments, tuple) else (arguments,)
+        if not given:
+            raise TypeError("std::variant takes at least one type, and was given none")
+        key = tuple(cpp_name(each) for each in given)
+        if key not in self._made:
+            spelled = ", ".join(key)
+            name = f"std::variant<{spelled}>"
+            self._made[key] = type(
+                f"variant<{spelled}>", (_Variant,),
+                {"__slots__": (), "__cpp_params__": given, "__cpp_name__": name},
+            )  # fmt: skip
+        return self._made[key]
+
+    def __call__(self, *arguments: Any) -> Any:
+        """``std::variant<int, double>`` written as a call is the same class a subscript makes."""
+        return self[arguments]
+
+
+def _optional_class(first: Any) -> type:
+    """``std::optional<T>``: :class:`~xrdroot.cppstd.optional.optional`, whose element is ``T``."""
+    name = f"optional<{cpp_name(first)}>"
+    made = type(name, (_Optional,), {"__slots__": (), "element": first, "__cpp_name__": name})
+    return made
 
 
 def deduced(values: list[Any]) -> str:
@@ -793,7 +1151,17 @@ class _Vector(_Container):
             self._data[self._size : size] = self._stored(value)
         self._size = size
 
-    def assign(self, values: Iterable[Any]) -> None:
+    def assign(self, *arguments: Any) -> None:
+        """``v.assign(values)``, or ``v.assign(n, value)``: what C++ declares, either way."""
+        if len(arguments) == 2 and isinstance(arguments[0], (int, np.integer)):
+            # ``assign(n, value)`` replaces everything held with n copies of the value, which
+            # resizing alone would leave the first n of the old elements in.
+            self.resize(0)
+            self.resize(int(arguments[0]), arguments[1])
+            return
+        self._assign_values(arguments[0] if len(arguments) == 1 else arguments)
+
+    def _assign_values(self, values: Iterable[Any]) -> None:
         """Replace everything held with ``values``: any sequence, array or vector."""
         values = _numeric_vector_input(type(self), values, _NUMERIC_READERS, _ARRAY_TYPE)
         if self.chars and isinstance(values, str):
@@ -815,6 +1183,10 @@ class _Vector(_Container):
         return self._data[: self._size]
 
     def at(self, index: int) -> Any:
+        """``at(i)``: element ``i``, or a ``std::out_of_range`` naming the ``vector``, as libc++'s
+        throws one - which a ``catch (const std::out_of_range &)`` meets."""
+        if not -len(self._data) <= int(index) < len(self._data):
+            raise _out_of_range(self)
         return self[index]
 
     def front(self) -> Any:
@@ -830,13 +1202,63 @@ class _Vector(_Container):
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, self._size)
 
+    def rbegin(self) -> _VectorIterator:
+        """``rbegin()``: an iterator at the last element, stepped back by ``++it``."""
+        return _VectorIterator(self, self._size - 1, -1)
+
+    def rend(self) -> _VectorIterator:
+        """``rend()``: the place before the first, where a reverse walk ends."""
+        return _VectorIterator(self, -1, -1)
+
+    crbegin = rbegin
+    crend = rend
+
+    def swap(self, other: Any) -> None:
+        """``a.swap(b)``: the two hold each other's elements afterwards."""
+        self._data, other._data = other._data, self._data
+        self._size, other._size = other._size, self._size
+
+    def erase(self, position: Any, *rest: Any) -> _VectorIterator:
+        """``erase(pos)`` or ``erase(first, last)``: an iterator at what followed them."""
+        first = position._position if isinstance(position, _VectorIterator) else int(position)
+        last = _erased_until(rest, first)
+        kept = np.concatenate((self._data[:first], self._data[last : self._size]))
+        self._data[: len(kept)] = kept
+        self._size = len(kept)
+        return _VectorIterator(self, first)
+
+    def __lt__(self, other: Any) -> Any:
+        """A vector's order is its elements': ``{1,2} < {1,3}``, as C++ compares them."""
+        try:
+            return self._view().tolist() < list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __le__(self, other: Any) -> Any:
+        try:
+            return self._view().tolist() <= list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __gt__(self, other: Any) -> Any:
+        try:
+            return self._view().tolist() > list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __ge__(self, other: Any) -> Any:
+        try:
+            return self._view().tolist() >= list(other)
+        except TypeError:
+            return NotImplemented
+
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
         an iterator at the first element put in."""
         at = position._position if isinstance(position, _VectorIterator) else int(position)
         items = list(self)
         items[at:at] = _insertion(what)
-        self.assign(items)
+        self._assign_values(items)
         return _VectorIterator(self, at)
 
 
@@ -867,6 +1289,16 @@ _NUMERIC_READERS = {
 _NUMERIC_ASSIGN_READERS = {
     **_NUMERIC_READERS, "__setattr__": object.__setattr__, "_assign": None,
 }
+
+
+def _out_of_range(owner: Any) -> CppOutOfRange:
+    """The ``std::out_of_range`` libc++ throws from ``at``: the container's own name.
+
+    libc++ names the class in the exception's text - ``"vector"``, ``"deque"``, ``"map::at"`` -
+    so a caller that prints ``what()`` reads which container said it.
+    """
+    spelled = str(getattr(owner, "__cpp_name__", "")).split("<")[0]
+    return CppOutOfRange(spelled.split("::")[-1])
 
 
 class _ObjectVector(_Container):
@@ -968,13 +1400,26 @@ class _ObjectVector(_Container):
             self._items.append(_default(self.element) if value is None else
                                _vector_value(self.element, value, _converted))  # fmt: skip
 
-    def assign(self, values: Iterable[Any]) -> None:
+    def assign(self, *arguments: Any) -> None:
+        """``v.assign(values)``, or ``v.assign(n, value)``: what C++ declares, either way."""
+        if len(arguments) == 2 and isinstance(arguments[0], (int, np.integer)):
+            # ``assign(n, value)`` replaces everything held with n copies of the value, which
+            # resizing alone would leave the first n of the old elements in.
+            self.resize(0)
+            self.resize(int(arguments[0]), arguments[1])
+            return
+        self._assign_values(arguments[0] if len(arguments) == 1 else arguments)
+
+    def _assign_values(self, values: Iterable[Any]) -> None:
         self._items = [_vector_value(self.element, value, _converted) for value in values]
 
     def data(self) -> list[Any]:
         return self._items
 
     def at(self, index: int) -> Any:
+        """``at(i)``: element ``i``, or the ``std::out_of_range`` libc++ throws for a deque."""
+        if not -len(self._items) <= int(index) < len(self._items):
+            raise _out_of_range(self)
         return self._items[index]
 
     def front(self) -> Any:
@@ -990,14 +1435,78 @@ class _ObjectVector(_Container):
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, len(self._items))
 
+    def rbegin(self) -> _VectorIterator:
+        """``rbegin()``: an iterator at the last element, stepped back by ``++it``."""
+        return _VectorIterator(self, len(self._items) - 1, -1)
+
+    def rend(self) -> _VectorIterator:
+        """``rend()``: the place before the first, where a reverse walk ends."""
+        return _VectorIterator(self, -1, -1)
+
+    crbegin = rbegin
+    crend = rend
+
+    def swap(self, other: Any) -> None:
+        """``a.swap(b)``: the two hold each other's elements afterwards."""
+        self._items, other._items = other._items, self._items
+
+    def erase(self, position: Any, *rest: Any) -> _VectorIterator:
+        """``erase(pos)`` or ``erase(first, last)``: an iterator at what followed them."""
+        first = position._position if isinstance(position, _VectorIterator) else int(position)
+        del self._items[first : _erased_until(rest, first)]
+        return _VectorIterator(self, first)
+
+    def __lt__(self, other: Any) -> Any:
+        try:
+            return self._items < list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __le__(self, other: Any) -> Any:
+        try:
+            return self._items <= list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __gt__(self, other: Any) -> Any:
+        try:
+            return self._items > list(other)
+        except TypeError:
+            return NotImplemented
+
+    def __ge__(self, other: Any) -> Any:
+        try:
+            return self._items >= list(other)
+        except TypeError:
+            return NotImplemented
+
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
         an iterator at the first element put in."""
         at = position._position if isinstance(position, _VectorIterator) else int(position)
         items = list(self)
         items[at:at] = _insertion(what)
-        self.assign(items)
+        self._assign_values(items)
         return _VectorIterator(self, at)
+
+
+class _BackInserter:
+    """``std::back_inserter(c)``: a destination ``std::copy`` and ``std::transform`` write through
+    that appends to ``c``, wherever in the range they are."""
+
+    def __init__(self, target: Any) -> None:
+        self.target = target
+
+    def __setitem__(self, index: Any, value: Any) -> None:
+        self.target.push_back(value)
+
+    def __len__(self) -> int:
+        return len(self.target)
+
+
+def back_inserter(target: Any) -> _BackInserter:
+    """``std::back_inserter(c)``: the destination that appends to ``c``."""
+    return _BackInserter(target)
 
 
 class _VectorIterator:
@@ -1008,8 +1517,8 @@ class _VectorIterator:
     iterator's, and :meth:`__deref__` is what a stream writes.
     """
 
-    def __init__(self, owner: Any, position: int) -> None:
-        self._owner, self._position = owner, position
+    def __init__(self, owner: Any, position: int, step: int = 1) -> None:
+        self._owner, self._position, self._step = owner, position, step
 
     def _element(self) -> Any:
         """The thing at :attr:`_position` - read through the owner, which is what an
@@ -1018,6 +1527,18 @@ class _VectorIterator:
 
     def __deref__(self) -> Any:
         return self._element()
+
+    def __getitem__(self, index: int) -> Any:
+        """``it[0]``: what ``*it`` is, which is how a dereference of an iterator is written."""
+        if index != 0:
+            raise IndexError(f"an iterator is at one element, not {index} of them")
+        return self._element()
+
+    def __setitem__(self, index: int, value: Any) -> None:
+        """``it[0] = v``: the element the iterator is at, changed in the container."""
+        if index != 0:
+            raise IndexError(f"an iterator is at one element, not {index} of them")
+        self._owner[self._position] = value
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
@@ -1033,11 +1554,11 @@ class _VectorIterator:
         return int(self.__deref__())
 
     def __iadd__(self, step: int) -> _VectorIterator:
-        self._position += int(step)
+        self._position += int(step) * self._step
         return self
 
     def __add__(self, step: int) -> _VectorIterator:
-        return type(self)(self._owner, self._position + int(step))
+        return type(self)(self._owner, self._position + int(step) * self._step, self._step)
 
     def __radd__(self, step: int) -> _VectorIterator:
         """``n + it``: the same iterator ``it + n`` is, since C++ writes both."""
@@ -1046,7 +1567,7 @@ class _VectorIterator:
     def __sub__(self, other: Any) -> Any:
         if isinstance(other, _VectorIterator):
             return self._position - other._position
-        return type(self)(self._owner, self._position - int(other))
+        return type(self)(self._owner, self._position - int(other) * self._step, self._step)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, _VectorIterator):
@@ -1074,6 +1595,14 @@ class _SetIterator(_VectorIterator):
 
     def _element(self) -> Any:
         return self._owner._ordered()[self._position]
+
+
+def _erased_until(rest: Sequence[Any], first: int) -> int:
+    """Where ``erase``'s range ends: the end of the one element, or the ``last`` it was given."""
+    if not rest:
+        return first + 1
+    last = rest[0]
+    return last._position if isinstance(last, _VectorIterator) else int(last)
 
 
 def _insertion(what: Sequence[Any]) -> list[Any]:
@@ -1192,10 +1721,78 @@ class _Pair(_Container):
     __hash__ = None  # type: ignore[assignment]
 
 
+class _Functional:
+    """``std::plus<T>()`` and the rest of ``<functional>``: the operation, as C++ takes it.
+
+    An algorithm takes the functor and calls it - ``accumulate(v, 0, multiplies<int>())`` -
+    so a functor made with none is the operation itself, which a translated lambda is too.
+    The template argument only says which types it is called with, which Python checks
+    at the call.
+    """
+
+    def __init__(self, name: str, operation: Callable[..., Any]) -> None:
+        self._name, self._operation = name, operation
+
+    def __repr__(self) -> str:
+        return f"<std::{self._name} template>"
+
+    def __getitem__(self, kind: Any) -> type:
+        operation = self._operation
+
+        class Made:
+            """The functor of one argument type: making it gives the operation."""
+
+            __slots__ = ()
+
+            def __new__(cls, *given: Any) -> Any:
+                return operation
+
+        spelled = cpp_name(kind) if isinstance(kind, (type, np.dtype)) else kind
+        Made.__name__ = f"{self._name}<{spelled}>"
+        return Made
+
+    def __call__(self, *arguments: Any) -> Any:
+        return self._operation(*arguments)
+
+
 def _pair_class(first: Any, second: Any) -> type:
     name = f"pair<{cpp_name(first)},{cpp_name(second)}>"
     members = {"kinds": (first, second), "__cpp_name__": name}
     return type(name, (_Pair,), {"__slots__": (), **members})
+
+
+class _MapEntry:
+    """One entry of a ``std::map`` as iterating it by reference hands it over: ``first`` is the
+    key and ``second`` reads and writes the map itself, as ``pair<const K, V> &`` does."""
+
+    __slots__ = ("_owner", "_key")
+
+    def __init__(self, owner: _Map, key: Any) -> None:
+        self._owner, self._key = owner, key
+
+    @property
+    def first(self) -> Any:
+        return self._key
+
+    @property
+    def second(self) -> Any:
+        return self._owner._items[self._key]
+
+    @second.setter
+    def second(self, value: Any) -> None:
+        self._owner._items[self._key] = _element(self._owner.kinds[1], value)
+
+    def __repr__(self) -> str:
+        return f"<{self._owner.__cpp_name__} entry ({self.first!r}, {self.second!r})>"
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter((self.first, self.second))
+
+    def __len__(self) -> int:
+        return 2
+
+    def __getitem__(self, index: int) -> Any:
+        return (self.first, self.second)[index]
 
 
 class _Map(_Container):
@@ -1215,6 +1812,11 @@ class _Map(_Container):
             pairs = items.items() if isinstance(items, dict) else items
             for key, value in pairs:
                 self[key] = value
+
+    def entries(self) -> Iterator[_MapEntry]:
+        """Each entry as the map's own, so ``p.second = v`` changes it - what ``for (auto &p :
+        m)`` walks; ``iter(m)`` gives copies, as CPython's ``items()`` do."""
+        return (_MapEntry(self, key) for key in self._items)
 
     def _key(self, key: Any) -> Any:
         return _element(self.kinds[0], key)
@@ -1270,8 +1872,9 @@ class _Map(_Container):
         return int(key in self)
 
     def at(self, key: Any) -> Any:
+        """``at(key)``: the value, or libc++'s ``std::out_of_range("map::at")``."""
         if key not in self:
-            raise IndexError(f"{key!r} is not a key of this {self.__cpp_name__}")
+            raise CppOutOfRange("map::at")
         return self._items[self._key(key)]
 
     def erase(self, key: Any) -> int:
@@ -1317,6 +1920,26 @@ class _Map(_Container):
         found = self._key(key)
         return _MapIterator(self, keys.index(found) if found in self._items else len(keys))
 
+    def lower_bound(self, key: Any) -> _MapIterator:
+        """``lower_bound(key)``: the first entry whose key does not sort before ``key``."""
+        return _MapIterator(self, bisect.bisect_left(self.keys(), self._key(key)))
+
+    def upper_bound(self, key: Any) -> _MapIterator:
+        """``upper_bound(key)``: the first entry whose key sorts after ``key``."""
+        return _MapIterator(self, bisect.bisect_right(self.keys(), self._key(key)))
+
+    def rbegin(self) -> _MapIterator:
+        """``rbegin()``: an iterator at the last entry, stepped back by ``++it``."""
+        return _MapIterator(self, len(self._items) - 1, -1)
+
+    def rend(self) -> _MapIterator:
+        """``rend()``: the place before the first entry, where a reverse walk ends."""
+        return _MapIterator(self, -1, -1)
+
+    def swap(self, other: Any) -> None:
+        """``a.swap(b)``: the two hold each other's entries afterwards."""
+        self._items, other._items = other._items, self._items
+
     def __eq__(self, other: object) -> bool:
         """``a == b``: the same keys holding equal values - what C++ compares, and not the
         order a hashed map would keep them in."""
@@ -1330,8 +1953,8 @@ class _Map(_Container):
 class _MapIterator:
     """A ``std::map`` iterator: ``it->first``, ``it->second`` (assignable), ``++it``."""
 
-    def __init__(self, owner: _Map, position: int) -> None:
-        self._owner, self._position = owner, position
+    def __init__(self, owner: _Map, position: int, step: int = 1) -> None:
+        self._owner, self._position, self._step = owner, position, step
 
     def _key(self) -> Any:
         return self._owner.keys()[self._position]
@@ -1349,11 +1972,11 @@ class _MapIterator:
         self._owner[self._key()] = value
 
     def __iadd__(self, step: int) -> _MapIterator:
-        self._position += int(step)
+        self._position += int(step) * self._step
         return self
 
     def __add__(self, step: int) -> _MapIterator:
-        return _MapIterator(self._owner, self._position + int(step))
+        return _MapIterator(self._owner, self._position + int(step) * self._step, self._step)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, _MapIterator):
@@ -1430,6 +2053,35 @@ class _Set(_Container):
     def end(self) -> _SetIterator:
         """``end()``: the iterator one past the last element."""
         return _SetIterator(self, len(self))
+
+    def rbegin(self) -> _SetIterator:
+        """``rbegin()``: an iterator at the last element, stepped back by ``++it``."""
+        return _SetIterator(self, len(self) - 1, -1)
+
+    def rend(self) -> _SetIterator:
+        """``rend()``: the place before the first element, where a reverse walk ends."""
+        return _SetIterator(self, -1, -1)
+
+    crbegin = rbegin
+    crend = rend
+
+    def find(self, value: Any) -> _SetIterator:
+        """``find(value)``: an iterator at ``value``, or ``end()`` when it is not held."""
+        ordered = self._ordered()
+        found = self._value(value)
+        return _SetIterator(self, ordered.index(found) if found in self._items else len(ordered))
+
+    def lower_bound(self, value: Any) -> _SetIterator:
+        """``lower_bound(value)``: the first element that does not sort before ``value``."""
+        return _SetIterator(self, bisect.bisect_left(self._ordered(), self._value(value)))
+
+    def upper_bound(self, value: Any) -> _SetIterator:
+        """``upper_bound(value)``: the first element that sorts after ``value``."""
+        return _SetIterator(self, bisect.bisect_right(self._ordered(), self._value(value)))
+
+    def swap(self, other: Any) -> None:
+        """``a.swap(b)``: the two hold each other's elements afterwards."""
+        self._items, other._items = other._items, self._items
 
     def insert(self, value: Any) -> None:
         self._items.add(_held(self.kind, self._value(value)))
@@ -1590,7 +2242,7 @@ def _sequence_class(word: str) -> Callable[[Any], type]:
     def build(kind: Any) -> type:
         base = _vector_class(kind)
         name = f"{word}<{cpp_name(kind)}>"
-        made = type(name, (base,), {"__slots__": (), "__cpp_name__": name})
+        made = type(name, (base,), {"__slots__": (), "__cpp_name__": f"std::{name}"})
         made.push_front = _push_front  # type: ignore[attr-defined]
         made.pop_front = _pop_front  # type: ignore[attr-defined]
         made.pop_back = _pop_back  # type: ignore[attr-defined]
@@ -1717,13 +2369,33 @@ def _multimap_class(key: Any, value: Any) -> type:
     return type(name, (_MultiMap,), {"__slots__": (), **members})
 
 
-TEMPLATES: dict[str, _Template] = {
+TEMPLATES: dict[str, Any] = {
     "vector": _Template("vector", 1, _vector_class),
     "map": _Template("map", 2, _map_class),
     "pair": _Template("pair", 2, _pair_class),
     "set": _Template("set", 1, _set_class),
     "list": _Template("list", 1, _list_class),
     "deque": _Template("deque", 1, _sequence_class("deque")),
+    #: C++17's ``std::optional<T>``: a value that may not be there (see
+    #: :mod:`xrdroot.cppstd.optional`).
+    "optional": _Template("optional", 1, _optional_class),
+    #: C++17's ``std::variant<T...>``: one value, of one of the types (see
+    #: :mod:`xrdroot.cppstd.variant`).
+    "variant": _VariantTemplate(),
+    #: ``std::allocator<T>``: a class per element type, handing out blocks of its values.
+    "allocator": _AllocatorTemplate(),
+    #: ``std::initializer_list<T>``: a braced list, which the class the template makes is.
+    "initializer_list": _InitializerTemplate(),
+    #: ``std::basic_string<char>`` is ``std::string``: the same stand-in, under its own name.
+    "basic_string": _BasicStringTemplate(),
+    #: The deprecated functor tags, and ``char_traits``'s character questions.
+    "binary_function": _TagTemplate(_stdutil.binary_function),
+    "unary_function": _TagTemplate(_stdutil.unary_function),
+    "char_traits": _CharTraitsTemplate(),
+    #: The three adaptors: a queue, a stack and a priority queue over their elements.
+    "queue": _AdaptorTemplate("queue", queue),
+    "stack": _AdaptorTemplate("stack", stack),
+    "priority_queue": _AdaptorTemplate("priority_queue", priority_queue),
     "multimap": _Template("multimap", 2, _multimap_class),
     "multiset": _Template("multiset", 1, _multiset_class),
     "forward_list": _Template("forward_list", 1, _forward_list_class),
@@ -1784,6 +2456,38 @@ def _make_tuple(*values: Any) -> tuple[Any, ...]:
     return tuple(values)
 
 
+class _Tuple(tuple):  # type: ignore[type-arg]
+    """The values of one ``std::tuple<T...>``: a Python tuple that knows the types it holds."""
+
+    __slots__ = ()
+    #: The template's arguments, which each value is converted to as C++ converts it.
+    kinds: tuple[Any, ...] = ()
+
+    def __new__(cls, *values: Any) -> _Tuple:
+        held = tuple(
+            _element(kind, value) if isinstance(kind, (type, np.dtype)) else value
+            for kind, value in zip(cls.kinds, values, strict=False)
+        )
+        return tuple.__new__(cls, held)
+
+
+class _TupleTemplate:
+    """``std::tuple<T...>``: C++'s fixed list of values, which Python's ``tuple`` already is.
+
+    ``std::get<i>`` reads one and ``std::make_tuple`` makes one, so the type only has to
+    build the tuple its arguments give, holding each as its own type is held.
+    """
+
+    def __repr__(self) -> str:
+        return "<std.tuple template>"
+
+    def __getitem__(self, kinds: Any) -> type:
+        spelled = kinds if isinstance(kinds, tuple) else (kinds,)
+        given = tuple(element_type(kind) for kind in spelled)
+        name = "tuple<" + ",".join(cpp_name(kind) for kind in given) + ">"
+        return type(name, (_Tuple,), {"__slots__": (), "kinds": given})
+
+
 class _GetTemplate:
     """``std::get<i>(t)``: the ``i``-th of a tuple, pair or array.
 
@@ -1796,6 +2500,8 @@ class _GetTemplate:
 
     def __getitem__(self, index: Any) -> Any:
         def got(held: Any) -> Any:
+            if isinstance(held, _Variant):
+                return _variant.get(index, held)  # ``std::get<int>(v)``: the alternative or throw
             if hasattr(held, "first") and hasattr(held, "second"):  # a pair, either kind
                 return (held.first, held.second)[int(index)]
             if isinstance(held, (tuple, list)) or is_vector(held):
@@ -1919,11 +2625,39 @@ class _Namespace:
     deque = TEMPLATES["deque"]
     multimap = TEMPLATES["multimap"]
     multiset = TEMPLATES["multiset"]
+    back_inserter = staticmethod(back_inserter)
+    optional = TEMPLATES["optional"]
+    make_optional = staticmethod(make_optional)
+    #: ``std::variant<T...>``: one value of one of several types, with the alternative it holds.
+    variant = TEMPLATES["variant"]
+    #: The standard's small utility classes, each a class per template argument it takes.
+    allocator = TEMPLATES["allocator"]
+    initializer_list = TEMPLATES["initializer_list"]
+    basic_string = TEMPLATES["basic_string"]
+    binary_function = TEMPLATES["binary_function"]
+    unary_function = TEMPLATES["unary_function"]
+    char_traits = TEMPLATES["char_traits"]
+    #: ``std::bind``, ``std::placeholders::_N``, ``std::ios_base``, ``std::cin`` and ``std::ends``.
+    bind = staticmethod(_stdutil.bind)
+    placeholders = _stdutil.placeholders
+    ios_base = _stdutil.ios_base
+    cin = _stdutil.cin
+    ends = _stdutil.ends
+    #: ``std::queue<T>``, ``std::stack<T>``, ``std::priority_queue<T[, C[, Compare]]``.
+    queue = TEMPLATES["queue"]
+    stack = TEMPLATES["stack"]
+    priority_queue = TEMPLATES["priority_queue"]
+    bad_variant_access = _variant.bad_variant_access
+    holds_alternative = staticmethod(_variant.holds_alternative)
+    variant_alternative = staticmethod(_variant.variant_alternative)
     forward_list = TEMPLATES["forward_list"]
     complex = TEMPLATES["complex"]
     atomic = TEMPLATES["atomic"]
     #: ``std::filesystem``: ``path`` and the questions a program asks of one.
     filesystem = _filesystem
+    #: ``std::chrono``: the durations and the clocks, which ``using namespace std::chrono``
+    #: brings in unqualified - ``milliseconds(20)``, ``duration_cast<seconds>(d)``.
+    chrono = _chrono.chrono
     #: ``std::tie(a, b)``: an assignment of several names, distributed by the runtime.
     tie = _references.tie
     #: ``std::ignore``: the tie target that takes no value, as C++'s does.
@@ -1967,6 +2701,8 @@ class _Namespace:
     unordered_multiset = TEMPLATES["unordered_multiset"]
     array = _ArrayTemplate()
     get = _GetTemplate()
+    #: ``std::tuple<T...>``: the type, whose ``get<i>`` and ``make_tuple`` sit beside it.
+    tuple = _TupleTemplate()
     bitset = _bitset.bitset
     #: ``std::span<T>``: a view of what it was handed, indexed in place.
     span = _span.span
@@ -1978,9 +2714,25 @@ class _Namespace:
     string = string
     #: ``std::thread``: ``std.thread(f, args...)``, and ``std.thread.hardware_concurrency()``.
     thread = _threads.thread
+    #: ``<regex>``: the pattern, the results a search fills, and the three searches over text.
+    regex = _regex.regex
+    smatch = _regex.smatch
+    cmatch = _regex.smatch
+    ssub_match = _regex.sub_match
+    regex_constants = _regex.regex_constants
+    regex_search = staticmethod(_regex.regex_search)
+    regex_match = staticmethod(_regex.regex_match)
+    regex_replace = staticmethod(_regex.regex_replace)
     numeric_limits = _stdlib.numeric_limits
     unique_ptr = _stdlib.smart_pointer("unique_ptr")
     shared_ptr = _stdlib.smart_pointer("shared_ptr")
+    #: ``std::auto_ptr<T>``, deprecated in C++11 and gone in C++17: what it held is what the
+    #: translation holds, and ``p->Method()`` reaches it just as a unique pointer's does.
+    auto_ptr = _stdlib.smart_pointer("auto_ptr")
+    #: ``std::bad_alloc``: what ``new`` throws in C++, which Python raises as ``MemoryError``.
+    bad_alloc = _stdlib.bad_alloc
+    #: ``std::strerror(errno)``: C's text for an error number.
+    strerror = staticmethod(_strerror)
     remove = staticmethod(_stdlib.remove)
     distance = staticmethod(_distance)
     make_tuple = staticmethod(_make_tuple)
@@ -1993,6 +2745,22 @@ class _Namespace:
     shuffle = staticmethod(_shuffle)
     generate = staticmethod(_generate)
     next_permutation = staticmethod(_next_permutation)
+    #: ``<functional>``'s functors: ``std::plus<int>()`` is the operation an algorithm calls.
+    plus = _Functional("plus", operator.add)
+    minus = _Functional("minus", operator.sub)
+    multiplies = _Functional("multiplies", operator.mul)
+    divides = _Functional("divides", lambda a, b: a / b)
+    modulus = _Functional("modulus", lambda a, b: int(a) % int(b))
+    negate = _Functional("negate", operator.neg)
+    less = _Functional("less", operator.lt)
+    greater = _Functional("greater", operator.gt)
+    less_equal = _Functional("less_equal", operator.le)
+    greater_equal = _Functional("greater_equal", operator.ge)
+    equal_to = _Functional("equal_to", operator.eq)
+    not_equal_to = _Functional("not_equal_to", operator.ne)
+    logical_and = _Functional("logical_and", lambda a, b: bool(a) and bool(b))
+    logical_or = _Functional("logical_or", lambda a, b: bool(a) or bool(b))
+    logical_not = _Functional("logical_not", operator.not_)
 
     def __repr__(self) -> str:
         return "<namespace std>"
@@ -2011,18 +2779,23 @@ class _Namespace:
 
     def __getattr__(self, name: str) -> Any:
         """The streams' other names - ``std.ostream``, ``std.ostringstream``, ``std.setw`` -
-        or a refusal by name."""
+        the engines and distributions of ``<random>``, or a refusal by name."""
+        from . import random as _engines
         from . import streams
 
         if name in STREAM_NAMES:
             return getattr(streams, name)
+        if name in _engines.__all__:
+            return getattr(_engines, name)
         raise AttributeError(f"ROOT has std.{name}; xrdroot.pyroot does not yet")
 
 
 #: The names of :mod:`.streams` ``std`` has, besides the two its class holds itself.
 STREAM_NAMES = frozenset({"ostream", "ostringstream", "clog", "flush", "fixed", "scientific",
                           "setw", "setprecision", "setfill", "left", "right", "boolalpha", "ios",
-                          "hex", "dec", "oct"})  # fmt: skip
+                          "hex", "dec", "oct", "showpos", "noshowpos", "showbase", "noshowbase",
+                          "uppercase", "nouppercase", "showpoint", "noshowpoint", "internal",
+                          "defaultfloat"})  # fmt: skip
 
 #: ``ROOT.std``.
 std = _Namespace()

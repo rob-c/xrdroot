@@ -35,7 +35,6 @@ from .nodes import (
     Member,
     Name,
     Namespace,
-    New,
     Node,
     Param,
     Stmt,
@@ -176,6 +175,11 @@ class Program:
         self.cells: dict[int, set[str]] = {}
         #: The globals whose address is taken somewhere.
         self.global_cells: set[str] = set()
+        #: Functions a session's ``.L`` loaded outside this translation: their return type and
+        #: parameters, so a call of one converts its arguments as C++ does and its value is
+        #: printed as the type it has. Filled from
+        #: :func:`~xrdroot.pycint.declaring.translate_declaring`'s ``known``.
+        self.known_calls: dict[str, KnownCall] = {}
         #: The names handed to a library method that writes into a ``char`` array or reads it
         #: as it changes (:attr:`~.dialect.Dialect.buffer_methods`): buffers, not text.
         self.buffers: set[str] = set()
@@ -210,18 +214,10 @@ class Program:
 
     # -- collecting ---------------------------------------------------------
 
-    def _flatten(self, decls: list[Stmt], where: tuple[str, ...] = ()) -> None:
-        """``where`` is the namespace path the declarations in ``decls`` are written inside.
-
-        C++ flattens the namespaces' bodies into one scope, and so does this - but a name
-        declared in ``ROOT::Internal::RDF::Testing`` is that namespace's *attribute*, not a
-        module-level one, so the path is kept on the variable and the emitter decides what
-        to do with it.
-        """
+    def _flatten(self, decls: list[Stmt]) -> None:
         for decl in decls:
             if isinstance(decl, Namespace):
-                inner = (*where, *decl.name.split("::")) if decl.name else where
-                self._flatten(decl.body, inner)
+                self._flatten(decl.body)
                 continue
             if isinstance(decl, ClassDecl) and decl.specialises is not None and not decl.template:
                 decl = self.templates.explicit(decl)
@@ -230,7 +226,7 @@ class Program:
                 continue
             self.templates.current = len(self.order)
             self.order.append(decl)
-            self._collect(decl, where)
+            self._collect(decl)
 
     def _local_alias(self, decl: Stmt) -> None:
         """``using cv_milli_t = std::chrono::duration<double, std::milli>;`` inside a function.
@@ -285,7 +281,7 @@ class Program:
                 todo.extend(item for item in nested if isinstance(item, Stmt))
         return found
 
-    def _collect(self, decl: Stmt, where: tuple[str, ...] = ()) -> None:
+    def _collect(self, decl: Stmt) -> None:
         if isinstance(decl, (Function, DeclStmt)):
             self._local_alias(decl)
         if isinstance(decl, ClassDecl):
@@ -296,11 +292,11 @@ class Program:
             for var in decl.decls:
                 if decl.template is not None:
                     self.templates.static(decl.template, var, decl.where)
-                self._global(var, where)
+                self._global(var)
         elif isinstance(decl, Typedef):
             self.aliases[decl.name] = decl.ctype
 
-    def _global(self, var: VarDecl, where: tuple[str, ...] = ()) -> None:
+    def _global(self, var: VarDecl) -> None:
         """A variable at namespace scope - or ``int Foo::n = 3;``, a static member's definition.
 
         An ``extern`` declaration gives way to the definition, before or after
@@ -308,7 +304,6 @@ class Program:
         {1, 2}`` is the one array of two.
         """
         var.ctype = sized(var.ctype, var)
-        var.namespace = where
         if "::" not in var.name:
             if not (_declared_only(var) and var.name in self.globals):
                 self.globals[var.name] = var
@@ -393,6 +388,10 @@ class Program:
                 return
         found.append(func)
 
+    def known_call(self, name: str) -> KnownCall | None:
+        """The function ``name`` declares outside this translation - a ``.L`` macro's."""
+        return self.known_calls.get(name)
+
     def overloads(self, name: str) -> list[Function]:
         """The definitions of free function ``name`` - prototypes dropped when one is defined."""
         found = self.functions.get(name, [])
@@ -460,15 +459,23 @@ class Program:
         for node in walk(body):
             if isinstance(node, Unary) and node.op == "&" and isinstance(node.operand, Name):
                 yield node.operand.last
-            if isinstance(node, Lambda):
-                yield from _referring(node)
             elif isinstance(node, Call):
                 yield from _written(node.args, self.reference_positions(node))
             elif isinstance(node, Binary):
                 yield from _written([node.left, node.right], self._operator_positions(node.op))
-            elif isinstance(node, (New, VarDecl)) and node.args:
-                positions = self.constructor_positions(node.ctype.name, len(node.args))
-                yield from _written(node.args, positions)
+            elif isinstance(node, VarDecl):
+                yield from self._declared_escape(node)
+
+    def _declared_escape(self, node: VarDecl) -> Iterator[str]:
+        """What a variable declaration hands over as an alias: a constructor's reference
+        argument, or the object a reference is bound to - ``int &r = x`` is ``x`` itself, so
+        ``x`` lives in a cell."""
+        if node.args:
+            positions = self.constructor_positions(node.ctype.name, len(node.args))
+            return _written(node.args, positions)
+        if node.ctype.reference and isinstance(node.init, Name):
+            return iter([node.init.last])
+        return iter([])
 
     def _operator_positions(self, op: str) -> tuple[int, ...]:
         """The operands an operator the macro defines outside a class - any of them, as the
@@ -549,22 +556,25 @@ def _all(functions: dict[str, list[Function]]) -> list[Function]:
     return [func for funcs in functions.values() for func in funcs]
 
 
+@dataclass(frozen=True)
+class KnownCall:
+    """A function declared outside the translation being written: what it returns and takes.
+
+    ``.L f.C`` loads a macro's functions into the session, and a later prompt line that calls
+    ``sq(3)`` is translated with no ``double sq(double)`` in its text. This is what that line
+    is told: the return type, the parameter types, and which parameters are written through.
+    """
+
+    returns: CType
+    params: tuple[CType, ...]
+    written: tuple[bool, ...]
+
+
 def by_reference(ctype: CType) -> bool:
     """A parameter a caller's variable is written through: a non-const reference to a value."""
     if not ctype.reference or ctype.const:
         return False
     return ctype.scalar or ctype.is_string or ctype.is_pointer
-
-
-def _referring(lambda_: Any) -> Iterator[str]:
-    """The names a ``[&i = name]`` capture refers to, which must be cells of their own.
-
-    ``i`` is another name for ``name``, so ``i = 10`` inside the lambda changes ``name`` -
-    which only works when both are the *same* cell.
-    """
-    for capture in lambda_.captures:
-        if capture.byref and isinstance(capture.init, Name):
-            yield capture.init.last
 
 
 def _declared(body: Node) -> set[str]:
