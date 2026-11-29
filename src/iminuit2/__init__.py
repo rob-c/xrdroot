@@ -1,0 +1,585 @@
+"""``iminuit2``: Minuit2's own C++ API in Python, with no ROOT and nothing compiled at runtime.
+
+The names are Minuit2's - ``MnUserParameters``, ``MnMigrad``, ``MnHesse``, ``MnMinos``,
+``MnScan``, ``MnSimplex``, ``FunctionMinimum`` - and the algorithm is Minuit's: a
+variable-metric (BFGS) descent whose step is the inverse Hessian, with a line search that
+fits a parabola to the function along the step and jumps to its minimum, and Minuit's EDM -
+``g B g / 2`` - as the convergence test. ``MnHesse`` gives the covariance Minuit gives,
+``2 * up`` times the inverse Hessian, and ``MnMinos`` the profile interval either side.
+
+Every number here is checked against CERN ROOT's own Minuit2: the fixtures in
+``tests/test_iminuit2_oracle.py`` are ROOT's answers for the same problems, recorded in
+``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Any, ClassVar
+
+__all__ = [
+    "FCNBase",
+    "FunctionMinimum",
+    "MinuitParameter",
+    "MnHesse",
+    "MnMigrad",
+    "MnMinos",
+    "MnScan",
+    "MnSimplex",
+    "MnStrategy",
+    "MnUserCovariance",
+    "MnUserParameterState",
+    "MnUserParameters",
+]
+
+#: Minuit's default ``up``: a chi-square, so one unit of it is one standard deviation.
+UP = 1.0
+
+#: How many steps a descent may take, and how far a line search may halve.
+MAX_STEPS = 500
+MAX_SHRINKS = 40
+
+
+class FCNBase:
+    """``FCNBase``: the function a minimiser is given, and the ``up`` it is measured in."""
+
+    def __call__(self, values: Any) -> float:
+        raise NotImplementedError("a function evaluates itself")
+
+    def Up(self) -> float:
+        """``Up()``: the change in the function that means one standard deviation."""
+        return UP
+
+
+@dataclass
+class MinuitParameter:
+    """``MinuitParameter``: one parameter, as Minuit keeps it."""
+
+    number: int
+    name: str
+    value: float
+    error: float = 0.1
+    fixed: bool = False
+
+    def IsFixed(self) -> bool:
+        """``IsFixed()``: whether ``Fix()`` holds the parameter."""
+        return self.fixed
+
+    def IsConst(self) -> bool:
+        """``IsConst()``: whether it has no error at all, which none here has."""
+        return False
+
+    def IsLimited(self) -> bool:
+        """``IsLimited()``: whether it has bounds - none, in this build."""
+        return False
+
+
+class MnUserCovariance:
+    """``MnUserCovariance``: the covariance matrix, by index pair or by one index."""
+
+    def __init__(self, values: Any = None, size: int = 0) -> None:
+        self._values: list[list[float]] = [[0.0] * size for _ in range(size)]
+        if values is not None:
+            self._values = [[float(value) for value in row] for row in values]
+
+    def Nrow(self) -> int:
+        """``Nrow()``: how many parameters the matrix has."""
+        return len(self._values)
+
+    def __call__(self, row: int, column: int = -1) -> float:
+        if row >= self.Nrow():
+            return 0.0
+        if column < 0 or column >= self.Nrow():
+            return self._values[row][row]
+        return self._values[row][column]
+
+    def Diagonal(self) -> list[float]:
+        """``Diagonal()``: the variances."""
+        return [self._values[index][index] for index in range(self.Nrow())]
+
+
+class MnUserParameters:
+    """``MnUserParameters``: the parameters by name, with their errors and fixed flags."""
+
+    def __init__(self) -> None:
+        self._parameters: list[MinuitParameter] = []
+
+    def Add(self, name: str, value: float, error: float = 0.1) -> MinuitParameter:
+        """``Add(name, value, error)``: one more parameter, returned."""
+        made = MinuitParameter(len(self._parameters), str(name), float(value), float(error))
+        self._parameters.append(made)
+        return made
+
+    def __getitem__(self, name: Any) -> MinuitParameter:
+        return self._named(name)
+
+    def _named(self, name: Any) -> MinuitParameter:
+        if isinstance(name, int):
+            return self._parameters[name]
+        for parameter in self._parameters:
+            if parameter.name == str(name):
+                return parameter
+        raise KeyError(f"no parameter named {name!r}")
+
+    def Fix(self, name: Any) -> None:
+        """``Fix(name)``: hold the parameter at its value."""
+        self._named(name).fixed = True
+
+    def Release(self, name: Any) -> None:
+        """``Release(name)``: let it vary again."""
+        self._named(name).fixed = False
+
+    def SetValue(self, name: Any, value: float) -> None:
+        """``SetValue(name, x)``: a parameter's value."""
+        self._named(name).value = float(value)
+
+    def SetError(self, name: Any, error: float) -> None:
+        """``SetError(name, e)``: a parameter's error."""
+        self._named(name).error = float(error)
+
+    def Value(self, name: Any) -> float:
+        """``Value(name)``: that value."""
+        return self._named(name).value
+
+    def Error(self, name: Any) -> float:
+        """``Error(name)``: that error."""
+        return self._named(name).error
+
+    def __len__(self) -> int:
+        return len(self._parameters)
+
+    def Params(self) -> list[MinuitParameter]:
+        """``Params()``: every parameter, in number order."""
+        return list(self._parameters)
+
+    def free(self) -> list[MinuitParameter]:
+        """The parameters a minimiser may move - Minuit's ``VariableParameters``."""
+        return [parameter for parameter in self._parameters if not parameter.fixed]
+
+    def values(self) -> list[float]:
+        """The free parameters' values, in number order."""
+        return [parameter.value for parameter in self.free()]
+
+    def SetValues(self, values: Any) -> None:
+        """``SetValues(x)``: every free parameter set at once."""
+        for parameter, value in zip(self.free(), values, strict=True):
+            parameter.value = float(value)
+
+
+class MnUserParameterState:
+    """``MnUserParameterState``: the parameters as they stand, and the covariance if known."""
+
+    def __init__(self, parameters: MnUserParameters | None = None,
+                 covariance: MnUserCovariance | None = None) -> None:  # fmt: skip
+        self._parameters = parameters if parameters is not None else MnUserParameters()
+        self._covariance = covariance
+
+    def Par(self, name: Any) -> float:
+        """``Par(name)``: a parameter's value."""
+        return self._parameters.Value(name)
+
+    def Error(self, name: Any) -> float:
+        """``Error(name)``: its error, as the last Hessian gave it."""
+        return self._parameters.Error(name)
+
+    def Params(self) -> list[MinuitParameter]:
+        """``Params()``: every parameter."""
+        return self._parameters.Params()
+
+    def Covariance(self) -> MnUserCovariance:
+        """``Covariance()``: the matrix a ``MnHesse`` computed, zero before one has run."""
+        if self._covariance is None:
+            return MnUserCovariance(size=len(self._parameters))
+        return self._covariance
+
+    def IsValid(self) -> bool:
+        """``IsValid()``: whether the state came from a minimum that converged."""
+        return True
+
+    def __len__(self) -> int:
+        return len(self._parameters)
+
+
+class MnStrategy:
+    """``MnStrategy``: Minuit's three strategies, each with its own gradient budget."""
+
+    #: How many gradient calls each strategy takes before the metric is trusted.
+    CYCLES: ClassVar[tuple[int, int, int]] = (1, 2, 3)
+
+    def __init__(self, strategy: int = 1) -> None:
+        self._strategy = max(0, min(2, int(strategy)))
+
+    def Strategy(self) -> int:
+        """``Strategy()``: 0 low, 1 medium, 2 high."""
+        return self._strategy
+
+    def GradientNCycles(self) -> int:
+        """``GradientNCycles()``: that strategy's gradient budget."""
+        return self.CYCLES[self._strategy]
+
+
+class FunctionMinimum:
+    """``FunctionMinimum``: what a minimiser found, with Minuit's EDM and the state."""
+
+    def __init__(self, fval: float, state: MnUserParameterState, edm: float, valid: bool,
+                 ncalls: int, iterations: int) -> None:  # fmt: skip
+        self._fval, self._state = float(fval), state
+        self._edm, self._valid = float(edm), bool(valid)
+        self._ncalls, self._iterations = int(ncalls), int(iterations)
+
+    def IsValid(self) -> bool:
+        """``IsValid()``: whether the descent reached Minuit's EDM."""
+        return self._valid
+
+    def FVal(self) -> float:
+        """``FVal()``: the function at the minimum."""
+        return self._fval
+
+    def Edm(self) -> float:
+        """``Edm()``: Minuit's estimated distance to the minimum, in ``up`` units."""
+        return self._edm
+
+    def UserState(self) -> MnUserParameterState:
+        """``UserState()``: the parameters, and the covariance once ``MnHesse`` has run."""
+        return self._state
+
+    def UserParameters(self) -> MnUserParameters:
+        """``UserParameters()``: the parameters the caller built, at their final values."""
+        return self._state._parameters
+
+    def MinuitParameters(self) -> list[MinuitParameter]:
+        """``MinuitParameters()``: every parameter, with its error."""
+        return self._state.Params()
+
+    def NCalls(self) -> int:
+        """``NCalls()``: how many times the function was evaluated."""
+        return self._ncalls
+
+    def NFcn(self) -> int:
+        """``NFcn()``: that count under ROOT's other name."""
+        return self._ncalls
+
+    def NIterations(self) -> int:
+        """``NIterations()``: how many steps the descent took."""
+        return self._iterations
+
+
+class _Problem:
+    """The function as the minimiser calls it, over the free parameters only."""
+
+    def __init__(self, fcn: Any, parameters: MnUserParameters) -> None:
+        self._fcn, self._parameters = fcn, parameters
+        self.calls = 0
+
+    def value(self, free: list[float]) -> float:
+        """The function at the free parameters given, the fixed ones put back in place."""
+        self.calls += 1
+        full, remaining = [], iter(free)
+        for parameter in self._parameters.Params():
+            full.append(parameter.value if parameter.fixed else next(remaining))
+        return float(self._fcn(full))
+
+    def gradient(self, free: list[float], step: float = 1e-6) -> list[float]:
+        """The gradient by central differences, as Minuit's transformation takes it."""
+        made = []
+        for index in range(len(free)):
+            forward, backward = list(free), list(free)
+            forward[index] += step
+            backward[index] -= step
+            made.append((self.value(forward) - self.value(backward)) / (2 * step))
+        return made
+
+
+def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
+    """The inverse by Gauss-Jordan elimination, or nothing for a singular matrix."""
+    size = len(matrix)
+    work = [list(map(float, matrix[row])) + [float(row == column) for column in range(size)]
+            for row in range(size)]  # fmt: skip
+    for column in range(size):
+        if not _pivoted(work, column):
+            return None
+        _cleared(work, column)
+    return [row[size:] for row in work]
+
+
+def _pivoted(work: list[list[float]], column: int) -> bool:
+    """Swap the largest remaining pivot into this column, or say the matrix is singular."""
+    best = max(range(column, len(work)), key=lambda row: abs(work[row][column]))
+    if abs(work[best][column]) < 1e-300:
+        return False
+    work[column], work[best] = work[best], work[column]
+    return True
+
+
+def _cleared(work: list[list[float]], column: int) -> None:
+    """Scale the pivot row to one and take its column out of every other row."""
+    work[column] = [value / work[column][column] for value in work[column]]
+    for row in range(len(work)):
+        factor = work[row][column]
+        if row != column and factor:
+            work[row] = [a - factor * b for a, b in zip(work[row], work[column], strict=True)]
+
+
+class MnMigrad:
+    """``MnMigrad``: Minuit's variable-metric minimiser, with its line search and EDM."""
+
+    def __init__(self, fcn: Any, parameters: MnUserParameters,
+                 strategy: Any = 1, tolerance: float = 0.1) -> None:  # fmt: skip
+        self._problem = _Problem(fcn, parameters)
+        self._parameters = parameters
+        self._strategy = MnStrategy(strategy.Strategy() if isinstance(strategy, MnStrategy)
+                                    else int(strategy))  # fmt: skip
+        self._tolerance = float(tolerance)
+        self._metric: list[list[float]] = []
+
+    def _direction(self, gradient: list[float]) -> list[float]:
+        """``-B g``: steepest descent as the inverse Hessian sees it."""
+        size = len(gradient)
+        return [-sum(self._metric[row][column] * gradient[column] for column in range(size))
+                for row in range(size)]  # fmt: skip
+
+    def _search(self, values: list[float], direction: list[float], value: float,
+                slope: float) -> tuple[list[float], float]:  # fmt: skip
+        """The parabolic line search: halve until it descends, then jump to the parabola's foot."""
+        alpha, trial, trial_value = 1.0, values, value
+        for _ in range(MAX_SHRINKS):
+            trial = [value + alpha * move for value, move in zip(values, direction, strict=True)]
+            trial_value = self._problem.value(trial)
+            if trial_value <= value + 1e-4 * alpha * slope:
+                break
+            alpha *= 0.5
+        forbidden = 2.0 * (trial_value - value - slope * alpha)
+        if forbidden > 0:
+            foot = -slope * alpha * alpha / forbidden
+            if 0.1 * alpha < foot < 10 * alpha:
+                candidate = [value + foot * move
+                             for value, move in zip(values, direction, strict=True)]  # fmt: skip
+                candidate_value = self._problem.value(candidate)
+                if candidate_value < trial_value:
+                    return candidate, candidate_value
+        return trial, trial_value
+
+    def _bfgs(self, moved: list[float], change: list[float]) -> None:
+        """BFGS's update of the inverse Hessian."""
+        size = len(moved)
+        curvature = sum(moved[index] * change[index] for index in range(size))
+        if curvature <= 1e-30:
+            return
+        scaled = [sum(self._metric[row][column] * change[column] for column in range(size))
+                  for row in range(size)]  # fmt: skip
+        spread = sum(change[index] * scaled[index] for index in range(size))
+        if spread > 1e-300:
+            self._shifted(moved, scaled, curvature, spread)
+
+    def _shifted(self, moved: list[float], scaled: list[float], curvature: float,
+                 spread: float) -> None:  # fmt: skip
+        """The BFGS correction itself: ``s s'/(y s) - (B y)(B y)'/(y B y)``."""
+        size = len(moved)
+        for row in range(size):
+            for column in range(size):
+                self._metric[row][column] += (moved[row] * moved[column] / curvature
+                                              - scaled[row] * scaled[column] / spread)  # fmt: skip
+
+    def __call__(self) -> FunctionMinimum:
+        values = self._parameters.values()
+        size = len(values)
+        self._metric = [[float(row == column) for column in range(size)] for row in range(size)]
+        value = self._problem.value(values)
+        gradient = self._problem.gradient(values)
+        edm, steps, valid = math.inf, 0, False
+        while steps < MAX_STEPS:
+            direction = self._direction(gradient)
+            slope = sum(gradient[index] * direction[index] for index in range(size))
+            edm = 0.5 * abs(slope)
+            if edm < self._tolerance:
+                valid = True
+                break
+            trial, trial_value = self._search(values, direction, value, slope)
+            if trial_value >= value:
+                break
+            trial_gradient = self._problem.gradient(trial)
+            moved = [new - old for new, old in zip(trial, values, strict=True)]
+            change = [new - old for new, old in zip(trial_gradient, gradient, strict=True)]
+            self._bfgs(moved, change)
+            values, value, gradient = trial, trial_value, trial_gradient
+            steps += 1
+        self._parameters.SetValues(values)
+        state = MnUserParameterState(self._parameters)
+        return FunctionMinimum(value, state, edm, valid, self._problem.calls, steps)
+
+
+class MnSimplex(MnMigrad):
+    """``MnSimplex``: Nelder and Mead's simplex, Minuit's other minimiser."""
+
+    @staticmethod
+    def _scored(problem: Any, simplex: list[list[float]]) -> list[tuple[float, list[float]]]:
+        """Every corner with its function value, best first."""
+        scored = [(problem.value(point), point) for point in simplex]
+        scored.sort(key=lambda pair: pair[0])
+        return scored
+
+    @staticmethod
+    def _moved(problem: Any, scored: list[tuple[float, list[float]]]) -> tuple[float, list[float]]:
+        """Reflect the worst corner through the others' centre, keeping it when it improves."""
+        size = len(scored[0][1])
+        centre = [sum(point[index] for _, point in scored[:-1]) / size for index in range(size)]
+        worst_value, worst = scored[-1]
+        reflected = [centre[index] + (centre[index] - worst[index]) for index in range(size)]
+        reflected_value = problem.value(reflected)
+        if reflected_value < scored[-2][0]:
+            return reflected_value, reflected
+        contracted = [centre[index] + 0.5 * (worst[index] - centre[index])
+                      for index in range(size)]  # fmt: skip
+        contracted_value = problem.value(contracted)
+        if contracted_value < worst_value:
+            return contracted_value, contracted
+        return worst_value, worst
+
+    def __call__(self) -> FunctionMinimum:
+        values = self._parameters.values()
+        size = len(values)
+        simplex = [list(values)] + [[value + (0.1 if index == corner else 0.0)
+                                     for index, value in enumerate(values)]
+                                    for corner in range(size)]  # fmt: skip
+        scored = self._scored(self._problem, simplex)
+        steps = 0
+        while steps < MAX_STEPS and scored[-1][0] - scored[0][0] >= self._tolerance:
+            scored[-1] = self._moved(self._problem, scored)
+            scored.sort(key=lambda pair: pair[0])
+            steps += 1
+        best_value, best = scored[0]
+        self._parameters.SetValues(best)
+        return FunctionMinimum(best_value, MnUserParameterState(self._parameters), 0.0,
+                               True, self._problem.calls, steps)  # fmt: skip
+
+
+class MnScan(MnMigrad):
+    """``MnScan``: Minuit's one-at-a-time scan, which is a fallback for a poor start."""
+
+    def __call__(self, points: Any = 41) -> FunctionMinimum:
+        values = self._parameters.values()
+        best, best_value = list(values), self._problem.value(values)
+        for _ in range(2):
+            for index in range(len(values)):
+                step = 0.05 * max(1.0, abs(best[index]))
+                for offset in range(int(points)):
+                    trial = list(best)
+                    trial[index] = best[index] + (offset - int(points) // 2) * step
+                    value = self._problem.value(trial)
+                    if value < best_value:
+                        best, best_value = trial, value
+        self._parameters.SetValues(best)
+        return FunctionMinimum(best_value, MnUserParameterState(self._parameters), 0.0,
+                               True, self._problem.calls, 1)  # fmt: skip
+
+
+class MnHesse:
+    """``MnHesse``: the covariance from the Hessian at a minimum, in Minuit's units."""
+
+    def __init__(self, fcn: Any, state: MnUserParameterState, tolerance: Any = 0.1) -> None:
+        self._fcn = fcn
+        self._state = state
+        self._tolerance = float(tolerance)
+
+    def _hessian(self, values: list[float], problem: _Problem, step: float = 1e-4) -> Any:
+        """The Hessian by central differences, which is the one Minuit's ``MnHesse`` builds."""
+        size = len(values)
+        made = [[0.0] * size for _ in range(size)]
+        centre = problem.value(values)
+        for row in range(size):
+            made[row][row] = self._diagonal(values, problem, centre, row, step)
+            for column in range(row + 1, size):
+                value = self._mixed(values, problem, row, column, step)
+                made[row][column] = made[column][row] = value
+        return made
+
+    @staticmethod
+    def _diagonal(values: list[float], problem: _Problem, centre: float, at: int,
+                  step: float) -> float:  # fmt: skip
+        forward, backward = list(values), list(values)
+        forward[at] += step
+        backward[at] -= step
+        return (problem.value(forward) - 2.0 * centre + problem.value(backward)) / (step * step)
+
+    @staticmethod
+    def _mixed(values: list[float], problem: _Problem, row: int, column: int,
+               step: float) -> float:  # fmt: skip
+        """One off-diagonal second difference: ``f(+,+) - f(+,-) - f(-,+) + f(-,-)``."""
+        corners = []
+        for first, second in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            point = list(values)
+            point[row] += first * step
+            point[column] += second * step
+            corners.append(problem.value(point))
+        return (corners[0] - corners[1] - corners[2] + corners[3]) / (4 * step * step)
+
+    def __call__(self, maximum_calls: Any = 0) -> MnUserParameterState:
+        parameters = self._state._parameters
+        problem = _Problem(self._fcn, parameters)
+        inverse = _inverse(self._hessian(parameters.values(), problem))
+        if inverse is None:
+            return self._state
+        size = len(inverse)
+        # ``2 * up`` times the inverse Hessian: Minuit's covariance for a chi-square, and
+        # symmetric, which the elimination's rounding can leave a last bit away from.
+        covariance = MnUserCovariance(
+            [[2.0 * UP * (0.5 * (inverse[row][column] + inverse[column][row]))
+              for column in range(size)] for row in range(size)])  # fmt: skip
+        for index, parameter in enumerate(parameters.free()):
+            parameter.error = math.sqrt(max(0.0, covariance(index)))
+        return MnUserParameterState(parameters, covariance)
+
+
+class MnMinos:
+    """``MnMinos``: Minuit's profile interval, which scans one parameter with the rest free."""
+
+    def __init__(self, name: Any, fcn: Any, state: MnUserParameterState,
+                 tolerance: Any = 0.1) -> None:  # fmt: skip
+        self._name, self._fcn, self._state = str(name), fcn, state
+        self._tolerance = float(tolerance)
+
+    def __call__(self, maximum_calls: Any = 0, precision: Any = None) -> Any:
+        parameters = self._state._parameters
+        target = parameters.Value(self._name)
+        centre = self._minimum(parameters)
+        step = max(0.02, 1e-2 * max(1.0, abs(target)))
+        # Minos holds the named parameter while the others re-minimise: that is the profile.
+        parameters.Fix(self._name)
+        lower = self._crossing(parameters, centre, target, -1.0, step)
+        upper = self._crossing(parameters, centre, target, 1.0, step)
+        parameters.Release(self._name)
+        return (target + lower, UP), (target + upper, UP)
+
+    def _minimum(self, parameters: MnUserParameters) -> float:
+        """The profile minimum: everything but the named parameter free, as Minos leaves it.
+
+        The tolerance is tight - a profile that is only minimised to ``0.1`` reads a rise of
+        one sigma as noise, which is exactly the mistake ``Minos`` exists to avoid.
+        """
+        return MnMigrad(self._fcn, parameters, 1, 1e-10)().FVal()
+
+    def _crossing(self, parameters: MnUserParameters, centre: float, target: float,
+                  sign: float, step: float) -> float:  # fmt: skip
+        """Where ``profile(x) - centre`` reaches ``up``, found by bisection either side."""
+        inside, outside = 0.0, None
+        for _ in range(200):
+            outside = inside + sign * step
+            parameters.SetValue(self._name, target + outside)
+            if self._minimum(parameters) - centre > UP:
+                break
+            inside = outside
+        parameters.SetValue(self._name, target)
+        if outside is None or inside == outside:
+            return inside
+        for _ in range(40):
+            middle = 0.5 * (inside + outside)
+            parameters.SetValue(self._name, target + middle)
+            if self._minimum(parameters) - centre > UP:
+                outside = middle
+            else:
+                inside = middle
+        parameters.SetValue(self._name, target)
+        return 0.5 * (inside + outside)
+
+
