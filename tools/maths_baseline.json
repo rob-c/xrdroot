@@ -7485,6 +7485,11 @@
    "operator=",
    "~meta_row_dot<0>"
   ],
+  "ROOT::Minuit2::BFGSMinimizerType": [
+   "BFGSMinimizerType",
+   "operator=",
+   "~BFGSMinimizerType"
+  ],
   "ROOT::Minuit2::CombinedMinimizer": [
    "CombinedMinimizer",
    "Minimize"
@@ -7496,6 +7501,15 @@
    "YMinosError",
    "Ypar",
    "operator()"
+  ],
+  "ROOT::Minuit2::DeleteAssignment": [
+   "DeleteAssignment",
+   "~DeleteAssignment"
+  ],
+  "ROOT::Minuit2::DerivatorElement": [
+   "DerivatorElement",
+   "operator=",
+   "~DerivatorElement"
   ],
   "ROOT::Minuit2::FCNBase": [
    "ErrorDef",
@@ -7542,6 +7556,23 @@
    "Up",
    "operator()"
   ],
+  "ROOT::Minuit2::FunctionGradient": [
+   "FunctionGradient",
+   "G2",
+   "Grad",
+   "Gstep",
+   "HasG2",
+   "IsAnalytical",
+   "IsValid",
+   "Vec",
+   "operator=",
+   "~FunctionGradient"
+  ],
+  "ROOT::Minuit2::FunctionGradient::Data": [
+   "Data",
+   "operator=",
+   "~Data"
+  ],
   "ROOT::Minuit2::FunctionMinimum": [
    "Edm",
    "FunctionMinimum",
@@ -7561,6 +7592,111 @@
    "UserCovariance",
    "UserParameters",
    "UserState"
+  ],
+  "ROOT::Minuit2::LASymMatrix": [
+   "Data",
+   "LASymMatrix",
+   "Ncol",
+   "Nrow",
+   "operator()",
+   "operator*=",
+   "operator+=",
+   "operator-=",
+   "operator=",
+   "size",
+   "~LASymMatrix"
+  ],
+  "ROOT::Minuit2::LAVector": [
+   "Data",
+   "LAVector",
+   "operator()",
+   "operator*=",
+   "operator+=",
+   "operator-=",
+   "operator=",
+   "operator[]",
+   "size",
+   "~LAVector"
+  ],
+  "ROOT::Minuit2::MinimumError": [
+   "Dcovar",
+   "GetStatus",
+   "HasReachedCallLimit",
+   "HesseFailed",
+   "Hessian",
+   "InvHessian",
+   "InvertFailed",
+   "IsAccurate",
+   "IsAvailable",
+   "IsMadePosDef",
+   "IsNotPosDef",
+   "IsPosDef",
+   "IsValid",
+   "Matrix",
+   "MinimumError",
+   "operator=",
+   "~MinimumError"
+  ],
+  "ROOT::Minuit2::MinimumError::Data": [
+   "Data",
+   "operator=",
+   "~Data"
+  ],
+  "ROOT::Minuit2::MinimumParameters": [
+   "Dirin",
+   "Fval",
+   "HasStepSize",
+   "IsValid",
+   "MinimumParameters",
+   "Vec",
+   "operator=",
+   "~MinimumParameters"
+  ],
+  "ROOT::Minuit2::MinimumParameters::Data": [
+   "Data",
+   "operator=",
+   "~Data"
+  ],
+  "ROOT::Minuit2::MinimumSeed": [
+   "Edm",
+   "Error",
+   "Fval",
+   "Gradient",
+   "IsValid",
+   "MinimumSeed",
+   "NFcn",
+   "Parameters",
+   "Precision",
+   "State",
+   "Trafo",
+   "operator=",
+   "~MinimumSeed"
+  ],
+  "ROOT::Minuit2::MinimumSeed::Data": [
+   "Data",
+   "operator=",
+   "~Data"
+  ],
+  "ROOT::Minuit2::MinimumState": [
+   "Edm",
+   "Error",
+   "Fval",
+   "Gradient",
+   "HasCovariance",
+   "HasParameters",
+   "IsValid",
+   "MinimumState",
+   "NFcn",
+   "Parameters",
+   "Vec",
+   "operator=",
+   "size",
+   "~MinimumState"
+  ],
+  "ROOT::Minuit2::MinimumState::Data": [
+   "Data",
+   "operator=",
+   "~Data"
   ],
   "ROOT::Minuit2::MinosError": [
    "AtLowerLimit",
@@ -7603,12 +7739,58 @@
    "MnContours",
    "operator()"
   ],
+  "ROOT::Minuit2::MnCovarianceSqueeze": [
+   "MnCovarianceSqueeze",
+   "operator()",
+   "operator=",
+   "~MnCovarianceSqueeze"
+  ],
+  "ROOT::Minuit2::MnCross": [
+   "AtLimit",
+   "AtMaxFcn",
+   "IsValid",
+   "MnCross",
+   "NFcn",
+   "State",
+   "Value",
+   "operator()",
+   "operator=",
+   "~MnCross"
+  ],
+  "ROOT::Minuit2::MnCross::CrossFcnLimit": [
+   "CrossFcnLimit",
+   "operator=",
+   "~CrossFcnLimit"
+  ],
+  "ROOT::Minuit2::MnCross::CrossNewMin": [
+   "CrossNewMin",
+   "operator=",
+   "~CrossNewMin"
+  ],
+  "ROOT::Minuit2::MnCross::CrossParLimit": [
+   "CrossParLimit",
+   "operator=",
+   "~CrossParLimit"
+  ],
+  "ROOT::Minuit2::MnEigen": [
+   "MnEigen",
+   "operator()",
+   "operator=",
+   "~MnEigen"
+  ],
   "ROOT::Minuit2::MnFumiliMinimize": [
    "MnFumiliMinimize",
    "Parameters",
    "State",
    "Strategy",
    "operator()"
+  ],
+  "ROOT::Minuit2::MnGlobalCorrelationCoeff": [
+   "GlobalCC",
+   "IsValid",
+   "MnGlobalCorrelationCoeff",
+   "operator=",
+   "~MnGlobalCorrelationCoeff"
   ],
   "ROOT::Minuit2::MnHesse": [
    "MnHesse",
@@ -7640,9 +7822,38 @@
    "Upper",
    "operator()"
   ],
+  "ROOT::Minuit2::MnParabola": [
+   "A",
+   "B",
+   "C",
+   "Min",
+   "MnParabola",
+   "Y",
+   "YMin",
+   "operator=",
+   "~MnParabola"
+  ],
+  "ROOT::Minuit2::MnParabolaFactory": [
+   "MnParabolaFactory",
+   "operator()",
+   "~MnParabolaFactory"
+  ],
   "ROOT::Minuit2::MnPlot": [
    "MnPlot",
    "operator()"
+  ],
+  "ROOT::Minuit2::MnPoint": [
+   "MnPoint",
+   "X",
+   "Y",
+   "operator=",
+   "~MnPoint"
+  ],
+  "ROOT::Minuit2::MnPosDef": [
+   "MnPosDef",
+   "operator()",
+   "operator=",
+   "~MnPosDef"
   ],
   "ROOT::Minuit2::MnPrint": [
    "GlobalLevel",
@@ -7747,9 +7958,87 @@
    "Minimize",
    "SimplexMinimizer"
   ],
+  "ROOT::Minuit2::SimplexParameters": [
+   "Dirin",
+   "Edm",
+   "Jh",
+   "Jl",
+   "SimplexParameters",
+   "Update",
+   "operator()",
+   "operator=",
+   "~SimplexParameters"
+  ],
+  "ROOT::Minuit2::SinParameterTransformation": [
+   "D2Int2Ext",
+   "DExt2Int",
+   "DInt2Ext",
+   "Ext2int",
+   "Int2ext",
+   "SinParameterTransformation",
+   "operator=",
+   "~SinParameterTransformation"
+  ],
+  "ROOT::Minuit2::SqrtLowParameterTransformation": [
+   "D2Int2Ext",
+   "DExt2Int",
+   "DInt2Ext",
+   "Ext2int",
+   "Int2ext",
+   "SqrtLowParameterTransformation",
+   "operator=",
+   "~SqrtLowParameterTransformation"
+  ],
+  "ROOT::Minuit2::SqrtUpParameterTransformation": [
+   "D2Int2Ext",
+   "DExt2Int",
+   "DInt2Ext",
+   "Ext2int",
+   "Int2ext",
+   "SqrtUpParameterTransformation",
+   "operator=",
+   "~SqrtUpParameterTransformation"
+  ],
+  "ROOT::Minuit2::StackAllocator": [
+   "AlignedSize",
+   "Allocate",
+   "CheckConsistency",
+   "CheckOverflow",
+   "Deallocate",
+   "ReadInt",
+   "StackAllocator",
+   "ToInt",
+   "WriteInt",
+   "operator=",
+   "~StackAllocator"
+  ],
+  "ROOT::Minuit2::StackAllocatorHolder": [
+   "Get",
+   "StackAllocatorHolder",
+   "operator=",
+   "~StackAllocatorHolder"
+  ],
+  "ROOT::Minuit2::StackError": [
+   "StackError",
+   "operator=",
+   "~StackError"
+  ],
+  "ROOT::Minuit2::StackOverflow": [
+   "StackOverflow",
+   "operator=",
+   "~StackOverflow"
+  ],
   "ROOT::Minuit2::VariableMetricMinimizer": [
    "Minimize",
    "VariableMetricMinimizer"
+  ],
+  "ROOT::Minuit2::sym": [
+   "sym"
+  ],
+  "ROOT::Minuit2::vec": [
+   "operator=",
+   "vec",
+   "~vec"
   ],
   "TComplex": [
    "Abs",
@@ -10401,13 +10690,13 @@
  "schema": "xrdroot-maths/1",
  "totals": {
   "classes": {
-   "missing": 222,
-   "present": 445,
+   "missing": 186,
+   "present": 481,
    "refused": 1
   },
   "methods": {
-   "missing": 3551,
-   "present": 9507
+   "missing": 3557,
+   "present": 9724
   }
  }
 }
