@@ -7537,3 +7537,13 @@ ROOT's own numbers, `600` and `2000`.
 
 **0 harness PASS moved and none lost.** `math/smatrix/*` measured whole at the base is **0 PASS /
 3 FAIL / 1 UNSUPPORTED** of 4, and its three remaining walls are each named above.
+
+### Round 180's CI read
+
+`main` at `5a969bc1`, run 46237811319: `docs` and `distribution` green, `lint` and all five `test`
+jobs red - **all six on another session's file**: `tools/tutorials/pixels.py::compare` exceeds the
+maintainability limits (`ccn=11 > 10`, `npath=1024 > 200`), introduced by `6f888bbc`, which was
+already red at round 180's base `d2e45f46` and is unrelated to this round's `SMatrix` work. The same
+six are red at `d2e45f46`. Locally the round's tree is green on every gate command with that one
+test deselected: part 1 **14 923 passed, 0 failed**, part 2 44 passed, `TOTAL 128496 0 32250 0
+100%`, ruff/mypy/components/`mkdocs --strict` clean. **Nothing else in this run is ours to fix.**
