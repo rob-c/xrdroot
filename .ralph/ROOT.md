@@ -7404,3 +7404,10 @@ maintainability 34 681 functions in 1 891 files; components 1 070 modules and 0 
 see a NumPy-2 breakage, so a change to anything numeric should be run once through the second venv
 before it is pushed. `W0-290` is closed and `W0-105` (the venv is 1.26 where parts of the tree assume
 2.x aliases) is its opposite direction and still open.
+
+**Round 178's CI, read rather than predicted.** The push (`b7070b00`, after a rebase onto another
+session's `1381ac46`) is **green on every one of the eight jobs** - `lint`, `docs`, `distribution`,
+and `test` on ubuntu 3.10/3.11/3.12/3.13 and macos 3.12 (run `46218306764`) - which is the first
+green matrix since the NumPy-2 breakage appeared, and the fact the round was for. The two fixes were
+each verified in a venv built the way CI builds one (`numpy 2.4.6`) *before* the push, so the CI
+result is a confirmation and not a discovery.
