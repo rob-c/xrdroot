@@ -948,7 +948,23 @@ def _modelled(name: str) -> bool:
         return True
     if name in CLASSES or name in KNOWN or name in SPARSE:
         return True
-    return _implemented(name)
+    return _implemented(name) or _a_complex(name)
+
+
+def _a_complex(name: str) -> bool:
+    """Is ``name`` a ``std::complex`` of a number, which a dictionary here does answer for?
+
+    ROOT's own libraries carry a streamer of ``complex<float>`` and ``complex<double>`` - two
+    ``TStreamerBasicType`` members spelled ``_real`` and ``_imag``, version 1, checksums
+    777799176 and 3676533153 - so a file describing one opens with no warning. The kit builds
+    the class in :mod:`xrdroot.cppstd` and reads it by that same layout, so it is no class this
+    program lacks a dictionary of, and warning of it would be a line ROOT never prints.
+    """
+    from ...cppstd import containers
+
+    if not name.startswith("complex<") or not name.endswith(">"):
+        return False
+    return containers.class_for(name) is not None
 
 
 def _implemented(name: str) -> bool:

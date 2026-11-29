@@ -1046,38 +1046,56 @@ class _CollectionKey:
     its characters; an empty container is the four bytes of a zero.
     """
 
-    def __init__(self, classname: str, items: list[Any]) -> None:
+    def __init__(
+        self, classname: str, items: list[Any], described: str | None = None
+    ) -> None:
         self.classname = classname
         self.items = items
+        self.described = described
         self.title = ""
 
     @staticmethod
     def of(obj: Any, called: str) -> _CollectionKey | None:
         """``obj`` as the key its container class makes, or ``None`` for anything else.
 
-        A container whose items are neither numbers nor strings is refused by name: ROOT writes
-        one with the collection's own dictionary and a class's streamer, which nothing here
-        builds - and a key of the wrong bytes is worse than the sentence that says so.
+        An item that is neither a number nor a string is written as the record its own class
+        streams - ``[u32 byte count][u16 0][u32 checksum]`` and then its members - which is what
+        a ``std::complex<double>`` measures on the 6.40 oracle and what
+        :class:`_ValueObject` already writes for one such value on its own. A container whose
+        items are classes this program cannot describe is refused by name, and a map's item,
+        which is a key *and* a value, is refused separately: a key of the wrong bytes is worse
+        than the sentence that says so.
         """
         from ...cppstd import containers
         from ...errors import UnsupportedFeatureError
 
         spelled = str(getattr(type(obj), "__cpp_name__", ""))
         found = containers.class_for(spelled)
-        if found is None or type(obj) is not found:
+        if found is None or not _a_container(found) or type(obj) is not found:
             # A class a macro declared that *derives* from a container is that class, whose own
-            # members the declaration path above writes - not the container.
+            # members the declaration path above writes - not the container. A ``complex<double>``
+            # is no container either, though the factory answers one: it is written by the value
+            # path, as one object.
             return None
         listed = _kinds_of(found)
-        if any(_number(one) is None for one in listed):
-            raise UnsupportedFeatureError(
-                f"the key {called!r} holds a {spelled}, whose items are no numbers and no "
-                f"strings, and such a container is written with a dictionary of the whole "
-                f"collection and a streamer of each item, which this writer does not build: "
-                f"write the items into a branch of their own, or write the numbers they hold"
-            )
+        numbers = [_number(one) for one in listed]
         from typing import cast
 
+        if numbers == [None]:
+            # One kind, and it is a class: every item is the record that class streams, which
+            # the value path already writes for one such value on its own.
+            return _CollectionKey(
+                spelled,
+                list(cast("Any", obj)),
+                str(getattr(listed[0], "__cpp_name__", "")) or None,
+            )
+        if any(one is None for one in numbers):
+            raise UnsupportedFeatureError(
+                f"the key {called!r} holds a {spelled}, whose items are a key and a value of "
+                f"which one is no number and no string, and such a map is written with a "
+                f"dictionary of the whole collection and a streamer of each item, which this "
+                f"writer does not build: write the two runs into branches of their own"
+            )
         return _CollectionKey(
             spelled,
             [tuple(one) if len(listed) > 1 else one for one in cast("Any", obj)],
@@ -1086,9 +1104,18 @@ class _CollectionKey:
     def root_payload(
         self, keylen: int
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
-        """The key's bytes, the ROOT classes it reaches - none - and their descriptions."""
+        """The key's bytes, the ROOT classes it reaches, and their descriptions."""
         kinds = _kinds_of(_class_of(self.classname))
         code = _number(kinds[0]) if len(kinds) == 1 else None
+        if self.described is not None:
+            # One record per item, each the whole class as `_ValueObject` writes one value: the
+            # key counts them and adds no head of its own - which is what the 6.40 oracle put in
+            # a `list<complex<double> >` key, byte for byte.
+            written = [_ValueObject(self.described, item).root_payload(keylen) for item in self.items]
+            body = b"".join(one for one, _classes, _carried in written)
+            carried = {key: bytes_ for _one, _c, held in written for key, bytes_ in held.items()}
+            reached = tuple(name for _one, classes, _c in written for name in classes)
+            return struct.pack(">I", len(self.items)) + body, reached, carried
         if code is not None and code != "s":
             # One array for the whole run: a `std::vector<int>` of twenty-five million is one
             # conversion, not twenty-five million `struct.pack`s - `io/TFile/FlipOver` writes
@@ -1142,6 +1169,15 @@ _BIG_ENDIAN: dict[str, Any] = {
         ("float32", "f"), ("float64", "d"), ("bool", "?"),
     )
 }  # fmt: skip
+
+
+def _a_container(found: type) -> bool:
+    """Is this C++ name a standard container, which a key holds as a length and its items?
+
+    Asked of :func:`_kinds_of`, which is what a key's reader actually walks: a factory answers a
+    class for ``complex<double>`` too, and that one has no item kind at all.
+    """
+    return any(one is not None for one in _kinds_of(found))
 
 
 def _number(kind: Any) -> str | None:

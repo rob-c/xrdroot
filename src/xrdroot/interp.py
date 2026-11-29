@@ -2200,7 +2200,7 @@ def _whole_container(name: str, source: Source) -> Column | None:
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
 
 
-def _key_container(name: str) -> Callable[[Buffer], Any] | None:
+def _key_container(name: str, source: Source | None = None) -> Callable[[Buffer], Any] | None:
     """One whole standard container, as a key holds it: its length and then each item.
 
     ``WriteObject`` of a ``std::vector<int>`` puts ``[u32 count]`` and then the items in the key
@@ -2208,17 +2208,21 @@ def _key_container(name: str) -> Callable[[Buffer], Any] | None:
     and the key's class is the container's own name, ``vector<int>``. The items are in the
     container's own order: a ``std::set``'s sorted, a ``std::map``'s a key and then its value.
 
+    An item that is a class is written as its own record - ``[u32 byte count][u16 0][u32
+    checksum]`` and then its members, which is one value of :func:`whole_object` - so the
+    container is read through the same step the file's description of that class gives.
+
     ``None`` for a name that is no standard container, and for one whose items this reader cannot
-    read - a container of a class, which ROOT itself refuses to write without a dictionary of the
-    collection - which the caller then refuses as the class it is.
+    read - a container of a class the file does not describe - which the caller then refuses as
+    the class it is.
     """
     from .cppstd import containers
 
     found = containers.class_for(name)
-    if found is None:
+    if found is None or not _a_container(found):
         return None
     listed = _kinds_of(found)
-    steps = [_key_item(one) for one in listed]
+    steps = [_key_item(one, source) for one in listed]
     if any(step is None for step in steps):
         return None
     reads = [step for step in steps if step is not None]
@@ -2230,6 +2234,15 @@ def _key_container(name: str) -> Callable[[Buffer], Any] | None:
         return found([tuple(step(buf) for step in reads) for _ in range(count)])
 
     return read
+
+
+def _a_container(found: type) -> bool:
+    """Is this C++ name a standard container, which a key holds as a length and its items?
+
+    Asked of :func:`_kinds_of`, which is what a key's reader actually walks: a factory answers a
+    class for ``complex<double>`` too, and that one has no item kind at all.
+    """
+    return any(one is not None for one in _kinds_of(found))
 
 
 def _kinds_of(found: type) -> tuple[Any, ...]:
@@ -2262,8 +2275,8 @@ def _whole_run(
     return [value.item() for value in np.frombuffer(buf.take(count * size), kind.newbyteorder(">"))]
 
 
-def _key_item(kind: Any) -> Callable[[Buffer], Any] | None:
-    """How one item of a container key reads: a number, or a string's length and its bytes."""
+def _key_item(kind: Any, source: Source | None = None) -> Callable[[Buffer], Any] | None:
+    """How one item of a container key reads: a number, a string, or one object's record."""
     from .cppstd.containers import string as text
 
     if kind is text:
@@ -2271,7 +2284,33 @@ def _key_item(kind: Any) -> Callable[[Buffer], Any] | None:
     if isinstance(kind, np.dtype):
         outer = kind.newbyteorder(">")
         return lambda buf: np.frombuffer(buf.take(kind.itemsize), dtype=outer)[0].item()
-    return None
+    return _key_object(kind, source)
+
+
+def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | None:
+    """One item of a key that is a class, read as the record its own class streams.
+
+    A ``std::complex`` is answered as the complex it is rather than as the two numbers the
+    record holds, because that is what the container's items are and what a comparison against
+    the container in memory compares. Any other class is answered as its members by name.
+    """
+    from .cppstd import containers
+
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    if source is None or not spelled or source.streamers().get(spelled) is None:
+        return None
+    described = _streamed(_members(spelled, source))
+    if not spelled.startswith("complex<"):
+        return described  # a class with no Python object of its own: its members, by name
+    made = containers.class_for(spelled)
+    if made is None:
+        return described
+    return lambda buf: made(*_complex_parts(described(buf)))
+
+
+def _complex_parts(row: Any) -> tuple[Any, ...]:
+    """A class read as its members in declaration order: a ``std::complex``'s two numbers."""
+    return tuple(row.values()) if isinstance(row, dict) else tuple(row)
 
 
 def whole_object(name: str, source: Source) -> Values | Refused:
@@ -2290,7 +2329,7 @@ def whole_object(name: str, source: Source) -> Values | Refused:
     if name in LISTS + OBJECT_ARRAYS + CLONES:
         # A collection streams itself, so the file describing it would not help.
         return Values("list", _embedded(name, source, ()))
-    held = _key_container(name)
+    held = _key_container(name, source)
     if held is not None:
         return Values("list", held)
     try:

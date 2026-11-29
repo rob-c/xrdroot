@@ -31,12 +31,22 @@ from xrdroot.interp import Refused, whole_object
 
 DATA = pathlib.Path(__file__).parent / "data"
 FILE = "collection-keys-6.40.root"
+#: A container *of a class* needs a compiled collection proxy before ROOT writes one at all, so
+#: its keys live in a file built with a ``rootcling`` dictionary - see ``data/complex_key.h``.
+COMPLEX_FILE = "complex-key-6.40.root"
 
 
 @pytest.fixture()
 def keys():
     """ROOT's own file, open for the length of one test."""
     with open_root(str(DATA / FILE)) as root:
+        yield root
+
+
+@pytest.fixture()
+def complex_keys():
+    """ROOT's own file of keys whose items are a class, open for the length of one test."""
+    with open_root(str(DATA / COMPLEX_FILE)) as root:
         yield root
 
 
@@ -109,17 +119,60 @@ def test_a_container_of_a_class_is_no_key_this_reader_decodes(keys):
     assert "streamer information does not describe its layout" in refused.reason
 
 
-def test_a_container_whose_items_are_no_numbers_is_refused_by_name_when_it_is_written(tmp_path):
-    """ROOT writes such a collection with its own dictionary and each item's streamer, so the
-    key's bytes are not a count and the items: the writer says which collection it cannot write
-    rather than asking it for a title it has not got."""
+def test_a_complex_container_key_reads_as_the_complexes_root_wrote(complex_keys):
+    """ROOT's own file: each item of the container is its class's record, with the checksum.
+
+    ``std::complex<double>`` is version 1, checksum 3676533153, two ``TStreamerBasicType``
+    members ``_real`` and ``_imag``; the container counts them and adds no head of its own.
+    """
+    assert [(one.real(), one.imag()) for one in complex_keys["cd"]] == [(1, 2), (3, 4)]
+    assert [(one.real(), one.imag()) for one in complex_keys["cf"]] == [(1.5, 2.5)]
+
+
+def test_a_complex_container_written_by_this_kit_is_roots_own_bytes(tmp_path):
+    """``[u32 count]`` and then each item's ``[u32 byte count][u16 0][u32 checksum]`` + numbers."""
+    path = tmp_path / "cd.root"
+    cx = ROOT.std.complex("double")
+    held = ROOT.std.list(cx.__cpp_name__)()
+    held.push_back(cx(1.0, 2.0))
+    held.push_back(cx(3.0, 4.0))
+    handle = ROOT.TFile(str(path), "RECREATE")
+    assert handle.WriteObject(held, "cd") == 1
+    handle.Close()
+
+    with open_root(str(path)) as root:
+        key = root._keys[0]
+        raw = path.read_bytes()[key.seek_key + key.keylen : key.seek_key + key.nbytes]
+        # This kit spells a nested template closed, ``list<complex<double>>``; ROOT's own file
+        # says ``list<complex<double> >``. Both read, and the bytes below are ROOT's either way.
+        assert (key.name, key.title, key.classname) == ("cd", "", "list<complex<double>>")
+        assert raw.hex(" ") == (
+            "00 00 00 02"
+            " 40 00 00 16 00 00 db 23 71 a1 3f f0 00 00 00 00 00 00 40 00 00 00 00 00 00 00"
+            " 40 00 00 16 00 00 db 23 71 a1 40 08 00 00 00 00 00 00 40 10 00 00 00 00 00 00"
+        )
+        assert [(one.real(), one.imag()) for one in root["cd"]] == [(1, 2), (3, 4)]
+
+
+def test_a_container_of_a_class_this_kit_has_no_object_of_reads_as_its_members(tmp_path):
+    """A ``std::vector<TNamed>`` key is written as ROOT writes one and read as the rows it holds.
+
+    Round 187 refused this key by name. The bytes are no longer missing: a single value of a
+    class is what ``_ValueObject`` writes, so the container is its count and then one record per
+    item. What is still missing is an *object* per item, and the reader answers the members the
+    record holds instead of inventing one.
+    """
     held = ROOT.std.vector("TNamed")()
     held.push_back(ROOT.TNamed("one", "a name"))
     handle = ROOT.TFile(str(tmp_path / "named.root"), "RECREATE")
-
-    with pytest.raises(UnsupportedFeatureError, match="holds a vector<TNamed>, whose items are"):
-        handle.WriteObject(held, "names")
+    assert handle.WriteObject(held, "names") == 1
     handle.Close()
+
+    with open_root(str(tmp_path / "named.root")) as root:
+        assert root._keys[0].classname == "vector<TNamed>"
+        rows = list(root["names"])
+    assert [row["fName"] for row in rows] == ["one"]
+    assert [row["fTitle"] for row in rows] == ["a name"]
 
 
 def test_a_string_item_is_read_one_at_a_time_and_a_count_past_the_bytes_is_refused():
