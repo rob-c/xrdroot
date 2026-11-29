@@ -7593,6 +7593,9 @@
    "UserParameters",
    "UserState"
   ],
+  "ROOT::Minuit2::FunctionMinimum::Data": [
+   "Data"
+  ],
   "ROOT::Minuit2::LASymMatrix": [
    "Data",
    "LASymMatrix",
@@ -7862,6 +7865,9 @@
    "SetGlobalLevel",
    "SetLevel"
   ],
+  "ROOT::Minuit2::MnPrint::Oneline": [
+   "Oneline"
+  ],
   "ROOT::Minuit2::MnScan": [
    "MnScan",
    "Parameters",
@@ -8031,6 +8037,9 @@
   "ROOT::Minuit2::VariableMetricMinimizer": [
    "Minimize",
    "VariableMetricMinimizer"
+  ],
+  "ROOT::Minuit2::VariableMetricMinimizer::BFGSType": [
+   "BFGSType"
   ],
   "ROOT::Minuit2::sym": [
    "sym"
@@ -10690,13 +10699,13 @@
  "schema": "xrdroot-maths/1",
  "totals": {
   "classes": {
-   "missing": 186,
-   "present": 481,
+   "missing": 183,
+   "present": 484,
    "refused": 1
   },
   "methods": {
-   "missing": 3557,
-   "present": 9724
+   "missing": 3563,
+   "present": 9727
   }
  }
 }

@@ -790,6 +790,12 @@ class _Namespace:
         return "<namespace ROOT::Minuit2>"
 
 
+#: The three names Minuit2's dictionary lists *inside* a class this module answers. They are
+#: tags: nothing constructs them, so a bare type of the right name is what ROOT's dictionary has.
+MnPrint.Oneline = type("Oneline", (object,), {})
+FunctionMinimum.Data = type("Data", (object,), {})
+VariableMetricMinimizer.BFGSType = type("BFGSType", (object,), {})
+
 #: ``ROOT.Minuit2``.
 Minuit2 = _Namespace({name: globals()[name] for name in
                       [*__all__[:-1], *_values] if name in globals()})
