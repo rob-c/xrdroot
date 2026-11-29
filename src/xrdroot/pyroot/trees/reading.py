@@ -190,6 +190,10 @@ class _Reading(_TreeCore):
         """Read entry ``entry`` into every bound address; the bytes it took, or 0 if none."""
         return self._load(int(entry), None)
 
+    def GetEvent(self, entry: int = 0, getall: int = 0) -> int:
+        """ROOT's ``TTree::GetEvent``, which ``TTree.h`` defines as ``GetEntry`` itself."""
+        return self.GetEntry(entry, getall)
+
     def _load(self, entry: int, columns: list[str] | None) -> int:
         if not 0 <= entry < self.GetEntries():
             return 0

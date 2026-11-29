@@ -80,6 +80,19 @@ def test_get_entry_puts_each_entry_into_every_address_bound_to_a_branch(tree, mo
     assert tree.GetEntry(ENTRIES) == 0 and tree.GetEntry(-1) == 0
 
 
+def test_get_event_is_root_s_other_name_for_get_entry(tree):
+    """``TTree.h`` writes ``GetEvent`` as ``GetEntry`` itself, and macros call it by that name.
+
+    roottest's ``datamodelevolution/misc/execReadOrderClass.cxx`` and ``readTree.C`` both read
+    an entry with ``tree->GetEvent(0)``; ROOT's own header has ``Int_t GetEvent(Long64_t entry,
+    Int_t getall = 0) { return GetEntry(entry, getall); }``.
+    """
+    n = Cell(0)
+    assert tree.SetBranchAddress("n", n) == 0
+    assert tree.GetEvent(3) == tree.GetEntry(3) > 0 and n.value == 3
+    assert tree.GetEvent(ENTRIES) == 0
+
+
 def test_a_leaf_list_branch_reads_into_the_members_of_what_it_is_given(tree):
     rec = np.zeros(1, dtype=[("a", "i4"), ("b", "f8")])
     one = Cell(0.0)
