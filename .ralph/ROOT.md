@@ -2186,7 +2186,13 @@ For the round's work, the evidence is, in this order:
   99%` - part 1 15 054 passed and **0 failed**, part 2 44 passed - with all seven misses in **another
   session's** `dacb9c93` ("feat: GenVector and SMatrix answer every class ROOT's dictionary lists"):
   `src/xrdroot/pyroot/core/genvector.py:248,252-253,257-259` and `rotations.py:1079`. Round 188's own
-  tree is the 100 % one above; whoever takes the maths survey next needs those six plus one.
+  tree is the 100 % one above. It then added `tests/test_pyroot_maths_untested_members.py` (5 tests,
+  15 059 passed, `TOTAL 130182 5 32612 0 99%`) which closes `genvector.py:248` and `rotations.py:1079`;
+  the five left - `252-253` and `257-259` - are `_Vector.Perp2` and `_Vector.Unit`, inherited by the 2-D
+  vectors and the Lorentz vectors, and **ROOT has neither method**: the 6.40 oracle answers
+  `no member named 'Perp2' in 'ROOT::Math::DisplacementVector2D<...>'` and `no member named 'Unit'` in
+  `ROOT::Math::LorentzVector<...>`. They are invented API, not untested code, so they are `W0-294` rather
+  than a test - removing them changes another session's contract and needs its tests read first.
 - Round 51's result of them, at `4227df45`: **`TOTAL 119561 0 29992 0 100%`** - 12 983 passed then 44 passed - at a
   load average of 19-26; ruff clean, mypy 1020 files, maintainability 31 217 functions, components 1019 modules /
   0 undeclared. `/tmp/r51/gate1.log` is the first command's output.
