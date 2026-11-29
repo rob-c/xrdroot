@@ -37,6 +37,8 @@ from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by n
     sph_legendre,
 )
 from .lfsr import LFSR  # noqa: F401 - ROOT::Math::LFSR, by name
+from .mathmore import *  # noqa: F403 - MathMore: the GSL layer's classes
+from .mathmore import __all__ as _mathmore
 from .mathtools import (  # noqa: F401 - ROOT::Math's function objects and tools, by name
     Factory,
     Functor,
@@ -671,6 +673,7 @@ __all__ = sorted(
     + list(_vectors)
     + list(_coordinates)
     + list(_rotations)
+    + list(_mathmore)
     + list(_interfaces)
     + list(_linear)
     + [
