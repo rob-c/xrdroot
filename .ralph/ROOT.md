@@ -8207,3 +8207,106 @@ tests behind it and a clear first move; `W0-295` and `W0-261` are one feature ac
 hand-streamed ROOT class as an object); `W0-271`'s object-write family is still the largest single
 prize at ten tests; and `W0-294` remains the exposure decision alone.
 
+
+## Round 191's close — `DiagProd` with ROOT's two caps, a braced list that builds its container, and the gtest kind measured whole again
+
+**Base** `7d9ce37b` (origin/main, another session's `docs:` commit) in
+`$HOME/.cache/xrdroot-runs/ralph-round-202611291723/main`; **tip** `288f7c4d`. The stale-prompt
+guard read `.ralph/ROOT.state.json` first: iteration 88, `maxIterations: 0`, `status: active`. The
+machine opened at **load average 142** (75 users; another session), so the round began with the
+work that needs no measurement and took its figures when the load fell to 12-35.
+
+### What the round was for
+
+`W0-120`'s row said `std::vector::resize` was missing and `treeplayer_leafs` only needed it. Both
+halves were wrong in an instructive way: `resize` exists (both vector classes), and the vector the
+test resized was a Python **list**. ROOT's own `tree/treeplayer/test/data.h` declares
+
+```cpp
+std::vector<double> fVec{};
+void Init() { ... fVec = {17., 18., 19., 20., 21., 22.}; }
+```
+
+and the translator emitted `self.fVec = [17.0, ...]` for the assignment while emitting
+`ROOT.std.vector['double']()` for the declaration. In C++ that assignment is the container's
+`initializer_list` assignment. The probe that showed it is two commands old and one file long:
+
+```
+$ xrdroot run probe/p1.C          # at the base
+xrdroot run: p1.C:7: AttributeError: 'list' object has no attribute 'size'
+$ xrdroot run probe/p1.C          # at the tip
+size=6
+after=3210
+```
+
+`store()` now answers an untyped braced list with the container it fills, and `_container_of`
+moved from `VariableEmitter` to `ExprEmitter` so the declaration path and the assignment path share
+one spelling rule. **No test flips on it**: `treeplayer_leafs` moves one wall on, to
+`the tree 'T' has no branch called 'fArray' to read`, because `Branch("Data", &data)` writes one
+branch where ROOT splits into seven leaves — new row `W0-296`, measured (`entries=3 branches=1`,
+`  branch Data`).
+
+### What moved
+
+`TDecompBase::DiagProd` — **`gtest/math/matrix/testMatrixTDecomp` FAIL → PASS, 1 of 1 case, 0
+lost**. ROOT's own text was fetched (`raw.githubusercontent.com/root-project/root/v6-40-04/
+math/matrix/src/TDecompBase.cxx`) rather than re-derived, and that mattered: the running product is
+held in `[1/16, 1)` sixteen at a time, each direction's counter is kept **over the whole walk** and
+checked *after* the step, and at a hundred the loop gives up — which is why `{1e300}` is
+`2.420369946780824e178, 404` and `{1e300, 1e300}` is `inf, 408`, neither of which `frexp` gives.
+Sixteen vectors are pinned to the oracle's own printout, portable without a machine guard because
+every step is a multiply by a power of two.
+
+### The gate named three things before this round closed
+
+The first run read **1 failed** in part 1 (`test_project_has_no_functions_over_maintainability_limits`)
+and part 2 named `emit_calls.py 772->774, 785`. Both were the round's own: `DiagProd` was cognitive
+**20** against a limit of 15, and `store`'s braced arm returned `None` on a path no test can reach.
+`DiagProd`'s two loops are now `_under_one`/`_over_a_sixteenth` carrying ROOT's counter, and
+`store` answers a container and a number in two arms of its own. The second run then named
+`773->778` - the arm reached only by a braced list stored into a **class**, which is exactly where
+this kit was also wrong: `p = {1, 2}` became a Python list where C++ builds a `P`. `_built_from`
+now builds the class, `tests/test_cint_vector_assignment.py` pins `p.b == 2`, and the third run is
+the one this round closes on. Nothing was raised, deselected or given a `# pragma: no cover`.
+
+### The kind, measured whole for the first time since round 123
+
+`--kind gtest --jobs 3 --timeout-known 90`, 598.8 s, at `ffa1332b`:
+**99 PASS / 185 FAIL / 61 UNSUPPORTED / 5 TIMEOUT** of 350, **767 / 2883 cases**. The ledger's 93
+had stood for twelve rounds; the tip reads **100** (that 99 plus `testMatrixTDecomp`, measured alone
+at `288f7c4d`). The five TIMEOUTs are the cap, not a measurement:
+`stressMathMoreUnit`, `ntuple_extended`, `ntuple_largefile1`, `testBulkApi`, `testBulkApiMultiple`.
+Two ledger rows were **stale**: `dataframe_take` passes (`W0-143`, closed by another session's
+`0c58dd9e`), and nothing is blocked on `resize` any more.
+
+The fresh ranking, per failed *case*, is a list of features and not of names: the largest single
+cause is `'_Namespace' object has no attribute 'MultiProcess'` (3 programs), then
+`Internal.LogicalCPUBandwidthControl`/`TIOFeatures`/`Internal.RPageSource` (3 each — classes, not
+names), then two translator arms (`changing this in the middle of an expression`, `an iterator this
+translator cannot follow back to its container`, 3 each). `TIOFeatures` is priced as `W0-297`: the
+class is small, but three programs that pass its door immediately want ROOT's generated **offset
+map**, so the row is the map.
+
+### What the round did not do
+
+Nothing was measured on the NumPy-2 venv, because nothing in the round touches a NumPy call
+(`DiagProd` is scalars; `store` is emitter text). Both new gotcha pages were written with
+`docs_record` into the **session checkout** and copied into the round worktree — the tool does not
+know about worktrees, which is the hazard a round has to remember.
+
+### Two commands a monitor can rerun
+
+```
+cd /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/main && sh gate.sh <OUT>
+```
+
+runs the seven gates in order (`part1`, `part2` with the coverage report, `ruff`, `mypy`,
+`maintainability`, `components`, `mkdocs --strict`); the round's own logs are in `…/gate2/`. The
+harness figure is
+
+```
+cd /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/main && PYTHONPATH=$PWD/src \
+  /Users/rcurrie/src/xrdroot/.venv/bin/python -m tools.rootsuite run \
+  --root /Users/rcurrie/src/.xrdroot-scratch/rootsrc --kind gtest --jobs 3 --timeout-known 90 \
+  --xrdroot-src $PWD/src --out /tmp/gtest191
+```
