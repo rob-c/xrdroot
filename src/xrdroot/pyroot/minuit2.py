@@ -776,6 +776,10 @@ class FumiliMinimizer(ModularFunctionMinimizer):
     """``FumiliMinimizer``: Fumili's method, run as MIGRAD."""
 
 
+from .minuit2_values import *  # noqa: F403,E402 - Minuit2's value types
+from .minuit2_values import __all__ as _values  # noqa: E402 - after the classes it extends
+
+
 class _Namespace:
     """``ROOT::Minuit2``: the names above, by their C++ path."""
 
@@ -787,4 +791,5 @@ class _Namespace:
 
 
 #: ``ROOT.Minuit2``.
-Minuit2 = _Namespace({name: globals()[name] for name in __all__[:-1]})
+Minuit2 = _Namespace({name: globals()[name] for name in
+                      [*__all__[:-1], *_values] if name in globals()})
