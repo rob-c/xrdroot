@@ -33,4 +33,10 @@ ROOT's own names are data. `ROOT::Math` is ROOT's namespace, `libMathCore`/`libM
 
 Every module of ours whose name was the single word now carries the s, and its old path survives as a four-line shim: `graphmath` → `graphmaths`, `function/mathformula` → `mathsformula`, `roofit/mathfuncs` → `mathsfuncs`, `pyroot/core/mathtools` → `mathstools`, `pyroot/core/mathformula` → `mathsformula`, `pyroot/core/mathmore` → `mathsmore`, `pyroot/mathfit` → `mathsfit`, `pyroot/core/rmath` → `maths` (the `ROOT.Math` namespace's own module), `pyroot/core/tmath` → `tmaths` (whose attribute is still `TMath`). `tests/test_maths_shims.py` imports all nine old paths and asserts every exported name is the same object.
 
+Twelve test files followed them (`tests/test_graphmaths_engine.py`, `test_graph_maths.py`,
+`test_filling_graphmaths_tail_engine.py`, `test_pyroot_mathstools.py`, four `test_pyroot_maths_*`,
+`test_pyroot_tmaths.py`, `test_pyroot_mathsmore.py`, `test_roofit_core_mathsfuncs.py`,
+`test_pyroot_formulas_maths.py`), and two identifiers of ours: `function/mathsformula.py`'s alias for
+ROOT's module is now just `rootmath`, and `rdf/functions.py`'s helper is `_maths_function`.
+
 Three names stay as they are, deliberately: `cppstd/cmath.py` and `pycxx/runtime/cmath.py` are C++'s `<cmath>`, `function/rootmath.py` is `ROOT::Math`'s free functions, and `pyroot/core/tmaths.py`'s attribute is ROOT's `TMath`. Renaming those would rename ROOT's or the standard library's thing rather than ours.

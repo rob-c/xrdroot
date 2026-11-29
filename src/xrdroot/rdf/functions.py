@@ -39,7 +39,7 @@ class Function:
         self.apply = apply
 
 
-def _mathematical(name: str, function: Any) -> Function:
+def _maths_function(name: str, function: Any) -> Function:
     def apply(*args: Value) -> Value:
         arrays, offsets = align(args, name)
         with np.errstate(all="ignore"):
@@ -263,7 +263,7 @@ VECOPS: dict[str, Function] = {
 
 #: Every name a function may be called by, against what it is.
 TABLE: dict[str, Function] = {
-    **{name: _mathematical(name, function) for name, function in FUNCTIONS.items()},
+    **{name: _maths_function(name, function) for name, function in FUNCTIONS.items()},
     **VECOPS,
     **{f"VecOps::{name}": function for name, function in VECOPS.items()},
     **{f"ROOT::VecOps::{name}": function for name, function in VECOPS.items()},

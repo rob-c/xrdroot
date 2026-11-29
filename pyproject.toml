@@ -610,7 +610,7 @@ paths = [
     "tests/test_formula_together_engine.py",
     "tests/test_formula_select_engine.py",
     "tests/test_moments_engine.py",
-    "tests/test_graphmath_engine.py",
+    "tests/test_graphmaths_engine.py",
     "tests/test_slicing_engine.py",
     "tests/test_slicing_grammar_engine.py",
     "tests/test_efficiency_engine.py",
@@ -642,7 +642,7 @@ paths = [
     "tests/test_bessel_special_functions_engine.py",
     "tests/test_analytic_landau_tails_engine.py",
     "tests/test_stacks_result_saved_engine.py",
-    "tests/test_filling_graphmath_tail_engine.py",
+    "tests/test_filling_graphmaths_tail_engine.py",
     "tests/test_module_tails_engine.py",
     "tests/test_minuit_contour_engine.py",
 ]

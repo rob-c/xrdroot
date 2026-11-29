@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from . import rootmath as maths
+from . import rootmath
 from .library import CALLS, Call
 
 __all__: list[str] = []
@@ -41,7 +41,7 @@ def _arity(fn: Callable[..., Any]) -> tuple[int, int]:
 
 def _functions() -> dict[str, Callable[..., Any]]:
     """Every scalar function of :mod:`.rootmath` a formula may name."""
-    return {name: getattr(maths, name) for name in maths.__all__ if name[:1].islower()}
+    return {name: getattr(rootmath, name) for name in rootmath.__all__ if name[:1].islower()}
 
 
 def register() -> None:
