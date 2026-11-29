@@ -105,11 +105,16 @@ BUILTIN_WORDS = frozenset(
 )
 
 #: The names of the string types, which become Python ``str``.
-STRINGS = frozenset({"std::string", "string", "std::string_view", "string_view"})
+#: The string types. ``std::string`` is an alias of the second, which a member's declared return
+#: type spells out - ``s.substr(0, 1)`` is a ``basic_string<char>``, and cling prints it so.
+BASIC_STRING = "std::basic_string<char, std::char_traits<char>, std::allocator<char> >"
+STRINGS = frozenset(
+    {"std::string", "string", "std::string_view", "string_view", BASIC_STRING}
+)
 
 #: The smart pointers, which the translation treats as the pointer they hold.
 SMART = frozenset(
-    {"std::unique_ptr", "unique_ptr", "std::shared_ptr", "shared_ptr", "std::auto_ptr"}
+    {"std::unique_ptr", "unique_ptr", "std::shared_ptr", "shared_ptr", "std::auto_ptr", "auto_ptr"}
 )
 
 
@@ -210,12 +215,17 @@ class CType:
         return self.scalar and self.name == "bool"
 
     @property
+    def is_basic_string(self) -> bool:
+        """Is this a ``basic_string`` of characters, whatever its traits or allocator args?"""
+        return self.name.split("::")[-1].startswith("basic_string")
+
+    @property
     def is_string(self) -> bool:
         """A C string, a character array or a ``std::string``: all Python ``str`` here."""
         chars = self.name == "char"  # signed and unsigned char arrays are bytes, not text
         if chars and self.pointer + len(self.dims) == 1:
             return True
-        return self.name in STRINGS and not self.pointer and not self.dims
+        return (self.name in STRINGS or self.is_basic_string) and not self.pointer and not self.dims
 
     @property
     def is_smart(self) -> bool:

@@ -29,7 +29,7 @@ from .dialect import active
 from .emit_names import NameEmitter
 from .errors import Refusal
 from .freeops import UNARY as FREE_UNARY
-from .infer import is_elementwise
+from .infer import arithmetic_result, is_elementwise
 from .nodes import (
     Assign,
     Binary,
@@ -57,7 +57,21 @@ from .program import by_reference
 from .sizes import layout
 from .typeids import polymorphic, qualified_names, spelled
 
-__all__ = ["ExprEmitter", "COMPARISONS", "CONTAINERS", "is_container", "zero"]
+__all__ = [
+    "ExprEmitter",
+    "COMPARISONS",
+    "CONTAINERS",
+    "SEQUENCE_CONTAINERS",
+    "is_container",
+    "zero",
+]
+
+#: The containers whose braced list holds one element per brace, each of them the element
+#: type's own construction. A ``map``'s brace is a ``pair``, which the runtime makes itself.
+SEQUENCE_CONTAINERS = frozenset({"vector", "deque", "list", "forward_list", "array"})
+
+#: The containers whose braces are their ``pair``s - ``{key, value}`` - rather than elements.
+PAIR_CONTAINERS = frozenset({"map", "multimap"})
 
 #: The standard containers, which are built from a Python list of what a braced list holds - the
 #: associative ones of the hashed and multi- families included, since C++ picks the
@@ -92,6 +106,49 @@ DIVISIONS = {
 
 #: The operators whose result in ``float`` is rounded to a float.
 SINGLE = frozenset({"+", "-", "*", "/"})
+
+#: The width C++ arithmetic wraps at, by the type the usual conversions give it. An
+#: ``int`` is 32 bits: ``2000000000 + 2000000000`` is ``-294967296``, not four thousand
+#: million, and an ``unsigned`` that goes below zero comes back round to its top.
+ARITHMETIC_WRAPS = {
+    "int": "i32",
+    "unsigned int": "u32",
+    "long": "i64",
+    "unsigned long": "u64",
+    "long long": "i64",
+    "unsigned long long": "u64",
+    "short": "i16",
+    "unsigned short": "u16",
+    "char": "i8",
+    "signed char": "i8",
+    "unsigned char": "u8",
+}
+
+#: The width each wrapping runtime helper keeps.
+WRAP_BITS = {"i8": 8, "u8": 8, "i16": 16, "u16": 16, "i32": 32, "u32": 32, "i64": 64, "u64": 64}
+
+
+def wrap_value(value: int, helper: str) -> int:
+    """``value`` as the helper of that name holds it: at its width, two's complement."""
+    width = WRAP_BITS[helper]
+    value &= (1 << width) - 1
+    if helper.startswith("i") and value >> (width - 1):
+        value -= 1 << width
+    return value
+
+
+#: The operators of a pair of constants that are folded here: exactly the four an integer
+#: can overflow on, so ``1 | 2`` keeps Python's ``|`` (which is C's) rather than a fold.
+FOLDED_OPERATIONS: dict[str, Callable[[int, int], int]] = {
+    "+": lambda a, b: a + b,
+    "-": lambda a, b: a - b,
+    "*": lambda a, b: a * b,
+    "<<": lambda a, b: a << b,
+}
+
+#: The operators a fixed-width integer can overflow on; ``&``, ``|`` and ``^`` cannot,
+#: and Python's ``>>`` is already C's arithmetic shift of a signed value.
+OVERFLOWING = frozenset({"+", "-", "*", "<<"})
 
 #: The operators whose Python is C's own, and their Python precedence.
 PLAIN = {
@@ -141,6 +198,17 @@ def _is_null(node: Expr) -> bool:
     return isinstance(node, Literal) and (
         node.kind == "null" or (node.kind == "int" and node.value == 0)
     )
+
+
+def _nonzero_literal(node: Expr) -> bool:
+    """Is this a literal the compiler writes as a number other than zero?
+
+    ``x / 2`` is Python's own division; ``x / 0.0`` is C's infinity, which Python raises
+    ``ZeroDivisionError`` for, so the flat one is only taken where the divisor is not zero.
+    """
+    if not isinstance(node, Literal) or node.kind not in ("int", "char", "float"):
+        return False
+    return bool(node.value)
 
 
 def _an_address(source: CType | None) -> bool:
@@ -254,9 +322,53 @@ class ExprEmitter(NameEmitter):
         if special is not None:
             return special
         if op in PLAIN:
-            level = PLAIN[op]
-            return f"{self.at(node.left, level)} {op} {self.at(node.right, level + 1)}", level
+            return self._plain_operation(node, op)
         raise self.refuse(f"the operator {op}", node)
+
+    def _plain_operation(self, node: Binary, op: str) -> Out:
+        """``a + b`` and its kin: C's own operator, wrapped where C's width would wrap.
+
+        C++ computes in the type the usual conversions give, so ``int`` arithmetic is
+        32-bit arithmetic - which Python's unbounded integers are not - and the wrap is
+        the runtime's ``i32``/``u32``/``i64``/``u64`` of the result.
+        """
+        level = PLAIN[op]
+        wrap = self._wrap_of(node) if op in OVERFLOWING else None
+        folded = self._folded(node, op, wrap)
+        if folded is not None:
+            return folded, P.ATOM
+        left, right = self._numeric(node.left, level), self._numeric(node.right, level + 1)
+        text = f"{left} {op} {right}"
+        if wrap is None:
+            return text, level
+        return f"{wrap}({text})", P.POSTFIX
+
+    def _folded(self, node: Binary, op: str, wrap: str | None) -> str | None:
+        """A sum of constants is one number, in C++'s width - ``2000000000 + 2000000000``
+        is ``-294967296`` - so it stays a constant rather than becoming a runtime call."""
+        sides = (self._constant_int(node.left), self._constant_int(node.right))
+        if sides[0] is None or sides[1] is None:
+            return None
+        left, right = int(sides[0]), int(sides[1])
+        value = FOLDED_OPERATIONS[op](left, right) if op in FOLDED_OPERATIONS else None
+        if value is None:
+            return None
+        return str(wrap_value(value, wrap) if wrap is not None else value)
+
+    def _constant_int(self, node: Expr) -> int | None:
+        """``node`` as the whole number it is: ``sizeof`` folds to one, and so does a type's
+        limit - which is a constant the program writes as a number."""
+        known = self.constant_value(node)
+        if isinstance(known, int) and not isinstance(known, bool):
+            return known
+        text = self.value(node)
+        digits = text[1:] if text.startswith("-") else text
+        return int(text) if digits.isdigit() else None
+
+    def _wrap_of(self, node: Binary) -> str | None:
+        """The runtime conversion that keeps ``node``'s arithmetic in C++'s width, if any."""
+        found = arithmetic_result(self.typeof(node.left), self.typeof(node.right))
+        return None if found is None else ARITHMETIC_WRAPS.get(found.name)
 
     def _logical(self, node: Binary) -> Out:
         """``&&`` and ``||``: of each element, ``&`` and ``|``, for an element-wise vector; else
@@ -282,6 +394,31 @@ class ExprEmitter(NameEmitter):
             return self._shift(node)
         return None
 
+    def _numeric(self, node: Expr, level: int) -> str:
+        """``node`` as a number, reading a ``char`` PyROOT handed out as text as its number."""
+        if self.text_char(node):
+            return f"char_code({self.value(node)})"
+        return self.at(node, level)
+
+    def text_char(self, node: Expr) -> bool:
+        """Is this ``char`` value a one-character string rather than its number?
+
+        A ``std::string``'s element, a ``char`` variable and a literal are numbers here, and
+        so are the members the string class gives back; only a ``vector<char>``'s element -
+        which PyROOT hands out as text - is the character itself, and C's arithmetic on it
+        is on its number.
+        """
+        found = self.typeof(node)
+        if found is None or not found.is_char or isinstance(node, Literal):
+            return False
+        if not isinstance(node, Index):
+            return False
+        owner = self.typeof(node.obj)
+        if owner is None or owner.is_string or not owner.args:
+            return False
+        element = owner.args[0]
+        return isinstance(element, CType) and element.is_char
+
     def _compare(self, node: Binary) -> Out:
         left, right = node.left, node.right
         if node.op in ("==", "!=") and self._null_test(left, right):
@@ -289,7 +426,7 @@ class ExprEmitter(NameEmitter):
             test = "is" if node.op == "==" else "is not"
             return f"{self.at(subject, P.COMPARE + 1)} {test} None", P.COMPARE
         level = P.COMPARE + 1
-        return f"{self.at(left, level)} {node.op} {self.at(right, level)}", P.COMPARE
+        return f"{self._numeric(left, level)} {node.op} {self._numeric(right, level)}", P.COMPARE
 
     def _null_test(self, left: Expr, right: Expr) -> bool:
         if isinstance(left, Literal) and left.kind == "null":
@@ -303,7 +440,7 @@ class ExprEmitter(NameEmitter):
     def _divide(self, node: Binary) -> Out:
         """``/`` and ``%``: C's integer ones where both sides are integers, Python's otherwise."""
         kind = self._division_kind(node)
-        if node.op == "/" and kind == "floating" and isinstance(node.right, Literal):
+        if node.op == "/" and kind == "floating" and _nonzero_literal(node.right):
             return f"{self.at(node.left, P.MUL)} / {self.at(node.right, P.MUL + 1)}", P.MUL
         if node.op == "/" and kind == "floating":  # by a value that may be zero: C's infinity
             return f"fdiv({self.value(node.left)}, {self.value(node.right)})", P.POSTFIX
@@ -406,7 +543,7 @@ class ExprEmitter(NameEmitter):
         if writer is not None:
             return f"{writer}({self.value(node.left)}, {self.value(node.right)})", P.POSTFIX
         if found is not None and found.is_char:
-            right = f"chr({self.value(node.right)})"
+            right = f"char_text({self.value(node.right)})"
         elif found is not None and found.is_string and found.dims:
             # A row of a ``char[N][M]`` is the buffer of a C string, not text itself.
             right = f"cstr({self.value(node.right)})"
@@ -450,6 +587,9 @@ class ExprEmitter(NameEmitter):
     def _pointee(self, operand: Expr, found: CType) -> Out:
         """``*p`` of a plain pointer: the object it points at, the first character of a C
         string - 0 at its end - or the first of the numbers it points at."""
+        if "iterator" in found.name:
+            # An iterator of the kit's is the element it is at, which ``deref`` reads through.
+            return f"deref({self.value(operand)})", P.POSTFIX
         if found.is_object_pointer or (found.is_class and not found.pointer):
             return self.expr(operand)
         if _c_string(found):
@@ -506,12 +646,20 @@ class ExprEmitter(NameEmitter):
         if symbol is None:
             return self.expr(operand)
         found = self.typeof(operand)
-        if symbol.cell and symbol.alias is None and not _object_value(found):
-            prefix = "self." if symbol.kind == "field" else ""
-            return prefix + symbol.py, P.POSTFIX
+        if _number_pointer(found):
+            return self._pointer_cell(symbol, operand), P.POSTFIX
+        if _in_a_cell(symbol, found):
+            return _cell_name(symbol), P.POSTFIX
         if symbol.kind == "field" and found is not None and found.scalar:
             return f"AttrRef(self, {symbol.py!r})", P.POSTFIX
         return self.expr(operand)
+
+    def _pointer_cell(self, symbol: Any, operand: Name) -> str:
+        """``&p`` of a pointer held in a cell: a cell *of* that pointer - a pointer already held
+        in a cell is not its own address - so ``int **pp = &p; **pp`` reads through both."""
+        held = symbol.py if symbol.cell and symbol.alias is None else self.value(operand)
+        prefix = "self." if symbol.kind == "field" else ""
+        return f"pointer_cell({prefix}{held})"
 
     def _member_address(self, operand: Member) -> Out:
         found = self.typeof(operand)
@@ -842,8 +990,22 @@ class ExprEmitter(NameEmitter):
         """What an assignment stores, compound operators applied and C's conversion made."""
         value: Expr = node.value
         if node.op != "=":
+            called = self._compound_operator(node)
+            if called is not None:
+                return called
             value = Binary(node.where, node.op[:-1], node.target, node.value)
         return self.store(self.typeof(node.target), value)
+
+    def _compound_operator(self, node: Assign) -> str | None:
+        """``v += 3`` of a class that defines ``operator+=``: C++ calls that member and answers
+        the reference it returns. A class may define the compound operator and not the plain
+        one, so ``v + 3`` is no answer to give."""
+        found = self.typeof(node.target)
+        info = self.program.classes.get(found.name) if found is not None else None
+        method = DUNDERS.get("operator" + node.op, (None, None))[0]
+        if info is None or method is None or not info.methods.get("operator" + node.op):
+            return None
+        return f"{self.at(node.target, P.POSTFIX)}.{method}({self.value(node.value)})"
 
     def store(self, ctype: CType | None, node: Expr) -> str:
         raise NotImplementedError
@@ -1018,9 +1180,40 @@ class ExprEmitter(NameEmitter):
             if node.ctype.scalar:
                 return self.store(node.ctype, node.items[0]) if node.items else "0", P.POSTFIX
             if is_container(node.ctype):
-                return f"{self.class_expr(node.ctype)}([{items}])", P.POSTFIX
+                held = ", ".join(self._braced_element(item, node.ctype) for item in node.items)
+                return f"{self.class_expr(node.ctype)}([{held}])", P.POSTFIX
             return f"{self.class_expr(node.ctype)}({items})", P.POSTFIX
         return f"[{items}]", P.ATOM
+
+    def _braced_element(self, item: Expr, container: CType) -> str:
+        """One element of a braced list filling ``container``, as C++ builds it.
+
+        ``std::vector<Point> v{{1, 2}}`` list-initialises each ``Point`` from its brace, which
+        is a ``Point`` built from the two values - and a vector of pairs or of strings builds
+        those the same way - so the brace is the element type's construction, not a Python
+        list, which a translated loop could not read a member off. A ``map``'s brace is its
+        ``pair``, which the runtime makes from the two values, so it is left as a list.
+        """
+        if container.name.split("::")[-1] not in SEQUENCE_CONTAINERS or not container.args:
+            return self.value(item)
+        kind = container.args[0]
+        if not isinstance(item, InitList) or not isinstance(kind, CType) or kind.scalar:
+            return self.value(item)
+        if is_container(kind):
+            # An element that is itself a container takes the brace as its list of elements -
+            # ``std::vector<std::vector<int>> v{{1, 2}}`` - not as arguments, and a map's
+            # element braces are its pairs, which the runtime builds from two values.
+            return f"{self.class_expr(kind)}([{self._nested_items(kind, item)}])"
+        held = ", ".join(self.value(one) for one in item.items)
+        return f"{self.class_expr(kind)}({held})"
+
+    def _nested_items(self, kind: CType, item: InitList) -> str:
+        """The elements of a container written inside another one - a list of its values.
+
+        A container of maps is built by ``emit_vars._map_of``: the brace of pairs is that one
+        map's, and by the time a container is made here the values are plain ones.
+        """
+        return ", ".join(self.value(one) for one in item.items)
 
     def _comma(self, node: Comma) -> Out:
         return f"comma({', '.join(self.value(item) for item in node.items)})", P.POSTFIX
@@ -1147,6 +1340,24 @@ def _is_unaddressable_update(operand: Expr) -> bool:
     if isinstance(operand, Assign):
         return True
     return isinstance(operand, Unary) and operand.op in ("++", "--") and not operand.postfix
+
+
+def _in_a_cell(symbol: Any, found: CType | None) -> bool:
+    """Is this name's own address the cell it lives in - a number or an array the translator
+    gave one, and not an object, whose address is the object itself?"""
+    return symbol.cell and symbol.alias is None and not _object_value(found)
+
+
+def _cell_name(symbol: Any) -> str:
+    """The Python name of a cell: a field's through ``self``."""
+    name: str = symbol.py
+    return ("self." if symbol.kind == "field" else "") + name
+
+
+def _number_pointer(ctype: CType | None) -> bool:
+    """Is this a pointer to numbers - ``int *``, ``double **`` - whose own address is a cell of
+    the pointer, and not the address of an object?"""
+    return ctype is not None and bool(ctype.pointer) and bool(ctype.element().scalar)
 
 
 def _object_value(ctype: CType | None) -> bool:

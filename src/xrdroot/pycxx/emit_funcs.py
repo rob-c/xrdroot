@@ -266,6 +266,7 @@ class FunctionEmitter(VariableEmitter):
 
     def lambda_(self, node: Lambda) -> Out:
         """A lambda as a ``def`` written just before the statement that uses it."""
+        self._capturable(node)
         py = self.fresh("lambda")
         outer_cells = self.cell_names()
         inits = self._initialised(node)
@@ -288,6 +289,21 @@ class FunctionEmitter(VariableEmitter):
         finally:
             self.contexts.pop()
         return py, P.ATOM
+
+    def _capturable(self, node: Lambda) -> None:
+        """A capture names a variable with automatic storage duration - a local. A global's
+        storage outlives every lambda, so clang refuses ``[g](...)`` and so does this; ``[&]``
+        and ``[=]`` reach a global without capturing it."""
+        for capture in node.captures:
+            if capture.init is not None or capture.name in ("=", "&", "this"):
+                continue
+            symbol = self.lookup(capture.name)
+            if symbol is not None and symbol.kind in ("global", "static"):
+                why = (
+                    f"'{capture.name}' cannot be captured because it does not have "
+                    "automatic storage duration"
+                )
+                raise self.illegal(why, capture)
 
     def _lambda_body(self, node: Lambda, context: Context) -> None:
         """A lambda's statements, with no loop around them for ``break`` to leave."""

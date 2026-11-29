@@ -35,7 +35,6 @@ from .nodes import (
     Member,
     Name,
     Namespace,
-    New,
     Node,
     Param,
     Stmt,
@@ -176,6 +175,11 @@ class Program:
         self.cells: dict[int, set[str]] = {}
         #: The globals whose address is taken somewhere.
         self.global_cells: set[str] = set()
+        #: Functions a session's ``.L`` loaded outside this translation: their return type and
+        #: parameters, so a call of one converts its arguments as C++ does and its value is
+        #: printed as the type it has. Filled from
+        #: :func:`~xrdroot.pycint.declaring.translate_declaring`'s ``known``.
+        self.known_calls: dict[str, KnownCall] = {}
         #: The names handed to a library method that writes into a ``char`` array or reads it
         #: as it changes (:attr:`~.dialect.Dialect.buffer_methods`): buffers, not text.
         self.buffers: set[str] = set()
@@ -384,6 +388,10 @@ class Program:
                 return
         found.append(func)
 
+    def known_call(self, name: str) -> KnownCall | None:
+        """The function ``name`` declares outside this translation - a ``.L`` macro's."""
+        return self.known_calls.get(name)
+
     def overloads(self, name: str) -> list[Function]:
         """The definitions of free function ``name`` - prototypes dropped when one is defined."""
         found = self.functions.get(name, [])
@@ -455,9 +463,19 @@ class Program:
                 yield from _written(node.args, self.reference_positions(node))
             elif isinstance(node, Binary):
                 yield from _written([node.left, node.right], self._operator_positions(node.op))
-            elif isinstance(node, (New, VarDecl)) and node.args:
-                positions = self.constructor_positions(node.ctype.name, len(node.args))
-                yield from _written(node.args, positions)
+            elif isinstance(node, VarDecl):
+                yield from self._declared_escape(node)
+
+    def _declared_escape(self, node: VarDecl) -> Iterator[str]:
+        """What a variable declaration hands over as an alias: a constructor's reference
+        argument, or the object a reference is bound to - ``int &r = x`` is ``x`` itself, so
+        ``x`` lives in a cell."""
+        if node.args:
+            positions = self.constructor_positions(node.ctype.name, len(node.args))
+            return _written(node.args, positions)
+        if node.ctype.reference and isinstance(node.init, Name):
+            return iter([node.init.last])
+        return iter([])
 
     def _operator_positions(self, op: str) -> tuple[int, ...]:
         """The operands an operator the macro defines outside a class - any of them, as the
@@ -536,6 +554,20 @@ def _declared_only(var: VarDecl) -> bool:
 
 def _all(functions: dict[str, list[Function]]) -> list[Function]:
     return [func for funcs in functions.values() for func in funcs]
+
+
+@dataclass(frozen=True)
+class KnownCall:
+    """A function declared outside the translation being written: what it returns and takes.
+
+    ``.L f.C`` loads a macro's functions into the session, and a later prompt line that calls
+    ``sq(3)`` is translated with no ``double sq(double)`` in its text. This is what that line
+    is told: the return type, the parameter types, and which parameters are written through.
+    """
+
+    returns: CType
+    params: tuple[CType, ...]
+    written: tuple[bool, ...]
 
 
 def by_reference(ctype: CType) -> bool:

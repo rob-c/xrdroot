@@ -20,7 +20,17 @@ from .dialect import active
 from .emit_templates import TemplateEmitter
 from .emit_vars import addressable, sized
 from .freeops import written_type
-from .nodes import ClassDecl, DeclStmt, EnumDecl, ExprStmt, Function, Namespace, Stmt, VarDecl
+from .nodes import (
+    ClassDecl,
+    DeclStmt,
+    EnumDecl,
+    ExprStmt,
+    Function,
+    Name,
+    Namespace,
+    Stmt,
+    VarDecl,
+)
 from .program import Program
 from .symbols import Symbol, python_name
 from .writer import Writer
@@ -88,12 +98,16 @@ class Translator(TemplateEmitter):
 
     def _usings(self) -> None:
         """``using namespace A::B;``: the host told to look in ``A.B`` too for the names the
-        program does not declare. The standard's are the host's already; a namespace of the
-        program's is its own. (``using A::B::C;`` names ``A::B::C`` where ``C`` is read.)"""
+        program does not declare. A namespace of the program's is its own, looked in where it
+        is declared. (``using A::B::C;`` names ``A::B::C`` where ``C`` is read.)
+
+        The standard's are told too: ``using namespace std::chrono;`` is how a macro writes
+        ``milliseconds(20)``, and the host finds it in ``std.chrono`` only if it is told.
+        """
         dialect = active()
         for parts, _ in self.program.unit.usings:
             rest = parts[1:] if parts[0] == dialect.host_namespace else parts
-            if rest and rest[0] != "std" and rest[0] not in self.namespaces:
+            if rest and rest[0] not in self.namespaces:
                 self.out.line(f"use_namespace({dialect.host}, {'.'.join(rest)!r})")
 
     def _instances(self, index: int) -> None:
@@ -189,7 +203,19 @@ class Translator(TemplateEmitter):
             assert symbol is not None
             ctype = sized(self.declared_type(var), var)
             symbol.ctype = ctype
+            if self._global_reference(var, symbol):
+                continue
             self.write_variable(symbol, self.initial(var, ctype), var)
+
+    def _global_reference(self, var: VarDecl, symbol: Symbol) -> bool:
+        """``int &r = x;`` at namespace scope: ``r`` is ``x``'s own cell, not a copy of its
+        value, so every write through either is seen by both - as a C++ reference is."""
+        target = self.symbol(var.init) if isinstance(var.init, Name) else None
+        if not var.ctype.reference or target is None or not target.cell:
+            return False
+        symbol.cell = True
+        self.out.line(f"{symbol.py} = {target.py}", var.where)  # the cell itself, not its value
+        return True
 
     def _defined_elsewhere(self, var: VarDecl) -> bool:
         """``extern T x;`` gives no storage: the definition does, here or in another file.

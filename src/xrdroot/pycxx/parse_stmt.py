@@ -11,6 +11,7 @@ its labels are refused by name: there is no Python for a jump.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import ClassVar
 
 from .ctype import CType
@@ -185,9 +186,13 @@ class StmtParser(ExprParser):
             decl.style = "{}"
 
     def _binding_ahead(self) -> bool:
-        """``[a, b]`` or ``&[a, b]`` after ``auto``: a structured binding's names come next."""
+        """``[a, b]`` or ``&[a, b]`` after ``auto``: a structured binding's names come next.
+        The ``&`` is a reference binding, which the declaration keeps: a write through one of
+        its names changes what it was bound to."""
+        self._binding_reference = False
         while self.at_("&", "&&") and self.peek(1).is_("["):
             self.take()
+            self._binding_reference = True
         return self.at_("[")
 
     def binding(self, spec: Specifiers) -> VarDecl:
@@ -197,7 +202,10 @@ class StmtParser(ExprParser):
         self.expect("]")
         for name in names:
             self.declare(name)
-        decl = VarDecl(where, "_".join(names), spec.ctype, binding=names)
+        ctype = spec.ctype
+        if getattr(self, "_binding_reference", False):
+            ctype = replace(ctype, reference=True)
+        decl = VarDecl(where, "_".join(names), ctype, binding=names)
         if not self.at_(":"):
             self.initializer(decl)
         return decl

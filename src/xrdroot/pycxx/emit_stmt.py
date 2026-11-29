@@ -20,7 +20,9 @@ from .base import P
 from .ctype import CType
 from .dialect import active
 from .emit_calls import CallEmitter
+from .emit_expr import ARITHMETIC_WRAPS, OVERFLOWING
 from .errors import Refusal, Where
+from .infer import arithmetic_result
 from .loops import (
     assigned_names,
     bound_of,
@@ -70,6 +72,25 @@ from .nodes import (
 )
 
 __all__ = ["StmtEmitter", "Loop", "STOPS"]
+
+#: What a map's range-for visits: a ``pair<const K, V>``, whose fields are the entry's key
+#: and value - ``kv.first`` and ``kv.second``, which the map's own arguments give the types of.
+_MAP_TEMPLATES = frozenset({
+    "map", "multimap", "unordered_map", "unordered_multimap",
+    "set", "multiset", "unordered_set", "unordered_multiset",
+})  # fmt: skip
+
+
+def _map_entry(ctype: CType | None) -> CType | None:
+    """The ``pair`` a range-for over a map visits, or ``None`` when ``ctype`` is no map."""
+    if ctype is None or ctype.pointer or ctype.dims:
+        return None
+    if ctype.name.split("::")[-1] not in _MAP_TEMPLATES or len(ctype.args) < 1:
+        return None
+    key = ctype.args[0]
+    value = ctype.args[1] if len(ctype.args) > 1 else key
+    assert isinstance(key, CType) and isinstance(value, CType), "a map's arguments are types"
+    return CType("pair", args=[key, value])
 
 #: The types a compound assignment must convert back into: rounded, wrapped or narrowed.
 NARROW = frozenset(
@@ -253,8 +274,22 @@ class StmtEmitter(CallEmitter):
         if expr.op == "+=" and self._walks(expr.target):
             return f"{lhs} = {lhs}[{self.value(expr.value)}:]"
         if expr.op != "=" and self._in_place(expr):
+            wrap = self._compound_wrap(expr)
+            if wrap is not None:  # ``p *= 2`` of an int is ``p = i32(p * 2)``
+                return f"{lhs} = {wrap}({lhs} {expr.op[:-1]} {self._operand(expr)})"
             return f"{lhs} {expr.op} {self._operand(expr)}"
         return f"{lhs} = {self.assigned_value(expr)}"
+
+    def _compound_wrap(self, expr: Assign) -> str | None:
+        """The conversion ``x op= v`` needs to stay in C++'s width - ``p *= 2`` of an ``int``.
+
+        A compound assignment is the operation and the store, so an ``int`` that overflows
+        must come back round here just as it does in ``p = p * 2``.
+        """
+        if expr.op[:-1] not in OVERFLOWING:
+            return None
+        found = arithmetic_result(self.typeof(expr.target), self.typeof(expr.value))
+        return None if found is None else ARITHMETIC_WRAPS.get(found.name)
 
     def _operand(self, expr: Assign) -> str:
         """What ``x op= v`` applies: ``v``, or - appended to a string - the character a
@@ -391,7 +426,7 @@ class StmtEmitter(CallEmitter):
             self.out.line("raise", expr.where)
             return True
         value = self.value(expr.operand)
-        if value.split("(")[0] not in ("RuntimeError", "ValueError", "IndexError", "Exception"):
+        if not _an_exception(self.typeof(expr.operand), self.program, value):
             value = f"CppException({value})"
         self.out.line(f"raise {value}", expr.where)
         return True
@@ -694,12 +729,23 @@ class StmtEmitter(CallEmitter):
         handler = handlers[0]
         with self.scoped():
             decl = handler.decl
-            if decl is not None and decl.name:
-                symbol = self.declare(decl.name, "local", decl.ctype)
-                self.out.line(f"except Exception as {symbol.py}:", handler.where)
-            else:
+            if decl is None or not decl.name:
                 self.out.line("except Exception:", handler.where)
-            self.body(handler.body)
+                self.body(handler.body)
+                return
+            symbol = self.declare(decl.name, "local", decl.ctype)
+            if _thrown_value(decl.ctype, self.program):
+                # The clause names a value's own type - a struct the program throws, an ``int``
+                # - so the name is what was thrown; a standard exception binds itself, which is
+                # what answers ``what()``.
+                raw = self.fresh("caught")
+                self.out.line(f"except Exception as {raw}:", handler.where)
+                with self.out.indented():
+                    self.out.line(f"{symbol.py} = caught_value({raw})", handler.where)
+                self.body(handler.body)
+            else:
+                self.out.line(f"except Exception as {symbol.py}:", handler.where)
+                self.body(handler.body)
 
     def _range_for(self, node: RangeFor) -> None:
         written = active().range_loop
@@ -714,7 +760,10 @@ class StmtEmitter(CallEmitter):
             iterable, element = (self._iterable(node.iterable) if sequence is None
                                  else (f"iterate({sequence})", None))
             decl = node.decl
-            if decl.binding is not None:
+            iterable = self._entries_of(node, iterable, decl)
+            if decl.binding is not None and decl.ctype.reference and element is not None:
+                self._bound_entries(node, iterable, element)
+            elif decl.binding is not None:
                 names = [self.declare(name, "local").py for name in decl.binding]
                 self.out.line(f"for {', '.join(names)} in {iterable}:", node.where)
             elif self._writes_elements(decl, node):
@@ -726,6 +775,23 @@ class StmtEmitter(CallEmitter):
                 self.out.line(f"for {symbol.py} in {iterable}:", node.where)
             self.loop_body(node.body, Loop("loop"))
 
+    def _entries_of(self, node: RangeFor, iterable: str, decl: VarDecl) -> str:
+        """``for (auto &p : m)`` visits the map's own entries, so a write through ``p.second``
+        changes the map - which iterating copies, as ``for (auto p : m)`` does, would not."""
+        bound = _map_entry(self.typeof(node.iterable)) is not None
+        return f"entries({iterable})" if decl.ctype.reference and bound else iterable
+
+    def _bound_entries(self, node: RangeFor, iterable: str, element: CType) -> None:
+        """``for (auto &[k, v] : m)``: the map's own entries, each bound name an alias of one
+        member of the entry - so ``v = 2`` changes the map, as a reference binding does."""
+        entry = self.fresh("entry")
+        self.out.line(f"for {entry} in {iterable}:", node.where)
+        base = Name(node.where, [entry])
+        self.declare(entry, "local", element)
+        for position, name in enumerate(node.decl.binding or []):
+            held = ("first", "second")[position]  # a pair's members, in the order they bind
+            self.declare(name, "local", alias=Member(node.where, base, held, False))
+
     def _iterable(self, node: Expr) -> tuple[str, Any]:
         found = self.typeof(node)
         text = self.value(node)
@@ -736,6 +802,9 @@ class StmtEmitter(CallEmitter):
         if found is not None and self._library_container(found):
             first = found.args[0]
             return text, first if isinstance(first, CType) else None
+        pair = _map_entry(found)
+        if pair is not None:
+            return text, pair
         return f"iterate({text})", None
 
     def _library_container(self, found: CType) -> bool:
@@ -763,6 +832,22 @@ class StmtEmitter(CallEmitter):
         self.declare(index, "local", CType("int"))
         self.declare(node.decl.name, "local", element, alias=alias)
         self.loop_body(node.body, Loop("loop"))
+        self._write_back_string(node, container)
+
+    def _write_back_string(self, node: RangeFor, container: str) -> None:
+        """``for (char &c : s) c = ...``: the text the loop left goes back into ``s``.
+
+        A Python ``str`` cannot be written where it lies, so the loop walks the characters'
+        numbers and the variable keeps the text they spell once it ends. A range-for over a
+        temporary writes into the temporary, which nothing reads afterwards, so only a name
+        is written back.
+        """
+        found = self.typeof(node.iterable)
+        if not isinstance(node.iterable, Name) or found is None:
+            return
+        if not (found.is_string and not found.dims):
+            return
+        self.out.line(f"{self.value(node.iterable)} = text_from_codes({container})", node.where)
 
     # -- calls that are assignments ------------------------------------------------
 
@@ -826,10 +911,14 @@ class StmtEmitter(CallEmitter):
         self._written(expr, 4, f"formatted_time({args})[: {size} - 1]")
 
     def _strcpy(self, expr: Call) -> None:
-        text = f"cstr({self.value(expr.args[1])})" if len(expr.args) > 1 else ""
+        """``strcpy`` and ``strncpy``: the source's text over the buffer's, and for the counted
+        form the rest of the array left as it was, which is what C leaves behind."""
+        source = f"cstr({self.value(expr.args[1])})" if len(expr.args) > 1 else ""
         if len(expr.args) > 2:
-            text += f"[: {self.value(expr.args[2])}]"
-        self._written(expr, 2, text)
+            count = self.value(expr.args[2])
+            self._written(expr, 2, lambda buffer: f"written_text({buffer}, {source}, {count})")
+            return
+        self._written(expr, 2, source)
 
     def _strcat(self, expr: Call) -> None:
         text = f"cstr({self.value(expr.args[1])})" if len(expr.args) > 1 else ""
@@ -857,6 +946,11 @@ class StmtEmitter(CallEmitter):
         self.out.line(line, expr.where)
 
     def _transform(self, expr: Call) -> None:
+        """``std::transform``'s one-range form writes ``out``; the two-range form does too, and
+        its value - the same place - is what the statement writes."""
+        if len(expr.args) == 5:
+            self.out.line(self.value(expr), expr.where)
+            return
         if len(expr.args) != 4:
             raise self.refuse("std::transform of two ranges into a third", expr)
         self._copied_range(expr, self.value(expr.args[3]))
@@ -870,7 +964,7 @@ class StmtEmitter(CallEmitter):
         """``std::transform`` or ``std::copy`` of ``[first, last)`` into ``out``, stored anew."""
         first, last, out = expr.args[:3]
         source, start, stop = self.iterator_range(first, last, expr)
-        target, at = self._destination(out, expr)
+        target, at = self.destination(out, expr)
         call = f"transformed({source}, {start}, {stop}, {target}, {at}, {op})"
         root = out
         while isinstance(root, Binary):
@@ -885,17 +979,6 @@ class StmtEmitter(CallEmitter):
         if isinstance(root, Name):
             self.assigned(self.symbol(root))
         self.out.line(f"{target} = {call}", expr.where)
-
-    def _destination(self, out: Expr, expr: Call) -> tuple[str, str]:
-        """Where ``std::copy`` writes: a container or array, and the index it starts at."""
-        if isinstance(out, Binary) and out.op == "+":
-            target, at = self._destination(out.left, expr)
-            offset = self.value(out.right)
-            return target, offset if at == "0" else f"{at} + {offset}"
-        if self._container_end(out) is None and self.typeof(out) is None:
-            # A library's ``data()`` and the like: an array, written from its start.
-            return self.value(out), "0"
-        return self._iterator(out, expr, "begin")
 
     _WRITERS: ClassVar[dict[str, Callable[[StmtEmitter, Call], None]]] = {
         "transform": _transform,
@@ -955,6 +1038,30 @@ class StmtEmitter(CallEmitter):
     }
 
 
+#: The standard's exception classes, whose objects the runtime throws as themselves.
+STD_EXCEPTIONS = frozenset(
+    {"exception", "runtime_error", "logic_error", "invalid_argument", "domain_error",
+     "length_error", "out_of_range", "range_error", "overflow_error", "underflow_error",
+     "bad_alloc", "bad_cast", "bad_typeid", "system_error", "future_error"}
+)  # fmt: skip
+
+
+def _an_exception(ctype: CType | None, program: Any, value: str) -> bool:
+    """Is what a ``throw`` hands over already an exception - one of the standard's, which the
+    runtime raises as itself - rather than a value for ``CppException`` to carry?"""
+    if ctype is not None and ctype.name.split("::")[-1] in STD_EXCEPTIONS:
+        return True
+    return value.split("(")[0] in STD_EXCEPTIONS or value.split("(")[0].startswith("Cpp")
+
+
+def _thrown_value(ctype: CType, program: Any) -> bool:
+    """Does a ``catch`` clause of this type bind the value thrown rather than the exception
+    object - a class or enum the program declares, or a number? A clause that names no type -
+    ``catch (...)`` - binds the exception object itself, and is written before this is asked."""
+    name = ctype.name.split("::")[-1]
+    return ctype.scalar or name in program.classes or name in program.enums
+
+
 #: How a library's global reads inside a method of a class derived from one of the library's
 #: classes - ``inherited(self, 'gDirectory', ROOT)``: the object's member of that name, else
 #: the host's, the second answer being the one an assignment to a global has to store in.
@@ -981,7 +1088,9 @@ def _changing_statement(
 ) -> str | None:
     """A member call that changes a smart pointer or a string, as an assignment."""
     if owner.is_smart and name == "reset":
-        return f"{target} = {args[0] if args else 'None'}"
+        # ``p.reset()`` gives up the share it held - which a ``shared_ptr`` counts - and
+        # leaves the pointer empty, as ``p = nullptr`` would; ``p.reset(q)`` takes ``q``.
+        return f"{target} = {args[0] if args else f'release_shared({target})'}"
     if owner.is_string and not owner.dims:
         return _string_statement(target, name, args, refuse)
     return None
@@ -990,36 +1099,37 @@ def _changing_statement(
 def _string_statement(target: str, name: str, args: list[str], refuse: Refuser) -> str | None:
     """A ``std::string`` member that changes the string, as the assignment it is in Python."""
     writer = _STRING_STATEMENTS.get(name)
-    return None if writer is None else writer(target, args, refuse)
+    changed = None if writer is None else writer(target, args, refuse)
+    return None if changed is None else f"{target} = {changed}"
 
 
 def _appended(target: str, args: list[str], refuse: Refuser) -> str:
     """``s.append(t)``, ``s.push_back(c)`` and ``s += t``: the text kept and ``t`` after it."""
-    return f"{target} += cstr({args[0]})"
+    return f"{target} + cstr({args[0]})"
 
 
 def _cleared(target: str, args: list[str], refuse: Refuser) -> str:
     """``s.clear()``: no characters left."""
-    return f"{target} = ''"
+    return "''"
 
 
 def _popped(target: str, args: list[str], refuse: Refuser) -> str:
     """``s.pop_back()``: the last character dropped."""
-    return f"{target} = {target}[:-1]"
+    return f"{target}[:-1]"
 
 
 def _assigned(target: str, args: list[str], refuse: Refuser) -> str:
     """``s.assign(t)``, or ``s.assign(n, c)``: the whole string made that text."""
     if len(args) == 2:
-        return f"{target} = cstr({args[1]}) * {args[0]}"
+        return f"cstr({args[1]}) * {args[0]}"
     if len(args) != 1:
         raise refuse(f"std::string::assign() with {len(args)} arguments")
-    return f"{target} = cstr({args[0]})"
+    return f"cstr({args[0]})"
 
 
 def _resized(target: str, args: list[str], refuse: Refuser) -> str:
     """``s.resize(n[, c])``: the text cut short or filled out to ``n`` characters."""
-    return f"{target} = resize({', '.join([target, *args])})"
+    return f"resize({', '.join([target, *args])})"
 
 
 def _erased(target: str, args: list[str], refuse: Refuser) -> str:
@@ -1028,9 +1138,9 @@ def _erased(target: str, args: list[str], refuse: Refuser) -> str:
         return _cleared(target, args, refuse)
     at, rest = _twice(args[0])
     if len(args) == 1:
-        return f"{target} = {target}[:{at}]"
+        return f"{target}[:{at}]"
     if len(args) == 2:
-        return f"{target} = {target}[:{at}] + {target}[{rest}+{args[1]}:]"
+        return f"{target}[:{at}] + {target}[{rest}+{args[1]}:]"
     raise refuse("std::string::erase() over a range of iterators")
 
 
@@ -1039,7 +1149,7 @@ def _inserted(target: str, args: list[str], refuse: Refuser) -> str:
     if len(args) != 2:
         raise refuse("std::string::insert() over a range of iterators")
     at, rest = _twice(args[0])
-    return f"{target} = {target}[:{at}] + cstr({args[1]}) + {target}[{rest}:]"
+    return f"{target}[:{at}] + cstr({args[1]}) + {target}[{rest}:]"
 
 
 def _replaced(target: str, args: list[str], refuse: Refuser) -> str:
@@ -1047,10 +1157,10 @@ def _replaced(target: str, args: list[str], refuse: Refuser) -> str:
     if len(args) != 3:
         raise refuse("std::string::replace() over a range of iterators")
     at, rest = _twice(args[0])
-    return f"{target} = {target}[:{at}] + cstr({args[2]}) + {target}[{rest}+{args[1]}:]"
+    return f"{target}[:{at}] + cstr({args[2]}) + {target}[{rest}+{args[1]}:]"
 
 
-#: The ``std::string`` members that change the string, each as the assignment it is.
+#: The ``std::string`` members that change the string, each as what the string becomes.
 _STRING_STATEMENTS: dict[str, Callable[[str, list[str], Refuser], str | None]] = {
     "append": _appended,
     "operator+=": _appended,
@@ -1063,6 +1173,10 @@ _STRING_STATEMENTS: dict[str, Callable[[str, list[str], Refuser], str | None]] =
     "insert": _inserted,
     "replace": _replaced,
 }
+
+#: Those the standard returns ``*this`` from - so one asked for its *value* answers the changed
+#: string, where ``clear()`` and its like answer nothing at all.
+STRING_RETURNS_SELF = frozenset({"append", "assign", "insert", "erase", "replace"})
 
 
 def _twice(text: str) -> tuple[str, str]:

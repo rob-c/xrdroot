@@ -38,6 +38,31 @@ class Translation:
     #: What the dialect's ``parsed`` hook made of the unit - plain JSON, kept beside the
     #: translation so that a run from the cache tells the host what parsing would have.
     notes: Any = None
+    #: The template parameters the program declares - ``T`` in ``template <typename T>``. The
+    #: generic template's own Python names it, so a host checking names must not refuse it.
+    parameters: frozenset[str] = frozenset()
+    #: The functions the program declares, by name: the return type as cling spells it and each
+    #: parameter's type with whether it is written through. A host keeps them to type the calls
+    #: a later translation makes of a macro ``.L`` has already run - ``sq(3)`` of ``.L f.C``.
+    functions: dict[str, tuple[str, tuple[tuple[str, bool], ...]]] = field(
+        default_factory=dict
+    )
+
+
+def template_parameters(program: Any) -> frozenset[str]:
+    """The names a ``template <...>`` clause declares, of classes and of functions."""
+    names = {
+        name
+        for template in program.templates.classes.values()
+        for name in (template.decl.template or [])
+    }
+    names |= {
+        name
+        for funcs in program.functions.values()
+        for func in funcs
+        for name in (func.template or [])
+    }
+    return frozenset(names)
 
 
 def translation(
@@ -56,6 +81,7 @@ def translation(
         stem = Path(file).stem if file != "<macro>" else "macro"
         translator = Translator(program, file, stem)
         out = translator.translate()
+        parameters = template_parameters(program)
     return Translation(
         out.text(),
         file,
@@ -65,4 +91,5 @@ def translation(
         unit.unnamed is not None,
         translator.entry_returns,
         notes,
+        parameters,
     )

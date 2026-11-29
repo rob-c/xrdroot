@@ -112,6 +112,9 @@ class Dialect:
 
     #: The library's typedefs, as the types they stand for: ``Real`` is ``double``.
     typedefs: Mapping[str, str] = field(default_factory=dict)
+    #: The library's globals - ``gROOT``, ``gDirectory`` - and the C++ type each is, so that
+    #: ``gROOT->ProcessLine(...)`` is typed ``long`` by the class the pointer names.
+    globals: Mapping[str, str] = field(default_factory=dict)
     #: Typedefs that are pointers to what a program never sees inside.
     pointer_typedefs: frozenset[str] = frozenset()
     #: What the name of one of the library's classes looks like, when nothing declared it.

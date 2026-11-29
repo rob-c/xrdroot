@@ -17,7 +17,13 @@ from typing import Any
 
 from .ctype import SMART, CType
 from .dialect import active
-from .emit_expr import _is_null, is_container, zero
+from .emit_expr import (
+    PAIR_CONTAINERS,
+    SEQUENCE_CONTAINERS,
+    _is_null,
+    is_container,
+    zero,
+)
 from .emit_stmt import StmtEmitter
 from .nodes import (
     Call,
@@ -217,9 +223,15 @@ class VariableEmitter(StmtEmitter):
         found = self.typeof(init) if init is not None else None
         if found is None:
             return None
-        if ctype.pointer and not found.pointer:
+        if found.dims:
+            # ``auto`` never deduces an array: ``auto a = arr`` and ``auto *p = arr`` are
+            # both a pointer to its first element, as C++'s array-to-pointer conversion is.
+            return found.element().pointed()
+        if ctype.pointer or found.pointer:
+            # ``auto a = "hi"`` is ``const char *``: a pointer's ``const`` is the pointee's,
+            # which deduction keeps - only a variable's own top-level ``const`` is dropped.
             return found
-        return found.value() if not found.dims else found
+        return found.value()
 
     def alias_of(self, decl: VarDecl, ctype: CType | None) -> Expr | None:
         """The element or member a reference names, when it is a second name for one."""
@@ -280,7 +292,7 @@ class VariableEmitter(StmtEmitter):
         if self._binds_an_object(ctype, args):
             return self.store(ctype, args[0])
         items = self.constructor_arguments(ctype, args)
-        return self._built(ctype, items, decl.style == "{}")
+        return self._built(ctype, items, decl.style == "{}", args)
 
     def _binds_an_object(self, ctype: CType, args: list[Expr]) -> bool:
         """Is this a reference taking the object it already refers to - nothing to build?"""
@@ -295,11 +307,59 @@ class VariableEmitter(StmtEmitter):
             return False
         return found.name.split("::")[-1] == ctype.name.split("::")[-1]
 
-    def _built(self, ctype: CType, items: str, braces: bool) -> str:
-        """An object built from ``items``; a container from a braced list is built from a list."""
-        if braces and is_container(ctype):
-            return self._container_of(ctype, items)
+    def _built(self, ctype: CType, items: str, braces: bool, args: list[Expr] | None = None) -> str:
+        """An object built from ``items``; a container from a braced list is built from a list.
+
+        ``std::vector<Point> v{{1, 2}, {3, 4}}`` list-initialises each element from its brace,
+        so each brace is the element type's construction rather than a Python list that no
+        translated ``p.x`` could read a member off.
+        """
+        if is_container(ctype) and (braces or any(isinstance(one, InitList) for one in args or ())):
+            return self._container_of(ctype, self._braced_items(ctype, items, args))
         return f"{self.class_expr(ctype)}({items})"
+
+    def _braced_items(self, ctype: CType, items: str, args: list[Expr] | None) -> str:
+        """The elements a container's braced list holds, each built as C++ builds it.
+
+        Every value the list was parsed into is one element - ``std::vector<Point> v{{1, 2},
+        {3, 4}}`` list-initialises each ``Point`` from its brace, which brace elision may
+        hand over as one argument per element. A map's braces are its pairs, which the
+        runtime makes from each list itself, so they are left alone.
+        """
+        if not args or _sequence(ctype) is False:
+            return items
+        if _paired_element(ctype):
+            return self._map_of(ctype, args)
+        if len(args) == 1 and isinstance(args[0], InitList):
+            return self._wrapped_brace(ctype, args[0])
+        return ", ".join(self._braced_element(one, ctype) for one in args)
+
+    def _map_of(self, ctype: CType, args: list[Expr]) -> str:
+        """A container of maps holds one map here: ``std::vector<std::map<K,V>> v{{{1, 2}, {3,
+        4}}}`` is one map of two pairs - the braces around the pairs are the map's, and C++
+        refuses the two-map reading ``v{{1, 2}, {3, 4}}``, which would make a map of ``1``."""
+        pairs = _pairs_of(args)
+        held = ", ".join(
+            f"({', '.join(self.value(one) for one in pair.items)})"
+            if isinstance(pair, InitList)
+            else self.value(pair)
+            for pair in pairs
+        )
+        kind = ctype.args[0]
+        assert isinstance(kind, CType)
+        return f"{self.class_expr(kind)}([{held}])"
+
+    def _wrapped_brace(self, ctype: CType, brace: InitList) -> str:
+        """One brace holding the whole list: its items are the elements where they are braces
+        themselves, or where the element is a number - the parenthesised spelling of a list -
+        and the brace is one element otherwise."""
+        inner = brace.items
+        kind = ctype.args[0] if ctype.args else None
+        if all(isinstance(one, InitList) for one in inner):
+            return ", ".join(self._braced_element(one, ctype) for one in inner)
+        if not isinstance(kind, CType) or kind.scalar:
+            return ", ".join(self._braced_element(one, ctype) for one in inner)
+        return self._braced_element(brace, ctype)
 
     def _container_of(self, ctype: CType, items: str) -> str:
         """A container from a braced list; a plain list when C++ deduced its type from one."""
@@ -336,9 +396,11 @@ class VariableEmitter(StmtEmitter):
         """``T x = {a, b}``: the first item for a number, the class built from them otherwise."""
         if ctype.scalar:
             return self.store(ctype, init.items[0]) if init.items else zero(ctype)
-        items = ", ".join(self.value(item) for item in init.items)
         if is_container(ctype):
-            return self._container_of(ctype, items)
+            return self._container_of(
+                ctype, ", ".join(self._braced_element(item, ctype) for item in init.items)
+            )
+        items = ", ".join(self.value(item) for item in init.items)
         return f"{self.class_expr(ctype)}({items})"
 
     def _converted_by_constructor(self, ctype: CType, init: Expr) -> bool:
@@ -483,6 +545,29 @@ def _spells_text(codes: list[int]) -> bool:
 def _printable(text: str) -> bool:
     """Are these characters a C string's own - printable, or one of C's white-space escapes?"""
     return all(char.isprintable() or char in "\t\n\r\f\v" for char in text)
+
+
+def _pairs_of(args: list[Expr]) -> list[Expr]:
+    """The braces of the pairs a map is built from, with the map's own brace skipped.
+
+    ``v{{{1, 2}, {3, 4}}}`` hands one brace holding the two pairs, which is the map's own;
+    ``v{{1, 2}}`` hands the pair itself, which C++ reads as that one pair's brace.
+    """
+    if len(args) != 1 or not isinstance(args[0], InitList):
+        return args
+    inner = args[0].items
+    return inner if all(isinstance(one, InitList) for one in inner) else args
+
+
+def _paired_element(ctype: CType) -> bool:
+    """Is this a container of maps, whose braced list is one map's pairs?"""
+    kind = ctype.args[0] if ctype.args else None
+    return isinstance(kind, CType) and kind.name.split("::")[-1] in PAIR_CONTAINERS
+
+
+def _sequence(ctype: CType) -> bool:
+    """Is this a container whose braced list holds one element per brace - not a map's pairs?"""
+    return ctype.name.split("::")[-1] in SEQUENCE_CONTAINERS
 
 
 def _characters(init: InitList, decl: VarDecl, refuse: Any) -> str:

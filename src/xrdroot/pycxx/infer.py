@@ -14,7 +14,7 @@ from dataclasses import replace
 from typing import Any, ClassVar
 
 from .base import EmitterBase
-from .ctype import FLOATING, INTEGRAL, CType, canonical
+from .ctype import BASIC_STRING, FLOATING, INTEGRAL, CType, canonical
 from .dialect import active
 from .freeops import UNARY as FREE_UNARY
 from .freeops import FreeOperator, choose
@@ -41,6 +41,18 @@ from .nodes import (
 from .symbols import Symbol
 from .traits import is_trait
 
+#: The standard containers whose ``size()`` answers a ``size_type``: an ``unsigned long`` as
+#: cling prints one, where a ROOT collection's ``GetSize()`` answers an ``int``.
+CONTAINER_NAMES = frozenset(
+    "vector deque list forward_list array map multimap set multiset unordered_map "
+    "unordered_multimap unordered_set unordered_multiset stack queue priority_queue".split()
+)
+
+#: The members of one of those that answer its ``size_type`` - ``size()`` and its kin, and
+#: ``count()``, which a set's and a map's ``count`` is.
+MEMBER_SIZE = CONTAINER_NAMES
+
+
 __all__ = ["Inference", "DOUBLE", "INT", "BOOL", "arithmetic_result"]
 
 DOUBLE = CType("double")
@@ -52,9 +64,10 @@ RETURNS = {
     **dict.fromkeys(
         """sqrt cbrt exp exp2 expm1 log log10 log2 log1p pow sin cos tan asin acos atan atan2
         sinh cosh tanh asinh acosh atanh fabs floor ceil trunc round fmod hypot erf erfc
-        tgamma lgamma atof stod stof copysign fmin fmax""".split(),
+        tgamma lgamma atof stod copysign fmin fmax""".split(),
         DOUBLE,
     ),
+    "stof": CType("float"),  # ``std::stof`` answers a ``float``, which cling prints ``1.25000f``
     **dict.fromkeys("atoi atol stoi strcmp strncmp printf sprintf rand abs".split(), INT),
     "strlen": CType("unsigned long"),
     "isnan": BOOL,
@@ -65,6 +78,11 @@ RETURNS = {
     #: The C string searches give back text, or C's null pointer - which is ``None`` here, so
     #: ``strstr(s, t) != 0`` is a test of whether the text is there, as ROOT's macros write it.
     **dict.fromkeys("strstr strchr strrchr getenv".split(), CType("char", pointer=1)),
+    "strerror": CType("char", pointer=1, const=True),
+    #: ``<regex>``'s searches answer a ``bool``, and the replacement a ``std::string``.
+    "regex_search": BOOL,
+    "regex_match": BOOL,
+    "regex_replace": CType("std::string"),
 }
 
 #: The standard's smart pointers and their makers, and the smart pointer each gives.
@@ -124,6 +142,71 @@ def arithmetic_result(left: CType | None, right: CType | None) -> CType | None:
     return INT  # pragma: no cover - every rank is some type's
 
 
+def _smart_count(owner: CType | None, name: str) -> CType | None:
+    """A smart pointer's ``use_count()``: a ``long``, as cling prints one."""
+    return CType("long") if owner is not None and owner.is_smart and name == "use_count" else None
+
+
+def _string_sum(op: str, left: CType | None, right: CType | None) -> CType | None:
+    """``s + x`` and ``"x" + s``: the class libc++ declares for a string sum -
+    ``basic_string<char>``, which cling prints spelled out. A sum of two pointers is no sum."""
+    if op != "+":
+        return None
+    joined = [side for side in (left, right) if side is not None and side.is_string]
+    return CType(BASIC_STRING) if joined and not joined[0].pointer else None
+
+
+def _string_member_type(owner: CType | None, name: str) -> CType | None:
+    """What a ``std::string`` member answers: ``size()`` a ``size_type`` - an ``unsigned long``
+    as cling prints one - the character members a ``char``, which the stream operators write as
+    a character because they know its type, and ``compare`` an ``int``."""
+    if owner is None or not owner.is_string or owner.dims:
+        return None
+    if name in ("size", "length"):
+        return CType("unsigned long")
+    if name in ("front", "back", "at"):
+        return CType("char")
+    return CType("int") if name == "compare" else None
+
+
+#: The algorithms that answer a ``difference_type`` - a ``long`` as cling prints one.
+COUNTING = frozenset({"count", "count_if", "distance"})
+
+
+def _sized(owner: CType | None, name: str) -> CType | None:
+    """A container's ``size()``, ``capacity()`` and ``max_size()``: a ``size_type``, which cling
+    prints ``unsigned long`` - where a ``TList``'s ``GetSize()`` answers an ``int``."""
+    return CType("unsigned long") if owner is not None and _container_size(owner, name) else None
+
+
+def _container_size(owner: CType, name: str) -> bool:
+    """Is this a standard container's member that answers its ``size_type`` - ``size()``,
+    ``capacity()``, ``max_size()``? A ``TList``'s ``GetSize()`` answers an ``int``."""
+    if name not in ("size", "capacity", "max_size", "count"):
+        return False
+    return owner.name.split("::")[-1].split("<")[0] in MEMBER_SIZE
+
+
+def _library_return(owner: CType | None, name: str) -> str | None:
+    """What a library class's member answers, as ROOT's table spells it - or ``None``.
+
+    The owner may be spelled qualified (``std::smatch m``) or be a string under another name
+    (``std::basic_string<char> s``, whose members answer as ``std::string``'s do), so the table
+    is asked for each spelling in turn.
+    """
+    if owner is None:
+        return None
+    table = active().method_returns
+    spellings = [owner.name, owner.name.split("::")[-1]]
+    if owner.is_string:
+        spellings.append("std::string")
+    for one in spellings:
+        kept = table.get((one, name))
+        if kept is not None:
+            return kept
+    return None
+
+
 def _named_type(text: str) -> CType:
     """The type a dialect's ``method_returns`` names, as a declaration would spell it.
 
@@ -138,6 +221,24 @@ def _named_type(text: str) -> CType:
     return CType(canonical(base), pointer=int(starred))
 
 
+def _undeclared_type(node: Name) -> CType | None:
+    """What a name the program did not declare is: a library global's type, a numeric limit
+    of a type, or a type trait's ``bool``."""
+    known = _library_global(node)
+    if known is not None:
+        return known
+    if is_limit(node.parts, node.targs):
+        return limit_type(node.targs[0] if node.targs else None, node.last)
+    return BOOL if is_trait(node) else None
+
+
+def _library_global(node: Name) -> CType | None:
+    """The type of a library global a dialect names - ``gROOT`` as ``TROOT *`` - so that what
+    its methods give back is typed: ``gROOT->ProcessLine(...)`` is a ``long``."""
+    spelled = active().globals.get("::".join(node.parts))
+    return _named_type(spelled) if spelled is not None else None
+
+
 def _made_field(func: Member) -> CType | None:
     """A dialect's field maker ``MakeField<T>``: the ``shared_ptr<T>`` a value is written
     through."""
@@ -149,6 +250,37 @@ def _made_field(func: Member) -> CType | None:
 
 #: The C++ names a pointer to text is spelled with: a null ``char *`` is ``None``, not 0.
 CHAR_NAMES = ("char", "signed char", "unsigned char")
+
+#: Where a standard template keeps the type its subscript gives: a sequence's, and a map's
+#: value - ``m[k]`` is a ``V`` where ``v[i]`` is a ``T``.
+_CONTAINER_ELEMENTS = {
+    **dict.fromkeys(("vector", "deque", "list", "forward_list", "array", "set", "multiset"), 0),
+    **dict.fromkeys(("map", "multimap", "unordered_map", "unordered_multimap"), 1),
+}
+
+
+def _library_element(ctype: CType) -> CType | None:
+    """What ``c[i]`` of a standard container holds, or ``None`` when it is no container.
+
+    A pointer or an array is read before this - ``p[i]`` is what ``p`` points at, and C++
+    indexes an array into its element - so only a container's own subscript arrives here.
+    """
+    at = _CONTAINER_ELEMENTS.get(ctype.name.split("::")[-1])
+    if at is None or len(ctype.args) <= at:
+        return None
+    held = ctype.args[at]
+    return held if isinstance(held, CType) else None
+
+
+def _pair_member(ctype: CType, name: str) -> CType | None:
+    """``p.first`` and ``p.second`` of a ``std::pair<K, V>``, from the pair's own arguments -
+    and ``None`` for a member that is neither, or for anything that is no pair at all."""
+    at = {"first": 0, "second": 1}.get(name, -1)
+    if ctype.name.split("::")[-1] != "pair" or not 0 <= at < len(ctype.args):
+        return None
+    held = ctype.args[at]
+    return held if isinstance(held, CType) else None
+
 
 class Inference(EmitterBase):
     """The emitter's type pass: :meth:`typeof` of any expression, or ``None``."""
@@ -169,11 +301,9 @@ class Inference(EmitterBase):
 
     def _type_name(self, node: Name) -> CType | None:
         symbol = self.symbol(node)
-        if symbol is None and is_limit(node.parts, node.targs):
-            return limit_type(node.targs[0] if node.targs else None, node.last)
-        if symbol is None and is_trait(node):
-            return BOOL
-        if symbol is None or symbol.ctype is None:
+        if symbol is None:
+            return _undeclared_type(node)
+        if symbol.ctype is None:
             return None
         return symbol.ctype.value() if not symbol.ctype.dims else symbol.ctype
 
@@ -208,12 +338,21 @@ class Inference(EmitterBase):
         return inner
 
     def _dereferenced_type(self, inner: CType | None) -> CType | None:
-        if inner is not None and (inner.pointer or inner.dims):
+        if inner is None:
+            return None
+        if "iterator" in inner.name:
+            # An iterator of the kit's is the element it is at, and the parser keeps no element
+            # type for one: what was read says what it is, which is how cling prints it too.
+            return None
+        if inner.pointer or inner.dims:
             return inner.element()
-        held = inner.args[0] if inner is not None and inner.is_smart and inner.args else None
-        if isinstance(held, CType):
-            return held  # ``*p`` of a ``std::unique_ptr<T>`` is the ``T`` it holds
-        return self.reader_element(inner, "value") or inner
+        return self._held_type(inner) or self.reader_element(inner, "value") or inner
+
+    @staticmethod
+    def _held_type(inner: CType) -> CType | None:
+        """The type a smart pointer holds: ``*p`` of a ``std::unique_ptr<T>`` is the ``T``."""
+        held = inner.args[0] if inner.is_smart and inner.args else None
+        return held if isinstance(held, CType) else None
 
     def _type_binary(self, node: Binary) -> CType | None:
         left, right = self.typeof(node.left), self.typeof(node.right)
@@ -225,8 +364,9 @@ class Inference(EmitterBase):
             return vector
         if node.op in LOGICAL:
             return BOOL
-        if node.op == "+" and left is not None and left.name == "std::string" and left.is_string:
-            return left  # ``s + x``: a ``std::string``, joined to whatever ``x`` is written as
+        summed = _string_sum(node.op, left, right)
+        if summed is not None:
+            return summed
         return _operated(node.op, left, right)
 
     def _type_assign(self, node: Assign) -> CType | None:
@@ -260,10 +400,16 @@ class Inference(EmitterBase):
         inner = self.typeof(node.obj)
         if inner is None:
             return None
-        if inner.is_string and not inner.dims:
-            return CType("char")
+        if (inner.is_string or inner.name in active().string_classes) and not inner.dims:
+            return CType("char")  # ``s[0]`` of a ``std::string`` or of a ``TString``'s own
         if inner.is_array or inner.is_pointer:
             return inner.element()
+        held = _library_element(inner)
+        if held is not None:
+            return held
+        indexed = active().method_returns.get((inner.name.split("::")[-1], "operator[]"))
+        if indexed is not None:
+            return _named_type(indexed)  # ``m[1]`` of a ``std::smatch`` is a ``sub_match``
         return self.reader_element(inner, "array")
 
     def _type_comma(self, node: Comma) -> CType | None:
@@ -285,10 +431,8 @@ class Inference(EmitterBase):
 
     def _named_call(self, func: Name, node: Call) -> CType | None:
         symbol = self.symbol(func)
-        if symbol is None and is_limit(func.parts, func.targs):
-            return limit_type(func.targs[0] if func.targs else None, func.last)
         if symbol is None:
-            return self._library_call(func, node)
+            return self._undeclared(func, node)
         if symbol.kind == "class":
             return CType(symbol.name)
         if symbol.kind in ("function", "method", "static", "member"):
@@ -302,14 +446,26 @@ class Inference(EmitterBase):
             return self.instance_returns(func, node, symbol)
         return funcs[0].returns if funcs else None
 
+    def _undeclared(self, func: Name, node: Call) -> CType | None:
+        """What a call of a name the program declares nowhere is.
+
+        A limit's, ``std::numeric_limits<int>::max()``; a macro's a ``.L`` loaded, which the
+        session's memory of its declaration answers - ``sq(3)`` is a ``double`` though the text
+        being read holds no ``double sq(double)``; and the library's own otherwise, which is
+        where a call into ROOT goes.
+        """
+        if is_limit(func.parts, func.targs):
+            return limit_type(func.targs[0] if func.targs else None, func.last)
+        known = self.program.known_call(func.last) if len(func.parts) == 1 else None
+        if known is None:
+            return self._library_call(func, node)
+        return None if known.returns.name == "void" else known.returns
+
     def _library_call(self, func: Name, node: Call) -> CType | None:
         parts = func.parts[1:] if func.parts[0] == "std" else func.parts
         numeric = active().numeric_namespaces.get(parts[0]) if len(parts) == 2 else None
         if numeric is not None:
-            integers, overloaded = numeric
-            if parts[1] in overloaded:
-                return self._overloaded(node)
-            return INT if parts[1] in integers else DOUBLE
+            return self._numeric_namespace(numeric, parts[1], node)
         if len(parts) != 1:
             # ``T::f(...)``, a static call written through its class, asks the same question
             # as ``t.f(...)`` on one of its objects - what the class gives back by value.
@@ -319,7 +475,19 @@ class Inference(EmitterBase):
         smart = SMART_MAKERS.get(name)
         if smart is not None:
             return CType(smart, list(func.targs or []))
-        return self._numeric_call(name, node)
+        # ``std::count`` and ``count_if`` answer a ``difference_type``, which cling prints
+        # ``long`` - where ``TList::GetSize()`` answers an ``int``.
+        return CType("long") if name in COUNTING else self._numeric_call(name, node)
+
+    def _numeric_namespace(
+        self, numeric: tuple[frozenset[str], frozenset[str]], called: str, node: Call
+    ) -> CType | None:
+        """``TMath::Abs(x)``: the type the overload chosen for the arguments returns, or the one
+        ``integers`` and the rest of the namespace's names fix."""
+        integers, overloaded = numeric
+        if called in overloaded:
+            return self._overloaded(node)
+        return INT if called in integers else DOUBLE
 
     def _overloaded(self, node: Call) -> CType | None:
         """``Abs(x)``, ``Min(a, b)`` of a numeric namespace: the type of the argument, or the
@@ -384,8 +552,13 @@ class Inference(EmitterBase):
         read = self._reader_method_type(func)
         if read is not None:
             return read
-        if owner is not None and owner.is_string and func.name in ("size", "length"):
-            return CType("unsigned long")
+        typed = (
+            _string_member_type(owner, func.name)
+            or _sized(owner, func.name)
+            or _smart_count(owner, func.name)
+        )
+        if typed is not None:
+            return typed
         return self._class_method_type(owner, func)
 
     def _class_method_type(self, owner: CType | None, func: Member) -> CType | None:
@@ -394,7 +567,7 @@ class Inference(EmitterBase):
             return held
         info = self.program.classes.get(owner.name) if owner is not None else None
         if info is None:
-            kept = active().method_returns.get((owner.name, func.name)) if owner else None
+            kept = _library_return(owner, func.name)
             return _named_type(kept) if kept is not None else _made_field(func)
         methods = info.methods.get(func.name, [])
         return methods[0].returns if methods else None
@@ -416,6 +589,9 @@ class Inference(EmitterBase):
         owner = self.typeof(node.obj)
         if owner is None:
             return None
+        held = _pair_member(owner, node.name)
+        if held is not None:
+            return held
         info = self.program.classes.get(owner.name)
         if info is None:
             return None

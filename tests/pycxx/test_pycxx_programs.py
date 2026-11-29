@@ -263,5 +263,16 @@ int statics() { return Counted::N * 10 + Counted::Nbins; }
 
 def test_a_static_worked_out_from_another_static_reads_the_bodys_own_name() -> None:
     """ROOT's own ``test_TH1_SaveAs`` declares ``N = Nbins + 2``; the body's name is what runs."""
-    assert "N = Nbins + 2" in translate(STATIC_FROM_STATIC, "statics.cxx", CXX)
+    # An ``int`` sum is 32-bit arithmetic, so the addition is the runtime's wrap of it.
+    assert "i32(i32(Counted.N * 10) + Counted.Nbins)" in translate(
+        STATIC_FROM_STATIC, "statics.cxx", CXX
+    )
     assert run_source(STATIC_FROM_STATIC, "statics.cxx") == 75
+
+
+def test_a_line_that_is_no_expression_is_run_as_statements_and_hands_back_its_value() -> None:
+    """``run_line`` first tries the line as one expression handed back; a declaration or a
+    ``return`` is no expression, so the line runs as statements in a block of its own."""
+    assert run_line("return 1;", file="t.cxx") == 1
+    assert run_line("int unused = 4;", file="t.cxx") is None
+    assert run_line("int a = 1; int b = 2;", file="t.cxx") is None

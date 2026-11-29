@@ -16,6 +16,7 @@ from typing import Any
 
 from .base import Out, P, taken
 from .ctype import CType
+from .cursor import is_template
 from .dialect import active
 from .infer import Inference
 from .limits import is_limit, limit_text
@@ -36,7 +37,10 @@ STD = {
         defaultfloat ostringstream ofstream ifstream istringstream sqrt cbrt exp exp2 expm1 log
         log10 log2 log1p pow sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh fabs
         floor ceil trunc fmod hypot erf erfc tgamma lgamma isnan isinf isfinite copysign
-        fmin fmax to_string stoi stod min max strlen strcmp atoi atof tolower toupper thread mutex
+        fmin fmax to_string stoi stol stod min max clamp strlen strcmp atoi atof
+        tolower toupper thread mutex
+        isdigit isxdigit isalpha isalnum isspace isupper islower ispunct iscntrl isprint isgraph
+        norm arg conj nan
         recursive_mutex lock_guard unique_lock scoped_lock atomic condition_variable ref
         cref""".split()
     },
@@ -45,16 +49,19 @@ STD = {
     "abs": "cabs",
     "round": "cround",
     "stof": "stod",
-    "stol": "stoi",
-    "stoll": "stoi",
+    "stoll": "stol",
     "pair": "Pair",
     "make_pair": "Pair",
-    "runtime_error": "RuntimeError",
-    "logic_error": "RuntimeError",
-    "invalid_argument": "ValueError",
-    "out_of_range": "IndexError",
-    "exception": "Exception",
-    "stringstream": "ostringstream",
+    # The standard's exception classes as the runtime keeps them: each carries ``what()``, and
+    # each is still the Python class it stands in for, so ``except`` in either respects it.
+    "runtime_error": "CppRuntimeError",
+    "logic_error": "CppRuntimeError",
+    "invalid_argument": "CppInvalidArgument",
+    "out_of_range": "CppOutOfRange",
+    "exception": "CppException",
+    "bad_alloc": "CppBadAlloc",
+    "stringstream": "stringstream",
+    "strerror": "strerror",
 }
 
 #: The ``std::`` namespaces whose members the runtime has, as objects of those names.
@@ -67,6 +74,7 @@ C_NAMES = {
     "assert": "cassert",
     "time": "c_time",
     "stdout": "'stdout'",
+    "strerror": "strerror",
     "stderr": "'stderr'",
 }
 
@@ -238,7 +246,8 @@ class NameEmitter(Inference):
         # The class the member is reached through is the part before it, which is the first
         # part for ``TCpu<double>::SetRandomSeed`` and the last-but-one for a qualified one,
         # ``ROOT::Math::SMatrix<double,4,4>::kSize`` after an alias of that instance.
-        if node.scope_targs and node.parts[-2] in active().templates:
+        if node.scope_targs and (
+            node.parts[-2] in active().templates or is_template(node.parts[-2])):
             return self._member_of_instance(node)
         return self.host_name(node.parts) + self.targs(node.targs)
 
@@ -250,7 +259,7 @@ class NameEmitter(Inference):
         the member's."""
         text = self.host_name(node.parts[:-1]) + self.targs(node.scope_targs)
         text += "".join(f".{python_operator(part)}" for part in node.parts[-1:])
-        own = None if node.targs is node.scope_targs else node.targs
+        own = None if node.targs == node.scope_targs else node.targs  # one list, two names
         return text + self.targs(own)
 
     def trait_value(self, node: Name) -> bool | None:

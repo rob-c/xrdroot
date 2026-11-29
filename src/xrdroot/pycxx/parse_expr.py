@@ -17,6 +17,7 @@ from typing import Any, ClassVar
 from .ctype import BUILTIN_WORDS, CType, builtin_name, canonical
 from .cursor import KEYWORDS, STD_NAMES, NoParse, is_template
 from .dialect import active
+from .errors import Refusal
 from .literals import number, user_literal
 from .nodes import (
     Assign,
@@ -463,6 +464,13 @@ class ExprParser(TypeParser):
         self.expect("(")
         operand = self.expression()
         self.expect(")")
+        if token.text == "const_cast" and not (ctype.pointer or ctype.reference):
+            # C++ has no ``const_cast`` to a value: clang refuses it, worded as clang words it.
+            raise Refusal(
+                f"const_cast to '{ctype.name}', which is not a reference, pointer-to-object, "
+                "or pointer-to-data-member",
+                token.where,
+            )
         return Cast(token.where, ctype, operand, NAMED_CASTS[token.text])
 
     def _functional_cast(self) -> Expr:

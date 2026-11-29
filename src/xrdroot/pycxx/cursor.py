@@ -57,13 +57,21 @@ KNOWN_TEMPLATES = frozenset(
     tuple make_pair make_tuple unique_ptr shared_ptr make_unique make_shared function
     numeric_limits complex get basic_string static_cast dynamic_cast reinterpret_cast
     const_cast atomic optional variant valarray bitset initializer_list less greater hash
+    allocator char_traits binary_function unary_function enable_if_t
     reference_wrapper weak_ptr remove_reference decay is_same enable_if span duration
     time_point is_same_v is_integral is_integral_v is_floating_point is_floating_point_v
     is_arithmetic is_arithmetic_v is_signed is_signed_v is_unsigned is_unsigned_v is_pointer
     is_pointer_v is_reference is_reference_v is_array is_array_v is_const is_const_v is_void
     is_void_v is_enum is_enum_v is_class is_class_v is_fundamental is_fundamental_v is_scalar
     is_scalar_v is_base_of is_base_of_v any_cast get_if holds_alternative make_optional
-    static_pointer_cast dynamic_pointer_cast const_pointer_cast declval bit_cast""".split()
+    static_pointer_cast dynamic_pointer_cast const_pointer_cast declval bit_cast
+    duration_cast time_point_cast floor ceil round abs get make_array to_string
+    uniform_int_distribution uniform_real_distribution normal_distribution
+    lognormal_distribution bernoulli_distribution binomial_distribution
+    geometric_distribution negative_binomial_distribution poisson_distribution
+    exponential_distribution gamma_distribution weibull_distribution
+    extreme_value_distribution cauchy_distribution chi_squared_distribution
+    fisher_f_distribution student_t_distribution discrete_distribution""".split()
 )
 
 #: The standard names of types, as opposed to the functions std also declares.
@@ -72,7 +80,13 @@ STD_TYPES = frozenset(
     tuple unique_ptr shared_ptr function numeric_limits complex ostringstream stringstream
     istringstream ifstream ofstream fstream ostream istream string_view size_t iterator
     runtime_error exception optional variant atomic bitset valarray initializer_list
+    queue stack priority_queue allocator initializer_list basic_string binary_function
+    unary_function char_traits cin ios_base
     int32_t uint32_t int64_t uint64_t uint8_t ptrdiff_t mutex thread chrono mt19937
+    nanoseconds microseconds milliseconds seconds minutes hours days
+    system_clock steady_clock high_resolution_clock
+    mt19937_64 minstd_rand minstd_rand0 ranlux24 ranlux48 ranlux24_base ranlux48_base knuth_b
+    default_random_engine random_device
     default_random_engine uniform_real_distribution normal_distribution nano micro milli ratio
     duration time_point""".split()
 )

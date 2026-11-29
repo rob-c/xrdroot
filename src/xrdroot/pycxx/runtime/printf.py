@@ -18,9 +18,26 @@ from ...cppstd.printf import _unsigned as _unsigned
 from ...cppstd.printf import _value as _value
 from ...cppstd.printf import cformat as cformat
 from ...cppstd.printf import fprintf as fprintf
+from ...cppstd.printf import memory_compare as memory_compare
+from ...cppstd.printf import memory_copied as memory_copied
+from ...cppstd.printf import memory_set as memory_set
 from ...cppstd.printf import printf as printf
 from ...cppstd.printf import putchar as putchar
 from ...cppstd.printf import puts as puts
+from ...cppstd.printf import snprintf_text as snprintf_text
 from ...cppstd.printf import sprintf as sprintf
+from ...cppstd.printf import text_stored as text_stored
 
-__all__ = ["cformat", "printf", "sprintf", "fprintf", "puts", "putchar"]
+__all__ = [
+    "cformat",
+    "printf",
+    "sprintf",
+    "fprintf",
+    "puts",
+    "putchar",
+    "snprintf_text",
+    "text_stored",
+    "memory_compare",
+    "memory_copied",
+    "memory_set",
+]

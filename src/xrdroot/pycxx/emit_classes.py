@@ -278,7 +278,9 @@ class ClassEmitter(FunctionEmitter):
                 value = self.field_value(var, None)
                 own = python_name(var.name)
                 if aggregate:
-                    value = f"{value} if {own} is None else {own}"
+                    # C++ converts what a braced initialiser hands a member: ``Point{1, 2}``
+                    # holds two doubles, not two numbers that print as ``int``s.
+                    value = f"{value} if {own} is None else {_as_member(var.ctype.value(), own)}"
                 self.out.line(f"self.{member_name(var.name)} = {value}", var.where)
 
     def initialise(self, info: ClassInfo, func: Function) -> None:
@@ -426,6 +428,39 @@ def _method_symbols(klass: ClassInfo) -> list[Symbol]:
         kind, py = ("static", f"{klass.name}.{name}") if static else ("method", name)
         found.append(Symbol(name, kind, py, owner=klass.name))
     return found
+
+
+#: The runtime's converter for each member type an aggregate can be given: the number
+#: converted and wrapped as the member's own width, and text made a string.
+MEMBER_CONVERTERS = {
+    "double": "float",
+    "long double": "float",
+    "float": "f32",
+    "bool": "bool",
+    "char": "i8",
+    "signed char": "i8",
+    "unsigned char": "u8",
+    "short": "i16",
+    "unsigned short": "u16",
+    "unsigned int": "u32",
+    "unsigned": "u32",
+    "long": "i64",
+    "unsigned long": "u64",
+    "long long": "i64",
+    "unsigned long long": "u64",
+    "std::string": "cstr",
+    "string": "cstr",
+}
+
+
+def _as_member(ctype: CType, text: str) -> str:
+    """``text`` as the value a member of ``ctype`` holds - what C++ converts a braced
+    initialiser into - or ``text`` itself where no conversion is needed (a ``int`` member
+    keeps a number, an object member the object)."""
+    converter = MEMBER_CONVERTERS.get(ctype.name) if not (ctype.pointer or ctype.dims) else None
+    if converter is None:
+        converter = "i32" if ctype.scalar else None
+    return text if converter is None else f"{converter}({text})"
 
 
 def _constant(value: Expr) -> int | None:
