@@ -12,6 +12,7 @@ pads only the next value, ``std::setfill``, ``std::left``/``right``,
 
 from __future__ import annotations
 
+import builtins
 import sys
 from typing import Any, TextIO
 
@@ -328,3 +329,162 @@ class ofstream(ostream):
 cout = ostream(None, "stdout")
 cerr = ostream(None, "stderr")
 clog = ostream(None, "stderr")
+
+
+#: ``std::ends``: the NUL that ends a C string in a buffer, written where ``endl`` ends a line.
+ends = Manipulator("ends", _pending="\0")
+#: ``std::hexfloat``: a floating-point value written as C++'s hexadecimal form.
+hexfloat = Manipulator("hexfloat", floatfield="hex")
+
+
+class ws_type(Manipulator):
+    """``std::ws``: the stream's whitespace skipped, and nothing written at all."""
+
+    def apply(self, stream: Any) -> None:
+        skip = getattr(stream, "skip_whitespace", None)
+        if skip is not None:
+            skip()
+
+
+#: ``std::ws`` itself: applied to a stream, it skips what is blank.
+ws = ws_type("ws")
+
+
+class quoted_type(Manipulator):
+    """``std::quoted(text)``: ``text`` written with its quotes and every quote escaped."""
+
+    def __init__(self, text: Any = "", *rest: Any) -> None:
+        super().__init__("quoted")
+        self.text = str(text)
+        self.delimiter = chr(rest[0]) if rest and isinstance(rest[0], int) else '"'
+
+    def __format__(self, spec: str) -> str:
+        """``<< std::quoted(s)`` prints the text in quotes, each delimiter escaped."""
+        escape = "\\" + self.delimiter
+        return f"{self.delimiter}{self.text.replace(self.delimiter, escape)}{self.delimiter}"
+
+    def __str__(self) -> str:
+        return format(self, "")
+
+
+def quoted(text: Any = "", *rest: Any) -> quoted_type:
+    """``std::quoted(s[, delim[, escape]])``: the text in quotes, its delimiter escaped."""
+    return quoted_type(text, *rest)
+
+
+class streambuf:
+    """``std::streambuf``: the text a stream reads from or writes into, as one string."""
+
+    def __init__(self, text: Any = "") -> None:
+        self._text = str(text)
+
+    def str(self) -> str:
+        return self._text
+
+    def sputn(self, text: Any, count: Any = None) -> int:
+        """``sputn(s, n)``: ``n`` characters written, and ``n`` back."""
+        written = str(text)[: int(count)] if count is not None else str(text)
+        self._text += written
+        return len(written)
+
+    def sgetn(self, count: Any) -> builtins.str:
+        """``sgetn(s, n)``: the next ``n`` characters, taken out of the buffer."""
+        taken, self._text = self._text[: int(count)], self._text[int(count) :]
+        return taken
+
+
+#: ``std::streampos`` and ``std::streamsize``: a position and a count of characters.
+streampos = int
+streamsize = int
+
+
+class istreambuf_iterator:
+    """``std::istreambuf_iterator<char>``: a stream's remaining text, read once.
+
+    ``std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>())``
+    is the rest of the stream and the translator writes that as ``stream_rest(f)``; the
+    name is here for a program that keeps one, and the two iterators a string is built
+    from make the text of what the first one reads.
+    """
+
+    def __init__(self, source: Any = None) -> None:
+        self._rest = "" if source is None else _stream_text(source)
+
+    def __str__(self) -> str:
+        return self._rest
+
+    def __eq__(self, other: object) -> bool:
+        """Two end iterators are equal, which is how C++ stops a copy of a stream."""
+        return isinstance(other, istreambuf_iterator) and other._rest == self._rest
+
+
+def _stream_text(source: Any) -> str:
+    """What a stream or a buffer still holds, as text."""
+    rest: Any = getattr(source, "str", None)
+    return str(rest()) if rest is not None else str(source)
+
+
+class _OpenMode2:
+    """``std::ios_base``: the open modes ``std::ios`` has, and the three seek directions.
+
+    ``std::ios_base::out`` is ``std::ios::out`` - the same word - and ``beg``/``cur``/``end``
+    are what a ``seekg`` moves from, which is what ``std::ios`` also answers here.
+    """
+
+    def __getattr__(self, name: str) -> Any:
+        if name in ("beg", "cur", "end"):
+            return name
+        return getattr(ios, name)
+
+
+#: ``std::ios_base`` itself, read off for its modes and its seek directions.
+ios_base = _OpenMode2()
+
+
+class iostream(ostream):
+    """``std::iostream``: a stream that both reads and writes - a file's, opened both ways."""
+
+
+class fstream(ostream):
+    """``std::fstream(path, mode)``: a file opened for reading and writing."""
+
+
+#: ``std::cin``: standard input, read with ``>>``; the text arrives on first use.
+class _StandardInput:
+    """``std::cin``: what standard input holds, read with ``>>`` as C++'s does."""
+
+    def __init__(self) -> None:
+        self._reader: Any = None
+
+    def _stream(self) -> Any:
+        if self._reader is None:
+            import sys
+
+            from .istreams import istream
+
+            try:
+                text = "" if sys.stdin.isatty() else sys.stdin.read()
+            except (OSError, ValueError):  # no stdin to read - a captured or closed one
+                text = ""
+            self._reader = istream(text)
+        return self._reader
+
+    def __rshift__(self, target: Any) -> Any:
+        """``cin >> x``: the next value read into ``x``, which a statement stores itself."""
+        return self._stream()
+
+    def getline(self, delimiter: str = "\n") -> str:
+        reader = self._stream()
+        return reader.getline(delimiter) if hasattr(reader, "getline") else ""
+
+    def eof(self) -> bool:
+        return bool(getattr(self._stream(), "_failed", False))
+
+    def good(self) -> bool:
+        return not self.eof()
+
+    def __bool__(self) -> bool:
+        return self.good()
+
+
+cin = _StandardInput()

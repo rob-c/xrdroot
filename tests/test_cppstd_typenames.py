@@ -158,6 +158,19 @@ def test_the_normalised_name_is_asked_for_and_handed_back() -> None:
     assert ROOT.TClassEdit.GetNormalizedName(held, "vector<Data<int const> >") == (
         "vector<Data<const int> >")
     assert str(held) == "vector<Data<const int> >"
+    #: A ``TString`` is the other thing ROOT writes a name through - its ``assign``.
+    into = ROOT.TString("")
+    assert ROOT.TClassEdit.GetNormalizedName(into, "int const") == "const int"
+    assert into.Data() == "const int"
+    #: and a translated local, whose value is a cell.
+    from xrdroot.cppstd.cells import Cell
+
+    local = Cell("")
+    assert ROOT.TClassEdit.GetNormalizedName(local, "int const") == "const int"
+    assert local.value == "const int"
+    #: something that is neither a cell nor a string is handed the name, and nothing is written
+    assert ROOT.TClassEdit.GetNormalizedName(object(), "int const") == "const int"
+
     assert ROOT.TClassEdit.GetNormalizedName("int const") == "const int"
 
 
