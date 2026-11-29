@@ -2200,6 +2200,61 @@ def _whole_container(name: str, source: Source) -> Column | None:
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
 
 
+def _key_container(name: str) -> Callable[[Buffer], Any] | None:
+    """One whole standard container, as a key holds it: its length and then each item.
+
+    ``WriteObject`` of a ``std::vector<int>`` puts ``[u32 count]`` and then the items in the key
+    - no byte count and no version, which an *entry* of a branch of the same container carries -
+    and the key's class is the container's own name, ``vector<int>``. The items are in the
+    container's own order: a ``std::set``'s sorted, a ``std::map``'s a key and then its value.
+
+    ``None`` for a name that is no standard container, and for one whose items this reader cannot
+    read - a container of a class, which ROOT itself refuses to write without a dictionary of the
+    collection - which the caller then refuses as the class it is.
+    """
+    from .cppstd import containers
+
+    found = containers.class_for(name)
+    if found is None:
+        return None
+    listed = _kinds_of(found)
+    steps = [_key_item(one) for one in listed]
+    if any(step is None for step in steps):
+        return None
+    reads = [step for step in steps if step is not None]
+
+    def read(buf: Buffer) -> Any:
+        count = buf.u32()
+        if len(reads) == 1:
+            return found([reads[0](buf) for _ in range(count)])
+        return found([tuple(step(buf) for step in reads) for _ in range(count)])
+
+    return read
+
+
+def _kinds_of(found: type) -> tuple[Any, ...]:
+    """What one item of a container class is: a map's key and its value, a set's or a sequence's
+    one kind, and a sequence of numbers its dtype."""
+    pairs = getattr(found, "kinds", None)
+    if pairs is not None:
+        return tuple(pairs)
+    one = getattr(found, "element", None) or getattr(found, "kind", None)
+    one = one or getattr(found, "dtype", None)
+    return (one,)
+
+
+def _key_item(kind: Any) -> Callable[[Buffer], Any] | None:
+    """How one item of a container key reads: a number, or a string's length and its bytes."""
+    from .cppstd.containers import string as text
+
+    if kind is text:
+        return lambda buf: buf.take(buf.u8()).decode("utf-8", "surrogateescape")
+    if isinstance(kind, np.dtype):
+        outer = kind.newbyteorder(">")
+        return lambda buf: np.frombuffer(buf.take(kind.itemsize), dtype=outer)[0].item()
+    return None
+
+
 def whole_object(name: str, source: Source) -> Values | Refused:
     """One object standing on its own, the way a key in a file holds one.
 
@@ -2216,6 +2271,9 @@ def whole_object(name: str, source: Source) -> Values | Refused:
     if name in LISTS + OBJECT_ARRAYS + CLONES:
         # A collection streams itself, so the file describing it would not help.
         return Values("list", _embedded(name, source, ()))
+    held = _key_container(name)
+    if held is not None:
+        return Values("list", held)
     try:
         by_hand = _by_hand(name, source, ())
         if by_hand is not None:

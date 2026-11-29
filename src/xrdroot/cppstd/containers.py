@@ -261,6 +261,23 @@ def _array_type(arguments: list[str]) -> Any:
     return _arrayed(element_type(arguments[0]))
 
 
+def class_for(typename: str) -> type | None:
+    """The class a C++ container's name is - ``vector<int>``, ``map<string,int>`` - or ``None``
+    for a name the stand-ins have no container for.
+
+    A file names a collection it holds as its own class, so a reader given a key called
+    ``vector<int>`` has to make the very class a macro's ``std::vector<int>`` is, which is what
+    :data:`TEMPLATES` builds. A name of another shape - a ROOT class, a class a macro declared -
+    is no container here, and ``None`` lets the caller refuse it in its own words.
+    """
+    text = "".join(typename.split()).replace("std::", "")
+    try:
+        found = _templated(text)
+    except TypeError:
+        return None
+    return found if isinstance(found, type) else None
+
+
 def element_type(given: Any) -> Any:
     """What an element type is: a NumPy dtype for a number, or a class for anything else.
 

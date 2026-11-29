@@ -63,6 +63,8 @@ The layouts it writes trees with were harvested the same way — from
 | `object_branches.C` | not a ROOT file: the macro ROOT ran to write `object-branches-6.40.root` |
 | `vector-of-class-6.40.root` | a `std::vector` of a class a macro declares, both ways ROOT writes one - split, as a count leaf and a leaf per member, and whole, as one leaf of the container's own type whose entries hold every member's values across all the items; made by ROOT 6.40.04 from `vector_of_class.C`, and the donor of the member-wise container layout a file describes only the item class for |
 | `vector_of_class.C` | not a ROOT file: the macro ROOT ran to write `vector-of-class-6.40.root` |
+| `collection-keys-6.40.root` | seven standard containers written as a file's **keys** - a `vector<double>`, a `vector<int>`, an empty `vector<int>`, a `list<int>`, a `deque<int>`, a `set<int>` and a `map<string,int>` - whose payload is a count and then the items with no byte count or version; made by ROOT 6.40.04 from `collection_keys.C` |
+| `collection_keys.C` | not a ROOT file: the macro ROOT ran to write `collection-keys-6.40.root` |
 | `vector_of_class.h` | not a ROOT file: the class that macro writes, and the `#pragma link` lines `rootcling` needs before ROOT can branch a container of one |
 | `hf-example-6.40.root` | HistFactory's example input, made by ROOT 6.40.04's `makeExample.C`: `data`, `signal`, two backgrounds and a relative statistical error histogram, two bins each |
 | `hf-measurement-6.40.root` | the `channel1` output file ROOT 6.40.04's `hf001_example.C` writes from it: the `meas` key - a `RooStats::HistFactory::Measurement` streamed with its nested classes, the donor of the measurement writer's bytes and checksums - beside the channel's histograms and the workspace |
