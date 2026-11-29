@@ -77,6 +77,14 @@ class MinuitParameter:
         """``IsLimited()``: whether it has bounds."""
         return self.lower is not None or self.upper is not None
 
+    def has_lower_limit(self) -> bool:
+        """``HasLowerLimit()``: whether a lower bound was given."""
+        return self.lower > -math.inf
+
+    def has_upper_limit(self) -> bool:
+        """``HasUpperLimit()``: whether an upper bound was given."""
+        return self.upper < math.inf
+
     def LowerLimit(self) -> float:
         """``LowerLimit()``: the low end, or ``-inf`` when it is unbounded below."""
         return -math.inf if self.lower is None else self.lower

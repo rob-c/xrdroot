@@ -56,14 +56,15 @@ class FCN:
     def __init__(self, fcn: Any, gradient: Any = None, *rest: Any, **given: Any) -> None:
         self._fcn, self._gradient = fcn, gradient
         self._up = float(given.get("up", UP))
-        self._calls = 0
+        #: Minuit2 counts the calls in a mutable field the caller reads, not a method.
+        self._nfcn = 0
 
     def __call__(self, values: Any) -> float:
         return self.Value(values)
 
     def Value(self, values: Any) -> float:
         """``Value(v)``: the function there, and one more call counted."""
-        self._calls += 1
+        self._nfcn += 1
         return float(self._fcn(list(values)))
 
     def Up(self) -> float:
@@ -77,7 +78,7 @@ class FCN:
         return _gradient(self.Value, list(values))
 
     def NCalls(self) -> int:
-        return self._calls
+        return self._nfcn
 
 
 #: ``FCNGradientBase``: a function that can be asked for its gradient.
@@ -191,8 +192,9 @@ class _Configured:
         self._tolerance = float(tolerance)
 
     def _parameters(self) -> Any:
-        """The parameters the state carries, which is what ``pyminuit2`` takes."""
-        inner = getattr(self._state, "_state", self._state)
+        """The parameters the state - or a minimum's record - carries."""
+        held = getattr(self._state, "state", self._state)
+        inner = getattr(held, "_state", held)
         return getattr(inner, "_parameters", inner)
 
     def _goal(self) -> float:
@@ -219,6 +221,8 @@ class MnMigrad(_Configured):
         minimum = pyminuit2.FunctionMinimum(
             minimum.FVal(), hesse(), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
             minimum.NIterations())
+        # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
+        # ``NCalls`` counts the minimisation alone.
         found = self._done(minimum)
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
         return found
@@ -243,6 +247,8 @@ class MnSimplex(_Configured):
         minimum = pyminuit2.FunctionMinimum(
             minimum.FVal(), hesse(), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
             minimum.NIterations())
+        # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
+        # ``NCalls`` counts the minimisation alone.
         found = self._done(minimum)
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
         return found
@@ -419,6 +425,11 @@ class MnUserParameterState:
         """``release(i)``: let parameter ``i`` move again."""
         self._parameters.Release(self._name(index))
 
+    def set_limits(self, index: Any, low: Any, high: Any) -> None:
+        """``set_limits(i, low, high)``: a parameter's bounds, by number or by name."""
+        name = index if isinstance(index, str) else self._name(index)
+        self._parameters.SetLimits(str(name), float(low), float(high))
+
     def _name(self, index: Any) -> str:
         return str([entry.name for entry in self._parameters.Params()][int(index)])
 
@@ -432,11 +443,24 @@ class MnUserParameterState:
 
     @property
     def has_covariance(self) -> bool:
-        return self._covariance is not None
+        return bool(self._covariance)
 
     @property
-    def covariance(self) -> _CovarianceView | None:
-        return None if self._covariance is None else _CovarianceView(self._covariance)
+    def covariance(self) -> _CovarianceView:
+        """``covariance``: always a view - empty, ``nrow`` 0, before any Hessian has run."""
+        return _CovarianceView(self._covariance or [])
+
+    def __getitem__(self, index: Any) -> Any:
+        """``state[i]``: Minuit2's state is a sequence of its parameters."""
+        if isinstance(index, slice):
+            return self._parameters.Params()[index]
+        return self._parameters.Params()[int(index)]
+
+    def __iter__(self) -> Any:
+        return iter(self._parameters.Params())
+
+    def __len__(self) -> int:
+        return len(self._parameters.Params())
 
     def Params(self) -> list[Any]:
         return self._parameters.Params()
