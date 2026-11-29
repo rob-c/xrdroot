@@ -765,7 +765,7 @@ class MnSimplex(MnMigrad):
         scored.sort(key=lambda pair: pair[0])
         return scored
 
-    def _start(self, values: list[float]) -> list[list[float]]:
+    def _first_simplex(self, values: list[float]) -> list[list[float]]:
         """The first simplex: each corner one parameter error along one axis.
 
         Minuit's simplex is as wide as the step the user gave each parameter. A fixed offset is
@@ -778,7 +778,7 @@ class MnSimplex(MnMigrad):
 
     def __call__(self) -> FunctionMinimum:
         values = self._parameters.values()
-        scored = self._scored(self._problem, self._start(values))
+        scored = self._scored(self._problem, self._first_simplex(values))
         stop = max(1e-8, float(self._tolerance))
         steps = 0
         while steps < MAX_STEPS and self._spread(scored) >= stop:

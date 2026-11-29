@@ -276,10 +276,10 @@ class Minuit:
         self._found = found
         self._fmin = _Flags(found)
         state = getattr(found, "state", None)
-        if getattr(state, "_parameters", None) is not None:
-            self._values = [float(state._parameters.Value(name)) for name in self._names]
-            self._errors = [float(state._parameters.Params()[at].error)
-                            for at in range(len(self._names))]  # fmt: skip
+        held = getattr(state, "_parameters", None)
+        if held is not None:
+            self._values = [float(held.Value(name)) for name in self._names]
+            self._errors = [float(held.Params()[at].error) for at in range(len(self._names))]
         self._covariance = _covariance_of(state)
         self._ncalls = int(getattr(found, "ncalls", self._ncalls))
 
@@ -294,6 +294,8 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
         return None
     held = state.Covariance() if hasattr(state, "Covariance") else getattr(
         state, "covariance", None)  # fmt: skip
+    if held is None:
+        return None
     size = int(held.Nrow()) if hasattr(held, "Nrow") else int(getattr(held, "nrow", 0))
     if not size:
         return None

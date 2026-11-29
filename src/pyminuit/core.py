@@ -16,6 +16,7 @@ answer the record a ``MinosError``/``ContoursError`` is made of.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
@@ -59,6 +60,9 @@ class FCN:
         # a caller that passes it positionally would otherwise leave the module default in place.
         last = rest[-1] if rest else None
         self._up = float(given.get("up", last if isinstance(last, (int, float)) else UP))
+        #: A caller whose errordef can change after the wrap - ``SetErrorDef`` - passes the
+        #: source instead, so ``Up()`` reads the value MINOS should be crossing at now.
+        self._up_source = given.get("up_source")
         #: Minuit2 counts the calls in a mutable field the caller reads, not a method.
         self._nfcn = 0
 
@@ -72,7 +76,7 @@ class FCN:
 
     def Up(self) -> float:
         """``Up()``: ``errordef`` - 1 for a chi-square, 0.5 for a likelihood."""
-        return self._up
+        return float(self._up_source()) if self._up_source is not None else self._up
 
     def Gradient(self, values: Any) -> list[float]:
         """``Gradient(v)``: the caller's own gradient, or a central difference of the function."""
@@ -167,7 +171,7 @@ def _positive_definite(covariance: Any) -> bool:
     return all(entry > 0.0 for entry in _cholesky_diagonal(matrix))
 
 
-def _cholesky_diagonal(matrix: list[list[float]]) -> list[float]:
+def _cholesky_diagonal(matrix: list[list[float]]) -> Iterator[float]:
     """The diagonal of the Cholesky factor, or a non-positive entry where it does not exist."""
     size = len(matrix)
     work = [row[:] for row in matrix]

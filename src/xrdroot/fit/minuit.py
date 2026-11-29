@@ -24,7 +24,6 @@ from typing import Any
 
 import numpy as np
 
-from ..errors import UnsupportedFeatureError
 from .result import FitResult
 
 __all__ = ["contour", "core", "iminuit", "minimize", "minuit_messages"]
@@ -40,23 +39,23 @@ MNPRINT = re.compile(r"^W (\S+) (.*)$")
 
 
 def iminuit() -> Any:
-    """The ``iminuit`` module, or a refusal saying how to get it."""
-    try:
-        import iminuit as module
-    except ImportError:
-        raise UnsupportedFeatureError(
-            "this fit needs Minuit, which xrdroot reaches through iminuit, and iminuit is not "
-            "installed: pip install xrdroot[fit]. A fit linear in its parameters - a polN, "
-            "say - is solved without it."
-        ) from None
+    """The minimiser module this fit runs on: :mod:`pyminuit`, xrdroot's own pure-Python Minuit.
+
+    It answers ``iminuit``'s interface - ``Minuit``, ``Minuit.migrad``, ``errordef``... - so the
+    fits below are written once, but nothing is installed for it: ``pyminuit`` ships with
+    xrdroot, and its numbers are pinned to ROOT 6.40's own ``TMinuit`` and Minuit2.
+    """
+    import pyminuit as module
+
     return module
 
 
 def core() -> Any:
-    """Minuit2's own classes - ``MnMigrad``, ``MnMinos``, ``MnUserParameterState`` - as iminuit
-    binds them, for code that drives Minuit2 the way ROOT's ``ROOT::Minuit2`` API does."""
+    """Minuit2's own classes - ``MnMigrad``, ``MnMinos``, ``MnUserParameterState`` - as
+    :mod:`pyminuit.core` binds them, for code that drives Minuit2 the way ROOT's
+    ``ROOT::Minuit2`` API does."""
     iminuit()
-    import iminuit._core as module
+    import pyminuit.core as module
 
     return module
 
@@ -272,7 +271,7 @@ def contour(minuit: Any, ix: int, iy: int, npoints: int) -> list[Any] | None:
     iminuit's ``mncontour`` scales the level by a confidence it is given,
     which ``Contour`` does not, so MnContours is run here as ROOT runs it.
     """
-    from iminuit._core import MnContours
+    from pyminuit.core import MnContours
 
     if not minuit.fmin.is_valid:
         sys.stderr.write("Error in <Minuit2>: Minuit2Minimizer::Contour Invalid function "
