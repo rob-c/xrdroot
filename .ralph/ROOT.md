@@ -7900,3 +7900,74 @@ counting `self`.
 `docs/gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md` - the three ranks,
 where each kind's C++ name comes from, why the comparison is on text rather than on class objects, and
 the measurement.
+
+## Round 187's close
+
+**A standard container standing on its own in a file is a *key*, and both directions are byte for
+byte ROOT's - with the three shapes that are left named, and one regression the round's own
+whole-subtree run caught and turned back.**
+
+`W0-255` read "the writer cannot write an STL container as a file key". The round measured it on the
+6.40 oracle before a line of code, and the shape is **not** the branch's: `WriteObject(&v, "vecint")`
+puts the key `vecint` with an **empty title** and the class `vector<int>`, and the payload is
+`[u32 count]` and then the items - **no byte count and no version word**, which an *entry* of a
+branch of the same container carries (`interp._whole_container`'s `40 00 00 30 | 40 0a | 00 00 |
+<checksum> | <count>`). Seven kinds were measured off the oracle (`tests/data/collection_keys.C`,
+writing `tests/data/collection-keys-6.40.root`): a `vector<double>`, a `vector<int>`, an empty
+`vector<int>`, a `list<int>`, a `deque<int>`, a `set<int>` - written **sorted**, not in the order it
+was filled - and a `map<string,int>`, whose item is a key and then its value, with a `std::string` a
+**one-byte length** and then its characters.
+
+**What landed** (`0c0eaa97`). `cppstd.containers.class_for` answers the class a C++ container name is
+through the `TEMPLATES` table a macro's own `std::vector<int>` is built from; `interp._key_container`
+reads such a key as that very class, `_kinds_of` saying what one item is; and
+`pyroot.core.files._CollectionKey` writes one, with the container's own spelling as the key's class.
+`io` now declares its `cppstd` edge in `pyproject.toml`.
+
+**Measured, both directions.** This kit's key for three ints is
+`00 00 00 03 00 00 00 00 00 00 00 0a 00 00 00 14` at keylen 46 and nbytes 62 - ROOT's own three
+numbers and bytes for the same data - and the 6.40 oracle **reads the file this kit writes**:
+`vecint size=3: 0 10 20`, `ms size=1 one=9`, both keys' titles empty and their classes the
+containers'. This kit reads all seven of ROOT's.
+
+**The regression, and it is the round's most useful hour.** `_CollectionKey` first claimed **any**
+object whose class name resolved to a container - and a class a macro declared that *derives* from one
+(`MyClass : public std::vector<double>`, `wrapper`, `TopLevel`, `ECont`, `AliAODForwardMult`) resolved
+too, so those objects were refused instead of written by their own declaration: **ten PASS lost**
+(`evolution/array/oldArrayObject`, `evolution/pragma_read/testv1`, `evolution/ClassConvWriteNew`,
+`fakeClass/{produceLittleFile,checkLittle,checkLittle0,checkLittle1}`,
+`stdarray/{aclicModelWrite,modelCheckValues}`, `withoutDictionaries/VectorDMWriteWithoutDictionary`).
+Neither the unit tests nor the two targeted subsets saw it; only the whole `roottest/root/io/*` run
+did - `W0-63` again, in the direction that matters. The fix is two lines: the declaration path is
+asked **first**, and `type(obj) is found` rather than `class_for(name) is not None`.
+
+**And a 300 s TIMEOUT that was the round's own arithmetic.** With the ten back, `io/TFile/FlipOver` -
+which writes nineteen 100 MB `std::vector<int>` keys into a 2.1 GB `TMemFile` - hung instead of
+failing: the writer made **one `struct.pack` per item**, 475 million calls. One NumPy conversion per
+numeric container now (`np.asarray(items, dtype=big-endian)`), and the same for the reader's
+`_whole_run`; `FlipOver` is **FAIL in 28 s** again, as at the base. The round's own byte-for-byte test
+also caught the first batched attempt writing the items **little-endian** (`">int32"` is not a dtype
+NumPy 1.26 takes, so the cast had silently fallen back to native order).
+
+**0 harness PASS moved, 0 lost.** `roottest/root/io/*` measured **whole** at the tip - 770 tests,
+`--jobs 4`, 12 m 27 s - is **529 PASS / 118 FAIL / 38 DIFF / 85 UNSUPPORTED / 0 TIMEOUT** against
+round 186's 529 / 123 / 38 / 80 / 0: **0 PASS lost against that run and 0 against
+`tools/rootsuite/baseline.json`**, and the only five moves are FAIL -> UNSUPPORTED - the refusals
+`cpp11Containers/{forwardList,unorderedSet}`, `datamodelevolution/stl/{WriteFile,ReadFile}` and
+`withoutDictionaries/RowWiseNoProxyWarning`, each now a full sentence naming the collection.
+
+**+9 unit tests** (`tests/test_root_collection_keys.py`): ROOT's seven keys read as the containers
+their classes name - the empty one, the sorted set, the map's key-and-value - this kit's `vector<int>`
+and `map<string,int>` keys matched **byte for byte** against the oracle's, and the class-item refusal
+with its sentence.
+
+**A doc, for the next reader**:
+`docs/gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md` - the key's bytes
+against a branch entry's, the seven measured containers in one table, and the mermaid of the two
+paths.
+
+**Gate, every exit status read.** part 1 **14 953 passed, 0 failed** (213.96 s at a load average of
+10-18, 99.78 % by design); part 2 44 passed and `coverage report` **`TOTAL 128755 0 32330 0 100%`**;
+`ruff` exit 0; `mypy` 1 070 files; maintainability **34 784 functions in 1 897 files pass**; components
+12 803 imports and 0 undeclared; `mkdocs --strict` exit 0 with the new page in the nav. The gate named
+two uncovered statements in the key reader's refusal arm and one test now reaches them.

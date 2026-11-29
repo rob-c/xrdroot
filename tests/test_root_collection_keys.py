@@ -25,6 +25,7 @@ import pathlib
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.file import open_root
 from xrdroot.interp import Refused, whole_object
 
@@ -106,3 +107,39 @@ def test_a_container_of_a_class_is_no_key_this_reader_decodes(keys):
 
     assert isinstance(refused, Refused)
     assert "streamer information does not describe its layout" in refused.reason
+
+
+def test_a_container_whose_items_are_no_numbers_is_refused_by_name_when_it_is_written(tmp_path):
+    """ROOT writes such a collection with its own dictionary and each item's streamer, so the
+    key's bytes are not a count and the items: the writer says which collection it cannot write
+    rather than asking it for a title it has not got."""
+    held = ROOT.std.vector("TNamed")()
+    held.push_back(ROOT.TNamed("one", "a name"))
+    handle = ROOT.TFile(str(tmp_path / "named.root"), "RECREATE")
+
+    with pytest.raises(UnsupportedFeatureError, match="holds a vector<TNamed>, whose items are"):
+        handle.WriteObject(held, "names")
+    handle.Close()
+
+
+def test_a_string_item_is_read_one_at_a_time_and_a_count_past_the_bytes_is_refused():
+    """Two arms of the key's reader that no file reaches: a string item has no fixed width, so it
+    is read one at a time, and a count larger than the bytes left is a refusal rather than a loop
+    over a number the bytes never held."""
+    from xrdroot.buffer import Buffer
+    from xrdroot.cppstd.containers import string
+    from xrdroot.errors import FormatError
+    from xrdroot.interp import _key_container, _whole_run
+
+    held = _key_container("vector<string>")
+    assert held is not None
+    assert list(held(Buffer(b"\x00\x00\x00\x02\x01a\x02bc"))) == ["a", "bc"]
+
+    mine = Buffer(b"\x00\x00\x00\x05\x00\x00\x00\x01")
+    assert mine.u32() == 5
+    with pytest.raises(FormatError, match="which do not fit in the"):
+        _whole_run(mine, 5, __import__("numpy").dtype("int32"), lambda buf: buf.i32())
+
+    # A string item is no fixed width, so it takes the one-at-a-time path and asks for no bytes.
+    one = Buffer(b"\x02ab")
+    assert _whole_run(one, 1, string, lambda buf: buf.take(buf.u8()).decode()) == ["ab"]

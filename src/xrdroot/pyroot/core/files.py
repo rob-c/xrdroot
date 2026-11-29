@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as _np
+
 from ...compression import spelled
 from ...cppstd.containers import std
 from ...errors import ROOTError
@@ -376,16 +378,16 @@ class TDirectoryFile(TDirectory):
         own = getattr(obj, "_write_into", None)
         if own is not None:
             return int(own(self, called))
-        held = _CollectionKey.of(obj, called)
-        if held is not None:  # a standard container, whose own class is the key's
-            writer.write(called, held)
-            self._note_key(called, held.title, held.classname)
-            return 1
         declared = payload_of(obj)
         if declared is not None:  # an object of a class C++ declared, by its declaration
             writer.write(called, declared, title=declared.title)
             key = self._note_key(called, declared.title, declared.classname)
             key._key = _Written(declared)
+            return 1
+        held = _CollectionKey.of(obj, called)
+        if held is not None:  # a standard container, whose own class is the key's
+            writer.write(called, held)
+            self._note_key(called, held.title, held.classname)
             return 1
         made = recorded(obj, writer)
         writer.write(called, made, title=obj.GetTitle())
@@ -1062,7 +1064,9 @@ class _CollectionKey:
 
         spelled = str(getattr(type(obj), "__cpp_name__", ""))
         found = containers.class_for(spelled)
-        if found is None:
+        if found is None or type(obj) is not found:
+            # A class a macro declared that *derives* from a container is that class, whose own
+            # members the declaration path above writes - not the container.
             return None
         listed = _kinds_of(found)
         if any(_number(one) is None for one in listed):
@@ -1072,19 +1076,31 @@ class _CollectionKey:
                 f"collection and a streamer of each item, which this writer does not build: "
                 f"write the items into a branch of their own, or write the numbers they hold"
             )
-        return _CollectionKey(spelled, [tuple(one) if len(listed) > 1 else one for one in obj])
+        from typing import cast
+
+        return _CollectionKey(
+            spelled,
+            [tuple(one) if len(listed) > 1 else one for one in cast("Any", obj)],
+        )
 
     def root_payload(
         self, keylen: int
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
         """The key's bytes, the ROOT classes it reaches - none - and their descriptions."""
         kinds = _kinds_of(_class_of(self.classname))
-        body = b"".join(
-            b"".join(_item(one, value) for one, value in zip(kinds, item, strict=False))
-            if isinstance(item, tuple)
-            else _item(kinds[0], item)
-            for item in self.items
-        )
+        code = _number(kinds[0]) if len(kinds) == 1 else None
+        if code is not None and code != "s":
+            # One array for the whole run: a `std::vector<int>` of twenty-five million is one
+            # conversion, not twenty-five million `struct.pack`s - `io/TFile/FlipOver` writes
+            # nineteen of those into one file.
+            body = _np.asarray(self.items, dtype=_BIG_ENDIAN[code]).tobytes()
+        else:
+            body = b"".join(
+                b"".join(_item(one, value) for one, value in zip(kinds, item, strict=False))
+                if isinstance(item, tuple)
+                else _item(kinds[0], item)
+                for item in self.items
+            )
         return struct.pack(">I", len(self.items)) + body, (), {}
 
 
@@ -1116,6 +1132,18 @@ def _kinds_of(found: type) -> tuple[Any, ...]:
     return (one,)
 
 
+#: The dtype a numeric container's items go to the file as, one per ``struct`` code - big-endian,
+#: which is how ROOT writes every number into a file.
+_BIG_ENDIAN: dict[str, Any] = {
+    code: _np.dtype(name).newbyteorder(">")
+    for name, code in (
+        ("int8", "b"), ("int16", "h"), ("int32", "i"), ("int64", "q"),
+        ("uint8", "B"), ("uint16", "H"), ("uint32", "I"), ("uint64", "Q"),
+        ("float32", "f"), ("float64", "d"), ("bool", "?"),
+    )
+}  # fmt: skip
+
+
 def _number(kind: Any) -> str | None:
     """The ``struct`` code one item of a container of ``kind`` is, or ``None`` for a kind no item
     of a key can be - a class, which ROOT needs a dictionary of the whole collection to write."""
@@ -1145,7 +1173,8 @@ def _own_classes(obj: Any) -> bool:
     container, which a key names as its own class (``vector<int>``) and which is that class."""
     from ...cppstd.containers import class_for
 
-    return _engine_own(obj) or class_for(str(getattr(type(obj), "__cpp_name__", ""))) is not None
+    held = class_for(str(getattr(type(obj), "__cpp_name__", "")))
+    return _engine_own(obj) or (held is not None and type(obj) is held)
 
 
 def _engine_own(obj: Any) -> bool:

@@ -2226,7 +2226,7 @@ def _key_container(name: str) -> Callable[[Buffer], Any] | None:
     def read(buf: Buffer) -> Any:
         count = buf.u32()
         if len(reads) == 1:
-            return found([reads[0](buf) for _ in range(count)])
+            return found(_whole_run(buf, count, listed[0], reads[0]))
         return found([tuple(step(buf) for step in reads) for _ in range(count)])
 
     return read
@@ -2241,6 +2241,25 @@ def _kinds_of(found: type) -> tuple[Any, ...]:
     one = getattr(found, "element", None) or getattr(found, "kind", None)
     one = one or getattr(found, "dtype", None)
     return (one,)
+
+
+def _whole_run(
+    buf: Buffer, count: int, kind: Any, one: Callable[[Buffer], Any]
+) -> list[Any]:
+    """``count`` items of a key, read as one block when they are numbers.
+
+    A ``std::vector<int>`` of twenty-five million - what ``io/TFile/FlipOver`` writes nineteen of -
+    is one array and not twenty-five million calls, and the count says how many there are.
+    """
+    if not isinstance(kind, np.dtype):
+        return [one(buf) for _ in range(count)]
+    size = kind.itemsize
+    if count * size > buf.remaining:
+        raise FormatError(
+            f"a container says it holds {count} values of {size} bytes, which do not fit in the "
+            f"{buf.remaining} bytes left"
+        )
+    return [value.item() for value in np.frombuffer(buf.take(count * size), kind.newbyteorder(">"))]
 
 
 def _key_item(kind: Any) -> Callable[[Buffer], Any] | None:
