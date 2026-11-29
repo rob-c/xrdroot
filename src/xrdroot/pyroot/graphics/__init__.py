@@ -45,7 +45,7 @@ from .shapes import (
     TWbox,
 )
 from .style import TStyle, get_style, gStyle, set_style
-from .text import TAnnotation, TGaxis, TLatex, TMathText, TText
+from .text import TAnnotation, TGaxis, TLatex, TMathText, TPaletteAxis, TText
 from .virtualx import TVirtualX, gVirtualX
 
 __all__ = [
@@ -59,7 +59,7 @@ __all__ = [
     "TGraphTime", "TText", "TLatex", "TAnnotation", "TMathText", "TPave", "TPaveText", "TPavesText",
     "TPaveLabel", "TPaveStats",
     "TDiamond", "TCurlyLine", "TCurlyArc",
-    "TLegend", "TLegendEntry", "TGaxis",
+    "TLegend", "TLegendEntry", "TGaxis", "TPaletteAxis",
     # shapes
     "TLine", "TArrow", "TBox", "TWbox", "TEllipse", "TArc", "TCrown", "TMarker",
     "TPolyLine", "TPolyMarker", "TPie", "TPieSlice",
