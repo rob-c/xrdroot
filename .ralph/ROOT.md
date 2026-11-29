@@ -2173,6 +2173,20 @@ For the round's work, the evidence is, in this order:
   The first reports ~99.73% by design (the ignored files' code is not covered yet) and the second
   reaches 100%. Then `ruff check src tests tools`, `mypy`, `python tools/maintainability.py check`,
   `python tools/components.py check`, `mkdocs build --strict`.
+- Round 188's result of them, at `ac3c4259` (the tip this round pushed): **`TOTAL 128836 0 32344 0
+  100%`** - 14 960 passed then 44 passed - at a load average of 13-20; ruff clean, mypy 1 070 files,
+  maintainability 34 875 functions in 1 902 files, components 1 070 modules / 12 806 imports / 0
+  undeclared, `mkdocs --strict` built. The seven outputs are under
+  `~/.cache/xrdroot-runs/ralph-round-202611291509/final/` (`part1.log`, `part2.log`, `coverage.log`,
+  `ruff.log`, `mypy.log`, `maint.log`, `comp.log`, `mkdocs.log`, and `exits.txt` with every status) -
+  written **outside** the worktree, because round 188's first gate logs went with the worktree it
+  removed and could not be shown afterwards. Re-run them with
+  `~/.cache/xrdroot-runs/ralph-round-202611291509/final.sh`.
+- The same commands re-run **after rebasing that line onto `3ed16c25`** read `TOTAL 130182 7 32612 0
+  99%` - part 1 15 054 passed and **0 failed**, part 2 44 passed - with all seven misses in **another
+  session's** `dacb9c93` ("feat: GenVector and SMatrix answer every class ROOT's dictionary lists"):
+  `src/xrdroot/pyroot/core/genvector.py:248,252-253,257-259` and `rotations.py:1079`. Round 188's own
+  tree is the 100 % one above; whoever takes the maths survey next needs those six plus one.
 - Round 51's result of them, at `4227df45`: **`TOTAL 119561 0 29992 0 100%`** - 12 983 passed then 44 passed - at a
   load average of 19-26; ruff clean, mypy 1020 files, maintainability 31 217 functions, components 1019 modules /
   0 undeclared. `/tmp/r51/gate1.log` is the first command's output.
