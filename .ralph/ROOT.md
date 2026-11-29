@@ -8312,3 +8312,14 @@ cd /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/main && PYTHONPAT
   --root /Users/rcurrie/src/.xrdroot-scratch/rootsrc --kind gtest --jobs 3 --timeout-known 90 \
   --xrdroot-src $PWD/src --out /tmp/gtest191
 ```
+
+### Round 191's CI, and whose red it is
+
+Run `46295092715` on `823c1f6a` **completed `cancelled`**, not failed: the annotation is
+`Canceling since a higher priority waiting request for CI-refs/heads/main exists`, because another
+session pushed `5eb9cb15` to `main` while the five `pytest` steps were still running (the same
+concurrency group that cancelled round 187's and 189's runs). Everything before those steps was
+green on all five `test` jobs - `component contract`, `fresh component imports`, `pure C++ component
+tests`, `C++ translator component tests`, `core component tests`, `histogram component tests` - and
+`lint`, `docs` and `distribution` completed `success`. The local gate on the same commit is the
+evidence for the rest: part 1 15 179 passed and 0 failed, part 2 `TOTAL 131539 0 32804 0 100%`.
