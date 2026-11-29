@@ -25,13 +25,13 @@ from .cxx import SEQUENCES, Mapping, Pair, Prim, Seq, Str, parse, py_name
 from .errors import FormatError, UnsupportedFeatureError
 from .plugins import lookup, lookup_loaded
 from .rootarrays import ARRAYS as ARRAYS
-from .streamers import read_layouts, reconcile
+from .streamers import Member, read_layouts, reconcile
 from .winfo import INFOS
 
 if TYPE_CHECKING:
     from .file import Source
     from .objects import BranchRecord, LeafRecord
-    from .streamers import Described, Member
+    from .streamers import Described
     from .tree import Basket
 
 __all__ = ["Column", "Flat", "Rows", "Values", "Members", "Refused", "build", "whole_object"]
@@ -2153,6 +2153,9 @@ def _whole(name: str, source: Source, streamed: bool = False, named: bool = Fals
     special = _special_whole(name, source, named)
     if special is not None:
         return special
+    container = _whole_container(name, source)
+    if container is not None:
+        return container
     if _description(source, name) is None:
         return Refused(
             f"{name or 'an unnamed type'}, which is a C++ type this reader does not "
@@ -2168,6 +2171,33 @@ def _whole(name: str, source: Source, streamed: bool = False, named: bool = Fals
     if named:
         read = _named(name, read)
     return Values("dict", read)
+
+
+def _whole_container(name: str, source: Source) -> Column | None:
+    """An entry that is one container, rather than one object of a class.
+
+    ``TTree::Branch("v", &v)`` writes a ``std::vector`` unsplit as the
+    container itself: its byte count, its version and how many it holds, then
+    what it holds. Nothing in the file says the container is a class, and
+    nothing describes it as one - a file describes the class the items are
+    of - so :func:`_whole`'s member walk has nothing to walk, and the items are
+    read by the member-wise columns :func:`_container_step` already lays out
+    for a member of that type.
+
+    ``None`` for a name that is no container of one class, which is what says
+    the entry is an object of a class after all, and for one whose items this
+    reader cannot read - a class the file does not describe, or an array of
+    pointers to containers - which the caller refuses by name.
+    """
+    if _class_held(name) is None:
+        return None
+    try:
+        step = _container_step(Member("", "", STL, name, 0), source, ())
+    except _Unreadable:
+        return None
+    # A container of one class is one of the shapes `_container_step` lays out - it answers
+    # `None` only for a member that is no container at all, which this name has just said it is.
+    return Values("list", lambda buf: cast(Step, step)(buf, {}))
 
 
 def whole_object(name: str, source: Source) -> Values | Refused:
