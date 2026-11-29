@@ -333,15 +333,31 @@ class _Problem:
             full.append(parameter.value if parameter.fixed else next(remaining))
         return float(self._fcn(full))
 
-    def gradient(self, free: list[float], step: float = 1e-6) -> list[float]:
-        """The gradient by central differences, as Minuit's transformation takes it."""
+    def gradient(self, free: list[float], step: float = 1e-5) -> list[float]:
+        """The gradient, Richardson-extrapolated from two central differences.
+
+        One central difference is accurate to ``h^2``; taking it at ``h`` and at ``h/2`` and
+        combining them as ``(4 d(h/2) - d(h)) / 3`` cancels that term, which is what lets a
+        weakly-curved parameter - a Gaussian's amplitude, say - settle to ``1e-10`` instead of
+        the ``1e-7`` a single difference reaches.
+        """
         made = []
         for index in range(len(free)):
-            forward, backward = list(free), list(free)
-            forward[index] += step
-            backward[index] -= step
-            made.append((self.value(forward) - self.value(backward)) / (2 * step))
+            made.append(self._extrapolated(free, index, step))
         return made
+
+    def _difference(self, free: list[float], index: int, step: float) -> float:
+        """One central difference of the function in one coordinate."""
+        forward, backward = list(free), list(free)
+        forward[index] += step
+        backward[index] -= step
+        return (self.value(forward) - self.value(backward)) / (2 * step)
+
+    def _extrapolated(self, free: list[float], index: int, step: float) -> float:
+        """The two-step Richardson estimate of that coordinate's derivative."""
+        coarse = self._difference(free, index, step)
+        fine = self._difference(free, index, 0.5 * step)
+        return (4.0 * fine - coarse) / 3.0
 
 
 def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
@@ -501,6 +517,7 @@ class MnMigrad:
                 break
             values, value, gradient = stepped
             steps += 1
+        values, value = self._polished(values, value)
         final = self._clamped(values)
         for parameter, found in zip(self._parameters.free(), final, strict=True):
             parameter.value = float(found)
@@ -508,6 +525,42 @@ class MnMigrad:
         value = self._problem.value(final)
         return FunctionMinimum(value, MnUserParameterState(self._parameters), edm, valid,
                                self._problem.calls, steps)  # fmt: skip
+
+    def _polished(self, values: list[float], value: float) -> tuple[list[float], float]:
+        """One Newton step at the end, which takes the rounding out of the last place.
+
+        Migrad stops when the EDM is under its tolerance, and on a weakly-curved parameter -
+        a Gaussian's amplitude - that leaves a few times ``1e-7`` on the table. A Newton step
+        with the measured Hessian lands on the minimum itself, so long as it improves.
+        """
+        size = len(values)
+        if size == 0:
+            return values, value
+        hessian = self._seeded_hessian(values)
+        inverse = _inverse(hessian)
+        if inverse is None:
+            return values, value
+        gradient = self._problem.gradient(values)
+        step = [sum(inverse[row][column] * gradient[column] for column in range(size))
+                for row in range(size)]  # fmt: skip
+        moved = self._clamped([value - delta for value, delta in zip(values, step, strict=True)])
+        moved_value = self._problem.value(moved)
+        if moved_value < value:
+            return moved, moved_value
+        return values, value
+
+    def _seeded_hessian(self, values: list[float], step: float = 1e-4) -> list[list[float]]:
+        """The Hessian's diagonal only, as a diagonal matrix: enough for one Newton step."""
+        size = len(values)
+        centre = self._problem.value(values)
+        made = [[0.0] * size for _ in range(size)]
+        for index in range(size):
+            forward, backward = list(values), list(values)
+            forward[index] += step
+            backward[index] -= step
+            made[index][index] = (self._problem.value(forward) - 2.0 * centre
+                                  + self._problem.value(backward)) / (step * step)  # fmt: skip
+        return made
 
     def _step(self, values: list[float], direction: list[float], value: float, edm: float,
               gradient: list[float]) -> tuple[list[float], float, list[float]] | None:  # fmt: skip
