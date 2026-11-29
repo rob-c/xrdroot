@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,8 @@ from tools.component_contract.analysis import graph, inspect
 from tools.component_contract.cli import main
 from tools.component_contract.imports import imports, modules
 from tools.component_contract.isolation import Boundary, isolate
-from tools.component_contract.model import ContractError, load_policy, policy_from
+from tools.component_contract.model import Component, ContractError, load_policy, policy_from
+from tools.component_contract.sizes import markdown, measure, plain
 from tools.component_contract.tables import facade_targets
 
 
@@ -1275,3 +1277,26 @@ def test_handwritten_private_pytest_imports_remain_outside_the_declared_test_clo
     _project(tmp_path, {})
     with pytest.raises(ContractError, match="outside its declared closure"):
         policy_from(tmp_path, _scope(tmp_path, "import _pytest.assertion.rewrite\n"))
+
+
+def test_the_size_table_counts_the_owned_files_and_tests(tmp_path: Path) -> None:
+    """``sizes`` reports each component's own files, its code lines and its test scope."""
+    sources = {"cppstd": "# a comment\nvalue = 1\n\nother = 2\n", "plugins": "", "cli": ""}
+    policy = _project(tmp_path, sources)
+    sizes = {size.component: size for size in measure(policy)}
+    assert sizes["cppstd"].files == 1
+    assert sizes["cppstd"].lines == 4
+    assert sizes["cppstd"].code == 2  # the comment and the blank line are not code
+    assert sizes["core"].files == 2  # core and plugins
+    table = markdown(list(sizes.values()))
+    assert "| cppstd |" in table and table.splitlines()[-1].startswith("| **total** |")
+    assert "cppstd" in plain(list(sizes.values()))
+
+
+def test_a_component_owning_a_module_that_is_not_there_is_reported(tmp_path: Path) -> None:
+    """A stale entry must not silently count as zero lines: it is a contract error."""
+    policy = _project(tmp_path, {"plugins": "", "cli": ""})
+    broken = replace(policy, components={**policy.components, "core": Component(
+        modules=("demo.gone",), exact=(), depends=(), hard=(), optional=())})
+    with pytest.raises(ContractError, match=r"demo\.gone"):
+        measure(broken)

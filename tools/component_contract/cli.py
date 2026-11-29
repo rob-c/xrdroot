@@ -8,6 +8,7 @@ from pathlib import Path
 from .analysis import Report, graph, inspect
 from .isolation import isolate
 from .model import ContractError, Policy, load_policy
+from .sizes import markdown, measure, plain
 
 
 def parser() -> argparse.ArgumentParser:
@@ -17,6 +18,8 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="Require zero undeclared imports.")
     drawing = commands.add_parser("graph", help="Show ownership counts and the declared DAG.")
     drawing.add_argument("--dot", action="store_true")
+    sizes = commands.add_parser("sizes", help="How many files and lines each component owns.")
+    sizes.add_argument("--markdown", action="store_true", help="print a Markdown table")
     isolation = commands.add_parser("isolate", help="Import behind fresh component boundaries.")
     isolation.add_argument("components", nargs="+")
     isolation.add_argument(
@@ -43,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
             return check(policy)
         if args.command == "graph":
             print(graph(policy, inspect(policy), args.dot))
+            return 0
+        if args.command == "sizes":
+            measured = measure(policy)
+            print(markdown(measured) if args.markdown else plain(measured))
             return 0
         return isolate(policy, args.components, args.tests)
     except (ContractError, OSError, KeyError, TypeError, ValueError) as error:

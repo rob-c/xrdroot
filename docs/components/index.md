@@ -76,6 +76,9 @@ edge. The authoritative map is `[tool.xrdroot.components]` in `pyproject.toml`.
 | [cppyy](applications.md#cppyy) | cppyy's interface over ROOT's dialect of the translator | cppstd, pyroot, pycint |
 | [app](applications.md#app) | Public package facade and command-line application | All seventeen components above |
 
+The same map drawn out, with each component's file and line counts, is in
+[map and sizes](map.md) - regenerate its table with `python tools/components.py sizes --markdown`.
+
 Read [boundary checks](boundaries.md) for the enforcement commands and
 [providers](providers.md) for separately declared upward dispatch.
 [Public ROOT classes](../root.md) remain documented in the existing API guide.
