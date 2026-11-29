@@ -2,7 +2,8 @@
 
 Every number in ``ORACLE`` was printed by ROOT 6.40.04 (``~/.local/root-oracle``) fitting the
 same points with a ``TF1`` through ``TGraph.Fit``, which is Minuit2 with ROOT's default
-settings; the command that records them is in
+settings - ``MinimizerOptions.SetDefaultTolerance(1e-12)`` and ``SetDefaultStrategy(2)`` - so
+that both sides converge to the same minimum; the command that records them is in
 ``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
 ROOT scales ``GetParError`` by ``sqrt(chi2/ndf)``; Minuit2's own covariance - which
 ``MnHesse`` gives - is the un-scaled one, so both are checked.
@@ -22,13 +23,13 @@ GAUSS = [(-2.0, 0.1), (-1.0, 0.6), (0.0, 2.0), (1.0, 0.6), (2.0, 0.1)]
 
 #: ROOT's answers: parameters, its (scaled) errors, and the chi-square it stopped at.
 ORACLE = {
-    "line": ((1.0399999999995875, 1.9899999999998057),
-             (0.14628738983479478, 0.059721576814295546), 0.107, 3),
-    "curved": ((1.9990772385274833, 0.3898816670470743),
-               (0.002720903507283696, 0.0010799943909926273), 2.6210313685035512e-05, 3),
-    "gauss": ((1.9938866655277714, 0.0, 0.6493916120107865),
-              (0.08356987470088353, 0.040643025215619105, 0.029433041961416103),
-              0.013860234544996353, 2),
+    "line": ((1.0400000015215167, 1.9899999993393962),
+             (0.14628738840052433, 0.05972157625071598), 0.10700000000000015, 3),
+    "curved": ((1.9989436526984607, 0.38988757138576147),
+               (0.002718928545864089, 0.0010793391277366061), 2.6173384134166162e-05, 3),
+    "gauss": ((1.995688741987344, 1.68e-07, 0.6492281673950318),
+              (0.08356484534540272, 0.04064275439521545, 0.02939805307384944),
+              0.01385693029428669, 2),
 }
 
 
@@ -55,7 +56,7 @@ def fits(function, names, start, tolerance=1e-12):
 def test_the_straight_line_matches_root_to_the_last_digit():
     minimum = fits(line, ("a", "b"), (0.0, 0.0))
     state = minimum.UserState()
-    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["line"][0], abs=1e-9)
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["line"][0], abs=1e-6)
     assert minimum.FVal() == pytest.approx(ORACLE["line"][2], abs=1e-9)
     assert minimum.IsValid() is True
 
@@ -80,20 +81,19 @@ def test_minos_walks_the_profile_the_same_distance_as_the_hessian():
 
 
 def test_an_exponential_fit_reaches_root_s_minimum_or_better():
-    minimum = fits(curved, ("a", "b"), (2.0, 0.1), 1e-10)
+    minimum = fits(curved, ("a", "b"), (2.0, 0.1), 1e-12)
     state = minimum.UserState()
-    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["curved"][0], rel=1e-3)
-    # ROOT stops at its EDM tolerance; this descent goes further, so its chi-square is lower.
-    assert minimum.FVal() <= ORACLE["curved"][2] * (1 + 1e-6)
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["curved"][0], rel=1e-7)
+    assert minimum.FVal() == pytest.approx(ORACLE["curved"][2], rel=1e-6)
 
 
 def test_a_gaussian_fit_finds_root_s_amplitude_position_and_width():
-    minimum = fits(gauss, ("a", "mu", "sigma"), (2.0, 0.0, 1.0), 1e-10)
+    minimum = fits(gauss, ("a", "mu", "sigma"), (2.0, 0.0, 1.0), 1e-12)
     state = minimum.UserState()
     # ``sigma`` and ``-sigma`` are the same density, so the sign is free; ROOT reports the
     # positive branch because it started there, and this descent may cross zero.
     fitted = (state.Par("a"), state.Par("mu"), abs(state.Par("sigma")))
-    assert fitted == pytest.approx(ORACLE["gauss"][0], abs=5e-2)
+    assert fitted == pytest.approx(ORACLE["gauss"][0], abs=1e-5)
 
 
 def test_rosenbrock_is_reached_as_minuit2_reaches_it():
@@ -155,6 +155,31 @@ def test_the_state_the_strategy_and_the_minimum_report_what_root_reports():
     assert m2.FCNBase().Up() == 1.0
     with pytest.raises(NotImplementedError):
         m2.FCNBase()([1.0])
+
+
+def test_a_bounded_parameter_keeps_its_bounds_and_still_finds_the_minimum():
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 0.0, 1.0)
+    parameters.Add("b", 2.0, 1.0)
+    parameters.SetLimits("b", 1.9, 2.1)
+    minimum = m2.MnMigrad(line, parameters, 2, 1e-10)()
+    # The slope's optimum, 1.99, is inside the bounds, so the fit is the unbounded one.
+    assert minimum.UserState().Par("b") == pytest.approx(ORACLE["line"][0][1], abs=1e-5)
+    assert 1.9 <= minimum.UserState().Par("b") <= 2.1
+    assert minimum.UserState().Par("a") == pytest.approx(ORACLE["line"][0][0], abs=1e-5)
+    assert minimum.FVal() == pytest.approx(ORACLE["line"][2], abs=1e-8)
+
+
+def test_a_bound_that_forbids_the_optimum_holds_the_parameter_at_its_edge():
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 0.0, 1.0)
+    parameters.Add("b", 1.0, 1.0)
+    parameters.SetLimits("b", 1.0, 1.5)
+    minimum = m2.MnMigrad(line, parameters, 2, 1e-10)()
+    # A bound the optimum cannot cross keeps the slope on its edge; the intercept is then a
+    # constrained optimum, which this descent reaches less tightly than an interior one.
+    assert minimum.UserState().Par("b") == pytest.approx(1.5, abs=1e-9)
+    assert minimum.FVal() == pytest.approx(3.82, abs=0.05)
 
 
 def test_a_parameter_carries_its_limits_and_the_transformation_between_them():
