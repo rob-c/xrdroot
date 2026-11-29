@@ -2193,6 +2193,11 @@ For the round's work, the evidence is, in this order:
   `no member named 'Perp2' in 'ROOT::Math::DisplacementVector2D<...>'` and `no member named 'Unit'` in
   `ROOT::Math::LorentzVector<...>`. They are invented API, not untested code, so they are `W0-294` rather
   than a test - removing them changes another session's contract and needs its tests read first.
+- The last reading of them, at `ef7f2375` (round 188's tests rebased onto `f06c5c9f`, the Matrix
+  library's commit): part 1 **15 082 passed, 0 failed**; part 2 44 passed;
+  **`TOTAL 130587 5 32652 1 99%`** - the five statements above, plus one *branch*
+  `src/xrdroot/pyroot/linalg/matrixkinds.py:164->167`, which is `f06c5c9f`'s and appeared minutes before
+  this line was written. Logs: `~/.cache/xrdroot-runs/ralph-round-202611291509/final/part{1,2}d.log`.
 - Round 51's result of them, at `4227df45`: **`TOTAL 119561 0 29992 0 100%`** - 12 983 passed then 44 passed - at a
   load average of 19-26; ruff clean, mypy 1020 files, maintainability 31 217 functions, components 1019 modules /
   0 undeclared. `/tmp/r51/gate1.log` is the first command's output.
