@@ -7288,3 +7288,54 @@ as the component's own instruction says a module with no path in from the engine
 ``docs/instructions/a-component-module-at-0-coverage-is-made-in-code-or-stubbed.md``. Those
 objects are small - five attributes each - and once they exist all fifty statements are ordinary
 assertions on refusals and shaped columns, which is the last of the hist scope.
+
+## Round 177's close
+
+**What it was.** `io/datamodelevolution` - the family the queue calls `W0-233`, "a chain of four
+walls" - measured at the round's base in one run of all 44 tests: **22 PASS / 14 FAIL / 2 DIFF /
+6 UNSUPPORTED**. Round 177 took the four walls apart and passed three of them.
+
+**What was wrong, and it was one cause behind four tests.** `TDataMember::GetOffset` gave **0 for
+every member** of `ClassA`, so `Generator.h:247`'s `*(int *)(((char *)obj) + member->GetOffset())`
+failed with "its members start at []". Rounds 128 and 129 had built `GetOffset`, `GetDataType` and
+`byte_offset` and left the numbers at `None` for this class without knowing why. The reason:
+`ClassAIns` declares `ClassAIns::Transient m_cache`, the **qualified** spelling of a nested class's
+type, and a nested class is registered under its own name - that is the Python class a translation
+writes - so the member's type found no class, the member had no size, and `member_offsets` gave up
+on the whole class rather than on the member. Measured against the oracle before changing
+anything: `ClassAIns=24 ClassABase=24 ClassA=64 ClassB=80 ClassC=40 ClassD=48` - and `ClassC`,
+whose members are only numbers, was already right, which is what made the cause visible.
+`pycxx/sizes._declared` now resolves a qualified name one owner at a time (`82f21ca3`).
+
+**Three more walls, each named by the run rather than guessed.** `DataModelV1.h:166` needed
+`ROOT::Math::SMatrix` (`ROOT.SMatrix` existed; the C++ name did not) - `a9667d53`. `misc/
+ReadOrderClass` needed `TTree::GetEvent`, which ROOT's own header defines as `GetEntry` -
+`259911ed`. And `misc/writeTree.C:16` needed `(TObject *)1` to be a pointer: C++ allows any
+value, and that macro keeps a place for an object it never makes and sets the slot back to null
+before writing, so refusing the cast could not run the line while answering an object would run
+the next one wrongly. `pointer_at` answers a `Dangling` pointer - not null, comparable, storable,
+and refusing to be used as an object in a sentence that names the number - and `_name_of` asks a
+collection's objects for their names inside its `try`, because `TObjArray::Add` never touches the
+object (`56206dca`). The assertion that pinned `pointer_at(1)` raising was **rewritten stronger**,
+not loosened: it now pins that the value exists, is unequal to null, and refuses to be used.
+
+**The measurement, and its honesty.** The family reads **22 PASS / 7 FAIL / 3 DIFF / 12
+UNSUPPORTED** of 44 at the tip. No PASS moved: seven FAILs became *named* walls - four at the
+writer's `SMatrix` member (`W0-287`), two at the `TObjArray` a branch holds (`W0-288`), one at
+ROOT's read rules (`W0-289`) - which by `W0-63` is not progress until the full suite agrees, so
+this round claims none. What it does claim is that four general fixes landed with measured
+numbers behind them, that the five guard areas sharing this code re-measured whole and unchanged
+(`meta/evolution` 20/7/8/2, `io/newstl` 19/11/2, `io/emulated` 4/1/1/2, `meta/tclass` 21/15/3/7,
+`io/tree` 18/0/0/2), and that every one of the family's remaining rows now names the feature it
+waits on.
+
+**What it taught.** A qualified type name is a *scope question*, not a spelling: `Outer::Inner`
+and a second `Inner` elsewhere are different classes, so the resolver asks the owner instead of
+taking the tail of the string. And a layout that answers `None` for a class hides every number the
+class's members have - the failure showed up three layers away, as `'ClassA' object does not
+support item assignment` in a macro's generated code.
+
+**What is next, in the order the measurements put it.** `W0-287` first: it is 4 tests, it is one
+layout in the writer, and ROOT's own file is the oracle for it. `W0-288` (2) and `W0-289` (1)
+after it, then `W0-238`'s overload selection, which is the last wall of `stl/{WriteFile,ReadFile}`
+(2 tests) and the same road as `W0-271`'s branch of a `std::vector<std::pair<A,B>>` (6).
