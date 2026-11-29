@@ -78,10 +78,19 @@ def _pair_leaf(branch: str, pair: Any, member: str) -> Leaf:
     return Leaf(member, str(code), 1, None, f"{member}/{code}")
 
 
+#: The code a leaf of a container of pairs carries. No number names the container, so the leaf
+#: says so with a code of its own and :mod:`store` reads its kind off the address's members.
+PAIR_VECTOR = "pair*"
+
+
 def _declared(address: Any, name: str) -> list[Leaf]:
     """The leaf a branch declared without a leaf list is: what its address holds."""
     if address.text:
         return [Leaf(name, "C", 1, None, name)]
+    if getattr(address, "members", ()):
+        # ``Branch("TestVectorP", &vP)``: ROOT writes the container whole in one leaf, its rows
+        # one member at a time, which is what ``store``'s ROWS kind lays out.
+        return [Leaf(name, PAIR_VECTOR, 1, None, name)]
     code = "" if address.dtype is None else PLATFORM.get(address.dtype.char, address.dtype.char)
     if not code or code not in CODES:
         _undeclared(address, name)

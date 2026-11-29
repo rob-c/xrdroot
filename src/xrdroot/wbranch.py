@@ -42,6 +42,7 @@ from .wcolumns import (
     CountColumn,
     MemberColumn,
     MemberRows,
+    PairsColumn,
     StreamedColumn,
     StringRows,
     VectorColumn,
@@ -391,6 +392,9 @@ NOT_A_MEMBER, OBJECT_ANY = -1, 62
 #: The version the dictionary gives every ``std::vector``.
 VECTOR_CLASS_VERSION = 6
 #: The C++ name of the numbers each :mod:`array` type code is.
+#: The codes ``CXX`` has no C++ spelling for: a ``long`` is a platform width of its own.
+_SPELLED = {"l": "long", "L": "unsigned long"}
+
 CXX = {
     "b": "char",
     "B": "unsigned char",
@@ -454,6 +458,20 @@ class Vector(Spec):
     def build(self, name: str, basket_size: int) -> Branch:
         column = VectorColumn(name, self.code, self._size(basket_size))
         info = _collection_info(f"vector<{CXX[self.code]}>", "", MEMBER)
+        leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
+        return Branch(name, name, self.split, column, [leaf], info)
+
+
+@dataclass(frozen=True)
+class Pairs(Spec):
+    """A ``std::vector<std::pair<A,B>>`` per entry, its rows laid out member-wise."""
+
+    members: tuple[tuple[str, str], ...]
+
+    def build(self, name: str, basket_size: int) -> Branch:
+        column = PairsColumn(name, self.members, self._size(basket_size))
+        spelled = ",".join(_SPELLED.get(code) or CXX[code] for _member, code in self.members)
+        info = _collection_info(f"vector<pair<{spelled}> >", "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 

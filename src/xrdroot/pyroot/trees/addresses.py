@@ -123,6 +123,28 @@ class Value(Address):
         self.holder.value = value
 
 
+def _pair_members(value_type: str) -> tuple[tuple[str, str], ...]:
+    """What a ``vector<pair<A,B>>`` holds: the pair's two members and the codes they are.
+
+    ROOT writes such a container member-wise - every ``first``, then every ``second`` - so a
+    branch of one is a run of fixed-layout rows rather than one array of numbers, and the
+    codes have to be known before a single entry exists. A ``vector`` of anything else
+    answers none, which is what makes it a plain :class:`Vector`.
+    """
+    if not value_type.startswith("pair<") or not value_type.endswith(">"):
+        return ()
+    parts = [one.strip() for one in value_type[5:-1].split(",")]
+    if len(parts) != 2:
+        return ()
+    codes = []
+    for spelled in parts:
+        found = CPP_DTYPES.get(spelled)
+        if found is None:
+            return ()
+        codes.append(np.dtype(found).char)
+    return (("first", codes[0]), ("second", codes[1]))
+
+
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
@@ -133,9 +155,20 @@ class Vector(Address):
         self.vector = vector
         self.dtype = vector.dtype if vector.dtype != np.dtype(object) else None
         self.text = vector.value_type == "string"
+        #: The two members of a ``vector<pair<A,B>>``, or none for a container of numbers.
+        self.members = _pair_members(vector.value_type)
+
+    @property
+    def type_name(self) -> str:
+        """What ``TLeafElement::GetTypeName`` says: ROOT spells a container's element first."""
+        return f"vector<{self.vector.value_type} >"
 
     def get(self, count: int | None = None) -> Any:
         data = self.vector.data()
+        if self.members:
+            # The rows stay the objects they are: a pair's members are read by name, and NumPy
+            # would flatten every pair into two numbers.
+            return list(data)
         return list(map(str, data)) if self.text else np.array(data)
 
     def put(self, value: Any) -> None:

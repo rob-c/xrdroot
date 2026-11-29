@@ -121,12 +121,27 @@ def test_the_typedef_and_autodict_commands_leave_the_split_branch_as_they_found_
     assert _branched(DECLARED["Two"]()) == before
 
 
-def test_a_vector_of_pairs_is_refused_rather_than_written_without_its_inner_counts() -> None:
-    """``runsimple.C:30`` today: ROOT writes ``obj.first``/``obj.second``, xrdroot refuses."""
+def test_a_vector_of_pairs_is_one_leaf_whose_rows_go_member_wise(tmp_path: object) -> None:
+    """``runsimple.C:30``: ROOT writes the container whole, its members in two blocks.
+
+    Round 182 stopped refusing this branch, so what the test now pins is the bytes it writes: one
+    ``TLeafElement`` of the container's own type, and a file this kit and ROOT both read back as
+    the rows that were filled.
+    """
+    import xrdroot
     from xrdroot.cppstd.containers import vector
 
     pairs: object = vector("std::pair<int, long>")()
     pairs.push_back((1, 100))
+    pairs.push_back((2, 200))
+    path = str(tmp_path / "pairs.root")
+    written = ROOT.TFile(path, "RECREATE")
     tree = ROOT.TTree("T", "T")
-    with pytest.raises(UnsupportedFeatureError, match=r"the branch 'obj\.' holds a std::vector"):
-        tree.Branch("obj.", pairs)
+    branch = tree.Branch("obj", pairs)
+    tree.Fill()
+    tree.Write()
+    written.Close()
+
+    assert [leaf.GetName() for leaf in branch.GetListOfLeaves()] == ["obj"]
+    read = xrdroot.open_root(path)["T"]
+    assert read.arrays(["obj"]) == {"obj": [[(1, 100), (2, 200)]]}

@@ -7606,3 +7606,56 @@ measurement above took most of it, and it is what the next attempt needs to not 
 sites are named (the `sized` refusal at `pyroot/trees/tree.py:38-105`, `store._kind`'s `VECTOR`,
 `wcolumns.VectorColumn.pack_many`, and `addresses.Vector`'s dtype), the byte layout is measured, and
 the one open question has a one-command test.
+## Round 182's close
+
+**The `vector<pair<A,B>>` branch is written, both readers agree on its bytes, and the ten tests are one
+line further in.** `W0-271` was priced to writer-only in round 181; this round wrote the writer and
+measured the result on the 6.40 oracle.
+
+**What ROOT's bytes are, and the two words that took measuring.** A `TStreamerSTL` for a container of
+pairs writes one head and two blocks: `[u32 byte count | BYTE_COUNT]`, `[u16 version]` **with ROOT's
+`MEMBER_WISE` bit (0x4000) set**, an **`i16`** saying the pair carries a version of its own, the `u32`
+count, and then **every `first`, then every `second`**. This round learned the last two by measuring
+both directions: without them this kit's own reader refused the file as *written pair by pair* and the
+6.40 oracle read `size=3: (0,0.000) (0,0.000) (20,3.000)`-style zeros, because it read the head as
+shorter than it is. With them, for the same three rows,
+
+| reader | what it answers |
+|---|---|
+| `xrdroot` | `{"TestVectorP": [[(0, 0.0), (10, 1.5), (20, 3.0)]]}` |
+| ROOT 6.40 (`probe/rours.C`) | `size=3: (0,0.000) (10,1.500) (20,3.000)` |
+
+**What landed, in four files and one test file.**
+
+- `addresses._pair_members` reads the pair's two codes out of the container's own `value_type`
+  (`"pair<int,double>"` → `(("first", "i"), ("second", "d"))` through `cppstd`'s `DTYPES`), because a
+  branch's column has to be sized before a single entry exists; `Vector` keeps them as `members` and
+  answers `type_name` (ROOT's `vector<pair<int,double> >`, space and all), and `get()` hands the rows
+  back as the objects they are - NumPy would flatten each pair into its two numbers.
+- `store` gains a `ROWS` kind whose `_kind` asks the address's members first, whose `spec()` is the new
+  `wbranch.Pairs`, and whose `_assembled` keeps a list of rows rather than one `Jagged`.
+- `wbranch.Pairs` builds one `TLeafElement` of the container's own type - which is ROOT's *unsplit*
+  shape, and round 181 measured that nothing pins the split one - with `_collection_info`'s C++ spelling
+  (and a `_SPELLED` entry for the codes `CXX` has no name for, `long`).
+- `wcolumns.PairsColumn` is the head and the two blocks; `tree._declared` gives such a branch its one
+  leaf.
+
+**The measurement, and it is `W0-63` done properly.** `io/datamodelevolution` measured whole either
+side is **22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44 - unchanged - and the ten tests behind
+`W0-271` moved from `01/test1.cxx:123`/`cms-00/test1.cxx:146` (the pair) to **`:125`/`:148`**:
+`the branch 'TestVectorA' holds a std::vector of ClassA, whose elements carry sizes of their own`. That
+is the *same feature* for a declared class, which round 181 predicted from `test1.cxx`'s own source, and
+the row now says the pair half is done and the class half is what the ten tests want.
+
+**The gate caught a test that pinned the old refusal, and it was rewritten stronger, not deleted.**
+`tests/test_root_split_branch_name.py::test_a_vector_of_pairs_is_refused_rather_than_written_without_its_inner_counts`
+asserted the `UnsupportedFeatureError` this round removes. ROOT does write such a branch, and the bytes
+are now oracle-verified, so the test's *subject* changed: it now fills a `vector<pair<int,long>>`,
+checks the branch is one leaf named `obj`, and reads the file back as the two rows it filled - an
+assertion about the file rather than about a refusal. **+5 unit tests** in
+`tests/test_pyroot_trees_pairs.py` (the parse and its three refusals, a written-and-read branch, the
+single container leaf, the twelve-byte head and its two blocks, a non-number pair refused).
+
+**Why no PASS.** Ten tests that write *and read* a branch whose neighbour is still refused cannot pass;
+`TestVectorA` is the next wall, and it is a row of a class's members rather than a pair's two numbers -
+the same column with a `Split` row instead of two codes.

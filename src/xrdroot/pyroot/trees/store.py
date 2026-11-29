@@ -36,6 +36,9 @@ __all__ = ["Slot", "Store", "memory_tree"]
 
 #: The kinds of leaf a slot can be, which say how it is read and written.
 SCALAR, FIXED, COUNTED, VECTOR, TEXT = "scalar", "fixed", "counted", "vector", "text"
+#: A ``std::vector`` of fixed-layout rows - a ``vector<pair<A,B>>``: one count per entry
+#: and then every member of every element, member-wise, as ROOT writes the container.
+ROWS = "rows"
 #: A branch of objects, which :mod:`.objects` fills.
 OBJECT = "object"
 #: ROOT's compression when nothing says another: zlib at level 1.
@@ -76,10 +79,16 @@ class Slot:
         self.size = size
         self.counter = counter
         self.title = name if title is None else title
+        #: The members of a container of pairs, or none.
+        self.members = tuple(getattr(address, "members", ()))
         self.kind = _kind(code, address, size, counter)
         #: The bytes one value of the leaf takes, for the kinds that are a number or a row of
         #: them: what a fill adds up, without asking NumPy the size of every value it read.
-        self.itemsize = _itemsize(code)
+        self.itemsize = (
+            sum(_itemsize(member) for _member, member in self.members)
+            if self.members
+            else _itemsize(code)
+        )
         self.pending: list[Any] = []
         self.chunks: list[Any] = []
         #: ``TTree::Branch``'s split level and basket size, which a vector's branch keeps.
@@ -91,23 +100,28 @@ class Slot:
 
     @property
     def dtype(self) -> np.dtype[Any]:
-        return np.dtype(self.code)
+        return np.dtype(self.code) if self.kind != ROWS else np.dtype(object)
 
     @property
     def typename(self) -> str:
         """What ``TLeaf::GetTypeName`` says: ``Float_t``, or ``string``."""
         if self.kind == TEXT and not self.title.endswith("/C"):
             return "string"
+        if self.kind == ROWS:
+            # Only a container of pairs answers this, and it is the class's own C++ spelling.
+            return str(getattr(self.address, "type_name", "vector"))
         return TYPE_NAMES[self.code]
 
     @property
     def classname(self) -> str:
         """The leaf's class: ``TLeafF`` and its kin, or ``TLeafElement`` for a vector."""
-        return "TLeafElement" if self.kind == VECTOR else LEAF_CLASSES[self.code]
+        if self.kind in (VECTOR, ROWS):
+            return "TLeafElement"
+        return LEAF_CLASSES[self.code]
 
     def read(self, counts: Mapping[str, int]) -> Any:
         """This entry's value, from the address: a number, an array or a string."""
-        if self.kind in (SCALAR, TEXT, VECTOR):
+        if self.kind in (SCALAR, TEXT, VECTOR, ROWS):
             return self.address.get()
         count = self.size if self.counter is None else counts[self.counter] * self.size
         room = self.address.room
@@ -138,6 +152,8 @@ class Slot:
     def _assembled(self, values: list[Any]) -> Any:
         if self.kind == TEXT:
             return [str(value) for value in values]
+        if self.kind == ROWS:
+            return [list(row) for row in values]
         if self.kind in (COUNTED, VECTOR):
             return _jagged(values, self.dtype)
         array = np.asarray(values, dtype=self.dtype)
@@ -160,6 +176,10 @@ class Slot:
             from ...wtree import FixedText
 
             return str if self.size <= 1 else FixedText(self.size)
+        if self.kind == ROWS:
+            from ...wbranch import Pairs
+
+            return Pairs(self.members, split=self.split, basket_size=self.basket_size)
         if self.kind == VECTOR:
             return Vector(self.code, split=self.split, basket_size=self.basket_size)
         if self.kind == COUNTED:
@@ -168,6 +188,8 @@ class Slot:
 
 
 def _kind(code: str, address: Address, size: int, counter: str | None) -> str:
+    if getattr(address, "members", ()):
+        return ROWS
     if code == "C" or address.text:
         return TEXT
     if address.sized:
