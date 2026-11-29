@@ -7464,3 +7464,17 @@ fixed-layout elements (`Store.joined` for a leaf list); the writer has no column
 
 **The gate** is below. The machine was at a load average of 26-49 for it (another session), so what
 is quotable is the test statuses and the static gates; the coverage figure was re-read once.
+
+**Round 179's CI, read rather than assumed.** Three things, in order of what they mean for the
+next reader. (1) The round's own push `0ff898c0` had its five `test` jobs **cancelled, not failed** -
+another session pushed while they ran, which cancels an in-flight run through the workflow's
+concurrency group - and `lint`, `docs` and `distribution` passed on it. (2) The run that carries the
+round's two commits (`46221080427`, at another session's `6f888bbc` on top of them) is **red, and it
+is theirs**: `lint` failed at `maintainability burn-down`, and every `test` job failed the same one
+test, `tests/test_maintainability.py::test_project_has_no_functions_over_maintainability_limits`,
+whose message is `tools/tutorials/pixels.py::compare: ccn=11 > limit 10` and `npath=1024 > limit
+200` - a file from `6f888bbc` ("feat: pixels.py compares pictures by tolerance, blocks and
+concentration"), which no round here touched. (3) The round's own change is clean under the
+**NumPy-2 venv** round 178 built as well as under the dev venv: `tests/test_pyroot_trees_write.py`
+and `tests/test_root_declared_objects.py` are 160 passed on numpy 2.4.6, so the one thing the local
+gate cannot see was checked by hand.
