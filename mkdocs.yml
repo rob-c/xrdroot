@@ -77,6 +77,7 @@ nav:
       - "TMath::Sign is a copysign, and Binomial answers NaN": gotchas/root-s-tmath-sign-is-a-copysign-even-of-a-negative-zero-and.md
       - "Three density corners answer nan": discoveries/three-root-density-corners-answer-nan-where-the-limit-is-a.md
       - "A TObject bit word is a u32 on the wire": gotchas/a-tobject-s-bit-word-on-the-wire-is-a-u32-and-tref-picks-its.md
+      - "A leaf-list column is one branch": gotchas/a-leaf-list-column-is-one-branch-and-the-only-one-that-carries-a.md
       - "A graph's layers reach three writer layouts": gotchas/a-graph-multi-errors-carries-three-of-the-writer-s-layouts-and.md
       - "TF1::Integral sums numerically on a nan": discoveries/tf1-integral-falls-back-to-a-numeric-sum-when-the-closed-form.md
       - "An isolated run has a coverage floor": discoveries/an-isolated-component-run-has-a-structural-coverage-floor-at-the.md
