@@ -33,6 +33,8 @@ name, as the rest of ``xrdroot.pyroot`` refuses what it does not have.
 from __future__ import annotations
 
 import copy
+import functools
+import operator
 import re
 import sys
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -42,11 +44,14 @@ import numpy as np
 
 from . import bitset as _bitset
 from . import filesystem as _filesystem
+from . import istreams as _istreams
 from . import random as _random
 from . import references as _references
 from . import span as _span
 from . import stdlib as _stdlib
+from . import streams as _streams
 from . import threads as _threads
+from .objects import advance as advance
 from .vectorassign import register as _register_vector_assignment
 from .vectorvalue import assigned as _assign_vector_value
 from .vectorvalue import converted as _vector_value
@@ -1933,6 +1938,154 @@ class _Stream:
         return f"<std::{self._name}>"
 
 
+class _Comparator:
+    """``std::less<T>`` and its kin: a comparison a container or an algorithm is handed.
+
+    C++ spells it ``std::less<int>``, so the class is subscripted; what it answers is a
+    callable of two values, which is what this kit passes a comparator as.
+    """
+
+    def __call__(self, first: Any, second: Any) -> Any:
+        return _COMPARISONS[type(self).__name__](first, second)
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+#: What each comparator of ``<functional>`` computes, by the class's name.
+_COMPARISONS: dict[str, Callable[[Any, Any], Any]] = {
+    "less": operator.lt,
+    "greater": operator.gt,
+    "less_equal": operator.le,
+    "greater_equal": operator.ge,
+    "equal_to": operator.eq,
+    "not_equal_to": operator.ne,
+}
+
+
+class less(_Comparator):
+    """``std::less<T>``: ``a < b``."""
+
+
+
+class greater(_Comparator):
+    """``std::greater<T>``: ``a > b``."""
+
+
+
+class less_equal(_Comparator):
+    """``std::less_equal<T>``: ``a <= b``."""
+
+
+
+class greater_equal(_Comparator):
+    """``std::greater_equal<T>``: ``a >= b``."""
+
+
+
+class equal_to(_Comparator):
+    """``std::equal_to<T>``: ``a == b``."""
+
+
+
+class not_equal_to(_Comparator):
+    """``std::not_equal_to<T>``: ``a != b``."""
+
+
+
+class _Adapter:
+    """``std::queue`` and ``std::stack``: a container with an end a program takes from.
+
+    C++'s adapters hold a ``deque`` and let a program ``push`` at the back and ``pop`` at
+    whichever end the adapter's own name takes from; here the values are a list. The
+    constructor takes an optional container, as ``std::queue<T>(c)`` does, which is not
+    said to be typed: a ``priority_queue`` reads its comparator from the same arguments.
+    """
+
+    def __init__(self, *rest: Any) -> None:
+        self._items: list[Any] = []
+
+    def push(self, value: Any) -> None:
+        self._items.append(value)
+
+    def empty(self) -> bool:
+        return not self._items
+
+    def size(self) -> int:
+        return len(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+
+class queue(_Adapter):
+    """``std::queue<T>``: ``push`` at the back, ``pop`` from the front - first in, first out."""
+
+    def pop(self) -> None:
+        if self._items:
+            self._items.pop(0)
+
+    def front(self) -> Any:
+        return self._items[0]
+
+    def back(self) -> Any:
+        return self._items[-1]
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+class stack(_Adapter):
+    """``std::stack<T>``: ``push`` and ``pop`` at the top - last in, first out."""
+
+    def pop(self) -> None:
+        if self._items:
+            self._items.pop()
+
+    def top(self) -> Any:
+        return self._items[-1]
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+class priority_queue(_Adapter):
+    """``std::priority_queue<T>``: ``top`` is the greatest, as ``std::less`` keeps them.
+
+    The comparator the macro gave decides: ``std::less`` - this default - puts the largest
+    first, ``std::greater`` the smallest, and ``pop`` takes whichever ``top`` names.
+    """
+
+    def __init__(self, *rest: Any) -> None:
+        super().__init__()
+        compare = rest[0] if rest else None
+        self._first = compare if callable(compare) else operator.lt
+
+    def top(self) -> Any:
+        if not self._items:
+            raise IndexError("std::priority_queue::top of an empty queue")
+        return max(self._items, key=functools.cmp_to_key(self._ordering))
+
+    def _ordering(self, left: Any, right: Any) -> int:
+        if self._first(left, right):
+            return -1
+        return 1 if self._first(right, left) else 0
+
+    def pop(self) -> None:
+        if self._items:
+            self._items.remove(self.top())
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
 class _Namespace:
     """``ROOT.std``: the containers, the streams, and a refusal by name for the rest of it."""
     cout = _Stream("cout")
@@ -2009,6 +2162,88 @@ class _Namespace:
     unique_ptr = _stdlib.smart_pointer("unique_ptr")
     shared_ptr = _stdlib.smart_pointer("shared_ptr")
     remove = staticmethod(_stdlib.remove)
+    #: ``std::binary_function``/``unary_function``: the typedefs an older functor derives from.
+    binary_function = _stdlib.binary_function
+    unary_function = _stdlib.unary_function
+    #: ``std::allocator<T>``, ``std::hash<T>``, ``std::char_traits<char>``: one class an instance
+    #: of a template is, since nothing of their arithmetic is observable in a macro.
+    allocator = _stdlib.allocator
+    hash = _stdlib.hash
+    char_traits = _stdlib.char_traits
+    #: ``std::basic_string<char>`` and ``std::initializer_list<T>``: Python's ``str`` and ``list``.
+    basic_string = _stdlib.basic_string
+    initializer_list = _stdlib.initializer_list
+    #: ``std::tuple<Ts...>``: the values in order, read by ``std::get``.
+    tuple = _stdlib.tuple_type
+    #: ``std::auto_ptr<T>``: the pointer it holds, as ``std::unique_ptr`` is here.
+    auto_ptr = _stdlib.auto_ptr
+    terminate = staticmethod(_stdlib.terminate)
+    bad_alloc = _stdlib.bad_alloc
+    strerror = staticmethod(_stdlib.strerror)
+    #: The iterator categories ``std::iterator_traits`` names.
+    input_iterator_tag = _stdlib.input_iterator_tag
+    output_iterator_tag = _stdlib.output_iterator_tag
+    forward_iterator_tag = _stdlib.forward_iterator_tag
+    bidirectional_iterator_tag = _stdlib.bidirectional_iterator_tag
+    random_access_iterator_tag = _stdlib.random_access_iterator_tag
+    reverse_iterator = _stdlib.reverse_iterator
+    enable_shared_from_this = _stdlib.enable_shared_from_this
+    cv_status = _stdlib.cv_status
+    max_align_t = _stdlib.max_align_t
+    align_val_t = _stdlib.align_val_t
+    poisson_distribution = _stdlib.poisson_distribution
+    placeholders = _stdlib.placeholders
+    bind = staticmethod(_stdlib.bind)
+    #: ``std::cin``, and the stream classes a macro names: the readers ``istreams`` has.
+    cin = _streams.cin
+    #: ``std::istream``: the reader ``istreams`` has, which ``std::cin`` is one of.
+    istream = _istreams.istream
+    ifstream = _istreams.ifstream
+    istringstream = _istreams.istringstream
+    #: ``std::experimental`` and ``std::chrono_literals``: namespaces whose members a
+    #: macro names - ``std::experimental::simd``, ``using namespace std::chrono_literals``.
+    experimental = _stdlib.experimental
+    chrono_literals = _stdlib.chrono_literals
+    ios_base = _streams.ios_base
+    iostream = _streams.iostream
+    fstream = _streams.fstream
+    ends = _streams.ends
+    ws = _streams.ws
+    quoted = staticmethod(_streams.quoted)
+    hexfloat = _streams.hexfloat
+    streambuf = _streams.streambuf
+    streampos = _streams.streampos
+    streamsize = _streams.streamsize
+    istreambuf_iterator = _streams.istreambuf_iterator
+    #: ``std::regex``, ``std::regex_search`` and ``std::regex_replace``: Python's ``re``.
+    regex = _stdlib.regex
+    regex_search = staticmethod(_stdlib.regex_search)
+    regex_match = staticmethod(_stdlib.regex_match)
+    regex_replace = staticmethod(_stdlib.regex_replace)
+    #: ``std::iterator<...>``: the typedefs an iterator derives from.
+    iterator = _stdlib.iterator
+    random_access_iterator = _stdlib.random_access_iterator
+    #: ``std::nano`` and its kin: the ``std::ratio`` a duration scales by.
+    nano = _stdlib.nano
+    micro = _stdlib.micro
+    milli = _stdlib.milli
+    kilo = _stdlib.kilo
+    #: ``std::underlying_type_t<T>``: the integer a scoped enumeration is held as.
+    underlying_type_t = _stdlib.underlying_type_t
+    #: libc++'s spelling of ``shared_ptr``, which a header a macro includes names - read by
+    #: name because Python mangles a class body's double underscore.
+    __shared_ptr = getattr(_stdlib, "__shared_ptr")
+    #: ``std::queue``, ``std::stack`` and ``std::priority_queue``: an end to take from.
+    queue = queue
+    stack = stack
+    priority_queue = priority_queue
+    advance = staticmethod(advance)
+    less = less
+    greater = greater
+    less_equal = less_equal
+    greater_equal = greater_equal
+    equal_to = equal_to
+    not_equal_to = not_equal_to
     distance = staticmethod(_distance)
     make_tuple = staticmethod(_make_tuple)
     make_pair = staticmethod(_make_pair)
