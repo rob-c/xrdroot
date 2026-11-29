@@ -8297,11 +8297,13 @@ know about worktrees, which is the hazard a round has to remember.
 ### Two commands a monitor can rerun
 
 ```
-cd /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/main && sh gate.sh <OUT>
+sh /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/gate.sh <OUT>
 ```
 
 runs the seven gates in order (`part1`, `part2` with the coverage report, `ruff`, `mypy`,
-`maintainability`, `components`, `mkdocs --strict`); the round's own logs are in `…/gate2/`. The
+`maintainability`, `components`, `mkdocs --strict`) at `f6d2cbb7` - the round's tip, which is the
+commit pushed to `main` - materialised in a throwaway worktree, because the round's own worktree
+was torn down after the push. The round's own logs are in `…/gate6/`. The
 harness figure is
 
 ```
