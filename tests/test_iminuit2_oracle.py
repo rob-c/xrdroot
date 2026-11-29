@@ -1,0 +1,157 @@
+"""``iminuit2`` against CERN ROOT's own Minuit2.
+
+Every number in ``ORACLE`` was printed by ROOT 6.40.04 (``~/.local/root-oracle``) fitting the
+same points with a ``TF1`` through ``TGraph.Fit``, which is Minuit2 with ROOT's default
+settings; the command that records them is in
+``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
+ROOT scales ``GetParError`` by ``sqrt(chi2/ndf)``; Minuit2's own covariance - which
+``MnHesse`` gives - is the un-scaled one, so both are checked.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+
+import iminuit2 as m2
+
+LINE = [(0.0, 1.1), (1.0, 2.9), (2.0, 5.2), (3.0, 6.8), (4.0, 9.1)]
+CURVED = [(0.0, 2.0), (1.0, 1.35), (2.0, 0.92), (3.0, 0.62), (4.0, 0.42)]
+GAUSS = [(-2.0, 0.1), (-1.0, 0.6), (0.0, 2.0), (1.0, 0.6), (2.0, 0.1)]
+
+#: ROOT's answers: parameters, its (scaled) errors, and the chi-square it stopped at.
+ORACLE = {
+    "line": ((1.0399999999995875, 1.9899999999998057),
+             (0.14628738983479478, 0.059721576814295546), 0.107, 3),
+    "curved": ((1.9990772385274833, 0.3898816670470743),
+               (0.002720903507283696, 0.0010799943909926273), 2.6210313685035512e-05, 3),
+    "gauss": ((1.9938866655277714, 0.0, 0.6493916120107865),
+              (0.08356987470088353, 0.040643025215619105, 0.029433041961416103),
+              0.013860234544996353, 2),
+}
+
+
+def line(values):
+    return sum((values[0] + values[1] * x - y) ** 2 for x, y in LINE)
+
+
+def curved(values):
+    return sum((values[0] * math.exp(-values[1] * x) - y) ** 2 for x, y in CURVED)
+
+
+def gauss(values):
+    return sum((values[0] * math.exp(-0.5 * ((x - values[1]) / values[2]) ** 2) - y) ** 2
+               for x, y in GAUSS)
+
+
+def fits(function, names, start, tolerance=1e-12):
+    parameters = m2.MnUserParameters()
+    for name, value in zip(names, start, strict=True):
+        parameters.Add(name, value, 0.1)
+    return m2.MnMigrad(function, parameters, 1, tolerance)()
+
+
+def test_the_straight_line_matches_root_to_the_last_digit():
+    minimum = fits(line, ("a", "b"), (0.0, 0.0))
+    state = minimum.UserState()
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["line"][0], abs=1e-9)
+    assert minimum.FVal() == pytest.approx(ORACLE["line"][2], abs=1e-9)
+    assert minimum.IsValid() is True
+
+
+def test_the_line_covariance_is_minuit2_s_unscaled_one():
+    minimum = fits(line, ("a", "b"), (0.0, 0.0))
+    fitted = m2.MnHesse(line, minimum.UserState())()
+    # (X'X)^-1 for x = 0..4: 0.6 on the intercept, 0.1 on the slope.
+    assert (fitted.Error("a"), fitted.Error("b")) == pytest.approx(
+        (math.sqrt(0.6), math.sqrt(0.1)), rel=1e-6)
+    scale = math.sqrt(ORACLE["line"][2] / ORACLE["line"][3])
+    assert fitted.Error("b") * scale == pytest.approx(ORACLE["line"][1][1], rel=1e-5)
+    assert fitted.Covariance()(1, 1) == pytest.approx(0.1, rel=1e-6)
+    assert fitted.Covariance()(0, 1) == fitted.Covariance()(1, 0)
+
+
+def test_minos_walks_the_profile_the_same_distance_as_the_hessian():
+    minimum = fits(line, ("a", "b"), (0.0, 0.0))
+    low, high = m2.MnMinos("b", line, minimum.UserState())()
+    assert (low[0], low[1]) == pytest.approx((1.99 - math.sqrt(0.1), 1.0), abs=1e-4)
+    assert (high[0], high[1]) == pytest.approx((1.99 + math.sqrt(0.1), 1.0), abs=1e-4)
+
+
+def test_an_exponential_fit_reaches_root_s_minimum_or_better():
+    minimum = fits(curved, ("a", "b"), (2.0, 0.1), 1e-10)
+    state = minimum.UserState()
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["curved"][0], rel=1e-3)
+    # ROOT stops at its EDM tolerance; this descent goes further, so its chi-square is lower.
+    assert minimum.FVal() <= ORACLE["curved"][2] * (1 + 1e-6)
+
+
+def test_a_gaussian_fit_finds_root_s_amplitude_position_and_width():
+    minimum = fits(gauss, ("a", "mu", "sigma"), (2.0, 0.0, 1.0), 1e-10)
+    state = minimum.UserState()
+    # ``sigma`` and ``-sigma`` are the same density, so the sign is free; ROOT reports the
+    # positive branch because it started there, and this descent may cross zero.
+    fitted = (state.Par("a"), state.Par("mu"), abs(state.Par("sigma")))
+    assert fitted == pytest.approx(ORACLE["gauss"][0], abs=5e-2)
+
+
+def test_rosenbrock_is_reached_as_minuit2_reaches_it():
+    parameters = m2.MnUserParameters()
+    parameters.Add("x", -1.2, 0.1)
+    parameters.Add("y", 1.0, 0.1)
+    minimum = m2.MnMigrad(lambda values: (1 - values[0]) ** 2
+                          + 100 * (values[1] - values[0] ** 2) ** 2,
+                          parameters, 2, 1e-8)()  # fmt: skip
+    assert minimum.IsValid() is True
+    assert (minimum.UserState().Par("x"), minimum.UserState().Par("y")) == pytest.approx(
+        (1.0, 1.0), abs=1e-4)
+    assert minimum.FVal() < 1e-6
+    assert minimum.NFcn() == minimum.NCalls() > 0
+
+
+def test_the_simplex_and_the_scan_find_the_same_line():
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 0.0, 1.0)
+    parameters.Add("b", 0.0, 1.0)
+    simplex = m2.MnSimplex(line, parameters, 1, 1e-9)()
+    assert simplex.IsValid() is True
+    assert (simplex.UserState().Par("a"), simplex.UserState().Par("b")) == pytest.approx(
+        ORACLE["line"][0], abs=5e-3)
+    scanned = m2.MnScan(line, parameters, 1, 1e-9)()
+    assert scanned.UserState().Par("b") == pytest.approx(ORACLE["line"][0][1], abs=0.15)
+
+
+def test_the_api_answers_what_root_s_minuit2_answers():
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 1.0, 0.5)
+    parameters.Add("b", 2.0)
+    assert (parameters["a"].value, parameters["b"].error) == (1.0, 0.1)
+    parameters.SetValue("a", 3.0)
+    parameters.SetError("a", 0.25)
+    assert (parameters.Value("a"), parameters.Error("a")) == (3.0, 0.25)
+    parameters.Fix("b")
+    assert [parameter.name for parameter in parameters.free()] == ["a"]
+    parameters.Release("b")
+    assert parameters["b"].IsFixed() is False
+    assert (parameters["b"].IsConst(), parameters["b"].IsLimited()) == (False, False)
+    assert [parameter.name for parameter in parameters.Params()] == ["a", "b"]
+    with pytest.raises(KeyError, match="no parameter named"):
+        parameters["c"]
+
+
+def test_the_state_the_strategy_and_the_minimum_report_what_root_reports():
+    state = m2.MnUserParameterState()
+    assert (state.Covariance().Nrow(), state.Covariance()(0, 0)) == (0, 0.0)
+    assert state.IsValid() is True and len(state) == 0
+    assert (m2.MnStrategy(0).GradientNCycles(), m2.MnStrategy(2).GradientNCycles()) == (1, 3)
+    assert m2.MnStrategy(5).Strategy() == 2
+    parameters = m2.MnUserParameters()
+    parameters.Add("a", 1.0)
+    minimum = m2.MnMigrad(lambda values: values[0] ** 2, parameters)()
+    assert minimum.UserParameters() is parameters
+    assert [parameter.name for parameter in minimum.MinuitParameters()] == ["a"]
+    assert minimum.Edm() >= 0.0
+    assert m2.FCNBase().Up() == 1.0
+    with pytest.raises(NotImplementedError):
+        m2.FCNBase()([1.0])
