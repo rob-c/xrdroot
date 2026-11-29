@@ -55,7 +55,10 @@ class FCN:
 
     def __init__(self, fcn: Any, gradient: Any = None, *rest: Any, **given: Any) -> None:
         self._fcn, self._gradient = fcn, gradient
-        self._up = float(given.get("up", UP))
+        # ``iminuit``'s ``FCN`` takes ``errordef`` and, past it, the ``up`` it is measured in;
+        # a caller that passes it positionally would otherwise leave the module default in place.
+        last = rest[-1] if rest else None
+        self._up = float(given.get("up", last if isinstance(last, (int, float)) else UP))
         #: Minuit2 counts the calls in a mutable field the caller reads, not a method.
         self._nfcn = 0
 
@@ -536,15 +539,40 @@ def _copied(source: Any) -> Any:
     return made
 
 
+def _held_covariance(given: Any) -> Any:
+    """The covariance a state holds, under either of the two names a state answers to.
+
+    ``iminuit``'s state carries a ``covariance`` property; Minuit2's own carries a
+    ``Covariance()`` method. A state built by :mod:`pyminuit2` has only the second, so reading
+    the first alone loses a covariance that is there.
+    """
+    held = getattr(given, "covariance", None)
+    if held is not None:
+        return held
+    method = getattr(given, "Covariance", None)
+    return method() if method is not None else None
+
+
+def _held_entry(held: Any, row: int, column: int) -> float:
+    """One element, whether the matrix is indexed by a pair or called with one."""
+    try:
+        return float(held[row, column])
+    except TypeError:
+        return float(held(row, column))
+
+
 def _rows_of(given: Any) -> list[list[float]] | None:
     """The covariance rows a given state holds, if it holds any."""
-    held = getattr(given, "covariance", None)
+    held = _held_covariance(given)
     if held is None:
         return None
-    size = int(getattr(held, "nrow", 0))
+    size = int(getattr(held, "nrow", 0) or 0)
+    if not size:
+        counted = getattr(held, "Nrow", None)
+        size = int(counted()) if counted is not None else 0
     if not size:
         return None
-    return [[float(held[row, column]) for column in range(size)] for row in range(size)]
+    return [[_held_entry(held, row, column) for column in range(size)] for row in range(size)]
 
 #: The parameters alone are ``pyminuit2``'s own; the *state* is the mutable one above.
 MnUserParameters = pyminuit2.MnUserParameters
