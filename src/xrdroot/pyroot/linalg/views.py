@@ -16,7 +16,8 @@ from .matrices import TMatrixT, values_of
 
 __all__ = ["TMatrixDRow", "TMatrixDColumn", "TMatrixDDiag", "TMatrixFRow", "TMatrixFColumn",
            "TMatrixFDiag", "TMatrixDRow_const", "TMatrixDColumn_const", "TMatrixDDiag_const",
-           "TMatrixTRow", "TMatrixTColumn", "TMatrixTDiag"]  # fmt: skip
+           "TMatrixTRow", "TMatrixTColumn", "TMatrixTDiag", "TMatrixTRow_const",
+           "TMatrixTColumn_const", "TMatrixTDiag_const"]  # fmt: skip
 
 
 class _View:
@@ -96,7 +97,24 @@ class TMatrixDDiag(_View):
         super().__init__(matrix, (np.arange(count), np.arange(count)), 0)
 
 
+def _templated(*classes: Any) -> None:
+    """Give each view the scalar subscript ROOT's template names it by."""
+
+    def of(cls: Any, scalar: Any) -> Any:
+        return cls
+
+    for cls in classes:
+        cls.__class_getitem__ = classmethod(of)
+
+
+_templated(TMatrixDRow, TMatrixDColumn, TMatrixDDiag, _View)
+
 #: The other spellings: of floats, read-only, and the class templates themselves.
 TMatrixFRow = TMatrixDRow_const = TMatrixTRow = TMatrixDRow
 TMatrixFColumn = TMatrixDColumn_const = TMatrixTColumn = TMatrixDColumn
 TMatrixFDiag = TMatrixDDiag_const = TMatrixTDiag = TMatrixDDiag
+#: The read-only spellings of the outer templates, which ROOT names beside the writable ones.
+TMatrixTRow_const = TMatrixDRow_const
+TMatrixTColumn_const = TMatrixDColumn_const
+TMatrixTDiag_const = TMatrixDDiag_const
+_templated(TMatrixDRow_const, TMatrixDColumn_const, TMatrixDDiag_const)

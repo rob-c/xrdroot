@@ -47,6 +47,25 @@ from .matrices import (
     TMatrixTSymLazy,
     values_of,
 )
+from .matrixkinds import (
+    TDecompBase,
+    TDecompSparse,
+    THaarMatrixT,
+    THilbertMatrixT,
+    THilbertMatrixTSym,
+    TMatrixDEigen,
+    TMatrixDSymEigen,
+    TMatrixTBase,
+    TMatrixTFlat,
+    TMatrixTFlat_const,
+    TMatrixTSparse,
+    TMatrixTSparseDiag,
+    TMatrixTSparseDiag_const,
+    TMatrixTSparseRow,
+    TMatrixTSparseRow_const,
+    TMatrixTSub,
+    TMatrixTSub_const,
+)
 from .smatrix import (
     AssignSym,
     Cross,
@@ -76,8 +95,11 @@ from .views import (
     TMatrixFDiag,
     TMatrixFRow,
     TMatrixTColumn,
+    TMatrixTColumn_const,
     TMatrixTDiag,
+    TMatrixTDiag_const,
     TMatrixTRow,
+    TMatrixTRow_const,
 )
 
 __all__ = [
@@ -85,13 +107,18 @@ __all__ = [
     "THilbertMatrixD", "THilbertMatrixDSym", "THilbertMatrixF", "TMatrixDRow", "TMatrixDColumn",
     "TMatrixDDiag", "TMatrixFRow", "TMatrixFColumn", "TMatrixFDiag", "TMatrixDRow_const",
     "TMatrixDColumn_const", "TMatrixDDiag_const", "TMatrixTRow", "TMatrixTColumn",
-    "TMatrixTDiag", "TDecompLU", "TDecompChol", "TDecompBK", "TDecompSVD", "TDecompQRH",
+    "TMatrixTDiag", "TMatrixTRow_const", "TMatrixTColumn_const", "TMatrixTDiag_const",
+    "TDecompLU", "TDecompChol", "TDecompBK", "TDecompSVD", "TDecompQRH",
     "NormalEqn", "VerifyVectorIdentity", "VerifyMatrixIdentity", "TElementActionT",
     "TElementPosActionT", "TElementActionD", "TElementActionF", "TElementPosActionD",
     "TElementPosActionF", "TMatrixTLazy", "TMatrixTSymLazy", "TMatrixDLazy", "TMatrixFLazy",
     "TMatrixDSymLazy", "TMatrixFSymLazy", "THaarMatrixD", "THaarMatrixF", "TMatrix",
     "SVector", "SMatrix", "MatRepStd", "MatRepSym", "AssignSym", "Dot", "Transpose", "Similarity",
     "SMatrixIdentity", "SimilarityT", "Mag", "Mag2", "Cross", "Unit", "Square", "Times",
+    "TMatrixTBase", "TMatrixTFlat", "TMatrixTFlat_const", "TMatrixTSub", "TMatrixTSub_const",
+    "TMatrixTSparse", "TMatrixTSparseRow", "TMatrixTSparseRow_const", "TMatrixTSparseDiag",
+    "TMatrixTSparseDiag_const", "TMatrixDEigen", "TMatrixDSymEigen", "TDecompBase",
+    "TDecompSparse", "THaarMatrixT", "THilbertMatrixT", "THilbertMatrixTSym",
 ]  # fmt: skip
 
 
