@@ -80,6 +80,7 @@ LATER = (
     "_pythonization",
     "uhi",
     "cmdlineutils",
+    "sql",
 )
 
 #: The modules the namespace is made from, in order: a later one's name wins.
