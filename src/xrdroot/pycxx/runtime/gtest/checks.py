@@ -14,7 +14,7 @@ import operator
 from collections.abc import Callable
 from typing import Any
 
-from .exceptions import caught, internal
+from .exceptions import caught, internal, thrown_name
 from .state import cxx, flush, report, skip
 from .values import almost_equal, equal, show, text_of
 
@@ -172,7 +172,7 @@ def Throws(statement: Callable[[], Any], kind: str, text: str, file: str, line: 
     if why is not None and caught(why, kind):
         return True
     actual = "it throws nothing." if why is None else (
-        f'it throws {type(why).__name__} with description "{why}".'
+        f'it throws {thrown_name(why)} with description "{why}".'
     )
     said = f"Expected: {text} throws an exception of type {kind}.\n  Actual: {actual}"
     return report(file, line, said, fatal)
@@ -186,7 +186,7 @@ def NoThrow(statement: Callable[[], Any], text: str, file: str, line: int, fatal
         return True
     said = (
         f"Expected: {text} doesn't throw an exception.\n"
-        f'  Actual: it throws {type(why).__name__} with description "{why}".'
+        f'  Actual: it throws {thrown_name(why)} with description "{why}".'
     )
     return report(file, line, said, fatal)
 

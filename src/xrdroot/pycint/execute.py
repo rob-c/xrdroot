@@ -149,6 +149,9 @@ VARIABLE = re.compile(
 #: at the top, rather than statements run in a block of their own.
 DECLARATION = re.compile(r"^(?:namespace|class|struct|union|enum|template\s*<)\b")
 
+#: A function's own body at the top: a return type, a name, its parameters and ``{``.
+FUNCTION = re.compile(r"^[A-Za-z_][\w:<>,\s\*&]*?\s+[A-Za-z_]\w*\s*\([^;{}]*\)\s*(?:const\s*)?\{")
+
 DEFINITION = re.compile(r"^[ \t]*#[ \t]*(?:define|undef)\b.*$", re.M)
 
 
@@ -355,8 +358,9 @@ def process_line(line: str, *, root: Any = None, echo: bool = True) -> Any:
         return done
     preload(text)
     define(text)
-    if _at_top(text, root):
-        return 0
+    handled, value = _at_top(text, root)
+    if handled:
+        return value
     from .interactive.lines import run_line  # the prompt's, which runs on this module
 
     return run_line(text, root, echo=echo)
@@ -371,30 +375,44 @@ def process_line_fast(line: str, *, root: Any = None) -> Any:
     return process_line(line, root=root, echo=False)
 
 
-def _at_top(text: str, root: Any) -> bool:
+def _at_top(text: str, root: Any) -> tuple[bool, Any]:
     """Was the line declarations, which cling runs at the top - ``#include "Foo.h"``, a class,
-    a namespace, a global variable - rather than statements in a block of their own?"""
+    a namespace, a global variable, a function's body - rather than statements in a block of
+    their own? And the ``long`` ``ProcessLine`` answers for it, which is the last
+    declaration's value: ``ProcessLine("int w = 5;")`` is 5 and a function's body is 0."""
     if text.startswith("#"):
         run_source(text + "\n", "<ProcessLine>", root=root, call=False)
-        return True
+        return True, 0
     if DECLARATION.match(text) and _declared_at_top(text, root):
-        return True
-    return bool(VARIABLE.match(text)) and _global(text, root)
+        return True, 0
+    if text.endswith("}") and FUNCTION.match(text) and _declared_at_top(text, root):
+        # ``void f() {...}`` is a declaration too, where a block of statements - ``{ ... }``,
+        # ``if (x) {...}`` - is not: those have to run in a function of their own.
+        return True, 0
+    if VARIABLE.match(text):
+        return _global(text, root)
+    return False, None
 
 
-def _global(text: str, root: Any) -> bool:
+def _global(text: str, root: Any) -> tuple[bool, int | None]:
     """``int n = 0;`` alone on a line: a global of the session, as cling keeps it - found by
-    later lines, and as ``ROOT.n`` - unless it will not translate at the top."""
+    later lines, and as ``ROOT.n`` - unless it will not translate at the top. Its value is
+    what ``ProcessLine`` answers, as the ``long`` C++ casts it to."""
     try:
         made = run_source(text + "\n", "<ProcessLine>", root=root, call=False)
     except Refusal:
-        return False
+        return False, None
     before = run_source("", "<ProcessLine>", root=root, call=False)
     namespace = root if root is not None else sys.modules["xrdroot.pyroot"]
-    for name, value in made.items():
-        if name not in before and not name.startswith("_"):
-            setattr(namespace, name, value)
-    return True
+    declared = {name: value for name, value in made.items()
+                if name not in before and not name.startswith("_")}  # fmt: skip
+    for name, value in declared.items():
+        setattr(namespace, name, value)
+    return True, next(reversed(declared.values()), NO_VALUE)
+
+
+#: What ``ProcessLine`` answers for a line that names nothing: the ``long`` C++ casts.
+NO_VALUE = 0
 
 
 def _declared_at_top(text: str, root: Any) -> bool:

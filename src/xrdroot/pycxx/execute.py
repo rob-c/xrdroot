@@ -26,7 +26,7 @@ from typing import Any
 
 from . import cache
 from .dialect import Dialect, active
-from .errors import MacroError, Refusal, Where
+from .errors import MacroError, NoEntry, NothingToRun, Refusal, Where
 from .runtime import cerr, clog, cout
 from .runtime.namespace import DECLARED
 from .runtime.streams import FORMATTERS, ostream
@@ -53,7 +53,8 @@ def _reset_streams() -> None:
     FORMATTERS.clear()
     fresh = ostream()
     for stream in (cout, cerr, clog):
-        for name in ("floatfield", "adjust", "alpha", "base", "plus", "width", "digits", "fill"):
+        for name in ("floatfield", "adjust", "alpha", "base", "plus", "width", "digits", "fill",
+                     "showbase", "upper", "point"):  # fmt: skip
             setattr(stream, name, getattr(fresh, name))
 
 
@@ -146,8 +147,13 @@ def entry(made: Translation, module: dict[str, Any], file: str, args: tuple[Any,
     function = module.get(made.entry) if made.entry else None
     if args and made.unnamed:
         raise TypeError(f"{Path(file).name} is an unnamed macro, which takes no arguments")
+    if function is not None and args and not _accepts(function, len(args)):
+        # ROOT's ``.x`` compiles the call it makes of the macro's function, so an arity it
+        # cannot take is a compile error at the macro's declaration, not Python's TypeError.
+        raise MacroError(f"no matching function for call to '{Path(file).stem}'",
+                         Where(Path(file).name, 1))  # fmt: skip
     if args and function is None:
-        raise TypeError(
+        raise NoEntry(
             f"{Path(file).name} defines no function {Path(file).stem}() "
             f"to hand {', '.join(map(repr, args))} to"
         )
@@ -225,7 +231,7 @@ def _started(
     if gtest.registered():
         with placed(made):
             return gtest.run_all(argv)
-    raise MacroError(
+    raise NothingToRun(
         f"{Path(first.file).name} has nothing to run: it defines no function "
         f"{Path(first.file).stem}(), no main(), no GoogleTest TEST, and it is no unnamed "
         "macro { ... }, which are what xrdroot run looks for, in that order"
@@ -244,6 +250,14 @@ def _starting(function: Any, main: Any, args: tuple[Any, ...]) -> Any:
     if function is not None and not args and main is not None and _needs_arguments(function):
         return None
     return function
+
+
+def _accepts(function: Any, count: int) -> bool:
+    """Can ``function`` be called with ``count`` arguments?"""
+    parameters = list(inspect.signature(function).parameters.values())
+    required = sum(1 for p in parameters if p.default is p.empty)
+    takes_any = any(p.kind is p.VAR_POSITIONAL for p in parameters)
+    return required <= count and (takes_any or count <= len(parameters))
 
 
 def _needs_arguments(function: Any) -> bool:

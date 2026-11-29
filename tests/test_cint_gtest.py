@@ -278,12 +278,12 @@ def test_the_exception_assertions_say_what_was_thrown(
     _, out = ran(program(tmp_path, SKIPS_AND_THROWS), capsys)
     assert (
         'Expected: throw std::runtime_error("r") throws an exception of type '
-        'std::invalid_argument.\n  Actual: it throws RuntimeError with description "r".\n'
+        'std::invalid_argument.\n  Actual: it throws std::runtime_error with description "r".\n'
     ) in out
     assert "  Actual: it throws nothing.\n" in out
     assert (
         "Expected: throw std::runtime_error(\"nt\") doesn't throw an exception.\n"
-        '  Actual: it throws RuntimeError with description "nt".\n'
+        '  Actual: it throws std::runtime_error with description "nt".\n'
     ) in out
     assert "Expected: int b = 2 throws an exception.\n  Actual: it doesn't.\n" in out
     assert "FILE:14: Failure\nFailed\nadded\nother.cxx:9: Failure\nFailed\n" in out

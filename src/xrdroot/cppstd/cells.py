@@ -24,7 +24,8 @@ from collections.abc import Iterator
 from typing import Any
 
 __all__ = ["Cell", "Static", "ItemRef", "AttrRef", "address_of", "pointer_at", "integer_cast",
-           "byte_offset", "ObjectAddress", "pointer_now", "load", "store", "Dangling"]
+           "byte_offset", "ObjectAddress", "pointer_now", "load", "store", "pointer_cell",
+           "Dangling"]
 
 
 class Cell:
@@ -405,3 +406,16 @@ def store(target: Any, value: Any) -> None:
 def load(target: Any) -> Any:
     """What ``target`` holds now: ``*target``."""
     return target.value if hasattr(target, "value") else target[0]
+
+
+def pointer_cell(value: Any) -> Cell:
+    """``&p`` of a variable already held in a cell - its own address.
+
+    A cell holding a number *is* the address of that number, so its own address is a cell of
+    that cell; a cell holding an array or an object is the address of the array, and its own
+    address is a cell of it. Either way, ``*p`` reads one element of what this holds.
+    """
+    inner = value.value if isinstance(value, Cell) else value
+    if isinstance(value, Cell) and not isinstance(inner, (np.ndarray, list)):
+        return Cell(value)
+    return Cell(inner)

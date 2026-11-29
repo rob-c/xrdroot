@@ -317,13 +317,14 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors", "xrdroot.special", "xrdroot.special_more",
+    "xrdroot.special_struve", "xrdroot.special_vavilov", "xrdroot.special_voigt"]
 depends = ["cppstd"]
 hard = ["numpy", "xrdclient"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit", "xrdroot.mathformula"]
+modules = ["xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
 optional = ["iminuit", "scipy", "hist"]

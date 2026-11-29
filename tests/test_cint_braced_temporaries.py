@@ -17,7 +17,8 @@ def expression(source: str) -> str:
 
 
 def test_a_braced_container_temporary_holds_its_items_rather_than_sizing_itself():
-    assert "([b, b * 10])" in expression("ROOT::VecOps::RVec<int>{ b, b * 10 }")
+    # An ``int`` product is wrapped to 32 bits, as C++'s arithmetic is.
+    assert "([b, i32(b * 10)])" in expression("ROOT::VecOps::RVec<int>{ b, b * 10 }")
     assert "([1.5])" in expression("std::vector<double>{1.5}")
 
 

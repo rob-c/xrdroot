@@ -107,11 +107,57 @@ def minim_brent(f: Callable[[float], float], xmin: float, xmax: float, xmiddle: 
 class BrentMinimizer1D:
     """``ROOT::Math::BrentMinimizer1D``."""
 
-    def __init__(self) -> None:
+    #: ROOT's ``fDefaultNpx``: the scan points a bracket starts from.
+    DEFAULT_NPX = 100
+    #: ROOT's ``fDefaultNSearch``: how many times the scan-and-Brent pair is repeated.
+    DEFAULT_NSEARCH = 11
+
+    def __init__(self, npx: int = DEFAULT_NPX, nsearch: int = DEFAULT_NSEARCH) -> None:
         self._f: Callable[[float], float] | None = None
         self._xmin = self._xmax = self._minimum = 0.0
-        self._npx = 100
+        self._npx = int(npx)
+        self._nsearch = int(nsearch)
         self._status = -1
+        self._iterations = 0
+        self._log_scan = False
+
+    def SetDefaultNpx(self, npx: int) -> None:
+        """``SetDefaultNpx``: the points the bracket scan takes."""
+        self._npx = int(npx)
+
+    def SetDefaultNSearch(self, nsearch: int) -> None:
+        """``SetDefaultNSearch``: how many scan-and-Brent rounds a hard function gets."""
+        self._nsearch = int(nsearch)
+
+    def SetLogScan(self, log_scan: bool) -> None:
+        """``SetLogScan``: whether the bracket scan runs over ``log(x)``, as ROOT's ``fLogScan``."""
+        self._log_scan = bool(log_scan)
+
+    def Name(self) -> str:
+        """``Name``: MathCore's own minimiser, as ROOT spells it."""
+        return "BrentMinimizer1D"
+
+    def Iterations(self) -> int:
+        """``Iterations``: the scan-and-Brent rounds the last ``Minimize`` took."""
+        return self._iterations
+
+    def XLower(self) -> float:
+        """``XLower``: the low end of the bracket the minimum was found in."""
+        return self._xmin
+
+    def XUpper(self) -> float:
+        """``XUpper``: the high end of that bracket."""
+        return self._xmax
+
+    def FValLower(self) -> float:
+        """``FValLower``: the function at ``XLower``."""
+        assert self._f is not None
+        return float(self._f(self._xmin))
+
+    def FValUpper(self) -> float:
+        """``FValUpper``: the function at ``XUpper``."""
+        assert self._f is not None
+        return float(self._f(self._xmax))
 
     def SetFunction(self, f: Callable[[float], float], xlow: float, xup: float) -> None:
         self._f, self._status = f, -1
@@ -123,10 +169,12 @@ class BrentMinimizer1D:
     def Minimize(self, maxIter: int, absTol: float = 1e-8, relTol: float = 1e-10) -> bool:
         assert self._f is not None
         xmin, xmax = self._xmin, self._xmax
-        for _ in range(11):
+        for step in range(self._nsearch):
+            self._iterations = step + 1
             x, xmin, xmax = minim_step(self._f, xmin, xmax, self._npx)
             x, ok, xmin, xmax = minim_brent(self._f, xmin, xmax, x, absTol, relTol, maxIter)
             self._minimum = x
+            self._xmin, self._xmax = xmin, xmax
             if ok:
                 self._status = 0
                 return True

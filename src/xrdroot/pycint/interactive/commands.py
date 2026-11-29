@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...pycxx.errors import CxxError as CintError
+from ...pycxx.errors import NoEntry, NothingToRun
 from ..declaring import forget
 from ..execute import arguments, called, exists, load, run_program, split_call
 from ..library.aclic import split as split_aclic
@@ -115,6 +116,7 @@ This is xrdroot's C++ prompt: what is typed is translated into Python and run.
   .class Name        a class: its bases and its methods
   .Class Name        a class's layout, as a dictionary describes it
   .rawInput [0|1]    cling's raw input mode, kept only as a setting here
+  .reset             refused, as ROOT refuses it: gROOT->Reset() is the call
   .O [level]         cling's optimization level, kept only as a setting here
   .@                 cancel the lines of an unfinished input
   .help, .?          this list
@@ -145,11 +147,38 @@ def _run(interp: Interpreter, rest: str) -> list[Said]:
         return [_missing(path, "TApplication::ExecuteFile")]
     try:
         interp.last_status = run_program([called(rest)], arguments(given), session=TRINT)
+    except (NothingToRun, NoEntry):
+        # ROOT's ``.x`` runs a macro's own function, and a macro whose function is named
+        # otherwise is only loaded: a warning, then ``.L``.
+        return [*_not_called(Path(split_call(rest)[0]), given), *_loaded(interp, called(rest))]
     except CintError as why:
         return [failure(why)]
     except TypeError as why:
         return [Said(f"error: {why}", True)]
+    interp.unit.known_of(called(rest))  # ``.x`` leaves the macro's declarations loaded too
     interp.failed = False
+    return []
+
+
+def _not_called(path: Path, given: str) -> list[Said]:
+    """ROOT's two lines for a macro ``.x`` cannot call, before it falls back to ``.L``."""
+    return [
+        Said(f"warning: Failed to call `{path.stem}({given})` to execute the macro.", True),
+        Said("Add this function or rename the macro. Falling back to `.L`.", True),
+    ]
+
+
+def _loaded(interp: Interpreter, spec: str) -> list[Said]:
+    """``.L spec``'s own work, for a ``.x`` that had to fall back to it."""
+    try:
+        names = load(spec)
+    except CintError as why:
+        return [failure(why)]
+    path = split_aclic(spec)[0]
+    interp.loaded[str(Path(path))] = [
+        name for name, value in names.items() if getattr(value, "__module__", "") == "__cint__"
+    ]
+    interp.unit.known_of(spec)
     return []
 
 
@@ -168,6 +197,7 @@ def _load(interp: Interpreter, rest: str) -> list[Said]:
     interp.loaded[str(Path(path))] = [
         name for name, value in names.items() if getattr(value, "__module__", "") == "__cint__"
     ]
+    interp.unit.known_of(spec)  # what a later line's call of one of them needs to be typed
     return []
 
 
@@ -175,6 +205,7 @@ def _unload(interp: Interpreter, rest: str) -> list[Said]:
     """``.U file.C``: what ``.L`` declared from the file, forgotten - and the typedefs it
     declared with it, since cling's ``.typedef`` lists what the session still holds."""
     key = str(Path(split_call(rest)[0].rstrip("+"))) if rest else ""
+    interp.unit.forget_known(key)
     names = interp.loaded.pop(key, None)
     if names is None:
         return [Said(f"error: {rest or 'nothing'} was not loaded with .L, so there is "
@@ -230,10 +261,9 @@ def _pwd(interp: Interpreter, rest: str) -> list[Said]:
 
 
 def _files(interp: Interpreter, rest: str) -> list[Said]:
-    """``.files``: the files open, then the macros loaded."""
-    from ...session import gROOT
-
-    opened = [Said(f"  {found.name}") for found in gROOT.files]
+    """``.files``: the files ROOT has open - its own ``GetListOfFiles``, the one a macro's
+    ``gROOT`` is - then the macros this prompt has loaded."""
+    opened = [Said(f"  {found.GetName()}") for found in _root().gROOT.GetListOfFiles()]
     loaded = [Said(f"  {path}") for path in interp.loaded]
     return [Said("Files open:"), *opened, Said("Macros loaded:"), *loaded]
 
@@ -275,8 +305,18 @@ def _cancel(interp: Interpreter, rest: str) -> list[Said]:
 
 
 def _raw(interp: Interpreter, rest: str) -> list[Said]:
-    interp.raw = rest == "1" if rest else not interp.raw
+    """``.rawInput``: cling's switch. A bare one toggles and says which way; ``0`` and ``1``
+    set it, and ROOT 6.40 says nothing then."""
+    if rest:
+        interp.raw = rest == "1"
+        return []
+    interp.raw = not interp.raw
     return [Said("Using raw input" if interp.raw else "Not using raw input")]
+
+
+def _reset(interp: Interpreter, rest: str) -> list[Said]:
+    """``.reset``: ROOT refuses it, in its own words, and names what to call instead."""
+    return [Said("*** .reset not allowed, please use gROOT->Reset() ***", True)]
 
 
 def _optimize(interp: Interpreter, rest: str) -> list[Said]:
@@ -522,6 +562,7 @@ COMMANDS: dict[str, Callable[[Interpreter, str], list[Said]]] = {
     "quit": _quit,
     "@": _cancel,
     "rawInput": _raw,
+    "reset": _reset,
     "libraries": _libraries,
     "O": _optimize,
     "g": _globals,

@@ -79,7 +79,8 @@ def test_reading_through_a_shared_pointer_to_a_number_goes_through_the_runtime()
     assert "store_through(a, 3)" in text
     assert "g.Fill(deref(a))" in text
     skip = body('auto p = model->MakeField<std::uint16_t>("skip"); (*p)++;')
-    assert "p[0] = u16(p[0] + 1)" in skip
+    # ``unsigned short + int`` is int arithmetic, converted back to the short on store.
+    assert "p[0] = u16(i32(p[0] + 1))" in skip
 
 
 def test_a_reference_the_macros_own_class_returns_is_refused() -> None:

@@ -137,6 +137,12 @@ class CallEmitter(ExprEmitter):
         if instance is not None:
             return instance, P.POSTFIX
         if symbol is not None:
+            # A member function named through its class is called on the object C++ gives it
+            # implicitly, ``Base::Init()`` in a method being ``Base.Init(self)``: the plain
+            # function is not bound to anything, so the call has to hand ``self`` over.
+            own = ["self"] if symbol.kind == "member" else []
+            given = [*own, self.arguments(node), self._template_values(func, symbol)]
+            return f"{self.use(symbol)[0]}({', '.join(filter(None, given))})", P.POSTFIX
             return self._named_symbol_call(func, node, symbol), P.POSTFIX
         if is_limit(func.parts, func.targs) and func.last in LIMIT_FUNCTIONS:
             return self.limit(func, node, "()"), P.ATOM

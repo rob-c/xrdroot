@@ -117,7 +117,7 @@ def test_a_prefix_increment_of_a_prefix_one_is_the_last_value() -> None:
 def test_both_increments_of_a_statement_are_taken_and_the_value_is_let_go_of() -> None:
     source = "int main() { int c = 3; (++c)--; ++(++c); return c; }\n"
     python = translate(source, "t.cxx")
-    assert "-= 1" in python and "+= 1" in python
+    assert "c = i32(c - 1)" in python and "c = i32(c + 1)" in python
     assert _run(source) == 5
 
 
@@ -206,3 +206,19 @@ def test_a_static_that_takes_its_own_address_is_made_before_it_is_filled() -> No
     ``static int x = (f(&x), 0);`` - which Python cannot, so the cell is made first."""
     python = translate("int take(int *p) { return *p; }\nstatic int x = (take(&x), 0);\n")
     assert "x = Cell(0, 'int')" in python and "x.value = " in python
+
+
+def test_a_structured_binding_by_reference_keeps_its_reference() -> None:
+    """``for (auto &[k, v] : m)`` binds the map's own entry, not a copy of it, so the parser has
+    to keep the ``&`` the binding was written with."""
+    text = translate(
+        "void t() {\n"
+        "  std::map<std::string, int> m;\n"
+        "  for (auto &[k, v] : m) { v = 2; }\n"
+        "  for (auto [k2, v2] : m) { v2 = 3; }\n"
+        "}\n",
+        "t.C",
+    )
+    assert "for entry_1 in entries(m):" in text
+    assert "entry_1.second = 2" in text
+    assert "for k2, v2 in m:" in text

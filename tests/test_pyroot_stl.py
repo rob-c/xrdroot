@@ -137,7 +137,8 @@ def test_a_map_keeps_its_keys_in_order_and_makes_what_operator_brackets_does_not
     m.insert(("a", 99))
     assert m["a"] == 1 and m["c"] == 3
     assert m.erase("c") == 1 and m.erase("c") == 0
-    with pytest.raises(IndexError, match="not a key"):
+    # libc++'s ``map::at`` throws ``std::out_of_range("map::at")``; ``what()`` says so.
+    with pytest.raises(IndexError, match="map::at"):
         m.at("zzz")
     assert "map<string,int>" in repr(m) and not m.empty()
     m.clear()
@@ -157,13 +158,17 @@ def test_a_pair_is_first_and_second_and_unpacks_as_two():
 
 
 def test_what_std_does_not_have_is_refused_by_name():
-    with pytest.raises(AttributeError, match=r"ROOT has std\.optional; xrdroot"):
-        std.optional  # noqa: B018
+    # C++17's ``std::optional`` and ``std::variant`` are here; ``std::filesystem::path``'s
+    # sibling ``std::expected`` is not, and is refused by name.
+    assert repr(std.optional) == "<std.optional template>"
+    assert repr(std.variant) == "<std.variant template>"
+    with pytest.raises(AttributeError, match=r"ROOT has std\.expected; xrdroot"):
+        std.expected  # noqa: B018
     assert repr(std) == "<namespace std>"
     with pytest.raises(TypeError, match="template argument"):
         std.vector["int", "int"]
     with pytest.raises(TypeError, match="not a type the std stand-ins know"):
-        std.vector["queue<int>"]
+        std.vector["basic_regex<char>"]
     with pytest.raises(TypeError, match="not a type the std stand-ins know"):
         std.vector["vector<int"]
     with pytest.raises(TypeError, match="not a type an STL container can hold"):
@@ -266,3 +271,14 @@ def test_an_element_is_printed_as_the_ostream_prints_it() -> None:
 
     assert [_printed(v) for v in (3, 1.5, True, False, "x")] == ["3", "1.5", "1", "0", "x"]
     assert _printed(0.1 + 0.2) == "0.3"  # six significant digits, as C++'s default is
+
+
+def test_strerror_auto_ptr_and_bad_alloc_are_the_names_the_standard_gives_them():
+    """``std::strerror`` is the platform's text for an error number, ``std::auto_ptr`` holds
+    what it was given as a unique pointer does, and ``std::bad_alloc`` is a ``MemoryError``."""
+    assert std.strerror(2) == "No such file or directory"
+    assert std.strerror(9999).startswith("Unknown error")
+    held = std.auto_ptr["int"](3)
+    assert held == 3
+    raised = std.bad_alloc()
+    assert isinstance(raised, MemoryError) and raised.what() == "std::bad_alloc"

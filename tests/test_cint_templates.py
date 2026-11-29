@@ -23,7 +23,8 @@ def test_a_value_parameter_is_a_keyword_the_explicit_template_argument_gives(
     """
     assert "def times(x, *, N=None):" in translate(source, "t.C")
     assert "times__int_3(2)" in translate(source, "t.C")
-    assert "def times__int_3(x):\n    return 3 * x" in translate(source, "t.C")
+    # ``N * x`` of an ``int`` is int arithmetic, so the product is its 32-bit wrap.
+    assert "def times__int_3(x):\n    return i32(3 * x)" in translate(source, "t.C")
     assert output(capsys, source) == "6 2.5\n"
 
 

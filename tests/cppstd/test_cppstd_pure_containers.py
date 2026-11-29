@@ -51,7 +51,9 @@ def test_map_insertion_preserves_order_and_existing_values() -> None:
     mapping.insert(std.pair["string", "int"]("a", 99))
     assert mapping.keys() == ["a", "b"] and mapping.values() == [1, 2]
     assert [(str(key), value) for key, value in mapping] == [("a", 1), ("b", 2)]
-    with pytest.raises(IndexError, match="not a key"):
+    # libc++'s ``map::at`` throws ``std::out_of_range("map::at")``, which is what a
+    # ``catch (const std::out_of_range &)`` meets and what ``what()`` answers.
+    with pytest.raises(containers.CppOutOfRange, match="map::at"):
         mapping.at("missing")
 
 

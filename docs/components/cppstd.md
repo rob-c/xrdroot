@@ -49,5 +49,18 @@ use returns NumPy arrays. `units.duration_literal` creates the existing timedelt
 values for standard chrono suffixes, and returns `None` for other suffixes. ROOT
 pad-length literals remain in the interpreter adapter.
 
-This is the subset already implemented by xrdroot. ROOT namespace resolution,
-ROOT type aliases, RVec construction and tree readers belong to the adapters.
+The containers, strings, streams, arithmetic, `<algorithm>` and `<numeric>`, `<chrono>`,
+`<random>`, `<regex>`, `std::optional`, `std::variant`, the three adaptors (`queue`, `stack`,
+`priority_queue`), the C text writers (`snprintf`, `strcpy`, `memset`) and the range helpers
+the translator calls are all here. What a translated program *has* is measurable, not
+assumed:
+
+```bash
+python tools/std_survey.py ROOT/tutorials ROOT/test ROOT/roottest --missing   # the gaps by size
+python tools/std_survey.py <corpus> --ratchet tools/std_baseline.json         # no gap may grow
+python tools/cppdiff.py tests/cppstd/cases                                    # clang++ against us
+```
+
+`tools/std_baseline.json` is what that corpus still asks for and no stand-in answers;
+`tests/cppstd/cases/` is the differential corpus. ROOT namespace resolution, ROOT type
+aliases, RVec construction and tree readers belong to the adapters.

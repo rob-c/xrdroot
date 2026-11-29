@@ -18,7 +18,7 @@ from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store
 from .wrapping import adopt, register, wrap
 
-__all__ = ["TGraph2D", "TGraph2DErrors"]
+__all__ = ["TGraph2D", "TGraph2DErrors", "TGraphDelaunay2D"]
 
 
 def _grown(values: Any, count: int) -> np.ndarray[Any, Any]:
@@ -306,3 +306,70 @@ class TGraph2DErrors(TGraph2D):
 
 for _cls in (TGraph2D, TGraph2DErrors):
     register(_cls.__name__, factory=partial(adopt, _cls))
+
+
+class TGraphDelaunay2D:
+    """``TGraphDelaunay2D``: the triangles under a ``TGraph2D``, and the surface they hold.
+
+    ROOT's ``TGraph2D`` keeps one of these to interpolate with: ``FindAllTriangles`` builds the
+    triangulation of the graph's points, ``ComputeZ(x, y)`` is the surface's height there, and the
+    bounds it answers are the points' own. The triangulation is the one
+    :class:`xrdroot.delaunay.Delaunay` makes, which is what every ``TGraph2D`` here draws with.
+    """
+
+    def __init__(self, graph: Any = None) -> None:
+        self._graph = graph
+        self._surface: Any = None
+        self._margin = 0.0
+
+    #: ROOT's ``fMarginBinsContent``: the height the histogram's margin bins are filled with.
+    _margin_bins_content = 0.0
+
+    def _made(self) -> Any:
+        """The triangulation, made once from the graph's points - ROOT's ``fDelaunay``."""
+        if self._surface is None:
+            if self._graph is None:
+                raise ValueError("TGraphDelaunay2D without a TGraph2D to read")
+            self._surface = self._graph._xrd.delaunay
+        return self._surface
+
+    def FindAllTriangles(self) -> bool:
+        """``FindAllTriangles``: build the triangulation; false without three points."""
+        if self._graph is None or len(self._graph._xrd) <= 2:
+            return False
+        self._made()
+        return True
+
+    def ComputeZ(self, x: Any, y: Any) -> float:
+        """``ComputeZ(x, y)``: the height of the surface, or ``fZout`` outside every triangle."""
+        return float(self._made().interpolate(float(x), float(y)))
+
+    def GetGraph2D(self) -> Any:
+        return self._graph
+
+    def GetNdt(self) -> int:
+        """``GetNdt``: how many triangles the surface is made of."""
+        return len(self._made().triangles)
+
+    def _extent(self, axis: int) -> tuple[float, float]:
+        low, high = self._graph._xrd.extent(axis)
+        return float(low), float(high)
+
+    def GetXNmin(self) -> float:
+        return self._extent(0)[0]
+
+    def GetXNmax(self) -> float:
+        return self._extent(0)[1]
+
+    def GetYNmin(self) -> float:
+        return self._extent(1)[0]
+
+    def GetYNmax(self) -> float:
+        return self._extent(1)[1]
+
+    def GetMarginBinsContent(self) -> float:
+        """``GetMarginBinsContent``: what the histogram's margin bins hold."""
+        return float(self._margin_bins_content)
+
+    def SetMarginBinsContent(self, content: float) -> None:
+        self._margin_bins_content = float(content)

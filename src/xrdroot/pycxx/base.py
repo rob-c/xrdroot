@@ -84,6 +84,13 @@ class EmitterBase:
         where = node if isinstance(node, Where) else node.where
         return Refusal(f"{why} is not something this translator turns into Python", where)
 
+    @staticmethod
+    def illegal(why: str, node: Node | Where) -> Refusal:
+        """A refusal of code that is not C++ at all, worded as clang words it: nothing here is
+        untranslated, the statement itself is ill-formed and cling says so too."""
+        where = node if isinstance(node, Where) else node.where
+        return Refusal(why, where)
+
     # -- scopes -------------------------------------------------------------------
 
     @contextmanager

@@ -44,8 +44,26 @@ class Refusal(CxxError):
     """A C++ construct this translator will not turn into Python, named, at its line."""
 
 
+class NoEntry(TypeError):
+    """A macro given arguments declares no function of its own name to hand them to.
+
+    ``TypeError``, as the refusal it has always been for ``xrdroot run``; the prompt's ``.x``
+    catches it and falls back to ``.L``, which is what ROOT's ``.x`` does with a macro whose
+    function is not named after it.
+    """
+
+
 class MacroError(CxxError):
     """A translated program failing as it runs, placed at the C++ line it came from."""
+
+
+class NothingToRun(MacroError):
+    """A file declares no entry point at all: no function named like it, no ``main``, no test.
+
+    A ``MacroError`` - the refusal ``xrdroot run`` has always reported - and told apart from a
+    program that *ran* and failed, which is also one, so the prompt's ``.x`` can fall back to
+    ``.L`` for the first and report the second at its line.
+    """
 
 
 class Unsupported(CxxError):

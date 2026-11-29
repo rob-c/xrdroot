@@ -124,7 +124,8 @@ def test_an_error_in_rooot_is_placed_at_the_line_that_called_it() -> None:
 
 
 def test_an_error_outside_the_translation_has_no_line_to_be_placed_at() -> None:
-    with pytest.raises(MacroError, match=r"^TypeError: t\(\) takes 1 positional"):
+    """A call the macro's function cannot take is clang's error at the macro, not Python's."""
+    with pytest.raises(MacroError, match=r"^t\.C:1: no matching function for call to 't'"):
         run_source("void t(int a) {}", "t.C", (1, 2), root=fake())
 
 

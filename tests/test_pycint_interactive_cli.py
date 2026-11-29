@@ -189,9 +189,10 @@ def test_dot_q_and_its_spellings_end_the_session() -> None:
 
 def test_the_raw_input_and_optimization_settings_are_kept() -> None:
     prompt = Interpreter()
-    assert typed(prompt, ".rawInput", ".rawInput 0", ".rawInput 1") == [
-        "Using raw input", "Not using raw input", "Using raw input"
-    ]  # fmt: skip
+    # A bare ``.rawInput`` toggles and says which way; ``0`` and ``1`` set it and, as
+    # ROOT 6.40's own does, say nothing.
+    assert typed(prompt, ".rawInput", ".rawInput 0", ".rawInput 1") == ["Using raw input"]
+    assert prompt.raw is True
     assert typed(prompt, ".O", ".O 3", ".O", ".O fast") == [
         "Current cling optimization level: 2",
         "Current cling optimization level: 3",
@@ -811,3 +812,11 @@ def test_dot_autodict_keeps_cling_s_switch_and_says_nothing() -> None:
     prompt = Interpreter()
     assert typed(prompt, ".autodict", ".autodict 0", ".autodict 1", ".autodict off") == []
     assert vars(prompt)["autodict"] is False
+
+
+def test_a_reset_is_refused_in_roots_own_words() -> None:
+    """ROOT 6.40 answers ``.reset`` with its own message and names the call that resets."""
+    prompt = Interpreter()
+    assert typed(prompt, ".reset") == [
+        "*** .reset not allowed, please use gROOT->Reset() ***"
+    ]

@@ -86,7 +86,10 @@ assert 'Int_t' not in stdlib._KINDS
 assert set(containers.TEMPLATES) == {'vector', 'map', 'pair', 'set', 'list', 'deque', 'multimap',
                                      'multiset', 'forward_list', 'complex', 'atomic',
                                      'unordered_map', 'unordered_set',
-                                     'unordered_multimap', 'unordered_multiset'}
+                                     'unordered_multimap', 'unordered_multiset', 'optional',
+                                     'variant', 'queue', 'stack', 'priority_queue',
+                                     'allocator', 'initializer_list', 'basic_string',
+                                     'binary_function', 'unary_function', 'char_traits'}
 values = std.vector['int']([1, 2, 3])
 copy = std.vector['vector<int>']([values])
 values[0] = 9

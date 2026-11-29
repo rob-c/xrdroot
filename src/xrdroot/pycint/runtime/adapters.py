@@ -98,6 +98,9 @@ def deref(pointer: Any) -> Any:
     """
     if isinstance(pointer, (np.ndarray, list)) and not hasattr(pointer, "ClassName"):
         return pointer[0]  # a C array; a ROOT collection that is a list, *list, is the list
+    dereference = getattr(pointer, "__deref__", None)
+    if callable(dereference):
+        return dereference()  # an iterator of the kit's: the element it is at
     return _objects.held(pointer)
 
 

@@ -92,12 +92,31 @@ def pending(text: str) -> bool:
     opening brackets is no reason to wait: the translator says what is wrong.
     """
     depth = 0
+    conditions = 0
     for token in tokens(text):
         if token.kind == "open" or (token.kind == "directive" and token.text.endswith("\\")):
             return True
+        if token.kind == "directive":
+            # ``#if 0`` and its kin go on until their ``#endif``, however many lines it takes:
+            # cling keeps the preprocessor's conditional stack between inputs, and so does this.
+            conditions += _condition(token.text)
+            continue
         if token.kind == "punct":
             depth += (token.text in OPENING) - (token.text in CLOSING)
-    return depth > 0
+    return depth > 0 or conditions > 0
+
+
+#: The directives that open a conditional, and the one that closes it.
+OPENING_DIRECTIVES = frozenset({"if", "ifdef", "ifndef"})
+CLOSING_DIRECTIVES = frozenset({"endif"})
+
+
+def _condition(directive: str) -> int:
+    """1 for ``#if``/``#ifdef``/``#ifndef``, -1 for ``#endif``, else 0."""
+    word = directive.lstrip("#").strip().split(" ")[0].strip()
+    if word in OPENING_DIRECTIVES:
+        return 1
+    return -1 if word in CLOSING_DIRECTIVES else 0
 
 
 class _Cutter:

@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+import xrdroot.pyroot.roofit  # noqa: F401 - a made histogram comes back as ROOT's ``TH2D``
 from xrdroot.roofit.fitting.result import RooFitResult
 from xrdroot.roofit.pdfs.addpdf import RooAddPdf
 from xrdroot.roofit.pdfs.basic import RooExponential, RooGaussian
@@ -321,8 +322,6 @@ def test_a_result_answers_to_its_name_and_class_and_an_empty_one_has_no_correlat
 
 def test_the_correlation_matrix_is_a_labelled_histogram_from_minus_one_to_one() -> None:
     """``correlationHist``: column ``i`` left to right, row ``j`` from the top, named."""
-    import xrdroot.pyroot  # noqa: F401 - histograms come back as ROOT's classes
-
     result, _ = _minos_fit()
     hist = result.correlationHist("c000")
     names = result.floatParsFinal().names()

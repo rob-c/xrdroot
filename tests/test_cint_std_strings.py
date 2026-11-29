@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from cintfake import fake
-from xrdroot.pycint import Refusal, translate
+from xrdroot.pycint import translate
 from xrdroot.pycint.execute import run_source
 from xrdroot.pycint.runtime import (
     find_first_not_of,
@@ -70,11 +70,14 @@ def test_transform_writes_a_container_in_place() -> None:
     assert transformed("abc", 1, None, "xyz", 1, toupper) == "xBC"
 
 
-def test_transform_is_refused_with_a_second_input_range() -> None:
-    source = """void t() { std::vector<int> a, b;
-    std::transform(a.begin(), a.end(), b.begin(), b.begin(), f); }"""
-    with pytest.raises(Refusal, match="std::transform of two ranges into a third"):
-        translate(source, "t.C")
+def test_transform_with_a_second_input_range_writes_the_pair_into_the_place_named() -> None:
+    """``std::transform(a1, a2, b1, out, op)`` - the two-range form - is the pair of the two
+    ranges written through ``out``, which is what the statement does."""
+    source = """void t() { std::vector<int> a{1}, b{2}, out(1);
+    std::transform(a.begin(), a.end(), b.begin(), out.begin(),
+                   [](int x, int y) { return x + y; }); }"""
+    text = translate(source, "t.C")
+    assert "transform_binary_range(" in text
 
 
 def test_the_runtime_string_searches_give_npos_when_nothing_is_found() -> None:

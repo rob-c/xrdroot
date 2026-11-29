@@ -82,6 +82,25 @@ def adopt(
         REFUSAL.append(refused)
 
 
+#: The C++ name of each exception the runtime throws, for a report's own text.
+NAMES = {
+    "CppRuntimeError": "std::runtime_error",
+    "CppInvalidArgument": "std::invalid_argument",
+    "CppOutOfRange": "std::out_of_range",
+    "CppException": "std::exception",
+}
+
+
+def thrown_name(why: BaseException) -> str:
+    """How a report names what a statement threw: the C++ class, as GoogleTest names it - not the
+    Python class the runtime stands it in for."""
+    value = getattr(why, "value", None)
+    named = NAMES.get(type(why).__name__)
+    if named == "std::exception" and value is not None:
+        return type(value).__name__ if not isinstance(value, (int, float, str)) else named
+    return named or type(why).__name__
+
+
 def internal(why: BaseException) -> bool:
     """Is ``why`` something no C++ program throws: a gap in the runtime, or not an error?"""
     return isinstance(why, INTERNAL) or not isinstance(why, Exception)

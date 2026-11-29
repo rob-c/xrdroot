@@ -223,7 +223,10 @@ def test_a_using_directive_or_declaration_finds_the_hosts_names_there(capsys) ->
     int uses() { printf("%d %d %d\n", convert(21), Axis(), one()); return 0; }
     """
     python = translate(source, "uses.C")
-    assert "use_namespace(CXX, 'Lib.Hist')" in python and "'std'" not in python
+    assert "use_namespace(CXX, 'Lib.Hist')" in python
+    # ``using namespace std;`` is told to the host too: a standard name the host has no
+    # attribute of - ``std::chrono``'s ``milliseconds`` - is found in ``std`` only then.
+    assert "use_namespace(CXX, 'std')" in python
     with HOST.bind(lib):
         run_source(source, "uses.C")
     assert capsys.readouterr().out == "42 5 1\n"

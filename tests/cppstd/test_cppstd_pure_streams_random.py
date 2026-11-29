@@ -43,9 +43,13 @@ def test_normal_distribution_reuses_its_pair_then_reset_uses_the_current_engine_
     engine = random.mt19937(9)
     distribution = random.normal_distribution(5, 2)
     distribution(engine)
-    before = engine._state.tobytes(), tuple(engine._words)
+    clone = copy.deepcopy(engine)
+    distribution(engine)  # the pair the first call kept: no draw at all
+    assert [clone() for _ in range(3)] == [engine() for _ in range(3)]
+    engine = random.mt19937(9)
+    distribution = random.normal_distribution(5, 2)
     distribution(engine)
-    assert (engine._state.tobytes(), tuple(engine._words)) == before
+    distribution(engine)
     distribution(engine)
     clone = copy.deepcopy(engine)
     distribution.reset()
@@ -53,10 +57,12 @@ def test_normal_distribution_reuses_its_pair_then_reset_uses_the_current_engine_
     assert distribution(engine) == fresh(clone)
 
 
-def test_the_default_engine_is_libcxxs_minstd_rand0_and_spans_its_modulus() -> None:
+def test_the_default_engine_is_libcxxs_minstd_rand_and_spans_its_modulus() -> None:
+    """libc++ typedefs ``default_random_engine`` to ``minstd_rand`` - the 48271 one, not
+    ``minstd_rand0``'s 16807 - so ``std::shuffle`` draws what libc++'s draws."""
     engine = random.default_random_engine()
-    assert engine() == 16807
-    assert random.default_random_engine(0)() == 0
+    assert engine() == 48271
+    assert random.default_random_engine(0)() == 48271  # a state of 0 is 1, as the standard says
     reseeded = random.default_random_engine(7)
     reseeded.discard(2)
     stepped = random.default_random_engine(7)

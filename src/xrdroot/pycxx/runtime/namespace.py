@@ -126,7 +126,7 @@ class HostNamespace:
         declare it again.
         """
         for used in self._namespaces:
-            found = getattr(_member(namespace, used), name, None)
+            found = getattr(self._member(used), name, None)
             if found is not None:
                 if inspect.ismodule(found) or callable(found):
                     self._resolved[(id(namespace), name)] = found
@@ -138,6 +138,10 @@ class HostNamespace:
             self._resolved[(id(namespace), name)] = provided
             return provided
         return getattr(namespace, name)
+
+    def _member(self, dotted: str) -> Any:
+        """``A.B`` of the library, looked up from where the host is now."""
+        return _member(self.namespace(), dotted, self._std())
 
     def __setattr__(self, name: str, value: Any) -> None:
         """``g = v``: a program assigning one of the library's globals - or, for a global
@@ -164,10 +168,16 @@ def use_namespace(host: Any, dotted: str) -> None:
         host.use(dotted)
 
 
-def _member(namespace: Any, dotted: str) -> Any:
-    """``A.B`` of a namespace: each name in turn, or ``None`` where one is missing."""
-    for name in dotted.split("."):
-        namespace = getattr(namespace, name, None)
+def _member(namespace: Any, dotted: str, std: Any = None) -> Any:
+    """``A.B`` of a namespace: each name in turn, or ``None`` where one is missing.
+
+    ``std`` is the host's own standard namespace, which a used namespace's first part may
+    name - ``using namespace std::chrono`` looks in ``std``, then in ``chrono`` there.
+    """
+    for at, name in enumerate(dotted.split(".")):
+        namespace = std if at == 0 and name == "std" and std is not None else getattr(
+            namespace, name, None
+        )
     return namespace
 
 

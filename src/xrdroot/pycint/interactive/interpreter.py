@@ -25,7 +25,7 @@ from ..runtime.application import TRINT
 from .commands import Said, dispatch, failure
 from .lexer import Piece, pending, pieces
 from .lines import adopt
-from .unit import Diagnostic, Outcome, Unit
+from .unit import Diagnostic, Outcome, Unexpected, Unit
 from .values import shown
 
 __all__ = ["Interpreter", "Said", "MACROS", "CONTINUED"]
@@ -115,11 +115,19 @@ class Interpreter:
             outcome = self._outcome(number, parts, text)
         except Diagnostic as why:
             return [self._diagnosed(why)]
+        except Unexpected as why:
+            # What ROOT's TRint says of an exception that escaped the line: the message alone,
+            # with the status a line that ran and failed gives - which ends the session under
+            # ``-x``, as a failure does.
+            self.last_status = 1
+            self._failed_running()
+            return [Said(str(why), True)]
         except SystemExit as leaving:
             self.leave(leaving)
             return []
         self.last_status = exit_status(outcome.value, outcome.spelled) if outcome.valued else 0
-        line = shown(outcome.value, outcome.spelled, outcome.lvalue) if outcome.printed else None
+        line = outcome.text or shown(outcome.value, outcome.spelled, outcome.lvalue)
+        line = line if outcome.printed else None
         return [Said(line)] if line else []
 
     def _returned(self, text: str) -> str:

@@ -19,6 +19,8 @@ from typing import Any
 
 import numpy as np
 
+from ... import special as rootspecial
+from ... import special_struve, special_vavilov, special_voigt
 from ...efficiency import regularized_beta
 from ...function import densities, special
 from ...function import distributions as dist
@@ -713,3 +715,257 @@ __all__ = sorted(
     for name, value in list(globals().items())
     if callable(value) and name[:1].isupper() and getattr(value, "__module__", "") == __name__
 )
+
+
+# -- ROOT's own special functions ------------------------------------------------------------
+#
+# These are ROOT's polynomial approximations and continued fractions, ported coefficient for
+# coefficient in `xrdroot.special`: the digits a macro prints are that approximation's, so a more
+# accurate SciPy function would print a different last few places.
+
+
+def Ldexp(x: float, exponent: int) -> float:
+    """``Ldexp(x, e)``: ``x * 2**e``."""
+    return rootspecial.ldexp(x, exponent)
+
+
+def Hash(text: Any, count: int | None = None) -> int:
+    """``Hash(txt)`` or ``Hash(txt, n)``: ROOT's string hash, its MurmurHash3's low 32 bits."""
+    return rootspecial.hash_text(text, count)
+
+
+def BubbleHigh(values: Any, indices: Any = None) -> list[int]:
+    """``BubbleHigh(n, arr1, arr2)``: the places of ``arr1`` in decreasing order, into ``arr2``."""
+    order = [0] * len(values)
+    rootspecial.bubble_high(values, order)
+    if indices is not None:
+        store_many(indices, order)
+    return order
+
+
+def BubbleLow(values: Any, indices: Any = None) -> list[int]:
+    """``BubbleLow(n, arr1, arr2)``: the places of ``arr1`` in increasing order."""
+    order = [0] * len(values)
+    rootspecial.bubble_low(values, order)
+    if indices is not None:
+        store_many(indices, order)
+    return order
+
+
+def NormCross(first: Any, second: Any) -> float:
+    """``NormCross(v1, v2, out)``: the length of the cross product, which is what ROOT answers."""
+    return rootspecial.norm_cross(first, second)[0]
+
+
+def Normal2Plane(first: Any, second: Any, third: Any) -> list[float]:
+    """``Normal2Plane(p1, p2, p3, normal)``: the plane's normalized normal vector."""
+    return rootspecial.normal2plane(first, second, third)
+
+
+def RootsCubic(coefficients: Any) -> tuple[bool, float, float, float]:
+    """``RootsCubic(coef, a, b, c)``: ROOT's cubic roots and whether a pair is complex."""
+    return rootspecial.roots_cubic(coefficients)
+
+
+def BetaCf(x: float, a: float, b: float) -> float:
+    """``BetaCf(x, a, b)``: the continued fraction of the incomplete beta function."""
+    return rootspecial.beta_cf(x, a, b)
+
+
+def DiLog(x: float) -> float:
+    """``DiLog(x)``: the dilogarithm, by CERNLIB's approximation."""
+    return rootspecial.di_log(x)
+
+
+def BesselI0(x: float) -> float:
+    return rootspecial.bessel_i0(x)
+
+
+def BesselI1(x: float) -> float:
+    return rootspecial.bessel_i1(x)
+
+
+def BesselK0(x: float) -> float:
+    return rootspecial.bessel_k0(x)
+
+
+def BesselK1(x: float) -> float:
+    return rootspecial.bessel_k1(x)
+
+
+def BesselJ0(x: float) -> float:
+    return rootspecial.bessel_j0(x)
+
+
+def BesselJ1(x: float) -> float:
+    return rootspecial.bessel_j1(x)
+
+
+def BesselY0(x: float) -> float:
+    return rootspecial.bessel_y0(x)
+
+
+def BesselY1(x: float) -> float:
+    return rootspecial.bessel_y1(x)
+
+
+def BesselI(n: int, x: float) -> float:
+    """``BesselI(n, x)``: the modified Bessel function of integer order ``n``, by recurrence."""
+    return rootspecial.bessel_i(n, x)
+
+
+def BesselK(n: int, x: float) -> float:
+    """``BesselK(n, x)``: ROOT's modified Bessel function of the second kind, order ``n``."""
+    return rootspecial.bessel_k(n, x)
+
+
+def Voigt(xx: float, sigma: float, lg: float, r: int = 4) -> float:
+    """``Voigt(xx, sigma, lg, r)``: a Gaussian of width ``sigma`` and Lorentzian ``lg``."""
+    return special_voigt.voigt(xx, sigma, lg, r)
+
+
+def StruveH0(x: float) -> float:
+    return special_struve.struve_h0(x)
+
+
+def StruveH1(x: float) -> float:
+    return special_struve.struve_h1(x)
+
+
+def StruveL0(x: float) -> float:
+    return special_struve.struve_l0(x)
+
+
+def StruveL1(x: float) -> float:
+    return special_struve.struve_l1(x)
+
+
+def LandauI(x: float) -> float:
+    """``LandauI(x)``: the Landau distribution's lower tail integral."""
+    return special_vavilov.landau_i(x)
+
+
+def Vavilov(x: float, kappa: float, beta2: float) -> float:
+    """``Vavilov(x, kappa, beta2)``: Rotondi's and Montagna's Vavilov density."""
+    return special_vavilov.vavilov(x, kappa, beta2)
+
+
+def VavilovI(x: float, kappa: float, beta2: float) -> float:
+    """``VavilovI(x, kappa, beta2)``: the Vavilov distribution's lower tail integral."""
+    return special_vavilov.vavilov_i(x, kappa, beta2)
+
+
+def IsInside(xp: float, yp: float, np_: Any, x: Any = None, y: Any = None) -> bool:
+    """``IsInside(xp, yp, np, x, y)``: is the point inside the polygon those arrays trace?
+
+    ROOT counts the crossings of a ray thrown to the left, so an open polygon works: the last
+    point is taken to join the first.
+    """
+    xs, ys = _polygon_points(np_, x, y)
+    inside = False
+    j = len(xs) - 1
+    for i in range(len(xs)):
+        if (ys[i] < yp <= ys[j]) or (ys[j] < yp <= ys[i]):
+            if xs[i] + (yp - ys[i]) / (ys[j] - ys[i]) * (xs[j] - xs[i]) < xp:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _polygon_points(np_: Any, x: Any, y: Any) -> tuple[list[float], list[float]]:
+    """The polygon's two arrays, from ROOT's five-argument or this project's four-argument call."""
+    if y is None:  # IsInside(xp, yp, xs, ys): the count is the first array's length
+        xs = [float(value) for value in np_]
+        return xs, [float(value) for value in x]
+    xs = [float(value) for value in _elements(np_, x)]
+    return xs, [float(value) for value in _elements(len(xs), y)]
+
+
+def ModeHalfSample(n: Any, a: Any = None, w: Any = None) -> float:
+    """``ModeHalfSample(n, a, w)``: Bickel's half-sample mode, weighted if weights are given."""
+    values = [float(value) for value in _elements(n, a)]
+    weights = None if w is None else [float(value) for value in _elements(len(values), w)]
+    return _half_sample_mode(values, weights)
+
+
+def _half_sample_mode(values: list[float], weights: list[float] | None) -> float:
+    """ROOT's ``ModeHalfSample``: the narrowest half-window, halved until three points remain."""
+    if not values:
+        return float("nan")
+    if len(values) == 1:
+        return values[0]
+    if len(values) == 2:
+        return _root_mean(values, weights)
+    ordered, merged = _sorted_weights(values, weights)
+    if len(ordered) <= 3:
+        return _few_points_mode(ordered, merged)
+    if merged is not None and any(weight != merged[0] for weight in merged):
+        return ordered[merged.index(max(merged))]
+    return _narrowest_window(ordered)
+
+
+def _sorted_weights(
+    values: list[float], weights: list[float] | None
+) -> tuple[list[float], list[float] | None]:
+    """ROOT's insertion sort of the values, which folds a weight into the next larger value.
+
+    ``ModeHalfSample`` inserts each ``a[i]`` into a sorted vector and, when it is weighted and
+    the insertion point is not the end, *adds the weight there* instead of inserting the value.
+    That is ROOT's behaviour, so it is this port's: the answers depend on it.
+    """
+    if weights is not None and all(weight == weights[0] for weight in weights):
+        weights = None  # ROOT drops weights that are all the same and keeps every duplicate
+    ordered: list[float] = []
+    merged: list[float] = []
+    for value, weight in zip(values, weights or [1.0] * len(values), strict=True):
+        at = bisect_left(ordered, value)
+        if weights is not None and at < len(ordered):
+            merged[at] += weight
+        else:
+            ordered.insert(at, value)
+            merged.insert(at, weight)
+    return ordered, None if weights is None else merged
+
+
+def _few_points_mode(values: list[float], weights: list[float] | None) -> float:
+    """The answer when two or three points are left: ROOT's mean of the closest pair.
+
+    The halving never leaves a single point: four halve to two and five to three, and the
+    caller settles one point before the recursion starts.
+    """
+    if len(values) == 2:
+        return _root_mean(values, weights)
+    low, high = values[1] - values[0], values[2] - values[1]
+    if high < low:
+        return _root_mean(values[1:], None if weights is None else weights[1:])
+    if high > low:
+        return _root_mean(values[:2], None if weights is None else weights[:2])
+    return values[1]
+
+
+def _narrowest_window(values: list[float]) -> float:
+    """Bickel's recursion: keep the half of the points whose span is smallest, until three."""
+    count, start = len(values), 0
+    while count > 3:
+        narrowest = values[start + count - 1] - values[start]
+        half = -(-count // 2)  # ceil(count / 2), ROOT's std::ceil(n * 0.5)
+        for i in range(start, start + count - half + 1):
+            span = values[i + half - 1] - values[i]
+            if span < narrowest:
+                narrowest, start = span, i
+        count = half
+    return _few_points_mode(values[start : start + count], None)
+
+
+def _root_mean(values: list[float], weights: list[float] | None = None) -> float:
+    """``TMath::Mean``: ROOT's sequential sum, weighted when weights are given."""
+    if weights is None:
+        total = 0.0
+        for value in values:
+            total += value
+        return total / len(values)
+    top, bottom = 0.0, 0.0
+    for value, weight in zip(values, weights, strict=True):
+        top += weight * value
+        bottom += weight
+    return top / bottom

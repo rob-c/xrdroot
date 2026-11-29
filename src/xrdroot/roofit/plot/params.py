@@ -19,6 +19,16 @@ from ..formatting import format_command, format_var
 __all__ = ["Pave", "param_on", "set_pave"]
 
 
+class _PaveLine:
+    """One line of the stand-in pave: ROOT's ``TText``, of which a caller asks ``GetTitle``."""
+
+    def __init__(self, title: str) -> None:
+        self._title = str(title)
+
+    def GetTitle(self) -> str:
+        return self._title
+
+
 class Pave:
     """A pave's corners, option and lines: what a frame keeps until the graphics layer makes one."""
 
@@ -29,8 +39,25 @@ class Pave:
         self.name = ""
         self.attributes: dict[str, Any] = {}
 
+    def GetX1NDC(self) -> float:
+        """``GetX1NDC`` and its three siblings: the corners in order, as ROOT's pave keeps them."""
+        return min(self.corners[0], self.corners[2])
+
+    def GetX2NDC(self) -> float:
+        return max(self.corners[0], self.corners[2])
+
+    def GetY1NDC(self) -> float:
+        return min(self.corners[1], self.corners[3])
+
+    def GetY2NDC(self) -> float:
+        return max(self.corners[1], self.corners[3])
+
     def AddText(self, text: str) -> None:
         self.lines.append(str(text))
+
+    def GetListOfLines(self) -> list[_PaveLine]:
+        """``GetListOfLines()``: the text added, each wrapped as ROOT's ``TText`` answers it."""
+        return [_PaveLine(line) for line in self.lines]
 
     def SetName(self, name: str) -> None:
         self.name = str(name)
@@ -42,8 +69,13 @@ class Pave:
         return "TPaveText"
 
     def __getattr__(self, name: str) -> Any:
+        """ROOT's setters, and the getters that read them back, on the one attribute table."""
         if name.startswith("Set"):
             return lambda value: self.__dict__["attributes"].__setitem__(name[3:], value)
+        if name.startswith("Get"):
+            attribute = name[3:]
+            if attribute in self.__dict__["attributes"]:
+                return lambda: self.__dict__["attributes"][attribute]
         raise AttributeError(name)
 
 

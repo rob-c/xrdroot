@@ -127,6 +127,24 @@ def test_a_histogram_without_axes_makes_room_without_a_title() -> None:
     assert frame.GetMaximum() == pytest.approx(2.1)
 
 
+def test_the_pave_stand_in_reads_back_what_its_own_setters_stored() -> None:
+    """A frame's pave answers ``Get*`` for the ``Set*`` it was given, and refuses the rest."""
+    from xrdroot.roofit.plot.params import Pave
+
+    pave = Pave(0.1, 0.9, 0.5, 0.2, "BRNDC")
+    pave.SetFillColor(42)
+    assert pave.GetFillColor() == 42
+    assert (pave.GetX1NDC(), pave.GetY1NDC(), pave.GetX2NDC(), pave.GetY2NDC()) == (
+        0.1,
+        0.2,
+        0.5,
+        0.9,
+    )
+    with pytest.raises(AttributeError, match="GetNothing"):
+        pave.GetNothing()
+    assert not hasattr(pave, "Print")  # nothing outside the Set/Get pairs is answered
+
+
 def lines_of(box: Any) -> list[str]:
     return [line.GetTitle() for line in box.GetListOfLines()]
 

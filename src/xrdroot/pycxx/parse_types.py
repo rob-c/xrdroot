@@ -128,6 +128,9 @@ class TypeParser(Cursor):
         if alias is not None:
             return alias
         spelled = self._standard_type(parts)
+        enabled = _enabled(parts, args)
+        if enabled is not None:
+            return enabled
         name = canonical(spelled)
         if name in active().pointer_typedefs:
             return CType("void", pointer=1)
@@ -288,3 +291,17 @@ class TypeParser(Cursor):
         while depth:
             token = self.take()
             depth += token.is_(opening) - token.is_(closing)
+
+
+def _enabled(parts: list[str], args: list[Any]) -> CType | None:
+    """``std::enable_if_t<cond, T>`` *is* ``T``, or ``None`` when the name is no ``enable_if``.
+
+    The condition is the instantiating use's business in C++ - an overload that does not fit is
+    simply not there - so a translation writes the type the condition enables. The
+    ``enable_if<...>::type`` spelling hands no type argument here at all and answers ``auto``:
+    the type the function's body gives it.
+    """
+    if "enable_if" not in parts and "enable_if_t" not in parts:
+        return None
+    kinds = [arg for arg in args if isinstance(arg, CType)]
+    return kinds[-1] if kinds else CType("auto")
