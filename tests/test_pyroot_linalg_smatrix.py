@@ -6,6 +6,20 @@ import pytest
 from xrdroot.pyroot.linalg import Dot, MatRepStd, MatRepSym, SMatrix, SVector
 
 
+def test_the_matrices_are_in_root_s_math_namespace_where_a_macro_writes_them():
+    """``ROOT::Math::SMatrix`` is the name, so ``ROOT.Math`` is where a translation looks.
+
+    roottest's ``io/datamodelevolution/cms-00/DataModelV1.h`` writes
+    ``typedef ROOT::Math::SMatrix<double, 1, 5> TrackProjectionMatrix;``, and that line died on
+    ``ROOT.Math`` having no ``SMatrix``: the class was ``ROOT``'s alone, which is no C++ name.
+    """
+    import xrdroot.pyroot as root
+
+    assert root.Math.SMatrix is SMatrix and root.Math.SVector is SVector
+    assert root.Math.Dot is Dot and root.Math.MatRepSym is MatRepSym
+    assert {"SMatrix", "SVector"} <= set(root.Math.__all__)
+
+
 def test_a_subscripted_vector_carries_its_size_and_element_type():
     three = SVector["float", 3]
     assert three.kSize if isinstance(three, SVector) else True  # a class, not an instance

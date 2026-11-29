@@ -3,7 +3,9 @@
 Densities are ``*_pdf``, lower tails ``*_cdf``, upper tails ``*_cdf_c`` and
 their inverses ``*_quantile`` and ``*_quantile_c``, with ROOT's argument
 orders: the variable first, then the shape, then the location ``x0``. The
-vectors are those of :mod:`.genvector`, and ``VectorUtil`` beside them.
+vectors are those of :mod:`.genvector`, and ``VectorUtil`` beside them;
+``SVector`` and ``SMatrix`` are those of :mod:`..linalg.smatrix`, which is this
+namespace in C++ too.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by n
     sph_legendre,
 )
 from .lfsr import LFSR  # noqa: F401 - ROOT::Math::LFSR, by name
+from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors and matrices
+from ..linalg.smatrix import __all__ as _linear
 from .mathtools import (  # noqa: F401 - ROOT::Math's function objects and tools, by name
     Factory,
     Functor,
@@ -662,6 +666,7 @@ __all__ = sorted(
     + list(_scalars)
     + list(_vectors)
     + list(_interfaces)
+    + list(_linear)
     + [
         "Factory",
         "Minimizer",
