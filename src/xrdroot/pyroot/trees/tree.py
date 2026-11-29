@@ -83,6 +83,25 @@ def _pair_leaf(branch: str, pair: Any, member: str) -> Leaf:
 PAIR_VECTOR = "pair*"
 
 
+def _leaf_code(address: Any) -> str:
+    """The code a leaf carries for the values its address holds, or nothing for an address
+    whose values are objects - a container of them, or one of a class."""
+    if address.dtype is None:
+        return ""
+    return str(PLATFORM.get(address.dtype.char, address.dtype.char))
+
+
+def _sized_leaf(name: str, address: Any, code: str) -> Leaf:
+    """The one leaf of a branch of numbers, as long as one entry of the address is.
+
+    A collection holds one count per entry, so its leaf's length is one and the count
+    is the address's; a fixed array holds the room it was declared with, and its title
+    says so - ``x[4]`` - which is how ROOT's own leaf lists spell it.
+    """
+    size = 1 if address.sized or address.room is None else address.room
+    return Leaf(name, code, size, None, name if size == 1 else f"{name}[{size}]")
+
+
 def _declared(address: Any, name: str) -> list[Leaf]:
     """The leaf a branch declared without a leaf list is: what its address holds."""
     if address.text:
@@ -91,11 +110,10 @@ def _declared(address: Any, name: str) -> list[Leaf]:
         # ``Branch("TestVectorP", &vP)``: ROOT writes the container whole in one leaf, its rows
         # one member at a time, which is what ``store``'s ROWS kind lays out.
         return [Leaf(name, PAIR_VECTOR, 1, None, name)]
-    code = "" if address.dtype is None else PLATFORM.get(address.dtype.char, address.dtype.char)
+    code = _leaf_code(address)
     if not code or code not in CODES:
         _undeclared(address, name)
-    size = 1 if address.sized or address.room is None else address.room
-    return [Leaf(name, str(code), size, None, name if size == 1 else f"{name}[{size}]")]
+    return [_sized_leaf(name, address, code)]
 
 
 def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
