@@ -81,6 +81,7 @@ nav:
       - "A graph's layers reach three writer layouts": gotchas/a-graph-multi-errors-carries-three-of-the-writer-s-layouts-and.md
       - "TF1::Integral sums numerically on a nan": discoveries/tf1-integral-falls-back-to-a-numeric-sum-when-the-closed-form.md
       - "An isolated run has a coverage floor": discoveries/an-isolated-component-run-has-a-structural-coverage-floor-at-the.md
+      - "io's isolated scope can never be zero": discoveries/io-s-isolated-scope-can-never-report-zero-because-169-of-its.md
       - "Vary compiles its expression where it is given": gotchas/vary-compiles-its-expression-where-it-is-given.md
       - "A missing typedef reads as a missing ROOT class": discoveries/a-missing-typedef-reads-as-a-missing-root-class.md
       - "std::tie translates but needs a runtime target": discoveries/std-tie-translates-but-needs-a-runtime-target.md
