@@ -2198,6 +2198,13 @@ For the round's work, the evidence is, in this order:
   **`TOTAL 130587 5 32652 1 99%`** - the five statements above, plus one *branch*
   `src/xrdroot/pyroot/linalg/matrixkinds.py:164->167`, which is `f06c5c9f`'s and appeared minutes before
   this line was written. Logs: `~/.cache/xrdroot-runs/ralph-round-202611291509/final/part{1,2}d.log`.
+- Round 190's result of them, at `7afee032` (the round made no code change, so its gate is the
+  trunk's own, run at its tree): part 1 **15 085 passed, 0 failed** (187 s at a load average of 31),
+  part 2 **44 passed, exit 0**, `coverage report` **`TOTAL 130587 0 32652 0 100%`**; `ruff`, `mypy`,
+  maintainability, components and `mkdocs --strict` each exit 0. The two-command decomposition and
+  the five static gates are re-runnable with `bash ~/.cache/xrdroot-runs/ralph-round-202611291707/gate.sh <OUT>`;
+  that run's logs are `…/ralph-round-202611291707/gate/` (`tip.txt`, `exits.txt`, `part1.log`,
+  `part2.log`, `coverage.log`, plus one log per static gate).
 - Round 189's result of them, at `9fc76c05` plus this round's three tests: part 1 **15 085 passed, 0
   failed**, part 2 **44 passed, exit 0**, and `coverage report` **`TOTAL 130587 0 32652 0 100%`** -
   the six spots another session's `dacb9c93`/`f06c5c9f` left (`genvector.py` 252-253 and 257-259,
@@ -8142,3 +8149,61 @@ inheritance or refuse it in ROOT's name) and costs no test either way; `W0-293` 
 unsubstituted `pair<Cont::key_type,Cont::mapped_type>`, two tests and possibly wide - is the biggest
 priced code item left, and `W0-271`'s branch of a container of a declared class is still the biggest
 (10 tests plus `stl/WriteFile`).
+
+## Round 190's close
+
+**A pricing round: the queue's two best-priced code items are now measured to the step, and both are
+translator features rather than the bounded fixes their rows assumed.** No harness PASS moved and none
+was lost - the area reads **3 PASS / 2 FAIL / 2 UNSUPPORTED** of 7 before and after - and the round's
+product is the chain each of the four remaining tests sits behind, with the emitted code as evidence.
+
+**The base, measured first** (`…/ralph-round-202611291707/base`, `--jobs 2`, 7 tests):
+`io/cpp11Containers` is **3 PASS / 2 FAIL / 2 UNSUPPORTED** - the two `-libgen-build` fixtures and one
+runtime test pass; `unorderedMap` and `Names` FAIL at `commonUtils.h:325`; `forwardList` and
+`unorderedSet` are UNSUPPORTED at `commonUtils.h:288`.
+
+**`W0-293`, the FAIL pair, is three defects stacked.** The row said "a translator bug". Translated,
+the macro is 4 189 lines of Python (`probe/um.py`, kept, and re-derivable with
+`xrdroot.pycint.translate_file(...)`) and the traceback names each step:
+
+1. `fillHistoNestedAssoCont` is emitted as an `Overloaded` whose **every candidate declares source text
+   with a template parameter in it** - `('NestedCont', None)`, `('unordered_set<T,HASH,EQ,ALLOC>',
+   None)` - so round 186's exact-type rank can never match, and the shape rank cannot either because
+   the argument is a `vector<…>` and no candidate's head is `vector`. The first that fits by Python
+   kind wins.
+2. That winner is named **`__1`** - the suffix is numeric because the deduced type is a *nested*
+   container and its spelling is lost - so its own body has no type for its range-for variable and
+   emits `fillHistoAssoCont(hCont, n)` **untyped**.
+3. The untyped call runs the **generic** `fillHistoAssoCont`, whose body still says
+   `ROOT.vector['std::pair<Cont::key_type,Cont::mapped_type>']()` - hence
+   `pair<Cont::key_type,Cont::mapped_type>() argument after * must be an iterable, not int`.
+
+The first step is written into the row: **mangle an instantiation's deduced types**
+(`__std_vector_std_map_int_TH1F`) and record those as the candidate's declared types, so the
+exact-type rank dispatches; failing that, refuse a call whose template body still names an unbound
+parameter, in a full sentence naming the type. `docs/gotchas/a-function-template-instantiated-with-a-nested-container-is.md`
+carries the chain and the emitted code.
+
+**The UNSUPPORTED pair is a different feature, and it is new to the queue as `W0-295`.**
+`commonUtils.h:288` is `writeToFile(cont, …)`, i.e. `TFile::WriteObject` of a `map<int,TH1F>` or a
+`set<TH1F>` - a container **key** whose items are a hand-streamed ROOT class. Round 187/188's
+`_CollectionKey` writes an item as `_ValueObject`'s record, and `wdobjects._members` accepts an
+`Instance`, a `Record`, a `Mapping` or a `std::complex` and refuses the rest: a `TH1` streams itself
+by ROOT's own rules (`TH1::Streamer`), so there is no `Record` to hand it. **That is the same shape
+`W0-261`'s `Snapshot` of a class column needs**, so the two rows should be taken together.
+
+**Both are features, and a round that pretends otherwise loses PASS** (`W0-63`). So the round priced
+them instead of half-starting either, which is what rounds 103-113 learned to do on this kind.
+
+**The gate, seven commands, each read for its own exit status.** Part 1 **15 085 passed, 0 failed**
+(187 s at a load average of 31, 99.75 % by design - its exit status 1 is the floor, `W0-112`); part 2
+**44 passed, exit 0**; `coverage report` **`TOTAL 130587 0 32652 0 100%`** - the trunk is green at this
+round's own tree, which is the state round 189 left and this round confirms; `ruff`, `mypy`,
+maintainability, components and `mkdocs --strict` each exit 0.
+
+**Recorded for the next round**, in the order the measurements put them: `W0-293`'s step 1 (spell a
+deduced nested-container type, so an instantiation can be matched) is a translator change with two
+tests behind it and a clear first move; `W0-295` and `W0-261` are one feature across two areas (a
+hand-streamed ROOT class as an object); `W0-271`'s object-write family is still the largest single
+prize at ten tests; and `W0-294` remains the exposure decision alone.
+
