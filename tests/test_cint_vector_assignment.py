@@ -132,6 +132,24 @@ def test_initializer_lists_and_fresh_temporaries_keep_the_existing_store_route(r
     assert not _calls(source)
 
 
+def test_a_braced_list_stored_into_a_container_is_the_container_it_fills() -> None:
+    """C++ answers ``fVec = {17., 18.}`` with the container's own ``initializer_list``
+    assignment, so a member declared ``std::vector<double>`` is still a vector afterwards.
+    ``tree/treeplayer/test/leafs.cxx`` reads ROOT's own ``data.h``, whose ``Init`` fills
+    ``fVec`` that way and whose test then calls ``GetVecMember().resize(...)`` on it."""
+    member = "struct Holder { std::vector<double> fVec{}; void Fill() { fVec = {17., 18.}; } };"
+    source = f"#include <vector>\n{member}\ndouble f() {{ Holder h; h.Fill(); return h.fVec[1]; }}"
+    assert "std.vector['double']([17.0, 18.0])" in translate(source, "f.C")
+    assert run_source(source, "f.C", root=ROOT) == 18.0
+
+
+def test_a_braced_list_stored_into_a_number_is_still_converted_to_it() -> None:
+    """The container arm is entered only for a container: a number keeps the braced-list
+    conversion it had, so ``x = {3}`` of an ``int`` is 3 and not an object."""
+    source = "int f() { int x = 0; x = {3}; return x; }"
+    assert run_source(source, "f.C", root=ROOT) == 3
+
+
 class _Rows(list[Any]):
     def __init__(self, value: Any, events: list[str]) -> None:
         super().__init__([value])

@@ -309,12 +309,6 @@ class VariableEmitter(StmtEmitter):
             return self._container_of(ctype, items)
         return f"{self.class_expr(ctype)}({items})"
 
-    def _container_of(self, ctype: CType, items: str) -> str:
-        """A container from a braced list; a plain list when C++ deduced its type from one."""
-        if not ctype.args and ctype.name.split("::")[-1] not in active().typed_containers:
-            return f"[{items}]"
-        return f"{self.class_expr(ctype)}([{items}])"
-
     def _held(self, ctype: CType, args: list[Expr]) -> str:
         """A pointer, callable or string built from arguments: what the first one is."""
         if not ctype.is_string:

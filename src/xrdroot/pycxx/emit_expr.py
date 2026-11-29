@@ -1101,6 +1101,12 @@ class ExprEmitter(NameEmitter):
     def _lambda(self, node: Lambda) -> Out:
         return self.lambda_(node)
 
+    def _container_of(self, ctype: CType, items: str) -> str:
+        """A container from a braced list; a plain list when C++ deduced its type from one."""
+        if not ctype.args and ctype.name.split("::")[-1] not in active().typed_containers:
+            return f"[{items}]"
+        return f"{self.class_expr(ctype)}([{items}])"
+
     def class_expr(self, ctype: CType) -> str:
         """The Python that builds a ``ctype``: the program's class, ``str``, or the library's."""
         name = "::".join(self._unqualified(ctype.name.split("::")))

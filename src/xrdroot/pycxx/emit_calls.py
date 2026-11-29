@@ -22,7 +22,7 @@ from .base import Out, P
 from .ctype import SMART, STD_TYPEDEFS, CType
 from .cursor import looks_like_type
 from .dialect import active
-from .emit_expr import ExprEmitter, _copy_store, _is_null, _lvalue, zero
+from .emit_expr import ExprEmitter, _copy_store, _is_null, _lvalue, is_container, zero
 from .limits import FUNCTIONS as LIMIT_FUNCTIONS
 from .limits import is_limit
 from .literals import suffixes
@@ -767,11 +767,24 @@ class CallEmitter(ExprEmitter):
         """``node`` as stored into a ``ctype``: converted as C converts on assignment."""
         if ctype is None or ctype.is_array:
             return self.value(node)
-        if isinstance(node, InitList) and node.ctype is None and ctype.scalar:
-            return self.store(ctype, node.items[0]) if node.items else zero(ctype)
+        if isinstance(node, InitList) and node.ctype is None:
+            braced = self._braced_store(ctype, node)
+            if braced is not None:
+                return braced
         if ctype.scalar:
             return self._arithmetic_store(ctype, node)
         return self._object_store(ctype, node)
+
+    def _braced_store(self, ctype: CType, node: InitList) -> str | None:
+        """A braced list stored into ``ctype``: a number, or - the target's own type being a
+        container - the ``initializer_list`` assignment C++ picks for it, so that
+        ``fVec = {17., 18.}`` leaves a ``std::vector`` where a member of one is declared."""
+        if ctype.scalar:
+            return self.store(ctype, node.items[0]) if node.items else zero(ctype)
+        if not is_container(ctype):
+            return None
+        items = ", ".join(self.value(item) for item in node.items)
+        return self._container_of(ctype, items)
 
     def _object_store(self, ctype: CType, node: Expr) -> str:
         """``node`` stored into an object: a string class made of a C string, built to be
