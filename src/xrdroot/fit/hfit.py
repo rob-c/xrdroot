@@ -286,9 +286,17 @@ def _weight_corrected(
     found.errors = np.sqrt(np.abs(np.diag(corrected)))
 
 
-def _by_least_squares(data: FitData, function: Function, basis: tuple[Any, Any]) -> FitResult:
+def _by_least_squares(
+    data: FitData, function: Function, basis: tuple[Any, Any], robust: float = 0.0
+) -> FitResult:
     fixed = list(function.fixed)
-    params, covariance, chi2 = linear.solve(data, basis, function.parameters, fixed)
+    params, covariance, chi2 = (
+        linear.trimmed(data, basis, function.parameters, fixed, robust)
+        if robust
+        else linear.solve(data, basis, function.parameters, fixed)
+    )
+    #: ROOT names the robust search in the result it prints: "Linear / Robust (h=0.75)".
+    least = LINEAR if not robust else f"Linear / Robust (h={robust})"
     return FitResult(
         parameters=params,
         errors=np.sqrt(np.abs(np.diag(covariance))),
@@ -296,7 +304,7 @@ def _by_least_squares(data: FitData, function: Function, basis: tuple[Any, Any])
         names=function.parameter_names,
         fcn=chi2,
         fixed=fixed,
-        minimizer=LINEAR,
+        minimizer=least,
     )
 
 
@@ -320,7 +328,7 @@ def _minimised(
         else None
     )
     if basis is not None:
-        return _by_least_squares(data, function, basis)
+        return _by_least_squares(data, function, basis, opts.robust)
     if number and not opts.bound:
         guesses.initial(data, function, number)
     return _by_minuit(opts, data, function)

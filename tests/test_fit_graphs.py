@@ -135,8 +135,6 @@ def test_a_graph_keeps_the_range_its_own_histogram_was_drawn_with():
 
 def test_what_a_graph_fit_cannot_do_is_refused_by_name():
     graph = Graph.new("g", X, Y)
-    with pytest.raises(UnsupportedFeatureError, match="robust fit"):
-        graph.fit("pol1", "ROB")
     members = dict(graph.members)
     layered = Graph("TGraphMultiErrors", members)
     with pytest.raises(UnsupportedFeatureError, match="TGraphMultiErrors"):
@@ -158,3 +156,49 @@ def test_a_formula_written_with_plus_plus_is_fitted_linearly_as_a_polynomial_is(
     linear = graph.fit(Function("lin", "1 ++ x", range=(0, 10)), "Q")
     assert linear.minimizer == "Linear / Migrad"
     np.testing.assert_allclose(linear.parameters, graph.fit("pol1", "Q").parameters, rtol=1e-12)
+
+
+def test_a_robust_fit_drops_the_outliers_a_least_squares_fit_follows():
+    """``ROB=`` is least trimmed squares: the worst points stop pulling the line."""
+    import numpy as np
+
+    from xrdroot.pyroot.core import ROOT as namespace
+
+    x = np.arange(20, dtype=float)
+    y = 2.0 + 3.0 * x
+    y[3] += 60.0  # two points far off the line
+    y[11] -= 50.0
+    graph = namespace.TGraph(len(x), x, y)
+    plain = namespace.TF1("plain", "pol1", 0.0, 19.0)
+    robust = namespace.TF1("robust", "pol1", 0.0, 19.0)
+    graph.Fit(plain, "QN")
+    graph.Fit(robust, "QNROB=0.8")
+    assert abs(plain.GetParameter(1) - 3.0) > 0.2  # pulled by the outliers
+    assert abs(robust.GetParameter(1) - 3.0) < 0.05
+    assert abs(robust.GetParameter(0) - 2.0) < 0.5
+
+
+def test_a_robust_fit_of_clean_data_settles_on_its_first_pass():
+    """Keeping every point leaves nothing to trim, so the search stops at once."""
+    import numpy as np
+
+    from xrdroot.pyroot.core import ROOT as namespace
+
+    x = np.arange(10, dtype=float)
+    graph = namespace.TGraph(len(x), x, 2.0 + 3.0 * x)
+    line = namespace.TF1("clean", "pol1", 0.0, 9.0)
+    graph.Fit(line, "QNROB=1.0")
+    assert round(line.GetParameter(1), 6) == 3.0
+
+
+def test_a_trimmed_fit_of_four_points_settles_in_one_pass():
+    """Four points keeping the best two: the kept pair never swaps, so the search stops."""
+    import numpy as np
+
+    from xrdroot.pyroot.core import ROOT as namespace
+
+    x = np.array([0.0, 1.0, 2.0, 3.0])
+    graph = namespace.TGraph(len(x), x, 2.0 + 3.0 * x)
+    line = namespace.TF1("four", "pol1", 0.0, 3.0)
+    graph.Fit(line, "QNROB=0.5")
+    assert round(line.GetParameter(1), 6) == 3.0

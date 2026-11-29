@@ -14,10 +14,9 @@ is nothing: that is also how ``"DEBUG"``, which contains a U, still fits.
 
 from __future__ import annotations
 
+import re
 import warnings
 from dataclasses import dataclass
-
-from ..errors import UnsupportedFeatureError
 
 __all__ = ["FitOptions", "parse"]
 
@@ -36,6 +35,9 @@ class FitOptions:
     pchi2: int = 0
     #: ``WIDTH`` 1, ``NORMWIDTH`` 2: the function scaled by the bin's width.
     bin_volume: int = 0
+    #: ``ROB[=f]``: least trimmed squares, keeping the best `f` of the points - 0 is off.
+    robust: float = 0.0
+
     #: ``E``: Hesse and Minos errors after the fit.
     errors: bool = False
     #: ``R``: the function's own range.
@@ -109,13 +111,12 @@ def _histogram_letters(opt: str, found: FitOptions) -> str:
 
 
 def _graph_letters(opt: str, found: FitOptions) -> str:
-    """The options only a graph has: ``EX0``, and ``ROB``, which is refused."""
-    opt = opt.replace("ROB", "H").replace("EX0", "T")
-    if "H" in opt:
-        raise UnsupportedFeatureError(
-            "option ROB is TLinearFitter's robust fit, which drops the worst points by a "
-            "least-trimmed-squares search; it is not here"
-        )
+    """The options only a graph has: ``EX0``, and ``ROB[=fraction]``, the trimmed fit."""
+    trimmed = re.search(r"ROB(?:=([0-9.]+))?", opt, re.IGNORECASE)
+    if trimmed is not None:
+        found.robust = float(trimmed.group(1)) if trimmed.group(1) else 0.0
+        opt = opt[: trimmed.start()] + opt[trimmed.end() :]
+    opt = opt.replace("EX0", "T")
     found.no_x_errors = "T" in opt
     found.w1 = int("W" in opt)
     return opt
