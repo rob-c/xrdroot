@@ -7547,3 +7547,62 @@ already red at round 180's base `d2e45f46` and is unrelated to this round's `SMa
 six are red at `d2e45f46`. Locally the round's tree is green on every gate command with that one
 test deselected: part 1 **14 923 passed, 0 failed**, part 2 44 passed, `TOTAL 128496 0 32250 0
 100%`, ruff/mypy/components/`mkdocs --strict` clean. **Nothing else in this run is ours to fix.**
+## Round 181's close
+
+**A measured-spec round, and the specification is the valuable half: `W0-271`'s ten tests are
+writer-only, and nothing pins the branch structure.**
+
+The queue's biggest single item going in was `W0-271` - a branch of a `std::vector<std::pair<A,B>>`,
+**ten tests** (six `io/datamodelevolution/01/*`, four `cms-00/*`), the only wall that family waits on.
+The round measured it on the 6.40 oracle before writing a line, with what the roottest itself needs: a
+dictionary for the collection, built with the oracle's own `rootcling` (`probe/PVLinkDef.h` is the
+roottest's `#pragma link C++ class std::vector<std::pair<int,double> >+;`, `probe/pvDict.cxx` the
+generated one). Without it ROOT refuses the branch outright - *"an instance of an stl collection and
+does not have a compiled CollectionProxy"* - which is why four earlier rounds could not price this row.
+
+**ROOT writes two shapes, and every one of the ten tests writes both.**
+
+| the call | ROOT's branch | its leaves |
+|---|---|---|
+| `Branch("TestVectorP", &v)` (splitlevel 99) | one `TBranchElement`, **three** leaves | `TestVectorP_` `Int_t` (the count, `len` 1), `TestVectorP.first` `Int_t` title `first[TestVectorP_]`, `TestVectorP.second` `Double_t` title `second[TestVectorP_]` |
+| `Branch("TestVectorPNS", &v, 32000, 0)` | one `TBranchElement`, **one** leaf | `TestVectorPNS`, type `vector<pair<int,double> >`, `len` 1 |
+
+and ROOT reads its own unsplit file back as `size=3: (0,0.000) (10,1.500) (20,3.000)`
+(`probe/w3.C`), the pair being twelve bytes with no size of its own - which is why ROOT's file has no
+inner count.
+
+**The three facts that make this a writer's job rather than a feature.**
+
+1. **This kit's reader already reads both shapes.** ROOT's split file opens as a `Group` of
+   `TestVectorP.first`/`.second`, ROOT's unsplit file as `list[tuple[int32,float64]]`
+   (`probe/readpairs2.py`). So no reader work is needed - the family's `test2`/`rtest1`/`read_test1`
+   are already able to read what they would find.
+2. **Nothing pins the branch structure.** No `.ref` in the family names `TestVectorP.first`, and
+   `01/test2.cxx:127` reads by **branch name** (`SetBranchAddress("TestVectorP", &vP)`). The
+   container-leaf shape is therefore enough for all ten - and that is the shape this kit already
+   writes for a `vector<int>` branch: `wcolumns.VectorColumn`'s `[u32 byte count][u16 version][u32
+   count][values]`, one leaf of the element's code. The oracle reads such a file correctly
+   (`probe/wvec.py` -> `probe/rvec.C`: `size=3: 1 2 3`), so the head and the leaf are both right.
+3. **The extension is one run of member values inside that head**, and the kit already has the
+   precedent: `writer._pairs` writes a `vector<pair<double,double>>` member-wise - *"Member-wise, as
+   every container of pairs is"*: the count, then every `first`, then every `second`. One thing is
+   still to be confirmed end to end, and it is one command: write such a branch with the kit and read
+   it with the oracle. If member-wise is right, the change is `store`'s slot answering per-member
+   arrays instead of one `Jagged`, and `VectorColumn.pack_many` writing each member's run.
+
+**The wall behind it is the same feature.** `01/test1.cxx:125` branches `TestVectorA`, a
+`vector<ClassA>` - a container of a **declared class** - and `_undeclared` refuses it with the same
+sentence, because the store has no column kind whose element carries more than one member. A run of
+fixed-layout elements is the one addition that serves the pair *and* the class, which is what makes
+this worth a round of its own rather than a footnote to another.
+
+**0 harness PASS moved and none was lost.** `io/datamodelevolution` measured whole at the round's base
+(`.../ralph-round-202611290618/base`, `--jobs 2`) is **22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of
+44 - round 179's figures to the test - and the ten behind `W0-271` are exactly the six `01/*` and four
+`cms-00/*` rows, including the fixtures that report `A fixture it requires was not set up` behind them.
+
+**Why no code.** The round opened at a load average of 25 and had about an hour; the two-shape
+measurement above took most of it, and it is what the next attempt needs to not repeat. The four code
+sites are named (the `sized` refusal at `pyroot/trees/tree.py:38-105`, `store._kind`'s `VECTOR`,
+`wcolumns.VectorColumn.pack_many`, and `addresses.Vector`'s dtype), the byte layout is measured, and
+the one open question has a one-command test.
