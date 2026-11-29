@@ -29,6 +29,7 @@ from .legend import TLegend, TLegendEntry
 from .multierrors import TGraphMultiErrors
 from .output import close_books
 from .pads import TPad, gPad
+from .painters import THistPainter
 from .paves import TDiamond, TPave, TPaveLabel, TPaveStats, TPavesText, TPaveText
 from .pie import TPie, TPieSlice
 from .postscript import TPDF, TSVG, TPostScript, TVirtualPS, close_devices
@@ -59,7 +60,7 @@ __all__ = [
     "TGraphTime", "TText", "TLatex", "TAnnotation", "TMathText", "TPave", "TPaveText", "TPavesText",
     "TPaveLabel", "TPaveStats",
     "TDiamond", "TCurlyLine", "TCurlyArc",
-    "TLegend", "TLegendEntry", "TGaxis", "TPaletteAxis",
+    "TLegend", "TLegendEntry", "TGaxis", "TPaletteAxis", "THistPainter",
     # shapes
     "TLine", "TArrow", "TBox", "TWbox", "TEllipse", "TArc", "TCrown", "TMarker",
     "TPolyLine", "TPolyMarker", "TPie", "TPieSlice",
