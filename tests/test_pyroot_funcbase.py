@@ -304,7 +304,7 @@ def test_the_functor_is_the_interface_a_python_function_is_handed_to_root_throug
 
 
 def test_the_minimiser_uses_the_gradient_only_of_a_function_that_has_one():
-    from xrdroot.pyroot.core.mathtools import gradient
+    from xrdroot.pyroot.core.mathstools import gradient
 
     def plain(x):
         return x[0]

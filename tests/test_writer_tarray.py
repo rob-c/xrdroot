@@ -354,7 +354,7 @@ def test_the_convolution_integrates_with_whichever_trapezoid_rule_numpy_names():
     under NumPy 2 raises at the attribute, so a ``getattr`` default is no help either - a
     default argument is evaluated before it is needed.
     """
-    from xrdroot.pyroot.mathfit import _TRAPEZOID
+    from xrdroot.pyroot.mathsfit import _TRAPEZOID
 
     assert _TRAPEZOID([0.0, 1.0, 0.0], [0.0, 1.0, 2.0]) == 1.0
 
@@ -629,7 +629,7 @@ def test_the_design_of_a_one_dimensional_column_and_a_fixed_out_fit():
     """A flat column is one coordinate, and a fit with nothing free keeps what it was given."""
     import numpy as np
 
-    from xrdroot.pyroot.mathfit import _design
+    from xrdroot.pyroot.mathsfit import _design
 
     assert _design(["1", "x"], np.array([1.0, 2.0])).shape == (2, 2)
 

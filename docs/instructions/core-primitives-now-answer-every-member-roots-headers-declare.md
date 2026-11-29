@@ -2,7 +2,7 @@
 title: "Core primitives now answer every member ROOT's headers declare"
 kind: "instruction"
 summary: "Core's 17 surveyed surfaces now answer all 277 members ROOT's headers declare (baseline `{}`); this records the Voigt, Struve, Vavilov, ChebyshevApprox and TSpline3 ports and the traps in each."
-tags: [core, tmath, vavilov, struve, voigt, chebyshev, tspline3, parity]
+tags: [core, tmaths, vavilov, struve, voigt, chebyshev, tspline3, parity]
 created: "2026-11-28T18:25:48.282Z"
 updated: "2026-11-28T18:25:48.282Z"
 ---
@@ -14,7 +14,7 @@ flowchart TB
   A --> C["special_voigt.py<br/>Voigt by Humlicek W4 + Wells CPF12"]
   A --> D["special_struve.py<br/>StruveH0/H1, StruveL0/L1"]
   A --> E["special_vavilov.py<br/>LandauI, Vavilov, VavilovI"]
-  A --> F["tmath.py itself<br/>IsInside, ModeHalfSample"]
+  A --> F["tmaths.py itself<br/>IsInside, ModeHalfSample"]
   G["Math/ChebyshevApprox.h"] --> H["pyroot/core/chebyshev.py"]
   I["TSpline3.h"] --> J["pyroot/core/splines.py"]
 ```
@@ -32,4 +32,4 @@ flowchart TB
 
 Every number in the tests came from the oracle, not from this project: a macro prints ``printf("%.17g", TMath::X(...))`` for the same arguments and the strings go into the table. Comparisons allow ``1e-13``/``1e-14`` relative because ROOT's own build contracts ``a - b*c`` into an FMA and rounds once where the Python expression rounds twice.
 
-Coverage is the sum of per-test-file runs (``coverage run -p`` per file, then ``coverage combine``); ``special_vavilov.py``, ``special_struve.py``, ``special_voigt.py``, ``chebyshev.py``, ``splines.py`` and ``tmath.py`` are each 100% statement and branch, which the new ``tests/test_special_more.py``, ``tests/test_pyroot_chebyshev_approx.py`` and ``tests/test_pyroot_spline3.py`` are enough to reach on their own.
+Coverage is the sum of per-test-file runs (``coverage run -p`` per file, then ``coverage combine``); ``special_vavilov.py``, ``special_struve.py``, ``special_voigt.py``, ``chebyshev.py``, ``splines.py`` and ``tmaths.py`` are each 100% statement and branch, which the new ``tests/test_special_more.py``, ``tests/test_pyroot_chebyshev_approx.py`` and ``tests/test_pyroot_spline3.py`` are enough to reach on their own.

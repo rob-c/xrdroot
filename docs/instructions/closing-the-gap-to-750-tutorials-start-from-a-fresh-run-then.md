@@ -33,7 +33,7 @@ python -c "import json,collections; d=json.load(open('$HOME/.cache/xrdroot-runs/
 |---|---|---|---|---|---|
 | roofit | 147 | 34 | 23 | 35 | message/print fidelity, the missing RooStats classes, Minuit2's stepping — the largest block, 50–65 reachable |
 | io | 36 | 12 | 9 | 25 | RNTuple features, `TFile` modes, tree-basket bytes |
-| math | 67 | 9 | 12 | 19 | GenVector, `rmath` gaps, one-class tutorials |
+| math | 67 | 9 | 12 | 19 | GenVector, `maths` gaps, one-class tutorials |
 | visualisation | 131 | 7 | 3 | 21 | image fidelity only (the 164 SKIPs are GUI) |
 | analysis | 47 | 9 | 3 | 13 | RDF: `SaveGraph`, snapshots, NanoAOD timeouts |
 | legacy | 44 | 1 | 5 | 16 | `TRolke`, `PhaseSpace`, `TListAndSTL` |

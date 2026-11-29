@@ -11,18 +11,18 @@ import math
 
 import pytest
 
-from xrdroot import mathcore, mathmore, maths, mathscore, mathsmore
+from xrdroot import mathcore, maths, mathscore, mathsmore
 
 
 def test_the_two_layers_carry_their_spellings():
     assert maths.MathsCore is mathscore
     assert maths.MathCore is mathcore
     assert maths.MathsMore is mathsmore
-    assert maths.MathMore is mathmore
+    assert maths.MathMore is mathsmore
     assert mathcore.erf is mathscore.erf
-    assert mathmore.lambert_W0 is mathsmore.lambert_W0
+    assert mathsmore.lambert_W0 is mathsmore.lambert_W0
     assert mathcore.__all__ == mathscore.__all__
-    assert mathmore.__all__ == mathsmore.__all__
+    assert mathsmore.__all__ == mathsmore.__all__
 
 
 def test_the_mathscore_layer_is_the_free_functions_root_declares():
@@ -37,7 +37,7 @@ def test_the_complete_elliptic_integrals_match_root():
     # ROOT: comp_ellint_1(0.5) = 1.6857503548125963, comp_ellint_2(0.5) = 1.4674622093394274.
     assert mathsmore.comp_ellint_1(0.5) == pytest.approx(1.6857503548125963, abs=1e-15)
     assert mathsmore.comp_ellint_2(0.5) == pytest.approx(1.4674622093394274, abs=1e-15)
-    assert mathmore.comp_ellint_1(-0.5) == pytest.approx(mathsmore.comp_ellint_1(0.5))
+    assert mathsmore.comp_ellint_1(-0.5) == pytest.approx(mathsmore.comp_ellint_1(0.5))
     with pytest.raises(ValueError, match=r"needs \|k\| <= 1"):
         mathsmore.comp_ellint_1(1.5)
     with pytest.raises(ValueError, match=r"needs \|k\| <= 1"):

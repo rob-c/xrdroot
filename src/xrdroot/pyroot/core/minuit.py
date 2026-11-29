@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .mathtools import Minimizer
+from .mathstools import Minimizer
 
 __all__ = ["TFitter", "TLinearMinimizer", "TMinuitMinimizer"]
 

@@ -15,7 +15,7 @@ import numpy as np
 
 from ...random import libm
 from .. import kernels
-from .. import mathfuncs as mf
+from .. import mathsfuncs as mf
 from ..pdf import RooAbsPdf, check_range
 from ..real import Context
 from ..variables import RooConstVar

@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from xrdroot import Graph, open_root
-from xrdroot.graphmath import ONLY_FIRST, SQUARE_SUM, layer_sum
+from xrdroot.graphmaths import ONLY_FIRST, SQUARE_SUM, layer_sum
 
 DATA = pathlib.Path(__file__).parent / "data"
 

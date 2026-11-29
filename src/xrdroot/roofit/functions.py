@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 
-from . import mathfuncs as mf
+from . import mathsfuncs as mf
 from .collections import as_list
 from .formula import RooFormula
 from .messages import INFO, log

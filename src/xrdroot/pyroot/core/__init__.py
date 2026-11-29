@@ -3,8 +3,8 @@
 Each submodule is one family - :mod:`.objects` for ``TObject`` and the
 ``TAtt`` mixins, :mod:`.files` for ``TFile``, :mod:`.hists` for ``TH1`` and
 its kin, :mod:`.funcs` for ``TF1`` - and this gathers their names into one
-namespace, as ROOT has them in one. ``TMath`` is the :mod:`.tmath` module and
-``Math`` the :mod:`.rmath` module, since both are namespaces in ROOT too.
+namespace, as ROOT has them in one. ``TMath`` is the :mod:`.tmaths` module and
+``Math`` the :mod:`.maths` module, since both are namespaces in ROOT too.
 
 :func:`draw_hook` and :func:`set_draw_hook` are how the graphics part of the
 kit takes over ``Draw``; see :mod:`.hooks`.
@@ -94,18 +94,18 @@ def _gather(namespace: dict[str, Any]) -> list[str]:
     return names
 
 
-from . import rmath as Math  # noqa: E402
+from . import maths as Math  # noqa: E402
 
 #: ``ROOT.Maths``: the same namespace under the spelling this project writes. ROOT itself only
 #: declares ``ROOT::Math``, so this is an addition for our own code and for callers who use it.
 Maths = Math
-from . import tmath as TMath  # noqa: E402
-from .mathtools import Fit  # noqa: E402
+from . import tmaths as TMath  # noqa: E402
+from .mathstools import Fit  # noqa: E402
 
 __all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
            "set_draw_hook", "DRAWN"]  # fmt: skip
 
-from . import mathformula as _mathformula  # noqa: E402, F401 - ROOT::Math in formulas
+from . import mathsformula as _mathformula  # noqa: E402, F401 - ROOT::Math in formulas
 from . import treelinks  # noqa: E402
 
 treelinks.connect()

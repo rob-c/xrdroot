@@ -9,7 +9,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
-from xrdroot.pyroot.core import mathtools
+from xrdroot.pyroot.core import mathstools
 
 
 @pytest.fixture(autouse=True)
@@ -43,7 +43,7 @@ def test_the_integrator_is_gsls_rule_first():
     wiggly = ROOT.Math.IntegratorOneDim(ROOT.Math.Functor1D(lambda x: np.sqrt(abs(x))))
     expect(
         (wiggly.Integral(-1, 1), pytest.approx(4 / 3, rel=1e-8)),
-        (mathtools.kronrod(lambda x: 1.0, 0.0, 2.0)[0], pytest.approx(2.0)),
+        (mathstools.kronrod(lambda x: 1.0, 0.0, 2.0)[0], pytest.approx(2.0)),
     )
 
 
@@ -291,7 +291,7 @@ def test_a_minimizer_keeps_the_settings_it_is_given_and_ignores_no_limits():
 
 def test_the_genetic_parameters_fall_back_to_a_tolerance_root_can_use(monkeypatch):
     # a session whose default tolerance was set to zero still gets a convergence criterion
-    monkeypatch.setitem(mathtools.DEFAULTS, "Tolerance", 0.0)
+    monkeypatch.setitem(mathstools.DEFAULTS, "Tolerance", 0.0)
     assert ROOT.Math.GeneticMinimizerParameters().fConvCrit == 0.001
 
 
@@ -566,9 +566,9 @@ def test_the_gsl_solver_base_is_root_maths_own_named_class():
 
 def test_the_integrator_defaults_are_settable_and_read_back():
     """``IntegratorOneDimOptions`` keeps the choice a tutorial makes before integrating."""
-    from xrdroot.pyroot.core import rmath
+    from xrdroot.pyroot.core import maths
 
-    options = rmath.IntegratorOneDimOptions
+    options = maths.IntegratorOneDimOptions
     was = options.GetDefaultIntegrator()
     options.SetDefaultIntegrator("Gauss")
     assert options.GetDefaultIntegrator() == "Gauss"

@@ -26,7 +26,7 @@ BLUE, GREEN, BLACK, GRAY = 600, 416, 1, 920
 
 def _chi2_quantile(p: float, ndf: int) -> float:
     """``ROOT::Math::chisquared_quantile``: the exact inverse of the chi-square's cdf."""
-    from ..core.rmath import chisquared_quantile
+    from ..core.maths import chisquared_quantile
 
     return float(chisquared_quantile(p, ndf))
 

@@ -54,7 +54,7 @@ IDENTITY: Matrix = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
 
 
 def _aim() -> Any:
-    """The vector classes, imported late: they import this module through ``rmath``."""
+    """The vector classes, imported late: they import this module through ``maths``."""
     return XYZVector, XYZPoint, DisplacementVector3D
 
 

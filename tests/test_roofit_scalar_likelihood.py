@@ -7,7 +7,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from xrdroot.roofit import evalerrors, kernels, mathfuncs
+from xrdroot.roofit import evalerrors, kernels, mathsfuncs
 from xrdroot.roofit.arg import graph_changed
 from xrdroot.roofit.data.dataset import RooDataSet
 from xrdroot.roofit.fitting.nll import RooNLLVar
@@ -39,7 +39,7 @@ def _same(nll):
                                      (-math.inf, math.inf), (0., 0.), (-1., 0.), (0., 1.)])
 def test_scalar_gaussian_normalization_keeps_each_upper_tail_bit(low, high):
     actual = _gaussian_integral(low, high, 0., 1.3)
-    expected = mathfuncs.gaussian_integral(low, high, 0., 1.3)
+    expected = mathsfuncs.gaussian_integral(low, high, 0., 1.3)
     assert np.asarray(actual).view(np.uint64) == np.asarray(expected).view(np.uint64)
 
 

@@ -14,8 +14,8 @@ two are the same objects: `maths.landau_pdf is math.landau_pdf`.
 from __future__ import annotations
 
 from . import mathcore as _mathcore
-from . import mathmore as _mathmore
 from . import mathscore as _mathscore
+from . import mathsmore as _mathmore
 from . import mathsmore as _mathsmore
 from .delaunay import Delaunay
 from .function import rootmath as _rootmath

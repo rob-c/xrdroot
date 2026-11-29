@@ -54,7 +54,7 @@ def _bounds(node: Any) -> tuple[float, float]:
 
 
 def _gaussian_integral(low: float, high: float, mean: float, sigma: float) -> float:
-    """The same upper-tail formula as ``mathfuncs.gaussian_integral``, term for term."""
+    """The same upper-tail formula as ``mathsfuncs.gaussian_integral``, term for term."""
     scale = 0.5 * math.sqrt(2 * math.pi) * sigma
     xscale = math.sqrt(2.0) * sigma
     smin, smax = (low - mean) / xscale, (high - mean) / xscale

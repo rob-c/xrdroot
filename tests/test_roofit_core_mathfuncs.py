@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pytest
 
-from xrdroot.roofit import mathfuncs as mf
+from xrdroot.roofit import mathsfuncs as mf
 
 COEFS = [0.5, -0.25, 0.125]
 

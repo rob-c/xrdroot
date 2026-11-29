@@ -1,4 +1,4 @@
-"""``xrdroot.mathmore``: ROOT's spelling of :mod:`xrdroot.mathsmore`, kept for its callers.
+"""``xrdroot.mathsmore``: ROOT's spelling of :mod:`xrdroot.mathsmore`, kept for its callers.
 
 The seven functions are the same objects as ``xrdroot.mathsmore``'s, and ``xrdroot.maths``
 carries both spellings - ``MathsMore`` and ``MathMore``.

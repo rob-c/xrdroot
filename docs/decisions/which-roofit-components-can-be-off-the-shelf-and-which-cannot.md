@@ -36,7 +36,7 @@ flowchart LR
 | per-entry evaluation loops (`roofit/pdfs/*`, `pdf.py`) | **numba 0.68.1** | compiles the product/sum/shape evaluation over arrays; the same loops RooFit writes in C++ |
 | minimisation (`roofit/fitting`, `minuit.py`) | **iminuit 2.33.0** (already), SciPy `optimize` for constrained cases | Minuit2's own implementation, already the default |
 | HistFactory likelihood (`src/xrdroot/histfactory/`) | **pyhf** | the same HistFactory model in NumPy with autodiff backends; validated against ROOT |
-| special functions (`cerf.py`, `mathfuncs.py`) | **scipy.special**, **mpmath** | vectorised `erf`/`lgamma`/`beta` in C — but only where a tolerance, not bit-exactness, is claimed |
+| special functions (`cerf.py`, `mathsfuncs.py`) | **scipy.special**, **mpmath** | vectorised `erf`/`lgamma`/`beta` in C — but only where a tolerance, not bit-exactness, is claimed |
 | linear algebra (`matrix.py`) | **numpy** (already) | nothing to gain, it is NumPy already |
 | data storage (`roofit/data/`) | **pandas 3.0.6** / NumPy | columnar grouping and filtering for `RooDataSet` |
 

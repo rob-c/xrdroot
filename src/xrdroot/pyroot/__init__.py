@@ -37,7 +37,7 @@ EAGER = (
     "stringutils",
     "trees",
     "graphics",
-    "mathfit",
+    "mathsfit",
 )
 
 #: The modules gathered when a name one of them exports is first asked for: RooFit, RooStats,

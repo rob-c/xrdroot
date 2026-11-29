@@ -1,7 +1,7 @@
 ---
 title: "The component map and its sizes are generated from the contract"
 kind: "instruction"
-summary: "`docs/components/map.md` draws the 18-component map and its size table, generated with `python tools/components.py sizes --markdown`; sizing found a stale owned module (`xrdroot.mathformula`) that `check` could not see."
+summary: "`docs/components/map.md` draws the 18-component map and its size table, generated with `python tools/components.py sizes --markdown`; sizing found a stale owned module (`xrdroot.mathsformula`) that `check` could not see."
 tags: [components, docs, sizes, map, contract]
 created: "2026-11-29T12:18:20.274Z"
 updated: "2026-11-29T12:26:26.884Z"
@@ -21,7 +21,7 @@ For each component, `ownership.<name>.modules` is resolved to a file or a packag
 
 ## The stale owned module it found
 
-The first run refused to size anything: "the contract owns 'xrdroot.mathformula', which is neither a module nor a package". `[tool.xrdroot.components.ownership.hist].modules` listed `xrdroot.mathformula`, which does not exist — the module is `xrdroot.function.mathformula`, already covered by `xrdroot.function`. Nothing noticed before because `tools/components.py check` only inspects files that exist; an owned name that names nothing is invisible to it. The entry is removed, and `measure` now raises on any owned module it cannot resolve, with a test (`test_a_component_owning_a_module_that_is_not_there_is_reported`) so the next stale entry fails loudly.
+The first run refused to size anything: "the contract owns 'xrdroot.mathsformula', which is neither a module nor a package". `[tool.xrdroot.components.ownership.hist].modules` listed `xrdroot.mathsformula`, which does not exist — the module is `xrdroot.function.mathsformula`, already covered by `xrdroot.function`. Nothing noticed before because `tools/components.py check` only inspects files that exist; an owned name that names nothing is invisible to it. The entry is removed, and `measure` now raises on any owned module it cannot resolve, with a test (`test_a_component_owning_a_module_that_is_not_there_is_reported`) so the next stale entry fails loudly.
 
 ## What the numbers say
 

@@ -13,7 +13,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from . import graphmath
+from . import graphmaths
 from .display import Displayed
 from .efficiency import Efficiency
 from .errors import FormatError, UnsupportedFeatureError
@@ -266,11 +266,11 @@ class Graph(Displayed):
         member - no ``TGraphMultiErrors`` ever is - reads as ``kOnlyFirst``, which is the
         mode its own default constructor gives it.
         """
-        return int(self.members.get("fSumErrorsMode", graphmath.ONLY_FIRST))
+        return int(self.members.get("fSumErrorsMode", graphmaths.ONLY_FIRST))
 
     def error_y(self, index: int) -> float:
         """``TGraphMultiErrors::GetErrorY(i)``: what the layers at point ``index`` sum to."""
-        return graphmath.error_y(self, int(index))
+        return graphmaths.error_y(self, int(index))
 
     @classmethod
     def from_layers(
@@ -282,7 +282,7 @@ class Graph(Displayed):
         title: str = "",
         xerr: Any = None,
         layers: Any = (),
-        mode: int = graphmath.ONLY_FIRST,
+        mode: int = graphmaths.ONLY_FIRST,
         fills: Any = (),
         lines: Any = (),
     ) -> Graph:
@@ -328,23 +328,23 @@ class Graph(Displayed):
         As ROOT's ``Eval`` does it without a spline: the points need not be
         in order, and past either end it extrapolates along the last two.
         """
-        return graphmath.evaluate(self, x, sorted_x)
+        return graphmaths.evaluate(self, x, sorted_x)
 
     def integral(self, first: int = 0, last: int = -1) -> float:
         """``Integral``: the area of the polygon the points make, from ``first`` to ``last``."""
-        return graphmath.integral(self, int(first), int(last))
+        return graphmaths.integral(self, int(first), int(last))
 
     def sort(self) -> None:
         """``Sort``: the points put in increasing ``x``, in place, error bars and all."""
-        graphmath.sort(self)
+        graphmaths.sort(self)
 
     def mean(self, axis: int = 0) -> float:
         """``GetMean``: the mean of the points' ``x``, or ``y`` for ``axis=1``."""
-        return graphmath.mean(self, axis)
+        return graphmaths.mean(self, axis)
 
     def rms(self, axis: int = 0) -> float:
         """``GetRMS``: the spread of the points' ``x``, or ``y`` for ``axis=1``."""
-        return graphmath.rms(self, axis)
+        return graphmaths.rms(self, axis)
 
     def text(self, width: int = 60, height: int = 16) -> str:
         """The graph as a grid of points, for a terminal or a log file."""

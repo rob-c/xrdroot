@@ -16,7 +16,7 @@ import math
 import pytest
 
 import xrdroot.pyroot as ROOT
-from xrdroot.pyroot.core.rmath import _ci_series, _e1_of_ix, _si_series
+from xrdroot.pyroot.core.maths import _ci_series, _e1_of_ix, _si_series
 
 M = ROOT.Math
 

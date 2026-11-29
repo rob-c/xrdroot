@@ -23,7 +23,7 @@ Carries are combined *separately* — a carry is the rounding one sum lost, so a
 
 ## Where it lives and how to test it
 
-`pyroot/core/kahan.py`, listed in `pyroot/core/__init__.py`'s `FAMILIES` (a new family needs that *and* `__all__`), and imported into `ROOT.Math` by `pyroot/core/rmath.py`. `tests/test_pyroot_kahan.py` pins the compensation, the combining rules, the subscript identity and the default `T{}` initial value.
+`pyroot/core/kahan.py`, listed in `pyroot/core/__init__.py`'s `FAMILIES` (a new family needs that *and* `__all__`), and imported into `ROOT.Math` by `pyroot/core/maths.py`. `tests/test_pyroot_kahan.py` pins the compensation, the combining rules, the subscript identity and the default `T{}` initial value.
 
 ```bash
 python -c "import xrdroot.pyroot as ROOT; v=ROOT.std.vector['double']([1e16,1.,1.]); \

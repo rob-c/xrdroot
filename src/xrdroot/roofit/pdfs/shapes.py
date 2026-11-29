@@ -17,7 +17,7 @@ from ...function.analytic import landau_cdf
 from ...function.special import landau_pdf
 from ...random import libm
 from .. import kernels
-from .. import mathfuncs as mf
+from .. import mathsfuncs as mf
 from ..pdf import RooAbsPdf, check_range
 from ..real import Context
 from .basic import ref
