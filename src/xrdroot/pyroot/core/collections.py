@@ -62,14 +62,13 @@ def _name_of(item: Any) -> str | None:
     """The name a collection indexes ``item`` under, or ``None`` for one that says none yet.
 
     A histogram is appended to its directory while it is still being made, before it has a
-    name to give; it is indexed as soon as it has one.
+    name to give; it is indexed as soon as it has one. A pointer a program made from a number
+    names no object at all, so it is asked in the same breath and indexed under none.
     """
-    found = getattr(item, "GetName", None)
-    if found is None:
-        return None
     try:
-        return str(found())
-    except Exception:  # an object being torn down cannot say its name
+        found = getattr(item, "GetName", None)
+        return None if found is None else str(found())
+    except Exception:  # an object being torn down cannot say its name, nor a dangling pointer
         return None
 
 

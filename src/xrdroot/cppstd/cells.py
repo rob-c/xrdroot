@@ -24,7 +24,7 @@ from collections.abc import Iterator
 from typing import Any
 
 __all__ = ["Cell", "Static", "ItemRef", "AttrRef", "address_of", "pointer_at", "integer_cast",
-           "byte_offset", "ObjectAddress", "pointer_now", "load", "store"]
+           "byte_offset", "ObjectAddress", "pointer_now", "load", "store", "Dangling"]
 
 
 class Cell:
@@ -181,17 +181,52 @@ def address_of(obj: Any) -> int:
     return id(obj)
 
 
+class Dangling:
+    """``(T *)n``: a pointer C++ makes from a number, naming no object this program has.
+
+    C++ accepts a pointer of any value - roottest's ``datamodelevolution/misc/writeTree.C``
+    writes ``myobj->Add((TObject *)1)`` to hold a place for an object it never makes - so such
+    a pointer may be kept in a collection, compared with null and compared with another one.
+    What it cannot do is be used as an object, and every other name says so in a sentence.
+    """
+
+    __slots__ = ("_address",)
+
+    def __init__(self, address: int) -> None:
+        self._address = int(address)
+
+    def __bool__(self) -> bool:
+        """Not null: ``if (p)`` holds for it, as ``p != 0`` does in C++."""
+        return True
+
+    def __eq__(self, other: Any) -> bool:
+        return isinstance(other, Dangling) and other._address == self._address
+
+    def __hash__(self) -> int:
+        return hash((Dangling, self._address))
+
+    def __repr__(self) -> str:
+        return f"<a pointer to 0x{self._address:x}, naming no object here>"
+
+    def __getattr__(self, name: str) -> Any:
+        raise ValueError(
+            f"0x{self._address:x} is a pointer this program made from a number, and no object "
+            f"of it is at that address: {name} is not something such a pointer has"
+        )
+
+
 def pointer_at(address: Any) -> Any:
-    """``(T*)n``: the object at the address ``n`` - one :func:`address_of` gave - or null."""
+    """``(T*)n``: the object at the address ``n`` - one :func:`address_of` gave - or null.
+
+    A number that is no address this program handed out is still a pointer in C++, and a
+    program may make one and keep it; it is answered as a :class:`Dangling` pointer, which a
+    collection holds and a comparison sees, and which refuses to be used as an object.
+    """
     number = int(address)
     if number == 0:
         return None
-    if number not in SEEN:
-        raise ValueError(
-            f"0x{number:x} is no address of an object this program turned into a number, "
-            "and only such an address can be made a pointer again here"
-        )
-    return SEEN[number]
+    found = SEEN.get(number)
+    return Dangling(number) if found is None else found
 
 
 #: What makes a value a number to C's cast: a library's numbers, a class converting to one.

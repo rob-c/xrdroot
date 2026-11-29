@@ -58,12 +58,24 @@ def test_a_pointer_printed_with_percent_p_is_the_object_cast_back_from_it(
     assert capsys.readouterr().out == "a title 1\n"
 
 
-def test_an_address_no_object_was_seen_at_is_refused_and_null_is_null() -> None:
+def test_a_pointer_made_from_a_number_no_object_has_names_nothing_and_may_be_kept() -> None:
+    """C++ makes a pointer of any number, and roottest's ``datamodelevolution`` does.
+
+    ``myobj->Add((TObject *)1)`` holds a place for an object it never makes, and the slot is
+    set back to null before the array is written. A value that refused to be made could not
+    run that line, and one pretending to be an object would run the next one wrongly: so the
+    cast answers a pointer that is not null and is compared as one, and using it as an object
+    refuses, naming the number.
+    """
     marker = object()
     assert pointer_at(address_of(marker)) is marker
     assert address_of(None) == 0 and pointer_at(0) is None
-    with pytest.raises(ValueError, match="no address of an object"):
-        pointer_at(1)
+    empty = pointer_at(1)
+    assert empty is not None and bool(empty) and empty == pointer_at(1) and empty != 0
+    assert repr(empty) == "<a pointer to 0x1, naming no object here>"
+    assert len({empty, pointer_at(1), pointer_at(2)}) == 2, "C++ compares pointers by their value"
+    with pytest.raises(ValueError, match="0x1 is a pointer this program made from a number"):
+        empty.GetName()
 
 
 def test_a_pointer_to_a_number_made_from_an_integer_is_refused() -> None:

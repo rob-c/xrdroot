@@ -20,6 +20,8 @@ from ...delaunay import Delaunay
 from ...fit.defaults import DEFAULTS, minimizer_algo, minimizer_type, set_minimizer
 from ...function.rootmath import *  # noqa: F403 - scalar ROOT::Math compatibility exports
 from ...function.rootmath import __all__ as _scalars
+from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors and matrices
+from ..linalg.smatrix import __all__ as _linear
 from .fitdata import WrappedMultiTF1  # noqa: F401 - ROOT::Math's, by name
 from .funcbase import *  # noqa: F403 - ROOT's function interfaces, which macros derive from
 from .funcbase import IGenFunction
@@ -33,8 +35,6 @@ from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by n
     sph_legendre,
 )
 from .lfsr import LFSR  # noqa: F401 - ROOT::Math::LFSR, by name
-from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors and matrices
-from ..linalg.smatrix import __all__ as _linear
 from .mathtools import (  # noqa: F401 - ROOT::Math's function objects and tools, by name
     Factory,
     Functor,
