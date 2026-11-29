@@ -95,10 +95,15 @@ def _gather(namespace: dict[str, Any]) -> list[str]:
 
 
 from . import rmath as Math  # noqa: E402
+
+#: ``ROOT.Maths``: the same namespace under the spelling this project writes. ROOT itself only
+#: declares ``ROOT::Math``, so this is an addition for our own code and for callers who use it.
+Maths = Math
 from . import tmath as TMath  # noqa: E402
 from .mathtools import Fit  # noqa: E402
 
-__all__ = [*_gather(globals()), "TMath", "Math", "Fit", "draw_hook", "set_draw_hook", "DRAWN"]
+__all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
+           "set_draw_hook", "DRAWN"]  # fmt: skip
 
 from . import mathformula as _mathformula  # noqa: E402, F401 - ROOT::Math in formulas
 from . import treelinks  # noqa: E402
