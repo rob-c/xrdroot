@@ -2,8 +2,9 @@
 
 Every number in ``ORACLE`` was printed by ROOT 6.40.04 (``~/.local/root-oracle``) fitting the
 same points with a ``TF1`` through ``TGraph.Fit``, which is Minuit2 with ROOT's default
-settings - ``MinimizerOptions.SetDefaultTolerance(1e-12)`` and ``SetDefaultStrategy(2)`` - so
-that both sides converge to the same minimum; the command that records them is in
+settings - ``MinimizerOptions.SetDefaultTolerance(1e-16)``, ``SetDefaultStrategy(2)`` and *two*
+``Fit`` passes, the second starting from the first answer, which is how Minuit2 is driven to its
+own fixed point - so that both sides converge to the same minimum; the command is in
 ``docs/architecture/iminuit2-is-a-pure-python-minuit2-verified-against-a-standalone.md``.
 ROOT scales ``GetParError`` by ``sqrt(chi2/ndf)``; Minuit2's own covariance - which
 ``MnHesse`` gives - is the un-scaled one, so both are checked.
@@ -23,13 +24,13 @@ GAUSS = [(-2.0, 0.1), (-1.0, 0.6), (0.0, 2.0), (1.0, 0.6), (2.0, 0.1)]
 
 #: ROOT's answers: parameters, its (scaled) errors, and the chi-square it stopped at.
 ORACLE = {
-    "line": ((1.0400000015215167, 1.9899999993393962),
-             (0.14628738840052433, 0.05972157625071598), 0.10700000000000015, 3),
-    "curved": ((1.9989436526984607, 0.38988757138576147),
-               (0.002718928545864089, 0.0010793391277366061), 2.6173384134166162e-05, 3),
-    "gauss": ((1.995688741987344, 1.68e-07, 0.6492281673950318),
-              (0.08356484534540272, 0.04064275439521545, 0.02939805307384944),
-              0.01385693029428669, 2),
+    "line": ((1.039999999999529, 1.9900000000001203),
+             (0.14628738778283193, 0.059721575976061675), 0.10699999999999996, 3),
+    "curved": ((1.9989436391237645, 0.3898875633970804),
+               (0.002719558402832369, 0.0010795891980737674), 2.617338413368245e-05, 3),
+    "gauss": ((1.9956882206376536, 4.345317389212978e-12, 0.649228182793504),
+              (0.08355994794934897, 0.040642755125258744, 0.02939633726030201),
+              0.013856930293865123, 2),
 }
 
 
@@ -56,7 +57,7 @@ def fits(function, names, start, tolerance=1e-12):
 def test_the_straight_line_matches_root_to_the_last_digit():
     minimum = fits(line, ("a", "b"), (0.0, 0.0))
     state = minimum.UserState()
-    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["line"][0], abs=1e-6)
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["line"][0], abs=1e-9)
     assert minimum.FVal() == pytest.approx(ORACLE["line"][2], abs=1e-9)
     assert minimum.IsValid() is True
 
@@ -66,24 +67,24 @@ def test_the_line_covariance_is_minuit2_s_unscaled_one():
     fitted = m2.MnHesse(line, minimum.UserState())()
     # (X'X)^-1 for x = 0..4: 0.6 on the intercept, 0.1 on the slope.
     assert (fitted.Error("a"), fitted.Error("b")) == pytest.approx(
-        (math.sqrt(0.6), math.sqrt(0.1)), rel=1e-6)
+        (math.sqrt(0.6), math.sqrt(0.1)), rel=1e-8)
     scale = math.sqrt(ORACLE["line"][2] / ORACLE["line"][3])
-    assert fitted.Error("b") * scale == pytest.approx(ORACLE["line"][1][1], rel=1e-5)
-    assert fitted.Covariance()(1, 1) == pytest.approx(0.1, rel=1e-6)
+    assert fitted.Error("b") * scale == pytest.approx(ORACLE["line"][1][1], rel=1e-8)
+    assert fitted.Covariance()(1, 1) == pytest.approx(0.1, rel=1e-9)
     assert fitted.Covariance()(0, 1) == fitted.Covariance()(1, 0)
 
 
 def test_minos_walks_the_profile_the_same_distance_as_the_hessian():
     minimum = fits(line, ("a", "b"), (0.0, 0.0))
     low, high = m2.MnMinos("b", line, minimum.UserState())()
-    assert (low[0], low[1]) == pytest.approx((1.99 - math.sqrt(0.1), 1.0), abs=1e-4)
-    assert (high[0], high[1]) == pytest.approx((1.99 + math.sqrt(0.1), 1.0), abs=1e-4)
+    assert (low[0], low[1]) == pytest.approx((1.99 - math.sqrt(0.1), 1.0), abs=1e-7)
+    assert (high[0], high[1]) == pytest.approx((1.99 + math.sqrt(0.1), 1.0), abs=1e-7)
 
 
 def test_an_exponential_fit_reaches_root_s_minimum_or_better():
     minimum = fits(curved, ("a", "b"), (2.0, 0.1), 1e-12)
     state = minimum.UserState()
-    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["curved"][0], rel=1e-7)
+    assert (state.Par("a"), state.Par("b")) == pytest.approx(ORACLE["curved"][0], rel=1e-9)
     assert minimum.FVal() == pytest.approx(ORACLE["curved"][2], rel=1e-6)
 
 
@@ -93,7 +94,11 @@ def test_a_gaussian_fit_finds_root_s_amplitude_position_and_width():
     # ``sigma`` and ``-sigma`` are the same density, so the sign is free; ROOT reports the
     # positive branch because it started there, and this descent may cross zero.
     fitted = (state.Par("a"), state.Par("mu"), abs(state.Par("sigma")))
-    assert fitted == pytest.approx(ORACLE["gauss"][0], abs=1e-5)
+    # The amplitude, the mean and the width all agree to 1e-10 once both sides are at their
+    # fixed point; the mean is compared as a magnitude because it is zero to rounding.
+    assert (fitted[0], fitted[2]) == pytest.approx(
+        (ORACLE["gauss"][0][0], ORACLE["gauss"][0][2]), abs=1e-9)
+    assert abs(fitted[1]) < 1e-11
 
 
 def test_rosenbrock_is_reached_as_minuit2_reaches_it():
@@ -209,7 +214,7 @@ def test_the_contour_is_the_covariance_ellipse_at_one_up():
     # The two ends on each axis are the Hessian's errors away from the minimum.
     firsts = [point[0] for point in points]
     seconds = [point[1] for point in points]
-    assert max(firsts) - min(firsts) == pytest.approx(2 * math.sqrt(0.6), rel=1e-6)
+    assert max(firsts) - min(firsts) == pytest.approx(2 * math.sqrt(0.6), rel=1e-8)
     # The second axis is sampled off its exact extreme at 20 points, hence the looser bound.
     assert max(seconds) - min(seconds) == pytest.approx(2 * math.sqrt(0.1), rel=1e-3)
     assert len(m2.MnContours(line, state)("a", "b", 7)) == 7
