@@ -7348,3 +7348,59 @@ here wrote**: `np.trapz` (removed in NumPy 2) in the convolution tests, and
 `pyroot/mathfit.py:154`'s `float(<1-element array>)`. The local venv is NumPy 1.26.4, where both
 pass, so only CI can see them. That is `W0-290`, and it is the first thing round 178 should fix:
 four of eight jobs are red for it, and one of the two is a line.
+
+## Round 178's close
+
+**CI's red is fixed, and the round built the instrument that would have caught it.**
+
+**What was red, and for how long.** Four of CI's eight jobs - `test` on ubuntu 3.11, 3.12, 3.13 and
+macos 3.12 - had been failing on two lines in `src/xrdroot/pyroot/mathfit.py` while the local gate
+stayed green. The reason is that the dev venv runs **NumPy 1.26.4** and CI's `test` jobs run a fresh
+`pip install -e ".[dev,zstd]"`, which resolves **NumPy 2.4.6**:
+
+- **`np.trapz` was removed in NumPy 2** and renamed `np.trapezoid`, which does not exist in 1.x.
+  `TF1Convolution.Eval` used the old spelling, so three convolution tests died on
+  `AttributeError: module 'numpy' has no attribute 'trapz'`.
+- **`float()` of a one-element array is an error in NumPy 2** (`only 0-dimensional arrays can be
+  converted to Python scalars`); it was a `DeprecationWarning` from 1.25. `TLinearFitter.Eval`
+  answered `float(_design(...) @ params)`, and two linear-fitter tests died on it.
+
+**What landed.** The trapezoid rule is looked up, not spelled:
+`getattr(np, "trapezoid", None) or np.trapz`. The `or` is the whole trick - its right side is read
+only where the left answered nothing, so the 1.x name is never touched under 2. My first shape,
+`getattr(np, "trapezoid", np.trapz)`, is **broken and was measured broken**: a default argument is
+evaluated eagerly, so `np.trapz` raised before `getattr` could choose, and the collection error came
+back unchanged. And `TLinearFitter.Eval` goes through `pyroot.core.funcs.scalar` - round 120's
+helper, renamed from `_scalar` because a second module uses it now, and the one test that imported
+it by the old name was repointed. Both fixes keep 1.x working: the two files are **103 passed** under
+NumPy 1.26 and under 2.4.6.
+
+**The instrument, and it is the round's real product.** A venv built exactly as CI builds one -
+`python -m venv`, then `pip install -e ".[dev,zstd]"` against the worktree - resolves numpy 2.4.6,
+pyarrow 26.0.1, awkward 2.15.1, scipy 1.17.1, pandas 3.1.1, and runs the whole suite green:
+**14 901 passed / 11 skipped / 46 xfailed / 0 failed** (`ci-shape-part1.log`, four and a half
+minutes), and the two files the local gate runs apart are **44 passed** in the same venv. That is the
+only local evidence about the other half of the CI matrix, and it now exists as
+`docs/instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md`.
+
+**A trap the first attempt paid for.** The quick way to try this - point `PYTHONPATH` at a second
+NumPy's site-packages while using the project venv's interpreter - fails **16 tests** with
+`ImportError: numpy.core.multiarray failed to import` / `AttributeError: _ARRAY_API not found` from
+`pyarrow` and `awkward`, whose wheels were built against NumPy 1.x, and leaves eleven
+`ResourceWarning`s for later tests' finalisers (which is why the `__del__` test failed in that run and
+passes alone). Those are the environment, not the code: **install the whole `dev` set into the second
+venv**. Both findings are in the doc, because the next round will otherwise reach for the shortcut.
+
+**The gate, seven commands, each read for its own exit status** (`cov1.log`, `cov2.log`, `ruff.log`,
+`mypy.log`, `maint.log`, `comp.log`, `mkdocs.log`): part 1 **14 908 passed, 0 failed** at a load
+average of 24-218 (another session's builds; the timings are unquotable, the statuses are not),
+99.78 % by design; part 2 44 passed and `coverage report` **`TOTAL 128458 0 32242 0 100%`**; ruff
+clean after it named one `B009` in my `getattr(np, "trapz")` - ruff's own suggestion, `or np.trapz`,
+is both lazier and shorter, so the code took it rather than a `noqa`; mypy clean on 1 070 files;
+maintainability 34 681 functions in 1 891 files; components 1 070 modules and 0 undeclared imports;
+`mkdocs build --strict` exit 0.
+
+**What the next round should know.** `W0-291` records the gap this round closed by hand: no gate can
+see a NumPy-2 breakage, so a change to anything numeric should be run once through the second venv
+before it is pushed. `W0-290` is closed and `W0-105` (the venv is 1.26 where parts of the tree assume
+2.x aliases) is its opposite direction and still open.

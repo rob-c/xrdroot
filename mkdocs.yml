@@ -164,6 +164,7 @@ nav:
   - "SVector and SMatrix are ROOT::Math's": gotchas/root-math-s-svector-and-smatrix-are-math-s-not-root-s.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
+  - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
 
 markdown_extensions:
   - admonition
