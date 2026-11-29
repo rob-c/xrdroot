@@ -52,7 +52,8 @@ TEMPLATES = frozenset(
     TMatrixTRow TMatrixTColumn TMatrixTDiag dynamic_range_cast static_range_cast
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
-    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta"""
+    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta
+    allocator initializer_list basic_string binary_function unary_function char_traits"""
     .split()
 )
 
@@ -216,7 +217,111 @@ TMATH_OVERLOADED = frozenset("Abs Sign Min Max Hypot".split())
 
 #: What ROOT's decompositions give back by value - matrices and vectors, which ``auto x =
 #: y`` then copies, as C++ copies them - by class and method.
+#: ROOT's globals and the C++ types they are: ``gROOT`` is a ``TROOT *``, so what it gives
+#: back - ``ProcessLine``'s ``long``, ``GetVersion``'s text - is typed as ROOT types it.
+GLOBALS = {
+    "gROOT": "TROOT*",
+    "gApplication": "TApplication*",
+    "gDirectory": "TDirectory*",
+    "gEnv": "TEnv*",
+    "gGeoManager": "TGeoManager*",
+    "gInterpreter": "TInterpreter*",
+    "gPad": "TVirtualPad*",
+    "gRandom": "TRandom*",
+    "gStyle": "TStyle*",
+    "gSystem": "TSystem*",
+    "gVirtualX": "TVirtualX*",
+}
+
+#: How cling spells a ``std::string`` - the class it is an alias of, written out. A *value* of
+#: that type is printed with it, where a named one is printed ``std::string &``.
+BASIC_STRING = "std::basic_string<char, std::char_traits<char>, std::allocator<char> >"
+
 RETURNED = {
+    #: The ``std::string`` members that answer the string itself, or a pointer into it: the
+    #: members returning ``*this`` hand back a reference, a ``substr`` a value, and ``c_str``
+    #: and ``data`` a ``const value_type *``, each spelled as cling prints it.
+    **{
+        ("std::string", name): BASIC_STRING + " &"
+        for name in ("append", "assign", "insert", "erase", "replace")
+    },
+    ("std::string", "substr"): BASIC_STRING,
+    #: ``<regex>``'s two classes: a match's sizes are ``size_t``, its group's text a
+    #: ``std::string``, and the searches answer a ``bool`` with the replacement a string.
+    **{
+        ("smatch", name): "std::string"
+        for name in ("str",)
+    },
+    **{
+        ("smatch", name): "unsigned long"
+        for name in ("size", "length")
+    },
+    ("smatch", "operator[]"): "sub_match",
+    ("smatch", "position"): "long",
+    ("smatch", "prefix"): "sub_match",
+    ("smatch", "suffix"): "sub_match",
+    ("smatch", "ready"): "bool",
+    ("smatch", "empty"): "bool",
+    ("sub_match", "str"): "std::string",
+    ("sub_match", "length"): "unsigned long",
+    ("sub_match", "position"): "long",
+    ("sub_match", "compare"): "int",
+    ("regex", "mark_count"): "unsigned long",
+    ("variant", "index"): "unsigned long",
+    ("variant", "valueless_by_exception"): "bool",
+    #: ``TString``'s changing members answer ``TString &``: ROOT declares ``ReplaceAll`` that
+    #: way, so a line holding one is headed with the reference it is.
+    **{
+        ("TString", name): "TString &"
+        for name in ("ReplaceAll", "Replace", "Insert", "Prepend", "Append", "Remove")
+    },
+    #: ``TString``'s members that change the string and answer nothing: a line holding one
+    #: prints nothing at all, as cling prints nothing for a call of type ``void``.
+    **{
+        ("TString", name): "void"
+        for name in ("ToLower", "ToUpper", "Strip", "Chop", "Resize", "Clear")
+    },
+    #: The ``std::string`` members that change the string and answer nothing: a line holding
+    #: one prints nothing at all, as cling prints nothing for a call of type ``void``.
+    **{
+        ("std::string", name): "void"
+        for name in ("clear", "push_back", "pop_back", "resize", "reserve", "swap",
+                     "shrink_to_fit")
+    },
+    #: The ``std::string`` members that answer a ``size_type`` - which on this platform is an
+    #: ``unsigned long``: ``size()``, ``length()``, ``find()`` and the other searches.
+    **{
+        ("std::string", name): "unsigned long"
+        for name in ("size", "length", "capacity", "max_size", "find", "rfind",
+                     "find_first_of", "find_last_of", "find_first_not_of",
+                     "find_last_not_of")
+    },
+    **{
+        ("std::string", name): f"const {BASIC_STRING}::value_type *"
+        for name in ("c_str", "data")
+    },
+    #: ``gROOT->ProcessLine(line)`` answers ``long``: the value of the line's last expression
+    #: or declaration, as cling's ``ProcessLine`` casts it - and a prompt echoes it as one.
+    **{("TROOT", "ProcessLine"): "long", ("TROOT", "ProcessLineFast"): "long"},
+    #: ``TTree``'s counting members answer a ``Long64_t``, which cling prints ``long long``:
+    #: ``GetEntries``, what ``Draw`` selected, and the tree a ``LoadTree`` moved to.
+    **{
+        ("TTree", name): "long long"
+        for name in ("GetEntries", "GetEntriesFast", "GetEntriesFriend", "Draw",
+                     "GetSelectedRows", "LoadTree")
+    },
+    #: ``TRandom``'s counting draws answer ROOT's own integers, each written out as cling prints
+    #: it: ``Integer`` a ``UInt_t``, ``Poisson`` a ``ULong64_t`` and ``Binomial`` an ``Int_t``.
+    **{
+        (kind, name): spelled
+        for kind in ("TRandom", "TRandom3")
+        for name, spelled in (
+            ("Integer", "unsigned int"),
+            ("Poisson", "unsigned long long"),
+            ("Binomial", "int"),
+            ("PoissonD", "double"),
+        )
+    },
     **{("TDecompQRH", name): "TMatrixD" for name in ("GetOrthogonalMatrix", "GetQ", "GetR")},
     **{("TDecompQRH", name): "TVectorD" for name in ("GetUp", "GetW")},
     **{("TDecompSVD", name): "TMatrixD" for name in ("GetU", "GetV", "Invert")},
@@ -399,12 +504,16 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    globals=GLOBALS,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
     buffer_methods=frozenset({"Branch", "SetBranchAddress", "DecodeNameCycle"}),
-    buffer_functions=frozenset({"memset", "memcpy"}),
+    #: ``memset`` and ``memcpy`` are the translator's own calls (see ``emit_calls._memory``):
+    #: a buffer the dialect marked would be handed over as a ``CharBuffer``, not as the array
+    #: or the text the write belongs to.
+    buffer_functions=frozenset(),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter",

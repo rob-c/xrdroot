@@ -21,10 +21,8 @@ import sys
 from contextlib import nullcontext
 from typing import Any
 
-from ...pycxx import execute as _cxx
 from ...pycxx.errors import MacroError, Refusal, Where
 from ..dialect import ROOT as DIALECT
-from ..execute import session_dialect
 from .lexer import pieces
 from .unit import Diagnostic, Unit
 from .values import shown
@@ -55,8 +53,6 @@ def run_line(text: str, root: Any = None, *, echo: bool = True) -> Any:
     printed, as cling prints it, when the last expression was given without its ``;`` and
     the caller asked for cling's echo, which the fast path through the interpreter does not."""
     unit = session_unit()
-    if unit.busy:
-        return _cxx.run_line(text, file=FILE, dialect=session_dialect(), namespace=root)
     parts = pieces(text)
     if not parts:
         return None
@@ -67,7 +63,7 @@ def run_line(text: str, root: Any = None, *, echo: bool = True) -> Any:
     except Diagnostic as why:
         raised = Refusal if why.translating else MacroError
         raise raised(why.why, Where(FILE, _line(why.where))) from None
-    line = shown(outcome.value, outcome.spelled, outcome.lvalue)
+    line = outcome.text or shown(outcome.value, outcome.spelled, outcome.lvalue)
     if not outcome.printed or not echo:
         line = None
     if line:

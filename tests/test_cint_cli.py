@@ -16,8 +16,17 @@ from xrdroot.session import Session
 
 @pytest.fixture(autouse=True)
 def fake_pyroot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """``xrdroot.pyroot`` as the fake ROOT, so the default binding finds the fake's names."""
+    """``xrdroot.pyroot`` as the fake ROOT, so the default binding finds the fake's names.
+
+    The fake is still a *package*: the C++ runtime imports ``xrdroot.pyroot.core.collections``
+    when a macro first touches a collection, and a plain module has no ``__path__`` to find it
+    along - which only shows when this file runs on its own, before anything else has imported
+    that submodule.
+    """
+    import xrdroot.pyroot as real_pyroot
+
     module = types.ModuleType("xrdroot.pyroot")
+    module.__path__ = list(real_pyroot.__path__)
     module.__dict__.update(vars(fake()))
     monkeypatch.setitem(sys.modules, "xrdroot.pyroot", module)
     monkeypatch.setenv(cache.ENVIRONMENT, str(tmp_path / "cache"))

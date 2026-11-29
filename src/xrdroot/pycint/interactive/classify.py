@@ -94,6 +94,19 @@ class _Reader:
                 return True
             self.at += 2
 
+    def decltype(self) -> bool:
+        """Pass ``decltype(...)``, its parentheses balanced, and say whether they were there:
+        it is a type, so ``decltype(a) x = a;`` declares ``x`` as ``a``'s type is."""
+        if self.peek() != "decltype" or self.peek(1) != "(":
+            return False
+        depth = 0
+        for index in range(self.at + 1, len(self.parts)):
+            depth += (self.parts[index] == "(") - (self.parts[index] == ")")
+            if depth <= 0:
+                self.at = index + 1
+                return depth == 0
+        return False
+
     def template(self) -> bool:
         """Pass ``<...>``, its brackets balanced, and say whether they were."""
         depth = 0
@@ -126,7 +139,7 @@ def _declared(reader: _Reader) -> Kind:
     implicit = bool(reader.skip(QUALIFIERS) & IMPLICIT_INT)
     if implicit and _is_name(reader.peek()) and reader.peek(1) in FOLLOWING:
         return Kind("declaration", reader.peek())
-    if not reader.qualified():
+    if not (reader.decltype() or reader.qualified()):
         return Kind("statement")
     reader.skip(DECLARATOR)
     name = reader.peek()
