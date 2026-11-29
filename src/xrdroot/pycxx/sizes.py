@@ -92,10 +92,30 @@ def _element(ctype: CType, program: Any) -> Layout | None:
     size = SIZES.get(ctype.name)
     if size is not None:
         return size, size
-    if ctype.name in program.classes:
-        return _class(program.classes[ctype.name], program)
+    info = _declared(ctype.name, program)
+    if info is not None:
+        return _class(info, program)
     library = _library(ctype)
     return library[:2] if library is not None else _standard(ctype, program)
+
+
+def _declared(name: str, program: Any) -> Any:
+    """The class of the program's that ``name`` names, or ``None``.
+
+    A member's type is spelled with the class it is nested in - ``ClassAIns::Transient
+    m_cache`` - which C++ resolves through the owner's scope, while a nested class is
+    registered under its own name, as the translation writes it (``class Transient``). So a
+    qualified name is resolved one owner at a time, and a name that class does not declare is
+    no class of the program's: another class of that name in another scope is not this one.
+    """
+    found = program.classes.get(name)
+    if found is not None or "::" not in name:
+        return found
+    owner, _, last = name.rpartition("::")
+    outer = _declared(owner, program)
+    if outer is None or not any(decl.name == last for decl in outer.types):
+        return None
+    return program.classes.get(last)
 
 
 def _library(ctype: CType) -> tuple[int, int, int | None, bool] | None:
@@ -278,7 +298,7 @@ def member_offsets(info: Any, program: Any) -> dict[str, int] | None:
 def _base_members(ctype: CType, program: Any, at: int) -> dict[str, int] | None:
     """A base's members, moved to where the base sits in the class derived from it: none for a base
     this kit has no layout of, whose members then answer no offset at all."""
-    info = program.classes.get(ctype.name)
+    info = _declared(ctype.name, program)
     if info is None:
         return None
     own = member_offsets(info, program)
@@ -294,7 +314,7 @@ def _base(ctype: CType, program: Any) -> Layout | None:
     """The room a base takes in a class derived from it: none when it is empty, all of it when
     it is plain old data, and up to its last member otherwise - the Itanium ABI lets a
     derived class's members use the padding after it."""
-    info = program.classes.get(ctype.name)
+    info = _declared(ctype.name, program)
     if info is None:
         library = _library(ctype)
         if library is None or library[2] is None:
@@ -322,7 +342,7 @@ def _plain(info: Any, program: Any) -> bool:
 
 def _plain_bases(info: Any, program: Any) -> bool:
     """Bases of plain old data, none of which has members when the class has its own."""
-    bases = [program.classes.get(base.ctype.name) for base in info.decl.bases]
+    bases = [_declared(base.ctype.name, program) for base in info.decl.bases]
     if not all(base is not None and _plain(base, program) for base in bases):
         return False
     return not (info.fields and any(base.fields for base in bases))
@@ -330,7 +350,7 @@ def _plain_bases(info: Any, program: Any) -> bool:
 
 def _plain_member(var: VarDecl, program: Any) -> bool:
     """A member that is a number, a pointer, or of a class that is plain old data."""
-    inner = program.classes.get(var.ctype.name)
+    inner = _declared(var.ctype.name, program)
     plain = var.ctype.pointer > 0 or inner is None or _plain(inner, program)
     return plain and not var.ctype.reference
 
@@ -390,7 +410,7 @@ def _polymorphic(info: Any, program: Any, seen: frozenset[str] = frozenset()) ->
 
 
 def _polymorphic_base(ctype: CType, program: Any, seen: frozenset[str] = frozenset()) -> bool:
-    info = program.classes.get(ctype.name)
+    info = _declared(ctype.name, program)
     if info is None:
         library = _library(ctype)
         return library is not None and library[3]
