@@ -55,6 +55,7 @@ nav:
       - "An in-memory GetEntry never refills a container": discoveries/an-in-memory-getentry-never-refills-a-container-branch-not-even.md
       - "A half-wired container branch reads back the last entry": gotchas/a-half-wired-container-branch-reads-back-the-last-entry-for.md
       - "A branch of a whole std::vector describes its items and never the container": gotchas/a-branch-of-a-whole-std-vector-describes-its-items-and-never-the.md
+      - "An overload set ranks an exact type before an object that merely fits": gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md
       - "A deselected gate test hides whatever it would have caught": instructions/a-deselected-gate-test-hides-whatever-it-would-have-caught.md
       - "What a std::set branch target needs": instructions/what-a-std-set-branch-target-needs-three-seams-not-one.md
       - "The class a streamer list names is written from ROOT's header": instructions/the-class-a-streamer-list-names-is-written-from-root-s-header-md.md

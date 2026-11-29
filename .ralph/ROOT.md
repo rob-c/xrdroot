@@ -7842,3 +7842,61 @@ sentence at the same place (neither address has a `dtype`), so landing the value
 rows must flatten a base's members and a nested object, for values and for pointers. New row `W0-292`:
 `stl/WriteFile` and `stl/ReadFile` stop at `::Print(fValues)`, where five `Print` overloads exist and the
 `Values` one is chosen for a `vector<Values>` - `W0-238`'s overload selection, two tests.
+
+## Round 186's close
+
+**The overload set was choosing the first function that fitted, and every object fits every
+object - so a `Print` of a `std::vector<Values>` ran the `Print` of a `Values`.**
+
+`W0-238`'s row described it exactly: `cppstd.objects.Overloaded.__call__` matched on *arity* and on
+the Python *kind* of each argument, and `AN_OBJECT` is "anything that is not a number or a string",
+so `Print(const Values &)`, `Print(const std::vector<int> &)`, `Print(const std::vector<Values> &)`
+and `Print(const std::map<key,value> &)` all fitted a vector and the first one written won. Measured
+first, on the roottest's own macro: `stl/WriteFile` printed `Holder::fValues :` and then `Single
+value` before dying on `'vector<Values>' object has no attribute 'fX'`.
+
+**What C++ does, and what this kit had to hand it.** An **exact match beats a conversion**. A value
+here knows the C++ type it is - a container from the `__cpp_name__` the class `cppstd.containers`
+makes for it (`vector<Values>`, `map<string,int>`, no `std::`), a program's class from the
+`_cxx_layout_` the translation wrote on it - and `pycxx/emit_funcs._spelling` now writes the same text
+for the parameter: the type, its template arguments, no `std::`, no spaces. `Overloaded` then prefers
+a candidate whose declared types all **equal** the arguments' types, then one whose **shape** matches
+(the same head and the same argument count, which is what C++ deduces for a function template, since
+`map<key,value>` can never equal an actual `map<string,int>`), then the first that fits - so no program
+without such a name changes behaviour at all.
+
+**A value template argument is the number it is.** `std::array<double,3>`'s third argument reaches the
+emitter as a `Literal` node, and the first spelling wrote the node's repr into the candidate. It is
+`array<double,3>` now (`_argument`), with a test that translates such an overload set.
+
+**Measured.** `roottest/root/io/*` measured **whole** either side: **527 -> 529 PASS**, 0 lost
+(`…/ralph-round-202611291303/io-run` against `…/ralph-round-202611291200/io-run`, 770 tests,
+`--jobs 4`, 8 m 27 s). The two are `io/evolution/enums/WriteVectorOfNonDefaultEnums` (UNSUPPORTED ->
+PASS) and `io/issue-7754/write_cmssw_class_v2` (FAIL -> PASS); `io/issue-7754/read_cmssw_class_v3`
+moved FAIL -> DIFF, which is a wall moved rather than a test won. `io/datamodelevolution` is unchanged
+at **22 PASS / 7 FAIL / 3 DIFF / 12 UNSUPPORTED** of 44 - and `stl/WriteFile` now prints ROOT's whole
+`Print` family (`i=0 x=100 y=1000` … `i=0 key=one val=100`) and stops one wall further on, at
+`f->WriteObject(&(h.fVec),"vecint")`: `'vector<int>' object has no attribute 'GetTitle'`, which is
+`W0-255` (an STL container written as a file **key**), and `W0-292` now says so.
+
+**The baseline** was raised by `rootsuite baseline --merge` from that same run, exactly the two rows.
+
+**The gate found the round's own complexity and it was split rather than excused**: `Overloaded.__call__`
+reached **npath 960** and `_candidate` **npath 512** against the limit of 200, so the choice became
+`_chosen`/`_ranked`/`_accepts`/`_first` and the candidate text `_arity`/`_matched`/`_listed`; two
+uncovered statements (the value-argument arm) followed and a test now reaches them. No limit touched.
+
+**Gate, every exit status read.** part 1 **14 941 passed, 0 failed** (272.94 s at a load average of
+20-27, 99.78 % by design); part 2 44 passed and `coverage report` **`TOTAL 128643 0 32296 0 100%`**;
+`ruff` exit 0; `mypy` 1 070 files; maintainability **34 759 functions in 1 896 files pass**; components
+12 793 imports and 0 undeclared; `mkdocs --strict` exit 0 with the new page in the nav.
+
+**+7 unit tests**: the exact match beating three that fit, a function template's shape, the
+no-declared-type fall-back, a number naming no C++ type (four in the pure `cppstd` scope), and three
+that pin the emitted declared text - `array<double,3>`, `map<string,Thing>`, and a method's own set
+counting `self`.
+
+**A doc, for the next reader**:
+`docs/gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md` - the three ranks,
+where each kind's C++ name comes from, why the comparison is on text rather than on class objects, and
+the measurement.
