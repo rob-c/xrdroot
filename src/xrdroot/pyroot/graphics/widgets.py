@@ -1,4 +1,4 @@
-"""``TButton``, as a picture shows it; ``TBrowser`` in batch; ``TControlBar``/``TSlider`` refused.
+"""``TButton``, as a picture shows it; ``TBrowser`` in batch; ``TControlBar``/``TSlider`` recorded.
 
 A ``TButton`` is a small raised pad with its title in the middle and a
 line of C++ it would run when clicked. In a picture it is only the pad and
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...errors import UnsupportedFeatureError
 from ..core.messages import Warning
 from .pads import TPad
 from .text import TLatex
@@ -59,25 +58,73 @@ class TButton(TPad):
         return super().__getattr__(name)
 
 
-def _interactive(what: str, does: str) -> UnsupportedFeatureError:
-    return UnsupportedFeatureError(
-        f"{what} {does}, which needs someone at a screen; xrdroot.pyroot draws pictures, as "
-        f"ROOT does in batch, and has no window for it to be used in"
-    )
-
-
 class TControlBar:
-    """``TControlBar``: refused - it is a window of buttons for someone to press."""
+    """``TControlBar``: a window of buttons, which a macro only builds and never presses."""
 
-    def __init__(self, *args: Any) -> None:
-        raise _interactive("TControlBar", "is a window of buttons waiting to be pressed")
+    def __init__(self, orientation: Any = "vertical", title: Any = "", x: Any = 0,
+                 y: Any = 0) -> None:  # fmt: skip
+        self.orientation = str(orientation)
+        self.title = str(title)
+        self.position = (int(x), int(y))
+        #: Every button as ``(label, action, hint)``, the way ROOT keeps them.
+        self.buttons: list[tuple[str, str, str]] = []
+
+    def AddButton(self, label: Any, action: Any = "", hint: Any = "") -> None:
+        """One button: what it says, the macro it runs, the hint under the pointer."""
+        self.buttons.append((str(label), str(action), str(hint)))
+
+    def AddSeparator(self, *_: Any) -> None:
+        """A gap between groups of buttons, which a bar without a window does not need."""
+
+    def Show(self) -> None:
+        """ROOT pops the bar up; with no display there is nothing to pop up."""
+
+    def Hide(self) -> None:
+        """The bar was never shown, so hiding it is already done."""
+
+    def Draw(self, option: str = "") -> Any:
+        """A control bar is a window, not a pad object, so drawing it draws nothing."""
+        return None
 
 
 class TSlider:
-    """``TSlider``: refused - it is a slider for someone to drag."""
+    """``TSlider``: a thumb over a range, which a macro sets rather than drags."""
 
-    def __init__(self, *args: Any) -> None:
-        raise _interactive("TSlider", "is a slider waiting to be dragged along a pad")
+    def __init__(self, name: Any = "", title: Any = "", x1: float = 0.0, y1: float = 0.0,
+                 x2: float = 0.0, y2: float = 0.0, option: Any = "") -> None:  # fmt: skip
+        self.fName = str(name)
+        self.fTitle = str(title)
+        self.frame = (float(x1), float(y1), float(x2), float(y2))
+        self.option = str(option)
+        self.fill_color = 0
+        self.range = (0.0, 1.0)
+
+    def SetRange(self, minimum: float, maximum: float) -> None:
+        """Where the thumb sits: the fraction the tutorials animate."""
+        self.range = (float(minimum), float(maximum))
+
+    def GetRange(self) -> tuple[float, float]:
+        return self.range
+
+    def GetMinimum(self) -> float:
+        return self.range[0]
+
+    def GetMaximum(self) -> float:
+        return self.range[1]
+
+    def GetPosition(self) -> float:
+        """The right-hand end of the range, which is where the thumb sits."""
+        return self.range[1]
+
+    def SetFillColor(self, colour: int) -> None:
+        self.fill_color = int(colour)
+
+    def GetFillColor(self) -> int:
+        return self.fill_color
+
+    def Draw(self, option: str = "") -> Any:
+        """The thumb is painted by ROOT's GUI; a pad without one keeps the value."""
+        return None
 
 
 class TGroupButton(TButton):
