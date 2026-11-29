@@ -918,7 +918,17 @@ class _ObjectVector(_Container):
     def __getitem__(self, index: Any) -> Any:
         return self._items[index]
 
-    def __setitem__(self, index: int, value: Any) -> None:
+    def __setitem__(self, index: Any, value: Any) -> None:
+        if isinstance(index, slice):
+            # ``std::sort`` writes its sorted range back with a whole slice, and each of the
+            # values in it is one element: converting the *list* as one element would build a
+            # pair of pairs - a vector of two ``pair<int, TH1F>`` read as one
+            # ``pair<pair<...>, pair<...>>`` - and then fail converting an element that is no
+            # number.
+            self._items[index] = [
+                _vector_value(self.element, one, _converted) for one in value
+            ]
+            return
         if self._assign_element(index, value):
             return
         self._items[index] = _vector_value(self.element, value, _converted)
