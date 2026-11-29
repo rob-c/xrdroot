@@ -77,13 +77,27 @@ class MinuitParameter:
         """``IsLimited()``: whether it has bounds."""
         return self.lower is not None or self.upper is not None
 
+    #: ``iminuit``'s binding reads these as *attributes*, not calls - the C++ getter's name
+    #: without its parentheses - so they are properties here and the methods follow below.
+    @property
     def has_lower_limit(self) -> bool:
         """``HasLowerLimit()``: whether a lower bound was given."""
-        return self.lower > -math.inf
+        return self.lower is not None and self.lower > -math.inf
 
+    @property
     def has_upper_limit(self) -> bool:
         """``HasUpperLimit()``: whether an upper bound was given."""
-        return self.upper < math.inf
+        return self.upper is not None and self.upper < math.inf
+
+    @property
+    def lower_limit(self) -> float:
+        """``LowerLimit()`` as the binding exposes it: a value, not a call."""
+        return self.LowerLimit()
+
+    @property
+    def upper_limit(self) -> float:
+        """``UpperLimit()`` as the binding exposes it."""
+        return self.UpperLimit()
 
     def LowerLimit(self) -> float:
         """``LowerLimit()``: the low end, or ``-inf`` when it is unbounded below."""

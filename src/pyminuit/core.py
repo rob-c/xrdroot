@@ -112,6 +112,9 @@ class Found:
     hesse_failed: bool = False
     is_above_max_edm: bool = False
     has_reached_call_limit: bool = False
+    #: ``iminuit`` reads whether a covariance was built, and the state it came from.
+    has_covariance: bool = True
+    _src: Any = None
 
     def IsValid(self) -> bool:
         return self.is_valid
@@ -193,9 +196,7 @@ class _Configured:
 
     def _parameters(self) -> Any:
         """The parameters the state - or a minimum's record - carries."""
-        held = getattr(self._state, "state", self._state)
-        inner = getattr(held, "_state", held)
-        return getattr(inner, "_parameters", inner)
+        return _parameters_of(self._state)
 
     def _goal(self) -> float:
         """The EDM the minimisation aims below: ``0.002 * tolerance * up``, as Minuit2 sets it."""
@@ -298,8 +299,7 @@ class MnMinos:
         self._tolerance = float(tolerance)
 
     def _parameters(self) -> Any:
-        inner = getattr(self._state, "_state", self._state)
-        return getattr(inner, "_parameters", inner)
+        return _parameters_of(self._state)
 
     def __call__(self, par: Any, maxcalls: Any = 0, tolerance: Any = 0.1) -> MinosRecord:
         parameters = self._parameters()
@@ -402,6 +402,7 @@ class MnUserParameterState:
     """
 
     def __init__(self, given: Any = None) -> None:
+        given = getattr(given, "state", given)  # a minimum's record names its state
         source = getattr(given, "_parameters", None)
         self._parameters = (
             pyminuit2.MnUserParameters()
@@ -424,6 +425,28 @@ class MnUserParameterState:
     def release(self, index: Any) -> None:
         """``release(i)``: let parameter ``i`` move again."""
         self._parameters.Release(self._name(index))
+
+    def set_value(self, index: Any, value: Any) -> None:
+        """``set_value(i, v)``: a parameter's value, which a minimiser then starts from."""
+        self._parameters.SetValue(self._name(index) if not isinstance(index, str) else index,
+                                  float(value))  # fmt: skip
+
+    def remove_limits(self, index: Any) -> None:
+        """``remove_limits(i)``: both bounds taken away."""
+        name = self._name(index) if not isinstance(index, str) else index
+        self._parameters.SetLimits(str(name), -math.inf, math.inf)
+
+    def set_lower_limit(self, index: Any, low: Any) -> None:
+        """``set_lower_limit(i, low)``: one end of a parameter's bounds."""
+        name = index if isinstance(index, str) else self._name(index)
+        entry = next(each for each in self._parameters.Params() if each.name == str(name))
+        self._parameters.SetLimits(str(name), float(low), entry.UpperLimit())
+
+    def set_upper_limit(self, index: Any, high: Any) -> None:
+        """``set_upper_limit(i, high)``: the other end."""
+        name = index if isinstance(index, str) else self._name(index)
+        entry = next(each for each in self._parameters.Params() if each.name == str(name))
+        self._parameters.SetLimits(str(name), entry.LowerLimit(), float(high))
 
     def set_limits(self, index: Any, low: Any, high: Any) -> None:
         """``set_limits(i, low, high)``: a parameter's bounds, by number or by name."""
@@ -470,6 +493,13 @@ class MnUserParameterState:
 
     def values(self) -> list[float]:
         return self._parameters.values()
+
+
+def _parameters_of(given: Any) -> Any:
+    """The ``MnUserParameters`` behind a state, a minimum's record, or a bare parameter list."""
+    held = getattr(given, "state", given)
+    inner = getattr(held, "_state", held)
+    return getattr(inner, "_parameters", inner)
 
 
 def _copied(source: Any) -> Any:
