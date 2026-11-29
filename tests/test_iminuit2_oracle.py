@@ -213,3 +213,32 @@ def test_the_contour_is_the_covariance_ellipse_at_one_up():
     # The second axis is sampled off its exact extreme at 20 points, hence the looser bound.
     assert max(seconds) - min(seconds) == pytest.approx(2 * math.sqrt(0.1), rel=1e-3)
     assert len(m2.MnContours(line, state)("a", "b", 7)) == 7
+
+
+def test_the_standalone_minuit2_agrees_on_the_line_and_rosenbrock():
+    """The second verifier: upstream Minuit2 built with no ROOT at all (src/iminuit2/oracle).
+
+    Its fixtures are `minuit2-standalone.json`, recorded by `oracle/build.sh` and
+    `./minuit2-oracle PROBLEM`. The line agrees to the last digits; Rosenbrock is compared at
+    Minuit2's own EDM goal, which is where an un-tuned Minuit2 stops.
+    """
+    import json
+    from pathlib import Path
+
+    recorded = json.loads(
+        (Path(m2.__file__).parent / "oracle" / "minuit2-standalone.json").read_text())
+    line_minimum = fits(line, ("a", "b"), (0.0, 0.0), 1e-12)
+    assert (line_minimum.UserState().Par("a"), line_minimum.UserState().Par("b")) == (
+        pytest.approx(recorded["line"]["params"], abs=1e-7))
+    assert line_minimum.FVal() == pytest.approx(recorded["line"]["fval"], abs=1e-12)
+    hesse = m2.MnHesse(line, line_minimum.UserState())()
+    assert (hesse.Error("a"), hesse.Error("b")) == pytest.approx(
+        recorded["line"]["errors"], rel=1e-7)
+    parameters = m2.MnUserParameters()
+    parameters.Add("x", -1.2, 0.1)
+    parameters.Add("y", 1.0, 0.1)
+    rosen = m2.MnMigrad(lambda values: (1 - values[0]) ** 2
+                        + 100 * (values[1] - values[0] ** 2) ** 2,
+                        parameters, 2, 1e-8)()  # fmt: skip
+    assert (rosen.UserState().Par("x"), rosen.UserState().Par("y")) == pytest.approx(
+        recorded["rosenbrock"]["params"], abs=2e-3)
