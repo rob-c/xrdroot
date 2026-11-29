@@ -48,16 +48,16 @@ def test_arrays_are_numpy_of_the_declared_width_padded_as_c_pads() -> None:
 def test_an_overload_set_calls_the_candidate_the_arguments_fit() -> None:
     chosen = rt.Overloaded(
         "f",
-        (lambda a: "int", 1, 1, (rt.INTEGRAL,)),
-        (lambda a: "real", 1, 1, (rt.REAL,)),
-        (lambda a, b=0: "two", 1, 2, (None, None)),
+        (lambda a: "int", 1, 1, (rt.INTEGRAL,), (None,)),
+        (lambda a: "real", 1, 1, (rt.REAL,), (None,)),
+        (lambda a, b=0: "two", 1, 2, (None, None), (None, None)),
     )
     assert (chosen(1), chosen(1.5), chosen(1, 2), chosen("s")) == ("int", "real", "two", "two")
     with pytest.raises(TypeError, match="no overload of f takes 3 arguments"):
         chosen(1, 2, 3)
 
     class Holder:
-        method = rt.Overloaded("method", (lambda self, a: a * 2, 2, 2, (None, None)))
+        method = rt.Overloaded("method", (lambda self, a: a * 2, 2, 2, (None, None), (None, None)))
 
     assert Holder().method(4) == 8
     assert Holder.method is Holder.__dict__["method"]
@@ -203,7 +203,7 @@ def test_a_string_stream_reads_its_string() -> None:
 
 
 def test_arguments_of_no_candidates_kinds_go_to_the_first_that_takes_as_many() -> None:
-    only = rt.Overloaded("g", (lambda a: f"got {a}", 1, 1, (rt.INTEGRAL,)))
+    only = rt.Overloaded("g", (lambda a: f"got {a}", 1, 1, (rt.INTEGRAL,), (None,)))
     assert only("text") == "got text"
 
 

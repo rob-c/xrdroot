@@ -33,7 +33,9 @@ def test_object_arrays_construct_each_element_and_convert_explicit_initializers(
 
 def test_overload_sets_select_types_check_arity_and_bind_instance_methods() -> None:
     overload = objects.Overloaded(
-        "value", (lambda value: "int", 1, 1, (int,)), (lambda value: "other", 1, 1, (None,))
+        "value",
+        (lambda value: "int", 1, 1, (int,), (None,)),
+        (lambda value: "other", 1, 1, (None,), (None,)),
     )
     assert overload(3) == "int" and overload("x") == "other"
     with pytest.raises(TypeError, match="no overload of value takes 0 arguments"):
@@ -42,10 +44,80 @@ def test_overload_sets_select_types_check_arity_and_bind_instance_methods() -> N
     class Holder:
         offset = 4
         value = objects.Overloaded(
-            "value", (lambda self, value: self.offset + value, 2, 2, (None, int))
+            "value", (lambda self, value: self.offset + value, 2, 2, (None, int), (None, None))
         )
 
     assert Holder().value(3) == 7 and Holder.value is vars(Holder)["value"]
+
+
+def test_an_overload_set_prefers_the_candidate_whose_declared_type_is_the_argument_s() -> None:
+    """C++ ranks an exact match over a conversion, and every object parameter accepts every
+    object - so a ``Print(const Values &)``, a ``Print(const std::vector<Values> &)`` and a
+    ``Print(const std::vector<int> &)`` all *fit* a vector, and only the declared type says
+    which one the program meant."""
+    print_out = objects.Overloaded(
+        "Print",
+        (lambda one: "a value", 1, 1, (objects.AN_OBJECT,), (Values.__name__,)),
+        (lambda one: "int rows", 1, 1, (objects.AN_OBJECT,), (IntRow.__cpp_name__,)),
+        (lambda one: "value rows", 1, 1, (objects.AN_OBJECT,), (Row.__cpp_name__,)),
+    )
+
+    assert print_out(Values()) == "a value"
+    assert print_out(IntRow()) == "int rows"
+    assert print_out(Row()) == "value rows"
+
+
+def test_an_overload_set_reads_a_function_template_s_argument_as_its_shape() -> None:
+    """``Print(const std::map<key,value> &)`` is emitted with its template's own parameter
+    names, so no argument's type can equal it - the head and the number of arguments are what
+    C++ deduces, and what decides the call."""
+    counted = objects.Overloaded(
+        "Print",
+        (lambda one: "a value", 1, 1, (objects.AN_OBJECT,), (Values.__name__,)),
+        (lambda one: "a map", 1, 1, (objects.AN_OBJECT,), ("map<key,value>",)),
+    )
+
+    assert counted(Counted()) == "a map"
+
+
+def test_an_overload_set_falls_back_to_the_first_candidate_that_fits() -> None:
+    """A parameter whose declared type the translation could not name is no barrier and no
+    promise, so nothing can be exact and the order the functions were written in decides -
+    which is the behaviour every program without such a name already had."""
+    unnamed = objects.Overloaded(
+        "f",
+        (lambda one: "first", 1, 1, (objects.AN_OBJECT,), (None,)),
+        (lambda one: "second", 1, 1, (objects.AN_OBJECT,), (None,)),
+    )
+
+    assert unnamed(Unnamed()) == "first"
+    assert objects.cpp_name_of(3) == ""  # a number names no C++ type of its own
+
+
+class Values:
+    """A class a translation declared: its own name is the type it says it is."""
+
+
+class IntRow:
+    """``std::vector<int>``, which names its element type and no ``std::``."""
+
+    __cpp_name__ = "vector<int>"
+
+
+class Row:
+    """``std::vector<Values>``."""
+
+    __cpp_name__ = "vector<Values>"
+
+
+class Counted:
+    """``std::map<string,int>``, which a template parameter's own spelling cannot equal."""
+
+    __cpp_name__ = "map<string,int>"
+
+
+class Unnamed:
+    """A value whose class names no C++ type at all."""
 
 
 def test_range_algorithms_change_only_the_requested_range_and_keep_value_pairs() -> None:

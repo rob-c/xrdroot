@@ -175,17 +175,27 @@ class AN_OBJECT(metaclass=_ObjectKind):
     so ``Track(const Track &)`` is not chosen for ``Track(1.5)`` over ``Track(Float_t)``."""
 
 
-#: One function of an overload set: it, its fewest and most arguments, and their kinds.
-Candidate = tuple[Callable[..., Any], int, int, tuple[Any, ...]]
+#: One function of an overload set: it, its fewest and most arguments, their kinds, and the
+#: C++ type each object parameter is declared with - ``None`` for one that takes anything.
+Candidate = tuple[Callable[..., Any], int, int, tuple[Any, ...], tuple[str | None, ...]]
 
 
 class Overloaded:
-    """A C++ overload set: calls go to the candidate the arguments fit, arity first.
+    """A C++ overload set: calls go to the candidate the arguments fit, an exact type first.
 
-    Each candidate is ``(function, fewest, most, kinds)``: how many arguments
-    it takes with and without its defaults, and what Python types each
-    argument must be (``None`` for anything). As a class attribute it binds
-    like a method, so overloaded members and constructors work too.
+    Each candidate is ``(function, fewest, most, kinds, declared)``: how many
+    arguments it takes with and without its defaults, what Python types each
+    argument must be (``None`` for anything), and the C++ type each object
+    parameter is declared with. As a class attribute it binds like a method, so
+    overloaded members and constructors work too.
+
+    Arity and Python kinds only say *an object*: a ``Print(const Values &)``, a
+    ``Print(const std::vector<Values> &)`` and a ``Print(const std::vector<int> &)``
+    all accept any object, so the first of them would take a vector. C++ ranks an
+    exact match over a conversion, and a value here knows the C++ type it is - a
+    container from its ``__cpp_name__``, a program's class from the layout the
+    translation wrote - so a candidate whose declared types all match wins before
+    the first that merely fits.
     """
 
     def __init__(self, name: str, *candidates: Candidate) -> None:
@@ -198,17 +208,106 @@ class Overloaded:
         return lambda *args: self(obj, *args)
 
     def __call__(self, *args: Any) -> Any:
-        fitting = [c for c in self.candidates if c[1] <= len(args) <= c[2]]
-        for function, _, _, kinds in fitting:
-            if all(_fits(value, kind) for value, kind in zip(args, kinds, strict=False)):
-                return function(*args)
-        if fitting:
-            return fitting[0][0](*args)
-        raise TypeError(f"no overload of {self.name} takes {len(args)} arguments")
+        chosen = self._chosen(args)
+        if chosen is None:
+            raise TypeError(f"no overload of {self.name} takes {len(args)} arguments")
+        return chosen[0](*args)
+
+    def _chosen(self, args: tuple[Any, ...]) -> Candidate | None:
+        """The candidate a call goes to, or ``None`` where none takes this many arguments."""
+        taking = [one for one in self.candidates if one[1] <= len(args) <= one[2]]
+        fitting = [one for one in taking if _accepts(one, args)]
+        return _ranked(fitting, args) or _first(fitting) or _first(taking)
+
+
+def _accepts(one: Candidate, args: tuple[Any, ...]) -> bool:
+    """Does every argument fit the kind its parameter is?"""
+    return all(_fits(value, kind) for value, kind in zip(args, one[3], strict=False))
+
+
+def _ranked(fitting: list[Candidate], args: tuple[Any, ...]) -> Candidate | None:
+    """The first candidate whose declared types match - exactly, then by shape."""
+    for rank in (_matches, _shaped):
+        for one in fitting:
+            if rank(args, one[4]):
+                return one
+    return None
+
+
+def _first(candidates: list[Candidate]) -> Candidate | None:
+    return candidates[0] if candidates else None
 
 
 def _fits(value: Any, kind: Any) -> bool:
     return kind is None or isinstance(value, kind)
+
+
+def _matches(args: tuple[Any, ...], declared: tuple[str | None, ...]) -> bool:
+    """Is every argument the C++ type its own parameter is declared with?
+
+    A parameter declared with no type the translation knows - a number, a string, a
+    type it could not name - is no barrier and no promise, so a candidate is exact
+    only where every object parameter it has matches and at least one was named.
+    """
+    return _agrees(args, declared, exact=True)
+
+
+def _shaped(args: tuple[Any, ...], declared: tuple[str | None, ...]) -> bool:
+    """Is every argument the *shape* its parameter asks for - ``map<string,int>`` for a
+    parameter declared ``map<key,value>``, which is the deduction C++ makes for a
+    function template. Weaker than :func:`_matches`, so it is tried after it."""
+    return _agrees(args, declared, exact=False)
+
+
+def _agrees(args: tuple[Any, ...], declared: tuple[str | None, ...], *, exact: bool) -> bool:
+    named = False
+    for value, wanted in zip(args, declared, strict=False):
+        if wanted is None:
+            continue
+        named = True
+        mine = cpp_name_of(value)
+        if mine == wanted or (not exact and _same_shape(mine, wanted)):
+            continue
+        return False
+    return named
+
+
+def _same_shape(mine: str, wanted: str) -> bool:
+    """Are two C++ types the same template with the same number of arguments?"""
+    head, opened, rest = mine.partition("<")
+    other, other_opened, other_rest = wanted.partition("<")
+    if not opened or not other_opened or head != other:
+        return False
+    return len(_arguments(rest[:-1])) == len(_arguments(other_rest[:-1]))
+
+
+def _arguments(inside: str) -> list[str]:
+    """A template argument list split at its own commas, so ``map<string,pair<int,int>>``
+    is two arguments and not three."""
+    found, depth, start = [], 0, 0
+    for place, letter in enumerate(inside):
+        depth += (letter == "<") - (letter == ">")
+        if letter == "," and depth == 0:
+            found.append(inside[start:place])
+            start = place + 1
+    return [*found, inside[start:]] if inside.strip() else []
+
+
+def cpp_name_of(value: Any) -> str:
+    """The C++ type a value says it is: a container names its element type, a program's
+    class names itself in the layout the translation wrote on it, and nothing else has
+    a name of its own - a number, a string and a null pointer are read by kind alone."""
+    given = getattr(type(value), "__cpp_name__", None)
+    if given:
+        return _spaceless(str(given))
+    layout = getattr(type(value), "_cxx_layout_", None)
+    return _spaceless(layout[0]) if layout else ""
+
+
+def _spaceless(typename: str) -> str:
+    """A C++ type written the way two sides of a comparison can agree on: C++ allows a
+    space before a closing angle bracket where this kit's own spelling has none."""
+    return "".join(typename.split())
 
 
 def dynamic_cast(kind: Any, obj: Any) -> Any:

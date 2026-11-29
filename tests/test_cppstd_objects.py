@@ -65,8 +65,8 @@ def test_generic_object_arrays_and_copying_preserve_widths_and_independence() ->
 def test_overloads_and_cpp_exceptions_keep_their_argument_and_value_contracts() -> None:
     from xrdroot.cppstd import objects
 
-    overload = objects.Overloaded("value", (lambda value: "int", 1, 1, (int,)),
-                                 (lambda value: "other", 1, 1, (None,)))
+    overload = objects.Overloaded("value", (lambda value: "int", 1, 1, (int,), (None,)),
+                                 (lambda value: "other", 1, 1, (None,), (None,)))
     assert overload(3) == "int"
     assert overload("x") == "other"
     with pytest.raises(TypeError, match="no overload of value takes 0 arguments"):

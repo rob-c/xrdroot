@@ -43,6 +43,56 @@ def kind_of(ctype: CType) -> str:
     return "None"
 
 
+def _arity(func: Function, method: bool) -> tuple[int, int]:
+    """How many arguments a candidate takes with and without its defaults, counting ``self``
+    for a method - and a variadic one takes any number beyond its own."""
+    own = 1 if method else 0
+    fewest = own + sum(1 for param in func.params if param.default is None)
+    most = 255 if func.variadic else own + len(func.params)
+    return fewest, most
+
+
+def _matched(func: Function, method: bool) -> tuple[list[str], list[str]]:
+    """What Python type each parameter takes, and the C++ type each object one is declared
+    with - ``None`` for both where anything goes, and ``self`` for a method's first."""
+    kinds = [kind_of(param.ctype) for param in func.params]
+    declared = [_declared(param.ctype) for param in func.params]
+    return (["None", *kinds], ["None", *declared]) if method else (kinds, declared)
+
+
+def _listed(names: list[str]) -> str:
+    """A tuple of names as Python writes one: a single element keeps its trailing comma."""
+    return f"({', '.join(names)}{',' if len(names) == 1 else ''})"
+
+
+def _declared(ctype: CType) -> str:
+    """The C++ type an object parameter is declared with, as the dispatcher compares it.
+
+    A parameter of any other kind is ``None``: a number's and a string's Python kind
+    already tells them apart, and a type this emitter could not name would be a name
+    the generated module might not have.
+    """
+    return repr(_spelling(ctype)) if _object(ctype) and ctype.name else "None"
+
+
+def _spelling(ctype: CType) -> str:
+    """A parameter's type spelled as a container class names itself: ``vector<Values>``,
+    ``map<string,int>`` - no ``std::`` and no spaces, so that the two sides of the
+    dispatcher's comparison are the same text."""
+    name = "::".join(part for part in ctype.name.split("::") if part != "std")
+    if not ctype.args:
+        return "".join(name.split())
+    return f"{name}<{','.join(_argument(one) for one in ctype.args)}>"
+
+
+def _argument(one: Any) -> str:
+    """One template argument: a type spells itself, and a *value* - which C++ allows as one,
+    ``std::array<double,3>`` - is the number it is, not the node the parser read it as."""
+    if isinstance(one, CType):
+        return _spelling(one)
+    return "".join(str(getattr(one, "value", one)).split())
+
+
 def _object(ctype: CType) -> bool:
     """Is a ``ctype`` parameter an object - held, referred or pointed to - which no number and
     no string is, short of a string class a C string converts to?"""
@@ -252,15 +302,10 @@ class FunctionEmitter(VariableEmitter):
 
     @staticmethod
     def _candidate(func: Function, py: str, method: bool) -> str:
-        """``(f__1, fewest, most, kinds)``, counting ``self`` for a method."""
-        own = 1 if method else 0
-        fewest = own + sum(1 for param in func.params if param.default is None)
-        most = 255 if func.variadic else own + len(func.params)
-        kinds = [kind_of(param.ctype) for param in func.params]
-        if method:
-            kinds.insert(0, "None")
-        listed = ", ".join(kinds)
-        return f"({py}, {fewest}, {most}, ({listed}{',' if len(kinds) == 1 else ''}))"
+        """``(f__1, fewest, most, kinds, declared)``, counting ``self`` for a method."""
+        fewest, most = _arity(func, method)
+        kinds, declared = _matched(func, method)
+        return f"({py}, {fewest}, {most}, {_listed(kinds)}, {_listed(declared)})"
 
     # -- lambdas -----------------------------------------------------------------
 
