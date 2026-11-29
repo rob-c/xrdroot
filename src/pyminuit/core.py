@@ -119,6 +119,15 @@ class Found:
     def IsValid(self) -> bool:
         return self.is_valid
 
+    @property
+    def _parameters(self) -> Any:
+        """``pyminuit2`` reads a state's ``_parameters``; a minimum answers for its own."""
+        return getattr(self.state, "_parameters", self.state)
+
+    def Params(self) -> list[Any]:
+        """``Params()``: the minimum's parameter records, as a state lists them."""
+        return list(self._parameters.Params())
+
 
 def _found(minimum: Any, up: float, goal: float) -> Found:
     """``pyminuit2``'s ``FunctionMinimum`` as the record an ``iminuit`` caller reads."""
@@ -447,6 +456,11 @@ class MnUserParameterState:
         name = index if isinstance(index, str) else self._name(index)
         entry = next(each for each in self._parameters.Params() if each.name == str(name))
         self._parameters.SetLimits(str(name), entry.LowerLimit(), float(high))
+
+    def set_error(self, index: Any, error: Any) -> None:
+        """``set_error(i, e)``: the step a parameter starts with, by number or by name."""
+        name = index if isinstance(index, str) else self._name(index)
+        self._parameters.SetError(str(name), float(error))
 
     def set_limits(self, index: Any, low: Any, high: Any) -> None:
         """``set_limits(i, low, high)``: a parameter's bounds, by number or by name."""
