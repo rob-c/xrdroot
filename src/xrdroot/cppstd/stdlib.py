@@ -18,7 +18,13 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["numeric_limits", "remove", "smart_pointer", "rand", "srand", "RAND_MAX",
+__all__ = [
+    "Shared",
+    "alias",
+    "release_shared",
+    "bad_alloc",
+    "shared",
+    "use_count","numeric_limits", "remove", "smart_pointer", "rand", "srand", "RAND_MAX",
            "complex_type", "atomic_type", "integral_constant", "true_type", "false_type"]
 
 #: ``RAND_MAX``: the largest number ``rand`` gives.
@@ -176,6 +182,104 @@ class _NumericLimits:
 numeric_limits = _NumericLimits()
 
 
+class Shared:
+    """``std::shared_ptr``'s object: what it holds, and how many pointers own it.
+
+    A ``unique_ptr`` is the object itself here, because nothing else can own it;
+    a ``shared_ptr`` has to keep a count, so it is this wrapper - which hands
+    every attribute to the object it holds, so ``p->size()`` and ``p.size()``
+    are the object's, and ``*p`` is ``deref`` of it. Assigning one pointer to
+    another runs :func:`alias`, which is what makes the count two.
+    """
+
+    __slots__ = ("value", "owners")
+
+    #: Read by the runtime: this holder is a pointer's, not a value of the program's.
+    _cint_shared = True
+
+    def __init__(self, value: Any = None) -> None:
+        self.value, self.owners = value, 1 if value is not None else 0
+
+    def __deref__(self) -> Any:
+        return self.value
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.value, name)
+
+    def __eq__(self, other: object) -> bool:
+        return bool(self.value == (other.value if isinstance(other, Shared) else other))
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    def __int__(self) -> int:
+        return int(self.value)
+
+    def __float__(self) -> float:
+        return float(self.value)
+
+    def __index__(self) -> int:
+        return int(self.value)
+
+    def __bool__(self) -> bool:
+        return self.value is not None
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+    def __repr__(self) -> str:
+        return f"shared_ptr({self.value!r}, {self.owners} owners)"
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+#: The types a smart pointer holds in a control block here, rather than being the object.
+_VALUE_TYPES = (int, float, str, bool, bytes)
+
+
+def _is_a_value(held: Any) -> bool:
+    """Is this something C++ would hold *in* the pointer - a number, a string, nothing?"""
+    return held is None or isinstance(held, _VALUE_TYPES)
+
+
+def shared(value: Any) -> Any:
+    """``std::make_shared<T>(v)``: the value, held by one shared pointer."""
+    return Shared(value)
+
+
+def _counted(pointer: Any) -> Any:
+    """The holder a shared pointer is, if this one keeps a count - else ``None``."""
+    from .cells import Cell
+
+    if isinstance(pointer, (Shared, Cell)):
+        return pointer
+    return None
+
+
+def alias(pointer: Any) -> Any:
+    """``q = p`` of two shared pointers: one more owner of the same object."""
+    counted = _counted(pointer)
+    if counted is not None:
+        counted.owners += 1
+    return pointer
+
+
+def release_shared(pointer: Any) -> Any:
+    """``p.reset()``: this pointer gives up its share, and finds nothing there afterwards."""
+    counted = _counted(pointer)
+    if counted is not None:
+        counted.owners -= 1
+    return None
+
+
+def use_count(pointer: Any) -> int:
+    """``p.use_count()``: how many pointers own the object - 0 for an empty one."""
+    counted = _counted(pointer)
+    if counted is not None:
+        return int(counted.owners)
+    return 0 if pointer is None else 1
+
+
 class _SmartPointer:
     """``std::unique_ptr<T>`` and ``std::shared_ptr<T>``: what they hold is the object."""
 
@@ -186,10 +290,32 @@ class _SmartPointer:
         return self
 
     def __call__(self, held: Any = None) -> Any:
-        return held
+        """The pointer of ``held``: a ``shared_ptr`` of a number keeps a count with it.
+
+        An object is the pointer itself here - a class instance is shared by every Python
+        name that holds it, and handing a wrapper to a library that wants the object would
+        be worse than the count it would buy - so only a value that C++ would keep in a
+        ``shared_ptr``'s own control block is wrapped, and a ``Cell`` already counts.
+        """
+        if self._name != "shared_ptr" or isinstance(held, Shared):
+            return held
+        from .cells import Cell
+
+        return shared(held) if not isinstance(held, Cell) and _is_a_value(held) else held
 
     def __repr__(self) -> str:
         return f"<std.{self._name} template>"
+
+
+class bad_alloc(MemoryError):
+    """``std::bad_alloc``: the exception ``new`` throws when there is no memory left.
+
+    Python has ``MemoryError`` for the same failure, so a ``catch (std::bad_alloc &)`` in a
+    macro - or a ``throw std::bad_alloc()`` - is that class, and its ``what()`` says so.
+    """
+
+    def what(self) -> str:
+        return "std::bad_alloc"
 
 
 def smart_pointer(name: str) -> _SmartPointer:

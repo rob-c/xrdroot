@@ -18,8 +18,21 @@ from typing import Any
 
 from .cells import address_of
 from .cstdio import standard
+from .strings import written_text
 
-__all__ = ['cformat', 'printf', 'sprintf', 'fprintf', 'puts', 'putchar']
+__all__ = [
+    "snprintf_text",
+    "text_stored",
+    "memory_compare",
+    "memory_copied",
+    "memory_set",
+    "cformat",
+    "printf",
+    "sprintf",
+    "fprintf",
+    "puts",
+    "putchar",
+]
 
 #: One conversion specification.
 SPEC = re.compile(
@@ -175,3 +188,80 @@ def putchar(char: Any) -> int:
 def sprintf(fmt: Any, *args: Any) -> str:
     """The text ``sprintf`` writes; the translation assigns it to the buffer named."""
     return cformat(fmt, *args)
+
+
+def snprintf_text(text: Any, capacity: Any) -> str:
+    """The characters ``snprintf(buf, n, ...)`` leaves in ``buf``: at most ``n - 1`` of them.
+
+    C keeps one place for the terminating null, so a capacity of ``n`` writes ``n - 1``
+    characters; a capacity of zero writes nothing at all, though the call still answers the
+    length the whole text has.
+    """
+    room = int(capacity) - 1
+    return "" if room <= 0 else str(text)[:room]
+
+
+def text_stored(target: Any, text: Any, count: Any = None) -> Any:
+    """``strcpy``, ``strncpy`` and ``strcat`` written into a character array.
+
+    A ``char[]`` is text here when its characters are what matters and an array of numbers when
+    they are read one at a time; this gives a string its whole new text, and writes the numbers
+    into an array - the first ``count`` of them for ``strncpy``, all of them otherwise.
+    """
+    written = str(text) if count is None else str(text)[: int(count)]
+    if isinstance(target, str):
+        return written
+    for at, letter in enumerate(written[: len(target)]):
+        target[at] = ord(letter)
+    return target
+
+
+def memory_compare(first: Any, second: Any, count: Any) -> int:
+    """``memcmp(a, b, n)``: the byte difference of the first place the two differ, or zero.
+
+    A ``char`` array is Python text here and a container is a list, so the comparison is of the
+    bytes a string holds or of the numbers a list does - which is what ``memcmp`` reads.
+    """
+    limit = int(count)
+    left = _bytes(first)[:limit]
+    right = _bytes(second)[:limit]
+    for one, other in zip(left, right, strict=False):
+        if one != other:
+            return one - other
+    return len(left) - len(right)
+
+
+def _bytes(value: Any) -> list[int]:
+    """The bytes a ``memcmp`` reads: a string's characters, or a container's numbers."""
+    if isinstance(value, str):
+        return [ord(letter) for letter in value]
+    return [int(item) for item in value]
+
+
+def memory_copied(target: Any, source: Any, count: Any, size: Any = 1) -> Any:
+    """``memcpy``/``memmove`` into a container: the elements ``count`` bytes hold, put first.
+
+    C copies bytes and a container here holds elements of ``size`` bytes, so ``memcpy(a, b,
+    sizeof a)`` copies all of ``a``'s elements and ``memcpy(a, b, 4)`` one ``int`` of them. A
+    ``char`` array is text the translator hands back to its variable, so it does not come here.
+    """
+    if isinstance(target, str):
+        return written_text(target, str(source), int(count))
+    for at, value in enumerate(_bytes(source)[: int(count) // max(int(size), 1)]):
+        target[at] = value
+    return target
+
+
+def memory_set(target: Any, value: Any, count: Any, size: Any = 1) -> Any:
+    """``memset`` into a container: the elements ``count`` bytes reach, set to the byte.
+
+    C sets *bytes*, so ``memset(a, 0, sizeof a)`` zeroes an array of numbers entirely - the
+    idiom it is nearly always written for - where ``memset(a, 0, 4)`` reaches one ``int``. The
+    bytes of an element a count only half covers are left as they are.
+    """
+    filled = int(value) & 0xFF
+    if isinstance(target, str):
+        return written_text(target, chr(filled) * int(count), int(count))
+    for at in range(min(int(count) // max(int(size), 1), len(target))):
+        target[at] = filled
+    return target

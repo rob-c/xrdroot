@@ -10,6 +10,7 @@ arguments, which of several translated functions to call.
 
 from __future__ import annotations
 
+import bisect
 import functools
 import itertools
 import operator
@@ -40,7 +41,64 @@ __all__ = [
     "replace_range",
     "generate_range",
     "iota_range",
+    "count_range",
+    "for_each_range",
+    "count_if_range",
+    "rotate_range",
+    "nth_element_range",
+    "partial_sort_range",
+    "inner_product_range",
+    "find_range",
+    "unique_range",
+    "remove_range",
+    "every_range",
+    "fill_range",
+    "clamp",
+    "lower_bound_range",
+    "binary_search_range",
+    "extreme_range",
     "accumulate_op",
+    "upper_bound_place",
+    "lower_bound_place",
+    "equal_bounds",
+    "merged_range",
+    "set_range",
+    "includes_range",
+    "partition_range",
+    "is_partitioned_range",
+    "partition_point_range",
+    "make_heap_range",
+    "push_heap_range",
+    "pop_heap_range",
+    "sort_heap_range",
+    "is_heap_range",
+    "is_heap_until_range",
+    "minmax_element_range",
+    "minmax_value",
+    "minmax_range",
+    "lexicographical_range",
+    "equal_values",
+    "mismatch_range",
+    "find_first_of_range",
+    "search_range",
+    "find_end_range",
+    "adjacent_find_range",
+    "unique_copy_range",
+    "copy_if_range",
+    "remove_if_range",
+    "replace_if_range",
+    "move_range",
+    "swap_ranges_range",
+    "transform_binary_range",
+    "partial_sum_range",
+    "adjacent_difference_range",
+    "reduce_range",
+    "transform_reduce_range",
+    "exclusive_scan_range",
+    "inclusive_scan_range",
+    "greatest_common_divisor",
+    "least_common_multiple",
+    "midpoint",
     "CppException",
     "throw",
     "pointee",
@@ -91,7 +149,9 @@ def _filled(shape: tuple[int, ...], make: Callable[[], Any]) -> list[Any]:
 
 
 def _flat(items: Any) -> list[Any]:
-    if isinstance(items, (list, tuple)):
+    """The values of a nested initialiser, one level per element - an array's included, as
+    ``double b[2] = a``-like copies hand one over."""
+    if isinstance(items, (list, tuple, np.ndarray)):
         return [value for item in items for value in _flat(item)]
     return [items]
 
@@ -253,7 +313,14 @@ class Pair:
 
 
 def iterate(container: Any) -> Iterable[Any]:
-    """What a range-for over ``container`` visits: a map's entries as pairs, anything's items."""
+    """What a range-for over ``container`` visits: a map's entries as pairs, anything's items.
+
+    A ``std::string`` is Python's ``str``, whose items are one-character strings; C++'s
+    elements are ``char`` values, which are numbers here, so its characters are read as
+    their numbers - the same value ``s[i]`` gives, which a loop may add to or compare.
+    """
+    if isinstance(container, str):
+        return [ord(letter) for letter in container]
     items = getattr(container, "items", None)
     if callable(items) and not isinstance(container, np.ndarray):
         return [Pair(key, value) for key, value in items()]
@@ -371,6 +438,166 @@ def generate_range(container: Any, start: int, stop: Any, generate: Callable[[],
         container[at] = generate()
 
 
+def clamp(value: Any, low: Any, high: Any) -> Any:
+    """``std::clamp(v, lo, hi)``: ``v`` itself, or the bound it is past.
+
+    C++ requires ``lo <= hi``; the order is the program's, so it is not checked here.
+    """
+    if value < low:
+        return low
+    return high if high < value else value
+
+
+def fill_range(container: Any, start: int, stop: Any, value: Any) -> None:
+    """``std::fill(begin, end, value)``: every slot of the range given ``value``."""
+    end = len(container) if stop is None else int(stop)
+    for at in range(int(start), end):
+        container[at] = value
+
+
+def for_each_range(container: Any, start: int, stop: Any, op: Callable[[Any], Any]) -> Any:
+    """``std::for_each(begin, end, f)``: ``f`` of each element, and ``f`` handed back."""
+    end = len(container) if stop is None else int(stop)
+    for at in range(int(start), end):
+        op(container[at])
+    return op
+
+
+def count_range(container: Any, start: int, stop: Any, value: Any) -> int:
+    """``std::count(begin, end, value)``: how many elements equal ``value``."""
+    end = len(container) if stop is None else int(stop)
+    return sum(1 for one in list(container[start:end]) if one == value)
+
+
+def count_if_range(container: Any, start: int, stop: Any, predicate: Callable[[Any], Any]) -> int:
+    """``std::count_if(begin, end, pred)``: how many elements ``pred`` holds for."""
+    end = len(container) if stop is None else int(stop)
+    return sum(1 for one in list(container[start:end]) if predicate(one))
+
+
+def rotate_range(container: Any, start: int, stop: Any, middle: int) -> None:
+    """``std::rotate(begin, middle, end)``: the range turned left so ``middle`` comes first."""
+    end = len(container) if stop is None else int(stop)
+    items = list(container[start:end])
+    at = int(middle) - int(start)
+    container[start:end] = items[at:] + items[:at]
+
+
+def nth_element_range(container: Any, start: int, stop: Any, nth: int) -> None:
+    """``std::nth_element(begin, nth, end)``: the element ``nth`` will hold, before it too.
+
+    C++ leaves the rest unordered; sorting the whole range is one order that satisfies
+    what ``nth_element`` promises - no element before ``nth`` is greater than it.
+    """
+    end = len(container) if stop is None else int(stop)
+    container[start:end] = sorted(container[start:end])
+
+
+def partial_sort_range(container: Any, start: int, stop: Any, middle: int) -> None:
+    """``std::partial_sort(begin, middle, end)``: the smallest ``middle - begin`` in order.
+
+    Sorting the whole range leaves that prefix as ``partial_sort`` does.
+    """
+    end = len(container) if stop is None else int(stop)
+    container[start:end] = sorted(container[start:end])
+
+
+def inner_product_range(
+    container: Any, start: int, stop: Any, other: Any, first: Any
+) -> Any:
+    """``std::inner_product(a, b, c, init)``: the init plus each ``a[i] * c[i]``."""
+    end = len(container) if stop is None else int(stop)
+    total = first
+    for mine, theirs in zip(list(container[start:end]), list(other), strict=False):
+        total = total + mine * theirs
+    return total
+
+
+def find_range(container: Any, start: int, stop: Any, value: Any) -> Any:
+    """``std::find(begin, end, value)``: an iterator at the first match, or ``end``."""
+    from .containers import _VectorIterator
+
+    end = len(container) if stop is None else int(stop)
+    for at in range(int(start), end):
+        if container[at] == value:
+            return _VectorIterator(container, at)
+    return _VectorIterator(container, end)
+
+
+def unique_range(container: Any, start: int, stop: Any) -> Any:
+    """``std::unique(begin, end)``: each run of equal neighbours cut to one, in place.
+
+    An iterator at the end of what is left is the answer, which the erase-remove idiom
+    hands to ``erase``; the elements past it keep the values C++ leaves there, which
+    ``erase`` then cuts off.
+    """
+    from .containers import _VectorIterator
+
+    end = len(container) if stop is None else int(stop)
+    items = list(container[start:end])
+    kept: list[Any] = []
+    for item in items:
+        if not kept or kept[-1] != item:
+            kept.append(item)
+    container[start:end] = kept + items[len(kept) :]
+    return _VectorIterator(container, int(start) + len(kept))
+
+
+def remove_range(container: Any, start: int, stop: Any, value: Any) -> Any:
+    """``std::remove(begin, end, value)``: the others moved down, an iterator at the new end.
+
+    C++ leaves the removed slots holding whatever the moves left there, which ``erase``
+    then cuts off - so this answers the end of what is kept and leaves the tail alone.
+    """
+    from .containers import _VectorIterator
+
+    end = len(container) if stop is None else int(stop)
+    items = list(container[start:end])
+    kept = [item for item in items if item != value]
+    container[start:end] = kept + items[len(kept) :]
+    return _VectorIterator(container, int(start) + len(kept))
+
+
+def every_range(container: Any, start: int, stop: Any, predicate: Any, which: str) -> bool:
+    """``std::all_of``, ``std::any_of``, ``std::none_of``: what the predicate says of the range."""
+    end = len(container) if stop is None else int(stop)
+    answers = [bool(predicate(one)) for one in list(container[start:end])]
+    if which == "all_of":
+        return all(answers)
+    return any(answers) if which == "any_of" else not any(answers)
+
+
+def lower_bound_range(container: Any, start: int, stop: Any, value: Any) -> Any:
+    """``std::lower_bound(begin, end, value)``: an iterator at the first element not less."""
+    from .containers import _VectorIterator
+
+    end = len(container) if stop is None else int(stop)
+    items = list(container[start:end])
+    return _VectorIterator(container, int(start) + bisect.bisect_left(items, value))
+
+
+def binary_search_range(container: Any, start: int, stop: Any, value: Any) -> bool:
+    """``std::binary_search(begin, end, value)``: whether the sorted range holds ``value``."""
+    at = lower_bound_range(container, start, stop, value)._position
+    end = len(container) if stop is None else int(stop)
+    return bool(at < end and container[at] == value)
+
+
+def extreme_range(
+    container: Any, start: int, stop: Any, greater: bool = False
+) -> Any:
+    """``std::max_element`` or ``std::min_element``: the place of the first extreme."""
+    from .containers import _VectorIterator
+
+    end = len(container) if stop is None else int(stop)
+    items = list(container[start:end])
+    found = 0
+    for at, value in enumerate(items):
+        if (value > items[found]) if greater else (value < items[found]):
+            found = at
+    return _VectorIterator(container, int(start) + found)
+
+
 def shuffle_range(
     container: Any, start: int, stop: Any, engine: Any = None
 ) -> None:
@@ -423,6 +650,12 @@ class CppException(Exception):
         return str(what() if callable(what) else self.value)
 
 
+class CppOutOfRange(CppException, IndexError):
+    """A ``std::out_of_range``: libc++ throws one whose ``what()`` names the container - a
+    ``vector``'s ``at()`` is ``"vector"``, a ``map``'s ``"map::at"`` - and a catch clause of
+    that type catches it as C++ does."""
+
+
 class CppRuntimeError(RuntimeError):
     """A ``std::runtime_error`` a library throws to C++ code: caught as one, its message
     ``what()``."""
@@ -437,6 +670,12 @@ class CppInvalidArgument(ValueError):
 
     def what(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+
+def caught_value(exception: Any) -> Any:
+    """What a ``catch`` clause binds when its type is the value's own - a struct the program
+    throws, or an ``int``: the value that was thrown, not the wrapper it travels in."""
+    return getattr(exception, "value", exception)
 
 
 def throw(value: Any = None) -> Any:
@@ -548,3 +787,575 @@ class function_template:
 
     def __getitem__(self, arguments: Any) -> Callable[..., Any]:
         return self.function
+
+
+# -- the algorithm families: bounds, merges, partitions, heaps ------------------------
+
+
+def _ends(container: Any, start: Any, stop: Any) -> tuple[int, int]:
+    """The half-open ``[start, stop)`` of ``container``, ``stop`` being ``None`` for its end."""
+    return int(start), len(container) if stop is None else int(stop)
+
+
+def _before(less: Callable[..., Any] | None, first: Any, second: Any) -> bool:
+    """Does ``first`` order before ``second``: by ``less`` if given, else by ``<``."""
+    return bool(less(first, second)) if less is not None else bool(first < second)
+
+
+def _place(container: Any, at: int) -> Any:
+    """The iterator at ``at`` in ``container``, which is a vector iterator wherever one is
+    asked for: ``lower_bound`` and its kin answer one, and a caller subtracts its begin."""
+    from .containers import _VectorIterator
+
+    return _VectorIterator(container, at)
+
+
+def upper_bound_place(container: Any, start: Any, stop: Any, value: Any, less: Any = None) -> Any:
+    """``std::upper_bound(begin, end, value)``: an iterator at the first element that is after."""
+    begin, end = _ends(container, start, stop)
+    found = begin
+    while found < end and not _before(less, value, container[found]):
+        found += 1
+    return _place(container, found)
+
+
+def lower_bound_place(container: Any, start: Any, stop: Any, value: Any, less: Any = None) -> Any:
+    """``std::lower_bound(begin, end, value)`` with a comparator: the first element not before."""
+    begin, end = _ends(container, start, stop)
+    if less is None:
+        return lower_bound_range(container, start, stop, value)
+    found = begin
+    while found < end and _before(less, container[found], value):
+        found += 1
+    return _place(container, found)
+
+
+def equal_bounds(container: Any, start: Any, stop: Any, value: Any, less: Any = None) -> Pair:
+    """``std::equal_range(begin, end, value)``: the two iterators bounding the equal run."""
+    low = lower_bound_place(container, start, stop, value, less)
+    high = upper_bound_place(container, start, stop, value, less)
+    return Pair(low, high)
+
+
+def merged_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any,
+    target: Any, at: Any, less: Any = None,
+) -> Any:  # fmt: skip
+    """``std::merge(first, last, first2, last2, out)``: the two sorted ranges merged into ``out``.
+
+    Each element is written through the destination as ``std::copy`` writes, so an iterator, an
+    array or a ``back_inserter`` all take it.
+    """
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    made: list[Any] = []
+    while left and right:
+        take_left = not _before(less, right[0], left[0])
+        made.append(left.pop(0) if take_left else right.pop(0))
+    made.extend(left)
+    made.extend(right)
+    return _written(target, at, made)
+
+
+def _written(target: Any, at: Any, values: list[Any]) -> Any:
+    """``values`` written through ``target`` from ``at``, as the standard's algorithms write."""
+    for offset, value in enumerate(values):
+        target[int(at) + offset] = value
+    return target
+
+
+def set_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any,
+    target: Any, at: Any, which: str, less: Any = None,
+) -> Any:  # fmt: skip
+    """``std::set_union`` and its kin: two sorted ranges combined into ``out``, as C++ defines them.
+
+    The merge keeps the first range's copy of an element both hold, which is what the standard
+    says of ``set_union`` and ``set_intersection``; a difference keeps what ``second`` lacks, and
+    the symmetric difference what exactly one of them has.
+    """
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    kept = _combined(left, right, which, less)
+    return _written(target, at, kept)
+
+
+#: The operations for which what remains of the first range after the merge is kept.
+FIRST_TAIL = frozenset({"union", "difference", "symmetric_difference"})
+#: The operations for which what remains of the second range is kept.
+SECOND_TAIL = frozenset({"union", "symmetric_difference"})
+
+
+def _combined(left: list[Any], right: list[Any], which: str, less: Any) -> list[Any]:
+    """The elements two sorted ranges leave for ``which``: the merge, taking from each in turn.
+
+    They are consumed from the front, so the caller's lists are empty afterwards - which is what
+    lets the two tails be appended once the merge has run out of one of them.
+    """
+    kept: list[Any] = []
+    while left and right:
+        if _before(less, left[0], right[0]):
+            _take(kept, left.pop(0), which in ("union", "difference", "symmetric_difference"))
+        elif _before(less, right[0], left[0]):
+            _take(kept, right.pop(0), which in ("union", "symmetric_difference"))
+        else:  # the same element in both: ``union`` and ``intersection`` keep the first's
+            _take(kept, left[0], which in ("union", "intersection"))
+            left.pop(0)
+            right.pop(0)
+    kept.extend(left if which in FIRST_TAIL else [])
+    kept.extend(right if which in SECOND_TAIL else [])
+    return kept
+
+
+def _take(kept: list[Any], value: Any, wanted: bool) -> None:
+    """``value`` kept when ``wanted``: the one line every branch of the merge shares."""
+    if wanted:
+        kept.append(value)
+
+
+def includes_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any, less: Any = None
+) -> bool:
+    """``std::includes``: is every element of the second sorted range in the first one?"""
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    while right:
+        if not left:
+            return False
+        if _before(less, right[0], left[0]):
+            return False
+        if not _before(less, left[0], right[0]):
+            right.pop(0)
+        left.pop(0)
+    return True
+
+
+def partition_range(
+    container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any]
+) -> Any:
+    """``std::partition`` and ``std::stable_partition``: the ones the predicate takes first.
+
+    One pass keeps each part in the order it had, which the standard asks of
+    ``stable_partition`` and leaves free for ``partition``: a caller of either gets a range
+    split where the predicate first says ``false``, and an iterator at that place.
+    """
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    taken = [item for item in items if predicate(item)]
+    container[begin:end] = taken + [item for item in items if not predicate(item)]
+    return _place(container, begin + len(taken))
+
+
+def is_partitioned_range(
+    container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any]
+) -> bool:
+    """``std::is_partitioned``: no element the predicate takes after one it does not."""
+    begin, end = _ends(container, start, stop)
+    seen_other = False
+    for item in container[begin:end]:
+        if predicate(item):
+            if seen_other:
+                return False
+        else:
+            seen_other = True
+    return True
+
+
+def partition_point_range(
+    container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any]
+) -> Any:
+    """``std::partition_point``: where the range the predicate takes ends."""
+    begin, end = _ends(container, start, stop)
+    found = begin
+    while found < end and predicate(container[found]):
+        found += 1
+    return _place(container, found)
+
+
+def _sift_down(items: list[Any], top: int, size: int, less: Any) -> None:
+    """One step of a heap's repair: the hole at ``top`` filled by the larger child, downwards."""
+    hole = top
+    while True:
+        child = 2 * hole + 1
+        if child >= size:
+            return
+        if child + 1 < size and _before(less, items[child], items[child + 1]):
+            child += 1
+        if not _before(less, items[hole], items[child]):
+            return
+        items[hole], items[child] = items[child], items[hole]
+        hole = child
+
+
+def _heap_made(items: list[Any], less: Any) -> None:
+    """A range made a heap in C++'s order: the element ``less`` ranks highest at the top."""
+    for top in range(len(items) // 2 - 1, -1, -1):
+        _sift_down(items, top, len(items), less)
+
+
+def make_heap_range(container: Any, start: Any, stop: Any, less: Any = None) -> None:
+    """``std::make_heap(begin, end)``: the range arranged as a heap, in place."""
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    _heap_made(items, less)
+    container[begin:end] = items
+
+
+def push_heap_range(container: Any, start: Any, stop: Any, less: Any = None) -> None:
+    """``std::push_heap``: the element a caller appended sifted up into the heap."""
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    hole = len(items) - 1
+    while hole > 0:
+        parent = (hole - 1) // 2
+        if not _before(less, items[parent], items[hole]):
+            break
+        items[parent], items[hole] = items[hole], items[parent]
+        hole = parent
+    container[begin:end] = items
+
+
+def pop_heap_range(container: Any, start: Any, stop: Any, less: Any = None) -> None:
+    """``std::pop_heap``: the top moved to the last place, the rest made a heap again."""
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    items[0], items[-1] = items[-1], items[0]
+    _sift_down(items, 0, len(items) - 1, less)
+    container[begin:end] = items
+
+
+def sort_heap_range(container: Any, start: Any, stop: Any, less: Any = None) -> None:
+    """``std::sort_heap``: the heap's elements moved out one at a time, which sorts the range."""
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    size = len(items)
+    while size > 1:
+        items[0], items[size - 1] = items[size - 1], items[0]
+        size -= 1
+        _sift_down(items, 0, size, less)
+    container[begin:end] = items
+
+
+def is_heap_range(container: Any, start: Any, stop: Any, less: Any = None) -> bool:
+    """``std::is_heap``: is the range a heap in the order ``less`` gives it?"""
+    return int(is_heap_until_range(container, start, stop, less)._position) == _ends(
+        container, start, stop
+    )[1]  # fmt: skip
+
+
+def is_heap_until_range(container: Any, start: Any, stop: Any, less: Any = None) -> Any:
+    """``std::is_heap_until``: an iterator at the first element that breaks the heap's order."""
+    begin, end = _ends(container, start, stop)
+    for at in range(begin + 1, end):
+        if _before(less, container[(at - 1) // 2], container[at]):
+            return _place(container, at)
+    return _place(container, end)
+
+
+def minmax_element_range(container: Any, start: Any, stop: Any, less: Any = None) -> Pair:
+    """``std::minmax_element``: the first smallest and the last largest, as a pair of iterators."""
+    begin, end = _ends(container, start, stop)
+    smallest = largest = begin
+    for at in range(begin, end):
+        if _before(less, container[at], container[smallest]):
+            smallest = at
+        if not _before(less, container[at], container[largest]):
+            largest = at
+    return Pair(_place(container, smallest), _place(container, largest))
+
+
+def minmax_value(first: Any, second: Any, less: Any = None) -> Pair:
+    """``std::minmax(a, b)``: the smaller then the larger, as the pair C++ answers."""
+    if _before(less, second, first):
+        return Pair(second, first)
+    return Pair(first, second)
+
+
+def minmax_range(container: Any, start: Any, stop: Any, less: Any = None) -> Pair:
+    """``std::minmax({...})``: the smallest and the largest of a braced range."""
+    begin, end = _ends(container, start, stop)
+    items = list(container[begin:end])
+    if not items:
+        raise CppInvalidArgument("std::minmax of an empty range")
+    smallest = largest = items[0]
+    for item in items[1:]:
+        if _before(less, item, smallest):
+            smallest = item
+        if not _before(less, item, largest):
+            largest = item
+    return Pair(smallest, largest)
+
+
+def lexicographical_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any, less: Any = None
+) -> bool:
+    """``std::lexicographical_compare``: the first range before the second, element by element."""
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    for one, other in zip(left, right, strict=False):
+        if _before(less, one, other):
+            return True
+        if _before(less, other, one):
+            return False
+    return len(left) < len(right)
+
+
+def equal_values(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any, predicate: Any = None
+) -> bool:
+    """``std::equal`` over two ranges, with the predicate when one is given."""
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    if len(left) != len(right):
+        return False
+    if predicate is None:
+        return left == right
+    return all(bool(predicate(one, other)) for one, other in zip(left, right, strict=False))
+
+
+def mismatch_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any, sstop: Any, predicate: Any = None
+) -> Pair:
+    """``std::mismatch``: the two places the ranges first differ, as a pair of iterators."""
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:sstop])
+    at = 0
+    while at < len(left) and at < len(right):
+        same = (
+            left[at] == right[at] if predicate is None else bool(predicate(left[at], right[at]))
+        )  # fmt: skip
+        if not same:
+            break
+        at += 1
+    return Pair(_place(first, int(fstart) + at), _place(second, int(sstart) + at))
+
+
+def find_first_of_range(
+    container: Any, start: Any, stop: Any, other: Any, ostart: Any, ostop: Any,
+    predicate: Any = None,
+) -> Any:  # fmt: skip
+    """``std::find_first_of``: the first element of the range that the other range holds too."""
+    begin, end = _ends(container, start, stop)
+    wanted = list(other[ostart:ostop])
+    for at in range(begin, end):
+        if any(
+            (container[at] == item) if predicate is None else bool(predicate(container[at], item))
+            for item in wanted
+        ):  # fmt: skip
+            return _place(container, at)
+    return _place(container, end)
+
+
+def search_range(
+    container: Any, start: Any, stop: Any, other: Any, ostart: Any, ostop: Any,
+    predicate: Any = None,
+) -> Any:  # fmt: skip
+    """``std::search``: where the other range first appears in the range, as ``strstr`` does."""
+    begin, end = _ends(container, start, stop)
+    needle = list(other[ostart:ostop])
+    for at in range(begin, end + 1):
+        found = list(container[at:at + len(needle)])
+        same = (
+            found == needle if predicate is None
+            else all(bool(predicate(one, two)) for one, two in zip(found, needle, strict=False))
+        )  # fmt: skip
+        if same and len(found) == len(needle):
+            return _place(container, at)
+    return _place(container, end)
+
+
+def find_end_range(
+    container: Any, start: Any, stop: Any, other: Any, ostart: Any, ostop: Any,
+    predicate: Any = None,
+) -> Any:  # fmt: skip
+    """``std::find_end``: where the other range *last* appears - ``end`` when it does not."""
+    begin, end = _ends(container, start, stop)
+    needle = list(other[ostart:ostop])
+    found = end
+    for at in range(begin, end + 1):
+        window = list(container[at:at + len(needle)])
+        same = (
+            window == needle if predicate is None
+            else all(bool(predicate(one, two)) for one, two in zip(window, needle, strict=False))
+        )  # fmt: skip
+        if same and len(window) == len(needle):
+            found = at
+    return _place(container, found)
+
+
+def adjacent_find_range(
+    container: Any, start: Any, stop: Any, predicate: Any = None
+) -> Any:
+    """``std::adjacent_find``: the first element that matches the one after it."""
+    begin, end = _ends(container, start, stop)
+    for at in range(begin, end - 1):
+        same = (
+            container[at] == container[at + 1] if predicate is None
+            else bool(predicate(container[at], container[at + 1]))
+        )  # fmt: skip
+        if same:
+            return _place(container, at)
+    return _place(container, end)
+
+
+def unique_copy_range(
+    source: Any, start: Any, stop: Any, target: Any, at: Any, predicate: Any = None
+) -> Any:
+    """``std::unique_copy``: the runs of the range cut to one each, written into ``out``."""
+    kept: list[Any] = []
+    for item in list(source[start:stop]):
+        if kept:
+            same = kept[-1] == item if predicate is None else bool(predicate(kept[-1], item))
+            if same:
+                continue
+        kept.append(item)
+    return _written(target, at, kept)
+
+
+def copy_if_range(
+    source: Any, start: Any, stop: Any, target: Any, at: Any, predicate: Callable[[Any], Any]
+) -> Any:
+    """``std::copy_if``: the elements the predicate takes, written into ``out``."""
+    return _written(target, at, [item for item in list(source[start:stop]) if predicate(item)])
+
+
+def remove_if_range(
+    container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any]
+) -> Any:
+    """``std::remove_if``: what the predicate does not take moved down, an iterator at its end."""
+    begin, end = _ends(container, start, stop)
+    kept = [item for item in list(container[begin:end]) if not predicate(item)]
+    container[begin:begin + len(kept)] = kept
+    return _place(container, begin + len(kept))
+
+
+def replace_if_range(
+    container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any], value: Any
+) -> None:
+    """``std::replace_if``: every element the predicate takes made ``value``."""
+    begin, end = _ends(container, start, stop)
+    for at in range(begin, end):
+        if predicate(container[at]):
+            container[at] = value
+
+
+def move_range(source: Any, start: Any, stop: Any, target: Any, at: Any) -> Any:
+    """``std::move(first, last, out)``, the algorithm: the range written to ``out``."""
+    return _written(target, at, [value_copy(item) for item in list(source[start:stop])])
+
+
+def swap_ranges_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any
+) -> Any:
+    """``std::swap_ranges``: each element of the range swapped with the other's; the other's end."""
+    begin, end = _ends(first, fstart, fstop)
+    for offset in range(end - begin):
+        first[begin + offset], second[int(sstart) + offset] = (
+            second[int(sstart) + offset], first[begin + offset])  # fmt: skip
+    return _place(second, int(sstart) + (end - begin))
+
+
+def transform_binary_range(
+    first: Any, fstart: Any, fstop: Any, second: Any, sstart: Any,
+    target: Any, at: Any, op: Callable[[Any, Any], Any],
+) -> Any:  # fmt: skip
+    """``std::transform(first, last, first2, out, op)``: ``op`` of a pair from both ranges."""
+    left = list(first[fstart:fstop])
+    right = list(second[sstart:int(sstart) + len(left)])
+    return _written(target, at, [op(one, other) for one, other in zip(left, right, strict=False)])
+
+
+# -- ``<numeric>``: the scans and the two number-theoretic functions ------------------
+
+
+def partial_sum_range(
+    source: Any, start: Any, stop: Any, target: Any, at: Any, op: Any = None
+) -> Any:
+    """``std::partial_sum``: each element replaced by the sum of the range's start up to it."""
+    running: Any = None
+    made: list[Any] = []
+    for item in list(source[start:stop]):
+        running = item if running is None else (op(running, item) if op is not None
+                                                else running + item)  # fmt: skip
+        made.append(running)
+    return _written(target, at, made)
+
+
+def adjacent_difference_range(
+    source: Any, start: Any, stop: Any, target: Any, at: Any, op: Any = None
+) -> Any:
+    """``std::adjacent_difference``: each element replaced by itself less the one before it."""
+    previous: Any = None
+    made: list[Any] = []
+    for item in list(source[start:stop]):
+        made.append(item if previous is None else (op(item, previous) if op is not None
+                                                   else item - previous))  # fmt: skip
+        previous = item
+    return _written(target, at, made)
+
+
+def reduce_range(container: Any, start: Any, stop: Any, first: Any, op: Any = None) -> Any:
+    """``std::reduce``: the range folded left, in the order it is read."""
+    total = first
+    for item in list(container[start:stop]):
+        total = op(total, item) if op is not None else total + item
+    return total
+
+
+def transform_reduce_range(
+    container: Any, start: Any, stop: Any, first: Any, fold: Any = None, convert: Any = None
+) -> Any:
+    """``std::transform_reduce``: each element converted, then folded into the first value."""
+    total = first
+    for item in list(container[start:stop]):
+        value = convert(item) if convert is not None else item
+        total = fold(total, value) if fold is not None else total + value
+    return total
+
+
+def exclusive_scan_range(
+    container: Any, start: Any, stop: Any, target: Any, at: Any, first: Any, op: Any = None
+) -> Any:
+    """``std::exclusive_scan``: the running sum *before* each element, starting at ``first``."""
+    running = first
+    made: list[Any] = []
+    for item in list(container[start:stop]):
+        made.append(running)
+        running = op(running, item) if op is not None else running + item
+    return _written(target, at, made)
+
+
+def inclusive_scan_range(
+    container: Any, start: Any, stop: Any, target: Any, at: Any, op: Any = None
+) -> Any:
+    """``std::inclusive_scan``: the running sum *including* each element."""
+    running: Any = None
+    made: list[Any] = []
+    for item in list(container[start:stop]):
+        running = item if running is None else (op(running, item) if op is not None
+                                                else running + item)  # fmt: skip
+        made.append(running)
+    return _written(target, at, made)
+
+
+def greatest_common_divisor(first: int, second: int) -> int:
+    """``std::gcd``: the greatest common divisor, always non-negative, as C++ defines it."""
+    left, right = abs(int(first)), abs(int(second))
+    while right:
+        left, right = right, left % right
+    return left
+
+
+def least_common_multiple(first: int, second: int) -> int:
+    """``std::lcm``: the least common multiple, zero when either is zero, as C++ defines it."""
+    left, right = abs(int(first)), abs(int(second))
+    if left == 0 or right == 0:
+        return 0
+    return left // greatest_common_divisor(left, right) * right
+
+
+def midpoint(first: Any, second: Any) -> Any:
+    """``std::midpoint(a, b)``: the value halfway between, rounded towards ``a`` for integers."""
+    if isinstance(first, int) and isinstance(second, int):
+        return first + int((second - first) / 2)  # C++ truncates the half towards ``first``
+    return (first + second) / 2

@@ -43,6 +43,10 @@ __all__ = [
     "atanh",
     "fabs",
     "cabs",
+    "norm",
+    "arg",
+    "conj",
+    "nan",
     "floor",
     "ceil",
     "trunc",
@@ -287,6 +291,33 @@ def cabs(value: Any) -> Any:
     if isinstance(value, int) or hasattr(value, "__index__"):
         return abs(int(value))
     return abs(float(value))
+
+
+def norm(value: Any) -> Any:
+    """``std::norm(z)``: the square of the magnitude, ``x*x + y*y``, which avoids a square root."""
+    return _complex_math("norm", value)
+
+
+def arg(value: Any) -> Any:
+    """``std::arg(z)``: the phase angle ``atan2(y, x)``, in ``[-pi, pi]``."""
+    return _complex_math("arg", value)
+
+
+def conj(value: Any) -> Any:
+    """``std::conj(z)``: the complex with its imaginary part negated."""
+    return _complex_math("conj", value)
+
+
+def _complex_math(name: str, value: Any) -> Any:
+    """One function of ``<complex>``, answered by :mod:`.stdlib`'s complex arithmetic."""
+    from .stdlib import complex_math
+
+    return complex_math(name, value)
+
+
+def nan(*text: Any) -> float:
+    """``std::nan``: the quiet NaN, whatever text names it - C++ reads the text loosely."""
+    return math.nan
 
 
 def cround(value: Any) -> float:

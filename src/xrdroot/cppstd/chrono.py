@@ -37,7 +37,11 @@ class Duration:
 
     def __init__(self, count: Any = 0, period: float = 1.0, real: bool = True) -> None:
         if isinstance(count, (Duration, datetime.timedelta)):
-            count = _seconds(count) / period
+            # Another duration recounted in this one's ticks: ``duration_cast<seconds>(1500ms)``
+            # is ``seconds(1)``, so an integer period truncates the count toward zero rather
+            # than keeping the fraction for ``count()`` to hide.
+            ticks = _seconds(count) / period
+            count = ticks if real else int(ticks)
         self.seconds = float(count) * period
         self.period = period
         self.real = real

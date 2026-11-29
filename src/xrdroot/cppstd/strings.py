@@ -10,12 +10,16 @@ rewrites to Python when the type says a value is a string.
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from typing import Any
 
 from .buffers import CharBuffer, pointer_diff, put_char, text_into
 
 __all__ = [
+    "strerror",
+    "written_text",
     "with_char",
     "put_char",
     "text_into",
@@ -32,9 +36,15 @@ __all__ = [
     "atol",
     "atof",
     "stoi",
+    "stol",
     "stod",
     "to_string",
     "char_at",
+    "at_char",
+    "char_code",
+    "char_text",
+    "text_from_codes",
+    "compare",
     "npos",
     "find",
     "rfind",
@@ -47,6 +57,17 @@ __all__ = [
     "resize",
     "tolower",
     "toupper",
+    "isdigit",
+    "isxdigit",
+    "isalpha",
+    "isalnum",
+    "isspace",
+    "isupper",
+    "islower",
+    "ispunct",
+    "iscntrl",
+    "isprint",
+    "isgraph",
     "transformed",
     "char_pointer",
 ]
@@ -140,15 +161,104 @@ def atof(text: Any) -> float:
     return float(number) if number else 0.0
 
 
+#: ``std::string::at``'s refusal: C++ throws ``std::out_of_range``, which the runtime maps to
+#: Python's ``LookupError``, so the class is ``IndexError`` - what a Python sequence raises.
+out_of_range = IndexError
+
+
+def at_char(text: Any, index: Any) -> int:
+    """``s.at(i)``: the ``char`` at ``i``, which C++ bounds-checks where ``s[i]`` does not.
+
+    The character is its number, as ``s[i]`` here is, so that a program may add to it;
+    the translator prints it as a character where C++ would.
+    """
+    string = cstr(text)
+    at = int(index)
+    if not 0 <= at < len(string):
+        raise out_of_range(f"std::string::at({at}) of a string {len(string)} long")
+    return ord(string[at])
+
+
+def char_code(value: Any) -> int:
+    """A ``char`` as its number: what a cast to an integer, or C's arithmetic, reads.
+
+    A ``str`` is a character PyROOT handed out - ``ROOT.std.vector['char'][0]`` - and a
+    number is what ``s[i]`` and a ``char`` literal give; both are the same character.
+    """
+    return ord(value) if isinstance(value, str) else int(value)
+
+
+def text_from_codes(codes: Any) -> str:
+    """The text a range of ``char`` numbers spells: what a loop over a ``std::string`` leaves."""
+    return "".join(chr(int(code) & 0xFF) for code in codes)
+
+
+def char_text(value: Any) -> str:
+    """A ``char`` as the character a stream writes: its one-character text, from either form."""
+    return value if isinstance(value, str) else chr(int(value) & 0xFF)
+
+
+def _range(string: str, pos: Any, count: Any, node: str) -> str:
+    """``[pos, pos + count)`` of ``string``, refusing a start past its end as C++ throws."""
+    start = int(pos)
+    if start > len(string):
+        raise out_of_range(f"{node} starts at {start}, past the end of a string {len(string)} long")
+    stop = start + min(int(count), len(string))
+    return string[start:stop]
+
+
+def compare(text: Any, *rest: Any) -> int:
+    """``std::string::compare``: the one-, three- and five-argument forms C++ declares.
+
+    ``s.compare(t)``, ``s.compare(pos, count, t)`` and ``s.compare(pos, count, t, subpos,
+    subcount)`` compare the substring each names, negative where the left sorts first.
+    """
+    string = cstr(text)
+    if len(rest) == 1:
+        return _compare(string, cstr(rest[0]))
+    if len(rest) == 3:
+        return _compare(_range(string, rest[0], rest[1], "compare"), cstr(rest[2]))
+    if len(rest) == 5:
+        mine = _range(string, rest[0], rest[1], "compare")
+        theirs = _range(cstr(rest[2]), rest[3], rest[4], "compare")
+        return _compare(mine, theirs)
+    raise TypeError(
+        f"std::string::compare takes 1, 3 or 5 arguments after the text, not {len(rest)}"
+    )
+
+
+def _in_range(value: int, low: int, high: int) -> bool:
+    return low <= value <= high
+
+
 def stoi(text: Any, *rest: Any) -> int:
-    """``std::stoi``, which throws where ``atoi`` gives ``0``."""
+    """``std::stoi``, which throws where ``atoi`` gives ``0``.
+
+    ``rest`` may be ``pos`` and a base, which the sign of the text applies after; a value
+    outside an ``int`` throws ``std::out_of_range``, as C++'s does.
+    """
     digits = _leading(text, r"[+-]?\d+")
     if not digits:
         raise ValueError(f"std::stoi: {cstr(text)!r} does not start with a number")
-    return int(digits)
+    value = int(digits)
+    if not _in_range(value, -(2**31), 2**31 - 1):
+        raise out_of_range(f"std::stoi: {cstr(text)!r} does not fit an int")
+    return value
+
+
+def stol(text: Any, *rest: Any) -> int:
+    """``std::stol``: a ``long``, which throws where the text is none or too big for one."""
+    digits = _leading(text, r"[+-]?\d+")
+    if not digits:
+        raise ValueError(f"std::stol: {cstr(text)!r} does not start with a number")
+    value = int(digits)
+    if not _in_range(value, -(2**63), 2**63 - 1):
+        raise out_of_range(f"std::stol: {cstr(text)!r} does not fit a long")
+    return value
 
 
 def stod(text: Any, *rest: Any) -> float:
+    """``std::stod``: the number the text starts with, refusing text that starts with none."""
     if not _leading(text, r"[+-]?(?:\d|\.\d|inf|nan)"):
         raise ValueError(f"std::stod: {cstr(text)!r} does not start with a number")
     return atof(text)
@@ -261,12 +371,56 @@ def resize(text: Any, count: Any, fill: Any = 0) -> str:
 
 
 def tolower(char: Any) -> int:
-    """C's ``tolower`` of a character, which is a number."""
-    return ord(chr(int(char)).lower()) if 0 <= int(char) < 128 else int(char)
+    """C's ``tolower`` of a character, which is a number - ASCII's letters only, as C's is."""
+    code = char_code(char)
+    return code + 32 if 65 <= code <= 90 else code
 
 
 def toupper(char: Any) -> int:
-    return ord(chr(int(char)).upper()) if 0 <= int(char) < 128 else int(char)
+    """C's ``toupper``, which is ``tolower`` the other way about."""
+    code = char_code(char)
+    return code - 32 if 97 <= code <= 122 else code
+
+
+#: What each ``<cctype>`` predicate of C's locale asks of a character: C's ``C`` locale is
+#: ASCII's printable characters, which are the sets below rather than Python's Unicode ones.
+_CTYPE = {
+    "isdigit": frozenset("0123456789"),
+    "isxdigit": frozenset("0123456789abcdefABCDEF"),
+    "isalpha": frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+    "isspace": frozenset(" \t\n\v\f\r"),
+    "isupper": frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+    "islower": frozenset("abcdefghijklmnopqrstuvwxyz"),
+    "ispunct": frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
+    "iscntrl": frozenset(chr(code) for code in [*range(0x20), 0x7F]),
+}
+
+_CTYPE["isalnum"] = _CTYPE["isalpha"] | _CTYPE["isdigit"]
+_CTYPE["isprint"] = _CTYPE["isalpha"] | _CTYPE["isdigit"] | _CTYPE["ispunct"] | frozenset(" ")
+_CTYPE["isgraph"] = _CTYPE["isprint"] - frozenset(" ")
+
+
+def _ctype(name: str) -> Callable[[Any], int]:
+    """One of C's character classes as the function C declares: nonzero where it holds."""
+    members = _CTYPE[name]
+
+    def test(char: Any) -> int:
+        return int(chr(char_code(char) & 0xFF) in members)
+
+    test.__name__ = name
+    test.__doc__ = f"C's ``{name}``: nonzero where the character is one of ASCII's {name[2:]}."
+    return test
+
+
+isdigit = _ctype("isdigit")
+isxdigit = _ctype("isxdigit")
+isalpha = _ctype("isalpha")
+isalnum = _ctype("isalnum")
+isspace = _ctype("isspace")
+isupper = _ctype("isupper")
+islower = _ctype("islower")
+ispunct = _ctype("ispunct")
+iscntrl, isprint, isgraph = _ctype("iscntrl"), _ctype("isprint"), _ctype("isgraph")
 
 
 def _same(item: Any) -> Any:
@@ -291,6 +445,25 @@ def transformed(source: Any, start: Any, stop: Any, target: Any, at: Any, op: An
     for offset, item in enumerate(items):
         target[int(at) + offset] = op(item)
     return target
+
+
+def written_text(old: str, text: Any, count: Any) -> str:
+    """``text`` written over the first ``count`` characters of ``old``: what a byte write leaves.
+
+    ``memcpy(buf, "pq", 2)`` into ``"aaa"`` leaves ``"pqa"``: C writes two bytes and the rest of
+    the array is what it was. A ``memset`` of three bytes over ``"hi!"`` leaves ``"aaa"`` for the
+    same reason - the array is longer than the write, and only the written part changes.
+    """
+    limit = int(count)
+    return str(text)[:limit] + old[limit:]
+
+
+def strerror(code: Any) -> str:
+    """``std::strerror(errno)``: the text C gives an error number, as the platform's says it."""
+    try:
+        return os.strerror(int(code))
+    except (ValueError, OverflowError):
+        return f"Unknown error {int(code)}"
 
 
 def std_member(obj: Any, name: str) -> Any:

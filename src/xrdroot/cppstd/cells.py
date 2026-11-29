@@ -23,8 +23,10 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+import numpy as np
+
 __all__ = ["Cell", "Static", "ItemRef", "AttrRef", "address_of", "pointer_at", "integer_cast",
-           "byte_offset", "ObjectAddress", "pointer_now", "load", "store"]
+           "byte_offset", "ObjectAddress", "pointer_now", "load", "store", "pointer_cell"]
 
 
 class Cell:
@@ -35,14 +37,25 @@ class Cell:
     read, say) knows the width the macro meant.
     """
 
-    __slots__ = ("value", "ctype")
+    __slots__ = ("value", "ctype", "owners")
 
     def __init__(self, value: Any = 0, ctype: str | None = None) -> None:
         self.value = value
         self.ctype = ctype
+        #: How many ``shared_ptr``s own this value, for the one kind that keeps a count.
+        self.owners = 1
 
     def __repr__(self) -> str:
         return f"Cell({self.value!r})"
+
+    def __eq__(self, other: object) -> bool:
+        """Two pointers to one variable compare by what they point at, as C++'s do."""
+        return bool(self.value == (other.value if isinstance(other, Cell) else other))
+
+    def __ne__(self, other: object) -> bool:
+        return not self.__eq__(other)
+
+    __hash__ = None  # type: ignore[assignment]
 
     def __getitem__(self, index: int) -> Any:
         _only_zero(index)
@@ -155,6 +168,19 @@ class AttrRef:
 #: The objects whose addresses a program has seen as numbers, by address: kept alive, so
 #: that no other object is given the same address while the number may be cast back.
 SEEN: dict[int, Any] = {}
+
+
+def pointer_cell(value: Any) -> Cell:
+    """``&p`` of a variable already held in a cell - its own address.
+
+    A cell holding a number *is* the address of that number, so its own address is a cell of
+    that cell; a cell holding an array or an object is the address of the array, and its own
+    address is a cell of it. Either way, ``*p`` reads one element of what this holds.
+    """
+    inner = value.value if isinstance(value, Cell) else value
+    if isinstance(value, Cell) and not isinstance(inner, (np.ndarray, list)):
+        return Cell(value)
+    return Cell(inner)
 
 
 def address_of(obj: Any) -> int:

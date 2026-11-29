@@ -15,9 +15,12 @@ from __future__ import annotations
 import sys
 from typing import Any, TextIO
 
+from .istreams import istream
+
 __all__ = [
     "ostream",
     "ostringstream",
+    "stringstream",
     "ofstream",
     "ios",
     "cout",
@@ -37,6 +40,13 @@ __all__ = [
     "oct",
     "showpos",
     "noshowpos",
+    "showbase",
+    "noshowbase",
+    "uppercase",
+    "nouppercase",
+    "showpoint",
+    "noshowpoint",
+    "internal",
     "setw",
     "setprecision",
     "setfill",
@@ -91,6 +101,15 @@ oct = Manipulator("oct", base=8)
 showpos = Manipulator("showpos", plus=True)
 noshowpos = Manipulator("noshowpos", plus=False)
 
+#: The flags C++ sets with ``std::showbase`` and kin, which change how a value is written.
+showbase = Manipulator("showbase", showbase=True)
+noshowbase = Manipulator("noshowbase", showbase=False)
+uppercase = Manipulator("uppercase", upper=True)
+nouppercase = Manipulator("nouppercase", upper=False)
+showpoint = Manipulator("showpoint", point=True)
+noshowpoint = Manipulator("noshowpoint", point=False)
+internal = Manipulator("internal", adjust="internal")
+
 
 def setw(width: int) -> Manipulator:
     return Manipulator("setw", _width=int(width))
@@ -127,6 +146,11 @@ class ostream:
         self.digits = 6
         self.fill = " "
         self._pending = ""
+        #: ``showbase``, ``uppercase`` and ``showpoint``: what C++'s stream flags of those
+        #: names change, which a test or a macro sets through their manipulators.
+        self.showbase = False
+        self.upper = False
+        self.point = False
 
     @property
     def target(self) -> Any:
@@ -177,19 +201,28 @@ class ostream:
         return str(inline() if callable(inline) else value)
 
     def _integer(self, value: int) -> str:
+        """The value in the base in force, with ``showbase``'s prefix, as C++ writes it."""
+        if self.base == 10:
+            return f"+{value}" if self.plus and value >= 0 else str(value)
+        text = self._based(value)
+        return text.upper() if self.upper else text
+
+    def _based(self, value: int) -> str:
+        """A hexadecimal or octal value: its digits, and the ``0x``/``0`` ``showbase`` adds."""
+        shifted = value & 0xFFFFFFFF if value < 0 else value
         if self.base == 16:
-            return f"{value & 0xFFFFFFFF if value < 0 else value:x}"
-        if self.base == 8:
-            return f"{value & 0xFFFFFFFF if value < 0 else value:o}"
-        return f"+{value}" if self.plus and value >= 0 else str(value)
+            return ("0x" if self.showbase else "") + f"{shifted:x}"
+        return ("0" if self.showbase and value else "") + f"{shifted:o}"
 
     def _floating(self, value: float) -> str:
         sign = "+" if self.plus else ""
         if self.floatfield == "fixed":
-            return f"%{sign}.{self.digits}f" % value
-        if self.floatfield == "scientific":
-            return f"%{sign}.{self.digits}e" % value
-        return f"%{sign}.{max(self.digits, 1)}g" % value
+            text = f"%{sign}.{self.digits}f" % value
+        elif self.floatfield == "scientific":
+            text = f"%{sign}.{self.digits}e" % value
+        else:
+            text = f"%{sign}.{max(self.digits, 1)}g" % value
+        return text.upper() if self.upper else text
 
     # -- the member functions macros call ----------------------------------
 
@@ -253,6 +286,58 @@ class ostringstream(ostream):
             self._parts = [f"{text}"]
             return ""
         return "".join(self._parts)
+
+
+class stringstream(ostringstream, istream):
+    """``std::stringstream``: text written into it with ``<<``, then read back with ``>>`` or
+    ``std::getline`` - what was written is what there is to read."""
+
+    def __init__(self, initial: Any = "") -> None:
+        ostringstream.__init__(self, str(initial) if initial else "")
+        istream.__init__(self, "")
+        #: The text a read sees, fixed when the first read happens: what was written by then.
+        self._source: str | None = None
+
+    def _reading(self) -> str:
+        """What there is to read, from the write side as it stands at the first read."""
+        if self._source is None:
+            self._source = ostringstream.str(self)
+        return self._source
+
+    def extract(self, ctype: str) -> Any:
+        self._text = self._reading()
+        return istream.extract(self, ctype)
+
+    def getline(self, delimiter: Any = "\n") -> str:
+        self._text = self._reading()
+        return istream.getline(self, delimiter)
+
+    def rest(self) -> str:
+        self._text = self._reading()
+        return istream.rest(self)
+
+    def str(self, text: Any = None) -> str:
+        made = ostringstream.str(self, text)
+        if text is not None:  # a new text: reading starts at its front
+            self._source, self._at, self._failed = None, 0, False
+        return made
+
+    @property
+    def failed(self) -> bool:
+        return self._failed
+
+    def fail(self) -> bool:
+        return self._failed
+
+    def good(self) -> bool:
+        return not self._failed
+
+    def eof(self) -> bool:
+        self._text = self._reading()
+        return istream.eof(self)
+
+    def __bool__(self) -> bool:
+        return not self._failed
 
 
 #: The words ``std::ios``'s open modes are, which is how a stream here is told what to do with
