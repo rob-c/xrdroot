@@ -792,9 +792,9 @@ class _Namespace:
 
 #: The three names Minuit2's dictionary lists *inside* a class this module answers. They are
 #: tags: nothing constructs them, so a bare type of the right name is what ROOT's dictionary has.
-MnPrint.Oneline = type("Oneline", (object,), {})
-FunctionMinimum.Data = type("Data", (object,), {})
-VariableMetricMinimizer.BFGSType = type("BFGSType", (object,), {})
+MnPrint.Oneline = type("Oneline", (object,), {})  # type: ignore[attr-defined]
+FunctionMinimum.Data = type("Data", (object,), {})  # type: ignore[attr-defined]
+VariableMetricMinimizer.BFGSType = type("BFGSType", (object,), {})  # type: ignore[attr-defined]
 
 #: ``ROOT.Minuit2``.
 Minuit2 = _Namespace({name: globals()[name] for name in
