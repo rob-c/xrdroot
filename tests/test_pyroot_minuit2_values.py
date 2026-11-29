@@ -71,13 +71,17 @@ def test_a_parabola_factory_fits_the_three_points_it_is_given():
     assert made.Y(2.0) == pytest.approx(1.0)
     assert factory().Y(0.0) == 0.0
     assert factory(1.0, 2.0).Y(1.0) == 3.0
+    assert factory._destruct() is None
+
+
+def test_a_parabola_factory_refuses_three_points_on_one_abscissa():
+    factory = M.MnParabolaFactory()
     degenerate = factory(M.MnPoint(0.0, 0.0), M.MnPoint(0.0, 1.0), M.MnPoint(0.0, 2.0))
     assert degenerate.Y(1.0) == 0.0
     point = M.MnPoint(1.0, 2.0)
     assert (point.X(), point.Y()) == (1.0, 2.0)
     assert point._assign(M.MnPoint()).X() == 0.0
     assert point._destruct() is None
-    assert factory._destruct() is None
 
 
 def test_a_gradient_carries_its_curvature_and_compares():
@@ -94,11 +98,14 @@ def test_a_gradient_carries_its_curvature_and_compares():
     assert M.FunctionGradient.Data()._destruct() is None
 
 
-def test_a_minimum_state_chains_its_parameters_error_and_seed():
+def test_minimum_parameters_report_their_point():
     parameters = M.MinimumParameters([1.0, 2.0], 0.5, 0.01)
     assert (parameters.Vec().Data(), parameters.Fval(), parameters.Edm()) == ([1.0, 2.0], 0.5, 0.01)
     assert parameters.IsValid() is True and parameters.HasStepSize() is False
     assert parameters.Dirin().Data() == []
+
+
+def test_a_minimum_error_inverts_and_reports_its_determinant():
     error = M.MinimumError(M.sym([[2.0, 0.0], [0.0, 4.0]]))
     assert error.IsAvailable() is True and error.IsPosDef() is True
     assert error.InvHessian().Nrow() == 2
@@ -108,9 +115,17 @@ def test_a_minimum_state_chains_its_parameters_error_and_seed():
     assert error.GetStatus() == 0
     negative = M.MinimumError(M.sym([[-1.0]]))
     assert (negative.IsPosDef(), negative.GetStatus()) == (False, 1)
+
+
+def test_an_empty_minimum_error_has_no_matrix():
     assert M.MinimumError().IsAvailable() is False
     assert M.MinimumError().IsPosDef() is False
     assert M.MinimumError().Dcovar() == 0.0
+
+
+def test_a_minimum_state_and_seed_carry_their_parts():
+    parameters = M.MinimumParameters([1.0, 2.0], 0.5, 0.01)
+    error = M.MinimumError(M.sym([[2.0, 0.0], [0.0, 4.0]]))
     state = M.MinimumState(parameters, error, 0.01, 7)
     assert (state.Fval(), state.Edm(), state.NFcn(), state.size()) == (0.5, 0.01, 7, 2)
     assert state.IsValid() and state.HasParameters() and state.HasCovariance()
@@ -122,9 +137,13 @@ def test_a_minimum_state_chains_its_parameters_error_and_seed():
     assert seed.Gradient().IsValid() is False
     assert seed.Precision() > 0
     assert seed.Parameters() is parameters
+
+
+def test_an_empty_state_and_seed_are_invalid():
     assert M.MinimumSeed().IsValid() is False
-    assert M.MinimumParameters().IsValid() is False
+    assert M.MinimumSeed(M.MinimumState(M.MinimumParameters([1.0]))).IsValid() is True
     assert M.MinimumState().IsValid() is False
+    assert M.MinimumParameters().IsValid() is False
 
 
 def test_the_states_and_seeds_are_assigned_and_destroyed():
@@ -135,6 +154,9 @@ def test_the_states_and_seeds_are_assigned_and_destroyed():
     seed = M.MinimumSeed(state)
     assert seed._assign(M.MinimumSeed()).IsValid() is False
     assert seed._destruct() is None
+
+
+def test_a_minimum_error_and_the_data_tags_are_assigned_and_destroyed():
     parameters = M.MinimumParameters([1.0])
     assert parameters._assign(M.MinimumParameters()).IsValid() is False
     assert parameters._destruct() is None
@@ -178,12 +200,16 @@ def test_the_square_root_transformations_cover_one_sided_limits():
     assert low.DInt2Ext(2.0, 1.0) == pytest.approx(4.0)
     assert low.DExt2Int(5.0, 1.0) == pytest.approx(0.25)
     assert low.D2Int2Ext(2.0, 1.0) == pytest.approx(2.0)
+def test_the_upper_square_root_transformation_maps_both_ways():
     up = M.SqrtUpParameterTransformation()
     assert up.Int2ext(2.0, -math.inf, 5.0) == pytest.approx(1.0)
     assert up.Ext2int(1.0, -math.inf, 5.0) == pytest.approx(2.0)
     assert up.DInt2Ext(2.0, -math.inf, 5.0) == pytest.approx(-4.0)
     assert up.DExt2Int(1.0, -math.inf, 5.0) == pytest.approx(-0.25)
     assert up.D2Int2Ext(2.0, -math.inf, 5.0) == pytest.approx(-2.0)
+
+
+def test_the_transformation_base_refuses_to_map():
     with pytest.raises(NotImplementedError):
         M.SinParameterTransformation.__mro__[1]().Int2ext(0.0, 0.0, 1.0)
 
@@ -195,6 +221,10 @@ def test_the_matrix_helpers_repair_squeeze_and_correlate():
     assert np.all(np.linalg.eigvalsh(repaired.Dense()) > 0)
     assert M.MnPosDef()(M.MinimumError(matrix)).Nrow() == 2
     assert M.MnPosDef()(M.LASymMatrix()).Nrow() == 0
+
+
+def test_a_covariance_is_squeezed_and_its_correlations_computed():
+    matrix = M.sym([[4.0, 2.0], [2.0, 9.0]])
     squeezed = M.MnCovarianceSqueeze()(matrix, 0)
     assert (squeezed.Nrow(), squeezed(0, 0)) == (1, 9.0)
     coefficients = M.MnGlobalCorrelationCoeff(matrix)
@@ -215,6 +245,10 @@ def test_the_simplex_parameters_rank_their_corners():
     assert made(1) == (1.0, [1.0])
     made.Update((3.0, [3.0]))
     assert made(2) == (3.0, [3.0])
+
+
+def test_the_simplex_parameters_are_updated_and_assigned():
+    made = M.SimplexParameters([(0.0, [0.0]), (1.0, [1.0])])
     assert M.SimplexParameters().Edm() == 0.0
     assert M.SimplexParameters().Update((1.0, [1.0])) is not None
     assert made._assign(made) is made
@@ -228,6 +262,12 @@ def test_the_stack_allocator_hands_out_offsets_and_refuses_to_overflow():
     assert stack.CheckConsistency() is True
     assert stack.CheckOverflow(1) is True
     assert stack.CheckOverflow(0) is False
+
+
+def test_the_stack_allocator_stores_whole_numbers_and_refuses_to_overflow():
+    stack = M.StackAllocator(4)
+    stack.Allocate(2)
+    stack.Allocate(2)
     stack.Deallocate(2)
     assert stack.Allocate(1) == 2
     assert stack.AlignedSize(3.7) == 3
@@ -242,13 +282,15 @@ def test_the_stack_allocator_hands_out_offsets_and_refuses_to_overflow():
     assert stack._assign(stack) is stack
     assert stack._destruct() is None
     assert issubclass(M.StackOverflow, M.StackError)
+
+
+def test_the_stack_and_minimiser_markers_are_tags():
     for marker in (M.StackError(), M.DeleteAssignment(), M.DerivatorElement(),
                    M.BFGSMinimizerType()):
         assert marker._destruct() is None and marker._assign(marker) is marker
 
 
 def test_the_remaining_edges_of_the_value_types():
-    from xrdroot.pyroot.minuit2_values import _Transformation
 
     assert M.StackError("broken").what() == "broken"
     assert M.StackError("broken")._assign(1) is not None
@@ -256,6 +298,11 @@ def test_the_remaining_edges_of_the_value_types():
     assert (copied.Nrow(), copied.Data()) == (2, [1.0, 2.0, 3.0])
     state = M.MinimumState(M.MinimumParameters([1.0, 2.0]))
     assert state.Vec().Data() == [1.0, 2.0]
+
+
+def test_the_transformation_base_and_the_matrix_helpers_are_assigned():
+    from xrdroot.pyroot.minuit2_values import _Transformation
+
     base = _Transformation()
     assert (base.DInt2Ext(0.0, 0.0, 1.0), base.DExt2Int(0.0, 0.0, 1.0)) == (1.0, 1.0)
     assert base.D2Int2Ext(0.0, 0.0, 1.0) == 0.0
