@@ -14,6 +14,13 @@ import typing as _typing
 
 import numpy as np
 
+from .core.funcs import scalar
+
+#: The trapezoid rule. NumPy 2 renamed it to ``trapezoid`` and **removed** ``trapz``, so the two
+#: names cannot both be read: asking for ``np.trapz`` under NumPy 2 is itself the error, even as
+#: a ``getattr`` default. ``or`` reads its right side only where the left answered nothing.
+_TRAPEZOID = getattr(np, "trapezoid", None) or np.trapz
+
 #: ROOT's predefined hyperplane formulas: ``hyp5`` is a plane in five dimensions.
 _HYPERPLANE = re.compile(r"hyp([0-9]+)")
 
@@ -151,7 +158,7 @@ class TLinearFitter:
         if self._params is None:
             self._params = np.zeros(len(self._terms_now()))
         points = np.array([[x] * self._ndim], dtype=float)
-        return float(_design(self._terms_now(), points) @ self._params)
+        return scalar(_design(self._terms_now(), points) @ self._params)
 
     def Fit(self, option: str = "") -> int:
         """Solve for the coefficients; the return is ROOT's ``0`` for a fit that converged."""
@@ -445,7 +452,7 @@ class TF1Convolution:
         grid = np.linspace(a, b, self._samples)
         inner = np.asarray([self._second.Eval(x - t) for t in grid], dtype=float)
         outer = np.asarray([self._first.Eval(t) for t in grid], dtype=float)
-        return float(np.trapz(inner * outer, grid))
+        return float(_TRAPEZOID(inner * outer, grid))
 
 
 class TFoamIntegrand:

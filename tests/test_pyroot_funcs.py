@@ -505,8 +505,8 @@ def test_one_point_s_value_is_taken_from_a_one_element_array_and_only_from_one()
     3.11-3.13 while 3.10's NumPy 1.x stayed green; several values for one point is not one
     point's value and is refused rather than truncated to its first.
     """
-    assert funcs._scalar(np.array([2.5])) == 2.5
-    assert funcs._scalar(2.5) == 2.5
-    assert funcs._scalar(np.float64(2.5)) == 2.5
+    assert funcs.scalar(np.array([2.5])) == 2.5
+    assert funcs.scalar(2.5) == 2.5
+    assert funcs.scalar(np.float64(2.5)) == 2.5
     with pytest.raises(ValueError, match="gave 2 values for one point, not one"):
-        funcs._scalar(np.array([1.0, 2.0]))
+        funcs.scalar(np.array([1.0, 2.0]))

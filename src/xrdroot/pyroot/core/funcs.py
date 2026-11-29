@@ -69,7 +69,7 @@ def adapted(fn: Callable[..., Any], dimensions: int) -> Callable[[Any, Any], Any
         out, flags = np.empty(len(rows)), np.zeros(len(rows), dtype=bool)
         for at, row in enumerate(rows):
             REJECTING[0] = False
-            out[at] = _scalar(call(row, values))
+            out[at] = scalar(call(row, values))
             flags[at] = REJECTING[0]
         model.rejected = flags if flags.any() else None  # type: ignore[attr-defined]
         return out
@@ -82,7 +82,7 @@ def adapted(fn: Callable[..., Any], dimensions: int) -> Callable[[Any, Any], Any
 REJECTING = [False]
 
 
-def _scalar(answer: Any) -> float:
+def scalar(answer: Any) -> float:
     """One point's value as a number, from a NumPy answer that carries it as a one-element array.
 
     Code written for arrays answers a **one-row** input with a one-element array - the normal way
@@ -427,8 +427,8 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         given = self.GetParameters() if params is None else np.asarray(params, dtype=np.float64)
         points = np.asarray(x, dtype=np.float64)
         if points.ndim == 2:
-            return np.array([_scalar(code(row, given)) for row in points])
-        return _scalar(code(points.reshape(-1), given))
+            return np.array([scalar(code(row, given)) for row in points])
+        return scalar(code(points.reshape(-1), given))
 
     # -- the range and the drawing grid ---------------------------------------------------
 

@@ -325,6 +325,7 @@ def test_a_linear_fitter_recovers_the_line_through_its_points():
     assert round(fitter.GetChisquare(), 9) == 0.0
     assert round(fitter.Eval(2.0), 9) == 8.0
     assert fitter.GetNpoints() == 5
+    assert isinstance(fitter.Eval(2.0), float), "a point is one number, not a one-element array"
 
 
 def test_a_minuit_settles_on_the_minimum_of_a_parabola():
@@ -343,6 +344,19 @@ def test_a_convolution_of_two_gaussians_is_a_wider_gaussian():
     made = ROOT.TF1Convolution(first, second, -5.0, 5.0)
     assert made.GetRange() == (-5.0, 5.0)
     assert made.Eval(0.0) > made.Eval(3.0)
+
+
+def test_the_convolution_integrates_with_whichever_trapezoid_rule_numpy_names():
+    """NumPy 2 renamed ``trapz`` to ``trapezoid`` and **removed** the older spelling.
+
+    So the rule is looked up instead of written, and both names take the same arguments: a
+    convolution integrates the same way under NumPy 1.x and under 2.x. Reading ``np.trapz``
+    under NumPy 2 raises at the attribute, so a ``getattr`` default is no help either - a
+    default argument is evaluated before it is needed.
+    """
+    from xrdroot.pyroot.mathfit import _TRAPEZOID
+
+    assert _TRAPEZOID([0.0, 1.0, 0.0], [0.0, 1.0, 2.0]) == 1.0
 
 
 def test_a_foam_samples_the_box_in_as_many_dimensions_as_it_was_given():
