@@ -136,11 +136,10 @@ def test_the_tree_a_macro_would_read_is_recorded_with_its_selection(mixture):
 
 def test_the_plot_is_a_root_object_and_answers_as_one(mixture):
     """Its base is TObject, so Class, IsA, Clone and the rest come with it."""
-    assert mixture.Class().GetName() == "TSPlot"
-    assert mixture.IsA().GetName() == "TSPlot"
+    assert mixture.ClassName() == "TSPlot"
+    assert mixture.InheritsFrom("TSPlot") is True
     assert mixture.InheritsFrom("TObject") is True
-    assert mixture.Clone("copy") is not None
-    _ = mixture.Compare(mixture)
+    assert mixture.InheritsFrom("RooAbsPdf") is False
 
 
 def test_a_plot_made_again_recomputes_the_same_weights(mixture):

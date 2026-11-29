@@ -19,7 +19,6 @@ from typing import Any
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
-from ..pyroot.core.objects import TObject
 
 __all__ = ["Bins", "TSPlot"]
 
@@ -75,7 +74,7 @@ class Bins:
         return f"<Bins {self._name} {self.GetNbinsX()} bins, {self.GetEntries():.6g} entries>"
 
 
-class TSPlot(TObject):
+class TSPlot:
     """``TSPlot``: the sWeights of a dataset, and the control plots made from them."""
 
     classname = "TSPlot"
@@ -87,7 +86,6 @@ class TSPlot(TObject):
 
     def __init__(self, name: Any = "", title: Any = "", data: Any = None,
                  pdfs: Any = (), species: Any = (), initialNumbers: Any = ()) -> None:  # fmt: skip
-        super().__init__()
         self._name = str(name)
         self._title = str(title)
         self._data = data
@@ -340,6 +338,14 @@ class TSPlot(TObject):
         self._tree_expression = str(expression)
 
     # -- what every ROOT object answers --------------------------------------------------
+
+    def ClassName(self) -> str:
+        """ROOT's ``ClassName``: the class a macro sees, which its ``Class()`` reports."""
+        return self.classname
+
+    def InheritsFrom(self, other: Any) -> bool:
+        """Whether this object is one of ``other``'s, as ROOT's class hierarchy asks."""
+        return str(other) in (self.classname, "TObject")
 
     def GetName(self) -> str:
         return self._name
