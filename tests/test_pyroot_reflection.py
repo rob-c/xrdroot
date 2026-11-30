@@ -1993,3 +1993,20 @@ def test_a_default_made_pair_holds_a_zero_of_each_member() -> None:
     assert ROOT.TClass.GetClass("pair<Some,double>").New() == Pair(None, 0.0)
     assert ROOT.TClass.GetClass("pair<pair<int,int>,double>").New() == Pair(Pair(0, 0), 0.0)
 
+
+
+def test_a_method_reports_how_many_parameters_its_declaration_names():
+    """``GetNargs`` and ``GetListOfMethodArgs`` read the signature the class table recorded."""
+    from xrdroot.pyroot.core.reflection import TMethod
+
+    measured = TMethod("data", None, (None, "int", ["const char*", "int"], True))
+    assert measured.GetNargs() == 2
+    assert measured.GetListOfMethodArgs() == ["const char*", "int"]
+
+
+def test_a_method_made_from_a_python_name_alone_names_no_parameters():
+    from xrdroot.pyroot.core.reflection import TMethod
+
+    bare = TMethod("remember")
+    assert bare.GetNargs() == 0
+    assert bare.GetListOfMethodArgs() == []

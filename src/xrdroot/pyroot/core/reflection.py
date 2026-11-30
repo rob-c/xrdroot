@@ -2925,6 +2925,22 @@ class TMethod(TNamed):
         spelled = ", ".join(params)
         return f"{returns} {owner}::{self.GetName()}({spelled})" + (" const" if const else "")
 
+    def GetNargs(self) -> int:
+        """``GetNargs``: how many parameters the declaration names; none when it is unknown."""
+        if self._signature is None:
+            return 0
+        return len(self._signature[2])
+
+    def GetListOfMethodArgs(self) -> list[str]:
+        """``GetListOfMethodArgs``: the parameter types in ROOT's order.
+
+        ROOT hands back a ``TList`` of ``TMethodArg``; the type names are all a caller reads from
+        it, so this is the list of those names.
+        """
+        if self._signature is None:
+            return []
+        return list(self._signature[2])
+
     def ExtraProperty(self) -> int:
         """``ExtraProperty``: the ``EFunctionProperty`` bits the function is - an inlined one,
         a constructor, a destructor, an operator, a conversion."""
