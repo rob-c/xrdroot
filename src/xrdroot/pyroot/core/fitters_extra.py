@@ -16,7 +16,13 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["TBinomialEfficiencyFitter", "TFitEditor", "TFitPanel", "TFractionFitFCN", "TMultiDimFit"]
+__all__ = [
+    "TBinomialEfficiencyFitter",
+    "TFitEditor",
+    "TFitPanel",
+    "TFractionFitFCN",
+    "TMultiDimFit",
+]
 
 #: The Gaussian one-sigma confidence level a binomial error is quoted at.
 SIGMA = 1.0
@@ -117,7 +123,7 @@ class TMultiDimFit:
 
     def GetMaxPower(self, variable: int) -> int:
         """``GetMaxPower(v)``: that power, read back."""
-        return self._powers[int(variable)]
+        return int(self._powers[int(variable)])
 
     def GetDimension(self) -> int:
         """``GetDimension()``: how many variables a row has."""
@@ -137,7 +143,7 @@ class TMultiDimFit:
         made: list[tuple[int, ...]] = []
         for index in range(len(self._rows[0]) if self._rows else self._dims):
             made = made or [()]
-            made = [term + (power,) for term in made for power in range(self._powers[index] + 1)]
+            made = [(*term, power) for term in made for power in range(self._powers[index] + 1)]
         return made
 
     def _design(self) -> np.ndarray[Any, Any]:
@@ -145,7 +151,7 @@ class TMultiDimFit:
         terms = self._terms()
         return np.asarray(
             [[np.prod([row[index] ** power for index, power in enumerate(term)]) for term in terms]
-             for row in self._rows]  # fmt: skip
+             for row in self._rows]
         )
 
     def FindMultiDimFit(self) -> int:
@@ -206,7 +212,7 @@ class TFractionFitFCN:
         """``GetParameters()``: the fractions last set."""
         return self._parameters
 
-    def GetNUsed() -> int:  # type: ignore[misc]
+    def GetNUsed(self) -> int:
         """``GetNUsed()``: ROOT answers the number of bins used; none are dropped here."""
         return 0
 

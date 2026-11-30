@@ -124,6 +124,8 @@ class TFumili:
 
     def GetParError(self, index: int) -> float:
         """``GetParError(i)``: its error, from the covariance."""
+        if int(index) not in self._values:
+            return 0.0
         position = sorted(self._values).index(int(index))
         return 0.0 if self._found is None else float(self._found.errors[position])
 
@@ -131,7 +133,7 @@ class TFumili:
                   eparab: Any = None, globcc: Any = None) -> int:  # fmt: skip
         """``GetErrors(i, ...)``: the symmetric error, which Fumili has no asymmetry for."""
         error = self.GetParError(index)
-        return int(round(error * 1e4))
+        return round(error * 1e4)
 
     def GetCovarianceMatrixElement(self, row: int, column: int) -> float:
         """``GetCovarianceMatrixElement(i, j)``: one element of the covariance."""

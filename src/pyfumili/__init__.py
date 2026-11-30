@@ -14,8 +14,9 @@ it takes a callable of the parameters and returns plain numbers, which is what
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 

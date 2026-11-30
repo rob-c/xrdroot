@@ -33,7 +33,7 @@ def test_fumili_lands_on_a_quadratic_minimum_with_its_covariance() -> None:
 
 def test_fumili_scales_its_covariance_by_errordef() -> None:
     found = pyfumili.minimize(quadratic, [0.0, 0.0], up=0.25)
-    np.testing.assert_allclose(found.covariance, 0.25 * np.eye(2), rtol=1e-4)
+    np.testing.assert_allclose(found.covariance, 0.25 * np.eye(2), rtol=1e-4, atol=1e-12)
 
 
 def test_fumili_keeps_a_bounded_parameter_inside_its_limits() -> None:
@@ -72,6 +72,14 @@ def test_tfumili_drives_the_same_fit_through_the_fitters_interface() -> None:
     assert fitter.GetParameter(0) == pytest.approx(2.0, abs=1e-6)
     assert fitter.GetParName(1) == "b"
     assert fitter.GetParError(0) == pytest.approx(1.0, rel=1e-4)
+
+
+def test_tfumili_answers_roots_questions_about_the_fit_it_ran() -> None:
+    fitter = TFumili(2)
+    fitter.SetParameter(0, "a", 0.0, 0.1)
+    fitter.SetParameter(1, "b", 0.0, 0.1)
+    fitter.SetFCN(quadratic)
+    fitter.Minimize()
     assert fitter.GetNumberTotalParameters() == 2
     assert fitter.GetNumberFreeParameters() == 2
     assert fitter.GetMinimizationMethod() == "FUMILI"
@@ -136,7 +144,7 @@ def test_the_binomial_fitter_fits_an_efficiency() -> None:
 
     fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
     assert fitter.Fit(Line()) == 0
-    assert len(fitter.GetEfficiency(0)) in (0, 1) or True
+    assert isinstance(fitter.GetEfficiency(0), float)
     assert fitter.GetChi2() >= 0.0
     assert fitter.GetNDF() >= 0
 
@@ -209,7 +217,7 @@ def test_the_editor_fits_a_model_when_it_is_given_both() -> None:
     histogram.fill(TRandom3(1).gaus(0.0, 1.0, n=2000))
     editor = TFitEditor()
     editor.SetModel(histogram)
-    editor.SetFitFunction(Function("gaus"))
+    editor.SetFitFunction(Function("g", "gaus"))
     found = editor.PerformFit()
     assert found is not None
     assert editor.GetFitResult() is found
@@ -220,3 +228,43 @@ def test_backends_now_lists_fumili_because_its_module_exists() -> None:
 
     assert "fumili" in backends.FAMILIES
     assert "pyfumili" in backends.FAMILIES["fumili"][0]
+
+
+def test_the_binomial_fitter_reports_a_coefficient_error() -> None:
+    class Line:
+        def GetNpar(self) -> int:
+            return 2
+
+        def Eval(self, x: float) -> float:
+            return 0.5 + 0.2 * x
+
+    fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
+    fitter.Fit(Line())
+    assert isinstance(fitter.GetEfficiencyError(0), float)
+
+
+def test_the_fraction_fcn_weights_its_samples_and_can_be_given_parameters() -> None:
+    samples = [[1.0, 1.0], [2.0, 2.0]]
+    fcn = TFractionFitFCN([10.0, 20.0], samples)
+    fcn.SetParameters([0.5, 0.5])
+    assert fcn.GetParameters().tolist() == [0.5, 0.5]
+    assert fcn([0.5, 0.5]) > 0.0
+
+
+def test_tfumili_bounds_and_releases_a_parameter() -> None:
+    fitter = TFumili()
+    fitter.SetParameter(0, "a", 1.0, 0.1, 0.0, 2.0)
+    fitter.SetParLimits(0, 0.0, 0.0)
+    fitter.SetFCN(lambda values: float((values[0] - 2.0) ** 2))
+    assert fitter.Minimize() == 0
+    assert isinstance(fitter.GetParameter(0), float)
+
+
+def test_the_fumili_minimizer_reads_its_result_through_the_minimizer_interface() -> None:
+    minimizer = TFumiliMinimizer()
+    minimizer.SetFunction(quadratic)
+    minimizer.SetVariable(0, "a", 0.0, 0.1)
+    minimizer.SetVariable(1, "b", 0.5, 0.1)
+    assert minimizer.Minimize() is True
+    np.testing.assert_allclose(minimizer._found.values, [2.0, -1.0], atol=1e-5)
+    assert minimizer._found.errors.shape == (2,)

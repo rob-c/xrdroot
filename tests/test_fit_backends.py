@@ -23,7 +23,7 @@ def isolated_imports(monkeypatch: pytest.MonkeyPatch) -> None:
     module being absent; it has to take the file system out of the question.
     """
 
-    for name in ("pyminuit2", "iminuit2"):
+    for name in ("pyminuit2", "iminuit2", "pyfumili", "ifumili"):
         monkeypatch.delitem(sys.modules, name, raising=False)
 
     def only_loaded(name: str) -> Any:
@@ -52,15 +52,15 @@ def fake_fixture() -> Iterator[Callable[..., None]]:
         sys.modules.pop(name, None)
 
 
-def test_the_table_lists_only_the_family_whose_engine_exists() -> None:
-    assert list(backends.FAMILIES) == ["minuit2"]
+def test_the_table_lists_only_families_whose_engines_exist() -> None:
+    assert list(backends.FAMILIES) == ["minuit2", "fumili"]
     assert backends.FAMILIES["minuit2"][2] == "pyminuit2"
+    assert backends.FAMILIES["fumili"][2] == "pyfumili"
 
 
-def test_minuit1_and_fumili_are_not_offered_before_they_are_written() -> None:
+def test_minuit1_is_not_offered_before_it_is_written() -> None:
     """A family with no module would report as permanently missing, and refuse in its name."""
     assert "minuit1" not in backends.FAMILIES
-    assert "fumili" not in backends.FAMILIES
 
 
 def test_no_family_may_name_the_compiled_iminuit_package() -> None:
@@ -69,15 +69,15 @@ def test_no_family_may_name_the_compiled_iminuit_package() -> None:
         assert "iminuit" not in names
 
 
-def test_nothing_installed_is_reported_as_the_one_family_missing() -> None:
+def test_nothing_installed_is_reported_as_the_families_missing() -> None:
     assert backends.installed() == ()
-    assert backends.missing() == ("minuit2",)
+    assert backends.missing() == ("minuit2", "fumili")
 
 
 def test_a_family_is_installed_when_its_module_imports(fake: Callable[..., None]) -> None:
     fake("pyminuit2")
     assert backends.installed() == ("minuit2",)
-    assert backends.missing() == ()
+    assert backends.missing() == ("fumili",)
 
 
 def test_the_first_importable_name_supplies_the_family(fake: Callable[..., None]) -> None:
@@ -102,7 +102,7 @@ def test_a_missing_family_refusal_lists_every_name_that_was_tried() -> None:
     assert "``pyminuit2`` or ``iminuit2``" in str(caught.value)
 
 
-@pytest.mark.parametrize("kind", ["minuit1", "fumili", "ceres"])
+@pytest.mark.parametrize("kind", ["minuit1", "ceres"])
 def test_a_family_the_table_does_not_carry_is_refused_by_name(kind: str) -> None:
     with pytest.raises(UnsupportedFeatureError) as caught:
         backends.require(kind)
