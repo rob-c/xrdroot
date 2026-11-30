@@ -99,8 +99,16 @@ from . import maths as Math  # noqa: E402
 #: ``ROOT.Maths``: the same namespace under the spelling this project writes. ROOT itself only
 #: declares ``ROOT::Math``, so this is an addition for our own code and for callers who use it.
 Maths = Math
+from . import fitresult as _fitresult  # noqa: E402
 from . import tmaths as TMath  # noqa: E402
 from .mathstools import Fit  # noqa: E402
+
+#: ROOT declares one FitResult and one MinimizerOptions; a macro reaches them as
+#: ROOT::Fit::FitResult and ROOT::Math::MinimizerOptions, and a Python script spells
+#: whichever namespace it read, so both answer.
+Fit.FitResult = _fitresult.FitResult
+Fit.MinimizerOptions = Math.MinimizerOptions
+Math.Minuit2Minimizer = _fitresult.Minuit2Minimizer
 
 __all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
            "set_draw_hook", "DRAWN"]  # fmt: skip
