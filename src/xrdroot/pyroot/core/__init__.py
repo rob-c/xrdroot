@@ -51,6 +51,7 @@ FAMILIES = (
     "troot",
     "randoms",
     "systemsession",
+    "sparse",
     "mulmod",
     "vectors",
     "jsonbuffer",
