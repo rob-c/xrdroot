@@ -24,9 +24,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from .model import PRIMITIVES, Canvas, Pad, Primitive
+from .model import DATA, PRIMITIVES, Canvas, Pad, Primitive
 
-__all__ = ["CANVASES", "Canvas", "Pad", "Primitive", "render"]
+__all__ = ["CANVASES", "DATA", "Canvas", "Pad", "Primitive", "render"]
 
 #: The classes of a canvas that come back as more than a dictionary.
 CANVASES: dict[str, type] = {

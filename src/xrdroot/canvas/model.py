@@ -22,6 +22,39 @@ from .colors import Colors
 
 __all__ = ["PRIMITIVES", "Canvas", "Pad", "Primitive", "lookup"]
 
+#: The classes a pad holds that are data, and so picture: the engine objects its
+#: histograms, graphs and functions are, as the rest of the library reads them.
+def _data_classes() -> tuple[type, ...]:
+    """The data classes a pad may hold, imported here rather than at the top so a pad
+    being read does not pay for the drawing classes it never holds."""
+    from ..efficiency import Efficiency
+    from ..function import Function
+    from ..graph import Graph
+    from ..graph2d import Graph2D
+    from ..hist import Histogram
+    from ..scatterplot import ScatterPlot
+    from ..stacks import MultiGraph, Stack
+
+    return (Stack, MultiGraph, Histogram, Efficiency, Graph, Graph2D, ScatterPlot, Function)
+
+
+#: The classes a pad holds that are data, and so picture.
+DATA: tuple[type, ...] = _data_classes()
+
+
+def _by_backend(pictures: list[Any], name: str) -> Any:
+    """The pad's pictures drawn onto one figure, by the backend ``name`` names.
+
+    Each picture is drawn onto what the last returned, so the pad's data lands on one
+    figure; the backend keeps the style and the frame of the first, as ``SAME`` does.
+    """
+    from ..plot import api as drawing
+
+    figure = None
+    for one in pictures:
+        figure = drawing.draw_picture(one, figure, name)
+    return figure
+
 #: The drawing classes a pad holds that come back as a :class:`Primitive`.
 PRIMITIVES = (
     "TFrame",
@@ -256,10 +289,33 @@ class Pad:
         """
         return any(getattr(entry, "classname", "") == "TFrame" for entry, _ in self.primitives)
 
-    def plot(self, figure: Any = None) -> Any:
-        """Draw onto a matplotlib figure: the pad alone, filling a canvas of ROOT's default size."""
+    def plot(self, figure: Any = None, backend: Any = None) -> Any:
+        """Draw onto a figure: the pad alone, filling a canvas of ROOT's default size.
+
+        With no ``backend`` the pad is drawn as it always was - by matplotlib, pixel for
+        pixel, which is what the byte-comparison suite judges. With a backend named it is
+        the pad's data, picture by :meth:`picture`, drawn by that backend onto one
+        figure: plotly turns a pad over, bokeh zooms it, text writes it as art. The
+        chrome a canvas puts round the data - the stats box, a ``COLZ`` scale, the
+        frame's own axes - is the default drawing's, and stays with it.
+        """
+        if backend is not None:
+            return _by_backend(self.picture(), str(backend))
         whole = dict(self.members, fXlowNDC=0.0, fYlowNDC=0.0, fWNDC=1.0, fHNDC=1.0)
         return Canvas("TCanvas", {"TPad": whole}).plot(figure)
+
+    def picture(self) -> list[Any]:
+        """The pad's data as pictures, in the order the pad holds it.
+
+        Each is :func:`xrdroot.plot.picture` of the object and the option it was drawn
+        with - the same conversion whichever backend later draws it. What a pad holds
+        that is not data, its text and lines and paves, is not pictured: the default
+        drawing paints it, and a backend that cannot is told so by the picture's own
+        refusal rather than a wrong layer.
+        """
+        from ..plot import picture as of
+
+        return [of(entry, option) for entry, option in self.primitives if isinstance(entry, DATA)]
 
     def save(self, path: Any, **options: Any) -> Any:
         """Draw, and save as whatever the suffix says: ``.png``, ``.pdf``, ``.svg``...
@@ -324,14 +380,18 @@ class Canvas(Pad):
             colors.palette = [int(color.get("fNumber", 1)) for color in saved[1]]
         return colors
 
-    def plot(self, figure: Any = None) -> Any:
-        """Draw onto a matplotlib figure, made the canvas's size unless one is given.
+    def plot(self, figure: Any = None, backend: Any = None) -> Any:
+        """Draw onto a figure, made the canvas's size unless one is given.
 
         Each pad is an axes at its place in the canvas, framed by its
         margins; each thing it holds is drawn with the option it was drawn
         with in ROOT. Anything this does not know how to draw is left out
-        with a warning naming it.
+        with a warning naming it. A ``backend`` named draws the canvas's data
+        instead, :meth:`picture` by picture, on that backend's one figure -
+        which turns the pads' histograms over, or writes them as art.
         """
+        if backend is not None:
+            return _by_backend(self.picture(), str(backend))
         from .paint import paint
 
         return paint(self, figure)
