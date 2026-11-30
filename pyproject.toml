@@ -47,6 +47,7 @@ dependencies = [
 xrdroot = "xrdroot.cli:main"
 
 [project.optional-dependencies]
+gui = ["PySide6>=6.5", "plotly>=5.0"]
 plot = ["matplotlib>=3.5"]
 # The other two libraries plots are drawn with, and the experiments' styles.
 plotly = ["plotly>=5.11"]
@@ -302,8 +303,8 @@ extensions = [
 ]
 
 [tool.xrdroot.components.groups]
-engines = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "graphics", "roofit", "roostats", "histfactory", "tmva"]
-facade = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "graphics", "roofit", "roostats", "histfactory", "tmva", "pyroot"]
+engines = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "graphics", "gui", "roofit", "roostats", "histfactory", "tmva"]
+facade = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "graphics", "gui", "roofit", "roostats", "histfactory", "tmva", "pyroot"]
 
 [tool.xrdroot.components.ownership.cppstd]
 modules = ["xrdroot.cppstd"]
@@ -383,6 +384,13 @@ optional = ["sklearn", "scipy", "xgboost", "torch", "tensorflow", "pandas"]
 modules = ["xrdroot.pycxx"]
 depends = ["cppstd"]
 hard = ["numpy"]
+
+# Drawing what a macro built: Qt for real widgets, HTML where there is no toolkit.
+[tool.xrdroot.components.ownership.gui]
+modules = ["xrdroot.gui"]
+depends = ["core"]
+hard = []
+optional = ["PySide6", "plotly"]
 
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]

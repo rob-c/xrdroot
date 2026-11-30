@@ -126,6 +126,16 @@ class _Widget:
         return None
     UnmapWindow = Hide = Show = Draw = Layout = Resize = SetCleanup = SetLayoutManager = MapWindow
 
+    def Render(self, path: str, backend: str | None = None) -> str:
+        """Draw this widget and everything inside it into ``path``; returns the path written.
+
+        The layout is what ``AddFrame`` recorded, so this is the picture of what a macro built,
+        drawn by Qt when it is installed and by the HTML backend otherwise.
+        """
+        from ...gui import render as _render
+
+        return _render(self, path, backend)
+
     def Destroy(self, *given: Any) -> None:
         """Forget the children, as destroying a composite frame destroys them."""
         self._children.clear()
