@@ -21,7 +21,18 @@ import numpy as np
 
 from .mathstools import Minimizer
 
-__all__ = ["FitResult", "Minuit2Minimizer"]
+__all__ = [
+    "EMinimizerType",
+    "FitResult",
+    "Minuit2Minimizer",
+    "kCombined",
+    "kFumili",
+    "kFumili2",
+    "kMigrad",
+    "kMigradBFGS",
+    "kScan",
+    "kSimplex",
+]
 
 
 class FitResult:
@@ -115,12 +126,58 @@ class FitResult:
 
 
 class Minuit2Minimizer(Minimizer):
-    """``ROOT::Math::Minuit2Minimizer``: Minuit2 behind ROOT's ``Minimizer`` interface."""
+    """``ROOT::Math::Minuit2Minimizer``: Minuit2 behind ROOT's ``Minimizer`` interface.
+
+    Built either way ROOT builds one: ``Minuit2Minimizer("Fumili")`` by name, or
+    ``Minuit2Minimizer(ROOT.Math.kFumili)`` by ``EMinimizerType``. The algorithm decides how
+    the minimisation is run; here every one of them runs the pure-Python Minuit2, and the
+    name is what ``Algorithm()`` reports, which is what a tutorial prints.
+    """
+
+    def __init__(self, kind: Any = "Migrad", algorithm: Any = "") -> None:
+        super().__init__("Minuit2", algorithm or _algorithm_name(kind))
 
     def MinimizerType(self) -> str:
         """``MinimizerType()``: ``"Minuit2"``, the name ``Factory`` created it under."""
         return "Minuit2"
 
     def Algorithm(self) -> str:
-        """``Algorithm()``: ``Migrad``, the algorithm Minuit2 was built with."""
+        """``Algorithm()``: the algorithm it was built with, ``Migrad`` by default."""
         return self._algorithm
+
+    def SetMinimizationType(self, kind: Any) -> None:
+        """``SetMinimizationType(type)``: the same choice, made after construction."""
+        self._algorithm = _algorithm_name(kind)
+
+
+def _algorithm_name(kind: Any) -> str:
+    """The algorithm's ROOT name, from either its spelling or its ``EMinimizerType`` value."""
+    if isinstance(kind, int) and kind in _ALGORITHMS:
+        return _ALGORITHMS[kind]
+    return str(kind or "Migrad")
+
+
+#: ``ROOT::Math::EMinimizerType``, the algorithm a ``Minuit2Minimizer`` is built with. The
+#: numbers are ROOT's, because a macro passes the constant and a script may pass the number.
+kMigrad: int = 0
+kSimplex: int = 1
+kCombined: int = 2
+kScan: int = 3
+kFumili: int = 4
+kMigradBFGS: int = 5
+kFumili2: int = 6
+
+#: ``EMinimizerType`` by name, so ``Minuit2Minimizer("Fumili")`` and
+#: ``Minuit2Minimizer(ROOT.Math.kFumili)`` are the same request.
+EMinimizerType: dict[str, int] = {
+    "Migrad": kMigrad,
+    "Simplex": kSimplex,
+    "Combined": kCombined,
+    "Scan": kScan,
+    "Fumili": kFumili,
+    "MigradBFGS": kMigradBFGS,
+    "Fumili2": kFumili2,
+}
+
+#: The same table the other way, so a constant can be read back as its name.
+_ALGORITHMS: dict[int, str] = {value: name for name, value in EMinimizerType.items()}

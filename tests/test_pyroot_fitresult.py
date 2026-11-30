@@ -101,3 +101,21 @@ def test_minuit2_minimizer_names_itself_and_its_algorithm() -> None:
     minimizer = Minuit2Minimizer("Minuit2", "Migrad")
     assert minimizer.MinimizerType() == "Minuit2"
     assert minimizer.Algorithm() == "Migrad"
+
+
+def test_minuit2_minimizer_takes_the_algorithm_by_name_or_by_constant() -> None:
+    from xrdroot.pyroot.core.fitresult import kFumili, kFumili2
+
+    assert Minuit2Minimizer("Fumili").Algorithm() == "Fumili"
+    assert Minuit2Minimizer(kFumili2).Algorithm() == "Fumili2"
+    chosen = Minuit2Minimizer()
+    assert chosen.Algorithm() == "Migrad"
+    chosen.SetMinimizationType(kFumili)
+    assert chosen.Algorithm() == "Fumili"
+
+
+def test_the_minimizer_constants_are_roots_numbers() -> None:
+    from xrdroot.pyroot.core import fitresult as module
+
+    assert (module.kMigrad, module.kSimplex, module.kCombined, module.kScan) == (0, 1, 2, 3)
+    assert (module.kFumili, module.kMigradBFGS, module.kFumili2) == (4, 5, 6)

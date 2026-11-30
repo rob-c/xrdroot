@@ -109,6 +109,8 @@ from .mathstools import Fit  # noqa: E402
 Fit.FitResult = _fitresult.FitResult
 Fit.MinimizerOptions = Math.MinimizerOptions
 Math.Minuit2Minimizer = _fitresult.Minuit2Minimizer
+for _constant in ("kMigrad", "kSimplex", "kCombined", "kScan", "kFumili", "kMigradBFGS", "kFumili2"):
+    setattr(Math, _constant, getattr(_fitresult, _constant))
 
 __all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
            "set_draw_hook", "DRAWN"]  # fmt: skip
