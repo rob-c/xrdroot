@@ -232,6 +232,24 @@ def _minos(minuit: Any, labels: Sequence[str]) -> dict[str, tuple[float, float]]
     return found
 
 
+def _full_covariance(minuit: Any, labels: Sequence[str], fixed: Sequence[bool]) -> Any:
+    """The covariance over every parameter, zero for a fixed one.
+
+    ``Minuit.covariance`` is over the free parameters alone, so a fit holding one fixed
+    answers with a smaller matrix; the result keeps a row and a column of zeros for it,
+    which is the shape every reader of a fit's covariance expects.
+    """
+    whole = np.zeros((len(labels), len(labels)))
+    if minuit.covariance is None:
+        return whole
+    given = np.asarray(minuit.covariance, dtype=np.float64)
+    free = [index for index, flag in enumerate(fixed) if not flag]
+    if given.size == len(free) ** 2:
+        whole[np.ix_(free, free)] = given.reshape(len(free), len(free))
+        return whole
+    return given.reshape(len(labels), len(labels))
+
+
 def _result(minuit: Any, labels: Sequence[str], minos: bool, calls: int) -> FitResult:
     """What the fit found; ``calls`` are MIGRAD's, as ROOT's ``NCalls`` counts them.
 
@@ -241,11 +259,7 @@ def _result(minuit: Any, labels: Sequence[str], minos: bool, calls: int) -> FitR
     """
     fixed = [bool(flag) for flag in minuit.fixed]
     found_minos = _minos(minuit, labels) if minos else {}
-    covariance = (
-        np.zeros((len(labels), len(labels)))
-        if minuit.covariance is None
-        else np.array(minuit.covariance, dtype=np.float64)
-    )
+    covariance = _full_covariance(minuit, labels, fixed)
     errors = np.where(fixed, 0.0, np.asarray(minuit.errors, dtype=np.float64))
     limits = [np.isfinite(low) or np.isfinite(high) for low, high in minuit.limits]
     return FitResult(

@@ -24,6 +24,9 @@ from typing import Any
 from . import core
 from .minuit1 import TMinuit
 
+#: The pair an unbounded parameter's limits are: infinite on both sides.
+_INF = float("inf")
+
 __all__ = ["Minuit", "MinosError", "TMinuit", "Minuit1", "core", "migrad"]
 __version__ = "1.0.0"
 
@@ -152,7 +155,8 @@ class Minuit:
 
     @limits.setter
     def limits(self, given: Any) -> None:
-        found = [(float(low), float(high)) for low, high in given]
+        found = [(-_INF, _INF) if pair is None else (float(pair[0]), float(pair[1]))
+                 for pair in given]
         if len(found) != len(self._values):
             raise ValueError(f"{len(found)} limits for {len(self._values)} parameters")
         self._limits = found

@@ -61,6 +61,9 @@ class MinuitParameter:
     name: str
     value: float
     error: float = 0.1
+    #: The flag C++ Minuit2's constructors set - not an error it implies: a HESSE that leaves
+    #: an error at zero does not make a parameter constant, there or here.
+    const: bool = False
     fixed: bool = False
     lower: float | None = None
     upper: float | None = None
@@ -71,7 +74,7 @@ class MinuitParameter:
 
     def IsConst(self) -> bool:
         """``IsConst()``: whether it was added with no error at all, which holds it at its value."""
-        return self.error <= 0.0
+        return self.const
 
     def IsLimited(self) -> bool:
         """``IsLimited()``: whether it has bounds."""
@@ -186,7 +189,12 @@ class MnUserParameters:
         self._parameters: list[MinuitParameter] = []
 
     def Add(self, name: str, value: float, error: float = 0.1) -> MinuitParameter:
-        """``Add(name, value, error)``: one more parameter, returned."""
+        """``Add(name, value, error)``: one more parameter, returned, and never a constant one.
+
+        C++ Minuit2's own ``MnUserParameters::Add`` has no two-argument form: every parameter
+        it adds is free, and constness is a flag a constructor sets, not a value an error
+        implies. An error a later HESSE leaves at zero makes no parameter constant.
+        """
         made = MinuitParameter(len(self._parameters), str(name), float(value), float(error))
         self._parameters.append(made)
         return made
@@ -368,7 +376,8 @@ class _Problem:
         self.calls += 1
         full, remaining = [], iter(free)
         for parameter in self._parameters.Params():
-            full.append(parameter.value if parameter.fixed else next(remaining))
+            held = parameter.fixed or parameter.IsConst()
+            full.append(parameter.value if held else next(remaining))
         return float(self._fcn(full))
 
     def gradient(self, free: list[float], step: float = 1e-5) -> list[float]:

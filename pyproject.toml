@@ -365,7 +365,9 @@ optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "dash"]
 modules = ["xrdroot.roofit"]
 depends = ["core", "hist", "cppstd", "io"]
 hard = ["numpy"]
-optional = ["pyminuit"]
+# numba compiles the likelihood's compensated sum when it is installed; without it the sum
+# runs in the interpreter, so it is an accelerator, not a requirement.
+optional = ["pyminuit", "numba"]
 
 [tool.xrdroot.components.ownership.roostats]
 modules = ["xrdroot.roostats"]
