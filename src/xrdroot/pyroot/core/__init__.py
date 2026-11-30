@@ -106,10 +106,15 @@ from .mathstools import Fit  # noqa: E402
 #: ROOT declares one FitResult and one MinimizerOptions; a macro reaches them as
 #: ROOT::Fit::FitResult and ROOT::Math::MinimizerOptions, and a Python script spells
 #: whichever namespace it read, so both answer.
-Fit.FitResult = _fitresult.FitResult
-Fit.MinimizerOptions = Math.MinimizerOptions
-Math.Minuit2Minimizer = _fitresult.Minuit2Minimizer
-for _constant in ("kMigrad", "kSimplex", "kCombined", "kScan", "kFumili", "kMigradBFGS", "kFumili2"):
+for _namespace, _name, _value in (
+    (Fit, "FitResult", _fitresult.FitResult),
+    (Fit, "MinimizerOptions", Math.MinimizerOptions),
+    (Math, "Minuit2Minimizer", _fitresult.Minuit2Minimizer),
+):
+    setattr(_namespace, _name, _value)
+_CONSTANTS = ("kMigrad", "kSimplex", "kCombined", "kScan",
+              "kFumili", "kMigradBFGS", "kFumili2")
+for _constant in _CONSTANTS:
     setattr(Math, _constant, getattr(_fitresult, _constant))
 
 __all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
