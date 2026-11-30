@@ -80,3 +80,60 @@ def test_the_eve_viewers_are_recorded_by_the_same_surface():
     assert arrow.ClassName == "TEveArrow"
     assert callable(arrow)
     assert arrow() is arrow          # ROOT's connect: the object is its own handler
+
+
+def test_base64_and_md5_are_the_coders_they_name():
+    assert R.TBase64.Encode("hi") == "aGk="
+    assert R.TBase64.Decode("aGk=") == "hi"
+    digest = R.TMD5("abc")
+    assert digest.AsString() == "900150983cd24fb0d6963f7d28e17f72"
+    assert len(digest.GetDigest()) == 16
+    digest.Update("d")
+    assert digest.AsString() != "900150983cd24fb0d6963f7d28e17f72"
+
+
+def test_a_long_array_is_sized_zero_filled_and_indexed_from_zero():
+    empty = R.TArrayL64(3)
+    assert empty.GetSize() == 3 and empty.GetArray() == [0, 0, 0]
+    filled = R.TArrayL64(values=[1, 2])
+    assert filled.GetArray() == [1, 2]
+    filled[0] = 7
+    assert filled[0] == 7
+    filled.Set(3)
+    assert filled.GetArray() == [7, 2, 0]
+    filled.Set(1)
+    assert filled.GetArray() == [7]
+
+
+def test_a_point_a_reference_count_and_a_colour_are_the_numbers_they_hold():
+    point = R.TPoint(4, 5)
+    assert (point.GetX(), point.GetY()) == (4, 5)
+    count = R.TRefCnt(1)
+    count.Add()
+    count.Add(2)
+    assert count.References() == 4
+    count.Remove(3)
+    assert count.References() == 1
+    colour = R.TColorNumber(4)
+    assert (colour.GetNumber(), colour.operator()) == (4, 4)
+
+
+def test_a_regexp_matches_either_a_pattern_or_a_shell_glob():
+    assert R.TRegexp("ab+").Match("xabbx") is True
+    assert R.TRegexp("ab+").Match("xyz") is False
+    assert R.TRegexp("*.root", True).Match("hsimple.root") is True
+    assert R.TRegexp("*.root", True).Match("hsimple.txt") is False
+    assert R.TRegexp("x").Status() == 0
+
+
+def test_an_interface_or_a_handler_records_the_name_and_title_a_macro_sets():
+    pad = R.TVirtualPad()
+    assert (pad.GetName(), pad.GetTitle()) == ("", "")
+    pad.SetName("pad1")
+    pad.SetTitle("a pad")
+    assert (pad.GetName(), pad.GetTitle()) == ("pad1", "a pad")
+    pad.SetNameTitle("pad2", "another")
+    assert (pad.GetName(), pad.GetTitle()) == ("pad2", "another")
+    assert pad.ClassName == "TVirtualPad"
+    for call in (pad.Add, pad.Remove, pad.Clear, pad.Print, pad.ls, pad.Delete):
+        assert call() is None
