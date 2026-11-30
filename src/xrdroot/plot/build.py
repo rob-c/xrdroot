@@ -14,6 +14,7 @@ from typing import Any
 from ..efficiency import Efficiency
 from ..function import Function
 from ..graph import Graph
+from ..graph2d import Graph2D
 from ..hist import Histogram
 from ..scatterplot import ScatterPlot
 from ..stacks import MultiGraph, Stack
@@ -36,6 +37,7 @@ BUILDERS: tuple[tuple[type, Builder, str | None], ...] = (
     (Histogram, drawers.histogram, None),
     (Efficiency, drawers.efficiency, None),
     (Graph, drawers.graph, "graph"),
+    (Graph2D, drawers.graph2d, "graph"),
     (ScatterPlot, drawers.scatterplot, "graph"),
     (Function, drawers.function, None),
 )
@@ -89,6 +91,17 @@ def request(
     return made, {"frame": framing, "native": native}
 
 
+def _engine(obj: Any) -> Any:
+    """The object a ROOT drawable stands on, which is the one the builders draw.
+
+    Every ROOT class a macro draws - ``TH1D``, ``TGraph2D``, ``TF1`` - holds the engine
+    object it was made from as ``_xrd``, and that is the thing this library's builders
+    know: the same option read the same way, the same layers, whichever backend draws.
+    An object with no ``_xrd`` is drawn as itself.
+    """
+    return getattr(obj, "_xrd", obj)
+
+
 def picture(
     obj: Any,
     option: str = "",
@@ -100,9 +113,10 @@ def picture(
     ``each`` is the look of each of the things a stack or multigraph holds,
     in order; ``labels=[...]`` among the keywords is the same for labels.
     """
-    builder, kind = _builder(obj)
+    held = _engine(obj)
+    builder, kind = _builder(held)
     made, rest = request(option, kind, style or {}, each)
-    layers, framed = builder(obj, made)
+    layers, framed = builder(held, made)
     return Picture(
         relabelled(layers),
         reframed(framed, rest["frame"]),

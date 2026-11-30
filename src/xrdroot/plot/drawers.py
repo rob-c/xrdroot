@@ -22,6 +22,7 @@ from ..errors import FormatError, UnsupportedFeatureError
 from ..formula import FormulaError
 from ..function import Function
 from ..graph import Graph
+from ..graph2d import Graph2D
 from ..hist import Histogram
 from .attributes import found
 from .binned import Binned, binned_layers
@@ -262,6 +263,18 @@ _BY_DIMENSION = {1: _flat, 2: _grid, 3: _cloud}
 def histogram(obj: Histogram, request: Request) -> tuple[list[Any], Frame]:
     """A histogram or profile of one, two or three dimensions."""
     return _BY_DIMENSION[len(obj.axes)](obj, request)
+
+
+def graph2d(obj: Graph2D, request: Request) -> tuple[list[Any], Frame]:
+    """A ``TGraph2D``: its points in space, sized and coloured by what they hold.
+
+    ``ISO`` asks for the surfaces of equal content instead, which a cloud of markers
+    cannot show; the option is read as a graph's, so ``P`` is its default reading.
+    """
+    x, y, z = obj.x, obj.y, obj.z
+    iso = request.chosen.has("ISO")
+    layer = Cloud(x, y, z, z, request.palette, iso)
+    return [layer], Frame(title=obj.title)
 
 
 # -- graphs --------------------------------------------------------------------------------
