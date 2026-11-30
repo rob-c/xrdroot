@@ -155,3 +155,41 @@ def test_each_recorded_kind_reaches_the_qt_class_that_draws_it():
                            ("TGTab", QtWidgets.QTabWidget)):
         assert isinstance(qt._widget_for(Node(kind), QtWidgets), expected), kind
     assert qt._widget_for(Node("TGCompositeFrame"), QtWidgets) is None
+
+
+def test_an_arrow_draws_as_a_line_a_box_as_a_mesh_and_anything_else_as_a_marker():
+    from xrdroot.gui import three_d
+
+    if not three_d.available():
+        pytest.skip("plotly is not installed")
+    arrow = R.TEveArrow()
+    arrow.SetV(0, 0, 0)
+    arrow.SetLength(3.0)
+    box = R.TEveBox()
+    box.SetV(-1, -1, 0)
+    box.SetLength(2.0)
+    point = R.TEvePointSet()
+    point.SetV(2, 2, 2)
+    is_line = three_d._trace_for(arrow)
+    is_mesh = three_d._trace_for(box)
+    is_marker = three_d._trace_for(point)
+    assert is_line.type == "scatter3d" and max(is_line.x) == 3.0
+    assert is_mesh.type == "mesh3d" and len(is_mesh.x) == 8
+    assert is_marker.type == "scatter3d" and list(is_marker.x) == [2.0]
+
+
+def test_a_tube_kind_is_drawn_as_a_line_too():
+    from xrdroot.gui import three_d
+
+    if not three_d.available():
+        pytest.skip("plotly is not installed")
+    tube = type("Fake", (), {"ClassName": "TEveTube", "_v": (0.0, 0.0, 0.0),
+                             "_length": 1.0, "_color": 3})()
+    assert three_d._trace_for(tube).mode == "lines+markers"
+
+
+def test_an_unknown_colour_index_falls_back_to_black():
+    from xrdroot.gui import three_d
+
+    element = type("Fake", (), {"_color": 99})()
+    assert three_d._colour(element) == "black"

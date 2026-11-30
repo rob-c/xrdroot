@@ -27,19 +27,64 @@ def _colour(element: Any) -> str:
     return COLORS.get(int(getattr(element, "_color", 1)), COLORS[1])
 
 
+def _arrow(element: Any, name: str) -> Any:
+    """An arrow as a line from where it was placed to the end of its length."""
+    from plotly.graph_objects import Scatter3d
+
+    x, y, z = getattr(element, "_v", (0.0, 0.0, 0.0))
+    length = float(getattr(element, "_length", 1.0)) or 1.0
+    return Scatter3d(x=[x, x + length], y=[y, y], z=[z, z], mode="lines+markers",
+                     line={"color": _colour(element), "width": 4}, name=name)
+
+
+def _box(element: Any, name: str) -> Any:
+    """A box as the cuboid mesh whose corner is where it was placed."""
+    from plotly.graph_objects import Mesh3d
+
+    x, y, z = (float(v) for v in getattr(element, "_v", (0.0, 0.0, 0.0)))
+    edge = float(getattr(element, "_length", 1.0)) or 1.0
+    lines = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+             (0, 4), (1, 5), (2, 6), (3, 7)]
+    corners = [(x + dx, y + dy, z + dz) for dx, dy, dz in
+               ((0, 0, 0), (edge, 0, 0), (edge, edge, 0), (0, edge, 0),
+                (0, 0, edge), (edge, 0, edge), (edge, edge, edge), (0, edge, edge))]
+    return Mesh3d(
+        x=[c[0] for c in corners], y=[c[1] for c in corners], z=[c[2] for c in corners],
+        i=[a for a, _ in lines], j=[b for _, b in lines], k=[b for _, b in lines],
+        color=_colour(element), opacity=0.5, name=name,
+    )
+
+
+def _markers(element: Any, name: str) -> Any:
+    """Anything else: one marker where the element was placed."""
+    from plotly.graph_objects import Scatter3d
+
+    x, y, z = getattr(element, "_v", (0.0, 0.0, 0.0))
+    return Scatter3d(x=[x], y=[y], z=[z], mode="markers",
+                     marker={"size": 4 + 2 * float(getattr(element, "_radius", 0.0)),
+                             "color": _colour(element)}, name=name)
+
+
+#: The ROOT Eve class whose name contains the fragment -> the shape it is drawn as.
+SHAPES = (("Arrow", _arrow), ("Box", _box), ("Tube", _arrow))
+
+
+def _trace_for(element: Any) -> Any:
+    """The plotly trace for one Eve element, chosen by what kind of element it is."""
+    name = str(getattr(element, "ClassName", ""))
+    for fragment, shape in SHAPES:
+        if fragment in name:
+            return shape(element, name)
+    return _markers(element, name)
+
+
 def render(elements: Any, path: str, title: str = "Eve") -> str:
     """Write the elements as a rotating 3D figure, returning the path written."""
-    from plotly.graph_objects import Figure, Scatter3d
+    from plotly.graph_objects import Figure
 
     figure = Figure()
     for element in elements:
-        x, y, z = getattr(element, "_v", (0.0, 0.0, 0.0))
-        figure.add_trace(Scatter3d(
-            x=[x], y=[y], z=[z], mode="markers",
-            marker={"size": 4 + 2 * float(getattr(element, "_radius", 0.0)),
-                    "color": _colour(element)},
-            name=str(getattr(element, "ClassName", "")),
-        ))
+        figure.add_trace(_trace_for(element))
     figure.update_layout(title=title, scene={"aspectmode": "data"})
     figure.write_html(path, include_plotlyjs="cdn")
     return path
