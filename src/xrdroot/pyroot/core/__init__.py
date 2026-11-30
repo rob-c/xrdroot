@@ -50,6 +50,7 @@ FAMILIES = (
     "directories",
     "troot",
     "randoms",
+    "systemsession",
     "mulmod",
     "vectors",
     "jsonbuffer",
