@@ -326,7 +326,7 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
-optional = ["iminuit", "scipy", "hist"]
+optional = ["iminuit", "pyminuit", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -395,7 +395,7 @@ hard = ["numpy"]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
 hard = ["numpy"]
-optional = ["matplotlib", "scipy", "iminuit", "PIL", "skimage", "numba", "dask", "distributed"]
+optional = ["matplotlib", "scipy", "iminuit", "pyfumili", "PIL", "skimage", "numba", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]
@@ -653,20 +653,6 @@ confcutdir = "tests"
 [tool.xrdroot.components.module_aliases."xrdroot.pyroot.stl"]
 target = "xrdroot.cppstd.containers"
 reason = "Legacy setattr and vars(stl) writes must reach the generic container implementation dictionary."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "contour"
-statement = "from iminuit._core import MnContours"
-target = "iminuit._core"
-reason = "ROOT Contour uses the minimum's exact error level; the public mncontour rescales confidence and can recompute HESSE. Preserve the existing algorithm."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "core"
-statement = "import iminuit._core as module"
-target = "iminuit._core"
-reason = "ROOT::Minuit2's API (MnMigrad, MnMinos, MnUserParameterState, FunctionMinimum) is Minuit2's C++, which iminuit binds there; its public Minuit class hides those classes."
 
 # Callback injection is an explicit adapter edge, never a generic upward import.
 [tool.xrdroot.components.registration_functions."xrdroot.cppstd.containers.set_type_resolver"]

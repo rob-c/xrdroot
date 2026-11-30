@@ -15,7 +15,7 @@ it takes a callable of the parameters and returns plain numbers, which is what
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -41,6 +41,47 @@ class FumiliResult:
     nfev: int
     valid: bool
     edm: float
+
+
+@dataclass
+class _Plan:
+    """The problem as the passes see it: where to start, and what may move."""
+
+    values: np.ndarray[Any, Any]
+    steps: np.ndarray[Any, Any]
+    limits: list[Any]
+    free: list[int]
+    size: int = field(default=0)
+
+    def __post_init__(self) -> None:
+        self.size = len(self.values)
+
+    def derivative_step(self) -> float:
+        """The difference step: a thousandth of the largest step the caller gave."""
+        return float(np.max(self.steps[self.free])) * 1e-3 + 1e-8
+
+
+class _Counter:
+    """The user's function, and how many times it has been called."""
+
+    def __init__(self, fcn: Callable[[Any], float]) -> None:
+        self._fcn = fcn
+        self.calls = 0
+
+    def __call__(self, where: np.ndarray[Any, Any]) -> float:
+        self.calls += 1
+        return float(self._fcn(where))
+
+
+def _plan(start: Any, errors: Any, limits: Any, fixed: Any) -> _Plan:
+    """The starting point, the difference steps and the free parameters."""
+    values = np.asarray(start, dtype=np.float64).copy()
+    size = len(values)
+    steps = np.asarray(errors, dtype=np.float64) if errors is not None else np.full(size, 0.1)
+    steps = np.where(steps > 0, steps, 0.1)
+    held = [bool(flag) for flag in (fixed or [False] * size)]
+    free = [index for index in range(size) if not held[index]]
+    return _Plan(values, steps, list(limits or [None] * size), free)
 
 
 def _gradient(fcn: Callable[[np.ndarray[Any, Any]], float], values: np.ndarray[Any, Any],
@@ -87,6 +128,14 @@ def _inside(values: np.ndarray[Any, Any], limits: Any) -> np.ndarray[Any, Any]:
     return made
 
 
+def _inverted(matrix: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """``matrix`` inverted, or its pseudo-inverse when it is singular."""
+    try:
+        return np.linalg.inv(matrix)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(matrix)
+
+
 def minimize(
     fcn: Callable[[Any], float],
     start: Any,
@@ -103,54 +152,46 @@ def minimize(
     A fixed parameter keeps its value and gets a zero row and column, as ROOT's
     fitters leave it.
     """
-    values = np.asarray(start, dtype=np.float64).copy()
-    size = len(values)
-    limits = list(limits or [None] * size)
-    fixed = [bool(flag) for flag in (fixed or [False] * size)]
-    steps = np.asarray(errors, dtype=np.float64) if errors is not None else np.full(size, 0.1)
-    steps = np.where(steps > 0, steps, 0.1)
-    free = [index for index in range(size) if not fixed[index]]
-    calls = 0
+    plan = _plan(start, errors, limits, fixed)
+    counted = _Counter(fcn)
+    value = counted(plan.values)
+    values, value, edm = _descended(counted, plan, value)
+    covariance = _covariance(counted, values, plan, up)
+    errors_found = np.sqrt(np.abs(np.diag(covariance)))
+    valid = bool(not plan.free or edm < 1e-6)
+    return FumiliResult(values, errors_found, covariance, value, counted.calls, valid, float(edm))
 
-    def counted(where: np.ndarray[Any, Any]) -> float:
-        nonlocal calls
-        calls += 1
-        return float(fcn(where))
 
-    value = counted(values)
-    edm = np.inf
+def _descended(counted: _Counter, plan: _Plan, value: float) -> tuple[Any, float, float]:
+    """The Newton passes: each one a damped step, stopping when the gradient is gone."""
+    values, edm = plan.values, np.inf
     for _ in range(MAX_STEPS):
-        if not free:
+        if not plan.free:
             break
-        step = float(np.max(steps[free])) * 1e-3 + 1e-8
-        gradient = _gradient(counted, values, step)[free]
+        step = plan.derivative_step()
+        gradient = _gradient(counted, values, step)[plan.free]
         if float(np.max(np.abs(gradient))) < GRADIENT_EPS:
             edm = 0.0
             break
-        hessian = _hessian(counted, values, step)[np.ix_(free, free)]
-        moved, moved_value, edm = _stepped(counted, values, value, gradient, hessian, free, limits)
+        hessian = _hessian(counted, values, step)[np.ix_(plan.free, plan.free)]
+        moved, moved_value, edm = _stepped(counted, values, value, gradient, hessian,
+                                           plan.free, plan.limits)  # fmt: skip
         if moved is None:
             break
         values, value = moved, moved_value
         if edm < 1e-12:
             break
-    covariance = np.zeros((size, size))
-    if free:
-        step = float(np.max(steps[free])) * 1e-3 + 1e-8
-        hessian = _hessian(counted, values, step)[np.ix_(free, free)]
-        inverse = _inverted(hessian)
-        covariance[np.ix_(free, free)] = 2.0 * up * inverse
-    errors_found = np.sqrt(np.abs(np.diag(covariance)))
-    valid = bool(len(free) == 0 or edm < 1e-6)
-    return FumiliResult(values, errors_found, covariance, value, calls, valid, float(edm))
+    return values, value, edm
 
 
-def _inverted(matrix: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-    """``matrix`` inverted, or its pseudo-inverse when it is singular."""
-    try:
-        return np.linalg.inv(matrix)
-    except np.linalg.LinAlgError:
-        return np.linalg.pinv(matrix)
+def _covariance(counted: _Counter, values: np.ndarray[Any, Any], plan: _Plan,
+                up: float) -> np.ndarray[Any, Any]:  # fmt: skip
+    """``2 * up * H^-1`` over the free parameters, zero where a parameter is held."""
+    covariance = np.zeros((plan.size, plan.size))
+    if plan.free:
+        hessian = _hessian(counted, values, plan.derivative_step())[np.ix_(plan.free, plan.free)]
+        covariance[np.ix_(plan.free, plan.free)] = 2.0 * up * _inverted(hessian)
+    return covariance
 
 
 def _stepped(counted: Any, values: np.ndarray[Any, Any], value: float,
