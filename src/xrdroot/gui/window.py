@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..canvas.virtualx import set_virtual_x, virtual_x
 from ..errors import UnsupportedFeatureError
 
 __all__ = ["CanvasWindow", "qt_modules"]
@@ -70,6 +71,8 @@ class CanvasWindow:
         self._build_menu()
         self.visible = False
         self.refresh()
+        self._previous = virtual_x().GetName()
+        set_virtual_x("qt")
 
     # -- the menu a session's clicks map to ------------------------------------
 
@@ -129,3 +132,4 @@ class CanvasWindow:
         """Close the window; the picture it holds is still on disk if it was saved."""
         self._window.close()
         self.visible = False
+        set_virtual_x(self._previous)

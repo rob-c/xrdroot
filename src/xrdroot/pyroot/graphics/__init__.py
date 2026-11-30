@@ -25,6 +25,7 @@ from .curly import TCurlyArc, TCurlyLine
 from .decorations import TFrame
 from .gradients import TColorGradient, TLinearGradient, TRadialGradient
 from .graphtime import TGraphTime
+from .guinames import TFitPanel, TRootBrowser, TRootCanvas
 from .legend import TLegend, TLegendEntry
 from .multierrors import TGraphMultiErrors
 from .output import close_books
@@ -52,6 +53,8 @@ from .virtualx import TVirtualX, gVirtualX
 __all__ = [
     "TVirtualX",
     "gVirtualX",
+    # the windows ROOT opens, recorded rather than drawn
+    "TRootCanvas", "TRootBrowser", "TFitPanel",
     # pads
     "TCanvas", "TPad", "gPad", "TFrame",
     # styles and colours
