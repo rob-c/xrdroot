@@ -482,6 +482,11 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
     sliced, set or serialized.
     """
 
+    #: ROOT's ``TProfile2Poly`` bin-layout constants, as the oracle's own values give them.
+    kAutoBinPTwo = 1048576
+    kDifferentBinLimits = 2
+    kDifferentNumberOfBins = 8
+
     #: The bins ``TH2Poly`` lays along each axis of its range.
     GRID = 100
 
@@ -489,6 +494,8 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
         #: Each bin's sum of weights, of weighted values, of weighted squared values and
         #: of squared weights - ROOT's ``fSumw, fSumvw, fSumwv2, fSumw2``.
         self._sums: dict[int, list[float]] = {}
+        #: The slice content of each bin, as ``SetSliceContent`` was told it.
+        self._slice_contents: dict[int, float] = {}
         self._error_mode = 0
         super().__init__(name, title, *ranges)
 
@@ -522,6 +529,18 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
             sums[8] += w * value
             sums[9] += w * value * value
         return found
+
+    def SetSliceContent(self, binnr: int, value: float) -> None:
+        """``SetSliceContent``: the slice histogram's content for one bin, kept as ROOT keeps it.
+
+        ROOT stores one slice histogram per bin; the content is what a caller reads back, so it
+        is what is stored here.
+        """
+        self._slice_contents[int(binnr)] = float(value)
+
+    def GetSliceContent(self, binnr: int) -> float:
+        """The slice content set for one bin, 0 when nothing was set."""
+        return self._slice_contents.get(int(binnr), 0.0)
 
     def _filled(self, number: int, value: float, weight: float) -> None:
         """One fill of one bin's - or one region's - sums, and the mean it now holds."""
