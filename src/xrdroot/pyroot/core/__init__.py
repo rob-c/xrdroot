@@ -44,6 +44,8 @@ FAMILIES = (
     "complexes",
     "timing",
     "system",
+    "structs",
+    "guirecords",
     "systemsession",
     "tpython",
     "metautils",
