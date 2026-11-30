@@ -143,10 +143,12 @@ def _bars_of(low: Any, high: Any, caps: bool, look: Look) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _points(layer: Points, frame: Frame) -> list[Any]:
+def _points(layer: Points, frame: Frame, gl: bool = False) -> list[Any]:
+    """The points, as plotly's own ``Scattergl`` when ``gl``: the trace a million of them need."""
     look = layer.look
+    scatter = _go().Scattergl if gl else _go().Scatter
     return [
-        _go().Scatter(
+        scatter(
             x=layer.x, y=layer.y, mode="markers", marker=_marker(look),
             error_x=_bars_of(layer.xlow, layer.xhigh, layer.caps, look),
             error_y=_bars_of(layer.ylow, layer.yhigh, layer.caps, look),
@@ -357,16 +359,31 @@ def _target(target: Any, last: Any, same: bool) -> tuple[Any, int | None]:
 
 
 def render(picture: Picture, target: Any = None, last: Any = None) -> Any:
-    """``picture``'s traces added to a figure, which comes back."""
+    """``picture``'s traces added to a figure, which comes back.
+
+    ``webgl=True`` among the style draws points as plotly's own WebGL trace,
+    ``Scattergl``, which keeps a million-point graph live. Plotly 7 has no
+    WebGL heatmap - ``Heatmapgl`` is gone - so a grid, and anything else with
+    no trace of plotly's own, keeps its ordinary trace.
+    """
     figure, row = _target(target, last, picture.same)
     where = {} if row is None else {"row": row, "col": 1}
+    native = {name: value for name, value in picture.native.items() if name != "webgl"}
+    gl = bool(picture.native.get("webgl"))
     for index, layer in enumerate(picture.layers):
-        for trace in TRACES[type(layer)](layer, picture.frame):
+        for trace in _traces(layer, picture.frame, gl):
             if index == 0:
-                trace.update(picture.native)
+                trace.update(native)
             figure.add_trace(trace, **where)
     _framed(figure, picture, row)
     return figure
+
+
+def _traces(layer: Any, frame: Frame, gl: bool) -> list[Any]:
+    """The layer's traces, as plotly's own WebGL trace when one exists for its kind."""
+    if gl and isinstance(layer, Points):
+        return _points(layer, frame, gl=True)
+    return TRACES[type(layer)](layer, frame)
 
 
 def panels(frame: Frame | None = None) -> tuple[Any, Any, Any]:

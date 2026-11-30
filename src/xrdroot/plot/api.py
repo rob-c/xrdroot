@@ -49,8 +49,9 @@ def plot(
     (``"bird"``, ROOT's default, or ``"viridis"``, or a colour map the
     backend knows), ``levels`` is how many contours, ``labels`` names the
     things in a stack or multigraph, and ``style`` is ``"ROOT"`` or one of
-    mplhep's. Anything else is the backend's own, handed to its call for
-    the first layer as it is.
+    mplhep's. ``webgl`` draws points as plotly's ``Scattergl``, the trace a
+    million-point graph needs. Anything else is the backend's own, handed to
+    its call for the first layer as it is.
     """
     hep = style.pop("style", None)
     picture = build.picture(obj, option, style)
