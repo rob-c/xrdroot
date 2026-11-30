@@ -213,3 +213,4 @@ licence notice is `cint/LICENSE.root` and the licence itself
 | `visualisation/graphs/gr001_simple.C` | arrays filled in a loop, `sin`, `std::ifstream` read with `>>` |
 | `visualisation/graphs/data_basic.txt` | the numbers `gr001_simple.C` reads |
 | `visualisation/geom/rootgeom.C` | a `TGeo` geometry of boxes, tube segments and a `TGeoArb8`, placed by translations, GEANT3 rotations and `TGeoCombiTrans`, drawn - run against the real `xrdroot.pyroot`, whose picture of it is held to ROOT's `tgeo-rootgeom-6.40.png` |
+|  | ROOT 6.40.04's own  of a 10x10 histogram of  at 700x500: the three-dimensional floor  holds xrdroot to (SSIM 0.815 measured, pixel equality not yet) |
