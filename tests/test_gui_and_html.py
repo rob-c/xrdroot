@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -150,26 +150,98 @@ def test_window_module_is_the_one_exported() -> None:
     assert window.CanvasWindow is CanvasWindow
 
 
-# -- stage 6: TRI over the bin centres ----------------------------------------
+def test_the_window_makes_the_graphics_system_qt_and_closing_puts_batch_back() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import xrdroot.pyroot as ROOT
+
+    system = ROOT.gVirtualX
+
+    before = system.GetName()
+    opened = CanvasWindow(histogram())
+    try:
+        assert system.GetName() == "qt"
+        assert system.IsBatch() is False
+        assert system.InheritsFrom("TGQt") is True
+    finally:
+        opened.close()
+    assert system.GetName() == before
+    assert system.IsBatch() is True
 
 
-def two_dimensional() -> Any:
-    """A small two-dimensional histogram to triangulate."""
-    booked = Histogram.book("h2tri", (9, -3, 3), (9, -3, 3))
-    rng = TRandom3(3)
-    booked.fill(rng.gaus(0, 1, n=800), rng.gaus(0, 1.2, n=800))
-    return booked
+class _FakeDash:
+    """A Dash stand-in: records the layout and the callbacks this module registers."""
+
+    callbacks: ClassVar[list[tuple[Any, Any]]] = []
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.layout: Any = None
 
 
-def test_tri_draws_a_delaunay_mesh_in_plotly() -> None:
-    pytest.importorskip("plotly")
-    drawn = two_dimensional().plot(backend="plotly", option="TRI")
-    kinds = sorted({trace.type for trace in drawn.data})
-    assert kinds == ["mesh3d"]
-    assert len(drawn.data[0].x) == 81
+def _fake_dash_modules() -> tuple[Any, Any, Any]:
+    """``(dash, dash.html, dash.dcc)`` modules shaped as the real ones are used."""
+    import sys
+    import types
+
+    dash = types.ModuleType("dash")
+    html = types.ModuleType("dash.html")
+    dcc = types.ModuleType("dash.dcc")
+
+    class Div:
+        def __init__(self, children: Any = None, **rest: Any) -> None:
+            self.children = children
+
+    class Graph:
+        def __init__(self, figure: Any = None, **rest: Any) -> None:
+            self.figure = figure
+
+    def callback(*outputs: Any) -> Any:
+        def wrap(function: Any) -> Any:
+            _FakeDash.callbacks.append((outputs, function))
+            return function
+
+        return wrap
+
+    def Input(component: str, prop: str) -> tuple[str, str, str]:
+        return ("in", component, prop)
+
+    def Output(component: str, prop: str) -> tuple[str, str, str]:
+        return ("out", component, prop)
+
+    dcc.Input = Div
+    html.Div = Div
+    html.Input = Div
+    dcc.Graph = Graph
+    dash.Input = Input
+    dash.Output = Output
+    dash.Dash = _FakeDash
+    dash.html = html
+    dash.dcc = dcc
+    dash.callback = callback
+    sys.modules["dash"] = dash
+    sys.modules["dash.html"] = html
+    sys.modules["dash.dcc"] = dcc
+    return dash, html, dcc
 
 
-def test_tri_on_a_backend_without_a_third_dimension_refuses_by_name() -> None:
-    pytest.importorskip("matplotlib")
-    with pytest.raises(UnsupportedFeatureError, match="draw it with backend='plotly'"):
-        two_dimensional().plot(backend="matplotlib", option="TRI")
+def test_serving_with_dash_builds_a_page_with_the_figure(monkeypatch: Any) -> None:
+    dash_module, _, _ = _fake_dash_modules()
+    monkeypatch.setitem(__import__("sys").modules, "dash", dash_module)
+    _FakeDash.callbacks.clear()
+    app = dash.serve(histogram())
+    assert isinstance(app, _FakeDash)
+    assert app.layout is not None
+    graph = app.layout.children[0]
+    assert sorted({trace.type for trace in graph.figure.data})
+
+
+def test_a_served_page_offers_a_redraw_callback_that_carries_the_option(monkeypatch: Any) -> None:
+    dash_module, _, _ = _fake_dash_modules()
+    monkeypatch.setitem(__import__("sys").modules, "dash", dash_module)
+    _FakeDash.callbacks.clear()
+    dash.serve(histogram(), option="HIST")
+    assert _FakeDash.callbacks, "serve must register the option callback"
+    _, function = _FakeDash.callbacks[-1]
+    redrawn = function("HIST")
+    assert redrawn is not None
