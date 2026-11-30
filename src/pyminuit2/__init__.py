@@ -70,8 +70,8 @@ class MinuitParameter:
         return self.fixed
 
     def IsConst(self) -> bool:
-        """``IsConst()``: whether it has no error at all, which none here has."""
-        return False
+        """``IsConst()``: whether it was added with no error at all, which holds it at its value."""
+        return self.error <= 0.0
 
     def IsLimited(self) -> bool:
         """``IsLimited()``: whether it has bounds."""
@@ -79,6 +79,21 @@ class MinuitParameter:
 
     #: ``iminuit``'s binding reads these as *attributes*, not calls - the C++ getter's name
     #: without its parentheses - so they are properties here and the methods follow below.
+    @property
+    def is_fixed(self) -> bool:
+        """``IsFixed()`` as the binding exposes it: an attribute, not a call."""
+        return self.fixed
+
+    @property
+    def is_const(self) -> bool:
+        """``IsConst()`` as the binding exposes it."""
+        return self.IsConst()
+
+    @property
+    def has_limits(self) -> bool:
+        """``HasLimits()`` as the binding exposes it: either bound is set."""
+        return self.IsLimited()
+
     @property
     def has_lower_limit(self) -> bool:
         """``HasLowerLimit()``: whether a lower bound was given."""
@@ -226,7 +241,8 @@ class MnUserParameters:
 
     def free(self) -> list[MinuitParameter]:
         """The parameters a minimiser may move - Minuit's ``VariableParameters``."""
-        return [parameter for parameter in self._parameters if not parameter.fixed]
+        return [parameter for parameter in self._parameters
+                if not parameter.fixed and not parameter.IsConst()]
 
     def values(self) -> list[float]:
         """The free parameters' values, in number order."""

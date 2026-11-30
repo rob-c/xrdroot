@@ -344,6 +344,7 @@ class MnMinos:
             is_valid=True,
             lower_valid=True,
             upper_valid=True,
+            nfcn=int(getattr(self._fcn, "_nfcn", 0)),
         )
 
 
@@ -396,8 +397,9 @@ class _Trafo:
 
     @property
     def variable_parameters(self) -> int:
-        """How many parameters the minimiser moves."""
-        return sum(1 for entry in self._state._parameters.Params() if not entry.fixed)
+        """How many parameters the minimiser moves: neither fixed nor a constant."""
+        return sum(1 for entry in self._state._parameters.Params()
+                   if not entry.fixed and not entry.IsConst())  # fmt: skip
 
 
 class _CovarianceView:

@@ -204,7 +204,9 @@ class MnUserParameters:
             high: Any = None) -> bool:  # fmt: skip
         """``Add(name, value[, error[, low, high]])``: a parameter; with no error, a constant."""
         if error is None:
-            self._state.add(str(name), float(value))
+            # ROOT's MnUserParameters::Add(name, value) makes a *constant*: a parameter with no
+            # error, which IsConst() reports and a minimiser never moves.
+            self._state.add(str(name), float(value), 0.0)
         elif low is None:
             self._state.add(str(name), float(value), float(error))
         else:
