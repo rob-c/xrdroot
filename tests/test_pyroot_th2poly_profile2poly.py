@@ -18,3 +18,16 @@ def test_the_bin_layout_constants_are_the_values_root_reports():
     assert R.TProfile2Poly.kAutoBinPTwo == 1048576
     assert R.TProfile2Poly.kDifferentBinLimits == 2
     assert R.TProfile2Poly.kDifferentNumberOfBins == 8
+
+
+def test_a_point_inside_a_bins_polygon_is_inside_that_bin_only():
+    """``IsInsideBin`` is ROOT's crossing count over the contour ``AddBin`` stored."""
+    import xrdroot.pyroot as R
+
+    graph = R.TGraph(4, [0.0, 5.0, 5.0, 0.0], [0.0, 0.0, 5.0, 5.0])
+    profile = R.TProfile2Poly("p", "t", 0.0, 10.0, 0.0, 10.0)
+    assert profile.AddBin(graph) == 1
+    assert profile.IsInsideBin(1, 2.0, 2.0)
+    assert not profile.IsInsideBin(1, 7.0, 7.0)
+    assert not profile.IsInsideBin(0, 2.0, 2.0)
+    assert not profile.IsInsideBin(9, 2.0, 2.0)

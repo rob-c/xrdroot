@@ -530,6 +530,21 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
             sums[9] += w * value * value
         return found
 
+    def IsInsideBin(self, binnr: int, x: float, y: float) -> bool:
+        """``TH2Poly::IsInsideBin``: whether ``(x, y)`` lies inside the polygon of bin ``binnr``.
+
+        A bin holds one or more contours - ROOT's ``fPoly`` is a list of them - so a point is in
+        the bin when it is inside any of them, tested by the crossing count ROOT uses. Bin numbers
+        are ROOT's: 1 for the first, 0 and negatives for the regions outside the axes.
+        """
+        polygons = self._xrd_bins.polygons
+        if binnr < 1 or binnr > len(polygons):
+            return False
+        for xs, ys in polygons[binnr - 1]:
+            if _crosses((xs, ys), x, y):
+                return True
+        return False
+
     def SetSliceContent(self, binnr: int, value: float) -> None:
         """``SetSliceContent``: the slice histogram's content for one bin, kept as ROOT keeps it.
 
@@ -706,3 +721,15 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
             "A TProfile2Poly cannot be written as UHI's histogram: its bins are polygons, "
             "which UHI's serialization has no axis for."
         )
+
+def _crosses(contour: Any, x: float, y: float) -> bool:
+    """Whether ``(x, y)`` is inside one polygon contour, by the crossing count ROOT uses."""
+    xs, ys = contour
+    inside = False
+    count = len(xs)
+    for index in range(count):
+        x0, y0 = float(xs[index]), float(ys[index])
+        x1, y1 = float(xs[(index + 1) % count]), float(ys[(index + 1) % count])
+        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
+            inside = not inside
+    return inside
