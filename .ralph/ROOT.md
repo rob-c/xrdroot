@@ -8410,3 +8410,7 @@ The wiring commit, landed whole. `src/pyminuit2/migrad.py` ports the entire `Var
 **Measured**: seven-file suite 123/124 (the fraction fixture's integral the one red); whole suite 231 → 216 failed (16 fixed, none deterministically broken); part-1 coverage 1955 → 1892 missed; ruff/mypy/maintainability/components clean. Five docs pages. `W0-302` (the fraction valley) and `W0-303` (a parallel-only distrdf interaction) opened.
 
 The acceptance the task set — NFcn 74 AND both pol1 AND Ifit AND the fraction fitter together — is 4 of 5; the fraction fixture's degenerate valley is the remaining path divergence, queued as `W0-302` with the method that closed pol1.
+
+### Round 193's CI verdict
+
+CI run 46510368988 at `284d7f12`: red on every platform with one identical test set - `test_minuit_contour_engine` ×3 (`'_Flags' object has no attribute '_src'`, the contour path's old `fmin` shape), `test_fit_unbinned` ×2, `test_weighted_likelihood` (the free-only-to-full covariance embedding), `test_without_iminuit`, `test_fraction_fit_engine`. **Every one of them is in both the base's and this round's local failure lists** - the pyminuit flip's itemised whole-suite reds, present at `bc6926a4` and at the other session's `cb02e9dd`, and the two CI runs before this push were red with them too. No failure of this round's making. The contour `_src` AttributeError and the weighted-likelihood IndexError are the next round's cheap fit-path work; the fraction-fixture valley is `W0-302`.
