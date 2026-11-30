@@ -7,6 +7,8 @@ a macro wrote rather than flattening it.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .tree import Node
 
 __all__ = ["available", "render"]
@@ -35,11 +37,25 @@ def _style(node: Node) -> str:
     return STYLE["frame"]
 
 
+def _pad_image(canvas: Any) -> str:
+    """The pad drawn by its own renderer, as a ``data:`` URL the page carries inside it."""
+    import base64
+    import os
+    import tempfile
+
+    path = os.path.join(tempfile.mkdtemp(), "pad.png")
+    canvas.SaveAs(path)
+    with open(path, "rb") as handle:
+        encoded = base64.b64encode(handle.read()).decode()
+    return f'<img alt="pad" src="data:image/png;base64,{encoded}">'
+
+
 def _panels(node: Node, depth: int = 0) -> str:
     """The nested HTML for one node and everything inside it."""
     size = f"width:{node.width}px;height:{node.height}px;" if node.width else ""
     caption = node.text or node.kind
-    inner = "".join(_panels(child, depth + 1) for child in node.children)
+    inner = _pad_image(node.canvas) if node.canvas is not None else ""
+    inner += "".join(_panels(child, depth + 1) for child in node.children)
     return (f'<div class="w" data-kind="{node.kind}" style="{_style(node)}{size}">'
             f'<span class="c">{caption}</span>{inner}</div>')
 

@@ -193,3 +193,17 @@ def test_an_unknown_colour_index_falls_back_to_black():
 
     element = type("Fake", (), {"_color": 99})()
     assert three_d._colour(element) == "black"
+
+
+def test_the_html_backend_embeds_the_pad_so_the_page_carries_its_own_picture(tmp_path):
+    if not html.available():
+        pytest.skip("plotly is not installed")
+    canvas = R.TCanvas("c", "c", 160, 120)
+    histogram = R.TH1F("h", "h", 4, 0.0, 4.0)
+    histogram.Fill(2)
+    histogram.Draw()
+    frame = R.TGMainFrame()
+    frame.SetCanvas(canvas)
+    gui.render(frame, str(tmp_path / "page.html"), "html")
+    document = (tmp_path / "page.html").read_text(encoding="utf-8")
+    assert "data:image/png;base64," in document
