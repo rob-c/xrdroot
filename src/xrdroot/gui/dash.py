@@ -44,7 +44,7 @@ def serve(obj: Any, port: int = 8050, option: str = "", **style: Any) -> Any:
             "xrdroot.plot.write_html(obj, 'plot.html') writes the same figure."
         ) from None
     app = Dash(__name__)
-    app.layout = html.Div([dash_core.Graph(figure=_figure(obj, option, style))])  # type: ignore[attr-defined]
+    app.layout = html.Div([dash_core.Graph(figure=_figure(obj, option, style))])
     return app
 
 

@@ -192,6 +192,12 @@ strict = true
 packages = ["xrdroot"]
 mypy_path = "src"
 
+# The Qt window and the Dash adapter ship no stubs; both are imported inside the
+# function that opens a window or serves a page, behind a refusal naming the extra.
+[[tool.mypy.overrides]]
+module = ["dash", "dash.*", "PySide6", "PySide6.*"]
+ignore_missing_imports = true
+
 # The optional accelerators ship no stubs. They are reached through narrow,
 # guarded imports, so untyped is the honest description of them rather than a
 # hole in our own checking.
