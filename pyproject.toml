@@ -57,8 +57,9 @@ hep = ["mplhep>=0.3"]
 lz4 = ["lz4>=4", "xxhash>=3"]
 zstd = ["zstandard>=0.21"]
 # Minuit, for the fits that are not linear in their parameters: TH1::Fit's
-# MIGRAD, HESSE and MINOS, through the Minuit2 C++ iminuit wraps.
-fit = ["iminuit>=2.20"]
+# MIGRAD, HESSE and MINOS. The engine is xrdroot's own pyminuit - a pure-Python
+# Minuit2 pinned to ROOT 6.40's numbers - so the extra installs nothing.
+fit = []
 # A geometry as a 3-D scene: pyvista renders it off-screen (hidden surfaces hidden),
 # plotly as a figure to turn round. A pad's picture of one needs neither.
 geom = ["pyvista>=0.43", "plotly>=5.11"]
@@ -98,7 +99,6 @@ dev = [
   # the pure-Python ones are tested directly beside them.
   "lz4>=4",
   "xxhash>=3",
-  "iminuit>=2.20",
   # Every backend a picture is drawn with, so each is drawn with for real.
   "matplotlib>=3.5",
   "plotly>=5.11",
@@ -197,13 +197,6 @@ mypy_path = "src"
 # hole in our own checking.
 [[tool.mypy.overrides]]
 module = ["lz4.*", "zstandard.*", "tensorflow.*", "skimage", "skimage.*"]
-ignore_missing_imports = true
-
-# iminuit ships no py.typed marker. It is imported in one place, behind a
-# refusal naming the extra that installs it, and everything it hands back is
-# turned into NumPy arrays and floats there.
-[[tool.mypy.overrides]]
-module = ["iminuit", "iminuit.*"]
 ignore_missing_imports = true
 
 # numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles.
@@ -326,7 +319,7 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
-optional = ["iminuit", "pyminuit", "pyminuit2", "iminuit2", "pyfumili", "ifumili", "scipy", "hist"]
+optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -366,13 +359,13 @@ optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL"]
 modules = ["xrdroot.roofit"]
 depends = ["core", "hist", "cppstd", "io"]
 hard = ["numpy"]
-optional = ["scipy", "iminuit"]
+optional = ["scipy", "pyminuit"]
 
 [tool.xrdroot.components.ownership.roostats]
 modules = ["xrdroot.roostats"]
 depends = ["core", "hist", "roofit"]
 hard = ["numpy"]
-optional = ["scipy", "iminuit"]
+optional = ["scipy", "pyminuit"]
 
 [tool.xrdroot.components.ownership.histfactory]
 modules = ["xrdroot.histfactory"]
@@ -395,7 +388,7 @@ hard = ["numpy"]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
 hard = ["numpy"]
-optional = ["matplotlib", "scipy", "iminuit", "PIL", "skimage", "numba", "dask", "distributed"]
+optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]
@@ -542,7 +535,7 @@ reason = "The three supported concrete estimators all select sklearn.ensemble."
 caller = "xrdroot.fit.backends"
 scope = "_first"
 statement = "importlib.import_module(name)"
-targets = ["pyminuit", "pyminuit2", "iminuit2", "pyfumili", "ifumili"]
+targets = ["pyminuit", "pyminuit2", "pyfumili"]
 reason = "A fitting family is an optional pure-Python package, resolved by name when a fit first asks for it."
 
 # Focused pure tests deliberately exclude the integration fixture tree.

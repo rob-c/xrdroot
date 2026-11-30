@@ -126,7 +126,7 @@ def test_a_template_weighted_bin_by_bin_is_the_weight_that_enters_the_likelihood
 
 def test_minuit2s_warnings_are_written_as_root_words_them(capsys):
     """ROOT's tests read ``Warning in <Minuit2>: ...`` off standard error."""
-    from iminuit._core import MnPrint
+    from pyminuit.core import MnPrint
 
     with minuit_messages():
         assert MnPrint.global_level >= 1
