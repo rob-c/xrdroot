@@ -24,6 +24,8 @@ FAMILIES = (
     "cformat",
     "messages",
     "minuit",
+    "fumili",
+    "fitters_extra",
     "objects",
     "reflection",
     "classedit",
@@ -100,6 +102,14 @@ from . import maths as Math  # noqa: E402
 #: declares ``ROOT::Math``, so this is an addition for our own code and for callers who use it.
 Maths = Math
 from . import fitresult as _fitresult  # noqa: E402
+from .fitters_extra import (  # noqa: E402
+    TBinomialEfficiencyFitter,
+    TFitEditor,
+    TFitPanel,
+    TFractionFitFCN,
+    TMultiDimFit,
+)
+from .fumili import TFumili, TFumiliMinimizer  # noqa: E402
 from . import tmaths as TMath  # noqa: E402
 from .mathstools import Fit  # noqa: E402
 

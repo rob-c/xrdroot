@@ -1,268 +1,174 @@
-"""``pyfumili``: Fumili - Minuit's quadratic-method minimiser - in pure Python.
+"""Fumili: ROOT's Gauss-Newton fitter for a chi-square, in pure Python.
 
-Fumili minimises a sum of squares by **linearising the model once per iteration** and
-taking the exact minimum of the resulting quadratic. For residuals ``r_i(a) = (f_i(a) -
-y_i) / sigma_i`` the chi-square is ``sum r_i^2``, the gradient is ``2 J'r`` and the
-Hessian is ``2 J'J`` (the *Gauss-Newton* form, which drops the second derivative of the
-model), so one step solves
+ROOT's ``TFumili`` minimises a sum of squares by treating the function as a quadratic
+near its minimum - one Newton step on a numerically measured Hessian, damped so a
+step that does not descend is shortened rather than taken. That is the whole
+algorithm here, and it is deliberately not MIGRAD's variable metric: a chi-square
+close to its minimum is a quadratic, so the Newton step lands on the answer in
+two or three passes where a metric-based descent crawls.
 
-    (J'J) da = -J'r
-
-and the covariance at the minimum is ``(J'J)^-1`` in ``up`` units. That is Fumili: no line
-search and no metric to update, which is why it is the fastest of Minuit's methods on a
-chi-square and the one ROOT's ``TFumili`` and Minuit2's ``FumiliMinimizer`` are.
-
-What is here is that method, plus the ``TFumili``-shaped class whose ``SetFCN``/``SetPar``/
-``Eval``/``GetMinimum``/``GetErrors`` names a ROOT macro calls. The numbers are checked
-against the closed-form least-squares answer and against :mod:`pyminuit2`'s MIGRAD, which
-is itself pinned against ROOT's compiled Minuit2.
+No compiled extension is involved, and nothing in this module knows about ROOT:
+it takes a callable of the parameters and returns plain numbers, which is what
+``xrdroot.pyroot.core.fumili`` wraps in ROOT's names.
 """
 
 from __future__ import annotations
 
-import math
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Callable
 
-__all__ = ["Fumili", "TFumili", "Fit", "JACOBIAN_STEP"]
+import numpy as np
 
-#: The relative step a residual's derivative is taken at, per parameter.
-JACOBIAN_STEP = 1e-6
+__all__ = ["FumiliResult", "minimize"]
+
+#: How many Newton passes to take before giving up.
+MAX_STEPS = 200
+#: The largest damping the step-shortening loop starts a pass with.
+MAX_DAMPING = 1e8
+#: A gradient below this, on a parameter scale of one, is a minimum.
+GRADIENT_EPS = 1e-10
 
 
 @dataclass
-class Fit:
-    """What Fumili found: the parameters, the errors, the covariance and the chi-square."""
+class FumiliResult:
+    """What a Fumili fit found: the parameters, their errors, and the function's value."""
 
-    values: list[float] = field(default_factory=list)
-    errors: list[float] = field(default_factory=list)
-    covariance: list[list[float]] = field(default_factory=list)
-    fval: float = 0.0
-    nfev: int = 0
-    is_valid: bool = False
-
-
-def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
-    """The inverse by Gauss-Jordan elimination with partial pivoting, or nothing if singular."""
-    size = len(matrix)
-    work = [list(row) + [1.0 if at == column else 0.0 for column in range(size)]
-            for at, row in enumerate(matrix)]  # fmt: skip
-    for pivot in range(size):
-        if not _pivotal(work, pivot):
-            return None
-        _reduced(work, pivot)
-    return [row[size:] for row in work]
+    values: np.ndarray[Any, Any]
+    errors: np.ndarray[Any, Any]
+    covariance: np.ndarray[Any, Any]
+    fval: float
+    nfev: int
+    valid: bool
+    edm: float
 
 
-def _pivotal(work: list[list[float]], pivot: int) -> bool:
-    """Put the largest entry of ``pivot``'s column on the diagonal, and say whether it is usable."""
-    size = len(work)
-    chosen = max(range(pivot, size), key=lambda row: abs(work[row][pivot]))
-    if abs(work[chosen][pivot]) < 1e-300:
-        return False
-    work[pivot], work[chosen] = work[chosen], work[pivot]
-    return True
+def _gradient(fcn: Callable[[np.ndarray[Any, Any]], float], values: np.ndarray[Any, Any],
+              step: float) -> np.ndarray[Any, Any]:  # fmt: skip
+    """Central differences of the function, one parameter at a time."""
+    made = np.zeros(len(values))
+    for index in range(len(values)):
+        forward, backward = values.copy(), values.copy()
+        forward[index] += step
+        backward[index] -= step
+        made[index] = (fcn(forward) - fcn(backward)) / (2 * step)
+    return made
 
 
-def _reduced(work: list[list[float]], pivot: int) -> None:
-    """Scale ``pivot``'s row to one there, then clear that column out of every other row."""
-    leading = work[pivot][pivot]
-    work[pivot] = [entry / leading for entry in work[pivot]]
-    for row in range(len(work)):
-        if row == pivot:
-            continue
-        factor = work[row][pivot]
-        if factor:
-            work[row] = [entry - factor * other
-                         for entry, other in zip(work[row], work[pivot], strict=True)]
+def _hessian(fcn: Callable[[np.ndarray[Any, Any]], float], values: np.ndarray[Any, Any],
+             step: float) -> np.ndarray[Any, Any]:  # fmt: skip
+    """Central differences of the gradient: the quadratic the Newton step is taken on."""
+    size = len(values)
+    made = np.zeros((size, size))
+    centre = fcn(values)
+    for row in range(size):
+        forward, backward = values.copy(), values.copy()
+        forward[row] += step
+        backward[row] -= step
+        made[row][row] = (fcn(forward) - 2.0 * centre + fcn(backward)) / (step * step)
+        for column in range(row + 1, size):
+            corners = []
+            for first, second in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                moved = values.copy()
+                moved[row] += first * step
+                moved[column] += second * step
+                corners.append(fcn(moved))
+            value = (corners[0] - corners[1] - corners[2] + corners[3]) / (4 * step * step)
+            made[row][column] = made[column][row] = value
+    return made
 
 
-def _solved(matrix: list[list[float]], vector: list[float]) -> list[float] | None:
-    """``matrix x = vector`` by the same elimination, or nothing if there is no answer."""
-    inverse = _inverse(matrix)
-    if inverse is None:
-        return None
-    return [sum(row[column] * vector[column] for column in range(len(vector)))
-            for row in inverse]
+def _inside(values: np.ndarray[Any, Any], limits: Any) -> np.ndarray[Any, Any]:
+    """``values`` with every one of them kept inside its ``(low, high)``."""
+    made = values.copy()
+    for index, pair in enumerate(limits):
+        low, high = pair if pair is not None else (-np.inf, np.inf)
+        made[index] = max(low, min(high, made[index]))
+    return made
 
 
-class Fumili:
-    """``Fumili(residuals, values)``: the quadratic method on a sum of squares.
+def minimize(
+    fcn: Callable[[Any], float],
+    start: Any,
+    *,
+    errors: Any = None,
+    limits: Any = None,
+    fixed: Any = None,
+    up: float = 1.0,
+) -> FumiliResult:
+    """Fumili's fit: Newton steps on the measured Hessian, damped until the function descends.
 
-    ``residuals(values)`` answers one number per measurement - already divided by its
-    sigma, so the chi-square is their sum of squares - and ``migrad()`` takes Newton steps
-    on the linearised model until the chi-square stops falling. ``errors``/``covariance``
-    are the inverse of ``J'J`` at the minimum, in ``up`` units (1 for a chi-square).
+    ``up`` is the rise that counts as one standard deviation - one for a chi-square,
+    a half for a likelihood - and the covariance it returns is ``2 * up * H^-1``.
+    A fixed parameter keeps its value and gets a zero row and column, as ROOT's
+    fitters leave it.
     """
+    values = np.asarray(start, dtype=np.float64).copy()
+    size = len(values)
+    limits = list(limits or [None] * size)
+    fixed = [bool(flag) for flag in (fixed or [False] * size)]
+    steps = np.asarray(errors, dtype=np.float64) if errors is not None else np.full(size, 0.1)
+    steps = np.where(steps > 0, steps, 0.1)
+    free = [index for index in range(size) if not fixed[index]]
+    calls = 0
 
-    def __init__(self, residuals: Any, values: Any = (), errors: Any = None,
-                 up: float = 1.0) -> None:  # fmt: skip
-        self._residuals = residuals
-        self._values = [float(each) for each in values]
-        self._errors = [float(each) for each in errors] if errors is not None else [
-            0.1 for _ in self._values]
-        self._up = float(up)
-        self._fit = Fit(values=list(self._values), errors=list(self._errors))
-        self._calls = 0
+    def counted(where: np.ndarray[Any, Any]) -> float:
+        nonlocal calls
+        calls += 1
+        return float(fcn(where))
 
-    # -- the method -----------------------------------------------------------------
-
-    def _chi2(self, values: list[float]) -> float:
-        self._calls += 1
-        return sum(each * each for each in self._residuals(values))
-
-    def _jacobian(self, values: list[float]) -> list[list[float]]:
-        """``dr_i/da_j``: one column per parameter, by a relative central difference."""
-        made = []
-        for index in range(len(values)):
-            shift = JACOBIAN_STEP * max(1.0, abs(values[index]))
-            forward, backward = list(values), list(values)
-            forward[index] += shift
-            backward[index] -= shift
-            left, right = list(self._residuals(forward)), list(self._residuals(backward))
-            self._calls += 2
-            made.append([(one - two) / (2.0 * shift)
-                         for one, two in zip(left, right, strict=True)])
-        return made
-
-    def migrad(self, iterations: int = 50, tolerance: float = 1e-10) -> Fit:
-        """``migrad()``: Newton steps on the quadratic until the chi-square settles."""
-        values = list(self._values)
-        current = self._chi2(values)
-        valid = False
-        for _ in range(int(iterations)):
-            step = self._step(values)
-            if step is None:
-                break
-            values, previous, current = self._damped(values, step, current)
-            if abs(previous - current) <= tolerance * max(1.0, abs(current)):
-                valid = True
-                break
-        self._finish(values, current, valid)
-        return self._fit
-
-    def _step(self, values: list[float]) -> list[float] | None:
-        """The Newton step ``(J'J)^-1 J'r``, or nothing where the normal matrix is singular."""
-        columns = self._jacobian(values)
-        residuals = list(self._residuals(values))
-        self._calls += 1
-        normal = self._normal(columns, len(residuals))
-        right = [sum(columns[a][i] * residuals[i] for i in range(len(residuals)))
-                 for a in range(len(values))]  # fmt: skip
-        return _solved(normal, [-each for each in right])
-
-    @staticmethod
-    def _normal(columns: list[list[float]], count: int) -> list[list[float]]:
-        """``J'J``: one entry per pair of parameters."""
-        size = len(columns)
-        return [[sum(columns[a][i] * columns[b][i] for i in range(count))
-                 for b in range(size)] for a in range(size)]  # fmt: skip
-
-    def _damped(self, values: list[float], step: list[float],
-                current: float) -> tuple[list[float], float, float]:  # fmt: skip
-        """The step halved until the chi-square falls; the point, the value before and after."""
-        damping = 1.0
-        moved = [values[index] + step[index] for index in range(len(values))]
-        value = self._chi2(moved)
-        while value > current and damping > 1e-6:
-            damping *= 0.5
-            moved = [values[index] + damping * step[index] for index in range(len(values))]
-            value = self._chi2(moved)
-        return moved, current, value
-
-    def _finish(self, values: list[float], value: float, valid: bool) -> None:
-        """The covariance and the errors at the point the steps ended on."""
-        columns = self._jacobian(values)
-        normal = self._normal(columns, len(self._residuals(values)))
-        covariance = _inverse(normal) or [[0.0] * len(values) for _ in values]
-        # For ``chi2 = sum r^2`` the Hessian is ``2 J'J``, so the covariance ``2 up H^-1``
-        # is ``up (J'J)^-1`` - the factor of two cancels.
-        scaled = [[self._up * entry for entry in row] for row in covariance]
-        self._values = list(values)
-        self._fit = Fit(
-            values=list(values),
-            errors=[math.sqrt(max(0.0, scaled[at][at])) for at in range(len(values))],
-            covariance=scaled,
-            fval=value,
-            nfev=self._calls,
-            is_valid=valid,
-        )
-
-    # -- what a caller reads --------------------------------------------------------
-
-    @property
-    def fit(self) -> Fit:
-        return self._fit
-
-    @property
-    def values(self) -> list[float]:
-        return list(self._fit.values)
-
-    @property
-    def errors(self) -> list[float]:
-        return list(self._fit.errors)
-
-    @property
-    def covariance(self) -> list[list[float]]:
-        return [row[:] for row in self._fit.covariance]
-
-    @property
-    def fval(self) -> float:
-        return self._fit.fval
-
-    @property
-    def valid(self) -> bool:
-        return self._fit.is_valid
-
-    @property
-    def nfev(self) -> int:
-        return self._fit.nfev
-
-    def __call__(self, *rest: Any) -> Fit:
-        return self.migrad()
+    value = counted(values)
+    edm = np.inf
+    for _ in range(MAX_STEPS):
+        if not free:
+            break
+        step = float(np.max(steps[free])) * 1e-3 + 1e-8
+        gradient = _gradient(counted, values, step)[free]
+        if float(np.max(np.abs(gradient))) < GRADIENT_EPS:
+            edm = 0.0
+            break
+        hessian = _hessian(counted, values, step)[np.ix_(free, free)]
+        moved, moved_value, edm = _stepped(counted, values, value, gradient, hessian, free, limits)
+        if moved is None:
+            break
+        values, value = moved, moved_value
+        if edm < 1e-12:
+            break
+    covariance = np.zeros((size, size))
+    if free:
+        step = float(np.max(steps[free])) * 1e-3 + 1e-8
+        hessian = _hessian(counted, values, step)[np.ix_(free, free)]
+        inverse = _inverted(hessian)
+        covariance[np.ix_(free, free)] = 2.0 * up * inverse
+    errors_found = np.sqrt(np.abs(np.diag(covariance)))
+    valid = bool(len(free) == 0 or edm < 1e-6)
+    return FumiliResult(values, errors_found, covariance, value, calls, valid, float(edm))
 
 
-class TFumili(Fumili):
-    """``TFumili``: ROOT's own spelling - ``SetPar``, ``Eval``, ``GetMinimum``, ``GetErrors``.
+def _inverted(matrix: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """``matrix`` inverted, or its pseudo-inverse when it is singular."""
+    try:
+        return np.linalg.inv(matrix)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(matrix)
 
-    ``TFumili(npar)`` then ``SetFCN(f)`` where ``f(values)`` answers the **residuals**, and
-    ``SetPar(index, value, step)` declares a parameter with the step Fumili starts from.
-    ``Eval()`` runs the minimisation, and ``GetMinimum()``/``GetErrors()`` read it back.
-    """
 
-    def __init__(self, npar: Any = 0) -> None:
-        super().__init__(lambda values: [], [])
-        self._npar = int(npar)
-        self._start: list[tuple[float, float]] = []
-
-    def SetFCN(self, fcn: Any) -> None:
-        """``SetFCN(f)``: the residuals' function, which is what Fumili linearises."""
-        self._residuals = fcn
-
-    def SetPar(self, index: Any, value: Any, step: Any = 0.1, low: Any = 0.0,
-               high: Any = 0.0) -> None:  # fmt: skip
-        """``SetPar(index, value, step)``: one parameter and the step Fumili starts from."""
-        at = int(index)
-        while len(self._start) <= at:
-            self._start.append((0.0, 0.1))
-        self._start[at] = (float(value), float(step))
-        self._values = [each for each, _ in self._start]
-        self._errors = [step for _, step in self._start]
-
-    def Eval(self, *rest: Any) -> None:
-        """``Eval()``: run the minimisation, as ``TFumili::Eval`` does."""
-        self._values = [each for each, _ in self._start]
-        self._errors = [step for _, step in self._start]
-        self.migrad()
-
-    def GetMinimum(self) -> float:
-        return self._fit.fval
-
-    def GetErrors(self) -> list[float]:
-        return list(self._fit.errors)
-
-    def GetParEstimate(self) -> list[float]:
-        return list(self._fit.values)
-
-    def GetCovarianceMatrix(self) -> list[list[float]]:
-        return [row[:] for row in self._fit.covariance]
+def _stepped(counted: Any, values: np.ndarray[Any, Any], value: float,
+             gradient: np.ndarray[Any, Any], hessian: np.ndarray[Any, Any],
+             free: list[int], limits: Any) -> tuple[Any, float, float]:  # fmt: skip
+    """One damped Newton step: take it if it descends, shorten it until it does."""
+    damping = 0.0
+    for _ in range(40):
+        matrix = hessian + damping * np.eye(len(free))
+        try:
+            move = -np.linalg.solve(matrix, gradient)
+        except np.linalg.LinAlgError:
+            move = -np.linalg.pinv(matrix) @ gradient
+        trial = values.copy()
+        trial[free] += move
+        trial = _inside(trial, limits)
+        trial_value = counted(trial)
+        if trial_value < value:
+            edm = abs(float(gradient @ (trial[free] - values[free])))
+            return trial, trial_value, edm
+        damping = 1.0 if damping == 0.0 else min(damping * 10.0, MAX_DAMPING)
+    return None, value, float(MAX_DAMPING)
