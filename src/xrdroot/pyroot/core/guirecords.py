@@ -114,8 +114,9 @@ class _Widget:
         self._value = 0
         self._width = 0
         self._height = 0
-        #: The children ``AddFrame`` was given, in order.
+        #: The children ``AddFrame`` was given, in order, and any pad embedded here.
         self._children: list[Any] = []
+        self._canvas: Any = None
 
     def __call__(self, *given: Any, **named: Any) -> Any:
         """ROOT's connect keeps a callable; here the object itself is the callable."""
@@ -125,6 +126,15 @@ class _Widget:
         """Show the window: nothing draws, so this is recorded as done."""
         return None
     UnmapWindow = Hide = Show = Draw = Layout = Resize = SetCleanup = SetLayoutManager = MapWindow
+
+    def SetCanvas(self, canvas: Any) -> None:
+        """Embed a pad or a canvas in this widget, as ``TGCanvas`` and ``TRootCanvas`` do."""
+        self._canvas = canvas
+        return None
+
+    def GetCanvas(self) -> Any:
+        """The pad or canvas embedded here, ``None`` until ``SetCanvas``."""
+        return self._canvas
 
     def Render(self, path: str, backend: str | None = None) -> str:
         """Draw this widget and everything inside it into ``path``; returns the path written.

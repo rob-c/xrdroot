@@ -109,3 +109,49 @@ def test_the_3d_backend_writes_a_figure_that_rotates(tmp_path):
     written = gui.render_3d([arrow, box], str(tmp_path / "eve.html"))
     document = (tmp_path / "eve.html").read_text(encoding="utf-8")
     assert written.endswith("eve.html") and "scatter3d" in document
+
+
+def test_a_widget_can_hold_a_pad_and_the_tree_carries_it_to_the_backend():
+    canvas = R.TCanvas("c", "c", 200, 150)
+    histogram = R.TH1F("h", "h", 4, 0.0, 4.0)
+    histogram.Fill(1)
+    histogram.Draw()
+    frame = R.TGMainFrame()
+    assert frame.GetCanvas() is None
+    frame.SetCanvas(canvas)
+    assert frame.GetCanvas() is canvas
+    assert node_of(frame).canvas is canvas
+
+
+def test_a_gui_frame_holding_a_pad_draws_the_pads_own_pixels(tmp_path):
+    if not qt.available():
+        pytest.skip("no Qt binding installed")
+    canvas = R.TCanvas("c", "c", 200, 150)
+    histogram = R.TH1F("h", "h", 4, 0.0, 4.0)
+    histogram.Fill(1)
+    histogram.Draw()
+    frame = R.TGMainFrame()
+    frame.SetCanvas(canvas)
+    gui.render(frame, str(tmp_path / "canvas.png"))
+    assert (tmp_path / "canvas.png").stat().st_size > 0
+
+
+def test_each_recorded_kind_reaches_the_qt_class_that_draws_it():
+    from PySide6 import QtWidgets
+
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    for kind, expected in (("TGCheckButton", QtWidgets.QCheckBox),
+                           ("TGRadioButton", QtWidgets.QRadioButton),
+                           ("TGButton", QtWidgets.QPushButton),
+                           ("TGTextEntry", QtWidgets.QLineEdit),
+                           ("TGLabel", QtWidgets.QLabel),
+                           ("TGComboBox", QtWidgets.QComboBox),
+                           ("TGListBox", QtWidgets.QListWidget),
+                           ("TGTreeView", QtWidgets.QTreeWidget),
+                           ("TGTextView", QtWidgets.QTextEdit),
+                           ("TGHSlider", QtWidgets.QSlider),
+                           ("TGSpinButton", QtWidgets.QSpinBox),
+                           ("TGProgressBar", QtWidgets.QProgressBar),
+                           ("TGTab", QtWidgets.QTabWidget)):
+        assert isinstance(qt._widget_for(Node(kind), QtWidgets), expected), kind
+    assert qt._widget_for(Node("TGCompositeFrame"), QtWidgets) is None

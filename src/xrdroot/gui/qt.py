@@ -32,16 +32,55 @@ def _widgets() -> Any:
     return QtWidgets
 
 
+#: The recorded widget kind -> the Qt class that draws it, matched on a fragment of the name.
+KINDS = (
+    # The specific names come before the general one: "TGSpinButton" and "TGCheckButton" both
+    # contain "Button", and the first match is the one that draws them.
+    ("CheckButton", "QCheckBox"),
+    ("RadioButton", "QRadioButton"),
+    ("SpinButton", "QSpinBox"),
+    ("Button", "QPushButton"),
+    ("TextEntry", "QLineEdit"),
+    ("Label", "QLabel"),
+    ("ComboBox", "QComboBox"),
+    ("ListBox", "QListWidget"),
+    ("TreeView", "QTreeWidget"),
+    ("TextView", "QTextEdit"),
+    ("Slider", "QSlider"),
+    ("ProgressBar", "QProgressBar"),
+    ("Tab", "QTabWidget"),
+)
+
+
+def _widget_for(node: Node, qt: Any) -> Any:
+    """The Qt class for one recorded kind, or ``None`` when the kind is only a container."""
+    for fragment, name in KINDS:
+        if fragment in node.kind:
+            label = name in ("QPushButton", "QCheckBox", "QRadioButton", "QLabel")
+            written = getattr(qt, name)(node.text) if label else getattr(qt, name)()
+            if name in ("QLineEdit", "QTextEdit"):
+                written.setText(node.text)
+            return written
+    return None
+
+
+def _canvas_widget(node: Node, qt: Any) -> Any:
+    """A label showing the pad embedded in ``node``, drawn by the pad's own renderer."""
+    import tempfile
+
+    path = os.path.join(tempfile.mkdtemp(), "pad.png")
+    from PySide6.QtGui import QPixmap
+
+    node.canvas.SaveAs(path)
+    label = qt.QLabel()
+    label.setPixmap(QPixmap(path))
+    return label
+
+
 def _build(node: Node, qt: Any) -> Any:
-    """The Qt widget for one node, its children placed inside it."""
-    kind = node.kind
-    if "Button" in kind or "CheckButton" in kind:
-        widget = qt.QPushButton(node.text)
-    elif kind.endswith("Label") or kind.endswith("TextEntry"):
-        widget = qt.QLineEdit(node.text)
-    elif kind.endswith("Slider"):
-        widget = qt.QSlider()
-    else:
+    """The Qt widget for one node: a pad's picture if it holds one, else its kind's widget."""
+    widget = _canvas_widget(node, qt) if node.canvas is not None else _widget_for(node, qt)
+    if widget is None:
         widget = qt.QWidget()
         layout = qt.QVBoxLayout(widget)
         for child in node.children:

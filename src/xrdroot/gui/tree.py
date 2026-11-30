@@ -26,6 +26,8 @@ class Node:
     height: int = 0
     #: The children, in the order they were added.
     children: list[Node] = field(default_factory=list)
+    #: The pad or canvas embedded in this widget, which a backend draws if it can.
+    canvas: Any = None
 
 
 def node_of(widget: Any) -> Node:
@@ -36,4 +38,5 @@ def node_of(widget: Any) -> Node:
         width=int(getattr(widget, "_width", 0)),
         height=int(getattr(widget, "_height", 0)),
         children=[node_of(child) for child in getattr(widget, "_children", ())],
+        canvas=getattr(widget, "_canvas", None),
     )
