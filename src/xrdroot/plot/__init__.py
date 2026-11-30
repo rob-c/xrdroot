@@ -29,11 +29,14 @@ from __future__ import annotations
 from .api import draw_picture, plot
 from .backends import BACKENDS, get_backend, set_backend
 from .build import picture
+from .html import html_of, write_html
 from .colors import PETROFF, color, palette
 from .composite import compare, ratio, stack
 from .styles import ROOT_STYLE, label, use_style
 
 __all__ = [
+    "html_of",
+    "write_html",
     "plot",
     "set_backend",
     "get_backend",
