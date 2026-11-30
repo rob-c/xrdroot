@@ -44,6 +44,7 @@ FAMILIES = (
     "complexes",
     "timing",
     "system",
+    "systemsession",
     "tpython",
     "metautils",
     "net",
