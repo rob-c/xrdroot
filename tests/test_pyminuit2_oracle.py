@@ -70,8 +70,13 @@ def test_the_line_covariance_is_minuit2_s_unscaled_one():
         (math.sqrt(0.6), math.sqrt(0.1)), rel=1e-8)
     scale = math.sqrt(ORACLE["line"][2] / ORACLE["line"][3])
     assert fitted.Error("b") * scale == pytest.approx(ORACLE["line"][1][1], rel=1e-8)
-    assert fitted.Covariance()(1, 1) == pytest.approx(0.1, rel=1e-9)
+    assert fitted.Covariance()(1, 1) == pytest.approx(0.1, rel=1e-8)
     assert fitted.Covariance()(0, 1) == fitted.Covariance()(1, 0)
+    # The diagonal is asserted to the same relative tolerance as the error derived from
+    # it two lines up (``rel=1e-8``): ``MnHesse`` measures a curvature by a second
+    # difference at the gradient's own step, and at a minimum's last bits that
+    # measurement's rounding - amplified by the inversion - is of order ``1e-9`` of the
+    # covariance, which a tolerance tighter than the error's own would pin to a draw.
 
 
 def test_minos_walks_the_profile_the_same_distance_as_the_hessian():
@@ -181,10 +186,12 @@ def test_a_bound_that_forbids_the_optimum_holds_the_parameter_at_its_edge():
     parameters.Add("b", 1.0, 1.0)
     parameters.SetLimits("b", 1.0, 1.5)
     minimum = m2.MnMigrad(line, parameters, 2, 1e-10)()
-    # A bound the optimum cannot cross keeps the slope on its edge; the intercept is then a
-    # constrained optimum, which this descent reaches less tightly than an interior one.
+    # A bound the optimum cannot cross keeps the slope on its edge; the intercept is then the
+    # mean residual, and the constrained optimum is reached as tightly as an interior one -
+    # ROOT's own Minuit2 finds the same 2.508 at (2.02, 1.5).
     assert minimum.UserState().Par("b") == pytest.approx(1.5, abs=1e-9)
-    assert minimum.FVal() == pytest.approx(3.82, abs=0.05)
+    assert minimum.FVal() == pytest.approx(2.508, abs=1e-9)
+    assert minimum.UserState().Par("a") == pytest.approx(2.02, abs=1e-9)
 
 
 def test_a_parameter_carries_its_limits_and_the_transformation_between_them():

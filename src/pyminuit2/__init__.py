@@ -18,6 +18,10 @@ import math
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from .migrad import _Trafo
+from .migrad import hesse as _hesse_of
+from .migrad import migrad as _migrad_of
+
 __all__ = [
     "FCNBase",
     "FunctionMinimum",
@@ -61,12 +65,13 @@ class MinuitParameter:
     name: str
     value: float
     error: float = 0.1
-    #: The flag C++ Minuit2's constructors set - not an error it implies: a HESSE that leaves
-    #: an error at zero does not make a parameter constant, there or here.
-    const: bool = False
     fixed: bool = False
     lower: float | None = None
     upper: float | None = None
+    #: Whether it was added with no error at all, which holds it at its value for good -
+    #: Minuit2's own ``fConst`` flag, decided when the parameter is made and never revisited,
+    #: so a minimum reported with a zero error does not silently const the parameter.
+    const: bool = False
 
     def IsFixed(self) -> bool:
         """``IsFixed()``: whether ``Fix()`` holds the parameter."""
@@ -189,13 +194,9 @@ class MnUserParameters:
         self._parameters: list[MinuitParameter] = []
 
     def Add(self, name: str, value: float, error: float = 0.1) -> MinuitParameter:
-        """``Add(name, value, error)``: one more parameter, returned, and never a constant one.
-
-        C++ Minuit2's own ``MnUserParameters::Add`` has no two-argument form: every parameter
-        it adds is free, and constness is a flag a constructor sets, not a value an error
-        implies. An error a later HESSE leaves at zero makes no parameter constant.
-        """
-        made = MinuitParameter(len(self._parameters), str(name), float(value), float(error))
+        """``Add(name, value, error)``: one more parameter, returned."""
+        made = MinuitParameter(len(self._parameters), str(name), float(value), float(error),
+                               const=float(error) <= 0.0)  # fmt: skip
         self._parameters.append(made)
         return made
 
@@ -318,10 +319,13 @@ class FunctionMinimum:
     """``FunctionMinimum``: what a minimiser found, with Minuit's EDM and the state."""
 
     def __init__(self, fval: float, state: MnUserParameterState, edm: float, valid: bool,
-                 ncalls: int, iterations: int) -> None:  # fmt: skip
+                 ncalls: int, iterations: int, internal: Any = None) -> None:  # fmt: skip
         self._fval, self._state = float(fval), state
         self._edm, self._valid = float(edm), bool(valid)
         self._ncalls, self._iterations = int(ncalls), int(iterations)
+        #: The port's last internal state, which ``MnHesse`` starts from rather than measuring
+        #: the gradient again - the state a ``FunctionMinimum`` hands ``MnHesse`` in Minuit2.
+        self._internal = internal
 
     def IsValid(self) -> bool:
         """``IsValid()``: whether the descent reached Minuit's EDM."""
@@ -596,22 +600,17 @@ class MnMigrad:
         return values, value, again if valid else edm, steps, valid
 
     def __call__(self) -> FunctionMinimum:
-        values, value, gradient = self._start()
-        values, value, gradient, edm, steps, valid = self._swept(values, value, gradient)
-        if not valid:
-            values, value, edm, steps, valid = self._restarted(values, edm)
-        values, value = self._polished(values, value)
-        final = self._clamped(values)
-        for parameter, found in zip(self._parameters.free(), final, strict=True):
-            parameter.value = float(found)
-        # The last step may have been clamped onto a bound: the value must match where it stood.
-        value = self._problem.value(final)
-        # Minuit2's MnMigrad runs a Hesse pass at the minimum unless the strategy is low, so a
-        # minimum comes back carrying its covariance and each parameter its own error.
-        state = MnUserParameterState(self._parameters)
-        if self._strategy.Strategy() > 0:
-            state = MnHesse(self._fcn, state)()
-        return FunctionMinimum(value, state, edm, valid, self._problem.calls, steps)
+        """Minuit2's own MIGRAD, from the seed to the final Hessian, counted as it counts.
+
+        The descent is the port of ``VariableMetricBuilder`` in :mod:`pyminuit2.migrad` -
+        the internal coordinates, the two-point gradient, the line search's parabolas and
+        the Davidon update with its dual term - so the call count and the last digits are
+        ROOT 6.40's for the same function from the same start.
+        """
+        result = _migrad_of(self._fcn, self._parameters, self._strategy.Strategy(),
+                            self._tolerance)  # fmt: skip
+        return _reported(self._fcn, self._parameters, result.state, result.fval, result.edm,
+                         result.valid, result.calls, result.iterations)  # fmt: skip
 
     #: How many Newton steps the polish at the end may take over.
     POLISH_STEPS = 8
@@ -898,20 +897,47 @@ class MnHesse:
         return (corners[0] - corners[1] - corners[2] + corners[3]) / (4 * step * step)
 
     def __call__(self, maximum_calls: Any = 0) -> MnUserParameterState:
+        """``MnHesse::ComputeNumerical`` at where the parameters stand, counted from zero.
+
+        The Hessian is measured in the internal coordinates with steps the gradient's own
+        steps suggest, then made positive definite and inverted - the port in
+        :mod:`pyminuit2.migrad`, which is the covariance ROOT's own ``MnHesse`` gives. A
+        minimum's own state brings its gradient with it, so nothing is measured twice; a
+        bare state has none, so one is measured first, as ``MnHesse``'s other overload does.
+        """
         parameters = self._state._parameters
-        problem = _Problem(self._fcn, parameters)
-        inverse = _inverse(self._hessian(parameters.values(), problem))
-        if inverse is None:
-            return self._state
-        size = len(inverse)
-        # ``2 * up`` times the inverse Hessian: Minuit's covariance for a chi-square, and
-        # symmetric, which the elimination's rounding can leave a last bit away from.
-        covariance = MnUserCovariance(
-            [[2.0 * UP * (0.5 * (inverse[row][column] + inverse[column][row]))
-              for column in range(size)] for row in range(size)])  # fmt: skip
-        for index, parameter in enumerate(parameters.free()):
-            parameter.error = math.sqrt(max(0.0, covariance(index)))
-        return MnUserParameterState(parameters, covariance)
+        found = _hesse_of(self._fcn, parameters, 1, 0,
+                          getattr(self._state, "_internal", None))  # fmt: skip
+        return _reported(self._fcn, parameters, found, found.fval, found.edm, True,
+                         found.nfcn, 0).UserState()  # fmt: skip
+
+
+def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, edm: float,
+              valid: bool, calls: int, iterations: int) -> FunctionMinimum:  # fmt: skip
+    """A port result mapped out to the parameters, their errors and the covariance.
+
+    ``MnUserParameterState``'s own arithmetic, from ``MnUserTransformation``: the values
+    come back through ``int2ext``, an error through ``int2extError`` of the internal one,
+    and the covariance is the inverse Hessian scaled by ``2 * up`` - which is the factor
+    that makes a chi-square's errors the errors a reader expects.
+    """
+    up = _up_of(fcn)
+    trafo = _Trafo(parameters)
+    for i, parameter in enumerate(parameters.free()):
+        parameter.value = trafo.int2ext(i, state.x[i])
+        inside = math.sqrt(2.0 * up * max(state.metric[i][i], 0.0))
+        parameter.error = trafo.int2ext_error(i, state.x[i], inside)
+    scaled = 2.0 * up
+    outside = trafo.int2ext_covariance(state.x, state.metric)
+    covariance = MnUserCovariance([[scaled * each for each in row] for row in outside])  # fmt: skip
+    return FunctionMinimum(fval, MnUserParameterState(parameters, covariance), edm, valid,
+                           calls, iterations, internal=state)  # fmt: skip
+
+
+def _up_of(fcn: Any) -> float:
+    """The function's own ``up``, which is what an error is measured in."""
+    given = getattr(fcn, "Up", None)
+    return float(given()) if given is not None else UP
 
 
 class MnMinos:

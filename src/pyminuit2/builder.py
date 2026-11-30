@@ -13,6 +13,7 @@ is what makes them checkable against Minuit2's formulae without a fit in the way
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -91,21 +92,25 @@ def three_point_parabola(first: tuple[float, float], second: tuple[float, float]
 
 
 def line_search(value_at: Any, start: list[float], step: list[float], gdel: float,
-                eps: float = 2.22e-16) -> tuple[float, float]:  # fmt: skip
+                eps: float = 2.22e-16, f0: float | None = None) -> tuple[float, float]:  # fmt: skip
     """``MnLineSearch::operator()``: the step multiplier along ``step`` and the function there.
 
     Ported line for line from ROOT 6.40's ``MnLineSearch.cxx``, constants and all: the first
     trial is one whole step, a two-point parabola with the slope at the start proposes the next,
     and once three points exist a three-point parabola refines within brackets that every worse
     point tightens. ``gdel`` is ``step . gradient`` at the start, negative when it descends.
+
+    ``f0`` is the function at ``start`` when the caller already knows it - Minuit2 always does,
+    from the state it searches from, and counts no call for it. Without it the search measures
+    the start itself, which is what a caller that only has the function does.
     """
-    f0 = value_at(start)
+    at_start = value_at(start) if f0 is None else float(f0)
     f1 = value_at(_along(start, step, 1.0))
-    fvmin, xvmin = (f1, 1.0) if f1 < f0 else (f0, 0.0)
-    two = _TwoPoint(value_at, start, step, f0, f1, gdel, _floor_of(start, step, eps),
+    fvmin, xvmin = (f1, 1.0) if f1 < at_start else (at_start, 0.0)
+    two = _TwoPoint(value_at, start, step, at_start, f1, gdel, _floor_of(start, step, eps),
                     fvmin, xvmin)  # fmt: skip
     two.run()
-    if two.exhausted():
+    if two.exhausted() or two.settled:
         return two.where()
     return _ThreePoint(value_at, start, step, two).run()
 
@@ -123,9 +128,18 @@ def _floor_of(start: list[float], step: list[float], eps: float) -> float:
             continue
         ratio = abs(at / move)
         floor = ratio if floor == 0.0 else min(floor, ratio)
-    if abs(floor) < eps:
-        floor = eps
-    return floor * eps ** 0.5
+    if abs(floor) < _PRECISION * eps:
+        floor = _PRECISION * eps
+    return floor * _EPS2(eps)
+
+
+#: ``MnMachinePrecision``: ``Eps = 4 * DBL_EPSILON``, ``Eps2 = 2 * sqrt(Eps)``.
+_PRECISION = 4.0
+
+
+def _EPS2(eps: float) -> float:
+    """``Eps2``, from the machine epsilon the caller named."""
+    return 2.0 * math.sqrt(_PRECISION * eps)
 
 
 class _TwoPoint:
@@ -151,6 +165,11 @@ class _TwoPoint:
         self._p0, self._p1 = (0.0, f0), (1.0, f1)
         self._f2 = 0.0
         self._niter = 2
+        self._overall = self.OVERALL
+        #: Whether the phase stopped at a proposal Minuit returns on - the ``return {xvmin,
+        #: fvmin}`` of a step too small, or of one already at a whole step that improved.
+        #: Nothing further is tried when it is set.
+        self.settled = False
 
     def where(self) -> tuple[float, float]:
         """The best the phase has seen, and the multiplier that reaches it."""
@@ -163,6 +182,7 @@ class _TwoPoint:
         for _ in range(self.MAXITER):
             self._slam = self._proposal()
             if self._settled():
+                self.settled = True
                 return
             self._f2 = self._value_at(_along(self._start, self._step, self._slam))
             self._niter += 1
@@ -192,12 +212,13 @@ class _TwoPoint:
 
     def _narrowed(self) -> bool:
         """Whether the last proposal was indistinguishable from the best, which continues the
-        phase with a tighter bracket."""
-        if abs(self._p0[1] - self._fvmin) >= abs(self._fvmin) * 2.22e-16:
+        phase with a tighter bracket - and, as Minuit does, a tighter ``overall`` too."""
+        if abs(self._p0[1] - self._fvmin) >= abs(self._fvmin) * _PRECISION * 2.22e-16:
             return False
         self._flast = self._f2
         self._toler8 = self.TOLER * self._slam
         self._slamax = self._slam - self._toler8
+        self._overall = self._slam - self._toler8
         self._p1 = (self._slam, self._flast)
         return True
 
@@ -214,7 +235,7 @@ class _ThreePoint:
         self._p2 = (two._slam, two._f2)
         self._xvmin, self._fvmin = two._xvmin, two._fvmin
         self._toler8, self._slamax = two._toler8, two._slamax
-        self._overall, self._undral = two.OVERALL, -100.0
+        self._overall, self._undral = two._overall, -100.0
         self._niter = two._niter
 
     def run(self) -> tuple[float, float]:
@@ -229,7 +250,7 @@ class _ThreePoint:
     def _parabola_step(self) -> float:
         """The three-point parabola's foot, or a bracket-length step when it is too flat."""
         a, b, _ = three_point_parabola(self._p0, self._p1, self._p2)
-        if a < 2.22e-16 ** 0.5:
+        if a < _EPS2(2.22e-16):
             slope = 2.0 * a * self._xvmin + b
             return self._xvmin + self._slamax if slope < 0.0 else self._xvmin - self._slamax
         return -b / (2.0 * a)

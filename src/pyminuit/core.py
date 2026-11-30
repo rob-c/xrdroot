@@ -148,7 +148,7 @@ def _found(minimum: Any, up: float, goal: float) -> Found:
     state = minimum.UserState()
     edm = float(minimum.Edm())
     covariance = state.Covariance() if hasattr(state, "Covariance") else None
-    return Found(
+    made = Found(
         is_valid=bool(minimum.IsValid()),
         fval=float(minimum.FVal()),
         edm=edm,
@@ -158,6 +158,9 @@ def _found(minimum: Any, up: float, goal: float) -> Found:
         has_posdef_covar=_positive_definite(covariance),
         is_above_max_edm=bool(goal) and edm > goal,
     )
+    #: The port's last internal state, which a ``MnHesse`` handed this record starts from.
+    made._internal = getattr(minimum, "_internal", None)  # type: ignore[attr-defined]
+    return made
 
 
 def _positive_definite(covariance: Any) -> bool:
@@ -239,14 +242,9 @@ class MnMigrad(_Configured):
                                   pyminuit2.MnStrategy(self._strategy),
                                   float(tolerance) if tolerance else self._tolerance)
         minimum = made()
-        # Minuit2's MIGRAD ends with a covariance at the minimum, so one is built here too:
-        # the flags a caller reads (``has_posdef_covar``) and the errors are its.
-        hesse = pyminuit2.MnHesse(self._fcn, minimum.UserState(), self._tolerance)
-        minimum = pyminuit2.FunctionMinimum(
-            minimum.FVal(), hesse(), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
-            minimum.NIterations())
-        # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
-        # ``NCalls`` counts the minimisation alone.
+        # Minuit2's MIGRAD ends with its own Hessian when the strategy asks for one, so the
+        # minimum already carries the covariance and each parameter its error; a second
+        # Hessian here would spend the calls a caller's ``NFcn`` counts for the same matrix.
         found = self._done(minimum)
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
         return found

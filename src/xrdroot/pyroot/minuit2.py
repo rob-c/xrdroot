@@ -553,15 +553,21 @@ class MnHesse:
         self._strategy = MnStrategy(strategy).Strategy()
 
     def __call__(self, fcn: FCNBase, minimum: Any, maxcalls: Any = 0) -> None:
-        """``hesse(fcn, minimum)``: the minimum's covariance calculated, in place."""
+        """``hesse(fcn, minimum)``: the minimum's covariance calculated, in place.
+
+        The state the Hessian gives replaces the minimum's, as ``FunctionMinimum::Add``
+        does, and the calls it spent are added to the minimum's own count.
+        """
         if not isinstance(minimum, FunctionMinimum):
             raise UnsupportedFeatureError(
                 "MnHesse here works on a FunctionMinimum, as hesse(fcn, minimum); run MnMigrad "
                 "first to have one, rather than giving it parameters")
         function = _function(fcn)
-        core().MnHesse(core().MnStrategy(self._strategy))(function, minimum._found,
-                                                         int(maxcalls), minimum._goal)
-        minimum._calls += _counted(function)
+        before = _counted(function)
+        state = core().MnHesse(function, minimum._found, self._strategy)(int(maxcalls))
+        minimum._found.state = state
+        minimum._found.has_accurate_covar = True
+        minimum._calls += _counted(function) - before
 
 
 class MinosError:
