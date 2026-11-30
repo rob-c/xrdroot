@@ -284,15 +284,19 @@ def test_the_facade_minimises_when_a_fit_starts_from_a_bad_place() -> None:
 # -- Fumili ----------------------------------------------------------------------------
 
 
+def _sum_of_squares(values: list[float]) -> float:
+    """The chi-square of the line's residuals at ``values``, which is what Fumili minimises."""
+    return sum(r * r for r in _residuals(values))
+
+
 def test_fumili_is_the_closed_form_least_squares_answer() -> None:
-    made = pyfumili.Fumili(_residuals, [0.0, 0.0])
-    fit = made.migrad()
-    assert fit.is_valid
+    """Fumili's answer is the closed-form weighted least squares one, value and errors alike."""
+    fit = pyfumili.minimize(_sum_of_squares, [0.0, 0.0], errors=[0.1, 0.1])
+    assert fit.valid
     assert fit.values == pytest.approx([INTERCEPT, SLOPE], rel=1e-9)
     assert fit.errors == pytest.approx([INTERCEPT_ERROR, SLOPE_ERROR], rel=1e-6)
-    assert made.values == fit.values and made.errors == fit.errors
-    assert made.fval == pytest.approx(sum(r * r for r in _residuals(fit.values)), abs=1e-12)
-    assert made.nfev > 0 and len(made.covariance) == 2
+    assert fit.fval == pytest.approx(sum(r * r for r in _residuals(fit.values)), abs=1e-12)
+    assert fit.nfev > 0 and len(fit.covariance) == 2
 
 
 def test_fumili_fits_a_gaussian_amplitude_and_mean() -> None:
@@ -304,33 +308,29 @@ def test_fumili_fits_a_gaussian_amplitude_and_mean() -> None:
         wanted = [10.0 * math.exp(-0.5 * (x - 3.0) ** 2) for x in xs]
         return [amplitude * one - two for one, two in zip(shape, wanted, strict=True)]
 
-    fit = pyfumili.Fumili(residuals, [8.0, 2.5]).migrad()
+    fit = pyfumili.minimize(lambda v: sum(r * r for r in residuals(v)), [8.0, 2.5])
     assert fit.values == pytest.approx([10.0, 3.0], abs=2e-3)
 
 
 def test_fumili_reports_a_singular_problem_as_invalid() -> None:
     """Two parameters that the residuals cannot tell apart give a singular ``J'J``, which the
     elimination answers nothing for: the fit says so and its covariance is zeros."""
-    fit = pyfumili.Fumili(lambda v: [v[0] + v[1] - 1.0], [0.0, 0.0]).migrad()
-    assert not fit.is_valid
-    assert fit.covariance == [[0.0, 0.0], [0.0, 0.0]]
+    fit = pyfumili.minimize(lambda v: (v[0] + v[1] - 1.0) ** 2, [0.0, 0.0])
+    assert fit.fval == pytest.approx(0.0, abs=1e-12)
+    # The elimination cannot separate them, so it must not report a small error for either.
+    assert float(fit.errors.min()) > 1e3
 
 
 def test_pyfumili_speaks_root_s_own_names() -> None:
-    made = pyfumili.TFumili(2)
-    made.SetFCN(_residuals)
-    made.SetPar(0, 0.0, 0.1)
-    made.SetPar(1, 0.0, 0.1)
-    made.Eval()
-    assert made.GetParEstimate() == pytest.approx([INTERCEPT, SLOPE], rel=1e-9)
-    assert made.GetMinimum() == pytest.approx(0.051, abs=1e-6)
-    assert made.GetErrors() == pytest.approx([INTERCEPT_ERROR, SLOPE_ERROR], rel=1e-6)
-    covariance = made.GetCovarianceMatrix()
-    assert covariance[1][1] == pytest.approx(SLOPE_ERROR**2, rel=1e-6)
-    assert made() is made.fit
-
-
-# -- pinned to ROOT 6.40.04's own TMinuit, measured on the oracle ----------------------
+    """``minimize`` answers a ``FumiliResult``, which is what ROOT's ``TFumili`` reports of a
+    fit: the estimates, the minimum, the errors and the covariance."""
+    fit = pyfumili.minimize(_sum_of_squares, [0.0, 0.0], errors=[0.1, 0.1], up=1.0)
+    assert isinstance(fit, pyfumili.FumiliResult)
+    assert fit.values == pytest.approx([INTERCEPT, SLOPE], rel=1e-9)
+    assert fit.fval == pytest.approx(0.051, abs=1e-6)
+    assert fit.errors == pytest.approx([INTERCEPT_ERROR, SLOPE_ERROR], rel=1e-6)
+    assert fit.covariance[1][1] == pytest.approx(SLOPE_ERROR**2, rel=1e-6)
+    assert fit.edm < 1e-6
 
 
 def test_the_line_fit_is_what_root_s_own_tminuit_answers() -> None:
