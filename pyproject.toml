@@ -25,6 +25,10 @@ classifiers = [
 # through it. Until these layers are on PyPI the requirement names the
 # repository it comes from; swap it for a version specifier at first release.
 dependencies = [
+  # Drawing is part of the kit rather than an extra: a macro that builds an interface or places
+  # a 3-D element draws it with these, and an install that cannot draw is a broken install.
+  "PySide6>=6.5",
+  "plotly>=5.11",
   # The transport at whichever release the Python can have. 0.5.0 - and 0.4.0 before it - declare
   # requires-python >= 3.11, where the commit pinned for 3.10 declares >= 3.9; xrdroot still
   # promises 3.10, so each Python gets the newest transport it can import. The three packages
@@ -47,10 +51,8 @@ dependencies = [
 xrdroot = "xrdroot.cli:main"
 
 [project.optional-dependencies]
-gui = ["PySide6>=6.5", "plotly>=5.0"]
 plot = ["matplotlib>=3.5"]
-# The other two libraries plots are drawn with, and the experiments' styles.
-plotly = ["plotly>=5.11"]
+# The experiments' styles; plotly itself is a dependency of the kit.
 # ROOT.Numba.Declare: a Python function compiled for C++ to call, as ROOT compiles it.
 numba = ["numba>=0.59"]
 bokeh = ["bokeh>=3.1"]
@@ -63,7 +65,7 @@ zstd = ["zstandard>=0.21"]
 fit = []
 # A geometry as a 3-D scene: pyvista renders it off-screen (hidden surfaces hidden),
 # plotly as a figure to turn round. A pad's picture of one needs neither.
-geom = ["pyvista>=0.43", "plotly>=5.11"]
+geom = ["pyvista>=0.43"]
 # TMVA's learners: scikit-learn grows the decision trees, the SVM and the
 # PyMVA ensembles, SciPy's L-BFGS trains the MLP, XGBoost is what
 # SaveXGBoost and RBDT read, and PyTorch - where it has a wheel - trains the
@@ -389,8 +391,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.gui]
 modules = ["xrdroot.gui"]
 depends = ["core"]
-hard = []
-optional = ["PySide6", "plotly"]
+hard = ["PySide6", "plotly"]
 
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]

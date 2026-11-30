@@ -42,8 +42,8 @@ def render(widget: Any, path: str, backend: str | None = None) -> str:
     chosen = backend or (backends() or [""])[0]
     if chosen not in modules:
         raise UnsupportedFeatureError(
-            "no GUI backend can draw here: install one with `pip install xrdroot[gui]`, which "
-            "brings PySide6 and plotly; the layout is recorded either way."
+            "no GUI backend can draw here: PySide6 and plotly are dependencies of xrdroot, so "
+            "this install is incomplete - reinstall with `pip install --force-reinstall xrdroot`."
         )
     node = widget if isinstance(widget, Node) else node_of(widget)
     return str(modules[chosen].render(node, path))

@@ -37,4 +37,4 @@ flowchart LR
 
 ## Both render paths, one package
 
-`gui.render(widget, path)` → PySide6 offscreen PNG or HTML panels; `gui.render_3d(elements, path)` → plotly HTML. Neither imports its toolkit until called, and with neither installed the refusal names `pip install xrdroot[gui]`.
+`gui.render(widget, path)` → PySide6 offscreen PNG or HTML panels; `gui.render_3d(elements, path)` → plotly HTML. Neither imports its toolkit until called; both are dependencies of the kit, so the refusal names `pip install --force-reinstall xrdroot`.

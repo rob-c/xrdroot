@@ -1,15 +1,15 @@
 ---
 title: "The GUI engine draws recorded widgets with Qt offscreen or as HTML"
 kind: "architecture"
-summary: "xrdroot.gui renders a recorded widget tree with PySide6 offscreen to PNG or as nested HTML; find_spec based availability, gui as an engine depending on core alone, `pip install xrdroot[gui]`."
+summary: "xrdroot.gui renders a recorded widget tree with PySide6 offscreen to PNG or as nested HTML; find_spec based availability, gui as an engine depending on core alone, `pip install --force-reinstall xrdroot`."
 tags: [gui, qt, pyside6, render, architecture]
 created: "2026-11-30T14:29:03.493Z"
 updated: "2026-11-30T14:29:03.493Z"
 ---
-`xrdroot.gui` turns a recorded widget tree into something a person can look at: **PySide6 offscreen for a real PNG of real Qt widgets**, an HTML page of nested panels where there is no toolkit. Neither backend is imported until `render` is called, and with neither installed the refusal names `pip install xrdroot[gui]`.
+`xrdroot.gui` turns a recorded widget tree into something a person can look at: **PySide6 offscreen for a real PNG of real Qt widgets**, an HTML page of nested panels where there is no toolkit. Neither toolkit is imported until `render` is called; both are dependencies of the kit, so a missing one means a broken install and the refusal names `pip install --force-reinstall xrdroot`.
 
 ```bash
-pip install "xrdroot[gui]"                       # PySide6 + plotly
+pip install -e ".[dev]"                          # PySide6 and plotly come with it
 PYTHONPATH=$PWD/src python -c "
 import xrdroot.pyroot as R, xrdroot.gui as G
 f = R.TGMainFrame(); b = R.TGButton(); b.SetText('go'); f.AddFrame(b)

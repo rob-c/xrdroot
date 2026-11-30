@@ -64,11 +64,11 @@ def test_a_macro_can_ask_the_widget_itself_to_draw(tmp_path):
     assert (tmp_path / "frame.png").stat().st_size > 0 and written
 
 
-def test_with_no_backend_at_all_the_refusal_names_the_install_that_fixes_it(monkeypatch, tmp_path):
+def test_with_no_backend_at_all_the_refusal_says_the_install_is_broken(monkeypatch, tmp_path):
     monkeypatch.setattr(qt, "available", lambda: False)
     monkeypatch.setattr(html, "available", lambda: False)
     assert gui.backends() == []
-    with pytest.raises(UnsupportedFeatureError, match=r"pip install xrdroot\[gui\]"):
+    with pytest.raises(UnsupportedFeatureError, match="this install is incomplete"):
         gui.render(_frame(), str(tmp_path / "none.png"))
 
 
