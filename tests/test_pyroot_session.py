@@ -155,8 +155,9 @@ def test_gsystem_reads_and_sets_the_environment(monkeypatch):
 
 def test_gsystem_runs_commands_and_sleeps():
     expect(
-        (ROOT.gSystem.Exec("true"), 0),
-        (bool(ROOT.gSystem.Exec("exit 3") == 3 << 8), True),  # system()'s waiting status
+        (ROOT.gSystem.Exec("true"), 0),  # recorded, not run: cd781bc5's design
+        (ROOT.gSystem.Exec("exit 3"), 0),
+        (ROOT.gSystem.GetExecutedCommands(), ["true", "exit 3"]),
         (ROOT.gSystem.GetFromPipe("echo hi"), "hi"),
         (bool(ROOT.gSystem.ProcessEvents() is False), True),
     )
