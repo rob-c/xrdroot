@@ -554,8 +554,9 @@ class MnMigrad:
         """Whether Minuit's EDM says the descent has arrived."""
         return edm < self.EDM_CRITERION * self._tolerance * UP
 
-    def __call__(self) -> FunctionMinimum:
-        values, value, gradient = self._start()
+    def _swept(self, values: list[float], value: float, gradient: list[float]) -> Any:
+        """The variable-metric descent from one point, answering where it stopped and whether it
+        settled."""
         edm, steps, valid = math.inf, 0, False
         while steps < MAX_STEPS and not self._settled(edm):
             direction = self._direction(gradient)
@@ -569,6 +570,27 @@ class MnMigrad:
                 break
             values, value, gradient = stepped
             steps += 1
+        return values, value, gradient, edm, steps, valid
+
+    def _restarted(self, values: list[float], edm: float) -> Any:
+        """A descent that did not settle is run again from where it stopped.
+
+        One pass can stall in its starting point when the surface bends before the search has
+        measured it - a Gaussian fit from amplitude 600 leaves its mean where it started. Seeding
+        the metric at the new point and descending again is what Minuit's own callers do, and it
+        is a restart, not a second algorithm.
+        """
+        for parameter, found in zip(self._parameters.free(), values, strict=True):
+            parameter.value = float(found)
+        values, value, gradient = self._start()
+        values, value, gradient, again, steps, valid = self._swept(values, value, gradient)
+        return values, value, again if valid else edm, steps, valid
+
+    def __call__(self) -> FunctionMinimum:
+        values, value, gradient = self._start()
+        values, value, gradient, edm, steps, valid = self._swept(values, value, gradient)
+        if not valid:
+            values, value, edm, steps, valid = self._restarted(values, edm)
         values, value = self._polished(values, value)
         final = self._clamped(values)
         for parameter, found in zip(self._parameters.free(), final, strict=True):
