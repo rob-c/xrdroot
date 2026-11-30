@@ -364,13 +364,10 @@ class MnContours:
         made = pyminuit2.MnContours(self._fcn, self._state, self._tolerance)
         # ``pyminuit2`` names its two parameters; Minuit2's ``MnContours`` numbers them.
         points = made(names[int(xpar)], names[int(ypar)], int(npoints))
-        first = MinosRecord(number=int(xpar), lower=0.0, upper=0.0,
-                            minimum=float(parameters.Value(names[int(xpar)])), is_valid=True,
-                            lower_valid=False, upper_valid=False)  # fmt: skip
-        second = MinosRecord(number=int(ypar), lower=0.0, upper=0.0,
-                             minimum=float(parameters.Value(names[int(ypar)])), is_valid=True,
-                             lower_valid=False, upper_valid=False)  # fmt: skip
-        return first, second, list(points)
+        # Minuit2's contour carries the two parameters' own MINOS intervals, which is what
+        # ``ContoursError`` reports as ``XMinosError()`` and ``YMinosError()``.
+        minos = MnMinos(self._fcn, self._state, self._strategy, self._tolerance)
+        return minos(int(xpar)), minos(int(ypar)), list(points)
 
 
 class MnPrint:
