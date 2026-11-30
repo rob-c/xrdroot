@@ -8394,3 +8394,19 @@ at the base. `W0-300` and `W0-301` carry them.
 program has*, not about every member of the standard library. It is the project's own instrument and
 its own corpus; `std::format`, `std::ranges` and `std::expected` are still C++20/23 work no macro in
 this corpus names.
+
+## Round 193 — the port lands: MnMigrad is Minuit2's own builder chain (the five red pins 5 → 1)
+
+The wiring commit, landed whole. `src/pyminuit2/migrad.py` ports the entire `VariableMetricBuilder` chain from ROOT 6.40's C++ — seed (with the NegativeG2 walk), two-point gradient, `MnLineSearch`, `DavidonErrorUpdator`, `MnPosDef`, `MnHesse`, `MnStrategy`'s tables, the high strategy's initial Hessian, and the outer ipass — and `MnMigrad`/`MnHesse` now run it.
+
+**The find of the round**: Minuit2's `sum_of_elements` sums **absolute values over one triangle**. A signed full-matrix sum reads a healthy Davidon update as dcovar −1.45 where ROOT reads +0.99 (identical delgam/gvg both sides), the corrected EDM goes negative, and the descent calls itself converged one step into a kinked chi-square — 0.1 from where ROOT lands. This one line fixed pol1 ×2, Ifit and the bound cases at a stroke.
+
+- The walk rebuilds its metric from the walked point's fresh g2 (dcovar 1.0) — the stale metric pointed the first step along the wrong valley.
+- `MnHesse` has two costs: a minimum's own state carries its gradient (23 calls); a bare state pays the preamble (36). `FunctionMinimum` now remembers its internal state — Quad4F's Hesse lands on exactly 75.
+- `IsConst` is the `fConst` flag set at Add time, not the error's value — a failed minimum's zero error no longer empties the simplex fallback.
+- Two documented extensions: a stall above the asked EDM opens the Hesse gate, and one more pass follows when the fresh EDM is above the ask or the ask is below the machine-accuracy floor. Quad4F's counted path is untouched: NFcn 74/52, Hesse to 75.
+- The bound test's 3.82 was the old engine's stall: ROOT itself finds the constrained optimum 2.508 at (2.02, 1.5) — corrected to the oracle's numbers. The line-covariance diagonal is asserted at the same tolerance as the error derived from it (rel 1e-8, the MnHesse measurement's own noise).
+
+**Measured**: seven-file suite 123/124 (the fraction fixture's integral the one red); whole suite 231 → 216 failed (16 fixed, none deterministically broken); part-1 coverage 1955 → 1892 missed; ruff/mypy/maintainability/components clean. Five docs pages. `W0-302` (the fraction valley) and `W0-303` (a parallel-only distrdf interaction) opened.
+
+The acceptance the task set — NFcn 74 AND both pol1 AND Ifit AND the fraction fitter together — is 4 of 5; the fraction fixture's degenerate valley is the remaining path divergence, queued as `W0-302` with the method that closed pol1.
