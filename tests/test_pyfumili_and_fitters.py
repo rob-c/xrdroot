@@ -270,7 +270,7 @@ def test_the_fumili_minimizer_reads_its_result_through_the_minimizer_interface()
     assert minimizer._found.errors.shape == (2,)
 
 
-def test_tfumili_writes_into_roots_out_parameters() -> None:
+def test_tfumili_writes_into_roots_parameter_and_error_out_parameters() -> None:
     fitter = TFumili(2)
     fitter.SetParameter(0, "a", 0.0, 0.1, -5.0, 5.0)
     fitter.SetParameter(1, "b", 0.0, 0.1)
@@ -285,6 +285,14 @@ def test_tfumili_writes_into_roots_out_parameters() -> None:
     assert fitter.GetErrors(0, plus, minus, parab, globcc) == 0
     assert plus[0] == minus[0] == parab[0] == pytest.approx(1.0, rel=1e-4)
     assert globcc[0] == 1.0
+
+
+def test_tfumili_writes_into_roots_stats_out_parameters() -> None:
+    fitter = TFumili(2)
+    fitter.SetParameter(0, "a", 0.0, 0.1, -5.0, 5.0)
+    fitter.SetParameter(1, "b", 0.0, 0.1)
+    fitter.SetFCN(quadratic)
+    fitter.Minimize()
     amin, edm, errdef, nvpar, nparx = [0.0], [0.0], [0.0], [0.0], [0.0]
     assert fitter.GetStats(amin, edm, errdef, nvpar, nparx) == 0
     assert amin[0] == pytest.approx(0.0, abs=1e-8)

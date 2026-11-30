@@ -7,12 +7,16 @@ import os
 import xrdroot.pyroot as R
 
 
-def test_a_system_answers_for_paths_and_environment_variables_for_real(tmp_path):
+def test_a_system_answers_for_environment_variables_for_real(tmp_path):
     system = R.TSystem()
     assert system.Getenv("HOME") == os.environ["HOME"]
     assert system.Getenv("XRDROOT_NOT_SET_AT_ALL") == ""
     system.Setenv("XRDROOT_TEST_VARIABLE", "1")
     assert os.environ["XRDROOT_TEST_VARIABLE"] == "1"
+
+
+def test_a_system_answers_for_paths_and_files_for_real(tmp_path):
+    system = R.TSystem()
     assert system.AccessPath(os.path.join(os.environ["HOME"], "does-not-exist")) == 1
     directory = tmp_path / "made" / "deep"
     assert system.MakeDirectory(str(directory)) == 0

@@ -34,6 +34,10 @@ def test_an_empty_result_reads_as_roots_invalid_one() -> None:
     assert empty.Ndf() == 0
     assert empty.MinFcnValue() == 0.0
     assert empty.CovarianceMatrix().shape == (0, 0)
+
+
+def test_an_empty_result_answers_roots_flags_and_names_too() -> None:
+    empty = FitResult()
     assert empty.Correlation(0, 0) == 0.0
     assert empty.ParName(0) == ""
     assert empty.Status() == 0
