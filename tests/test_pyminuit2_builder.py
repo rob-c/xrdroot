@@ -50,3 +50,42 @@ def test_a_negative_direction_is_lifted_back_to_positive_definite():
 def test_a_healthy_metric_is_left_exactly_as_it_was():
     """A diagonal entry already above its row's off-diagonal weight needs no repair."""
     assert builder.nearest_positive_definite([[2.0, 1.0], [1.0, 2.0]]) == [[2.0, 1.0], [1.0, 2.0]]
+
+
+def test_the_three_point_parabola_is_the_one_through_its_points():
+    """Through (0,0), (1,1), (2,4) the parabola is exactly y = x**2."""
+    assert builder.three_point_parabola((0.0, 0.0), (1.0, 1.0), (2.0, 4.0)) == (1.0, 0.0, 0.0)
+
+
+def test_the_line_search_lands_on_a_known_minimum_in_five_calls():
+    """MnLineSearch on (x-3)**2 from x=0 with Minuit's own first step reaches the foot.
+
+    The first trial is one whole step, then the two-point parabola proposes, then the
+    three-point one: five evaluations, and the last digit of the answer is the minimum's.
+    """
+    calls = [0]
+
+    def f(values: list[float]) -> float:
+        calls[0] += 1
+        return (values[0] - 3.0) ** 2
+
+    slam, found = builder.line_search(f, [0.0], [0.12], -0.72)
+    assert slam * 0.12 == pytest.approx(3.0, abs=1e-12)
+    assert found == pytest.approx(0.0, abs=1e-28)
+    assert calls[0] == 5
+
+
+def test_the_line_search_returns_where_it_stood_when_the_step_worsens():
+    """A step that raises the function from the start leaves xvmin at zero, as Minuit's does.
+
+    The minimum of ``(x+1)**2`` is at ``-1``; a step of ``+0.5`` walks away from it, and after
+    Minuit's twelve trials every proposal has been worse, so the answer is the point it stood at.
+    """
+    calls = [0]
+
+    def f(values: list[float]) -> float:
+        calls[0] += 1
+        return (values[0] + 1.0) ** 2
+
+    slam, found = builder.line_search(f, [0.0], [0.5], 1.0)
+    assert slam == 0.0 and found == pytest.approx(1.0)

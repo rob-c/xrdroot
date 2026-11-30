@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 
 def seed_metric(errors: list[float], up: float = 1.0) -> list[list[float]]:
     """``MnSeedGenerator``'s starting metric: ``2 * up * step**2`` on the diagonal, nothing off it.
@@ -54,18 +56,220 @@ def davidon(metric: list[list[float]], moved: list[float],
     (Minuit reports ``delgam < 0`` and skips the update), and neither does a degenerate one, so
     the metric comes back unchanged rather than with a division by zero in it.
     """
-    size = len(moved)
-    curvature = sum(moved[index] * change[index] for index in range(size))
+    matrix = np.asarray(metric, dtype=float)
+    s, y = np.asarray(moved, dtype=float), np.asarray(change, dtype=float)
+    curvature = float(s @ y)
     if curvature <= 0.0:
         return metric
-    scaled = [sum(metric[row][column] * change[column] for column in range(size))
-              for row in range(size)]
-    spread = sum(change[index] * scaled[index] for index in range(size))
+    scaled = matrix @ y
+    spread = float(y @ scaled)
     if spread <= 0.0:
         return metric
-    return [[metric[row][column] + moved[row] * moved[column] / curvature
-             - scaled[row] * scaled[column] / spread
-             for column in range(size)] for row in range(size)]
+    corrected = matrix + np.outer(s, s) / curvature - np.outer(scaled, scaled) / spread
+    return [[float(each) for each in row] for row in corrected]
+
+
+def three_point_parabola(first: tuple[float, float], second: tuple[float, float],
+                        third: tuple[float, float]) -> tuple[float, float, float]:  # fmt: skip
+    """The parabola through three points, as ``(a, b, c)`` of ``a x**2 + b x + c``.
+
+    ``MnParabolaFactory`` builds this from the line search's three tried points, and its
+    minimum ``-b/(2a)`` is the next step the search takes.
+    """
+    (x0, y0), (x1, y1), (x2, y2) = first, second, third
+    d1, d2 = y1 - y0, y2 - y0
+    x01, x02, x12 = x1 - x0, x2 - x0, x2 - x1
+    a = (d2 * x01 - d1 * x02) / (x01 * x02 * x12)
+    b = (d1 - a * (x1 * x1 - x0 * x0)) / x01
+    c = y0 - a * x0 * x0 - b * x0
+    return a, b, c
+
+
+def line_search(value_at: Any, start: list[float], step: list[float], gdel: float,
+                eps: float = 2.22e-16) -> tuple[float, float]:  # fmt: skip
+    """``MnLineSearch::operator()``: the step multiplier along ``step`` and the function there.
+
+    Ported line for line from ROOT 6.40's ``MnLineSearch.cxx``, constants and all: the first
+    trial is one whole step, a two-point parabola with the slope at the start proposes the next,
+    and once three points exist a three-point parabola refines within brackets that every worse
+    point tightens. ``gdel`` is ``step . gradient`` at the start, negative when it descends.
+    """
+    f0 = value_at(start)
+    f1 = value_at(_along(start, step, 1.0))
+    fvmin, xvmin = (f1, 1.0) if f1 < f0 else (f0, 0.0)
+    two = _TwoPoint(value_at, start, step, f0, f1, gdel, _floor_of(start, step, eps),
+                    fvmin, xvmin)  # fmt: skip
+    two.run()
+    if two.exhausted():
+        return two.where()
+    return _ThreePoint(value_at, start, step, two).run()
+
+
+def _along(start: list[float], step: list[float], slam: float) -> list[float]:
+    """The point ``slam`` step-lengths along the direction from ``start``."""
+    return [at + slam * move for at, move in zip(start, step, strict=True)]
+
+
+def _floor_of(start: list[float], step: list[float], eps: float) -> float:
+    """``slamin``: the smallest step that still moves some parameter, in Minuit's own units."""
+    floor = 0.0
+    for at, move in zip(start, step, strict=True):
+        if move == 0.0:
+            continue
+        ratio = abs(at / move)
+        floor = ratio if floor == 0.0 else min(floor, ratio)
+    if abs(floor) < eps:
+        floor = eps
+    return floor * eps ** 0.5
+
+
+class _TwoPoint:
+    """The line search's first phase: a parabola through the start and the last point tried.
+
+    The start enters with its slope ``gdel``, so two points are enough to propose a third; when
+    a proposal is indistinguishable from the best the phase narrows the bracket and tries once
+    more, and otherwise it hands three points to the second phase.
+    """
+
+    #: Minuit's own constants: the tolerance on a step and the first bracket.
+    TOLER, SLAMBG, MAXITER = 0.05, 5.0, 12
+    OVERALL = 1000.0
+
+    def __init__(self, value_at: Any, start: list[float], step: list[float], f0: float,
+                 f1: float, gdel: float, floor: float, fvmin: float, xvmin: float) -> None:
+        self._value_at, self._start, self._step = value_at, start, step
+        self._f0, self._gdel, self._floor = f0, gdel, floor
+        self._fvmin, self._xvmin = fvmin, xvmin
+        self._toler8 = self.TOLER
+        self._slamax = self.SLAMBG
+        self._flast, self._slam = f1, 1.0
+        self._p0, self._p1 = (0.0, f0), (1.0, f1)
+        self._f2 = 0.0
+        self._niter = 2
+
+    def where(self) -> tuple[float, float]:
+        """The best the phase has seen, and the multiplier that reaches it."""
+        return self._xvmin, self._fvmin
+
+    def exhausted(self) -> bool:
+        return self._niter >= self.MAXITER
+
+    def run(self) -> None:
+        for _ in range(self.MAXITER):
+            self._slam = self._proposal()
+            if self._settled():
+                return
+            self._f2 = self._value_at(_along(self._start, self._step, self._slam))
+            self._niter += 1
+            if self._f2 < self._fvmin:
+                self._fvmin, self._xvmin = self._f2, self._slam
+            if not self._narrowed():
+                return
+
+    def _proposal(self) -> float:
+        """The next multiplier: the parabola through the start, its slope and the last point."""
+        slam = self._slam
+        denom = 2.0 * (self._flast - self._f0 - self._gdel * slam) / (slam * slam)
+        slam = -self._gdel / denom if denom != 0.0 else 1.0
+        slam = self.SLAMBG if slam < 0.0 else slam
+        return min(max(slam, self._toler8), self._slamax)
+
+    def _settled(self) -> bool:
+        """Whether the phase stops at this proposal: too small to try, or already at one step."""
+        if self._slam < self._floor:
+            return True
+        at_one = abs(self._slam - 1.0) < self._toler8
+        if at_one and self._p1[1] < self._p0[1]:
+            return True
+        if at_one:
+            self._slam = 1.0 + self._toler8
+        return False
+
+    def _narrowed(self) -> bool:
+        """Whether the last proposal was indistinguishable from the best, which continues the
+        phase with a tighter bracket."""
+        if abs(self._p0[1] - self._fvmin) >= abs(self._fvmin) * 2.22e-16:
+            return False
+        self._flast = self._f2
+        self._toler8 = self.TOLER * self._slam
+        self._slamax = self._slam - self._toler8
+        self._p1 = (self._slam, self._flast)
+        return True
+
+
+class _ThreePoint:
+    """The second phase: a parabola through three tried points, the worst replaced each time."""
+
+    ALPHA, MAXITER = 2.0, 12
+
+    def __init__(self, value_at: Any, start: list[float], step: list[float],
+                 two: _TwoPoint) -> None:  # fmt: skip
+        self._value_at, self._start, self._step = value_at, start, step
+        self._p0, self._p1 = two._p0, two._p1
+        self._p2 = (two._slam, two._f2)
+        self._xvmin, self._fvmin = two._xvmin, two._fvmin
+        self._toler8, self._slamax = two._toler8, two._slamax
+        self._overall, self._undral = two.OVERALL, -100.0
+        self._niter = two._niter
+
+    def run(self) -> tuple[float, float]:
+        while self._niter < self.MAXITER:
+            self._slamax = max(self._slamax, self.ALPHA * abs(self._xvmin))
+            self._slam = self._clamped(self._parabola_step())
+            if not self._trial():
+                return self._xvmin, self._fvmin
+            self._niter += 1
+        return self._xvmin, self._fvmin
+
+    def _parabola_step(self) -> float:
+        """The three-point parabola's foot, or a bracket-length step when it is too flat."""
+        a, b, _ = three_point_parabola(self._p0, self._p1, self._p2)
+        if a < 2.22e-16 ** 0.5:
+            slope = 2.0 * a * self._xvmin + b
+            return self._xvmin + self._slamax if slope < 0.0 else self._xvmin - self._slamax
+        return -b / (2.0 * a)
+
+    def _clamped(self, slam: float) -> float:
+        """The proposal kept inside the brackets the trials have established."""
+        slam = min(slam, self._xvmin + self._slamax)
+        slam = max(slam, self._xvmin - self._slamax)
+        return min(slam, self._overall) if slam > 0.0 else max(slam, self._undral)
+
+    def _trial(self) -> bool:
+        """Evaluate the proposal, cutting it towards the best while it is worse than all three."""
+        while True:
+            toler9 = max(self._toler8, abs(self._toler8 * self._slam))
+            if (abs(self._p0[0] - self._slam) < toler9 or abs(self._p1[0] - self._slam) < toler9
+                    or abs(self._p2[0] - self._slam) < toler9):  # fmt: skip
+                return False
+            f3 = self._value_at(_along(self._start, self._step, self._slam))
+            if not self._worse_than_all(f3):
+                return self._replace(f3)
+            self._slam = 0.5 * (self._slam + self._xvmin)
+            self._niter += 1
+            if self._niter >= self.MAXITER:
+                return False
+
+    def _worse_than_all(self, f3: float) -> bool:
+        return f3 > self._p0[1] and f3 > self._p1[1] and f3 > self._p2[1]
+
+    def _replace(self, f3: float) -> bool:
+        """Swap the worst of the three for the new point and keep the best the search has seen."""
+        p3 = (self._slam, f3)
+        worst = max(range(3), key=lambda i: (self._p0, self._p1, self._p2)[i][1])
+        if worst == 0:
+            self._p0 = p3
+        elif worst == 1:
+            self._p1 = p3
+        else:
+            self._p2 = p3
+        if f3 < self._fvmin:
+            self._fvmin, self._xvmin = f3, self._slam
+        elif self._slam > self._xvmin:
+            self._overall = min(self._overall, self._slam - self._toler8)
+        else:
+            self._undral = max(self._undral, self._slam + self._toler8)
+        return True
 
 
 def nearest_positive_definite(metric: list[list[float]], floor: float = 1e-12) -> Any:
