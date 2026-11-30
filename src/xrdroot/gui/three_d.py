@@ -45,9 +45,10 @@ def _box(element: Any, name: str) -> Any:
     edge = float(getattr(element, "_length", 1.0)) or 1.0
     lines = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
              (0, 4), (1, 5), (2, 6), (3, 7)]
-    corners = [(x + dx, y + dy, z + dz) for dx, dy, dz in
-               ((0, 0, 0), (edge, 0, 0), (edge, edge, 0), (0, edge, 0),
-                (0, 0, edge), (edge, 0, edge), (edge, edge, edge), (0, edge, edge))]
+    #: A corner is the bits of its index over the three axes, so a cuboid needs no branching.
+    bits = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+            (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
+    corners = [(x + i * edge, y + j * edge, z + k * edge) for i, j, k in bits]
     return Mesh3d(
         x=[c[0] for c in corners], y=[c[1] for c in corners], z=[c[2] for c in corners],
         i=[a for a, _ in lines], j=[b for _, b in lines], k=[b for _, b in lines],

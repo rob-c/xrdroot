@@ -595,14 +595,19 @@ class Function(Displayed):
         """What ``EvalPar`` divides by: the integral of a normalised function, else one.
 
         Values ROOT saved are its own ``EvalPar``, normalisation and all,
-        and are not divided again.
+        and are not divided again. The flag is read before the integral, because a fit
+        asks for this once per cost call and an unnormalised function is the common case.
         """
+        if not self.normalized:
+            return 1.0
         integral = float(self._f1.get("fNormIntegral") or 0.0)
         live = self._tree is not None or self._model is not None
-        return integral if self.normalized and integral != 0 and live else 1.0
+        return integral if integral != 0 and live else 1.0
 
     def _values(self, columns: list[np.ndarray[Any, Any]], params: np.ndarray[Any, Any]) -> Array:
-        return np.array(self._raw(columns, params), dtype=np.float64) / self._scale()
+        raw = np.asarray(self._raw(columns, params), dtype=np.float64)
+        scale = self._scale()
+        return raw if scale == 1.0 else raw / scale
 
     # -- the gradient ------------------------------------------------------------
 

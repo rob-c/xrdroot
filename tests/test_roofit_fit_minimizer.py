@@ -128,7 +128,6 @@ def test_the_minimum_after_bad_points_is_the_likelihood_without_minuits_offset(
     assert "minimized FCN value: 12.2898, estimated distance" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason="a point evaluated twice is logged twice, not once")
 def test_a_point_minuit_asks_for_again_has_no_new_errors_to_log(capsys: Any) -> None:
     """ROOT does not evaluate the likelihood again at the point it has just evaluated, so the
     sixth bad point's log is empty: eight NaN lines for nine bad points."""

@@ -42,14 +42,14 @@ def _log_terms(probs: np.ndarray[Any, Any], weights: np.ndarray[Any, Any]) -> tu
     if np.all(probs > 0) and np.all(weights != 0):
         with np.errstate(divide="ignore", invalid="ignore"):
             terms = -weights * libm.log(probs)
-        return Kahan().extend(terms.ravel().tolist()), 0.0
+        return Kahan().extend(terms.ravel()), 0.0
     probs = np.broadcast_to(probs, weights.shape)
     keep = weights != 0
     probs, weights = probs[keep], weights[keep]
     badness = float(np.sum(np.where(probs <= 0, -probs, 0.0)) + np.sum(unpack(probs)))
     with np.errstate(divide="ignore", invalid="ignore"):
         terms = -weights * libm.log(probs)
-    return Kahan().extend(terms.tolist()), badness
+    return Kahan().extend(terms), badness
 
 
 def _normalised_over(pdf: Any, data: Any, conditional: Any) -> frozenset[str]:

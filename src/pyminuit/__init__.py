@@ -56,6 +56,14 @@ class _Flags:
         self.has_posdef_covar = bool(getattr(found, "has_posdef_covar", False))
         self.has_made_posdef_covar = bool(getattr(found, "has_made_posdef_covar", False))
         self.hesse_failed = bool(getattr(found, "hesse_failed", False))
+        self.has_covariance = bool(getattr(found, "has_covariance", False))
+        #: A covariance is accurate when it is positive definite and Minuit did not have to
+        #: make it so, which is Minuit2's own meaning for the flag.
+        self.has_accurate_covar = bool(getattr(
+            found, "has_accurate_covar",
+            self.has_posdef_covar and not self.has_made_posdef_covar))
+        #: ``nfcn`` is iminuit's name for the call count, which the minimum keeps as ncalls.
+        self.nfcn = int(getattr(found, "nfcn", getattr(found, "ncalls", 0)))
         self.is_above_max_edm = bool(getattr(found, "is_above_max_edm", False))
         self.has_reached_call_limit = bool(getattr(found, "has_reached_call_limit", False))
 
@@ -235,12 +243,16 @@ class Minuit:
         self._absorb(made(0 if ncall is None else int(ncall), self._tol))
         return self._found
 
-    def hesse(self) -> Any:
-        """``hesse()``: the covariance from the Hessian at the current point."""
+    def hesse(self, ncall: Any = None) -> Any:
+        """``hesse(ncall)``: the covariance from the Hessian at the current point.
+
+        ``ncall`` is the call limit, zero meaning none; ``RooMinimizer`` passes the
+        ``MaxCalls`` it was configured with, as ROOT's does.
+        """
         if self._found is None:
             self.migrad()
         state = core.MnHesse(self._fcn, self._found.state, core.MnStrategy(self._strategy),
-                             self._tol)(0)  # fmt: skip
+                             self._tol)(0 if ncall is None else int(ncall))  # fmt: skip
         self._found.state = state
         self._absorb(self._found)
         return state

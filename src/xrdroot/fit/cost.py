@@ -97,13 +97,17 @@ class Predictor:
         values = np.asarray(self.function.evaluate(self._points, params), dtype=np.float64)
         if self._weights is not None:
             values = (values * self._weights).reshape(self.data.size, -1).sum(axis=1)
-        return values * self._scale
+        scale = self._scale
+        return values if np.ndim(scale) == 0 and float(scale) == 1.0 else values * scale
 
 
 def _capped(terms: Array, n: int) -> float:
     """The sum in order, each term capped at ``DBL_MAX / n`` - which also catches a NaN."""
     ceiling = sys.float_info.max / max(n, 1)
-    return running(0.0, np.where(terms < ceiling, terms, ceiling))
+    terms = np.where(terms < ceiling, terms, ceiling)
+    if not len(terms):
+        return 0.0
+    return float(np.add.accumulate(terms)[-1])
 
 
 def _pearson_inverse(data: FitData, f: Array) -> Array:
