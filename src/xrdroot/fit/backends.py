@@ -5,10 +5,10 @@ ROOT's fitters are three families - Minuit1 (``TMinuit``, ``TFitter``), Minuit2
 (``TFumili``) - and xrdroot answers each with a pure-Python implementation, so a
 fit never loads a compiled extension. Only the Minuit2 answer exists today; the
 table lists what may be *reached*, not what is wished for, so a family appears
-here only once its module is in the tree. ``minuit1`` and ``fumili`` were listed
-before either was written, which made :func:`missing` report two engines that
-nobody could install and made every fit's refusal text read as if the whole
-programme were broken; they come back with their modules, not before.
+here only once its module is in the tree. ``minuit1`` is not here: there is no
+Minuit1 module, and a family that is listed before it exists makes :func:`missing`
+report an engine nobody can install and every refusal read as if the whole
+programme were broken.
 
 A family may be supplied by more than one importable module (``pyminuit2`` was
 called ``iminuit2`` while it was being written), and the first one that imports
@@ -31,6 +31,7 @@ __all__ = ["FAMILIES", "installed", "missing", "require"]
 #: the order the loader tries them. Only families whose module exists appear.
 FAMILIES: dict[str, tuple[tuple[str, ...], str, str]] = {
     "minuit2": (("pyminuit2", "iminuit2"), "Minuit2: Minuit2Minimizer, ROOT::Minuit2", "pyminuit2"),
+    "fumili": (("pyfumili", "ifumili"), "Fumili: TFumili", "pyfumili"),
 }
 
 

@@ -326,7 +326,7 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
-optional = ["iminuit", "scipy", "hist"]
+optional = ["iminuit", "pyminuit", "pyminuit2", "iminuit2", "pyfumili", "ifumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -538,6 +538,13 @@ statement = "importlib.import_module(module)"
 targets = ["sklearn.ensemble"]
 reason = "The three supported concrete estimators all select sklearn.ensemble."
 
+[[tool.xrdroot.components.dynamic]]
+caller = "xrdroot.fit.backends"
+scope = "_first"
+statement = "importlib.import_module(name)"
+targets = ["pyminuit", "pyminuit2", "iminuit2", "pyfumili", "ifumili"]
+reason = "A fitting family is an optional pure-Python package, resolved by name when a fit first asks for it."
+
 # Focused pure tests deliberately exclude the integration fixture tree.
 [tool.xrdroot.components.tests.cppstd]
 components = ["cppstd"]
@@ -653,20 +660,6 @@ confcutdir = "tests"
 [tool.xrdroot.components.module_aliases."xrdroot.pyroot.stl"]
 target = "xrdroot.cppstd.containers"
 reason = "Legacy setattr and vars(stl) writes must reach the generic container implementation dictionary."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "contour"
-statement = "from iminuit._core import MnContours"
-target = "iminuit._core"
-reason = "ROOT Contour uses the minimum's exact error level; the public mncontour rescales confidence and can recompute HESSE. Preserve the existing algorithm."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "core"
-statement = "import iminuit._core as module"
-target = "iminuit._core"
-reason = "ROOT::Minuit2's API (MnMigrad, MnMinos, MnUserParameterState, FunctionMinimum) is Minuit2's C++, which iminuit binds there; its public Minuit class hides those classes."
 
 # Callback injection is an explicit adapter edge, never a generic upward import.
 [tool.xrdroot.components.registration_functions."xrdroot.cppstd.containers.set_type_resolver"]
