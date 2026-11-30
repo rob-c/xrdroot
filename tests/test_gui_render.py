@@ -207,3 +207,19 @@ def test_the_html_backend_embeds_the_pad_so_the_page_carries_its_own_picture(tmp
     gui.render(frame, str(tmp_path / "page.html"), "html")
     document = (tmp_path / "page.html").read_text(encoding="utf-8")
     assert "data:image/png;base64," in document
+
+
+def test_a_digit_set_holds_the_points_a_macro_adds_and_draws_them_all(tmp_path):
+    from xrdroot.gui import three_d
+
+    points = R.TEvePointSet()
+    assert points.GetNdigits() == 0
+    for index in range(25):
+        assert points.AddDigit(index, index * 2.0, 0.0, 1.0) == index
+    assert points.GetNdigits() == 25
+    assert points.GetDigit(3) == (3.0, 6.0, 0.0, 1.0)
+    if three_d.available():
+        trace = three_d._trace_for(points)
+        assert len(trace.x) == 25
+    points.Reset()
+    assert points.GetNdigits() == 0

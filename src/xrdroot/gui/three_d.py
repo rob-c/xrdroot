@@ -56,9 +56,15 @@ def _box(element: Any, name: str) -> Any:
 
 
 def _markers(element: Any, name: str) -> Any:
-    """Anything else: one marker where the element was placed."""
+    """A digit set's points, or one marker where the element was placed."""
     from plotly.graph_objects import Scatter3d
 
+    digits = getattr(element, "_digits", None)
+    if digits:
+        return Scatter3d(x=[d[0] for d in digits], y=[d[1] for d in digits],
+                         z=[d[2] for d in digits], mode="markers",
+                         marker={"size": 4 + 2 * float(getattr(element, "_radius", 0.0)),
+                                 "color": _colour(element)}, name=name)
     x, y, z = getattr(element, "_v", (0.0, 0.0, 0.0))
     return Scatter3d(x=[x], y=[y], z=[z], mode="markers",
                      marker={"size": 4 + 2 * float(getattr(element, "_radius", 0.0)),

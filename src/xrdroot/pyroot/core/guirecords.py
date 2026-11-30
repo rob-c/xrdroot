@@ -144,7 +144,7 @@ class _Widget:
         """
         from ...gui import render as _render
 
-        return _render(self, path, backend)
+        return str(_render(self, path, backend))
 
     def Destroy(self, *given: Any) -> None:
         """Forget the children, as destroying a composite frame destroys them."""
@@ -299,9 +299,40 @@ class _Eve(_Widget):
         return self._radius
 
 
+class _EveDigitSet(_Eve):
+    """A recorded Eve digit set: the points a macro fills, which a 3D view draws as markers."""
+
+    ClassName = "TEveDigitSet"
+
+    def __init__(self, *given: Any, **named: Any) -> None:
+        super().__init__(*given, **named)
+        #: ``(x, y, z, value)`` per ``AddDigit``, in the order they were added.
+        self._digits: list[tuple[float, float, float, float]] = []
+
+    def AddDigit(self, x: float, y: float, z: float, value: float = 0.0, *given: Any) -> int:
+        """Add one point and return its index, as ``TEveDigitSet::AddDigit`` does."""
+        self._digits.append((float(x), float(y), float(z), float(value)))
+        return len(self._digits) - 1
+
+    def GetDigit(self, index: int) -> tuple[float, float, float, float]:
+        """The point at ``index``, as ``(x, y, z, value)``."""
+        return self._digits[index]
+
+    def GetNdigits(self) -> int:
+        """How many points were added."""
+        return len(self._digits)
+
+    def Reset(self, *given: Any) -> None:
+        """Forget every point."""
+        self._digits.clear()
+        return None
+
+
 def _widget(name: str) -> type[_Widget]:
     """The recorded class for one ROOT GUI or Eve name; an Eve element keeps a position too."""
-    base = _Eve if name.startswith("TEve") else _Widget
+    base = _Widget
+    if name.startswith("TEve"):
+        base = _EveDigitSet if "DigitSet" in name or "PointSet" in name else _Eve
     return type(name, (base,), {"ClassName": name})
 
 
