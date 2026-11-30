@@ -161,7 +161,7 @@ def _found(minimum: Any, up: float, goal: float) -> Found:
     made._src = minimum
     return made
     #: The port's last internal state, which a ``MnHesse`` handed this record starts from.
-    made._internal = getattr(minimum, "_internal", None)  # type: ignore[attr-defined]
+    made._internal = getattr(minimum, "_internal", None)
     return made
 
 

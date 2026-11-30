@@ -27,8 +27,8 @@ from typing import Any
 import numpy as np
 
 __all__ = [
-    "atan", "choose", "choose_pow", "cos", "cosh", "exp", "lgamma", "log", "power", "sin", "sinh",
-    "tan",
+    "atan", "choose", "choose_pow", "cos", "cosh", "exp", "fma", "lgamma", "log",
+    "power", "sin", "sinh", "tan",
 ]  # fmt: skip
 
 #: The arguments each function is tried on, spread evenly over the range the
@@ -147,6 +147,47 @@ def _c_lgamma() -> Callable[[float], float]:
 
 
 _lgamma = _c_lgamma()
+
+
+def _c_fma() -> Callable[[float, float, float], float]:
+    """The C library's ``fma``, where Python's ``math`` has no fused multiply-add.
+
+    Python grows one at 3.13; until then the C library's is the only correctly
+    rounded one there is, and this module finds it the way ``_c_lgamma`` finds its
+    function.
+    """
+    import ctypes
+    import ctypes.util
+
+    try:
+        found = ctypes.CDLL(ctypes.util.find_library("m") or None).fma
+    except (OSError, AttributeError):  # pragma: no cover - every platform here has one
+        return _separate_fma
+    found.restype = ctypes.c_double
+    found.argtypes = [ctypes.c_double, ctypes.c_double, ctypes.c_double]
+    return found
+
+
+def _separate_fma(a: float, b: float, c: float) -> float:
+    """The unfused product and sum, which is all a C library without ``fma`` can do."""
+    return a * b + c
+
+
+#: The fused multiply-add: one rounding for ``a * b + c``, wherever it comes from.
+_fused = getattr(math, "fma", None) or _c_fma()
+
+
+def fma(a: float, b: float, c: float) -> float:
+    """``a * b + c`` in one rounding: the arithmetic a compiler's contraction emits.
+
+    ROOT's own libraries are compiled with floating-point contraction, so a
+    multiply-then-add in their sources is one instruction - and one rounding -
+    where Python's separate operators round twice. A tolerance-level number does
+    not notice the difference; a surface whose minimum sits on a kink does, because
+    a last place on one side of the kink points a search at the other. This is that
+    arithmetic, from the C library: the exact function the oracle evaluates.
+    """
+    return _fused(a, b, c)
 
 
 def lgamma(values: Any) -> Any:

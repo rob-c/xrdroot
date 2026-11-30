@@ -1114,7 +1114,7 @@ class MnMinos:
 
     def _line_once(self, walked: MnUserParameters, pmid: float, pdir: float, amin: float,
                    aim: float, alsb: list[float], flsb: list[float], ipt: int,
-                   aulim: float) -> Any:  # fmt: skip
+                   aulim: float) -> tuple[int, str] | float | None:  # fmt: skip
         """One pass of ``L460``: a prediction, a probe at it, and what three points say."""
         slope = self._rising(walked, pmid, pdir, amin, alsb, flsb, ipt, aulim)
         if slope is None:

@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from ..random.libm import fma as _fma
+from ..random.libm import log as _clog
 from .minuit import minimize, minuit_messages
 from .result import FitResult
 
@@ -76,14 +78,39 @@ class FractionFit:
 
         Both terms ROOT's ``ComputeFCN`` sums: each template bin's Poisson likelihood
         at the factor the per-bin solve found for it, and the data's at the total
-        those factors predict.
+        those factors predict. The sum is one running scalar, accumulated in
+        ``ComputeFCN``'s own order - a bin's sources one by one, then the bin's own
+        two terms - with the multiply-then-adds the oracle's compiled library
+        contracts into fused multiply-adds (:func:`xrdroot.random.libm.fma`), and
+        the logarithm the C library's (:func:`xrdroot.random.libm.log`). Any other
+        order rounds differently, and a likelihood whose bins are solved by a
+        Newton iteration has kinks where one last place moves the answer a
+        fraction's width: the fit's degenerate valleys make a different rounding a
+        different function. ``predictions`` keeps the vectorised solve for the
+        plots and the chi-square, which are tolerance-level answers.
         """
-        total, fitted = self.predictions(params)
-        spread = fitted > 0
-        counted = (self.templates[spread] * np.log(fitted[spread])).sum() - fitted.sum()
-        seen = (self.data > 0) & (total > 0)
-        counted += (self.data[seen] * np.log(total[seen])).sum() - total.sum()
-        return -float(counted)
+        fractions = self.fractions(params)
+        strengths = (self.weights * fractions[:, None]).T.tolist()
+        data = self.data.tolist()
+        weights = self.weights.tolist()
+        seen = fractions.tolist()
+        result = 0.0
+        for at in range(self.data.size):
+            d = data[at]
+            counts = self.templates[:, at].tolist()
+            power = strengths[at]
+            ti, k0, aki = _prediction(d, counts, power)
+            prediction = 0.0
+            for mc in range(len(counts)):
+                each = _smeared(counts, weights, seen, mc, at, ti, k0, aki)
+                prediction = _fma(seen[mc] * weights[mc][at], each, prediction)
+                result -= each
+                if counts[mc] > 0 and each > 0:
+                    result = _fma(counts[mc], float(_clog(each)), result)
+            result -= prediction
+            if d > 0 and prediction > 0:
+                result = _fma(d, float(_clog(prediction)), result)
+        return -result
 
     def predictions(self, params: Any) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         """The data each bin is predicted to hold, and each template as the fit smears it.
@@ -218,6 +245,109 @@ class FractionFit:
                 limits=limits,
                 errordef=ERRORDEF,
             )
+
+
+def _prediction(d: float, counts: list[float], power: list[float]) -> tuple[float, int, float]:
+    """``FindPrediction`` for one bin: ``t_i``, the leading source and ``A_ki``.
+
+    A bin the data leaves empty needs no solve - its prediction is the data's own,
+    zero - and a bin whose leading sources hold no events at all is solved in
+    closed form, as the paper's paragraph 5 has it, where the share comes out
+    positive; every other bin has its ``t_i`` found by Newton's method. The
+    leading source is the one with the largest strength, which is ``-1`` for a
+    closed-form bin's sources only where none shares the lead.
+    """
+    if np.floor(d + 0.5) == 0:  # TMath::Nint(d_i) == 0, as ROOT tests it
+        return 1.0, -1, 0.0
+    k0 = int(np.argmax(power))
+    top = power[k0]
+    shared = _shared_prediction(d, counts, power, top, k0)
+    if shared is not None:
+        return -1.0 / top, k0, shared
+    return _solved_bin(d, counts, power, -1.0 / top), -1, 0.0
+
+
+def _shared_prediction(
+    d: float, counts: list[float], power: list[float], top: float, k0: int
+) -> float | None:
+    """The closed-form ``A_ki`` for a bin whose leading sources hold no events.
+
+    ``None`` means the bin is not one of those, or the share it works out to is
+    negative - the data cannot be described that way - and Newton's method takes
+    the bin instead. The other sources' terms are subtracted one by one, as the
+    oracle's library does, not summed first.
+    """
+    sources, contents = 1, counts[k0]
+    for par in range(len(power)):
+        if par != k0 and power[par] == top:
+            sources += 1
+            contents += counts[par]
+    if contents != 0:  # contentsMax != 0
+        return None
+    aki = d / (1.0 + top)
+    for par in range(len(power)):
+        if par != k0 and power[par] != top:
+            aki -= counts[par] * power[par] / (top - power[par])
+    return aki / sources if aki > 0 else None
+
+
+def _solved_bin(
+    d: float, counts: list[float], power: list[float], floor: float,
+    turns: int = NEWTON_TURNS,
+) -> float:  # fmt: skip
+    """One bin's ``t_i`` by Newton's method, as ``FindPrediction`` does, one bin at a time.
+
+    From zero with a step of at most 0.2, restarting from zero with a tenth of the
+    step whenever ``t_i`` leaves the range the paper allows it: below the floor
+    the equation has no solution, and at 1 its right-hand side diverges. Each
+    cycle's function value and slope carry the fused multiply-adds the oracle's
+    compiled library emits for ``func += a * r`` and ``deriv -= a * r * r``.
+    ``turns`` is how many it may take before giving up, as ROOT warns that it has.
+    """
+    ti, step = 0.0, NEWTON_STEP
+    for _ in range(turns):
+        if ti >= 1.0 or ti < floor:
+            step /= 10.0
+            ti = 0.0
+        value = -d / (1.0 - ti)
+        slope = value / (1.0 - ti)
+        for par in range(len(power)):
+            rate = 1.0 / (ti + 1.0 / power[par])
+            value = _fma(counts[par], rate, value)
+            slope = _fma(-(counts[par] * rate), rate, slope)
+        if abs(value) < SOLVED:
+            break
+        delta = -value / slope
+        if abs(delta) > step:
+            delta = step if delta > 0 else -step
+        ti += delta
+        if abs(delta) < STOPPED:
+            break
+    return ti
+
+
+def _smeared(
+    counts: list[float],
+    weights: list[list[float]],
+    fractions: list[float],
+    mc: int,
+    at: int,
+    ti: float,
+    k0: int,
+    aki: float,
+) -> float:
+    """One source's prediction for one bin, as ``ComputeFCN``'s per-source branch has it.
+
+    A source the bin's per-bin solve shared its strength with answers the share
+    itself; any other answers its content over one plus its strength times the
+    bin's ``t_i`` - a denominator the oracle's library contracts into one fused
+    multiply-add - or nothing, where it holds no events.
+    """
+    if k0 >= 0 and fractions[mc] == fractions[k0]:
+        return aki
+    if counts[mc] <= 0:
+        return 0.0
+    return counts[mc] / _fma(weights[mc][at] * fractions[mc], ti, 1.0)
 
 
 def _ln(values: Any, counts: Any) -> np.ndarray[Any, Any]:

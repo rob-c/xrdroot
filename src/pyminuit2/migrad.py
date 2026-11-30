@@ -252,10 +252,18 @@ def _capped(save1: float, werr: float, each: Any, sign: float) -> float:
     return save2
 
 
-def _gradient_step(g2: float, grad: float, gstep: float, dfmin: float, vrysml: float,
+def _gradient_step(g2: float, epspri: float, gstep: float, dfmin: float, vrysml: float,
                    at: float, limited: bool) -> float:  # fmt: skip
-    """The two-point gradient's own step: as large as the curvature can afford."""
-    epspri = EPS2 + abs(grad * EPS2)
+    """The two-point gradient's own step: as large as the curvature can afford.
+
+    ``epspri`` comes in rather than being recomputed: the C++ takes it once per
+    parameter, from the gradient the cycles started with, and keeps it for every
+    cycle after - a cycle that has measured a steeper derivative does not tighten
+    its own step size (the term is a floor against a vanishing curvature, not a
+    live estimate of one). Recomputing it from the fresh derivative moves the
+    step a few parts in ``1e8``, which the step-tolerance then reads as settled -
+    and on a surface with kinks, that is enough to cross one.
+    """
     optstp = math.sqrt(dfmin / (abs(g2) + epspri))
     step = max(optstp, abs(0.1 * gstep))
     if limited and step > 0.5:
@@ -284,8 +292,9 @@ def _cycled(fcn: _Counted, x: list[float], fval: float, i: int, dfmin: float,
     """One parameter's share of the two-point gradient: cycles until it settles."""
     each = trafo.parameter(trafo.ext_of_int(i))
     xtf, stepb4 = x[i], 0.0
+    epspri = EPS2 + abs(grad[i] * EPS2)  # once, from the gradient the cycles start with
     for _ in range(int(table["cycles"])):
-        step = _gradient_step(g2[i], grad[i], gstep[i], dfmin, vrysml, xtf, each.IsLimited())
+        step = _gradient_step(g2[i], epspri, gstep[i], dfmin, vrysml, xtf, each.IsLimited())
         if abs((step - stepb4) / step) < table["step_tol"]:
             break
         gstep[i], stepb4 = step, step
