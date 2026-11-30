@@ -267,9 +267,15 @@ class MnUserParameterState:
     """``MnUserParameterState``: the parameters as they stand, and the covariance if known."""
 
     def __init__(self, parameters: MnUserParameters | None = None,
-                 covariance: MnUserCovariance | None = None) -> None:  # fmt: skip
+                 covariance: MnUserCovariance | None = None,
+                 internal: Any = None) -> None:
         self._parameters = parameters if parameters is not None else MnUserParameters()
         self._covariance = covariance
+        #: The port's last internal state, gradient and metric included. ``MnHesse`` starts
+        #: from it instead of measuring the gradient again - the state a minimum's own
+        #: ``FunctionMinimum`` hands ``MnHesse`` in Minuit2, kept through the hop that a
+        #: caller makes through ``minimum.UserState()``.
+        self._internal = internal
 
     def Par(self, name: Any) -> float:
         """``Par(name)``: a parameter's value."""
@@ -930,7 +936,8 @@ def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, e
     scaled = 2.0 * up
     outside = trafo.int2ext_covariance(state.x, state.metric)
     covariance = MnUserCovariance([[scaled * each for each in row] for row in outside])  # fmt: skip
-    return FunctionMinimum(fval, MnUserParameterState(parameters, covariance), edm, valid,
+    reported = MnUserParameterState(parameters, covariance, internal=state)
+    return FunctionMinimum(fval, reported, edm, valid,
                            calls, iterations, internal=state)  # fmt: skip
 
 

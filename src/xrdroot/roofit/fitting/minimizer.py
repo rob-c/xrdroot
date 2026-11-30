@@ -182,11 +182,16 @@ class RooMinimizer:
     def zeroEvalCount(self) -> None:
         """Count the function's calls from nothing again, as a profile does before each fit."""
         self.evaluations = 0
-        self._nfcn_zero = self.evalCounter() + self._nfcn_zero
 
     def evalCounter(self) -> int:
-        """The likelihood's evaluations in the last run - since ``zeroEvalCount``, if later."""
-        return int(self.minuit.nfcn) - self._nfcn_zero if self.minuit is not None else 0
+        """The likelihood's evaluations in the last run - since ``zeroEvalCount``, if later.
+
+        ROOT counts these in the function wrapper itself - ``RooAbsMinimizerFcn::operator()``
+        increments the same counter whatever the driver is - so a HESSE's or a MINOS's calls
+        show up here too, not only MIGRAD's. A driver-private count (``minuit.nfcn``) cannot
+        see them: HESSE and MINOS build their own runners, and their calls stay invisible.
+        """
+        return self.evaluations
 
     # -- the function Minuit sees -------------------------------------------------
 

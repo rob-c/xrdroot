@@ -90,6 +90,14 @@ class Minuit:
         self._limits = [(-float("inf"), float("inf"))] * len(self._values)
         self._fixed = [False] * len(self._values)
         self._errordef = float(given.get("errordef", 1.0))
+        # The error definition must reach the engine: it is the ``up`` every error is
+        # measured in - 0.5 for a likelihood, where MINOS crosses at half a unit, and the
+        # diagonal of ``2 up H^-1`` is the reported error. Wrapping the function once here,
+        # with the value read back live, keeps a later ``SetErrorDef`` honoured too; a raw
+        # callable would leave every engine's default ``up = 1`` in its place, which is a
+        # root-two in every error and a twice-too-far MINOS crossing.
+        self._fcn = core.FCN(fcn, up_source=lambda: self._errordef)
+        self._raw_fcn = fcn
         self._tol = float(given.get("tol", 0.1))
         self._strategy = int(given.get("strategy", 1))
         self._state: Any = None
@@ -269,7 +277,9 @@ class Minuit:
             name for name, fixed in zip(self._names, self._fixed, strict=True) if not fixed]
         made = core.MnMinos(self._fcn, self._found.state, core.MnStrategy(self._strategy),
                             self._tol)  # fmt: skip
-        self._merrors = {}
+        # The intervals asked for are recomputed and the rest stand: a MINOS for one
+        # parameter does not wipe another's, just as Minuit2's own per-parameter `MnMinos`
+        # calls leave the minimum's other crossings where they were.
         for index, name in enumerate(self._names):
             if name not in looking:
                 continue

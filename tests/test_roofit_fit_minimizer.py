@@ -418,9 +418,14 @@ def test_an_offset_likelihood_still_has_its_own_value() -> None:
     assert nll.getVal() == pytest.approx(102.31046564177177, abs=1e-8)
 
 
-@pytest.mark.xfail(strict=True, reason="the calls are counted per run, not since construction")
 def test_the_call_count_adds_up_over_runs() -> None:
-    """ROOT counts the likelihood's evaluations since the minimizer was made, over every run."""
+    """ROOT counts the likelihood's evaluations since the minimizer was made, over every run.
+
+    The counter lives in the function wrapper and nothing but an explicit
+    ``zeroEvalCount`` - which a profile, not a run, calls - resets it
+    (``RooAbsMinimizerFcn::operator()`` increments, and ``RooMinimizer::migrad`` never
+    zeroes), so a second run's calls stand on top of the first's.
+    """
     minimizer, _, _, _ = _minimizer((0.3, 1.5))
     minimizer.setPrintLevel(-1)
     minimizer.migrad()

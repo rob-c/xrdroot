@@ -645,12 +645,17 @@ def _refined(fcn: _Counted, trafo: _Trafo, table: dict[str, float], x: list[floa
         return
     dfmin = 4.0 * EPS2 * (abs(amin) + fcn.up())
     for i in range(len(x)):
-        _refined_cycle(fcn, x, i, dfmin, grd, g2, gst)
+        _refined_cycle(fcn, x, i, dfmin, grd, g2, gst, int(table["h_grad"]))
 
 
 def _refined_cycle(fcn: _Counted, x: list[float], i: int, dfmin: float, grd: list[float],
-                   g2: list[float], gst: list[float]) -> None:  # fmt: skip
-    """One parameter's refined gradient, its step shrinking until the derivative holds."""
+                   g2: list[float], gst: list[float], cycles: int) -> None:  # fmt: skip
+    """One parameter's refined gradient, its step shrinking until the derivative holds.
+
+    The cycle count is the strategy's own ``HessianGradientNCycles`` - two at strategy 1 -
+    and not a constant: it is what keeps a HESSE at the default strategy to ROOT's call
+    count, a third cycle apiece being two evaluations per parameter the C++ never makes.
+    """
     xtf = x[i]
     dmin = 4.0 * EPS2 * (xtf + EPS2)
     epspri = EPS2 + abs(grd[i] * EPS2)
@@ -658,7 +663,7 @@ def _refined_cycle(fcn: _Counted, x: list[float], i: int, dfmin: float, grd: lis
     d = min(d, math.sqrt(dfmin / (abs(g2[i]) + epspri)))
     d = max(d, dmin)
     chgold, dgmin, grdold, grdnew = 10000.0, 0.0, 0.0, 0.0
-    for _ in range(3):
+    for _ in range(cycles):
         fs1, fs2 = _pair(fcn, x, i, xtf, d)
         grdold, grdnew = grd[i], (fs1 - fs2) / (2.0 * d)
         dgmin = EPS * (abs(fs1) + abs(fs2)) / d
