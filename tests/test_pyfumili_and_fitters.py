@@ -268,3 +268,31 @@ def test_the_fumili_minimizer_reads_its_result_through_the_minimizer_interface()
     assert minimizer.Minimize() is True
     np.testing.assert_allclose(minimizer._found.values, [2.0, -1.0], atol=1e-5)
     assert minimizer._found.errors.shape == (2,)
+
+
+def test_tfumili_writes_into_roots_out_parameters() -> None:
+    fitter = TFumili(2)
+    fitter.SetParameter(0, "a", 0.0, 0.1, -5.0, 5.0)
+    fitter.SetParameter(1, "b", 0.0, 0.1)
+    fitter.SetFCN(quadratic)
+    assert fitter.Minimize() == 0
+    value, error, low, high = [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetParameter(0, "a", value, error, low, high) == 0
+    assert value[0] == pytest.approx(2.0, abs=1e-6)
+    assert error[0] == pytest.approx(1.0, rel=1e-4)
+    assert (low[0], high[0]) == (-5.0, 5.0)
+    plus, minus, parab, globcc = [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetErrors(0, plus, minus, parab, globcc) == 0
+    assert plus[0] == minus[0] == parab[0] == pytest.approx(1.0, rel=1e-4)
+    assert globcc[0] == 1.0
+    amin, edm, errdef, nvpar, nparx = [0.0], [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetStats(amin, edm, errdef, nvpar, nparx) == 0
+    assert amin[0] == pytest.approx(0.0, abs=1e-8)
+    assert errdef[0] == 1.0
+    assert (nvpar[0], nparx[0]) == (2.0, 2.0)
+
+
+def test_tfumili_says_so_when_it_has_no_fit_to_report() -> None:
+    empty = TFumili()
+    assert empty.GetErrors(0, [0.0], [0.0], [0.0], [0.0]) == 1
+    assert empty.GetStats([0.0], [0.0], [0.0], [0.0], [0.0]) == 1
