@@ -148,3 +148,28 @@ def test_serving_without_dash_is_refused_in_a_sentence() -> None:
 
 def test_window_module_is_the_one_exported() -> None:
     assert window.CanvasWindow is CanvasWindow
+
+
+# -- stage 6: TRI over the bin centres ----------------------------------------
+
+
+def two_dimensional() -> Any:
+    """A small two-dimensional histogram to triangulate."""
+    booked = Histogram.book("h2tri", (9, -3, 3), (9, -3, 3))
+    rng = TRandom3(3)
+    booked.fill(rng.gaus(0, 1, n=800), rng.gaus(0, 1.2, n=800))
+    return booked
+
+
+def test_tri_draws_a_delaunay_mesh_in_plotly() -> None:
+    pytest.importorskip("plotly")
+    drawn = two_dimensional().plot(backend="plotly", option="TRI")
+    kinds = sorted({trace.type for trace in drawn.data})
+    assert kinds == ["mesh3d"]
+    assert len(drawn.data[0].x) == 81
+
+
+def test_tri_on_a_backend_without_a_third_dimension_refuses_by_name() -> None:
+    pytest.importorskip("matplotlib")
+    with pytest.raises(UnsupportedFeatureError, match="draw it with backend='plotly'"):
+        two_dimensional().plot(backend="matplotlib", option="TRI")

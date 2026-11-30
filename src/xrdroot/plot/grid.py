@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from .binned import number
-from .model import Boxes, Contour, Labels, Look, Mesh, Surface
+from .model import Boxes, Contour, Labels, Look, Mesh, Surface, Triangles
 from .request import Request
 
 __all__ = ["Grid", "grid_layers"]
@@ -98,6 +98,24 @@ def _surface(lego: bool) -> Callable[[Grid, Request], list[Any]]:
     return made
 
 
+def _triangles(grid: Grid, request: Request) -> list[Any]:
+    """``TRI``: the bin centres joined into Delaunay triangles, as ``TGraph2D`` draws it.
+
+    ROOT draws a ``TRI`` through the points of a ``TGraph2D``; a histogram's bins are a
+    grid already, so the triangulation is the regular one - which is still what
+    ``Delaunay`` is asked for, so a caller that moves the centres keeps its answer.
+    """
+    from ..maths import Delaunay
+
+    xs, ys = np.meshgrid(_centres(grid.xedges), _centres(grid.yedges), indexing="ij")
+    x, y, z = xs.ravel(), ys.ravel(), grid.values.ravel()
+    found = Delaunay(x, y, z)
+    return [
+        Triangles(x, y, z, request.palette, request.chosen.has("Z"),
+                  np.asarray(found.triangles, dtype=int))
+    ]
+
+
 def _labels(grid: Grid, request: Request) -> list[Any]:
     xs, ys = np.meshgrid(_centres(grid.xedges), _centres(grid.yedges), indexing="ij")
     keep = grid.values != 0
@@ -113,6 +131,7 @@ ORDER = (
     ("CONTL", _contour(False)),
     ("LEGO", _surface(True)),
     ("SURF", _surface(False)),
+    ("TRI", _triangles),
     ("TEXT", _labels),
 )
 

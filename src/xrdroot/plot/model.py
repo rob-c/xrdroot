@@ -190,6 +190,21 @@ class Surface(NamedTuple):
     lego: bool = False
 
 
+class Triangles(NamedTuple):
+    """Scattered points joined into triangles: ``TRI``, the Delaunay mesh over bin centres.
+
+    ``triangles`` holds one vertex-triple per triangle, as indices into ``x``/``y``/``z``,
+    which is the shape plotly's ``Mesh3d`` and matplotlib's ``plot_trisurf`` both want.
+    """
+
+    x: Array
+    y: Array
+    z: Array
+    palette: Any
+    scale: bool = False
+    triangles: Any = ()
+
+
 class Cloud(NamedTuple):
     """A three-dimensional histogram: a marker per filled bin, or ``ISO`` its surfaces."""
 

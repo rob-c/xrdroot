@@ -35,6 +35,7 @@ from ..model import (
     Points,
     Steps,
     Surface,
+    Triangles,
 )
 from ..smooth import smoothed
 
@@ -319,7 +320,7 @@ def _dots(ax: Any, layer: Dots, frame: Frame, native: dict[str, Any]) -> Any:
 DRAWN: dict[type, Callable[[Any, Any, Frame, dict[str, Any]], Any]] = {
     Steps: _steps, Bars: _bars, Points: _points, Boxes: _boxes, Band: _band, Area: _area,
     Curve: _curve, Labels: _labels, Mesh: _mesh, Contour: _contour, Surface: _surface,
-    Cloud: _cloud, Dots: _dots,
+    Cloud: _cloud, Triangles: _cloud, Dots: _dots,
 }  # fmt: skip
 
 

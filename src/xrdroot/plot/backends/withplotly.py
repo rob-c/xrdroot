@@ -32,6 +32,7 @@ from ..model import (
     Points,
     Steps,
     Surface,
+    Triangles,
 )
 
 __all__ = ["html", "joined", "panels", "render"]
@@ -242,6 +243,20 @@ def _surface(layer: Surface, frame: Frame) -> list[Any]:
     ]  # fmt: skip
 
 
+def _triangles(layer: Triangles, frame: Frame) -> list[Any]:
+    """``TRI``: the Delaunay mesh, coloured by height, as plotly's ``Mesh3d``."""
+    values, bar = _shaded(layer.z, frame)
+    indices = np.asarray(layer.triangles, dtype=int)
+    return [
+        _go().Mesh3d(
+            x=layer.x, y=layer.y, z=layer.z,
+            i=indices[:, 0], j=indices[:, 1], k=indices[:, 2],
+            intensity=values, colorscale=_colorscale(layer.palette),
+            showscale=layer.scale, colorbar=bar,
+        )
+    ]  # fmt: skip
+
+
 def _cloud(layer: Cloud, frame: Frame) -> list[Any]:
     go = _go()
     scale = _colorscale(layer.palette)
@@ -260,7 +275,7 @@ def _cloud(layer: Cloud, frame: Frame) -> list[Any]:
 TRACES: dict[type, Callable[[Any, Frame], list[Any]]] = {
     Steps: _steps, Bars: _bars, Points: _points, Boxes: _boxes, Band: _band, Area: _area,
     Curve: _curve, Labels: _labels, Mesh: _mesh, Contour: _contour, Surface: _surface,
-    Cloud: _cloud,
+    Cloud: _cloud, Triangles: _triangles,
 }  # fmt: skip
 
 
