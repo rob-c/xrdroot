@@ -43,6 +43,7 @@ from .members import (
     ranges_of,
 )
 from .nodes import Env, Node, Var, is_zero
+from .numeric import arithmetic_quiet
 from .shapes import LABEL, NORMALIZED, expand, number, param_order, recognised
 
 __all__ = ["Function", "FUNCTIONS"]
@@ -562,7 +563,7 @@ class Function(Displayed):
     def _raw(self, columns: list[np.ndarray[Any, Any]], params: np.ndarray[Any, Any]) -> Array:
         """The value before any normalisation, from the formula, the code, or the samples."""
         if self._tree is not None:
-            with np.errstate(all="ignore"):
+            with arithmetic_quiet(all="ignore"):
                 found = self._tree.evaluate(Env(columns, params))
             return np.broadcast_to(np.asarray(found, dtype=np.float64), columns[0].shape)
         if self._model is not None:
@@ -633,7 +634,7 @@ class Function(Displayed):
 
     def _partial(self, columns: list[np.ndarray[Any, Any]], values: Array, k: int) -> Array:
         if self._tree is not None:
-            with np.errstate(all="ignore"):
+            with arithmetic_quiet(all="ignore"):
                 _value, tangent = self._tree.dual(Env(columns, values), k)
             if tangent is not None:
                 return 0.0 if is_zero(tangent) else tangent

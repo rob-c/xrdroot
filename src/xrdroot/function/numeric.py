@@ -19,6 +19,7 @@ one evaluation of the formula rather than a Python loop over points:
 
 from __future__ import annotations
 
+import contextlib
 import heapq
 import math
 from collections.abc import Callable
@@ -26,7 +27,37 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["derivative", "integrate", "minimise", "richardson", "richardson2", "richardson3"]
+__all__ = ["arithmetic_quiet", "derivative", "integrate", "minimise", "quiet_arithmetic",
+           "richardson", "richardson2", "richardson3"]
+
+#: Whether a minimisation has already set the ambient error state: the per-call
+#: ``errstate`` guards below then cost a null context instead of three NumPy calls.
+_QUIET = [False]
+
+
+@contextlib.contextmanager
+def quiet_arithmetic() -> Any:
+    """One ``errstate`` around a whole minimisation, so its calls need none of their own.
+
+    A fit's function is evaluated many times, and each evaluation guards its arithmetic
+    against the overflow and the invalid results a probe far from the minimum is expected
+    to raise. One guard around the whole minimisation answers the same warning policy -
+    the values are unchanged, only the printing is - at one ``errstate`` instead of
+    four ``seterr``/``geterr`` pairs per call.
+    """
+    was = _QUIET[0]
+    _QUIET[0] = True
+    try:
+        with np.errstate(all="ignore"):
+            yield
+    finally:
+        _QUIET[0] = was
+
+
+def arithmetic_quiet(**how: str) -> Any:
+    """The ``errstate`` guard for arithmetic that may raise: nothing when one already
+    holds, which is most of a fit's evaluations."""
+    return contextlib.nullcontext() if _QUIET[0] else np.errstate(**how)
 
 Array = Any
 Vectorised = Callable[[Array], Array]

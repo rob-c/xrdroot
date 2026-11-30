@@ -33,6 +33,7 @@ import numpy as np
 
 from ..filling import running
 from ..function import numeric
+from ..function.numeric import arithmetic_quiet
 from .data import ASYM_ERROR, FitData
 
 __all__ = ["Predictor", "chi2", "effective_chi2", "poisson", "eval_log"]
@@ -51,7 +52,7 @@ GAUSS_NODES, GAUSS_WEIGHTS = np.polynomial.legendre.leggauss(10)
 def eval_log(x: Array) -> Array:
     """``ROOT::Math::Util::EvalLog``: the logarithm, continued linearly below ``2 DBL_MIN``."""
     x = np.asarray(x, dtype=np.float64)
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+    with arithmetic_quiet(divide="ignore", invalid="ignore", over="ignore"):
         line = x / TINY + np.log(TINY) - 1.0
         return np.where(x <= TINY, line, np.log(np.maximum(x, TINY)))
 
@@ -117,7 +118,7 @@ def _pearson_inverse(data: FitData, f: Array) -> Array:
         inverse = 1.0 / data.error
         global_weight = data.sum_content / data.sum_error2
         weight = np.where(data.y != 0, data.y * inverse * inverse, global_weight)
-    with np.errstate(divide="ignore", invalid="ignore"):
+    with arithmetic_quiet(divide="ignore", invalid="ignore"):
         return np.sqrt(np.where(f > 0, weight / np.where(f > 0, f, 1.0), 0.0))
 
 
@@ -131,7 +132,7 @@ def chi2(data: FitData, predict: Predictor) -> Cost:
         rejected = predict.function.rejected_points()
         if rejected is not None and len(rejected) == data.size:  # TF1::RejectPoint's
             weight = np.where(rejected, 0.0, weight)
-        with np.errstate(over="ignore", invalid="ignore"):
+        with arithmetic_quiet(over="ignore", invalid="ignore"):
             terms = ((data.y - f) * weight) ** 2
         return _capped(np.where(weight > 0, terms, 0.0), data.size)
 
@@ -180,7 +181,7 @@ def effective_chi2(data: FitData, function: Any) -> Cost:
         if data.kind == ASYM_ERROR:
             ey = np.where(residual < 0, data.yhigh, data.ylow)
         e2 = _widened(function, x, ex, ey * ey, params)
-        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+        with arithmetic_quiet(divide="ignore", over="ignore", invalid="ignore"):
             terms = np.where(e2 > 0, 1.0 / np.where(e2 > 0, e2, 1.0), 0.0) * residual * residual
         return _capped(terms, data.size)
 
@@ -212,7 +213,7 @@ def poisson(
             if extended:
                 terms = (f - y) + terms
         else:
-            with np.errstate(divide="ignore", invalid="ignore"):
+            with arithmetic_quiet(divide="ignore", invalid="ignore"):
                 ratio = eval_log(f / np.where(y != 0, y, 1.0))
             terms = np.where(y != 0, -weights * y * ratio, 0.0)
             if extended:

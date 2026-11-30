@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from ..function.numeric import quiet_arithmetic
 from .result import FitResult
 
 __all__ = ["contour", "core", "iminuit", "minimize", "minuit_messages"]
@@ -179,12 +180,13 @@ def minimize(
         "fixed": fixed,
     }
     minuit = _configured(fcn, x0, labels, options)
-    minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
-    if improve:
+    with quiet_arithmetic():
         minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
-    calls = int(minuit.nfcn)
-    if hesse or minos:
-        minuit.hesse()
+        if improve:
+            minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
+        calls = int(minuit.nfcn)
+        if hesse or minos:
+            minuit.hesse()
     return _result(minuit, labels, minos, calls)
 
 
