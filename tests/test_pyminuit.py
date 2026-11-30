@@ -222,6 +222,25 @@ def test_the_facade_reports_what_minuit2_found() -> None:
     assert made.errors[0] == pytest.approx(INTERCEPT_ERROR, rel=1e-4)
 
 
+def test_the_facade_answers_every_field_iminuits_fmin_carries() -> None:
+    """``FMin``'s whole surface, not only ``ExamineMinimum``'s checks.
+
+    ``Minuit2Minimizer`` prints ``fmin.nfcn``, grades the covariance by
+    ``has_accurate_covar`` and the flags below it, and hands the minimum's state
+    - ``FMin._src`` - to ``MnContours``, so the facade must answer each of them
+    after a fit that found a covariance.
+    """
+    made = pyminuit.Minuit(_chi2, [0.0, 0.0], name=("a", "b"))
+    made.errordef, made.tol, made.strategy = 1.0, 1e-10, 1
+    made.errors = [0.1, 0.1]
+    made.migrad()
+    assert made.fmin.nfcn == made.nfcn > 0
+    assert made.fmin.has_covariance and made.fmin.has_accurate_covar
+    assert made.fmin._src is not None
+    made.migrad()  # a second minimum replaces the first, as iminuit's does
+    assert made.fmin.fval == pytest.approx(0.051, abs=1e-6)
+
+
 def test_the_facade_minos_and_contour_go_round_the_minimum() -> None:
     made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0],
                            name=("a", "b"))  # fmt: skip

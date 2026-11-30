@@ -49,7 +49,13 @@ class MinosError:
 
 
 class _Flags:
-    """``Minuit.fmin``: the checks ``Minuit2Minimizer::ExamineMinimum`` reads, as fields."""
+    """``Minuit.fmin``: the checks ``Minuit2Minimizer::ExamineMinimum`` reads, as fields.
+
+    It is ``iminuit``'s ``FMin``, so it answers every field a caller of that interface
+    reads - ``nfcn``, whether a covariance was built and whether it is accurate, and the
+    minimum's state, which ``Minuit2Minimizer::Contour`` hands to ``MnContours`` - not
+    only the flags ``ExamineMinimum`` names.
+    """
 
     def __init__(self, found: Any = None) -> None:
         self._found = found
@@ -70,6 +76,8 @@ class _Flags:
             self.has_posdef_covar and not self.has_made_posdef_covar))
         #: ``nfcn`` is iminuit's name for the call count, which the minimum keeps as ncalls.
         self.nfcn = int(getattr(found, "nfcn", getattr(found, "ncalls", 0)))
+        #: The minimum's state, which ``Minuit2Minimizer::Contour`` hands to ``MnContours``.
+        self._src = getattr(found, "state", None)
         self.is_above_max_edm = bool(getattr(found, "is_above_max_edm", False))
         self.has_reached_call_limit = bool(getattr(found, "has_reached_call_limit", False))
 
