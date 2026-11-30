@@ -47,6 +47,11 @@ def parabola(value: float, slope: float, step: float, ahead: float) -> float | N
     return -slope * step * step / curvature
 
 
+def _as_lists(corrected: Any) -> list[list[float]]:
+    """A metric as plain lists, nested comprehension out of the correction itself."""
+    return [[float(each) for each in row] for row in corrected]
+
+
 def davidon(metric: list[list[float]], moved: list[float],
             change: list[float]) -> list[list[float]]:  # fmt: skip
     """``DavidonErrorUpdater``'s correction: ``G + s s'/(s y) - (G y)(G y)'/(y G y)``.
@@ -66,7 +71,7 @@ def davidon(metric: list[list[float]], moved: list[float],
     if spread <= 0.0:
         return metric
     corrected = matrix + np.outer(s, s) / curvature - np.outer(scaled, scaled) / spread
-    return [[float(each) for each in row] for row in corrected]
+    return _as_lists(corrected)
 
 
 def three_point_parabola(first: tuple[float, float], second: tuple[float, float],

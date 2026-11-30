@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 __all__ = ["available", "render"]
 
 #: ROOT's colour indices -> the CSS colours they name, for the ones a tutorial uses.
@@ -37,21 +39,30 @@ def _arrow(element: Any, name: str) -> Any:
                      line={"color": _colour(element), "width": 4}, name=name)
 
 
+#: The edges of a cuboid by corner index: the rim, both lids, and the four posts.
+_CUBOID_EDGES = ((0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
+                 (0, 4), (1, 5), (2, 6), (3, 7))
+#: A corner of a cuboid is the bits of its index over the three axes.
+_CUBOID_BITS = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+                (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
+
+
+def _cuboid(x: float, y: float, z: float, edge: float) -> Any:
+    """The eight corners of the cuboid whose corner is ``(x, y, z)`` and edge ``edge``."""
+    return np.asarray(_CUBOID_BITS, dtype=np.float64) * edge + np.asarray((x, y, z))
+
+
 def _box(element: Any, name: str) -> Any:
     """A box as the cuboid mesh whose corner is where it was placed."""
     from plotly.graph_objects import Mesh3d
 
     x, y, z = (float(v) for v in getattr(element, "_v", (0.0, 0.0, 0.0)))
     edge = float(getattr(element, "_length", 1.0)) or 1.0
-    lines = [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4),
-             (0, 4), (1, 5), (2, 6), (3, 7)]
-    #: A corner is the bits of its index over the three axes, so a cuboid needs no branching.
-    bits = ((0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
-            (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))
-    corners = [(x + i * edge, y + j * edge, z + k * edge) for i, j, k in bits]
+    corners = _cuboid(x, y, z, edge)
+    ends = np.asarray(_CUBOID_EDGES, dtype=np.int64)
     return Mesh3d(
-        x=[c[0] for c in corners], y=[c[1] for c in corners], z=[c[2] for c in corners],
-        i=[a for a, _ in lines], j=[b for _, b in lines], k=[b for _, b in lines],
+        x=corners[:, 0], y=corners[:, 1], z=corners[:, 2],
+        i=ends[:, 0], j=ends[:, 1], k=ends[:, 1],
         color=_colour(element), opacity=0.5, name=name,
     )
 
