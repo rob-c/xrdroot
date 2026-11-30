@@ -24,6 +24,8 @@ from .objects import TNamed
 from .refs import store, store_many
 
 __all__ = [
+    "TRandomEngine",
+    "TStatistic",
     "TRandom",
     "TRandom1",
     "TRandom2",
@@ -309,3 +311,91 @@ def current_generator() -> Any:
     namespace = sys.modules.get("xrdroot.pyroot")
     found = getattr(namespace, "__dict__", {}).get("gRandom", gRandom)
     return getattr(found, "_xrd", xrandom.gRandom)
+
+
+class TRandomEngine:
+    """ROOT's abstract engine, the base every ``TRandomGen`` derives from; it holds no state."""
+
+    ClassName = "TRandomEngine"
+
+    def InheritsFrom(self, name: str) -> bool:
+        """True for this class and ``TObject``, as ROOT's ``TClass::InheritsFrom`` answers."""
+        return name in ("TRandomEngine", "TObject")
+
+
+class TStatistic:
+    """ROOT's running mean and variance over weighted samples.
+
+    A macro fills it in a loop and reads the summary afterwards, so the sums are kept as they
+    arrive rather than the samples: that is ROOT's arithmetic, and it survives ``Merge``.
+    """
+
+    ClassName = "TStatistic"
+
+    def __init__(self, name: str = "", title: str = "") -> None:
+        #: The ``TNamed`` half ROOT's statistics carry.
+        self.fName, self.fTitle = name, title
+        #: Total weight, and the weighted sums of x and x squared.
+        self._w = 0.0
+        self._sum = 0.0
+        self._sum2 = 0.0
+
+    def Fill(self, x: float, w: float = 1.0) -> None:
+        """Add one sample of value ``x`` with weight ``w``."""
+        self._w += w
+        self._sum += w * x
+        self._sum2 += w * x * x
+
+    def GetN(self) -> int:
+        """The number of samples filled."""
+        return int(self._w)
+
+    def GetW(self) -> float:
+        """The total weight."""
+        return self._w
+
+    def GetSum(self) -> float:
+        """The weighted sum of the samples."""
+        return self._sum
+
+    def GetSum2(self) -> float:
+        """The weighted sum of the samples' squares."""
+        return self._sum2
+
+    def GetMean(self) -> float:
+        """The weighted mean, or 0 before anything is filled."""
+        return float(self._sum / self._w) if self._w else 0.0
+
+    def GetVariance(self) -> float:
+        """The weighted variance about the mean, zero for a single sample."""
+        if self._w <= 0:
+            return 0.0
+        return float(max(self._sum2 / self._w - self.GetMean() ** 2, 0.0))
+
+    def GetRMS(self) -> float:
+        """The square root of the variance."""
+        return float(float(self.GetVariance()) ** 0.5)
+
+    def GetStandardDeviation(self) -> float:
+        """The sample standard deviation, ``sqrt(n/(n-1))`` times the RMS."""
+        n = self._w
+        if n <= 1:
+            return 0.0
+        return float(self.GetRMS() * (n / (n - 1.0)) ** 0.5)
+
+    def GetMeanErr(self) -> float:
+        """The standard error of the mean."""
+        n = self._w
+        if n <= 0:
+            return 0.0
+        return float(self.GetStandardDeviation() / n ** 0.5)
+
+    def Merge(self, other: TStatistic) -> None:
+        """Add another accumulator's samples to this one."""
+        self._w += other._w
+        self._sum += other._sum
+        self._sum2 += other._sum2
+
+    def Print(self, option: str = "") -> None:
+        """Print the summary, as ``TStatistic::Print`` does."""
+        print(f"TStatistic {self.fName}: n={self.GetN()} mean={self.GetMean()} rms={self.GetRMS()}")
