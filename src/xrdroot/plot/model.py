@@ -256,6 +256,7 @@ class Frame(NamedTuple):
     ylim: Any = None
     legend: bool | None = None
     grid: bool = False
+    timex: bool = False
 
 
 class Picture(NamedTuple):

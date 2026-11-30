@@ -94,19 +94,32 @@ def _held(values: Any) -> Any:
 # -- one function per kind of layer ---------------------------------------------------------
 
 
+def _hover(frame: Frame, what: str = "content") -> str:
+    """The hover a trace carries: where it is, and what the value there is.
+
+    ``what`` names the value: a histogram's bin content, or the axis a graph's
+    point is plotted against.
+    """
+    return f"{frame.xlabel or 'x'}: %{{x:G}}<br>{what}: %{{y:G}}<extra></extra>"
+
+
 def _steps(layer: Steps, frame: Frame) -> list[Any]:
     go, look = _go(), layer.look
     line = {"x": layer.edges, "line_shape": "hv", "mode": "lines"}
+    hover = {"hovertemplate": _hover(frame)}
     if look.fill is None:
-        return [go.Scatter(y=_held(layer.values), line=_line(look), **line, **_named(look))]
+        return [go.Scatter(y=_held(layer.values), line=_line(look), **line, **hover,
+                           **_named(look))]  # fmt: skip
     below = []
     fill = "tozeroy"
     if layer.baseline is not None:
-        below = [go.Scatter(y=_held(layer.baseline), line={"width": 0}, showlegend=False, **line)]
+        below = [go.Scatter(y=_held(layer.baseline), line={"width": 0}, showlegend=False,
+                            **line)]  # fmt: skip
         fill = "tonexty"
     top = go.Scatter(
         y=_held(layer.values), line=_line(look), fill=fill, fillcolor=look.fill,
-        opacity=look.alpha, fillpattern={"shape": look.hatch or ""}, **line, **_named(look),
+        opacity=look.alpha, fillpattern={"shape": look.hatch or ""}, **line, **hover,
+        **_named(look),
     )  # fmt: skip
     return [*below, top]
 
@@ -117,7 +130,7 @@ def _bars(layer: Bars, frame: Frame) -> list[Any]:
         _go().Bar(
             x=(layer.left + layer.right) / 2, y=layer.values, width=layer.right - layer.left,
             marker={"color": look.fill or "rgba(0,0,0,0)", "line": {"color": look.color,
-                    "width": look.width}}, **_named(look),
+                    "width": look.width}}, hovertemplate=_hover(frame), **_named(look),
         )
     ]  # fmt: skip
 
@@ -136,7 +149,8 @@ def _points(layer: Points, frame: Frame) -> list[Any]:
         _go().Scatter(
             x=layer.x, y=layer.y, mode="markers", marker=_marker(look),
             error_x=_bars_of(layer.xlow, layer.xhigh, layer.caps, look),
-            error_y=_bars_of(layer.ylow, layer.yhigh, layer.caps, look), **_named(look),
+            error_y=_bars_of(layer.ylow, layer.yhigh, layer.caps, look),
+            hovertemplate=_hover(frame, frame.ylabel or "y"), **_named(look),
         )
     ]  # fmt: skip
 
@@ -306,6 +320,10 @@ def _axes(figure: Any, frame: Frame, row: int | None) -> None:
                      range=_range(limits, log)),
             **where,
         )  # fmt: skip
+    if frame.timex:
+        # A time axis is the one a reader wants to walk back along, so it is the
+        # one that gets the slider under it.
+        figure.update_xaxes(rangeslider={"visible": True}, **where)
 
 
 def _scene(figure: Any, frame: Frame) -> None:
@@ -368,7 +386,12 @@ def joined(upper: Any, lower: Any, whole: Any) -> Any:
 
 
 def html(picture: Picture) -> str:
-    """``picture`` as a piece of HTML, with plotly's script fetched from its CDN."""
+    """``picture`` as a piece of HTML, with plotly's script fetched from its CDN.
+
+    The ``div`` is named, not given one of plotly's random ids, so the same
+    picture is the same page twice over - a diff says what changed, not that
+    time passed.
+    """
     figure = render(picture)
     figure.update_layout(width=480, height=320, margin={"l": 40, "r": 20, "t": 40, "b": 40})
-    return str(figure.to_html(full_html=False, include_plotlyjs="cdn"))
+    return str(figure.to_html(full_html=False, include_plotlyjs="cdn", div_id="picture"))

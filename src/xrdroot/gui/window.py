@@ -1,21 +1,22 @@
-"""``CanvasWindow``: a Qt window showing one object, with the edits a tutorial makes.
+"""``CanvasWindow``: a Qt window over one canvas or pad, painting what the batch path paints.
 
-The window draws nothing itself. It asks :func:`xrdroot.plot.plot` for a matplotlib
-figure, saves that figure to PNG bytes and hands them to a ``QImage`` - so what is on
-screen is the same picture the plots already produce, and a change of axis or scale is
-a change to the style dictionary the next draw uses. One renderer, one set of numbers,
-no second implementation of a histogram.
+The window draws nothing itself. It is given a canvas or a pad - what a session
+has after ``h.Draw()`` - and paints the rasteriser's own pixels of it, so what is
+on screen is the same picture ``SaveAs`` writes with no window open: one renderer,
+:mod:`xrdroot.canvas`, and no second implementation of a histogram. The menu's
+edits write to the pad the way ROOT's do - ``SetLogy`` for a scale, ``SetUxmin``
+and friends for a range - and the next ``refresh`` re-renders it.
 
-``gVirtualX`` is not switched here: the seam in :mod:`xrdroot.pyroot.graphics.virtualx`
-belongs to a lower component than this one, so a window cannot reach it without an
-upward import the component graph forbids. A session that wants ``gVirtualX`` to say
-``qt`` calls ``set_virtual_x("qt")`` itself; the seam answers ``TGQt`` either way.
+``gVirtualX`` answers ``qt`` while the window is open and whatever it was before
+once it closes, through the seam in :mod:`xrdroot.canvas.virtualx`, the lowest
+component that knows both - so this leaf never imports pyroot.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from ..canvas import render
 from ..canvas.virtualx import set_virtual_x, virtual_x
 from ..errors import UnsupportedFeatureError
 
@@ -38,31 +39,17 @@ def qt_modules() -> Any:
     return QtCore, QtGui, QtWidgets
 
 
-def _image_bytes(obj: Any, style: dict[str, Any]) -> bytes:
-    """The object drawn by the matplotlib backend, as PNG bytes."""
-    import io
-
-    from ..plot import plot
-
-    axes = plot(obj, backend="matplotlib", **style)
-    figure = getattr(axes, "figure", axes)
-    target = io.BytesIO()
-    figure.savefig(target, format="png", dpi=110)
-    return target.getvalue()
-
-
 class CanvasWindow:
-    """``TCanvas``'s window: a view of one object, and the edits a session makes to it."""
+    """``TCanvas``'s window: one canvas or pad shown, and the edits a session makes to it."""
 
-    def __init__(self, obj: Any, *, title: str | None = None, width: int = 700,
+    def __init__(self, pad: Any, *, title: str | None = None, width: int = 700,
                  height: int = 500) -> None:  # fmt: skip
         self._QtCore, self._QtGui, self._QtWidgets = qt_modules()
-        self._obj = obj
-        self.style: dict[str, Any] = {}
+        self._pad = pad
         self._app = self._QtWidgets.QApplication.instance() or self._QtWidgets.QApplication([])
         self._window = self._QtWidgets.QMainWindow()
         self._window.resize(width, height)
-        self._window.setWindowTitle(title or f"xrdroot - {getattr(obj, 'name', 'canvas')}")
+        self._window.setWindowTitle(title or f"xrdroot - {self._named()}")
         self._label = self._QtWidgets.QLabel()
         self._label.setAlignment(self._QtCore.Qt.AlignmentFlag.AlignCenter)
         self._window.setCentralWidget(self._label)
@@ -77,11 +64,12 @@ class CanvasWindow:
     # -- the menu a session's clicks map to ------------------------------------
 
     def _build_menu(self) -> None:
-        """Log scales and a save action: the edits a tutorial makes to a pad."""
+        """The edits a tutorial makes to a pad: log scales, a range each way, and a save."""
         view = self._actions.addMenu("View")
         for axis in ("x", "y", "z"):
-            action = view.addAction(f"Log {axis}")
-            action.triggered.connect(self._toggle(axis))
+            view.addAction(f"Log {axis}").triggered.connect(self._toggle(axis))
+        for axis in ("x", "y"):
+            view.addAction(f"Range {axis}...").triggered.connect(self._range_edit(axis))
         file_menu = self._actions.addMenu("File")
         file_menu.addAction("Save...").triggered.connect(self._save_clicked)
 
@@ -93,24 +81,113 @@ class CanvasWindow:
 
         return flip
 
+    def _range_edit(self, axis: str) -> Any:
+        """A slot that asks for a range and writes it to the pad."""
+
+        def edit(*_args: Any) -> None:
+            text, taken = self._QtWidgets.QInputDialog.getText(
+                self._window, f"Range {axis}", "min, max"
+            )  # fmt: skip
+            if not taken:
+                return
+            try:
+                low, high = (float(part) for part in str(text).split(","))
+            except ValueError:
+                return
+            self.set_range(axis, (low, high))
+
+        return edit
+
     def _save_clicked(self, *_args: Any) -> None:
         """The Save action: write beside the working directory, as ROOT's does."""
         self.save("xrdroot-canvas.png")
 
+    # -- the pad, and what is written to it ------------------------------------
+
+    def _named(self) -> str:
+        """The pad's own name, for the window's title."""
+        name = getattr(self._pad, "name", None)
+        if name:
+            return str(name)
+        getter = getattr(self._pad, "GetName", None)
+        return str(getter()) if getter is not None else "canvas"
+
+    def _members(self) -> Any:
+        """The pad's members: itself, when what was given is the members of one already."""
+        return getattr(self._pad, "members", self._pad)
+
+    def _known(self, axis: str) -> tuple[float, float]:
+        """The axis's ends as they stand: a pyroot pad computes them, an engine pad knows
+        its frame, and bare members say what they hold."""
+        low = getattr(self._pad, f"GetU{axis}min", None)
+        if low is not None:
+            return float(low()), float(getattr(self._pad, f"GetU{axis}max")())
+        frame = getattr(self._pad, "frame", None)
+        if frame is not None:
+            at = 0 if axis == "x" else 1
+            return float(frame[at]), float(frame[at + 2])
+        members = self._members()
+        return float(members.get(f"fU{axis}min", 0.0)), float(members.get(f"fU{axis}max", 0.0))
+
+    def _ends(self, axis: str, low: float, high: float) -> None:
+        """One axis's ends on the pad: ROOT's setter where it has one, the member otherwise."""
+        setter = getattr(self._pad, f"SetU{axis}min", None)
+        if setter is not None:
+            setter(low)
+            getattr(self._pad, f"SetU{axis}max")(high)
+            return
+        members = self._members()
+        members[f"fU{axis}min"], members[f"fU{axis}max"] = low, high
+
     # -- what a session asks of it --------------------------------------------
 
     def set_log(self, axis: str, on: bool) -> None:
-        """``gPad::SetLogy`` and friends: change the scale and redraw."""
-        self.style[f"log{axis}"] = bool(on)
+        """``gPad::SetLogy`` and friends: change the scale on the pad and redraw."""
+        setter = getattr(self._pad, f"SetLog{axis}", None)
+        if setter is not None:
+            setter(int(bool(on)))
+        else:
+            self._members()[f"fLog{axis}"] = int(bool(on))
         self.refresh()
 
     def log(self, axis: str) -> bool:
-        """Whether that axis is logarithmic."""
-        return bool(self.style.get(f"log{axis}", False))
+        """Whether that axis of the pad is logarithmic."""
+        return bool(self._members().get(f"fLog{axis}", 0))
+
+    def set_range(self, axis: str, ends: tuple[float, float]) -> None:
+        """``SetUxmin`` and friends: the zoom a session drags, written to the pad.
+
+        The other axis's ends are written as they stand, because the rasteriser
+        takes a frame whose ends are all set or none at all.
+        """
+        if axis not in ("x", "y"):
+            raise ValueError(f"a pad ranges over x or y, and this is {axis!r}")
+        low, high = float(ends[0]), float(ends[1])
+        other = "y" if axis == "x" else "x"
+        self._ends(axis, low, high)
+        self._ends(other, *self._known(other))
+        self.refresh()
+
+    def _written(self, path: Any) -> Any:
+        """The pad saved by its own batch path: ``SaveAs``, ``save_as``, or the rasteriser."""
+        save = getattr(self._pad, "SaveAs", None) or getattr(self._pad, "save_as", None)
+        if save is not None:
+            return save(str(path))
+        return render(self._pad, path)
+
+    def _image_bytes(self) -> bytes:
+        """The pad's picture as PNG bytes, written the batch way and read back."""
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as held:
+            target = Path(held) / "canvas.png"
+            self._written(target)
+            return target.read_bytes()
 
     def refresh(self) -> None:
-        """Redraw the object into the window, at the current style."""
-        image = self._QtGui.QImage.fromData(_image_bytes(self._obj, self.style))
+        """Re-render the pad into the window."""
+        image = self._QtGui.QImage.fromData(self._image_bytes())
         self._label.setPixmap(self._QtGui.QPixmap.fromImage(image))
 
     def show(self) -> CanvasWindow:
@@ -121,12 +198,9 @@ class CanvasWindow:
         return self
 
     def save(self, path: Any) -> str:
-        """``TCanvas::SaveAs``: write the picture the window shows, and say where."""
-        from pathlib import Path
-
-        written = Path(path)
-        written.write_bytes(_image_bytes(self._obj, self.style))
-        return str(written)
+        """``TCanvas::SaveAs``: the batch picture of the pad, written again, and where."""
+        self._written(path)
+        return str(path)
 
     def close(self) -> None:
         """Close the window; the picture it holds is still on disk if it was saved."""

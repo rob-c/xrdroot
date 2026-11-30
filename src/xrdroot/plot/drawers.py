@@ -77,15 +77,22 @@ def _axis_title(members: Any, axis: str) -> str:
     return str(named.get("fTitle", ""))
 
 
+def _timed(members: Any) -> bool:
+    """Whether the x axis's labels are times, as ``TAxis::SetTimeDisplay`` sets it."""
+    return bool((found(members, "fXaxis") or {}).get("fTimeDisplay", False))
+
+
 def titles(histogram: Histogram, title: str) -> Frame:
-    """The frame of a histogram's picture: its title, and the title of each axis.
+    """The frame of a histogram's picture: its title, the title of each axis, and
+    whether x is a time axis.
 
     The axes it is binned along say theirs; the one its values go up -
     ``fYaxis`` of a 1-D histogram, ``fZaxis`` of a 2-D one - is still kept.
     """
     labels = [axis.title for axis in histogram.axes]
     labels += [_axis_title(histogram.members, axis) for axis in _AXES[len(labels) :]]
-    return Frame(title=title, xlabel=labels[0], ylabel=labels[1], zlabel=labels[2])
+    return Frame(title=title, xlabel=labels[0], ylabel=labels[1], zlabel=labels[2],
+                 timex=_timed(histogram.members))  # fmt: skip
 
 
 # -- the functions a histogram or graph carries ------------------------------------------

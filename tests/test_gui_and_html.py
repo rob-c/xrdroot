@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any, ClassVar
 
+import numpy as np
 import pytest
 
-from xrdroot import Histogram, TRandom3
+import xrdroot.pyroot as ROOT
+from xrdroot import Graph, Histogram, TRandom3
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.gui import dash, window
 from xrdroot.gui.window import CanvasWindow, qt_modules
 from xrdroot.plot.html import html_of, write_html
+from xrdroot.pyroot.graphics.compare import compare_images
 from xrdroot.pyroot.graphics.virtualx import (
     BatchVirtualX,
     QtVirtualX,
@@ -28,6 +32,15 @@ def histogram(n: int = 300) -> Any:
     booked = Histogram.book("h", (20, -3, 3))
     booked.fill(TRandom3(1).gaus(0, 1, n=n))
     return booked
+
+
+def filled() -> Any:
+    """A drawn histogram on its own canvas, for the window to be given."""
+    made = ROOT.TH1F("hw", "", 20, -3.0, 3.0)
+    for value in (-2, -1, -1, 0, 0, 0, 1, 2):
+        made.Fill(float(value))
+    made.Draw()
+    return made
 
 
 # -- stage 1: the gVirtualX seam ----------------------------------------------
@@ -84,6 +97,12 @@ def test_a_histogram_writes_html_that_shows_it() -> None:
     assert "plotly" in page.lower()
 
 
+def test_a_fixed_histogram_s_html_is_the_same_twice() -> None:
+    """The page a picture makes is a diff test: the same picture twice is the same page."""
+    assert html_of(histogram()) == html_of(histogram())
+    assert 'id="picture"' in html_of(histogram())
+
+
 def test_write_html_writes_the_file_and_returns_it(tmp_path: Any) -> None:
     written = write_html(histogram(), tmp_path / "h.html")
     assert (tmp_path / "h.html").read_text(encoding="utf-8") == written
@@ -95,39 +114,203 @@ def test_a_backend_that_cannot_serialise_refuses_by_name() -> None:
         html_of(histogram(), backend="matplotlib")
 
 
+def test_the_hover_says_the_bin_and_its_content() -> None:
+    figure = histogram().plot(backend="plotly")
+    assert "x: %{x:G}" in figure.data[0].hovertemplate
+    assert "content: %{y:G}" in figure.data[0].hovertemplate
+
+
+def test_the_hover_names_a_graph_s_value_by_its_axis() -> None:
+    made = Graph.new("g", [1, 2, 3], [2, 3, 1])
+    hover = made.plot(backend="plotly", option="AP").data[0].hovertemplate
+    assert "y: %{y:G}" in hover
+
+
+def test_a_time_axis_gets_a_rangeslider_under_it() -> None:
+    made = ROOT.TH1F("ht", "", 10, 0.0, 10.0)
+    made.Fill(1.0)
+    made.GetXaxis().SetTimeDisplay(True)
+    assert made._xrd.plot(backend="plotly").layout.xaxis.rangeslider.visible is True
+
+
+def test_the_rangeslider_is_asked_for_by_keyword_too() -> None:
+    figure = histogram().plot(backend="plotly", timex=True)
+    assert figure.layout.xaxis.rangeslider.visible is True
+
+
+def test_tri_draws_the_delaunay_mesh_in_plotly() -> None:
+    """The stage-6 pin: ``TRI`` is a mesh, a vertex a bin."""
+    h2 = Histogram.book("h2", (9, 0.0, 9.0), (9, 0.0, 9.0))
+    xs, ys = np.meshgrid(np.arange(9) + 0.5, np.arange(9) + 0.5, indexing="ij")
+    h2.fill(xs.ravel(), ys.ravel(), weight=(1.0 + 0.5 * xs + 0.25 * ys).ravel())
+    figure = h2.plot(backend="plotly", option="TRI")
+    assert [trace.type for trace in figure.data] == ["mesh3d"]
+    assert len(figure.data[0].x) == 81
+
+
+def test_the_package_s_lazy_parts_resolve_and_a_stranger_does_not() -> None:
+    """Everything ``xrdroot.gui`` exports arrives by ``__getattr__``, lazily."""
+    import xrdroot.gui as gui
+
+    assert gui.CanvasWindow is CanvasWindow
+    assert gui.Node is not None and gui.node_of is not None
+    assert gui.backends is not None and gui.render_3d is not None
+    assert callable(gui.figure_json) and callable(gui.serve)
+    with pytest.raises(AttributeError):
+        _ = gui.nonesuch
+
+
+def test_show_opens_a_window_over_a_canvas_and_hands_it_back() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    import xrdroot.gui as gui
+
+    shown = ROOT.TCanvas("opened", "", 700, 500)
+    filled()
+    opened = gui.show(shown)
+    try:
+        assert opened.visible is True
+    finally:
+        opened.close()
+
+
 # -- stage 2: the Qt window ----------------------------------------------------
 
 
-def test_the_window_shows_the_object_it_was_given() -> None:
+def test_the_window_shows_the_canvas_it_was_given() -> None:
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    opened = CanvasWindow(histogram())
+    filled()
+    opened = CanvasWindow(ROOT.gPad, title="mine")
     try:
         assert opened.show().visible is True
-        assert "h" in opened._window.windowTitle()
+        assert opened._window.windowTitle() == "mine"
         assert opened._window.centralWidget() is not None
     finally:
         opened.close()
     assert opened.visible is False
 
 
-def test_the_window_edits_a_scale_and_saves_the_picture(tmp_path: Any) -> None:
+def test_the_window_names_itself_after_the_pad_it_shows() -> None:
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    opened = CanvasWindow(histogram())
+    opened = CanvasWindow(ROOT.TCanvas("named", "", 700, 500))
+    try:
+        assert "named" in opened._window.windowTitle()
+    finally:
+        opened.close()
+
+
+def test_the_window_edits_the_pad_and_saves_what_the_batch_saves(tmp_path: Any) -> None:
+    """The acceptance: open, set ``logy``, save, and compare with the batch picture."""
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    plain = ROOT.TCanvas("plain", "", 700, 500)
+    drawn = filled()
+    plain.SaveAs(tmp_path / "plain.png")
+    shown = ROOT.TCanvas("shown", "", 700, 500)
+    drawn.Draw()
+    opened = CanvasWindow(shown)
     try:
         assert opened.log("y") is False
         opened.set_log("y", True)
         assert opened.log("y") is True
-        written = opened.save(tmp_path / "canvas.png")
-        assert (tmp_path / "canvas.png").read_bytes()[:4] == b"\x89PNG"
-        assert written.endswith("canvas.png")
+        opened.set_range("x", (-1.0, 0.5))
+        written = opened.save(tmp_path / "window.png")
+        assert written.endswith("window.png")
+        assert (tmp_path / "window.png").read_bytes()[:4] == b"\x89PNG"
+    finally:
+        opened.close()
+    shown.SaveAs(tmp_path / "batch.png")
+    assert compare_images(tmp_path / "window.png", tmp_path / "batch.png") == pytest.approx(1.0)
+    assert compare_images(tmp_path / "plain.png", tmp_path / "window.png") < 0.99
+
+
+def test_the_window_shows_an_engine_pad_and_edits_its_members(tmp_path: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from xrdroot.canvas.model import Pad
+
+    pad = Pad("TPad", {"TNamed": {"fName": "p", "fTitle": ""}, "fX1": 0.0, "fY1": 0.0,
+                       "fX2": 1.0, "fY2": 1.0})  # fmt: skip
+    opened = CanvasWindow(pad)
+    try:
+        assert "p" in opened._window.windowTitle()
+        assert opened.log("y") is False
+        opened.set_log("y", True)
+        assert pad.members["fLogy"] == 1
+        opened.set_range("x", (0.2, 0.8))
+        assert (pad.members["fUxmin"], pad.members["fUxmax"]) == (0.2, 0.8)
+        opened.save(tmp_path / "engine.png")
+        assert (tmp_path / "engine.png").stat().st_size > 100
+    finally:
+        opened.close()
+
+
+def test_the_window_takes_the_members_of_a_pad_and_a_stranger_is_refused(tmp_path: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    members = {"TNamed": {"fName": "m", "fTitle": ""}, "fX1": 0.0, "fY1": 0.0,
+               "fX2": 1.0, "fY2": 1.0}  # fmt: skip
+    opened = CanvasWindow(members)
+    try:
+        assert "canvas" in opened._window.windowTitle()
+        opened.set_log("x", True)
+        assert members["fLogx"] == 1
+        with pytest.raises(ValueError, match="a pad ranges over x or y"):
+            opened.set_range("z", (0.0, 1.0))
+        opened.set_range("x", (0.1, 0.9))
+        assert (members["fUxmin"], members["fUxmax"]) == (0.1, 0.9)
+        opened.save(tmp_path / "members.png")
+        assert (tmp_path / "members.png").stat().st_size > 100
+    finally:
+        opened.close()
+    with pytest.raises(TypeError, match="only a canvas or a pad can be rendered"):
+        CanvasWindow(histogram())
+
+
+def test_the_menu_slots_flip_a_scale_ask_a_range_and_save(monkeypatch: Any, tmp_path: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    shown = ROOT.TCanvas("menus", "", 700, 500)
+    filled()
+    opened = CanvasWindow(shown)
+    try:
+        opened._toggle("y")()
+        assert opened.log("y") is True
+        monkeypatch.setattr(
+            opened._QtWidgets.QInputDialog, "getText",
+            staticmethod(lambda *_args, **_rest: ("-1, 0.5", True)),
+        )  # fmt: skip
+        opened._range_edit("x")()
+        assert (shown.members["fUxmin"], shown.members["fUxmax"]) == (-1.0, 0.5)
+        monkeypatch.chdir(tmp_path)
+        opened._save_clicked()
+        assert (tmp_path / "xrdroot-canvas.png").read_bytes()[:4] == b"\x89PNG"
+    finally:
+        opened.close()
+
+
+def test_a_range_dialog_cancelled_or_mistyped_leaves_the_pad_alone(monkeypatch: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    shown = ROOT.TCanvas("menus2", "", 700, 500)
+    filled()
+    opened = CanvasWindow(shown)
+    try:
+        for answer in (("", False), ("one two", True)):
+            monkeypatch.setattr(
+                opened._QtWidgets.QInputDialog, "getText",
+                staticmethod(lambda *_a, _answer=answer, **_k: _answer),
+            )  # fmt: skip
+            opened._range_edit("x")()
+        assert "fUxmin" not in shown.members
     finally:
         opened.close()
 
 
 def test_qt_missing_is_refused_in_a_sentence(monkeypatch: Any) -> None:
-    monkeypatch.setitem(__import__("sys").modules, "PySide6", None)
+    monkeypatch.setitem(sys.modules, "PySide6", None)
     with pytest.raises(UnsupportedFeatureError, match="pip install xrdroot"):
         qt_modules()
 
@@ -153,12 +336,12 @@ def test_window_module_is_the_one_exported() -> None:
 def test_the_window_makes_the_graphics_system_qt_and_closing_puts_batch_back() -> None:
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    import xrdroot.pyroot as ROOT
-
     system = ROOT.gVirtualX
 
     before = system.GetName()
-    opened = CanvasWindow(histogram())
+    shown = ROOT.TCanvas("switcher", "", 700, 500)
+    filled()
+    opened = CanvasWindow(shown)
     try:
         assert system.GetName() == "qt"
         assert system.IsBatch() is False
@@ -181,7 +364,6 @@ class _FakeDash:
 
 def _fake_dash_modules() -> tuple[Any, Any, Any]:
     """``(dash, dash.html, dash.dcc)`` modules shaped as the real ones are used."""
-    import sys
     import types
 
     dash = types.ModuleType("dash")
@@ -196,9 +378,15 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
         def __init__(self, figure: Any = None, **rest: Any) -> None:
             self.figure = figure
 
-    def callback(*outputs: Any) -> Any:
+    class Control:
+        """The option box and the slider alike: it records what it was given."""
+
+        def __init__(self, **kwargs: Any) -> None:
+            self.kwargs = kwargs
+
+    def callback(*wired: Any) -> Any:
         def wrap(function: Any) -> Any:
-            _FakeDash.callbacks.append((outputs, function))
+            _FakeDash.callbacks.append((wired, function))
             return function
 
         return wrap
@@ -209,9 +397,9 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
     def Output(component: str, prop: str) -> tuple[str, str, str]:
         return ("out", component, prop)
 
-    dcc.Input = Div
+    dcc.Input = Control
+    dcc.RangeSlider = Control
     html.Div = Div
-    html.Input = Div
     dcc.Graph = Graph
     dash.Input = Input
     dash.Output = Output
@@ -222,26 +410,45 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
     sys.modules["dash"] = dash
     sys.modules["dash.html"] = html
     sys.modules["dash.dcc"] = dcc
-    return dash, html, dcc
+    return (dash, html, dcc)
 
 
-def test_serving_with_dash_builds_a_page_with_the_figure(monkeypatch: Any) -> None:
+def test_the_served_page_is_one_callback_with_the_option_box_and_a_range_slider(
+    monkeypatch: Any,
+) -> None:
     dash_module, _, _ = _fake_dash_modules()
-    monkeypatch.setitem(__import__("sys").modules, "dash", dash_module)
+    monkeypatch.setitem(sys.modules, "dash", dash_module)
     _FakeDash.callbacks.clear()
-    app = dash.serve(histogram())
+    app = dash.serve(histogram(), option="HIST")
     assert isinstance(app, _FakeDash)
-    assert app.layout is not None
-    graph = app.layout.children[0]
-    assert sorted({trace.type for trace in graph.figure.data})
+    graph, box, slider = app.layout.children
+    assert graph.figure is not None
+    assert box.kwargs["value"] == "HIST"
+    low, high = slider.kwargs["min"], slider.kwargs["max"]
+    assert low < high and slider.kwargs["value"] == [low, high]
+    (wired, _), = _FakeDash.callbacks
+    assert [end[1] for end in wired[1:]] == ["option", "range"]
 
 
-def test_a_served_page_offers_a_redraw_callback_that_carries_the_option(monkeypatch: Any) -> None:
+def test_the_one_callback_redraws_after_a_range_change(monkeypatch: Any) -> None:
     dash_module, _, _ = _fake_dash_modules()
-    monkeypatch.setitem(__import__("sys").modules, "dash", dash_module)
+    monkeypatch.setitem(sys.modules, "dash", dash_module)
     _FakeDash.callbacks.clear()
-    dash.serve(histogram(), option="HIST")
-    assert _FakeDash.callbacks, "serve must register the option callback"
-    _, function = _FakeDash.callbacks[-1]
-    redrawn = function("HIST")
-    assert redrawn is not None
+    dash.serve(histogram())
+    (_, function), = _FakeDash.callbacks
+    redrawn = function("HIST", (-1.0, 0.5))
+    assert list(redrawn.layout.xaxis.range) == pytest.approx([-1.0, 0.5])
+
+
+def test_a_page_over_an_object_with_no_x_range_skips_the_slider(monkeypatch: Any) -> None:
+    dash_module, _, _ = _fake_dash_modules()
+    monkeypatch.setitem(sys.modules, "dash", dash_module)
+    _FakeDash.callbacks.clear()
+    empty = Histogram.book("e", (2, 0, 1), (2, 0, 1), (2, 0, 1))
+    app = dash.serve(empty)
+    graph, box = app.layout.children
+    assert graph.figure is not None
+    assert "value" in box.kwargs
+    (wired, function), = _FakeDash.callbacks
+    assert [end[1] for end in wired[1:]] == ["option"]
+    assert function("BOX") is not None
