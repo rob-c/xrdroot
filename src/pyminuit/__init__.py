@@ -263,7 +263,7 @@ class Minuit:
         """
         if self._found is None:
             self.migrad()
-        state = core.MnHesse(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+        state = core.MnHesse(self._fcn, self._found, core.MnStrategy(self._strategy),
                              self._tol)(0 if ncall is None else int(ncall))  # fmt: skip
         self._found.state = state
         self._absorb(self._found)
@@ -275,7 +275,7 @@ class Minuit:
             self.migrad()
         looking = [str(each) for each in names] or [
             name for name, fixed in zip(self._names, self._fixed, strict=True) if not fixed]
-        made = core.MnMinos(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+        made = core.MnMinos(self._fcn, self._found, core.MnStrategy(self._strategy),
                             self._tol)  # fmt: skip
         # The intervals asked for are recomputed and the rest stand: a MINOS for one
         # parameter does not wipe another's, just as Minuit2's own per-parameter `MnMinos`

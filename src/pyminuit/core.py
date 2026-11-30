@@ -158,6 +158,8 @@ def _found(minimum: Any, up: float, goal: float) -> Found:
         has_posdef_covar=_positive_definite(covariance),
         is_above_max_edm=bool(goal) and edm > goal,
     )
+    made._src = minimum
+    return made
     #: The port's last internal state, which a ``MnHesse`` handed this record starts from.
     made._internal = getattr(minimum, "_internal", None)  # type: ignore[attr-defined]
     return made
@@ -305,7 +307,9 @@ class MnHesse:
         self._tolerance = float(tolerance)
 
     def __call__(self, maxcalls: Any = 0) -> Any:
-        inner = getattr(self._state, "_state", self._state)
+        # A ``Found`` keeps the minimum it was built from; handing that on is the
+        # ``MnHesse(fcn, minimum)`` overload, which reuses the gradient MIGRAD measured.
+        inner = getattr(self._state, "_src", None) or getattr(self._state, "_state", self._state)
         made = pyminuit2.MnHesse(self._fcn, inner, self._tolerance)
         return made()
 
@@ -327,8 +331,12 @@ class MnMinos:
         entries = parameters.Params()
         number = int(par)
         name = entries[number].name
-        made = pyminuit2.MnMinos(name, self._fcn, self._state,
-                                 float(tolerance) if tolerance else self._tolerance)  # fmt: skip
+        # A ``Found`` keeps the minimum it was built from, whose internal state carries
+        # the gradient and the covariance the crossing walk starts from.
+        inner = getattr(self._state, "_src", None) or self._state
+        made = pyminuit2.MnMinos(name, self._fcn, inner,
+                                 float(tolerance) if tolerance else self._tolerance,
+                                 self._strategy)  # fmt: skip
         lower, upper = made()
         centre = float(parameters.Value(name))
         low, high = float(lower[0]), float(upper[0])
