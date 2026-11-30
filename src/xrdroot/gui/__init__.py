@@ -13,7 +13,7 @@ from typing import Any
 from ..errors import UnsupportedFeatureError
 from .tree import Node, node_of
 
-__all__ = ["Node", "backends", "node_of", "render"]
+__all__ = ["Node", "backends", "node_of", "render", "render_3d"]
 
 
 def backends() -> list[str]:
@@ -22,6 +22,13 @@ def backends() -> list[str]:
 
     found = [name for name, module in (("qt", qt), ("html", html)) if module.available()]
     return found
+
+
+def render_3d(elements: Any, path: str) -> str:
+    """Draw Eve elements as a rotating 3D figure, returning the path written."""
+    from . import three_d
+
+    return three_d.render(elements, path)
 
 
 def render(widget: Any, path: str, backend: str | None = None) -> str:

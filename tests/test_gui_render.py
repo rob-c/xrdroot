@@ -82,3 +82,30 @@ def test_qt_says_so_when_the_path_cannot_be_written_at_all(tmp_path):
         pytest.skip("no Qt binding installed")
     with pytest.raises(UnsupportedFeatureError, match="could not write"):
         gui.render(_frame(), str(tmp_path / "missing-directory" / "layout.png"))
+
+
+def test_an_eve_element_keeps_the_position_colour_and_size_a_macro_sets_on_it():
+    arrow = R.TEveArrow()
+    assert arrow.GetV() == (0.0, 0.0, 0.0)
+    arrow.SetV(1, 2, 3)
+    arrow.SetMainColor(2)
+    arrow.SetLength(5.0)
+    arrow.SetRadius(0.5)
+    assert arrow.GetV() == (1.0, 2.0, 3.0)
+    assert (arrow.GetMainColor(), arrow.GetLength(), arrow.GetRadius()) == (2, 5.0, 0.5)
+    assert not hasattr(R.TGButton(), "SetV")  # a GUI widget has no position of its own
+
+
+def test_the_3d_backend_writes_a_figure_that_rotates(tmp_path):
+    from xrdroot.gui import three_d
+
+    if not three_d.available():
+        pytest.skip("plotly is not installed")
+    arrow = R.TEveArrow()
+    arrow.SetV(1, 2, 3)
+    arrow.SetMainColor(2)
+    box = R.TEveBox()
+    box.SetV(-1, 0, 1)
+    written = gui.render_3d([arrow, box], str(tmp_path / "eve.html"))
+    document = (tmp_path / "eve.html").read_text(encoding="utf-8")
+    assert written.endswith("eve.html") and "scatter3d" in document

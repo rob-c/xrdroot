@@ -239,9 +239,60 @@ class _Widget:
         return self
 
 
+class _Eve(_Widget):
+    """A recorded Eve element: a position, a colour and a size, which is what 3D drawing needs."""
+
+    ClassName = "TEveElement"
+
+    def __init__(self, *given: Any, **named: Any) -> None:
+        super().__init__(*given, **named)
+        #: The position, the main colour and the extents a macro sets on an Eve element.
+        self._v = (0.0, 0.0, 0.0)
+        self._color = 0
+        self._length = 0.0
+        self._radius = 0.0
+
+    def SetV(self, x: float, y: float, z: float) -> None:
+        """Place the element at ``(x, y, z)``."""
+        self._v = (float(x), float(y), float(z))
+        return None
+
+    def GetV(self) -> tuple[float, float, float]:
+        """Where the element was placed."""
+        return self._v
+
+    def SetMainColor(self, color: int = 0, *given: Any) -> None:
+        """Set the colour index the element is drawn with."""
+        self._color = color
+        return None
+
+    def GetMainColor(self) -> int:
+        """The colour index last set."""
+        return int(self._color)
+
+    def SetLength(self, length: float) -> None:
+        """Set how long an arrow or a box is."""
+        self._length = float(length)
+        return None
+
+    def GetLength(self) -> float:
+        """The length last set."""
+        return self._length
+
+    def SetRadius(self, radius: float) -> None:
+        """Set how wide an arrow or a point is."""
+        self._radius = float(radius)
+        return None
+
+    def GetRadius(self) -> float:
+        """The radius last set."""
+        return self._radius
+
+
 def _widget(name: str) -> type[_Widget]:
-    """The recorded class for one ROOT GUI or Eve name."""
-    return type(name, (_Widget,), {"ClassName": name})
+    """The recorded class for one ROOT GUI or Eve name; an Eve element keeps a position too."""
+    base = _Eve if name.startswith("TEve") else _Widget
+    return type(name, (base,), {"ClassName": name})
 
 
 for _name in NAMES:
