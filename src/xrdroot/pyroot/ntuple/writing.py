@@ -92,6 +92,8 @@ def _snapshot(held: Any, kind: Any = None) -> Any:
         return {name: _snapshot(value) for name, value in held.items()}
     if kind is not None and kind.record:
         return _members_of(held, kind)
+    if kind is not None and kind.bits:
+        return held  # a std::bitset, whose to_ulong the bit writer takes
     return _packed(held)
 
 

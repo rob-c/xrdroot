@@ -33,6 +33,22 @@ def _read(path: str, name: str = "events") -> dict[str, object]:
         return {key: getattr(value, "tolist", lambda v=value: v)() for key, value in found.items()}
 
 
+def test_a_records_bitset_member_is_written_as_the_bits_the_class_holds() -> None:
+    """A class's ``std::bitset`` member is the class's own bitset, handed to the bit
+    writer as one - not folded into a NumPy scalar, whose shape no bit row has.
+    """
+    ROOT.gInterpreter.Declare("struct Bits { std::bitset<8> b; };")
+    model = ROOT.RNTupleModel.Create()
+    held = model.MakeField["Bits"]("bits")
+    held.b = ROOT.std.bitset[8](0xA5)
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    rows = _read("w.root")["bits"]
+    assert len(rows) == 1
+    assert rows[0]["b"].tolist() == [bool(0xA5 >> bit & 1) for bit in range(8)]
+
+
 def test_a_record_field_is_written_as_the_members_its_dictionary_lists() -> None:
     """``write.cxx`` of roottest's atlas-datavector makes a field of a class type and
     fills a default entry; the file keeps it as ROOT does, a record of its members."""
