@@ -578,8 +578,16 @@ class TTree(_Player):
     def OptimizeBaskets(self, maxmemory: int = 10_000_000, minComp: float = 1.1) -> None:
         """What ROOT does to basket sizes; nothing to do here."""
 
-    def StartViewer(self, *arguments: Any) -> None:
-        """ROOT's tree viewer, which a batch session has no window for."""
+    def StartViewer(self, *arguments: Any) -> Any:
+        """ROOT's tree viewer on this tree: the spreadsheet, opened and handed back.
+
+        ROOT's returns void and shows a window; here the viewer is the useful thing
+        to hand back — the columns, the pages, the plots and the cuts of
+        :class:`~xrdroot.pyroot.TTreeViewer` — and ``serve`` on it is the window.
+        """
+        from .viewer import TTreeViewer
+
+        return TTreeViewer(self)
 
     def Refresh(self) -> None:
         """Read the header again, for a tree another process writes; nothing to do here."""

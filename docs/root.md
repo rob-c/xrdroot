@@ -2271,6 +2271,29 @@ p = tree.draw("response:pt", "", "prof")  # a TProfile of response in bins of pt
 print(tree.scan("run:event:nJet", "nJet > 4", entries=100))
 ```
 
+## The tree as a spreadsheet
+
+`TTreeViewer` is what a spreadsheet is to a csv file: open the tree, and the data
+is there — the columns with their types, pages of rows to scroll, a plot a
+double-click away, and a filter typed rather than coded:
+
+```python
+import xrdroot.pyroot as ROOT
+
+viewer = ROOT.TTreeViewer(f["events"])       # or tree.StartViewer()
+viewer.columns()                             # the names, types and shapes it holds
+viewer[1000:1050]                            # one page of rows
+viewer.plot("mu_pt")                          # the histogram of one gesture
+viewer.cut = "nmuon >= 2"                     # the page and the plot both answer
+viewer.add_cut("tight", "nmuon >= 2")         # kept by name, for the analysis back
+print(viewer.text("run:event:nJet"))          # TTree::Scan's table, the cut applied
+```
+
+The cut is the same grammar `draw` and `Filter` read, so what a session finds in
+the viewer is already a line of the analysis. `viewer.serve(port)` is the whole
+of it in a browser: the grid, the cut box and the plot on one page, one callback
+redrawing all three.
+
 The tree is read a batch at a time — `step` entries, a hundred thousand
 unless told — so memory is one batch and never the tree. Every axis, the
 selection and the weight are evaluated together in one loop, as ROOT's
