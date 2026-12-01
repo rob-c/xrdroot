@@ -1376,3 +1376,24 @@ def test_a_function_of_two_variables_drawn_surf_is_its_histogram_in_a_box():
     assert not ax.axison
     f.members["fContour"] = np.array([-9999.0] * 3)  # levels the painter has yet to spread
     assert not len(function_surface(f)._core["fContour"])
+
+
+def test_a_control_bar_records_its_buttons_and_a_slider_its_range():
+    """Both are built by macros that never show them: build, record, and draw nothing."""
+    import xrdroot.pyroot as ROOT
+
+    bar = ROOT.TControlBar("vertical", "TGeo shapes", 10, 10)
+    bar.AddButton("Box", "box()", "A box shape.")
+    bar.AddSeparator()
+    bar.Show()
+    bar.Hide()
+    assert bar.buttons == [("Box", "box()", "A box shape.")]
+    assert (bar.orientation, bar.title, bar.position) == ("vertical", "TGeo shapes", (10, 10))
+    assert bar.Draw() is None
+
+    slider = ROOT.TSlider("slider", "test", 4.2, 0.0, 4.6, 10.0, "38")
+    slider.SetFillColor(46)
+    slider.SetRange(0.0, 0.25)
+    assert (slider.GetPosition(), slider.GetMinimum(), slider.GetMaximum()) == (0.25, 0.0, 0.25)
+    assert slider.GetRange() == (0.0, 0.25) and slider.GetFillColor() == 46
+    assert slider.Draw() is None
