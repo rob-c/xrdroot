@@ -76,13 +76,19 @@ def test_a_tree_never_written_adds_its_own_record_to_the_header(capsys):
     assert len(lines[2]) == 78
 
 
-def test_a_branch_whose_record_is_not_known_leaves_the_total_to_the_baskets(capsys):
-    """A branch of a variable number of values is not one the record can be counted for."""
+def test_a_tree_of_doubles_ints_and_counted_floats_prints_roots_own_totals(capsys):
+    """Every branch of this tree is one the live record can count, and the totals
+    are ROOT 6.40's own - measured by the oracle probe, byte for byte the stream
+    :mod:`xrdroot.pyroot.trees.live` reproduces: the double leaf's limits are
+    doubles, twice as wide as the integer pair, and the counted float branch's
+    counter rides at its leaf's pointer."""
     t = _tree()
     t.Print()
     lines = capsys.readouterr().out.splitlines()
-    baskets = sum(branch.tot_bytes for branch in t._layout())
-    assert lines[2] == f"*Entries :        5 : Total = {baskets:15d} bytes  File  Size = {0:10d} *"
+    header = "*Entries :        5 : Total =            2494 bytes  File  Size =          0 *"
+    assert lines[2] == header
+    for line, want in zip(lines[6::4], ("663", "635", "954"), strict=False):
+        assert f"Total  Size=        {want} bytes  One basket in memory" in line
 
 
 def test_a_tree_written_prints_its_baskets_on_file(capsys, tmp_path):

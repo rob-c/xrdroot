@@ -19,6 +19,7 @@ from ._base import _TObjectLike, hooks
 from .addresses import Address
 from .batch import Batch
 from .layout import BranchInfo, LeafInfo, from_store, from_tree
+from .live import live_record
 from .memory import autoflush_in_memory, circular, tree_record
 from .store import Store, memory_tree
 
@@ -111,6 +112,8 @@ class _TreeCore(_TObjectLike):
         #: The key the tree was read from, if whoever read it said: what ``Print`` counts.
         self._tree_key: Any = None
         self._layout_cache: list[BranchInfo] | None = None
+        #: The branches as the live streamer describes them, while the tree fills.
+        self._live: list[Any] | None = None
         self._addresses: dict[str, Address] = {}  # SetBranchAddress's, which a clone reads through
         self._own_addresses: dict[str, Address] = {}  # the branch's own object, for this tree
         self._disabled: set[str] = set()
@@ -225,6 +228,7 @@ class _TreeCore(_TObjectLike):
         """Forget what was worked out from the entries, because there are more of them."""
         self._snapshot = None
         self._layout_cache = None
+        self._live = None
         self._batch.reset()
 
     def _befriend(self, backing: Any) -> None:
@@ -249,7 +253,7 @@ class _TreeCore(_TObjectLike):
                 if self._in_memory():
                     self._layout_cache = circular(self._layout_cache, self._name, self._store)
                 elif not self._written and self._store.entries:
-                    self._layout_cache = autoflush_in_memory(
+                    self._layout_cache, self._live = autoflush_in_memory(
                         self._layout_cache, self._name, self._store
                     )
             else:
@@ -266,6 +270,8 @@ class _TreeCore(_TObjectLike):
         if self._wrote is not None:
             known: tuple[int | None, int] = self._wrote.root_record()
             return known
+        if self._live is not None:
+            return live_record(self._name, self._title, self._live, self._name), 0
         return (tree_record(self._name, self._title, layout) if self._in_memory() else None), 0
 
     def _leaves(self) -> list[Any]:

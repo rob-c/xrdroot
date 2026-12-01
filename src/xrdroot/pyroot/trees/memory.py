@@ -29,7 +29,8 @@ from typing import Any
 import numpy as np
 
 from .layout import BranchInfo
-from .sizes import Streamed, before_write, streamed
+from .live import LiveBranch, LiveLeaf, live_column
+from .sizes import Streamed, streamed
 from .store import COUNTED, FIXED, SCALAR, Store
 
 __all__ = ["circular", "branch_in_memory", "tree_record", "autoflush_in_memory"]
@@ -121,20 +122,55 @@ BASKET_ON_FILE_FIXED = 8
 BASKET_ON_FILE_COUNTED = 8
 
 
-def autoflush_in_memory(branches: Sequence[BranchInfo], tree: str, store: Any) -> list[BranchInfo]:
-    """The branches as the fill session holds them: baskets closed by size, the last open.
+def autoflush_in_memory(
+    branches: Sequence[BranchInfo], tree: str, store: Any
+) -> tuple[list[BranchInfo], list[LiveBranch] | None]:
+    """The branches as the fill session holds them, and their live descriptions.
 
     ROOT writes a branch's baskets to the open file while it fills, whenever a
     basket's buffer has grown past its target size, and the last one stays in
     memory with its buffer whole.  What a basket cost is its object and its key
-    on file; what the branch's ``GetTotalSize`` says is those plus a stream of
-    the branch with the open basket riding in it.  Only a branch of one plain
-    number leaf has that arithmetic; anything else keeps the counts it had.
+    on file; what the branch's ``GetTotalSize`` says is a stream of the branch
+    with the open basket riding in it.  The descriptions this hands back are
+    the same branches as :mod:`.live` streams them, one per branch when every
+    branch has one - the tree's own record is streamed from those - and
+    ``None`` the moment a branch is beyond the model.
     """
-    made = []
-    for branch in branches:
-        made.append(_autoflushed(branch, tree, store) if _countable(branch) else branch)
-    return made
+    counting = {
+        branch.leaves[0].counter
+        for branch in branches
+        if _countable(branch) and branch.leaves[0].counter
+    }
+    described = [
+        _described(branch, tree, store, branch.leaves[0].name in counting)
+        if _countable(branch)
+        else None
+        for branch in branches
+    ]
+    return _remade(described, branches, tree)
+
+
+def _remade(
+    described: Sequence[tuple[Any, LiveBranch] | None],
+    branches: Sequence[BranchInfo],
+    tree: str,
+) -> tuple[list[BranchInfo], list[LiveBranch] | None]:
+    """The branches with their live columns, and the descriptions the tree can stream.
+
+    Every branch that was described gets the column :func:`live_column` measures
+    for it; the descriptions come back whole only when every branch has one,
+    because the tree's record is one stream that either holds them all or none.
+    """
+    lives = [pair[1] for pair in described if pair is not None]
+    leafs = {live.leaf.name: live.leaf for live in lives}
+    made = [
+        pair[0]._replace(streamed=live_column(pair[1], tree, leafs))
+        if pair is not None
+        else branch
+        for pair, branch in zip(described, branches, strict=True)
+    ]
+    every = lives if lives and len(lives) == len(branches) else None
+    return made, every
 
 
 def _countable(branch: Any) -> bool:
@@ -146,49 +182,102 @@ def _countable(branch: Any) -> bool:
     )
 
 
-def _autoflushed(branch: Any, tree: str, store: Any) -> Any:
+def _described(
+    branch: Any, tree: str, store: Any, isrange: bool
+) -> tuple[Any, LiveBranch] | None:
+    """One countable branch as the fill session holds it, and as ``.live`` streams it.
+
+    The emulation ROOT's own fill loop performs: baskets closed by size, the
+    last open in memory.  Its tot bytes are every flushed basket's object and
+    key; the description carries the same facts for the streamer.  ``None`` if
+    the branch's values are not ones the emulation can follow.
+    """
     leaf = branch.leaves[0]
     slot = store.slots.get(leaf.name)
     if slot is None or slot.kind not in (SCALAR, FIXED, COUNTED):
-        return branch
+        return None
     counted = _entry_bytes(leaf, slot, store)
     if counted is None:
-        return branch
-    key = IN_MEMORY_KEY + len(branch.name) + len(tree)
+        return None
+    buffer_key = IN_MEMORY_KEY + len(branch.name) + len(tree)
+    keylen = ON_FILE_KEY + len(branch.name) + len(tree)
     limit = store.basket_sizes.get(branch.name) or 32000
-    bounds = _baskets(counted, key, limit, store.entries)
-    tot = zipped = 0
-    values = 0
-    for low, high in bounds:
-        values = int(counted[low:high].sum())
-        entries = high - low
-        objlen = values + (BASKET_ON_FILE_COUNTED + 4 * entries if leaf.counter else 0)
-        tot += objlen + ON_FILE_KEY + len(branch.name) + len(tree)
-        zipped += objlen
+    bounds = _baskets(counted, buffer_key, limit, store.entries)
+    tot, zipped, sizes = _account(counted, bounds, keylen, leaf.counter)
     low = bounds[-1][1] if bounds else 0
     open_entries = store.entries - low
     open_bytes = int(counted[low:].sum())
-    return branch._replace(
-        tot_bytes=tot,
-        zip_bytes=zipped,
-        baskets=len(bounds),
-        streamed=before_write(
-            Streamed(
-                branch.name,
-                branch.title,
-                leaf.name,
-                leaf.title,
-                leaf.classname,
-                leaf.typename.startswith("U"),
-                slot.itemsize,
-                leaf.counter,
-                len(bounds),
-            ),
-            tree,
-            len(bounds),
-            open_entries,
-            open_bytes,
-        ),
+    offsets = (
+        tuple(int(each) + keylen for each in np.cumsum(counted[low:]))
+        if leaf.counter
+        else ()
+    )
+    live = LiveBranch(
+        branch.name,
+        branch.title,
+        _live_leaf(branch, store, isrange),
+        store.entries,
+        tot,
+        zipped,
+        len(bounds),
+        (0, *(high for _, high in bounds)),
+        tuple(sizes),
+        open_entries,
+        open_bytes,
+        offsets,
+        b"\x00" * open_bytes,
+    )
+    made = branch._replace(tot_bytes=tot, zip_bytes=zipped, baskets=len(bounds), streamed=0)
+    return made, live
+
+
+def _account(
+    counted: Any, bounds: list[tuple[int, int]], keylen: int, counter: str | None
+) -> tuple[int, int, list[int]]:
+    """What every flushed basket costs: the tree's two byte totals and their sizes.
+
+    A basket's object on file holds its values, and the counted kind the head
+    of the offset table and an offset per entry as well; its key is the rest.
+    """
+    tot = zipped = 0
+    sizes: list[int] = []
+    for low, high in bounds:
+        values = int(counted[low:high].sum())
+        entries = high - low
+        objlen = values + (BASKET_ON_FILE_COUNTED + 4 * entries if counter else 0)
+        tot += objlen + keylen
+        zipped += objlen
+        sizes.append(objlen + keylen)
+    return tot, zipped, sizes
+
+
+def _live_leaf(branch: Any, store: Any, isrange: bool) -> LiveLeaf:
+    """The branch's leaf for the live stream: its shape, and a counter's range.
+
+    A leaf another branch counts by keeps its maximum - the largest value it
+    has held - which its record carries.
+    """
+    leaf = branch.leaves[0]
+    slot = store.slots.get(leaf.name)
+    itemsize = slot.itemsize if slot is not None else 4
+    maximum = 0
+    if isrange and slot is not None:
+        slot.seal()
+        try:
+            held = np.concatenate([np.asarray(chunk).ravel() for chunk in slot.chunks])
+            maximum = int(held.max())
+        except ValueError:
+            maximum = 0
+    return LiveLeaf(
+        leaf.name,
+        leaf.title.split("/")[0],
+        leaf.classname,
+        itemsize,
+        leaf.size,
+        leaf.typename.startswith("U"),
+        leaf.counter,
+        isrange,
+        maximum,
     )
 
 
