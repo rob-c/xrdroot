@@ -8452,3 +8452,72 @@ Round 195 finished `W0-302`'s descent: `MnMigrad` now walks the oracle's own pat
 **Measured**: the seven-file suite **124/124** — green for the first time since the pyminuit flip (the fraction fixture's integral PASSES). The whole part-1 suite against a base worktree at `458153f4`: **0 regressions, 5 fixed** — the fraction engine, the fraction fixture, rf312s' two boxes, the migrad-hesse call counts, and `test_roofit_mcmodules`' short column, a fifth beyond the 23-file blast radius. Part-1 coverage 859 missed vs the base's 860 (both 99%; the gate stays red-inherited on the flip's 70 collection errors); part-2's two big files green. NumPy 2: 137 passed, the one red (`fumili`'s singular problem) pre-existing at the base too. The maintainability gate forced two splits — `_davidon` (NPath 1200) into `_dual`/`_combined`, the centroid parabola (Halstead 536) into `_shifted_fit` — both splits verified to keep the trace bit for bit. gtest measured whole: 84 PASS / 205 FAIL / 59 UNSUPPORTED / 2 TIMEOUT of 350, **byte-identical to the base worktree at 458153f4 - zero status changes either way** (the committed baseline's 19 PASS rows are the trunk's own stale regressions since 6c65637f - core/base, dictgen, entrylist, mathcore's mulmod/ranlux, TMVA crossvalidation, testTFractionFitter among them - present at the base before this round; not banked here, as they are not this round's to launder). ruff/mypy/components/mkdocs clean. One docs page (`docs/discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md`). New `src/pyminuit2/fma.py` (the fused multiply-add, self-contained — pyminuit2 still imports nothing of xrdroot).
 
 **The push needed a rebase**: origin/main moved to `ae8c1791` mid-close (the four-paths drawing unification, and a trunk perf commit wrapping one errstate around a minimisation). Rebased clean onto it; the seven-file suite re-measured **126/126** at the tip, the fraction trace still the oracle's bit for bit (the trunk's errstate change does not reach the descent's values), and the same four fit files against a base at the tip: **0 regressions, 3 fixed** (the mixture, rf312s, the migrad-hesse counts). The remaining 11 reds there are the flip's inherited set.
+## Round 196 - the warning surface: the seven Minuit2 warnings exist, and the fraction fitter's gtest PASSES
+
+Round 196 closed `W0-302`'s last gap. The descent was the oracle's bit for bit (round 195), the
+FCN before it (round 194) - and the seven warnings `hist/testTFractionFitter`'s `CheckDiagsRAII`
+requires were still missing, because **pyminuit2 printed nothing at all**: no printer, no level,
+no `W` lines, so the relay in `xrdroot.fit.minuit` collected an empty stream.
+
+**What the message actually is, read off ROOT's own source.** `MnPrint::Impl` in ROOT's build
+calls `::Warning("Minuit2", "<prefix> <args...>")` - the message system - and the prefix is the
+*class that made the message*, streamed first, with `StreamArgs` putting a space before each
+argument and a number at the six digits a C++ stream gives it by default. So the relay's shape
+was already right; what was missing was the engine's half of it.
+
+**What landed.** `src/pyminuit2/printing.py`: `MnPrint` - one class attribute, `global_level`,
+warnings at level one, nothing printed at the zero a session starts in - and `warn(where, *parts)`,
+which prints `W <where> <text>` on standard output, the line the relay rewrites into
+`Warning in <Minuit2>: <where> <text>` on standard error. Ten sites, transcribed from the `.cxx`:
+`DavidonErrorUpdator`'s three, `MnPosDef`'s two, `VariableMetricBuilder`'s five.
+
+**Two porting corrections the messages exposed, and both are the round's durable finds:**
+
+- **`DavidonErrorUpdator`'s `delgam < 0` block warns and CONTINUES.** Only `delgam == 0` and
+  `gvg <= 0` return the matrix unchanged. The natural reading of a guard made me port it with an
+  early return first - and the fraction fit, which *does* run through this warning, then produced
+  a different descent: three warnings instead of seven and the machine-accuracy verdict instead of
+  iterations-finish. Reading the block to its end settled it: a descent that runs through the
+  warning is bit for bit the one that never printed it.
+- **The builder asks `gdel > 0`, not `gdel <= 0`.** The two spellings agree on every number and
+  disagree on NaN, and the library's lets a not-a-number slope fall through to the line search -
+  where the EDM built from a NaN gradient is what stops the fit, with its own message. A port
+  written the "safe" way around ends such a fit one branch earlier and prints nothing.
+
+And the piece that was neither engine nor relay: **`pyminuit.core`'s `MnPrint` was a stub of its
+own** - "which this implementation never prints at" - so the relay raised a level nobody read. A
+print level must be one object from the engine to the wrapper: `pyminuit.core.MnPrint` *is*
+`pyminuit2.MnPrint` now, and that alias is the whole of the fix.
+
+**Measured.** `hist/testTFractionFitter` FAIL -> **PASS** - the seven warnings arrive in ROOT's
+own words (`DavidonErrorUpdator delgam < 0 : first derivatives increasing along search line`,
+`VariableMetricBuilder Matrix not pos.def, gdel = 0.00143622 > 0`, `MnPosDef non-positive
+diagonal element in covariance matrix[ 0 ] = -2.53333`, `MnPosDef Added to diagonal of Error
+matrix a value 3.03333`, `VariableMetricBuilder gdel = -0.00232783`, `No improvement in line
+search`, `Iterations finish without convergence; Edm 0.00142161 Requested 1e-05`). The whole
+gtest kind at the tip: **85 PASS / 204 FAIL / 59 UNSUPPORTED / 2 TIMEOUT** of 350 - against
+round 195's whole-kind run at the base, **exactly one row moves and nothing else**. The fraction
+trace is still the oracle's bit for bit (`-10009.679561972489`). The seven-file suite 134 passed.
+The 30 fit-surface files at mine vs the base: **0 regressions, 0 fixes**. NumPy 2: 93 passed with
+the three inherited contour reds alone. The two-part coverage gate reads the trunk's inherited
+99.53% (`TOTAL 134780 589 33226 65`).
+
+**One flake surfaced, measured, and queued as `W0-306` rather than chased.** Adding eight tests
+shifts the xdist partition, and with it `test_roofit_mcmodules`' two toy-fit tests and one
+`test_pyroot_painters` test fail at `-n 4` - each passes alone, and all three pass again when the
+new file is ignored. The toys differ because `RooMCStudy` draws from an unseeded global generator
+(`W0-185`'s shape, exactly); the partition only decides which test perturbs the stream first. The
+fix is to seed the study's own generator, which is a test-side change worth its own commit.
+
+**The maintainability gate named two of the round's functions and both were split, not excused:**
+`_pos_def` (NPath 576, the per-element warn scan) became `_least_diagonal` + the mender, and
+`_descend`'s tail (CCN 13) became `_verdict`. One docs page
+(`docs/discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md`) carries the chain,
+the two porting traps, and where the seven come from.
+
+**Where the mission stands after this round.** The pyminuit flip's own red set is unchanged
+(the contour `_src` trio, the weighted-likelihood IndexError, `test_without_iminuit` - the
+fraction fixture test itself passes since round 195, and the mixture-errors pin that was the
+flip's fourth is now covered by `W0-302`'s closure). The trunk's coverage gate is red-inherited
+at 99.53% both sides. The gtest kind's ratchet still reports 18 stale baseline rows that are the
+trunk's own (round 195 measured the same 18 at the base), not this round's to bank.
