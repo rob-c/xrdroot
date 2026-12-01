@@ -22,7 +22,7 @@ from typing import Any
 from . import colors
 from .styledata import AXIS_FIELDS, FIELDS, STYLES, opt_stat
 
-__all__ = ["TStyle", "gStyle", "set_style", "get_style"]
+__all__ = ["TStyle", "current_style", "gStyle", "set_style", "get_style"]
 
 #: The styles there are, by name, made the first time each is asked for.
 _MADE: dict[str, TStyle] = {}
@@ -184,6 +184,16 @@ def set_style(name: str = "Modern") -> None:
             f"and a TStyle made with a name of its own is found by it"
         )
     style.cd()
+
+
+def current_style() -> TStyle:
+    """The style the session draws with: what ``gStyle`` stands for.
+
+    This is the provider behind the ``display.style`` extension point, so a
+    window below can write style options back through ``gStyle`` without an
+    upward import the component graph forbids.
+    """
+    return _CURRENT[0]
 
 
 class _Current:

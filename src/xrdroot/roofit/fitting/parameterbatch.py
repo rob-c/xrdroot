@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from ...function.numeric import arithmetic_quiet
 from ...random import libm
 from ...stats import log_gamma
 from .. import kernels
@@ -107,7 +108,7 @@ def _add(total: Any, carry: Any, term: Any) -> tuple[Any, Any]:
 def _constraints(nll: Any, given: dict[str, Any], count: int) -> Any:
     ctx = {**given, **nll._global_values}
     total = np.zeros(count)
-    with kernels.likelihood(), np.errstate(divide="ignore", invalid="ignore"):
+    with kernels.likelihood(), arithmetic_quiet(divide="ignore", invalid="ignore"):
         for constraint in nll.constraints:
             value = np.asarray(
                 constraint.value(ctx, nll._constrained(constraint)), dtype=np.float64

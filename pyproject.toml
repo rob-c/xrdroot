@@ -259,6 +259,7 @@ extensions = [
     { caller = "xrdroot.session", point = "session.preloaded", provider = "app", target = "xrdroot.apinamespace:preloaded" },
     { caller = "xrdroot.display", point = "display.plot", provider = "graphics", target = "xrdroot.plot:plot" },
     { caller = "xrdroot.display", point = "display.html", provider = "graphics", target = "xrdroot.plot.notebook:figure" },
+    { caller = "xrdroot.gui.window", point = "display.style", provider = "pyroot", target = "xrdroot.pyroot.graphics.style:current_style" },
     { caller = "xrdroot.file", point = "io.workspace", provider = "roofit", target = "xrdroot.roofit.io.workspace:read_workspace" },
     { caller = "xrdroot.interp", point = "canvas.streamer", provider = "graphics", target = "xrdroot.canvas.streamer:streamer_for" },
     { caller = "xrdroot.kinds", point = "canvas.dress", provider = "graphics", target = "xrdroot.canvas:Canvas" },
