@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..core.messages import Warning
+from .browser import TBrowser
 from .pads import TPad
 from .text import TLatex
 
@@ -133,21 +133,4 @@ class TGroupButton(TButton):
     classname = "TGroupButton"
 
 
-class TBrowser:
-    """``TBrowser``: ROOT's browser window, which a batch run says it cannot open.
 
-    ``TBrowser``'s constructor, given no window system, prints ROOT's own warning
-    and stops there, leaving the browser half-built behind it; nothing afterwards
-    touches it. That is the whole of what the geometry export macros of
-    roottest/root/io/geo ask of it - ``new TBrowser`` is the line each one opens
-    with - so refusing it would refuse the macro, while a browser with no window
-    to browse in has nothing else to offer.
-    """
-
-    classname = "TBrowser"
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        Warning("TBrowser::TBrowser", "The ROOT browser cannot run in batch mode")
-
-    def __repr__(self) -> str:
-        return "<TBrowser in batch>"

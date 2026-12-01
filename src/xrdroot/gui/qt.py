@@ -44,6 +44,7 @@ KINDS = (
     ("Label", "QLabel"),
     ("ComboBox", "QComboBox"),
     ("ListBox", "QListWidget"),
+    ("Browser", "QTreeWidget"),
     ("TreeView", "QTreeWidget"),
     ("TextView", "QTextEdit"),
     ("Slider", "QSlider"),
@@ -77,9 +78,47 @@ def _canvas_widget(node: Node, qt: Any) -> Any:
     return label
 
 
+def _filled_tree(widget: Any, node: Node) -> Any:
+    """The browser's entries as the items of its tree, nested as the model nested them."""
+    for child in node.children:
+        widget.addTopLevelItem(_tree_item(child))
+    return widget
+
+
+def _tree_item(node: Node) -> Any:
+    """One tree item with its children under it."""
+    from PySide6.QtWidgets import QTreeWidgetItem
+
+    made = QTreeWidgetItem([node.text or node.kind])
+    for child in node.children:
+        made.addChild(_tree_item(child))
+    return made
+
+
+def _browser_window(node: Node, qt: Any) -> Any:
+    """The browser's window: the tree of entries on the left, the browsed pad beside it."""
+    window = qt.QWidget()
+    layout = qt.QHBoxLayout(window)
+    tree = qt.QTreeWidget()
+    _filled_tree(tree, node)
+    tree.setHeaderHidden(True)
+    tree.expandAll()
+    tree.setMinimumWidth(220)
+    layout.addWidget(tree)
+    if node.canvas is not None:
+        layout.addWidget(_canvas_widget(node, qt))
+    return window
+
+
 def _build(node: Node, qt: Any) -> Any:
     """The Qt widget for one node: a pad's picture if it holds one, else its kind's widget."""
+    if node.kind == "TBrowser":
+        return _browser_window(node, qt)
     widget = _canvas_widget(node, qt) if node.canvas is not None else _widget_for(node, qt)
+    if widget is not None and widget.metaObject().className() == "QTreeWidget":
+        _filled_tree(widget, node)
+        widget.setHeaderHidden(True)
+        widget.expandAll()
     if widget is None:
         widget = qt.QWidget()
         layout = qt.QVBoxLayout(widget)
