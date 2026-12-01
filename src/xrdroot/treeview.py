@@ -16,11 +16,15 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from .errors import UnsupportedFeatureError
-from .scan import scan
-from .treedraw import draw
+import numpy as np
 
-__all__ = ["Column", "TTreeViewer"]
+from .cutflow import Cascade
+from .errors import UnsupportedFeatureError
+from .hist import Histogram
+from .scan import scan
+from .treedraw import DrawnHistogram, draw
+
+__all__ = ["Column", "PeakFit", "Sideband", "TTreeViewer"]
 
 
 class Column(NamedTuple):
@@ -46,6 +50,59 @@ def _engine(source: Any) -> Any:
             "open a file and pass f['tree'], or the tree itself"
         )
     return held
+
+
+class PeakFit(NamedTuple):
+    """A peak fit of one gesture: the histogram, its fit result, and the fitted curve
+    attached to the histogram — so drawing the histogram draws the fit with it."""
+
+    histogram: DrawnHistogram
+    result: Any
+    function: Any
+
+    @property
+    def parameters(self) -> Any:
+        """The fitted parameters, as the fit result holds them."""
+        return self.result.parameters
+
+
+class Sideband(NamedTuple):
+    """A side-band study in one gesture: the full distribution, the background fitted
+    outside the window, and the signal read off the window — what was observed, what the
+    background says should be there, and what is left.
+
+    ``sides`` is the fit's graph, one point per side bin with the fitted curve
+    attached, so drawing it draws the background over the sidebands; the window's
+    own bins are not points in it, and so never entered the fit."""
+
+    histogram: Histogram
+    sides: Any
+    background_fit: Any
+    observed: float
+    expected: float
+
+    @property
+    def signal(self) -> float:
+        """The extracted signal: what the window holds above the background."""
+        return self.observed - self.expected
+
+
+def _edges(window: Any) -> tuple[float, float]:
+    """The window's two ends: a pair, or the two numbers a cut string compares to."""
+    if isinstance(window, tuple | list):
+        if len(window) != 2:
+            raise UnsupportedFeatureError(
+                f"a side-band window is two numbers, a pair or a cut string, and {window!r} "
+                "does not name two of them"
+            )
+        return float(window[0]), float(window[1])
+    numbers = [float(one) for one in __import__("re").findall(r"[-+]?[0-9]*\.?[0-9]+", str(window))]
+    if len(numbers) != 2:
+        raise UnsupportedFeatureError(
+            f"a side-band window is two numbers, a pair or a cut string, and {window!r} "
+            "does not name two of them"
+        )
+    return numbers[0], numbers[1]
 
 
 def _owner(name: str, groups: list[str]) -> str | None:
@@ -149,6 +206,95 @@ class TTreeViewer:
         on the cut that is live unless another is given."""
         return draw(self.tree, str(expression),
                     self.cut if cut is None else str(cut), str(option))
+
+    # -- the studies: fit a peak, read a side band, look past a cut, watch the flow -------
+
+    def fit(self, expression: str, model: str = "gaus", cut: str | None = None,
+            option: str = "L R", fit_range: Any = None) -> PeakFit:
+        """A peak fit of one gesture: ``expression`` histogrammed under the live cut and
+        fitted by ``model``, the curve attached so drawing shows both — the exploring
+        half of a peak study, on the histogram the viewer booked."""
+        histogram = self.plot(expression, cut)
+        result = histogram.fit(str(model), str(option), fit_range)
+        return PeakFit(histogram, result, histogram.functions[-1])
+
+    def sideband(self, expression: str, window: Any, model: str = "expo",
+                 cut: str | None = None, span: Any = None, bins: int = 100) -> Sideband:
+        """The side-band study of one gesture: fit ``model`` to the distribution outside
+        ``window`` — a ``(low, high)`` pair or the cut string naming it — and read the
+        signal inside the window off it.
+
+        The live cut applies too, so the study is of what the selection left. The
+        background's integral inside the window is what it says should be there, and
+        the signal is what the window holds above that.
+        """
+        selection = self.cut if cut is None else str(cut)
+        values = np.asarray(
+            self.tree.arrays([str(expression)], 0, None, cut=selection or None)[str(expression)],
+            dtype=float,
+        )
+        low, high = _edges(window)
+        low, high = (min(low, high), max(low, high))
+        whole = span if span is not None else (float(values.min()), float(values.max()))
+        histogram = Histogram.book("sideband", (int(bins), *whole), title=str(expression))
+        histogram.fill(values)
+        # The background is fitted to a graph of the side bins, one point per bin
+        # outside the window: the window's own bins are simply not points, so their
+        # emptiness can tell the fit nothing. A function fitted to binned content
+        # is calibrated in bin counts, ROOT's own convention: its integral is
+        # counts times the bin width, and the width comes back out before the
+        # window's background can be read off it.
+        edges = np.asarray(histogram.edges())
+        centres = (edges[:-1] + edges[1:]) / 2
+        counts = np.asarray(histogram.values())
+        in_side = (centres < low) | (centres >= high)
+        from .graph import Graph
+
+        sides = Graph.new(
+            "background",
+            centres[in_side],
+            counts[in_side],
+            title="outside the window",
+            yerr=np.sqrt(counts[in_side]),
+        )
+        fitted = sides.fit(str(model))
+        observed = float(((values >= low) & (values < high)).sum())  # the window's own count
+        width = (whole[1] - whole[0]) / int(bins)
+        expected = float(sides.functions[-1].integral(low, high)) / width
+        return Sideband(histogram, sides, fitted, observed, expected)
+
+    def distributions(
+        self, columns: Any = None, cut: str | None = None
+    ) -> dict[str, DrawnHistogram]:
+        """Every numeric column's distribution under the live cut — the look-around after
+        a cut: which branch moves, which does not, one histogram each.
+
+        ``columns`` narrows it, as a list of names or one ``"a:b"`` string as ROOT
+        spells it; jagged and string columns are not single numbers and stay out.
+        """
+        listed = [column.name for column in self.columns() if not column.jagged
+                  and column.type.startswith(("float", "int", "uint", "bool"))]
+        if isinstance(columns, str):
+            columns = columns.split(":")
+        names = columns if columns is not None else listed
+        return {name: self.plot(name, cut) for name in names}
+
+    def cascade(self) -> Cascade:
+        """The flow of the named cuts, in the order they were kept: how many entries each
+        leaves, cumulatively — the visualization of a set of cuts, and the record whose
+        ``export_c`` writes the ROOT script that re-applies them."""
+        if not self.named_cuts:
+            raise UnsupportedFeatureError(
+                "the cut cascade shows the cuts kept by name, and none are; add them "
+                "with add_cut(name, expression) and ask again"
+            )
+        cuts = list(self.named_cuts.items())
+        first = self.columns()[0].name
+        survivors, cumulative = [], ""
+        for _, expression in cuts:
+            cumulative = f"{cumulative} && ({expression})" if cumulative else f"({expression})"
+            survivors.append(int(self.plot(first, cumulative).selected))
+        return Cascade(cuts, survivors, self.entries)
 
     def add_cut(self, name: str, expression: str) -> TTreeViewer:
         """Keep a cut by name and make it the live one — the analysis can ask for it back."""

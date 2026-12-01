@@ -635,7 +635,7 @@ def test_undeclared_module_alias_does_not_bypass_source_origin_validation(tmp_pa
     "change, message",
     [
         ("upward", "downward"),
-        ("missing", "concrete"),
+        ("missing", "hard package"),
         ("chain", "chain"),
         ("unreviewed", "review reason"),
     ],
@@ -657,6 +657,37 @@ def test_module_alias_policy_rejects_upward_missing_chained_and_unreviewed_targe
     else:
         raw["module_aliases"]["demo.high"]["reason"] = ""
     with pytest.raises(ContractError, match=message):
+        policy_from(tmp_path, raw)
+
+
+def test_a_module_alias_may_name_a_module_of_a_hard_package_the_owner_declares(tmp_path):
+    """A name kept for a module that moved out of the library - the RNTuple reader
+    moved to pyntuple - is answered by the installed hard package, so the contract
+    vouches for it by the owner's hard dependency instead of a source tree here."""
+    from types import SimpleNamespace
+
+    from tools.component_contract.modulealiases import verify_alias
+
+    _project(tmp_path, {})
+    raw = _raw()
+    raw["ownership"]["high"]["hard"] = ["numpy"]
+    raw["module_aliases"] = {
+        "demo.high": {"target": "numpy.random", "reason": "The module moved out to numpy."}
+    }
+    policy = policy_from(tmp_path, raw)  # validates: numpy is a hard package of high
+    target = SimpleNamespace(__file__="/somewhere/installed/numpy/random.py")
+    verify_alias(policy, "demo.high", target, {"numpy.random": target})
+    with pytest.raises(ImportError, match="not the loaded"):
+        verify_alias(policy, "demo.high", target, {"numpy.random": SimpleNamespace()})
+
+
+def test_a_module_alias_refuses_a_module_of_a_package_the_owner_does_not_declare(tmp_path):
+    _project(tmp_path, {})
+    raw = _raw()
+    raw["module_aliases"] = {
+        "demo.high": {"target": "unrelated_pkg.thing", "reason": "Not declared as hard."}
+    }
+    with pytest.raises(ContractError, match="hard package"):
         policy_from(tmp_path, raw)
 
 
