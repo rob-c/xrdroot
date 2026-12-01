@@ -22,7 +22,7 @@ from typing import Any
 
 from .collections import TList
 from .messages import message
-from .objects import Indent, TNamed, templated
+from .objects import Indent, TNamed, TObject, templated
 
 __all__ = ["TDirectory", "gDirectory", "gFile", "current_directory"]
 
@@ -126,12 +126,20 @@ class TDirectory(TNamed):
         return TList()
 
     def Append(self, obj: Any, replace: bool = False) -> None:
-        """``Append``: keep ``obj`` here - replacing, with ROOT's warning, one of its name."""
+        """``Append``: keep ``obj`` here - replacing, with ROOT's warning, one of its name.
+
+        ROOT sets ``kMustCleanup`` on what a directory takes (``TDirectory::Append``,
+        a priori "a ``TDirectory`` object is assumed to not have shared ownership"),
+        and that bit rides wherever the object is streamed to - a histogram kept
+        in a tree's branch carries it there.
+        """
         if replace and obj.GetName():
             self._replace(obj)
         self._list.Add(obj)
         if "_directory" in getattr(obj, "__dict__", {}):
             obj._directory = self
+        if not isinstance(obj, TDirectory):
+            obj.SetBit(TObject.kMustCleanup)
 
     def _replace(self, obj: Any) -> None:
         old = self._list.FindObject(obj.GetName())

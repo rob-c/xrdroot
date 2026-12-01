@@ -85,7 +85,9 @@ class Binning(NamedTuple):
 def axis_members(name: str, nbins: int, low: float, high: float, edges: Any) -> dict[str, Any]:
     """The members of one freshly made ``TAxis``."""
     return {
-        "TNamed": {"fName": name, "fTitle": ""},
+        # An axis is a member object, never one a directory took: ROOT's streamer
+        # masks the heap bits off and nothing else was set, so its word is zero.
+        "TNamed": {"fName": name, "fTitle": "", "fBits": 0},
         "TAttAxis": dict(AXIS_STYLE),
         "fNbins": nbins,
         "fXmin": low,
