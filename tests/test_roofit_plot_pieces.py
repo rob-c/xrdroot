@@ -172,3 +172,10 @@ def test_ploton_draws_only_the_pieces_the_options_ask_for(fitted: Any) -> None:
     assert len(frame.items) == 1  # the marker alone
     assert result.plotOn(frame, "m", "s", "E") is frame
     assert len(frame.items) == 2  # and now one more: the ellipse alone
+
+
+def test_ploton_draws_the_reading_lines_without_their_axes_when_a_is_absent(fitted: Any) -> None:
+    result, m, s, _ = fitted
+    frame = RooPlot(m, s)
+    assert result.plotOn(frame, "m", "s", "HV") is frame
+    assert len(frame.items) == 2  # the two dashed lines, no axis without the A
