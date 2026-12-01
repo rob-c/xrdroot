@@ -85,6 +85,25 @@
     "path": "roofit/roofit/rf401_importttreethx.py",
     "draw": "'RooDataSet::ds[x,y] = 65 entries' where the other run has 'RooDataSet::ds[y,x] = 65 entries'",
     "runs": 4
+  "io/ntuple/ntpl007_mtFill.C": [
+   {
+    "path": "io/ntuple/ntpl007_mtFill.C",
+    "draw": "the ntuple's rows: each writer thread seeds its own TRandom3 from the process (SetSeed with no argument draws a fresh seed), the thread ids come from an atomic each race decides, and a mutex interleaves the writes - no two ROOT runs write the same rows",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl009_parallelWriter.C": [
+   {
+    "path": "io/ntuple/ntpl009_parallelWriter.C",
+    "draw": "the ntuple's rows: each writer thread seeds its own TRandom3 from the process (SetSeed with no argument draws a fresh seed), the thread ids come from an atomic each race decides, and the parallel writer interleaves them - no two ROOT runs write the same rows",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl010_skim.C": [
+   {
+    "path": "io/ntuple/ntpl010_skim.C",
+    "draw": "the input ntuple's rows: the tutorial generates them from gRandom after SetSeed() with no argument, which draws a fresh per-process seed, so no two ROOT runs write the same rows",
+    "runs": 3
    }
   ]
  }
