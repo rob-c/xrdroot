@@ -84,6 +84,7 @@ FAMILIES = (
     "compressions",
     "references",
     "bits",
+    "macros",
     "merging",
     "parallel",
     "rootns",

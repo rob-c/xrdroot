@@ -31,6 +31,10 @@ all, so they are read - a file describes them - but not written.
 ``TObjString``, a ``TObject`` and the ``TString`` it wraps, comes from
 ``streamers.root``, the same at every vintage.
 
+``TMacro`` - a name, a list of lines and a string of parameters, which a macro
+file is imported as and ``importCode.C`` files away - is 6.40's own description,
+from ``macro.root``, which that release wrote.
+
 That ``TMultiGraph`` is the donor of its own class too: version 2, which
 holds nothing but a name and pointers - to the list of its graphs, its
 functions and the histogram it draws its axes on - so the graphs in it are
@@ -4725,6 +4729,50 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 "TStreamerString",
                 "fString",
                 "wrapped TString",
+                65,
+                24,
+                0,
+                0,
+                (0, 0, 0, 0, 0),
+                "TString",
+                (),
+            ),
+        ),
+    ),
+    # TMacro as ROOT 6.40 describes it (tests/data/macro.root): TNamed, its lines and
+    # their parameters, which TMacro::Write writes and importCode.C files away.
+    "TMacro": (
+        954055101,
+        1,
+        (
+            (
+                "TStreamerBase",
+                "TNamed",
+                "The basis for a named object (name, title)",
+                67,
+                0,
+                0,
+                0,
+                (0, -541636036, 0, 0, 0),
+                "BASE",
+                (1,),
+            ),
+            (
+                "TStreamerObjectPointer",
+                "fLines",
+                "collection of lines",
+                64,
+                8,
+                0,
+                0,
+                (0, 0, 0, 0, 0),
+                "TList*",
+                (),
+            ),
+            (
+                "TStreamerString",
+                "fParams",
+                "default string of macro parameters",
                 65,
                 24,
                 0,

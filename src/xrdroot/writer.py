@@ -606,7 +606,9 @@ def _pointed_array(
 
 def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> None:
     """A pointer that may be null: nothing, or an object naming its class."""
-    if value is None or (isinstance(value, (list, tuple)) and not value):
+    if value is None or (
+        isinstance(value, (list, tuple)) and not value and not isinstance(value, BookedList)
+    ):
         buf.u32(0)
         return
     classname = typename.rstrip("*")
@@ -1219,6 +1221,16 @@ class ObjString(str):
     A plain ``str`` is written as the ``std::string`` a Python user most
     likely means; a key ROOT itself writes as a ``TObjString`` - TMVA's
     ``TrainingPath``, say - is written as one by wrapping it in this.
+    """
+
+
+class BookedList(list):  # type: ignore[type-arg]
+    """A member's list that ROOT always books, written as a list however empty.
+
+    A pointer member that holds nothing would be written as a null pointer,
+    which is right for a histogram's optional ``fUser`` but wrong for a
+    ``TMacro``'s ``fLines``: ROOT constructs the list whatever happens, and a
+    macro of no lines carries an empty ``TList``, not no list at all.
     """
 
 
