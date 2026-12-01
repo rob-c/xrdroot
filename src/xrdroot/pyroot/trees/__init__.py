@@ -27,6 +27,7 @@ from .ntuple import TNtuple, TNtupleD
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
 from .selector import TSelector
 from .tree import TTree
+from .viewer import TTreeViewer
 
 __all__ = [
     "TTree",
@@ -44,6 +45,7 @@ __all__ = [
     "TTreeReaderArray",
     "TSelector",
     "TBasket",
+    "TTreeViewer",
 ]
 
 #: The class each of ROOT's tree classes is read back as.
