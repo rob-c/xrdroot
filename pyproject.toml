@@ -584,13 +584,6 @@ statement = "importlib.import_module(module)"
 targets = ["sklearn.ensemble"]
 reason = "The three supported concrete estimators all select sklearn.ensemble."
 
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.fit.backends"
-scope = "_first"
-statement = "importlib.import_module(name)"
-targets = ["pyminuit2", "iminuit2", "pyfumili", "ifumili"]
-reason = "The fitter-family table tries each engine package's module names, in table order."
-
 # Focused pure tests deliberately exclude the integration fixture tree.
 [tool.xrdroot.components.tests.cppstd]
 components = ["cppstd"]

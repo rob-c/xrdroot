@@ -14,13 +14,8 @@ from ...tree import Jagged
 from .. import stl
 from . import rvec
 
-#: Native implementation functions live within the packages this library installs: its own,
-#: and the expression engine's, where ``Jagged`` is defined - a column reader and an
-#: expression have to mean the same thing by a row, so the rows type is that engine's.
-_PACKAGES = (
-    str(Path(__file__).parents[2]) + "/",
-    str(Path(inspect.getsourcefile(Jagged)).parent) + "/",
-)
+#: Native implementation functions live within this installed package.
+_PACKAGE = str(Path(__file__).parents[2]) + '/'
 #: The normal sequence iterator calls Jagged's checked integer indexing.
 _ITERATOR = inspect.getattr_static(Sequence, '__iter__')
 #: Generated numeric vectors contain metadata and inherit their behavior.
@@ -34,7 +29,7 @@ def _function(value: Any, module: str, name: str) -> bool:
         return False
     return (type(value.__module__) is str and type(value.__qualname__) is str
             and (value.__module__, value.__qualname__) == (module, name)
-            and value.__code__.co_filename.startswith(_PACKAGES))
+            and value.__code__.co_filename.startswith(_PACKAGE))
 
 
 def _method(kind: type[Any], name: str, module: str, owner: str) -> bool:
@@ -56,7 +51,7 @@ def _slot(kind: type[Any], name: str) -> bool:
 def _jagged(column: Any) -> bool:
     if type(column) is not Jagged or not _access(Jagged):
         return False
-    methods = all(_method(Jagged, name, 'pyformula.jagged', 'Jagged')
+    methods = all(_method(Jagged, name, 'xrdroot.jagged', 'Jagged')
                   for name in ('__getitem__', '__len__'))
     return (methods and _slot(Jagged, 'content') and _slot(Jagged, 'offsets')
             and inspect.getattr_static(Jagged, '__iter__') is _ITERATOR)
