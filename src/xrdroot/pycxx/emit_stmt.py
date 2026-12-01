@@ -876,8 +876,10 @@ class StmtEmitter(CallEmitter):
         while isinstance(root, Binary):
             root = root.left
         if isinstance(root, Call) and self._container_end(root) is not None:
-            assert isinstance(root.func, Member)
-            root = root.func.obj
+            # ``out.begin()``, or the free function ``std::begin(out)``, names the container
+            # the write reaches - the variable it is a position in.
+            func = root.func
+            root = func.obj if isinstance(func, Member) else root.args[0]
         if not isinstance(root, (Name, Member, Index)):
             # Written in place: a string made anew has nowhere to be stored.
             self.out.line(call, expr.where)

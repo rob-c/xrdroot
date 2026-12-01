@@ -180,6 +180,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # that never reads it is no worse off, since the matrix is handed back either way.
     ("Inverse", 1): (0,),
     ("InverseFast", 1): (0,),
+    # ``TDecompBase::DiagProd(diag, tol, Double_t &d1, Double_t &d2)`` writes the product of the
+    # diagonal's mantissa and its power of two into the macro's own two locals, which is what
+    # ``gtest/math/matrix/testMatrixTDecomp.cxx`` hands it - through a subclass of its own, so
+    # the qualifier the macro writes is the base class's.
+    ("DiagProd", 4): (2, 3),
     ("DecodeNameCycle", 3): (2,),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),

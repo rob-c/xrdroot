@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from .buffers import CharBuffer
+from .cells import ItemRef
 from .valuecopy import value_copy as value_copy
 
 __all__ = [
@@ -43,6 +44,11 @@ __all__ = [
     "generate_range",
     "iota_range",
     "accumulate_op",
+    "for_each_range",
+    "count_if_range",
+    "find_range",
+    "fill_n_at",
+    "advance",
     "CppException",
     "throw",
     "pointee",
@@ -671,3 +677,62 @@ class function_template:
 
     def __getitem__(self, arguments: Any) -> Callable[..., Any]:
         return self.function
+
+
+def for_each_range(
+    container: Any, start: Any, stop: Any, action: Callable[[Any], Any]
+) -> Callable[[Any], Any]:
+    """``std::for_each(begin, end, f)``: ``f`` over every element in order, and ``f`` back.
+
+    What ``f`` is handed is a **reference** to the element - an
+    :class:`~.cells.ItemRef`, which reads and writes as ``.value`` - so a macro's
+    ``[](int &x) { x += 1; }`` changes the container it walks, as C++'s does.
+    """
+    end = len(container) if stop is None else int(stop)
+    for index in range(int(start), end):
+        action(ItemRef(container, index))
+    return action
+
+
+def count_if_range(container: Any, start: Any, stop: Any, predicate: Callable[[Any], Any]) -> int:
+    """``std::count_if(begin, end, pred)``: how many elements ``pred`` answers true for."""
+    end = len(container) if stop is None else int(stop)
+    return sum(1 for index in range(int(start), end) if predicate(container[index]))
+
+
+def find_range(container: Any, start: Any, stop: Any, value: Any) -> int:
+    """``std::find(begin, end, value)``: where the first equal element is, or ``last``.
+
+    C++ answers the iterator it stopped at, and a spare iterator here is the index
+    past the range, which is what ``end()`` is.
+    """
+    end = len(container) if stop is None else int(stop)
+    for index in range(int(start), end):
+        if container[index] == value:
+            return index
+    return end
+
+
+def fill_n_at(container: Any, start: Any, count: Any, value: Any) -> int:
+    """``std::fill_n(first, n, value)``: ``n`` elements from ``start`` set, and the index after."""
+    at = int(start)
+    for index in range(at, at + int(count)):
+        container[index] = value
+    return at + int(count)
+
+
+def advance(iterator: Any, count: Any) -> None:
+    """``std::advance(it, n)``: the iterator moved ``n`` elements along, in place.
+
+    Every iterator here is a container and a position, so moving it is the position
+    that moves - and a negative ``n`` goes back, which is what a random-access
+    iterator's ``it -= n`` does.
+    """
+    if not hasattr(iterator, "_position"):
+        raise TypeError(
+            "std::advance over an iterator, which here is a container and a position; this "
+            "is not one"
+        )
+    iterator._position = iterator._position + int(count)
+
+

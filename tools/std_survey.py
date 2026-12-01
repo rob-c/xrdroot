@@ -90,6 +90,45 @@ def _sources(roots: list[Path]) -> list[Path]:
     return sorted(set(found))
 
 
+#: ``std::NAME`` the corpus writes that is **not** a member of the standard library, so a
+#: survey that counts it as a gap is counting a comment, a CINT macro or libc++'s own
+#: machinery. Each entry says which, because the next reader will meet the same spelling.
+NOT_STD = {
+    "G__CINT_DEC": "a CINT compatibility macro of ROOT's own vendored code",
+    "G__CINT_ENDL": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_ENDS": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_FLUSH": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_HEX": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_NOSUPPORT": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_OCT": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_WS": "a CINT compatibility macro, as G__CINT_DEC is",
+    "G__CINT_ws": "a CINT compatibility macro, as G__CINT_DEC is",
+    "WS": "a manipulator of CINT's own code (std::WS(istr)); the standard's is std::ws",
+    "TEST_MAP": "#defined by the roottest that names it, to a std::map",
+    "TEST_SET": "#defined by the roottest that names it, to a std::set",
+    "cmap": "#defined by the roottest that names it, to a std::map",
+    "Something": "a class of roottest/root/meta/naming's own, named in an expected-output line",
+    "bindX": "a word in a comment about CINT's std::bind",
+    "moves": "a word in a comment (std::moves, of std::move)",
+    "arrays": "a word in a comment ((the std::arrays))",
+    "functions": "a word in a comment (std::functions, of std::function)",
+    "simd": "a word in a comment; the namespace spelled is std::experimental::simd",
+    "iterator": "a class pattern in a commented-out #pragma link",
+    "hash_map": "a word in a comment about a test that no longer uses it",
+    "__1": "libc++'s inline namespace std::__1",
+    "__cxx11": "libstdc++'s inline namespace std::__cxx11",
+    "_Fillobj": "libc++'s <iomanip> machinery, which no program calls",
+    "_Resetiosflags": "libc++'s <iomanip> machinery, which no program calls",
+    "_Setbase": "libc++'s <iomanip> machinery, which no program calls",
+    "_Setfill": "libc++'s <iomanip> machinery, which no program calls",
+    "_Setiosflags": "libc++'s <iomanip> machinery, which no program calls",
+    "_Setprecision": "libc++'s <iomanip> machinery, which no program calls",
+    "_Setw": "libc++'s <iomanip> machinery, which no program calls",
+    "_Smanip": "libc++'s <iomanip> machinery, which no program calls",
+    "__shared_ptr": "libc++'s internal spelling of shared_ptr, which this project answers as std",
+    "std": "a spelling of the namespace itself (std::std is a typo in a comment)",
+}
+
 #: The standard's compile-time facilities this project answers, which are the translator's.
 TRAITS = frozenset(
     """
@@ -121,6 +160,15 @@ def provided_names() -> set[str]:
     names |= {"declval", "move", "forward", "swap", "get", "numeric_limits", "npos",
               "function", "enable_if", "enable_if_t", "type_info"}  # fmt: skip
     names |= _std_members(std)
+    #: A free function the *statement* emitters write - std::copy, std::transform - is one a
+    #: translated program has too, and it is not in ``_LIBRARY`` because it writes a loop.
+    from xrdroot.pycxx.emit_stmt import StmtEmitter
+
+    names |= set(StmtEmitter._WRITERS)
+    #: The free functions a range is written with: std::begin(v) is v.begin().
+    from xrdroot.pycxx.emit_calls import FREE_ENDS_NAMES
+
+    names |= set(FREE_ENDS_NAMES)
     return names
 
 
@@ -145,6 +193,13 @@ _LAZY_STD = (
 ).split()
 
 
+def _state(name: str, provided: set[str]) -> str:
+    """How one name stands: answered, a spelling that is not the standard's, or a gap."""
+    if name in provided:
+        return "provided"
+    return "not std" if name in NOT_STD else "MISSING"
+
+
 def report(
     names: Counter[str],
     name_files: Counter[str],
@@ -162,14 +217,16 @@ def report(
     rows = sorted(name_files.items(), key=lambda row: (-row[1], row[0]))
     shown = 0
     for name, files in rows:
-        state = "provided" if name in provided else "MISSING"
+        state = _state(name, provided)
         if missing_only and state == "provided":
             continue
         if shown >= top:
             break
         lines.append(f"{files:6d} {names[name]:6d}  {state:<10} {name}")
         shown += 1
-    names_missing = [name for name in name_files if name not in provided]
+    names_missing = [
+        name for name in name_files if name not in provided and name not in NOT_STD
+    ]
     header_rows = [f"{count:6d} {header_files[header]:6d}  {header}"
                    for header, count in headers.most_common(top)]  # fmt: skip
     lines.append("")

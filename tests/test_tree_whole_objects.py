@@ -100,7 +100,7 @@ def test_a_member_that_holds_an_object_is_not_a_value(whole_tree):
 
 
 def test_a_call_nothing_of_the_tree_answers_is_not_a_function(whole_tree):
-    with pytest.raises(FormulaError, match="is not a function ROOT's formulas know"):
+    with pytest.raises(FormulaError, match="is not a function this language knows"):
         whole_tree.arrays(["GetNoSuchThing()"])
 
 

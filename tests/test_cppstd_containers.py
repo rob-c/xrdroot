@@ -632,3 +632,30 @@ def test_an_iterator_added_from_the_left_is_the_one_added_from_the_right():
     """C++ writes ``it + n`` and a translation may write ``n + it``; both are the iterator n on."""
     made = containers.TEMPLATES["vector"]["int"]([10, 20, 30])
     assert int(1 + made.begin()) == 20 and int(made.begin() + 1) == 20
+
+
+def test_a_sorted_range_is_written_back_one_element_at_a_time():
+    """``std::sort`` writes its range back with a slice, and each value in it is one element.
+
+    Converting the *list* as if it were one element is what a vector of pairs did before: a
+    ``std::vector<std::pair<int, double> >`` of two pairs was read as one
+    ``pair<pair<...>, pair<...>>``, and the conversion of the first member - an ``int`` - was
+    handed a pair, which NumPy refused with *setting an array element with a sequence*.
+    """
+    from xrdroot.cppstd.objects import sort_range
+
+    pair = containers.class_for("pair<int,double>")
+    made = containers.class_for("vector<pair<int,double> >")()
+    for first in (3, 1, 2):
+        made.push_back(pair(first, float(first)))
+    sort_range(made, 0, None, lambda one, two: one.first < two.first)
+    assert [(one.first, one.second) for one in made] == [(1, 1.0), (2, 2.0), (3, 3.0)]
+
+
+def test_a_slice_of_a_vector_of_objects_takes_each_value_as_its_own_element():
+    """A slice assignment converts every value the same way a single index does."""
+    pair = containers.class_for("pair<int,int>")
+    made = containers.class_for("vector<pair<int,int> >")()
+    made.push_back(pair(1, 2))
+    made[0:1] = [(7, 8), (9, 10)]
+    assert [(one.first, one.second) for one in made] == [(7, 8), (9, 10)]

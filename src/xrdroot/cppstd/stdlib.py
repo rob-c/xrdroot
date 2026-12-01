@@ -14,9 +14,15 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
+
+from .strings import npos as _npos
+
+#: Python's own ``hash``, which :class:`hash` - one of ``ROOT.std``'s names - would
+#: otherwise shadow in this module, where ``integral_constant`` hashes its value.
+_builtin_hash = hash
 
 __all__ = ["numeric_limits", "remove", "smart_pointer", "rand", "srand", "RAND_MAX",
            "complex_type", "atomic_type", "integral_constant", "true_type", "false_type"]
@@ -787,7 +793,7 @@ class integral_constant:
         return bool(self.value == other)
 
     def __hash__(self) -> int:
-        return hash(self.value)
+        return _builtin_hash(self.value)
 
 
 class true_type(integral_constant):
@@ -800,3 +806,464 @@ class false_type(integral_constant):
     """``std::false_type``: ``integral_constant<bool, false>``."""
 
     value = False
+
+
+class _FunctorBase:
+    """``std::unary_function``/``binary_function``: the typedefs a functor inherits.
+
+    ``<functional>`` had them before C++17, and ROOT's older code derives from them:
+    ``struct IsOdd : public std::binary_function<int, int, bool>``. What a base gives is
+    three names - ``first_argument_type``, ``second_argument_type``, ``result_type`` -
+    which here answer the type each bracket named, as text, because a translated class is
+    one class whatever its base was instantiated with.
+    """
+
+    #: The typedef names this base carries, in the order its brackets give them.
+    names: ClassVar[tuple[str, ...]] = ()
+
+    @classmethod
+    def __class_getitem__(cls, arguments: Any) -> type:
+        given = arguments if isinstance(arguments, tuple) else (arguments,)
+        made = dict(zip(cls.names, given, strict=False))
+        return type(cls.__name__, (cls,), {**made, "_cxx_layout_": (cls.__name__, (), ())})
+
+
+class binary_function(_FunctorBase):
+    """``std::binary_function<A, B, R>``: a binary functor's three typedefs."""
+
+    names = ("first_argument_type", "second_argument_type", "result_type")
+
+
+class unary_function(_FunctorBase):
+    """``std::unary_function<A, R>``: a unary functor's two typedefs."""
+
+    names = ("argument_type", "result_type")
+
+
+class _TemplateAlias:
+    """A standard template whose every instance is one Python thing: ``allocator``, ``hash``.
+
+    ``std::allocator<int>`` in Python is the class itself - nothing of an allocator's
+    arithmetic is observable in a macro here, and what a program does with one is call
+    ``construct``/``destroy``/``address``, which the one class answers.
+    """
+
+    #: What a bracket's argument names, as the one class's ``value_type``, and a call's answer.
+    def __class_getitem__(cls, kind: Any) -> type:
+        made: dict[str, Any] = {"value_type": kind,
+                                "_cxx_layout_": (cls.__name__, (), ())}
+        return type(cls.__name__, (cls,), made)
+
+
+class allocator(_TemplateAlias):
+    """``std::allocator<T>``: ``construct``, ``destroy``, ``address`` and the raw sizes."""
+
+    value_type: Any = "void"
+
+    def address(self, item: Any) -> Any:
+        """``address(x)``: where ``x`` is, which for an object is the object."""
+        return item
+
+    def construct(self, where: Any, *value: Any) -> Any:
+        """``construct(p, args...)``: ``*p`` made, which is what ``p`` holds written afresh."""
+        if not value:
+            return where
+        made = value[0]
+        if hasattr(where, "value"):
+            where.value = made
+        return made
+
+    def destroy(self, where: Any) -> None:
+        """``destroy(p)``: nothing here - Python frees what it made."""
+        return None
+
+    def allocate(self, count: Any) -> list[Any]:
+        """``allocate(n)``: ``n`` uninitialised elements, which ``deallocate`` gives back."""
+        return [None] * int(count)
+
+    def deallocate(self, memory: Any, count: Any = 0) -> None:
+        """``deallocate(p, n)``: the memory handed back."""
+        return None
+
+    def max_size(self) -> int:
+        """``max_size()``: as many elements as a Python list addresses."""
+        return 2**31 - 1
+
+    def __call__(self, *args: Any) -> Any:
+        """``allocator<T>()`` and a rebound ``allocator<U>` used as an allocator."""
+        return self
+
+
+class hash(_TemplateAlias):
+    """``std::hash<T>``: ``hash(x)`` - what ``unordered_map``'s default hasher computes."""
+
+    def __call__(self, value: Any) -> int:
+        return int(_builtin_hash(value))
+
+
+class initializer_list(_TemplateAlias):
+    """``std::initializer_list<T>``: the list a braced argument becomes here."""
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        return list
+
+
+class char_traits(_TemplateAlias):
+    """``std::char_traits<char>``: the character functions a string is built on."""
+
+    def length(self, text: Any) -> int:
+        return len(str(text))
+
+    def compare(self, first: Any, second: Any, count: Any = None) -> int:
+        """``compare(a, b, n)``: C's ``strncmp`` of the two, three ways."""
+        left, right = str(first), str(second)
+        if count is not None:
+            left, right = left[: int(count)], right[: int(count)]
+        return (left > right) - (left < right)
+
+    def eq(self, first: Any, second: Any) -> bool:
+        return bool(first == second)
+
+    def lt(self, first: Any, second: Any) -> bool:
+        return bool(first < second)
+
+    def find(self, text: Any, character: Any, *rest: Any) -> int:
+        """``find(s, c, pos)``: where the character is, or ``npos``."""
+        wanted = chr(character) if isinstance(character, int) else str(character)
+        found = str(text).find(wanted, *rest)
+        return found if found >= 0 else _npos
+
+    def to_char_type(self, code: Any) -> str:
+        return chr(int(code))
+
+
+class basic_string(_TemplateAlias):
+    """``std::basic_string<char>``: Python's ``str``, which is what a string is here."""
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        return str
+
+
+class tuple_type:
+    """``std::tuple<Ts...>``: the values in order, each read by ``std::get``.
+
+    A tuple is a Python ``tuple`` here - what ``std::make_tuple`` answers - and ``std::get``
+    indexes it, so a ``std::tuple<int,double> t(1, 2.0)`` is ``(1, 2.0)``.
+    """
+
+    def __new__(cls, *values: Any) -> Any:
+        return values
+
+    @classmethod
+    def __class_getitem__(cls, kinds: Any) -> type:
+        return cls
+
+
+class auto_ptr:
+    """``std::auto_ptr<T>``: the pointer it holds, as ``std::unique_ptr`` is here.
+
+    It was removed from C++17 and ROOT's older macros still name it; what a program does
+    with one is ``*p``, ``p->x`` and ``p.get()``, all of which are the object itself.
+    """
+
+    def __new__(cls, *values: Any) -> Any:
+        return values[0] if values else None
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+def terminate() -> None:
+    """``std::terminate()``: the program ends, as C++'s does - here by ``SystemExit``."""
+    raise SystemExit("std::terminate called")
+
+
+class bad_alloc(MemoryError):
+    """``std::bad_alloc``: ``what()`` says its name, as C++'s does."""
+
+    def what(self) -> str:
+        return "std::bad_alloc"
+
+
+def strerror(number: Any) -> str:
+    """``std::strerror(n)``: the platform's text for an error number, as C's does."""
+    return os.strerror(int(number))
+
+
+class _IteratorTag:
+    """``std::input_iterator_tag`` and its kin: an iterator's category, read and compared."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<{self.name}>"
+
+    def __str__(self) -> str:
+        return self.name
+
+
+input_iterator_tag = _IteratorTag("input_iterator_tag")
+output_iterator_tag = _IteratorTag("output_iterator_tag")
+forward_iterator_tag = _IteratorTag("forward_iterator_tag")
+bidirectional_iterator_tag = _IteratorTag("bidirectional_iterator_tag")
+random_access_iterator_tag = _IteratorTag("random_access_iterator_tag")
+
+
+class reverse_iterator:
+    """``std::reverse_iterator<It>``: an iterator walked backwards.
+
+    ``rbegin()`` of a container here is ``__reversed__``, so what a macro dereferences is
+    the element the wrapped position names - the value it holds, made when it was built.
+    """
+
+    def __init__(self, value: Any = None) -> None:
+        self._held = value
+
+    def __iter__(self) -> Any:
+        return reversed(self._held) if self._held is not None else iter(())
+
+    def __next__(self) -> Any:
+        return next(iter(self))
+
+    def base(self) -> Any:
+        return self._held
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+
+class enable_shared_from_this:
+    """``std::enable_shared_from_this<T>``: ``shared_from_this()`` answers the object itself.
+
+    This kit's ``shared_ptr`` is the object it holds, so a class deriving from this one
+    hands itself back - which is what a macro then stores in a ``shared_ptr`` anyway.
+    """
+
+    def shared_from_this(self) -> Any:
+        return self
+
+    weak_from_this = shared_from_this
+
+
+class cv_status:
+    """``std::cv_status``: what a timed wait answers - ``no_timeout`` or ``timeout``."""
+
+    no_timeout = "no_timeout"
+    timeout = "timeout"
+
+
+#: The mean above which a Poisson count is drawn by the normal approximation, as C++'s own
+#: ``std::poisson_distribution`` does: below it ``e^-mean`` is a number the walk can reach.
+LARGE_MEAN = 30.0
+
+#: ``std::max_align_t``: the widest alignment, which is a ``long double``'s here.
+max_align_t = 16
+#: ``std::align_val_t``: an over-aligned ``new``'s alignment, which a value carries.
+align_val_t = int
+
+
+class poisson_distribution:
+    """``std::poisson_distribution<int>(mean)``: a count drawn with Knuth's method.
+
+    The draws come from the engine it is handed, as every other distribution here does,
+    so a macro that seeds its engine draws the sequence it draws on ROOT's machine.
+    """
+
+    def __init__(self, mean: Any = 1.0) -> None:
+        self.mean = float(mean)
+
+    @classmethod
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+    def __call__(self, engine: Any) -> int:
+        """``d(g)``: one count.
+
+        Knuth's walk - draw until the product of the draws falls under ``e^-mean`` - for a
+        mean small enough to reach it, and the normal approximation C++'s own distribution
+        switches to for a large one, where ``e^-mean`` underflows to zero and the walk would
+        never end.
+        """
+        if self.mean > LARGE_MEAN:
+            deviation = math.sqrt(self.mean)
+            down = max(float(engine.uniform()), 1e-12)
+            angle = 2.0 * math.pi * engine.uniform()
+            z = math.sqrt(-2.0 * math.log(down)) * math.cos(angle)
+            return max(round(self.mean + deviation * z), 0)
+        threshold = math.exp(-self.mean)
+        product, count = 1.0, 0
+        while True:
+            product *= float(engine.uniform())
+            if product <= threshold:
+                return count
+            count += 1
+
+
+class _Placeholder:
+    """``std::placeholders::_1``: the argument a bound call hands the n-th parameter."""
+
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+    def __repr__(self) -> str:
+        return f"_ {self.number}"
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Placeholder) and other.number == self.number
+
+    def __hash__(self) -> int:
+        return _builtin_hash(("std::placeholder", self.number))
+
+
+class _Placeholders:
+    """``std::placeholders``: ``_1`` to ``_9``, the arguments a ``std::bind`` fills in."""
+
+    def __getattr__(self, name: str) -> Any:
+        if len(name) == 2 and name[0] == "_" and name[1].isdigit():
+            return _Placeholder(int(name[1]))
+        raise AttributeError(f"std::placeholders has no member {name!r}")
+
+
+placeholders = _Placeholders()
+
+
+def bind(target: Any, *bound: Any) -> Callable[[Any], Any]:
+    """``std::bind(f, a, _1, ...)``: a callable of the arguments the placeholders name.
+
+    A bound argument that is not a placeholder is the value given; ``_1`` is the call's
+    first argument, ``_2`` its second, and the arguments a call supplies that no
+    placeholder names are ignored, as C++'s ``bind`` ignores them.
+    """
+
+    def bound_call(*supplied: Any) -> Any:
+        filled = [
+            supplied[arg.number - 1] if isinstance(arg, _Placeholder) else arg for arg in bound
+        ]
+        return target(*filled)
+
+    return bound_call
+
+
+#: ``std::__shared_ptr``: libc++'s spelling of ``shared_ptr``, which a header names.
+__shared_ptr = smart_pointer("shared_ptr")
+
+
+#: ``std::nano``: the ``std::ratio`` of one thousand-millionth, which a duration scales by.
+nano = ("nano", 1, 1000000000)
+#: ``std::micro`` and its kin, for the durations ROOT's macros spell.
+micro = ("micro", 1, 1000000)
+milli = ("milli", 1, 1000)
+kilo = ("kilo", 1000, 1)
+
+
+class iterator:
+    """``std::iterator<Category, T, Distance, Pointer, Reference>``: an iterator's typedefs.
+
+    What a derived iterator reads off it is the category and the value type, both of which
+    answer the brackets' arguments here, as a translated class is one class.
+    """
+
+    iterator_category: Any = "random_access_iterator_tag"
+    value_type: Any = "void"
+    difference_type: Any = "long"
+    pointer: Any = "void*"
+    reference: Any = "void&"
+
+    @classmethod
+    def __class_getitem__(cls, arguments: Any) -> type:
+        given = arguments if isinstance(arguments, tuple) else (arguments,)
+        names = ("iterator_category", "value_type", "difference_type", "pointer", "reference")
+        made = dict(zip(names, given, strict=False))
+        return type(cls.__name__, (cls,), {**made, "_cxx_layout_": (cls.__name__, (), ())})
+
+
+#: ``std::random_access_iterator``: the C++20 concept's name, which a base here answers as
+#: the tag its instances are - a macro derives from it and reads nothing back.
+random_access_iterator = random_access_iterator_tag
+
+
+class regex:
+    """``std::regex``: an ECMAScript pattern, matched through Python's ``re``.
+
+    ``std::regex_replace(text, re, fmt)`` and ``regex_search`` are the two a ROOT macro
+    actually calls; the replacement's ``$1`` groups are C++'s spelling of ``\\1`` here.
+    """
+
+    def __init__(self, pattern: Any = "", *rest: Any) -> None:
+        self.pattern = str(pattern)
+        self._compiled = _compiled(self.pattern)
+
+    def __repr__(self) -> str:
+        return f"std::regex({self.pattern!r})"
+
+
+def _compiled(pattern: str) -> Any:
+    """The Python pattern C++'s ECMAScript spelling means, with C++'s ``$n`` groups."""
+    import re as _re
+
+    return _re.compile(pattern)
+
+
+def regex_search(text: Any, expression: Any) -> bool:
+    """``std::regex_search(text, re)``: does the pattern match anywhere in the text?"""
+    compiled = expression._compiled if isinstance(expression, regex) else _compiled(str(expression))
+    return compiled.search(str(text)) is not None
+
+
+def regex_match(text: Any, expression: Any) -> bool:
+    """``std::regex_match(text, re)``: does the pattern match the whole text?"""
+    compiled = expression._compiled if isinstance(expression, regex) else _compiled(str(expression))
+    return compiled.fullmatch(str(text)) is not None
+
+
+def regex_replace(text: Any, expression: Any, replacement: Any, *rest: Any) -> str:
+    """``std::regex_replace(text, re, fmt)``: the text with every match replaced.
+
+    C++'s format string names the whole match ``$&`` and a group ``$1``; a group the pattern
+    has not got is replaced by nothing, as C++ replaces it.
+    """
+    import re as _re
+
+    compiled = expression._compiled if isinstance(expression, regex) else _compiled(str(expression))
+    spelled = str(replacement)
+
+    def replaced(found: Any) -> str:
+        def part(match: Any) -> str:
+            name = match.group(1)
+            if name == "&":
+                return str(found.group(0))
+            try:
+                return str(found.group(int(name)) or "")
+            except (IndexError, _re.error):
+                return ""
+
+        return str(_re.sub(r"\$(&|\d+)", part, spelled))
+
+    return str(compiled.sub(replaced, str(text)))
+
+
+#: ``std::underlying_type_t<T>``: the integer a scoped enumeration is held as, which is ``int``.
+underlying_type_t = int
+
+
+class _Namespace:
+    """A standard namespace whose members a macro names: ``std::experimental``."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"std::{self.name}"
+
+    def __getattr__(self, member: str) -> Any:
+        raise AttributeError(f"std::{self.name} has no member {member!r} here")
+
+
+#: ``std::experimental``: the namespace a header a macro includes puts ``simd`` in; what a
+#: ROOT macro does with a member of it is name it, and no translated macro calls one.
+experimental = _Namespace("experimental")
+#: ``std::chrono_literals``: what ``using namespace`` brings in the ``1s``/``500ms`` suffixes.
+chrono_literals = _Namespace("chrono_literals")

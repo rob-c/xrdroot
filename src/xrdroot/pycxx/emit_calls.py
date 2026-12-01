@@ -22,7 +22,7 @@ from .base import Out, P
 from .ctype import SMART, STD_TYPEDEFS, CType
 from .cursor import looks_like_type
 from .dialect import active
-from .emit_expr import ExprEmitter, _copy_store, _is_null, _lvalue, zero
+from .emit_expr import ExprEmitter, _copy_store, _is_null, _lvalue, is_container, zero
 from .limits import FUNCTIONS as LIMIT_FUNCTIONS
 from .limits import is_limit
 from .literals import suffixes
@@ -66,6 +66,12 @@ TEXT_TARGETS = {"fgets": 0, "scanf": 1, "fscanf": 2, "sscanf": 2}
 
 #: A container's iterator functions, and the index each stands for in a slice.
 ITERATOR_ENDS = {"begin": "0", "cbegin": "0", "end": "None", "cend": "None"}
+
+#: ``std::begin(x)`` and ``std::end(x)``, the free functions a range is written with, as
+#: the two positions ``x.begin()`` and ``x.end()`` are.
+FREE_ENDS: dict[str, str] = {"begin": "0", "end": "None"}
+#: The names of them, for the check above.
+FREE_ENDS_NAMES = frozenset(FREE_ENDS)
 
 def _tuple(items: list[str]) -> str:
     """Python's spelling of a tuple of ``items``: ``()``, ``(a,)``, ``(a, b)``."""
@@ -535,6 +541,44 @@ class CallEmitter(ExprEmitter):
             return f"accumulate_op({items}, {first}, {self.value(node.args[3])})", P.POSTFIX
         return f"sum({items}, {first})", P.POSTFIX
 
+    def _for_each(self, func: Name, node: Call) -> Out | None:
+        """``std::for_each(first, last, f)``: ``f`` over the range, and ``f`` back."""
+        if len(node.args) != 3:
+            raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
+        container, start, stop = self.iterator_range(node.args[0], node.args[1], node)
+        return (f"for_each_range({container}, {start}, {stop}, {self.value(node.args[2])})",
+                P.POSTFIX)
+
+    def _count_if(self, func: Name, node: Call) -> Out | None:
+        """``std::count_if(first, last, pred)``: how many the predicate answers true for."""
+        if len(node.args) != 3:
+            raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
+        container, start, stop = self.iterator_range(node.args[0], node.args[1], node)
+        predicate = self.value(node.args[2])
+        return f"count_if_range({container}, {start}, {stop}, {predicate})", P.POSTFIX
+
+    def _find(self, func: Name, node: Call) -> Out | None:
+        """``std::find(first, last, value)``: the index it stopped at - ``last`` for no match."""
+        if len(node.args) != 3:
+            raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
+        container, start, stop = self.iterator_range(node.args[0], node.args[1], node)
+        return (f"find_range({container}, {start}, {stop}, {self.value(node.args[2])})",
+                P.POSTFIX)
+
+    def _fill_n(self, func: Name, node: Call) -> Out | None:
+        """``std::fill_n(first, n, value)``: ``n`` elements set, and the index past them."""
+        if len(node.args) != 3:
+            raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
+        container, start = self._iterator(node.args[0], node, "begin")
+        count, value = self.value(node.args[1]), self.value(node.args[2])
+        return f"fill_n_at({container}, {start}, {count}, {value})", P.POSTFIX
+
+    def _advance(self, func: Name, node: Call) -> Out | None:
+        """``std::advance(it, n)``: the iterator moved ``n`` along, in place."""
+        if len(node.args) != 2:
+            raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
+        return f"advance({self.value(node.args[0])}, {self.value(node.args[1])})", P.POSTFIX
+
     def _generate(self, func: Name, node: Call) -> Out | None:
         """``std::generate(first, last, gen)``: each slot given ``gen()``'s next value."""
         if len(node.args) != 3:
@@ -575,6 +619,20 @@ class CallEmitter(ExprEmitter):
             return self.value(it), "0"
         raise self.refuse("an iterator this translator cannot follow back to its container", node)
 
+    def _free_end(self, it: Expr) -> tuple[str, str] | None:
+        """``std::begin(v)``/``std::end(v)`` as ``(v, 0)``/``(v, None)``, or nothing.
+
+        The standard's free functions are the two positions ``v.begin()`` and ``v.end()``
+        are, and a one-argument call that is not one of them is no range at all.
+        """
+        if not (isinstance(it, Call) and isinstance(it.func, Name) and len(it.args) == 1):
+            return None
+        if it.func.last not in FREE_ENDS_NAMES:
+            return None
+        if len(it.func.parts) != 1 and it.func.parts[0] != "std":
+            return None
+        return self.value(it.args[0]), FREE_ENDS[it.func.last]
+
     def _element_pointer(self, it: Expr) -> tuple[str, str] | None:
         """``&v[i]`` and ``&v.front()`` as the range end they are: the vector, and the offset.
 
@@ -602,7 +660,15 @@ class CallEmitter(ExprEmitter):
         return None
 
     def _container_end(self, it: Expr) -> tuple[str, str] | None:
-        """``v.begin()`` as ``(v, 0)`` and ``v.end()`` as ``(v, None)``: where a range starts."""
+        """``v.begin()`` as ``(v, 0)`` and ``v.end()`` as ``(v, None)``: where a range starts.
+
+        The standard's free functions are the same two positions: ``std::begin(v)`` is
+        ``v.begin()`` and ``std::end(v)`` is ``v.end()``, which is what ROOT's own
+        ``for_each(std::begin(c), std::end(c), f)`` writes.
+        """
+        free = self._free_end(it)
+        if free is not None:
+            return free
         if not isinstance(it, Call) or it.args or not isinstance(it.func, Member):
             return None
         position = ITERATOR_ENDS.get(it.func.name)
@@ -625,6 +691,11 @@ class CallEmitter(ExprEmitter):
         "generate": _generate,
         "iota": _iota,
         "is_sorted": _sorted,
+        "for_each": _for_each,
+        "count_if": _count_if,
+        "find": _find,
+        "fill_n": _fill_n,
+        "advance": _advance,
         "sprintf": _unsupported,
         "snprintf": _unsupported,
         "strcpy": _unsupported,
@@ -767,8 +838,14 @@ class CallEmitter(ExprEmitter):
         """``node`` as stored into a ``ctype``: converted as C converts on assignment."""
         if ctype is None or ctype.is_array:
             return self.value(node)
-        if isinstance(node, InitList) and node.ctype is None and ctype.scalar:
-            return self.store(ctype, node.items[0]) if node.items else zero(ctype)
+        if isinstance(node, InitList) and node.ctype is None:
+            if is_container(ctype):
+                # ``fVec = {17., 18.}`` where ``fVec`` is a ``std::vector``: C++ picks the
+                # container's ``initializer_list`` assignment, so the target stays one.
+                items = ", ".join(self.value(item) for item in node.items)
+                return self._container_of(ctype, items)
+            if ctype.scalar:
+                return self.store(ctype, node.items[0]) if node.items else zero(ctype)
         if ctype.scalar:
             return self._arithmetic_store(ctype, node)
         return self._object_store(ctype, node)
@@ -804,6 +881,9 @@ class CallEmitter(ExprEmitter):
 
     def _built_from(self, ctype: CType, node: Expr) -> str | None:
         """``node`` as the object ``ctype`` builds of it, or ``None`` when it builds none."""
+        braced = self._from_a_braced_list(ctype, node)
+        if braced is not None:
+            return braced
         if ctype.pointer and _is_null(node):
             # ``char *p = 0`` is the null pointer as much as ``TObject *o = 0`` is: ROOT's own
             # MainEvent.C leaves an unused argument null and asks ``if (arg)`` before using it.
@@ -813,6 +893,14 @@ class CallEmitter(ExprEmitter):
         if self._converted_from_pointer(ctype, node) or self._converted_from_class(ctype, node):
             return f"{self.class_expr(ctype)}({self.value(node)})"
         return None
+
+    def _from_a_braced_list(self, ctype: CType, node: Expr) -> str | None:
+        """``p = {1, 2}`` of a class: C++ builds a ``P`` from the braced list and assigns it, so
+        the variable keeps its class where a Python list would have taken its place."""
+        if not isinstance(node, InitList) or node.ctype is not None or ctype.pointer:
+            return None
+        items = ", ".join(self.value(item) for item in node.items)
+        return f"{self.class_expr(ctype)}({items})"
 
     def _made_string(self, ctype: CType, node: Expr) -> bool:
         """Is a C string stored into one of the dialect's string classes - ``TString s;

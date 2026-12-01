@@ -30,10 +30,15 @@ from ...cppstd.objects import _flat as _flat
 from ...cppstd.objects import _object_array as _object_array
 from ...cppstd.objects import _walked as _walked
 from ...cppstd.objects import accumulate_op as accumulate_op
+from ...cppstd.objects import advance as advance
 from ...cppstd.objects import array as array
 from ...cppstd.objects import convertible as convertible
+from ...cppstd.objects import count_if_range as count_if_range
 from ...cppstd.objects import dynamic_cast as dynamic_cast
 from ...cppstd.objects import equal_ranges as equal_ranges
+from ...cppstd.objects import fill_n_at as fill_n_at
+from ...cppstd.objects import find_range as find_range
+from ...cppstd.objects import for_each_range as for_each_range
 from ...cppstd.objects import function_template as function_template
 from ...cppstd.objects import generate_range as generate_range
 from ...cppstd.objects import iota_range as iota_range
@@ -73,6 +78,11 @@ __all__ = [
     "replace_range",
     "generate_range",
     "iota_range",
+    "for_each_range",
+    "count_if_range",
+    "find_range",
+    "fill_n_at",
+    "advance",
     "accumulate_op",
     "equal_ranges",
     "size_of",

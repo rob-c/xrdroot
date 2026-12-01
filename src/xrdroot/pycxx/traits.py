@@ -61,6 +61,11 @@ UNARY: dict[str, Callable[[CType, Any], bool | None]] = {
     "is_class": _class,
     "is_fundamental": lambda c, p: _number(c) or (_plain(c) and c.name in ("void", "nullptr_t")),
     "is_scalar": lambda c, p: not c.reference and not c.dims and (c.arithmetic or c.pointer > 0),
+    #: A copy of a number or a pointer is `noexcept`; of a library's class nothing is
+    #: known here, so it answers as C++'s own default does - not nothrow.
+    "is_nothrow_copy_constructible": lambda c, p: (
+        True if c.arithmetic or c.pointer > 0 or c.is_void else False
+    ),
 }
 
 

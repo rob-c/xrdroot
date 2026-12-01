@@ -93,6 +93,53 @@ class ItemRef:
     def __repr__(self) -> str:
         return f"ItemRef({self.container!r}, {self.key!r})"
 
+    def __int__(self) -> int:
+        """``int(*p)``: the value a pointer at a number reads."""
+        return int(self.value)
+
+    def __index__(self) -> int:
+        """Where a program indexes a container with a pointer, which is the value it reads."""
+        return int(self.value)
+
+    def __float__(self) -> float:
+        return float(self.value)
+
+    def __radd__(self, other: Any) -> Any:
+        """``total += x`` of a lambda's parameter that took an element **by value**.
+
+        A reference parameter is written as ``x.value``; one taking the value - ``[](int x)``
+        - receives this pointer, so every arithmetic operation has to answer for the element
+        it points at, as a value would.
+        """
+        return other + self.value
+
+    def __rsub__(self, other: Any) -> Any:
+        return other - self.value
+
+    def __rmul__(self, other: Any) -> Any:
+        return other * self.value
+
+    def __add__(self, other: Any) -> Any:
+        return self.value + other
+
+    def __sub__(self, other: Any) -> Any:
+        return self.value - other
+
+    def __mul__(self, other: Any) -> Any:
+        return self.value * other
+
+    def __lt__(self, other: Any) -> bool:
+        return bool(self.value < other)
+
+    def __le__(self, other: Any) -> bool:
+        return bool(self.value <= other)
+
+    def __gt__(self, other: Any) -> bool:
+        return bool(self.value > other)
+
+    def __ge__(self, other: Any) -> bool:
+        return bool(self.value >= other)
+
     def __eq__(self, other: object) -> bool:
         """A pointer at an element is the element when it is asked what it holds.
 
