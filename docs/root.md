@@ -2409,6 +2409,7 @@ up with the axes ROOT would give it too.
 | ROOT | xrdroot |
 | --- | --- |
 | `t->Draw("x")` | `t.draw("x")` — a `TH1F` named `htemp` |
+| `t->Draw("Nation")`, a branch of strings | the same — one bin per label, first-seen order, `TTreePlayer`'s alphanumeric axis |
 | `t->Draw("x", "y > 2")`, `t->Draw("x", "w")` | `t.draw("x", "y > 2")`, `t.draw("x", "w")` — the selection is a weight |
 | `t->SetWeight(2); t->Draw("x")` | `t.draw("x", weight=2)`, or `weight="w_expr"` |
 | `t->Draw("y:x")`, `t->Draw("z:y:x")` | `t.draw("y:x")`, `t.draw("z:y:x")` — the vertical axis first |

@@ -342,19 +342,43 @@ def is_integer(formula: Formula, source: Any, whole: Whole | None = None) -> boo
     return isinstance(root, Size)
 
 
+def is_string(formula: Formula, source: Any, whole: Whole | None = None) -> bool:
+    """``TTreeFormula::IsString``: a lone branch of strings, which a draw bins by label."""
+    root: Node = formula._root
+    while isinstance(root, Alt):
+        root = root.primary
+    if not isinstance(root, Ref):
+        return False
+    whole = _whole_of(source, (formula,), whole)
+    if whole is not None and root.column in whole:
+        return False  # a member of a whole object, not a branch of strings
+    return _string_branch(source[root.column])
+
+
+def _string_branch(branch: Any) -> bool:
+    name = (branch.typename or "").replace("list[", "").replace("]", "")
+    return name in ("str", "string", "TString", "char*")
+
+
 # -- reading ------------------------------------------------------------------
 
 
-def _numbers(values: Any, valid: Any) -> tuple[Array, Array]:
-    """A result flattened to one value per fill, as doubles, and where it is real."""
+def _numbers(values: Any, valid: Any, by_label: bool = False) -> tuple[Array, Array]:
+    """A result flattened to one value per fill, as doubles, and where it is real.
+
+    A string expression stays its strings when ``by_label`` asks for them: the
+    labels are binned later, once every one of them has been met.
+    """
     if isinstance(values, Jagged):
         values, valid = values.content, valid.content
     values = np.asarray(values)
     if values.dtype.kind in "USO":
-        raise ValueError(
-            "a draw fills numbers, and this expression is strings; ROOT bins strings by "
-            "label, which this does not - scan them instead, or compare them in the selection"
-        )
+        if not by_label:
+            raise ValueError(
+                "a draw fills numbers, and this expression is strings; ROOT bins strings by "
+                "label, which this does not - scan them instead, or compare them in the selection"
+            )
+        return values, np.asarray(valid, dtype=bool)
     return values.astype(np.float64), np.asarray(valid, dtype=bool)
 
 
@@ -396,10 +420,11 @@ class Weighing(NamedTuple):
 
 
 def _fills(
-    results: list[tuple[Any, Any]], parts: int, weighing: Weighing
+    results: list[tuple[Any, Any]], parts: int, weighing: Weighing, strings: Sequence[bool]
 ) -> tuple[list[Array], Array]:
     """One batch's fills: a value per axis and a weight, those of weight zero left out."""
-    found = [_numbers(*result) for result in results]
+    marked = [*strings, *[False] * (len(results) - len(strings))]
+    found = [_numbers(*result, by_label) for result, by_label in zip(results, marked, strict=False)]
     keep = np.logical_and.reduce([valid for _values, valid in found])
     at = parts
     weight: Array = weighing.weight
@@ -483,6 +508,164 @@ class Filling:
         if isinstance(self.histogram, (DrawnHistogram, DrawnProfile)):
             self.histogram.extendable = self.extendable
         return self.histogram
+
+
+class Labelling:
+    """What a draw of strings fills: every label met, then the numbers.
+
+    ROOT bins a string expression by label - one bin per distinct value, in the
+    order the tree met them, over an axis that runs the bin count wide
+    (``TTreePlayer``'s alphanumeric histogram). The labels cannot be known from
+    a sample of the fills the way :class:`Filling`'s estimate finds its axes -
+    the labels are the whole tree's - so the whole draw is held back, and the
+    histogram is booked once, at the end, with the numeric axes it needs.
+
+    An existing histogram that already carries the labels takes the fills
+    without rebooking: its labels name its bins, a value it has no label for
+    lands in its overflow, and the rest of its axes take the values as they are.
+    """
+
+    def __init__(
+        self, book: Callable[[list[Limits] | None], Histogram], axes: Axes,
+        strings: Sequence[bool], integers: list[bool], histogram: Histogram | None = None,
+    ) -> None:
+        self.book, self.nbins = book, axes.nbins
+        self.strings, self.integers = list(strings), integers
+        self.held: list[list[Array]] = []
+        self.histogram = histogram
+
+    def feed(self, columns: list[Array], weights: Array) -> None:
+        self.held.append([*columns, weights])
+
+    def finish(self) -> Histogram:
+        """Fill the histogram - a booked one, or the existing one it was given."""
+        held = [np.concatenate(each) for each in zip(*self.held, strict=False)] if self.held else []
+        columns, weights = (held[:-1], held[-1]) if held else ([], np.zeros(0))
+        binned = len(self.strings)
+        found: list[Array | None]
+        if self.histogram is None:
+            found = self._fresh(columns, binned)
+        else:
+            found = [self._axis(columns, at) for at in range(binned)]
+        assert self.histogram is not None
+        self._filled(columns, weights, found, binned)
+        return self.histogram
+
+    def _filled(
+        self, columns: list[Array], weights: Array, found: list[Array | None], binned: int
+    ) -> None:
+        """The fills themselves: every axis' column as numbers, at its bin centres."""
+        assert self.histogram is not None
+        if not len(weights):
+            return
+        numbers = [
+            np.asarray(found[at] if found[at] is not None else columns[at], dtype=np.float64)
+            for at in range(binned)
+        ]
+        values = columns[binned] if len(columns) > binned else None
+        fill_in_order(self.histogram, numbers, values, weights, False)
+        if isinstance(self.histogram, (DrawnHistogram, DrawnProfile)):
+            self.histogram.extendable = True  # ROOT's label-drawn htemp keeps kCanRebin
+
+    def _fresh(self, columns: list[Array], binned: int) -> list[Array | None]:
+        """Book the histogram and answer the string axes as their bin centres.
+
+        A label axis is one bin per label wide from zero; the numeric ones take
+        the range of their values, as :class:`Filling` finds them.
+        """
+        labels = [self._labels(columns, at) for at in range(binned)]
+        self.histogram = self.book(self._limits(columns, labels, binned))
+        self._attach(labels)
+        return [found[1] - 0.5 if found is not None else None for found in labels]
+
+    def _labels(self, columns: list[Array], at: int) -> tuple[Array, Array] | None:
+        """One axis' distinct strings in the order they were met, and each value's bin."""
+        return _labels_and_indices(columns[at]) if self.strings[at] else None
+
+    def _limits(
+        self, columns: list[Array], labels: Sequence[tuple[Array, Array] | None], binned: int
+    ) -> list[Limits]:
+        limits = [_label_limits(labels[at], self.nbins[at]) for at in range(binned)]
+        numeric = [at for at in range(binned) if labels[at] is None]
+        if numeric:
+            self._numeric_axes(limits, columns, numeric)
+        return limits
+
+    def _numeric_axes(
+        self, limits: list[Limits], columns: list[Array], numeric: list[int]
+    ) -> None:
+        """The numeric axes' binning: the range of their values, :class:`Filling`'s way."""
+        ranges = [_extent(columns[at]) for at in numeric]
+        good = good_axes(
+            [self.nbins[at] for at in numeric], ranges, [self.integers[at] for at in numeric]
+        )
+        for at, axis in zip(numeric, good, strict=True):
+            limits[at] = axis
+
+    def _attach(self, labels: Sequence[tuple[Array, Array] | None]) -> None:
+        """Write the string axes' labels onto the bins the draw booked for them."""
+        assert self.histogram is not None
+        for at, found in enumerate(labels):
+            if found is not None:
+                row = self.histogram._core[f"f{'XYZ'[at]}axis"]
+                row["_labels"] = {
+                    str(bin): str(label) for bin, label in enumerate(found[0], 1)
+                }
+
+    def _axis(self, columns: list[Array], at: int) -> Array | None:
+        """One string axis' column as bin centres: its labels', or an overflow
+        value past the last bin for a label the histogram has no bin for."""
+        if not self.strings[at]:
+            return None
+        assert self.histogram is not None
+        given = self.histogram.axes[at].labels
+        if not given:
+            raise ValueError(
+                f"{self.histogram.name!r} has no labels on axis {at}, and a draw of strings "
+                "bins by the labels it meets; label the histogram's bins or draw to a new name"
+            )
+        return _centres(columns[at], given, len(self.histogram.axes[at]))
+
+
+def _centres(values: Array, given: Mapping[int, str], nbins: int) -> Array:
+    """Each value at its label's bin centre, or one past the last bin when unknown.
+
+    ROOT's ``TH1::Fill(label)`` asks the axis for the label's bin, and a label the
+    axis does not have lands in the overflow - ``TAxis::FindBin`` answers one past.
+    The labels are in first-appearance order, not sorted, so the search runs over
+    their sorted selves and maps back through where each of them sits.
+    """
+    bins = sorted(given)
+    ordered = np.asarray([given[each] for each in bins])
+    uniques = np.unique(ordered)
+    rank = np.empty(len(uniques), dtype=np.int64)
+    rank[np.searchsorted(uniques, ordered)] = bins
+    at = np.searchsorted(uniques, values)
+    clamped = np.minimum(at, len(uniques) - 1)
+    inside = (at < len(uniques)) & (uniques[clamped] == values)
+    bin_of = np.where(inside, rank[clamped], nbins + 1)
+    return bin_of.astype(np.float64) - 0.5
+
+
+def _label_limits(found: tuple[Array, Array] | None, default: int) -> Limits:
+    """A label axis' binning: one bin per label from zero, or the default when empty."""
+    if found is None:
+        return Limits(0, 0.0, 1.0)
+    count = len(found[0])
+    return Limits(count, 0.0, float(count)) if count else Limits(default, 0.0, 1.0)
+
+
+def _labels_and_indices(values: Array) -> tuple[Array, Array]:
+    """The distinct strings in the order they were met, and each value's bin number.
+
+    ``np.unique`` answers its uniques sorted, but ROOT's alphanumeric axis keeps
+    the order of first appearance; the first occurrence of each says where it goes.
+    """
+    uniques, firsts = np.unique(values, return_index=True)
+    appearance = np.argsort(firsts, kind="stable")
+    ranks = np.empty(len(uniques), dtype=np.int64)
+    ranks[appearance] = np.arange(1, len(uniques) + 1)
+    return uniques[appearance], ranks[np.searchsorted(uniques, values)]
 
 
 class Scatter:
@@ -571,6 +754,14 @@ def _compiled(
     return formulas, Weighing(cut, weighed)
 
 
+def _strings_of(
+    chosen: Plan, formulas: list[Formula], source: Any, whole: Whole | None = None
+) -> list[bool]:
+    """Whether each binned axis reads strings, which a draw bins by label."""
+    binned = len(chosen.parts) - (chosen.kind == "prof")
+    return [is_string(formula, source, whole) for formula in formulas[:binned]]
+
+
 def _filler(
     source: Any,
     chosen: Plan,
@@ -579,27 +770,54 @@ def _filler(
     estimate: int,
     formulas: list[Formula],
     whole: Whole | None = None,
-) -> Filling | Scatter:
-    if chosen.kind == "graph":
-        if bins is not None:
-            raise ValueError("a scatter of points has no bins; drop bins= or the point option")
-        return Scatter()
+    strings: Sequence[bool] | None = None,
+) -> Filling | Scatter | Labelling:
     binned = len(chosen.parts) - (chosen.kind == "prof")
+    if strings is None:
+        strings = [is_string(formula, source, whole) for formula in formulas[:binned]]
+    if chosen.kind == "graph":
+        return _scatter(strings, bins)
     if chosen.existing is not None:
-        if bins is not None:
-            raise ValueError(f"{chosen.name!r} is already binned, and bins= would bin it again")
-        if not found.add:
-            chosen.existing.reset()  # '>>h' starts it again; '>>+h' adds to it
-        none = Axes([], None)
-        return Filling(_booker(chosen, none), none, [], estimate, chosen.existing)
+        return _refilled(chosen, found, bins, estimate, binned, strings)
     axes = axes_for(found, bins, chosen.kind, binned)
     integers = [is_integer(formula, source, whole) for formula in formulas[:binned]]
+    if any(strings):
+        return Labelling(_booker(chosen, axes), axes, strings, integers)
     return Filling(_booker(chosen, axes), axes, integers, estimate, None)
 
 
-def _made(filler: Filling | Scatter, chosen: Plan, title: str | None) -> Any:
+def _scatter(strings: Sequence[bool], bins: Any) -> Scatter:
+    """The points of a ``y:x`` draw - which a string expression cannot make."""
+    if bins is not None:
+        raise ValueError("a scatter of points has no bins; drop bins= or the point option")
+    if any(strings[:2]):
+        raise ValueError(
+            "a scatter plots one number against another, and this expression reads "
+            "strings; a draw of them bins by label, and a graph does not"
+        )
+    return Scatter()
+
+
+def _refilled(
+    chosen: Plan, found: drawspec.Target, bins: Any, estimate: int, binned: int,
+    strings: Sequence[bool],
+) -> Filling | Labelling:
+    """The filler for a draw into an existing histogram: it takes the fills as it is."""
+    if bins is not None:
+        raise ValueError(f"{chosen.name!r} is already binned, and bins= would bin it again")
+    assert chosen.existing is not None
+    if not found.add:
+        chosen.existing.reset()  # '>>h' starts it again; '>>+h' adds to it
+    if any(strings):
+        axes = axes_for(found, None, chosen.kind, binned)
+        return Labelling(_booker(chosen, axes), axes, strings, [], chosen.existing)
+    none = Axes([], None)
+    return Filling(_booker(chosen, none), none, [], estimate, chosen.existing)
+
+
+def _made(filler: Filling | Scatter | Labelling, chosen: Plan, title: str | None) -> Any:
     """What the draw filled, finished: a graph named as ROOT names one unless told."""
-    if isinstance(filler, Filling):
+    if isinstance(filler, (Filling, Labelling)):
         return filler.finish()
     if chosen.name == "htemp":
         return filler.finish("Graph", title or "Graph")
@@ -609,16 +827,20 @@ def _made(filler: Filling | Scatter, chosen: Plan, title: str | None) -> Any:
 def _run(
     source: Any,
     formulas: list[Formula],
-    filler: Filling | Scatter,
+    filler: Filling | Scatter | Labelling,
     parts: int,
     weighing: Weighing,
     reading: tuple[int, int | None, int],
     whole: Whole | None = None,
+    strings: Sequence[bool] | None = None,
 ) -> int:
     """Read the tree a batch at a time into ``filler``: how many fills were made."""
+    if strings is None:
+        strings = [is_string(formula, source, whole) for formula in formulas[:parts]]
+    marked = [*strings, *[False] * (parts - len(strings))]
     selected = 0
     for results in batches(source, formulas, *reading, whole):
-        columns, weights = _fills(results, parts, weighing)
+        columns, weights = _fills(results, parts, weighing, marked)
         filler.feed(columns, weights)
         selected += len(weights)
     return selected
@@ -648,9 +870,12 @@ def draw(
     chosen, found = plan(varexp, selection, option, name, title, histograms)
     names = TreeNames(source)
     formulas, weighing = _compiled(source, chosen, selection, weight, aliases, names)
-    filler = _filler(source, chosen, found, bins, estimate, formulas, names.whole)
+    strings = _strings_of(chosen, formulas, source, names.whole)
+    filler = _filler(source, chosen, found, bins, estimate, formulas, names.whole, strings)
     reading = (first_entry, entries, step)
-    selected = _run(source, formulas, filler, len(chosen.parts), weighing, reading, names.whole)
+    selected = _run(
+        source, formulas, filler, len(chosen.parts), weighing, reading, names.whole, strings
+    )
     made = _made(filler, chosen, title)
     if chosen.options.norm and not isinstance(made, Graph):
         _normalised(made)

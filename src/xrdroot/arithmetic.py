@@ -80,6 +80,10 @@ def copied(histogram: H, name: str | None = None) -> H:
     made = type(histogram)(histogram.classname, _copy.deepcopy(histogram.members))
     if name is not None:
         made._core["TNamed"]["fName"] = str(name)
+    if hasattr(made, "extendable"):
+        # kCanRebin travels with the clone: ROOT's htemp doubles its axes, and a
+        # copy of it does too - a draw into '>>theClone' re-derives them the same way.
+        made.extendable = bool(getattr(histogram, "extendable", False))
     return made
 
 

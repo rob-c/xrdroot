@@ -215,10 +215,12 @@ def test_the_selection_s_value_is_a_weight(flat):
     assert _sumw(h) == (ENTRY % 10).sum() / 2
 
 
-def test_strings_are_selected_on_but_not_drawn(flat):
+def test_strings_select_in_a_cut_and_bin_by_label_when_drawn(flat):
     assert flat.draw("Int32", 'Str == "evt-042"').mean() == 42
-    with pytest.raises(ValueError, match="strings"):
-        flat.draw("Str")
+    drawn = flat.draw("Str")
+    assert drawn.axes[0].nbins == 100  # one bin per distinct string, in tree order
+    assert list(drawn.axes[0].labels.values())[:3] == ["evt-000", "evt-001", "evt-002"]
+    assert set(drawn.values()) == {1.0}
 
 
 # -- THLimitsFinder: the axes of a draw given none ------------------------------
