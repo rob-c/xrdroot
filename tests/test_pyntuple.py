@@ -196,7 +196,7 @@ def test_take_reaches_into_whatever_shape_a_column_comes_in() -> None:
     assert take(["a", "b", "c"], [0, 2]) == ["a", "c"]
 
 
-def test_every_library_takes_jagged_columns_and_their_own_shapes() -> None:
+def test_every_library_takes_jagged_columns() -> None:
     rows = Jagged(np.arange(4.0), [0, 2, 4])
     as_pandas = convert({"j": rows}, "pd")
     assert len(as_pandas["j"][0]) == 2
@@ -207,6 +207,9 @@ def test_every_library_takes_jagged_columns_and_their_own_shapes() -> None:
     if torch_is_installed():
         as_torch = convert({"j": rows}, "torch")
         assert tuple(as_torch["j"][0].shape) == (2,)
+
+
+def test_each_column_s_own_shape_and_strings_survive_the_libraries() -> None:
     two_dimensional = convert({"m": np.zeros((2, 3))}, "pa")
     assert two_dimensional["m"].type.value_type.bit_width == 64
     assert len(convert({"m": np.zeros((2, 3))}, "pd")["m"]) == 2
