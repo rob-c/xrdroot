@@ -19,7 +19,7 @@ from ._base import _TObjectLike, hooks
 from .addresses import Address
 from .batch import Batch
 from .layout import BranchInfo, LeafInfo, from_store, from_tree
-from .memory import circular, tree_record
+from .memory import autoflush_in_memory, circular, tree_record
 from .store import Store, memory_tree
 
 __all__ = ["_TreeCore", "python_value"]
@@ -248,6 +248,10 @@ class _TreeCore(_TObjectLike):
                 self._layout_cache = from_store(self._store, stats, self._written)
                 if self._in_memory():
                     self._layout_cache = circular(self._layout_cache, self._name, self._store)
+                elif not self._written and self._store.entries:
+                    self._layout_cache = autoflush_in_memory(
+                        self._layout_cache, self._name, self._store
+                    )
             else:
                 self._layout_cache = from_tree(_first_tree(self._source))
         return self._layout_cache

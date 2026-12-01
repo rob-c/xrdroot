@@ -92,3 +92,41 @@ def streamed(branch: Streamed) -> int:
         - len(column.leaf_title)
     )
     return len(buf.data) - TAG_BYTES + renamed + _counter_leaf(column)
+
+
+#: The bytes around a basket's own bytes: its version, its four TBasket fields
+#: and the flag in front of what it holds.
+BASKET_META = 2 + 4 * 4 + 1
+
+#: What an open basket adds to the branch's record beyond its key, its fields
+#: and its bytes: the class tag that names the first ``TBasket``, the null slot
+#: it replaces, and the rest of this model's one identified constant.  Measured
+#: once, exactly, on twenty-three oracle pins at once (live2.C and the probes of
+#: iterations 14-16): every branch shape, fixed and counted, 0 to 32 flushed
+#: baskets, values from 40 to 17600 bytes.
+BASKET_INLINE_TAG = 37
+
+
+def before_write(
+    branch: Streamed, tree: str, flushed: int, open_entries: int, open_bytes: int
+) -> int:
+    """The branch's live stream while its last basket is still open.
+
+    ``TBranch::GetTotalSize`` streams the branch into a scratch buffer at the
+    moment of the call, and while the tree is being filled that stream carries
+    the open basket whole: its key, its fields, its entry offsets and ``fLast``
+    bytes of its own buffer - the key and the values both, as
+    ``TBasket::Streamer`` writes them.  This is that length: the branch alone,
+    as :func:`streamed` measures it at ``flushed`` baskets written, plus the
+    open basket riding in it.  Every part is oracle-measured; the pinning probe
+    is the deterministic one recorded with the model's description.
+    """
+    key = 44 + len(branch.name) + len(tree)
+    open_basket = (
+        key
+        + BASKET_META
+        + (4 + 4 * open_entries if branch.counter else 0)
+        + key
+        + open_bytes
+    )
+    return streamed(branch._replace(baskets=flushed)) + open_basket + BASKET_INLINE_TAG

@@ -24,12 +24,15 @@ would write.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
 
 from .layout import BranchInfo
-from .sizes import Streamed, streamed
-from .store import Store
+from .sizes import Streamed, before_write, streamed
+from .store import COUNTED, FIXED, SCALAR, Store
 
-__all__ = ["circular", "branch_in_memory", "tree_record"]
+__all__ = ["circular", "branch_in_memory", "tree_record", "autoflush_in_memory"]
 
 #: A basket streamed with its branch, less its two copies of the branch's and the tree's
 #: names: its byte count and class tag, key header and fields, and the header again.
@@ -102,3 +105,134 @@ def tree_record(name: str, title: str, branches: Sequence[BranchInfo]) -> int | 
             total -= BASKET_NAME if baskets else 0
             baskets += 1
     return total
+
+
+#: A basket's key as its own buffer holds it: the key header, the three strings,
+#: and nothing of the fields the file's copy carries.
+IN_MEMORY_KEY = 44
+
+#: A basket's key on file: the header, the three strings, and the nineteen
+#: bytes of TBasket fields ROOT keeps in the key rather than the object.
+ON_FILE_KEY = 63
+
+#: The overhead of a basket's object on file beyond its values: its key, and
+#: the offset table's head and the two lengths the counted kind adds.
+BASKET_ON_FILE_FIXED = 8
+BASKET_ON_FILE_COUNTED = 8
+
+
+def autoflush_in_memory(branches: Sequence[BranchInfo], tree: str, store: Any) -> list[BranchInfo]:
+    """The branches as the fill session holds them: baskets closed by size, the last open.
+
+    ROOT writes a branch's baskets to the open file while it fills, whenever a
+    basket's buffer has grown past its target size, and the last one stays in
+    memory with its buffer whole.  What a basket cost is its object and its key
+    on file; what the branch's ``GetTotalSize`` says is those plus a stream of
+    the branch with the open basket riding in it.  Only a branch of one plain
+    number leaf has that arithmetic; anything else keeps the counts it had.
+    """
+    made = []
+    for branch in branches:
+        made.append(_autoflushed(branch, tree, store) if _countable(branch) else branch)
+    return made
+
+
+def _countable(branch: Any) -> bool:
+    return (
+        not branch.children
+        and len(branch.leaves) == 1
+        and not branch.leaves[0].text
+        and not branch.leaves[0].vector
+    )
+
+
+def _autoflushed(branch: Any, tree: str, store: Any) -> Any:
+    leaf = branch.leaves[0]
+    slot = store.slots.get(leaf.name)
+    if slot is None or slot.kind not in (SCALAR, FIXED, COUNTED):
+        return branch
+    counted = _entry_bytes(leaf, slot, store)
+    if counted is None:
+        return branch
+    key = IN_MEMORY_KEY + len(branch.name) + len(tree)
+    limit = store.basket_sizes.get(branch.name) or 32000
+    bounds = _baskets(counted, key, limit, store.entries)
+    tot = zipped = 0
+    values = 0
+    for low, high in bounds:
+        values = int(counted[low:high].sum())
+        entries = high - low
+        objlen = values + (BASKET_ON_FILE_COUNTED + 4 * entries if leaf.counter else 0)
+        tot += objlen + ON_FILE_KEY + len(branch.name) + len(tree)
+        zipped += objlen
+    low = bounds[-1][1] if bounds else 0
+    open_entries = store.entries - low
+    open_bytes = int(counted[low:].sum())
+    return branch._replace(
+        tot_bytes=tot,
+        zip_bytes=zipped,
+        baskets=len(bounds),
+        streamed=before_write(
+            Streamed(
+                branch.name,
+                branch.title,
+                leaf.name,
+                leaf.title,
+                leaf.classname,
+                leaf.typename.startswith("U"),
+                slot.itemsize,
+                leaf.counter,
+                len(bounds),
+            ),
+            tree,
+            len(bounds),
+            open_entries,
+            open_bytes,
+        ),
+    )
+
+
+def _entry_bytes(leaf: Any, slot: Any, store: Any) -> Any:
+    """The bytes each entry adds to the branch's basket, or None if they are not known.
+
+    A leaf of its own size is a constant; a counted one follows the counter's
+    own values, which the counter's slot has kept.
+    """
+    if leaf.counter is None:
+        slot.seal()
+        return np.full(store.entries, slot.size * slot.itemsize, dtype=np.int64)
+    counter = store.slots.get(leaf.counter)
+    if counter is None:
+        return None
+    counter.seal()
+    try:
+        counts = np.concatenate(
+            [np.asarray(chunk, dtype=np.int64).ravel() for chunk in counter.chunks]
+        )
+    except ValueError:
+        return None
+    if len(counts) != store.entries:
+        return None
+    return counts * (slot.size * slot.itemsize)
+
+
+def _baskets(each: Any, key: int, limit: int, entries: int) -> list[tuple[int, int]]:
+    """Where ROOT closes a basket: after the entry that makes the buffer reach its target.
+
+    The buffer holds the key and the values, and the entry counts twice over -
+    once in the offset table ROOT counts on both sides of the check - so the
+    rule, from ``TBranch::FillImpl`` and pinned on every oracle boundary, is:
+    close after the entry whose buffer, offsets and own bytes together first
+    reach the target size.
+    """
+    bounds: list[tuple[int, int]] = []
+    at = 0
+    while at < entries:
+        buffer = key + np.cumsum(each[at:]) + 8 * np.arange(1, entries - at + 1) + each[at:]
+        reached = np.nonzero(buffer >= limit)[0]
+        if not len(reached):
+            break
+        end = at + int(reached[0]) + 1
+        bounds.append((at, end))
+        at = end
+    return bounds
