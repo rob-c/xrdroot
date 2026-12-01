@@ -10,7 +10,7 @@ default entry: whoever fills with it makes entries of their own.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -210,6 +210,10 @@ class REntry:
         """The holders, by field name, as a writer reads them."""
         return self._values
 
+    def field(self, name: Any) -> RField:
+        """The field one of the holders is the holder of."""
+        return self._fields[str(name)]
+
     def __getitem__(self, name: Any) -> Any:
         """``entry[name]``: the field's value - what PyROOT's ``GetPtr<T>(name)`` hands back."""
         held = self._held(name)
@@ -225,13 +229,25 @@ class REntry:
         """
         held, field = self._held(name), self._fields[str(name)]
         if field.kind().record:
-            held.update(_stored(field, value))
+            stored = _stored(field, value)
+            if isinstance(held, Mapping):
+                cast(Any, held).update(stored)
+            else:
+                _set_members(held, field.kind(), stored)
         elif field.kind().collection:
             _fill(held, field, value)
         elif isinstance(held, RFieldPtr):
             held.value = _stored(field, value)
         else:
             held.assign(value)
+
+
+def _set_members(held: Any, kind: Any, stored: Mapping[str, Any]) -> None:
+    """A record's member values into the object an entry holds, as storing through a
+    ``shared_ptr<T>`` does in C++: each member as its own type keeps it - a nested
+    record as the object of its class, a vector as a ``std::vector``."""
+    for name, member in kind.members or ():
+        setattr(held, name, member.value(stored[name]))
 
 
 def _stored(field: RField, value: Any) -> Any:
@@ -309,6 +325,7 @@ class RNTupleModel:
         self._fields: dict[str, RField] = {}
         self._entry: REntry | None = None if bare else REntry({})
         self._frozen = False
+        self._description = ""
 
     @staticmethod
     def Create() -> RNTupleModel:
@@ -318,6 +335,20 @@ class RNTupleModel:
     def CreateBare() -> RNTupleModel:
         """``CreateBare()``: a model with no default entry; fills bring their own."""
         return RNTupleModel(bare=True)
+
+    def SetDescription(self, description: Any) -> None:
+        """``SetDescription(text)``: the RNTuple's own description, kept in its header.
+
+        The description is written with the header, once, so it belongs to the model
+        only until a writer or a reader takes the model over.
+        """
+        if self._frozen:
+            raise RuntimeError("invalid attempt to modify frozen model: a model a writer or a "
+                               "reader holds has the fields it was given")  # fmt: skip
+        self._description = str(description)
+
+    def GetDescription(self) -> str:
+        return self._description
 
     def __repr__(self) -> str:
         return f"<RNTupleModel of {', '.join(self._fields) or 'no fields'}>"
@@ -374,6 +405,7 @@ class RNTupleModel:
 
     def Clone(self) -> RNTupleModel:
         made = RNTupleModel(bare=self._entry is None)
+        made._description = self._description
         for field in self._fields.values():
             made.AddField(field.Clone(field.GetFieldName()))
         return made

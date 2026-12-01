@@ -75,6 +75,14 @@ class RNTupleDescriptor:
     def GetDescription(self) -> str:
         return str(self._ntuple.description)
 
+    def GetAttrSetIterable(self) -> None:
+        """``GetAttrSetIterable`` is refused: RNTuple attribute sets are not supported."""
+        raise UnsupportedFeatureError(
+            "RNTuple attribute sets are not supported: an attribute set is a metadata "
+            "ntuple ROOT 6.40 links to the main one by entry ranges in its header; read the "
+            "metadata from its own RNTuple in the same file and join the ranges by hand, "
+            "instead")  # fmt: skip
+
     def GetNEntries(self) -> int:
         return len(self._ntuple)
 
@@ -193,10 +201,19 @@ def _model_of(ntuple: Any) -> RNTupleModel:
     return model
 
 
-def _load(held: Any, value: Any) -> None:
-    """Put one entry's value in its holder: a number or string, or a vector's items."""
+def _load(held: Any, value: Any, kind: Any = None) -> None:
+    """Put one entry's value in its holder: a number or string, or a vector's items.
+
+    A record's holder is an object of its class where one is declared, so entry
+    data is stored into it member by member - as reading into the entry's own slot
+    is in C++.
+    """
     if isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
+    elif kind is not None and kind.record:
+        assert kind.members is not None
+        for name, member in kind.members:
+            setattr(held, name, member.value(value[name]))
     else:
         held.assign(value)
 
@@ -246,6 +263,19 @@ class RNTupleReader(Guarded):
     def GetDescriptor(self) -> RNTupleDescriptor:
         return RNTupleDescriptor(self._ntuple, self)
 
+    def OpenAttributeSet(self, name: Any) -> None:
+        """``OpenAttributeSet`` is refused: RNTuple attribute sets are not supported.
+
+        An attribute set is a metadata ntuple ROOT 6.40 links to the main one by
+        entry ranges in its header. Read the metadata from its own RNTuple in the
+        same file and join the ranges by hand instead.
+        """
+        raise UnsupportedFeatureError(
+            "RNTuple attribute sets are not supported: an attribute set is a metadata "
+            "ntuple ROOT 6.40 links to the main one by entry ranges in its header; read the "
+            "metadata from its own RNTuple in the same file and join the ranges by hand, "
+            "instead")  # fmt: skip
+
     def get(self) -> RNTupleReader:
         return self
 
@@ -271,7 +301,7 @@ class RNTupleReader(Guarded):
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
         for name, held in target.values().items():
-            _load(held, self.column(name)[int(entry)])
+            _load(held, self.column(name)[int(entry)], target.field(name).kind())
 
     @typed
     def GetView(self, kind: Any, name: Any) -> RNTupleView:

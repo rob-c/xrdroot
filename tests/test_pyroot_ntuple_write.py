@@ -10,7 +10,8 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.pyroot.ntuple import writing
+from xrdroot.errors import UnsupportedFeatureError
+from xrdroot.pyroot.ntuple import fields, writing
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,78 @@ def test_a_record_field_is_written_as_the_members_its_dictionary_lists() -> None
     writer.Fill()
     del writer
     assert _read("w.root")["evt"] == [{"fP": {"fX": 1.0, "fY": 2.0, "fZ": 3.0}, "fE": 4.0}]
+
+
+def test_a_record_fields_method_writes_reach_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``MakeField<T>`` of a class declared here hands out the entry's own object, so a
+    method's writes are what ``Fill()`` reads - as ntpl005's ``SetXYZ`` is, on a field
+    of a class the macro itself declared."""
+
+    class Point:
+        def __init__(self) -> None:
+            self.fX, self.fY, self.fZ = 0.0, 0.0, 0.0
+
+        def SetXYZ(self, x: float, y: float, z: float) -> None:
+            self.fX, self.fY, self.fZ = x, y, z
+
+    class Event:
+        def __init__(self) -> None:
+            self.fP, self.fE = Point(), 4.0
+
+    monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
+    model = ROOT.RNTupleModel.Create()
+    event = model.MakeField["TLorentzVector"]("evt")
+    event.fP.SetXYZ(9.0, 8.0, 7.0)
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    assert _read("w.root")["evt"] == [
+        {"fP": {"fX": 9.0, "fY": 8.0, "fZ": 7.0}, "fE": 4.0}
+    ]
+
+
+def test_a_models_description_is_written_into_the_header_and_read_back() -> None:
+    """``SetDescription`` puts the RNTuple's own description in its header, where
+    ``GetDescriptor().GetDescription()`` reads it from - as ntpl019 sets one before
+    handing its model to the writer."""
+    model = ROOT.RNTupleModel.Create()
+    model.SetDescription("Metadata containing the events' provenance")
+    model.MakeField["int"]("runNumber")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    reader = ROOT.RNTupleReader.Open("events", "w.root")
+    assert reader.GetDescriptor().GetDescription() == "Metadata containing the events' provenance"
+
+
+def test_an_attribute_set_is_refused_with_what_to_do_instead() -> None:
+    """Attribute sets are a metadata ntuple ROOT 6.40 links by entry ranges; the
+    whole feature is refused in one sentence, as a macro meets it first at the
+    writer's ``CreateAttributeSet``."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["int"]("n")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    with pytest.raises(UnsupportedFeatureError, match="attribute sets are not supported"):
+        writer.CreateAttributeSet(ROOT.RNTupleModel.Create(), "Provenance")
+    del writer
+    reader = ROOT.RNTupleReader.Open("events", "w.root")
+    with pytest.raises(UnsupportedFeatureError, match="join the ranges by hand"):
+        reader.OpenAttributeSet("Provenance")
+    with pytest.raises(UnsupportedFeatureError, match="attribute sets are not supported"):
+        reader.GetDescriptor().GetAttrSetIterable()
+
+
+def test_a_model_stays_open_to_a_description_after_the_writer_took_its_clone() -> None:
+    """ROOT's Python layer clones the model it is given, so the caller's own stays
+    open afterwards - to a ``MakeField``, and to a ``SetDescription`` too: it is the
+    clone the header is written from, not the caller's model."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["int"]("n")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    model.SetDescription("set after the writer was made")
+    assert model.GetDescription() == "set after the writer was made"
+    assert writer.GetModel().GetDescription() == ""  # the clone took what there was
+    del writer
 
 
 def test_an_entry_that_was_never_given_a_record_is_written_as_its_default() -> None:

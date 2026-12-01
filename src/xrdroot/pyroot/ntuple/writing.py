@@ -24,6 +24,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import RFieldPtr
@@ -75,24 +76,41 @@ class RNTupleWriteOptions:
         return {"compression": "zlib" if level else None, "level": level or None}
 
 
-def _snapshot(held: Any) -> Any:
+def _snapshot(held: Any, kind: Any = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be.
 
-    A record's holder is a mapping of member to holder, which is copied member by
-    member, so that a value of a class is its members' values and nothing else. A
-    set's or a map's is the C++ container itself, given as the row of items it
-    holds - a map's each a key with its value - which is what the collection
-    field's writer takes.
+    A record's holder is an object of its class where one is declared - which is what
+    ``MakeField<T>`` handed the macro - so its members are read through the field's
+    own list of them, member by member. Where none was, the holder is a mapping of
+    member to holder, which is copied the same way. A set's or a map's is the C++
+    container itself, given as the row of items it holds - a map's each a key with
+    its value - which is what the collection field's writer takes.
     """
     if isinstance(held, RFieldPtr):
         return held.value
     if isinstance(held, Mapping):
         return {name: _snapshot(value) for name, value in held.items()}
+    if kind is not None and kind.record:
+        return _members_of(held, kind)
+    return _packed(held)
+
+
+def _packed(held: Any) -> Any:
+    """A set's, a map's or a vector's holder as the row of items the writer takes:
+    the C++ container itself, walked - a map's each a key with its value."""
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
     if isinstance(held, _Container):
         return [_item(each) for each in cast(Any, held)]
     return np.array(held)
+
+
+def _members_of(held: Any, kind: Any) -> dict[str, Any]:
+    """A record's object-holder as the row of its members the writer takes: one
+    member at a time, through the field's own list of them, so that a value of the
+    class is its members' values and nothing else."""
+    assert kind.members is not None
+    return {name: _snapshot(getattr(held, name), member) for name, member in kind.members}
 
 
 def _item(value: Any) -> Any:
@@ -122,7 +140,7 @@ class _Batch:
         values = entry.values()
         taken = 0
         for name in self._names:
-            value = _snapshot(values[name])
+            value = _snapshot(values[name], entry.field(name).kind())
             self.columns[name].append(value)
             taken += value.nbytes if isinstance(value, np.ndarray) else 8
         self.size += 1
@@ -145,7 +163,8 @@ class _Sink:
         specs = {field: made.kind().spec for field, made in model.fields().items()}
         sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
                  "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
-        self.ntuple = directory.rntuple(str(name), specs, **sizes)
+        self.ntuple = directory.rntuple(
+            str(name), specs, description=model.GetDescription(), **sizes)
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False
@@ -270,6 +289,19 @@ class RNTupleWriter(Guarded, _Filling):
 
     def GetNEntries(self) -> int:
         return len(self._sink.ntuple) + self._batch.size
+
+    def CreateAttributeSet(self, model: Any, name: Any) -> None:
+        """``CreateAttributeSet`` is refused: RNTuple attribute sets are not supported.
+
+        An attribute set is a metadata ntuple ROOT 6.40 links to the main one by
+        entry ranges in its header. Write the metadata as its own RNTuple in the
+        same file and read both back, joining the ranges by hand, instead.
+        """
+        raise UnsupportedFeatureError(
+            "RNTuple attribute sets are not supported: an attribute set is a metadata "
+            "ntuple ROOT 6.40 links to the main one by entry ranges in its header; write the "
+            "metadata as its own RNTuple in the same file and read both back, joining the "
+            "ranges by hand, instead")  # fmt: skip
 
     def get(self) -> RNTupleWriter:
         """``unique_ptr::get()``: the writer itself, as every pointer is here."""

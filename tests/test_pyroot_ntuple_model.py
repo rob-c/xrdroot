@@ -74,8 +74,8 @@ def test_a_record_is_held_as_the_object_its_class_default_constructs(
 
     monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
     held = field_type("TLorentzVector").holder()
-    assert held["fE"].value == 4.0
-    assert (held["fP"]["fX"].value, held["fP"]["fZ"].value) == (1.0, 3.0)
+    assert held.fE == 4.0
+    assert (held.fP.fX, held.fP.fZ) == (1.0, 3.0)
 
 
 def test_a_default_object_is_the_class_a_dictionary_declares_or_there_is_none() -> None:
@@ -312,7 +312,9 @@ def test_a_record_holds_the_members_of_the_classes_inside_it() -> None:
     assert kind.record and [name for name, _ in kind.members] == ["fP", "fE"]
     assert [member.cxx for _, member in kind.members] == ["TVector3", "double"]
     assert [name for name, _ in kind.members[0][1].members] == ["fX", "fY", "fZ"]
-    assert kind.holder()["fE"].value == 0.0
+    # a facade class holds its members under other names, so the holder is the members'
+    held = kind.holder()
+    assert held["fE"].value == 0.0 and held["fP"]["fX"].value == 0.0
 
 
 def test_a_name_that_is_no_class_is_refused_rather_than_taken_for_a_record() -> None:

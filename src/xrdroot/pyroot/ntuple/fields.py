@@ -89,14 +89,21 @@ class FieldType:
     def holder(self) -> Any:
         """A fresh value for an entry of this field: zero, empty, or an empty vector.
 
-        A record's is its members' values of an object of its class default-constructed,
-        which is what ``MakeField<T>(name)`` hands out and a ``Fill()`` with nothing set
-        writes: a class's default member initialisers are part of the value the file gets.
+        A record's is an object of its class default-constructed where its members live
+        under their C++ names - as a class the interpreter declared does - which is what
+        ``MakeField<T>(name)`` hands out and a ``Fill()`` with nothing set writes: a
+        class's default member initialisers are part of the value the file gets, and
+        the object is the one the macro calls methods on, as ``shared_ptr<T>`` points
+        at the entry's own slot. A facade class, whose members it holds under other
+        names, and a class no dictionary here declares, keep the holder the members'
+        holders alone are, as a ``dict``.
         """
         if self.record:
             assert self.members is not None
             made = _default_object(self.cxx)
-            return {name: _member_holder(name, member, made) for name, member in self.members}
+            if made is not None and all(hasattr(made, name) for name, _ in self.members):
+                return made
+            return {name: _member_holder(name, member, None) for name, member in self.members}
         if self.item is not None:
             return _container_class(self.cxx)()
         if self.vector:
