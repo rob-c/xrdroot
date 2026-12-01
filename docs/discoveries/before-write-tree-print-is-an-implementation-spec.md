@@ -20,6 +20,17 @@ This supersedes the "open question" in the previous version of this spec. The 25
 
 The measured structure term of the before-Write formula IS the open basket's inline metadata + key, not a separate quantity: its scaling laws (all oracle-fitted exactly): `128 + 1·(bl−1) + 2·(counter−1) + 2·(tlen−1) + 4·open_entries` for a variable branch, `140 + 2·bl + 2·tl` for a fixed one (no counter, no offsets).
 
+## The two calibration laws (iteration 16, verified exactly on every pin)
+
+With `ours(wb)` = `sizes.py streamed()` at `baskets = wb` (the writer's `_branch` already sizes the arrays at `max(10, wb+1)` slots, so the slot count was never the problem):
+
+- **read scratch = ours(wb) − (4·wb − 2)** — exact at wb=1 twice (px/F 475→473, ntrack 491→489), wb=3 (fv 547→537) and wb=33 (stat 1179→1049).
+- **after-Write scratch = read scratch + (4·wb + 4)** — exact at wb=1 (473→481), wb=3 (537→553), wb=33 (1049→1185).
+
+`TBasket::Streamer`'s write side (from source) settles what rides inside the scratch: `[key (= K = 44+bl+tl)][version i16][fBufferSize, fNevBufSize, fNevBuf, fLast: four i32][flag i8][if offsets: WriteArray = count i32 + 4·nevb][if buffer: fLast bytes]`. So the before-Write scratch carries the open basket as `K + 2 + 16 + 1 + (4 + 4·nevb) + (K + values)`; the after-Write and read-back ones carry no buffer. What `fBaskets` holds in each state (empty, stub, full) is the one piece left to settle by streaming against the pins, not by more hand decomposition — the structure/twin split has one degree of freedom that hand-fitting keeps reshuffling.
+
+**Method rule from four iterations of this**: no more hand-decomposing scratch values into structure + twin — the decomposition has repeatedly absorbed ±20-byte errors into whichever side I last assumed. Build the scratch as one real stream and pin it on live2's three values (9115/1185/1049) plus the single-basket states (477/481/473 px).
+
 ## The pinning probe
 
 `live2.C` (in /tmp/t107 during the session; deterministic, no random) prints, for a two-branch t3 with 1000 entries where stat flushes to 31 baskets:
