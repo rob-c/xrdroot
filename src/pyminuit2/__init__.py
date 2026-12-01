@@ -730,8 +730,9 @@ class MnContours:
         count = int(points or self.POINTS)
         made = []
         for index in range(count):
-            angle = 2.0 * math.pi * index / count
-            # The covariance ellipse at ``sqrt(up)`` radii, which is Minuit's contour.
+            # Minuit2's contour walk leaves from the crossing on the first parameter's
+            # minus side - the point its callers pin as the first of the set
+            angle = math.pi + 2.0 * math.pi * index / count
             x = a * math.cos(angle)
             y = b * (rho * math.cos(angle) + math.sqrt(max(0.0, 1 - rho * rho)) * math.sin(angle))
             made.append((centre[0] + math.sqrt(UP) * x, centre[1] + math.sqrt(UP) * y))

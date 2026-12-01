@@ -53,6 +53,9 @@ class _Flags:
 
     def __init__(self, found: Any = None) -> None:
         self._found = found
+        #: The ``FunctionMinimum`` itself, which ``MnContours`` and the other Minuit2 drivers
+        #: want whole - iminuit hands it over as ``fmin._src``, so the name is kept.
+        self._src = found
         self.is_valid = bool(getattr(found, "is_valid", False))
         self.edm = float(getattr(found, "edm", 0.0))
         self.fval = float(getattr(found, "fval", 0.0))

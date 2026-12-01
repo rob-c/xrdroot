@@ -215,9 +215,12 @@ def hessian(
     minuit = _configured(fcn, values, names, options)
     minuit.hesse()
     covariance = np.array(minuit.covariance, dtype=np.float64)
-    free = ~np.asarray(minuit.fixed, dtype=bool)
-    found = np.zeros_like(covariance)
-    found[np.ix_(free, free)] = np.linalg.inv(covariance[np.ix_(free, free)])
+    kept = [i for i, one in enumerate(minuit.fixed) if not one]
+    found = np.zeros((len(names), len(names)))
+    # pyminuit hands back Minuit2's own covariance, sized by the free parameters; a
+    # matrix already the full size carries the fixed rows zeroed instead
+    block = covariance if covariance.shape[0] == len(kept) else covariance[np.ix_(kept, kept)]
+    found[np.ix_(kept, kept)] = np.linalg.inv(block)
     return found
 
 
