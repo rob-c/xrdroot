@@ -89,3 +89,24 @@ def test_the_line_search_returns_where_it_stood_when_the_step_worsens():
 
     slam, found = builder.line_search(f, [0.0], [0.5], 1.0)
     assert slam == 0.0 and found == pytest.approx(1.0)
+
+
+def test_the_fused_multiply_add_rounds_once_and_its_fallback_rounds_twice():
+    """The compiled libraries contract their multiply-then-adds, and this is that arithmetic.
+
+    ``0.1 * 10 - 1`` is above zero only when the product is kept exact inside the
+    rounding: the separate operators round ``0.1 * 10`` to exactly one first.
+    """
+    from pyminuit2 import fma as fma_module
+
+    assert fma_module.fma(0.1, 10.0, -1.0) == 5.551115123125783e-17
+    assert fma_module._separate_fma(0.1, 10.0, -1.0) == 0.0
+
+
+def test_the_three_point_parabola_is_the_factory_s_centroid_shifted_one():
+    """``MnParabolaFactory`` shifts the coordinates by their centroid before fitting.
+
+    The parabola through ``(0, 0)``, ``(1, 1)`` and ``(2, 4)`` is ``x**2`` either way;
+    the shifted fit must also answer it, which is what the line search steps on.
+    """
+    assert builder.three_point_parabola((0.0, 0.0), (1.0, 1.0), (2.0, 4.0)) == (1.0, 0.0, 0.0)
