@@ -18,6 +18,7 @@ import pickle
 import numpy as np
 import pytest
 
+import pyrandom
 import rootrandom
 import xrdroot
 from xrdroot.random import (
@@ -153,8 +154,8 @@ def test_a_zero_seed_is_unrepeatable_but_an_ordinary_stream(made, monkeypatch):
     def draw_uuid():
         return next(raw)
 
-    monkeypatch.setattr(trandom, "uuid_bytes", draw_uuid)
-    monkeypatch.setattr(tausworthe, "uuid_bytes", draw_uuid)
+    monkeypatch.setattr(pyrandom.base, "uuid_bytes", draw_uuid)
+    monkeypatch.setattr(pyrandom.tausworthe, "uuid_bytes", draw_uuid)
     a, b = made(0).rndm(100), made(0).rndm(100)
     assert not np.array_equal(a, b)
     assert np.all((a > 0) & (a < 1)) and len(np.unique(a)) == 100
@@ -164,8 +165,8 @@ def test_a_zero_seed_is_unrepeatable_but_an_ordinary_stream(made, monkeypatch):
 
 def test_a_zero_seed_is_made_from_a_uuid_the_way_root_makes_it(monkeypatch):
     raw = bytes(range(1, 17))
-    monkeypatch.setattr(trandom, "uuid_bytes", lambda: raw)
-    monkeypatch.setattr(tausworthe, "uuid_bytes", lambda: raw)
+    monkeypatch.setattr(pyrandom.base, "uuid_bytes", lambda: raw)
+    monkeypatch.setattr(pyrandom.tausworthe, "uuid_bytes", lambda: raw)
     assert TRandom(0).get_seed() == int.from_bytes(raw[:4], "little")
     registers = [int.from_bytes(raw[i : i + 4], "little") for i in (0, 4, 8, 12)]
     oracle = rootrandom.Taus(1)
@@ -228,10 +229,10 @@ def test_the_default_seeds_are_roots():
 
 
 def test_trandom1s_default_constructor_takes_roots_seed_table_in_turn(monkeypatch):
-    monkeypatch.setattr(TRandom1, "engines", 0)
+    monkeypatch.setattr(pyrandom.ranlux.Ranlux, "engines", 0)
     assert np.array_equal(TRandom1().rndm(30), TRandom1(9876).rndm(30))
     assert np.array_equal(TRandom1().rndm(30), TRandom1(1299961164).rndm(30))
-    monkeypatch.setattr(TRandom1, "engines", 215)
+    monkeypatch.setattr(pyrandom.ranlux.Ranlux, "engines", 215)
     assert np.array_equal(TRandom1().rndm(30), TRandom1(9876 ^ (1 << 8)).rndm(30))
 
 

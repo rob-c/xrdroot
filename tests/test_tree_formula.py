@@ -137,7 +137,7 @@ def test_a_formula_named_as_a_function_is_called_by_that_name_from_another(vecto
 
 def test_nothing_is_registered_under_a_name_no_formula_was_listed_under(vectors):
     assert registered_function("nosuch") is None
-    with pytest.raises(FormulaError, match="not a function ROOT's formulas know"):
+    with pytest.raises(FormulaError, match="not a function this language knows"):
         compile_formula("nosuch()", TreeNames(vectors._backing()))
 
 

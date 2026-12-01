@@ -191,7 +191,7 @@ def test_a_character_no_expression_has_is_refused_where_it_is():
         ("TMath::Gaus()", "TMath::Gaus takes 1 to 4 arguments"),
         ("int(1, 2)", "int takes 1 argument"),
         ("Nope$(x)", "'Nope\\$' in 'Nope\\$\\(x\\)' is not a function"),
-        ("Nope$", "'Nope\\$' in 'Nope\\$' is not one of ROOT's special names"),
+        ("Nope$", "'Nope\\$' in 'Nope\\$' is not one of this language's special names"),
         ("nope + 1", "'nope' in 'nope \\+ 1' is not a branch, an alias"),
         ("xx", "the nearest are 'x'"),
     ],
