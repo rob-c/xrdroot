@@ -999,6 +999,15 @@ class TFile(TDirectoryFile):
         name = self.GetName()
         return os.path.getsize(name) if _local(name) and os.path.exists(name) else -1
 
+    def GetBytesWritten(self) -> int:
+        """``GetBytesWritten``: how many bytes the file holds of this session's writes.
+
+        A file made here holds nothing else, so its own size is the count; an
+        updated one counts what was there before as well, which ROOT's own
+        counter keeps apart and this does not.
+        """
+        return self.GetSize()
+
     def GetEND(self) -> int:
         return self.GetSize()
 

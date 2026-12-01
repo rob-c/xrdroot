@@ -71,6 +71,7 @@ def test_a_file_made_keeps_what_is_booked_after_it_and_writes_it(capsys):
     out.Close()
     expect(
         (bool(out.GetEND() == out.GetSize() > 0), True),
+        (bool(out.GetBytesWritten() == out.GetSize() > 0), True),
         (ROOT.gDirectory, ROOT.gROOT),
         (bool(not out.IsOpen()), True),
         (bool(out.GetSize() > 0), True),
