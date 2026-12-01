@@ -58,6 +58,7 @@ nav:
       - "A half-wired container branch reads back the last entry": gotchas/a-half-wired-container-branch-reads-back-the-last-entry-for.md
       - "A branch of a whole std::vector describes its items and never the container": gotchas/a-branch-of-a-whole-std-vector-describes-its-items-and-never-the.md
       - "An overload set ranks an exact type before an object that merely fits": gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md
+      - "A clean diff against a collapsed base proves nothing": gotchas/a-clean-diff-against-a-collapsed-base-proves-nothing.md
       - "Every std:: name the ROOT corpus names is answered, and the survey reads four tables": instructions/every-std-name-the-root-corpus-names-is-answered-and-the-survey.md
       - "A class is named by GetNormalizedName, which ShortType is not": gotchas/a-class-is-named-by-getnormalizedname-which-shorttype-is-not.md
       - "A container written as a file's key is its length and then its items": gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md
