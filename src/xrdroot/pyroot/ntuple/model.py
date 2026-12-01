@@ -10,7 +10,7 @@ default entry: whoever fills with it makes entries of their own.
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import numpy as np
 
@@ -71,18 +71,36 @@ class RFieldBase:
 
 
 class RField(RFieldBase):
-    """``RField<T>``: a field's name and type, before a model holds it."""
+    """``RField<T>``: a field's name and type, before a model holds it.
 
-    def __init__(self, name: Any, kind: Any = None, description: Any = "") -> None:
+    A field of a class or of a vector holds fields under it, and ROOT's macros
+    walk them - ``for (auto &f : *field)`` visits the field and every subfield
+    under it, depth first, so that a member can be told to be stored another
+    way, as ``ntpl018`` tells a class's vectors' items. The subfields share the
+    field's own :class:`FieldType`, so what a walk's ``SetTruncated`` changes is
+    what a model holding the parent writes.
+    """
+
+    def __init__(self, name: Any, kind: Any = None, description: Any = "",
+                 qualified: Any = None) -> None:
         self._name = str(name)
         self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
         self._description = str(description)
+        #: The field's own name with its ancestors' before it, as ROOT qualifies one.
+        self._qualified = str(name) if qualified is None else str(qualified)
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
 
+    #: The one class each C++ type names: ``RField['float']`` twice is one class,
+    #: so a ``dynamic_cast`` of a walked field against it is the same type.
+    _by_kind: ClassVar[dict[str, type]] = {}
+
     def __class_getitem__(cls, kind: Any) -> type:
-        return type(f"RField<{kind}>", (cls,), {"kind_name": str(kind)})
+        text = str(kind)
+        if text not in cls._by_kind:
+            cls._by_kind[text] = type(f"RField<{text}>", (cls,), {"kind_name": text})
+        return cls._by_kind[text]
 
     def __repr__(self) -> str:
         return f"<RField {self._name!r} of {self._type.cxx}>"
@@ -90,7 +108,47 @@ class RField(RFieldBase):
     def GetFieldName(self) -> str:
         return self._name
 
-    GetQualifiedFieldName = GetFieldName
+    def GetQualifiedFieldName(self) -> str:
+        """The field's own name with its ancestors' before it: ``myEvents.fPt._0``."""
+        return self._qualified
+
+    def _subfields(self) -> list[RField]:
+        """The fields under this one: a class's members, a vector's item, a set's item.
+
+        A vector's item is a field of its own, ROOT names ``_0``, that shares the
+        vector's item type - so a precision set on it reaches the file. A set's
+        or a map's is the field the collection holds, under the same name.
+        """
+        kind = self._type
+        if kind.record:
+            assert kind.members is not None
+            return [self._child(name, member) for name, member in kind.members]
+        under = kind.element if kind.vector else kind.item
+        name = "_0" if kind.vector else self._name
+        return [] if under is None else [self._child(name, under)]
+
+    def _child(self, name: str, kind: FieldType) -> RField:
+        """A subfield: its type the parent's own, so a change reaches what is written.
+
+        It is of the class its C++ type names - the one a ``dynamic_cast`` tests
+        against - where a subscript made one, and a plain ``RField`` otherwise.
+        """
+        cls = RField._by_kind.get(kind.cxx, RField)
+        return cast(RField, cls(name, kind, qualified=f"{self._qualified}.{name}"))
+
+    def __len__(self) -> int:
+        return 1 + sum(len(child) for child in self._subfields())
+
+    def __getitem__(self, index: int) -> RField:
+        """The field at ``index`` in the walk ROOT's ``begin()`` makes: itself, then
+        every subfield under it, depth first."""
+        if index == 0:
+            return self
+        for child in self._subfields():
+            if index <= len(child):
+                return child[index - 1]
+            index -= len(child)
+        raise IndexError(f"the RNTuple field {self._name!r} has {len(self)} fields, not more")
 
     def GetTypeName(self) -> str:
         """The type as ROOT's files keep it: ``std::int32_t`` for ``int``."""
@@ -108,21 +166,6 @@ class RField(RFieldBase):
 
     def kind(self) -> FieldType:
         return self._type
-
-    def __len__(self) -> int:
-        """Refuse a walk over a field's hierarchy, which is what ROOT's ``begin()`` is for.
-
-        ``for (auto &field : someField)`` visits the field and every subfield under
-        it, so that a class's members can be told to be stored another way. Nothing
-        here walks a field: a class that a model holds is written from the members
-        its dictionary declares, and a member is changed by declaring it so.
-        """
-        raise UnsupportedFeatureError(
-            f"walking the subfields of the RNTuple field {self._name!r} is not supported: "
-            f"xrdroot writes a class's members from its dictionary, and a member is given "
-            f"another precision by being declared with it - as "
-            f"LowPrecisionSpec.truncated(16) - rather than found by walking the field"
-        )
 
     def _low_precision(self, precision: LowPrecisionSpec) -> None:
         """Store this field in fewer bits than its type holds, as ROOT's columns do.

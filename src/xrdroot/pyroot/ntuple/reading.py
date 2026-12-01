@@ -19,7 +19,7 @@ import numpy as np
 from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
-from .fields import RFieldPtr, field_type
+from .fields import RFieldPtr, _default_object, field_type
 from .model import REntry, RField, RNTupleModel
 from .printing import info_text, json_text
 
@@ -188,15 +188,20 @@ def _columns(schema: Any) -> list[str]:
 
 
 def _model_of(ntuple: Any) -> RNTupleModel:
-    """A model of every field this layer can hold an entry's value of."""
+    """A model of every field this layer can hold an entry's value of.
+
+    A class type's value is the object of the class the interpreter declared -
+    an entry's holder for it, whose members a ``LoadEntry`` fills - where one
+    is; a class nothing declared here is read through views of its parts.
+    """
     model = RNTupleModel()
     for name, cxx in ntuple.cxx_types().items():
         try:
             kind = field_type(cxx)
         except UnsupportedFeatureError:
             continue  # a record or a nested collection: read through views of its parts
-        if kind.record:
-            continue  # a class type: its members are what a view reads
+        if kind.record and _default_object(cxx) is None:
+            continue  # a class no dictionary here declares: its members are what a view reads
         model.AddField(RField(name, kind))
     return model
 

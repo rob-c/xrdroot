@@ -186,12 +186,47 @@ def test_a_quantized_field_is_set_by_the_range_and_the_bits_in_either_order() ->
         field.SetQuantized(-1.0)
 
 
-def test_walking_a_fields_subfields_is_refused_by_name() -> None:
-    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy in ROOT, to
-    find the float under each member; nothing here walks one."""
-    field = ROOT.RField["float"]("pt")
-    with pytest.raises(xrdroot.UnsupportedFeatureError, match="walking the subfields"):
-        len(field)
+def test_a_fields_walk_visits_the_field_and_every_subfield_under_it() -> None:
+    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy in ROOT,
+    the field first and every subfield under it, depth first - so that the floats
+    of a class's vectors can be found and told to be stored another way, as
+    ``ntpl018`` does."""
+    events = ROOT.RField["TLorentzVector"]("myEvents")
+    walked = [events[i].GetQualifiedFieldName() for i in range(len(events))]
+    assert walked == ["myEvents", "myEvents.fP", "myEvents.fP.fX", "myEvents.fP.fY",
+                     "myEvents.fP.fZ", "myEvents.fE"]  # fmt: skip
+    leaf = events[5]
+    assert leaf.GetTypeName() == "double" and leaf.GetFieldName() == "fE"
+    with pytest.raises(IndexError, match="not more"):
+        events[len(events)]
+
+
+def test_a_walk_telling_a_vectors_items_to_be_truncated_reaches_the_file() -> None:
+    """A vector's items are a field of their own, ``_0``, sharing the vector's item
+    type; a precision a walk gives it is what the file keeps the items in - 1.23456789
+    truncated to a Real32Trunc column's 20 bits reads back 1.234375."""
+    model = ROOT.RNTupleModel.Create()
+    made = ROOT.RField["std::vector<float>"]("v")
+    made[1].SetTruncated(20)
+    model.AddField(ROOT.std.move(made))
+    model.GetDefaultEntry()["v"] = [1.23456789, 2.0]
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    assert _read("w.root")["v"] == [[1.234375, 2.0]]
+
+
+def test_a_field_subscripted_twice_names_one_class_so_a_dynamic_cast_finds_it() -> None:
+    """``ROOT::RField<float>`` is one class however often a macro names it, so a
+    ``dynamic_cast`` of a walked field against it is a test of the field's type,
+    not of which ``__class_getitem__`` happened first."""
+    from xrdroot.cppstd.objects import dynamic_cast
+
+    first, second = ROOT.RField["float"], ROOT.RField["float"]
+    assert first is second
+    vector = ROOT.RField["std::vector<float>"]("v")
+    assert dynamic_cast(first, vector[1]) is not None
+    assert dynamic_cast(ROOT.RField["double"], vector[1]) is None
 
 
 def test_a_set_and_a_map_field_are_written_from_the_items_they_hold() -> None:

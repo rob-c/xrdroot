@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...rntuple.writer import CXX, CollectionSpec, LowPrecisionSpec, RecordSpec
+from ...rntuple.writer import CXX, CollectionSpec, LowPrecisionSpec, RecordSpec, VectorSpec
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
 __all__ = ["FieldType", "RFieldPtr", "field_type"]
@@ -41,6 +41,7 @@ class FieldType:
         bits: int = 0,
         item: FieldType | None = None,
         precision: LowPrecisionSpec | None = None,
+        element: FieldType | None = None,
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
         #: For a float or a double told to be stored in fewer bits, how it is stored;
@@ -56,6 +57,10 @@ class FieldType:
         #: For a set or a map, the type of the item under it; ``None`` for every other
         #: kind of field. A map's item is the ``std::pair`` of its key and its value.
         self.item = item
+        #: For a ``std::vector``, the type of its items - a field of their own, which
+        #: ROOT reaches by walking the vector's field, and whose precision, when a walk
+        #: gives it one, is what the vector's items are stored in.
+        self.element = element
 
     @property
     def collection(self) -> bool:
@@ -80,6 +85,12 @@ class FieldType:
         if self.record:
             assert self.members is not None
             return RecordSpec(self.cxx, [(name, member.spec) for name, member in self.members])
+        return self._plain_spec()
+
+    def _plain_spec(self) -> Any:
+        """The declaration of a field that is neither low-precision nor a record."""
+        if self.vector and self.element is not None and self.element.precision is not None:
+            return VectorSpec(self.cxx, self.element.precision)
         if self.item is not None:
             return CollectionSpec(self.cxx, self.item.spec)
         if self.bits:
@@ -306,7 +317,7 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
         item = _number(text[text.index("<") + 1 : -1], str(cxx))
         if item is None:  # a vector of strings: a nested collection
             raise _refusal(str(cxx))
-        return FieldType(f"std::vector<{CXX[item.name]}>", item, True)
+        return _vector_type(item, seen)
     try:
         found = _number(text, str(cxx))
     except UnsupportedFeatureError:
@@ -314,6 +325,14 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
             raise
         return _record(text, seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
+
+
+def _vector_type(item: Any, seen: frozenset[str]) -> FieldType:
+    """A vector of the number type, with the items' own field type under it - a
+    field of their own, which a walk of the vector's field reaches, and whose
+    precision, when a walk gives it one, is what the items are stored in."""
+    of = CXX[item.name]
+    return FieldType(f"std::vector<{of}>", item, True, element=field_type(of, seen))
 
 
 def _collection(text: str) -> tuple[str, list[str]] | None:

@@ -65,6 +65,7 @@ __all__ = [
     "CollectionSpec",
     "LowPrecisionSpec",
     "RecordSpec",
+    "VectorSpec",
     "spec_of",
     "CLUSTER_BYTES",
     "PAGE_BYTES",
@@ -794,6 +795,24 @@ def _awkward_spec(name: str, values: Any) -> Any:
     return [spec_of(name, ak.flatten(values, axis=1))]
 
 
+class VectorSpec:
+    """A ``std::vector`` whose items are told to be stored another way.
+
+    ROOT walks a vector's field to reach its items - a field of their own, ``_0`` -
+    and tells that field a precision, as ``ntpl018`` truncates the items of a
+    class's vectors. The C++ name is the vector's own; the precision is the one
+    the items are stored in, which a plain vector - items kept as the type holds
+    them - has none of.
+    """
+
+    __slots__ = ("cxx", "precision")
+
+    def __init__(self, cxx: str, precision: LowPrecisionSpec) -> None:
+        self.cxx = str(cxx)
+        #: How the items are stored: fewer bits than the type holds.
+        self.precision = precision
+
+
 class CollectionSpec:
     """A field that is a set or a map: the C++ name it is written with, and its item's.
 
@@ -1009,6 +1028,8 @@ class WritableRNTuple:
             return self._collection(name, spec, parent)
         if isinstance(spec, LowPrecisionSpec):
             return self._precision(name, spec, parent)
+        if isinstance(spec, VectorSpec):
+            return self._rows(name, spec, parent)
         made = self._leaf(name, spec, parent)
         return made if made is not None else self._rows(name, spec, parent)
 
@@ -1039,17 +1060,27 @@ class WritableRNTuple:
         return leaf
 
     def _rows(self, name: str, spec: Any, parent: int | None) -> _Writer:
-        """A vector: an index column at every level of nesting, then a column of the leaves."""
-        found = _vector_spec(name, spec)
+        """A vector: an index column at every level of nesting, then a column of the leaves.
+
+        The leaves keep the precision a ``VectorSpec`` says - the items of a vector
+        whose field was told to store them another way, as ROOT stores the items of
+        a class's vectors when a macro has walked the field and told them so.
+        """
+        precision = spec.precision if isinstance(spec, VectorSpec) else None
+        found = _vector_spec(name, spec.cxx if isinstance(spec, VectorSpec) else spec)
         assert found is not None, "a vector was asked for by a declaration that is none"
         dtype, depth = found
+        if precision is not None:
+            dtype, kind = _low_precision(name, precision)
+        else:
+            kind = self._kind(dtype)
         writer = _Rows(name, dtype, depth)
         under = self._add(name, _vector(dtype, depth), COLLECTION, [self._index()], writer, parent)
         for level in range(depth - 1, 0, -1):
             under = self._add(
                 "_0", _vector(dtype, level), COLLECTION, [self._index()], writer, under
             )
-        self._add("_0", CXX[dtype.name], LEAF, [self._kind(dtype)], writer, under)
+        self._add("_0", CXX[dtype.name], LEAF, [kind], writer, under, precision=precision)
         return writer
 
     def _collection(self, name: str, spec: CollectionSpec, parent: int | None) -> _Writer:
