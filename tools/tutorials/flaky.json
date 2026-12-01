@@ -85,6 +85,8 @@
     "path": "roofit/roofit/rf401_importttreethx.py",
     "draw": "'RooDataSet::ds[x,y] = 65 entries' where the other run has 'RooDataSet::ds[y,x] = 65 entries'",
     "runs": 4
+   }
+  ],
   "io/ntuple/ntpl007_mtFill.C": [
    {
     "path": "io/ntuple/ntpl007_mtFill.C",
