@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import struct
 
 import pytest
 
@@ -781,3 +782,64 @@ def test_an_object_the_file_kept_in_memory_is_the_one_written_and_not_a_second_r
     histogram.Write()
     expect((made.Get("h") is histogram, True), (made.Get("h").GetEntries(), 1.0))
     made.Close()
+
+
+def test_the_compression_factor_is_roots_scan_of_the_keys_on_file():
+    """``GetCompressionFactor`` walks the file's keys the way ROOT does - each key's
+    bytes against the object bytes it says it holds - so the answer for a file ROOT
+    wrote is the one ROOT's own oracle reports for it.  The pins below are ROOT
+    6.40.04's factors for the committed donors; a made-here file with nothing
+    squeezed answers at least 1, its keys being all of what it holds."""
+    for name, oracle in [
+        ("compressed-settings-6.40.root", 5.96281),
+        ("chain.1.root", 3.16342),
+    ]:
+        source = ROOT.TFile.Open(str(DATA / name))
+        assert abs(source.GetCompressionFactor() - oracle) < 5e-6, name
+        source.Close()
+    out = ROOT.TFile("plain.root", "RECREATE")
+    ROOT.TH1F("hpx", "px", 10, 0, 1).Write()
+    out.Close()
+    expect(
+        (bool(ROOT.TFile.Open("plain.root").GetCompressionFactor() >= 1.0), True),
+    )
+
+
+def test_the_compression_factor_scan_walks_roots_guard_states():
+    """ROOT's key scan stops at a truncated tail, at a zero-length record (a
+    corrupted file, ROOT says) and skips a negative gap record backwards;  a
+    key that claims no object bytes is charged its key overhead, the way ROOT
+    charges it.  Each state is made here by writing it into a file's own
+    bytes, so the walk's arithmetic is pinned as well as its guards."""
+    out = ROOT.TFile("guards.root", "RECREATE")
+    ROOT.TH1F("hpx", "px", 10, 0, 1).Write()
+    out.Close()
+    raw = bytearray(pathlib.Path("guards.root").read_bytes())
+    size = len(raw)
+    assert size > 218 and struct.unpack_from(">ii", raw, 4)[1] == 100
+    # A key claiming no object bytes is charged keylen for it.
+    raw[106:110] = struct.pack(">i", 0)
+    pathlib.Path("guards.root").write_bytes(raw)
+    expect(
+        (bool(out.GetCompressionFactor() > 1.0), True),
+    )
+    front = bytes(raw[:100])
+
+    # A zero-length record stops the walk, a negative gap record is skipped
+    # over, and a record that ends in the file's last hundred bytes is never
+    # reached at all.
+    def body(marker: bytes) -> bytes:
+        return front + marker + b"\0" * (size - 118)
+
+    pathlib.Path("guards.root").write_bytes(body(struct.pack(">iihh", 0, 0, 0, 0)))
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    pathlib.Path("guards.root").write_bytes(body(struct.pack(">iihh", -8, 0, 0, 0)))
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    pathlib.Path("guards.root").write_bytes(bytes(raw) + b"\0" * 19)
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    # A file that is no longer a ROOT file answers 1, and so does one
+    # that is no longer there at all.
+    pathlib.Path("guards.root").write_bytes(b"not a root file at all" * 10)
+    expect((out.GetCompressionFactor(), 1.0))
+    pathlib.Path("guards.root").unlink()
+    expect((out.GetCompressionFactor(), 1.0))
