@@ -358,7 +358,7 @@ optional = ["pyvista", "plotly"]
 [tool.xrdroot.components.ownership.graphics]
 modules = ["xrdroot.canvas", "xrdroot.plot", "xrdroot.gui"]
 exact = ["xrdroot.geom.paint"]
-depends = ["core", "hist", "geom"]
+depends = ["core", "hist", "geom", "io"]  # io: the tree viewer's grid reads treeview
 hard = ["numpy"]
 optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "dash"]
 
