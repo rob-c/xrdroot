@@ -165,3 +165,66 @@ def test_a_counting_leaf_whose_values_will_not_flatten_keeps_a_maximum_of_nothin
     store = SimpleNamespace(slots={"n": leaf}, entries=5, basket_sizes={})
     made, live = autoflush_in_memory([counter, _counted_branch()], "t", store)
     assert made[0].streamed > 0 and live is None
+
+
+def _clones_fill(path: str, entries: int, basket_size: int) -> None:
+    """Fill a tree of three ``TLine`` objects an entry, as ROOT's own
+    ``clons.C`` probe fills one, and leave the session open: the print that
+    follows says what the fill holds, not what a write would lay down."""
+    import xrdroot.pyroot as R
+
+    R.TFile(path, "recreate")
+    tree = R.TTree("T", "test clonesarray")
+    array = R.TClonesArray("TLine")
+    tree.Branch("tcl", array, basket_size, 0)
+    array.BypassStreamer()
+    for entry in range(entries):
+        array.Clear()
+        for each in range(3):
+            line = array.ConstructedAt(each)
+            line.members.update(fX1=entry * 0.01, fY1=0.5, fX2=0.6, fY2=0.7)
+        tree.Fill()
+    return tree
+
+
+#: What ROOT 6.40's own run of that probe prints before the tree is written:
+#: the whole tree in one basket still open, so nothing on file yet.
+OBJECT_OPEN = """\
+*Br    0 :tcl       : TClonesArray                                           *
+*Entries :       20 : Total  Size=       4656 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=     256000 bytes  Compression=   1.00     *
+*............................................................................*
+"""
+
+
+def test_a_branch_of_objects_prints_roots_live_totals(capsys, tmp_path):
+    """A tree of whole objects prints the same totals as ROOT before it is written."""
+    tree = _clones_fill(str(tmp_path / "clones.root"), 20, 256000)
+    tree.Print()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2] == (
+        "*Entries :       20 : Total =            4985 bytes  File  Size =          0 *"
+    )
+    for branch in tree.GetListOfBranches():
+        branch.Print()
+    assert capsys.readouterr().out.splitlines()[:4] == OBJECT_OPEN.splitlines()
+
+
+def test_a_flushed_branch_of_objects_prints_its_flush_count(capsys, tmp_path):
+    """A branch of objects with a basket flushed prints the count and the open
+    basket's bytes, as ROOT's fill session holds it: the first flush also
+    shrinks the entry-offset table to four bytes an entry (620 for the 155
+    entries that basket held)."""
+    tree = _clones_fill(str(tmp_path / "clones.root"), 200, 32000)
+    tree.Print()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2] == (
+        "*Entries :      200 : Total =           41244 bytes  File  Size =       2292 *"
+    )
+    for branch in tree.GetListOfBranches():
+        branch.Print()
+    out = capsys.readouterr().out.splitlines()
+    assert out[1] == (
+        "*Entries :      200 : Total  Size=      40915 bytes  File Size  =       2292 *"
+    )
+    assert out[2].startswith("*Baskets :        1 :")

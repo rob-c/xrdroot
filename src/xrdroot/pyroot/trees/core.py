@@ -254,7 +254,7 @@ class _TreeCore(_TObjectLike):
                     self._layout_cache = circular(self._layout_cache, self._name, self._store)
                 elif not self._written and self._store.entries:
                     self._layout_cache, self._live = autoflush_in_memory(
-                        self._layout_cache, self._name, self._store
+                        self._layout_cache, self._name, self._store, stats
                     )
             else:
                 self._layout_cache = from_tree(_first_tree(self._source))

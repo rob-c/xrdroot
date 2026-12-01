@@ -19,7 +19,7 @@ would take on file.
 from __future__ import annotations
 
 import struct
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
 from ...wmeasure import MAP_OFFSET, Measuring, version
@@ -46,7 +46,7 @@ from ...wtree import (
     _table,
 )
 
-__all__ = ["LiveLeaf", "LiveBranch", "live_column", "live_record"]
+__all__ = ["LiveLeaf", "LiveBranch", "LiveObject", "live_column", "live_record"]
 
 #: The datime a key carries while its basket is still in memory: ROOT's own value,
 #: the same one in every probe across sessions, so it is reproduced rather than guessed.
@@ -57,8 +57,14 @@ LIVE_DATIME = 0x9C421000
 BASKET_KEY_VERSION = 1004
 
 #: What the header-only copy of the key, the one a basket's buffer begins with,
-#: says its own length is: ROOT's constant, the same at every name length probed.
+#: says its own length is: ROOT's constant for a branch of numbers, whatever
+#: the names; a branch of objects' copy says the file key's own length.
 INNER_KEYLEN = 29
+
+
+def _inner_keylen(name: str, tree: str, objects: bool) -> int:
+    """The length a basket's header-only key copy claims for itself."""
+    return 63 + len(name) + len(tree) if objects else INNER_KEYLEN
 
 #: The record versions ROOT 6.40 streams a basket and a leaf's two records at.
 BASKET_RECORD_VERSION, LEAF_VERSION, SUBLEAF_VERSION = 3, 2, 1
@@ -116,6 +122,36 @@ class LiveBranch(NamedTuple):
     entry_offset_len: int = OFFSET_LEN
 
 
+class LiveObject(NamedTuple):
+    """A branch of whole objects mid-fill, as its record's bytes go.
+
+    A ``TBranchObject`` is a plain branch's record with the held class's name
+    after the file name, and its leaf a ``TLeafObject`` titled by that class.
+    Its baskets hold one object stream per entry with an offset each, like a
+    counted branch's; the last basket stays open while the tree fills.
+    """
+
+    name: str
+    #: The class the branch holds, its record's last string: ``TClonesArray``.
+    classname: str
+    entries: int
+    tot_bytes: int
+    zip_bytes: int
+    #: How many baskets were flushed to the file while filling.
+    flushed: int
+    #: Where each flushed basket's entries start, and the bytes each took on file.
+    starts: tuple[int, ...]
+    sizes: tuple[int, ...]
+    #: The open basket: how many entries it holds, the bytes of their values, and
+    #: where each entry starts inside it.
+    open_entries: int
+    open_bytes: int
+    offsets: tuple[int, ...]
+    compress: int = 101
+    basket_size: int = 32000
+    entry_offset_len: int = OFFSET_LEN
+
+
 def _basket_key(buf: Measuring, keylen: int, objlen: int, name: str, tree: str) -> None:
     """A basket's key in memory: the file key's shape, every place-holding field zero.
 
@@ -135,44 +171,53 @@ def _basket_key(buf: Measuring, keylen: int, objlen: int, name: str, tree: str) 
     buf.string(tree)
 
 
-def _basket_fields(buf: Measuring, branch: LiveBranch, last: int) -> None:
-    """The ``TBasket`` record's own fields: its version, four counters and the flag.
+class _HeldBasket(NamedTuple):
+    """The open basket of any branch, in the terms its stream needs.
 
-    The flag says whether an offset table follows: eleven for a basket of entries
-    of differing lengths, twelve for one holding a single number each time.
+    ``counted`` says whether the offset table follows the basket's fields:
+    a counted leaf's branch and a branch of objects both carry one, a branch of
+    one plain number does not.
     """
-    buf.i16(BASKET_RECORD_VERSION)
-    buf.i32(branch.basket_size)
-    buf.i32(
-        branch.entry_offset_len if branch.leaf.counter else branch.leaf.size * branch.leaf.itemsize
-    )
-    buf.i32(branch.open_entries)
-    buf.i32(last)
-    buf.u8(11 if branch.leaf.counter else 12)
+
+    name: str
+    basket_size: int
+    entry_offset_len: int
+    counted: bool
+    nevsize: int
+    open_entries: int
+    open_bytes: int
+    offsets: tuple[int, ...]
+    values: bytes
+    inner_keylen: int = INNER_KEYLEN
 
 
-def _live_basket(buf: Measuring, branch: LiveBranch, tree: str) -> None:
+def _live_basket(buf: Measuring, held: _HeldBasket, tree: str) -> None:
     """The open basket, riding in the branch's list with its whole buffer inline.
 
     Its object tag names ``TBasket`` the first time and refers back after; its
     key is the file key's shape; and its buffer - ``fLast`` bytes - begins with
     the header-only copy of the key and then the values.
     """
-    keylen = 63 + len(branch.name) + len(tree)
+    keylen = 63 + len(held.name) + len(tree)
     at = buf.tag("TBasket")
-    _basket_key(buf, keylen, branch.basket_size - keylen, branch.name, tree)
-    _basket_fields(buf, branch, keylen + branch.open_bytes)
-    if branch.leaf.counter:
-        buf.i32(len(branch.offsets))
-        buf.raw(b"".join(_I32.pack(at) for at in branch.offsets))
-    _basket_key(buf, INNER_KEYLEN, 0, branch.name, tree)
+    _basket_key(buf, keylen, held.basket_size - keylen, held.name, tree)
     buf.i16(BASKET_RECORD_VERSION)
-    buf.i32(branch.basket_size)
-    buf.i32(branch.entry_offset_len if branch.leaf.counter else 0)
+    buf.i32(held.basket_size)
+    buf.i32(held.nevsize)
+    buf.i32(held.open_entries)
+    buf.i32(keylen + held.open_bytes)
+    buf.u8(11 if held.counted else 12)
+    if held.counted:
+        buf.i32(len(held.offsets))
+        buf.raw(b"".join(_I32.pack(at) for at in held.offsets))
+    _basket_key(buf, held.inner_keylen, 0, held.name, tree)
+    buf.i16(BASKET_RECORD_VERSION)
+    buf.i32(held.basket_size)
+    buf.i32(held.entry_offset_len if held.counted else 0)
     buf.i32(0)
     buf.i32(0)
     buf.u8(0)
-    buf.raw(branch.values)
+    buf.raw(held.values)
     buf.end(at)
 
 
@@ -188,6 +233,29 @@ def _leaf_limits(buf: Measuring, leaf: LiveLeaf) -> None:
     else:
         buf.i32(0)
         buf.i32(leaf.maximum)
+
+
+def _object_leaf(buf: Measuring, held: LiveObject) -> int:
+    """The branch's one ``TLeafObject``, titled by the class the branch holds.
+
+    Its record carries no limits - it holds objects, not numbers - and the one
+    byte before its outer end is the class's own, ROOT's streamer leaves it.
+    """
+    at = buf.tag("TLeafObject")
+    outer = buf.start(4)
+    inner = buf.start(LEAF_VERSION)
+    buf.named(held.name, held.classname)
+    buf.i32(1)
+    buf.i32(4)
+    buf.i32(0)
+    buf.u8(0)
+    buf.u8(0)
+    buf.u32(0)
+    buf.end(inner)
+    buf.u8(0)
+    buf.end(outer)
+    buf.end(at)
+    return at
 
 
 def _leaf_record(buf: Measuring, leaf: LiveLeaf, count: int) -> None:
@@ -260,6 +328,57 @@ def _leaves_list(
     return at
 
 
+def _branch_body(
+    buf: Measuring,
+    held: _HeldBasket,
+    fields: LiveBranch | LiveObject,
+    leaves: Callable[[], int],
+    tree: str,
+) -> int:
+    """The shared middle of a branch's live record, from its name to its file name.
+
+    ``leaves`` writes the branch's list of leaves; the two kinds of branch differ
+    only in what that holds, and in what follows the body.
+    """
+    title = fields.name if isinstance(fields, LiveObject) else fields.title
+    buf.named(fields.name, title, BITS | BRANCH_BITS)
+    fill = buf.start(ATTRIBUTE_VERSION)
+    buf.i16(0)
+    buf.i16(FILL_STYLE)
+    buf.end(fill)
+    width = max(MIN_BASKETS, fields.flushed + 1)
+    buf.i32(fields.compress)
+    buf.i32(fields.basket_size)
+    buf.i32(held.entry_offset_len if held.counted else 0)
+    buf.i32(fields.flushed)
+    buf.i64(fields.entries)
+    buf.features()
+    buf.i32(0)
+    buf.i32(width)
+    buf.i32(0)
+    buf.i64(fields.entries)
+    buf.i64(0)
+    buf.i64(fields.tot_bytes)
+    buf.i64(fields.zip_bytes)
+    empty = _objarray(buf, 0)
+    buf.end(empty)
+    leaves_at = leaves()
+    # The list holds one slot per basket ever made: a null for each flushed to
+    # the file and the open one after them - or, for a fill that ended exactly
+    # on a flush boundary, one more null, the slot the closed basket left.
+    baskets = _objarray(buf, fields.flushed + 1)
+    for _ in range(fields.flushed + (0 if held.open_entries else 1)):
+        buf.u32(0)
+    if held.open_entries:
+        _live_basket(buf, held, tree)
+    buf.end(baskets)
+    _table(buf, list(fields.sizes), width, "i")
+    _table(buf, list(fields.starts), width, "q")
+    _table(buf, [0] * fields.flushed, width, "q")
+    buf.string("")
+    return leaves_at
+
+
 def _live_branch(
     buf: Measuring,
     branch: LiveBranch,
@@ -277,49 +396,80 @@ def _live_branch(
     """
     at = buf.tag("TBranch")
     index = buf.start(version(buf, "TBranch", BRANCH_VERSION))
-    buf.named(branch.name, branch.title, BITS | BRANCH_BITS)
-    fill = buf.start(ATTRIBUTE_VERSION)
-    buf.i16(0)
-    buf.i16(FILL_STYLE)
-    buf.end(fill)
-    width = max(MIN_BASKETS, branch.flushed + 1)
-    buf.i32(branch.compress)
-    buf.i32(branch.basket_size)
-    buf.i32(branch.entry_offset_len if branch.leaf.counter else 0)
-    buf.i32(branch.flushed)
-    buf.i64(branch.entries)
-    buf.features()
-    buf.i32(0)
-    buf.i32(width)
-    buf.i32(0)
-    buf.i64(branch.entries)
-    buf.i64(0)
-    buf.i64(branch.tot_bytes)
-    buf.i64(branch.zip_bytes)
-    empty = _objarray(buf, 0)
-    buf.end(empty)
-    leaves_at = _leaves_list(buf, branch, count, column, counter)
-    # The list holds one slot per basket ever made: a null for each flushed to
-    # the file and the open one after them - or, for a fill that ended exactly
-    # on a flush boundary, one more null, the slot the closed basket left.
-    baskets = _objarray(buf, branch.flushed + 1)
-    for _ in range(branch.flushed + (0 if branch.open_entries else 1)):
-        buf.u32(0)
-    if branch.open_entries:
-        _live_basket(buf, branch, tree)
-    buf.end(baskets)
-    _table(buf, list(branch.sizes), width, "i")
-    _table(buf, list(branch.starts), width, "q")
-    _table(buf, [0] * branch.flushed, width, "q")
-    buf.string("")
+    held = _HeldBasket(
+        branch.name,
+        branch.basket_size,
+        branch.entry_offset_len,
+        bool(branch.leaf.counter),
+        branch.entry_offset_len if branch.leaf.counter else branch.leaf.size * branch.leaf.itemsize,
+        branch.open_entries,
+        branch.open_bytes,
+        branch.offsets,
+        branch.values,
+    )
+    leaves_at = _branch_body(
+        buf, held, branch, lambda: _leaves_list(buf, branch, count, column, counter), tree
+    )
     buf.end(index)
     buf.end(at)
     return leaves_at
 
 
-def live_column(
-    branch: LiveBranch, tree: str, counters: dict[str, LiveLeaf] | None = None
-) -> int:
+def _object_record(buf: Measuring, held: LiveObject, tree: str) -> int:
+    """The plain branch's record inside a ``TBranchObject``, which is all its size is.
+
+    ``TBranch::GetTotalSize`` streams a branch as a plain ``TBranch`` however it
+    was made - the wrapper and the class it holds are left out - so the column
+    a branch of objects prints is this record alone.
+    """
+    index = buf.start(version(buf, "TBranch", BRANCH_VERSION))
+    basket = _HeldBasket(
+        held.name,
+        held.basket_size,
+        held.entry_offset_len,
+        True,
+        held.entry_offset_len,
+        held.open_entries,
+        held.open_bytes,
+        held.offsets,
+        b"\x00" * held.open_bytes,
+        _inner_keylen(held.name, tree, True),
+    )
+    place = _branch_body(
+        buf, basket, held, lambda: _object_leaves(buf, held), tree
+    )
+    buf.end(index)
+    return place
+
+
+def _live_object_branch(buf: Measuring, held: LiveObject, tree: str) -> int:
+    """A branch of whole objects' record: a branch's body in its own two records.
+
+    A ``TBranchObject`` wraps the plain branch's record in one more of its own,
+    and the class it holds is the last string: after the file name, before the
+    inner record's end, as its reader reads it.
+    """
+    at = buf.tag("TBranchObject")
+    outer = buf.start(1)
+    place = _object_record(buf, held, tree)
+    buf.string(held.classname)
+    buf.end(outer)
+    buf.end(at)
+    return place
+
+
+def _object_leaves(buf: Measuring, held: LiveObject) -> int:
+    """The object branch's list of leaves: its one ``TLeafObject``."""
+    leaves = _objarray(buf, 1)
+    at = _object_leaf(buf, held)
+    buf.end(leaves)
+    return at
+
+
+Held = LiveBranch | LiveObject
+
+
+def live_column(branch: Held, tree: str, counters: dict[str, LiveLeaf] | None = None) -> int:
     """What ``TBranch::GetTotalSize`` says beyond the baskets: the branch alone.
 
     ROOT streams the branch into a fresh buffer where no class has been named
@@ -328,13 +478,18 @@ def live_column(
     a counter leaf's name to the leaf itself, which lives in another branch.
     """
     buf = Measuring(held=True)
+    if isinstance(branch, LiveObject):
+        at = buf.tag("TBranch")
+        _object_record(buf, branch, tree)
+        buf.end(at)
+        return len(buf.data) - 16
     leaf = (counters or {}).get(branch.leaf.counter or "")
     _live_branch(buf, branch, tree, 0, column=True, counter=leaf)
     return len(buf.data) - 16
 
 
 def _record_bytes(
-    name: str, title: str, branches: Sequence[LiveBranch], tree: str, origin: int = 0
+    name: str, title: str, branches: Sequence[Held], tree: str, origin: int = 0
 ) -> bytes:
     """The tree's whole record streamed, so it can be measured - or matched byte for byte.
 
@@ -368,13 +523,18 @@ def _record_bytes(
     buf.features()
     tops = _objarray(buf, len(branches), BITS | OWNER_BIT)
     for branch in branches:
+        if isinstance(branch, LiveObject):
+            place = _live_object_branch(buf, branch, tree)
+            places[branch.name] = buf.origin + place + MAP_OFFSET
+            continue
         count = places.get(branch.leaf.counter or "", 0)
         place = _live_branch(buf, branch, tree, count)
         places[branch.leaf.name] = buf.origin + place + MAP_OFFSET
     buf.end(tops)
     leaves = _objarray(buf, len(branches))
     for branch in branches:
-        buf.u32(places.get(branch.leaf.name, 0))
+        name = branch.name if isinstance(branch, LiveObject) else branch.leaf.name
+        buf.u32(places.get(name, 0))
     buf.end(leaves)
     buf.u32(0)
     buf.i32(0)
@@ -387,7 +547,7 @@ def _record_bytes(
     return bytes(buf.data)
 
 
-def live_record(name: str, title: str, branches: Sequence[LiveBranch], tree: str) -> int | None:
+def live_record(name: str, title: str, branches: Sequence[Held], tree: str) -> int | None:
     """The whole tree's record while it is being filled, or ``None`` if no branch can be.
 
     Every branch rides in the tree's list, every leaf in the tree's, and a leaf

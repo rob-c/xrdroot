@@ -24,12 +24,14 @@ would write.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 
+from ...tree import Basket
 from .layout import BranchInfo
-from .live import LiveBranch, LiveLeaf, live_column
+from .live import LiveBranch, LiveLeaf, LiveObject, live_column
 from .sizes import Streamed, streamed
 from .store import COUNTED, FIXED, SCALAR, Store
 
@@ -123,8 +125,8 @@ BASKET_ON_FILE_COUNTED = 8
 
 
 def autoflush_in_memory(
-    branches: Sequence[BranchInfo], tree: str, store: Any
-) -> tuple[list[BranchInfo], list[LiveBranch] | None]:
+    branches: Sequence[BranchInfo], tree: str, store: Any, stats: Any = None
+) -> tuple[list[BranchInfo], list[Any] | None]:
     """The branches as the fill session holds them, and their live descriptions.
 
     ROOT writes a branch's baskets to the open file while it fills, whenever a
@@ -134,7 +136,9 @@ def autoflush_in_memory(
     with the open basket riding in it.  The descriptions this hands back are
     the same branches as :mod:`.live` streams them, one per branch when every
     branch has one - the tree's own record is streamed from those - and
-    ``None`` the moment a branch is beyond the model.
+    ``None`` the moment a branch is beyond the model.  ``stats`` is the tree as
+    written to memory and read back, whose records hold what a branch of
+    objects' baskets took - ROOT's own layout, which this writer makes.
     """
     counting = {
         branch.leaves[0].counter
@@ -142,7 +146,9 @@ def autoflush_in_memory(
         if _countable(branch) and branch.leaves[0].counter
     }
     described = [
-        _described(branch, tree, store, branch.leaves[0].name in counting)
+        _described_object(branch, stats)
+        if _whole_objects(branch)
+        else _described(branch, tree, store, branch.leaves[0].name in counting)
         if _countable(branch)
         else None
         for branch in branches
@@ -151,10 +157,10 @@ def autoflush_in_memory(
 
 
 def _remade(
-    described: Sequence[tuple[Any, LiveBranch] | None],
+    described: Sequence[tuple[Any, Any] | None],
     branches: Sequence[BranchInfo],
     tree: str,
-) -> tuple[list[BranchInfo], list[LiveBranch] | None]:
+) -> tuple[list[BranchInfo], list[Any] | None]:
     """The branches with their live columns, and the descriptions the tree can stream.
 
     Every branch that was described gets the column :func:`live_column` measures
@@ -162,15 +168,25 @@ def _remade(
     because the tree's record is one stream that either holds them all or none.
     """
     lives = [pair[1] for pair in described if pair is not None]
-    leafs = {live.leaf.name: live.leaf for live in lives}
     made = [
-        pair[0]._replace(streamed=live_column(pair[1], tree, leafs))
+        pair[0]._replace(streamed=live_column(pair[1], tree, _counters(lives)))
         if pair is not None
         else branch
         for pair, branch in zip(described, branches, strict=True)
     ]
     every = lives if lives and len(lives) == len(branches) else None
     return made, every
+
+
+def _counters(lives: Sequence[Any]) -> dict[str, LiveLeaf]:
+    """The counting leaves among the descriptions, for the columns that count by one.
+
+    A branch of whole objects has no leaf that another branch counts by, so
+    its description is passed over here.
+    """
+    return {
+        live.leaf.name: live.leaf for live in lives if isinstance(live, LiveBranch)
+    }
 
 
 def _countable(branch: Any) -> bool:
@@ -180,6 +196,95 @@ def _countable(branch: Any) -> bool:
         and not branch.leaves[0].text
         and not branch.leaves[0].vector
     )
+
+
+def _whole_objects(branch: Any) -> bool:
+    """Whether the branch is one of whole objects, unsplit, as a clones array is."""
+    return (
+        not branch.children
+        and len(branch.leaves) == 1
+        and branch.leaves[0].classname == "TLeafObject"
+    )
+
+
+def _described_object(branch: Any, stats: Any) -> tuple[Any, LiveObject] | None:
+    """A branch of whole objects as the fill session holds it, from what it wrote.
+
+    The tree as written to memory holds the branch's baskets in ROOT's own
+    layout - this writer makes the same boundaries ROOT's fill would - so the
+    record it read back says what flushing cost and what the last basket, still
+    open in the session, holds: everything but its object and key are the live
+    totals, and its entries' offsets are the open basket's own.
+    """
+    if stats is None:
+        return None
+    held = stats.branches.get(branch.name)
+    if held is None:
+        return None
+    record = held.record
+    if not record.basket_seek:
+        return None
+    source = held._source
+    raw = source.read(record.basket_seek[-1], record.basket_bytes[-1])
+    basket = Basket.parsed(raw, True)
+    last = _basket_key_sizes(source, record.basket_seek[-1])
+    if last is None:
+        return None
+    flushed = len(record.basket_seek) - 1
+    live = LiveObject(
+        branch.name,
+        branch.leaves[0].title,
+        record.entries,
+        record.tot_bytes - (last[0] + last[1]),
+        record.zip_bytes - record.basket_bytes[-1],
+        flushed,
+        tuple(record.basket_entry[: flushed + 1]),
+        tuple(record.basket_bytes[:flushed]),
+        basket.nevbuf,
+        basket.last - basket.keylen,
+        tuple(basket.offsets[: basket.nevbuf]),
+        record.compress,
+        record.basket_size,
+        _offset_len(record.basket_entry, flushed),
+    )
+    made = branch._replace(
+        tot_bytes=live.tot_bytes,
+        zip_bytes=live.zip_bytes,
+        baskets=flushed,
+        streamed=0,
+    )
+    return made, live
+
+
+def _offset_len(entries: Sequence[int], flushed: int) -> int:
+    """The entry-offset table's size, as ROOT's fill keeps re-assigning it.
+
+    A branch of objects starts with a table of 1000 bytes, and every basket it
+    flushes sets the table's size from its own entry count: shrunk to four
+    bytes an entry when the basket held fewer than the table had room for, or
+    doubled when it overran it - ``TBranch::WriteBasketImpl``'s two clauses.
+    """
+    length = 1000
+    starts = list(entries[: flushed + 1])
+    for low, high in pairwise(starts):
+        count = high - low
+        if length > 10 and 4 * count < length:
+            length = 4 * count if count >= 3 else 10
+        elif count > length:
+            length = 2 * count
+    return length
+
+
+def _basket_key_sizes(source: Any, seek: int) -> tuple[int, int] | None:
+    """The object and key sizes of the basket record at ``seek``, from its key."""
+    from ...buffer import Buffer
+    from ...file import Key
+
+    try:
+        key = Key(Buffer(source.read(seek, 128)))
+    except Exception:
+        return None
+    return int(key.objlen), int(key.keylen)
 
 
 def _described(
