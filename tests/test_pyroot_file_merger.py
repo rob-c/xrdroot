@@ -100,3 +100,51 @@ def test_an_object_without_a_name_is_added_as_it_is(two_files):
     merger.OutputFile("merged.root")
     assert merger.AddFile(Opened()) is True
     assert "1 input(s)" in repr(merger)
+
+
+def test_a_merge_takes_only_the_listed_names_and_a_listed_directory_whole(
+    tmp_path, monkeypatch
+):
+    """``kOnlyListed``: ``hprof`` and the folder it names, nothing else - as mergeSelective
+    makes its ``exclusive.root``; ``ClearObjectNames`` forgets the list."""
+    monkeypatch.chdir(tmp_path)
+    for index in range(2):
+        with ROOT.TFile(f"tomerge{index}.root", "RECREATE") as written:
+            ROOT.TH1F("hpx", "x", 10, 0.0, 1.0).Write()
+            ROOT.TProfile("hprof", "p", 10, 0.0, 1.0).Write()
+            folder = written.mkdir("folder")
+            folder.cd()
+            ROOT.TH1F("hpx1", "x1", 10, 0.0, 1.0).Write()
+    merger = ROOT.TFileMerger(False)
+    merger.OutputFile("exclusive.root")
+    merger.AddObjectNames("hprof folder")
+    for index in range(2):
+        merger.AddFile(f"tomerge{index}.root")
+    mode = ROOT.TFileMerger.kAll | ROOT.TFileMerger.kIncremental | ROOT.TFileMerger.kOnlyListed
+    assert merger.PartialMerge(mode) is True
+    assert merger.ClearObjectNames() is None
+    merged = xrdroot.open_root("exclusive.root")
+    assert sorted(merged.keys()) == ["folder", "hprof"]
+    assert sorted(merged["folder"].keys()) == ["hpx1"]
+
+
+def test_a_merge_skips_the_listed_names_and_a_listed_directory_whole(tmp_path, monkeypatch):
+    """``kSkipListed``: everything but ``hprof`` and the folder, as mergeSelective's
+    ``skipped.root`` has it - the trees and the other histograms still in."""
+    monkeypatch.chdir(tmp_path)
+    for index in range(2):
+        with ROOT.TFile(f"tomerge{index}.root", "RECREATE") as written:
+            ROOT.TH1F("hpx", "x", 10, 0.0, 1.0).Write()
+            ROOT.TProfile("hprof", "p", 10, 0.0, 1.0).Write()
+            folder = written.mkdir("folder")
+            folder.cd()
+            ROOT.TH1F("hpx1", "x1", 10, 0.0, 1.0).Write()
+    merger = ROOT.TFileMerger(False)
+    merger.OutputFile("skipped.root")
+    merger.AddObjectNames("hprof")
+    merger.AddObjectNames("folder")
+    for index in range(2):
+        merger.AddFile(f"tomerge{index}.root")
+    mode = ROOT.TFileMerger.kAll | ROOT.TFileMerger.kIncremental | ROOT.TFileMerger.kSkipListed
+    assert merger.PartialMerge(mode) is True
+    assert sorted(xrdroot.open_root("skipped.root").keys()) == ["hpx"]

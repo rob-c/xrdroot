@@ -39,20 +39,27 @@ class TFileMergerOutput:
 class TFileMerger:
     """``TFileMerger``: inputs merged into one output file, as ``hadd`` merges them.
 
-    The flags are ROOT's own and combine with ``|``: ``kAll`` merges everything,
-    ``kIncremental`` merges into an output already there, ``kNoTrees`` leaves
-    the trees out, and ``kFastMethod`` asks for the fast tree merge, which is the
-    only one this library has - so setting it changes nothing.
+    The flags are ROOT's own ``EPartialMergeType`` bits and combine with ``|``:
+    ``kAll`` merges everything, ``kIncremental`` merges into an output already
+    there, and ``kOnlyListed``/``kSkipListed`` take or leave the names a run of
+    ``AddObjectNames`` listed - a listed directory going whole. ``kNoTrees`` is
+    this library's own bit (ROOT's enum leaves ``BIT(0)`` unused), and the
+    fast tree merge is the only one this library has - so asking for it changes
+    nothing. ``kResetable``/``kNonResetable`` make no difference: everything
+    mergeable is merged either way, as ``kAll`` says.
     """
 
-    kNoTrees = 1
-    kFastMethod = 2
-    kCachedRead = 4
-    kCachedWrite = 8
-    kIncremental = 16
-    kAll = -1
-    kMessages = 32
-    kVerbose = 64
+    kRegular = 0
+    kNoTrees = 1  # this library's own: BIT(0) is the one ROOT's enum leaves unused
+    kIncremental = 2
+    kResetable = 4
+    kNonResetable = 8
+    kDelayWrite = 16
+    kAll = 12  # kResetable | kNonResetable, as ROOT's enum spells it
+    kAllIncremental = 14
+    kOnlyListed = 32
+    kSkipListed = 64
+    kKeepCompression = 128
 
     def __init__(self, is_local: bool = True, histo_one_go: bool = True) -> None:
         """ROOT's two flags: local copies of remote inputs, and histograms merged in one go.
@@ -64,6 +71,7 @@ class TFileMerger:
         self._is_local = bool(is_local)
         self._histo_one_go = bool(histo_one_go)
         self._inputs: list[str] = []
+        self._names: list[str] = []
         self._output: str | None = None
         self._fast = True
         self._options = TFileMerger.kAll
@@ -88,6 +96,16 @@ class TFileMerger:
     def AddFileImpl(self, source: Any) -> bool:
         """``AddFileImpl``: what a Python-side caller adds, as ``AddFile`` takes it."""
         return self.AddFile(source)
+
+    def AddObjectNames(self, names: Any) -> None:
+        """``AddObjectNames``: names to merge only, or to skip - blank-separated in one
+        string, or one call at a time, as the tutorial does both. A directory's name
+        takes its whole content, which the merge's ``only``/``skip`` lists give."""
+        self._names.extend(str(names).split())
+
+    def ClearObjectNames(self) -> None:
+        """``ClearObjectNames``: forget the list, as ROOT's merger forgets it."""
+        self._names.clear()
 
     def SetFastMethod(self, fast: bool = True) -> None:
         """``SetFastMethod``: this library merges trees the fast way only, so the flag is kept."""
@@ -124,8 +142,11 @@ class TFileMerger:
         if self._output is None or not self._inputs:
             return False
         flags = int(mode)
-        trees = not (flags > 0 and flags & TFileMerger.kNoTrees)
-        _merge(self._output, list(self._inputs), append=True, trees=trees)
+        trees = not flags & TFileMerger.kNoTrees
+        only = self._names if flags & TFileMerger.kOnlyListed else None
+        skip = self._names if flags & TFileMerger.kSkipListed else None
+        _merge(self._output, list(self._inputs), append=True, trees=trees,
+               only_keys=only, skip_keys=skip)
         return True
 
     def Merge(self) -> bool:
