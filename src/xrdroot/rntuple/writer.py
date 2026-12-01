@@ -36,15 +36,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ..compression import compress
-from ..library import _module
-from ..tree import Jagged
-from ..winfo import INFOS
-from .checksum import checksum
-from .columns import ENCODINGS, Encoding, element_bytes, encode
-from .envelope import FOOTER, HEADER, PAGE_LIST, Anchor, Builder, Link, envelope
-from .fields import FUNDAMENTALS
-from .schema import (
+from pyntuple.checksum import checksum
+from pyntuple.columns import ENCODINGS, Encoding, element_bytes, encode
+from pyntuple.convert import _module
+from pyntuple.envelope import FOOTER, HEADER, PAGE_LIST, Anchor, Builder, Link, envelope
+from pyntuple.fields import FUNDAMENTALS
+from pyntuple.schema import (
     COLLECTION,
     LEAF,
     RANGED,
@@ -55,6 +52,10 @@ from .schema import (
     Schema,
     write_description,
 )
+
+from ..compression import compress
+from ..tree import Jagged
+from ..winfo import INFOS
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from ..writer import WritableDirectory

@@ -15,9 +15,11 @@ import struct
 
 import pytest
 
+from pyntuple import compress as reader
+from pyntuple.compress import _lz4
 from xrdroot import FormatError
 from xrdroot import compression as codec
-from xrdroot.compression import _checksum, _lz4, _lz4_pack, _xxh64, compress, decompress
+from xrdroot.compression import _checksum, _lz4_pack, _xxh64, compress, decompress
 
 pytest.importorskip("lz4.block")
 xxhash = pytest.importorskip("xxhash")
@@ -43,10 +45,10 @@ SHAPES = [
 
 @pytest.fixture
 def pure(monkeypatch):
-    """The module with its accelerators taken away, as if the extra were absent."""
-    monkeypatch.setattr(codec, "_lz4_fast", None)
+    """The reading module with its accelerators taken away, as if the extra were absent."""
+    monkeypatch.setattr(reader, "_lz4_fast", None)
     monkeypatch.setattr(codec, "_lz4_fast_pack", None)
-    monkeypatch.setattr(codec, "_xxh64_fast", None)
+    monkeypatch.setattr(reader, "_xxh64_fast", None)
 
 
 def framed(body: bytes, size: int, checksum: int | None = None) -> bytes:
@@ -76,7 +78,7 @@ def test_the_c_decoder_gives_the_same_bytes_as_the_python_one_for_either_encoder
     for data in SHAPES:
         for body in (_lz4_pack(data), lz4.block.compress(data, store_size=False)):
             assert _lz4(body, len(data)) == data
-            assert codec._unpack_lz4(framed(body, len(data))[9:], len(data)) == data
+            assert reader._unpack_lz4(framed(body, len(data))[9:], len(data)) == data
 
 
 @pytest.mark.parametrize("level", [1, 9])

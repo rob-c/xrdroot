@@ -9,6 +9,7 @@ the mouse moves.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -22,9 +23,28 @@ from PySide6.QtWidgets import QApplication
 
 import xrdroot.pyroot as ROOT
 from geomsupport import DATA, geometry_session  # noqa: F401
+from xrdroot.gui.browser import qt
 from xrdroot.gui.browser.canvastab import CanvasTab
 from xrdroot.gui.browser.qt import application
 from xrdroot.pyroot.graphics.browserframes import CanvasFrame
+
+
+@pytest.fixture(autouse=True)
+def tidied() -> Iterator[None]:
+    """Each test leaves nothing for the next: no window, browser, canvas or file open, and
+    the default canvas name ROOT's again - a browser makes it ``Canvas_1``, as ROOT's does."""
+    yield
+    for open_window in list(qt.OPEN):
+        open_window.CloseWindow()
+    for listed in list(ROOT.gROOT.GetListOfBrowsers()):
+        ROOT.gROOT.GetListOfBrowsers().Remove(listed)
+    for canvas in list(ROOT.gROOT.GetListOfCanvases()):
+        canvas.Close()
+    for left_open in list(ROOT.gROOT.GetListOfFiles()):
+        left_open.Close()
+    ROOT.gROOT.SetDefCanvasName()
+    ROOT.gROOT.SetBatch(True)
+    ROOT.gROOT.cd()
 
 
 def _mouse(widget: Any, kind: Any, x: int, y: int, button: Any, held: Any) -> None:

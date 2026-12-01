@@ -42,6 +42,24 @@ if web_engine() is None:
 PLACED = DATA / "geom-placed-6.40.root"
 
 
+@pytest.fixture(autouse=True)
+def tidied() -> Iterator[None]:
+    """Each test leaves nothing for the next: no window, browser, canvas or file open, and
+    the default canvas name ROOT's again - a browser makes it ``Canvas_1``, as ROOT's does."""
+    yield
+    for open_window in list(qt.OPEN):
+        open_window.CloseWindow()
+    for listed in list(ROOT.gROOT.GetListOfBrowsers()):
+        ROOT.gROOT.GetListOfBrowsers().Remove(listed)
+    for canvas in list(ROOT.gROOT.GetListOfCanvases()):
+        canvas.Close()
+    for left_open in list(ROOT.gROOT.GetListOfFiles()):
+        left_open.Close()
+    ROOT.gROOT.SetDefCanvasName()
+    ROOT.gROOT.SetBatch(True)
+    ROOT.gROOT.cd()
+
+
 def pump(times: int = 5) -> None:
     for _ in range(times):
         qt.process_events()

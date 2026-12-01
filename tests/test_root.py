@@ -461,7 +461,9 @@ def test_lzma_and_zstd_blocks_are_undone_too(monkeypatch):
 
     body = b"x" * 40
     assert decompress(block(b"XZ", lzma.compress(body), 40), 40) == body
-    monkeypatch.setattr("xrdroot.compression._zstd", lambda blk, size: blk * size)
+    import pyntuple.compress as reader
+
+    monkeypatch.setattr(reader, "_zstd", lambda blk, size: blk * size)
     assert decompress(block(b"ZS", b"ab", 2), 4) == b"abab"
 
 
