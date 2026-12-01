@@ -23,14 +23,19 @@ CURVED = [(0.0, 2.0), (1.0, 1.35), (2.0, 0.92), (3.0, 0.62), (4.0, 0.42)]
 GAUSS = [(-2.0, 0.1), (-1.0, 0.6), (0.0, 2.0), (1.0, 0.6), (2.0, 0.1)]
 
 #: ROOT's answers: parameters, its (scaled) errors, and the chi-square it stopped at.
+#: The curved and gauss pins are ROOT 6.40's own MnMigrad answers for the very Python
+#: functions below - measured by tracing each FCN call through a ``TracedFCN`` adapter
+#: into the oracle's own ``MnMigrad`` (strategy 1, the tolerance the test asks for), so
+#: the pin is the binary's arithmetic applied to this FCN's values, not a re-telling
+#: of a fit made against a differently-rounded function.
 ORACLE = {
     "line": ((1.039999999999529, 1.9900000000001203),
              (0.14628738778283193, 0.059721575976061675), 0.10699999999999996, 3),
-    "curved": ((1.9989436391237645, 0.3898875633970804),
-               (0.002719558402832369, 0.0010795891980737674), 2.617338413368245e-05, 3),
-    "gauss": ((1.9956882206376536, 4.345317389212978e-12, 0.649228182793504),
-              (0.08355994794934897, 0.040642755125258744, 0.02939633726030201),
-              0.013856930293865123, 2),
+    "curved": ((1.998942656859688, 0.389887164759627),
+               (0.9205099054086608, 0.3654166660621343), 2.6173385598499177e-05, 3),
+    "gauss": ((1.9956878684098966, 0.0, 0.6492282178308145),
+              (1.0039337893230984, 0.4882751369071176, 0.35318336515156473),
+              0.013856930293990512, 2),
 }
 
 

@@ -18,6 +18,14 @@ from typing import Any
 
 import numpy as np
 
+from .fma import fma
+
+#: ``std::numeric_limits<double>::epsilon()``: the double's own last place at one.
+#: The truncated literal ``2.22e-16`` is two parts in 1e5 away from it, and every
+#: threshold Minuit2 compares against - ``Eps``, ``Eps2``, the step floor - moves
+#: by that much with it.
+_DBL_EPS = 2.220446049250313e-16
+
 
 def seed_metric(errors: list[float], up: float = 1.0) -> list[list[float]]:
     """``MnSeedGenerator``'s starting metric: ``2 * up * step**2`` on the diagonal, nothing off it.
@@ -75,24 +83,45 @@ def davidon(metric: list[list[float]], moved: list[float],
     return _as_lists(corrected)
 
 
+def _shifted_fit(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float,
+                 d12x13: float, d12x23: float, d13x23: float
+                 ) -> tuple[float, float, float]:  # fmt: skip
+    """The parabola's three coefficients in the frame the centroid shifted to.
+
+    Only the fused sites are here - ``c``'s quadratic and linear terms; the ``a`` and
+    ``b`` lines are plain divisions and products in the order the factory writes them.
+    """
+    a = y1 / d12x13 - y2 / d12x23 + y3 / d13x23
+    b = -y1 * (x2 + x3) / d12x13 + y2 * (x1 + x3) / d12x23 - y3 * (x1 + x2) / d13x23
+    c = fma(-(x1 * a), x1, y1)
+    return a, b, fma(-b, x1, c)
+
+
 def three_point_parabola(first: tuple[float, float], second: tuple[float, float],
                         third: tuple[float, float]) -> tuple[float, float, float]:  # fmt: skip
     """The parabola through three points, as ``(a, b, c)`` of ``a x**2 + b x + c``.
 
     ``MnParabolaFactory`` builds this from the line search's three tried points, and its
-    minimum ``-b/(2a)`` is the next step the search takes.
+    minimum ``-b/(2a)`` is the next step the search takes.  The factory does not fit in
+    the coordinates it is handed: it shifts them by their centroid first, fits there, and
+    folds the shift back into ``b`` and ``c`` afterwards - algebraically the same parabola,
+    but not the same roundings, and on a kinked likelihood the vertex moves by a part in
+    ``1e13`` between the two.  The five fused multiply-adds are the compiled library's
+    own (``c``'s quadratic and linear terms, the ``xm*a - b`` the shift adds to ``c``,
+    the ``xm *`` that carries it in, and ``b``'s ``-2*xm*a``), so this is the parabola
+    the oracle's own binary builds, bit for bit.
     """
-    (x0, y0), (x1, y1), (x2, y2) = first, second, third
-    d1, d2 = y1 - y0, y2 - y0
-    x01, x02, x12 = x1 - x0, x2 - x0, x2 - x1
-    a = (d2 * x01 - d1 * x02) / (x01 * x02 * x12)
-    b = (d1 - a * (x1 * x1 - x0 * x0)) / x01
-    c = y0 - a * x0 * x0 - b * x0
-    return a, b, c
+    (x1, y1), (x2, y2), (x3, y3) = first, second, third
+    dx12, dx13, dx23 = x1 - x2, x1 - x3, x2 - x3
+    xm = (x1 + x2 + x3) / 3.0
+    a, b, c = _shifted_fit(x1 - xm, y1, x2 - xm, y2, x3 - xm, y3,
+                           dx12 * dx13, dx12 * dx23, dx13 * dx23)
+    c = fma(xm, fma(xm, a, -b), c)
+    return a, fma(-2.0 * xm, a, b), c
 
 
 def line_search(value_at: Any, start: list[float], step: list[float], gdel: float,
-                eps: float = 2.22e-16, f0: float | None = None) -> tuple[float, float]:  # fmt: skip
+                eps: float = _DBL_EPS, f0: float | None = None) -> tuple[float, float]:  # fmt: skip
     """``MnLineSearch::operator()``: the step multiplier along ``step`` and the function there.
 
     Ported line for line from ROOT 6.40's ``MnLineSearch.cxx``, constants and all: the first
@@ -108,7 +137,7 @@ def line_search(value_at: Any, start: list[float], step: list[float], gdel: floa
     f1 = value_at(_along(start, step, 1.0))
     fvmin, xvmin = (f1, 1.0) if f1 < at_start else (at_start, 0.0)
     two = _TwoPoint(value_at, start, step, at_start, f1, gdel, _floor_of(start, step, eps),
-                    fvmin, xvmin)  # fmt: skip
+                    fvmin, xvmin, eps)  # fmt: skip
     two.run()
     if two.exhausted() or two.settled:
         return two.where()
@@ -116,7 +145,14 @@ def line_search(value_at: Any, start: list[float], step: list[float], gdel: floa
 
 
 def _along(start: list[float], step: list[float], slam: float) -> list[float]:
-    """The point ``slam`` step-lengths along the direction from ``start``."""
+    """The point ``slam`` step-lengths along the direction from ``start``.
+
+    The expression ``st.Vec() + slam * step`` evaluates as an arm-by-arm sum: the step
+    vector is scaled first - one plain product per coordinate - and the state vector is
+    then added with a unit coefficient, an exact add.  A fused multiply-add would round
+    once where this rounds twice, and the two differ at the last place often enough for
+    a kinked likelihood to notice.
+    """
     return [at + slam * move for at, move in zip(start, step, strict=True)]
 
 
@@ -155,9 +191,11 @@ class _TwoPoint:
     OVERALL = 1000.0
 
     def __init__(self, value_at: Any, start: list[float], step: list[float], f0: float,
-                 f1: float, gdel: float, floor: float, fvmin: float, xvmin: float) -> None:
+                 f1: float, gdel: float, floor: float, fvmin: float, xvmin: float,
+                 eps: float) -> None:  # fmt: skip
         self._value_at, self._start, self._step = value_at, start, step
         self._f0, self._gdel, self._floor = f0, gdel, floor
+        self._eps = eps
         self._fvmin, self._xvmin = fvmin, xvmin
         self._toler8 = self.TOLER
         self._slamax = self.SLAMBG
@@ -179,7 +217,7 @@ class _TwoPoint:
         return self._niter >= self.MAXITER
 
     def run(self) -> None:
-        for _ in range(self.MAXITER):
+        while self._niter < self.MAXITER:
             self._slam = self._proposal()
             if self._settled():
                 self.settled = True
@@ -192,12 +230,19 @@ class _TwoPoint:
                 return
 
     def _proposal(self) -> float:
-        """The next multiplier: the parabola through the start, its slope and the last point."""
+        """The next multiplier: the parabola through the start, its slope and the last point.
+
+        The subtraction of the slope's share is one fused multiply-add, as the compiled
+        ``MnLineSearch`` contracts it, and a proposal that points uphill becomes the
+        bracket's own ceiling - the narrowed ``slamax``, not the constant it started
+        as.
+        """
         slam = self._slam
-        denom = 2.0 * (self._flast - self._f0 - self._gdel * slam) / (slam * slam)
+        denom = 2.0 * fma(-self._gdel, slam, self._flast - self._f0) / (slam * slam)
         slam = -self._gdel / denom if denom != 0.0 else 1.0
-        slam = self.SLAMBG if slam < 0.0 else slam
-        return min(max(slam, self._toler8), self._slamax)
+        slam = self._slamax if slam < 0.0 else slam
+        slam = min(slam, self._slamax)
+        return max(slam, self._toler8)
 
     def _settled(self) -> bool:
         """Whether the phase stops at this proposal: too small to try, or already at one step."""
@@ -213,7 +258,7 @@ class _TwoPoint:
     def _narrowed(self) -> bool:
         """Whether the last proposal was indistinguishable from the best, which continues the
         phase with a tighter bracket - and, as Minuit does, a tighter ``overall`` too."""
-        if abs(self._p0[1] - self._fvmin) >= abs(self._fvmin) * _PRECISION * 2.22e-16:
+        if abs(self._p0[1] - self._fvmin) >= abs(self._fvmin) * _PRECISION * self._eps:
             return False
         self._flast = self._f2
         self._toler8 = self.TOLER * self._slam
@@ -236,7 +281,7 @@ class _ThreePoint:
         self._xvmin, self._fvmin = two._xvmin, two._fvmin
         self._toler8, self._slamax = two._toler8, two._slamax
         self._overall, self._undral = two._overall, -100.0
-        self._niter = two._niter
+        self._eps, self._niter = two._eps, two._niter
 
     def run(self) -> tuple[float, float]:
         while self._niter < self.MAXITER:
@@ -250,8 +295,8 @@ class _ThreePoint:
     def _parabola_step(self) -> float:
         """The three-point parabola's foot, or a bracket-length step when it is too flat."""
         a, b, _ = three_point_parabola(self._p0, self._p1, self._p2)
-        if a < _EPS2(2.22e-16):
-            slope = 2.0 * a * self._xvmin + b
+        if a < _EPS2(self._eps):
+            slope = fma(2.0 * a, self._xvmin, b)
             return self._xvmin + self._slamax if slope < 0.0 else self._xvmin - self._slamax
         return -b / (2.0 * a)
 
@@ -280,21 +325,27 @@ class _ThreePoint:
         return f3 > self._p0[1] and f3 > self._p1[1] and f3 > self._p2[1]
 
     def _replace(self, f3: float) -> bool:
-        """Swap the worst of the three for the new point and keep the best the search has seen."""
+        """Swap the worst of the three for the new point and keep the best the search has seen.
+
+        The worst is the point that is strictly greater than both the others - on a tie
+        the factory replaces the third, as the C++ chain of comparisons does, not the
+        first a ``max`` would pick.  The bracket the rejected point earns narrows only
+        the side of the best it fell on, and not at all where it landed exactly on it.
+        """
         p3 = (self._slam, f3)
-        worst = max(range(3), key=lambda i: (self._p0, self._p1, self._p2)[i][1])
-        if worst == 0:
+        if self._p0[1] > self._p1[1] and self._p0[1] > self._p2[1]:
             self._p0 = p3
-        elif worst == 1:
+        elif self._p1[1] > self._p0[1] and self._p1[1] > self._p2[1]:
             self._p1 = p3
         else:
             self._p2 = p3
         if f3 < self._fvmin:
             self._fvmin, self._xvmin = f3, self._slam
-        elif self._slam > self._xvmin:
-            self._overall = min(self._overall, self._slam - self._toler8)
         else:
-            self._undral = max(self._undral, self._slam + self._toler8)
+            if self._slam > self._xvmin:
+                self._overall = min(self._overall, self._slam - self._toler8)
+            if self._slam < self._xvmin:
+                self._undral = max(self._undral, self._slam + self._toler8)
         return True
 
 
