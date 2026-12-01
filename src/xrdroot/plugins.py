@@ -222,6 +222,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     # The namespace brings in this binding on the first touch of the interpreter, as ROOT does.
     ('root.cppyy', 'default'): ('cppyy', 'xrdroot.cppyy', 'binding'),
     ('interpreter.process_line', 'default'): ('pycint', 'xrdroot.pycint.execute', 'process_line'),
+    ('interpreter.application_class', 'default'): (
+        'pycint', 'xrdroot.pycint.runtime.application', 'TApplication',
+    ),
     ('interpreter.process_line_fast', 'default'): (
         'pycint', 'xrdroot.pycint.execute', 'process_line_fast',
     ),

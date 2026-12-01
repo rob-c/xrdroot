@@ -1,88 +1,43 @@
-"""``gSystem``, ``TRint`` and ``TPluginManager``: what a library can honestly offer of each.
+"""``gSystem``, ``TRint`` and ``TPluginManager``: the one system, and the session objects.
 
-A macro asks ``gSystem->AccessPathName(f)``, ``r.ProcessLine(line)`` and
-``gPluginMgr->FindHandler("TFile", "root")`` and branches on the answer. The filesystem and the
-environment are real here; a shell command, a terminal and a ``dlopen`` are not, so those calls
-record what was asked and answer as though it had succeeded.
+``gSystem`` is the **object** - ``system.TSystem``'s one process-wide instance, which
+answers the libraries (``Load``, the dynamic path, ``Exec`` as ``system()`` answers it)
+and the files (``AccessPathName`` backwards, a directory made, a file removed) - as ROOT
+exposes it and as every other ``g*`` here is: a name a program and a test read attributes
+of, never a factory to call.
+
+``gSystem`` is *not* exported from here: :mod:`.system` declares the single system object
+already, and two modules exporting ``gSystem`` put whichever the namespace's gather
+reaches last into ``ROOT`` - a second name for the same object today and a stub waiting to
+shadow the real one tomorrow. ``ROOT.gSystem`` is ``system.gSystem`` by the gather.
+
+``TRint`` and ``TApplication`` are the class the session runs in - the host's
+``TApplication``, named both ways, and reached through the ``interpreter.application_class``
+provider because a class here would be a second ``TRint`` where a program needs the one it
+runs in. ``TPluginManager`` resolves the class-name table it was told about.
 """
 
 from __future__ import annotations
 
-import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from ... import plugins
+from .system import TSystem
+
+if TYPE_CHECKING:
+    #: Answered by :func:`__getattr__` as the host's ``TApplication``, one class, not a second -
+    #: and under ROOT's other name for the same one class, ``TApplication``.
+    TRint: Any
+    TApplication: Any
 
 __all__ = ["TApplication", "TPluginHandler", "TPluginManager", "TRint", "TSystem"]
 
-#: ``gSystem`` is *not* exported from here. :mod:`.system` declares the single system object a
-#: process has, and this module's stub ``TSystem`` is the one a test constructs for itself; two
-#: modules exporting ``gSystem`` put whichever the gather reaches last into ``ROOT``, and a
-#: factory that answers a stub would shadow the real one - `ROOT.gSystem.Load(...)`,
-#: `GetPathInfo` and `Exec` would all silently become the stub's.
 
-
-class TSystem:
-    """ROOT's operating-system interface, as far as a Python library may go.
-
-    Paths, directories and environment variables are answered for real; ``Exec`` records the
-    command instead of spawning a shell, because a library that runs commands behind its caller's
-    back is a hazard and no tutorial needs the side effect.
-    """
-
-    ClassName = "TSystem"
-
-    def __init__(self, name: str = "Unix") -> None:
-        #: The concrete name ROOT would give, and every command ``Exec`` was asked to run.
-        self._name = name
-        self._commands: list[str] = []
-
-    def AccessPath(self, path: str) -> int:
-        """0 when the path is readable, 1 when it is not — ROOT's return, not an exception."""
-        return 0 if os.access(self.ExpandPathName(path), os.R_OK) else 1
-
-    def IsDirectory(self, path: str) -> bool:
-        """True when ``path`` names a directory."""
-        return os.path.isdir(self.ExpandPathName(path))
-
-    def IsFile(self, path: str) -> bool:
-        """True when ``path`` names a regular file."""
-        return os.path.isfile(self.ExpandPathName(path))
-
-    def ExpandPathName(self, path: str) -> str:
-        """``~`` and ``$VARS`` expanded, as ``TSystem::ExpandPathName`` does."""
-        return os.path.expandvars(os.path.expanduser(path))
-
-    def Getenv(self, name: str) -> str:
-        """The environment variable, or an empty string when unset, which is ROOT's answer."""
-        return os.environ.get(name, "")
-
-    def Setenv(self, name: str, value: str) -> None:
-        """Set an environment variable for this process."""
-        os.environ[name] = value
-
-    def MakeDirectory(self, path: str) -> int:
-        """Create a directory and its parents; 0 when it exists afterwards."""
-        try:
-            os.makedirs(self.ExpandPathName(path), exist_ok=True)
-        except OSError:
-            return 1
-        return 0
-
-    def Unlink(self, path: str) -> int:
-        """Remove a file; 0 when it is gone, 1 when it could not be removed."""
-        try:
-            os.unlink(self.ExpandPathName(path))
-        except OSError:
-            return 1
-        return 0
-
-    def Exec(self, command: str, *_args: Any) -> int:
-        """Record a shell command rather than run it: a library does not spawn shells."""
-        self._commands.append(command)
-        return 0
-
-    def GetExecutedCommands(self) -> list[str]:
-        """Every command ``Exec`` was given, so a caller can see what was only recorded."""
-        return list(self._commands)
+def __getattr__(name: str) -> Any:
+    """``TRint`` and ``TApplication`` are the host's ``TApplication`` - one class, not two."""
+    if name in ("TRint", "TApplication"):
+        return plugins.require("interpreter.application_class")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class TPluginHandler:
@@ -119,69 +74,3 @@ class TPluginManager:
     def FindHandler(self, cls: str, *_args: Any) -> TPluginHandler | None:
         """The handler for ``cls``, or ``None`` as ROOT answers for a class it does not know."""
         return self._handlers.get(cls)
-
-
-class TRint:
-    """ROOT's interactive session: the command history, and the lines that were run.
-
-    A macro drives another script through ``r.ProcessLine(line)`` and reads back what ran. There
-    is no terminal here, so the history is the whole state and the line is handed to the same
-    interpreter ``.x`` and ``gROOT.ProcessLine`` use.
-    """
-
-    ClassName = "TRint"
-
-    def __init__(self, app: Any = None, prompt: str = "root [0] ") -> None:
-        #: The application the session belongs to, the prompt text, and every line run.
-        self._app = app
-        self._prompt = prompt
-        self._history: list[str] = []
-        self._interpreter: Any = None
-
-    def SetInterpreter(self, interpreter: Any) -> None:
-        """Hand the session the object whose ``process_line`` runs a line."""
-        self._interpreter = interpreter
-
-    def ProcessLine(self, line: str, *_args: Any) -> int:
-        """Run one line through the interpreter and remember it; 0 when it ran."""
-        self._history.append(line)
-        if self._interpreter is not None:
-            self._interpreter.process_line(line)
-        return 0
-
-    def Run(self, line: str, *_args: Any) -> int:
-        """ROOT's ``Run`` is ``ProcessLine`` without the history entry."""
-        if self._interpreter is not None:
-            self._interpreter.process_line(line)
-        return 0
-
-    def GetPrompt(self) -> str:
-        """The prompt text, as ROOT's ``TRint`` shows it."""
-        return self._prompt
-
-    def SetPrompt(self, prompt: str) -> None:
-        """Change the prompt; nothing draws it, so it is only remembered."""
-        self._prompt = prompt
-
-    def GetHistory(self) -> list[str]:
-        """Every line run through this session, oldest first."""
-        return list(self._history)
-
-    def Clear(self, *_args: Any) -> None:
-        """Forget the history, as ``TRint::Clear`` clears the buffer."""
-        self._history.clear()
-
-    def GetApp(self) -> Any:
-        """The application this session belongs to."""
-        return self._app
-
-
-#: ``gSystem``: one per process, as ROOT has one - :mod:`.system`'s, which is the object
-#: gathered into ``ROOT``. A stub of its own here would shadow it, which is what made
-#: ``ROOT.gSystem.Load(...)`` answer the stub; ``pytest tests/test_pyroot_session.py`` pins it.
-#:
-#: ``TApplication``: ROOT has ``TRint`` derive from it, and a program translated here has no
-#: application but the session it runs in - so the two are one class, and a macro that says
-#: ``gApplication`` or ``TApplication`` gets the interpreter either way. ``plumbing`` records a
-#: stub for the name earlier in the gather, and this one, later, is the class a caller gets.
-TApplication = TRint
