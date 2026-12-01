@@ -226,3 +226,53 @@ def test_a_vector_of_strings_is_a_count_and_then_each_length_and_its_characters(
         raw = path.read_bytes()[key.seek_key + key.keylen : key.seek_key + key.nbytes]
         assert raw.hex(" ") == "00 00 00 02 02 61 62 01 63"
         assert list(root["vs"]) == ["ab", "c"]
+
+
+TH1F_FILE = "th1f-key-6.40.root"
+
+
+@pytest.fixture()
+def histogram_keys():
+    """ROOT's own file of keys whose items are histograms, open for the length of one test."""
+    with open_root(str(DATA / TH1F_FILE)) as root:
+        yield root
+
+
+def test_a_map_of_histograms_reads_each_item_as_its_own_record(histogram_keys):
+    """A container key whose items are a class ROOT streams itself - the shape
+    ``roottest/root/io/cpp11Containers`` writes, and the one ``W0-295``'s writer half is
+    for - is a count and then each item's key and the record its class streams, so the
+    reader already answers the histograms' member rows for every item."""
+    held = histogram_keys["m"]
+    assert len(held) == 2
+    one, two = held[1], held[2]
+    assert one["TH1"]["TNamed"]["fName"] == "h1"
+    assert one["TH1"]["TNamed"]["fTitle"] == "one"
+    assert two["TH1"]["TNamed"]["fName"] == "h2"
+
+
+def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
+    histogram_keys, tmp_path
+):
+    """The value half of an item is the bytes the item's own key would hold - nearly. The
+    oracle's first ``map<int,TH1F>`` item, after its four-byte key, is **569 of the 577
+    bytes** this kit writes for the same histogram as a key of its own, and the eight that
+    differ (24, 27, 62, 93, 206, 319, 535 and 537 - version and count words of the embedded
+    sub-records) are the gap ``W0-295``'s writer inherits: the stitching exists, the last
+    eight bytes of the copy's own record do not yet agree."""
+    mine_path = tmp_path / "ours.root"
+    h1 = ROOT.TH1F("h1", "one", 2, 0.0, 1.0)
+    h1.Fill(0.25, 3.0)
+    handle = ROOT.TFile(str(mine_path), "RECREATE")
+    h1.Write()
+    handle.Close()
+
+    ours = open_root(str(mine_path))
+    written = next(one for one in ours._keys if one.name == "h1").payload(ours._source)
+    with open_root(str(DATA / TH1F_FILE)) as root:
+        key = next(one for one in root._keys if one.name == "m")
+        item = key.payload(root._source)
+    theirs = item[8:585]  # the count and the int key, then the record both write
+    assert len(written) == len(theirs) == 577
+    differing = [place for place in range(577) if theirs[place] != written[place]]
+    assert differing == [24, 27, 62, 93, 206, 319, 535, 537]
