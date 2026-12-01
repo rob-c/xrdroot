@@ -29,7 +29,13 @@ PROGRAM = "root"
 
 
 class TApplication:
-    """``TApplication``: the running program, its arguments, and how it ends."""
+    """``TApplication``: the running program, its arguments, and how it ends.
+
+    A ``root`` session runs in a ``TRint`` - this class, which the host's namespace
+    names both ways - and the session's own state is here too: the prompt ROOT would
+    show, the history of the lines run, and the interpreter a test or a macro hands
+    the session to run them through.
+    """
 
     def __init__(self, name: str = "TRint", *given: Any) -> None:
         """``TApplication(name, argv)``, or C++'s ``TApplication(name, &argc, argv[, options,
@@ -37,6 +43,10 @@ class TApplication:
         argv: Sequence[str] = (given[1] or ()) if len(given) > 1 else (given[0] if given else ())
         self._name = str(name)
         self._argv = [str(word) for word in argv] or ["root.exe"]
+        #: The prompt a session would show, every line it ran, and the interpreter it was given.
+        self._prompt = "root [0] "
+        self._history: list[str] = []
+        self._interpreter: Any = None
 
     def restart(self, name: str, argv: Sequence[str]) -> None:
         """The application started anew, as ``name`` with the command line ``argv``."""
@@ -75,9 +85,35 @@ class TApplication:
         run()
 
     def ProcessLine(self, line: Any, sync: bool = False, error: Any = None) -> Any:
+        """Run a line and remember it - through the interpreter the session was given,
+        if it was given one, and otherwise ``gROOT``'s line processor."""
         from .root import ROOT
 
+        self._history.append(str(line))
+        if self._interpreter is not None:
+            self._interpreter.process_line(line)
+            return 0
         return ROOT.gROOT.ProcessLine(line)
+
+    def SetInterpreter(self, interpreter: Any) -> None:
+        """Hand the session the object whose ``process_line`` runs a line."""
+        self._interpreter = interpreter
+
+    def GetPrompt(self) -> str:
+        """The prompt text, as ROOT's ``TRint`` shows it."""
+        return self._prompt
+
+    def SetPrompt(self, prompt: str) -> None:
+        """Change the prompt; nothing draws it, so it is only remembered."""
+        self._prompt = prompt
+
+    def GetHistory(self) -> list[str]:
+        """Every line run through this session, oldest first."""
+        return list(self._history)
+
+    def Clear(self, *_args: Any) -> None:
+        """Forget the history, as ``TRint::Clear`` clears the buffer."""
+        self._history.clear()
 
     def InitializeGraphics(self, force: bool = False) -> None:
         """``InitializeGraphics``: there are never windows to open."""

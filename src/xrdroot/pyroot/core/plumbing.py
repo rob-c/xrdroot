@@ -10,9 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
-#: Every ROOT name this module answers for.
+#: Every ROOT name this module answers for - every one but ``TApplication``, which is a
+#: real class the interpreter's runtime owns and this list's stub would shadow.
 NAMES = (
-"TApplication", "TApplicationImp", "TArrayL64", "TAttBBox", "TAttBBox2D", "TAttPad", "TBase64",
+"TApplicationImp", "TArrayL64", "TAttBBox", "TAttBBox2D", "TAttPad", "TBase64",
 "TBrowserImp", "TBtInnerNode", "TBtItem", "TBtLeafNode", "TBtNode", "TBtree", "TBtreeIter",
 "TBuffer3D", "TBuffer3DCutTube", "TBuffer3DSphere", "TBuffer3DTube", "TBuffer3DTubeSeg",
 "TBuffer3DTypes", "TCanvasImp", "TClassGenerator", "TClassMenuItem", "TClassRef",
