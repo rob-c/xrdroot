@@ -2351,6 +2351,34 @@ the viewer is already a line of the analysis. `viewer.serve(port)` is the whole
 of it in a browser: the grid, the cut box and the plot on one page, one callback
 redrawing all three.
 
+The viewer is also where the studies live — the four an analysis asks for by
+habit, each one gesture from the grid:
+
+```python
+fit = viewer.fit("mass", "gaus", fit_range=(4.6, 5.4))     # a peak: fitted and drawn
+fit.parameters, fit.errors, fit.function                   # the curve is on the histogram
+
+study = viewer.sideband("mass", (4.5, 5.5), "expo")          # the side-band extraction
+study.observed, study.expected, study.signal                 # seen, expected, the difference
+study.sides                                                 # the background's graph, the fit attached
+
+for name, drawn in viewer.distributions().items():           # every branch after a cut
+    drawn                                                   # which one moved, one histogram each
+
+flow = viewer.add_cut("tight", "pt > 20").cascade()          # the cut set, told as a flow
+flow.total, flow.survivors, flow.fails()                     # what each cut left, and took
+flow.export_c("cuts.C", "data.root", "tree")                 # a ROOT macro re-applies them all
+```
+
+The side-band fits its model to a graph of the bins outside the window — the
+window's own bins are not points, so their emptiness can tell the fit nothing —
+and a function fitted to binned content is calibrated in bin counts, ROOT's own
+convention, so the width comes back out before the window's background is read
+off its integral. `cascade()` is cumulative, as a cut flow is: each cut counts
+what reached it, and `export_c()` writes plain ROOT C++ — the named cuts, a
+`TTree::GetEntries` per cut in order, each one's pass and fail written to
+`cutflow.root` — that real ROOT runs unchanged.
+
 The tree is read a batch at a time — `step` entries, a hundred thousand
 unless told — so memory is one batch and never the tree. Every axis, the
 selection and the weight are evaluated together in one loop, as ROOT's

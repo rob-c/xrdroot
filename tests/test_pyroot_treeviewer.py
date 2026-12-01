@@ -45,6 +45,15 @@ def test_one_cut_answers_the_page_and_the_plot_together(tree):
     assert viewer.named_cuts == {} and viewer.add_cut("late", "n > 5").cut == "n > 5"
 
 
+def test_root_viewer_carries_the_four_studies(tree):
+    """The ROOT-named viewer answers what the analysis asks of it, not only the grid."""
+    viewer = TTreeViewer(tree)
+    assert viewer.fit("x", "gaus").histogram.selected == 10  # the peak was fitted and drawn
+    assert viewer.sideband("x", (2.0, 6.0)).observed == 4.0
+    assert sorted(viewer.distributions()) == ["n", "x"]
+    assert viewer.add_cut("late", "n > 5").cascade().total == 10
+
+
 def test_the_viewer_refuses_what_is_not_a_tree():
     with pytest.raises(UnsupportedFeatureError, match="shows a tree's columns"):
         TTreeViewer("tree")
