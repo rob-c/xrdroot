@@ -239,6 +239,11 @@ class TBranch(_TObjectLike):
     def GetZipBytes(self) -> int:
         return self._info.zip_bytes
 
+    def GetTotalSize(self, option: Any = "") -> int:
+        """``GetTotalSize()``: the branch's baskets plus its own streamed record, as
+        ROOT's ``TBranch::GetTotalSize`` counts a branch on its own."""
+        return self._info.tot_bytes + self._info.streamed
+
     def GetWriteBasket(self) -> int:
         return self._info.baskets
 

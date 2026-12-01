@@ -236,6 +236,7 @@ def test_a_branch_answers_roots_questions_about_itself_and_reads_alone(tree):
     assert (branch.GetEntries(), branch.GetTree(), branch.GetMother()) == (ENTRIES, tree, branch)
     assert (branch.GetListOfBranches().GetEntries(), branch.GetClassName()) == (0, "")
     assert min(branch.GetBasketSize(), branch.GetTotBytes() + 1, branch.GetZipBytes() + 1) > 0
+    assert branch.GetTotalSize() >= branch.GetTotBytes() + 1  # the baskets and the record itself
     tree.GetEntry(6)
     assert (branch.GetWriteBasket() >= 0, branch.GetReadEntry()) == (True, 6)
     assert "TBranch" in repr(branch)
