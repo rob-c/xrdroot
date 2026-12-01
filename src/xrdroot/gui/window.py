@@ -7,6 +7,12 @@ on screen is the same picture ``SaveAs`` writes with no window open: one rendere
 edits write to the pad the way ROOT's do - ``SetLogy`` for a scale, ``SetUxmin``
 and friends for a range - and the next ``refresh`` re-renders it.
 
+The window has a second rendering. ``SetRendering("interactive")`` shows the pad's
+data as the plotly page :mod:`.pads` builds, which is what a ``LEGO``, ``SURF`` or
+``ISO`` option asked for - the surface turns over in a live window - and
+``"auto"`` picks it exactly when the pad's data is that deep. The raster stays the
+default, and the menu's edits write to the pad and refresh whichever is showing.
+
 ``gVirtualX`` answers ``qt`` while the window is open and whatever it was before
 once it closes, through the seam in :mod:`xrdroot.canvas.virtualx`, the lowest
 component that knows both - so this leaf never imports pyroot.
@@ -20,10 +26,24 @@ from ..canvas import render
 from ..canvas.virtualx import set_virtual_x, virtual_x
 from ..errors import UnsupportedFeatureError
 
-__all__ = ["CanvasWindow", "qt_modules"]
+__all__ = ["CanvasWindow", "qt_modules", "web_engine"]
 
 #: What the refusal says when Qt is missing.
 INSTALL = "pip install xrdroot[gui]"
+
+
+def web_engine() -> Any:
+    """``QtWebEngineWidgets`` from PySide6, or ``None`` where this install lacks it.
+
+    The binding ships the web engine as a separate piece on some platforms, so the
+    interactive rendering asks rather than assumes, and says what is missing when it
+    is asked for by name.
+    """
+    try:
+        from PySide6 import QtWebEngineWidgets
+    except ImportError:
+        return None
+    return QtWebEngineWidgets
 
 
 def qt_modules() -> Any:
@@ -53,6 +73,8 @@ class CanvasWindow:
         self._label = self._QtWidgets.QLabel()
         self._label.setAlignment(self._QtCore.Qt.AlignmentFlag.AlignCenter)
         self._window.setCentralWidget(self._label)
+        self._rendering = "raster"
+        self._view: Any = None  # the turning page's view, made when interactive first asks
         self._actions = self._QtWidgets.QMenuBar()
         self._window.setMenuBar(self._actions)
         self._build_menu()
@@ -141,6 +163,53 @@ class CanvasWindow:
 
     # -- what a session asks of it --------------------------------------------
 
+    def SetRendering(self, mode: str = "raster") -> None:
+        """How the window shows the pad: the rasteriser's pixels, or the page that turns.
+
+        ``"raster"`` is the default and shows exactly what ``SaveAs`` writes.
+        ``"interactive"`` shows the pad's data as plotly's page - the drawing a
+        ``LEGO``, ``SURF`` or ``ISO`` option asked for, which the flat raster skips -
+        and needs the web engine, named in the refusal when the install lacks it.
+        ``"auto"`` is interactive only when the pad's data is that deep.
+        """
+        chosen = str(mode)
+        if chosen not in ("raster", "interactive", "auto"):
+            raise UnsupportedFeatureError(
+                f"{chosen!r} is not a rendering this window knows; pass 'raster', "
+                "'interactive' or 'auto' (interactive only where the pad's data is deep)"
+            )
+        if chosen == "interactive" and web_engine() is None:
+            raise UnsupportedFeatureError(
+                "the interactive rendering shows plotly's page in Qt's web engine, and "
+                "this install's PySide6 does not ship it; reinstall PySide6 with the web "
+                "engine, or keep the raster and open the page a browser turns over"
+            )
+        self._rendering = chosen
+        self.refresh()
+
+    def _interactive(self) -> bool:
+        """Whether this window is to show the turning page rather than the raster."""
+        if self._rendering == "raster":
+            return False
+        if self._rendering == "interactive":
+            return True
+        from .pads import deep
+
+        return deep(self._pad)
+
+    def _refresh_page(self) -> None:
+        """Load the pad's page into the view, making the view if this is its first."""
+        engine = web_engine()
+        if self._view is None:
+            self._QtCore.QCoreApplication.setAttribute(
+                self._QtCore.Qt.ApplicationAttribute.AA_ShareOpenGLContexts
+            )
+            self._view = engine.QWebEngineView()
+            self._window.setCentralWidget(self._view)
+        from .pads import page
+
+        self._view.setHtml(page(self._pad))
+
     def set_log(self, axis: str, on: bool) -> None:
         """``gPad::SetLogy`` and friends: change the scale on the pad and redraw."""
         setter = getattr(self._pad, f"SetLog{axis}", None)
@@ -186,7 +255,13 @@ class CanvasWindow:
             return target.read_bytes()
 
     def refresh(self) -> None:
-        """Re-render the pad into the window."""
+        """Re-render the pad into the window: the page that turns, or the raster."""
+        if self._interactive() and web_engine() is not None:
+            self._refresh_page()
+            return
+        if self._view is not None:  # the raster is asked for again: give the label back
+            self._window.setCentralWidget(self._label)
+            self._view = None
         image = self._QtGui.QImage.fromData(self._image_bytes())
         self._label.setPixmap(self._QtGui.QPixmap.fromImage(image))
 

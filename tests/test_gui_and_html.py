@@ -191,6 +191,76 @@ def test_the_window_shows_the_canvas_it_was_given() -> None:
     assert opened.visible is False
 
 
+def test_the_window_renders_a_deep_pad_by_the_page_that_turns() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from xrdroot.gui.window import web_engine
+
+    if web_engine() is None:
+        pytest.skip("PySide6 without its web engine")
+    canvas = ROOT.TCanvas("deep", "", 400, 300)
+    surface = ROOT.TH2F("h2", "", 3, 0.0, 3.0, 3, 0.0, 3.0)
+    surface.Fill(1.0, 1.0)
+    surface.Draw("SURF")
+    opened = CanvasWindow(canvas)
+    try:
+        assert opened._interactive() is False  # the raster until it is asked
+        opened.SetRendering("auto")
+        assert opened._interactive() is True
+        assert type(opened._window.centralWidget()).__name__ == "QWebEngineView"
+        opened.refresh()  # the view is already made: the page is loaded again
+        opened.SetRendering("raster")
+        assert type(opened._window.centralWidget()).__name__ == "QLabel"
+    finally:
+        opened.close()
+
+
+def test_the_window_renders_interactively_when_it_is_asked_for_by_name() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from xrdroot.gui.window import web_engine
+
+    if web_engine() is None:
+        pytest.skip("PySide6 without its web engine")
+    filled()
+    opened = CanvasWindow(ROOT.gPad)
+    try:
+        opened.SetRendering("interactive")  # a plain pad, asked for by name, turns too
+        assert opened._interactive() is True
+        assert type(opened._window.centralWidget()).__name__ == "QWebEngineView"
+        opened.SetRendering("auto")
+        assert opened._interactive() is False  # plain data: auto is the raster
+    finally:
+        opened.close()
+
+
+def test_set_rendering_refuses_a_word_it_does_not_know() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    filled()
+    opened = CanvasWindow(ROOT.gPad)
+    try:
+        with pytest.raises(UnsupportedFeatureError, match="is not a rendering this window knows"):
+            opened.SetRendering("canvas")
+    finally:
+        opened.close()
+
+
+def test_the_interactive_rendering_names_the_engine_it_lacks(monkeypatch: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from xrdroot.gui import window as wired
+
+    filled()
+    opened = CanvasWindow(ROOT.gPad)
+    try:
+        monkeypatch.setattr(wired, "web_engine", lambda: None)
+        with pytest.raises(UnsupportedFeatureError, match="does not ship it"):
+            opened.SetRendering("interactive")
+    finally:
+        opened.close()
+
+
 def test_the_window_names_itself_after_the_pad_it_shows() -> None:
     pytest.importorskip("PySide6")
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -307,6 +377,25 @@ def test_a_range_dialog_cancelled_or_mistyped_leaves_the_pad_alone(monkeypatch: 
         assert "fUxmin" not in shown.members
     finally:
         opened.close()
+
+
+def test_the_web_engine_is_absent_where_the_binding_ships_without_it(monkeypatch: Any) -> None:
+    import builtins
+
+    from xrdroot.gui.window import web_engine
+
+    real_import = builtins.__import__
+
+    def without_web_engine(name: str, *arguments: Any, **given: Any) -> Any:
+        fromlist = arguments[2] if len(arguments) > 2 else given.get("fromlist", ())
+        # `from PySide6 import QtWebEngineWidgets` imports the parent with the engine
+        # named in the fromlist: a binding that ships without it answers from here.
+        if "QtWebEngineWidgets" in (fromlist or ()):
+            raise ImportError(name)
+        return real_import(name, *arguments, **given)
+
+    monkeypatch.setattr(builtins, "__import__", without_web_engine)
+    assert web_engine() is None  # the window falls back to the raster, silently
 
 
 def test_qt_missing_is_refused_in_a_sentence(monkeypatch: Any) -> None:
