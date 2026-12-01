@@ -243,7 +243,7 @@ class MnMigrad(_Configured):
         made = pyminuit2.MnMigrad(self._fcn, self._parameters(),
                                   pyminuit2.MnStrategy(self._strategy),
                                   float(tolerance) if tolerance else self._tolerance)
-        minimum = made()
+        minimum = made(int(maxfcn))
         # Minuit2's MIGRAD ends with its own Hessian when the strategy asks for one, so the
         # minimum already carries the covariance and each parameter its error; a second
         # Hessian here would spend the calls a caller's ``NFcn`` counts for the same matrix.
@@ -269,12 +269,12 @@ class MnSimplex(_Configured):
     def __call__(self, maxfcn: Any = 0, tolerance: Any = 0.1) -> Found:
         made = pyminuit2.MnSimplex(self._fcn, self._parameters(),
                                    pyminuit2.MnStrategy(self._strategy))  # fmt: skip
-        minimum = made()
+        minimum = made(int(maxfcn))
         # Minuit2's MIGRAD ends with a covariance at the minimum, so one is built here too:
         # the flags a caller reads (``has_posdef_covar``) and the errors are its.
         hesse = pyminuit2.MnHesse(self._fcn, minimum.UserState(), self._tolerance)
         minimum = pyminuit2.FunctionMinimum(
-            minimum.FVal(), hesse(), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
+            minimum.FVal(), hesse(int(maxfcn)), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
             minimum.NIterations())
         # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
         # ``NCalls`` counts the minimisation alone.

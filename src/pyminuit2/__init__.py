@@ -605,16 +605,17 @@ class MnMigrad:
         values, value, gradient, again, steps, valid = self._swept(values, value, gradient)
         return values, value, again if valid else edm, steps, valid
 
-    def __call__(self) -> FunctionMinimum:
+    def __call__(self, maxfcn: Any = 0) -> FunctionMinimum:
         """Minuit2's own MIGRAD, from the seed to the final Hessian, counted as it counts.
 
         The descent is the port of ``VariableMetricBuilder`` in :mod:`pyminuit2.migrad` -
         the internal coordinates, the two-point gradient, the line search's parabolas and
         the Davidon update with its dual term - so the call count and the last digits are
-        ROOT 6.40's for the same function from the same start.
+        ROOT 6.40's for the same function from the same start. ``maxfcn`` is the caller's
+        call limit, zero asking for Minuit's own default, as ``MnApplication`` reads it.
         """
         result = _migrad_of(self._fcn, self._parameters, self._strategy.Strategy(),
-                            self._tolerance)  # fmt: skip
+                            self._tolerance, int(maxfcn))  # fmt: skip
         return _reported(self._fcn, self._parameters, result.state, result.fval, result.edm,
                          result.valid, result.calls, result.iterations)  # fmt: skip
 
@@ -848,12 +849,14 @@ class MnSimplex(MnMigrad):
                                   for index, value in enumerate(values)]
                                  for corner in range(len(values))]  # fmt: skip
 
-    def __call__(self) -> FunctionMinimum:
+    def __call__(self, maxfcn: Any = 0) -> FunctionMinimum:
         values = self._parameters.values()
         scored = self._scored(self._problem, self._first_simplex(values))
         stop = max(1e-8, float(self._tolerance))
         steps = 0
-        while steps < MAX_STEPS and self._spread(scored) >= stop:
+        limit = int(maxfcn) or 200 + 100 * len(values) + 5 * len(values) ** 2
+        while steps < MAX_STEPS and self._spread(scored) >= stop \
+                and self._problem.calls < limit:
             scored = self._stepped(self._problem, scored)
             steps += 1
         best_value, best = scored[0]
@@ -936,9 +939,11 @@ class MnHesse:
         :mod:`pyminuit2.migrad`, which is the covariance ROOT's own ``MnHesse`` gives. A
         minimum's own state brings its gradient with it, so nothing is measured twice; a
         bare state has none, so one is measured first, as ``MnHesse``'s other overload does.
+        ``maximum_calls`` is the caller's limit, zero asking for Minuit's own default.
         """
         parameters = self._held._parameters
-        found = _hesse_of(self._fcn, parameters, 1, 0, self._internal)  # fmt: skip
+        found = _hesse_of(self._fcn, parameters, 1, 0, self._internal,
+                          int(maximum_calls))  # fmt: skip
         return _reported(self._fcn, parameters, found, found.fval, found.edm, True,
                          found.nfcn, 0).UserState()  # fmt: skip
 

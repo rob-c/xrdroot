@@ -1003,6 +1003,11 @@ def _descend(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: 
     state = seed
     edm = seed.edm * (1.0 + 3.0 * seed.dcovar)
     while True:
+        # ``VariableMetricBuilder`` asks the call counter before each iteration, so a fit
+        # under a caller's cap stops where ROOT's does - one iteration past the cap, with
+        # the state that iteration reached - and the verdict names the limit.
+        if fcn.calls > maxfcn:
+            break
         outcome, state, fresh = _advanced(fcn, trafo, table, analytical, states, state)
         if fresh is not None:
             edm = fresh
@@ -1156,13 +1161,15 @@ def _result(fcn: _Counted, states: list[_State], edm: float, edmval: float,
                    edm, max(0, len(states) - 1))  # fmt: skip
 
 
-def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float) -> _Result:
+def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float,
+          maxfcn: int = 0) -> _Result:  # fmt: skip
     """``MnMigrad``: the whole of Minuit2's chain, from the parameters as given.
 
     The tolerance is scaled by the function's own ``up`` and floored at the machine
     precision, as ``ModularFunctionMinimizer`` does; the call limit is Minuit's own
-    ``200 + 100n + 5n²``. The answer is the final internal state, from which the
-    caller maps values, errors and the covariance back out.
+    ``200 + 100n + 5n²`` unless the caller passed one, which zero asks for here, as
+    ``MnApplication::operator()(maxfcn, tolerance)`` reads it. The answer is the final
+    internal state, from which the caller maps values, errors and the covariance back out.
     """
     trafo = _Trafo(parameters)
     table = _strategy(int(strategy))
@@ -1175,7 +1182,7 @@ def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float) -> _Resul
         # reads it, so it is the value and not a NaN.
         stood = _State([], counted(list(range(0))), [], [], [], [], 1.0, 0.0, counted.calls)
         return _Result(stood, True, False, False, counted.calls, stood.fval, 0.0, 0)
-    maxfcn = 200 + 100 * n + 5 * n * n
+    maxfcn = int(maxfcn) or 200 + 100 * n + 5 * n * n
     # ``ModularFunctionMinimizer`` scales the tolerance by the function's own ``up`` and
     # floors it at ``Eps2``: an ask below the machine's own square-root-epsilon cannot be
     # told from zero by EDM stepping, and the builder's "reached machine accuracy"
@@ -1189,7 +1196,7 @@ def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float) -> _Resul
 
 
 def hesse(fcn: Any, parameters: Any, strategy: int, start: int,
-          internal: Any = None) -> _State:  # fmt: skip
+          internal: Any = None, maxfcn: int = 0) -> _State:  # fmt: skip
     """``MnHesse`` at where the parameters stand, the count carried on from ``start``.
 
     A minimum's own state - the one a finished ``MnMigrad`` kept - brings its gradient
@@ -1201,8 +1208,8 @@ def hesse(fcn: Any, parameters: Any, strategy: int, start: int,
     table = _strategy(int(strategy))
     counted = _Counted(fcn, trafo, start)
     if internal is not None:
-        return _hesse(counted, internal, trafo, table,
-                      200 + 100 * len(internal.x) + 5 * len(internal.x) ** 2)  # fmt: skip
+        default = 200 + 100 * len(internal.x) + 5 * len(internal.x) ** 2
+        return _hesse(counted, internal, trafo, table, int(maxfcn) or default)
     x = trafo.initial()
     fval = counted(x)
     previous = _initial_gradient(x, trafo, counted.up())
