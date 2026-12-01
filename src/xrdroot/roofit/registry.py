@@ -58,6 +58,7 @@ MODULES = {
                    "RooPowerSum", "RooUniform"],
     "pdfs.chisquare": ["RooChiSquarePdf", "RooNonCentralChiSquare"],
     "pdfs.gamma": ["RooGamma"],
+    "pdfs.jeffreys": ["RooJeffreysPrior"],
     "pdfs.bdecays": ["RooBCPEffDecay", "RooBCPGenDecay", "RooBDecay"],
     "pdfs.decays": ["RooBMixDecay", "RooDecay"],
     "pdfs.hypatia": ["RooHypatia2"],
