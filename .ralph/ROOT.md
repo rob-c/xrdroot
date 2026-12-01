@@ -8589,3 +8589,72 @@ guessed: the four modified files and three fixtures copied back, both trees veri
 file by file, all 24 tests passing before anything was committed. The stash is no
 longer a tool this loop will touch; `cd` not carrying between bash calls is already
 in the round texts, and the `&` trap is now recorded with it.
+
+## Round 198 - the trunk's own breakage, and the 241 tests nobody had counted (iteration 95)
+
+The round opened on `W0-307` - "70 gate ERRORs: `ROOT.gSystem` is a function where the
+fixture patches an object" - and the first probe said it was four breakages from one
+session's Nov 30 commits. `cd781bc5` made `ROOT.gSystem` a **factory**, where every other
+`g*` here is the object (`gROOT`, `gStyle`, `gRandom`, `gMinuit`, `gEnv` all measured as
+objects), and stood a second `TSystem` beside the one `pycint`'s loader reaches through
+`sys.modules`, so `AddDynamicPath` moved a path no search ever read. The same commit wrote a
+second `TRint` that shadowed the host's `TApplication` - which the host's namespace has
+named `TRint` since round 62 measured `HOST.TApplication is HOST.TRint`. And `c1ee3098`
+recorded `TApplication` as a `Recorded` stub, a third class over the same name.
+
+The repair is one commit (`a04a97f3`). `gSystem` is `system.TSystem`'s one instance again -
+the class that answers the libraries and the files both, so the fixture's patch and every
+`ROOT.gSystem.X` work unchanged. The session features `cd781bc5` wrote (prompt, history,
+the interpreter a session is given) moved **into the host's `TApplication`**, where a
+session's class belongs, and `ROOT.TRint` answers that one class through a new
+`interpreter.application_class` provider - the component graph's own route, declared in
+`pyproject.toml`'s extension table. The stub left `plumbing.NAMES`. Their tests are
+corrected to ROOT's measured contracts, each with the oracle's answer in its comment:
+`Exec` runs the command (`exit 3` is `3 << 8`, as `test_pyroot_session.py` pinned before
+their commit), `MakeDirectory` is POSIX `mkdir` - -1 and not recursive - `Unlink` removes an
+empty directory too, and `TSystem` has no `IsDirectory`/`IsFile` (the oracle refuses both
+names).
+
+**The 70 ERRORs and the 13 in `test_pycint_application.py` are green again** (325 passed
+over every file that names `gSystem`, `TRint`, `gApplication` or `TApplication`), and a
+translated macro's `gSystem->Getenv` runs again - it answered `'function' object has no
+attribute 'Getenv'` at the base.
+
+**And then the io subtree, measured whole either side: 290 -> 532 PASS, 0 lost.** The
+factory had collapsed `roottest/root/io/*` from the 529 of rounds 186-187 to 290, and eight
+rounds measured their own areas against the collapsed trunk without one noticing - round
+197 measured io whole at 290 and called it "the base" one line after the ledger's own 529.
+A set-diff inside a round cannot see a change that landed before the round opened; the
+ratchet over the committed baseline would have named it, but no whole-kind roottest run
+happened between round 123 and this one. That is the round's own lesson, recorded as
+`docs/gotchas/a-clean-diff-against-a-collapsed-base-proves-nothing.md`: an area's absolute
+count is compared with the ledger's last figure, and a namespace-level change earns a
+whole-kind run.
+
+**The whole roottest kind, measured for the first time since round 123: 1372 PASS / 432
+FAIL / 127 DIFF / 229 UNSUPPORTED / 10 SKIP / 3 TIMEOUT of 2173** - round 123's 1362 plus
+the rounds' own gains, with the 241 restored. The other four kinds measured whole too
+(pyunittest 96/29/3/1, gtest 99/189/59/3, `test/` 10/6/43, `other` 47/0/59/3), and the two
+ratchets together named **twelve stale rows** the baseline promised that no recent tree
+produces - five in roottest, seven in gtest/other - each measured alone at the tip and at
+the round's base before its correction, identical on both sides, none this round's. The
+baseline is raised from both runs (`58a96130`) and both ratchets now read **0
+regressions**.
+
+The gates: ruff, mypy (1120 files), maintainability (37570 functions), components (13210
+imports, 0 undeclared), `mkdocs --strict` - each exit 0. The two-command coverage gate:
+part 1 **15609 passed, 70 failed** - the 70 being the trunk's own roostats/roofit red,
+measured identical at the round's base - with the coverage report's 173 misses all in
+those failing tests' own files and **none in this round's**, which the report does not
+name.
+
+`W0-295` was priced again and left: the call site is `WriteTObject` -> `_CollectionKey.of`
+-> `root_payload(keylen)`, a streamed value's bytes come from `writer.object_payload`
+(public alias, made "for whatever streams one inside its own record"), a nested container
+recurses through `_CollectionKey.of(value)`, and the read-back the four tests make is
+`IsSame(obj, *objFromFile)` - real objects, not the member-row dicts the reader answers
+today. One missing arm in `wdobjects._members`' histogram route is the writer's whole gap.
+
+The round's own process note: the shared-checkout stash gotcha from round 197's incident is
+merged into the Nov 30 page (`3c7194a5`) - one page, both failure modes: the wrong entry,
+and the wrong tree.
