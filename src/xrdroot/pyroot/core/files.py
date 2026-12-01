@@ -27,7 +27,7 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any
 
 import numpy as _np
 
@@ -37,7 +37,7 @@ from ...errors import ROOTError
 from ...wdeclared import COMPLEX_TEMPLATES, Catalogue, parse_type
 from ...wdobjects import write_value
 from ...writer import Record as _Record
-from ...writer import WBuffer, info_entry
+from ...writer import WBuffer, info_entry, object_payload, record_payload
 from .collections import THashList
 from .declared import catalogue_for, made_from, payload_of, plain_value
 from .directories import TDirectory, current_directory, forget_file, set_current
@@ -452,7 +452,7 @@ class TDirectoryFile(TDirectory):
             key = self._note_key(called, declared.title, declared.classname)
             key._key = _Written(declared)
             return 1
-        held = _CollectionKey.of(obj, called)
+        held = _CollectionKey.of(obj, called, writer)
         if held is not None:  # a standard container, whose own class is the key's
             writer.write(called, held)
             self._note_key(called, held.title, held.classname)
@@ -698,6 +698,8 @@ def _object_of(key: TKey, read: Any) -> Any:
     """The object a key's record read is: a tree made of it, the pyroot class standing for it -
     or, a record nothing made an object of yet, the class its members and name describe."""
     found = _tree(read, key) or wrap(read)
+    if found is read:
+        found = _items_dressed(key.GetClassName(), found)
     if found is read and not isinstance(found, TObject) and not _own_classes(found):
         # Nothing made the record into an object, so it is one read as its members: a value
         # the kit makes instead - a std::complex - is an object already, and is left as it is.
@@ -729,6 +731,56 @@ def _value_of(classname: str, members: Any) -> Any:
         return None
     made = std.complex[found.args[0].text()]
     return made(members.get("_real", 0.0), members.get("_imag", 0.0))
+
+
+def _items_dressed(classname: str, read: Any) -> Any:
+    """A standard container read back with its class-typed items dressed as the engine's
+    objects: each item given the pyroot object it stands for, so that reading a container
+    of histograms meets the same objects reading one histogram on its own does. Numbers,
+    strings and complexes are the values the reader already made, and a container of them -
+    or anything no container class names - is returned unchanged."""
+    from ...cppstd.containers import class_for
+
+    found: Any = class_for(classname)
+    if found is None or type(read) is not found:
+        return read
+    listed = _kinds_of(found)
+    if all(
+        _number(one) is not None
+        or str(getattr(one, "__cpp_name__", "")).startswith("complex<")
+        for one in listed
+    ):
+        # Numbers, strings and complexes are values the reader already made: a complex is not
+        # a record to rebuild a container from, and rebuilding one would ask its factory to
+        # convert what needs no converting.
+        return read
+    return found([_dressed_item(one, listed) for one in read])
+
+
+def _dressed_item(item: Any, kinds: tuple[Any, ...]) -> Any:
+    """One item of a container read back: a map's pair with each side dressed by its own
+    kind, and a one-kind item dressed as itself."""
+    if len(kinds) == 2:
+        first, second = tuple(item)[:2]
+        return (_dressed_half(first, kinds[0]), _dressed_half(second, kinds[1]))
+    return _dressed_half(item, kinds[0])
+
+
+def _dressed_half(half: Any, kind: Any) -> Any:
+    """One side of an item: a nested container dressed through its own items, a class read as
+    its members made the object the layer knows - a ``TNamed`` inside a map, as a key of its
+    own comes back - and anything else the pyroot object the engine's object stands for: a
+    histogram inside a map comes back the same ``TH1F`` its own key would answer."""
+    spelled = str(getattr(kind, "__cpp_name__", "")) or str(
+        getattr(type(half), "__cpp_name__", "")
+    )
+    nested = _items_dressed(spelled, half)
+    if nested is not half:
+        return nested
+    if isinstance(half, Mapping):
+        made = from_members(spelled, half) or made_from(spelled, half)
+        return half if made is None else made
+    return wrap(half)
 
 
 class _Noting:
@@ -1103,6 +1155,11 @@ class _ValueObject:
         return bytes(buf.data), tuple(catalogue.used), carried
 
 
+#: One item's own key payload: its bytes, the ROOT classes they reached, and the descriptions
+#: of the classes those reached bytes were written by.
+_Payload = tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]
+
+
 class _CollectionKey:
     """A standard container written as a file's key: ROOT writes its length and then each item.
 
@@ -1115,24 +1172,31 @@ class _CollectionKey:
     """
 
     def __init__(
-        self, classname: str, items: list[Any], described: str | None = None
+        self,
+        classname: str,
+        items: list[Any],
+        described: str | None = None,
+        kinds: tuple[Any, ...] | None = None,
+        writer: Any = None,
     ) -> None:
         self.classname = classname
         self.items = items
         self.described = described
+        self.kinds = kinds
+        self._writer = writer
         self.title = ""
 
     @staticmethod
-    def of(obj: Any, called: str) -> _CollectionKey | None:
+    def of(obj: Any, called: str, writer: Any = None) -> _CollectionKey | None:
         """``obj`` as the key its container class makes, or ``None`` for anything else.
 
-        An item that is neither a number nor a string is written as the record its own class
-        streams - ``[u32 byte count][u16 0][u32 checksum]`` and then its members - which is what
-        a ``std::complex<double>`` measures on the 6.40 oracle and what
-        :class:`_ValueObject` already writes for one such value on its own. A container whose
-        items are classes this program cannot describe is refused by name, and a map's item,
-        which is a key *and* a value, is refused separately: a key of the wrong bytes is worse
-        than the sentence that says so.
+        An item that is neither a number nor a string is the record its own class streams -
+        which is what a ``std::complex<double>`` measures on the 6.40 oracle, what
+        :class:`_ValueObject` writes for one described value on its own, and what a class
+        the layer knows - a histogram, a ``TNamed`` - or a nested container is handed to a
+        file as, the same bytes its own key would hold. A container whose items are classes
+        this program can describe and the writer cannot stream is refused by name, by the
+        sentence of whichever route the item reaches.
         """
         spelled = str(getattr(type(obj), "__cpp_name__", ""))
         if not _a_container_object(obj, spelled):
@@ -1141,16 +1205,20 @@ class _CollectionKey:
         numbers = [_number(one) for one in listed]
         if numbers == [None]:
             # One kind, and it is a class: every item is the record that class streams, which
-            # the value path already writes for one such value on its own.
-            return _object_key(obj, spelled, listed[0])
+            # the value path writes for one such value on its own.
+            return _object_key(obj, spelled, listed[0], writer)
         if None in numbers:
-            _refuse_map(called, spelled)
+            # A map: each item is a key and a value, and a value that is no number is the
+            # record its own class streams - measured on the oracle's ``map<int,TH1F>``.
+            return _mapped_key(obj, spelled, listed, writer)
         return _numbers_key(obj, spelled, listed)
 
     def root_payload(
         self, keylen: int
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
         """The key's bytes, the ROOT classes it reaches, and their descriptions."""
+        if self.kinds is not None:
+            return self._mapped_payload(keylen)
         if self.described is not None:
             return self._object_payload(keylen)
         return self._number_payload(), (), {}
@@ -1158,19 +1226,61 @@ class _CollectionKey:
     def _object_payload(
         self, keylen: int
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
-        """One record per item, each the whole class as :class:`_ValueObject` writes one value.
+        """One record per item, each the whole class as its own key would hold it.
 
         The key counts them and adds no head of its own, which is what the 6.40 oracle put in a
-        ``list<complex<double> >`` key byte for byte.
+        ``list<complex<double> >`` key byte for byte - and what it puts in a ``set<TH1F>``
+        key, where each item is the record the histogram streams for itself.
         """
         assert self.described is not None
+        written = [self._value_payload(item, None, keylen) for item in self.items]
+        return self._joined(struct.pack(">I", len(self.items)), written)
+
+    def _mapped_payload(
+        self, keylen: int
+    ) -> _Payload:
+        """A map's items: each key's bytes and then the record its value's class streams,
+        which is what the oracle's ``map<int,TH1F>`` key holds for every item."""
+        assert self.kinds is not None
         written = [
-            _ValueObject(self.described, item).root_payload(keylen) for item in self.items
+            self._one_half(kind, half, keylen)
+            for item in self.items
+            for kind, half in zip(self.kinds, tuple(item)[:2], strict=True)
         ]
-        body = b"".join(one for one, _classes, _carried in written)
+        return self._joined(struct.pack(">I", len(self.items)), written)
+
+    def _one_half(
+        self, kind: Any, half: Any, keylen: int
+    ) -> _Payload:
+        """One side of a map's item: its own bytes as a number or a string, or - for the
+        side that is a class - the record that class streams, as :meth:`_value_payload`
+        writes one."""
+        if _number(kind) is not None:
+            return _item(kind, half), (), {}
+        return self._value_payload(half, kind, keylen)
+
+    def _value_payload(
+        self, item: Any, kind: Any, keylen: int
+    ) -> _Payload:
+        """One item that is neither a number nor a string: a nested container as its own
+        key payload, an object the layer knows as the record the writer streams for it -
+        which is the bytes its own key would hold - or a described value, as
+        :class:`_ValueObject` writes one on its own."""
+        nested = _CollectionKey.of(item, "", self._writer)
+        if nested is not None:
+            return nested.root_payload(keylen)
+        made = recorded(item, self._writer)
+        if made is not item:  # the layer knows it: an engine object, or a record of members
+            return _recorded_payload(made)
+        spelled = str(getattr(kind, "__cpp_name__", "")) or self.described or ""
+        return _ValueObject(spelled, item).root_payload(keylen)
+
+    def _joined(self, head: bytes, written: list[_Payload]) -> _Payload:
+        """The items' bytes behind the count, with the classes they reached and the
+        descriptions they carried merged into the one key payload."""
         carried = {key: value for _one, _held, held in written for key, value in held.items()}
         reached = tuple(name for _one, classes, _c in written for name in classes)
-        return struct.pack(">I", len(self.items)) + body, reached, carried
+        return head + b"".join(one for one, _classes, _carried in written), reached, carried
 
     def _number_payload(self) -> bytes:
         """Every item as the numbers or strings its container's class holds, as one run each."""
@@ -1259,25 +1369,34 @@ def _numbers_key(obj: Any, spelled: str, listed: tuple[Any, ...]) -> _Collection
     )
 
 
-def _object_key(obj: Any, spelled: str, kind: Any) -> _CollectionKey:
+def _object_key(obj: Any, spelled: str, kind: Any, writer: Any) -> _CollectionKey:
     """A key of a container whose one item kind is a class: each item is that class's record."""
     from typing import cast
 
     return _CollectionKey(
-        spelled, list(cast("Any", obj)), str(getattr(kind, "__cpp_name__", "")) or None
+        spelled,
+        list(cast("Any", obj)),
+        str(getattr(kind, "__cpp_name__", "")) or None,
+        writer=writer,
     )
 
 
-def _refuse_map(called: str, spelled: str) -> NoReturn:
-    """A map whose key or value is a class: ROOT writes a pair of them, which nothing here does."""
-    from ...errors import UnsupportedFeatureError
+def _mapped_key(obj: Any, spelled: str, kinds: tuple[Any, ...], writer: Any) -> _CollectionKey:
+    """A key of a map whose key or value is a class: each item is its key's bytes and the
+    record that class streams for the other side, which is what the 6.40 oracle writes for a
+    ``map<int,TH1F>``."""
+    return _CollectionKey(spelled, list(obj), None, kinds, writer)
 
-    raise UnsupportedFeatureError(
-        f"the key {called!r} holds a {spelled}, whose items are a key and a value of which one "
-        f"is no number and no string, and such a map is written with a dictionary of the whole "
-        f"collection and a streamer of each item, which this writer does not build: write the "
-        f"two runs into branches of their own"
-    )
+
+def _recorded_payload(made: Any) -> _Payload:
+    """The bytes of an object the layer knows - an engine object the writer streams, or a
+    ``Record`` of a core class's members - which is what such an item holds: the same
+    payload its own key would carry."""
+    if isinstance(made, _Record):
+        one, used = record_payload(made.classname, dict(made.members))
+        return one, used, {}
+    _classname, one, used = object_payload(made)
+    return one, used, {}
 
 
 def _key_items(kinds: tuple[Any, ...], item: Any) -> bytes:

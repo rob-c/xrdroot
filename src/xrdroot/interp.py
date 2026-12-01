@@ -2276,7 +2276,8 @@ def _whole_run(
 
 
 def _key_item(kind: Any, source: Source | None = None) -> Callable[[Buffer], Any] | None:
-    """How one item of a container key reads: a number, a string, or one object's record."""
+    """How one item of a container key reads: a number, a string, one object's record - or,
+    for an item that is a container of its own, the very key that item would be."""
     from .cppstd.containers import string as text
 
     if kind is text:
@@ -2284,6 +2285,9 @@ def _key_item(kind: Any, source: Source | None = None) -> Callable[[Buffer], Any
     if isinstance(kind, np.dtype):
         outer = kind.newbyteorder(">")
         return lambda buf: np.frombuffer(buf.take(kind.itemsize), dtype=outer)[0].item()
+    nested = _key_container(str(getattr(kind, "__cpp_name__", "")), source)
+    if nested is not None:  # a container of containers: a map's value a vector holds
+        return nested
     return _key_object(kind, source)
 
 
@@ -2292,8 +2296,12 @@ def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | N
 
     A ``std::complex`` is answered as the complex it is rather than as the two numbers the
     record holds, because that is what the container's items are and what a comparison against
-    the container in memory compares. Any other class is answered as its members by name.
+    the container in memory compares. A class the kit has an object of - a histogram, which a
+    ``map<int,TH1F>`` holds one of per item - is answered as that object, dressed by the same
+    table a key of its own is, so an item met inside a container is the object it would be
+    read alone. Any other class is answered as its members by name.
     """
+    from . import kinds
     from .cppstd import containers
 
     spelled = str(getattr(kind, "__cpp_name__", ""))
@@ -2301,7 +2309,7 @@ def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | N
         return None
     described = _streamed(_members(spelled, source))
     if not spelled.startswith("complex<"):
-        return described  # a class with no Python object of its own: its members, by name
+        return lambda buf: kinds.dress(spelled, described(buf))
     made = containers.class_for(spelled)
     assert made is not None, spelled
     return lambda buf: made(*_complex_parts(described(buf)))
