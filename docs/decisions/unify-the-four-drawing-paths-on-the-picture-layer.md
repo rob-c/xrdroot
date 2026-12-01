@@ -1,10 +1,10 @@
 ---
 title: "Unify the four drawing paths on the Picture layer"
 kind: "decision"
-summary: "Landed on main: the _xrd seam (plot() draws ROOT's drawables, any backend) and Pad.picture()/plot(backend=). The other two rows were answered on main by its own painter interface and gui engine; the branch's implementations of them stayed on the branch."
+summary: "All four rows are on main: the _xrd seam, Pad.picture()/plot(backend=), the painter rendering by any backend, and the gui's deep pad turning over as a plotly page beside its untouched raster."
 tags: [architecture, plotting, picture, decision]
 created: "2026-11-30T17:36:06.688Z"
-updated: "2026-12-01T00:00:00.000Z"
+updated: "2026-12-01T12:00:00.000Z"
 ---
 
 Four drawing paths existed and only one of them was multi-backend. `xrdroot.plot` converts engine objects (`Histogram`, `Graph`, `Stack`…) to a `Picture` of layers rendered by **matplotlib, plotly, bokeh or text** — but it refused ROOT's own objects by type, a pad was hard-wired to matplotlib, the Qt layer rasterised that same matplotlib output, and a parallel hand-rolled conversion lived elsewhere. The decision: unify on the `Picture` layer, in four rows.
