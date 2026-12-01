@@ -18,7 +18,6 @@ from typing import Any
 from ..fit.defaults import default
 from ..fit.minuit import contour, iminuit
 from ..roofit.collections import RooArgList, RooArgSet, as_list
-from ..roofit.fitting.minimizer import _at_limit
 from ..roofit.messages import ERROR, FATAL, INFO, WARNING, log, log_plain
 from ..roofit.printing import g
 from ..stats import chisquare_quantile, prob
@@ -145,9 +144,7 @@ class LikelihoodInterval(ConfInterval):
 
         def fcn(x: Any) -> float:
             for par, value in zip(self._params, x, strict=False):
-                # iminuit's probe of a limited parameter is one rounding step past the
-                # limit where Minuit2's is exactly on it - the clamp is round 91's
-                par.setVal(_at_limit(par, float(value)))
+                par.setVal(float(value))
             if self._seen is not None:
                 self._seen.append(tuple(float(v) for v in x))
             return float(nll.getVal())
@@ -194,12 +191,7 @@ class LikelihoodInterval(ConfInterval):
         at = float(self._minuit.values[index])
         above = [point for point in seen if point[index] > at]
         for par, value in zip(self._params, above[-1] if above else (), strict=False):
-            # the upper search's last point of a limited parameter comes back one
-            # rounding step past its limit (``-2.0e-18`` for a ``[0, 3]`` parameter,
-            # seen in ``StandardProfileLikelihoodDemo``); Minuit2 puts it back on the
-            # limit, and the minimiser's clamp - round 91's, for ``rf601_intminuit`` -
-            # is what does that here
-            par.setVal(_at_limit(par, float(value)))
+            par.setVal(value)
 
     def GetContourPoints(self, paramX: Any, paramY: Any, x: Any, y: Any, npoints: int = 30) -> int:
         """``npoints`` points of the two-dimensional contour at the confidence level, into

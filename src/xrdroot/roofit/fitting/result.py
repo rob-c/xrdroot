@@ -21,12 +21,14 @@ from ..variables import RooRealVar
 
 __all__ = ["RooFitResult"]
 
+
 #: ``kRed``, the colour of the error bars and the bounding box.
 RED = 632
 #: ``kBlue``, the colour of the correlation lines and their axes.
 BLUE = 600
 #: ``kDashed``, the style of the bounding box and the correlation lines.
 DASHED = 2
+
 
 #: ``covQual``'s words, as the table says them.
 QUALITY = {
