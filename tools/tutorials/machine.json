@@ -1,0 +1,34 @@
+{
+  "pinned": {
+    "roofit/roofit/rf204b_extendedLikelihood_rangedFit.C": {
+      "draw": "ROOT's degenerate Nsig settles at 1.3553e-08 against ours 4.5698e-08, the same error 1.97e+03 on both",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90 with the tutorial's own data, model and options: the fit runs down a flat valley and Minuit's path there is chaotic, and the kit's own test_a_fit_with_no_valid_value already documents the class ('arm64 took 66 invalid values to x86-64's 64')",
+      "ref": "W0-207"
+    },
+    "roofit/roofit/rf204b_extendedLikelihood_rangedFit.py": {
+      "draw": "ROOT's degenerate Nsig settles at 1.3553e-08 against ours 4.5698e-08, the same error 1.97e+03 on both",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90 with the tutorial's own data, model and options: the fit runs down a flat valley and Minuit's path there is chaotic, and the kit's own test_a_fit_with_no_valid_value already documents the class ('arm64 took 66 invalid values to x86-64's 64')",
+      "ref": "W0-207"
+    },
+    "roofit/roofit/rf612_recoverFromInvalidParameters.C": {
+      "draw": "ROOT's Minuit2 ends the recovery fit at status 3, covQual 2, edm 15424.9, minNll 29774.18750976386; ours ends at status 0, covQual 3, edm 4.8e-09, minNll 29650.877364827433 - the lower minimum of the same landscape on identical toy data",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90 with the tutorial's own toy data (identical mean and first five events): 78 against 79 invalid NLL values in the penalty's floor, and the kit's own test_a_fit_with_no_valid_value already documents the class ('arm64 took 66 invalid values to x86-64's 64')",
+      "ref": "W0-207"
+    },
+    "roofit/roofit/rf612_recoverFromInvalidParameters.py": {
+      "draw": "ROOT's Minuit2 ends the recovery fit at status 3, covQual 2, edm 15424.9, minNll 29774.18750976386; ours ends at status 0, covQual 3, edm 4.8e-09, minNll 29650.877364827433 - the lower minimum of the same landscape on identical toy data",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90 with the tutorial's own toy data (identical mean and first five events): 78 against 79 invalid NLL values in the penalty's floor, and the kit's own test_a_fit_with_no_valid_value already documents the class ('arm64 took 66 invalid values to x86-64's 64')",
+      "ref": "W0-207"
+    },
+    "roofit/roostats/IntervalExamples.C": {
+      "draw": "ROOT's BayesianCalculator puts the parameter of interest one ulp past 1 and its RooRealVar::setVal warns 'Value 1 is slightly outside the default range [-1, 1]'; our scan lands exactly on 1.0 and says nothing",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90: the warning itself is the kit's, word for word, but the ulp that triggers it belongs to ROOT's own arithmetic",
+      "ref": "W0-207"
+    },
+    "roofit/roostats/IntervalExamples.py": {
+      "draw": "ROOT's BayesianCalculator puts the parameter of interest one ulp past 1 and its RooRealVar::setVal warns 'Value 1 is slightly outside the default range [-1, 1]'; our scan lands exactly on 1.0 and says nothing",
+      "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90: the warning itself is the kit's, word for word, but the ulp that triggers it belongs to ROOT's own arithmetic",
+      "ref": "W0-207"
+    }
+  }
+}

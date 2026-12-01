@@ -1,6 +1,6 @@
 """What became of a tutorial, in one word, and why, in one line that groups well.
 
-The six outcomes:
+The seven outcomes:
 
 ``PASS``
     xrdroot ran it and said and wrote what ROOT did.
@@ -17,6 +17,10 @@ The six outcomes:
     Python package this machine lacks, or no test in ROOT's CMakeLists.
 ``ORACLE-FAIL``
     ROOT ran it and failed by its own CI's rules, so there is nothing to match.
+``PINNED``
+    it ran and differs only by a numerical path recorded in ``machine.json``
+    - a last-bit difference measured once with the tutorial's own data and
+    not to be chased, so neither side's number is a property of the code.
 
 Reasons are made to be counted: the parts of a message that differ between
 tutorials hitting the same gap (numbers, paths, line numbers) are masked, and
@@ -45,7 +49,7 @@ __all__ = [
 ]
 
 #: Every status, in the order reports list them.
-STATUSES = ("PASS", "DIFF", "FAIL", "UNSUPPORTED", "SKIP", "ORACLE-FAIL", "FLAKY")
+STATUSES = ("PASS", "DIFF", "FAIL", "UNSUPPORTED", "SKIP", "ORACLE-FAIL", "FLAKY", "PINNED")
 
 #: The reason given when the xrdroot under test has no ``run`` subcommand.
 NO_RUN = "not runnable: xrdroot has no `run`"

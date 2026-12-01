@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ..cmdargs import Commands, commands
+from ..cmdargs import Commands, _warned_slices, commands
 from ..collections import RooArgSet, as_list
 from ..messages import ERROR, INFO, WARNING, log
 from ..printing import g
@@ -90,6 +90,8 @@ class RooDataSet(RooAbsData):
             self._weights = np.zeros(0)
         if "GlobalObservables" in options:
             self.setGlobalObservables(options.get("GlobalObservables"))
+        if index is not None:
+            _warned_slices("RooDataSet::ctor", name, options)
         self._fill(options, weight)
 
     def _fill(self, options: Commands, weight: str) -> None:
@@ -273,6 +275,33 @@ class RooDataSet(RooAbsData):
         from .reducing import reduced
 
         return reduced(self, args, kwargs)
+
+    def to_numpy(self) -> dict[str, Any]:
+        """PyROOT's ``to_numpy``: the columns, one NumPy array per variable.
+
+        A real variable's array is of doubles and a category's of its state
+        indices as integers, as PyROOT exports them - so a variable feeds
+        ``np.mean`` and a category a plain ``np.histogram``.
+        """
+        from ..categories import RooAbsCategory
+
+        out: dict[str, Any] = {}
+        for one in self._vars:
+            column = np.asarray(self.column(one.GetName()))
+            out[one.GetName()] = (
+                column.astype(np.int64) if isinstance(one, RooAbsCategory) else column
+            )
+        return out
+
+    def to_pandas(self) -> Any:
+        """PyROOT's ``to_pandas``: the columns as a Pandas DataFrame.
+
+        Pandas is optional; without it the refusal says the command that installs it,
+        as the library loader's does.
+        """
+        from ...library import _module
+
+        return _module("pd").DataFrame(self.to_numpy())
 
     def binnedClone(self, name: Any = None, title: Any = None) -> Any:
         """``binnedClone``: these events binned in their variables' binnings."""

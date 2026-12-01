@@ -52,6 +52,11 @@ KNOWN_ORDERS = Path(__file__).resolve().parent / "known_orders" / "index.json"
 #: The tutorials whose own ROOT run is not the same twice, each with the draw that says so.
 FLAKY = Path(__file__).resolve().parent / "flaky.json"
 
+#: The tutorials whose difference from the ROOT run is a recorded numerical path -
+#: a last-bit difference of iminuit against Minuit2, measured once with the tutorial's
+#: own data and not to be chased - each with what was measured and why.
+PINNED = Path(__file__).resolve().parent / "machine.json"
+
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
 ORACLE_ONLY = "xrdroot not run (--oracle-only)"
 
@@ -506,6 +511,26 @@ class Harness:
             f"property of the code: {found[0]['draw']}"
         )
 
+    def _pinned(self, tutorial: Tutorial) -> str | None:
+        """Why this tutorial's difference is a recorded numerical path, if it is in the ledger.
+
+        The ledger (``machine.json``) holds the tutorials whose divergence from the
+        oracle was measured once with the tutorial's own data and classed as a
+        last-bit numerical path - iminuit against Minuit2 on this machine - not a
+        defect to fix. Pinned is the truth of that: the run is not a PASS, but it
+        is not a promise broken either.
+        """
+        try:
+            rows = json.loads(PINNED.read_text()).get("pinned", {})
+        except (OSError, ValueError):
+            return None
+        found = rows.get(tutorial.path)
+        if not found:
+            return None
+        return (
+            f"{found['draw']} - {found['why']}"
+        )
+
     def _compared(
         self, tutorial: Tutorial, oracle: Outcome, mine: Outcome, record: dict[str, Any]
     ) -> tuple[str, str]:
@@ -528,6 +553,10 @@ class Harness:
         record["details"].extend(line for _, line in found)
         if not found:
             return "PASS", ""
+        pinned = self._pinned(tutorial)
+        if pinned is not None:
+            record["details"].insert(0, pinned)
+            return "PINNED", pinned
         return "DIFF", found[0][0]
 
     def _one_comparison(

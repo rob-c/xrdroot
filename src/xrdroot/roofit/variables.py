@@ -12,6 +12,8 @@ import math
 import sys
 from typing import Any
 
+import numpy as np
+
 from ..cppstd.objects import CppInvalidArgument
 from .binning import RooAbsBinning, RooParamBinning, RooRangeBinning, RooUniformBinning
 from .messages import INFO, WARNING, log
@@ -123,6 +125,14 @@ class RooAbsRealLValue(RooAbsReal):
 
     def copy_value_from(self, other: Any) -> None:
         self._val = float(other.getVal())
+
+    def bins(self) -> Any:
+        """PyROOT's ``bins``: this variable's binning as a NumPy array of the bin edges.
+
+        Meant for ``numpy.histogram(..., bins=var.bins())``, which takes its bins as
+        a monotonically increasing array of edges, as ``rf409`` passes it.
+        """
+        return np.array(self.getBinning().array(), dtype=np.float64)
 
     # -- as a dataset keeps it ----------------------------------------------------
 

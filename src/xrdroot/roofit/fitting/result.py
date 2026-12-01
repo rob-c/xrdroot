@@ -15,10 +15,18 @@ import numpy as np
 
 from ..collections import RooArgList, RooArgSet, as_list
 from ..matrix import TMatrixDSym
+from ..messages import ERROR, log
 from ..printing import RooPrintable, g, kClassName, kName, kValue
 from ..variables import RooRealVar
 
 __all__ = ["RooFitResult"]
+
+#: ``kRed``, the colour of the error bars and the bounding box.
+RED = 632
+#: ``kBlue``, the colour of the correlation lines and their axes.
+BLUE = 600
+#: ``kDashed``, the style of the bounding box and the correlation lines.
+DASHED = 2
 
 #: ``covQual``'s words, as the table says them.
 QUALITY = {
@@ -55,6 +63,16 @@ def _floating_covariance(minimizer: Any) -> np.ndarray[Any, Any]:
     if minuit.covariance is None:
         return np.zeros((len(index), len(index)))
     return np.array(minuit.covariance, dtype=np.float64)[np.ix_(index, index)]
+
+
+def _correlation_axis(start: tuple[float, float], end: tuple[float, float]) -> Any:
+    """The ``TGaxis`` the ``A`` option puts beside a correlation line: -1 to +1, 502 ticks."""
+    from ...plugins import require
+
+    axis = require("root.class", "TGaxis")(
+        start[0], start[1], end[0], end[1], -1.0, +1.0, 502, "-=")
+    axis.SetLineColor(BLUE)
+    return axis
 
 
 class RooFitResult(RooPrintable):
@@ -147,6 +165,113 @@ class RooFitResult(RooPrintable):
 
     def floatParsFinal(self) -> RooArgList:
         return self._final
+
+    def Write(self, name: str = "", option: int = 0, bufsize: int = 0) -> int:
+        """``Write``: into whatever directory is current, as a workspace is.
+
+        A fit result is written by the ROOT layer, which owns the directories; this asks
+        it for the current one rather than importing the layer above.
+        """
+        from ... import plugins
+
+        current = plugins.lookup("roofit.current_directory")
+        write = getattr(current(), "WriteTObject", None) if current is not None else None
+        return int(write(self, name or self.GetName())) if write is not None else 0
+
+    def plotOn(self, frame: Any, parName1: Any, parName2: Any, options: str = "ME") -> Any:
+        """``plotOn(frame, par1, par2, options)``: the two parameters' correlation picture.
+
+        The frame is the two-variable one of a fit's ``RooPlot(par1, par2, ...)``, and
+        the options, not case sensitive, each add one piece: ``E`` the 39% error ellipse
+        of the covariance at the minimum, ``1``/``2`` the 1-sigma error bars of each
+        parameter, ``B`` their bounding box, ``H``/``V`` a line for reading the
+        correlation coefficient off either axis, ``A`` an axis for the ``H`` or ``V``
+        line, and ``M`` a marker at the fit - each with ROOT's own colour and style,
+        put on the frame and the frame returned, or ``None`` if either parameter was
+        not floated in the fit.
+        """
+        from ...plugins import require
+
+        found = self._correlation_pair(parName1, parName2)
+        if found is None:
+            return None
+        first, second = found
+        said = str(options).upper()
+        x1, x2 = float(first.getVal()), float(second.getVal())
+        s1, s2 = float(first.getError()), float(second.getError())
+        rho = float(self.correlation(parName1, parName2))
+        self._shapes_on(frame, said, x1, x2, s1, s2, rho)
+        self._lines_on(frame, said, x1, x2, s1, s2, rho)
+        if "M" in said:
+            marker = require("root.class", "TMarker")(x1, x2, 20)
+            marker.SetMarkerColor(1)
+            frame.addObject(marker)
+        return frame
+
+    def _correlation_pair(self, parName1: Any, parName2: Any) -> tuple[Any, Any] | None:
+        """The two parameters as the fit floated them, or ``None`` with ROOT's word for one
+        it did not."""
+        first = self.floatParsFinal().find(parName1)
+        second = self.floatParsFinal().find(parName2)
+        for name, found in ((parName1, first), (parName2, second)):
+            if found is None:
+                log(self, ERROR, "InputArguments",
+                    f"RooFitResult::correlationPlot: parameter not floated in fit: {name}")
+                return None
+        return first, second
+
+    def _shapes_on(
+        self, frame: Any, said: str, x1: float, x2: float, s1: float, s2: float, rho: float
+    ) -> None:
+        """The ``E`` ellipse, the ``1``/``2`` error bars and the ``B`` bounding box."""
+        from ...plugins import require
+
+        if "E" in said:
+            from ..plot.ellipse import RooEllipse
+
+            contour = RooEllipse("contour", x1, x2, s1, s2, rho, 100, 1)
+            contour.SetLineWidth(2)
+            frame.addPlotable(contour)
+        if "1" in said:
+            bar = require("root.class", "TLine")(x1 - s1, x2, x1 + s1, x2)
+            bar.SetLineColor(RED)
+            frame.addObject(bar)
+        if "2" in said:
+            bar = require("root.class", "TLine")(x1, x2 - s2, x1, x2 + s2)
+            bar.SetLineColor(RED)
+            frame.addObject(bar)
+        if "B" in said:
+            box = require("root.class", "TBox")(x1 - s1, x2 - s2, x1 + s1, x2 + s2)
+            box.SetLineStyle(DASHED)
+            box.SetLineColor(RED)
+            box.SetFillStyle(0)
+            frame.addObject(box)
+
+    def _lines_on(
+        self, frame: Any, said: str, x1: float, x2: float, s1: float, s2: float, rho: float
+    ) -> None:
+        """The ``H`` and ``V`` correlation lines, each with the ``A`` axis when asked."""
+        if "H" in said:
+            self._line_on(frame, said, (x1 - rho * s1, x2 - s2), (x1 + rho * s1, x2 + s2),
+                          (x1 - s1, x2 - s2), (x1 + s1, x2 - s2))
+        if "V" in said:
+            self._line_on(frame, said, (x1 - s1, x2 - rho * s2), (x1 + s1, x2 + rho * s2),
+                          (x1 - s1, x2 - s2), (x1 - s1, x2 + s2))
+
+    def _line_on(
+        self, frame: Any, said: str, start: tuple[float, float], end: tuple[float, float],
+        axis_start: tuple[float, float], axis_end: tuple[float, float],
+    ) -> None:  # fmt: skip
+        """One dashed blue correlation line for reading ``rho`` off an axis, with its ``A`` axis."""
+        from ...plugins import require
+
+        line = require("root.class", "TLine")(start[0], start[1], end[0], end[1])
+        line.SetLineStyle(DASHED)
+        line.SetLineColor(BLUE)
+        line.SetLineWidth(2)
+        frame.addObject(line)
+        if "A" in said:
+            frame.addObject(_correlation_axis(axis_start, axis_end))
 
     def covarianceMatrix(self) -> TMatrixDSym:
         return TMatrixDSym(len(self._cov), self._cov)

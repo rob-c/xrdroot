@@ -238,6 +238,20 @@ class Commands:
         return list(self._first)
 
 
+def _warned_slices(where: str, name: Any, options: Commands) -> None:
+    """RooCmdConfig's word for each ``Import`` slice past the first, which it still takes all of.
+
+    A C++ constructor gives one ``Import`` per category state; the Python form one
+    map, so the warning is the .C form's own, where the option's name in the
+    constructor's definition is ``ImportDataSlice``.
+    """
+    from .messages import WARNING, log
+
+    for _ in range(len(options.every("Import")) - 1):
+        log(None, WARNING, "InputArguments",
+            f"{where}({name}) WARNING: argument ImportDataSlice is duplicated")
+
+
 def commands(args: Iterable[Any], kwargs: dict[str, Any] | None = None) -> Commands:
     """The options in ``args`` - command arguments or lists of them - and ``kwargs``, as one."""
     found: list[RooCmdArg] = []

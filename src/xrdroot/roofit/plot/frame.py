@@ -16,9 +16,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ...cppstd.objects import CppRuntimeError
 from ...hist import Histogram
 from ..cmdargs import commands
-from ..messages import INFO, log
+from ..messages import ERROR, INFO, log
 from ..printing import RooPrintable, address, g
 
 __all__ = ["AXIS", "Axis", "RooPlot", "make_frame", "set_axis", "set_drawer"]
@@ -67,18 +68,87 @@ def set_axis(fn: Callable[[dict[str, Any], Any], Any]) -> None:
     AXIS[0] = fn
 
 
-class RooPlot(RooPrintable):
-    """A frame: its axes' histogram, and what was plotted on it."""
+def _finite_limits(var: Any) -> None:
+    """``validateFiniteLimits``: a two-variable frame refuses a variable with no limits.
 
-    def __init__(self, var: Any, low: float, high: float, bins: int) -> None:
+    ROOT's own sentence, its error topic, and its ``std::runtime_error`` - which
+    our translated macros catch as ``CppRuntimeError``.
+    """
+    if var.hasMin() and var.hasMax():
+        return
+    said = (
+        "RooPlot::RooPlot: cannot create plot for variable without finite limits: "
+        f"{var.GetName()}"
+    )
+    log(None, ERROR, "InputArguments", said)
+    raise CppRuntimeError(said)
+
+
+class RooPlot(RooPrintable):
+    """A frame: its axes' histogram, and what was plotted on it.
+
+    ROOT's five constructor shapes are here: ``RooPlot()`` empty,
+    ``RooPlot(xmin, xmax[, nBins])`` plain, ``RooPlot(var, xmin, xmax, nBins)``
+    over a variable, ``RooPlot(var1, var2)`` over both variables' ranges and
+    ``RooPlot(var1, var2, xmin, xmax, ymin, ymax)`` over both with a rectangle
+    - as in RooPlot.cxx, the two-variable forms are the plain frame over
+    ``var1``'s range with ``var2``'s up the side, titled ``A RooPlot``.
+    """
+
+    def __init__(self, *args: Any) -> None:
+        if len(args) == 6:
+            self._init_two(args[0], args[1], (args[2], args[3]), (args[4], args[5]))
+            return
+        if len(args) == 2:
+            first, second = args
+            if isinstance(first, (int, float)) and isinstance(second, (int, float)):
+                self._init_plain(first, second)
+                return
+            _finite_limits(first)
+            _finite_limits(second)
+            self._init_two(
+                first, second, (first.getMin(), first.getMax()),
+                (second.getMin(), second.getMax()))
+            return
+        if len(args) == 3:
+            self._init_plain(*args)
+            return
+        if not args:
+            self._init_plain(0.0, 1.0, 100)
+            return
+        var, low, high, bins = args
         self.var = var
         self.hist = Histogram.book(
-            f"frame_{var.GetName()}_{address(self)[2:]}", (int(bins), low, high)
+            f"frame_{var.GetName()}_{address(self)[2:]}", (int(bins), float(low), float(high))
         )
         th1 = self.hist.members["TH1"]
         th1["fBits"] = NO_STATS
         th1["fXaxis"]["TNamed"]["fTitle"] = var.getTitle(True)
         self.SetTitle(f'A RooPlot of "{var.getTitle()}"')
+        self._finish(float(low), float(high), int(bins))
+
+    def _init_plain(self, xmin: float, xmax: float, bins: int = 100) -> None:
+        """``RooPlot(xmin, xmax[, nBins])``: the frame without a plot variable, ``A RooPlot``."""
+        self.var = None
+        self.hist = Histogram.book(
+            f"frame_{address(self)[2:]}", (int(bins), float(xmin), float(xmax))
+        )
+        self.hist.members["TH1"]["fBits"] = NO_STATS
+        self.SetTitle("A RooPlot")
+        self._finish(float(xmin), float(xmax), int(bins))
+
+    def _init_two(
+        self, var1: Any, var2: Any, x: tuple[float, float], y: tuple[float, float]
+    ) -> None:
+        """``RooPlot(var1, var2[, xmin, xmax, ymin, ymax])``: ``var1`` across, ``var2`` up."""
+        self._init_plain(x[0], x[1])
+        self.SetMinimum(float(y[0]))
+        self.SetMaximum(float(y[1]))
+        self.SetXTitle(var1.getTitle(True))
+        self.SetYTitle(var2.getTitle(True))
+
+    def _finish(self, low: float, high: float, bins: int) -> None:
+        """``initialize()``: the shared tail of ROOT's every constructor."""
         self.items: list[tuple[Any, str, bool]] = []
         self.norm_bin_width = (high - low) / bins
         self.norm_events = 0.0
@@ -155,6 +225,18 @@ class RooPlot(RooPrintable):
 
     def getPlotVar(self) -> Any:
         return self.var
+
+    def Write(self, name: str = "", option: int = 0, bufsize: int = 0) -> int:
+        """``Write``: into whatever directory is current, as a workspace is.
+
+        A plot is written by the ROOT layer, which owns the directories; this asks it for
+        the current one rather than importing the layer above.
+        """
+        from ... import plugins
+
+        current = plugins.lookup("roofit.current_directory")
+        write = getattr(current(), "WriteTObject", None) if current is not None else None
+        return int(write(self, name or self.GetName())) if write is not None else 0
 
     def getFitRangeNEvt(self, low: Any = None, high: Any = None) -> Any:
         if low is None or self.norm_obj is None:

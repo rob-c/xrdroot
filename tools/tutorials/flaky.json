@@ -74,6 +74,18 @@
     "draw": "'[#1] INFO:Minimization -- The global observables are not def' where the other run has '[#1] INFO:Minimization -- The global observables are not def'",
     "runs": 6
    }
+  ],
+  "roofit/roofit/rf401_importttreethx.py": [
+   {
+    "path": "roofit/roofit/rf401_importttreethx.py",
+    "draw": "'RooDataSet::ds2[y,x,z] = 26 entries' where the other run has 'RooDataSet::ds2[y,z,x] = 26 entries'",
+    "runs": 4
+   },
+   {
+    "path": "roofit/roofit/rf401_importttreethx.py",
+    "draw": "'RooDataSet::ds[x,y] = 65 entries' where the other run has 'RooDataSet::ds[y,x] = 65 entries'",
+    "runs": 4
+   }
   ]
  }
 }

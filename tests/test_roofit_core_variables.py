@@ -558,3 +558,13 @@ def test_a_constant_keeps_its_value_whatever_is_copied_into_it() -> None:
     c.copy_value_from(RooConstVar("d", "d", 7.0))
     assert c.getVal() == 1.5
     assert c.printValue() == "1.5"
+
+
+def test_bins_is_the_binning_as_numpy_histogram_wants_it() -> None:
+    """PyROOT's ``bins``: the bin edges, for ``numpy.histogram(..., bins=var.bins())``."""
+    import numpy as np
+
+    x = RooRealVar("x", "x", 0.0, 10.0)
+    np.testing.assert_allclose(x.bins(), np.linspace(0.0, 10.0, 101))
+    x.setBins(4)
+    np.testing.assert_allclose(x.bins(), np.linspace(0.0, 10.0, 5))

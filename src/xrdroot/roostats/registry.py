@@ -26,6 +26,7 @@ MODULES: dict[str, list[str]] = {
     "intervals": ["ConfInterval", "SimpleInterval"],
     "likelihoodinterval": ["LikelihoodInterval"],
     "modelconfig": ["ModelConfig"],
+    "splot": ["TSPlot"],
     "bayesian": ["BayesianCalculator"],
     "hypotest": ["HypoTestResult"],
     "markov": ["MarkovChain", "MetropolisHastings", "ProposalFunction", "SequentialProposal",

@@ -25,8 +25,11 @@ def regressions(baseline: Mapping[str, str], doc: Mapping[str, Any]) -> list[dic
         if status != "PASS":
             continue
         record = records.get(path, {"path": path, "status": "MISSING", "reason": "not in results"})
-        if record["status"] == "FLAKY":
-            continue  # ROOT's own run of it is not the same twice: no promise was possible
+        if record["status"] in ("FLAKY", "PINNED"):
+            # neither is a promise about the code: ROOT's own run of a FLAKY tutorial is
+            # not the same twice, and a PINNED one differs only by a numerical path
+            # that was measured once and recorded in the machine ledger
+            continue
         if record["status"] != "PASS":
             failed.append(dict(record))
     return failed

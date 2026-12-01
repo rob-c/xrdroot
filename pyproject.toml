@@ -134,14 +134,29 @@ docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.25"]
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/xrdroot"]
+# The engines are separate projects with their own pyproject and their own tests, and
+# until they are installed from their own tags one wheel carries all of them, so that
+# `pip install -e .` - the documented setup - puts every import on the path.
+packages = [
+  "src/xrdroot",
+  "pyrandom/src/pyrandom",
+  "pyquaf/src/pyquaf",
+  "pyformula/src/pyformula",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # ``tests/test_maintainability.py`` imports ``tools.maintainability``, and a
 # bare ``pytest`` - which is what CI runs - does not put the working directory
-# on the path the way ``python -m pytest`` does.
-pythonpath = ["."]
+# on the path the way ``python -m pytest`` does. The three engine projects are
+# on it for the same reason: a checkout is enough to run the suite, with no
+# install step beyond the one Setup names.
+pythonpath = [
+  ".",
+  "pyrandom/src",
+  "pyquaf/src",
+  "pyformula/src",
+]
 timeout = 120
 # A test that outlasts its time is stopped from a thread of pytest-timeout's
 # own, which prints every thread's stack and ends the worker; xdist reports
@@ -175,7 +190,7 @@ skip_covered = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "pyrandom/src", "pyquaf/src", "pyformula/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
@@ -190,7 +205,9 @@ ignore = ["E741", "RUF022", "RUF023"]
 python_version = "3.10"
 strict = true
 packages = ["xrdroot"]
-mypy_path = "src"
+# The engines are separate projects in the same checkout, so their sources are where
+# mypy looks for them - and being strict-checked as the libraries they are.
+mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
 
 # The optional accelerators ship no stubs. They are reached through narrow,
 # guarded imports, so untyped is the honest description of them rather than a
@@ -209,6 +226,13 @@ ignore_missing_imports = true
 # numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles.
 [[tool.mypy.overrides]]
 module = ["numba", "numba.*"]
+ignore_missing_imports = true
+
+# Dash, which ``xrdroot.plot.serve`` reaches behind a refusal naming the extra that
+# installs it, ships no stubs either; what it hands back is only its callback
+# registration and the app a browser talks to.
+[[tool.mypy.overrides]]
+module = ["dash", "dash.*"]
 ignore_missing_imports = true
 
 # TMVA's learners ship no stubs (scikit-learn, SciPy's optimizers, XGBoost)
@@ -272,8 +296,15 @@ extensions = [
     { caller = "xrdroot.roofit.bindings", point = "roofit.binding_name", provider = "pyroot", target = "xrdroot.pyroot.roofit.bindings:registered_name" },
     { caller = "xrdroot.formula.parser", point = "formula.user_function", provider = "pyroot", target = "xrdroot.pyroot.trees.formula:registered_function" },
     { caller = "xrdroot.roofit.fitting.contour", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
+    { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
+    { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TLine" },
+    { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TBox" },
+    { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.text:TGaxis" },
     { caller = "xrdroot.roofit.fitting.contour", point = "roofit.contour_graph", provider = "pyroot", target = "xrdroot.pyroot.roofit.contour:make_graph" },
     { caller = "xrdroot.roofit.workspace", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
+    { caller = "xrdroot.roofit.data.store", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
+    { caller = "xrdroot.roofit.plot.frame", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
+    { caller = "xrdroot.roofit.fitting.result", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
     { caller = "xrdroot.roostats.mcmc", point = "roostats.posterior_hist", provider = "pyroot", target = "xrdroot.pyroot.roostats.mcmcplot:posterior_hist" },
     { caller = "xrdroot.roostats.inverterscan", point = "roostats.inverter_draw", provider = "pyroot", target = "xrdroot.pyroot.roostats.inverterplot:draw_limit_plot" },
     { caller = "xrdroot.roostats.inverterscan", point = "roostats.inverter_plot", provider = "pyroot", target = "xrdroot.pyroot.roostats.inverterplot:make_plot" },
@@ -317,7 +348,7 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
 depends = ["cppstd"]
 hard = ["numpy", "xrdclient"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
@@ -326,7 +357,7 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
-optional = ["iminuit", "scipy", "hist"]
+optional = ["iminuit", "scipy", "hist", "pyminuit2", "iminuit2", "pyfumili", "ifumili"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -340,7 +371,7 @@ hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.file", "xrdroot.streamers", "xrdroot.objects", "xrdroot.interp", "xrdroot.tree", "xrdroot.leaflist", "xrdroot.kinds", "xrdroot.known", "xrdroot.chain", "xrdroot.friends", "xrdroot.winfo", "xrdroot.writer", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.rdobjects", "xrdroot.wcolumns", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.wtree", "xrdroot.wupdate", "xrdroot.transport", "xrdroot.rntuple", "xrdroot.merging", "xrdroot.image", "xrdroot.remote", "xrdroot.drawable", "xrdroot.treedraw", "xrdroot.scan", "xrdroot.extending"]
-depends = ["core", "hist"]
+depends = ["core", "hist", "cppstd"]
 hard = ["numpy", "xrdclient"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 
@@ -356,11 +387,11 @@ hard = ["numpy"]
 optional = ["pyvista", "plotly"]
 
 [tool.xrdroot.components.ownership.graphics]
-modules = ["xrdroot.canvas", "xrdroot.plot"]
+modules = ["xrdroot.canvas", "xrdroot.plot", "xrdroot.gui"]
 exact = ["xrdroot.geom.paint"]
 depends = ["core", "hist", "geom"]
 hard = ["numpy"]
-optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL"]
+optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "dash"]
 
 [tool.xrdroot.components.ownership.roofit]
 modules = ["xrdroot.roofit"]
@@ -395,7 +426,7 @@ hard = ["numpy"]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
 hard = ["numpy"]
-optional = ["matplotlib", "scipy", "iminuit", "PIL", "skimage", "numba", "dask", "distributed"]
+optional = ["matplotlib", "scipy", "iminuit", "PIL", "skimage", "numba", "dask", "distributed", "pyfumili"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]
@@ -537,6 +568,13 @@ scope = "_PyMethod._made"
 statement = "importlib.import_module(module)"
 targets = ["sklearn.ensemble"]
 reason = "The three supported concrete estimators all select sklearn.ensemble."
+
+[[tool.xrdroot.components.dynamic]]
+caller = "xrdroot.fit.backends"
+scope = "_first"
+statement = "importlib.import_module(name)"
+targets = ["pyminuit2", "iminuit2", "pyfumili", "ifumili"]
+reason = "The fitter-family table tries each engine package's module names, in table order."
 
 # Focused pure tests deliberately exclude the integration fixture tree.
 [tool.xrdroot.components.tests.cppstd]

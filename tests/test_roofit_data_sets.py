@@ -510,3 +510,22 @@ def test_a_tree_every_variable_can_hold_is_imported_silently_and_cut_with_its_we
     d = RooDataSet("d", "d", RooArgSet([x, y, w]), Import=source, WeightVar="w", Cut="y>0")
     assert capsys.readouterr().out == ""
     assert (list(d.column("x")), list(d.weights()), d.sumEntries()) == ([2.0, 3.0], [1.5, 2.5], 4.0)
+
+
+def test_to_numpy_exports_one_column_per_variable_as_pyroot_does() -> None:
+    """A real variable's doubles and a category's state indices, as PyROOT exports them."""
+    d = filled()[0]
+    out = d.to_numpy()
+    assert list(out) == ["x", "y", "c"]
+    np.testing.assert_allclose(out["x"], [i + 0.5 for i in range(10)])
+    np.testing.assert_allclose(out["y"], [i - 4.5 for i in range(10)])
+    np.testing.assert_allclose(out["c"], [i % 2 for i in range(10)])
+    assert out["c"].dtype == np.int64
+
+
+def test_to_pandas_is_the_same_columns_as_a_dataframe() -> None:
+    pytest.importorskip("pandas")
+    d = filled()[0]
+    frame = d.to_pandas()
+    assert list(frame.columns) == ["x", "y", "c"]
+    np.testing.assert_allclose(frame["x"].to_numpy(), d.to_numpy()["x"])
