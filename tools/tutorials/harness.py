@@ -60,6 +60,11 @@ PINNED = Path(__file__).resolve().parent / "machine.json"
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
 ORACLE_ONLY = "xrdroot not run (--oracle-only)"
 
+#: The tutorials whose oracle run describes the machine ROOT was installed on,
+#: each with what its output is bound to. Their comparison is skipped: what the
+#: two sides produce are inventories of two different physical trees.
+ENVIRONMENT_BOUND = Path(__file__).resolve().parent / "environment_bound.json"
+
 #: Environment entries of CI's that name its build tree, replaced by the harness's own.
 BUILD_TREE_VARIABLES = ("PYTHONPATH", "ROOT_INCLUDE_PATH")
 
@@ -531,9 +536,30 @@ class Harness:
             f"{found['draw']} - {found['why']}"
         )
 
+    def _bound(self, tutorial: Tutorial) -> str | None:
+        """Why this tutorial's oracle run describes the oracle's own installation, if it does.
+
+        A tutorial can make its output an inventory of the machine ROOT runs on - one
+        walks the tutorials tree its own executable is installed beside, a path baked
+        into the executable that no environment entry moves. The harness's copy of the
+        tree is a different physical tree, so what the two sides produce can never be
+        the same inventory, and comparing them says nothing about the code. The
+        sentence in ``environment_bound.json`` says what the run is bound to.
+        """
+        try:
+            rows = json.loads(ENVIRONMENT_BOUND.read_text()).get("bound", {})
+        except (OSError, ValueError):
+            return None
+        return rows.get(tutorial.path) or None
+
     def _compared(
         self, tutorial: Tutorial, oracle: Outcome, mine: Outcome, record: dict[str, Any]
     ) -> tuple[str, str]:
+        bound = self._bound(tutorial)
+        if bound is not None:
+            record["details"].append(bound)
+            record["images"] = []
+            return "SKIP", bound
         varying = self._flaky(tutorial)
         if varying is not None:
             record["details"].append(varying)

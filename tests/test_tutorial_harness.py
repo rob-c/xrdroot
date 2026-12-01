@@ -958,6 +958,32 @@ def test_a_recorded_varying_tutorial_is_flaky_and_the_ratchet_stops_promising_it
         {"path": "x.py", "status": "FLAKY", "reason": "ROOT's own run varies"}], "meta": {}}) == []
 
 
+def test_a_tutorial_whose_oracle_walks_the_tree_it_is_installed_beside_is_skipped(
+    harness, tmp_path, monkeypatch
+):
+    """importCode.C's output is an inventory of the tutorials tree its own ROOT
+    executable is installed beside, a path no environment entry moves - so what the
+    two sides produce are inventories of two different physical trees, and the
+    harness says that as a skip rather than promising a walk it cannot compare."""
+    tutorial = cat.Tutorial("io/importCode.C", test="t", labels=("tutorial",))
+    index = tmp_path / "environment_bound.json"
+    sentence = "importCode.C files away the tutorials tree ROOT walks, and that tree is its own"
+    index.write_text(json.dumps({"bound": {tutorial.path: sentence}}))
+    monkeypatch.setattr(harnessing, "ENVIRONMENT_BOUND", index)
+    oracle = harnessing.Outcome(result(stdout="-1\n"), tmp_path / "oracle")
+    mine = harnessing.Outcome(result(stdout="1\n"), tmp_path / "mine")
+    record = {"details": [], "images": [], "extra_files": []}
+    status, reason = harness._compared(tutorial, oracle, mine, record)
+    assert status == "SKIP"
+    assert reason == sentence and record["details"] == [sentence]
+    # and a skip of what the baseline never promised is no regression - while a skip
+    # of what it did promise stays one, so the registry cannot be a place to hide
+    assert ratchet.regressions({"io/importCode.C": "DIFF"}, {"tutorials": [
+        {"path": "io/importCode.C", "status": "SKIP", "reason": sentence}], "meta": {}}) == []
+    assert ratchet.regressions({"io/importCode.C": "PASS"}, {"tutorials": [
+        {"path": "io/importCode.C", "status": "SKIP", "reason": sentence}], "meta": {}}) != []
+
+
 def test_root_s_other_draw_of_a_tutorial_is_recorded_when_only_the_order_differs(
     tmp_path, monkeypatch
 ):

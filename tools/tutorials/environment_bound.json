@@ -1,0 +1,5 @@
+{
+ "bound": {
+  "io/importCode.C": "importCode.C files away the tutorials tree ROOT walks, and ROOT 6.40's GetTutorialDir answers its own installed tutorials - $ROOTSYS/tutorials, whatever $ROOT_TUTORIAL_DIR or .rootrc say - so the oracle's run is an inventory of the tree it was installed beside (25 entries the harness's checkout has not, and its own directory order); xrdroot walks the harness's copy, and no run of either can make the two trees the same tree."
+ }
+}
