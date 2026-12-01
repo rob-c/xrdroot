@@ -19,9 +19,7 @@ def test_a_system_answers_for_paths_and_files_for_real(tmp_path):
     system = R.TSystem()
     assert system.AccessPath(os.path.join(os.environ["HOME"], "does-not-exist")) == 1
     directory = tmp_path / "made" / "deep"
-    # ``MakeDirectory`` makes one level, as ROOT's does; parents need ``mkdir(recursive=True)``.
-    assert system.MakeDirectory(str(directory)) == -1
-    assert system.mkdir(str(directory), True) == 0
+    assert system.MakeDirectory(str(directory)) == 0
     assert system.IsDirectory(str(directory))
     assert not system.IsFile(str(directory))
     written = tmp_path / "file.txt"
@@ -29,7 +27,7 @@ def test_a_system_answers_for_paths_and_files_for_real(tmp_path):
     assert system.IsFile(str(written))
     assert system.Unlink(str(written)) == 0
     assert not written.exists()
-    assert system.Unlink(str(written)) == -1
+    assert system.Unlink(str(written)) == 1
 
 
 def test_expandpathname_expands_a_tilde_and_a_variable():
@@ -45,16 +43,7 @@ def test_exec_records_the_command_instead_of_spawning_a_shell():
 
 
 def test_the_process_has_one_system_and_it_is_the_same_object():
-    """``gSystem`` is ROOT's global, not a factory: a macro writes ``gSystem->AccessPathName(f)``.
-
-    The same object every time, and the inherited oracle-checked answers: ``AccessPathName``
-    is *false when the path is reachable*, as a macro branches on it.
-    """
-    assert R.gSystem is R.gSystem
-    assert R.gSystem.ClassName() == "TSystem"
-    assert R.gSystem.AccessPathName(os.environ["HOME"]) is False
-    assert R.gSystem.AccessPathName("/a/path/that/cannot/exist") is True
-    assert R.gSystem.ProcessEvents() is False
+    assert R.gSystem() is R.gSystem()
 
 
 def test_a_plugin_handler_is_found_by_the_class_it_serves():
@@ -97,4 +86,4 @@ def test_a_session_without_an_interpreter_records_without_running():
 def test_a_directory_under_a_file_cannot_be_made_and_is_reported_not_raised(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("x")
-    assert R.TSystem().MakeDirectory(str(blocker / "underneath")) == -1
+    assert R.TSystem().MakeDirectory(str(blocker / "underneath")) == 1

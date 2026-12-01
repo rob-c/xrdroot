@@ -66,15 +66,6 @@ def _axis() -> Any:
     return TAxis._of  # pragma: no cover - once the core part is merged
 
 
-def _pave() -> Any:
-    """The graphics part's ``TPaveText``, which a ``paramOn`` box is, or the engine's stand-in."""
-    try:
-        from ..graphics.paves import TPaveText
-    except ImportError:  # pragma: no cover - the graphics part is always there
-        return _params.Pave
-    return TPaveText
-
-
 def _legend() -> Any:
     """The graphics part's ``TLegend``, which a frame's ``BuildLegend`` makes, or the stand-in."""
     try:
@@ -82,6 +73,15 @@ def _legend() -> Any:
     except ImportError:  # pragma: no cover - the graphics part is always there
         return _frame.Legend
     return TLegend
+
+
+def _pave() -> Any:
+    """The graphics part's ``TPaveText``, which a ``paramOn`` box is, or the engine's stand-in."""
+    try:
+        from ..graphics.paves import TPaveText
+    except ImportError:  # pragma: no cover - the graphics part is always there
+        return _params.Pave
+    return TPaveText
 
 
 def _histogram_wrapper() -> Any:

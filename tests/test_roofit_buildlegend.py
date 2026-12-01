@@ -30,8 +30,16 @@ def framed() -> tuple[Any, Any]:
     return frame, pdf
 
 
-def test_the_stand_in_records_the_legend_a_frame_builds() -> None:
-    """Without the kit, ``BuildLegend`` is the corners, one entry per item, unfilled."""
+def test_the_stand_in_records_the_legend_a_frame_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the kit, ``BuildLegend`` is the corners, one entry per item, unfilled.
+
+    The test sets the stand-in itself: the kit installs its own legend at import,
+    and a whole suite's run has imported it long before this file ran.
+    """
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr("xrdroot.roofit.plot.frame.LEGEND", [Legend])
     frame, _pdf = framed()
     legend = frame.BuildLegend()
     assert isinstance(legend, Legend)
@@ -46,7 +54,9 @@ def test_the_stand_in_records_the_legend_a_frame_builds() -> None:
 def test_the_kits_legend_carries_the_frames_entries_by_title() -> None:
     """``import ROOT`` and the legend the frame builds is a ``TLegend``."""
     import xrdroot.pyroot.roofit  # noqa: F401 - installs the kit's TLegend as the legend
+    from xrdroot.pyroot.roofit import _legend
 
+    set_legend(_legend())  # the import wires it once; a suite's run needs it wired now
     frame, _pdf = framed()
     legend = frame.BuildLegend()
     entries = legend.GetListOfPrimitives()

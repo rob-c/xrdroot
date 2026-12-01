@@ -16,9 +16,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ...cppstd.objects import CppRuntimeError
 from ...hist import Histogram
 from ..cmdargs import commands
-from ..messages import INFO, log
+from ..messages import ERROR, INFO, log
 from ..printing import RooPrintable, address, g
 
 __all__ = ["AXIS", "Axis", "Legend", "RooPlot", "make_frame", "set_axis",
@@ -34,38 +35,6 @@ _DRAWER: list[Callable[[Any, str], Any]] = [lambda obj, option: DRAWN.append((ob
 def set_drawer(fn: Callable[[Any, str], Any]) -> None:
     """Make ``fn(obj, option)`` what drawing a frame's parts does."""
     _DRAWER[0] = fn
-
-
-class Axis:
-    """An axis of the frame, over its members: the little of ``TAxis`` a macro sets on one."""
-
-    def __init__(self, row: dict[str, Any], owner: Any = None) -> None:
-        self._row = row
-
-    def SetTitle(self, title: str = "") -> None:
-        self._row["TNamed"]["fTitle"] = str(title)
-
-    def GetTitle(self) -> str:
-        return str(self._row["TNamed"]["fTitle"])
-
-    def __getattr__(self, name: str) -> Any:
-        member = "f" + name[3:]
-        attributes = self.__dict__["_row"]["TAttAxis"]
-        if name.startswith("Set") and member in attributes:
-            return lambda value, *rest: attributes.__setitem__(
-                member, type(attributes[member])(value)
-            )
-        if name.startswith("Get") and member in attributes:
-            return lambda: attributes[member]
-        raise AttributeError(f"a RooPlot's axis has no {name} here")
-
-
-#: What stands for an axis of a frame: the pyroot layer puts its ``TAxis`` here.
-AXIS: list[Callable[[dict[str, Any], Any], Any]] = [Axis]
-
-
-def set_axis(fn: Callable[[dict[str, Any], Any], Any]) -> None:
-    AXIS[0] = fn
 
 
 class Legend:
@@ -100,18 +69,119 @@ def set_legend(fn: Callable[..., Any]) -> None:
     LEGEND[0] = fn
 
 
-class RooPlot(RooPrintable):
-    """A frame: its axes' histogram, and what was plotted on it."""
+class Axis:
+    """An axis of the frame, over its members: the little of ``TAxis`` a macro sets on one."""
 
-    def __init__(self, var: Any, low: float, high: float, bins: int) -> None:
+    def __init__(self, row: dict[str, Any], owner: Any = None) -> None:
+        self._row = row
+
+    def SetTitle(self, title: str = "") -> None:
+        self._row["TNamed"]["fTitle"] = str(title)
+
+    def GetTitle(self) -> str:
+        return str(self._row["TNamed"]["fTitle"])
+
+    def __getattr__(self, name: str) -> Any:
+        member = "f" + name[3:]
+        attributes = self.__dict__["_row"]["TAttAxis"]
+        if name.startswith("Set") and member in attributes:
+            return lambda value, *rest: attributes.__setitem__(
+                member, type(attributes[member])(value)
+            )
+        if name.startswith("Get") and member in attributes:
+            return lambda: attributes[member]
+        raise AttributeError(f"a RooPlot's axis has no {name} here")
+
+
+#: What stands for an axis of a frame: the pyroot layer puts its ``TAxis`` here.
+AXIS: list[Callable[[dict[str, Any], Any], Any]] = [Axis]
+
+
+def set_axis(fn: Callable[[dict[str, Any], Any], Any]) -> None:
+    AXIS[0] = fn
+
+
+def _finite_limits(var: Any) -> None:
+    """``validateFiniteLimits``: a two-variable frame refuses a variable with no limits.
+
+    ROOT's own sentence, its error topic, and its ``std::runtime_error`` - which
+    our translated macros catch as ``CppRuntimeError``.
+    """
+    if var.hasMin() and var.hasMax():
+        return
+    said = (
+        "RooPlot::RooPlot: cannot create plot for variable without finite limits: "
+        f"{var.GetName()}"
+    )
+    log(None, ERROR, "InputArguments", said)
+    raise CppRuntimeError(said)
+
+
+class RooPlot(RooPrintable):
+    """A frame: its axes' histogram, and what was plotted on it.
+
+    ROOT's five constructor shapes are here: ``RooPlot()`` empty,
+    ``RooPlot(xmin, xmax[, nBins])`` plain, ``RooPlot(var, xmin, xmax, nBins)``
+    over a variable, ``RooPlot(var1, var2)`` over both variables' ranges and
+    ``RooPlot(var1, var2, xmin, xmax, ymin, ymax)`` over both with a rectangle
+    - as in RooPlot.cxx, the two-variable forms are the plain frame over
+    ``var1``'s range with ``var2``'s up the side, titled ``A RooPlot``.
+    """
+
+    def __init__(self, *args: Any) -> None:
+        if len(args) == 6:
+            self._init_two(args[0], args[1], (args[2], args[3]), (args[4], args[5]))
+            return
+        if len(args) == 2:
+            first, second = args
+            if isinstance(first, (int, float)) and isinstance(second, (int, float)):
+                self._init_plain(first, second)
+                return
+            _finite_limits(first)
+            _finite_limits(second)
+            self._init_two(
+                first, second, (first.getMin(), first.getMax()),
+                (second.getMin(), second.getMax()))
+            return
+        if len(args) == 3:
+            self._init_plain(*args)
+            return
+        if not args:
+            self._init_plain(0.0, 1.0, 100)
+            return
+        var, low, high, bins = args
         self.var = var
         self.hist = Histogram.book(
-            f"frame_{var.GetName()}_{address(self)[2:]}", (int(bins), low, high)
+            f"frame_{var.GetName()}_{address(self)[2:]}", (int(bins), float(low), float(high))
         )
         th1 = self.hist.members["TH1"]
         th1["fBits"] = NO_STATS
         th1["fXaxis"]["TNamed"]["fTitle"] = var.getTitle(True)
         self.SetTitle(f'A RooPlot of "{var.getTitle()}"')
+        self._finish(float(low), float(high), int(bins))
+
+    def _init_plain(self, xmin: float, xmax: float, bins: int = 100) -> None:
+        """``RooPlot(xmin, xmax[, nBins])``: the frame without a plot variable, ``A RooPlot``."""
+        self.var = None
+        self.hist = Histogram.book(
+            f"frame_{address(self)[2:]}", (int(bins), float(xmin), float(xmax))
+        )
+        self.hist.members["TH1"]["fBits"] = NO_STATS
+        self.SetTitle("A RooPlot")
+        self._finish(float(xmin), float(xmax), int(bins))
+
+    def _init_two(
+        self, var1: Any, var2: Any, x: tuple[float, float], y: tuple[float, float]
+    ) -> None:
+        """``RooPlot(var1, var2[, xmin, xmax, ymin, ymax])``: ``var1`` across, ``var2`` up."""
+        self._init_plain(x[0], x[1])
+        self.SetMinimum(float(y[0]))
+        self.SetMaximum(float(y[1]))
+        self.SetXTitle(var1.getTitle(True))
+        self.SetYTitle(var2.getTitle(True))
+
+    def _finish(self, low: float, high: float, bins: int) -> None:
+        """``initialize()``: the shared tail of ROOT's every constructor."""
         self.items: list[tuple[Any, str, bool]] = []
         self.norm_bin_width = (high - low) / bins
         self.norm_events = 0.0
@@ -188,6 +258,18 @@ class RooPlot(RooPrintable):
 
     def getPlotVar(self) -> Any:
         return self.var
+
+    def Write(self, name: str = "", option: int = 0, bufsize: int = 0) -> int:
+        """``Write``: into whatever directory is current, as a workspace is.
+
+        A plot is written by the ROOT layer, which owns the directories; this asks it for
+        the current one rather than importing the layer above.
+        """
+        from ... import plugins
+
+        current = plugins.lookup("roofit.current_directory")
+        write = getattr(current(), "WriteTObject", None) if current is not None else None
+        return int(write(self, name or self.GetName())) if write is not None else 0
 
     def getFitRangeNEvt(self, low: Any = None, high: Any = None) -> Any:
         if low is None or self.norm_obj is None:
@@ -341,6 +423,17 @@ class RooPlot(RooPrintable):
 
     # -- drawing ------------------------------------------------------------------
 
+    def BuildLegend(self) -> Any:
+        """``BuildLegend``: a legend of everything drawn on the frame, unfilled and
+        borderless - the corners ROOT's own tutorials leave it at, and one entry
+        per item, labelled by the item's title."""
+        legend = LEGEND[0](0.5, 0.7, 0.9, 0.9)
+        legend.SetBorderSize(0)
+        legend.SetFillStyle(0)
+        for obj, _option, _invisible in self.items:
+            legend.AddEntry(obj)
+        return legend
+
     def Draw(self, option: str = "") -> None:
         """``RooPlot::Draw``: the axes, every visible item, the axes again."""
         same = "same" in str(option).lower()
@@ -349,15 +442,6 @@ class RooPlot(RooPrintable):
             if not invisible:
                 _DRAWER[0](obj, opt or ("LP" if hasattr(obj, "x") else ""))
         _DRAWER[0](self.hist, "AXISSAME")
-
-    def BuildLegend(self) -> Any:
-        """``BuildLegend``: a legend of everything drawn on the frame, unfilled and borderless."""
-        legend = LEGEND[0](0.5, 0.7, 0.9, 0.9)
-        legend.SetBorderSize(0)
-        legend.SetFillStyle(0)
-        for obj, _option, _invisible in self.items:
-            legend.AddEntry(obj)
-        return legend
 
     def printName(self) -> str:
         return self._name

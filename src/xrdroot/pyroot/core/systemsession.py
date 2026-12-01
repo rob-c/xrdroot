@@ -11,26 +11,28 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .system import TSystem as _AnswersROOTGives
+__all__ = ["TApplication", "TPluginHandler", "TPluginManager", "TRint", "TSystem"]
 
-__all__ = ["TPluginHandler", "TPluginManager", "TRint", "TSystem", "gSystem"]
+#: ``gSystem`` is *not* exported from here. :mod:`.system` declares the single system object a
+#: process has, and this module's stub ``TSystem`` is the one a test constructs for itself; two
+#: modules exporting ``gSystem`` put whichever the gather reaches last into ``ROOT``, and a
+#: factory that answers a stub would shadow the real one - `ROOT.gSystem.Load(...)`,
+#: `GetPathInfo` and `Exec` would all silently become the stub's.
 
 
-class TSystem(_AnswersROOTGives):
+class TSystem:
     """ROOT's operating-system interface, as far as a Python library may go.
 
     Paths, directories and environment variables are answered for real; ``Exec`` records the
     command instead of spawning a shell, because a library that runs commands behind its caller's
-    back is a hazard and no tutorial needs the side effect. The answers a macro asks for by
-    name - ``gSystem->AccessPathName(f)``, ``UnixPathName``, ``Load``, ``ProcessEvents``,
-    ``ExpandPathName`` - are the oracle-checked ones the ``TSystem`` beneath gives,
-    inherited rather than rewritten; what this class adds is the recording ``Exec`` and the
-    plain questions ``AccessPath``, ``IsDirectory`` and ``IsFile`` answer.
+    back is a hazard and no tutorial needs the side effect.
     """
 
+    ClassName = "TSystem"
+
     def __init__(self, name: str = "Unix") -> None:
-        super().__init__()
-        #: Every command ``Exec`` was asked to run, each recorded rather than run.
+        #: The concrete name ROOT would give, and every command ``Exec`` was asked to run.
+        self._name = name
         self._commands: list[str] = []
 
     def AccessPath(self, path: str) -> int:
@@ -44,6 +46,34 @@ class TSystem(_AnswersROOTGives):
     def IsFile(self, path: str) -> bool:
         """True when ``path`` names a regular file."""
         return os.path.isfile(self.ExpandPathName(path))
+
+    def ExpandPathName(self, path: str) -> str:
+        """``~`` and ``$VARS`` expanded, as ``TSystem::ExpandPathName`` does."""
+        return os.path.expandvars(os.path.expanduser(path))
+
+    def Getenv(self, name: str) -> str:
+        """The environment variable, or an empty string when unset, which is ROOT's answer."""
+        return os.environ.get(name, "")
+
+    def Setenv(self, name: str, value: str) -> None:
+        """Set an environment variable for this process."""
+        os.environ[name] = value
+
+    def MakeDirectory(self, path: str) -> int:
+        """Create a directory and its parents; 0 when it exists afterwards."""
+        try:
+            os.makedirs(self.ExpandPathName(path), exist_ok=True)
+        except OSError:
+            return 1
+        return 0
+
+    def Unlink(self, path: str) -> int:
+        """Remove a file; 0 when it is gone, 1 when it could not be removed."""
+        try:
+            os.unlink(self.ExpandPathName(path))
+        except OSError:
+            return 1
+        return 0
 
     def Exec(self, command: str, *_args: Any) -> int:
         """Record a shell command rather than run it: a library does not spawn shells."""
@@ -146,6 +176,12 @@ class TRint:
         return self._app
 
 
-#: ``gSystem``: one per process, as ROOT has one - an object, not a factory, because a
-#: macro writes ``gSystem->AccessPathName(f)`` without calling anything first.
-gSystem = TSystem()
+#: ``gSystem``: one per process, as ROOT has one - :mod:`.system`'s, which is the object
+#: gathered into ``ROOT``. A stub of its own here would shadow it, which is what made
+#: ``ROOT.gSystem.Load(...)`` answer the stub; ``pytest tests/test_pyroot_session.py`` pins it.
+#:
+#: ``TApplication``: ROOT has ``TRint`` derive from it, and a program translated here has no
+#: application but the session it runs in - so the two are one class, and a macro that says
+#: ``gApplication`` or ``TApplication`` gets the interpreter either way. ``plumbing`` records a
+#: stub for the name earlier in the gather, and this one, later, is the class a caller gets.
+TApplication = TRint
