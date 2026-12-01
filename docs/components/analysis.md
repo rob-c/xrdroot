@@ -17,6 +17,12 @@ remain covered by the existing [ROOT guide](../root.md).
 Hist owns histograms, profiles, efficiencies, graphs and graph arithmetic,
 stacks, sparse data, formulas, functions and fitting. The implementation remains
 in existing modules such as `hist`, `graph`, `function`, `formula` and `fit`.
+
+`formula` is a wrapper over the `pyformula` project: the lexer, the parser, the
+binding of a branch's dimensions to the implicit loop, the evaluator and the
+column layout are there, and `xrdroot/formula/` adds ROOT's dialect - `TMath::`,
+ROOT's typedefs as casts, the functions a session registers, and the tree-side
+`select` and `objects` that are about a tree rather than an expression.
 Its only direct component dependency is core.
 
 Shared primitive-array descriptions and jagged operations are imported from

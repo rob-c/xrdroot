@@ -88,33 +88,38 @@ the graph has 30-odd edges in total - `graph --dot` prints every one.
 
 | Component | Modules | Files | Lines | Code | Share | Tests | Test lines |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| pyroot | 2 | 295 | 71720 | 54676 | ▉▉▉▉▉▉▉▉▉▉▉▉▉▉ 27.6% | 0 | 0 |
-| roofit | 1 | 175 | 30149 | 24141 | ▉▉▉▉▉▉ 12.2% | 0 | 0 |
-| io | 32 | 48 | 22677 | 18129 | ▉▉▉▉▉ 9.1% | 4 | 637 |
-| pycxx | 1 | 70 | 19382 | 15618 | ▉▉▉▉ 7.9% | 14 | 3086 |
-| hist | 20 | 65 | 18189 | 14248 | ▉▉▉▉ 7.2% | 2 | 172 |
-| tmva | 1 | 83 | 16219 | 13408 | ▉▉▉ 6.8% | 0 | 0 |
-| graphics | 2 | 66 | 13016 | 10112 | ▉▉▉ 5.1% | 0 | 0 |
-| core | 31 | 49 | 11971 | 9814 | ▉▉ 4.9% | 5 | 440 |
-| cppstd | 1 | 31 | 11155 | 8312 | ▉▉ 4.2% | 19 | 2960 |
-| roostats | 1 | 36 | 8319 | 6738 | ▉▉ 3.4% | 0 | 0 |
-| pycint | 2 | 40 | 8148 | 6257 | ▉▉ 3.2% | 0 | 0 |
-| rdf | 1 | 23 | 7013 | 5418 | ▉ 2.7% | 0 | 0 |
-| app | 3 | 28 | 5052 | 4066 | ▉ 2.0% | 0 | 0 |
+| pyroot | 2 | 314 | 78374 | 59631 | ▉▉▉▉▉▉▉▉▉▉▉▉▉▉▉ 29.4% | 0 | 0 |
+| io | 32 | 48 | 29754 | 25030 | ▉▉▉▉▉▉ 12.4% | 5 | 797 |
+| roofit | 1 | 178 | 31224 | 25022 | ▉▉▉▉▉▉ 12.3% | 0 | 0 |
+| pycxx | 1 | 70 | 18103 | 14527 | ▉▉▉▉ 7.2% | 15 | 3104 |
+| hist | 27 | 75 | 16913 | 13452 | ▉▉▉ 6.6% | 55 | 9451 |
+| tmva | 1 | 83 | 16223 | 13411 | ▉▉▉ 6.6% | 0 | 0 |
+| graphics | 3 | 70 | 13303 | 10324 | ▉▉▉ 5.1% | 0 | 0 |
+| roostats | 1 | 37 | 8691 | 7007 | ▉▉ 3.5% | 0 | 0 |
+| cppstd | 1 | 27 | 8676 | 6362 | ▉▉ 3.1% | 13 | 1496 |
+| pycint | 2 | 40 | 7477 | 5759 | ▉ 2.8% | 0 | 0 |
+| rdf | 1 | 23 | 7013 | 5417 | ▉ 2.7% | 0 | 0 |
+| core | 28 | 45 | 6407 | 5140 | ▉ 2.5% | 5 | 449 |
+| app | 3 | 28 | 5090 | 4095 | ▉ 2.0% | 0 | 0 |
 | spectrum | 1 | 32 | 4097 | 3166 | ▉ 1.6% | 0 | 0 |
 | histfactory | 1 | 15 | 2828 | 2263 | ▉ 1.1% | 0 | 0 |
-| geom | 1 | 12 | 1700 | 1302 | ▉ 0.7% | 0 | 0 |
+| geom | 1 | 12 | 1700 | 1302 | ▉ 0.6% | 0 | 0 |
 | fits | 1 | 5 | 558 | 417 | ▉ 0.2% | 0 | 0 |
 | cppyy | 1 | 4 | 457 | 316 | ▉ 0.2% | 0 | 0 |
-| **total** | 103 | 1077 | 252650 | 198401 | 100% | 44 | 7295 |
+| **total** | 108 | 1106 | 256888 | 202641 | 100% | 93 | 15297 |
 
-**What the numbers say.** The thirteen engines come to 117,468 code lines and the four
-facade and application components to 65,315. `pyroot` is the largest single component at
-54,676 lines - it is the ROOT namespace, where one adapter per ROOT class
-lives - and `roofit` is next at 24,141. `core` is only
-9,814 lines (5.4%) but every engine depends
-on it, and `cppstd` (8,312) is what `pycxx` translates *to*, so its size
+**What the numbers say.** The thirteen engines come to 132,840 code lines and the four
+facade and application components to 69,801. `pyroot` is the largest single component at
+59,631 lines - it is the ROOT namespace, where one adapter per ROOT class
+lives - and `roofit` is next at 25,022. `core` is only
+5,140 lines (2.5%) but every engine depends
+on it, and `cppstd` (6,362) is what `pycxx` translates *to*, so its size
 measures the C++ surface rather than ROOT's.
+
+Three engines are no longer counted here at all: `pyrandom`, `pyquaf` and
+`pyformula` are separate projects at the top of the checkout, and what remains in
+`core` and `hist` for them is a wrapper per module. Their lines are in their own
+repositories from here on, which is the point of the split.
 
 Columns: **Modules** is the number of owned names in `ownership.<component>.modules` (files and
 package directories); **Files** counts the `.py` files behind them; **Lines** is physical lines

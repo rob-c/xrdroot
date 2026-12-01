@@ -36,11 +36,29 @@ approved public xrdclient inheritance; internal ownership is not an attempt to
 pretend that the installed project lacks its transport dependency. Private
 third-party helpers should be replaced by public Python APIs where possible.
 
-Core's `random` package retains ROOT's `TRandom` family and exact numeric rules.
-The standard C++ engines and distributions live in `cppstd`; ROOT-specific
-state and adapters stay with their callers. A move must not create a second
-random stream or substitute NumPy transcendental functions where the existing
-libm path establishes ROOT exactness.
+### The engines core is a wrapper over
+
+Three quarters of what this component used to own are separate projects now, with
+their own `pyproject.toml`, `README.md` and `tests/`, and the modules here are
+re-exports that put this library's names back on them:
+
+| here | project | what is there |
+|---|---|---|
+| `random/` | `pyrandom/` | the generators (`MersenneTwister`, `Ranlux`, `Tausworthe`, `Random`), the distributions, `chain`, `histogram`, and `libm` |
+| `numerics/` | `pyquaf/` | QAGS, the 21-point Gauss-Kronrod rule, Wynn's epsilon table, the workspace, Brent's root solver and minimiser |
+| `jagged` | `pyformula/` | the rows type, `Jagged` |
+
+`random/` keeps ROOT's face: `TRandom`, `TRandom1`, `TRandom2`, `TRandom3` and
+`gRandom` are subclasses of the engine's classes that add `Rndm`, `Rannor` and
+`PoissonD`, because a macro calls those names. `numerics/` keeps
+`BrentMinimizer1D`'s capitalised methods and the lines ROOT writes to the error
+stream when a root finder comes back empty - the engine answers *why* with a
+`NotFound` and prints nothing. Neither wrapper imports anything else of xrdroot,
+and neither engine knows xrdroot exists.
+
+A move must not create a second random stream or substitute NumPy transcendental
+functions where the `libm` path establishes ROOT exactness: `pyrandom.libm` is
+that path, and `xrdroot.random.libm` is the same module.
 
 ## Notebook and colour data
 

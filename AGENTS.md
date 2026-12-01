@@ -47,6 +47,9 @@ boundaries. Keep those boundaries clean (see "Components").
 
 | Area | Engine | ROOT-compatible layer |
 |---|---|---|
+| Random numbers | `pyrandom/` (its own project: generators, distributions, `libm`) | `src/xrdroot/random/` — `TRandom*`, `gRandom`, `Rndm`/`Rannor`/`PoissonD` |
+| Quadrature, roots, 1-D minima | `pyquaf/` (its own project: QAGS, Gauss-Kronrod, Brent) | `src/xrdroot/numerics/` — `BrentMinimizer1D`, and ROOT's stderr lines |
+| Expressions over columns | `pyformula/` (its own project: lexer, parser, binder, evaluator, `Jagged`) | `src/xrdroot/formula/` — `TMath::`, ROOT's typedefs, `select`, `objects` |
 | File I/O, trees, streamers | `src/xrdroot/{file,tree,streamers,writer,wtree,wbranch,…}.py` | `pyroot/trees`, `pyroot/core` |
 | C++ → Python translator (no ROOT) | `src/xrdroot/pycxx/` (`runtime/` is what translated code calls; `dialect.py` is the interface a library's dialect fills in) | — |
 | ROOT's dialect, `.x`/`.L`/`ProcessLine`, the CINT prompt | — | `src/xrdroot/pycint/` (`xrdroot.cint` is its compatibility shim) |
@@ -64,6 +67,16 @@ boundaries. Keep those boundaries clean (see "Components").
 | ROOT 7 (RHist, RCanvas) | — | `pyroot/histv7`, `pyroot/rcanvas` |
 | Linear algebra | — | `pyroot/linalg` |
 | Test harnesses (dev only) | `tools/rootsuite/` (all five kinds), `tools/tutorials/` (oracle comparison), `tools/cint_survey.py` | — |
+
+Three engines are already out: `pyrandom`, `pyquaf` and `pyformula` are top-level
+projects with their own `pyproject.toml`, `README.md`, `src/` and `tests/`, and the
+modules of the same name in `src/xrdroot/` are wrappers that put ROOT's face back
+on them. They import nothing of xrdroot and name no ROOT class; what ROOT's dialect
+needs is installed through six documented seams (the refusal type, the error
+class, `functions.register`, `functions.LOOKUP`, `jagged.convert_with`, and the
+`Whole` protocol). Adding to one of those areas means changing the project, not
+its wrapper. `pip install -e .` installs all four source trees, and the pytest
+`pythonpath` names the three engine trees, so a fresh clone needs no extra step.
 
 New PyROOT modules must be added to `SUBMODULES` in
 `src/xrdroot/pyroot/__init__.py`. Follow how existing areas split an engine
