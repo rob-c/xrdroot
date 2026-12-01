@@ -475,3 +475,26 @@ def test_a_kit_without_the_binding_still_answers_with_its_interpreter(monkeypatc
     monkeypatch.delitem(namespace.__dict__, "gInterpreter")
     monkeypatch.delitem(sys.modules, "cppyy", raising=False)
     assert type(importlib.import_module("xrdroot.pyroot").gInterpreter).__name__ == "TInterpreter"
+
+
+def test_save_context_remembers_the_directory_and_file_for_a_recall_that_never_comes():
+    """``gROOT->SaveContext`` stacks the context for the browser's ``Recall`` - geodemo's
+    only use of it - and nothing here runs a browser, so it records and goes on."""
+    assert ROOT.gROOT._contexts == []
+    ROOT.gROOT.SaveContext()
+    assert ROOT.gROOT._contexts == [("PyROOT:/", "")]
+
+
+def test_a_macro_asks_the_interpreter_for_its_own_file(tmp_path, capsys):
+    """``GetCurrentMacroName`` answers the file the macro being run is - how ``demos.C``
+    finds the macros beside it - and the empty answer outside a macro, as ROOT gives
+    one for a line that was not given a file."""
+    from xrdroot.pycint.execute import current_macro, run_and_quit
+
+    assert current_macro() == ""
+    assert ROOT.gInterpreter.GetCurrentMacroName() == ""
+    macro = tmp_path / "who.C"
+    macro.write_text('void who() { printf("%s\\n", gInterpreter->GetCurrentMacroName()); }\n')
+    assert run_and_quit(macro) == 0
+    assert capsys.readouterr().out.strip() == str(macro)
+    assert current_macro() == ""  # the macro has finished; nothing is running again

@@ -1385,10 +1385,13 @@ def test_a_control_bar_records_its_buttons_and_a_slider_its_range():
     bar = ROOT.TControlBar("vertical", "TGeo shapes", 10, 10)
     bar.AddButton("Box", "box()", "A box shape.")
     bar.AddSeparator()
+    bar.SetButtonWidth(96)
+    bar.SetNumberOfColumns(2)
     bar.Show()
     bar.Hide()
     assert bar.buttons == [("Box", "box()", "A box shape.")]
     assert (bar.orientation, bar.title, bar.position) == ("vertical", "TGeo shapes", (10, 10))
+    assert (bar.button_width, bar.columns) == (96, 2)
     assert bar.Draw() is None
 
     slider = ROOT.TSlider("slider", "test", 4.2, 0.0, 4.6, 10.0, "38")

@@ -82,6 +82,7 @@ _PROVIDED: dict[str, Callable[[], Any]] = {
     "compile_macro": lambda: plugins.lookup("interpreter.compile_macro"),
     "autoload": lambda: plugins.lookup("interpreter.autoload"),
     "autoload_enum": lambda: plugins.lookup("interpreter.autoload_enum"),
+    "current_macro": lambda: plugins.lookup("interpreter.current_macro"),
 }
 
 
@@ -446,6 +447,9 @@ class TROOT(TDirectory):
 
         #: The xrdroot session beneath.
         self._xrd = session.gROOT
+        #: Every ``SaveContext``: the directory and file as they were, for ROOT's browser's
+        #: ``Recall`` - which nothing here runs, so they are only remembered.
+        self._contexts: list[tuple[str, str]] = []
         self._batch = True
         self._lists = {
             key: TList()
@@ -599,6 +603,16 @@ class TROOT(TDirectory):
     def SetDefCanvasName(self, name: Any = "c1") -> None:
         """``SetDefCanvasName``: a browser sets ``Canvas_1``, which its first canvas is called."""
         self._def_canvas = str(name)
+
+    def SaveContext(self) -> None:
+        """``SaveContext``: the directory and the file as they are, remembered - ROOT saves
+        the context for its browser to put back on ``Recall``, and nothing here runs a
+        browser, so what this does is record it on the stack ROOT keeps one."""
+        here = current_directory()
+        held = here.GetFile() if here is not None else None
+        self._contexts.append(
+            ("" if here is None else here.GetPath(), "" if held is None else held.GetName())
+        )
 
     def FindObject(self, name: Any) -> Any:
         """``FindObject``: the open files, the functions, canvases, styles, what each geometry
@@ -852,6 +866,14 @@ class TInterpreter:
             if ours and not name.startswith("_"):
                 namespace[name] = value  # a function, a class - or a global it declared
         return True
+
+    def GetCurrentMacroName(self) -> str:
+        """``GetCurrentMacroName``: the file the macro being run is, which a macro asks for
+        to find its neighbours - ``demos.C`` reads its directory this way. The empty
+        answer is ROOT's for a line that was not given a file, and what this is without
+        the interpreter: nothing runs a macro then."""
+        running = _translator("current_macro")
+        return str(running()) if running is not None else ""
 
     def LoadText(self, code: Any) -> None:
         """``LoadText``: C++ read as a file's contents - declared now, as if a header were

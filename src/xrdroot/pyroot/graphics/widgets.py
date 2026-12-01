@@ -76,6 +76,14 @@ class TControlBar:
     def AddSeparator(self, *_: Any) -> None:
         """A gap between groups of buttons, which a bar without a window does not need."""
 
+    def SetButtonWidth(self, width: Any = 0) -> None:
+        """The buttons' width, which only a bar with a window would lay out; remembered."""
+        self.button_width = int(width)
+
+    def SetNumberOfColumns(self, columns: Any = 1) -> None:
+        """How many columns the buttons sit in, which only a window lays out; remembered."""
+        self.columns = int(columns)
+
     def Show(self) -> None:
         """ROOT pops the bar up; with no display there is nothing to pop up."""
 

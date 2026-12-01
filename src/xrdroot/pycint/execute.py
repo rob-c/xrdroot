@@ -42,6 +42,7 @@ __all__ = [
     "run_source",
     "load",
     "process_line",
+    "current_macro",
     "split_call",
     "called",
     "exists",
@@ -55,6 +56,15 @@ __all__ = [
 
 #: The file extensions of a C++ macro.
 EXTENSIONS = (".C", ".c", ".cxx", ".cpp", ".cc", ".h", ".hxx")
+
+#: ``GetCurrentMacroName``: the file of the macro being run, for as long as it runs.
+_CURRENT: list[str] = []
+
+
+def current_macro() -> str:
+    """``TInterpreter::GetCurrentMacroName``: the file the macro being run is - the empty
+    answer outside one, which is ROOT's for a line that was not given a file."""
+    return _CURRENT[0] if _CURRENT else ""
 
 #: ``file.C+(1, "a")``: a macro, ACLiC's ``+`` or ``++``, and its arguments.
 CALL = re.compile(
@@ -295,7 +305,12 @@ def run_program(
     if aclic.is_compiled(str(paths[0])):
         return _compiled(str(paths[0]), tuple(args))
     with named(session):
-        return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
+        before = list(_CURRENT)  # a copy: restoring is not putting the same list back
+        _CURRENT[:] = [str(wheres[0])]
+        try:
+            return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
+        finally:
+            _CURRENT[:] = before
 
 
 def _compiled(spec: str, args: tuple[Any, ...]) -> int:
