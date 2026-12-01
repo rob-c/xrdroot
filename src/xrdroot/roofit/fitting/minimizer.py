@@ -24,6 +24,7 @@ import numpy as np
 
 from ...fit.defaults import minimizer_type
 from ...fit.minuit import iminuit
+from ...function.numeric import quiet_arithmetic
 from .. import cout
 from ..collections import RooArgList, RooArgSet, as_list
 from ..messages import ERROR, INFO, WARNING, log, log_plain, service
@@ -182,11 +183,16 @@ class RooMinimizer:
     def zeroEvalCount(self) -> None:
         """Count the function's calls from nothing again, as a profile does before each fit."""
         self.evaluations = 0
-        self._nfcn_zero = self.evalCounter() + self._nfcn_zero
 
     def evalCounter(self) -> int:
-        """The likelihood's evaluations in the last run - since ``zeroEvalCount``, if later."""
-        return int(self.minuit.nfcn) - self._nfcn_zero if self.minuit is not None else 0
+        """The likelihood's evaluations in the last run - since ``zeroEvalCount``, if later.
+
+        ROOT counts these in the function wrapper itself - ``RooAbsMinimizerFcn::operator()``
+        increments the same counter whatever the driver is - so a HESSE's or a MINOS's calls
+        show up here too, not only MIGRAD's. A driver-private count (``minuit.nfcn``) cannot
+        see them: HESSE and MINOS build their own runners, and their calls stay invisible.
+        """
+        return self.evaluations
 
     # -- the function Minuit sees -------------------------------------------------
 
@@ -344,7 +350,9 @@ class RooMinimizer:
         )
         from .hffit import within
 
-        with within(self, run):
+        # One errstate around the whole run: the likelihood's per-evaluation guards
+        # become null contexts beneath it, as a histogram fit's already are.
+        with quiet_arithmetic(), within(self, run):
             run(self.minuit)
         self.minuit_status = _status(self.minuit.fmin)
         self.status = self.minuit_status if self.minuit.fmin.is_valid else -1
@@ -373,7 +381,8 @@ class RooMinimizer:
             )
             self.status = -1
             return self.status
-        self.minuit.hesse(ncall=self.max_calls)
+        with quiet_arithmetic():
+            self.minuit.hesse(ncall=self.max_calls)
         self.status = getattr(self, "minuit_status", 0) + 100 * _hesse_code(self.minuit.fmin)
         if self.status >= 100:
             log(
@@ -402,8 +411,9 @@ class RooMinimizer:
         wanted = self._minos_wanted(params)
         if not wanted:
             return self.status
-        for name in wanted:
-            self._minos_one(name)
+        with quiet_arithmetic():
+            for name in wanted:
+                self._minos_one(name)
         self._back_propagate(minos=True)
         self.history.append(("MINOS", self.status))
         return self.status

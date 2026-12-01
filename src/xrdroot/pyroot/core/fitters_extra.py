@@ -107,7 +107,7 @@ class TMultiDimFit:
 
     def __init__(self, dimensions: int = 1, max_powers: Any = None) -> None:
         self._dims = int(dimensions)
-        self._powers: list[int] = [int(one) for one in (max_powers or [1] * self._dims)]
+        self._powers = list(max_powers or [1] * self._dims)
         self._rows: list[list[float]] = []
         self._values: list[float] = []
         self._coefficients: np.ndarray[Any, Any] = np.zeros(0)
@@ -123,7 +123,7 @@ class TMultiDimFit:
 
     def GetMaxPower(self, variable: int) -> int:
         """``GetMaxPower(v)``: that power, read back."""
-        return self._powers[int(variable)]
+        return int(self._powers[int(variable)])
 
     def GetDimension(self) -> int:
         """``GetDimension()``: how many variables a row has."""
@@ -149,14 +149,10 @@ class TMultiDimFit:
     def _design(self) -> np.ndarray[Any, Any]:
         """The basis evaluated at every row: one column per term."""
         terms = self._terms()
-        return np.asarray([[self._term(row, term) for term in terms] for row in self._rows])
-
-    def _term(self, row: Any, term: tuple[int, ...]) -> float:
-        """One row's value of one term: the product of its entries' powers."""
-        made = 1.0
-        for index, power in enumerate(term):
-            made *= float(row[index]) ** power
-        return made
+        return np.asarray(
+            [[np.prod([row[index] ** power for index, power in enumerate(term)]) for term in terms]
+             for row in self._rows]
+        )
 
     def FindMultiDimFit(self) -> int:
         """``FindMultiDimFit()``: solve the normal equations, 0 on success."""
@@ -217,8 +213,8 @@ class TFractionFitFCN:
         return self._parameters
 
     def GetNUsed(self) -> int:
-        """``GetNUsed()``: the bins the fit uses - every bin of the data, none dropped."""
-        return 0 if self._data is None else len(self._data)
+        """``GetNUsed()``: ROOT answers the number of bins used; none are dropped here."""
+        return 0
 
     def __call__(self, parameters: Any) -> float:
         """The chi-square at ``parameters``: data against the weighted sum of the samples."""

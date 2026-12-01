@@ -204,7 +204,9 @@ class MnUserParameters:
             high: Any = None) -> bool:  # fmt: skip
         """``Add(name, value[, error[, low, high]])``: a parameter; with no error, a constant."""
         if error is None:
-            self._state.add(str(name), float(value))
+            # ROOT's MnUserParameters::Add(name, value) makes a *constant*: a parameter with no
+            # error, which IsConst() reports and a minimiser never moves.
+            self._state.add(str(name), float(value), 0.0)
         elif low is None:
             self._state.add(str(name), float(value), float(error))
         else:
@@ -256,6 +258,12 @@ class MnUserParameters:
         return [MinuitParameter(held) for held in self._state]
 
     def Params(self) -> Any:
+        """``Params()``: every parameter as a record, as ROOT's ``std::vector<MinuitParameter>``
+        holds them; ``Values()`` is the values alone."""
+        return [MinuitParameter(held) for held in self._state]
+
+    def Values(self) -> Any:
+        """``Values()``: the parameter values alone, which is what a scan steps along."""
         return _vector(held.value for held in self._state)
 
     def Errors(self) -> Any:
@@ -518,7 +526,7 @@ class MnScan(MnApplication):
         """``Scan(par[, steps, low, high])``: the function along one parameter, from its value
         and then ``steps`` points; over two errors each side unless a range is given.
         The parameter is left at the lowest point found."""
-        values = list(self._state.Params())
+        values = list(self._state.Values())
         here = MinuitParameter(self._state._state[int(par)])
         low, high = float(low), float(high)
         if low >= high:
@@ -545,15 +553,21 @@ class MnHesse:
         self._strategy = MnStrategy(strategy).Strategy()
 
     def __call__(self, fcn: FCNBase, minimum: Any, maxcalls: Any = 0) -> None:
-        """``hesse(fcn, minimum)``: the minimum's covariance calculated, in place."""
+        """``hesse(fcn, minimum)``: the minimum's covariance calculated, in place.
+
+        The state the Hessian gives replaces the minimum's, as ``FunctionMinimum::Add``
+        does, and the calls it spent are added to the minimum's own count.
+        """
         if not isinstance(minimum, FunctionMinimum):
             raise UnsupportedFeatureError(
                 "MnHesse here works on a FunctionMinimum, as hesse(fcn, minimum); run MnMigrad "
                 "first to have one, rather than giving it parameters")
         function = _function(fcn)
-        core().MnHesse(core().MnStrategy(self._strategy))(function, minimum._found,
-                                                         int(maxcalls), minimum._goal)
-        minimum._calls += _counted(function)
+        before = _counted(function)
+        state = core().MnHesse(function, minimum._found, self._strategy)(int(maxcalls))
+        minimum._found.state = state
+        minimum._found.has_accurate_covar = True
+        minimum._calls += _counted(function) - before
 
 
 class MinosError:

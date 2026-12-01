@@ -22,17 +22,11 @@ class _Painter:
 
 def test_a_registered_painter_is_found_by_the_class_name():
     painter = _Painter()
-    before = painter_for("TH1F")
-    try:
-        register("TH1F", painter)
-        assert painter_for(_Drawn()) is painter
-        assert painter_for("TH1F") is painter
-        assert painter.paint(None, _Drawn(), "HIST") == "HIST"
-        assert painter.asked == ["HIST"]
-    finally:
-        # the registry is global, so a test that overrides a class's painter
-        # puts the one it found back, or the next test inherits the override
-        register("TH1F", before)
+    register("TH1F", painter)
+    assert painter_for(_Drawn()) is painter
+    assert painter_for("TH1F") is painter
+    assert painter.paint(None, _Drawn(), "HIST") == "HIST"
+    assert painter.asked == ["HIST"]
 
 
 def test_a_class_with_no_painter_answers_none():

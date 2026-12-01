@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from xrdroot.fit.fraction import ERRORDEF, STEP, FractionFit, _ln
+from xrdroot.fit.fraction import ERRORDEF, STEP, FractionFit, _ln, _solved_bin
 
 #: Two templates over four bins, the second's shape the first's reversed.
 T1 = np.array([100.0, 200.0, 300.0, 400.0])
@@ -141,3 +141,21 @@ def test_newton_gives_up_after_the_turns_it_is_allowed_and_leaves_the_bin_unsolv
     many = found._newton(found.data, found.templates, strengths, top)
     assert np.all(one != many)  # one step is not the answer the full solve reaches
     assert np.all(np.isfinite(one))
+
+
+def test_the_bit_exact_solve_gives_up_after_the_turns_it_is_allowed():
+    """The per-bin Newton of the bit-exact objective answers the same bin the vectorised
+    solve does, and it too stops where a single turn leaves it rather than solving on.
+
+    A bin handed one turn comes back after one Newton step, wherever that step put
+    it - not at the answer the full solve reaches.
+    """
+    found = _mixed()
+    strengths = (found.weights * found.fractions([0.25, 0.75])[:, None]).T.tolist()
+    data = found.data.tolist()
+    counts = [found.templates[:, at].tolist() for at in range(found.data.size)]
+    bin_at = max(range(found.data.size), key=lambda at: data[at])
+    floor = -1.0 / max(strengths[bin_at])
+    one = _solved_bin(data[bin_at], counts[bin_at], strengths[bin_at], floor, turns=1)
+    many = _solved_bin(data[bin_at], counts[bin_at], strengths[bin_at], floor)
+    assert one != many and floor <= one < 1.0 and np.isfinite(one)

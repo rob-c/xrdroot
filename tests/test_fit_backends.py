@@ -52,16 +52,15 @@ def fake_fixture() -> Iterator[Callable[..., None]]:
         sys.modules.pop(name, None)
 
 
-def test_the_table_lists_the_families_whose_engines_exist() -> None:
+def test_the_table_lists_only_families_whose_engines_exist() -> None:
     assert list(backends.FAMILIES) == ["minuit2", "fumili"]
     assert backends.FAMILIES["minuit2"][2] == "pyminuit2"
     assert backends.FAMILIES["fumili"][2] == "pyfumili"
 
 
-def test_families_the_project_has_not_written_are_not_offered() -> None:
+def test_minuit1_is_not_offered_before_it_is_written() -> None:
     """A family with no module would report as permanently missing, and refuse in its name."""
     assert "minuit1" not in backends.FAMILIES
-    assert "ceres" not in backends.FAMILIES
 
 
 def test_no_family_may_name_the_compiled_iminuit_package() -> None:
@@ -70,7 +69,7 @@ def test_no_family_may_name_the_compiled_iminuit_package() -> None:
         assert "iminuit" not in names
 
 
-def test_nothing_installed_is_reported_as_both_families_missing() -> None:
+def test_nothing_installed_is_reported_as_the_families_missing() -> None:
     assert backends.installed() == ()
     assert backends.missing() == ("minuit2", "fumili")
 

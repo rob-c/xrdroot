@@ -22,6 +22,7 @@ from ..errors import FormatError, UnsupportedFeatureError
 from ..formula import FormulaError
 from ..function import Function
 from ..graph import Graph
+from ..graph2d import Graph2D
 from ..hist import Histogram
 from .attributes import found
 from .binned import Binned, binned_layers
@@ -77,15 +78,22 @@ def _axis_title(members: Any, axis: str) -> str:
     return str(named.get("fTitle", ""))
 
 
+def _timed(members: Any) -> bool:
+    """Whether the x axis's labels are times, as ``TAxis::SetTimeDisplay`` sets it."""
+    return bool((found(members, "fXaxis") or {}).get("fTimeDisplay", False))
+
+
 def titles(histogram: Histogram, title: str) -> Frame:
-    """The frame of a histogram's picture: its title, and the title of each axis.
+    """The frame of a histogram's picture: its title, the title of each axis, and
+    whether x is a time axis.
 
     The axes it is binned along say theirs; the one its values go up -
     ``fYaxis`` of a 1-D histogram, ``fZaxis`` of a 2-D one - is still kept.
     """
     labels = [axis.title for axis in histogram.axes]
     labels += [_axis_title(histogram.members, axis) for axis in _AXES[len(labels) :]]
-    return Frame(title=title, xlabel=labels[0], ylabel=labels[1], zlabel=labels[2])
+    return Frame(title=title, xlabel=labels[0], ylabel=labels[1], zlabel=labels[2],
+                 timex=_timed(histogram.members))  # fmt: skip
 
 
 # -- the functions a histogram or graph carries ------------------------------------------
@@ -255,6 +263,18 @@ _BY_DIMENSION = {1: _flat, 2: _grid, 3: _cloud}
 def histogram(obj: Histogram, request: Request) -> tuple[list[Any], Frame]:
     """A histogram or profile of one, two or three dimensions."""
     return _BY_DIMENSION[len(obj.axes)](obj, request)
+
+
+def graph2d(obj: Graph2D, request: Request) -> tuple[list[Any], Frame]:
+    """A ``TGraph2D``: its points in space, sized and coloured by what they hold.
+
+    ``ISO`` asks for the surfaces of equal content instead, which a cloud of markers
+    cannot show; the option is read as a graph's, so ``P`` is its default reading.
+    """
+    x, y, z = obj.x, obj.y, obj.z
+    iso = request.chosen.has("ISO")
+    layer = Cloud(x, y, z, z, request.palette, iso)
+    return [layer], Frame(title=obj.title)
 
 
 # -- graphs --------------------------------------------------------------------------------

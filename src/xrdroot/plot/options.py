@@ -28,7 +28,8 @@ SPELLINGS = {
     "P": "P", "P0": "P", "L": "L", "C": "C", "B": "B", "BAR": "B", "X0": "X0", "*": "*",
     "][": "][", "COL": "COL", "Z": "Z", "BOX": "BOX", "BOX1": "BOX", "CONT": "CONT",
     "CONT0": "CONT", "CONT4": "CONT", "CONT1": "CONTL", "CONT2": "CONTL", "CONT3": "CONTL",
-    "LEGO": "LEGO", "LEGO1": "LEGO", "LEGO2": "LEGO", "LEGO3": "LEGO", "LEGO4": "LEGO",
+    "TRI": "TRI", "LEGO": "LEGO", "LEGO1": "LEGO", "LEGO2": "LEGO", "LEGO3": "LEGO",
+    "LEGO4": "LEGO",
     "SURF": "SURF", "SURF1": "SURF", "SURF2": "SURF", "SURF3": "SURF", "SURF4": "SURF",
     "SURF5": "SURF", "SURF6": "SURF", "SURF7": "SURF", "ISO": "ISO", "NOSTACK": "NOSTACK",
     "NOSTACKB": "NOSTACKB", "A": "A", "I": "I", "F": "F", "2": "2", "3": "3", "4": "4", "X": "X",
@@ -48,7 +49,6 @@ REFUSED = {
     "SPH": "spherical coordinates are not drawn here",
     "PSR": "pseudo-rapidity coordinates are not drawn here",
     "HBAR": "horizontal bars are not drawn here; B draws them upright",
-    "TRI": "Delaunay triangles are not drawn here",
     "SPEC": "the TSpectrum2Painter is not drawn here",
     "E5": "E5 and E6 ignore ROOT's own error bars; E3 is the band they draw",
     "E6": "E5 and E6 ignore ROOT's own error bars; E3 is the band they draw",
@@ -78,7 +78,7 @@ _WORDS = re.compile(
 _HIST1 = {"SAME", "A", "HIST", "FUNC", "NORM", "AXIS", "E", "E0", "E1", "E2", "E3", "E4", "P", "L",
           "C", "B", "X0", "*", "][", "TEXT", "PLC", "PMC", "PFC"}  # fmt: skip
 _HIST2 = {"SAME", "FUNC", "NORM", "AXIS", "COL", "Z", "BOX", "CONT", "CONTL", "LEGO", "SURF",
-          "TEXT", "CANDLE", "VIOLIN"}  # fmt: skip
+          "TRI", "TEXT", "CANDLE", "VIOLIN"}  # fmt: skip
 _GRAPH = {"SAME", "A", "I", "P", "L", "C", "*", "B", "F", "2", "3", "4", "X", "Z", "PLC", "PMC",
           "PFC"}  # fmt: skip
 

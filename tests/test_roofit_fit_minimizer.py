@@ -128,7 +128,6 @@ def test_the_minimum_after_bad_points_is_the_likelihood_without_minuits_offset(
     assert "minimized FCN value: 12.2898, estimated distance" in capsys.readouterr().out
 
 
-@pytest.mark.xfail(strict=True, reason="a point evaluated twice is logged twice, not once")
 def test_a_point_minuit_asks_for_again_has_no_new_errors_to_log(capsys: Any) -> None:
     """ROOT does not evaluate the likelihood again at the point it has just evaluated, so the
     sixth bad point's log is empty: eight NaN lines for nine bad points."""
@@ -419,9 +418,14 @@ def test_an_offset_likelihood_still_has_its_own_value() -> None:
     assert nll.getVal() == pytest.approx(102.31046564177177, abs=1e-8)
 
 
-@pytest.mark.xfail(strict=True, reason="the calls are counted per run, not since construction")
 def test_the_call_count_adds_up_over_runs() -> None:
-    """ROOT counts the likelihood's evaluations since the minimizer was made, over every run."""
+    """ROOT counts the likelihood's evaluations since the minimizer was made, over every run.
+
+    The counter lives in the function wrapper and nothing but an explicit
+    ``zeroEvalCount`` - which a profile, not a run, calls - resets it
+    (``RooAbsMinimizerFcn::operator()`` increments, and ``RooMinimizer::migrad`` never
+    zeroes), so a second run's calls stand on top of the first's.
+    """
     minimizer, _, _, _ = _minimizer((0.3, 1.5))
     minimizer.setPrintLevel(-1)
     minimizer.migrad()

@@ -32,9 +32,22 @@ class THistPainter:
             return None
         return self.hist.Draw(option)
 
-    def paint(self, pad: Any, primitive: Any, option: str = "") -> Any:
-        """The painter seam's entry: the primitive's pixels, whatever pad asked."""
+    def paint(self, pad: Any, primitive: Any, option: str = "", backend: Any = None) -> Any:
+        """The painter seam's entry: the primitive, drawn for whichever renderer asked.
+
+        With no ``backend`` the drawing is what the primitive itself does, exactly as
+        before. With one named, the primitive's engine object is pictured - the same
+        :func:`xrdroot.plot.picture` every backend draws, through the ``_xrd`` it holds -
+        and rendered by that backend, so the painter is one conversion and not one
+        renderer: plotly turns the histogram over, bokeh zooms it, text writes it.
+        """
         self.hist = primitive
+        if backend is not None:
+            from ...plot import api as drawing
+            from ...plot import picture as of
+
+            engine = getattr(primitive, "_xrd", primitive)
+            return drawing.draw_picture(of(engine, option), None, str(backend))
         return self.Paint(option)
 
 

@@ -8,6 +8,17 @@ import pytest
 import xrdroot.pyroot as ROOT
 
 
+@pytest.fixture(autouse=True)
+def _seeded_study_stream():
+    """Every study in this file draws from RooRandom's one process-wide generator, so a
+    study that ran earlier in the same process - in this file or another one sharing its
+    xdist worker - moves the next one's toys and a fit that barely converges stops doing
+    so. Each test seeds the generator, as ROOT's own RooFit tests do, and the draws are
+    the same wherever a test runs (round 196 measured the whole file failing one fit
+    whenever the partition put a drawing test before it)."""
+    ROOT.RooRandom.randomGenerator().SetSeed(4357)
+
+
 @pytest.fixture
 def model():
     x = ROOT.RooRealVar("x", "x", -5.0, 5.0)

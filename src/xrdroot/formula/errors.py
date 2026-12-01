@@ -1,35 +1,28 @@
-"""What an expression can be wrong with, in this library's exceptions.
+"""What an expression can be wrong with, as opposed to what it asks for that is not done.
 
 A :class:`FormulaError` is a mistake in the expression - a syntax error, a name
 no branch has, a function called with the wrong number of arguments - and is a
-``ValueError``, since the text is the value that is wrong. The class itself is
-:mod:`pyformula`'s, and this name is that same class rather than a subclass of
-it: the engine raises it and so does the code here that reads a formula of its
-own, and ``except`` on either side has to catch both.
-
-A valid expression this library does not evaluate is refused with
-:class:`~xrdroot.errors.UnsupportedFeatureError` like everything else here, and
-that type is *installed* into the engine below: the engine's own refusals are
-:class:`FormulaUnsupported`, which is both its ``Unsupported`` and this
-library's refusal, so a caller of either sees the exception it expects.
+:class:`ValueError`, since the text is the value that is wrong. C++ that is
+right but that this does not evaluate is refused with
+:class:`~xrdroot.errors.UnsupportedFeatureError` instead, as everything else in
+this package refuses what it does not do.
 """
 
 from __future__ import annotations
 
-from pyformula import errors as _engine
-from pyformula.errors import Unsupported
-
-from ..errors import UnsupportedFeatureError
+from ..errors import ROOTError
 
 __all__ = ["FormulaError"]
 
-#: The engine's own class, not a copy: the parser raises it and so does
-#: :mod:`xrdroot.function.language`, and the two have to be the same exception.
-FormulaError = _engine.FormulaError
 
+class FormulaError(ROOTError, ValueError):
+    """An expression that is not one: bad syntax, an unknown name, a wrong call.
 
-class FormulaUnsupported(Unsupported, UnsupportedFeatureError):
-    """A valid expression this library does not evaluate: it says so in a full sentence."""
+    ``name`` is the name nothing has, when that is what is wrong: ROOT reports that
+    piece on its own and then the expression it stood in, so it is kept apart from
+    the sentence that says so here.
+    """
 
-
-_engine.use_refusal(FormulaUnsupported)
+    def __init__(self, message: str, name: str | None = None) -> None:
+        super().__init__(message)
+        self.name = name

@@ -57,8 +57,9 @@ hep = ["mplhep>=0.3"]
 lz4 = ["lz4>=4", "xxhash>=3"]
 zstd = ["zstandard>=0.21"]
 # Minuit, for the fits that are not linear in their parameters: TH1::Fit's
-# MIGRAD, HESSE and MINOS, through the Minuit2 C++ iminuit wraps.
-fit = ["iminuit>=2.20"]
+# MIGRAD, HESSE and MINOS. The engine is xrdroot's own pyminuit - a pure-Python
+# Minuit2 pinned to ROOT 6.40's numbers - so the extra installs nothing.
+fit = []
 # A geometry as a 3-D scene: pyvista renders it off-screen (hidden surfaces hidden),
 # plotly as a figure to turn round. A pad's picture of one needs neither.
 geom = ["pyvista>=0.43", "plotly>=5.11"]
@@ -98,7 +99,6 @@ dev = [
   # the pure-Python ones are tested directly beside them.
   "lz4>=4",
   "xxhash>=3",
-  "iminuit>=2.20",
   # Every backend a picture is drawn with, so each is drawn with for real.
   "matplotlib>=3.5",
   "plotly>=5.11",
@@ -209,18 +209,17 @@ packages = ["xrdroot"]
 # mypy looks for them - and being strict-checked as the libraries they are.
 mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
 
+# The Qt window and the Dash adapter ship no stubs; both are imported inside the
+# function that opens a window or serves a page, behind a refusal naming the extra.
+[[tool.mypy.overrides]]
+module = ["dash", "dash.*", "PySide6", "PySide6.*"]
+ignore_missing_imports = true
+
 # The optional accelerators ship no stubs. They are reached through narrow,
 # guarded imports, so untyped is the honest description of them rather than a
 # hole in our own checking.
 [[tool.mypy.overrides]]
 module = ["lz4.*", "zstandard.*", "tensorflow.*", "skimage", "skimage.*"]
-ignore_missing_imports = true
-
-# iminuit ships no py.typed marker. It is imported in one place, behind a
-# refusal naming the extra that installs it, and everything it hands back is
-# turned into NumPy arrays and floats there.
-[[tool.mypy.overrides]]
-module = ["iminuit", "iminuit.*"]
 ignore_missing_imports = true
 
 # numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles.
@@ -284,6 +283,7 @@ extensions = [
     { caller = "xrdroot.session", point = "session.preloaded", provider = "app", target = "xrdroot.apinamespace:preloaded" },
     { caller = "xrdroot.display", point = "display.plot", provider = "graphics", target = "xrdroot.plot:plot" },
     { caller = "xrdroot.display", point = "display.html", provider = "graphics", target = "xrdroot.plot.notebook:figure" },
+    { caller = "xrdroot.gui.window", point = "display.style", provider = "pyroot", target = "xrdroot.pyroot.graphics.style:current_style" },
     { caller = "xrdroot.file", point = "io.workspace", provider = "roofit", target = "xrdroot.roofit.io.workspace:read_workspace" },
     { caller = "xrdroot.interp", point = "canvas.streamer", provider = "graphics", target = "xrdroot.canvas.streamer:streamer_for" },
     { caller = "xrdroot.kinds", point = "canvas.dress", provider = "graphics", target = "xrdroot.canvas:Canvas" },
@@ -362,11 +362,8 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 [tool.xrdroot.components.ownership.hist]
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
-# `xrdroot.formula` is ROOT's dialect over the expression engine in the `pyformula`
-# project: the lexer, parser, binder and evaluator are there, and what is here is
-# `TMath::`, ROOT's typedefs, the session's functions and the tree-side selection.
-hard = ["numpy", "pyformula", "pyrandom"]
-optional = ["iminuit", "scipy", "hist", "pyminuit2", "iminuit2", "pyfumili", "ifumili"]
+hard = ["numpy"]
+optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -406,13 +403,15 @@ optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "dash"]
 modules = ["xrdroot.roofit"]
 depends = ["core", "hist", "cppstd", "io"]
 hard = ["numpy"]
-optional = ["scipy", "iminuit"]
+# numba compiles the likelihood's compensated sum when it is installed; without it the sum
+# runs in the interpreter, so it is an accelerator, not a requirement.
+optional = ["pyminuit", "numba"]
 
 [tool.xrdroot.components.ownership.roostats]
 modules = ["xrdroot.roostats"]
 depends = ["core", "hist", "roofit"]
 hard = ["numpy"]
-optional = ["scipy", "iminuit"]
+optional = ["pyminuit"]
 
 [tool.xrdroot.components.ownership.histfactory]
 modules = ["xrdroot.histfactory"]
@@ -435,7 +434,7 @@ hard = ["numpy"]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
 hard = ["numpy"]
-optional = ["matplotlib", "scipy", "iminuit", "PIL", "skimage", "numba", "dask", "distributed", "pyfumili"]
+optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]
@@ -486,6 +485,13 @@ scope = "library"
 statement = "importlib.import_module('plotly.graph_objects' if name == 'plotly' else name)"
 targets = ["plotly.graph_objects", "pyvista"]
 reason = "Existing geometry backend callers request plotly or pyvista from PACKAGES."
+
+[[tool.xrdroot.components.dynamic]]
+caller = "xrdroot.fit.backends"
+scope = "_first"
+statement = "importlib.import_module(name)"
+targets = ["pyminuit2", "pyfumili"]
+reason = "The fitting families are the project's own pure-Python engines, named in FAMILIES."
 
 [[tool.xrdroot.components.dynamic]]
 caller = "xrdroot.library"
@@ -700,20 +706,6 @@ confcutdir = "tests"
 [tool.xrdroot.components.module_aliases."xrdroot.pyroot.stl"]
 target = "xrdroot.cppstd.containers"
 reason = "Legacy setattr and vars(stl) writes must reach the generic container implementation dictionary."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "contour"
-statement = "from iminuit._core import MnContours"
-target = "iminuit._core"
-reason = "ROOT Contour uses the minimum's exact error level; the public mncontour rescales confidence and can recompute HESSE. Preserve the existing algorithm."
-
-[[tool.xrdroot.components.private_imports]]
-caller = "xrdroot.fit.minuit"
-scope = "core"
-statement = "import iminuit._core as module"
-target = "iminuit._core"
-reason = "ROOT::Minuit2's API (MnMigrad, MnMinos, MnUserParameterState, FunctionMinimum) is Minuit2's C++, which iminuit binds there; its public Minuit class hides those classes."
 
 # Callback injection is an explicit adapter edge, never a generic upward import.
 [tool.xrdroot.components.registration_functions."xrdroot.cppstd.containers.set_type_resolver"]

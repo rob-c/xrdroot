@@ -20,6 +20,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("session.preloaded", "default"): ("app", "xrdroot.apinamespace", "preloaded"),
     ("display.plot", "default"): ("graphics", "xrdroot.plot", "plot"),
     ("display.html", "default"): ("graphics", "xrdroot.plot.notebook", "figure"),
+    ("display.style", "default"): (
+        "pyroot", "xrdroot.pyroot.graphics.style", "current_style",
+    ),
     ('io.workspace', 'RooWorkspace'): (
         'roofit', 'xrdroot.roofit.io.workspace', 'read_workspace',
     ),

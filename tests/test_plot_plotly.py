@@ -131,3 +131,19 @@ def test_a_graph_drawn_f_is_a_trace_filled_to_itself():
     figure = points().plot(backend="plotly", option="AF", fill="kRed")
     (area,) = [trace for trace in figure.data if trace.fill == "toself"]
     assert list(area.x) == [1, 2, 3]
+
+
+def test_webgl_draws_points_as_plotly_s_own_scattergl():
+    drawn = points().plot(backend="plotly", option="AP", webgl=True)
+    assert isinstance(drawn.data[0], go.Scattergl)
+    assert isinstance(points().plot(backend="plotly", option="AP").data[0], go.Scatter)
+
+
+def test_webgl_leaves_a_grid_alone_because_plotly_has_no_gl_heatmap():
+    """Plotly 7 dropped ``Heatmapgl``, so a grid keeps its ordinary trace."""
+    assert isinstance(grid().plot(backend="plotly", webgl=True).data[0], go.Heatmap)
+
+
+def test_webgl_still_hands_the_other_native_words_to_the_first_trace():
+    webbed = points().plot(backend="plotly", option="AP", webgl=True, hoverinfo="x")
+    assert webbed.data[0].hoverinfo == "x"

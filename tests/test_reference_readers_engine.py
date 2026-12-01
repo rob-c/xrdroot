@@ -176,7 +176,7 @@ def test_a_column_that_does_not_compile_is_reported_and_left_blank() -> None:
     assert cut is None
     assert [name for name, _ in reported] == ["nonsense"]
     #: ROOT's own refusal names the branches that do exist, which is how a typo is found
-    assert "is not a branch, an alias or a name this language knows" in reported[0][1]
+    assert "is not a branch, an alias or a name ROOT's formulas know" in reported[0][1]
     assert "there is 'x'" in reported[0][1]
 
 

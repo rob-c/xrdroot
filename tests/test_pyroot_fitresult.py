@@ -28,22 +28,22 @@ def engine_result() -> EngineResult:
 
 def test_an_empty_result_reads_as_roots_invalid_one() -> None:
     empty = FitResult()
-    assert empty.Chi2() == 0.0
-    assert empty.MinFcnValue() == 0.0
-    assert empty.Edm() == 0.0
-    assert empty.Status() == 0
-    assert empty.IsValid() is False
-    assert empty.NCalls() == 0
-    assert empty.Ndf() == 0
-
-
-def test_an_empty_result_reports_nothing_anywhere_it_is_asked() -> None:
-    empty = FitResult()
     assert empty.Parameters() == []
     assert empty.Errors() == []
-    assert empty.ParName(0) == ""
-    assert empty.Correlation(0, 0) == 0.0
+    assert empty.Chi2() == 0.0
+    assert empty.Ndf() == 0
+    assert empty.MinFcnValue() == 0.0
     assert empty.CovarianceMatrix().shape == (0, 0)
+
+
+def test_an_empty_result_answers_roots_flags_and_names_too() -> None:
+    empty = FitResult()
+    assert empty.Correlation(0, 0) == 0.0
+    assert empty.ParName(0) == ""
+    assert empty.Status() == 0
+    assert empty.IsValid() is False
+    assert empty.Edm() == 0.0
+    assert empty.NCalls() == 0
 
 
 def test_parameters_and_errors_are_roots_lists() -> None:

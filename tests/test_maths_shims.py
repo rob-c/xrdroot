@@ -13,7 +13,6 @@ import pytest
 
 #: The American-named module, and the British one it now stands in front of.
 PAIRS = [
-    ("xrdroot.mathmore", "xrdroot.mathsmore"),
     ("xrdroot.graphmath", "xrdroot.graphmaths"),
     ("xrdroot.function.mathformula", "xrdroot.function.mathsformula"),
     ("xrdroot.roofit.mathfuncs", "xrdroot.roofit.mathsfuncs"),

@@ -95,3 +95,24 @@ def test_a_minimum_against_a_limit_answers_no_contour_rather_than_a_short_one() 
     with contextlib.redirect_stderr(err):
         assert mn.contour(_fitted(limits=[(0.9, 1.0), (1.5, 2.5)]), 0, 1, 20) is None
     assert "Invalid result from MnContours" in err.getvalue()
+
+
+def test_a_stalled_fit_s_own_warnings_reach_standard_error_as_roots() -> None:
+    """The engine prints the ``W`` lines itself, and the relay writes them as ROOT does.
+
+    A linear function has no valley, so its descent meets every state Minuit2 has a
+    word for - and each word arrives on standard error as ``Warning in <Minuit2>:``
+    with the class that said it in front, which is what ROOT's ``CheckDiagsRAII``
+    matches on. The level is put back afterwards, so the next fit is quiet.
+    """
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        with mn.minuit_messages():
+            mn.minimize(lambda p: p[0] + 1.0, [2.0], names=("x",))
+    warned = [each for each in err.getvalue().splitlines() if "Minuit2" in each]
+    assert warned[0] == (
+        "Warning in <Minuit2>: DavidonErrorUpdator delgam < 0 : first derivatives"
+        " increasing along search line (details in info log)"
+    )
+    assert any(each.startswith("Warning in <Minuit2>: VariableMetricBuilder") for each in warned)
+    assert mn.core().MnPrint.global_level == 0

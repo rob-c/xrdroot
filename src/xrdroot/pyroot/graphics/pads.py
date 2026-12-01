@@ -380,6 +380,22 @@ class TPad(Drawn):
     def GetUymax(self) -> float:
         return self._frame()[3]
 
+    def SetUxmin(self, uxmin: float) -> None:
+        """``TPad::SetUxmin``: the low end of the user range, as the next paint draws it."""
+        self.members["fUxmin"] = float(uxmin)
+
+    def SetUymin(self, uymin: float) -> None:
+        """``TPad::SetUymin``: the low end of the user range, as the next paint draws it."""
+        self.members["fUymin"] = float(uymin)
+
+    def SetUxmax(self, uxmax: float) -> None:
+        """``TPad::SetUxmax``: the high end of the user range, as the next paint draws it."""
+        self.members["fUxmax"] = float(uxmax)
+
+    def SetUymax(self, uymax: float) -> None:
+        """``TPad::SetUymax``: the high end of the user range, as the next paint draws it."""
+        self.members["fUymax"] = float(uymax)
+
     def GetFrame(self) -> Any:
         from .snapshot import frame_box
 

@@ -47,3 +47,22 @@ so every candidate's declared type is **source text with a template parameter in
 3. **Or refuse**: a call to a `function_template` whose generic body still mentions an unbound template parameter is not a program that can run, and a full-sentence refusal naming the type it could not instantiate is better than a `TypeError` from inside a body that was never substituted.
 
 Step 3 alone turns a wrong answer into a named gap; steps 1-2 are what make the call **work**.
+
+## Resolved, by deduction rather than by mangling (round 197)
+
+The chain above was right about the symptom and wrong about the fix. The calls'
+argument types were **known** - `check__int_std_map`'s body holds
+`ROOT.map['int', 'std::vector<TH1F>'](...)` - and C++ does not choose between a name's
+template overloads by declared text at all: it **deduces**, refusing any overload whose
+pattern the argument cannot match. `_template_taking` refused to choose whenever a name
+had more than one template and left the call to the run's dispatcher, whose kind rules
+alone then picked the first candidate.
+
+`emit_templates._template_taking` now keeps the templates whose `deduce_call` succeeds
+and takes the most specialized where more than one does - so
+`fillHistoNestedAssoCont(contHistoVec)` instantiates `__std_map_int_std_vector_TH1F`
+with a body substituted whole: `ROOT.vector['std::pair<int,std::vector<TH1F>>']()`, the
+alias through `MEMBER_TYPES`, the nested `fillHistoCont` call instantiated in its turn.
+The emitted `__1`/`__2` stand-ins remain only for calls whose argument types the
+translator cannot work out - an `auto` local - where the run's kind rules still pick the
+first candidate, which is the fidelity gap the third of round 197's tests pins.

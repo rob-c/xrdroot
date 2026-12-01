@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 
-from ..errors import UnsupportedFeatureError
+from ..function.numeric import quiet_arithmetic
 from .result import FitResult
 
 __all__ = ["contour", "core", "iminuit", "minimize", "minuit_messages"]
@@ -40,23 +40,23 @@ MNPRINT = re.compile(r"^W (\S+) (.*)$")
 
 
 def iminuit() -> Any:
-    """The ``iminuit`` module, or a refusal saying how to get it."""
-    try:
-        import iminuit as module
-    except ImportError:
-        raise UnsupportedFeatureError(
-            "this fit needs Minuit, which xrdroot reaches through iminuit, and iminuit is not "
-            "installed: pip install xrdroot[fit]. A fit linear in its parameters - a polN, "
-            "say - is solved without it."
-        ) from None
+    """The minimiser module this fit runs on: :mod:`pyminuit`, xrdroot's own pure-Python Minuit.
+
+    It answers ``iminuit``'s interface - ``Minuit``, ``Minuit.migrad``, ``errordef``... - so the
+    fits below are written once, but nothing is installed for it: ``pyminuit`` ships with
+    xrdroot, and its numbers are pinned to ROOT 6.40's own ``TMinuit`` and Minuit2.
+    """
+    import pyminuit as module
+
     return module
 
 
 def core() -> Any:
-    """Minuit2's own classes - ``MnMigrad``, ``MnMinos``, ``MnUserParameterState`` - as iminuit
-    binds them, for code that drives Minuit2 the way ROOT's ``ROOT::Minuit2`` API does."""
+    """Minuit2's own classes - ``MnMigrad``, ``MnMinos``, ``MnUserParameterState`` - as
+    :mod:`pyminuit.core` binds them, for code that drives Minuit2 the way ROOT's
+    ``ROOT::Minuit2`` API does."""
     iminuit()
-    import iminuit._core as module
+    import pyminuit.core as module
 
     return module
 
@@ -180,12 +180,13 @@ def minimize(
         "fixed": fixed,
     }
     minuit = _configured(fcn, x0, labels, options)
-    minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
-    if improve:
+    with quiet_arithmetic():
         minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
-    calls = int(minuit.nfcn)
-    if hesse or minos:
-        minuit.hesse()
+        if improve:
+            minuit.migrad(ncall=ncall, iterate=1, use_simplex=False)
+        calls = int(minuit.nfcn)
+        if hesse or minos:
+            minuit.hesse()
     return _result(minuit, labels, minos, calls)
 
 
@@ -233,6 +234,24 @@ def _minos(minuit: Any, labels: Sequence[str]) -> dict[str, tuple[float, float]]
     return found
 
 
+def _full_covariance(minuit: Any, labels: Sequence[str], fixed: Sequence[bool]) -> Any:
+    """The covariance over every parameter, zero for a fixed one.
+
+    ``Minuit.covariance`` is over the free parameters alone, so a fit holding one fixed
+    answers with a smaller matrix; the result keeps a row and a column of zeros for it,
+    which is the shape every reader of a fit's covariance expects.
+    """
+    whole = np.zeros((len(labels), len(labels)))
+    if minuit.covariance is None:
+        return whole
+    given = np.asarray(minuit.covariance, dtype=np.float64)
+    free = [index for index, flag in enumerate(fixed) if not flag]
+    if given.size == len(free) ** 2:
+        whole[np.ix_(free, free)] = given.reshape(len(free), len(free))
+        return whole
+    return given.reshape(len(labels), len(labels))
+
+
 def _result(minuit: Any, labels: Sequence[str], minos: bool, calls: int) -> FitResult:
     """What the fit found; ``calls`` are MIGRAD's, as ROOT's ``NCalls`` counts them.
 
@@ -242,11 +261,7 @@ def _result(minuit: Any, labels: Sequence[str], minos: bool, calls: int) -> FitR
     """
     fixed = [bool(flag) for flag in minuit.fixed]
     found_minos = _minos(minuit, labels) if minos else {}
-    covariance = (
-        np.zeros((len(labels), len(labels)))
-        if minuit.covariance is None
-        else np.array(minuit.covariance, dtype=np.float64)
-    )
+    covariance = _full_covariance(minuit, labels, fixed)
     errors = np.where(fixed, 0.0, np.asarray(minuit.errors, dtype=np.float64))
     limits = [np.isfinite(low) or np.isfinite(high) for low, high in minuit.limits]
     return FitResult(
@@ -272,7 +287,7 @@ def contour(minuit: Any, ix: int, iy: int, npoints: int) -> list[Any] | None:
     iminuit's ``mncontour`` scales the level by a confidence it is given,
     which ``Contour`` does not, so MnContours is run here as ROOT runs it.
     """
-    from iminuit._core import MnContours
+    from pyminuit.core import MnContours
 
     if not minuit.fmin.is_valid:
         sys.stderr.write("Error in <Minuit2>: Minuit2Minimizer::Contour Invalid function "

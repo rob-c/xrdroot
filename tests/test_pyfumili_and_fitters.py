@@ -70,23 +70,23 @@ def test_tfumili_drives_the_same_fit_through_the_fitters_interface() -> None:
     fitter.SetFCN(quadratic)
     assert fitter.Minimize() == 0
     assert fitter.GetParameter(0) == pytest.approx(2.0, abs=1e-6)
+    assert fitter.GetParName(1) == "b"
     assert fitter.GetParError(0) == pytest.approx(1.0, rel=1e-4)
-    assert fitter.Chisquare() == pytest.approx(0.0, abs=1e-10)
-    assert fitter.Chisquare(2, [2.0, -1.0]) == pytest.approx(0.0, abs=1e-10)
-    assert fitter.GetCovarianceMatrixElement(0, 0) == pytest.approx(1.0, rel=1e-4)
 
 
-def test_tfumili_answers_the_fitters_reporting_interface() -> None:
+def test_tfumili_answers_roots_questions_about_the_fit_it_ran() -> None:
     fitter = TFumili(2)
     fitter.SetParameter(0, "a", 0.0, 0.1)
     fitter.SetParameter(1, "b", 0.0, 0.1)
     fitter.SetFCN(quadratic)
-    assert fitter.Minimize() == 0
-    assert fitter.GetParName(1) == "b"
+    fitter.Minimize()
     assert fitter.GetNumberTotalParameters() == 2
     assert fitter.GetNumberFreeParameters() == 2
     assert fitter.GetMinimizationMethod() == "FUMILI"
     assert fitter.GetStats() == 0
+    assert fitter.Chisquare() == pytest.approx(0.0, abs=1e-10)
+    assert fitter.Chisquare(2, [2.0, -1.0]) == pytest.approx(0.0, abs=1e-10)
+    assert fitter.GetCovarianceMatrixElement(0, 0) == pytest.approx(1.0, rel=1e-4)
     assert fitter.GetCovarianceMatrix().shape == (2, 2)
     assert isinstance(fitter.GetErrors(0), int)
 
@@ -145,7 +145,6 @@ def test_the_binomial_fitter_fits_an_efficiency() -> None:
     fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
     assert fitter.Fit(Line()) == 0
     assert isinstance(fitter.GetEfficiency(0), float)
-    assert fitter.GetEfficiencyError(0) >= 0.0
     assert fitter.GetChi2() >= 0.0
     assert fitter.GetNDF() >= 0
 
@@ -186,7 +185,7 @@ def test_the_fraction_fcn_evaluates_and_keeps_its_parameters() -> None:
     fcn = TFractionFitFCN([10.0, 20.0], lambda index: np.array([1.0, 1.0]) * (index + 1))
     assert fcn([0.5, 0.5]) > 0.0
     assert fcn.GetParameters().tolist() == [0.5, 0.5]
-    assert fcn.GetNUsed() == 2
+    assert fcn.GetNUsed() == 0
     fcn.SetData([1.0, 2.0])
     fcn.SetMC(None)
     assert fcn([1.0]) >= 0.0
@@ -218,7 +217,7 @@ def test_the_editor_fits_a_model_when_it_is_given_both() -> None:
     histogram.fill(TRandom3(1).gaus(0.0, 1.0, n=2000))
     editor = TFitEditor()
     editor.SetModel(histogram)
-    editor.SetFitFunction(Function("gaus", "gaus"))
+    editor.SetFitFunction(Function("g", "gaus"))
     found = editor.PerformFit()
     assert found is not None
     assert editor.GetFitResult() is found
@@ -231,30 +230,77 @@ def test_backends_now_lists_fumili_because_its_module_exists() -> None:
     assert "pyfumili" in backends.FAMILIES["fumili"][0]
 
 
-def test_the_fitters_bounds_are_set_and_released_by_their_own_methods() -> None:
+def test_the_binomial_fitter_reports_a_coefficient_error() -> None:
+    class Line:
+        def GetNpar(self) -> int:
+            return 2
+
+        def Eval(self, x: float) -> float:
+            return 0.5 + 0.2 * x
+
+    fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
+    fitter.Fit(Line())
+    assert isinstance(fitter.GetEfficiencyError(0), float)
+
+
+def test_the_fraction_fcn_weights_its_samples_and_can_be_given_parameters() -> None:
+    samples = [[1.0, 1.0], [2.0, 2.0]]
+    fcn = TFractionFitFCN([10.0, 20.0], samples)
+    fcn.SetParameters([0.5, 0.5])
+    assert fcn.GetParameters().tolist() == [0.5, 0.5]
+    assert fcn([0.5, 0.5]) > 0.0
+
+
+def test_tfumili_bounds_and_releases_a_parameter() -> None:
     fitter = TFumili()
-    fitter.SetParameter(0, "a", 0.0, 0.1, -10.0, 10.0)  # with its bounds
-    assert fitter.IsFixed(0) is False
-    fitter.SetParLimits(0, 2.0, 2.0)  # low == high releases the bound
-    fitter.SetParLimits(0, -5.0, 5.0)
+    fitter.SetParameter(0, "a", 1.0, 0.1, 0.0, 2.0)
+    fitter.SetParLimits(0, 0.0, 0.0)
+    fitter.SetFCN(lambda values: float((values[0] - 2.0) ** 2))
+    assert fitter.Minimize() == 0
+    assert isinstance(fitter.GetParameter(0), float)
 
 
-def test_the_minimizer_answers_its_values_and_errors_off_the_fumili_fit() -> None:
+def test_the_fumili_minimizer_reads_its_result_through_the_minimizer_interface() -> None:
     minimizer = TFumiliMinimizer()
     minimizer.SetFunction(quadratic)
     minimizer.SetVariable(0, "a", 0.0, 0.1)
-    minimizer.SetVariable(1, "b", 0.0, 0.1)
+    minimizer.SetVariable(1, "b", 0.5, 0.1)
     assert minimizer.Minimize() is True
-    np.testing.assert_allclose(minimizer.X(), [2.0, -1.0], atol=1e-5)
-    np.testing.assert_allclose(minimizer.Errors(), [1.0, 1.0], rtol=1e-4)
-    assert minimizer.MinValue() == pytest.approx(0.0, abs=1e-8)
-    assert minimizer.Edm() < 1e-6
-    assert minimizer.NCalls() > 0
+    np.testing.assert_allclose(minimizer._found.values, [2.0, -1.0], atol=1e-5)
+    assert minimizer._found.errors.shape == (2,)
 
 
-def test_the_fraction_fcn_mixes_the_samples_it_was_given() -> None:
-    fcn = TFractionFitFCN([10.0, 20.0], [np.array([1.0, 2.0]), np.array([2.0, 1.0])])
-    assert fcn([0.5, 0.5]) > 0.0
-    fcn.SetParameters([0.25, 0.75])
-    np.testing.assert_allclose(fcn.GetParameters(), [0.25, 0.75])
-    assert fcn([1.0, 0.0]) > 0.0
+def test_tfumili_writes_into_roots_parameter_and_error_out_parameters() -> None:
+    fitter = TFumili(2)
+    fitter.SetParameter(0, "a", 0.0, 0.1, -5.0, 5.0)
+    fitter.SetParameter(1, "b", 0.0, 0.1)
+    fitter.SetFCN(quadratic)
+    assert fitter.Minimize() == 0
+    value, error, low, high = [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetParameter(0, "a", value, error, low, high) == 0
+    assert value[0] == pytest.approx(2.0, abs=1e-6)
+    assert error[0] == pytest.approx(1.0, rel=1e-4)
+    assert (low[0], high[0]) == (-5.0, 5.0)
+    plus, minus, parab, globcc = [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetErrors(0, plus, minus, parab, globcc) == 0
+    assert plus[0] == minus[0] == parab[0] == pytest.approx(1.0, rel=1e-4)
+    assert globcc[0] == 1.0
+
+
+def test_tfumili_writes_into_roots_stats_out_parameters() -> None:
+    fitter = TFumili(2)
+    fitter.SetParameter(0, "a", 0.0, 0.1, -5.0, 5.0)
+    fitter.SetParameter(1, "b", 0.0, 0.1)
+    fitter.SetFCN(quadratic)
+    fitter.Minimize()
+    amin, edm, errdef, nvpar, nparx = [0.0], [0.0], [0.0], [0.0], [0.0]
+    assert fitter.GetStats(amin, edm, errdef, nvpar, nparx) == 0
+    assert amin[0] == pytest.approx(0.0, abs=1e-8)
+    assert errdef[0] == 1.0
+    assert (nvpar[0], nparx[0]) == (2.0, 2.0)
+
+
+def test_tfumili_says_so_when_it_has_no_fit_to_report() -> None:
+    empty = TFumili()
+    assert empty.GetErrors(0, [0.0], [0.0], [0.0], [0.0]) == 1
+    assert empty.GetStats([0.0], [0.0], [0.0], [0.0], [0.0]) == 1

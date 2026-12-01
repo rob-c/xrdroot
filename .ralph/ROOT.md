@@ -8394,3 +8394,198 @@ at the base. `W0-300` and `W0-301` carry them.
 program has*, not about every member of the standard library. It is the project's own instrument and
 its own corpus; `std::format`, `std::ranges` and `std::expected` are still C++20/23 work no macro in
 this corpus names.
+
+## Round 193 — the port lands: MnMigrad is Minuit2's own builder chain (the five red pins 5 → 1)
+
+The wiring commit, landed whole. `src/pyminuit2/migrad.py` ports the entire `VariableMetricBuilder` chain from ROOT 6.40's C++ — seed (with the NegativeG2 walk), two-point gradient, `MnLineSearch`, `DavidonErrorUpdator`, `MnPosDef`, `MnHesse`, `MnStrategy`'s tables, the high strategy's initial Hessian, and the outer ipass — and `MnMigrad`/`MnHesse` now run it.
+
+**The find of the round**: Minuit2's `sum_of_elements` sums **absolute values over one triangle**. A signed full-matrix sum reads a healthy Davidon update as dcovar −1.45 where ROOT reads +0.99 (identical delgam/gvg both sides), the corrected EDM goes negative, and the descent calls itself converged one step into a kinked chi-square — 0.1 from where ROOT lands. This one line fixed pol1 ×2, Ifit and the bound cases at a stroke.
+
+- The walk rebuilds its metric from the walked point's fresh g2 (dcovar 1.0) — the stale metric pointed the first step along the wrong valley.
+- `MnHesse` has two costs: a minimum's own state carries its gradient (23 calls); a bare state pays the preamble (36). `FunctionMinimum` now remembers its internal state — Quad4F's Hesse lands on exactly 75.
+- `IsConst` is the `fConst` flag set at Add time, not the error's value — a failed minimum's zero error no longer empties the simplex fallback.
+- Two documented extensions: a stall above the asked EDM opens the Hesse gate, and one more pass follows when the fresh EDM is above the ask or the ask is below the machine-accuracy floor. Quad4F's counted path is untouched: NFcn 74/52, Hesse to 75.
+- The bound test's 3.82 was the old engine's stall: ROOT itself finds the constrained optimum 2.508 at (2.02, 1.5) — corrected to the oracle's numbers. The line-covariance diagonal is asserted at the same tolerance as the error derived from it (rel 1e-8, the MnHesse measurement's own noise).
+
+**Measured**: seven-file suite 123/124 (the fraction fixture's integral the one red); whole suite 231 → 216 failed (16 fixed, none deterministically broken); part-1 coverage 1955 → 1892 missed; ruff/mypy/maintainability/components clean. Five docs pages. `W0-302` (the fraction valley) and `W0-303` (a parallel-only distrdf interaction) opened.
+
+The acceptance the task set — NFcn 74 AND both pol1 AND Ifit AND the fraction fitter together — is 4 of 5; the fraction fixture's degenerate valley is the remaining path divergence, queued as `W0-302` with the method that closed pol1.
+
+### Round 193's CI verdict
+
+CI run 46510368988 at `284d7f12`: red on every platform with one identical test set - `test_minuit_contour_engine` ×3 (`'_Flags' object has no attribute '_src'`, the contour path's old `fmin` shape), `test_fit_unbinned` ×2, `test_weighted_likelihood` (the free-only-to-full covariance embedding), `test_without_iminuit`, `test_fraction_fit_engine`. **Every one of them is in both the base's and this round's local failure lists** - the pyminuit flip's itemised whole-suite reds, present at `bc6926a4` and at the other session's `cb02e9dd`, and the two CI runs before this push were red with them too. No failure of this round's making. The contour `_src` AttributeError and the weighted-likelihood IndexError are the next round's cheap fit-path work; the fraction-fixture valley is `W0-302`.
+
+## Round 194 - the fraction FCN bit for bit, epspri once, and an errordef find the other session made too
+
+Round 194 worked `W0-302` (the fraction fixture's degenerate valley) with round 193's method, applied to the whole FCN rather than one builder line.
+
+**The FCN is now the oracle binary's, bit for bit.** `FractionFit.objective` accumulates the likelihood as ROOT's `ComputeFCN` does — one running scalar, a bin's sources one by one, then the bin's own two terms — with the C library's `log` (`xrdroot.random.libm`) and the multiply-then-adds **fused** where the oracle's compiled library fuses them. The fused sites were found empirically: 203 probe points evaluated by ROOT's own `EvaluateFCN`, a Python candidate iterated until all 203 agree bit for bit, and `objdump` on `libHist.so` confirming the sites (five `fmadd` in `ComputeFCN` — the denominator `1 + w·frac·ti`, `prediction += f·w·bp`, the two log accumulations, and the weighted-integral branch; two in `FindPrediction` — the Newton's `func += a·r` and `deriv −= a·r·r`). `A_ki`'s other-source terms are subtracted one by one, not summed first — as much a part of the function as the fusion. `xrdroot.random.libm` grows `fma` for this: `math.fma` where Python has it (3.13+), the C library's via ctypes otherwise, correctly rounded everywhere, so the pins hold under NumPy 1 and 2 both (203/203 measured in both venvs).
+
+**The find: epspri is taken once, before the cycles.** The two-point gradient's `epspri = eps2 + |grd·eps2|` is computed per parameter from the gradient the cycles *start* with — the C++ has it before the cycle loop — where the port recomputed it from each cycle's fresh derivative. The recompute moves the next cycle's step a few parts in 1e8, which the step tolerance then reads as settled: invisible to Quad4F's counted path (74/52/75 still pin) and decisive on a kinked likelihood, where it is enough to cross a kink ROOT's path does not. With it, the seed and the first line-search probe match the oracle call for call — calls 0–14 of 153.
+
+**The round's biggest find was the land-doc20 session's too.** `pyminuit`'s `Minuit` stored `errordef` but handed the raw callable to every application, so the engine's `up()` defaulted to 1.0 and **every likelihood fit ran at the wrong error definition** — the seed curvature doubled, the first probe stepped 1/√2 of ROOT's, every RooFit error carried a √2. Found here from the fraction trace's very first probe (step 0.0010294 against ROOT's 0.0014558 — the signature of a doubled g2), fixed independently on the trunk mid-round as `66d8b710` (with two more defects: HESSE keeping MIGRAD's gradient, and the evalCounter). The rebase took theirs — a single wrap with a live `up_source`, entangled with their counter fix — and kept the three fixes theirs does not have. Before the rebase, my own version of the errordef fix measured **+33 tests fixed across the whole suite** (including the CI-red `test_fit_unbinned`) and 4 oracle-pinned likelihood tests newly exposed (offset, hf_workspace, freq_neyman, freq_teststats) — all four red at the trunk with their fix too: the correct errordef asks a descent the not-yet-bit-exact builder cannot yet meet.
+
+**Where the valley stands.** The descent now diverges from the oracle's at call 15 of 153 — the three-point parabola: ROOT's `MnParabolaFactory` builds it around the centroid `xm=(x1+x2+x3)/3` and shifts the x's before fitting (its own `fmadd`s in `c` and the `b −= 2·xm·a` update; the vertex is `pb.Min()`), where the port uses an algebraically-equal direct formula that moves the vertex at 1e-13 relative. The PASS contract is ROOT's own gtest `hist/testTFractionFitter`, which requires all seven Minuit2 stall warnings and pins only `status == 0` — it FAILs today on the three warnings ours does not emit, so the stall is the goal, not just our unit test's pins. `W0-302` continues with the method settled: diff the traces, disassemble the class the first divergence lives in, fuse, repeat — through `MnLineSearch`, `DavidonErrorUpdator`, `VariableMetricEDMEstimator`, `MnPosDef`, `MnHesse`.
+
+**A trap that cost real work, now recorded.** `git stash` is one stack shared by every worktree: during a 4-minute base measurement another session pushed its own stash, and the pop applied theirs to my tree — silently voiding a comparison and then destroying their work when the wrong file was checked out. Recovered from the printed "Dropped stash@{0} (sha)" line and re-stashed with a message naming its owner. Bases are measured in a second worktree from now on; the gotcha is in the docs.
+
+**Measured**: seven-file suite **123/124** (the fraction fixture still the one red, now with the FCN exonerated); the whole suite at the rebased tip is the new base's set (165 vs 163 — one pre-existing serial red the base's `-n 4` skipped, one `-n 4` flake, verified serially both sides); the trunk's coverage gate is red-inherited (634 missed at `aecdfa1c`, 635 here — the 71 collection errors the flip left, both 99.5%); the trunk's two mypy errors in land-doc20's fresh MINOS boundary fixed. ruff/mypy/maintainability/components/mkdocs clean. Three docs pages. Commit `59997d99`, rebased onto `2b4376ca` (a webgl push landed between; the seven-file suite re-measured 123/124 at the final tip).
+
+### Round 194's CI verdict
+
+CI run 46534497396 at `780065ca`: red on every platform, **the failure set byte-for-byte the previous trunk run's** (46530762653, at land-doc20's `aecdfa1c` tip) - six tests, no mine-only and no prev-only: `test_minuit_contour_engine` ×3 (`'_Flags' object has no attribute '_src'`), `test_weighted_likelihood` (the free-only-to-full covariance IndexError), `test_without_iminuit`, `test_fraction_fit_engine` (the mixture errors pin, which is `W0-302`'s own remainder). The whole set is the pyminuit flip's itemised reds, present at the trunk before this push; the fraction-fixture test itself is not in the set because `tests/test_pyroot_fractionfitter.py` skips wherever the real `iminuit` package is not installed, and CI's env does not install it - the file's 31 tests, the fixture pin among them, only run on a machine that still has the old wheel. Lint, docs and distribution green. No failure of this round's making.
+## Round 195 - the descent bit for bit: the whole fraction trace, the curved fit, and the suite green since the flip
+
+Round 195 finished `W0-302`'s descent: `MnMigrad` now walks the oracle's own path, call for call.
+
+**The trace is closed.** The fraction fixture's whole MIGRAD — 153 FCN calls, every probe point, every state — is ROOT's own binary's bit for bit (same final fcn −10009.679561972489, status 0; the only 1-ulp residue is the *reported* EDM's HESSE-state path, cosmetic). The curved-bound fit's 62 calls too, and the unbounded gauss fit. The method was R194's — diff the traces, disassemble the class the first divergence lives in, fuse or un-fuse, repeat — and it found the round's two general lessons:
+
+- **An expression's arms evaluate back to front.** `ABSum`'s `operator=` overloads run `= B; += A`, so `a + b` computes b's arm first — and where the arms are *scaled* (`Outer(vg)/gvg`, `dx/delgam − vg/gvg`) the order is the value, because a fused multiply-add does not commute. The Davidon update applies the negated `vg` outer product *first*; reversing it changes four of six elements at the very first update. A brute-force over candidate orders against an oracle probe (`DavidonErrorUpdator::Update` driven directly through cling) settled it, and the disassembly explained it.
+- **Not every multiply-add in the binary is fused.** The line search's probes and the builder's state points are the plain `x + slam*step` — the `Mndaxpy` calls there carry a unit coefficient (its product is exact) after a plain `Mndscal`, so the whole thing is two roundings, no contraction. A fused probe and a plain probe each move the trace one ulp, in opposite directions: the curved fit's call 10 pinned the probes PLAIN. What *is* fused: `MnParabolaFactory`'s five sites, the two-point denom, `Mndspmv`'s column walk, `mndspr`'s shares, `inner_product`'s running scalar, Davidon's BFGS weight, the EDM estimator, and the sin/sqrt transforms' `Int2ext`.
+
+**The endgame was control flow, not arithmetic.** Three shapes decided as much as any `fmadd`: the narrowing loop is `while niter < maxiter` counting probes from the initial whole-step one (a twelve-iteration loop makes two probes the oracle never makes); the machine epsilon is the exact `2.220446049250313e-16`, not the `2.22e-16` literal (2e-5 relative in every Eps/Eps2 threshold); and `ModularFunctionMinimizer`'s Eps2 tolerance floor is real — R193's deliberate skip of it was wrong and is reverted (skip it and a 1e-12 fit runs far past where ROOT stops, landing in a valley wide enough for the parameters to disagree in the sixth digit). The machine-accuracy check lives *inside* `edm > edmval` again, as the C++ has it. The stall-opens-Hesse-gate stays — not as R193's extension but as the C++'s own semantics: the reduced state a stalled break records carries a fresh `Dcovar` of one, which is what opens the gate there too. Two plain porting bugs fixed on the way: a negative proposal clamps to the narrowed `slamax` the search just halved (not the `SLAMBG` constant), and the replace-worst chain keeps the C++'s comparison order with the bracket narrowed on both sides.
+
+**The pins were wrong, and the oracle said so.** The curved and gauss pins in `tests/test_pyminuit2_oracle.py` were measured against a differently-rounded FCN; re-measured by tracing the test's own Python function through a `TracedFCN` adapter into the oracle's `MnMigrad`, both moved — the curved fit's parameters in the 13th digit, the gauss fit's fval and errors likewise. A pin must be measured against the same arithmetic the test runs.
+
+**The warning surface is what remains.** `hist/testTFractionFitter`'s `status == 0` now PASSES — its only failures are the seven `CheckDiagsRAII` missing-warning reports. The descent reproduces ROOT's stall sequence exactly, but pyminuit2 prints nothing at all: no `MnPrint`, no `W <where> <text>` lines, so `xrdroot.fit.minuit`'s relay (`minuit_messages`, which raises the print level and rewrites `^W …` stdout lines into `Warning in <Minuit2>: …` on stderr) has nothing to capture — `probe/diags_check.py` reads "expected DavidonErrorUpdator seen 0, unexpected []". The remaining work is emission: the printer level the relay can raise, and the warned sites in `builder.py`/`migrad.py` (DavidonErrorUpdator's two, VariableMetricBuilder's four, MnPosDef's two) printing when it is high enough. `W0-302`'s queue row is rewritten to that scope.
+
+**Measured**: the seven-file suite **124/124** — green for the first time since the pyminuit flip (the fraction fixture's integral PASSES). The whole part-1 suite against a base worktree at `458153f4`: **0 regressions, 5 fixed** — the fraction engine, the fraction fixture, rf312s' two boxes, the migrad-hesse call counts, and `test_roofit_mcmodules`' short column, a fifth beyond the 23-file blast radius. Part-1 coverage 859 missed vs the base's 860 (both 99%; the gate stays red-inherited on the flip's 70 collection errors); part-2's two big files green. NumPy 2: 137 passed, the one red (`fumili`'s singular problem) pre-existing at the base too. The maintainability gate forced two splits — `_davidon` (NPath 1200) into `_dual`/`_combined`, the centroid parabola (Halstead 536) into `_shifted_fit` — both splits verified to keep the trace bit for bit. gtest measured whole: 84 PASS / 205 FAIL / 59 UNSUPPORTED / 2 TIMEOUT of 350, **byte-identical to the base worktree at 458153f4 - zero status changes either way** (the committed baseline's 19 PASS rows are the trunk's own stale regressions since 6c65637f - core/base, dictgen, entrylist, mathcore's mulmod/ranlux, TMVA crossvalidation, testTFractionFitter among them - present at the base before this round; not banked here, as they are not this round's to launder). ruff/mypy/components/mkdocs clean. One docs page (`docs/discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md`). New `src/pyminuit2/fma.py` (the fused multiply-add, self-contained — pyminuit2 still imports nothing of xrdroot).
+
+**The push needed a rebase**: origin/main moved to `ae8c1791` mid-close (the four-paths drawing unification, and a trunk perf commit wrapping one errstate around a minimisation). Rebased clean onto it; the seven-file suite re-measured **126/126** at the tip, the fraction trace still the oracle's bit for bit (the trunk's errstate change does not reach the descent's values), and the same four fit files against a base at the tip: **0 regressions, 3 fixed** (the mixture, rf312s, the migrad-hesse counts). The remaining 11 reds there are the flip's inherited set.
+## Round 196 - the warning surface: the seven Minuit2 warnings exist, and the fraction fitter's gtest PASSES
+
+Round 196 closed `W0-302`'s last gap. The descent was the oracle's bit for bit (round 195), the
+FCN before it (round 194) - and the seven warnings `hist/testTFractionFitter`'s `CheckDiagsRAII`
+requires were still missing, because **pyminuit2 printed nothing at all**: no printer, no level,
+no `W` lines, so the relay in `xrdroot.fit.minuit` collected an empty stream.
+
+**What the message actually is, read off ROOT's own source.** `MnPrint::Impl` in ROOT's build
+calls `::Warning("Minuit2", "<prefix> <args...>")` - the message system - and the prefix is the
+*class that made the message*, streamed first, with `StreamArgs` putting a space before each
+argument and a number at the six digits a C++ stream gives it by default. So the relay's shape
+was already right; what was missing was the engine's half of it.
+
+**What landed.** `src/pyminuit2/printing.py`: `MnPrint` - one class attribute, `global_level`,
+warnings at level one, nothing printed at the zero a session starts in - and `warn(where, *parts)`,
+which prints `W <where> <text>` on standard output, the line the relay rewrites into
+`Warning in <Minuit2>: <where> <text>` on standard error. Ten sites, transcribed from the `.cxx`:
+`DavidonErrorUpdator`'s three, `MnPosDef`'s two, `VariableMetricBuilder`'s five.
+
+**Two porting corrections the messages exposed, and both are the round's durable finds:**
+
+- **`DavidonErrorUpdator`'s `delgam < 0` block warns and CONTINUES.** Only `delgam == 0` and
+  `gvg <= 0` return the matrix unchanged. The natural reading of a guard made me port it with an
+  early return first - and the fraction fit, which *does* run through this warning, then produced
+  a different descent: three warnings instead of seven and the machine-accuracy verdict instead of
+  iterations-finish. Reading the block to its end settled it: a descent that runs through the
+  warning is bit for bit the one that never printed it.
+- **The builder asks `gdel > 0`, not `gdel <= 0`.** The two spellings agree on every number and
+  disagree on NaN, and the library's lets a not-a-number slope fall through to the line search -
+  where the EDM built from a NaN gradient is what stops the fit, with its own message. A port
+  written the "safe" way around ends such a fit one branch earlier and prints nothing.
+
+And the piece that was neither engine nor relay: **`pyminuit.core`'s `MnPrint` was a stub of its
+own** - "which this implementation never prints at" - so the relay raised a level nobody read. A
+print level must be one object from the engine to the wrapper: `pyminuit.core.MnPrint` *is*
+`pyminuit2.MnPrint` now, and that alias is the whole of the fix.
+
+**Measured.** `hist/testTFractionFitter` FAIL -> **PASS** - the seven warnings arrive in ROOT's
+own words (`DavidonErrorUpdator delgam < 0 : first derivatives increasing along search line`,
+`VariableMetricBuilder Matrix not pos.def, gdel = 0.00143622 > 0`, `MnPosDef non-positive
+diagonal element in covariance matrix[ 0 ] = -2.53333`, `MnPosDef Added to diagonal of Error
+matrix a value 3.03333`, `VariableMetricBuilder gdel = -0.00232783`, `No improvement in line
+search`, `Iterations finish without convergence; Edm 0.00142161 Requested 1e-05`). The whole
+gtest kind at the tip: **85 PASS / 204 FAIL / 59 UNSUPPORTED / 2 TIMEOUT** of 350 - against
+round 195's whole-kind run at the base, **exactly one row moves and nothing else**. The fraction
+trace is still the oracle's bit for bit (`-10009.679561972489`). The seven-file suite 134 passed.
+The 30 fit-surface files at mine vs the base: **0 regressions, 0 fixes**. NumPy 2: 93 passed with
+the three inherited contour reds alone. The two-part coverage gate reads the trunk's inherited
+99.53% (`TOTAL 134780 589 33226 65`).
+
+**One flake surfaced, measured, and queued as `W0-306` rather than chased.** Adding eight tests
+shifts the xdist partition, and with it `test_roofit_mcmodules`' two toy-fit tests and one
+`test_pyroot_painters` test fail at `-n 4` - each passes alone, and all three pass again when the
+new file is ignored. The toys differ because `RooMCStudy` draws from an unseeded global generator
+(`W0-185`'s shape, exactly); the partition only decides which test perturbs the stream first. The
+fix is to seed the study's own generator, which is a test-side change worth its own commit.
+
+**The maintainability gate named two of the round's functions and both were split, not excused:**
+`_pos_def` (NPath 576, the per-element warn scan) became `_least_diagonal` + the mender, and
+`_descend`'s tail (CCN 13) became `_verdict`. One docs page
+(`docs/discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md`) carries the chain,
+the two porting traps, and where the seven come from.
+
+**Where the mission stands after this round.** The pyminuit flip's own red set is unchanged
+(the contour `_src` trio, the weighted-likelihood IndexError, `test_without_iminuit` - the
+fraction fixture test itself passes since round 195, and the mixture-errors pin that was the
+flip's fourth is now covered by `W0-302`'s closure). The trunk's coverage gate is red-inherited
+at 99.53% both sides. The gtest kind's ratchet still reports 18 stale baseline rows that are the
+trunk's own (round 195 measured the same 18 at the base), not this round's to bank.
+
+## Round 197 - a template overload is chosen by deduction (iteration 94)
+
+The target was `W0-293`, whose row prescribed mangling an instantiation's deduced
+types so the runtime's overload rank could match them. The opening measurement said
+the prescription was wrong before any code was written: the argument types at every
+failing call were already known - `check__int_std_map`'s emitted body holds
+`ROOT.map['int','std::vector<TH1F>'](...)` - and C++ does not choose between a name's
+template overloads by declared text at all. It deduces: an argument refuses every
+overload whose parameter pattern it cannot match, and partial ordering decides when
+several survive. `emit_templates._template_taking` had refused to choose whenever a
+name carried more than one template and left the call to the run's dispatcher, whose
+kind rules alone picked the first candidate - so `fillHistoNestedAssoCont`'s
+`(vector<NestedCont>&)` beside `(NestedCont&)` took a map argument as a vector of
+nested containers, iterated its keys, and the unsubstituted generic body died at
+`commonUtils.h:325` with `pair<Cont::key_type,Cont::mapped_type>() argument after *
+must be an iterable, not int`.
+
+The fix is the C++ rule itself: filter the kind-fitting templates by `deduce_call`,
+take the most specialised where several deduce (partial ordering over the parameter
+types, the machinery `instantiate` already had). The instantiated body comes out
+substituted whole - `fillHistoNestedAssoCont__std_map_int_std_vector_TH1F` writes
+`ROOT.vector['std::pair<int,std::vector<TH1F>>']()`, the `contPair_t` alias resolved
+through `MEMBER_TYPES`, and the nested `fillHistoCont` call instantiates in its turn.
+`unorderedMap` and `Names` walk past `:325` and stop at `:288`'s named refusal - the
+writer for a `map<int,TH1F>` as a file key, `W0-295`'s wall, which all four remaining
+tests of the directory now share. Three unit tests pin the deduction, the partial
+ordering, and the fallback for untyped calls; the old gotcha page's "what to build"
+was rewritten to record that deduction superseded it.
+
+`W0-306` closed too: the mcmodules file's own binned study moves the shared
+`RooRandom` stream for the randomisation test - the file failed 5/5 whole-file runs
+with every test passing alone - and an autouse fixture seeding
+`RooRandom.randomGenerator()` (4357, ROOT's own tutorial seed) before every test
+makes all nine pass wherever they run. The two toy-fit tests that failed in round
+196's gate partition now pass in this round's gate run.
+
+`W0-295` was re-priced to the byte rather than implemented: `tests/data/th1f_key.h/.C`
+plus `th1f-key-6.40.root` are the oracle's own `map<int,TH1F>` and
+`map<int,vector<TH1F>>` keys written through a rootcling dictionary, and the
+measurements that fall out of them - an item is its key then the value's own record;
+a `vector<TH1F>` value is a count then each record, the collection key's own shape
+again; the kit's TH1F key payload is 569 of the 577 bytes of the oracle's first
+item, eight differing offsets pinned by name - are the writer's stitching spec. The
+reader already answers the member rows of a `map<int,TH1F>`'s items; the nested
+container item is its one refusal.
+
+No PASS was lost. The io subtree measured whole either side (770 tests) moves four
+rows: the two above, `hadd/test_hadd_regr_20872` (TIMEOUT -> PASS, the CERN network
+test) and `directory/execmanydirs` (DIFF -> TIMEOUT at four jobs, DIFF again alone at
+174 s - load, not code). The gtest kind measured whole at the tip is byte-identical
+in status to round 196's run: 85 / 204 / 59 / 2, zero rows moved. The gate's part 1
+is green by set-diff - 88 failed with zero rows only in mine, against round 196's 90
+with the same 70 errors both sides, which are the trunk's own `test_pycint_library.py`
+breakage (`ROOT.gSystem` a function where the fixture patches an object, now
+`W0-307`) - and the base-only two are the mcmodules pair the seed repaired. Coverage
+part 2 reads the trunk's inherited 589 with this round's 293 new statements covered;
+ruff, mypy (1120 files), maintainability (37585 functions), components and
+`mkdocs --strict` all pass.
+
+**An incident this round paid for twice over.** A `git stash` in one worktree - whose
+stack the session's checkout shares - was popped into the session checkout after a
+backgrounded `&&` chain left the shell in the wrong directory, and the round's whole
+uncommitted state landed in another session's tree. The recovery was measured, not
+guessed: the four modified files and three fixtures copied back, both trees verified
+file by file, all 24 tests passing before anything was committed. The stash is no
+longer a tool this loop will touch; `cd` not carrying between bash calls is already
+in the round texts, and the `&` trap is now recorded with it.

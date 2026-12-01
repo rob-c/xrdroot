@@ -34,6 +34,7 @@ from ..model import (
     Points,
     Steps,
     Surface,
+    Triangles,
 )
 
 __all__ = ["joined", "panels", "render"]
@@ -121,7 +122,7 @@ WRITTEN: dict[type, Callable[[Any], str]] = {
     Mesh: lambda layer: shades(layer.values),
     Contour: lambda layer: shades(layer.values),
     Surface: lambda layer: shades(layer.values),
-    Cloud: _deep,
+    Cloud: _deep, Triangles: _deep,
 }
 
 

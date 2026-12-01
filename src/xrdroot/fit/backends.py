@@ -30,8 +30,8 @@ __all__ = ["FAMILIES", "installed", "missing", "require"]
 #: family name -> ``(module names, what ROOT calls it, the pip package)``, in
 #: the order the loader tries them. Only families whose module exists appear.
 FAMILIES: dict[str, tuple[tuple[str, ...], str, str]] = {
-    "minuit2": (("pyminuit2", "iminuit2"), "Minuit2: Minuit2Minimizer, ROOT::Minuit2", "pyminuit2"),
-    "fumili": (("pyfumili", "ifumili"), "Fumili: TFumili", "pyfumili"),
+    "minuit2": (("pyminuit2",), "Minuit2: Minuit2Minimizer, ROOT::Minuit2", "pyminuit2"),
+    "fumili": (("pyfumili",), "Fumili: TFumili", "pyfumili"),
 }
 
 

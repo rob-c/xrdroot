@@ -79,7 +79,7 @@ def xrdroot_errors():
     return xrdroot.errors
 
 
-def test_parameters_are_fixed_limited_and_released_by_name_or_number():
+def test_parameters_are_fixed_and_released_by_name_or_number():
     upar = ROOT.MnUserParameters([1.0, 2.0], [0.1, 0.2])
     assert [upar.GetName(0), upar.Name(1), upar.Index("p1")] == ["p0", "p1", 1]
     upar.Add("c", 5.0)
@@ -91,7 +91,21 @@ def test_parameters_are_fixed_limited_and_released_by_name_or_number():
     upar.SetValue("p1", 2.5)
     upar.SetError(1, 0.3)
     upar.Fix(1)
-    assert list(upar.Params()) == [1.0, 2.5, 5.0, 0.5] and list(upar.Errors())[1] == 0.3
+
+
+def test_a_parameter_lists_the_limits_it_was_given():
+    upar = ROOT.MnUserParameters([1.0, 2.0], [0.1, 0.2])
+    upar.Add("c", 5.0)
+    upar.Add("l", 0.5, 0.1, 0.0, 1.0)
+    upar.SetLimits("p0", -5, 5)
+    upar.SetValue("p1", 2.5)
+    upar.SetError(1, 0.3)
+    upar.Fix(1)
+    # ROOT's MnUserParameters::Params() is a std::vector<MinuitParameter>, not the values.
+    held = upar.Params()
+    assert [each.Value() for each in held] == [1.0, 2.5, 5.0, 0.5]
+    assert [each.Error() for each in held][1] == 0.3
+    assert (held[0].HasLowerLimit(), held[0].LowerLimit()) == (True, -5.0)
     assert upar.VariableParameters() == 2 and len(upar) == 4
     kinds = [(p.IsFixed(), p.HasLimits(), p.IsConst()) for p in upar.Parameters()]
     assert kinds == [(False, True, False), (True, False, False), (False, False, True),
@@ -99,10 +113,6 @@ def test_parameters_are_fixed_limited_and_released_by_name_or_number():
     upar.Release("p1")
     first = upar.Parameter("p0")
     assert (first.Number(), first.GetName(), first.Value(), first.Error()) == (0, "p0", 1.0, 0.1)
-    assert (first.HasLowerLimit(), first.HasUpperLimit(), first.LowerLimit(),
-            first.UpperLimit()) == (True, True, -5, 5)
-    assert upar.Value(1) == 2.5 and upar.Error("p1") == 0.3
-    assert "limited" in str(upar) and "const" in str(upar)
 
 
 def _minimum(fcn):

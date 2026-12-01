@@ -33,6 +33,7 @@ from ..model import (
     Points,
     Steps,
     Surface,
+    Triangles,
 )
 
 __all__ = ["joined", "panels", "render"]
@@ -260,7 +261,7 @@ def _deep(fig: Any, layer: Any, frame: Frame, native: dict[str, Any]) -> Any:
 DRAWN: dict[type, Callable[[Any, Any, Frame, dict[str, Any]], Any]] = {
     Steps: _steps, Bars: _bars, Points: _points, Boxes: _boxes, Band: _band, Area: _area,
     Curve: _curve, Labels: _labels, Mesh: _mesh, Contour: _contour, Surface: _deep,
-    Cloud: _deep,
+    Cloud: _deep, Triangles: _deep,
 }  # fmt: skip
 
 

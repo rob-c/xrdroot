@@ -17,7 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["CanvasWindow", "figure_json", "serve", "show"]
+__all__ = ["CanvasWindow", "Node", "backends", "figure_json", "node_of", "render",
+           "render_3d", "serve", "show"]  # fmt: skip
 
 
 def __getattr__(name: str) -> Any:
@@ -26,6 +27,14 @@ def __getattr__(name: str) -> Any:
         from .window import CanvasWindow
 
         return CanvasWindow
+    if name in ("Node", "node_of"):
+        from . import tree
+
+        return getattr(tree, name)
+    if name in ("backends", "render", "render_3d"):
+        from . import layout
+
+        return getattr(layout, name)
     if name in ("figure_json", "serve"):
         from . import dash
 

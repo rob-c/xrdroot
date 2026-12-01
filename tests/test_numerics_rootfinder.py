@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from xrdroot.numerics.rootfinder import _said, brent_root_finder
+from xrdroot.numerics.rootfinder import brent_root_finder
 
 
 def test_a_root_is_bracketed_on_the_grid_and_polished() -> None:
@@ -30,12 +30,3 @@ def test_a_search_that_never_converges_gives_up_after_eleven(capfd: Any) -> None
     assert not found
     assert "Error in <ROOT::Math::BrentRootFinder::Solve>: Search didn't converge" in (
         capfd.readouterr().err)  # fmt: skip
-
-
-def test_a_bracket_that_collapsed_backwards_is_said_with_the_plain_refusal(capfd: Any) -> None:
-    """Brent can hand back a bracket whose ends crossed; ROOT says the plain refusal of it."""
-    from pyquaf.rootfinder import NotFound
-
-    _said(NotFound("interval", 0.0, 1.0, 100))
-    assert "Error in <ROOT::Math::BrentRootFinder>: Interval does not contain a root" in (
-        capfd.readouterr().err)
