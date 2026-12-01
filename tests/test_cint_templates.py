@@ -188,7 +188,9 @@ def test_among_template_overloads_the_arguments_deduce_which_one_a_call_names(
     source = """
     #include <vector>
     #include <map>
-    template <class Nested> void say(std::vector<Nested> &c) { printf("vector %d\\n", (int)c.size()); }
+    template <class Nested> void say(std::vector<Nested> &c) {
+        printf("vector %d\\n", (int)c.size());
+    }
     template <class Nested> void say(Nested &c) { printf("nested %d\\n", (int)c.size()); }
     void t() {
        std::vector<int> v {1, 2, 3};
@@ -211,7 +213,9 @@ def test_a_vector_names_the_more_specialized_of_two_overloads_that_deduce(
     ``Nested&``, and C++'s partial ordering takes the one that fixes more of its argument."""
     source = """
     #include <vector>
-    template <class Nested> void tell(std::vector<Nested> &c) { printf("special %d\\n", (int)c.size()); }
+    template <class Nested> void tell(std::vector<Nested> &c) {
+        printf("special %d\\n", (int)c.size());
+    }
     template <class Nested> void tell(Nested &c) { printf("generic %d\\n", (int)c.size()); }
     void t() { std::vector<int> v {1}; tell(v); }
     """
