@@ -2173,6 +2173,45 @@ For the round's work, the evidence is, in this order:
   The first reports ~99.73% by design (the ignored files' code is not covered yet) and the second
   reaches 100%. Then `ruff check src tests tools`, `mypy`, `python tools/maintainability.py check`,
   `python tools/components.py check`, `mkdocs build --strict`.
+- Round 188's result of them, at `ac3c4259` (the tip this round pushed): **`TOTAL 128836 0 32344 0
+  100%`** - 14 960 passed then 44 passed - at a load average of 13-20; ruff clean, mypy 1 070 files,
+  maintainability 34 875 functions in 1 902 files, components 1 070 modules / 12 806 imports / 0
+  undeclared, `mkdocs --strict` built. The seven outputs are under
+  `~/.cache/xrdroot-runs/ralph-round-202611291509/final/` (`part1.log`, `part2.log`, `coverage.log`,
+  `ruff.log`, `mypy.log`, `maint.log`, `comp.log`, `mkdocs.log`, and `exits.txt` with every status) -
+  written **outside** the worktree, because round 188's first gate logs went with the worktree it
+  removed and could not be shown afterwards. Re-run them with
+  `~/.cache/xrdroot-runs/ralph-round-202611291509/final.sh`.
+- The same commands re-run **after rebasing that line onto `3ed16c25`** read `TOTAL 130182 7 32612 0
+  99%` - part 1 15 054 passed and **0 failed**, part 2 44 passed - with all seven misses in **another
+  session's** `dacb9c93` ("feat: GenVector and SMatrix answer every class ROOT's dictionary lists"):
+  `src/xrdroot/pyroot/core/genvector.py:248,252-253,257-259` and `rotations.py:1079`. Round 188's own
+  tree is the 100 % one above. It then added `tests/test_pyroot_maths_untested_members.py` (5 tests,
+  15 059 passed, `TOTAL 130182 5 32612 0 99%`) which closes `genvector.py:248` and `rotations.py:1079`;
+  the five left - `252-253` and `257-259` - are `_Vector.Perp2` and `_Vector.Unit`, inherited by the 2-D
+  vectors and the Lorentz vectors, and **ROOT has neither method**: the 6.40 oracle answers
+  `no member named 'Perp2' in 'ROOT::Math::DisplacementVector2D<...>'` and `no member named 'Unit'` in
+  `ROOT::Math::LorentzVector<...>`. They are invented API, not untested code, so they are `W0-294` rather
+  than a test - removing them changes another session's contract and needs its tests read first.
+- The last reading of them, at `ef7f2375` (round 188's tests rebased onto `f06c5c9f`, the Matrix
+  library's commit): part 1 **15 082 passed, 0 failed**; part 2 44 passed;
+  **`TOTAL 130587 5 32652 1 99%`** - the five statements above, plus one *branch*
+  `src/xrdroot/pyroot/linalg/matrixkinds.py:164->167`, which is `f06c5c9f`'s and appeared minutes before
+  this line was written. Logs: `~/.cache/xrdroot-runs/ralph-round-202611291509/final/part{1,2}d.log`.
+- Round 190's result of them, at `7afee032` (the round made no code change, so its gate is the
+  trunk's own, run at its tree): part 1 **15 085 passed, 0 failed** (187 s at a load average of 31),
+  part 2 **44 passed, exit 0**, `coverage report` **`TOTAL 130587 0 32652 0 100%`**; `ruff`, `mypy`,
+  maintainability, components and `mkdocs --strict` each exit 0. The two-command decomposition and
+  the five static gates are re-runnable with `bash ~/.cache/xrdroot-runs/ralph-round-202611291707/gate.sh <OUT>`;
+  that run's logs are `…/ralph-round-202611291707/gate/` (`tip.txt`, `exits.txt`, `part1.log`,
+  `part2.log`, `coverage.log`, plus one log per static gate).
+- Round 189's result of them, at `9fc76c05` plus this round's three tests: part 1 **15 085 passed, 0
+  failed**, part 2 **44 passed, exit 0**, and `coverage report` **`TOTAL 130587 0 32652 0 100%`** -
+  the six spots another session's `dacb9c93`/`f06c5c9f` left (`genvector.py` 252-253 and 257-259,
+  `matrixkinds.py` 164->167) are covered, so `main`'s coverage gate is green for the first time since
+  round 187. ruff, mypy, maintainability, components and `mkdocs --strict` exit 0. The logs are
+  `~/.cache/xrdroot-runs/ralph-round-202611291647/gate2/` (`part1.log`, `part2.log`, `exits.txt`), and
+  the same script (`gate.sh` beside them) re-runs them.
 - Round 51's result of them, at `4227df45`: **`TOTAL 119561 0 29992 0 100%`** - 12 983 passed then 44 passed - at a
   load average of 19-26; ruff clean, mypy 1020 files, maintainability 31 217 functions, components 1019 modules /
   0 undeclared. `/tmp/r51/gate1.log` is the first command's output.
@@ -7900,3 +7939,458 @@ counting `self`.
 `docs/gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md` - the three ranks,
 where each kind's C++ name comes from, why the comparison is on text rather than on class objects, and
 the measurement.
+
+## Round 187's close
+
+**A standard container standing on its own in a file is a *key*, and both directions are byte for
+byte ROOT's - with the three shapes that are left named, and one regression the round's own
+whole-subtree run caught and turned back.**
+
+`W0-255` read "the writer cannot write an STL container as a file key". The round measured it on the
+6.40 oracle before a line of code, and the shape is **not** the branch's: `WriteObject(&v, "vecint")`
+puts the key `vecint` with an **empty title** and the class `vector<int>`, and the payload is
+`[u32 count]` and then the items - **no byte count and no version word**, which an *entry* of a
+branch of the same container carries (`interp._whole_container`'s `40 00 00 30 | 40 0a | 00 00 |
+<checksum> | <count>`). Seven kinds were measured off the oracle (`tests/data/collection_keys.C`,
+writing `tests/data/collection-keys-6.40.root`): a `vector<double>`, a `vector<int>`, an empty
+`vector<int>`, a `list<int>`, a `deque<int>`, a `set<int>` - written **sorted**, not in the order it
+was filled - and a `map<string,int>`, whose item is a key and then its value, with a `std::string` a
+**one-byte length** and then its characters.
+
+**What landed** (`0c0eaa97`). `cppstd.containers.class_for` answers the class a C++ container name is
+through the `TEMPLATES` table a macro's own `std::vector<int>` is built from; `interp._key_container`
+reads such a key as that very class, `_kinds_of` saying what one item is; and
+`pyroot.core.files._CollectionKey` writes one, with the container's own spelling as the key's class.
+`io` now declares its `cppstd` edge in `pyproject.toml`.
+
+**Measured, both directions.** This kit's key for three ints is
+`00 00 00 03 00 00 00 00 00 00 00 0a 00 00 00 14` at keylen 46 and nbytes 62 - ROOT's own three
+numbers and bytes for the same data - and the 6.40 oracle **reads the file this kit writes**:
+`vecint size=3: 0 10 20`, `ms size=1 one=9`, both keys' titles empty and their classes the
+containers'. This kit reads all seven of ROOT's.
+
+**The regression, and it is the round's most useful hour.** `_CollectionKey` first claimed **any**
+object whose class name resolved to a container - and a class a macro declared that *derives* from one
+(`MyClass : public std::vector<double>`, `wrapper`, `TopLevel`, `ECont`, `AliAODForwardMult`) resolved
+too, so those objects were refused instead of written by their own declaration: **ten PASS lost**
+(`evolution/array/oldArrayObject`, `evolution/pragma_read/testv1`, `evolution/ClassConvWriteNew`,
+`fakeClass/{produceLittleFile,checkLittle,checkLittle0,checkLittle1}`,
+`stdarray/{aclicModelWrite,modelCheckValues}`, `withoutDictionaries/VectorDMWriteWithoutDictionary`).
+Neither the unit tests nor the two targeted subsets saw it; only the whole `roottest/root/io/*` run
+did - `W0-63` again, in the direction that matters. The fix is two lines: the declaration path is
+asked **first**, and `type(obj) is found` rather than `class_for(name) is not None`.
+
+**And a 300 s TIMEOUT that was the round's own arithmetic.** With the ten back, `io/TFile/FlipOver` -
+which writes nineteen 100 MB `std::vector<int>` keys into a 2.1 GB `TMemFile` - hung instead of
+failing: the writer made **one `struct.pack` per item**, 475 million calls. One NumPy conversion per
+numeric container now (`np.asarray(items, dtype=big-endian)`), and the same for the reader's
+`_whole_run`; `FlipOver` is **FAIL in 28 s** again, as at the base. The round's own byte-for-byte test
+also caught the first batched attempt writing the items **little-endian** (`">int32"` is not a dtype
+NumPy 1.26 takes, so the cast had silently fallen back to native order).
+
+**0 harness PASS moved, 0 lost.** `roottest/root/io/*` measured **whole** at the tip - 770 tests,
+`--jobs 4`, 12 m 27 s - is **529 PASS / 118 FAIL / 38 DIFF / 85 UNSUPPORTED / 0 TIMEOUT** against
+round 186's 529 / 123 / 38 / 80 / 0: **0 PASS lost against that run and 0 against
+`tools/rootsuite/baseline.json`**, and the only five moves are FAIL -> UNSUPPORTED - the refusals
+`cpp11Containers/{forwardList,unorderedSet}`, `datamodelevolution/stl/{WriteFile,ReadFile}` and
+`withoutDictionaries/RowWiseNoProxyWarning`, each now a full sentence naming the collection.
+
+**+9 unit tests** (`tests/test_root_collection_keys.py`): ROOT's seven keys read as the containers
+their classes name - the empty one, the sorted set, the map's key-and-value - this kit's `vector<int>`
+and `map<string,int>` keys matched **byte for byte** against the oracle's, and the class-item refusal
+with its sentence.
+
+**A doc, for the next reader**:
+`docs/gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md` - the key's bytes
+against a branch entry's, the seven measured containers in one table, and the mermaid of the two
+paths.
+
+**Gate, every exit status read.** part 1 **14 953 passed, 0 failed** (213.96 s at a load average of
+10-18, 99.78 % by design); part 2 44 passed and `coverage report` **`TOTAL 128755 0 32330 0 100%`**;
+`ruff` exit 0; `mypy` 1 070 files; maintainability **34 784 functions in 1 897 files pass**; components
+12 803 imports and 0 undeclared; `mkdocs --strict` exit 0 with the new page in the nav. The gate named
+two uncovered statements in the key reader's refusal arm and one test now reaches them.
+
+
+---
+
+## Round 188 - a container key of a class is each item's own record, and `std::sort`'s slice write-back was building a pair of pairs
+
+**The row's premise was wrong again, and the measurement said what to do instead.** `W0-255`/`W0-292` said
+"the writer cannot write an STL container as a file key" and, after round 187, "two item shapes left".
+Measured on the 6.40 oracle first - `WriteObject(&list<complex<double> >, "cd")` needs a `rootcling`
+collection proxy before ROOT will write it at all - the answer is that an item which is a **class** is not a
+shape: it is that class's own streamed record, once per item.
+
+```
+00 00 00 02                                                      count = 2
+40 00 00 16  00 00  db 23 71 a1   3ff0…(1.0) 4000…(2.0)          item 0
+40 00 00 16  00 00  db 23 71 a1   4008…(3.0) 4010…(4.0)          item 1
+```
+
+`0x16 = 22` is the byte count **after** the `u32`; `u16 0` says the class has no version of its own and the
+`u32` after it is the class's checksum (`complex<double>` v1 `3676533153`, `complex<float>` `777799176`,
+both two `TStreamerBasicType` members `_real`/`_imag`); the members then come in declaration order, and
+because each item is its own record they are **not** gathered across items - that is the *branch* shape, not
+a key's.
+
+**The work was smaller than four rounds of pricing it.** `_ValueObject` already wrote exactly those ten
+bytes for one `complex<double>` - the round's first probe printed `400000160000db2371a1…` and the oracle's
+item is the same ten bytes - so a container key is `[u32 count]` and then one `_ValueObject` payload per
+item: `_CollectionKey` gained `described` and `_object_payload`, `of()` learned that a container is what
+`_kinds_of` answers a kind for (a `complex<double>` is no container, though the factory spells one), and the
+reader's `_key_object` reads an item by the same `_streamed(_members(...))` step `whole_object` uses, with
+`containers.class_for` turning a `complex<...>`'s two numbers back into the complex the container holds.
+`reflection._modelled` gained `_a_complex`, because ROOT's own libraries carry a streamer of it and a file
+describing one must open with no `TClass::Init` warning.
+
+**Both directions, on the oracle.** This kit writes ROOT's own 56 bytes for two `complex<double>` and
+`00 00 00 01 | 40 00 00 0e 00 00 2e 5c 46 08 | 3fc0 0000 | 4020 0000` for one `complex<float>`; ROOT reads
+this kit's file back as `cd size=2: (1,2) (3,4)` / `cf size=1: (1.5,2.5)`; this kit reads ROOT's file as
+the two complexes. `tests/data/complex-key-6.40.root` is ROOT's, written through a `rootcling` dictionary,
+and `tests/data/complex_key.h` carries the three commands.
+
+**Under the row, a real defect.** With the key written, `io/cpp11Containers`'s `fillHistoAssoCont` failed in
+NumPy: `_ObjectVector.__setitem__` had **no slice arm**, so `std::sort`'s `container[start:end] = values`
+converted the *list* of elements as if it were one element - two `pair<int,TH1F>` became one
+`pair<pair<...>,pair<...>>`, and converting its first member (an `int`) was handed a pair. One `isinstance`
+and a per-value comprehension fix it; `unorderedMap` then ran on to `:325`.
+
+**Nothing lost, and every wall moved.** `io/cpp11Containers` + `io/datamodelevolution/stl` is **7 PASS / 2
+FAIL / 4 UNSUPPORTED** of 13 either side (`.../base`, `.../a2`), `io/newstl` **19 / 11 / 2** of 32
+unchanged - and all six failures changed wall: `forwardList`/`unorderedSet` off the `complexDCont` refusal and
+onto *a Histogram stands where an object of a class should be written*; `unorderedMap`/`Names` off the NumPy
+`ValueError` and onto `W0-293`'s unsubstituted `pair<Cont::key_type,Cont::mapped_type>`; `stl/WriteFile` and
+`ReadFile` off the key and onto the **branch** of a `vector<Values>`, which is `W0-271` and was never this
+row.
+
+**+6 unit tests.** `tests/test_root_collection_keys.py` 10 -> 14 (ROOT's complex keys; this kit's bytes
+against the oracle's; a `vector<TNamed>` key read as its member rows - round 187's refusal, rewritten as the
+stronger contract; a `map<int,TNamed>` refused by name; a `vector<string>` key's
+`00 00 00 02 02 61 62 01 63`), `tests/test_cppstd_containers.py` +2. One doc:
+`docs/gotchas/a-class-standing-where-a-container-key-s-item-goes-is-its-own.md`.
+
+**The trunk was carrying junk, and the round took it out.** `80cef42c` (the TKDE writer) committed the
+forty-three files its run left in the working directory - `tkde*.pdf`, `dimuon_spectrum.pdf`, four logs,
+`parts.json`, and `gate.sh`, a previous round's gate script naming another worktree. Removing them was right;
+putting `maintainability.json` in the same sweep was **wrong** - it is the maintainability check's *policy*
+file, and the gate said so with a `FileNotFoundError` before anything was pushed. It is restored and the
+`chore:` commit rewritten to say what it removes and why that one stays.
+
+**Gate, every exit status read, on the rebased tip.** part 1 **14 960 passed, 0 failed** (174.72 s, 99.78 %
+by design); part 2 44 passed and `coverage report` **`TOTAL 128836 0 32344 0 100%`**; `ruff` exit 0; `mypy`
+1 070 files; maintainability **34 875 functions in 1 902 files pass**; components 1 070 modules / 12 806
+imports / 0 undeclared; `mkdocs --strict` exit 0. The gate named the round's own three regressions and each
+was fixed rather than excused: `_CollectionKey.of` at npath 576 and `root_payload` at npath 1820 (both
+split), an unused import, and two uncovered lines - one of which was **dead code** (`made is None` for a
+`complex<...>` the factory has just spelled) and the other a `vector<string>` key nothing wrote, now pinned
+against ROOT's bytes.
+
+**CI green, all eight jobs** - run `46282332322` completed `success` on `0ffbfcf0`: `docs` (28 s),
+`distribution` (29 s), `lint` (1 m 54 s: ruff, mypy `--strict`, maintainability to zero) and the six `test`
+jobs (3.10 7 m 55 s, 3.11 6 m 15 s, 3.12 7 m 14 s, 3.13 7 m 37 s, macos 3.12 8 m 46 s). The 3.10-3.13 jobs
+resolve **NumPy 2**, so the round's `_np.asarray`/slice work is proved where the local venv's 1.26 cannot see
+it (`W0-291`). This is the first green run since `b7070b00`: the seven between it and here were all
+*cancelled* by the concurrency group, never red.
+
+**Recorded for the next round**: `W0-293` (the template substitution, worth more than its two tests if it
+generalises), `W0-255` and `W0-292` re-priced **off** the key - both now wait on `W0-271` or on a `TH1F`
+item, and `W0-271`'s remaining step is unchanged: a branch of a container of a declared class, which
+`stl/WriteFile` needs too.
+
+## Round 189's close
+
+**The trunk is 100 % again - it had been coverage-red since another session's `dacb9c93`, and the six
+spots were all reachable in one test each.** Round 188 recorded the misses and left them as a decision
+(`W0-294`); the cost of leaving them is that *every* session's CI is red, because coverage is the one
+gate that reads the whole suite. So this round's work is the six spots, and nothing else.
+
+**What the gate said at `main`, and it is the round's base measurement** (`…/gate/part2.log`): part 1
+**15 082 passed, 0 failed**; part 2 44 passed; `coverage report` **`TOTAL 130587 5 32652 1 99%`** with
+exactly two files named - `pyroot/core/genvector.py` 252-253, 257-259 (5 statements) and
+`pyroot/linalg/matrixkinds.py` 164->167 (1 partial branch). ruff, mypy, maintainability, components and
+`mkdocs --strict` were green there, so coverage was the whole of the red.
+
+**What was added, and why it is three tests rather than a decision.** The five statements are the
+`_Vector` base's `Perp2` and `Unit`, which the 2-D and Lorentz families inherit *incidentally* - the
+base exists for the 3-D vectors, where ROOT does have both - and the branch is
+`GetMatrix2Array(dest=None)`'s "no destination" arm. Deleting the two methods would change another
+session's live contract for a divergence nothing exercises, so the round covered them and said so:
+
+- `tests/test_pyroot_maths_untested_members.py` +2: a 2-D vector's `Perp2` is 25 for (3, 4), equal to
+  its `Mag2`; a four-vector's `Unit` divides **all four** numbers by their length, (3, 4, 0, 12) being
+  13 long and coming back as `0.230769 0.307692 0 0.923077`, with a vector of no length returned
+  unchanged rather than divided by a zero. Each docstring carries ROOT's own compile error, measured in
+  round 188, and names `W0-294` as the row that decides the exposure.
+- `tests/test_pyroot_linalg_matrixkinds.py` +1: `GetMatrix2Array()` with no destination hands the
+  elements back, and with one copies them in - ROOT's overload takes the destination, so the default is
+  noted as this kit's.
+
+**Measured** (`…/gate2/`, the round's own tree): part 1 **15 085 passed, 0 failed** (144 s at a load of
+11-17), part 2 44 passed and `coverage report` **`TOTAL 130587 0 32652 0 100%`** - no miss and no
+partial branch left. ruff, mypy, maintainability, components and `mkdocs --strict` exit 0.
+
+**No harness run, and why**: the round changed two test files and no engine code, so no test can move;
+the six kind counters stand at round 188's (roottest 1371 / gtest 93 / pyunittest 87 / `test/` 10 /
+`other` 49) and nothing here touches them.
+
+**CI, read rather than assumed, and it is the concurrency group again.** Two runs contain this round's
+commit and both were **cancelled at `pytest`** by another session's push ("Canceling since a higher
+priority waiting request for CI-refs/heads/main exists"): `46286855542` at `ee6a69e5`, and
+`46287004670` at `1ccfe882`. What both runs *did* finish is the part that matters - `lint`, `docs`,
+`distribution` and, on all five platforms, `component contract`, `fresh component imports`, `pure C++
+component tests`, `C++ translator component tests`, `core component tests` and `histogram component
+tests` are **success**, and each `pytest` step reached 5 m 17 s-5 m 26 s of its ~7 minutes before being
+killed. So nothing here is red: the trunk's own gate is the 100 % figure above, measured in a clean
+worktree at this round's tree.
+
+**Recorded for the next round**: `W0-294` is now **the decision alone** (keep the incidental
+inheritance or refuse it in ROOT's name) and costs no test either way; `W0-293` - `cpp11Containers`'s
+unsubstituted `pair<Cont::key_type,Cont::mapped_type>`, two tests and possibly wide - is the biggest
+priced code item left, and `W0-271`'s branch of a container of a declared class is still the biggest
+(10 tests plus `stl/WriteFile`).
+
+## Round 190's close
+
+**A pricing round: the queue's two best-priced code items are now measured to the step, and both are
+translator features rather than the bounded fixes their rows assumed.** No harness PASS moved and none
+was lost - the area reads **3 PASS / 2 FAIL / 2 UNSUPPORTED** of 7 before and after - and the round's
+product is the chain each of the four remaining tests sits behind, with the emitted code as evidence.
+
+**The base, measured first** (`…/ralph-round-202611291707/base`, `--jobs 2`, 7 tests):
+`io/cpp11Containers` is **3 PASS / 2 FAIL / 2 UNSUPPORTED** - the two `-libgen-build` fixtures and one
+runtime test pass; `unorderedMap` and `Names` FAIL at `commonUtils.h:325`; `forwardList` and
+`unorderedSet` are UNSUPPORTED at `commonUtils.h:288`.
+
+**`W0-293`, the FAIL pair, is three defects stacked.** The row said "a translator bug". Translated,
+the macro is 4 189 lines of Python (`probe/um.py`, kept, and re-derivable with
+`xrdroot.pycint.translate_file(...)`) and the traceback names each step:
+
+1. `fillHistoNestedAssoCont` is emitted as an `Overloaded` whose **every candidate declares source text
+   with a template parameter in it** - `('NestedCont', None)`, `('unordered_set<T,HASH,EQ,ALLOC>',
+   None)` - so round 186's exact-type rank can never match, and the shape rank cannot either because
+   the argument is a `vector<…>` and no candidate's head is `vector`. The first that fits by Python
+   kind wins.
+2. That winner is named **`__1`** - the suffix is numeric because the deduced type is a *nested*
+   container and its spelling is lost - so its own body has no type for its range-for variable and
+   emits `fillHistoAssoCont(hCont, n)` **untyped**.
+3. The untyped call runs the **generic** `fillHistoAssoCont`, whose body still says
+   `ROOT.vector['std::pair<Cont::key_type,Cont::mapped_type>']()` - hence
+   `pair<Cont::key_type,Cont::mapped_type>() argument after * must be an iterable, not int`.
+
+The first step is written into the row: **mangle an instantiation's deduced types**
+(`__std_vector_std_map_int_TH1F`) and record those as the candidate's declared types, so the
+exact-type rank dispatches; failing that, refuse a call whose template body still names an unbound
+parameter, in a full sentence naming the type. `docs/gotchas/a-function-template-instantiated-with-a-nested-container-is.md`
+carries the chain and the emitted code.
+
+**The UNSUPPORTED pair is a different feature, and it is new to the queue as `W0-295`.**
+`commonUtils.h:288` is `writeToFile(cont, …)`, i.e. `TFile::WriteObject` of a `map<int,TH1F>` or a
+`set<TH1F>` - a container **key** whose items are a hand-streamed ROOT class. Round 187/188's
+`_CollectionKey` writes an item as `_ValueObject`'s record, and `wdobjects._members` accepts an
+`Instance`, a `Record`, a `Mapping` or a `std::complex` and refuses the rest: a `TH1` streams itself
+by ROOT's own rules (`TH1::Streamer`), so there is no `Record` to hand it. **That is the same shape
+`W0-261`'s `Snapshot` of a class column needs**, so the two rows should be taken together.
+
+**Both are features, and a round that pretends otherwise loses PASS** (`W0-63`). So the round priced
+them instead of half-starting either, which is what rounds 103-113 learned to do on this kind.
+
+**The gate, seven commands, each read for its own exit status.** Part 1 **15 085 passed, 0 failed**
+(187 s at a load average of 31, 99.75 % by design - its exit status 1 is the floor, `W0-112`); part 2
+**44 passed, exit 0**; `coverage report` **`TOTAL 130587 0 32652 0 100%`** - the trunk is green at this
+round's own tree, which is the state round 189 left and this round confirms; `ruff`, `mypy`,
+maintainability, components and `mkdocs --strict` each exit 0.
+
+**Recorded for the next round**, in the order the measurements put them: `W0-293`'s step 1 (spell a
+deduced nested-container type, so an instantiation can be matched) is a translator change with two
+tests behind it and a clear first move; `W0-295` and `W0-261` are one feature across two areas (a
+hand-streamed ROOT class as an object); `W0-271`'s object-write family is still the largest single
+prize at ten tests; and `W0-294` remains the exposure decision alone.
+
+
+## Round 191's close — `DiagProd` with ROOT's two caps, a braced list that builds its container, and the gtest kind measured whole again
+
+**Base** `7d9ce37b` (origin/main, another session's `docs:` commit) in
+`$HOME/.cache/xrdroot-runs/ralph-round-202611291723/main`; **tip** `288f7c4d`. The stale-prompt
+guard read `.ralph/ROOT.state.json` first: iteration 88, `maxIterations: 0`, `status: active`. The
+machine opened at **load average 142** (75 users; another session), so the round began with the
+work that needs no measurement and took its figures when the load fell to 12-35.
+
+### What the round was for
+
+`W0-120`'s row said `std::vector::resize` was missing and `treeplayer_leafs` only needed it. Both
+halves were wrong in an instructive way: `resize` exists (both vector classes), and the vector the
+test resized was a Python **list**. ROOT's own `tree/treeplayer/test/data.h` declares
+
+```cpp
+std::vector<double> fVec{};
+void Init() { ... fVec = {17., 18., 19., 20., 21., 22.}; }
+```
+
+and the translator emitted `self.fVec = [17.0, ...]` for the assignment while emitting
+`ROOT.std.vector['double']()` for the declaration. In C++ that assignment is the container's
+`initializer_list` assignment. The probe that showed it is two commands old and one file long:
+
+```
+$ xrdroot run probe/p1.C          # at the base
+xrdroot run: p1.C:7: AttributeError: 'list' object has no attribute 'size'
+$ xrdroot run probe/p1.C          # at the tip
+size=6
+after=3210
+```
+
+`store()` now answers an untyped braced list with the container it fills, and `_container_of`
+moved from `VariableEmitter` to `ExprEmitter` so the declaration path and the assignment path share
+one spelling rule. **No test flips on it**: `treeplayer_leafs` moves one wall on, to
+`the tree 'T' has no branch called 'fArray' to read`, because `Branch("Data", &data)` writes one
+branch where ROOT splits into seven leaves — new row `W0-296`, measured (`entries=3 branches=1`,
+`  branch Data`).
+
+### What moved
+
+`TDecompBase::DiagProd` — **`gtest/math/matrix/testMatrixTDecomp` FAIL → PASS, 1 of 1 case, 0
+lost**. ROOT's own text was fetched (`raw.githubusercontent.com/root-project/root/v6-40-04/
+math/matrix/src/TDecompBase.cxx`) rather than re-derived, and that mattered: the running product is
+held in `[1/16, 1)` sixteen at a time, each direction's counter is kept **over the whole walk** and
+checked *after* the step, and at a hundred the loop gives up — which is why `{1e300}` is
+`2.420369946780824e178, 404` and `{1e300, 1e300}` is `inf, 408`, neither of which `frexp` gives.
+Sixteen vectors are pinned to the oracle's own printout, portable without a machine guard because
+every step is a multiply by a power of two.
+
+### The gate named three things before this round closed
+
+The first run read **1 failed** in part 1 (`test_project_has_no_functions_over_maintainability_limits`)
+and part 2 named `emit_calls.py 772->774, 785`. Both were the round's own: `DiagProd` was cognitive
+**20** against a limit of 15, and `store`'s braced arm returned `None` on a path no test can reach.
+`DiagProd`'s two loops are now `_under_one`/`_over_a_sixteenth` carrying ROOT's counter, and
+`store` answers a container and a number in two arms of its own. The second run then named
+`773->778` - the arm reached only by a braced list stored into a **class**, which is exactly where
+this kit was also wrong: `p = {1, 2}` became a Python list where C++ builds a `P`. `_built_from`
+now builds the class, `tests/test_cint_vector_assignment.py` pins `p.b == 2`, and the third run is
+the one this round closes on. Nothing was raised, deselected or given a `# pragma: no cover`.
+
+### The kind, measured whole for the first time since round 123
+
+`--kind gtest --jobs 3 --timeout-known 90`, 598.8 s, at `ffa1332b`:
+**99 PASS / 185 FAIL / 61 UNSUPPORTED / 5 TIMEOUT** of 350, **767 / 2883 cases**. The ledger's 93
+had stood for twelve rounds; the tip reads **100** (that 99 plus `testMatrixTDecomp`, measured alone
+at `288f7c4d`). The five TIMEOUTs are the cap, not a measurement:
+`stressMathMoreUnit`, `ntuple_extended`, `ntuple_largefile1`, `testBulkApi`, `testBulkApiMultiple`.
+Two ledger rows were **stale**: `dataframe_take` passes (`W0-143`, closed by another session's
+`0c58dd9e`), and nothing is blocked on `resize` any more.
+
+The fresh ranking, per failed *case*, is a list of features and not of names: the largest single
+cause is `'_Namespace' object has no attribute 'MultiProcess'` (3 programs), then
+`Internal.LogicalCPUBandwidthControl`/`TIOFeatures`/`Internal.RPageSource` (3 each — classes, not
+names), then two translator arms (`changing this in the middle of an expression`, `an iterator this
+translator cannot follow back to its container`, 3 each). `TIOFeatures` is priced as `W0-297`: the
+class is small, but three programs that pass its door immediately want ROOT's generated **offset
+map**, so the row is the map.
+
+### What the round did not do
+
+Nothing was measured on the NumPy-2 venv, because nothing in the round touches a NumPy call
+(`DiagProd` is scalars; `store` is emitter text). Both new gotcha pages were written with
+`docs_record` into the **session checkout** and copied into the round worktree — the tool does not
+know about worktrees, which is the hazard a round has to remember.
+
+### Two commands a monitor can rerun
+
+```
+sh /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/gate.sh <OUT>
+```
+
+runs the seven gates in order (`part1`, `part2` with the coverage report, `ruff`, `mypy`,
+`maintainability`, `components`, `mkdocs --strict`) at `f6d2cbb7` - the round's tip, which is the
+commit pushed to `main` - materialised in a throwaway worktree, because the round's own worktree
+was torn down after the push. The round's own logs are in `…/gate6/`. The
+harness figure is
+
+```
+cd /Users/rcurrie/.cache/xrdroot-runs/ralph-round-202611291723/main && PYTHONPATH=$PWD/src \
+  /Users/rcurrie/src/xrdroot/.venv/bin/python -m tools.rootsuite run \
+  --root /Users/rcurrie/src/.xrdroot-scratch/rootsrc --kind gtest --jobs 3 --timeout-known 90 \
+  --xrdroot-src $PWD/src --out /tmp/gtest191
+```
+
+### Round 191's CI, and whose red it is
+
+Run `46295092715` on `823c1f6a` **completed `cancelled`**, not failed: the annotation is
+`Canceling since a higher priority waiting request for CI-refs/heads/main exists`, because another
+session pushed `5eb9cb15` to `main` while the five `pytest` steps were still running (the same
+concurrency group that cancelled round 187's and 189's runs). Everything before those steps was
+green on all five `test` jobs - `component contract`, `fresh component imports`, `pure C++ component
+tests`, `C++ translator component tests`, `core component tests`, `histogram component tests` - and
+`lint`, `docs` and `distribution` completed `success`. The local gate on the same commit is the
+evidence for the rest: part 1 15 179 passed and 0 failed, part 2 `TOTAL 131539 0 32804 0 100%`.
+
+## Round 192's close
+
+**Base `1ea922ac`, pushed at `8a08836f`.** Four commits, and the round answers the operator's own
+request - *implement all of the standard library's missing features* - to the number the project's
+instrument reports.
+
+### The standard library: 85 missing `std::` names, then 0
+
+`tools/std_survey.py` over ROOT's tutorials, `test/` and `roottest/` read **213 distinct `std::NAME`,
+85 missing** at the round's base and **0 missing** at its tip; `tools/std_baseline.json` is `{}`, so a
+new gap fails `--ratchet`.
+
+Three things had to be true for that number to mean anything, and each was a finding:
+
+1. **A name is provided by four tables, not one.** `provided_names()` read `ROOT.std`, the value
+   emitters and the traits; it did not read the **statement** emitters, where `std::copy` and
+   `std::transform` have been implemented since the translator was written - they were counted as
+   missing while working. Nor did it read the free range ends. Both are read now.
+2. **Some spellings are not the standard library's.** `NOT_STD` names each with its reason: CINT's
+   `G__CINT_*` macros, a roottest's own `#define TEST_MAP std::map`, libc++'s `std::__1`/`std::_Setw`
+   machinery, and words in comments (`std::moves`, `std::bindX`, `std::arrays`). They report as
+   `not std`, never as a gap.
+3. **A runtime helper needs two re-exports.** `cppstd/objects.py` -> `pycxx/runtime/objects.py`'s
+   `__all__` -> the star import a translation starts with; missing the middle one is a `NameError`
+   that only a *run* shows. It bit `for_each_range` once this round.
+
+What landed, in the two commits: `for_each` (handing each element by reference, and `ItemRef` gained
+the arithmetic a by-value lambda parameter needs), `count_if`, `find`, `fill_n`, `advance`,
+`std::begin`/`std::end` as the free spelling of a range, `queue`/`stack`/`priority_queue`,
+`<functional>`'s six comparators, `allocator`, `hash`, `char_traits`, `basic_string`,
+`initializer_list`, `tuple`, `auto_ptr`, `binary_function`/`unary_function`, `iterator` and its tags,
+`reverse_iterator`, `enable_shared_from_this`, `cv_status`, `max_align_t`, `align_val_t`,
+`underlying_type_t`, `is_nothrow_copy_constructible_v`, `poisson_distribution` (Knuth's walk and the
+normal approximation above a mean of 30), `bind`/`placeholders`, `terminate`, `bad_alloc`, `strerror`,
+the ratio names, `std::experimental`, `std::chrono_literals`, the stream names (`cin`, `ios_base`,
+`istream`, `iostream`, `fstream`, `streambuf`, its position and size types,
+`istreambuf_iterator`, `ends`, `ws`, `quoted`, `hexfloat`), and `std::regex`/`regex_search`/
+`regex_match`/`regex_replace` with C++'s `$&`/`$1` format forms.
+
+### The rest of the round, and the two roottest tests it bought
+
+- **`TClassEdit::GetNormalizedName`** (`137ab911`): the function ROOT registers a class under, whose
+  one rule `ShortType` does not share is a type's **own** `const` moved in front - `int const` is
+  `const int`, `vector<int> const` is `const vector<int>`, `int* const` stays `int*const` (a constant
+  *pointer*), and a leading `const` never moves. Thirteen rows pinned against the 6.40 oracle.
+  `roottest/root/io/tclass/InterpActualClass` reads **DIFF -> PASS**.
+- **`TObjString::Print`** (`5464bb11`): ROOT's own override is `TObjString = two` where the `TNamed`
+  parent lists `OBJ: TObjString\ttwo\t`. `roottest/root/io/directory/execRecursiveGet` reads **DIFF ->
+  PASS**.
+- `TString.assign`, without which `GetNormalizedName(TString&, name)` could not write - and which
+  makes ROOT's own `GetInterpreterTypeName` able to fill one too.
+
+### The gate
+
+At the round's own tip (`5464bb11`'s tree plus the two stdlib commits, before the rebase onto another
+session's `9950b201`): part 1 **15 282 passed, 0 failed**; part 2 44 passed and
+**`TOTAL 132098 0 32876 0 100%`**; ruff, mypy (1 078 files), maintainability (36 090 functions),
+components (0 undeclared) and `mkdocs --strict` each exit 0.
+
+**The gate was then re-run on the rebased tip, and it is red for another session's commits, not this
+round's**: `9950b201` ("nine modules say maths, with the old paths kept as shims") adds
+`src/xrdroot/mathmore.py`, a 4-statement shim **no test reaches** (`0%`, `TOTAL 132892 4`), and one
+`tests/test_pyroot_painters.py` case failed in the `-n 4` run. Both were measured at the base: the
+shim is unreached there too, and the painter test **passes alone** on this round's tree (5 passed) and
+at the base. `W0-300` and `W0-301` carry them.
+
+**A caveat the operator should hear**: the survey's "0 missing" is a claim about *names a translated
+program has*, not about every member of the standard library. It is the project's own instrument and
+its own corpus; `std::format`, `std::ranges` and `std::expected` are still C++20/23 work no macro in
+this corpus names.

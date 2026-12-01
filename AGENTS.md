@@ -35,8 +35,8 @@ hide something xrdroot merely fails today. Real ROOT is a **validation oracle
 only**: it must never become a runtime dependency.
 
 Well-maintained data-science libraries may be used: iminuit (Minuit2), SciPy,
-scikit-learn, XGBoost, PyTorch, pyhf, matplotlib, plotly, pyvista. NumPy is the
-only hard dependency besides the transport (`xrdclient`). Anything else is an
+scikit-learn, XGBoost, PyTorch, pyhf, matplotlib, plotly, pyvista. NumPy, PySide6 and plotly are
+hard dependencies, with the transport (`xrdclient`). Anything else is an
 optional extra in `pyproject.toml`, imported lazily, and refused with the
 `pip install` that fixes it when missing (see `src/xrdroot/library.py`).
 

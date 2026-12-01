@@ -1,10 +1,10 @@
 ---
 title: "PyFoam: the TFoam breakout package, its validation chain and its parallel design"
 kind: "architecture"
-summary: "PyFoam (pyfoam/) is TFoam broken out of xrdroot: standalone, exact mode bit-identical to real ROOT, parallel build, batched generation that beats compiled ROOT per event."
-tags: [foam, tfoam, pyfoam, parallel, random, oracle]
+summary: "PyFoam (pyfoam/) is TFoam broken out of xrdroot: standalone, exact mode bit-identical to real ROOT, parallel build, batched generation that beats compiled ROOT per event — with the re-verification commands."
+tags: [foam, tfoam, pyfoam, parallel, random, oracle, verification]
 created: "2026-11-30T19:55:05.012Z"
-updated: "2026-11-30T19:55:05.012Z"
+updated: "2026-11-30T19:59:03.394Z"
 ---
 PyFoam (`pyfoam/`, its own pyproject, `src/pyfoam/`) is the TFoam library
 broken out of xrdroot into a standalone package: no xrdroot import, NumPy the
@@ -39,6 +39,25 @@ density a pure product of coordinates so C++ and NumPy agree bit for bit)
 and requires identical events, weights and primary integral. It skips where
 the oracle is absent. `test_exact_vs_xrdroot.py` compares against xrdroot's
 `roofit.generation.foam` cell for cell and skips where xrdroot is absent.
+
+## How to re-verify every claim, from a fresh clone
+
+```bash
+# standalone: no xrdroot import anywhere in the package (rg exits 1, no matches)
+rg -rln 'import xrdroot|from xrdroot' pyfoam/src
+
+# the whole suite, with or without xrdroot and the oracle installed
+# (their exactness tests skip cleanly when absent)
+PYTHONPATH=pyfoam/src pytest pyfoam/tests          # 68 passed when all present
+
+# the benchmark table in pyfoam/README.md, re-measured
+PYTHONPATH=pyfoam/src python -m pyfoam.bench --density product --cells 5000 --events 100000 --workers 8
+```
+
+The README's ROOT reference numbers come from the oracle's `TFoam` compiled
+by ACLiC (`root -b -q 'benchfoam.C+(5000, 100000)'`), which needs the conda
+compiler toolchain — see
+`docs/gotchas/aclic-against-the-root-oracle-needs-the-conda-compiler-toolchain.md`.
 
 ## Parallel design facts that bite
 
