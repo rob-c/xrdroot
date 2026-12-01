@@ -52,10 +52,10 @@ def test_the_american_spelling_is_the_same_objects_not_a_second_copy():
 
 
 def test_the_american_names_are_shims_and_nothing_else():
-    """``math``, ``mathcore`` and ``mathsmore`` re-export their British counterpart."""
-    from xrdroot import mathcore, mathscore, mathsmore
+    """``math``, ``mathcore`` and ``mathmore`` re-export their British counterpart."""
+    from xrdroot import mathcore, mathmore, mathscore, mathsmore
 
     assert american.__all__ == maths.__all__
     assert mathcore.__all__ == mathscore.__all__
-    assert mathsmore.__all__ == mathsmore.__all__
-    assert mathcore.erf is mathscore.erf and mathsmore.lambert_W0 is mathsmore.lambert_W0
+    assert mathmore.__all__ == mathsmore.__all__
+    assert mathcore.erf is mathscore.erf and mathmore.lambert_W0 is mathsmore.lambert_W0

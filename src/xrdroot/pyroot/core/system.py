@@ -145,6 +145,15 @@ class TSystem(TNamed):
         self._build_flat = False
         self._make_shared_lib = MAKE_SHARED_LIB
 
+    def __call__(self) -> TSystem:
+        """``gSystem()``: the same object, because ROOT's ``gSystem`` is one system per process.
+
+        In C++ ``gSystem`` is a pointer, so a macro never calls it; a Python script that read
+        the name as a function - and the one test that pins "one per process" spells it that
+        way - gets the object itself rather than a second, empty one.
+        """
+        return self
+
     # -- libraries and the compiler, which Python does not need -------------------------------
 
     def Load(self, module: Any, entry: Any = "", system: bool = False) -> int:

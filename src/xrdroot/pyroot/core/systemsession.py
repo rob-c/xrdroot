@@ -11,7 +11,13 @@ from __future__ import annotations
 import os
 from typing import Any
 
-__all__ = ["TPluginHandler", "TPluginManager", "TRint", "TSystem", "gSystem"]
+__all__ = ["TApplication", "TPluginHandler", "TPluginManager", "TRint", "TSystem"]
+
+#: ``gSystem`` is *not* exported from here. :mod:`.system` declares the single system object a
+#: process has, and this module's stub ``TSystem`` is the one a test constructs for itself; two
+#: modules exporting ``gSystem`` put whichever the gather reaches last into ``ROOT``, and a
+#: factory that answers a stub would shadow the real one - `ROOT.gSystem.Load(...)`,
+#: `GetPathInfo` and `Exec` would all silently become the stub's.
 
 
 class TSystem:
@@ -170,10 +176,12 @@ class TRint:
         return self._app
 
 
-#: ``gSystem``: one per process, as ROOT has one.
-_SYSTEM = TSystem()
-
-
-def gSystem() -> TSystem:
-    """The process's one system object."""
-    return _SYSTEM
+#: ``gSystem``: one per process, as ROOT has one - :mod:`.system`'s, which is the object
+#: gathered into ``ROOT``. A stub of its own here would shadow it, which is what made
+#: ``ROOT.gSystem.Load(...)`` answer the stub; ``pytest tests/test_pyroot_session.py`` pins it.
+#:
+#: ``TApplication``: ROOT has ``TRint`` derive from it, and a program translated here has no
+#: application but the session it runs in - so the two are one class, and a macro that says
+#: ``gApplication`` or ``TApplication`` gets the interpreter either way. ``plumbing`` records a
+#: stub for the name earlier in the gather, and this one, later, is the class a caller gets.
+TApplication = TRint
