@@ -16,13 +16,6 @@ from __future__ import annotations
 from typing import Any
 
 from pyformula.jagged import (  # re-exported as itself, from where it is defined
-    CONVERTERS as CONVERTERS,
-)
-
-__all__ = [
-    "CONVERTERS",
-]
-from pyformula.jagged import (
     Jagged as Jagged,
 )
 from pyformula.jagged import (

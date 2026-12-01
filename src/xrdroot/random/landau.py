@@ -13,11 +13,23 @@ from __future__ import annotations
 
 from pyrandom.landau import (  # re-exported as itself, from where it is defined
     TABLE as TABLE,
+)
+from pyrandom.landau import (
     _line as _line,
+)
+from pyrandom.landau import (
     _lower as _lower,
+)
+from pyrandom.landau import (
     _parabola as _parabola,
+)
+from pyrandom.landau import (
     _upper as _upper,
+)
+from pyrandom.landau import (
     quantile as quantile,
+)
+from pyrandom.landau import (
     quantile_one as quantile_one,
 )
 

@@ -12,13 +12,15 @@ package still does.
 
 from __future__ import annotations
 
-from pyrandom.ranlux import (  # re-exported as itself, from where it is defined
+from pyrandom.base import (  # as itself, from where pyrandom defines them
+    UINT as UINT,
+)
+from pyrandom.base import (
+    _member as _member,
+)
+from pyrandom.ranlux import (
     BIT24 as BIT24,
 )
-
-__all__ = [
-    "BIT24",
-]
 from pyrandom.ranlux import (
     ECUYER_A as ECUYER_A,
 )
@@ -37,10 +39,7 @@ from pyrandom.ranlux import (
 from pyrandom.ranlux import (
     SEED_TABLE as SEED_TABLE,
 )
-from pyrandom.ranlux import (
-    UINT as UINT,
-)
-from pyrandom.ranlux import (
+from pyrandom.ranlux import (  # re-exported as itself, from where it is defined
     A as A,
 )
 from pyrandom.ranlux import (
@@ -63,9 +62,6 @@ from pyrandom.ranlux import (
 )
 from pyrandom.ranlux import (
     _inverse as _inverse,
-)
-from pyrandom.ranlux import (
-    _member as _member,
 )
 from pyrandom.ranlux import (
     _outputs as _outputs,
@@ -94,7 +90,26 @@ from pyrandom.ranlux import (
 
 from .trandom import _RootSpellings
 
-__all__ = ["TRandom1", "advance", "expand"]
+__all__ = [
+    "A",
+    "B",
+    "BIT24",
+    "ECUYER_A",
+    "ECUYER_B",
+    "ECUYER_C",
+    "ECUYER_D",
+    "LEVELS",
+    "M",
+    "Ranlux",
+    "SEED_TABLE",
+    "TRandom1",
+    "UINT",
+    "advance",
+    "expand",
+    "number",
+    "seed_digits",
+    "skip_for",
+]
 
 
 class TRandom1(_RootSpellings, Ranlux):

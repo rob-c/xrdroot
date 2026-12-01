@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from pyrandom.chain import (  # re-exported as itself, from where it is defined
     first_from as first_from,
+)
+from pyrandom.chain import (
     follow as follow,
 )
 

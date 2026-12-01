@@ -14,8 +14,14 @@ from pyformula.errors import (  # re-exported as itself, from where it is define
 )
 from pyformula.lexer import (  # re-exported as itself, from where it is defined
     PATTERN as PATTERN,
+)
+from pyformula.lexer import (
     Token as Token,
+)
+from pyformula.lexer import (
     _words as _words,
+)
+from pyformula.lexer import (
     tokenize as tokenize,
 )
 

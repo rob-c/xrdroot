@@ -14,15 +14,11 @@ used it deserves the same numbers, so it is here.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from pyrandom.base import (  # re-exported as itself, from where it is defined
     BATCH as BATCH,
 )
-
-__all__ = [
-    "BATCH",
-]
 from pyrandom.base import (
     HALF_PI as HALF_PI,
 )
@@ -111,7 +107,28 @@ from pyrandom.base import (
     uuid_bytes as uuid_bytes,
 )
 
-__all__ = ["Sampler", "TRandom", "nonzero", "seed_value", "uuid_bytes"]
+__all__ = [
+    "BATCH",
+    "CountTooLarge",
+    "Cursor",
+    "HALF_PI",
+    "LCG_A",
+    "LCG_BLOCK",
+    "LCG_C",
+    "LCG_SCALE",
+    "ONE_BY_ONE",
+    "RANNOR_TWO_PI",
+    "Random",
+    "SPARE",
+    "Sampler",
+    "TRandom",
+    "TWO_PI",
+    "UINT",
+    "ULONG",
+    "nonzero",
+    "seed_value",
+    "uuid_bytes",
+]
 
 
 class _Engine(Protocol):
@@ -143,8 +160,9 @@ class _RootSpellings:
 
     def poisson(self: _Engine, mean: Any, n: int | None = None) -> Any:
         """``Poisson(mean)``: a count, or a refusal naming ``PoissonD`` for a mean too large."""
+        engine = cast(Random, self)
         try:
-            return super().poisson(mean, n)  # type: ignore[misc]
+            return Random.poisson(engine, mean, n)  # the engine's own, not this override
         except CountTooLarge as why:
             hint = "Use poisson_d, ROOT's PoissonD, for a mean that large."
             raise ValueError(f"{why} {hint}") from None

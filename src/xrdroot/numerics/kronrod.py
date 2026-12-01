@@ -12,15 +12,35 @@ from __future__ import annotations
 
 from pyquaf.kronrod import (  # re-exported as itself, from where it is defined
     DBL_EPSILON as DBL_EPSILON,
+)
+from pyquaf.kronrod import (
     DBL_MIN as DBL_MIN,
-    Rule as Rule,
+)
+from pyquaf.kronrod import (
     WG21 as WG21,
+)
+from pyquaf.kronrod import (
     WGK21 as WGK21,
+)
+from pyquaf.kronrod import (
     XGK21 as XGK21,
-    _Sums as _Sums,
+)
+from pyquaf.kronrod import (
+    Rule as Rule,
+)
+from pyquaf.kronrod import (
     _asc as _asc,
+)
+from pyquaf.kronrod import (
+    _Sums as _Sums,
+)
+from pyquaf.kronrod import (
     qk as qk,
+)
+from pyquaf.kronrod import (
     qk21 as qk21,
+)
+from pyquaf.kronrod import (
     rescale_error as rescale_error,
 )
 

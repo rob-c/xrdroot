@@ -9,35 +9,31 @@ spellings of the draws.
 
 from __future__ import annotations
 
-from pyrandom.mersenne import (  # re-exported as itself, from where it is defined
-    SCALE as SCALE,
-)
-
-__all__ = [
-    "SCALE",
-]
-from pyrandom.mersenne import (
+from pyrandom.base import (  # as itself, from where pyrandom defines them
     UINT as UINT,
 )
+from pyrandom.base import (
+    _member as _member,
+)
+from pyrandom.base import (
+    nonzero as nonzero,
+)
 from pyrandom.mersenne import (
+    SCALE as SCALE,
+)
+from pyrandom.mersenne import (  # re-exported as itself, from where it is defined
     MersenneTwister as MersenneTwister,
 )
 from pyrandom.mersenne import (
     N as N,
 )
 from pyrandom.mersenne import (
-    _member as _member,
-)
-from pyrandom.mersenne import (
     init_genrand as init_genrand,
-)
-from pyrandom.mersenne import (
-    nonzero as nonzero,
 )
 
 from .trandom import _RootSpellings
 
-__all__ = ["TRandom3", "init_genrand"]
+__all__ = ["MersenneTwister", "N", "SCALE", "TRandom3", "UINT", "init_genrand", "nonzero"]
 
 
 class TRandom3(_RootSpellings, MersenneTwister):

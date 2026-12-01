@@ -14,7 +14,11 @@ from pyquaf.kronrod import (  # re-exported as itself, from where it is defined
 )
 from pyquaf.qelg import (  # re-exported as itself, from where it is defined
     DBL_MAX as DBL_MAX,
+)
+from pyquaf.qelg import (
     Table as Table,
+)
+from pyquaf.qelg import (
     _near as _near,
 )
 

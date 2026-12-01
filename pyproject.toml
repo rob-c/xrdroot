@@ -294,7 +294,7 @@ extensions = [
     { caller = "xrdroot.interp", point = "canvas.streamer.custom", provider = "graphics", target = "xrdroot.canvas.streamer:streamer_for" },
     { caller = "xrdroot.kinds", point = "canvas.classes", provider = "graphics", target = "xrdroot.canvas:class_registry" },
     { caller = "xrdroot.roofit.bindings", point = "roofit.binding_name", provider = "pyroot", target = "xrdroot.pyroot.roofit.bindings:registered_name" },
-    { caller = "xrdroot.formula.parser", point = "formula.user_function", provider = "pyroot", target = "xrdroot.pyroot.trees.formula:registered_function" },
+    { caller = "xrdroot.formula.functions", point = "formula.user_function", provider = "pyroot", target = "xrdroot.pyroot.trees.formula:registered_function" },
     { caller = "xrdroot.roofit.fitting.contour", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TLine" },
@@ -350,13 +350,22 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.core]
 modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
 depends = ["cppstd"]
-hard = ["numpy", "xrdclient"]
+# The three engines are separate projects in this checkout - each with its own
+# pyproject, README and tests, installed from its own tag once it is on PyPI - and
+# `xrdroot.random`, `xrdroot.numerics` and `xrdroot.jagged` are the wrappers that put
+# this library's names back on them. `pyformula` is here for one class: `Jagged`, the
+# rows type, which a column reader and an expression have to share to mean the same
+# thing by a row.
+hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
-hard = ["numpy"]
+# `xrdroot.formula` is ROOT's dialect over the expression engine in the `pyformula`
+# project: the lexer, parser, binder and evaluator are there, and what is here is
+# `TMath::`, ROOT's typedefs, the session's functions and the tree-side selection.
+hard = ["numpy", "pyformula", "pyrandom"]
 optional = ["iminuit", "scipy", "hist", "pyminuit2", "iminuit2", "pyfumili", "ifumili"]
 
 [tool.xrdroot.components.ownership.spectrum]

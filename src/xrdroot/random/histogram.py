@@ -13,7 +13,11 @@ from __future__ import annotations
 
 from pyrandom.histogram import (  # re-exported as itself, from where it is defined
     bins as bins,
+)
+from pyrandom.histogram import (
     cumulative as cumulative,
+)
+from pyrandom.histogram import (
     inverse as inverse,
 )
 

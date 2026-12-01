@@ -15,8 +15,14 @@ from pyformula.columns import (  # re-exported as itself, from where it is defin
 )
 from pyformula.loops import (  # re-exported as itself, from where it is defined
     Cursor as Cursor,
+)
+from pyformula.loops import (
     Scope as Scope,
+)
+from pyformula.loops import (
     Space as Space,
+)
+from pyformula.loops import (
     both as both,
 )
 from pyformula.nodes import (  # re-exported as itself, from where it is defined

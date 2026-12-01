@@ -21,22 +21,45 @@ from typing import Any
 import numpy as np
 
 from pyformula import functions as _engine
-from pyformula.functions import (  # noqa: F401 - what the table below is built from
-    CASTS,
-    FUNCTIONS,
-    STRING_FUNCTIONS,
-    Function,
-    _c,
-    _constant,
-    _elementwise,
-    _extreme,
-    _ufunc,
+from pyformula.functions import (  # re-exported as itself, from where it is defined
+    CASTS as CASTS,
+)
+from pyformula.functions import (
+    FUNCTIONS as FUNCTIONS,
+)
+from pyformula.functions import (
+    STRING_FUNCTIONS as STRING_FUNCTIONS,
+)
+from pyformula.functions import (
+    Function as Function,
+)
+from pyformula.functions import (
+    _c as _c,
+)
+from pyformula.functions import (
+    _constant as _constant,
+)
+from pyformula.functions import (
+    _elementwise as _elementwise,
+)
+from pyformula.functions import (
+    _extreme as _extreme,
+)
+from pyformula.functions import (
+    _ufunc as _ufunc,
 )
 from pyrandom import libm
 
 from ..plugins import lookup_loaded
 
-__all__ = ["FUNCTIONS", "ROOT_TYPES", "TMATH"]
+__all__ = [
+    "CASTS",
+    "FUNCTIONS",
+    "ROOT_TYPES",
+    "STRING_FUNCTIONS",
+    "TMATH",
+    "Function",
+]
 
 Array = Any
 

@@ -29,7 +29,6 @@ from xrdroot.random import (
     gRandom,
     libm,
     ranlux,
-    tausworthe,
     trandom,
 )
 

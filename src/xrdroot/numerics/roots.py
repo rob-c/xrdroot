@@ -20,10 +20,20 @@ from pyquaf.qags import (  # re-exported as itself, from where it is defined
 )
 from pyquaf.roots import (  # re-exported as itself, from where it is defined
     _call as _call,
+)
+from pyquaf.roots import (
     _converged as _converged,
+)
+from pyquaf.roots import (
     _interpolated as _interpolated,
+)
+from pyquaf.roots import (
     _ordered as _ordered,
+)
+from pyquaf.roots import (
     _same_sign as _same_sign,
+)
+from pyquaf.roots import (
     brent_root as brent_root,
 )
 
