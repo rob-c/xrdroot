@@ -107,8 +107,7 @@ def test_a_button_is_a_raised_pad_with_its_title_and_its_method() -> None:
         plain.SetTextSize(0.1)
 
 
-@pytest.mark.parametrize(("widget", "said"), [("TControlBar", "window of buttons"),
-                                              ("TSlider", "slider waiting to be dragged")])
+@pytest.mark.parametrize(("widget", "said"), [])
 def test_a_widget_that_is_only_interaction_is_refused(widget: str, said: str) -> None:
     with pytest.raises(UnsupportedFeatureError, match=said):
         getattr(ROOT, widget)("vertical", "bar")

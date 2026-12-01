@@ -29,6 +29,7 @@ from .matrices import (
     TMatrixT,
     TMatrixTLazy,  # fmt: skip
     TMatrixTSymLazy,
+    hand_back,
     values_of,
 )
 
@@ -636,8 +637,60 @@ class TMatrixDSymEigen(TMatrixDEigen):
             self._values, self._vectors = np.linalg.eigh(self._a)
 
 
+def _under_one(mantissa: float, exponent: float, steps: int) -> tuple[float, float, int]:
+    """ROOT's first capped loop: divide by sixteen until the product is under one.
+
+    ``steps`` is the counter its own loop keeps over the whole diagonal, and the check is
+    after the step, as ROOT's is - so once the hundred is passed the next element still
+    takes one step and moves the exponent by four before the loop gives up."""
+    while abs(mantissa) >= 1.0:
+        mantissa *= 0.0625
+        exponent += 4.0
+        steps += 1
+        if steps > 100:
+            break
+    return mantissa, exponent, steps
+
+
+def _over_a_sixteenth(mantissa: float, exponent: float, steps: int) -> tuple[float, float, int]:
+    """ROOT's second capped loop: multiply by sixteen until the product reaches a sixteenth."""
+    while abs(mantissa) < 0.0625:
+        mantissa *= 16.0
+        exponent -= 4.0
+        steps += 1
+        if steps > 100:
+            break
+    return mantissa, exponent, steps
+
+
 class TDecompBase(_Decomp):
     """``TDecompBase``: what every decomposition has, before it says which factorisation."""
+
+    @staticmethod
+    def DiagProd(diag: Any, tol: float, d1: Any = None, d2: Any = None) -> None:
+        """``DiagProd(diag, tol, d1, d2)``: the product of a diagonal, as ``d1 * 2**d2``.
+
+        ROOT's own loop, kept whole rather than restated: an element at or under ``tol``
+        zeroes the answer and ends the walk, and the running product is held in
+        ``[1/16, 1)`` by sixteen at a time - after at most a hundred steps each way, and
+        the counts are kept over the whole walk, which is what leaves the product of two
+        denormals a zero instead of overflowing it back up. Measured against ROOT 6.40's
+        ``TDecompBase::DiagProd`` for ``{1024}`` (``0.25``, ``12``), ``{2, 3, 4}``
+        (``0.09375``, ``8``) and ``{1e-200, 1e-200}`` (``6.6105596879024855e-278``, ``-408``).
+        """
+        mantissa, exponent = 1.0, 0.0
+        shrunk = grown = 0
+        for index in range(int(diag.GetNrows())):
+            if mantissa == 0.0:
+                break
+            value = float(diag[index])
+            if abs(value) <= tol:
+                mantissa, exponent = 0.0, 0.0
+                continue
+            mantissa, exponent, shrunk = _under_one(mantissa * value, exponent, shrunk)
+            mantissa, exponent, grown = _over_a_sixteenth(mantissa, exponent, grown)
+        hand_back(d1, mantissa)
+        hand_back(d2, exponent)
 
     def GetCondition(self) -> float:
         """``GetCondition()``: the condition number, as LAPACK's 2-norm ratio."""

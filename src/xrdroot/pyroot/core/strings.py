@@ -59,6 +59,15 @@ class TString:
         """A ``TString`` holds no name of its own: ROOT answers nothing."""
         return ""
 
+    def assign(self, text: Any) -> None:
+        """``TString::Assign(s)`` - and ``operator=(const char*)`` - the characters replaced.
+
+        A ``TString`` is the one string here that can be changed where it is, which is why
+        ROOT's own ``GetNormalizedName(std::string &, name)`` and ``GetInterpreterTypeName``
+        write their answer through one.
+        """
+        self._s = _text(text)
+
     GetTitle = GetName
 
     # -- as Python's string ------------------------------------------------------

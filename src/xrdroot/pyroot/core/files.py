@@ -27,7 +27,9 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+
+import numpy as _np
 
 from ...compression import spelled
 from ...cppstd.containers import std
@@ -382,6 +384,11 @@ class TDirectoryFile(TDirectory):
             key = self._note_key(called, declared.title, declared.classname)
             key._key = _Written(declared)
             return 1
+        held = _CollectionKey.of(obj, called)
+        if held is not None:  # a standard container, whose own class is the key's
+            writer.write(called, held)
+            self._note_key(called, held.title, held.classname)
+            return 1
         made = recorded(obj, writer)
         writer.write(called, made, title=obj.GetTitle())
         key = self._note_key(called, obj.GetTitle(), obj.ClassName())
@@ -623,7 +630,7 @@ def _object_of(key: TKey, read: Any) -> Any:
     """The object a key's record read is: a tree made of it, the pyroot class standing for it -
     or, a record nothing made an object of yet, the class its members and name describe."""
     found = _tree(read, key) or wrap(read)
-    if found is read and not isinstance(found, TObject) and not _engine_own(found):
+    if found is read and not isinstance(found, TObject) and not _own_classes(found):
         # Nothing made the record into an object, so it is one read as its members: a value
         # the kit makes instead - a std::complex - is an object already, and is left as it is.
         named = str(getattr(found, "classname", "") or key.GetClassName())  # as it was read
@@ -1026,6 +1033,223 @@ class _ValueObject:
             for name, (sum_, version, elements) in catalogue.entries().items()
         }
         return bytes(buf.data), tuple(catalogue.used), carried
+
+
+class _CollectionKey:
+    """A standard container written as a file's key: ROOT writes its length and then each item.
+
+    Measured on the 6.40 oracle, ``WriteObject(&v, "vecint")`` of a three-int ``std::vector`` is
+    the key ``vecint`` with an **empty title**, the class ``vector<int>``, and the bytes
+    ``00 00 00 03 | 00 00 00 00 00 00 00 0a 00 00 00 14`` - a count and then the values, with no
+    byte count and no version, which an *entry* of a branch of the same container carries. A
+    ``std::map``'s item is a key and then its value, and a string is a one-byte length and then
+    its characters; an empty container is the four bytes of a zero.
+    """
+
+    def __init__(
+        self, classname: str, items: list[Any], described: str | None = None
+    ) -> None:
+        self.classname = classname
+        self.items = items
+        self.described = described
+        self.title = ""
+
+    @staticmethod
+    def of(obj: Any, called: str) -> _CollectionKey | None:
+        """``obj`` as the key its container class makes, or ``None`` for anything else.
+
+        An item that is neither a number nor a string is written as the record its own class
+        streams - ``[u32 byte count][u16 0][u32 checksum]`` and then its members - which is what
+        a ``std::complex<double>`` measures on the 6.40 oracle and what
+        :class:`_ValueObject` already writes for one such value on its own. A container whose
+        items are classes this program cannot describe is refused by name, and a map's item,
+        which is a key *and* a value, is refused separately: a key of the wrong bytes is worse
+        than the sentence that says so.
+        """
+        spelled = str(getattr(type(obj), "__cpp_name__", ""))
+        if not _a_container_object(obj, spelled):
+            return None
+        listed = _kinds_of(_class_of(spelled))
+        numbers = [_number(one) for one in listed]
+        if numbers == [None]:
+            # One kind, and it is a class: every item is the record that class streams, which
+            # the value path already writes for one such value on its own.
+            return _object_key(obj, spelled, listed[0])
+        if None in numbers:
+            _refuse_map(called, spelled)
+        return _numbers_key(obj, spelled, listed)
+
+    def root_payload(
+        self, keylen: int
+    ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
+        """The key's bytes, the ROOT classes it reaches, and their descriptions."""
+        if self.described is not None:
+            return self._object_payload(keylen)
+        return self._number_payload(), (), {}
+
+    def _object_payload(
+        self, keylen: int
+    ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
+        """One record per item, each the whole class as :class:`_ValueObject` writes one value.
+
+        The key counts them and adds no head of its own, which is what the 6.40 oracle put in a
+        ``list<complex<double> >`` key byte for byte.
+        """
+        assert self.described is not None
+        written = [
+            _ValueObject(self.described, item).root_payload(keylen) for item in self.items
+        ]
+        body = b"".join(one for one, _classes, _carried in written)
+        carried = {key: value for _one, _held, held in written for key, value in held.items()}
+        reached = tuple(name for _one, classes, _c in written for name in classes)
+        return struct.pack(">I", len(self.items)) + body, reached, carried
+
+    def _number_payload(self) -> bytes:
+        """Every item as the numbers or strings its container's class holds, as one run each."""
+        kinds = _kinds_of(_class_of(self.classname))
+        code = _number(kinds[0]) if len(kinds) == 1 else None
+        body: bytes
+        if code is not None and code != "s":
+            # One array for the whole run: a `std::vector<int>` of twenty-five million is one
+            # conversion, not twenty-five million `struct.pack`s - `io/TFile/FlipOver` writes
+            # nineteen of those into one file.
+            body = _np.asarray(self.items, dtype=_BIG_ENDIAN[code]).tobytes()
+        else:
+            body = b"".join(_key_items(kinds, item) for item in self.items)
+        return struct.pack(">I", len(self.items)) + body
+
+
+#: The ``struct`` code one number of a container's key item takes, by its dtype's name: a key
+#: holds the numbers at the width the container's element type has.
+NUMBERS: dict[str, str] = {
+    "int8": "b", "int16": "h", "int32": "i", "int64": "q",
+    "uint8": "B", "uint16": "H", "uint32": "I", "uint64": "Q",
+    "float32": "f", "float64": "d", "bool": "?",
+}  # fmt: skip
+
+
+def _class_of(classname: str) -> type:
+    """The container class a C++ name is, which :meth:`_CollectionKey.of` has already answered."""
+    from ...cppstd import containers
+
+    found = containers.class_for(classname)
+    assert found is not None, classname
+    return found
+
+
+def _kinds_of(found: type) -> tuple[Any, ...]:
+    """What one item of a container class is: a map's key and its value, and one kind otherwise."""
+    pairs = getattr(found, "kinds", None)
+    if pairs is not None:
+        return tuple(pairs)
+    one = getattr(found, "element", None) or getattr(found, "kind", None)
+    one = one or getattr(found, "dtype", None)
+    return (one,)
+
+
+#: The dtype a numeric container's items go to the file as, one per ``struct`` code - big-endian,
+#: which is how ROOT writes every number into a file.
+_BIG_ENDIAN: dict[str, Any] = {
+    code: _np.dtype(name).newbyteorder(">")
+    for name, code in (
+        ("int8", "b"), ("int16", "h"), ("int32", "i"), ("int64", "q"),
+        ("uint8", "B"), ("uint16", "H"), ("uint32", "I"), ("uint64", "Q"),
+        ("float32", "f"), ("float64", "d"), ("bool", "?"),
+    )
+}  # fmt: skip
+
+
+def _a_container(found: type) -> bool:
+    """Is this C++ name a standard container, which a key holds as a length and its items?
+
+    Asked of :func:`_kinds_of`, which is what a key's reader actually walks: a factory answers a
+    class for ``complex<double>`` too, and that one has no item kind at all.
+    """
+    return any(one is not None for one in _kinds_of(found))
+
+
+def _a_container_object(obj: Any, spelled: str) -> bool:
+    """Is this object exactly the standard container its own C++ name spells?
+
+    A class a macro declared that *derives* from a container is that class, whose own members
+    the declaration path above writes - not the container. A ``complex<double>`` is no container
+    either, though the factory answers one: it is written as one object, by the value path.
+    """
+    from ...cppstd import containers
+
+    found = containers.class_for(spelled)
+    return found is not None and _a_container(found) and type(obj) is found
+
+
+def _numbers_key(obj: Any, spelled: str, listed: tuple[Any, ...]) -> _CollectionKey:
+    """A key of a container of numbers or strings: a map's item is its key and then its value."""
+    from typing import cast
+
+    return _CollectionKey(
+        spelled,
+        [tuple(one) if len(listed) > 1 else one for one in cast("Any", obj)],
+    )
+
+
+def _object_key(obj: Any, spelled: str, kind: Any) -> _CollectionKey:
+    """A key of a container whose one item kind is a class: each item is that class's record."""
+    from typing import cast
+
+    return _CollectionKey(
+        spelled, list(cast("Any", obj)), str(getattr(kind, "__cpp_name__", "")) or None
+    )
+
+
+def _refuse_map(called: str, spelled: str) -> NoReturn:
+    """A map whose key or value is a class: ROOT writes a pair of them, which nothing here does."""
+    from ...errors import UnsupportedFeatureError
+
+    raise UnsupportedFeatureError(
+        f"the key {called!r} holds a {spelled}, whose items are a key and a value of which one "
+        f"is no number and no string, and such a map is written with a dictionary of the whole "
+        f"collection and a streamer of each item, which this writer does not build: write the "
+        f"two runs into branches of their own"
+    )
+
+
+def _key_items(kinds: tuple[Any, ...], item: Any) -> bytes:
+    """One key item as its numbers or strings: a map's key and then its value, or the one kind."""
+    if isinstance(item, tuple):
+        return b"".join(_item(one, value) for one, value in zip(kinds, item, strict=False))
+    return _item(kinds[0], item)
+
+
+def _number(kind: Any) -> str | None:
+    """The ``struct`` code one item of a container of ``kind`` is, or ``None`` for a kind no item
+    of a key can be - a class, which ROOT needs a dictionary of the whole collection to write."""
+    import numpy as _np
+
+    from ...cppstd.containers import string as text
+
+    if kind is text:
+        return "s"
+    if isinstance(kind, _np.dtype):
+        return NUMBERS.get(_np.dtype(kind).name)
+    return None
+
+
+def _item(kind: Any, value: Any) -> bytes:
+    """One item of a container key: its characters behind a one-byte length, or the number."""
+    code = _number(kind)
+    if code == "s":
+        raw = str(value).encode()
+        return bytes([len(raw)]) + raw
+    assert code is not None, kind
+    return struct.pack(">" + code, value)
+
+
+def _own_classes(obj: Any) -> bool:
+    """Whether the record was read as the object it is - the engine's own classes, and a standard
+    container, which a key names as its own class (``vector<int>``) and which is that class."""
+    from ...cppstd.containers import class_for
+
+    held = class_for(str(getattr(type(obj), "__cpp_name__", "")))
+    return _engine_own(obj) or (held is not None and type(obj) is held)
 
 
 def _engine_own(obj: Any) -> bool:

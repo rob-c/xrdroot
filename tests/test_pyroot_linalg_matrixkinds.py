@@ -317,3 +317,16 @@ def test_every_template_name_is_the_class_that_answers_it():
                  "TMatrixTDiag_const"):  # fmt: skip
         made = getattr(ROOT, name)
         assert made["double"] is made
+
+
+def test_the_matrix_array_reads_out_with_and_without_a_destination() -> None:
+    """``GetMatrix2Array`` hands the elements back row by row, and copies them into the
+    destination when one is given - the ``dest=None`` default is this kit's, ROOT's own
+    overload takes the destination as its argument."""
+    matrix = ROOT.TMatrixTBase(np.array([[1.0, 2.0], [3.0, 4.0]]))
+
+    assert list(matrix.GetMatrix2Array()) == [1.0, 2.0, 3.0, 4.0]
+
+    dest = [0.0, 0.0, 0.0, 0.0]
+    assert list(matrix.GetMatrix2Array(dest)) == [1.0, 2.0, 3.0, 4.0]
+    assert dest == [1.0, 2.0, 3.0, 4.0]

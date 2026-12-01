@@ -18,6 +18,23 @@ from ...cppstd import typenames
 __all__ = ["TClassEdit"]
 
 
+class _NoName:
+    """``GetNormalizedName(name)``'s one-argument form: the name, and nowhere to put it."""
+
+
+#: The default of :meth:`TClassEdit.GetNormalizedName`'s second argument.
+NO_NAME = _NoName()
+
+
+def _written_into(target: Any, text: str) -> None:
+    """``text`` into the ``std::string &`` ROOT writes a name through - a ``TString``'s
+    ``assign``, or a translated local's cell, whose ``value`` is the string it holds."""
+    if hasattr(target, "assign"):
+        target.assign(text)
+    elif hasattr(target, "value"):
+        target.value = text
+
+
 class TClassEdit:
     """``TClassEdit``: the class whose functions answer how a name is spelled.
 
@@ -53,6 +70,25 @@ class TClassEdit:
         """``GetNameForIO(name)``: the name a member of this type is read and written by -
         a ``unique_ptr<T>`` inside standard containers reads as a ``T*``."""
         return typenames.name_for_io(str(name))
+
+    @staticmethod
+    def GetNormalizedName(target: Any = None, written: Any = NO_NAME) -> str:
+        """``GetNormalizedName(target, name)``: the name ROOT registers a class under, into
+        ``target`` - and handed back, so a caller with one name and no local can use it.
+        ``GetNormalizedName(name)`` asks for the name alone.
+
+        This is the function behind ``TClass::GetClass``: a name in any spelling comes back
+        normalised, and a type's own ``const`` in front of it - ``int const`` is ``const int``,
+        ``vector<int> const`` is ``const vector<int>`` - while a constant *pointer*
+        (``int* const``) keeps its ``const`` against the star, written ``int*const``.
+        ``ShortType`` leaves the order alone; the whole rule is in
+        :func:`~xrdroot.cppstd.typenames.normalize_name`, measured on the 6.40 oracle.
+        """
+        alone = isinstance(written, _NoName)
+        normal = typenames.normalize_name(target if alone else written)
+        if not alone:
+            _written_into(target, normal)
+        return normal
 
     @staticmethod
     def CleanType(name: Any, *rest: Any) -> str:

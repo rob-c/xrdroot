@@ -20,6 +20,7 @@ import sys
 from typing import Any, ClassVar
 from weakref import WeakKeyDictionary
 
+from ...cppstd import typenames
 from ...wdeclared import ROOT_TYPEDEFS as TYPEDEFS
 from ...winfo import INFOS, Element
 from . import datatypes as _datatypes
@@ -28,7 +29,7 @@ from .messages import message
 from .objects import TNamed, TObject
 
 #: How ROOT shortens a type name - ``TClassEdit::ShortType`` - which is what a class is
-#: called by, since ``TClass::GetClass`` is asked for a name in any of its spellings.
+#: named by once :func:`_known_as` has normalised it as ROOT registers one.
 short_type = TClassEdit.ShortType
 
 __all__ = [
@@ -391,9 +392,14 @@ def _lost(mine: Layout, on_file: Layout) -> list[Element]:
 
 
 def _known_as(name: str) -> str:
-    """The name a class is known by: the type shortened, without ``std::``, as ROOT keeps the
-    one name for a class whatever spelling it was asked for with."""
-    return short_type(name).replace("std::", "").strip()
+    """The name a class is known by: the type normalised, without ``std::``, as ROOT keeps the
+    one name for a class whatever spelling it was asked for with.
+
+    ``TClassEdit::GetNormalizedName`` is the function ROOT registers a class under, and it is
+    what ``TClass::GetClass`` answers with - including a type's own ``const`` in front, so a
+    ``vector<Data<int const> >`` is asked for and answered as ``vector<Data<const int> >``.
+    """
+    return typenames.normalize_name(name).replace("std::", "").strip()
 
 
 def forget_dictionaries() -> None:
@@ -948,7 +954,23 @@ def _modelled(name: str) -> bool:
         return True
     if name in CLASSES or name in KNOWN or name in SPARSE:
         return True
-    return _implemented(name)
+    return _implemented(name) or _a_complex(name)
+
+
+def _a_complex(name: str) -> bool:
+    """Is ``name`` a ``std::complex`` of a number, which a dictionary here does answer for?
+
+    ROOT's own libraries carry a streamer of ``complex<float>`` and ``complex<double>`` - two
+    ``TStreamerBasicType`` members spelled ``_real`` and ``_imag``, version 1, checksums
+    777799176 and 3676533153 - so a file describing one opens with no warning. The kit builds
+    the class in :mod:`xrdroot.cppstd` and reads it by that same layout, so it is no class this
+    program lacks a dictionary of, and warning of it would be a line ROOT never prints.
+    """
+    from ...cppstd import containers
+
+    if not name.startswith("complex<") or not name.endswith(">"):
+        return False
+    return containers.class_for(name) is not None
 
 
 def _implemented(name: str) -> bool:

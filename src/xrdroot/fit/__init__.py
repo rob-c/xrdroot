@@ -17,16 +17,28 @@ fitted with the members ROOT's ``TF1`` records (:mod:`.hfit`).
 :func:`minimize` is Minuit itself, for any function of the parameters, and
 :func:`unbinned` an unbinned likelihood fit to arrays.
 
-Minuit comes from iminuit, which is Minuit2's C++: ``pip install
-xrdroot[fit]``. Without it, fits linear in their parameters still work.
+Minuit comes from a pure-Python implementation of it - ``pyminuit2`` for
+Minuit2's MIGRAD, HESSE and MINOS - and never from a compiled extension. Which
+family a fit may run on, and what to install when none is present, is
+:mod:`.backends`; Minuit1 and Fumili join that table when their pure-Python
+modules do. Without one, fits linear in their parameters still work.
 """
 
 from __future__ import annotations
 
+from . import backends
 from .hfit import fit_object
 from .minuit import minimize
 from .options import FitOptions, parse
 from .result import FitResult
 from .unbinned import unbinned
 
-__all__ = ["FitResult", "FitOptions", "fit_object", "minimize", "parse", "unbinned"]
+__all__ = [
+    "FitResult",
+    "FitOptions",
+    "backends",
+    "fit_object",
+    "minimize",
+    "parse",
+    "unbinned",
+]
