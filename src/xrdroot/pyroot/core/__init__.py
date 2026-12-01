@@ -39,6 +39,7 @@ FAMILIES = (
     "strings",
     "kahan",
     "principal",
+    "sparse",
     "regexp",
     "urls",
     "complexes",

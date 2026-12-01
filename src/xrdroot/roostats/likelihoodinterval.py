@@ -99,7 +99,8 @@ class LikelihoodInterval(ConfInterval):
             return 0.0, 0.0, False
         level = chisquare_quantile(self.ConfidenceLevel(), 1) / 2
         low, high = self._minos(name, level)
-        at = float(self._minuit.values[name])
+        index = [p.GetName() for p in self._params].index(name)
+        at = float(self._minuit.values[index])
         lower = at + low if low != 0 else self._at_limit(name, "lower", float(param.getMin()))
         upper = at + high if high != 0 else self._at_limit(name, "upper", before,
                                                            float(param.getMax()))  # fmt: skip
