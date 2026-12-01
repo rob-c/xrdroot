@@ -462,6 +462,21 @@ class Operations:
     def KolmogorovTest(self, h2: Any, option: str = "") -> float:
         return float(self._xrd.kolmogorov_test(unwrap(h2), str(option), rng=current_generator()))
 
+    def AndersonDarlingTest(self, h2: Any, option: str = "") -> float:
+        """``AndersonDarlingTest(h2)``: the two-sample Anderson-Darling p-value.
+
+        The binned test ROOT's ``GoFTest`` applies to histograms, every bin an identical
+        observation at its centre and the empty bins left out. ROOT's ``"T"`` gives the
+        standardised statistic back instead of the p-value, and ``"D"`` prints ROOT's
+        line of both.
+        """
+        found = self._xrd.anderson_darling_test(unwrap(h2))
+        opt = str(option).upper()
+        if "D" in opt:
+            print(f" AndersonDarlingTest Prob     = {found.pvalue:g}, "
+                  f"AD TestStatistic  = {found.statistic:g}")
+        return float(found.statistic if "T" in opt else found.pvalue)
+
     def Chisquare(self, func: Any, option: str = "") -> float:
         """``Chisquare(func)``: Neyman's chi-square between the bins and ``func`` at their
         centres, over the in-range bins whose error is positive.

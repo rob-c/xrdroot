@@ -20,9 +20,11 @@ as one.
 
 from __future__ import annotations
 
+import bisect
 import math
 import re
 import warnings
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -31,13 +33,15 @@ from .errors import UnsupportedFeatureError
 from .filling import running
 from .fillrandom import POISSON_PER_BIN, from_parent
 from .moments import statistics
+from .random import libm
 from .reshaping import _low_edge
 from .stats import kolmogorov_prob, prob
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .hist import Axis, Histogram
 
-__all__ = ["Chi2Result", "chi2_test", "chi2_test_full", "kolmogorov_test"]
+__all__ = ["ADResult", "Chi2Result", "anderson_darling_test", "chi2_test",
+           "chi2_test_full", "kolmogorov_test", "p_value_ad", "sigma_n"]
 
 #: How many pseudo-experiments option ``"X"`` makes unless ``"X=n"`` says.
 EXPERIMENTS = 1000
@@ -580,3 +584,188 @@ def chi2_test(one: Histogram, other: Histogram, option: str) -> float:
     if "CHI2" in opt:
         return found.chi2
     return found.p
+
+
+class ADResult(NamedTuple):
+    """What ``AndersonDarlingTest`` hands back: the p-value and the standardised statistic."""
+
+    pvalue: float
+    statistic: float
+
+
+#: Euler-Mascheroni's constant, as ``GoFTest::GetSigmaN``'s large-sample branch spells it.
+EULER_MASCHERONI = 0.5772156649015328606065120900824024
+
+#: The simulated upper quantiles of the standardised two-sample Anderson-Darling statistic -
+#: Scholz and Stephens' Table 1 emulated with Nsim = 2·10^6 draws. ROOT ships the two-sample
+#: (m = 1) row of its eight-by-thirty-five table, one entry per upper tail in ``_UPPER``.
+_TS = [
+    -1.1954, -1.1786, -1.166, -1.1407, -1.1253, -1.0777, -1.0489,
+    -0.9978, -0.9417, -0.8981, -0.8598, -0.7258, -0.5966, -0.4572,
+    -0.2966, -0.1009, 0.1571, 0.5357, 1.2255, 1.5262, 1.9633,
+    2.7314, 3.7825, 4.1241, 4.6044, 5.409, 6.4954, 6.8279,
+    7.2755, 8.1885, 9.3061, 9.6132, 10.0989, 10.8825, 11.8537,
+]  # fmt: skip
+
+#: The upper tail probability above each of ``_TS``'s entries, largest first.
+_UPPER = [1.0 - p for p in (
+    .00001, .00005, .0001, .0005, .001, .005, .01, .025, .05, .075, .1, .2, .3, .4, .5,
+    .6, .7, .8, .9, .925, .95, .975, .99, .9925, .995, .9975, .999, .99925, .9995, .99975,
+    .9999, .999925, .99995, .999975, .99999)]  # fmt: skip
+
+#: Each quantile's logit, ``ln(upper / (1 - upper))`` - the straight line a p-value is read off.
+_LOGIT = [libm.log(p / (1.0 - p)) for p in _UPPER]
+
+
+def sigma_n(sizes: Sequence[float], total: float) -> float:
+    """``GoFTest::GetSigmaN``: the standard deviation of the k-sample statistic, from the
+    moments of Scholz and Stephens' paragraph 3.
+
+    ``sizes`` and ``total`` are the counts a binned test reaches, and ROOT truncates each
+    into an ``unsigned int`` before it divides by it - so this does too, which is why a
+    weighted count and its rounded weight can give different sigmas.
+    """
+    ns = [int(size) for size in sizes]  # vector<size_t>: the truncation ROOT makes
+    n = int(total)
+    k = len(ns)
+    h_of = sum(1.0 / size for size in ns)
+    if n < 2000:
+        inv = 1.0 / np.arange(1, n, dtype=np.float64)  # invI[m] = 1/(m+1), as ROOT fills it
+        h = float(np.sum(inv))
+        # g is ROOT's nested loop - sum_{i=1}^{n-2} invI[n-i] * sum_{j=i+1}^{n-1} invI[j] -
+        # flattened: the inner sum is the harmonic tail past i, a prefix sum away.
+        prefix = np.cumsum(inv)  # prefix[m] = sum_{j=1}^{m+1} 1/j
+        i = np.arange(1, n - 1, dtype=np.int64)  # i = 1 .. n-2
+        inner = prefix[n - 2] - prefix[i - 1]  # sum_{j=i+1}^{n-1} 1/j
+        g = float(np.sum(inv[n - i - 1] * inner))
+    else:
+        # For n larger than 2000 the difference in g is ~5·10^-3, in h ~10^-5
+        h = libm.log(n - 1) + EULER_MASCHERONI
+        g = math.pi * math.pi / 6.0
+    found = _sigma_moments(h, g, h_of, k, n)
+    found /= (n - 1) * (n - 2) * (n - 3)
+    return math.sqrt(found)
+
+
+def _sigma_moments(h: float, g: float, h_of: float, k: int, n: int) -> float:
+    """Scholz and Stephens' four moments of the pooled sample, weighed by the pooled
+    count's three powers, as ``GetSigmaN``'s polynomial weighs them."""
+    k2 = float(k * k)
+    moments = (
+        (4 * g - 6) * k + (10 - 6 * g) * h_of - 4 * g + 6,
+        _second_moment(h, g, h_of, k, k2),
+        _third_moment(h, g, h_of, k, k2),
+        (2 * h + 6) * k2 - 4 * h * k,
+    )
+    return sum(each * float(n) ** power for each, power in zip(moments, (3, 2, 1, 0), strict=False))
+
+
+def _second_moment(h: float, g: float, h_of: float, k: float, k2: float) -> float:
+    """The polynomial's second moment: ``b``, weighed by the pooled count's square."""
+    return (2 * g - 4) * k2 + 8 * h * k + (2 * g - 14 * h - 4) * h_of - 8 * h + 4 * g - 6
+
+
+def _third_moment(h: float, g: float, h_of: float, k: float, k2: float) -> float:
+    """The polynomial's third moment: ``c``, weighed by the pooled count once."""
+    return (6 * h + 2 * g - 2) * k2 + (4 * h - 4 * g + 6) * k + (2 * h - 6) * h_of + 4 * h
+
+
+def p_value_ad(statistic: float) -> float:
+    """``GoFTest::PValueADKSamples`` for two samples: the p-value read off a straight line
+    through the simulated quantiles, in the logit of the upper tail probability."""
+    place = bisect.bisect_left(_TS, statistic) - 1
+    below, above = (0, 1) if place < 0 else (len(_TS) - 2, len(_TS) - 1) \
+        if place >= len(_TS) - 1 else (place, place + 1)
+    line = (_LOGIT[below] - _LOGIT[above]) * (statistic - _TS[above]) / (
+        _TS[below] - _TS[above]) + _LOGIT[above]
+    odds = libm.exp(line)
+    return float(odds / (1.0 + odds))
+
+
+def anderson_darling_test(one: Histogram, other: Histogram) -> ADResult:
+    """``TH1::AndersonDarlingTest``: the two-sample Anderson-Darling test of the two, binned.
+
+    A binned set is many an identical observation at a bin centre - Scholz and Stephens'
+    formula (6) applied to histograms, as ROOT's ``GoFTest`` applies it, the bins nothing
+    fell in left out. The statistic is standardised by ``sigma_n`` and the p-value read
+    from ``p_value_ad``, both ROOT's own.
+    """
+    for histogram in (one, other):
+        if histogram._dimensions() != 1:
+            raise ValueError(
+                f"{histogram.name!r} has {histogram._dimensions()} dimensions, and the "
+                "Anderson-Darling test compares 1-D histograms"
+            )
+        if histogram.sum() <= 0:
+            raise ValueError(
+                f"{histogram.name!r} has nothing in its bins, and an Anderson-Darling test "
+                "of an empty histogram is not a test"
+            )
+    (x1, w1), n1 = _binned(one)
+    (x2, w2), n2 = _binned(other)
+    nall = n1 + n2
+    if int(nall) < 4:
+        raise ValueError(
+            f"{n1:g} and {n2:g} entries are too few for the Anderson-Darling moments, which "
+            "divide by (n-1)(n-2)(n-3)"
+        )
+    centres = np.concatenate((x1, x2))
+    weights = np.concatenate((w1, w2))
+    whose = np.concatenate((np.zeros(len(x1), dtype=np.int8), np.ones(len(x2), dtype=np.int8)))
+    adsum = _pooled_sum(centres, weights, whose, n1, n2, nall)
+    a2 = adsum / nall
+    a2 -= 1
+    a2 /= sigma_n((n1, n2), nall)
+    return ADResult(p_value_ad(a2), a2)
+
+
+def _pooled_sum(
+    centres: np.ndarray[Any, Any],
+    weights: np.ndarray[Any, Any],
+    whose: np.ndarray[Any, Any],
+    n1: float,
+    n2: float,
+    nall: float,
+) -> float:
+    """Scholz and Stephens' sum over the pooled sample, grouped where centres repeat.
+
+    Every group's term is the pooled weight times each sample's squared deviation
+    from its expected reach, over the pooled weight times what is left - and the
+    last point is skipped, for its denominator would be zero: nothing is left
+    after it.
+    """
+    order = np.argsort(centres, kind="stable")
+    adsum = sum1 = sum2 = sum_all = 0.0
+    at = 0
+    while at < len(order):
+        here = order[at]
+        group = at + np.flatnonzero(centres[order[at:]] == centres[here])
+        taken = order[group]
+        same = float(weights[taken].sum())
+        mine = float(weights[taken][whose[taken] == 0].sum())
+        theirs = float(weights[taken][whose[taken] == 1].sum())
+        sum1, sum2, sum_all = sum1 + mine, sum2 + theirs, sum_all + same
+        at = int(group[-1]) + 1
+        if at < len(order):  # the last point is skipped: its denominator would be zero
+            tmp1 = nall * sum1 - n1 * sum_all
+            tmp2 = nall * sum2 - n2 * sum_all
+            adsum += same * (tmp1 * tmp1 / n1 + tmp2 * tmp2 / n2) / (
+                sum_all * (nall - sum_all))
+    return adsum
+
+
+def _binned(
+    histogram: Histogram,
+) -> tuple[tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]], float]:
+    """The non-empty bins' centres and weights, and their total - ``FillData``'s reading of a
+    histogram, the bins nothing fell in left out, as ``GoFTest`` asks that they be: an empty
+    bin would be an observation of weight nothing, and the leading ones would divide
+    zero by zero in the formula's first terms. The pooled sample's last point is skipped
+    wherever it falls - the topmost bin that holds anything, for two histograms whose
+    upper bins are empty."""
+    axis = histogram.axes[0]
+    contents = histogram.values().astype(np.float64)
+    edges = axis.edges()
+    centres = (edges[:-1] + edges[1:]) / 2.0
+    held = contents > 0
+    return (centres[held], contents[held]), float(contents.sum())

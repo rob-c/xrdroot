@@ -1016,6 +1016,17 @@ class Histogram(Displayed):
         """
         return compare.kolmogorov_test(self, other, option, rng)
 
+    def anderson_darling_test(self, other: Histogram) -> compare.ADResult:
+        """``AndersonDarlingTest``: the two-sample Anderson-Darling test against ``other``.
+
+            >>> h1.anderson_darling_test(h2)     # h1->AndersonDarlingTest(h2)  # doctest: +SKIP
+
+        The binned test ROOT's ``GoFTest`` applies to histograms: every bin an identical
+        observation at its centre, the empty bins left out. Both the p-value and the
+        standardised statistic come back.
+        """
+        return compare.anderson_darling_test(self, other)
+
     def chi2_test(self, other: Histogram, option: str = "UU") -> float:
         """``Chi2Test``: the p-value of the two being the same, by Gagunashvili's test.
 
