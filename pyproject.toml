@@ -142,6 +142,7 @@ allow-direct-references = true
 # `pip install -e .` - the documented setup - puts every import on the path.
 packages = [
   "src/xrdroot",
+  "src/pyntuple",
   "pyrandom/src/pyrandom",
   "pyquaf/src/pyquaf",
   "pyformula/src/pyformula",
