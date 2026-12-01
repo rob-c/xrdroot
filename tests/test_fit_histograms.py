@@ -478,14 +478,14 @@ def test_what_cannot_be_fitted_is_refused_by_name():
         fit_object({}, "gaus")
 
 
-def test_without_iminuit_a_linear_fit_works_and_the_rest_asks_for_it(monkeypatch):
+def test_a_fit_works_without_pip_iminuit_because_pyminuit_is_built_in(monkeypatch):
+    """The Migrad path is the built-in PyMinuit, so a fit no longer asks for the extra."""
     import sys
 
     monkeypatch.setitem(sys.modules, "iminuit", None)
     h, *_ = straight_line()
     assert h.fit("pol1", "Q").minimizer == "Linear / Migrad"
-    with pytest.raises(UnsupportedFeatureError, match=r"pip install xrdroot\[fit\]"):
-        gaussian().fit("gaus", "Q")
+    assert int(gaussian().fit("gaus", "Q")) == 0
 
 
 # -- the result ------------------------------------------------------------------------------------
