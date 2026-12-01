@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from .builder import line_search
+from .fma import fma
 
 #: ``MnMachinePrecision``: ``4 * DBL_EPSILON``.
 EPS = 4.0 * 2.220446049250313e-16
@@ -76,8 +77,13 @@ class _State:
 
 
 def _sin_int2ext(value: float, upper: float, lower: float) -> float:
-    """``SinParameterTransformation::Int2ext``, for a parameter bounded both ways."""
-    return lower + 0.5 * (upper - lower) * (math.sin(value) + 1.0)
+    """``SinParameterTransformation::Int2ext``, for a parameter bounded both ways.
+
+    The width's product with the shifted sine fuses into the add on the lower limit,
+    as the compiled library contracts it - a plain product and add rounds twice, which
+    is a last place in the external coordinate every function call sees.
+    """
+    return fma(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
 
 
 def _sin_ext2int(value: float, upper: float, lower: float) -> float:
@@ -91,8 +97,12 @@ def _sin_ext2int(value: float, upper: float, lower: float) -> float:
 
 
 def _sqrt_low_int2ext(value: float, lower: float) -> float:
-    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only."""
-    return lower - 1.0 + math.sqrt(value * value + 1.0)
+    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only.
+
+    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
+    library, not a product and an add.
+    """
+    return lower - 1.0 + math.sqrt(fma(value, value, 1.0))
 
 
 def _sqrt_low_ext2int(value: float, lower: float) -> float:
@@ -101,8 +111,12 @@ def _sqrt_low_ext2int(value: float, lower: float) -> float:
 
 
 def _sqrt_up_int2ext(value: float, upper: float) -> float:
-    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only."""
-    return upper + 1.0 - math.sqrt(value * value + 1.0)
+    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only.
+
+    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
+    library, not a product and an add.
+    """
+    return upper + 1.0 - math.sqrt(fma(value, value, 1.0))
 
 
 def _sqrt_up_ext2int(value: float, upper: float) -> float:
@@ -349,39 +363,77 @@ def _gradient_of(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytic
 
 
 def _edm(grad: list[float], metric: list[list[float]]) -> float:
-    """``VariableMetricEDMEstimator``: half the gradient seen through the metric."""
-    return 0.5 * sum(grad[row] * metric[row][column] * grad[column]
-                     for row in range(len(grad)) for column in range(len(grad)))  # fmt: skip
+    """``VariableMetricEDMEstimator``: half the gradient seen through the metric.
+
+    The C++ is ``0.5 * similarity(g, V)`` - the packed product of ``V`` with the
+    gradient, then one fused running scalar - which is not the same roundings as a
+    plain triple sum over the whole matrix.
+    """
+    return 0.5 * _dot(grad, _dspmv(metric, 1.0, grad))
+
+
+def _dual(update: list[list[float]], delgam: float, gvg: float, dx: list[float],
+          vg: list[float]) -> None:  # fmt: skip
+    """The dual-BFGS arm ``delgam > gvg`` adds: ``gvg * outer(dx/delgam - vg/gvg)``.
+
+    The vector is evaluated arm by arm - ``vg`` scaled by ``1/gvg`` first, ``dx`` fused
+    into it with the ``1/delgam`` product - and its outer product carries ``gvg`` as
+    the scale, all as the expression templates evaluate it.
+    """
+    weight = [fma(1.0 / delgam, moved, held * (-(1.0 / gvg)))
+              for moved, held in zip(dx, vg, strict=True)]  # fmt: skip
+    _spr(update, gvg, weight)
+
+
+def _combined(update: list[list[float]], metric: list[list[float]]) -> None:
+    """``vUpd += v0`` over the triangle, mirrored into the square the descent keeps.
+
+    Minuit2 stores the packed triangle only; the full square here needs the lower
+    half copied too, which is safe in the same pass because every mirror reads an
+    upper entry an earlier row has already added.
+    """
+    for row in range(len(update)):
+        for column in range(len(update)):
+            if column >= row:
+                update[row][column] = update[row][column] + metric[row][column]
+            else:
+                update[row][column] = update[column][row]
 
 
 def _davidon(metric: list[list[float]], dcovar: float, dx: list[float],
              dg: list[float]) -> tuple[list[list[float]], float]:  # fmt: skip
-    """``DavidonErrorUpdator::Update``, both of its formulas and its ``Dcovar``.
+    """``DavidonErrorUpdator::Update``, through the library's own kernels.
 
-    The rank-two update is always taken; where the step's own curvature exceeds what
-    the metric expected (``delgam > gvg``) the dual BFGS term is added as well, which
-    is the branch that keeps a quadratic valley's metric honest. ``Dcovar`` tracks how
-    much of the metric this update replaced, which is what decides whether a Hessian
-    is worth recomputing at the end.
+    The C++ writes the update with expression templates, which fold the divisions into
+    per-arm scales and evaluate through four kernels: the packed product for ``v0 * dg``,
+    the rank-one update for each outer product, and the fused running scalar for both
+    inner products.  An expression's arms are evaluated back to front - the negated
+    ``vg`` outer product lands first and the ``dx`` one accumulates onto it, and the
+    dual-BFGS arm's vector is likewise ``vg/gvg`` scaled first with ``dx/delgam`` fused
+    into it - and since a fused multiply-add does not commute, the order is the value.
+    A numpy formula for the same algebra rounds differently at the last place in four
+    of six elements on the fraction fit's very first update, which is a different probe
+    point two iterations later.
+
+    ``Dcovar`` tracks how much of the metric this update replaced, which is what decides
+    whether a Hessian is worth recomputing at the end.
     """
-    delgam = sum(a * b for a, b in zip(dx, dg, strict=True))
+    delgam = _dot(dx, dg)
     if delgam == 0.0:
         return metric, dcovar
-    work = np.asarray(metric, dtype=float)
-    y = np.asarray(dg, dtype=float)
-    gvg = float(y @ work @ y)
+    vg = _dspmv(metric, 1.0, dg)
+    gvg = _dot(dg, vg)
     if gvg <= 0.0:
         return metric, dcovar
-    vg = work @ y
-    step = np.asarray(dx, dtype=float)
-    update = np.outer(step, step) / delgam - np.outer(vg, vg) / gvg
+    update = [[0.0] * len(dx) for _ in range(len(dx))]
+    _spr(update, -(1.0 / gvg), vg)
+    _spr(update, 1.0 / delgam, dx)
     if delgam > gvg:
-        update = update + gvg * np.outer(step / delgam - vg / gvg,
-                                         step / delgam - vg / gvg)  # fmt: skip
+        _dual(update, delgam, gvg, dx, vg)
     sum_update = _abs_triangle(update)
-    corrected = work + update
-    total = _abs_triangle(corrected)
-    return _listed(corrected), 0.5 * (dcovar + (sum_update / total if total else 0.0))
+    _combined(update, metric)
+    total = _abs_triangle(update)
+    return update, 0.5 * (dcovar + (sum_update / total if total else 0.0))
 
 
 def _abs_triangle(matrix: Any) -> float:
@@ -784,15 +836,52 @@ def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
         return None
 
 
+def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[float]:  # fmt: skip
+    """``Mndspmv``: the symmetric-packed matrix-vector product, as the library computes it.
+
+    The packed walk is column by column over the upper triangle: the off-diagonal shares
+    fold into each output as they come, the diagonal's share and the column's folded
+    ``temp2`` land last, and every multiply-then-add is one fused rounding - a row-major
+    plain sum is a different rounding at every element.
+    """
+    size = len(vec)
+    out = [0.0] * size
+    for column in range(size):
+        head = alpha * vec[column]
+        tail = 0.0
+        for row in range(column):
+            above = metric[row][column]
+            out[row] = fma(head, above, out[row])
+            tail = fma(above, vec[row], tail)
+        out[column] = fma(alpha, tail, fma(head, metric[column][column], out[column]))
+    return out
+
+
+def _spr(matrix: list[list[float]], alpha: float, vec: list[float]) -> None:
+    """``mndspr``: the rank-one update ``A += alpha * v v'``, column by column.
+
+    Each column's shares are one fused multiply-add against ``alpha * v[column]``, and a
+    column whose vector entry is zero is skipped whole, as the Fortran translation does.
+    """
+    for column in range(len(vec)):
+        if vec[column] == 0.0:
+            continue
+        head = alpha * vec[column]
+        for row in range(column + 1):
+            matrix[row][column] = fma(vec[row], head, matrix[row][column])
+
+
 def _newton(state: _State) -> list[float]:
-    """The step the metric proposes: ``-V g``."""
-    size = len(state.grad)
-    return [-sum(state.metric[row][column] * state.grad[column] for column in range(size))
-            for row in range(size)]  # fmt: skip
+    """The step the metric proposes: ``-V g``, one ``Mndspmv`` with the sign folded in."""
+    return _dspmv(state.metric, -1.0, state.grad)
 
 
 def _dot(left: list[float], right: list[float]) -> float:
-    return sum(a * b for a, b in zip(left, right, strict=True))
+    """``inner_product``: the running scalar, each share one fused multiply-add."""
+    total = 0.0
+    for one, other in zip(left, right, strict=True):
+        total = fma(one, other, total)
+    return total
 
 
 def _downhill(state: _State) -> tuple[_State, list[float], float] | None:
@@ -931,12 +1020,11 @@ def _refreshed(fcn: _Counted, state: _State, trafo: _Trafo, table: dict[str, flo
                maxfcn: int, stalled: bool) -> _State | None:  # fmt: skip
     """The measured Hessian that replaces a metric Minuit2 stopped trusting, or nothing.
 
-    The gate Minuit2 keeps says the Hessian is worth recomputing only when the metric
-    has been changing. A descent that stalled above the EDM asked of it is the other
-    case that needs one: the metric is saturated - its steps move the function below
-    the last bit a double can represent - and only a measured Hessian gives a step
-    that still lands somewhere better, which is the jump a second pass out of ROOT's
-    own two-pass driver makes.
+    The gate is the last state's ``Dcovar`` against the strategy's recompute threshold.
+    A descent that stalls without improving is the case that always passes it: the
+    reduced state the builder records for such a break carries a fresh ``Dcovar`` of
+    one, which is what opens the gate in the library too - the stall and the gate are
+    the same event there, read off a state rather than a flag.
     """
     if not (state.dcovar > table["recompute"] or stalled):
         return None
@@ -946,15 +1034,13 @@ def _refreshed(fcn: _Counted, state: _State, trafo: _Trafo, table: dict[str, flo
 def _iterates(edm: float, edmval: float, floor: float) -> bool:
     """Whether one more descent pass follows a fresh Hessian, from the EDM it reported.
 
-    It follows when that EDM is still above what was asked. The other case is an ask
-    below the function's machine-accuracy floor - the state Minuit2 calls "reached
-    machine accuracy": EDM-stepping cannot reach such a tolerance, but an exact
-    metric's Newton step still lands materially closer, as a stall at the function's
-    last representable bit shows. An ask above the floor means what it says: a
-    converged EDM is done. The pass is bounded by the call limit and stops on its own
-    convergence.
+    ``VariableMetricBuilder`` continues only when the fresh EDM is still above what was
+    asked, and then only if it is at least the machine-accuracy floor the function's own
+    value sets - below that floor no EDM stepping can tell a step from standing still,
+    and the builder reports "reached machine accuracy" and stops.  An ask below the
+    floor is not by itself a reason to go on: a converged EDM is done.
     """
-    return edm > edmval or (edmval < floor and edm < floor)
+    return edm > edmval and edm >= floor
 
 
 def _continues(states: list[_State], fresh: _State,
@@ -1036,11 +1122,14 @@ def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float) -> _Resul
         stood = _State([], counted(list(range(0))), [], [], [], [], 1.0, 0.0, counted.calls)
         return _Result(stood, True, False, False, counted.calls, stood.fval, 0.0, 0)
     maxfcn = 200 + 100 * n + 5 * n * n
-    # ``ModularFunctionMinimizer`` floors the tolerance at ``Eps2``, which leaves a fit
-    # asked for 1e-12 still 1e-6 from the minimum ROOT's own two-pass procedure converges
-    # to - the fixed point every oracle pin measures. The floor is therefore not applied:
-    # a tolerance is honoured as asked, which reaches the fixed point in one pass.
+    # ``ModularFunctionMinimizer`` scales the tolerance by the function's own ``up`` and
+    # floors it at ``Eps2``: an ask below the machine's own square-root-epsilon cannot be
+    # told from zero by EDM stepping, and the builder's "reached machine accuracy"
+    # branch is what answers it.  A fit asked for 1e-12 therefore runs at the floor,
+    # which is the point every oracle pin measures.
     effective = float(tolerance) * counted.up()
+    if effective < EPS2:
+        effective = EPS2
     seed = _seed(counted, trafo, table, analytical)
     return _minimum(counted, trafo, table, analytical, seed, maxfcn, effective)
 
