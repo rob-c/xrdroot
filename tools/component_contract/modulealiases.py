@@ -37,14 +37,23 @@ def validate_aliases(policy: Policy) -> None:
         return
     known = modules(policy)
     for name, alias in policy.module_aliases.items():
-        if name == policy.package or name not in known or alias.target not in known:
-            raise ContractError(f"Module alias {name} must name two concrete source modules.")
-        if alias.target == name or alias.target in policy.module_aliases:
-            raise ContractError(f"Module alias {name} cannot chain or refer to itself.")
-        if policy.owner(alias.target) not in policy.closure(policy.owner(name)):
+        if name == policy.package or name not in known:
+            raise ContractError(f"Module alias {name} must name a concrete source module.")
+        target = alias.target
+        if target in known:
+            if policy.owner(target) not in policy.closure(policy.owner(name)):
+                raise ContractError(
+                    f"Module alias {name} points outside its downward component closure."
+                )
+        elif target.partition(".")[0] not in policy.components[policy.owner(name)].hard:
+            # A sibling project's module: one of the packages the owner declares as a
+            # hard layer, whose file the alias names beneath it.
             raise ContractError(
-                f"Module alias {name} points outside its downward component closure."
+                f"Module alias {name} names {target}, which is neither a concrete source "
+                "module nor a sibling package its component depends on."
             )
+        if target == name or target in policy.module_aliases:
+            raise ContractError(f"Module alias {name} cannot chain or refer to itself.")
 
 
 def verify_origin(module: Any, source: Path, name: str) -> None:
@@ -59,4 +68,10 @@ def verify_alias(policy: Policy, name: str, module: Any, loaded: dict[str, Any])
     target = policy.module_aliases[name].target
     if module is not loaded.get(target):
         raise ImportError(f"Declared module alias {name} is not the loaded {target} module.")
-    verify_origin(module, policy.root / modules(policy)[target].path, name)
+    known = modules(policy)
+    if target not in known:
+        # The target is a sibling project's module: the identity above already proves
+        # the door is that package's own object, and the sibling's tree is not this
+        # policy's to verify.
+        return
+    verify_origin(module, policy.root / known[target].path, name)

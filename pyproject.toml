@@ -142,9 +142,12 @@ allow-direct-references = true
 # `pip install -e .` - the documented setup - puts every import on the path.
 packages = [
   "src/xrdroot",
+  "pycppstd/src/pycppstd",
+  "pycxx/src/pycxx",
   "pyrandom/src/pyrandom",
   "pyquaf/src/pyquaf",
   "pyformula/src/pyformula",
+  "src/pyntuple",
 ]
 
 [tool.pytest.ini_options]
@@ -156,6 +159,8 @@ testpaths = ["tests"]
 # install step beyond the one Setup names.
 pythonpath = [
   ".",
+  "pycppstd/src",
+  "pycxx/src",
   "pyrandom/src",
   "pyquaf/src",
   "pyformula/src",
@@ -193,7 +198,7 @@ skip_covered = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "pyrandom/src", "pyquaf/src", "pyformula/src"]
+src = ["src", "tests", "pycppstd/src", "pycxx/src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
@@ -210,7 +215,7 @@ strict = true
 packages = ["xrdroot"]
 # The engines are separate projects in the same checkout, so their sources are where
 # mypy looks for them - and being strict-checked as the libraries they are.
-mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
+mypy_path = ["src", "pycppstd/src", "pycxx/src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
 
 # The Qt window and the Dash adapter ship no stubs; both are imported inside the
 # function that opens a window or serves a page, behind a refusal naming the extra.
@@ -349,7 +354,7 @@ facade = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "gr
 
 [tool.xrdroot.components.ownership.cppstd]
 modules = ["xrdroot.cppstd"]
-hard = ["numpy"]
+hard = ["numpy", "pycppstd"]
 
 [tool.xrdroot.components.ownership.core]
 modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
@@ -374,7 +379,7 @@ optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
 depends = ["core"]
-hard = ["numpy"]
+hard = ["numpy", "pyspectrum"]
 
 [tool.xrdroot.components.ownership.fits]
 modules = ["xrdroot.fitsio"]
@@ -395,7 +400,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.geom]
 modules = ["xrdroot.geom"]
 depends = ["core"]
-hard = ["numpy"]
+hard = ["numpy", "pygeom"]
 optional = ["pyvista", "plotly"]
 
 [tool.xrdroot.components.ownership.graphics]
@@ -434,7 +439,7 @@ optional = ["sklearn", "scipy", "xgboost", "torch", "tensorflow", "pandas"]
 [tool.xrdroot.components.ownership.pycxx]
 modules = ["xrdroot.pycxx"]
 depends = ["cppstd"]
-hard = ["numpy"]
+hard = ["numpy", "pycppstd", "pycxx"]
 
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
@@ -698,6 +703,27 @@ confcutdir = "tests"
 [tool.xrdroot.components.module_aliases."xrdroot.pyroot.stl"]
 target = "xrdroot.cppstd.containers"
 reason = "Legacy setattr and vars(stl) writes must reach the generic container implementation dictionary."
+
+# The RNTuple reader moved to the hard layer `pyntuple`; each door is that package's
+# module by identity, so a deep import and a direct one are the same object.
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.checksum"]
+target = "pyntuple.checksum"
+reason = "The page checksums moved to pyntuple; the door is their module by identity."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.columns"]
+target = "pyntuple.columns"
+reason = "The column decoders moved to pyntuple; the door is their module by identity."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.envelope"]
+target = "pyntuple.envelope"
+reason = "The envelope moved to pyntuple; the door is its module by identity."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.fields"]
+target = "pyntuple.fields"
+reason = "The field walk moved to pyntuple; the door is its module by identity."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.reader"]
+target = "pyntuple.reader"
+reason = "The reader moved to pyntuple; the door is its module by identity."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.schema"]
+target = "pyntuple.schema"
+reason = "The schema moved to pyntuple; the door is its module by identity."
 
 # Callback injection is an explicit adapter edge, never a generic upward import.
 [tool.xrdroot.components.registration_functions."xrdroot.cppstd.containers.set_type_resolver"]
