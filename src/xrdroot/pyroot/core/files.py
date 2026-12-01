@@ -1008,6 +1008,46 @@ class TFile(TDirectoryFile):
         """
         return self.GetSize()
 
+    def GetCompressionFactor(self) -> float:
+        """``GetCompressionFactor``: the object bytes the file holds over the bytes it takes.
+
+        ROOT's answer is a scan of the file's own keys - every key's bytes on
+        one side, the object bytes it says it holds on the other, the front
+        matter in both - so that is what this does too, over the file as it
+        is now.  A file still being written shows what has been flushed so
+        far, which is what ROOT's scan of its own open file sees as well;  a
+        bare or missing file answers 1.
+        """
+        name = self.GetName()
+        if not (_local(name) and os.path.exists(name)):
+            return 1.0
+        with open(name, "rb") as held:
+            front = held.read(100)
+        if not front.startswith(b"root"):
+            return 1.0
+        _version, begin = struct.unpack_from(">ii", front, 4)
+        size = os.path.getsize(name)
+        comp = uncomp = float(begin)
+        at = begin
+        while at < size - 100:
+            with open(name, "rb") as held:
+                held.seek(at)
+                header = held.read(18)
+            (nbytes,) = struct.unpack_from(">i", header, 0)
+            if nbytes == 0:
+                break
+            if nbytes < 0:
+                at -= nbytes
+                continue
+            (objlen,) = struct.unpack_from(">i", header, 6)
+            (keylen,) = struct.unpack_from(">h", header, 14)
+            if not objlen:
+                objlen = nbytes - keylen
+            comp += nbytes
+            uncomp += keylen + objlen
+            at += nbytes
+        return uncomp / comp if comp else 1.0
+
     def GetEND(self) -> int:
         return self.GetSize()
 
