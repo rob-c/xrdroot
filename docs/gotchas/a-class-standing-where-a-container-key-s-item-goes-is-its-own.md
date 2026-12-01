@@ -51,8 +51,35 @@ container key is its count and then one `_ValueObject` payload per item.
 `tests/data/complex_key.h` for the three commands), because ROOT refuses to write a container of
 a class at all without a compiled collection proxy.
 
-## A gap this leaves
+## A map's item, and the object the read-back answers
 
-An item whose class has no Python object here - `vector<TNamed>` - is written correctly and read
-back as its members by name (`row["fName"]`), not as a `TNamed`. The bytes are right; the object
-is what is missing.
+Round 199 closed the two halves this page left open.
+
+**A map's item is a key and then the value's own record.** `map<int,TH1F>` is
+`[u32 count]` and then, per item, the int's four bytes and the TH1F's whole record - the same
+bytes its own key would hold, which is what `_CollectionKey` now writes for any item the
+layer knows (an engine object through `object_payload`, a `TNamed` through `record_payload`),
+a nested container through its own `_CollectionKey.of`, and a described value through
+`_ValueObject` as before. The refusal this replaced - "whose items are a key and a value of
+which one is no number and no string" - is gone, and `map<int,TNamed>` writes and reads back
+as the `TNamed`s a program expects.
+
+**The read-back answers the object, not the member rows.** The reader dresses a class item by
+the same table a key of its own is dressed by - `kinds.dress`, whose docstring already said it
+is "the one table saying which, used for a key of a file and for an object met inside another
+alike" - so a `map<int,TH1F>`'s items come back as histograms, and `TFile::Get` wraps each
+into the same pyroot `TH1F` a standalone key answers. `IsSame` in the roottest that writes one
+compares `GetName`/`GetTitle`/`GetNbinsX` against the objects in memory, which member-row
+dictionaries could never answer.
+
+**Both directions, measured.** ROOT 6.40.04 reads the keys this kit writes:
+`m size=2 [1] h1 nbins=2 content=3.0 [9] h2 nbins=10` for a `map<int,TH1F>`, and
+`mv size=1 [2] n=1: h4 nbins=2` for a `map<int,vector<TH1F>>` - the eight bytes a TH1F
+record differs from the oracle's own copy of one (version and count words of the embedded
+sub-records, pinned by `test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload`)
+stop nothing.
+
+A `std::set<TH1F>` key is not among the shapes to measure: libc++ refuses the
+`operator<` a set's compiled collection proxy needs (`no matching function for call to
+'std::less<void>'`), so even ROOT cannot build one - the roottest's set-family test is
+`unordered_set` with the custom `hash<TH1F>`/`equal_to<TH1F>` its own header specialises.
