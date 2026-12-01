@@ -8521,3 +8521,71 @@ fraction fixture test itself passes since round 195, and the mixture-errors pin 
 flip's fourth is now covered by `W0-302`'s closure). The trunk's coverage gate is red-inherited
 at 99.53% both sides. The gtest kind's ratchet still reports 18 stale baseline rows that are the
 trunk's own (round 195 measured the same 18 at the base), not this round's to bank.
+
+## Round 197 - a template overload is chosen by deduction (iteration 94)
+
+The target was `W0-293`, whose row prescribed mangling an instantiation's deduced
+types so the runtime's overload rank could match them. The opening measurement said
+the prescription was wrong before any code was written: the argument types at every
+failing call were already known - `check__int_std_map`'s emitted body holds
+`ROOT.map['int','std::vector<TH1F>'](...)` - and C++ does not choose between a name's
+template overloads by declared text at all. It deduces: an argument refuses every
+overload whose parameter pattern it cannot match, and partial ordering decides when
+several survive. `emit_templates._template_taking` had refused to choose whenever a
+name carried more than one template and left the call to the run's dispatcher, whose
+kind rules alone picked the first candidate - so `fillHistoNestedAssoCont`'s
+`(vector<NestedCont>&)` beside `(NestedCont&)` took a map argument as a vector of
+nested containers, iterated its keys, and the unsubstituted generic body died at
+`commonUtils.h:325` with `pair<Cont::key_type,Cont::mapped_type>() argument after *
+must be an iterable, not int`.
+
+The fix is the C++ rule itself: filter the kind-fitting templates by `deduce_call`,
+take the most specialised where several deduce (partial ordering over the parameter
+types, the machinery `instantiate` already had). The instantiated body comes out
+substituted whole - `fillHistoNestedAssoCont__std_map_int_std_vector_TH1F` writes
+`ROOT.vector['std::pair<int,std::vector<TH1F>>']()`, the `contPair_t` alias resolved
+through `MEMBER_TYPES`, and the nested `fillHistoCont` call instantiates in its turn.
+`unorderedMap` and `Names` walk past `:325` and stop at `:288`'s named refusal - the
+writer for a `map<int,TH1F>` as a file key, `W0-295`'s wall, which all four remaining
+tests of the directory now share. Three unit tests pin the deduction, the partial
+ordering, and the fallback for untyped calls; the old gotcha page's "what to build"
+was rewritten to record that deduction superseded it.
+
+`W0-306` closed too: the mcmodules file's own binned study moves the shared
+`RooRandom` stream for the randomisation test - the file failed 5/5 whole-file runs
+with every test passing alone - and an autouse fixture seeding
+`RooRandom.randomGenerator()` (4357, ROOT's own tutorial seed) before every test
+makes all nine pass wherever they run. The two toy-fit tests that failed in round
+196's gate partition now pass in this round's gate run.
+
+`W0-295` was re-priced to the byte rather than implemented: `tests/data/th1f_key.h/.C`
+plus `th1f-key-6.40.root` are the oracle's own `map<int,TH1F>` and
+`map<int,vector<TH1F>>` keys written through a rootcling dictionary, and the
+measurements that fall out of them - an item is its key then the value's own record;
+a `vector<TH1F>` value is a count then each record, the collection key's own shape
+again; the kit's TH1F key payload is 569 of the 577 bytes of the oracle's first
+item, eight differing offsets pinned by name - are the writer's stitching spec. The
+reader already answers the member rows of a `map<int,TH1F>`'s items; the nested
+container item is its one refusal.
+
+No PASS was lost. The io subtree measured whole either side (770 tests) moves four
+rows: the two above, `hadd/test_hadd_regr_20872` (TIMEOUT -> PASS, the CERN network
+test) and `directory/execmanydirs` (DIFF -> TIMEOUT at four jobs, DIFF again alone at
+174 s - load, not code). The gtest kind measured whole at the tip is byte-identical
+in status to round 196's run: 85 / 204 / 59 / 2, zero rows moved. The gate's part 1
+is green by set-diff - 88 failed with zero rows only in mine, against round 196's 90
+with the same 70 errors both sides, which are the trunk's own `test_pycint_library.py`
+breakage (`ROOT.gSystem` a function where the fixture patches an object, now
+`W0-307`) - and the base-only two are the mcmodules pair the seed repaired. Coverage
+part 2 reads the trunk's inherited 589 with this round's 293 new statements covered;
+ruff, mypy (1120 files), maintainability (37585 functions), components and
+`mkdocs --strict` all pass.
+
+**An incident this round paid for twice over.** A `git stash` in one worktree - whose
+stack the session's checkout shares - was popped into the session checkout after a
+backgrounded `&&` chain left the shell in the wrong directory, and the round's whole
+uncommitted state landed in another session's tree. The recovery was measured, not
+guessed: the four modified files and three fixtures copied back, both trees verified
+file by file, all 24 tests passing before anything was committed. The stash is no
+longer a tool this loop will touch; `cd` not carrying between bash calls is already
+in the round texts, and the `&` trap is now recorded with it.
