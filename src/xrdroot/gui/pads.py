@@ -35,13 +35,15 @@ def deep(canvas: Any) -> bool:
     )
 
 
-def page(canvas: Any) -> str:
-    """The pad's data as plotly's HTML page - the surface the deep option asked for, turning.
+def page(canvas: Any, full_html: bool = True) -> str:
+    """The pad's data as plotly's HTML - the surface the deep option asked for, turning.
 
     Each primitive's engine object is pictured - the same :func:`xrdroot.plot.picture`
-    every backend draws - and the pictures land on one plotly figure. The page carries
-    plotly with it, so it needs no network and no files beside it. A pad with no data
-    is refused in a sentence, because an empty page would say the pad drew something.
+    every backend draws - and the pictures land on one plotly figure. What comes back
+    carries plotly with it, so it needs no network and no files beside it: a whole
+    document by default, or the one div that holds the figure when a page embeds it
+    among its own panels. A pad with no data is refused in a sentence, because an
+    empty page would say the pad drew something.
     """
     from plotly.io import to_html
 
@@ -59,4 +61,4 @@ def page(canvas: Any) -> str:
             f"{getattr(canvas, 'GetName', lambda: canvas)()} holds no data to turn over; "
             "draw a histogram, a graph or a function on it first"
         )
-    return str(to_html(figure, include_plotlyjs=True))
+    return str(to_html(figure, include_plotlyjs=True, full_html=full_html))

@@ -38,7 +38,12 @@ def _style(node: Node) -> str:
 
 
 def _pad_image(canvas: Any) -> str:
-    """The pad drawn by its own renderer, as a ``data:`` URL the page carries inside it."""
+    """The pad as the page carries it: a turning plotly figure where the option asked
+    for three dimensions, and its own renderer's pixels as a ``data:`` URL otherwise."""
+    from . import pads
+
+    if pads.deep(canvas):
+        return pads.page(canvas, full_html=False)  # LEGO, SURF, ISO: the one div that turns
     import base64
     import os
     import tempfile

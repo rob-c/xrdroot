@@ -53,6 +53,12 @@ def test_the_page_skips_the_chrome_and_turns_over_the_data():
     assert "Plotly.newPlot" in html
 
 
+def test_the_embedded_fragment_is_the_one_div_not_a_whole_document():
+    held = canvas_of("SURF")
+    fragment = pads.page(held, full_html=False)
+    assert fragment.lstrip().startswith("<div") and "<!doctype" not in fragment
+
+
 def test_a_page_refuses_a_pad_with_nothing_drawn_on_it():
     with pytest.raises(UnsupportedFeatureError, match="holds no data to turn over"):
         pads.page(R.TCanvas("nothing", "nothing", 100, 100))

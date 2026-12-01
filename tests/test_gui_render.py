@@ -123,6 +123,36 @@ def test_a_widget_can_hold_a_pad_and_the_tree_carries_it_to_the_backend():
     assert node_of(frame).canvas is canvas
 
 
+def test_an_html_page_embeds_a_plain_pad_as_its_own_picture(tmp_path):
+    if not html.available():
+        pytest.skip("no plotly for the HTML backend")
+    canvas = R.TCanvas("c", "c", 200, 150)
+    histogram = R.TH1F("h", "h", 4, 0.0, 4.0)
+    histogram.Fill(1.0)
+    histogram.Draw()
+    frame = R.TGMainFrame()
+    frame.SetCanvas(canvas)
+    gui.render(frame, str(tmp_path / "plain.html"), "html")
+    document = (tmp_path / "plain.html").read_text(encoding="utf-8")
+    assert 'src="data:image/png;base64,' in document
+    assert "Plotly.newPlot" not in document  # a flat pad is a picture, not a turning page
+
+
+def test_an_html_page_embeds_a_deep_pad_as_the_page_that_turns(tmp_path):
+    if not html.available():
+        pytest.skip("no plotly for the HTML backend")
+    canvas = R.TCanvas("c", "c", 200, 150)
+    histogram = R.TH2F("h2", "h2", 3, 0.0, 3.0, 3, 0.0, 3.0)
+    histogram.Fill(1.0, 1.0)
+    histogram.Draw("SURF")
+    frame = R.TGMainFrame()
+    frame.SetCanvas(canvas)
+    gui.render(frame, str(tmp_path / "deep.html"), "html")
+    document = (tmp_path / "deep.html").read_text(encoding="utf-8")
+    assert "Plotly.newPlot" in document
+    assert '<img alt="pad"' not in document  # the surface, not the raster of the flat pad
+
+
 def test_a_gui_frame_holding_a_pad_draws_the_pads_own_pixels(tmp_path):
     if not qt.available():
         pytest.skip("no Qt binding installed")
