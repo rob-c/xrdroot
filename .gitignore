@@ -32,3 +32,10 @@ venv/
 .ralph/*.md
 !.ralph/ROOT.md
 *.xrdlib
+
+# Probe leftovers at the top level: a round's logs, its generated PDFs and its JSON, and the
+# shell script it ran the gate with. Written by tools into the working directory, never sources.
+/*.log
+/*.pdf
+/parts.json
+/gate.sh
