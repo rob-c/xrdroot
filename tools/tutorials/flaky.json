@@ -105,6 +105,49 @@
     "draw": "the input ntuple's rows: the tutorial generates them from gRandom after SetSeed() with no argument, which draws a fresh per-process seed, so no two ROOT runs write the same rows",
     "runs": 3
    }
+  ],
+  "io/ntuple/ntpl002_vector.C": [
+   {
+    "path": "io/ntuple/ntpl002_vector.C",
+    "draw": "the vectors' rows: the tutorial generates them from gRandom after SetSeed() with no argument, a seed drawn fresh per process, so no two ROOT runs write the same rows",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl002_vector.C",
+    "draw": "'\"vpx\": [-0.050218, 2.21095, 1.82664, -0.0573333],' where the other run has '\"vpx\": [0.637415],'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl013_staged.C": [
+   {
+    "path": "io/ntuple/ntpl013_staged.C",
+    "draw": "which thread's entries land first: each thread draws the same values from a default-seeded std::mt19937, but a race on the fill contexts decides which thread writes entries #0-#24999, so no two ROOT runs order the file the same",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl013_staged.C",
+    "draw": "'Thread #2 wrote events #50000 - #74999 as entries #0 - #2499' where the other run has 'Thread #0 wrote events #0 - #24999 as entries #0 - #24999'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl016_streaming_vector.C": [
+   {
+    "path": "io/ntuple/ntpl016_streaming_vector.C",
+    "draw": "the large vector's contents: the tutorial generates it from a TRandom3 after SetSeed() with no argument, a seed drawn fresh per process, so no two ROOT runs write the same vector",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl016_streaming_vector.C",
+    "draw": "'Size and sum of vector: 1000000 2149623851613396' where the other run has 'Size and sum of vector: 1000000 2147660604155510'",
+    "runs": 3
+   }
+  ],
+  "io/tree/tree121_hvector.C": [
+   {
+    "path": "io/tree/tree121_hvector.C",
+    "draw": "the vectors' rows and the histogram they fill: the tutorial generates them from gRandom after SetSeed() with no argument, a seed drawn fresh per process, so no two ROOT runs write the same rows",
+    "runs": 3
+   }
   ]
  }
 }
