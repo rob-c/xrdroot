@@ -140,3 +140,27 @@ def test_a_program_s_output_is_written_a_line_at_a_time(monkeypatch):
     monkeypatch.setattr("sys.stdout", Terminal())
     ordered_output()
     assert seen == [{"line_buffering": True}]  # a terminal already writes a line at a time
+
+
+def test_the_same_text_run_from_two_directories_answers_each_of_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``__FILE__`` is the file as this run sees it, even from a warm translation cache.
+
+    A translation carries the path it was translated under inside its text, so the
+    cache files the same text run from two directories apart: tree131_clones_event.C
+    finds ``clones_event.cxx`` beside itself in a fresh working directory, not the
+    deleted one a first run's cached translation still named.
+    """
+    text = 'void where_am_i() { printf("%s\\n", __FILE__); }\n'
+    first, second = tmp_path / "one", tmp_path / "two"
+    first.mkdir(), second.mkdir()
+    (first / "where_am_i.C").write_text(text)
+    (second / "where_am_i.C").write_text(text)
+    monkeypatch.chdir(first)
+    assert main(["run", "-n", "where_am_i.C"]) == 0
+    monkeypatch.chdir(second)
+    assert main(["run", "-n", "where_am_i.C"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == str(first / "where_am_i.C")
+    assert lines[1] == str(second / "where_am_i.C")

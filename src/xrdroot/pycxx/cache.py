@@ -54,9 +54,19 @@ def _hash(*parts: str) -> str:
 
 
 def key(source: str, file: str, dialect: Dialect | None = None) -> str:
-    """The name a translation of ``source`` from ``file`` in ``dialect`` is filed under."""
+    """The name a translation of ``source`` from ``file`` in ``dialect`` is filed under.
+
+    A translation carries ``__FILE__``'s absolute path inside its text, so the absolute
+    path is what it depends on: the same text run from another directory is filed apart,
+    and never answers with a path that names a directory it was not run from. The cache
+    docstring's "the program's text and path" means the path as the program sees it.
+    """
     chosen = dialect or active()
-    return _hash(_translator_digest(chosen.sources), chosen.name, file, source)
+    where = file
+    candidate = Path(file)
+    if candidate.is_file():
+        where = str(candidate.absolute())
+    return _hash(_translator_digest(chosen.sources), chosen.name, where, source)
 
 
 def _included_hash(paths: list[str]) -> str:
