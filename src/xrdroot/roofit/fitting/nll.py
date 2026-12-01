@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from ...function.numeric import arithmetic_quiet
 from ...random import libm
 from .. import kernels
 from ..cmdargs import commands
@@ -40,14 +41,14 @@ def _log_terms(probs: np.ndarray[Any, Any], weights: np.ndarray[Any, Any]) -> tu
     from ..nanpack import unpack
 
     if np.all(probs > 0) and np.all(weights != 0):
-        with np.errstate(divide="ignore", invalid="ignore"):
+        with arithmetic_quiet(divide="ignore", invalid="ignore"):
             terms = -weights * libm.log(probs)
         return Kahan().extend(terms.ravel()), 0.0
     probs = np.broadcast_to(probs, weights.shape)
     keep = weights != 0
     probs, weights = probs[keep], weights[keep]
     badness = float(np.sum(np.where(probs <= 0, -probs, 0.0)) + np.sum(unpack(probs)))
-    with np.errstate(divide="ignore", invalid="ignore"):
+    with arithmetic_quiet(divide="ignore", invalid="ignore"):
         terms = -weights * libm.log(probs)
     return Kahan().extend(terms), badness
 

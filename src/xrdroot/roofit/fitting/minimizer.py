@@ -24,6 +24,7 @@ import numpy as np
 
 from ...fit.defaults import minimizer_type
 from ...fit.minuit import iminuit
+from ...function.numeric import quiet_arithmetic
 from .. import cout
 from ..collections import RooArgList, RooArgSet, as_list
 from ..messages import ERROR, INFO, WARNING, log, log_plain, service
@@ -349,7 +350,9 @@ class RooMinimizer:
         )
         from .hffit import within
 
-        with within(self, run):
+        # One errstate around the whole run: the likelihood's per-evaluation guards
+        # become null contexts beneath it, as a histogram fit's already are.
+        with quiet_arithmetic(), within(self, run):
             run(self.minuit)
         self.minuit_status = _status(self.minuit.fmin)
         self.status = self.minuit_status if self.minuit.fmin.is_valid else -1
@@ -378,7 +381,8 @@ class RooMinimizer:
             )
             self.status = -1
             return self.status
-        self.minuit.hesse(ncall=self.max_calls)
+        with quiet_arithmetic():
+            self.minuit.hesse(ncall=self.max_calls)
         self.status = getattr(self, "minuit_status", 0) + 100 * _hesse_code(self.minuit.fmin)
         if self.status >= 100:
             log(
@@ -407,8 +411,9 @@ class RooMinimizer:
         wanted = self._minos_wanted(params)
         if not wanted:
             return self.status
-        for name in wanted:
-            self._minos_one(name)
+        with quiet_arithmetic():
+            for name in wanted:
+                self._minos_one(name)
         self._back_propagate(minos=True)
         self.history.append(("MINOS", self.status))
         return self.status
