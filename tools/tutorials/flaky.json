@@ -148,6 +148,18 @@
     "draw": "the vectors' rows and the histogram they fill: the tutorial generates them from gRandom after SetSeed() with no argument, a seed drawn fresh per process, so no two ROOT runs write the same rows",
     "runs": 3
    }
+  ],
+  "io/ntuple/ntpl018_low_precision_floats.C": [
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "the entries' floats: the tutorial generates them from gRandom after SetSeed() with no argument, a seed drawn fresh per process, so no two ROOT runs write the same values",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "'[0] Real16: 0.877441, Real32Trunc: 0.908447, Real32Quant: 0.' where the other run has '[0] Real16: 0.62207, Real32Trunc: 0.430542, Real32Quant: 0.2'",
+    "runs": 3
+   }
   ]
  }
 }
