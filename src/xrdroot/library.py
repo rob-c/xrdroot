@@ -15,5 +15,6 @@ from pyntuple.convert import (
     convert,
 )
 from pyntuple.convert import _module as _module
+from pyntuple.jagged import Jagged
 
-__all__ = ["LIBRARIES", "convert", "awkward_list", "arrow_list"]
+__all__ = ["Jagged", "LIBRARIES", "convert", "awkward_list", "arrow_list"]

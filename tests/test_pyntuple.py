@@ -21,6 +21,15 @@ from pyntuple import compress, convert, errors
 from pyntuple.buffer import Buffer
 from pyntuple.jagged import Jagged
 
+
+def torch_is_installed() -> bool:
+    """Whether this environment can hand columns to PyTorch, as the tmva extra installs it."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
 DATA = pathlib.Path(__file__).parent / "data" / "rntuple"
 STAFF = DATA / "ntpl001_staff_rntuple_v1-0-0-0.root"
 
@@ -91,8 +100,9 @@ def test_arrays_hands_the_columns_to_each_library_asked_for() -> None:
     assert as_pandas.shape == (3354, 2)
     as_awkward = ntuple.arrays(["Children"], library="ak")
     assert len(as_awkward["Children"]) == 3354
-    as_torch = ntuple.arrays(["Age"], library="torch")
-    assert tuple(as_torch["Age"].shape) == (3354,)
+    if torch_is_installed():
+        as_torch = ntuple.arrays(["Age"], library="torch")
+        assert tuple(as_torch["Age"].shape) == (3354,)
 
 
 def test_a_library_that_is_not_installed_is_refused_by_name(
@@ -194,15 +204,17 @@ def test_every_library_takes_jagged_columns_and_their_own_shapes() -> None:
     assert len(as_arrow["j"]) == 2
     as_polars = convert({"j": rows}, "pl")
     assert len(as_polars["j"]) == 2
-    as_torch = convert({"j": rows}, "torch")
-    assert tuple(as_torch["j"][0].shape) == (2,)
+    if torch_is_installed():
+        as_torch = convert({"j": rows}, "torch")
+        assert tuple(as_torch["j"][0].shape) == (2,)
     two_dimensional = convert({"m": np.zeros((2, 3))}, "pa")
     assert two_dimensional["m"].type.value_type.bit_width == 64
     assert len(convert({"m": np.zeros((2, 3))}, "pd")["m"]) == 2
     strings = convert({"n": ["ch", "fr"]}, "ak")
     assert strings["n"].tolist() == ["ch", "fr"]
     assert len(convert({"n": ["ch", "fr"]}, "pa")["n"]) == 2
-    assert convert({"n": ["ch", "fr"]}, "torch")["n"] == ["ch", "fr"]
+    if torch_is_installed():
+        assert convert({"n": ["ch", "fr"]}, "torch")["n"] == ["ch", "fr"]
 
 
 def test_zstd_is_refused_by_name_when_the_package_is_absent(

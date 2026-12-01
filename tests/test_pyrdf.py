@@ -19,6 +19,15 @@ import pyntuple
 import pyrdf
 from pyrdf import RDataFrame
 
+
+def torch_is_installed() -> bool:
+    """Whether this environment can hand columns to PyTorch, as the tmva extra installs it."""
+    try:
+        import torch  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
 STAFF_FILE = __file__.rsplit("/", 1)[0] + "/data/rntuple/ntpl001_staff_rntuple_v1-0-0-0.root"
 
 DATA = STAFF_FILE
@@ -116,8 +125,9 @@ def test_the_whole_frame_hands_itself_to_each_framework() -> None:
     assert len(as_numpy["Age"]) == 69 and isinstance(as_numpy["Nation"], list)
     as_pandas = kept.to_pandas(["Age", "Cost"])
     assert as_pandas.shape == (69, 2)
-    as_torch = kept.to_torch(["Age", "Cost"])
-    assert tuple(as_torch["Age"].shape) == (69,) and tuple(as_torch["Cost"].shape) == (69,)
+    if torch_is_installed():
+        as_torch = kept.to_torch(["Age", "Cost"])
+        assert tuple(as_torch["Age"].shape) == (69,) and tuple(as_torch["Cost"].shape) == (69,)
 
 
 def test_a_result_hands_itself_to_each_framework_too() -> None:
@@ -129,8 +139,9 @@ def test_a_result_hands_itself_to_each_framework_too() -> None:
     assert as_pandas.shape == (10, 3) and as_pandas["count"].sum() == 100
     grid = frame.Histogram2D("Age", "Cost", bins=(10, 5), range=((20., 120.), (0., 1000.)))
     assert grid.to_pandas().shape == (50, 5)
-    as_torch = histogram.to_torch()
-    assert tuple(as_torch["counts"].shape) == (10,)
+    if torch_is_installed():
+        as_torch = histogram.to_torch()
+        assert tuple(as_torch["counts"].shape) == (10,)
 
 
 # -- the sources ----------------------------------------------------------------
@@ -205,7 +216,8 @@ def test_the_module_s_own_constructors_and_exports_are_the_doors_they_say() -> N
     assert RDataFrame(pyrdf.from_batches([given])).Count() == 100
     assert RDataFrame(pyrdf.from_pyntuple(pyntuple.open(STAFF_FILE))).Count() == 3354
     assert pyrdf.to_pandas({"Age": given["Age"]}).shape == (100, 1)
-    assert tuple(pyrdf.to_torch({"Age": given["Age"]})["Age"].shape) == (100,)
+    if torch_is_installed():
+        assert tuple(pyrdf.to_torch({"Age": given["Age"]})["Age"].shape) == (100,)
 
 
 def test_a_missing_torch_is_refused_by_name_for_a_result(
