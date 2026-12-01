@@ -188,6 +188,14 @@ class Vector(list):  # type: ignore[type-arg]
         return self[index]
 
 
+class Map(dict):  # type: ignore[type-arg]
+    """A ``std::map`` enough of for a translated program to fill one and count it - a
+    template-overload test branches on a map reaching the overload a map deduces."""
+
+    def size(self) -> int:
+        return len(self)
+
+
 class _Template:
     def __init__(self, kind: type) -> None:
         self.kind = kind
@@ -216,7 +224,7 @@ def fake(tutorials: str = ".") -> types.SimpleNamespace:
         canvases.append(made)
         return made
 
-    std = types.SimpleNamespace(vector=_Template(Vector))
+    std = types.SimpleNamespace(vector=_Template(Vector), map=_Template(Map))
     colours = {
         "kRed": 632,
         "kBlue": 600,

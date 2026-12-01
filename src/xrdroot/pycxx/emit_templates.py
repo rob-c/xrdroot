@@ -33,7 +33,7 @@ from typing import Any
 from .ctype import CType
 from .emit_classes import ClassEmitter
 from .emit_funcs import kind_of
-from .instantiate import deduce_call
+from .instantiate import _specificity, deduce_call
 from .nodes import Call, Function, Member, Name
 from .substitute import substituted
 from .symbols import Scope, Symbol, python_name
@@ -93,6 +93,13 @@ def _passes(param: CType, arg: CType) -> bool:
     return wanted == came or (wanted in numbers and came in numbers)
 
 
+def _more_specialised(func: Function) -> int:
+    """How much of its parameters a template fixes, for the partial ordering that chooses
+    among template overloads which all deduce: ``vector<NestedCont>&`` fixes more of its
+    argument than ``NestedCont&``, so a call with a vector names the first."""
+    return _specificity([param.ctype for param in func.params])
+
+
 class TemplateEmitter(ClassEmitter):
     """The emitter's layer for instances of function templates."""
 
@@ -104,7 +111,7 @@ class TemplateEmitter(ClassEmitter):
     #: Whether instances are being written: what they ask for is written with them.
     splicing = False
 
-    def _template_of(self, symbol: Symbol | None, node: Call) -> Function | None:
+    def _template_of(self, func: Name, symbol: Symbol | None, node: Call) -> Function | None:
         """The function template a call of ``symbol`` calls: the one template of its name that
         takes the call as it is - ``generate(p)`` of ``generate<T>(T *&)`` beside
         ``generate(void *, TClass *)`` is the template, ``T`` deduced from ``p`` - a template
@@ -112,21 +119,45 @@ class TemplateEmitter(ClassEmitter):
         if symbol is None or symbol.kind not in ("function", "static", "method", "member"):
             return None
         given = [self.typeof(arg) for arg in node.args]
-        return self._template_taking(self.function_named(symbol), given)
+        return self._template_taking(func, self.function_named(symbol), given)
 
-    @staticmethod
-    def _template_taking(funcs: list[Function], given: list[CType | None]) -> Function | None:
+    def _template_taking(
+        self, func: Name, funcs: list[Function], given: list[CType | None]
+    ) -> Function | None:
         """The one template among ``funcs`` a call of the arguments ``given`` names: a
-        template with a body - a set of two templates of the same arity is the run's - where
-        none of the name's ordinary functions takes the same arguments, which C++ prefers to
-        a template, or ``test_value(in, ref)`` of ``test_value(const std::string &, const
-        char *)`` would be the template, a ``V`` no ``numeric_limits`` is written for."""
+        template with a body, and where the name has several the one whose parameters
+        deduce from those arguments, as C++ refuses a template overload its deduction
+        cannot run - so ``fillHistoNestedAssoCont(vector<NestedCont>&)`` is the call with a
+        vector and ``fillHistoNestedAssoCont(NestedCont&)`` the call with a map - with the
+        most specialized of them where more than one deduces. None of the name's ordinary
+        functions may take the same arguments, which C++ prefers to a template, or
+        ``test_value(in, ref)`` of ``test_value(const std::string &, const char *)`` would
+        be the template, a ``V`` no ``numeric_limits`` is written for."""
         if len(funcs) == 1:
             return _sole_template(funcs[0])
         fitting = _fitting(funcs, given, True)
-        if len(fitting) != 1 or _fitting(funcs, given, False):
+        if not fitting or _fitting(funcs, given, False):
             return None
-        return fitting[0]
+        if len(fitting) == 1:
+            return fitting[0]
+        deduced = self._deducing(func, fitting, given)
+        if len(deduced) == 1:
+            return deduced[0]
+        if not deduced:
+            return None
+        return max(deduced, key=_more_specialised)
+
+    def _deducing(
+        self, func: Name, funcs: list[Function], given: list[CType | None]
+    ) -> list[Function]:
+        """The templates of ``funcs`` whose parameters deduce from a call of the arguments
+        ``given``, as ``deduce_call`` reads it for the call's own ``<...>`` arguments."""
+        known = self.program.templates.arguments
+        return [
+            one
+            for one in funcs
+            if deduce_call(one, list(func.targs or []), given, known) is not None
+        ]
 
     def _bindings(
         self, func: Name | Member, node: Call, template: Function
@@ -154,7 +185,7 @@ class TemplateEmitter(ClassEmitter):
         """The Python name of the instance a call of a function template calls - asked for
         now, to be written before the declaration that calls it - and the instance, or
         ``None``."""
-        template = self._template_of(symbol, node)
+        template = self._template_of(func, symbol, node)
         bindings = self._bindings(func, node, template) if template is not None else None
         if template is None or bindings is None:
             return None
@@ -203,7 +234,7 @@ class TemplateEmitter(ClassEmitter):
 
     def instance_returns(self, func: Name, node: Call, symbol: Symbol | None) -> CType | None:
         """What a call of a function template returns: its return type, the arguments in."""
-        template = self._template_of(symbol, node)
+        template = self._template_of(func, symbol, node)
         bindings = self._bindings(func, node, template) if template is not None else None
         if template is None or bindings is None or template.returns.is_auto:
             return None

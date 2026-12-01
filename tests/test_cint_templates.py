@@ -176,3 +176,61 @@ def test_a_reference_parameter_of_an_instance_takes_what_writes_it(
     """
     assert "bump__double(ItemRef(a, 0))" in translate(element, "t.C")
     assert output(capsys, element) == "2 2\n"
+
+
+def test_among_template_overloads_the_arguments_deduce_which_one_a_call_names(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """C++ refuses a template overload its deduction cannot run, so among several templates of
+    one name the arguments themselves say which the call is - ROOT's own
+    ``roottest/root/io/cpp11Containers/commonUtils.h`` writes exactly this pair, and a call
+    with a map used to reach the vector overload because only the run could choose."""
+    source = """
+    #include <vector>
+    #include <map>
+    template <class Nested> void say(std::vector<Nested> &c) { printf("vector %d\\n", (int)c.size()); }
+    template <class Nested> void say(Nested &c) { printf("nested %d\\n", (int)c.size()); }
+    void t() {
+       std::vector<int> v {1, 2, 3};
+       std::map<int, int> m; m[1] = 1;
+       say(v);
+       say(m);
+    }
+    """
+    python = translate(source, "t.C")
+    assert "def say__int(c):\n    printf('vector" in python
+    assert "def say__std_map_int_int(c):\n    printf('nested" in python
+    assert "say__int(v)" in python and "say__std_map_int_int(m)" in python
+    assert output(capsys, source) == "vector 3\nnested 1\n"
+
+
+def test_a_vector_names_the_more_specialized_of_two_overloads_that_deduce(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A ``vector<Nested>`` argument deduces against both ``vector<Nested>&`` and the bare
+    ``Nested&``, and C++'s partial ordering takes the one that fixes more of its argument."""
+    source = """
+    #include <vector>
+    template <class Nested> void tell(std::vector<Nested> &c) { printf("special %d\\n", (int)c.size()); }
+    template <class Nested> void tell(Nested &c) { printf("generic %d\\n", (int)c.size()); }
+    void t() { std::vector<int> v {1}; tell(v); }
+    """
+    assert "tell__int(v)" in translate(source, "t.C")
+    assert output(capsys, source) == "special 1\n"
+
+
+def test_a_call_no_template_overload_deduces_keeps_the_run_s_choice() -> None:
+    """Nothing deduces - a string against a vector's and a map's pattern - so no instance is
+    made and the call keeps the dispatcher the run chooses with, whose kind rules alone then
+    pick a candidate where C++ would refuse the call: the gap the queue's ``W0-293`` row
+    records for arguments the translator cannot type."""
+    source = """
+    #include <vector>
+    #include <map>
+    #include <string>
+    template <class Nested> void only(std::vector<Nested> &c) { printf("v\\n"); }
+    template <class Nested> void only(std::map<Nested, int> &c) { printf("m\\n"); }
+    void t() { std::string s = "x"; only(s); }
+    """
+    python = translate(source, "t.C")
+    assert "only(s)" in python and "only__" not in python.split("def t")[1]
