@@ -91,9 +91,23 @@ def test_the_figure_is_the_plots_json_of_one_gesture(viewer):
     viewer.cut = ""
 
 
-def test_serving_refuses_without_dash_and_points_at_the_python_face():
+def test_serving_refuses_without_dash_and_points_at_the_python_face(monkeypatch: Any):
+    """Blocked through the fromlist, not sys.modules: another module's fake Dash can
+    be left behind there by tests that write it directly, and a real one may be
+    installed — `from dash import Dash` consults the fromlist either way."""
+    import builtins
+
     from xrdroot.errors import UnsupportedFeatureError
 
+    real_import = builtins.__import__
+
+    def without_dash(name: str, *arguments: Any, **given: Any) -> Any:
+        fromlist = arguments[2] if len(arguments) > 2 else given.get("fromlist", ())
+        if "Dash" in (fromlist or ()):
+            raise ImportError(name)
+        return real_import(name, *arguments, **given)
+
+    monkeypatch.setattr(builtins, "__import__", without_dash)
     with pytest.raises(UnsupportedFeatureError, match="needs Dash"):
         treeviewer.serve(TTreeViewer(_empty_tree()))
 

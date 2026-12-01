@@ -304,9 +304,11 @@ def test_reset_forgets_the_entries_and_keeps_the_branches_and_the_rest_do_nothin
         t.SetAutoFlush,
         t.SetMaxTreeSize,
         t.SetCircular,
-        t.StartViewer,
     ):
         assert setting(10) is None
+    # StartViewer is no longer a do-nothing: it hands back the spreadsheet over the
+    # tree, which test_pyroot_treeviewer.py holds to.
+    assert t.StartViewer(10) is not None
     t.SetBasketSize("x", 100)
     t.OptimizeBaskets()
     t.Refresh()
