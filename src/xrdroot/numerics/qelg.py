@@ -9,12 +9,17 @@ included: the split moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyquaf.qelg import (  # noqa: F401 - every name the engine module has
-    DBL_EPSILON,
-    DBL_MAX,
-    Table,
-    _near,
+from pyquaf.kronrod import (  # re-exported as itself, from where it is defined
+    DBL_EPSILON as DBL_EPSILON,
 )
-from pyquaf.qelg import __all__ as _names
+from pyquaf.qelg import (  # re-exported as itself, from where it is defined
+    DBL_MAX as DBL_MAX,
+    Table as Table,
+    _near as _near,
+)
 
-__all__ = list(_names)
+__all__ = [
+    "DBL_EPSILON",
+    "DBL_MAX",
+    "Table",
+]

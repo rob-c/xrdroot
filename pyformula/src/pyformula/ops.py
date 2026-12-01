@@ -20,8 +20,9 @@ from typing import Any
 
 import numpy as np
 
-from . import errors
 from pyrandom import libm
+
+from . import errors
 
 __all__ = ["binary", "unary", "real", "truth", "integer", "is_text", "as_index", "cast"]
 

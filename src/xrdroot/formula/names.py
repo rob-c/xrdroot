@@ -10,10 +10,14 @@ moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyformula.names import (  # noqa: F401 - every name the engine module has
-    Names,
-    Whole,
+from pyformula.names import (  # re-exported as itself, from where it is defined
+    Names as Names,
 )
-from pyformula.names import __all__ as _names
+from pyformula.whole import (  # re-exported as itself, from where it is defined
+    Whole as Whole,
+)
 
-__all__ = list(_names)
+__all__ = [
+    "Names",
+    "Whole",
+]

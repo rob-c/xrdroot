@@ -16,37 +16,99 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from pyrandom.base import (  # noqa: F401 - every name the engine module has
-    BATCH,
-    HALF_PI,
-    LCG_A,
-    LCG_BLOCK,
-    LCG_C,
-    LCG_SCALE,
-    ONE_BY_ONE,
-    RANNOR_TWO_PI,
-    SPARE,
-    TWO_PI,
-    UINT,
-    ULONG,
-    CountTooLarge,
-    Cursor,
-    Random,
-    Sampler,
-    _broadcast,
-    _count,
-    _float,
-    _how_many,
-    _lcg_steps,
-    _like,
-    _member,
-    _poisson_mean,
-    _scalar,
-    _shaped,
-    _sphere_pairs,
-    nonzero,
-    seed_value,
-    uuid_bytes,
+from pyrandom.base import (  # re-exported as itself, from where it is defined
+    BATCH as BATCH,
+)
+
+__all__ = [
+    "BATCH",
+]
+from pyrandom.base import (
+    HALF_PI as HALF_PI,
+)
+from pyrandom.base import (
+    LCG_A as LCG_A,
+)
+from pyrandom.base import (
+    LCG_BLOCK as LCG_BLOCK,
+)
+from pyrandom.base import (
+    LCG_C as LCG_C,
+)
+from pyrandom.base import (
+    LCG_SCALE as LCG_SCALE,
+)
+from pyrandom.base import (
+    ONE_BY_ONE as ONE_BY_ONE,
+)
+from pyrandom.base import (
+    RANNOR_TWO_PI as RANNOR_TWO_PI,
+)
+from pyrandom.base import (
+    SPARE as SPARE,
+)
+from pyrandom.base import (
+    TWO_PI as TWO_PI,
+)
+from pyrandom.base import (
+    UINT as UINT,
+)
+from pyrandom.base import (
+    ULONG as ULONG,
+)
+from pyrandom.base import (
+    CountTooLarge as CountTooLarge,
+)
+from pyrandom.base import (
+    Cursor as Cursor,
+)
+from pyrandom.base import (
+    Random as Random,
+)
+from pyrandom.base import (
+    Sampler as Sampler,
+)
+from pyrandom.base import (
+    _broadcast as _broadcast,
+)
+from pyrandom.base import (
+    _count as _count,
+)
+from pyrandom.base import (
+    _float as _float,
+)
+from pyrandom.base import (
+    _how_many as _how_many,
+)
+from pyrandom.base import (
+    _lcg_steps as _lcg_steps,
+)
+from pyrandom.base import (
+    _like as _like,
+)
+from pyrandom.base import (
+    _member as _member,
+)
+from pyrandom.base import (
+    _poisson_mean as _poisson_mean,
+)
+from pyrandom.base import (
+    _scalar as _scalar,
+)
+from pyrandom.base import (
+    _shaped as _shaped,
+)
+from pyrandom.base import (
+    _sphere_pairs as _sphere_pairs,
+)
+from pyrandom.base import (
+    nonzero as nonzero,
+)
+from pyrandom.base import (
+    seed_value as seed_value,
+)
+from pyrandom.base import (
+    uuid_bytes as uuid_bytes,
 )
 
 __all__ = ["Sampler", "TRandom", "nonzero", "seed_value", "uuid_bytes"]
@@ -80,7 +142,7 @@ class _RootSpellings:
         return self.normal_pair(n)
 
     def poisson(self: _Engine, mean: Any, n: int | None = None) -> Any:
-        """``Poisson(mean)``: a count; a mean whose count will not fit 64 bits wants ``PoissonD``."""
+        """``Poisson(mean)``: a count, or a refusal naming ``PoissonD`` for a mean too large."""
         try:
             return super().poisson(mean, n)  # type: ignore[misc]
         except CountTooLarge as why:

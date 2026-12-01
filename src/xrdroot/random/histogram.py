@@ -11,11 +11,14 @@ into ``M`` or ``_each`` when the implementation lived in this package still does
 
 from __future__ import annotations
 
-from pyrandom.histogram import (  # noqa: F401 - every name the engine module has
-    bins,
-    cumulative,
-    inverse,
+from pyrandom.histogram import (  # re-exported as itself, from where it is defined
+    bins as bins,
+    cumulative as cumulative,
+    inverse as inverse,
 )
-from pyrandom.histogram import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "bins",
+    "cumulative",
+    "inverse",
+]

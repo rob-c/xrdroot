@@ -25,8 +25,8 @@ from typing import Any
 
 import numpy as np
 
-from .tausworthe import Tausworthe
 from .base import UINT, Random, _member, nonzero
+from .tausworthe import Tausworthe
 
 __all__ = ["MersenneTwister", "init_genrand"]
 

@@ -9,17 +9,25 @@ included: the split moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyquaf.roots import (  # noqa: F401 - every name the engine module has
-    DBL_EPSILON,
-    _Brent,
-    _call,
-    _converged,
-    _interpolated,
-    _ordered,
-    _same_sign,
-    _step,
-    brent_root,
+from pyquaf.kronrod import (  # re-exported as itself, from where it is defined
+    DBL_EPSILON as DBL_EPSILON,
 )
-from pyquaf.roots import __all__ as _names
+from pyquaf.minimize1d import (  # re-exported as itself, from where it is defined
+    _Brent as _Brent,
+)
+from pyquaf.qags import (  # re-exported as itself, from where it is defined
+    _step as _step,
+)
+from pyquaf.roots import (  # re-exported as itself, from where it is defined
+    _call as _call,
+    _converged as _converged,
+    _interpolated as _interpolated,
+    _ordered as _ordered,
+    _same_sign as _same_sign,
+    brent_root as brent_root,
+)
 
-__all__ = list(_names)
+__all__ = [
+    "DBL_EPSILON",
+    "brent_root",
+]

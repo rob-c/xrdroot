@@ -9,14 +9,30 @@ spellings of the draws.
 
 from __future__ import annotations
 
-from pyrandom.mersenne import (  # noqa: F401 - every name the engine module has
-    N,
-    SCALE,
-    UINT,
-    MersenneTwister,
-    _member,
-    init_genrand,
-    nonzero,
+from pyrandom.mersenne import (  # re-exported as itself, from where it is defined
+    SCALE as SCALE,
+)
+
+__all__ = [
+    "SCALE",
+]
+from pyrandom.mersenne import (
+    UINT as UINT,
+)
+from pyrandom.mersenne import (
+    MersenneTwister as MersenneTwister,
+)
+from pyrandom.mersenne import (
+    N as N,
+)
+from pyrandom.mersenne import (
+    _member as _member,
+)
+from pyrandom.mersenne import (
+    init_genrand as init_genrand,
+)
+from pyrandom.mersenne import (
+    nonzero as nonzero,
 )
 
 from .trandom import _RootSpellings

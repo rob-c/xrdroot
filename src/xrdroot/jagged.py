@@ -15,15 +15,33 @@ from __future__ import annotations
 
 from typing import Any
 
-from pyformula.jagged import (  # noqa: F401 - every name the engine module has
-    CONVERTERS,
-    Jagged,
-    _bounds,
-    _converted,
-    concatenate,
-    convert_with,
-    scattered,
-    take,
+from pyformula.jagged import (  # re-exported as itself, from where it is defined
+    CONVERTERS as CONVERTERS,
+)
+
+__all__ = [
+    "CONVERTERS",
+]
+from pyformula.jagged import (
+    Jagged as Jagged,
+)
+from pyformula.jagged import (
+    _bounds as _bounds,
+)
+from pyformula.jagged import (
+    _converted as _converted,
+)
+from pyformula.jagged import (
+    concatenate as concatenate,
+)
+from pyformula.jagged import (
+    convert_with as convert_with,
+)
+from pyformula.jagged import (
+    scattered as scattered,
+)
+from pyformula.jagged import (
+    take as take,
 )
 
 __all__ = ["Jagged", "concatenate", "scattered", "take"]

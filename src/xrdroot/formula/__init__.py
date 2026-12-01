@@ -47,4 +47,20 @@ from . import (
 from .errors import FormulaError
 from .formula import Formula, compile_formula
 
-__all__ = ["Formula", "FormulaError", "compile_formula"]
+__all__ = [
+    "Formula",
+    "FormulaError",
+    "binding",
+    "columns",
+    "compile_formula",
+    "errors",
+    "evaluate",
+    "functions",
+    "lexer",
+    "loops",
+    "names",
+    "nodes",
+    "ops",
+    "parser",
+    "together",
+]

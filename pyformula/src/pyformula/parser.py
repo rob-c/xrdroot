@@ -16,8 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import NoReturn
 
-from . import errors
-from . import functions
+from . import errors, functions
 from .errors import FormulaError
 from .functions import CASTS, FUNCTIONS, STRING_FUNCTIONS, Function
 from .lexer import Token, tokenize

@@ -47,7 +47,7 @@ def use_refusal(kind: type[Exception]) -> None:
     """Make every refusal the engine raises ``kind``, which must be an :class:`Unsupported`."""
     global REFUSAL
     if not issubclass(kind, Unsupported):
-        raise TypeError(f"{kind.__name__} is not an Unsupported, so it is not a refusal of this one")
+        raise TypeError(f"{kind.__name__} is no Unsupported, so it refuses nothing here")
     REFUSAL = kind
 
 

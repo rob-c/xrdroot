@@ -366,7 +366,7 @@ class Random:
         self._engine_seed(value)
 
     def get_seed(self) -> int:
-        """``GetSeed()``, whatever ROOT's class reports; for ``MersenneTwister``, a word of its state."""
+        """What the generator reports as its seed: for the twister, a word of its state."""
         self._settle()
         return self._engine_get_seed()
 

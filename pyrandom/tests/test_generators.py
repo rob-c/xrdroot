@@ -18,7 +18,7 @@ import pickle
 import numpy as np
 import pytest
 
-from pyrandom import MersenneTwister, Ranlux, Random, Tausworthe, histogram, landau, libm
+from pyrandom import MersenneTwister, Random, Ranlux, Tausworthe, histogram, landau, libm
 
 #: go-hep's ``TestMT19937Golden``: the first five words for three seeds.
 GOLDEN_WORDS = {

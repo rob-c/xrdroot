@@ -40,7 +40,7 @@ Array = Any
 
 #: How a host resolves a call name this language does not know: a session's own
 #: compiled formulae, a library's extensions. ``None`` when it has none.
-LOOKUP: Callable[[str], "Function | None"] | None = None
+LOOKUP: Callable[[str], Function | None] | None = None
 
 
 class Function:

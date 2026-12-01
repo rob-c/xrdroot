@@ -10,24 +10,34 @@ moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyformula.ops import (  # noqa: F401 - every name the engine module has
-    BINARY,
-    UNARY,
-    _arithmetic,
-    _compare,
-    _integral,
-    _logical,
-    _no_text,
-    _shift,
-    as_index,
-    binary,
-    cast,
-    integer,
-    is_text,
-    real,
-    truth,
-    unary,
+from pyformula.ops import (  # re-exported as itself, from where it is defined
+    BINARY as BINARY,
+    UNARY as UNARY,
+    _arithmetic as _arithmetic,
+    _compare as _compare,
+    _integral as _integral,
+    _logical as _logical,
+    _no_text as _no_text,
+    _shift as _shift,
+    as_index as as_index,
+    binary as binary,
+    cast as cast,
+    integer as integer,
+    is_text as is_text,
+    real as real,
+    truth as truth,
+    unary as unary,
 )
-from pyformula.ops import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "BINARY",
+    "UNARY",
+    "as_index",
+    "binary",
+    "cast",
+    "integer",
+    "is_text",
+    "real",
+    "truth",
+    "unary",
+]

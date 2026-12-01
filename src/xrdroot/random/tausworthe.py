@@ -12,19 +12,45 @@ package still does.
 
 from __future__ import annotations
 
-from pyrandom.tausworthe import (  # noqa: F401 - every name the engine module has
-    FLOORS,
-    REGISTERS,
-    SCALE,
-    UINT,
-    Tausworthe,
-    _apply,
-    _floored,
-    _member,
-    jump,
-    nonzero,
-    step,
-    uuid_bytes,
+from pyrandom.tausworthe import (  # re-exported as itself, from where it is defined
+    FLOORS as FLOORS,
+)
+
+__all__ = [
+    "FLOORS",
+]
+from pyrandom.tausworthe import (
+    REGISTERS as REGISTERS,
+)
+from pyrandom.tausworthe import (
+    SCALE as SCALE,
+)
+from pyrandom.tausworthe import (
+    UINT as UINT,
+)
+from pyrandom.tausworthe import (
+    Tausworthe as Tausworthe,
+)
+from pyrandom.tausworthe import (
+    _apply as _apply,
+)
+from pyrandom.tausworthe import (
+    _floored as _floored,
+)
+from pyrandom.tausworthe import (
+    _member as _member,
+)
+from pyrandom.tausworthe import (
+    jump as jump,
+)
+from pyrandom.tausworthe import (
+    nonzero as nonzero,
+)
+from pyrandom.tausworthe import (
+    step as step,
+)
+from pyrandom.tausworthe import (
+    uuid_bytes as uuid_bytes,
 )
 
 from .trandom import _RootSpellings

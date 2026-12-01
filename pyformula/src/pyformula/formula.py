@@ -20,10 +20,10 @@ from typing import Any
 
 import numpy as np
 
-from .jagged import Jagged
 from .binding import Specs, bind, loops
 from .columns import Layout, layout
 from .evaluate import Evaluator, Numbers, Value
+from .jagged import Jagged
 from .loops import Space
 from .names import Names
 from .nodes import Node, Ref, children

@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+
 from pyformula import functions as _engine
 from pyformula.functions import (  # noqa: F401 - what the table below is built from
     CASTS,

@@ -37,8 +37,8 @@ from typing import Any
 
 import numpy as np
 
-from .mersenne import MersenneTwister
 from .base import UINT, Random, _member
+from .mersenne import MersenneTwister
 
 __all__ = ["Ranlux", "advance", "expand"]
 
@@ -198,7 +198,8 @@ class Ranlux(Random):
 
     def _engine_seed(self, seed: int) -> None:
         word = seed % UINT
-        seeds = [word] if word else (MersenneTwister(0).random(24) * 4294967296.0).astype(np.int64).tolist()
+        words = MersenneTwister(0).random(24) * 4294967296.0
+        seeds = [word] if word else words.astype(np.int64).tolist()
         self._skip = skip_for(self._luxury)
         self._digits = seed_digits(seeds)
         self._ilag, self._count24 = 23, 0

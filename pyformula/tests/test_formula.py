@@ -11,6 +11,8 @@ callable, and a conversion the host installed is what ``to_awkward`` reaches.
 
 from __future__ import annotations
 
+from types import MappingProxyType
+
 import numpy as np
 import pytest
 
@@ -65,7 +67,7 @@ def test_a_reducer_gives_one_value_per_row():
 
 def test_an_index_past_the_end_of_a_row_is_left_out_not_invented():
     f = pyformula.compile_formula("m[1]", {"m": 2})
-    values, valid = f.evaluate_masked({"m": [[1.0, 2.0], [3.0]]})
+    _, valid = f.evaluate_masked({"m": [[1.0, 2.0], [3.0]]})
     assert valid.tolist() == [True, False]
 
 
@@ -120,7 +122,7 @@ def test_a_refusal_type_that_is_not_a_refusal_is_refused():
 
 def test_a_whole_object_answers_for_the_members_an_expression_names():
     class Held:
-        dims = {"fN": 0}
+        dims = MappingProxyType({"fN": 0})
 
         def member(self, parts):
             return "fN" if list(parts) == ["GetN"] else None

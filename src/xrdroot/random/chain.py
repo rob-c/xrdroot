@@ -12,10 +12,12 @@ into ``M`` or ``_each`` when the implementation lived in this package still does
 
 from __future__ import annotations
 
-from pyrandom.chain import (  # noqa: F401 - every name the engine module has
-    first_from,
-    follow,
+from pyrandom.chain import (  # re-exported as itself, from where it is defined
+    first_from as first_from,
+    follow as follow,
 )
-from pyrandom.chain import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "first_from",
+    "follow",
+]

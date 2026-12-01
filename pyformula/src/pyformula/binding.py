@@ -154,9 +154,9 @@ def _check(found: Sequence[Node], table: Specs) -> None:
         if deepest > reach:
             errors.refuse(
                 f"{column(node)!r} is read {deepest} levels into the loop and the expression "
-                f"loops {reach} deep; that loop would have to be made out of the branch's own dimensions, "
-                f"which this does not nest - loop another branch alongside it, or give the "
-                f"dimensions before it an index"
+                f"loops {reach} deep; that loop would have to be made out of the branch's own "
+                f"dimensions, which this does not nest - loop another branch alongside it, "
+                f"or give the dimensions before it an index"
             )
 
 

@@ -11,9 +11,10 @@ included: the split moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyquaf.workspace import (  # noqa: F401 - every name the engine module has
-    Workspace,
+from pyquaf.workspace import (  # re-exported as itself, from where it is defined
+    Workspace as Workspace,
 )
-from pyquaf.workspace import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "Workspace",
+]

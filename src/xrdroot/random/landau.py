@@ -11,15 +11,18 @@ into ``M`` or ``_each`` when the implementation lived in this package still does
 
 from __future__ import annotations
 
-from pyrandom.landau import (  # noqa: F401 - every name the engine module has
-    TABLE,
-    _line,
-    _lower,
-    _parabola,
-    _upper,
-    quantile,
-    quantile_one,
+from pyrandom.landau import (  # re-exported as itself, from where it is defined
+    TABLE as TABLE,
+    _line as _line,
+    _lower as _lower,
+    _parabola as _parabola,
+    _upper as _upper,
+    quantile as quantile,
+    quantile_one as quantile_one,
 )
-from pyrandom.landau import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "TABLE",
+    "quantile",
+    "quantile_one",
+]

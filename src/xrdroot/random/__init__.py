@@ -30,7 +30,19 @@ from .ranlux import TRandom1
 from .tausworthe import TRandom2
 from .trandom import TRandom
 
-__all__ = ["TRandom", "TRandom1", "TRandom2", "TRandom3", "gRandom"]
+__all__ = [
+    "TRandom",
+    "TRandom1",
+    "TRandom2",
+    "TRandom3",
+    "chain",
+    "gauss",
+    "gRandom",
+    "histogram",
+    "landau",
+    "libm",
+    "poisson",
+]
 
 #: ROOT's global generator: a ``TRandom3`` at its default seed of 4357, as
 #: ``TRandom3.cxx`` makes it when ROOT starts.

@@ -16,15 +16,14 @@ those helpers.
 from __future__ import annotations
 
 from pyrandom.libm import *  # noqa: F403 - the engine's own names, as they were here
-
 from pyrandom.libm import (  # noqa: F401 - the helpers callers here reach for by name
+    _PROBES,
     _c_lgamma,
     _each,
     _each_pair,
     _ieee,
     _lgamma,
     _mapped,
-    _PROBES,
     choose,
     choose_pow,
 )

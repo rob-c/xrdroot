@@ -9,13 +9,19 @@ moved the code and not the addresses.
 
 from __future__ import annotations
 
-from pyformula.lexer import (  # noqa: F401 - every name the engine module has
-    FormulaError,
-    PATTERN,
-    Token,
-    _words,
-    tokenize,
+from pyformula.errors import (  # re-exported as itself, from where it is defined
+    FormulaError as FormulaError,
 )
-from pyformula.lexer import __all__ as _names
+from pyformula.lexer import (  # re-exported as itself, from where it is defined
+    PATTERN as PATTERN,
+    Token as Token,
+    _words as _words,
+    tokenize as tokenize,
+)
 
-__all__ = list(_names)
+__all__ = [
+    "FormulaError",
+    "PATTERN",
+    "Token",
+    "tokenize",
+]

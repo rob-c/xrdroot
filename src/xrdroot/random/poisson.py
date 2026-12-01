@@ -12,18 +12,24 @@ into ``M`` or ``_each`` when the implementation lived in this package still does
 
 from __future__ import annotations
 
-from pyrandom.poisson import (  # noqa: F401 - every name the engine module has
-    LGAMMA,
-    _lgammas,
-    _one_by_one,
-    _proposed,
-    _verified,
-    c_lgamma,
-    product,
-    product_one,
-    rejection,
-    rejection_one,
+from pyrandom.poisson import (  # re-exported as itself, from where it is defined
+    LGAMMA as LGAMMA,
+    _lgammas as _lgammas,
+    _one_by_one as _one_by_one,
+    _proposed as _proposed,
+    _verified as _verified,
+    c_lgamma as c_lgamma,
+    product as product,
+    product_one as product_one,
+    rejection as rejection,
+    rejection_one as rejection_one,
 )
-from pyrandom.poisson import __all__ as _names
 
-__all__ = list(_names)
+__all__ = [
+    "LGAMMA",
+    "c_lgamma",
+    "product",
+    "product_one",
+    "rejection",
+    "rejection_one",
+]

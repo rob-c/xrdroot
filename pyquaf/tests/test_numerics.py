@@ -14,7 +14,7 @@ import math
 import pytest
 
 import pyquaf
-from pyquaf import BrentMinimizer, DBL_MAX, NotFound, Table, Workspace, integrate, root_by_scan
+from pyquaf import DBL_MAX, BrentMinimizer, NotFound, Table, Workspace, integrate, root_by_scan
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,7 @@ def test_a_gaussian_over_the_whole_line_is_found():
 
 
 def test_a_tolerance_that_cannot_be_reached_is_refused():
-    with pytest.raises(ValueError, match="fifty times|50 times|epsilon"):
+    with pytest.raises(ValueError, match=r"epsilon"):
         integrate(lambda x: x, 0.0, 1.0, 0.0, 1e-30)
 
 
