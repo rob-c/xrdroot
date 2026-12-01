@@ -15,7 +15,9 @@ from .. import stl
 from . import rvec
 
 #: Native implementation functions live within this installed package.
-_PACKAGE = str(Path(__file__).parents[2]) + '/'
+#: The repository's own packages - xrdroot's and its extracted engines' - whose code this
+#: trusts not to enter a user callback: a monkeypatch from anywhere else fails the guard.
+_PACKAGE = str(Path(__file__).parents[3]) + '/'
 #: The normal sequence iterator calls Jagged's checked integer indexing.
 _ITERATOR = inspect.getattr_static(Sequence, '__iter__')
 #: Generated numeric vectors contain metadata and inherit their behavior.
@@ -51,7 +53,7 @@ def _slot(kind: type[Any], name: str) -> bool:
 def _jagged(column: Any) -> bool:
     if type(column) is not Jagged or not _access(Jagged):
         return False
-    methods = all(_method(Jagged, name, 'xrdroot.jagged', 'Jagged')
+    methods = all(_method(Jagged, name, 'pyntuple.jagged', 'Jagged')
                   for name in ('__getitem__', '__len__'))
     return (methods and _slot(Jagged, 'content') and _slot(Jagged, 'offsets')
             and inspect.getattr_static(Jagged, '__iter__') is _ITERATOR)

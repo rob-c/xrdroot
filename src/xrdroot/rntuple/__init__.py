@@ -1,13 +1,10 @@
-"""RNTuple, ROOT 7's columnar successor to the ``TTree``: read, and written.
+"""The RNTuple, ROOT 7's columnar successor to the ``TTree``: read, and written.
 
-An RNTuple keeps a column of plain values for every leaf of its schema, in
-compressed pages grouped into clusters of entries, and describes itself in
-little-endian envelopes of its own rather than in ROOT's streamer format. The
-only part of it a ROOT file's directory lists is the anchor, a
-``ROOT::RNTuple`` key saying where the rest is - which is why
-``f["Events"]`` on one gives back an :class:`RNTuple` rather than a
-``TTree``, with the same ways in: ``len``, ``keys``, a field by name,
-``arrays`` and ``iterate``.
+The reading half lives in :mod:`pyntuple`, a standalone package that reads an
+RNTuple with nothing but NumPy under it; this is the door to it from the rest
+of the library, where a ``ROOT::RNTuple`` key in a file hands back an
+:class:`RNTuple`. The writing half stays here: writing one means writing a
+ROOT file, which is the wider library's own machinery.
 
 :meth:`~xrdroot.WritableFile.rntuple` writes one, from numbers, booleans,
 strings and vectors of numbers, as a class is from a
@@ -18,7 +15,9 @@ in fewer bits than it holds with a :class:`~.writer.LowPrecisionSpec`.
 
 from __future__ import annotations
 
-from .reader import RField, RNTuple
+from pyntuple.reader import RField, RNTuple
+
+from . import checksum, columns, envelope, fields, reader, schema  # noqa: F401
 from .writer import CollectionSpec, LowPrecisionSpec, RecordSpec, WritableRNTuple
 
 __all__ = [

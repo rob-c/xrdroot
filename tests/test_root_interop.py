@@ -118,7 +118,7 @@ def test_iterating_hands_each_batch_to_the_library_asked_for(flat):
 
 
 def test_a_library_nobody_has_heard_of_is_refused_with_the_ones_there_are(flat):
-    with pytest.raises(ValueError, match="not one of np, pd, ak, pa and pl"):
+    with pytest.raises(ValueError, match="not one of np, pd, ak, pa, pl and pt"):
         flat.arrays(["Int32"], library="excel")
 
 

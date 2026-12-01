@@ -42,7 +42,7 @@ def accepts(columns: tuple[Any, ...], maker: Any) -> bool:
     methods = ((rvec._RVec, '__getitem__', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
                (rvec._RVec, 'data', 'xrdroot.cppstd.containers', '_Vector'),
                (rvec._RVec, '__len__', 'xrdroot.cppstd.containers', '_Vector'),
-               (Jagged, '__init__', 'xrdroot.jagged', 'Jagged'))
+               (Jagged, '__init__', 'pyntuple.jagged', 'Jagged'))
     return (vars(stl).get('np') is np and vars(rvec).get('np') is np and _mask_kernel()
             and inspect.getattr_static(Jagged, '__new__') is object.__new__ and _conversion()
             and all(_method(*method) for method in methods)

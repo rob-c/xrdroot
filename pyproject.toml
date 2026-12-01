@@ -359,8 +359,10 @@ depends = ["cppstd"]
 # `xrdroot.random`, `xrdroot.numerics` and `xrdroot.jagged` are the wrappers that put
 # this library's names back on them. `pyformula` is here for one class: `Jagged`, the
 # rows type, which a column reader and an expression have to share to mean the same
-# thing by a row.
-hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom"]
+# thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
+# header, the compression decoders and the rows, one layer beneath this library like
+# the transport.
+hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -382,7 +384,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.file", "xrdroot.streamers", "xrdroot.objects", "xrdroot.interp", "xrdroot.tree", "xrdroot.leaflist", "xrdroot.kinds", "xrdroot.known", "xrdroot.chain", "xrdroot.friends", "xrdroot.winfo", "xrdroot.writer", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.rdobjects", "xrdroot.wcolumns", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.wtree", "xrdroot.wupdate", "xrdroot.transport", "xrdroot.rntuple", "xrdroot.merging", "xrdroot.image", "xrdroot.remote", "xrdroot.drawable", "xrdroot.treedraw", "xrdroot.scan", "xrdroot.treeview", "xrdroot.extending"]
 depends = ["core", "hist", "cppstd"]
-hard = ["numpy", "xrdclient"]
+hard = ["numpy", "xrdclient", "pyntuple"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 
 [tool.xrdroot.components.ownership.rdf]
@@ -496,13 +498,6 @@ scope = "_first"
 statement = "importlib.import_module(name)"
 targets = ["pyminuit2", "pyfumili"]
 reason = "The fitting families are the project's own pure-Python engines, named in FAMILIES."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.library"
-scope = "_module"
-statement = "importlib.import_module(package)"
-targets = ["pandas", "awkward", "pyarrow", "polars"]
-reason = "PACKAGES[name] selects the four existing optional column libraries."
 
 [[tool.xrdroot.components.dynamic]]
 caller = "xrdroot.plot.backends"
