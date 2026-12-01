@@ -249,7 +249,12 @@ class MnMigrad(_Configured):
         # Hessian here would spend the calls a caller's ``NFcn`` counts for the same matrix.
         found = self._done(minimum)
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
+        if found.has_reached_call_limit:
+            # A cap the fit ran past is a minimum Minuit does not believe: iminuit folds
+            # its reached-limit flag into ``is_valid``, and ROOT's contour refuses it.
+            found.is_valid = False
         return found
+
 
     def SetTolerance(self, tolerance: Any) -> None:
         self._tolerance = float(tolerance)
@@ -275,6 +280,8 @@ class MnSimplex(_Configured):
         # ``NCalls`` counts the minimisation alone.
         found = self._done(minimum)
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
+        if found.has_reached_call_limit:
+            found.is_valid = False
         return found
 
 

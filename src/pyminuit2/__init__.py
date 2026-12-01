@@ -702,6 +702,21 @@ class MnMigrad:
         return trial, trial_value, trial_gradient
 
 
+def _inside_box(parameters: Any, index: int, value: float) -> bool:
+    """Whether a contour point's coordinate is within the parameter's own bounds.
+
+    Minuit2's walk turns back at a bound and comes home short, which its callers read
+    as a contour that could not be drawn; the sampled ellipse answers the same by
+    leaving the points that fall outside out.
+    """
+    entry = parameters.Params()[index]
+    if entry.has_lower_limit and value < entry.lower_limit:
+        return False
+    if entry.has_upper_limit and value > entry.upper_limit:
+        return False
+    return True
+
+
 class MnContours:
     """``MnContours``: the contour two parameters' covariance traces at one ``up``.
 
@@ -735,7 +750,11 @@ class MnContours:
             angle = math.pi + 2.0 * math.pi * index / count
             x = a * math.cos(angle)
             y = b * (rho * math.cos(angle) + math.sqrt(max(0.0, 1 - rho * rho)) * math.sin(angle))
-            made.append((centre[0] + math.sqrt(UP) * x, centre[1] + math.sqrt(UP) * y))
+            point = (centre[0] + math.sqrt(UP) * x, centre[1] + math.sqrt(UP) * y)
+            inside_x = _inside_box(parameters, rows[0], point[0])
+            inside_y = _inside_box(parameters, rows[1], point[1])
+            if inside_x and inside_y:
+                made.append(point)
         return made
 
 
