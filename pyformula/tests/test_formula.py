@@ -116,7 +116,7 @@ def test_a_host_can_turn_the_engine_s_refusals_into_its_own_type():
 
 
 def test_a_refusal_type_that_is_not_a_refusal_is_refused():
-    with pytest.raises(TypeError, match="is not an Unsupported"):
+    with pytest.raises(TypeError, match="is no Unsupported"):
         use_refusal(ValueError)
 
 
