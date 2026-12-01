@@ -4,7 +4,7 @@ kind: "gotcha"
 summary: "A container key whose items are a class writes each item as its own record — [u32 byte count | 0x40000000][u16 0][u32 checksum] then its members — and describes the class in the file."
 tags: [root, io, file-key, stl, complex, streamer]
 created: "2026-11-29T15:38:18.754Z"
-updated: "2026-11-29T15:38:18.754Z"
+updated: "2026-12-01T21:59:00.000Z"
 ---
 A file key holding a `std::vector<int>` is `[u32 count]` and then the numbers, but the same key of a **class** is a count and then, per item, that class's own streamed record: a byte-count word, a version word of `0` meaning "no version of its own", the class's checksum, and then its members. Writing the items as a flat run of their numbers produces a file nothing can read back.
 
