@@ -405,16 +405,20 @@ def _frame(scene: Scene) -> None:
 def dress(scene: Scene) -> None:
     """The frame's fill and outline, and its axes painted over them, once everything is drawn.
 
-    A lego or surface plot has neither: its box and axes are its own.
+    They are drawn last, when the pad's range is known, but at the heights the scene
+    kept for them just above the owner's data - so the stats box, the title and a legend
+    drawn later stand over them, as in ROOT. A lego or surface plot has neither: its
+    box and axes are its own.
     """
     if scene.owner is None or scene.solid:
         return
     from .dressing import dress_axes
 
-    _frame(scene)
     obj, option = scene.owner
-    if not axisless(option, isinstance(obj, (Graph, MultiGraph, ScatterPlot))):
-        dress_axes(scene, _axes_of(obj))
+    with scene.in_frame():  # under the stats box, the title and what was drawn after
+        _frame(scene)
+        if not axisless(option, isinstance(obj, (Graph, MultiGraph, ScatterPlot))):
+            dress_axes(scene, _axes_of(obj))
 
 
 def _painted_title(obj: Any) -> str:

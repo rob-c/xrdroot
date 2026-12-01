@@ -20,7 +20,7 @@ from typing import Any
 from ...canvas import Primitive
 from ...geom import IDENTITY, Matrix, Solid
 
-__all__ = ["solids", "primitive", "draw_object", "draw_volume", "walk"]
+__all__ = ["solids", "placements", "primitive", "draw_object", "draw_volume", "walk"]
 
 #: The visualisation options, as ``TVirtualGeoPainter``'s enumeration numbers them.
 VIS_DEFAULT, VIS_LEAVES, VIS_ONLY = 0, 1, 2
@@ -47,8 +47,14 @@ def walk(volume: Any, matrix: Matrix = IDENTITY, level: int = 1,
         yield from walk(node.GetVolume(), placed, level + 1, below)
 
 
-def _solid(volume: Any, matrix: Matrix) -> Solid:
-    mesh = volume.GetShape().mesh().transformed(matrix)
+def _solid(volume: Any, matrix: Matrix, meshes: dict[int, Any] | None = None) -> Solid:
+    """A volume's solid where ``matrix`` puts it - its shape's mesh made once a painting, in
+    ``meshes``, however many times the shape is placed."""
+    shape = volume.GetShape()
+    held = meshes if meshes is not None else {}
+    if id(shape) not in held:
+        held[id(shape)] = shape.mesh()
+    mesh = held[id(shape)].transformed(matrix)
     return Solid(mesh, int(volume.GetLineColor()), int(volume.GetLineWidth()),
                  int(volume.GetLineStyle()), int(volume.GetFillColor()),
                  int(volume.GetTransparency()), volume.GetName())  # fmt: skip
@@ -73,16 +79,18 @@ def _plugged(plugin: Any, volume: Any, path: tuple[Any, ...], level: int) -> tup
     return kept
 
 
-def _below(top: Any, depth: int, option: int) -> Iterator[Visit]:
-    """The nodes below ``top`` that are painted, the walk pruned where ROOT's stops."""
-    skipping: tuple[Any, ...] | None = None
-    for node, matrix, level, path in walk(top):
-        if skipping is not None and path[: len(skipping)] == skipping:
-            continue
+def _below(top: Any, depth: int, option: int, matrix: Matrix = IDENTITY, level: int = 1,
+           path: tuple[Any, ...] = ()) -> Iterator[Visit]:  # fmt: skip
+    """The nodes below ``top`` that are painted, depth first - not going below where ROOT's
+    walk stops, so a detector of a million placements costs only the ones drawn."""
+    for node in top.GetNodes():
+        placed = matrix @ node.GetMatrix()._xrd
+        below = (*path, node)
         paint, stop = _painted(node, level, depth, option)
-        skipping = path if stop else None
         if paint:
-            yield node, matrix, level, path
+            yield node, placed, level, below
+        if not stop:
+            yield from _below(node.GetVolume(), depth, option, placed, level + 1, below)
 
 
 def _top(top: Any, manager: Any, option: int) -> tuple[list[Solid], bool]:
@@ -93,24 +101,81 @@ def _top(top: Any, manager: Any, option: int) -> tuple[list[Solid], bool]:
     return ([_solid(top, IDENTITY)] if painted else []), alone
 
 
+def _counted(volume: Any, levels: int, option: int, seen: dict[tuple[int, int], int]) -> int:
+    """``TGeoPainter::CountNodes`` below ``volume``: the nodes painted ``levels`` deep - each
+    sub-tree counted once, however often its volume is placed."""
+    key = (id(volume), levels)
+    if key in seen:
+        return seen[key]
+    count = 0
+    for node in volume.GetNodes():
+        below = node.GetVolume()
+        paint, stop = _painted(node, 1, levels, option)
+        count += int(paint)
+        if not stop:
+            count += _counted(below, levels - 1, option, seen)
+    seen[key] = count
+    return count
+
+
+def visible_depth(top: Any) -> int:
+    """``TGeoPainter::CountVisibleNodes``: the depth drawing ``top`` paints to. With the
+    automatic depth on - ``SetMaxVisNodes``, ROOT's default of 10000 - the deepest at which
+    no more than that many nodes are painted, stopping once two depths more add nothing;
+    with it off, the geometry's own ``SetVisLevel``."""
+    manager = _manager()
+    most, option = manager.GetMaxVisNodes(), manager.GetVisOption()
+    if most <= 0 or option == VIS_ONLY:
+        return int(manager.GetVisLevel())
+    seen: dict[tuple[int, int], int] = {}
+    first, _alone = _top(top, manager, option)
+    previous, again, depth = -1, False, 1
+    for depth in range(1, 20):
+        count = len(first) + _counted(top, depth, option, seen)
+        if count > most:
+            return depth - 1
+        if count == previous:
+            if again:
+                break
+            again = True
+        previous = count
+    return depth
+
+
+#: A piece painted: its solid, the nodes from the volume drawn down to it (none for that
+#: volume itself) and its depth (0 for that volume, 1 for a daughter).
+Placed = tuple[Solid, tuple[Any, ...], int]
+
+
+def placements(top: Any, depth: int | None = None) -> list[Placed]:
+    """What painting ``top`` paints - each shape where the tree puts it, with the path to it
+    and its depth - down to ``depth``, or the geometry's visible depth."""
+    manager = _manager()
+    option = manager.GetVisOption()
+    deepest = visible_depth(top) if depth is None else int(depth)
+    if deepest <= 0:
+        return []  # ROOT's painter paints nothing at depth 0
+    found, alone = _top(top, manager, option)
+    placed: list[Placed] = [(solid, (), 0) for solid in found]
+    if alone:
+        return placed
+    plugin, meshes = manager.GetGeomPainter().plugin, dict[int, Any]()
+    return placed + [(_through(plugin, node.GetVolume(), matrix, path, level, meshes), path, level)
+                     for node, matrix, level, path in _below(top, deepest, option)]  # fmt: skip
+
+
 def solids(top: Any) -> list[Solid]:
     """What painting ``top`` paints, each shape where the tree puts it."""
-    manager = _manager()
-    option, depth = manager.GetVisOption(), manager.GetVisLevel()
-    found, alone = _top(top, manager, option)
-    if alone:
-        return found
-    plugin = manager.GetGeomPainter().plugin
-    return found + [_through(plugin, node.GetVolume(), matrix, path, level)
-                    for node, matrix, level, path in _below(top, depth, option)]  # fmt: skip
+    return [solid for solid, _path, _level in placements(top)]
 
 
-def _through(plugin: Any, volume: Any, matrix: Matrix, path: tuple[Any, ...], level: int) -> Solid:
+def _through(plugin: Any, volume: Any, matrix: Matrix, path: tuple[Any, ...], level: int,
+             meshes: dict[int, Any] | None = None) -> Solid:  # fmt: skip
     """One volume painted, its plugin - if there is one - allowed to change how, for now."""
     if plugin is None:
-        return _solid(volume, matrix)
+        return _solid(volume, matrix, meshes)
     color, width, style = _plugged(plugin, volume, path, level)
-    made = _solid(volume, matrix)
+    made = _solid(volume, matrix, meshes)
     volume.SetLineColor(color)
     volume.SetLineWidth(width)
     volume.SetLineStyle(style)
@@ -122,9 +187,9 @@ def primitive(volume: Any) -> Primitive:
     return Primitive("TGeoVolume", {"fName": volume.GetName(), "solids": solids(volume)})
 
 
-def draw_object(obj: Any, option: str) -> None:
+def draw_object(obj: Any, option: str) -> Any:
     """``TGeoPainter::DrawVolume``, ``TNode::Draw``: the pad cleared unless ``same``, a
-    perspective view made for it if it has none, and ``obj`` put in it."""
+    perspective view made for it if it has none, and ``obj`` put in it - the pad returned."""
     from ..core import hooks
     from ..graphics.canvas import default_canvas
     from ..graphics.pads import current
@@ -136,9 +201,13 @@ def draw_object(obj: Any, option: str) -> None:
     if pad.GetView() is None:
         TView3D(PERSPECTIVE)
     hooks.draw_hook(obj, option)
+    return pad
 
 
 def draw_volume(volume: Any, option: str) -> None:
-    """A volume drawn: the painter told which, then drawn as any 3-D object is."""
+    """A volume drawn: the painter told which, then drawn as any 3-D object is - and with
+    ``"ogl"``, the pad's OpenGL viewer opened on it, as ``TGeoPainter::DrawVolume`` opens it."""
     _manager().GetGeomPainter().top = volume
-    draw_object(volume, option)
+    pad = draw_object(volume, option)
+    if "ogl" in option.lower():
+        pad.GetViewer3D("ogl")

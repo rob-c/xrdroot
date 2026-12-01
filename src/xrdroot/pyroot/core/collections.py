@@ -116,6 +116,16 @@ class TCollection(TObject):
 
     CLASS_TITLE = "Collection abstract base class"
 
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a collection is opened in a browser, not drawn."""
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``Browse``: every object the collection holds, handed to the browser."""
+        if b is not None:
+            for obj in list(self):
+                b.Add(obj)
+
     def __init__(self, *args: Any) -> None:
         super().__init__()
         self._items: list[Any] = []

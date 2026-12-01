@@ -184,9 +184,18 @@ def _list_from(cls: Any) -> Any:
     return made
 
 
+def _geometry_from(members: Any) -> Any:
+    """A ``TGeoManager`` record, made into the geometry it describes, as ROOT reads one: by
+    the geometry part of the kit, loaded only when a file holds a geometry."""
+    from ..geom.rootfile import geometry_from_record
+
+    return geometry_from_record(members)
+
+
 def _register() -> None:
     from .collections import THashList, TList
 
+    register_members("TGeoManager", _geometry_from)
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

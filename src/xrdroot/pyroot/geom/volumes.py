@@ -16,7 +16,8 @@ from ...errors import UnsupportedFeatureError
 from ..core.objects import TAttFill, TAttLine, TNamed
 from .matrices import TGeoMatrix, gGeoIdentity
 
-__all__ = ["TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix"]
+__all__ = ["TGeoVolume", "TGeoVolumeAssembly", "TGeoVolumeMulti", "TGeoNode", "TGeoNodeMatrix",
+           "TGeoNodeOffset"]  # fmt: skip
 
 
 def _manager() -> Any:
@@ -71,8 +72,34 @@ class TGeoNode(TNamed):
     def Draw(self, option: str = "") -> None:
         self._volume.Draw(option)
 
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a node opens to its daughters, when it has any."""
+        return self.GetNdaughters() > 0
+
+    def Browse(self, b: Any = None) -> None:
+        """``TGeoNode::Browse``: each daughter node, with a checkbox saying whether it is shown."""
+        if b is None:
+            return
+        for index in range(self.GetNdaughters()):
+            daughter = self.GetDaughter(index)
+            b.Add(daughter, daughter.GetName(), int(daughter.IsVisible()))
+
 
 TGeoNodeMatrix = TGeoNode
+
+
+def _described(volume: Any) -> str:
+    """The title ROOT gives a daughter it browses: an assembly's count, or a volume's shape
+    and how many daughters it has."""
+    if volume.IsAssembly():
+        return f"Assembly with {volume.GetNdaughters()} daughter(s)"
+    shape = volume.GetShape()
+    kind = shape.ClassName() if shape is not None else "no"
+    finder = volume.GetFinder()
+    if finder is not None:
+        slices = finder.ClassName().replace("TGeoPattern", "")
+        return f"Volume having {kind} shape divided in {volume.GetNdaughters()} {slices} slices"
+    return f"Volume with {kind} shape having {volume.GetNdaughters()} daughter(s)"
 
 
 class TGeoVolume(TNamed, TAttLine, TAttFill):
@@ -84,6 +111,7 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         self._nodes: list[TGeoNode] = []
         self._visible, self._daughters_visible = True, True
         self._transparency = 0
+        self._finder: Any = None
         _manager().AddVolume(self)
 
     # -- what it is ---------------------------------------------------------------
@@ -133,9 +161,39 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         index = int(which)
         return self._nodes[index] if 0 <= index < len(self._nodes) else None
 
+    def GetIconName(self) -> str:
+        """``GetIconName``: the shape's name, which picks the shape's icon - its class for a
+        shape left unnamed, as a shape read here is."""
+        shape = self._shape
+        if shape is None:
+            return ""
+        return str(shape.GetName()) or shape.ClassName()
+
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a volume always opens - to its daughters, which it may have none of."""
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``TGeoVolume::Browse``: each daughter's volume, with a checkbox for whether it is
+        shown, and a title saying what it is - as ROOT titles a daughter that has one."""
+        if b is None:
+            return
+        for node in self._nodes:
+            daughter = node.GetVolume()
+            if daughter.GetTitle():
+                daughter.SetTitle(_described(daughter))
+            b.Add(daughter, daughter.GetName(), int(daughter.IsVisible()))
+
     def GetNtotal(self) -> int:
         """Every node below this volume, counting itself, as ``CountNodes`` does."""
         return 1 + sum(int(node.GetVolume().GetNtotal()) for node in self._nodes)
+
+    def GetFinder(self) -> Any:
+        """``GetFinder``: the pattern this volume is divided by, or ``None`` if it is not."""
+        return self._finder
+
+    def SetFinder(self, finder: Any) -> None:
+        self._finder = finder
 
     def Divide(self, *args: Any) -> Any:
         raise UnsupportedFeatureError(
@@ -216,3 +274,12 @@ class TGeoVolumeAssembly(TGeoVolume):
 
     def IsAssembly(self) -> bool:
         return True
+
+
+class TGeoNodeOffset(TGeoNode):
+    """``TGeoNodeOffset``: one slice of a divided volume, placed by its pattern and index."""
+
+
+class TGeoVolumeMulti(TGeoVolume):
+    """``TGeoVolumeMulti``: the volumes a division makes, as one - ROOT's bookkeeping for a
+    division whose slices differ; a file's is read as the volume it stands for."""

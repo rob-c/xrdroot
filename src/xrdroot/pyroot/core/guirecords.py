@@ -15,7 +15,7 @@ from typing import Any
 
 #: The ROOT names this module records, in the order the coverage report lists them.
 NAMES = (
-"FontAttributes_t", "FontMetrics_t", "TBrowserPlugin", "TDNDData", "TEve3DProjection",
+"FontAttributes_t", "FontMetrics_t", "TDNDData", "TEve3DProjection",
 "TEveArrow", "TEveArrowEditor", "TEveArrowGL", "TEveBox", "TEveBoxGL", "TEveBoxProjected",
 "TEveBoxProjectedGL", "TEveBoxSet", "TEveBoxSetGL", "TEveBrowser", "TEveCalo2D", "TEveCalo2DGL",
 "TEveCalo3D", "TEveCalo3DEditor", "TEveCalo3DGL", "TEveCaloData", "TEveCaloDataHist",

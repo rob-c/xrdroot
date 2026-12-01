@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["TFitPanel", "TRootBrowser", "TRootCanvas"]
+__all__ = ["TFitPanel", "TRootCanvas"]
 
 
 class _Recorded:
@@ -83,25 +83,6 @@ class TRootCanvas(_Recorded):
             return False
         save(*arguments)
         return True
-
-
-class TRootBrowser(_Recorded):
-    """``TRootBrowser``: ROOT's object browser, recorded."""
-
-    TITLE = "Browser"
-
-    def __init__(self, browser: Any = None, name: Any = "TBrowser", *arguments: Any,
-                 title: Any = None) -> None:  # fmt: skip
-        super().__init__(browser, *arguments, title=title or name)
-        self._browser = browser
-
-    def GetBrowser(self) -> Any:
-        """``GetBrowser``: the ``TBrowser`` this window shows."""
-        return self._browser
-
-    def Open(self, *arguments: Any) -> None:
-        """``Open``: the browser's own open, recorded."""
-        self.calls.append("Open")
 
 
 class TFitPanel(_Recorded):

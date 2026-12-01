@@ -75,6 +75,17 @@ def _saved_colours(scene: Scene, obj: Any) -> dict[str, Any]:
     return style
 
 
+def _pad_default(obj: Any, option: str) -> str:
+    """ROOT's pad paints a 2-D histogram given no option as ``COL``, with no colour scale:
+    ``THistPainter``'s default since 6.30. The plots of :mod:`xrdroot.plot` add the scale
+    to say what the colours mean; a pad is drawn as ROOT draws it."""
+    if not str(getattr(obj, "classname", "")).startswith("TH2"):
+        return option
+    if option.strip().upper() == "SAME":
+        return "COL SAME"
+    return option if option.strip() else "COL"
+
+
 def _pictured(scene: Scene, obj: Any, option: str) -> Picture | None:
     """The picture of ``obj`` drawn with ``option``, or as it would be without it.
 
@@ -83,6 +94,7 @@ def _pictured(scene: Scene, obj: Any, option: str) -> Picture | None:
     all is left out, and said.
     """
     style = _saved_colours(scene, obj)
+    option = _pad_default(obj, option)
     try:
         return picture(obj, option, style)
     except ValueError as why:
@@ -198,7 +210,12 @@ def _palette(scene: Scene, mesh: Any, h: Any) -> None:
 
 
 def _stats(scene: Scene, obj: Any, option: str) -> None:
-    """The stats box saved with ``obj``, or ``gStyle``'s for a histogram saved with none."""
+    """The stats box saved with ``obj``, or ``gStyle``'s for a histogram saved with none.
+
+    The frame and its axes are kept below it first, as ``THistPainter`` paints them
+    before the box.
+    """
+    scene.keep_frame(obj)
     saved = [one for one in obj.functions if getattr(one, "classname", "") == "TPaveStats"]
     for box in saved:
         stats_box(scene, box, "")
@@ -346,5 +363,6 @@ def paint_data(scene: Scene, obj: Any, option: str) -> bool:
     for kind, paint in DATA:
         if isinstance(obj, kind):
             paint(scene, obj, option)
+            scene.keep_frame(obj)  # a stack or a multigraph: the axes just above its data
             return True
     return False

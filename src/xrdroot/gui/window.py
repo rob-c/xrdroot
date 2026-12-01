@@ -22,6 +22,7 @@ the provider table.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from ..canvas import render
@@ -38,13 +39,23 @@ INSTALL = "pip install xrdroot[gui]"
 OPTIONS = {"stat": ("SetOptStat", 1111), "title": ("SetOptTitle", 1)}
 
 
+#: Chromium's flags for drawing without a screen: WebGL through ANGLE on SwiftShader, its
+#: software renderer. Off a screen the GPU's context is lost after the first picture or two;
+#: this draws every time. On a screen the GPU is left to do it, and flags a user set win.
+OFFSCREEN_FLAGS = ("--use-gl=angle --use-angle=swiftshader-webgl --enable-unsafe-swiftshader "
+                   "--ignore-gpu-blocklist")  # fmt: skip
+
+
 def web_engine() -> Any:
     """``QtWebEngineWidgets`` from PySide6, or ``None`` where this install lacks it.
 
     The binding ships the web engine as a separate piece on some platforms, so the
     interactive rendering asks rather than assumes, and says what is missing when it
-    is asked for by name.
+    is asked for by name. Chromium reads its flags once, when the engine starts, so
+    off a screen they are set here, before it can.
     """
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", OFFSCREEN_FLAGS)
     try:
         from PySide6 import QtWebEngineWidgets
     except ImportError:

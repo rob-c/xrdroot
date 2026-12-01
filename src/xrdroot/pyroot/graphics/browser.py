@@ -47,25 +47,31 @@ class TBrowser(TObjectBase):
     """``TBrowser``: browse what is there, and draw what a click would draw.
 
     The constructor takes its arguments in any of the forms the C++ overloads
-    do: nothing; a name; a name and a title; an object to add at once; a name,
-    an object and a title.
+    do: nothing; a name; a name and a title; a size, or a place and a size; an
+    object to add at once; a name, an object and a title. Outside batch mode a
+    ``TRootBrowser`` window opens on ``gROOT`` - or on the object given - and
+    every method answers through it, as ROOT's ``fImp`` does.
     """
 
     classname = "TBrowser"
 
+    #: ``TBrowser::EStatusBits``: no hidden files and directories shown.
+    kNoHidden = 1 << 9
+
     def __init__(self, *args: Any) -> None:
-        # The warning is ROOT's own batch behaviour, printed however functional the
-        # rest is, and ``roottest``'s ``execBrowseNonAccessibleType.ref`` pins it.
-        Warning("TBrowser::TBrowser", "The ROOT browser cannot run in batch mode")
-        self._name, self._title, opened = "Browser", "BROWSE", None
+        self._name, self._title = "Browser", "ROOT Object Browser"
+        opened, numbers = None, []
         for given in args:
             if isinstance(given, str):
                 if self._name == "Browser":
                     self._name = given
                 else:
                     self._title = given
+            elif isinstance(given, (int, float)) and not isinstance(given, bool):
+                numbers.append(int(given))
             elif given is not None:
                 opened = given
+        self._window: Any = None
         self._items: list[tuple[Any, str]] = []
         self._boxes: dict[int, int] = {}
         self._selected: Any = None
@@ -73,10 +79,63 @@ class TBrowser(TObjectBase):
         self._status = ""
         self._refresh = True
         self._embedding = False
-        self._imp = _BrowserImp()
+        self._imp: Any = _BrowserImp()
         self._pad: Any = None
-        if opened is not None:
-            self.Add(opened)
+        if not self.InitGraphics():
+            if opened is not None:
+                self.Add(opened)
+            return
+        from .rootbrowser import TRootBrowser
+
+        size = numbers if len(numbers) in (2, 4) else [800, 500]
+        self._window = TRootBrowser(self, self._title, *size)
+        self.Create(opened)
+
+    def InitGraphics(self) -> bool:
+        """``InitGraphics``: whether a window can open - else ROOT's batch warning.
+
+        The warning is ROOT's own batch behaviour, printed however functional the
+        rest is, and ``roottest``'s ``execBrowseNonAccessibleType.ref`` pins it.
+        """
+        from .rootbrowser import _live
+
+        if _live():
+            return True
+        Warning("TBrowser::TBrowser", "The ROOT browser cannot run in batch mode")
+        return False
+
+    def Create(self, obj: Any = None) -> None:
+        """``Create``: the browser listed in ``gROOT``'s browsers, and its first look taken -
+        at ``obj``, added at the top, or at ``gROOT``'s browsables and the file system."""
+        from ..core.troot import gROOT
+
+        self._refresh = False
+        gROOT.GetListOfBrowsers().Add(self)
+        if obj is not None:
+            self.Add(obj)
+            self._window.BrowseObj(obj)
+        else:
+            self._window.BrowseObj(gROOT)
+
+    def Destructor(self) -> None:
+        """``Destructor``: the window's tabs closed, and the browser taken off ``gROOT``'s list."""
+        from ..core.troot import gROOT
+
+        if self._window is not None:
+            self._window.CloseWindow()
+        gROOT.GetListOfBrowsers().Remove(self)
+
+    def Draw(self, option: str = "") -> None:
+        """``Draw``: the window shown again - or opened on ``gROOT`` when it was closed."""
+        del option
+        if self._window is not None:
+            self._window.Show()
+        elif self.InitGraphics():
+            from ..core.troot import gROOT
+            from .rootbrowser import TRootBrowser
+
+            self._window = TRootBrowser(self, "ROOT Object Browser", 800, 500)
+            self._window.BrowseObj(gROOT)
 
     # -- the model ------------------------------------------------------------------
 
@@ -87,7 +146,8 @@ class TBrowser(TObjectBase):
         first, then ``gROOT``'s canvases, files and functions, then the
         directory in memory with its keys.
         """
-        from ...pyroot import gDirectory, gROOT
+        from ..core.directories import gDirectory
+        from ..core.troot import gROOT
 
         found: list[tuple[str, str, Any]] = []
         for entry, given in self._items:
@@ -131,6 +191,10 @@ class TBrowser(TObjectBase):
         A name replaces the object's own in the panel; ``check`` at or above
         zero puts a checkbox on the entry, set to it.
         """
+        if self._window is not None:
+            if obj is not None:
+                self._window.Add(obj, str(name) if name else None, int(check))
+            return
         self._items.append((obj, str(name) if name else ""))
         if check >= 0:
             self._boxes[id(obj)] = int(bool(check))
@@ -138,14 +202,30 @@ class TBrowser(TObjectBase):
     def AddCheckBox(self, obj: Any, checked: bool = False) -> None:
         """``AddCheckBox(obj, checked)``: a checkbox on an entry."""
         self._boxes[id(obj)] = int(bool(checked))
+        self._tick(obj, checked)
 
     def RemoveCheckBox(self, obj: Any) -> None:
         """``RemoveCheckBox(obj)``: the checkbox off an entry."""
         self._boxes.pop(id(obj), None)
+        for item in self._items_of(obj):
+            item._tree.RemoveCheckBox(item)
 
     def CheckObjectItem(self, obj: Any, check: bool = False) -> None:
         """``CheckObjectItem(obj, check)``: the checkbox set to ``check``."""
         self._boxes[id(obj)] = int(bool(check))
+        self._tick(obj, check)
+
+    def _tick(self, obj: Any, check: bool) -> None:
+        for item in self._items_of(obj):
+            item._tree.CheckItem(item, bool(check))
+
+    def _items_of(self, obj: Any) -> list[Any]:
+        """The window's entries standing for ``obj``, wherever they are in its tree."""
+        tree = getattr(self._window.GetActBrowser(), "fListTree", None) if self._window else None
+        if tree is None:
+            return []
+        item = tree.FindItemByObj(tree.GetFirstItem(), obj)
+        return [] if item is None else [item]
 
     def Browse(self, obj: Any, oneLevel: bool = False) -> None:  # type: ignore[override]
         """``Browse(obj, oneLevel)``: look at one thing, as a double-click does.
@@ -155,12 +235,18 @@ class TBrowser(TObjectBase):
         given its default action, which for something drawable is to draw it.
         """
         del oneLevel  # one level or many, a batch run shows the same tree
+        if self._window is not None:
+            self.BrowseObject(obj)
+            return
         self._selected = obj
         if _class_of(obj) and not _is_folder(obj):
             self.ExecuteDefaultAction(obj)
 
     def BrowseObject(self, obj: Any) -> None:
         """``BrowseObject(obj)``: the ``TObject::Browse`` entry point, the same look."""
+        if self._window is not None:
+            self._window.BrowseObj(obj)
+            return
         self.Browse(obj)
 
     def ExecuteDefaultAction(self, obj: Any) -> None:
@@ -171,6 +257,9 @@ class TBrowser(TObjectBase):
         the renderers embed as a canvas. Something without one is shown in the
         status line: looked at, and nothing more claimed.
         """
+        if self._window is not None:
+            self._window.ExecuteDefaultAction(obj)
+            return
         drawing = getattr(obj, "Draw", None)
         if drawing is None:
             self.SetStatusText(f"{_name_of(obj)} ({_class_of(obj)})")
@@ -185,13 +274,15 @@ class TBrowser(TObjectBase):
     # -- the window, as far as a batch run has one -----------------------------------
 
     def Show(self) -> str:
-        """``Show``: the window rendered, offscreen, as the page a browser opens.
+        """``Show``: the window shown - or, with none open, rendered as the page a browser opens.
 
-        The window is a tree of what there is to browse and, when something has
-        been drawn, the pad it was drawn onto. The HTML is the window a batch
-        run can actually open; a PNG needs the Qt backend, and is written when
-        the path asks for it.
+        In batch mode the window is a tree of what there is to browse and, when
+        something has been drawn, the pad it was drawn onto, written as HTML; its
+        path is returned. With a window, it is mapped and raised, and ``""`` returned.
         """
+        if self._window is not None:
+            self._window.Show()
+            return ""
         self._imp.Show()
         from ...gui import html
 
@@ -212,11 +303,22 @@ class TBrowser(TObjectBase):
 
     def Iconify(self) -> None:
         """``Iconify``: the window to its icon, which a batch run keeps as a state."""
-        self._imp.Iconify()
+        self.GetBrowserImp().Iconify()
 
     def Refresh(self) -> None:
-        """``Refresh``: the model read again, which the next ``Show`` reflects."""
+        """``Refresh``: the tree read again - the window's, or the model the next ``Show`` shows."""
+        if self._window is not None:
+            self._refresh = True
+            self._window.Refresh()
+            self._refresh = False
+            return
         self._entries()
+
+    def RecursiveRemove(self, obj: Any) -> None:
+        """``RecursiveRemove``: every entry for ``obj`` taken out of the window's tree."""
+        if self._window is not None and obj is not None:
+            self._window.RecursiveRemove(obj)
+            self._refresh = True
 
     def IsWeb(self) -> bool:
         """``IsWeb``: whether this is a web browser, which a batch run's never is."""
@@ -231,16 +333,21 @@ class TBrowser(TObjectBase):
 
     def SetStatusText(self, text: Any, col: int = 0) -> None:
         """``SetStatusText(text, col)``: the line under the panel, its column as given."""
-        del col  # one line, one column: the whole status bar a batch run needs
         self._status = str(text)
+        if self._window is not None:
+            self._window.SetStatusText(text, col)
 
     def GetDrawOption(self) -> str:
-        """``GetDrawOption``: what browsed drawings draw with."""
+        """``GetDrawOption``: what browsed drawings draw with - the window's *Draw Option*."""
+        if self._window is not None:
+            return str(self._window.GetDrawOption())
         return self._draw_option
 
-    def SetDrawOption(self, option: str) -> None:
+    def SetDrawOption(self, option: str = "") -> None:
         """``SetDrawOption(option)``: what browsed drawings draw with - ``same``, a style."""
         self._draw_option = str(option)
+        if self._window is not None:
+            self._window.SetDrawOption(option)
 
     def GetSelected(self) -> Any:
         """``GetSelected``: the last thing looked at."""
@@ -249,34 +356,44 @@ class TBrowser(TObjectBase):
     def SetSelected(self, obj: Any) -> None:
         self._selected = obj
 
-    def GetContextMenu(self) -> None:
-        """``GetContextMenu``: the right-click menu, which a batch run has none of."""
-        return None
+    def GetContextMenu(self) -> Any:
+        """``GetContextMenu``: the window's right-click menu; a batch run has none."""
+        return getattr(self._window, "context_menu", None)
 
-    def GetBrowserImp(self) -> _BrowserImp:
-        """``GetBrowserImp``: the window's stand-in."""
-        return self._imp
+    def GetBrowserImp(self) -> Any:
+        """``GetBrowserImp``: the window - its ``TRootBrowser`` - or the batch stand-in."""
+        return self._window if self._window is not None else self._imp
 
     def SetBrowserImp(self, imp: Any) -> None:
-        """``SetBrowserImp``: the window's stand-in, as the C++ hands one in."""
+        """``SetBrowserImp``: the window's implementation, as the C++ hands one in - ``None``
+        when the window has gone, as ``TRootBrowser::ReallyDelete`` says."""
+        from .rootbrowser import TRootBrowser
+
+        if imp is None or isinstance(imp, TRootBrowser):
+            self._window = imp
         self._imp = imp
 
-    def ExecPlugin(self, name: Any = "macro.C", *rest: Any) -> Any:
-        """``ExecPlugin(name)``: run a macro, as the browser's plugin slot does."""
-        del rest
-        from ...pyroot import gROOT
+    def ExecPlugin(self, name: Any = "macro.C", fname: Any = None, cmd: Any = None,
+                   pos: int = 1, subpos: int = -1) -> Any:  # fmt: skip
+        """``ExecPlugin(name, fname, cmd, pos, subpos)``: a plugin started in a tab of the
+        window; in a batch run, the macro named run, as the plugin slot would run it."""
+        if self._window is not None:
+            return self._window.ExecPlugin(name, fname, cmd, pos, subpos)
+        from ..core.troot import gROOT
 
-        return gROOT.Macro(str(name))
+        return gROOT.Macro(str(fname or name))
 
-    def StartEmbedding(self, where: Any = -1, how: Any = 0) -> None:
-        """``StartEmbedding``: canvases drawn next are embedded as the browser's pane."""
-        del where, how  # where and how the C++ places the pane, which a batch run keeps
+    def StartEmbedding(self, pos: Any = 1, subpos: Any = -1) -> None:
+        """``StartEmbedding(pos, subpos)``: a canvas made next is embedded in that tab."""
         self._embedding = True
+        if self._window is not None:
+            self._window.StartEmbedding(int(pos), int(subpos))
 
     def StopEmbedding(self, name: Any = "") -> None:
         """``StopEmbedding``: the pane is whatever was embedded, named as given."""
-        del name  # the embedded pane's tab name, which no window here carries
         self._embedding = False
+        if self._window is not None:
+            self._window.StopEmbedding(name)
 
     # -- naming -----------------------------------------------------------------------
 
@@ -324,7 +441,7 @@ def _is_folder(entry: Any) -> bool:
 
 def _canvas_of() -> Any:
     """The browser's own pad, made by the graphics' canvas maker as ``c1`` is."""
-    from ...pyroot import gROOT
+    from ..core.troot import gROOT
 
     return gROOT.MakeDefCanvas()
 

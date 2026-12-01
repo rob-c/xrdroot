@@ -18,6 +18,7 @@ theirs, are in :mod:`.legacy`.
 from __future__ import annotations
 
 from . import legacyread  # noqa: F401 - a TGeometry read from a file is made again
+from .colorscheme import EGeoColorSet, TGeoColorScheme
 from .iterators import TGeoIterator, TGeoIteratorPlugin
 from .manager import TGeoManager, TVirtualGeoPainter, gGeoManager
 from .materials import TGeoElement, TGeoMaterial, TGeoMedium, TGeoMixture
@@ -31,7 +32,7 @@ from .matrices import (
     TGeoTranslation,
     gGeoIdentity,
 )
-from .patterns import TGeoPatternFinder
+from .patterns import PATTERNS, TGeoPatternFinder
 from .polyshapes import TGeoCompositeShape, TGeoPcon, TGeoPgon, TGeoTessellated, TGeoXtru
 from .shapes import (
     TGeoArb8,
@@ -53,7 +54,14 @@ from .shapes import (
     TGeoTube,
     TGeoTubeSeg,
 )  # fmt: skip
-from .volumes import TGeoNode, TGeoNodeMatrix, TGeoVolume, TGeoVolumeAssembly
+from .volumes import (
+    TGeoNode,
+    TGeoNodeMatrix,
+    TGeoNodeOffset,
+    TGeoVolume,
+    TGeoVolumeAssembly,
+    TGeoVolumeMulti,
+)
 
 __all__ = [
     "TGeoManager", "gGeoManager", "TVirtualGeoPainter", "TGeoIterator", "TGeoIteratorPlugin",
@@ -65,4 +73,7 @@ __all__ = [
     "TGeoTorus", "TGeoEltu", "TGeoParaboloid", "TGeoHype", "TGeoPcon", "TGeoPgon", "TGeoXtru",
     "TGeoTessellated", "TGeoCompositeShape",
     "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix", "TGeoPatternFinder",
+    "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
+
+globals().update(PATTERNS)

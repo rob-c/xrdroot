@@ -1375,6 +1375,16 @@ class TClass(TNamed):
         cls = self._class()
         return isinstance(cls, type) and issubclass(cls, TObject)
 
+    def Browse(self, obj: Any = None, b: Any = None) -> None:
+        """``TClass::Browse(obj, b)``: an object of this class browsed into ``b``.
+
+        A ``TObject`` browses itself, as its own ``Browse`` does - a histogram is drawn,
+        a list hands over what it holds. Anything else is shown member by member by
+        ROOT's inspector, which a browser with no window to show it in leaves out.
+        """
+        if obj is not None and self.IsTObject():
+            obj.Browse(b)
+
     def Property(self) -> int:
         return K_IS_TOBJECT if self.IsTObject() else 0
 

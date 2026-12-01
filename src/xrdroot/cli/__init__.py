@@ -75,6 +75,7 @@ COMMANDS = [
     "run",
     "root",
     "build",
+    "browse",
 ]
 
 #: Other names a subcommand answers to, and the subcommand each names: ``xrdroot cint``.

@@ -12,6 +12,8 @@ depends on the pad they are drawn in.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from . import styles
@@ -24,6 +26,9 @@ __all__ = ["Scene"]
 TEXT_SIZE = 0.05
 #: Where the drawing classes start stacking, above the data, and how far apart.
 LAYERS, LAYER_STEP = 3.0, 0.001
+#: The heights kept for the frame's outline and its axes, just above the data that owns
+#: them: more than the ticks, labels and titles of three axes ever take.
+FRAME_LAYERS = 2000
 
 
 class Scene:
@@ -47,6 +52,7 @@ class Scene:
         "solid",
         "view3d",
         "shading",
+        "frame_depth",
     )
 
     def __init__(
@@ -94,6 +100,34 @@ class Scene:
         #: The fill colour of the data being painted, for its areas to be shaded by when it
         #: is a gradient; a picture's layers carry the colour resolved, not its index.
         self.shading: Any = None
+        #: Where the frame's outline and axes are drawn: the heights kept for them just
+        #: above the owner's data, or ``None`` until the owner has been painted.
+        self.frame_depth: int | None = None
+
+    def keep_frame(self, obj: Any) -> None:
+        """Keep the heights the frame and its axes are drawn at, once ``obj`` - the pad's
+        owner - has painted its data.
+
+        ``THistPainter`` paints the frame and the axes as part of the histogram, before
+        the stats box and the title it hangs on it, and the pad paints whatever comes
+        after - a legend, a text - over all of them. The axes are drawn last here, once
+        the pad's range is settled, so they are given heights from just after the data,
+        below everything painted later, as ROOT's would be.
+        """
+        if self.frame_depth is None and self.owner is not None and self.owner[0] is obj:
+            self.frame_depth = self.depth
+            self.depth += FRAME_LAYERS
+
+    @contextmanager
+    def in_frame(self) -> Iterator[None]:
+        """Draw at the heights kept for the frame, and carry on above everything after."""
+        later = self.depth
+        if self.frame_depth is not None:
+            self.depth = self.frame_depth
+        try:
+            yield
+        finally:
+            self.depth = max(later, self.depth)
 
     def layer(self) -> float:
         """The next height to draw at, over everything drawn in the pad before.

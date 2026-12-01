@@ -91,6 +91,23 @@ def save(pad: Any, filename: str, option: str = "") -> None:
     _announce(f"{kind} file {name} has been created")
 
 
+def png_bytes(pad: Any) -> bytes:
+    """``pad`` drawn as ``SaveAs`` draws a PNG of it, as bytes, and nothing announced.
+
+    A window repaints its pad every time the pad changes, and ROOT's window says
+    nothing when it does; only a file written is reported.
+    """
+    from matplotlib import rc_context
+
+    from ...canvas.styles import DRAWING
+
+    with rc_context(DRAWING):
+        figure = _figure(pad)
+        written = io.BytesIO()
+        figure.savefig(written, format="png", dpi=figure.dpi)
+    return written.getvalue()
+
+
 def _gif(figure: Any, name: str) -> None:
     """``figure`` as a GIF: drawn as a PNG, and written by Pillow, as matplotlib 3.11 writes one."""
     from PIL import Image

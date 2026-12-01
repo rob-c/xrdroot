@@ -47,6 +47,7 @@ FAMILIES = (
     "structs",
     "guirecords",
     "plumbing",
+    "folders",
     "systemsession",
     "tpython",
     "metautils",

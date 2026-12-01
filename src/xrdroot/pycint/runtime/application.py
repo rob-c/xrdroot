@@ -68,7 +68,11 @@ class TApplication:
         """``SetReturnFromRun``: whether ``Run`` returns; there is no event loop to leave."""
 
     def Run(self, retrn: bool = False) -> None:
-        """``Run``: the event loop, which a batch program has nothing to wait in."""
+        """``Run``: the event loop, serving the open windows - a browser - until the last is
+        closed; a batch program has none, and returns at once."""
+        from ...gui.browser.qt import run
+
+        run()
 
     def ProcessLine(self, line: Any, sync: bool = False, error: Any = None) -> Any:
         from .root import ROOT

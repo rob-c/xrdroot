@@ -15,6 +15,7 @@ from typing import Any
 from ...graph import Graph
 from ...stacks import MultiGraph
 from ..core import set_draw_hook
+from ..core.hooks import set_pad_update
 from .canvas import default_canvas
 from .pads import TPad, current
 from .snapshot import data_of, is_data
@@ -45,5 +46,13 @@ def draw(obj: Any, option: str = "") -> None:
 
 
 def install() -> None:
-    """Make :func:`draw` what ``TObject::Draw`` does."""
+    """Make :func:`draw` what ``TObject::Draw`` does, and the current pad what updates."""
     set_draw_hook(draw)
+    set_pad_update(_update_current)
+
+
+def _update_current() -> None:
+    """``gPad->Update()``: the current pad's drawing worked out, when there is a pad."""
+    pad = current()
+    if pad is not None:
+        pad.Update()

@@ -39,6 +39,10 @@ class TNtuple(TTree):
     def GetNvar(self) -> int:
         return len(self._layout())
 
+    def Browse(self, b: Any = None) -> None:
+        """``TNtuple::Browse``: the variables - the leaves - handed to the browser."""
+        self.GetListOfLeaves().Browse(b)
+
     def Fill(self, *values: Any) -> int:
         """One entry: a value for every variable, in order, or one sequence of them."""
         self._writable("Fill")

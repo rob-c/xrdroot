@@ -106,6 +106,17 @@ class TDirectory(TNamed):
 
     # -- what it holds ----------------------------------------------------------
 
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a directory is opened in a browser."""
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``Browse``: the directory made current, and what it holds in memory handed over."""
+        if b is not None:
+            self.cd()
+            for obj in list(self.GetList()):
+                b.Add(obj, obj.GetName())
+
     def GetList(self) -> TList:
         """``GetList``: the objects in memory in this directory."""
         return self._list

@@ -45,7 +45,9 @@ class TCanvas(TPad):
 
     classname = "TCanvas"
 
-    def __init__(self, name: str = "c1", title: str = "", *size: Any) -> None:
+    def __init__(self, name: str | None = None, title: str = "", *size: Any) -> None:
+        if name is None:  # ``new TCanvas()``: named as gROOT names its default canvas
+            name = default_name()
         if not isinstance(title, str):
             title, size = str(name), (title, *size)
         super().__init__(str(name), str(title) or str(name), 0.0, 0.0, 1.0, 1.0)
@@ -167,17 +169,28 @@ class TCanvas(TPad):
         return f"<TCanvas {self.GetName()!r} {self.GetWw()}x{self.GetWh()}>"
 
 
+def default_name() -> str:
+    """The name a default canvas gets: ``gROOT->GetDefCanvasName()`` - ``c1``, or
+    ``Canvas_1`` once a browser is open - or that name with ``_n2`` and on after it
+    when a canvas has it already."""
+    from ..core.troot import gROOT
+
+    names = {c.GetName() for c in CANVASES}
+    base = gROOT.GetDefCanvasName()
+    name, number = base, 1
+    while name in names:
+        number += 1
+        name = f"{base}_n{number}"
+    return name
+
+
 def default_canvas() -> TCanvas:
     """``gROOT->MakeDefCanvas()``: ``c1``, or ``c1_n2`` and on when there is one already.
 
     ROOT says so on standard error, with two spaces after the colon, and a
     macro's output that is compared with ROOT's reference has the line in it.
     """
-    names = {c.GetName() for c in CANVASES}
-    name, number = "c1", 1
-    while name in names:
-        number += 1
-        name = f"c1_n{number}"
+    name = default_name()
     made = TCanvas(name, name, gStyle.GetCanvasDefX(), gStyle.GetCanvasDefY(),
                    gStyle.GetCanvasDefW(), gStyle.GetCanvasDefH())  # fmt: skip
     from ..core.messages import message

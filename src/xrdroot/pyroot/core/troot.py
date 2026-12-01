@@ -452,10 +452,12 @@ class TROOT(TDirectory):
             for key in (
                 "Files", "Canvases", "Functions", "Styles", "Specials", "Globals",
                 "Browsers", "Geometries", "Colors", "Types", "Cleanups", "Tasks",
-                "ClosedObjects", "DataSets", "MappedFiles", "Sockets",
+                "ClosedObjects", "DataSets", "MappedFiles", "Sockets", "Classes",
+                "MessageHandlers", "StreamerInfo", "SecContexts",
             )
         }  # fmt: skip
         self._macro_path = "."
+        self._def_canvas = "c1"
 
     # -- the lists -------------------------------------------------------------------
 
@@ -557,6 +559,46 @@ class TROOT(TDirectory):
 
     def GetListOfTasks(self) -> TList:
         return self._listed("Tasks")
+
+    def GetListOfClasses(self) -> TList:
+        return self._listed("Classes")
+
+    def GetListOfMessageHandlers(self) -> TList:
+        return self._listed("MessageHandlers")
+
+    def GetListOfStreamerInfo(self) -> TList:
+        return self._listed("StreamerInfo")
+
+    def GetListOfSecContexts(self) -> TList:
+        return self._listed("SecContexts")
+
+    # -- what a browser opens --------------------------------------------------------------
+
+    def GetRootFolder(self) -> Any:
+        """``GetRootFolder``: ``//root``, a folder over each list the session keeps."""
+        from .rootfolder import root_folder
+
+        return root_folder(self)
+
+    def GetListOfBrowsables(self) -> TList:
+        """``GetListOfBrowsables``: what a new browser shows first."""
+        from .rootfolder import browsables
+
+        return browsables(self)
+
+    def Browse(self, b: Any = None) -> None:
+        """``TROOT::Browse``: the browsables handed to the browser, each under its name."""
+        from .rootfolder import browse
+
+        browse(self, b)
+
+    def GetDefCanvasName(self) -> str:
+        """``GetDefCanvasName``: the name ``MakeDefCanvas`` gives the canvas it makes."""
+        return self._def_canvas
+
+    def SetDefCanvasName(self, name: Any = "c1") -> None:
+        """``SetDefCanvasName``: a browser sets ``Canvas_1``, which its first canvas is called."""
+        self._def_canvas = str(name)
 
     def FindObject(self, name: Any) -> Any:
         """``FindObject``: the open files, the functions, canvases, styles, what each geometry

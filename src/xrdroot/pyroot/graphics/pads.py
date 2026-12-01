@@ -347,6 +347,16 @@ class TPad(Drawn):
 
         prepare(self)
         self.Modified(False)
+        viewer = getattr(self, "_viewer3d", None)
+        if viewer is not None:
+            viewer.PadPaint(self)
+
+    def GetViewer3D(self, type: str = "") -> Any:
+        """``GetViewer3D(type)``: ``"ogl"`` the OpenGL viewer of this pad - opened the first
+        time - and ``"pad"`` (or nothing) the pad's own drawing of its 3-D objects."""
+        from .glviewer import viewer_for_pad
+
+        return viewer_for_pad(self, type)
 
     def Paint(self, option: str = "") -> None:
         self.Update()

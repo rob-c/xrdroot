@@ -171,18 +171,31 @@ def palette_indices(number: int) -> list[int] | None:
     return list(LAID[number])
 
 
+def _eighths(fraction: float) -> float:
+    """A channel to the 255ths a screen of eight bits shows: ``Int_t(r * 255 + 0.5) / 255``."""
+    return int(min(max(fraction, 0.0), 1.0) * 255 + 0.5) / 255
+
+
 def _channel(value: Any) -> float:
     """A channel as a fraction, from a fraction or from an integer out of 255."""
     number = float(value)
     return number / 255 if isinstance(value, int) or number > 1 else number
 
 
+#: ``TColor::GetColor``'s tolerance on a screen of eight bits a colour: a colour within one
+#: 255th of another in each channel is that colour - ROOT's grey 18, 0.9, is ``#e6e6e6``.
+THRESHOLD = 1.0 / 255.0
+
+
+def _near(index: int, rgb: RGB) -> bool:
+    return all(abs(have - want) <= THRESHOLD for have, want in zip(rgb_of(index), rgb, strict=True))
+
+
 def _closest(rgb: RGB) -> int | None:
-    """The index of a colour already defined as ``rgb`` to 255ths, or ``None``."""
-    target = tuple(round(c * 255) for c in rgb)
+    """The first colour of the table within ``THRESHOLD`` of ``rgb``, or ``None``."""
     for index in sorted(set(COLORS) | set(MADE)):
         opaque = ALPHA.get(index, 1.0) == 1.0  # one made see-through is not this colour
-        if opaque and tuple(round(c * 255) for c in rgb_of(index)) == target:
+        if opaque and _near(index, rgb):
             return index
     return None
 
@@ -219,10 +232,9 @@ def _get_hex_color(text: str) -> int:
 
 
 def _closest_alpha(rgb: RGB, alpha: float) -> int | None:
-    """A colour made with this opacity and ``rgb`` to 255ths, or ``None``."""
-    target = tuple(round(c * 255) for c in rgb)
+    """A colour made with this opacity and within ``THRESHOLD`` of ``rgb``, or ``None``."""
     return next((index for index in sorted(MADE) if ALPHA.get(index) == alpha
-                 and tuple(round(c * 255) for c in rgb_of(index)) == target), None)  # fmt: skip
+                 and _near(index, rgb)), None)  # fmt: skip
 
 
 class TColor:
@@ -289,6 +301,8 @@ class TColor:
     @staticmethod
     def GetColor(*args: Any) -> int:
         """The index of a colour, by ``"#rrggbb"`` or red, green and blue, made if new."""
+        if len(args) in (3, 4):  # ROOT's takes the channels to the 255ths it searches with
+            args = (*(_eighths(_channel(c)) for c in args[:3]), *args[3:])
         return _get_color(*args)
 
     @staticmethod

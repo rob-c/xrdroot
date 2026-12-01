@@ -288,7 +288,14 @@ class TSystem(TNamed):
         return TString(done.stdout.rstrip("\n"))
 
     def ProcessEvents(self) -> bool:
-        """``ProcessEvents``: there are no windows, so no events, and nothing interrupted."""
+        """``ProcessEvents``: the open windows - a browser - repaint and answer the mouse.
+
+        It says whether the program was interrupted, which nothing here does; with no
+        window open there is nothing to serve, and Qt is not woken for it.
+        """
+        from ...gui.browser.qt import process_events
+
+        process_events()
         return False
 
     def Sleep(self, milliseconds: Any) -> None:
