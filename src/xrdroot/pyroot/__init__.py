@@ -131,6 +131,24 @@ def _gather_later() -> None:
 #: The names a script's first touch of the interpreter brings in: ROOT initialises its C++ side
 #: then, and cppyy with it, which is why ``import ROOT`` alone does not.
 _LAZY = {"gInterpreter"}
+
+
+def _session_class(name: str) -> _typing.Any:
+    """``ROOT.TRint`` and ``ROOT.TApplication``: the one class the host runs a session in.
+
+    Both names are the host's ``TApplication``, reached through the
+    ``interpreter.application_class`` provider - the only road up from this namespace -
+    and read the first time a program asks for them, as ``gInterpreter`` is: the
+    namespace's gather must not touch the provider, because it runs while the modules
+    are still importing and the component-isolation child blocks the interpreter's
+    import there. Bound into the namespace once read, as ROOT initialises it once.
+    """
+
+    from .. import plugins
+
+    offered = plugins.require("interpreter.application_class")
+    globals()[name] = offered
+    return offered
 globals().pop("gInterpreter", None)
 
 
@@ -160,6 +178,8 @@ def __getattr__(name: str) -> _typing.Any:
     ``ROOT.YK01`` - or else a name ROOT has and this namespace does not yet."""
     if name in _LAZY:
         return _interpreter()
+    if name in ("TRint", "TApplication"):
+        return _session_class(name)
     if name == "__all__":
         _gather_later()
         globals()["__all__"] = _EXPORTED  # asked for once, and an attribute from now on
