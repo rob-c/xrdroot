@@ -19,6 +19,7 @@ The C++ never runs here. ``src/pyminuit2/oracle`` and ROOT's own ``TMinuit`` are
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any
 
 from . import core
@@ -32,6 +33,53 @@ __version__ = "1.0.0"
 
 #: Minuit 1 itself, under the name this package gives the first generation.
 Minuit1 = TMinuit
+
+
+class _Named:
+    """``Minuit.values`` - or ``errors``, ``fixed``, ``limits``: each parameter's, read
+    and written by name as well as by position, as ``iminuit``'s are.
+
+    ``minuit.values["a"]`` is the value of the parameter called ``a``, and writing one
+    writes that parameter's - which a plain list of them cannot do, so a caller that
+    asks for a limit by name (``RooStats::LikelihoodInterval``, say) finds it.
+    """
+
+    def __init__(self, owner: Any, what: str) -> None:
+        self._owner, self._what = owner, what
+
+    def _row(self) -> list[Any]:
+        row: list[Any] = getattr(self._owner, "_" + self._what)
+        return row
+
+    def _place(self, key: Any) -> Any:
+        """Where ``key`` is in the row: the parameter's place for a name, itself for a place."""
+        if not isinstance(key, str):
+            return key
+        names = self._owner._names
+        if key not in names:
+            raise KeyError(f"{key!r} is not one of the parameters {list(names)}")
+        return names.index(key)
+
+    def __getitem__(self, key: Any) -> Any:
+        return self._row()[self._place(key)]
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        self._row()[self._place(key)] = value
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._row())
+
+    def __len__(self) -> int:
+        return len(self._row())
+
+    def __eq__(self, other: object) -> bool:
+        """Equal to the list of them, so a caller that reads a row still compares one."""
+        if isinstance(other, (list, tuple)):
+            return self._row() == list(other)
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return repr(self._row())
 
 
 class MinosError:
@@ -150,16 +198,16 @@ class Minuit:
         self._strategy = int(value)
 
     @property
-    def values(self) -> list[float]:
-        return list(self._values)
+    def values(self) -> _Named:
+        return _Named(self, "values")
 
     @values.setter
     def values(self, given: Any) -> None:
         self._values = [float(each) for each in given]
 
     @property
-    def errors(self) -> list[float]:
-        return list(self._errors)
+    def errors(self) -> _Named:
+        return _Named(self, "errors")
 
     @errors.setter
     def errors(self, given: Any) -> None:
@@ -169,8 +217,8 @@ class Minuit:
         self._errors = found
 
     @property
-    def limits(self) -> list[tuple[float, float]]:
-        return list(self._limits)
+    def limits(self) -> _Named:
+        return _Named(self, "limits")
 
     @limits.setter
     def limits(self, given: Any) -> None:
@@ -181,8 +229,8 @@ class Minuit:
         self._limits = found
 
     @property
-    def fixed(self) -> list[bool]:
-        return list(self._fixed)
+    def fixed(self) -> _Named:
+        return _Named(self, "fixed")
 
     @fixed.setter
     def fixed(self, given: Any) -> None:

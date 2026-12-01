@@ -241,6 +241,24 @@ def test_the_facade_answers_every_field_iminuits_fmin_carries() -> None:
     assert made.fmin.fval == pytest.approx(0.051, abs=1e-6)
 
 
+def test_the_facades_rows_are_read_and_written_by_name() -> None:
+    """``minuit.values["a"]``, ``errors["a"]``, ``fixed["a"]`` and ``limits["a"]``.
+
+    ``RooStats::LikelihoodInterval`` asks for a limit by the parameter's name, and a
+    macro sets one parameter's value that way, so each row answers a name as well as
+    a position - and a name no parameter has is refused.
+    """
+    made = pyminuit.Minuit(_chi2, [0.0, 0.0], name=("a", "b"))
+    made.errors, made.limits = [0.1, 0.1], [(0.0, 1.0), (0.0, 4.0)]
+    assert made.values["a"] == 0.0 and made.values[1] == 0.0
+    assert made.errors["b"] == 0.1 and made.limits["b"] == (0.0, 4.0)
+    assert list(made.values) == [0.0, 0.0] and len(made.fixed) == 2
+    made.values["a"], made.fixed["b"] = 1.5, True
+    assert (made.values["a"], made.values[0], made.fixed["b"]) == (1.5, 1.5, True)
+    with pytest.raises(KeyError, match="'c' is not one of the parameters"):
+        made.values["c"]
+
+
 def test_the_facade_minos_and_contour_go_round_the_minimum() -> None:
     made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0],
                            name=("a", "b"))  # fmt: skip
