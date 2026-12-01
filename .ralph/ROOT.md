@@ -8658,3 +8658,46 @@ today. One missing arm in `wdobjects._members`' histogram route is the writer's 
 The round's own process note: the shared-checkout stash gotcha from round 197's incident is
 merged into the Nov 30 page (`3c7194a5`) - one page, both failure modes: the wrong entry,
 and the wrong tree.
+
+## Round 199 (worktree ralph-round-202612012116, base d799b651)
+
+`W0-295` closed, both halves. The writer's map route (`_mapped_key`/`_mapped_payload` in
+`_CollectionKey`) writes each item as the key's bytes and then the value's own record: a nested
+container through its own `_CollectionKey.of`, a class the layer knows through
+`writer.object_payload`/`record_payload`, a described value through `_ValueObject` - and the
+`_refuse_map` sentence is gone. The reader (`_items_dressed`/`_dressed_item`/`_dressed_half`
+in `files.py`, `_key_item`/`_key_object` in `interp.py`) rebuilds a read container with its
+class items dressed by the same table a key of their own is dressed by (`kinds.dress`), so
+`TFile::Get` answers the pyroot objects the test's `IsSame` compares.
+
+Both directions measured on the 6.40 oracle: ROOT reads the keys this kit writes
+(`m size=2 [1] h1 nbins=2 content=3.0 [9] h2 nbins=10`; `mv size=1 [2] n=1: h4 nbins=2`),
+through the rootcling dictionary `tests/data/th1f_key.h` carries - the probe macros run
+interpreted, since ACLiC has no compiler here. A `std::set<TH1F>` proxy cannot even be built
+on libc++ (no `operator<`), so the test's set family is `unordered_set` with a custom hash.
+
+The four cpp11Containers tests walk their whole RowWise block and stop at two other rows:
+the compare fails in the test's own `IsSame` - the container overload
+`IsSame(const std::vector<T,ALLOCATOR>&, ...)` loses to the generic `a==b` one because
+`ALLOCATOR` cannot deduce against this kit's one-parameter `vector[T]` (opened as `W0-308`,
+pinned by a two-parameter/one-parameter probe pair where the oracle answers 1 to both) - and
+the ColumnWise stop is `W0-271`'s split-branch family (`execUnorderedMap.C:76`'s
+`map<int,double>` branch, `execForwardList.C:87`'s `vector<complex<double>>`), which takes
+`W0-271` to 14 tests.
+
+Blast radius: `roottest/root/io/*` whole either side (770 tests) moves four rows - the two
+walls above, `RowWiseNoProxyWarning` UNSUPPORTED->DIFF (the base's refusal was this round's
+removed map sentence; the `.ref` holds ROOT's proxy warnings, a stdout-presentation
+difference), and `execmanydirs` PASS->TIMEOUT at `--jobs 2` under load 106 - **PASS again
+alone at the tip (181 s, faster than the base's 205 s): load, not code**. The seven
+shared-code areas (202 tests, `--jobs 1`) move 0 rows. Unit gates green; the coverage gate
+part 1's 41 failures are all the trunk's inherited roofit/roostats red, none in this round's
+files, and this round's one `files.py:756` miss is closed by the new numbers-and-complexes
+`Get` test (20 tests in the file now). A coverage rerun under load 106 lost its worker data
+(`total of 18`, the `W0-103` shape) - the settled-load rerun is the one the ledger cites.
+
+Round dir: `$R` = `~/.cache/xrdroot-runs/ralph-round-202612012116` (`/tmp/r199`):
+`base-cpp11/`, `tip2-cpp11/`, `guards/`, `io-tip/`, `gate-p1/p2/cov.log`, `gate3-*`,
+`execmanydirs-{alone,base,tip2}/`, `probe/` (the interpreted oracle probes `rours.C`,
+`rours2.C`, the dictionary `libth1fkey.so`, the verbose-comparison `vc/`, the deduction
+probes `ded/ded2.C`, `ded/ded3.C`).
