@@ -21,11 +21,23 @@ from . import hook
 from .canvas import TCanvas
 from .colors import PALETTE_NUMBERS, TColor
 from .compare import compare_images
+from .contextmenu import TContextMenu
 from .curly import TCurlyArc, TCurlyLine
 from .decorations import TFrame
+from .glviewer import (
+    TGLAutoRotator,
+    TGLCamera,
+    TGLClip,
+    TGLClipSet,
+    TGLRnrCtx,
+    TGLUtil,
+    TGLViewer,
+    TViewer3DPad,
+)
+from .glwindows import TGLEmbeddedViewer, TGLSAViewer
 from .gradients import TColorGradient, TLinearGradient, TRadialGradient
 from .graphtime import TGraphTime
-from .guinames import TFitPanel, TRootBrowser, TRootCanvas
+from .guinames import TFitPanel, TRootCanvas
 from .legend import TLegend, TLegendEntry
 from .multierrors import TGraphMultiErrors
 from .output import close_books
@@ -34,6 +46,7 @@ from .painters import THistPainter
 from .paves import TDiamond, TPave, TPaveLabel, TPaveStats, TPavesText, TPaveText
 from .pie import TPie, TPieSlice
 from .postscript import TPDF, TSVG, TPostScript, TVirtualPS, close_devices
+from .rootbrowser import TBrowserPlugin, TRootBrowser
 from .shapes import (
     TArc,
     TArrow,
@@ -54,7 +67,10 @@ __all__ = [
     "TVirtualX",
     "gVirtualX",
     # the windows ROOT opens, recorded rather than drawn
-    "TRootCanvas", "TRootBrowser", "TFitPanel",
+    "TRootCanvas", "TRootBrowser", "TFitPanel", "TBrowserPlugin", "TContextMenu",
+    # the OpenGL viewer
+    "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
+    "TGLClipSet", "TGLCamera", "TGLAutoRotator", "TViewer3DPad",
     # pads
     "TCanvas", "TPad", "gPad", "TFrame",
     # styles and colours

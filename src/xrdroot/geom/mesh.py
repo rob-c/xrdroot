@@ -53,8 +53,12 @@ class Mesh:
         return np.array(kept, dtype=np.int64).reshape(-1, 3)
 
     def transformed(self, matrix: Any) -> Mesh:
-        """The same surface with its points taken through ``matrix``."""
-        return Mesh(matrix.to_master(self.points), self.faces)
+        """The same surface with its points taken through ``matrix`` - its faces shared, not
+        copied: a detector places one shape thousands of times."""
+        made = Mesh.__new__(Mesh)
+        made.points = matrix.to_master(self.points)
+        made.faces = self.faces
+        return made
 
     def extent(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         """The lowest and highest point along each axis."""

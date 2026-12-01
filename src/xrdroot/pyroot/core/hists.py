@@ -23,6 +23,7 @@ from .histbins import Bins
 from .histcore import Booked
 from .histops import Operations
 from .histstats import Stats
+from .hooks import update_pad
 from .messages import message
 from .objects import TAtt3D, TAttFill, TAttLine, TAttMarker, TNamed, TObject
 from .wrapping import adopt, register
@@ -46,6 +47,11 @@ class TH1(
     UnifiedHistogram, Booked, Bins, Stats, Operations, TNamed, TAttLine, TAttFill, TAttMarker
 ):
     """``TH1``: a histogram of one axis - and the base of every other."""
+
+    def Browse(self, b: Any = None) -> None:
+        """``TH1::Browse``: drawn with the browser's draw option, and the pad updated."""
+        self.Draw(b.GetDrawOption() if b is not None else "")
+        update_pad()
 
     def _one_content(self, bin: int) -> float:
         """One bin's content straight out of the storage: a fit walks every bin of a

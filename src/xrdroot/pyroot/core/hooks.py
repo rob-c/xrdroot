@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["DRAWN", "draw_hook", "set_draw_hook"]
+__all__ = ["DRAWN", "draw_hook", "set_draw_hook", "set_pad_update", "update_pad"]
 
 #: Every ``(object, option)`` drawn while no hook is installed, in order.
 DRAWN: list[tuple[Any, str]] = []
@@ -36,3 +36,21 @@ def draw_hook(obj: Any, option: str = "") -> Any:
 def set_draw_hook(fn: Hook | None) -> None:
     """Install ``fn`` as what ``Draw`` does; ``None`` puts back remembering."""
     _installed[0] = _remember if fn is None else fn
+
+
+#: What ``gPad->Update()`` does: nothing until the graphics install the pads.
+_pad_update: list[Callable[[], Any]] = [lambda: None]
+
+
+def update_pad() -> None:
+    """``gPad->Update()``: the current pad brought up to date, when there are pads at all.
+
+    ``TH1::Browse`` and ``TLeaf::Browse`` draw and then update the pad, and they live
+    below the graphics; this is the way down to it.
+    """
+    _pad_update[0]()
+
+
+def set_pad_update(fn: Callable[[], Any] | None) -> None:
+    """Install ``fn`` as what ``update_pad`` does; ``None`` puts back doing nothing."""
+    _pad_update[0] = fn if fn is not None else (lambda: None)

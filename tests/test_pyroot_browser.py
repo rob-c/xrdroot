@@ -48,7 +48,9 @@ def test_the_constructors_forms_are_all_of_roots(
     del _warning
     made = _histogram()
     monkeypatch.chdir(tmp_path)
-    assert (TBrowser().GetName(), TBrowser().GetTitle()) == ("Browser", "BROWSE")
+    # TBrowser.h's defaults: TBrowser(const char *name="Browser",
+    #                                 const char *title = "ROOT Object Browser", ...)
+    assert (TBrowser().GetName(), TBrowser().GetTitle()) == ("Browser", "ROOT Object Browser")
     assert TBrowser("named").GetName() == "named"
     assert TBrowser("named", "titled").GetTitle() == "titled"
     assert TBrowser(made)._entries()[0][0] == "h"
@@ -234,10 +236,11 @@ def test_the_plugin_slot_runs_a_macro(_warning: list[str], tmp_path: Path) -> No
     del _warning
     macro = tmp_path / "plugin.C"
     macro.write_text("gROOT->SetBatch(kTRUE);\n", encoding="utf-8")
+    before = gROOT.IsBatch()
     made = TBrowser()
     made.ExecPlugin(str(macro))
     assert gROOT.IsBatch()
-    gROOT.SetBatch(False)
+    gROOT.SetBatch(before)  # as the session was: batch, unless a test had turned it off
 
 
 def test_a_browser_is_a_folder_named_as_a_window(_warning: list[str]) -> None:

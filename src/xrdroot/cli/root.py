@@ -33,7 +33,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -72,7 +73,7 @@ HELP = """usage: root [-b B] [-x X] [-e E] [-n N] [-t T] [-q Q] [-l L] [-a A]
             [--web WEB] [dir] [data1.root...dataN.root] [file1.C...fileN.C]
 
 xrdroot root: ROOT's C++ prompt, the C++ translated into Python as it is typed.
-  -b         batch mode: no graphics windows (always so here)
+  -b         batch mode: no graphics windows (no TBrowser window opens)
   -x         exit at the first error
   -e E       run the line E, in its place among the files
   -n         run no rootlogon.C or rootlogoff.C
@@ -254,7 +255,7 @@ def _session(given: Options, argv: list[str]) -> int:
 
     if not given.no_banner and not given.items:
         sys.stdout.write(banner() + "\n")
-    with started(["root.exe", *argv]):
+    with started(["root.exe", *argv]), _windows(given.batch):
         from ..pycint.interactive import Interpreter
 
         prompt = Interpreter(exit_on_error=given.exit_on_error)
@@ -267,6 +268,24 @@ def _session(given: Options, argv: list[str]) -> int:
         prompt.close()
     sys.stdout.flush()
     return status
+
+
+@contextmanager
+def _windows(batch: bool) -> Iterator[None]:
+    """``-b`` or not: without it, and with a display to use, ``new TBrowser`` opens a window.
+
+    The session's batch mode is put back afterwards, so one ``root`` run in a process
+    leaves the next as it found it.
+    """
+    from ..gui.browser.qt import has_display
+    from ..pyroot import gROOT
+
+    before = gROOT.IsBatch()
+    gROOT.SetBatch(bool(batch) or not has_display())
+    try:
+        yield
+    finally:
+        gROOT.SetBatch(before)
 
 
 def _running(prompt: Interpreter, given: Options) -> int:

@@ -31,6 +31,7 @@ def geometry_session(tmp_path: Any) -> Iterator[None]:
 
     manager._CURRENT.clear()
     manager._SETTINGS.update(verbose=1, precision=17)
+    manager._CACHE["said"] = False  # a fresh process has not yet told the navigator's depth
     legacy._CURRENT.clear()
     matrices.REGISTERED.clear()
     pads.CANVASES.clear()

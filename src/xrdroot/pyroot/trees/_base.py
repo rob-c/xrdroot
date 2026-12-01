@@ -85,6 +85,15 @@ class ListOf(list, TObject):  # type: ignore[type-arg, misc]  # a list: unhashab
     def ClassName(self) -> str:
         return "TObjArray"
 
+    def IsFolder(self) -> bool:
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``TCollection::Browse``: each branch or leaf handed to the browser."""
+        if b is not None:
+            for item in list(self):
+                b.Add(item, item.GetName())
+
     def GetName(self) -> str:
         return "TObjArray"
 

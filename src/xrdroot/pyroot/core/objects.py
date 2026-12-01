@@ -323,7 +323,9 @@ class TObject(TObjectBase):
         return self.CLASS_TITLE
 
     def GetIconName(self) -> str:
-        return self.GetName()
+        """``GetIconName``: none - ROOT's is null, which PyROOT gives as ``""`` - so the
+        browser picks an icon by the class; a class with icons of its own says which."""
+        return ""
 
     def GetObjectInfo(self, px: int, py: int) -> str:
         return ""

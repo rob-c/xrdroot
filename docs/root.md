@@ -1454,6 +1454,63 @@ exploded view, `TBRIK` and its kin, `TMaterial`, `TRotMatrix`. A pad's 3-D
 view - `TView::CreateView`, `SetRange`, `RotateView`, `Front`/`Top`/`Side`
 - is shared with `TPolyLine3D` and `TPolyMarker3D`.
 
+**Geometries read from files.** `TGeoManager::Import("detector.root")`, or
+`f.Get("name")` on its key, builds the geometry the file holds, each node where
+its matrix - or, for a division, its pattern and slice - puts it, each volume
+with the colours, line and visibility the file gave it, and each material with
+its transparency. A division's pattern is its class (`TGeoPatternCylPhi` and the
+rest), as ROOT's is. `DefaultColors` is ROOT 6.40's `TGeoColorScheme`: a volume
+coloured by the kind of material its name says, else by its atomic number,
+gases made see-through, in natural, flashy or high-contrast colours, with a
+program's own hooks asked first. Drawing picks the visible depth as ROOT's
+painter does: the deepest at which no more than `SetMaxVisNodes` (10000)
+nodes are painted, until `SetVisLevel` fixes one.
+
+**The OpenGL viewer.** `vol->Draw("ogl")`, or `gPad->GetViewer3D("ogl")`,
+gives the pad a `TGLSAViewer`: "ROOT's GL viewer", with ROOT's File, Camera
+and Help menus, drawing with plotly in Qt's web engine. It turns, zooms and
+moves with the mouse, and takes ROOT's keys (`r` filled, `t` outlined, `w`
+wireframe, `e` dark or light, `+`/`-`, the arrows, `Home`). A program sets
+what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
+`SetCurrentCamera(TGLViewer::kCameraOrthoXOY)` and the other ten cameras,
+`CurrentCamera().RotateRad(...)`, `UseLightColorSet`, `SetClearColor`,
+`SetGuideState`, a clip plane or box through `GetClipSet()`,
+`GetAutoRotator()->Start()` - and saves what it shows with `SavePicture`
+(PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
+In batch nothing opens; a picture is drawn off the screen.
+
+```python
+geom = ROOT.TGeoManager.Import("aleph.root")
+geom.DefaultColors()
+geom.GetVolume("ALEF").Draw("ogl")
+viewer = ROOT.gPad.GetViewer3D()
+viewer.SetCurrentCamera(ROOT.TGLViewer.kCameraOrthoXOY)
+viewer.SavePicture("aleph.png")
+```
+
+Beyond ROOT's viewer: a click picks a piece and names its path, volume, shape
+and material; the panel beside the picture - ROOT's editor's place - hides the
+piece picked or everything else, pulls the detector apart, makes it
+see-through, chooses how deep to show it, clips it with a plane across any axis
+or a box out of its middle, and sets it turning. From a program these are
+`Pick(path)`, `HidePicked`, `IsolatePicked`, `ShowAll`, `SetExplode`,
+`SetOpacity` and `SetVisLevel`; `GetSelected()` is the node picked, and
+`Connect("Clicked(TObject*)", f)` hears each pick.
+
+In the browser, a geometry opens as ROOT's does - materials, media,
+transformations, the master and top volumes with checkboxes, the top node -
+and the checkboxes hide and show volumes in every viewer showing them. The
+*Execute Plugin* line `new TGLSAViewer(gClient->GetRoot(), 0);` makes an
+*OpenGL* tab, which follows the tree: a volume double-clicked is shown, one
+clicked is picked, and a piece picked in the viewer is the entry highlighted.
+A pad's 3-D view in the browser's canvas tab turns as the mouse drags it, as
+ROOT's does.
+
+The viewer draws with WebGL rather than ROOT's OpenGL, so its pictures are
+ROOT's in what they show - the same pieces, colours, transparencies and
+cameras - but not pixel for pixel: see-through volumes blend differently, and
+ROOT's orthographic cameras clip the scene where this one shows it whole.
+
 **A scene to turn round.** `xrdroot.geom.backends` hands the same solids to
 plotly (`to_plotly`, a figure of shaded meshes for a notebook or an HTML
 page) or to pyvista (`to_pyvista`, rendered off-screen; `save(..., "x.png")`
@@ -3578,13 +3635,48 @@ status 2.
 | `gROOT`, `gDirectory`, `gFile` | `xrdroot.gROOT`, `xrdroot.gDirectory`; the file is `gROOT.cd()`'s answer, or `_file0` |
 | `TFile::Open(url)` | `gROOT.open(url)`, which goes into the file as ROOT's does |
 | `gROOT->Get("f.root:/dir/h")`, `FindObject("h")` | `gROOT.get("f.root:/dir/h")`, `gROOT["h"]` |
-| `TBrowser` | not provided: `xrdroot ls -t` for what a file holds, `dump` for what is in it, `print` or `.plot()` to see it |
+| `TBrowser`, `rootbrowse` | `new TBrowser` outside batch mode, or `xrdroot browse f.root` - [ROOT's browser window](#the-object-browser-tbrowser); in batch, ROOT's warning |
 | `rootls`, `rootrm`, `rootmkdir`, `rootmv`, `rootcp` | `xrdroot ls`, `rm`, `mkdir`, `mv`, `cp` - [the same tools](#command-line-file-tools) |
 | `rootprint`, `root-print` | `xrdroot print` |
 | `rootdiff`, `root-diff` | `xrdroot diff`, with `--atol`, `--rtol` and `-k` |
 | `root-dump` | `xrdroot dump`, with `-n` entries of each tree |
 | `TTree::Scan`, `TTree::Draw` | `xrdroot scan`, `xrdroot draw` |
 | `hadd` | `xrdroot hadd`; `xrdroot merge` is the same merge with xrdroot's defaults |
+
+### The object browser: TBrowser
+
+`new TBrowser` outside batch mode opens ROOT's classic browser - its
+`TRootBrowser` - as a Qt window: the *Browser* menu and the menus of the tab in
+front, a *Files* tab, `Canvas_1` and `Editor 1` on the right, a *Command* prompt
+underneath and a status bar in four parts, as `Browser.Options: FCEI` lays them
+out. It browses as ROOT's does, because the objects `Browse` themselves into it:
+
+```console
+$ xrdroot browse hsimple.root        # rootbrowse: the file opened, the window served until closed
+$ xrdroot root -l                    # without -b, and with a display:
+root [0] TFile f("hsimple.root"); new TBrowser
+```
+
+| in the window | what happens, as in ROOT |
+| --- | --- |
+| double click a file | `ROOT Files` lists it; its keys show as `name;cycle`, with `root.mimes`' pictures |
+| double click a histogram's key | the key is read and the histogram drawn on `Canvas_1` with the *Draw Option* box's option |
+| double click a tree or an ntuple | its branches - an ntuple's leaves - are listed; a leaf is drawn as `TTree::Draw` draws it |
+| double click a file on disk | a `.root` file is opened, a `.C` macro run with `.x`, a text file loaded into the editor in front |
+| right click | the object's `*MENU*` methods; a method with arguments asks for them |
+| move over the canvas | the status bar says the object, its name, the pixel and `GetObjectInfo`'s `(x=, y=, binx=, binc=, Sum=)` |
+| the *Command* tab | a line of C++ run as the prompt runs it, and what it printed |
+| *Browser* menu | Browse, Open, Clone, New Editor, New Canvas, Execute Plugin, Close Tab, Close Window, Quit |
+
+The window stays live while `xrdroot root` waits for a line, as ROOT's prompt
+keeps it; a Python script serves it with `gApplication.Run()` - or
+`gSystem.ProcessEvents()` in a loop of its own. In batch mode - `-b`, or
+`gROOT.SetBatch(True)`, the default for a Python script - `new TBrowser` prints
+ROOT's own `The ROOT browser cannot run in batch mode` and opens nothing, so a
+macro that makes one carries on as it does under ROOT. The web browser ROOT
+6.40 starts by default (`ROOT::RWebBrowserImp`) is not provided; this is the
+`Browser.Name: TRootBrowser` one. The HTML browser and the OpenGL viewer
+plugins are refused, as ROOT refuses them without their libraries.
 
 ### Command-line file tools
 

@@ -45,7 +45,7 @@ def test_a_tobject_is_named_and_titled_by_its_class():
         (thing.ClassName(), "TObject"),
         (thing.IsA().GetName(), "TObject"),
         (ROOT.TObject.Class(), ROOT.TClass("TObject")),
-        (thing.GetIconName(), "TObject"),
+        (thing.GetIconName(), ""),  # ROOT's is null, which PyROOT gives as ""
         (thing.GetObjectInfo(0, 0), ""),
         (bool(not thing.IsFolder()), True),
         (bool(not thing.IsZombie()), True),

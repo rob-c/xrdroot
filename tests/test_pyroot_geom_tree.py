@@ -153,9 +153,12 @@ def test_the_manager_finds_what_it_lists_by_name_or_number() -> None:
 
 
 def test_default_colours_follow_each_volume_s_material() -> None:
+    """ROOT 6.40's ``TGeoColorScheme``: vacuum is a light grey - ROOT's own grey 18, which
+    ``TColor::GetColor`` finds within a 255th of it - and, being thinner than 0.1, see-through."""
     made = world()
     made["geom"].DefaultColors()
-    assert made["leaf"].GetLineColor() == 2 + 1 % 6
+    assert made["leaf"].GetLineColor() == 18  # as ROOT 6.40 gives it
+    assert made["leaf"].GetTransparency() == 60
 
 
 def test_closing_a_geometry_with_no_top_is_an_error(capsys: pytest.CaptureFixture[str]) -> None:

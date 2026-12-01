@@ -13,6 +13,7 @@ not here, and is refused by name.
 
 from __future__ import annotations
 
+import weakref
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
@@ -82,8 +83,13 @@ class TGeoManager(Makers, TNamed):
         #: The name, title and members of the file this geometry was read from, and the
         #: layouts that file described its classes with - what ``Export`` writes back.
         self._recorded: tuple[str, str, dict[str, Any], dict[str, Any]] | None = None
-        self._settings = {"nsegments": 20, "vislevel": 3, "visoption": 1, "topvisible": False}
+        self._settings = {"nsegments": 20, "vislevel": 3, "visoption": 1, "topvisible": False,
+                          "maxvisnodes": 10000}  # fmt: skip
         self._closed = False
+        #: Whether this geometry was made from a record a file keeps, by ``TFile::Get``.
+        self._from_record = False
+        #: ``GetTopNode``'s node, made the first time it is asked for.
+        self._top_node: Any = None
         self._painter = TVirtualGeoPainter()
         _CURRENT[:] = [self]
         from ..core.troot import gROOT
@@ -162,6 +168,59 @@ class TGeoManager(Makers, TNamed):
     def GetTopVolume(self) -> Any:
         return self._top
 
+    def GetTopNode(self) -> Any:
+        """``GetTopNode``: the top volume placed at the centre of the world, as node ``_1``."""
+        from .volumes import TGeoNode
+
+        if self._top is None:
+            return None
+        if self._top_node is None or self._top_node.GetVolume() is not self._top:
+            self._top_node = TGeoNode(self._top, 1, None, None)
+        return self._top_node
+
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a geometry opens to its lists and its volumes."""
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``TGeoManager::Browse``: the materials, media and transformations, the master and
+        top volumes with a checkbox each, and the top node - and the browser's checkboxes
+        made to show and hide volumes, as ROOT connects them to ``SetVisibility``."""
+        if b is None:
+            return
+        for kind, title in (("materials", "Materials"), ("media", "Media"),
+                            ("matrices", "Local transformations")):  # fmt: skip
+            b.Add(self._lists[kind], title)
+        master, top = self.GetMasterVolume(), self.GetTopVolume()
+        if master is not None:
+            b.Add(master, "Master Volume", int(master.IsVisible()))
+        if top is not None:
+            b.Add(top, "Top Volume", int(top.IsVisible()))
+            b.Add(self.GetTopNode())
+        from ..graphics.rootbrowser import connect_class
+
+        connect_class("Checked(TObject*,Bool_t)", self.SetVisibility)
+
+    def SetVisibility(self, obj: Any, visible: bool) -> None:
+        """``SetVisibility(obj, vis)``: a volume or node shown or hidden, from a checkbox, and
+        what draws the geometry told to draw again."""
+        from .volumes import TGeoNode, TGeoVolume
+
+        if not isinstance(obj, (TGeoVolume, TGeoNode)):
+            return
+        obj.SetVisibility(bool(visible))
+        self.ModifiedPad()
+
+    def ModifiedPad(self) -> None:
+        """``ModifiedPad``: the pad and every viewer showing this geometry drawn again."""
+        from ..core.hooks import update_pad
+
+        for held in list(_REDRAWN):
+            listener = held()
+            if listener is not None:
+                listener(self)
+        update_pad()
+
     def GetMasterVolume(self) -> Any:
         return self._top
 
@@ -224,9 +283,14 @@ class TGeoManager(Makers, TNamed):
     # -- how it is drawn ----------------------------------------------------------
 
     def SetVisLevel(self, level: int = 3) -> None:
+        """``SetVisLevel(n)``: drawn down to depth ``n``, however many nodes that is - which
+        turns the automatic depth off; 0 turns it back on."""
         if int(level) > 0:
             self._settings["vislevel"] = int(level)
+            self._settings["maxvisnodes"] = 0
             _said("TGeoManager::SetVisLevel", "Automatic visible depth disabled")
+        else:
+            self.SetMaxVisNodes()
 
     def GetVisLevel(self) -> int:
         return int(self._settings["vislevel"])
@@ -252,15 +316,35 @@ class TGeoManager(Makers, TNamed):
     IsTopVisible = GetTopVisible
 
     def SetMaxVisNodes(self, count: int = 10000) -> None:
-        """``SetMaxVisNodes``: every node down to the visible depth is drawn, however many."""
+        """``SetMaxVisNodes(n)``: the depth chosen when drawing - the deepest with no more
+        than ``n`` nodes to paint - and, once a volume has been drawn, the depth it gives."""
+        from .painting import visible_depth
 
-    def DefaultColors(self) -> None:
-        """``DefaultColors``: each volume coloured by its material's number, as ROOT does."""
-        materials = self._lists["materials"]
+        self._settings["maxvisnodes"] = int(count)
+        if int(count) > 0:
+            _said("TGeoManager::SetMaxVisNodes", f"Automatic visible depth for {int(count)} "
+                                                 "visible nodes")  # fmt: skip
+        drawn = self.GetGeomPainter().top
+        if drawn is not None:
+            self._settings["vislevel"] = visible_depth(drawn)
+
+    def GetMaxVisNodes(self) -> int:
+        return int(self._settings["maxvisnodes"])
+
+    def DefaultColors(self, scheme: Any = None) -> None:
+        """``DefaultColors(cs)``: each volume coloured - and a gas made transparent - by
+        ``TGeoColorScheme``'s rules: its natural colours unless a scheme is given."""
+        from .colorscheme import TGeoColorScheme
+
+        chosen = scheme if scheme is not None else TGeoColorScheme()
         for volume in self._lists["volumes"]:
-            material = volume.GetMaterial()
-            if material is not None:
-                volume.SetLineColor(2 + (1 + materials.IndexOf(material)) % 6)
+            colour = chosen.Color(volume)
+            if colour >= 0:
+                volume.SetLineColor(colour)
+            transparency = chosen.Transparency(volume)
+            if transparency >= 0:
+                volume.SetTransparency(transparency)
+        self.ModifiedPad()  # as ROOT's ends: whatever shows the geometry, drawn again
 
     # -- what it does not do ------------------------------------------------------
 
@@ -360,6 +444,19 @@ class TGeoManager(Makers, TNamed):
         _said("TGeoManager::Export", f"Exporting {self.GetName()} {self.GetTitle()} as "
                                      f"root file")
         return to_file(self, target)
+
+
+#: What is told a geometry changed - its visibility, its colours - to draw it again: each
+#: 3-D viewer's method, held weakly so a viewer let go stops listening.
+_REDRAWN: list[weakref.WeakMethod[Any]] = []
+
+
+def on_modified(listener: Any) -> None:
+    """Have the bound method ``listener`` told, with the geometry, whenever ``ModifiedPad``
+    says a geometry changed."""
+    _REDRAWN[:] = [held for held in _REDRAWN if held() is not None]
+    if all(held() != listener for held in _REDRAWN):
+        _REDRAWN.append(weakref.WeakMethod(listener))
 
 
 def current_manager() -> TGeoManager:

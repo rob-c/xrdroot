@@ -53,6 +53,10 @@ jobs:
       # runner has no OpenMP of its own, so TMVA's RBDT tests would not import.
       - if: runner.os == 'macOS'
         run: brew install libomp
+      # Qt draws the browser window offscreen in the suite; on Linux its offscreen
+      # platform still loads EGL, the keyboard map and fontconfig, which the runner lacks.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libfontconfig1 libdbus-1-3
       - run: pip install -e ".[dev,zstd]"
       # The installed single project is checked statically, then each component
       # is imported in its own -I child with higher imports blocked. This uses
@@ -81,6 +85,8 @@ jobs:
       # `fail_under = 100` comes from pyproject.toml, so the gate lives with
       # the configuration.
       - name: pytest
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: >-
           pytest -q -p no:cacheprovider -n auto
           --cov=xrdroot --cov-report=term-missing

@@ -13,9 +13,13 @@ The numbers ``CloseGeometry`` reports are counted from the tree the file
 describes, not by walking the instances it makes: the file keeps the node
 count ROOT itself counted, and the deepest level and the volume with most
 daughters come from the volumes' own daughter lists, which are a few
-thousand where the placements those daughters make run to millions. A
-node's matrix is not read back, so the tree's shape and its counts are what
-an imported geometry answers; it is not a picture that can be drawn.
+thousand where the placements those daughters make run to millions.
+
+Each node is placed where the file puts it: by its matrix - a translation, a
+rotation, both, or a general matrix - or, for a division, by its pattern
+finder and its index, as ``TGeoPatternFinder::cd`` places a slice. Each volume
+keeps the colours, line and visibility the file gave it, and each material its
+transparency, so an imported geometry draws as ROOT's does.
 """
 
 from __future__ import annotations
@@ -126,7 +130,7 @@ def from_file(filename: str) -> TGeoManager:
     key = _manager_key(reading, filename)
     read = reading.Get(key.GetName())
     if isinstance(read, TGeoManager):
-        return read
+        return _recorded(read, reading, key, read) if read._from_record else read
     members = getattr(read, "_xrd", None)
     if not isinstance(members, dict):
         raise UnsupportedFeatureError(
@@ -218,6 +222,13 @@ def _manager_key(reading: Any, filename: str) -> Any:
     )
 
 
+def geometry_from_record(members: Any) -> TGeoManager:
+    """A ``TGeoManager`` read from a file's key, made current, as ``TFile::Get`` reads one."""
+    made = _built(members)
+    made._from_record = True
+    return made
+
+
 def _built(members: Any) -> TGeoManager:
     """The manager, and everything in it, made from the members ROOT's file records."""
     named = members["TNamed"]
@@ -231,7 +242,8 @@ def _built(members: Any) -> TGeoManager:
         for number, node in enumerate(entry.get("fNodes") or []):
             daughter = _placed(node)
             if daughter in volumes:
-                volumes[uid].AddNode(volumes[daughter], number)
+                volumes[uid].AddNode(volumes[daughter], _copy_number(node, number),
+                                     _placement(node))  # fmt: skip
     top = _top(members, entries)
     manager._loaded_from_file(volumes[top], (int(members.get("fNNodes", 0)),
                                              _uids(members, volumes), _level(entries, top),
@@ -258,7 +270,109 @@ def _volumes(members: Any, media: dict[str, Any]) -> tuple[dict[int, Any], dict[
         volumes[uid] = TGeoVolume(named["fName"], _shape(entry.get("fShape")),
                                   _pointed(entry.get("fMedium"), media))
         volumes[uid].SetTitle(named["fTitle"])
+        _dressed(volumes[uid], entry)
+        _divided(volumes[uid], entry.get("fFinder"))
     return volumes, entries
+
+
+def _divided(volume: Any, finder: Any) -> None:
+    """A divided volume's pattern, kept with it as ``TGeoVolume::GetFinder`` answers it."""
+    from .patterns import pattern_from_record
+
+    if isinstance(finder, dict):
+        record = finder.get("TGeoPatternFinder", finder)
+        volume.SetFinder(pattern_from_record(getattr(finder, "classname", ""), record, volume))
+
+
+#: ``TGeoAtt``'s bits for a volume shown, and its daughters shown.
+VIS_THIS, VIS_DAUGHTERS = 1 << 2, 1 << 3
+
+
+def _dressed(volume: Any, entry: Any) -> None:
+    """The volume's look as the file keeps it: line and fill, and whether it and its
+    daughters are shown (``TGeoAtt::kVisThis``, ``kVisDaughters``)."""
+    line = entry.get("TAttLine") or {}
+    fill = entry.get("TAttFill") or {}
+    volume.SetLineColor(int(line.get("fLineColor", 1)))
+    volume.SetLineStyle(int(line.get("fLineStyle", 1)))
+    volume.SetLineWidth(int(line.get("fLineWidth", 1)))
+    volume.SetFillColor(int(fill.get("fFillColor", 19)))
+    bits = int((entry.get("TGeoAtt") or {}).get("fGeoAtt", VIS_THIS | VIS_DAUGHTERS))
+    volume.SetVisibility(bool(bits & VIS_THIS))
+    volume.VisibleDaughters(bool(bits & VIS_DAUGHTERS))
+
+
+def _copy_number(node: Any, index: int) -> int:
+    """A node's copy number, as the file numbers it; its place in the list where it has none."""
+    part = node.get("TGeoNode", {}) if isinstance(node, dict) else {}
+    return int(part.get("fNumber", index)) if isinstance(part, dict) else index
+
+
+def _placement(node: Any) -> Any:
+    """Where a node puts its volume: its matrix, or - a division's - its slice's; ``None`` at
+    the centre."""
+    if not isinstance(node, dict):
+        return None
+    if node.get("fMatrix") is not None:
+        return _matrix(node["fMatrix"])
+    finder = node.get("fFinder")
+    return _division(finder, int(node.get("fIndex", 0))) if finder is not None else None
+
+
+def _rotation(entry: Any) -> Any:
+    """A matrix entry's rotation as 3 by 3, or ``None`` - its own, or its ``fRotation``'s."""
+    rotation = entry.get("fRotationMatrix")
+    if rotation is None and isinstance(entry.get("fRotation"), dict):
+        rotation = entry["fRotation"].get("fRotationMatrix")
+    return None if rotation is None else np.reshape(np.asarray(rotation, dtype=float), (3, 3))
+
+
+def _matrix(entry: Any) -> Any:
+    """A ``TGeoHMatrix`` of a matrix the file records, or ``None`` for the identity."""
+    from ...geom import Matrix
+    from .matrices import TGeoHMatrix
+
+    if not isinstance(entry, dict):
+        return None
+    rotation = _rotation(entry)
+    translation = entry.get("fTranslation")
+    if rotation is None and translation is None:
+        return None
+    made = TGeoHMatrix()
+    made._set(Matrix(rotation, translation if translation is not None else (0.0, 0.0, 0.0)))
+    return made
+
+
+def _division(finder: Any, index: int) -> Any:
+    """``TGeoPatternFinder::cd(index)``: the slice's place - along an axis for ``X``, ``Y``,
+    ``Z`` and the parallelepiped and trapezoid patterns, turned about ``z`` for ``CylPhi`` and
+    ``SphPhi``, and at the centre for the radial and polar ones."""
+    import math
+
+    from ...geom import Matrix
+    from .matrices import TGeoHMatrix
+
+    base = finder.get("TGeoPatternFinder", finder) if isinstance(finder, dict) else {}
+    kind = str(getattr(finder, "classname", ""))
+    where = float(base.get("fStart", 0.0)) + (index + 0.5) * float(base.get("fStep", 0.0))
+    made = TGeoHMatrix()
+    if kind.endswith("Phi"):
+        angle = math.radians(where)
+        c, s = math.cos(angle), math.sin(angle)
+        made._set(Matrix([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))
+    elif kind[-1:] in "XYZ" and kind.startswith("TGeoPattern"):
+        slant = finder if "Para" in kind or "Trap" in kind else {}
+        made._set(Matrix(None, _along(kind[-1], where, slant)))
+    return made
+
+
+def _along(axis: str, where: float, slant: Any) -> tuple[float, float, float]:
+    """A slice's translation along ``axis``, with a parallelepiped's or trapezoid's slant."""
+    if axis == "X":
+        return where, 0.0, 0.0
+    if axis == "Y":
+        return float(slant.get("fTxy", 0.0)) * where, where, 0.0
+    return float(slant.get("fTxz", 0.0)) * where, float(slant.get("fTyz", 0.0)) * where, where
 
 
 def _uids(members: Any, volumes: dict[int, Any]) -> int:
@@ -332,12 +446,22 @@ def _material(entry: Any) -> Any:
     named = _named(entry)
     density = _density(entry)
     if int(entry.get("fNelements", 1)) > 1:
-        made = TGeoMixture(named["fName"], int(entry["fNelements"]), density)
+        mixture = TGeoMixture(named["fName"], int(entry["fNelements"]), density)
         for a, z, weight in zip(np.ravel(entry["fAmixture"]), np.ravel(entry["fZmixture"]),
                                 np.ravel(entry["fWeights"]), strict=True):  # fmt: skip
-            made.AddElement(float(a), float(z), float(weight))
-        return made
-    return TGeoMaterial(named["fName"], float(entry["fA"]), float(entry["fZ"]), density)
+            mixture.AddElement(float(a), float(z), float(weight))
+        _transparent(mixture, entry)
+        return mixture
+    made = TGeoMaterial(named["fName"], float(entry["fA"]), float(entry["fZ"]), density)
+    _transparent(made, entry)
+    return made
+
+
+def _transparent(material: Any, entry: Any) -> None:
+    """A material's transparency, which ROOT keeps as a fill style of 3000 and the percent."""
+    style = int((entry.get("TAttFill") or {}).get("fFillStyle", 1001))
+    if 3000 <= style <= 3100:
+        material.SetTransparency(style - 3000)
 
 
 def _density(entry: Any) -> float:

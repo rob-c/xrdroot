@@ -134,8 +134,32 @@ class TKey(TNamed):
             made.Set(when.year, when.month, when.day, when.hour, when.minute, when.second)
         return made
 
-    def IsFolder(self) -> bool:
+    def _is_directory(self) -> bool:
+        """Whether the key labels a directory, which the file reads as one of its own."""
         return self._classname in ("TDirectory", "TDirectoryFile")
+
+    def IsFolder(self) -> bool:
+        """``IsFolder``: whether what the key labels is a folder - a directory, a tree, a list.
+
+        ROOT makes a dummy object of the key's class and asks it; the classes that
+        answer yes are the ones whose bases include one of :data:`FOLDER_CLASSES`.
+        """
+        return self._is_directory() or _folder_class(self._classname)
+
+    def Browse(self, b: Any = None) -> None:
+        """``Browse``: what the key labels, read, and browsed in its turn.
+
+        An object already in memory is browsed as it is when it is a folder; anything
+        else is read from the file afresh, as ROOT rereads it in case it has changed.
+        """
+        if self._directory is None:
+            return
+        found = self._directory.GetList().FindObject(self.GetName())
+        if found is None or not found.IsFolder():
+            found = self.ReadObj()
+        if b is not None and found is not None:
+            found.Browse(b)
+            b.SetRefreshFlag(True)
 
     @templated
     def ReadObj(self) -> Any:
@@ -168,6 +192,20 @@ def _listing_marks(keys: list[TKey]) -> list[Any]:
 
 #: How deep a directory's ``Write`` is nested, so that only the outermost one checkpoints.
 _WRITE_DEPTH: list[int] = [0]
+
+
+#: The classes whose objects, and whose subclasses' objects, are folders a browser opens.
+FOLDER_CLASSES = frozenset({"TDirectory", "TCollection", "TTree", "TFolder", "TMap"})
+
+
+def _folder_class(classname: str) -> bool:
+    """Whether a class named ``classname`` is a folder: one of its bases is one of ROOT's."""
+    import xrdroot.pyroot as namespace
+
+    found = getattr(namespace, classname, None)
+    bases = getattr(found, "__mro__", ())
+    return bool({getattr(kind, "_classname", None) or kind.__name__ for kind in bases}
+                & FOLDER_CLASSES)  # fmt: skip
 
 
 class TDirectoryFile(TDirectory):
@@ -252,6 +290,36 @@ class TDirectoryFile(TDirectory):
             made.Add(key)
         return made
 
+    def Browse(self, b: Any = None) -> None:
+        """``Browse``: what is only in memory, then each key as ``name;cycle``.
+
+        An object both read and on file is handed over itself, and its key too unless
+        it is a folder other than a tree - so a subdirectory shows once, opened, and a
+        histogram shows as the object and as the key it came from, as ROOT shows them.
+        """
+        if b is None:
+            return
+        self.cd()
+        keys = self.GetListOfKeys()
+        for obj in list(self.GetList()):
+            if keys.FindObject(obj.GetName()) is None:
+                b.Add(obj, obj.GetName())
+        previous = ""
+        for key in keys:
+            skip = key.GetName() != previous and self._browsed_in_memory(key.GetName(), b)
+            if not skip:
+                b.Add(key, f"{key.GetName()};{key.GetCycle()}")
+            previous = key.GetName()
+
+    def _browsed_in_memory(self, name: str, b: Any) -> bool:
+        """Hand the object of that name over when it is in memory; whether its key is then
+        left out, which it is for a folder that is not a tree."""
+        obj = self.GetList().FindObject(name)
+        if obj is None:
+            return False
+        b.Add(obj, obj.GetName())
+        return bool(obj.IsFolder() and not obj.InheritsFrom("TTree"))
+
     def FindKey(self, keyname: Any) -> Any:
         """``FindKey("name;cycle")``: the key of that cycle, or the newest without one."""
         name, _, cycle = str(keyname).partition(";")
@@ -263,7 +331,7 @@ class TDirectoryFile(TDirectory):
         if found is not None:
             return found
         for key in self._keys:
-            below = self._named_directory(key.GetName()) if key.IsFolder() else None
+            below = self._named_directory(key.GetName()) if key._is_directory() else None
             found = below.FindKeyAny(keyname) if below is not None else None
             if found is not None:
                 return found
@@ -298,7 +366,7 @@ class TDirectoryFile(TDirectory):
         key = self.GetKey(name, int(cycle) if cycle else 9999)
         if key is None:
             return None
-        if key.IsFolder():
+        if key._is_directory():
             return self._subdirectory(key.GetName(), key.GetTitle())
         label = f"{key.GetName()};{key.GetCycle()}"
         if label not in self._read:
@@ -348,9 +416,9 @@ class TDirectoryFile(TDirectory):
         if isinstance(found, TDirectory):
             return found
         key = self.GetKey(name)
-        return (
-            self._subdirectory(name, key.GetTitle()) if key is not None and key.IsFolder() else None
-        )
+        if key is None or not key._is_directory():
+            return None
+        return self._subdirectory(name, key.GetTitle())
 
     def __getattr__(self, name: str) -> Any:
         """``f.hpx``: an object by name as an attribute, as PyROOT's files give them."""

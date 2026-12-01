@@ -16,7 +16,7 @@ from typing import Any
 
 from ..core.objects import TObject
 
-__all__ = ["TGeoPatternFinder"]
+__all__ = ["TGeoPatternFinder", "PATTERNS", "pattern_from_record"]
 
 #: ROOT's ``TGeoPatternFinder::kPatternReflected`` and ``kPatternSpacedOut`` - the two flags a
 #: finder keeps in ``TObject``'s bits, 14 and 15.
@@ -162,3 +162,27 @@ class TGeoPatternFinder(TObject):
             "division is the axis finder's own (TGeoPatternX, TGeoPatternY or TGeoPatternZ). Copy "
             "one of those instead."
         )
+
+
+
+#: The patterns a volume is divided by, each a class of its own as in ROOT: along ``x``, ``y``
+#: or ``z``; a parallelepiped's or trapezoid's slanted axes; a tube's radius or angle; a
+#: sphere's radius, polar or azimuthal angle; and a honeycomb. What each is - its axis - is
+#: what a file's slices say by their places, which is how this reads them.
+PATTERNS: dict[str, type[TGeoPatternFinder]] = {
+    name: type(name, (TGeoPatternFinder,), {"__doc__": f"``{name}``: a division of a volume."})
+    for name in (
+        "TGeoPatternX", "TGeoPatternY", "TGeoPatternZ", "TGeoPatternParaX", "TGeoPatternParaY",
+        "TGeoPatternParaZ", "TGeoPatternTrapZ", "TGeoPatternCylR", "TGeoPatternCylPhi",
+        "TGeoPatternSphR", "TGeoPatternSphTheta", "TGeoPatternSphPhi", "TGeoPatternHoneycomb",
+    )
+}  # fmt: skip
+
+
+def pattern_from_record(kind: str, record: Any, volume: Any) -> TGeoPatternFinder:
+    """A file's division of ``volume``: its start, step and count, as the pattern class the
+    file names - the base class for one it does not."""
+    made = PATTERNS.get(str(kind), TGeoPatternFinder)(volume)
+    made.SetRange(float(record.get("fStart", 0.0)), float(record.get("fStep", 0.0)),
+                  int(record.get("fNdivisions", 0)))  # fmt: skip
+    return made

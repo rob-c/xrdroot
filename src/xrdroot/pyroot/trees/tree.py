@@ -200,6 +200,14 @@ class TTree(_Player):
     #: ``kSplitCollectionOfPointers``: the split level that splits a collection of pointers.
     kSplitCollectionOfPointers = 100
 
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a tree is opened in a browser, to its branches."""
+        return True
+
+    def Browse(self, b: Any = None) -> None:
+        """``TTree::Browse``: each branch handed to the browser."""
+        self.GetListOfBranches().Browse(b)
+
     def _writable(self, what: str) -> Any:
         if self._store is None:
             raise TypeError(

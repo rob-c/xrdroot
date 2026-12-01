@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import numpy as np
 
 from ...compression import CODES
+from ..core.hooks import update_pad
 from ..core.references import IS_REFERENCED, NUMBER_MASK
 from ._base import ListOf, _TObjectLike
 from .layout import BranchInfo, LeafInfo
@@ -49,6 +50,25 @@ class TLeaf(_TObjectLike):
 
     def GetBranch(self) -> TBranch | None:
         return self._tree.GetBranch(self._info.branch)
+
+    def IsFolder(self) -> bool:
+        return False
+
+    def Browse(self, b: Any = None) -> None:
+        """``TLeaf::Browse``: the leaf drawn from its tree, named as ``TTree::Draw`` finds it.
+
+        A leaf whose name is not its branch's - one of several, or a member - is drawn
+        as ``branch.leaf``; a leaf alone on a branch of its own name, by its name.
+        """
+        branch = self.GetBranch()
+        name = self.GetName()
+        if "." not in name and branch is not None and (
+            len(branch.GetListOfLeaves()) > 1 or branch.GetName() != name
+        ):
+            name = f"{branch.GetName().rstrip('.')}.{name}"
+        player: Any = self._tree  # TTree::Draw takes a tree's arguments, not TObject's
+        player.Draw(name, "", b.GetDrawOption() if b is not None else "")
+        update_pad()
 
     def GetLeafCount(self) -> TLeaf | None:
         """The leaf counting this one's values, or ``None`` when it counts itself."""
@@ -144,6 +164,25 @@ class TBranch(_TObjectLike):
     def GetListOfBranches(self) -> ListOf:
         """The branches under this one: one per member, for a branch of objects split."""
         return ListOf(TBranch(self._tree, child) for child in self._info.children)
+
+    def IsFolder(self) -> bool:
+        """``IsFolder``: a branch of several leaves, or of members, is opened, not drawn."""
+        return len(self._leaves) > 1 or bool(self._info.children)
+
+    def Browse(self, b: Any = None) -> None:
+        """``TBranch::Browse``: the members or the leaves handed over, or the branch drawn.
+
+        A branch of one leaf is drawn by its name, any ``[n]`` dimension taken off, so
+        that the whole array is drawn.
+        """
+        if self._info.children:
+            self.GetListOfBranches().Browse(b)
+        elif len(self._leaves) > 1:
+            self._leaves.Browse(b)
+        else:
+            player: Any = self._tree  # TTree::Draw takes a tree's arguments, not TObject's
+            player.Draw(self.GetName().split("[")[0], "", b.GetDrawOption() if b else "")
+            update_pad()
 
     def GetSplitLevel(self) -> int:
         return 99 if self._info.children else 0
