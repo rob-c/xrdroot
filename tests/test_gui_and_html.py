@@ -315,6 +315,54 @@ def test_qt_missing_is_refused_in_a_sentence(monkeypatch: Any) -> None:
         qt_modules()
 
 
+def test_the_style_provider_reaches_the_session_s_own_gstyle() -> None:
+    """``display.style`` is the window's way up to ``gStyle`` without an upward import."""
+    from xrdroot.plugins import lookup
+    from xrdroot.pyroot.graphics.style import current_style
+
+    assert callable(lookup("display.style"))
+    assert lookup("display.style")() is current_style()
+    assert repr(ROOT.gStyle) == repr(current_style())
+
+
+def test_the_window_writes_style_options_back_through_gstyle() -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    shown = ROOT.TCanvas("styled", "", 700, 500)
+    filled()
+    opened = CanvasWindow(shown)
+    try:
+        assert opened.opt("stat") is True and opened.opt("title") is True
+        opened._flip_opt("stat")()
+        assert opened.opt("stat") is False and ROOT.gStyle.GetOptStat() == 0
+        opened.set_opt("title", False)
+        assert ROOT.gStyle.GetOptTitle() == 0
+        with pytest.raises(ValueError, match="the style options are stat and title"):
+            opened.opt("colour")
+        with pytest.raises(ValueError, match="the style options are stat and title"):
+            opened.set_opt("colour", True)
+    finally:
+        opened.set_opt("stat", True)
+        opened.set_opt("title", True)
+        opened.close()
+
+
+def test_turning_the_stat_box_off_changes_the_picture(tmp_path: Any) -> None:
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    shown = ROOT.TCanvas("boxed", "", 700, 500)
+    filled()
+    opened = CanvasWindow(shown)
+    try:
+        opened.save(tmp_path / "boxed.png")
+        opened.set_opt("stat", False)
+        opened.save(tmp_path / "boxless.png")
+    finally:
+        opened.set_opt("stat", True)
+        opened.close()
+    assert compare_images(tmp_path / "boxed.png", tmp_path / "boxless.png") < 1.0
+
+
 # -- stage 4: the Dash adapter -------------------------------------------------
 
 

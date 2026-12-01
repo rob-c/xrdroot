@@ -4,12 +4,14 @@ The window draws nothing itself. It is given a canvas or a pad - what a session
 has after ``h.Draw()`` - and paints the rasteriser's own pixels of it, so what is
 on screen is the same picture ``SaveAs`` writes with no window open: one renderer,
 :mod:`xrdroot.canvas`, and no second implementation of a histogram. The menu's
-edits write to the pad the way ROOT's do - ``SetLogy`` for a scale, ``SetUxmin``
-and friends for a range - and the next ``refresh`` re-renders it.
+edits write the way ROOT's do - ``SetLogy`` for a scale, ``SetUxmin`` and friends
+for a range, and the stat box and the title, which belong to ``gStyle``, through
+the style provider the session installs - and the next ``refresh`` re-renders it.
 
 ``gVirtualX`` answers ``qt`` while the window is open and whatever it was before
 once it closes, through the seam in :mod:`xrdroot.canvas.virtualx`, the lowest
-component that knows both - so this leaf never imports pyroot.
+component that knows both - so this leaf never imports pyroot except through
+the provider table.
 """
 
 from __future__ import annotations
@@ -19,11 +21,15 @@ from typing import Any
 from ..canvas import render
 from ..canvas.virtualx import set_virtual_x, virtual_x
 from ..errors import UnsupportedFeatureError
+from ..plugins import require
 
 __all__ = ["CanvasWindow", "qt_modules"]
 
 #: What the refusal says when Qt is missing.
 INSTALL = "pip install xrdroot[gui]"
+
+#: The ``gStyle`` option each style toggle writes, and the number that means it on.
+OPTIONS = {"stat": ("SetOptStat", 1111), "title": ("SetOptTitle", 1)}
 
 
 def qt_modules() -> Any:
@@ -64,12 +70,15 @@ class CanvasWindow:
     # -- the menu a session's clicks map to ------------------------------------
 
     def _build_menu(self) -> None:
-        """The edits a tutorial makes to a pad: log scales, a range each way, and a save."""
+        """The edits a tutorial makes: log scales, a range each way, the style's box and
+        title, and a save."""
         view = self._actions.addMenu("View")
         for axis in ("x", "y", "z"):
             view.addAction(f"Log {axis}").triggered.connect(self._toggle(axis))
         for axis in ("x", "y"):
             view.addAction(f"Range {axis}...").triggered.connect(self._range_edit(axis))
+        for label, which in (("Stat box", "stat"), ("Title", "title")):
+            view.addAction(label).triggered.connect(self._flip_opt(which))
         file_menu = self._actions.addMenu("File")
         file_menu.addAction("Save...").triggered.connect(self._save_clicked)
 
@@ -101,6 +110,14 @@ class CanvasWindow:
     def _save_clicked(self, *_args: Any) -> None:
         """The Save action: write beside the working directory, as ROOT's does."""
         self.save("xrdroot-canvas.png")
+
+    def _flip_opt(self, which: str) -> Any:
+        """A slot that flips one of the style's options."""
+
+        def flip(*_args: Any) -> None:
+            self.set_opt(which, not self.opt(which))
+
+        return flip
 
     # -- the pad, and what is written to it ------------------------------------
 
@@ -140,6 +157,27 @@ class CanvasWindow:
         members[f"fU{axis}min"], members[f"fU{axis}max"] = low, high
 
     # -- what a session asks of it --------------------------------------------
+
+    def style_of(self) -> Any:
+        """The session's style, reached through the provider the session installed -
+        the way a window below writes style options back through ``gStyle``."""
+        return require("display.style")()
+
+    def set_opt(self, which: str, on: bool) -> None:
+        """``gStyle->SetOptStat``/``SetOptTitle``: write the option through the session's
+        style, which the stat box and the title belong to, and redraw."""
+        if which not in OPTIONS:
+            raise ValueError(f"the style options are stat and title, and this is {which!r}")
+        setter, number = OPTIONS[which]
+        getattr(self.style_of(), setter)(number if on else 0)
+        self.refresh()
+
+    def opt(self, which: str) -> bool:
+        """Whether the style option is on: the number ``gStyle`` keeps, as a yes or no."""
+        if which not in OPTIONS:
+            raise ValueError(f"the style options are stat and title, and this is {which!r}")
+        setter, _number = OPTIONS[which]
+        return bool(int(getattr(self.style_of(), f"Get{setter[3:]}")()))
 
     def set_log(self, axis: str, on: bool) -> None:
         """``gPad::SetLogy`` and friends: change the scale on the pad and redraw."""
