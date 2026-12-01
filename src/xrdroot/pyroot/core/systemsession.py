@@ -12,9 +12,13 @@ reaches last into ``ROOT`` - a second name for the same object today and a stub 
 shadow the real one tomorrow. ``ROOT.gSystem`` is ``system.gSystem`` by the gather.
 
 ``TRint`` and ``TApplication`` are the class the session runs in - the host's
-``TApplication``, named both ways, and reached through the ``interpreter.application_class``
-provider because a class here would be a second ``TRint`` where a program needs the one it
-runs in. ``TPluginManager`` resolves the class-name table it was told about.
+``TApplication``, named both ways - but they are not exported from here: the provider
+that answers them imports the interpreter, and the namespace's gather walks this
+module's exports while it is still importing, which is not a moment to be loading
+anything. :mod:`xrdroot.pyroot` answers both names from its own ``__getattr__``, as it
+answers ``gInterpreter``, the first time a program reads them - one class, not a second
+``TRint`` where a program needs the one it runs in. ``TPluginManager`` resolves the
+class-name table it was told about.
 """
 
 from __future__ import annotations
@@ -26,11 +30,11 @@ from .system import TSystem
 
 if TYPE_CHECKING:
     #: Answered by :func:`__getattr__` as the host's ``TApplication``, one class, not a second -
-    #: and under ROOT's other name for the same one class, ``TApplication``.
+    #: under both of ROOT's names for the one session class.
     TRint: Any
     TApplication: Any
 
-__all__ = ["TApplication", "TPluginHandler", "TPluginManager", "TRint", "TSystem"]
+__all__ = ["TPluginHandler", "TPluginManager", "TSystem"]
 
 
 def __getattr__(name: str) -> Any:
