@@ -357,8 +357,11 @@ xrdroot.stats.prob(chi2, ndf), xrdroot.stats.kolmogorov_prob(z)
 | `h1->Chi2Test(h2, "CHI2")`, `"CHI2/NDF"` | `h1.chi2_test(h2, "CHI2")`, `"CHI2/NDF"` |
 | `h1->Chi2TestX(h2, chi2, ndf, igood, "UW", res)` | `h1.chi2_test_full(h2, "UW")` — a named tuple, `residuals` an array |
 | `h1->KolmogorovTest(h2, "UON")` | `h1.kolmogorov_test(h2, "UON")` — `"U"`, `"O"`, `"N"`, `"M"`, `"D"`, `"X"` |
+| `h1->AndersonDarlingTest(h2)`, `(h2, "T")` | `h1.anderson_darling_test(h2)` — a named tuple, `pvalue` and `statistic` |
 | `TMath::Prob(chi2, ndf)` | `xrdroot.stats.prob(chi2, ndf)` |
 | `TMath::KolmogorovProb(z)` | `xrdroot.stats.kolmogorov_prob(z)` |
+| `ROOT::Math::GoFTest(n, s, kLogNormal)` | `xrdroot.goftest.GoFTest(n, s, GoFTest.kLogNormal)` — the four tests and `operator()` |
+| `ROOT::Math::landau_cdf(x)`, `TMath::LandauI(x)` | `xrdroot.function.special.landau_cdf(x)` |
 | `ROOT::Math::inc_gamma(a, x)`, `inc_gamma_c` | `xrdroot.stats.incomplete_gamma(a, x)`, `incomplete_gamma_c` |
 | `TH1::SmoothArray(n, xx, ntimes)` | `xrdroot.stats.smooth_array(xx, ntimes)` |
 | `TMath::KNNDensity(obs, queries, out, k, dmin)` | `ROOT.TMath.KNNDensity(obs, queries, out, k, dmin)` — `out` written through the span it is given |

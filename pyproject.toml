@@ -370,7 +370,7 @@ hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
+modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.goftest", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
 depends = ["core"]
 hard = ["numpy"]
 optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]

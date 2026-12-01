@@ -23,6 +23,7 @@ from ..random import libm
 __all__ = [
     "gaus",
     "landau",
+    "landau_cdf",
     "landau_pdf",
     "breit_wigner",
     "breitwigner_pdf",
@@ -65,6 +66,31 @@ LANDAU_A1 = (0.04166666667, -0.01996527778, 0.02709538966)
 LANDAU_A2 = (-1.845568670, -4.284640743)
 #: Where each of ``DENLAN``'s regions ends, left to right.
 LANDAU_EDGES = (-5.5, -1.0, 1.0, 5.0, 12.0, 50.0, 300.0)
+
+#: ``DISLAN``'s coefficients - the Landau *distribution* function's rational
+#: approximations, a numerator and a denominator per region - spelled as
+#: ``ProbFuncMathCore.cxx`` spells them, lowest power first.
+DISLAN_P = (
+    (0.2514091491e+0, -0.6250580444e-1, 0.1458381230e-1, -0.2108817737e-2, 0.7411247290e-3),
+    (0.2868328584e+0, 0.3564363231e+0, 0.1523518695e+0, 0.2251304883e-1),
+    (0.2868329066e+0, 0.3003828436e+0, 0.9950951941e-1, 0.8733827185e-2),
+    (0.1000351630e+1, 0.4503592498e+1, 0.1085883880e+2, 0.7536052269e+1),
+    (0.1000006517e+1, 0.4909414111e+2, 0.8505544753e+2, 0.1532153455e+3),
+    (0.1000000983e+1, 0.1329868456e+3, 0.9162149244e+3, -0.9605054274e+3),
+)
+DISLAN_Q = (
+    (1.0, -0.5571175625e-2, 0.6225310236e-1, -0.3137378427e-2, 0.1931496439e-2),
+    (1.0, 0.6191136137e+0, 0.1720721448e+0, 0.2278594771e-1),
+    (1.0, 0.4237190502e+0, 0.1095631512e+0, 0.8693851567e-2),
+    (1.0, 0.5539969678e+1, 0.1933581111e+2, 0.2721321508e+2),
+    (1.0, 0.5009928881e+2, 0.1399819104e+3, 0.4200002909e+3),
+    (1.0, 0.1339887843e+3, 0.1055990413e+4, 0.5532224619e+3),
+)
+#: The two tail series, far left and far right, as ``DISLAN`` spells them.
+DISLAN_A1 = (-0.4583333333e+0, 0.6675347222e+0, -0.1641741416e+1)
+DISLAN_A2 = (1.0, -0.4227843351e+0, -0.2043403138e+1)
+#: Where each of ``DISLAN``'s regions ends, left to right.
+DISLAN_EDGES = (-5.5, -1.0, 1.0, 4.0, 12.0, 50.0, 300.0)
 
 
 def _horner(coefficients: tuple[float, ...], v: Array) -> Array:
@@ -120,6 +146,52 @@ def landau(x: Array, mpv: Array = 0.0, sigma: Array = 1.0, norm: Array = 0.0) ->
     density = landau_pdf((np.asarray(x, np.float64) - mpv) / safe)
     density = np.where(np.asarray(norm) != 0, density / safe, density)
     return np.where(sigma <= 0, 0.0, density)
+
+
+def _dislan(region: int, v: Array) -> Array:
+    """One of ``DISLAN``'s numerator-over-denominator regions, in ``v`` or its inverse."""
+    argument = v if region < 3 else 1.0 / v
+    return _horner(DISLAN_P[region], argument) / _horner(DISLAN_Q[region], argument)
+
+
+def _dislan_far_left(v: Array) -> Array:
+    """The series ``DISLAN`` answers with left of ``-5.5``, in ``exp(v + 1)``."""
+    u = libm.exp(v + 1.0)
+    return (
+        0.3989422803 * libm.exp(-1.0 / u) * np.sqrt(u)
+        * (1 + (DISLAN_A1[0] + (DISLAN_A1[1] + DISLAN_A1[2] * u) * u) * u)
+    )
+
+
+def _dislan_near_left(v: Array) -> Array:
+    """The ``P1/Q1`` region left of ``-1``, weighted by ``exp(-exp(-v-1))``'s tail."""
+    u = libm.exp(-v - 1.0)
+    return (libm.exp(-u) / np.sqrt(u)) * _dislan(0, v)
+
+
+def _dislan_far_right(v: Array) -> Array:
+    """The series ``DISLAN`` answers with right of ``300``, in ``1/(v - v ln v/(v+1))``."""
+    u = 1.0 / (v - v * libm.log(v) / (v + 1.0))
+    return 1.0 - (DISLAN_A2[0] + (DISLAN_A2[1] + DISLAN_A2[2] * u) * u) * u
+
+
+def landau_cdf(x: Array, xi: Array = 1.0, x0: Array = 0.0) -> Array:
+    """``ROOT::Math::landau_cdf``: the Landau distribution's integral from below up to ``x``.
+
+    Cernlib's ``DISLAN`` (G110), Kolbig and Schorr's rational approximations,
+    one per region of ``v = (x - x0)/xi`` - the same six DENLAN splits the density
+    by, with two series beyond the ends. ``TMath::LandauI`` answers this too.
+    """
+    v = (np.asarray(x, np.float64) - x0) / xi
+    with np.errstate(all="ignore"):
+        regions = [
+            _dislan_far_left(v),
+            _dislan_near_left(v),
+            *[_dislan(region, v) for region in range(1, 6)],
+            _dislan_far_right(v),
+        ]
+    chosen = np.select([v < edge for edge in DISLAN_EDGES], regions[:-1], regions[-1])
+    return np.where(np.asarray(xi) <= 0, 0.0, chosen)
 
 
 def gaus(x: Array, mean: Array = 0.0, sigma: Array = 1.0, norm: Array = 0.0) -> Array:

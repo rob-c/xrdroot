@@ -369,6 +369,11 @@ def Landau(x: Any, mpv: float = 0.0, sigma: float = 1.0, norm: bool = False) -> 
     return _number_or_array(special.landau(x, mpv, sigma, norm), x)
 
 
+def LandauI(x: Any) -> Any:
+    """``LandauI``: the Landau distribution's integral from below up to ``x``."""
+    return _number_or_array(special.landau_cdf(x), x)
+
+
 def BreitWigner(x: Any, mean: float = 0.0, gamma: float = 1.0) -> Any:
     return _number_or_array(special.breit_wigner(x, mean, gamma), x)
 

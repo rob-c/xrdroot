@@ -70,6 +70,7 @@ __all__ = [
     "inc_beta",
     "inc_gamma",
     "inc_gamma_c",
+    "landau_cdf",
     "landau_pdf",
     "legendre",
     "lgamma",
@@ -225,6 +226,12 @@ def binomial_cdf_c(k: float, p: float, n: float) -> float:
 
 def landau_pdf(x: float, xi: float = 1.0, x0: float = 0.0) -> float:
     return float(special.landau_pdf(x, xi, x0))
+
+
+def landau_cdf(x: float, xi: float = 1.0, x0: float = 0.0) -> float:
+    """``ROOT::Math::landau_cdf``: the Landau distribution's integral from below up to
+    ``x``, by Cernlib's ``DISLAN`` - which is what ``TMath::LandauI`` answers too."""
+    return float(special.landau_cdf(x, xi, x0))
 
 
 def breitwigner_pdf(x: float, gamma: float, x0: float = 0.0) -> float:
