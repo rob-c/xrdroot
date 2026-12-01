@@ -22,13 +22,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ... import plugins
-from . import system
 from .system import TSystem
 
 if TYPE_CHECKING:
-    #: Answered by :func:`__getattr__` as the host's ``TApplication``, one class, not a second.
+    #: Answered by :func:`__getattr__` as the host's ``TApplication``, one class, not a second -
+    #: and under ROOT's other name for the same one class, ``TApplication``.
     TRint: Any
-    TApplication: Any  # noqa: F822  - the same one class, under ROOT's other name for it
+    TApplication: Any
 
 __all__ = ["TApplication", "TPluginHandler", "TPluginManager", "TRint", "TSystem"]
 
