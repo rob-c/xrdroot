@@ -699,6 +699,29 @@ confcutdir = "tests"
 target = "xrdroot.cppstd.containers"
 reason = "Legacy setattr and vars(stl) writes must reach the generic container implementation dictionary."
 
+# The RNTuple reader moved out to pyntuple, the hard package beneath this one; these
+# six compatibility names are that package's modules under the name every deep import
+# still uses, each aliased - sys.modules[__name__] - so a deep import finds every
+# name it did before the reader moved.
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.checksum"]
+target = "pyntuple.checksum"
+reason = "The page checksums moved to pyntuple; a deep import of this name must keep reaching them, and their globals, exactly as before the reader moved."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.columns"]
+target = "pyntuple.columns"
+reason = "The column decoders moved to pyntuple; a deep import of this name must keep reaching them, and their globals, exactly as before the reader moved."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.envelope"]
+target = "pyntuple.envelope"
+reason = "The page envelopes moved to pyntuple; a deep import of this name must keep reaching them, and their globals, exactly as before the reader moved."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.fields"]
+target = "pyntuple.fields"
+reason = "The field model moved to pyntuple; a deep import of this name must keep reaching it, and its globals, exactly as before the reader moved."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.reader"]
+target = "pyntuple.reader"
+reason = "The RNTuple reader itself moved to pyntuple; a deep import of this name must keep reaching it, and its globals, exactly as before the reader moved."
+[tool.xrdroot.components.module_aliases."xrdroot.rntuple.schema"]
+target = "pyntuple.schema"
+reason = "The schema walker moved to pyntuple; a deep import of this name must keep reaching it, and its globals, exactly as before the reader moved."
+
 # Callback injection is an explicit adapter edge, never a generic upward import.
 [tool.xrdroot.components.registration_functions."xrdroot.cppstd.containers.set_type_resolver"]
 position = 0
