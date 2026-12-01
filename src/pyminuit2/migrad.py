@@ -25,6 +25,7 @@ import numpy as np
 
 from .builder import line_search
 from .fma import fma
+from .printing import warn
 
 #: ``MnMachinePrecision``: ``4 * DBL_EPSILON``.
 EPS = 4.0 * 2.220446049250313e-16
@@ -420,10 +421,19 @@ def _davidon(metric: list[list[float]], dcovar: float, dx: list[float],
     """
     delgam = _dot(dx, dg)
     if delgam == 0.0:
+        warn("DavidonErrorUpdator",
+             "delgam = 0 : cannot update - return same matrix (details in info log)")
         return metric, dcovar
+    if delgam < 0.0:
+        # The library only says so here - it does not return, and the rank-two update
+        # below is still what the metric gets, which is why a descent that runs through
+        # this warning is bit for bit the one that never printed it.
+        warn("DavidonErrorUpdator",
+             "delgam < 0 : first derivatives increasing along search line (details in info log)")
     vg = _dspmv(metric, 1.0, dg)
     gvg = _dot(dg, vg)
     if gvg <= 0.0:
+        warn("DavidonErrorUpdator", "gvg <= 0 : cannot update - return same matrix")
         return metric, dcovar
     update = [[0.0] * len(dx) for _ in range(len(dx))]
     _spr(update, -(1.0 / gvg), vg)
@@ -452,6 +462,19 @@ def _listed(matrix: Any) -> list[list[float]]:
     return [[float(each) for each in row] for row in matrix]
 
 
+def _least_diagonal(work: list[list[float]]) -> float:
+    """``MnPosDef``'s scan: the least diagonal entry, and a warning for each that is
+    not positive - the message's own index and value in it, as the library's has."""
+    dgmin = work[0][0]
+    for i in range(len(work)):
+        if work[i][i] <= 0.0:
+            warn("MnPosDef", "non-positive diagonal element in covariance matrix[", i, "] =",
+                 work[i][i])
+        if work[i][i] < dgmin:
+            dgmin = work[i][i]
+    return dgmin
+
+
 def _pos_def(metric: list[list[float]], dcovar: float
              ) -> tuple[list[list[float]], float, bool]:  # fmt: skip
     """``MnPosDef``: the metric made positive definite, eigenvalue by eigenvalue.
@@ -463,8 +486,10 @@ def _pos_def(metric: list[list[float]], dcovar: float
     work = [list(row) for row in metric]
     if len(work) == 1:
         return _single_pos_def(work, dcovar)
-    dgmin = min(work[i][i] for i in range(len(work)))
+    dgmin = _least_diagonal(work)
     dg = 0.5 + max(1e-12, EPS2) - dgmin if dgmin <= 0.0 else 0.0
+    if dgmin <= 0.0:
+        warn("MnPosDef", "Added to diagonal of Error matrix a value", dg)
     scaled = _correlations(work, dg, len(work))
     low, high = _eigen_ends(scaled)
     if low > max(1e-12, EPS2) * max(abs(high), 1.0):
@@ -893,14 +918,18 @@ def _downhill(state: _State) -> tuple[_State, list[float], float] | None:
     """
     step = _newton(state)
     gdel = _dot(step, state.grad)
-    if gdel <= 0.0:
-        return state, step, gdel
-    state = _straightened(state)
-    step = _newton(state)
-    gdel = _dot(step, state.grad)
-    if gdel <= 0.0:
-        return state, step, gdel
-    return None
+    if gdel > 0.0:
+        # The library asks this one way only - ``gdel > 0`` - so a slope that is not a
+        # number falls through to the line search as it does there, rather than reading
+        # as the safe branch a ``not greater`` spelling would give it.
+        warn("VariableMetricBuilder", "Matrix not pos.def, gdel =", gdel, "> 0")
+        state = _straightened(state)
+        step = _newton(state)
+        gdel = _dot(step, state.grad)
+        warn("VariableMetricBuilder", "gdel =", gdel)
+        if gdel > 0.0:
+            return None
+    return state, step, gdel
 
 
 def _advanced(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool,
@@ -922,6 +951,7 @@ def _advanced(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical:
     state, step, gdel = downhill
     slam, moved = line_search(fcn, state.x, step, gdel, f0=state.fval)
     if abs(moved - state.fval) <= abs(state.fval) * EPS:
+        warn("VariableMetricBuilder", "No improvement in line search")
         return "stopped", state, None
     stepped, edm, immediate = _stepped(fcn, trafo, table, analytical, state,
                                        (slam, moved), step)  # fmt: skip
@@ -932,6 +962,29 @@ def _advanced(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical:
     if immediate:
         return "valid", stepped, None
     return "went", stepped, edm
+
+
+def _verdict(calls: int, maxfcn: int, edm: float, fval: float,
+             edmval: float) -> tuple[bool, bool, bool]:  # fmt: skip
+    """The builder's own tail, after the loop: the flags the minimum reports.
+
+    The calls answer first. Then an EDM that is still above what was asked is judged
+    one last time: a fit whose steps move the function less than the last bit of its
+    own value is limited by the machine rather than unconverged, which the library
+    says in a message of its own and answers as a valid minimum.
+    """
+    if calls >= maxfcn:
+        warn("VariableMetricBuilder", "Call limit exceeded")
+        return True, False, False
+    over = edm > edmval and edm >= 10.0 * edmval
+    if over and edm < abs(EPS2 * fval):
+        warn("VariableMetricBuilder",
+             "Edm is limited by Machine accuracy - return current minimum")
+    above = over and edm >= abs(EPS2 * fval)
+    if above:
+        warn("VariableMetricBuilder", "Iterations finish without convergence; Edm", edm,
+             "Requested", edmval)
+    return False, above, edm > edmval
 
 
 def _descend(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool,
@@ -958,10 +1011,8 @@ def _descend(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: 
         if outcome == "went" and edm > edmval and fcn.calls < maxfcn:
             continue
         break
-    if fcn.calls >= maxfcn:
-        return states, True, False, False
-    above = edm > edmval and edm >= 10.0 * edmval and edm >= abs(EPS2 * states[-1].fval)
-    return states, False, above, edm > edmval
+    limited, above, stalled = _verdict(fcn.calls, maxfcn, edm, states[-1].fval, edmval)
+    return states, limited, above, stalled
 
 
 def _straightened(state: _State) -> _State:
@@ -985,11 +1036,14 @@ def _stepped(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: 
     gradient = _gradient_of(fcn, trafo, table, analytical, x, fval, state)
     edm = _edm(gradient.grad, state.metric)
     if math.isnan(edm):
+        warn("VariableMetricBuilder", "Edm is NaN; stop iterations")
         return None, edm, True
     if edm < 0.0:
+        warn("VariableMetricBuilder", "Matrix not pos.def., try to make pos.def.")
         fixed = _straightened(state)
         edm = _edm(gradient.grad, fixed.metric)
         if edm < 0.0:
+            warn("VariableMetricBuilder", "Matrix still not pos.def.; stop iterations")
             return fixed, edm, True
         metric, dcovar = fixed.metric, fixed.dcovar
     else:

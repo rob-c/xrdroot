@@ -21,6 +21,7 @@ from typing import Any, ClassVar
 from .migrad import _Trafo
 from .migrad import hesse as _hesse_of
 from .migrad import migrad as _migrad_of
+from .printing import MnPrint
 
 __all__ = [
     "FCNBase",
@@ -28,6 +29,7 @@ __all__ = [
     "MinuitParameter",
     "MnHesse",
     "MnMigrad",
+    "MnPrint",
     "MnContours",
     "MnMinos",
     "MnScan",

@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 import pyminuit2
 
@@ -376,12 +376,10 @@ class MnContours:
         return minos(int(xpar)), minos(int(ypar)), list(points)
 
 
-class MnPrint:
-    """``MnPrint``: Minuit2's message level, which this implementation never prints at."""
-
-    #: ``MnPrint::GlobalLevel``.
-    global_level: ClassVar[int] = 0
-
+#: ``MnPrint`` is :mod:`pyminuit2`'s own, so the level a fit is asked to print at and the
+#: level its engine reads are one variable - a relay that raises it reaches the sites
+#: that print, and no fit prints at the level a session starts in.
+MnPrint = pyminuit2.MnPrint
 
 
 
