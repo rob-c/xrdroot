@@ -574,14 +574,36 @@ class SVector:
         return ", ".join(_text(v) for v in self._values)
 
 
-def Dot(one: SVector, two: SVector) -> Any:
-    """``Dot(a, b)``: the scalar product, in the element type of ``one``."""
-    if len(one._values) != len(two._values):
+def Dot(one: Any, two: Any) -> Any:
+    """``Dot(a, b)``: the scalar product, in the element type of ``one``.
+
+    A macro that says ``using namespace ROOT::VecOps;`` calls ``Dot(rvec, rvec)`` -
+    ROOT's own name for the same product - so a collection works as well as an
+    ``SVector``: what is multiplied is each one's values, taken as they come.
+    """
+    left, right = _elements(one), _elements(two)
+    if len(left) != len(right):
         raise TypeError(
-            f"a scalar product needs vectors of one size, not {one.kSize} and {two.kSize}"
+            f"a scalar product needs vectors of one size, not {len(left)} and {len(right)}"
         )
-    total = sum(a * b for a, b in zip(one._values, two._values, strict=True))
-    return one._element(total)
+    total = sum(a * b for a, b in zip(left, right, strict=True))
+    return _element_of(one)(total)
+
+
+def _elements(vector: Any) -> list[Any]:
+    """One operand's values: an ``SVector``'s own, or a collection's."""
+    own = getattr(vector, "_values", None)
+    if own is not None:
+        return list(own)
+    import numpy as np
+
+    return list(np.asarray(vector).reshape(-1))
+
+
+def _element_of(vector: Any) -> Callable[[Any], Any]:
+    """The element type ``one`` keeps its product in, as ROOT does."""
+    found = getattr(vector, "_element", None)
+    return found if callable(found) else float
 
 
 class SMatrix:

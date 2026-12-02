@@ -198,7 +198,33 @@ def __getattr__(name: str) -> _typing.Any:
             from .pythonizing import looked_up
 
             return looked_up(declared, name)
+        vecops = _vecops_function(name)
+        if vecops is not None:
+            return vecops
     raise AttributeError(f"ROOT has {name}; xrdroot.pyroot does not yet")
+
+
+def _vecops_function(name: str) -> _typing.Any:
+    """A function of ``ROOT::VecOps``, reached unqualified as ``using namespace`` makes it.
+
+    A macro that says ``using namespace ROOT::VecOps;`` calls ``Mean(v)`` and ``Dot(a, b)``
+    by those names, and the translator - which resolves an undeclared name in the namespace
+    the macro opened - writes ``ROOT.Mean``. ROOT's own top level does not hold them, so
+    the namespace answers with ``ROOT::VecOps``'s: the same functions of one entry's values
+    that ``VecOps.Mean`` gives, and ``None`` for a name it does not have.
+    """
+    inner = getattr(globals().get("ROOT"), "ROOT", None)
+    vecops = getattr(inner, "VecOps", None)
+    if vecops is None:
+        return None
+    found = getattr(vecops, name, None)
+    if found is None:
+        return None
+    # RooFit opens itself into a macro as readily as VecOps does, and its ``Range``
+    # is the one a macro means when it names the word bare: a namespace whose own
+    # function carries the name answers for it, and VecOps has the rest.
+    rooffit = globals().get("RooFit")
+    return None if rooffit is not None and name in dir(rooffit) else found
 
 
 def __dir__() -> list[str]:

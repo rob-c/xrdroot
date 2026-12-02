@@ -24,6 +24,20 @@ from .program import ClassInfo
 from .sizes import member_offsets
 from .symbols import Scope, Symbol, member_name, python_name
 
+
+def _defaulted_default(func: Function) -> bool:
+    """Is ``func`` a constructor written ``= default`` that takes nothing?
+
+    C++ writes such a constructor itself - the bases and members initialised and
+    nothing else - so a class that also declares one with a body keeps BOTH: a
+    macro's ``UponCopyPrinter()`` constructs one, and ``UponCopyPrinter(other)``
+    runs the copy constructor's body. Only the no-argument case is taken here:
+    a defaulted *move* or copy constructor has the same arity as a written one,
+    which would make the choice between two candidates a guess.
+    """
+    return func.special == "default" and not func.params and func.body is None
+
+
 __all__ = ["ClassEmitter"]
 
 
@@ -244,7 +258,7 @@ class ClassEmitter(FunctionEmitter):
 
     def _constructors(self, info: ClassInfo) -> None:
         ctors = [f for f in info.methods.get(info.name, []) if f.kind == "constructor"]
-        defined = [func for func in ctors if func.body is not None]
+        defined = [f for f in ctors if f.body is not None or _defaulted_default(f)]
         if not defined:
             self._default_init(info, aggregate=not ctors and not info.decl.bases)
             return

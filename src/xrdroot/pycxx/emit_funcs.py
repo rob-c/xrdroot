@@ -211,9 +211,12 @@ class FunctionEmitter(VariableEmitter):
             self._deduce_values(func)
             if prologue is not None:
                 prologue()
-            assert func.body is not None, "only a function with a body is written"
-            lower(func.body, self.refuse)
-            self.statements(func.body.body)
+            assert func.body is not None or func.special == "default", (
+                "only a function with a body, or a defaulted one, is written"
+            )
+            if func.body is not None:
+                lower(func.body, self.refuse)
+                self.statements(func.body.body)
             self._declare_scopes(context, head, func)
             if epilogue is not None:
                 epilogue()

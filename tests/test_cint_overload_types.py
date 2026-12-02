@@ -55,3 +55,31 @@ def test_a_method_s_own_overload_set_counts_self_and_declares_nothing_for_it() -
 
     assert ", 2, 2, (None, INTEGRAL), (None, None))" in line
     assert ", 2, 2, (None, AN_OBJECT), (None, 'Holder'))" in line
+
+
+def test_a_class_keeps_every_constructor_it_declares_including_a_defaulted_one() -> None:
+    """A macro's class may declare a constructor ``= default`` beside one with a body.
+
+    ``vo001_AdoptOrOwnMemory.C``'s ``UponCopyPrinter`` has three - defaulted, a
+    defaulted move, and a copy constructor that prints. C++ writes the defaulted
+    one itself, so a class that also declares one with a body keeps both: the
+    no-argument construction runs the members' initialisation and nothing else,
+    and one argument runs the copy constructor. Emitting only the copy one made
+    ``UponCopyPrinter()`` raise, and the tutorial with it.
+    """
+    text = translate(
+        """
+        class Loud {
+        public:
+           Loud() = default;
+           Loud(Loud &&) = default;
+           Loud(const Loud &) { std::cout << "copied" << std::endl; }
+        };
+        """,
+        "t.C",
+    )
+    assert "Overloaded('__init__'" in text
+    # The defaulted no-argument constructor is a candidate; the defaulted move
+    # constructor is not - it has a written constructor's arity.
+    assert "def __init____1(self):" in text
+    assert text.count("def __init____") == 2

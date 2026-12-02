@@ -845,12 +845,31 @@ class TFileOpenHandle(TNamed):
 
 
 class TFile(TDirectoryFile):
+    #: ``SetCacheFileDir``'s directory, kept as ROOT keeps it: the call is a macro's news
+    #: to the cache, and a local file is read where it is.
+    _cache_file_dir: str = ""
+
     """``TFile``: a ROOT file - read, made anew, or added to - and the directory at its top."""
 
     CLASS_TITLE = "ROOT file"
 
     #: ``TFile::fgReadaheadSize``: one setting for every file, as ROOT's static is.
     _readahead_size = READAHEAD_SIZE
+
+    @staticmethod
+    def SetCacheFileDir(directory: Any = "") -> None:
+        """``SetCacheFileDir``: where a remote file's blocks are cached.
+
+        A local file is read where it is, so there is nothing to cache: the call
+        is kept - a macro makes it before opening anything - and remembered, and
+        ``GetCacheFileDir`` answers with it.
+        """
+        TFile._cache_file_dir = str(directory)
+
+    @staticmethod
+    def GetCacheFileDir() -> str:
+        """``GetCacheFileDir``: the directory :meth:`SetCacheFileDir` was given."""
+        return TFile._cache_file_dir
 
     def __init__(
         self,

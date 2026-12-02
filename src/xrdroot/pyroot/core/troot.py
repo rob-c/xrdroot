@@ -727,6 +727,15 @@ class TROOT(TDirectory):
             found = os.path.join(os.environ.get("ROOTSYS", "."), "tutorials")
         return TString(found)
 
+    @staticmethod
+    def GetDataDir() -> TString:
+        """``GetDataDir``: ``$ROOTSYS/etc``, where ROOT keeps its fonts, ``system.rootrc``
+        and the rest of its data - the directory ROOT's own install resolves to."""
+        found = os.environ.get("ROOT_DATA_DIR")
+        if found is None:
+            found = os.path.join(os.environ.get("ROOTSYS", "."), "etc")
+        return TString(found)
+
     def GetTutorialsDir(self) -> TString:
         return self.GetTutorialDir()
 
