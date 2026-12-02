@@ -905,7 +905,10 @@ class TTreeViewer:
         )
         values = self._values(expression, selection)
         observed = float(((values >= ends[0]) & (values < ends[1])).sum())
-        return _Fitted(histogram, sides, sides.fit(str(model)), observed, ends, regions, booked)
+        # Quiet, as the macro's own background fit is: the side bands are the viewer's working,
+        # and Minuit's summary on every study would bury what the reader asked for.
+        quiet = sides.fit(str(model), "Q")
+        return _Fitted(histogram, sides, quiet, observed, ends, regions, booked)
 
     def sideband(self, expression: str, window: Any, model: str = "expo",
                  cut: str | None = None, span: Any = None, low: Any = None, high: Any = None,

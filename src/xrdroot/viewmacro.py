@@ -26,7 +26,7 @@ from .viewsession import (
     SubtractStep,
 )
 
-__all__ = ["write_macro"]
+__all__ = ["macro_text", "write_macro"]
 
 #: The tree the cut flow lands in, as ``cutflow.write_c`` names it.
 CUT_RESULTS = "cut_results"
@@ -481,17 +481,14 @@ def _steps(session: Session) -> list[str]:
     return lines
 
 
-def write_macro(session: Session, path: Any, output: str = "") -> str:
-    """Write the macro replaying ``session`` to ``path`` and return the path; ``output``
-    is the default output file the macro writes, ``<stem>_out.root`` when empty.
+def macro_text(session: Session, stem: str, output: str = "") -> str:
+    """The macro replaying ``session``, as text: the ROOT macro tab's own contents.
 
-    The default arguments are the session's own file and tree, so ``root -l -b -q
-    cuts.C`` replays an export without a word typed - and the same macro takes another
-    file on its command line, which is how a selection found on one sample is applied to
-    the next.
+    ``stem`` names the file the macro would be written as, and so names its entry function;
+    ``output`` is the default output file the macro writes, ``<stem>_out.root`` when empty.
+    A caller that only wants to show the text - the workbench rewrites its macro tab after
+    every gesture - asks for it here rather than writing a file to read back.
     """
-    where = pathlib.Path(str(path))
-    stem = where.stem
     entry = _identifier(stem)
     if entry in RESERVED:
         raise UnsupportedFeatureError(
@@ -499,7 +496,7 @@ def write_macro(session: Session, path: Any, output: str = "") -> str:
             f"keyword or a standard library name that ROOT cannot define as a function; "
             f"rename the file, for example to {entry}_cuts.C"
         )
-    text = "\n".join(
+    return "\n".join(
         [
             *_header(entry, session, output or f"{stem}_out.root"),
             *_cut_flow(_enabled(session)),
@@ -511,5 +508,18 @@ def write_macro(session: Session, path: Any, output: str = "") -> str:
             "",
         ]
     )
+
+
+def write_macro(session: Session, path: Any, output: str = "") -> str:
+    """Write the macro replaying ``session`` to ``path`` and return the path; ``output``
+    is the default output file the macro writes, ``<stem>_out.root`` when empty.
+
+    The default arguments are the session's own file and tree, so ``root -l -b -q
+    cuts.C`` replays an export without a word typed - and the same macro takes another
+    file on its command line, which is how a selection found on one sample is applied to
+    the next.
+    """
+    where = pathlib.Path(str(path))
+    text = macro_text(session, where.stem, output)
     where.write_text(text, encoding="utf-8")
     return str(path)

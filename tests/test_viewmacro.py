@@ -28,7 +28,7 @@ from xrdroot.pycint.execute import run
 from xrdroot.pycxx import cache
 from xrdroot.treedraw import draw
 from xrdroot.treeview import TTreeViewer
-from xrdroot.viewmacro import write_macro
+from xrdroot.viewmacro import macro_text, write_macro
 from xrdroot.viewsession import (
     NamedCut,
     PeakStep,
@@ -499,6 +499,26 @@ def test_a_macro_file_named_for_a_reserved_word_is_refused(tmp_path: Path, stem:
     with pytest.raises(UnsupportedFeatureError, match="rename the file"):
         write_macro(Session(file="data.root", tree="t"), tmp_path / f"{stem}.C")
     assert not (tmp_path / f"{stem}.C").exists()
+
+
+def test_the_macro_text_is_the_text_write_macro_puts_in_the_file(
+    data: Path, tmp_path: Path,
+) -> None:
+    session = _session(data)
+    written = write_macro(session, tmp_path / "replay.C")
+    assert macro_text(session, "replay") == Path(written).read_text(encoding="utf-8")
+
+
+def test_the_macro_text_says_what_output_the_macro_writes(tmp_path: Path) -> None:
+    session = Session(file="data.root", tree="t")
+    assert 'const char *output = "cuts_out.root") {' in macro_text(session, "cuts")
+    assert '"elsewhere.root") {' in macro_text(session, "cuts", "elsewhere.root")
+
+
+@pytest.mark.parametrize("stem", ["variant", "int"])
+def test_the_macro_text_refuses_a_reserved_stem_as_the_file_would(stem: str) -> None:
+    with pytest.raises(UnsupportedFeatureError, match="rename the file"):
+        macro_text(Session(file="data.root", tree="t"), stem)
 
 
 # -- a peak step that recorded where its fit started ---------------------------------------
