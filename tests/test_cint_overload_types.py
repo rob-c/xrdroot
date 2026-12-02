@@ -55,3 +55,27 @@ def test_a_method_s_own_overload_set_counts_self_and_declares_nothing_for_it() -
 
     assert ", 2, 2, (None, INTEGRAL), (None, None))" in line
     assert ", 2, 2, (None, AN_OBJECT), (None, 'Holder'))" in line
+
+
+def test_a_spare_bare_trailing_parameter_is_no_part_of_a_declared_shape() -> None:
+    """The runtime dispatcher matches a declared pattern's shape with its spare trailing
+    parameters excepted: a real ``std::vector<T>`` is ``std::vector<T, std::allocator<T>>``,
+    and a pattern that spells the allocator as a parameter of its own meets an argument
+    one slot short - this kit's containers being built with one argument.  A parameter
+    written out is a slot the argument must carry: only a bare name can be spare."""
+    from xrdroot.cppstd.objects import _same_shape
+
+    assert _same_shape("vector<pair<int,double>>", "vector<T,ALLOCATOR>")
+    assert _same_shape("map<int,double>", "map<T,U>")
+    assert not _same_shape("vector<int>", "vector<T,std::allocator<T>>")
+    assert not _same_shape("map<int,double>", "vector<T,ALLOCATOR>")
+
+
+def test_a_root_object_names_itself_by_the_class_it_answers() -> None:
+    """A library object knows its own class - every ROOT object's ``ClassName()`` - and the
+    dispatcher's exact rank reads it, so a ``TH1F`` specialisation of an overload set is
+    reachable for a ``TH1F`` argument the translation could not type at its own call."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.objects import cpp_name_of
+
+    assert cpp_name_of(ROOT.TH1F("h", "t", 10, 0.0, 1.0)) == "TH1F"

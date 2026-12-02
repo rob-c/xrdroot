@@ -31,8 +31,12 @@ KINDS = {"integral": "INTEGRAL", "floating": "REAL", "string": "str", "object": 
 
 
 def kind_of(ctype: CType) -> str:
-    """What Python type an argument for a ``ctype`` parameter must be, to pick an overload."""
-    if ctype.integral and not ctype.reference:
+    """What Python type an argument for a ``ctype`` parameter must be, to pick an overload.
+
+    An integral *reference* is integral still - ``f(const int&)`` beside ``f(const double&)``
+    is picked by the number the argument is, where a candidate that takes any Python value
+    would take the call from both."""
+    if ctype.integral:
         return KINDS["integral"]
     if ctype.floating:
         return KINDS["floating"]
