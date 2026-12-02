@@ -176,6 +176,7 @@ nav:
   - "A declared class's own layout is the emulated spelling": gotchas/a-declared-class-s-own-layout-is-the-emulated-spelling-and-only.md
   - "A class's own layout has three answers": gotchas/a-class-s-own-layout-has-three-answers-and-a-library-load-after.md
   - "A class with a dictionary of its own is laid out from it": gotchas/a-class-with-a-dictionary-of-its-own-is-laid-out-from-it-at.md
+  - "A container written member-wise heads with the checksum of the class its items are": gotchas/a-container-written-member-wise-heads-with-the-checksum.md
   - "The local NumPy is 1.26 and CI's is 2": gotchas/the-local-numpy-is-1-26-and-ci-s-is-2-float-of-a-one-element.md
   - "A nested class's qualified name finds no class": gotchas/a-member-typed-with-a-nested-class-s-qualified-name-finds-no.md
   - "SVector and SMatrix are ROOT::Math's": gotchas/root-math-s-svector-and-smatrix-are-math-s-not-root-s.md
