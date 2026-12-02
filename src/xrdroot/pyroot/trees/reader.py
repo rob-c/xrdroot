@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from ..core.declared import made_from
+from ..core.genvector import four_vector
 from ._base import _TObjectLike
 from .core import python_value
 from .layout import element_class
@@ -305,15 +306,19 @@ class TTreeReaderArray(_Read):
 
         A collection of a class this session declared reads as its members' columns; ROOT's
         reader hands a macro the objects, so ``arr[i].fPosX`` is the member's value at that
-        index, and a class that was never declared here keeps the mapping it came as.
+        index. GenVector's four-vectors are made as this session's ``PxPyPzEVector`` and its
+        kin, and a class that was never declared here keeps the mapping it came as.
         """
         columns = [item for item in value.values() if hasattr(item, "__len__")]
         length = max((len(item) for item in columns), default=0)
+        held = element_class(self._branch, self._leaf)
         elements = []
         for index in range(length):
             members = {name: (item[index] if hasattr(item, "__len__") else item)
                        for name, item in value.items()}
-            made = made_from(element_class(self._branch, self._leaf), members)
+            made = made_from(held, members)
+            if made is None:
+                made = four_vector(held, members)
             elements.append(members if made is None else made)
         return elements
 

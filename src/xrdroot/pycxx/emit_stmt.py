@@ -734,6 +734,15 @@ class StmtEmitter(CallEmitter):
                 self.out.line(f"for {symbol.py} in {iterable}:", node.where)
             self.loop_body(node.body, Loop("loop"))
 
+    def element_type(self, node: RangeFor) -> CType | None:
+        """The type a range ``for`` gives its element: as declared, or, for ``auto``, the
+        container's element type where the translation knows it - what :meth:`range_loop`
+        declares it with, for a dialect writing the loop's body its own way."""
+        if not node.decl.ctype.is_auto:
+            return node.decl.ctype
+        element: CType | None = self._iterable(node.iterable)[1]
+        return element
+
     def _iterable(self, node: Expr) -> tuple[str, Any]:
         found = self.typeof(node)
         text = self.value(node)

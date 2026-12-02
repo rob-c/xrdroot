@@ -1,10 +1,12 @@
 """Only a plain ntuple read followed by one histogram fill can become a batch - or a reader's
-one value filled into one histogram, entry after entry."""
+one value filled into one histogram, entry after entry, or histograms filled from what each
+element of a reader's array is asked."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from ..pycxx.nodes import (
+    Binary,
     Block,
     Call,
     Expr,
@@ -13,10 +15,14 @@ from ..pycxx.nodes import (
     Literal,
     Member,
     Name,
+    RangeFor,
     Stmt,
     Unary,
     While,
 )
+
+#: The arithmetic an element's fill may do with what the element is asked: C's and NumPy's alike.
+ARITHMETIC = frozenset("+-*/")
 
 
 @dataclass
@@ -41,7 +47,7 @@ def reader_fill(loop: While) -> ReaderFill | None:
     """The reader, histogram and value of a loop that is nothing but ``h->Fill(*value)``
     while ``reader.Next()`` - else ``None``, and the loop is written as it is."""
     reader = _advanced(loop.cond)
-    statements = loop.body.body if isinstance(loop.body, Block) else [loop.body]
+    statements = _statements(loop.body)
     fill = _method(statements[0], 'Fill') if reader is not None and len(statements) == 1 else None
     if fill is None or len(fill.args) != 1:
         return None
@@ -50,6 +56,80 @@ def reader_fill(loop: While) -> ReaderFill | None:
         return None
     assert reader is not None and isinstance(fill.func, Member) and isinstance(fill.func.obj, Name)
     return ReaderFill(reader, fill.func.obj, value)
+
+
+@dataclass
+class ArrayFill:
+    """``while (reader.Next()) for (auto &&x : array) { h->Fill(x.Pt(), ...); ... }``: still
+    checked by the runtime before batching."""
+
+    reader: Name
+    loop: RangeFor
+    #: Each fill's histogram, and what it is filled with.
+    fills: list[tuple[Name, list[Expr]]]
+
+
+def array_fill(loop: While) -> ArrayFill | None:
+    """The reader, the loop over an array and its fills, of a ``while (reader.Next())`` that is
+    nothing but a range ``for`` over a reader's array whose body is nothing but ``h->Fill``\\ s
+    of what each element is asked - else ``None``, and the loop is written as it is."""
+    reader = _advanced(loop.cond)
+    inner = None if reader is None else _array_loop(loop.body)
+    if inner is None:
+        return None
+    fills = [_element_fill(statement, inner.decl.name) for statement in _statements(inner.body)]
+    if not fills or None in fills:
+        return None
+    assert reader is not None
+    return ArrayFill(reader, inner, [fill for fill in fills if fill is not None])
+
+
+def _array_loop(body: Stmt) -> RangeFor | None:
+    """The loop that is all of a body: a range ``for`` over a name, of one element."""
+    statements = _statements(body)
+    inner = statements[0] if len(statements) == 1 else None
+    if not isinstance(inner, RangeFor) or not isinstance(inner.iterable, Name):
+        return None
+    return inner if inner.decl.binding is None else None
+
+
+def _statements(body: Stmt) -> list[Stmt]:
+    return body.body if isinstance(body, Block) else [body]
+
+
+def _element_fill(statement: Stmt, element: str) -> tuple[Name, list[Expr]] | None:
+    """``h->Fill(...)`` of a histogram that is not the element, with what the element is
+    asked: the histogram, and its arguments."""
+    fill = _method(statement, 'Fill')
+    if fill is None or not 1 <= len(fill.args) <= 3:
+        return None
+    assert isinstance(fill.func, Member) and isinstance(fill.func.obj, Name)
+    if fill.func.obj.parts == [element]:
+        return None
+    asked = all(_of_element(argument, element) for argument in fill.args)
+    return (fill.func.obj, fill.args) if asked else None
+
+
+def _of_element(expression: Expr, element: str) -> bool:
+    """A number, ``x.Pt()`` of the element, or arithmetic of those."""
+    if isinstance(expression, Literal):
+        return expression.kind in ('int', 'float')
+    if isinstance(expression, Binary):
+        return (expression.op in ARITHMETIC and _of_element(expression.left, element)
+                and _of_element(expression.right, element))
+    if isinstance(expression, Unary):
+        return expression.op in ('-', '+') and _of_element(expression.operand, element)
+    return _asked(expression, element)
+
+
+def _asked(expression: Expr, element: str) -> bool:
+    """``x.Pt()``: the element asked something, with nothing given."""
+    if not isinstance(expression, Call) or expression.args:
+        return False
+    method = expression.func
+    if not isinstance(method, Member) or method.targs is not None:
+        return False
+    return isinstance(method.obj, Name) and method.obj.parts == [element]
 
 
 def _advanced(condition: object) -> Name | None:

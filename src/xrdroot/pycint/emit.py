@@ -6,7 +6,8 @@ make of it: ``TString::Format`` and ``s.Form(...)`` build a ``TString``, a
 counted loop filling histograms from ``gRandom`` draws every turn at once,
 and a loop over ``ROOT::TSeq`` reading an ntuple into one histogram fills it
 in a batch when it can, as does a ``while`` over a reader's entries filling one
-histogram with one of its values.
+histogram with one of its values, or histograms with what each element of one of its
+arrays is asked.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
 from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl, While
 from .fill_loops import VectorDraw, vector_fill
-from .tree_loops import NtupleFill, ntuple_fill, reader_fill
+from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
             "while_loop", "SEQUENCES", "CLASS_VERSION"]
@@ -88,17 +89,38 @@ def range_loop(emitter: Any, node: RangeFor) -> bool:
 
 
 def while_loop(emitter: Any, node: While) -> bool:
-    """``while (reader.Next()) h->Fill(*value);``: the runtime fills the histogram from the
-    value's branch in a batch when the objects it gets are those, and the loop runs as
-    written when they are not - else not written here."""
+    """``while (reader.Next()) h->Fill(*value);``, or a loop over a reader's array in it
+    filling histograms from what each element is asked: the runtime fills them from the
+    branches in a batch when the objects it gets are those, and the loop runs as written
+    when they are not - else not written here."""
     fill = reader_fill(node)
-    if fill is None:
-        return False
-    arguments = ", ".join(emitter.value(name) for name in (fill.reader, fill.histogram, fill.value))
-    emitter.out.line(f"if not fill_reader_histogram({arguments}):", node.where)
+    if fill is not None:
+        names = (fill.reader, fill.histogram, fill.value)
+        emitter.out.line(f"if not fill_reader_histogram({', '.join(map(emitter.value, names))}):",
+                         node.where)
+    else:
+        batch = array_fill(node)
+        if batch is None:
+            return False
+        _array_fill(emitter, node, batch)
     with emitter.out.indented():
         emitter.while_loop(node)
     return True
+
+
+def _array_fill(emitter: Any, node: While, batch: ArrayFill) -> None:
+    """The test of the batch: the reader, its array, the histograms, and a function of the
+    element giving each fill's arguments - which the runtime calls once, with every element
+    of every entry at once, and the loop as written calls with none of them."""
+    histograms = "".join(f"{emitter.value(histogram)}, " for histogram, _ in batch.fills)
+    with emitter.scoped():
+        element = emitter.declare(batch.loop.decl.name, "local",
+                                  emitter.element_type(batch.loop)).py
+        asked = "".join(f"({''.join(f'{emitter.value(arg)}, ' for arg in arguments)}), "
+                        for _, arguments in batch.fills)
+    arguments = f"{emitter.value(batch.reader)}, {emitter.value(batch.loop.iterable)}"
+    emitter.out.line(f"if not fill_reader_array_histograms({arguments}, ({histograms}), "
+                     f"lambda {element}: ({asked})):", node.where)
 
 
 def _all_at_once(emitter: Any, node: For | RangeFor, draw: VectorDraw, turns: str) -> None:

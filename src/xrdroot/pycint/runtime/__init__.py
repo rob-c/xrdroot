@@ -25,7 +25,8 @@ from .spinning import atomic  # over the runtime's: a spin on one must share the
 
 
 def __getattr__(name: str) -> Any:
-    """``fill_ntuple_histogram`` and ``fill_reader_histogram``, imported when asked for.
+    """``fill_ntuple_histogram``, ``fill_reader_histogram`` and
+    ``fill_reader_array_histograms``, imported when asked for.
 
     Only a translated program that fills an ntuple histogram needs it, and that program has
     already imported the runtime's ROOT; ``xrdroot build dictionary`` emits the name as text and
@@ -35,6 +36,10 @@ def __getattr__(name: str) -> Any:
         from . import ntuplefill
 
         return getattr(ntuplefill, name)
+    if name == "fill_reader_array_histograms":
+        from .arrayfill import fill_reader_array_histograms
+
+        return fill_reader_array_histograms
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -43,6 +48,7 @@ __all__ = [
     "atomic",
     "fill_ntuple_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
     "fill_reader_histogram",  # noqa: F405 - defined by __getattr__ above, not imported here
+    "fill_reader_array_histograms",  # noqa: F405 - defined by __getattr__ above, not imported
     "RootProxy",
     *dict.fromkeys([*_LIBRARY, *_adapters]),
 ]

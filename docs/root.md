@@ -3287,7 +3287,13 @@ the merged result ROOT's threads or processes give in whatever order they run.
 `nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
 `jFirst` is warned of and ignored, as ROOT ignores it. A translated
 `while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
-branch in one batch, bit for bit what the loop fills.
+branch in one batch, bit for bit what the loop fills. So does a loop over a
+`TTreeReaderArray<ROOT::Math::PxPyPzEVector>` in it whose body only fills
+`TH1F`, `TH1D`, `TH2F` or `TH2D` histograms with arithmetic of what each
+track is asked (`Px`, `Py`, `Pz`, `E`, `Pt`, `Perp2` and their other names):
+the coordinates are read a column at a time, those no fill asks for not at
+all. An array's four-vectors are handed to a loop as `PxPyPzEVector`s, whose
+`Pt()` is GenVector's `sqrt(Perp2())`.
 
 `ROOT::TBufferMerger(name[, option, compress])` is threads writing one file:
 each thread's `GetFile()` is a `TBufferMergerFile`, a `TMemFile` that becomes
