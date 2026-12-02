@@ -24,6 +24,7 @@ from typing import Any
 import numpy as np
 
 from ..core.declared import made_from
+from ..core.files import items_dressed
 from ..core.genvector import four_vector
 from ._base import _TObjectLike
 from .core import python_value
@@ -59,8 +60,9 @@ def _container_of(spelled: Any, value: Any) -> Any:
     if found is None or not is_container_class(name):
         return None  # a class a reader names, or a name no one declared: no container's
     if isinstance(value, list):
-        return found(value)
-    return _mapped_of(found, value)
+        return items_dressed(name, found(value))
+    made = _mapped_of(found, value)
+    return None if made is None else items_dressed(name, made)
 
 
 def _mapped_of(found: Any, value: Mapping[str, Any]) -> Any:

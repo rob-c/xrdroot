@@ -161,6 +161,20 @@ def _complex_members(kind: Any) -> tuple[tuple[str, str], ...]:
     return (("_real", code), ("_imag", code))
 
 
+#: The name of the one member a container of one class's objects is: the item itself, which
+#: no attribute of it names - so no name does, and the column writes each item whole.
+ITEM = ""
+
+
+def _object_members(value_type: str) -> tuple[tuple[str, str], ...]:
+    """The one member a vector of one class's objects is, or none: each item the class the
+    vector names, when that is a class this writer streams - a ``vector<TH1F>``, whose
+    items carry sizes of their own that no row of numbers holds."""
+    from ...winfo import INFOS
+
+    return ((ITEM, value_type),) if value_type in INFOS else ()
+
+
 def _code_of(kind: Any, what: str) -> str:
     """The :mod:`array` type one of a map's key or value is.
 
@@ -179,6 +193,29 @@ def _code_of(kind: Any, what: str) -> str:
     )
 
 
+def _held_code(kind: Any, what: str) -> str:
+    """The code one member of a container's items is: a number's :mod:`array` code, or - for a
+    member that is a class the writer streams - the class's own name, which is what a
+    container of objects holds that member as.
+
+    Anything else is refused in a sentence that names it: a nested container, or a class
+    this writer carries no layout for, is not a member a branch lays out here.
+    """
+    from ...winfo import INFOS
+
+    try:
+        return _code_of(kind, what)
+    except TypeError:
+        pass
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    if spelled in INFOS:
+        return spelled
+    raise TypeError(
+        f"{what} is {spelled or kind!r}, which is neither one of the numbers a branch of a "
+        f"container holds its members as nor a class this writer carries a layout for"
+    )
+
+
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
@@ -189,10 +226,11 @@ class Vector(Address):
         self.vector = vector
         self.dtype = vector.dtype if vector.dtype != np.dtype(object) else None
         self.text = vector.value_type == "string"
-        #: The two members of a ``vector<pair<A,B>>``, or of a ``vector<complex<T>>``, or none.
+        #: The two members of a ``vector<pair<A,B>>``, or of a ``vector<complex<T>>``; the one
+        #: member of a vector of one class's objects, its code the class's own name; or none.
         self.members = _pair_members(vector.value_type) or _complex_members(
             getattr(vector, "element", None)
-        )
+        ) or _object_members(vector.value_type)
 
     @property
     def type_name(self) -> str:
@@ -238,6 +276,10 @@ class Map(Address):
     then every value - so a branch of one is the same run of rows, its leaf typed with the
     map's own class name. The pairs are read as the pair objects the container iterates,
     which is what a comparison against the map in memory compares.
+
+    A value that is a class - a map of ``TH1F`` - is a number's block never: the value's
+    block is the records the class streams, one per pair, the same whole shape whatever
+    the branch's split level, which is the freedom this writer's unsplit containers keep.
     """
 
     room = None
@@ -248,10 +290,11 @@ class Map(Address):
         key, value = given.kinds
         self.dtype = None
         self.text = False
-        #: The key and the value, as the members of the pair each item is.
+        #: The key and the value, as the members of the pair each item is: the value may be a
+        #: class the writer streams, held as the records that class writes for itself.
         self.members = (
             ("first", _code_of(key, f"a key of {given.__cpp_name__}")),
-            ("second", _code_of(value, f"a value of {given.__cpp_name__}")),
+            ("second", _held_code(value, f"a value of {given.__cpp_name__}")),
         )
 
     @property

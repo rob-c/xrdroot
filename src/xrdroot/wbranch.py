@@ -44,9 +44,11 @@ from .wcolumns import (
     MemberColumn,
     MemberRows,
     PairsColumn,
+    RecordsColumn,
     StreamedColumn,
     StringRows,
     VectorColumn,
+    _numbered,
 )
 from .winfo import INFOS
 from .wmeasure import Measuring, basket_slots, version
@@ -503,20 +505,41 @@ class Pairs(Spec):
     classname: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
-        column = PairsColumn(name, self.members, self._size(basket_size),
-                             element_of(self.members).checksum)
         spelled = self.classname or _pairs_spelled(self.members)
+        column = _column_of(name, self.members, self._size(basket_size))
         info = _collection_info(spelled, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
+
+    def classes(self) -> tuple[str, ...]:
+        """The classes the file has to describe for this branch to be read: the ones the
+        records of its held members' objects reach, beside the branch's own."""
+        chain: list[str] = []
+        for _member, code in self.members:
+            if not _numbered(code):
+                chain += [name for name in _held(code) if name not in chain]
+        return (*super().classes(), *chain)
 
     def declared(self) -> tuple[Any, ...]:
         # The class the items are of, described in the file: ROOT's reader of a container
         # written member-wise looks the content class up by the checksum the head carries,
         # and finds it among the file's own records - a file without it ROOT reads as a
         # count it cannot say the length of, which is what the 6.40 oracle does with a
-        # branch of pairs it was given no description for.
+        # branch of pairs it was given no description for. A container of one class's
+        # objects has no pair to describe: the class is ROOT's own, which ``classes`` names.
+        if len(self.members) == 1:
+            return ()
         return (element_of(self.members),)
+
+
+def _column_of(
+    name: str, members: tuple[tuple[str, str], ...], basket_size: int
+) -> PairsColumn | RecordsColumn:
+    """The column a container of these members is: the member-wise rows of a pair of them,
+    or - when the one member is a class - each item the record that class streams."""
+    if len(members) == 1:
+        return RecordsColumn(name, basket_size)
+    return PairsColumn(name, members, basket_size, element_of(members).checksum)
 
 
 def element_of(members: tuple[tuple[str, str], ...]) -> Layout:
@@ -570,7 +593,9 @@ def _streamer_kind(code: str) -> tuple[int, str, int]:
         if entry[0] in BASIC and BASIC[entry[0]].typecode == code:
             found = entry
     if found is None:
-        raise KeyError(code)  # every number a member can be is in BASIC
+        # A member that is a class - a map's ``TH1F`` value - is held by value as an object
+        # of the class its code names, which is the element ROOT's own pair dictionary gives it.
+        return (OBJECT, code, 0)
     return found
 
 

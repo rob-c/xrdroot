@@ -766,6 +766,11 @@ def _dressed_item(item: Any, kinds: tuple[Any, ...]) -> Any:
     return _dressed_half(item, kinds[0])
 
 
+#: A container read back with its class-typed items dressed, for whatever reads one - a
+#: branch's value, as a key's is.
+items_dressed = _items_dressed
+
+
 def _dressed_half(half: Any, kind: Any) -> Any:
     """One side of an item: a nested container dressed through its own items, a class read as
     its members made the object the layer knows - a ``TNamed`` inside a map, as a key of its

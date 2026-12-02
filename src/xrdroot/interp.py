@@ -104,6 +104,10 @@ OFFSET_P = 40  # a pointer to a counted one, ``x[n]``
 #: class, and a member held by value with or without a dictionary of its own.
 OBJECTS = (0, 61, 62)
 
+#: The members held by value among those: which a pair's read dresses as the objects
+#: their classes are, the way the same class's own key answers one.
+OBJECTS_HELD_BY_VALUE = (61, 62)
+
 #: The streamer types that are a pointer: the ones the class promises are
 #: always there, which ROOT writes in place, and the ones that may be null and
 #: so carry the name of the class they point at - or, for an object written
@@ -1870,15 +1874,29 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     if held is None:
         return _pointer_map(named, source, seen) or _pair_map(named, source, seen)
     name, _pointed = held
-    # A class the file describes can also be written field by field; one
-    # that streams itself, such as a TArrayD, only ever comes whole.
+    # A class the file describes can also be written field by field; one that streams
+    # itself, such as a TArrayD or a TH1F, only ever comes whole - one record per item,
+    # with no member-wise bit in front, which is how such a container's own key holds its
+    # items and how a branch of them is written here. Its columns answer ``None``, which
+    # is what refuses a member-wise one at read time; each item whole comes back dressed
+    # as the object its class is in this kit.
     return _plainly(
         _objects(
-            _embedded(name, source, seen),
+            _dressed_object(name, source, seen),
             _columns(name, _read_by_memory(source, name), seen),
             (_divergence(source, name), _byte_count(member.typename, source)),
         )
     )
+
+
+def _dressed_object(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any]:
+    """One object of a class read where it stands, made the object its class is in this kit:
+    a ``TH1F`` in a container comes back the histogram its own key would answer, where a
+    class the kit has no object of stays the members it read as."""
+    from . import kinds
+
+    one = _embedded(name, source, seen)
+    return lambda buf: kinds.dress(name, one(buf))
 
 
 class _MemberWise:
@@ -2017,18 +2035,27 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
         return None
     pair = f"{PAIR_CLASS}<{rest[:-1]}>"
     found: list[list[tuple[str, Fill]]] = []
+    #: The pair's members that are a class held by value - a map's ``TH1F`` value - which read
+    #: back dressed as the objects they are, the way the same class's own key answers one.
+    by_value: list[tuple[str, str]] = []
 
     def columns() -> list[tuple[str, Fill]]:
         if not found:
-            held = _columns(pair, source, seen)
-            if held is None or len(held) != 2:
+            members = source.streamers().get(pair)
+            plan = _columns(pair, source, seen)
+            if plan is None or len(plan) != 2:
                 raise UnsupportedFeatureError(
                     f"a {typename} is written as a container of {pair}, and this file's "
                     f"streamer information does not describe a pair well enough to read "
                     f"one: read the file with a reader that has ROOT's own description of "
                     f"{pair} instead"
                 )
-            found.append(held)
+            found.append(plan)
+            by_value.extend(
+                (member.name, member.typename)
+                for member in (members or {}).values()
+                if member.stype in OBJECTS_HELD_BY_VALUE
+            )
         return found[0]
 
     def read(buf: Buffer) -> list[tuple[Any, Any]]:
@@ -2045,11 +2072,23 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
         rows: list[dict[str, Any]] = [{} for _ in range(count)]
         for _label, column in plan:
             column(buf, rows)
+        _dress_held(rows, by_value)
         _ended(buf, end, f"{count} pairs of {typename}")
         key, value = (label for label, _column in plan) if plan else ("first", "second")
         return [(row[key], row[value]) for row in rows]
 
     return _plainly(read)
+
+
+def _dress_held(rows: list[dict[str, Any]], held: list[tuple[str, str]]) -> None:
+    """Each row's members that are a class held by value, made the objects that class's own
+    key would answer - a pair's ``TH1F`` side, which a comparison against the map in memory
+    compares against the histogram it is."""
+    from . import kinds
+
+    for row in rows:
+        for label, classname in held:
+            row[label] = kinds.dress(classname, row[label])
 
 
 #: The streamer type of a ``TStreamerLoop``: ``x[n]`` of a class.
@@ -2219,12 +2258,16 @@ def _whole_container(name: str, source: Source) -> Column | None:
     read by the member-wise columns :func:`_container_step` already lays out
     for a member of that type.
 
+    A map of objects is such a container too - its pairs are a class the file
+    describes - where a map of numbers is not: that is a type its name spells,
+    which the column the leaf's type builds reads without a description.
+
     ``None`` for a name that is no container of one class, which is what says
     the entry is an object of a class after all, and for one whose items this
     reader cannot read - a class the file does not describe, or an array of
     pointers to containers - which the caller refuses by name.
     """
-    if _class_held(name) is None:
+    if _class_held(name) is None and (parse(name) is not None or not _pair_mapped(name)):
         return None
     try:
         step = _container_step(Member("", "", STL, name, 0), source, ())
@@ -2233,6 +2276,12 @@ def _whole_container(name: str, source: Source) -> Column | None:
     # A container of one class is one of the shapes `_container_step` lays out - it answers
     # `None` only for a member that is no container at all, which this name has just said it is.
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
+
+
+def _pair_mapped(name: str) -> bool:
+    """Whether a name is one of the maps, whose items are the pairs a file describes."""
+    head, angle, _rest = name.replace("std::", "").strip().partition("<")
+    return bool(angle) and head in POINTER_MAPS
 
 
 def _key_container(name: str, source: Source | None = None) -> Callable[[Buffer], Any] | None:

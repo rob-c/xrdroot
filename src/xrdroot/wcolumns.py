@@ -26,6 +26,7 @@ __all__ = [
     "HeldCount",
     "StreamedColumn",
     "PairsColumn",
+    "RecordsColumn",
     "VectorColumn",
 ]
 
@@ -33,6 +34,9 @@ __all__ = [
 BYTE_COUNT = 0x40000000
 #: A container of pairs: byte count, version, whether the pair has a version of its own, length.
 HEAD_BYTES = 16
+#: A container of one class's objects: byte count, version, length - each item a whole
+#: record of its own, so there is no member-wise bit and no checksum to say.
+COUNTED_HEAD_BYTES = 10
 #: The version a ``std::vector`` writes in front of its values: ``TStreamerInfo``'s own
 #: version, which every ROOT reads past, and which is 10 in the ROOT 6.40 this writer's
 #: baskets are measured against - so they compress to the bytes ROOT's do.
@@ -246,13 +250,18 @@ class PairsColumn(StreamedColumn):
     ``TBufferFile::WriteVersionMemberWise`` writes a class that has no class version of its
     own: a zero where a version would be, then the checksum - which is what the reader of a
     map takes, where a version it could not match would leave it reading at the wrong place.
+
+    A member that is a class - a map's ``TH1F`` value - is not a number a block can hold:
+    each of its values is the record the class streams for itself, so the block is those
+    records one after another and the entry's size is measured rather than counted.
     """
 
-    __slots__ = ("members", "itemsize", "element")
+    __slots__ = ("members", "held", "itemsize", "element")
 
     def __init__(self, name: str, members: Any, basket_size: int, element: int) -> None:
         super().__init__(name, basket_size)
-        self.members = tuple(members)
+        self.members = tuple((one, code) for one, code in members if _numbered(code))
+        self.held = tuple((one, code) for one, code in members if not _numbered(code))
         self.itemsize = sum(np.dtype(code).itemsize for _member, code in self.members)
         self.element = int(element)
 
@@ -261,26 +270,86 @@ class PairsColumn(StreamedColumn):
 
     def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
         rows = [list(row) for row in values]
-        counts = np.asarray([len(row) for row in rows], dtype=np.int64)
-        sizes = HEAD_BYTES + counts * self.itemsize
+        bodies = [_row_body(row, self.members, self.held) for row in rows]
+        sizes = np.asarray([HEAD_BYTES + len(body) for body in bodies], dtype=np.int64)
         pieces = [
-            _row_bytes(row, self.members, self.element, int(size))
-            for row, size in zip(rows, sizes, strict=True)
+            _row_bytes(body, self.element, int(size), len(row))
+            for row, body, size in zip(rows, bodies, sizes, strict=True)
         ]
         return b"".join(pieces), sizes
 
 
-def _row_bytes(row: list[Any], members: Any, element: int, size: int) -> bytes:
-    """One entry: the container's head, then each member's values across every element."""
+def _row_bytes(body: bytes, element: int, size: int, count: int) -> bytes:
+    """One entry: the container's head, then the members' values across every element."""
     head = struct.pack(">IHHII", (size - 4) | BYTE_COUNT, VECTOR_VERSION | MEMBER_WISE, 0,
-                       element, len(row))
+                       element, count)
+    return head + body
+
+
+def _row_body(row: list[Any], members: Any, held: Any) -> bytes:
+    """One entry's members: every number's values across every element, then the record
+    each held class's values are.
+
+    A member that is a class - a map's ``TH1F`` value - has sizes of its own, so it is not a
+    number a block holds: each of its values is the record the class streams for itself,
+    written one after another the way a member-wise block collects them.
+    """
     body = b"".join(
         np.asarray([getattr(one, member) for one in row], dtype=code)
         .astype(np.dtype(code).newbyteorder(">"))
         .tobytes()
         for member, code in members
     )
-    return head + body
+    return body + b"".join(
+        record_bytes(getattr(one, member)) for one in row for member, _classname in held
+    )
+
+
+def record_bytes(value: Any) -> bytes:
+    """The record one object of a class streams for itself: what a member of a container of
+    classes holds. A pyroot wrapper is unwrapped to the engine object it stands for, which
+    is the thing the writer streams."""
+    from .writer import object_payload
+
+    return object_payload(getattr(value, "_xrd", value))[1]
+
+
+def _numbered(code: str) -> bool:
+    """Whether a member's code is the :mod:`array` code of a number, rather than the name of
+    the class a member that is an object holds."""
+    try:
+        np.dtype(code)
+    except TypeError:
+        return False
+    return True
+
+
+class RecordsColumn(StreamedColumn):
+    """A container of one class's objects per entry: its head, then each item's record.
+
+    A class that streams itself - a ``TH1F`` is one - carries sizes no row of numbers can
+    hold, so the container is written the way its own key is: how many it holds and then one
+    record per item, with no member-wise bit and no checksum in front, which is the shape
+    the reader of a whole container of such objects takes.
+    """
+
+    __slots__ = ()
+
+    def pack(self, value: Any) -> bytes:
+        return self.pack_many([value])[0]
+
+    def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
+        rows = [list(row) for row in values]
+        bodies = [[record_bytes(one) for one in row] for row in rows]
+        sizes = np.asarray(
+            [COUNTED_HEAD_BYTES + sum(map(len, body)) for body in bodies], dtype=np.int64
+        )
+        pieces = [
+            struct.pack(">IHI", (size - 4) | BYTE_COUNT, VECTOR_VERSION, len(row))
+            + b"".join(body)
+            for row, body, size in zip(rows, bodies, sizes, strict=True)
+        ]
+        return b"".join(pieces), sizes
 
 
 def _interleaved(heads: np.ndarray[Any, Any], data: np.ndarray[Any, Any], lengths: Any) -> bytes:

@@ -153,6 +153,11 @@ class Slot:
             return self.itemsize  # one number, which every entry of a scalar leaf is
         if self.kind == TEXT:
             return len(str(value)) + 1
+        if self.members:
+            # A row of members: so many of them, each the fixed bytes of its numbers. A member
+            # that is an object adds a record of its own size, which this estimate leaves
+            # out rather than measure every one - a basket's size is a target, not a limit.
+            return len(value) * self.itemsize
         return int(np.size(value)) * self.itemsize
 
     def seal(self) -> None:
