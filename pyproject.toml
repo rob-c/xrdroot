@@ -385,7 +385,7 @@ depends = ["core"]
 hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.io]
-modules = ["xrdroot.file", "xrdroot.streamers", "xrdroot.objects", "xrdroot.interp", "xrdroot.tree", "xrdroot.leaflist", "xrdroot.kinds", "xrdroot.known", "xrdroot.chain", "xrdroot.friends", "xrdroot.winfo", "xrdroot.writer", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.rdobjects", "xrdroot.wcolumns", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.wtree", "xrdroot.wupdate", "xrdroot.transport", "xrdroot.rntuple", "xrdroot.merging", "xrdroot.image", "xrdroot.remote", "xrdroot.drawable", "xrdroot.treedraw", "xrdroot.scan", "xrdroot.treeview", "xrdroot.cutflow", "xrdroot.extending"]
+modules = ["xrdroot.file", "xrdroot.streamers", "xrdroot.objects", "xrdroot.interp", "xrdroot.tree", "xrdroot.leaflist", "xrdroot.kinds", "xrdroot.known", "xrdroot.chain", "xrdroot.friends", "xrdroot.winfo", "xrdroot.writer", "xrdroot.wbranch", "xrdroot.wsplit", "xrdroot.wclasses", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.rdobjects", "xrdroot.wcolumns", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.wtree", "xrdroot.wupdate", "xrdroot.transport", "xrdroot.rntuple", "xrdroot.merging", "xrdroot.image", "xrdroot.remote", "xrdroot.drawable", "xrdroot.treedraw", "xrdroot.scan", "xrdroot.treeview", "xrdroot.cutflow", "xrdroot.extending"]
 depends = ["core", "hist", "cppstd"]
 hard = ["numpy", "xrdclient", "pyntuple"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]

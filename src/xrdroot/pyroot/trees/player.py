@@ -288,11 +288,21 @@ class _Player(_Friends):
         at = max(self._read_entry, 0)
         self._read_entry = at
         leaves = [
-            (leaf, self._batch.value(leaf.column, at))
-            for leaf in self._leaves()
+            (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
+            for top in self._layout()
+            for branch in top.walk()
+            if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf
+            for leaf in branch.leaves
             if self._active(leaf.column)
         ]
         print("\n".join(show_lines(at, leaves)))
+
+    def _shown(self, top: str, branch: str, entry: int, value: Any) -> Any:
+        """A branch's value in ``entry`` as ``Show`` prints it: as read, unless the tree is
+        being filled and the object its top branch holds says what reading it back sets."""
+        slot = self._store.slots.get(top) if self._store is not None else None
+        shown = getattr(slot, "shown", None)
+        return value if shown is None else shown(branch, entry, value)
 
     def SetAlias(self, alias: str, expression: str) -> bool:
         self._aliases[alias] = expression
@@ -315,6 +325,11 @@ class _Player(_Friends):
 
     def SetScanField(self, count: int = 50) -> None:
         """How many rows ``Scan`` pauses after in ROOT; a script never waits here."""
+
+
+#: ``TBranchElement``'s ``fType`` for a base and for an object member split, branches holding
+#: only the branches of their members - which a reader keeps a column for, and ROOT no leaf.
+NODES = (1, 2)
 
 
 def _column_refused(refused: Any, name: str) -> None:

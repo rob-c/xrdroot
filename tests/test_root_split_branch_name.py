@@ -13,10 +13,11 @@ absent and only the whole-object leaf is left).
 The measurements here are the ones three rounds of ``tree/stl`` work needed and
 did not have:
 
-- a macro class with a base is *written whole* - one leaf, the class's own name -
-  because :func:`~xrdroot.wclasses.declared` refuses a base it has no donor
-  description of, and a whole-object branch is what ROOT makes of the same
-  object without a dictionary;
+- a macro class with a base is split as ROOT splits it: under ``obj.`` a branch
+  for the base, ``obj.Point3``, holding no leaf and the base's members under it
+  as ``obj.Point3.fX`` and ``obj.Point3.fY`` - the base's name kept in theirs, as
+  ``TBranchElement::Init`` keeps it under a branch whose name ends in a dot - and
+  ``obj.fZ`` beside it, which the oracle prints for the very same macro;
 - a macro class without a base is split, and each member's sub-branch is
   ``obj.fZ`` with the leaf ``obj.fZ:Double_t``, the naming ROOT uses;
 - ``.typedef`` and ``.autodict 0`` - the two commands ``rootlogon.C`` runs
@@ -24,8 +25,8 @@ did not have:
   are not what moves this test;
 - a ``std::vector`` of a class is refused today, with the sentence that says so.
 
-These are characterisations, kept deliberately: the numbers are ROOT's, the
-refusal is xrdroot's, and the difference is the work still to do.
+These are characterisations, kept deliberately: the numbers are ROOT's, and the
+refusals are xrdroot's, the difference the work still to do.
 """
 
 from __future__ import annotations
@@ -80,13 +81,19 @@ def _branched(obj) -> tuple[str, str, list[tuple[str, str]], dict[str, list[tupl
     return branch.GetName(), branch.GetTitle(), _leaves(branch), under
 
 
-def test_a_macro_class_with_a_base_is_written_whole_under_the_name_it_was_given() -> None:
-    """ROOT splits ``named.`` into a sub-branch per member; xrdroot cannot, and says why."""
+def test_a_macro_class_with_a_base_is_split_with_a_branch_for_the_base() -> None:
+    """ROOT splits ``obj.`` into a branch for the base, its members under it, and the class's
+    own member beside it - what the oracle lists for ``Branch("obj.", &two)``."""
     _translate()
     name, title, leaves, under = _branched(DECLARED["Two"]())
     assert (name, title) == ("obj.", "obj.")  # the trailing dot is ROOT's prefix mark, kept
     assert leaves == [("obj.", "Two")]  # one leaf, named for the branch, typed by the class
-    assert under == {}  # nothing is split out of it
+    assert under == {"obj.Point3": [], "obj.fZ": [("obj.fZ", "Double_t")]}
+    tree = ROOT.TTree("T", "T")
+    tree.Branch("obj.", DECLARED["Two"]())
+    base = tree.GetListOfBranches()[0].GetListOfBranches()[0]
+    assert [sub.GetName() for sub in base.GetListOfBranches()] == [
+        "obj.Point3.fX", "obj.Point3.fY"]
 
 
 def test_a_base_this_writer_has_no_description_of_is_what_leaves_the_object_whole() -> None:

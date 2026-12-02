@@ -292,6 +292,12 @@ class Rows(Numeric):
             )
         return start, stop
 
+    def taken(
+        self, data: bytes, at: np.ndarray[Any, Any], end: np.ndarray[Any, Any]
+    ) -> tuple[np.ndarray[Any, Any], bytes]:
+        """How many values each of the entries ``data[at:end]`` holds, and their bytes."""
+        return (end - at) // self.itemsize, gather(data, at, end - at)
+
 
 class Values(Column):
     """One Python object per entry: a string, a list, a dict."""
@@ -2572,6 +2578,39 @@ class HeapRows(Rows):
 
     def decode(self, raw: bytes) -> np.ndarray[Any, Any]:
         return _with_heap_bits(super().decode(raw))
+
+    def taken(
+        self, data: bytes, at: np.ndarray[Any, Any], end: np.ndarray[Any, Any]
+    ) -> tuple[np.ndarray[Any, Any], bytes]:
+        """Each entry's words, read as ``TStreamerInfo`` reads a split ``fBits``: four bytes,
+        and two more naming the process that numbered an object a reference names
+        (``kIsReferenced``) - which are no value of the member, and are left out here."""
+        words = [_bit_words(data[int(low) : int(high)]) for low, high in zip(at, end, strict=True)]
+        counts = np.asarray([len(one) for one in words], dtype=np.int64)
+        return counts, b"".join(one.astype(">u4").tobytes() for one in words)
+
+
+#: ``TObject::kIsReferenced``: an object a ``TRef`` may name, whose bits a process's index follows.
+REFERENCED = 1 << 4
+#: The bytes of a split ``fBits`` with, and without, the process's index after it.
+WORD, NAMED_WORD = 4, 6
+
+
+def _bit_words(raw: bytes) -> np.ndarray[Any, Any]:
+    """One entry's ``fBits`` words: every object plain, every one referenced - which a NumPy
+    stride reads at once - or, in between, one at a time."""
+    plain = np.frombuffer(raw[: len(raw) // WORD * WORD], ">u4")
+    if len(raw) % WORD == 0 and not np.any(plain & REFERENCED):
+        return plain
+    named = np.frombuffer(raw[: len(raw) // NAMED_WORD * NAMED_WORD], [("w", ">u4"), ("p", ">u2")])
+    if len(raw) % NAMED_WORD == 0 and np.all(named["w"] & REFERENCED):
+        return named["w"]
+    found, at = [], 0
+    while at + WORD <= len(raw):
+        word = struct.unpack_from(">I", raw, at)[0]
+        found.append(word)
+        at += NAMED_WORD if word & REFERENCED else WORD
+    return np.asarray(found, dtype=">u4")
 
 
 class HeapFlat(Flat):

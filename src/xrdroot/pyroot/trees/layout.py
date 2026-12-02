@@ -57,6 +57,9 @@ class LeafInfo(NamedTuple):
     #: Does it hold text, or a ``std::vector``?
     text: bool
     vector: bool
+    #: The class of the object a split branch's top stands for, which ``Show`` prints as a
+    #: pointer to one; empty for any other leaf.
+    pointer: str = ""
 
 
 class BranchInfo(NamedTuple):
@@ -164,7 +167,42 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
         objects.get(name) or _plain(_stored(name, leaves, store, stats), written, stats)
         for name, leaves in grouped.items()
     ]
-    return made
+    return _labelled(made)
+
+
+def _labelled(made: list[BranchInfo]) -> list[BranchInfo]:
+    """The branches with each object's leaves named as the tree read back names their columns:
+    a member's branch named as another object's already is goes by its top branch's name and
+    its own, ``top2.fMer`` - :meth:`xrdroot.tree.TTree._label`'s rule, in the tree's order."""
+    seen: set[str] = set()
+    found = []
+    for info in made:
+        if info.children:
+            found.append(_labelled_branch(info, "", seen))
+            continue
+        seen.update(leaf.column for leaf in info.leaves)
+        found.append(info)
+    return found
+
+
+def _labelled_branch(info: BranchInfo, top: str, seen: set[str]) -> BranchInfo:
+    """One branch of an object and those under it, each leaf's column its label."""
+    many = len(info.leaves) > 1
+    leaves = [
+        leaf._replace(column=_label(f"{info.name}.{leaf.name}" if many else info.name, top, seen))
+        for leaf in info.leaves
+    ]
+    if not leaves:  # a branch holding only others is kept under its own name all the same
+        _label(info.name, top, seen)
+    below = top or info.name
+    children = tuple(_labelled_branch(child, below, seen) for child in info.children)
+    return info._replace(leaves=leaves, children=children)
+
+
+def _label(name: str, top: str, seen: set[str]) -> str:
+    label = f"{top}.{name}" if top and name != top and name in seen else name
+    seen.add(label)
+    return label
 
 
 def _plain(info: BranchInfo, written: bool, stats: Any) -> BranchInfo:
@@ -245,7 +283,18 @@ def _read_leaf(label: str, branch: Any) -> LeafInfo:
         record.name,
         leaf.classname == "TLeafC" or typename in ("string", "TString"),
         vector,
+        _split_class(record),
     )
+
+
+#: ``TBranchElement``'s ``fID`` for the top of a split object.
+SPLIT_TOP = -2
+
+
+def _split_class(record: Any) -> str:
+    """The class of the object a split branch's top stands for; empty for any other branch."""
+    top = record.element is not None and record.element[4] == SPLIT_TOP
+    return str(record.classname) if top else ""
 
 
 def _typename(leaf: Any) -> str:

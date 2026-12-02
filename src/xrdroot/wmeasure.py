@@ -74,6 +74,10 @@ class Measuring(WBuffer):
         #: whose baskets still filling are streamed with their branches; ``None`` otherwise.
         self.basket_key = basket_key
         self._named: dict[str, int] = {}
+        #: Where each basket still filling was streamed, by its column: a branch streamed a
+        #: second time - the top of a collection, which each branch under it points back at -
+        #: holds the same ``TBasket``, which ``WriteObjectAny`` writes as a reference to the first.
+        self._filled: dict[int, int] = {}
 
     def tag(self, classname: str) -> int:
         first = self._named.get(classname)
@@ -99,9 +103,15 @@ class Measuring(WBuffer):
         basket still filling - a column's entries not yet sent out - in the last of them."""
         filling = self.basket_key is not None and slots > 0 and column.pending > 0
         self.raw(bytes(4 * (slots - 1 if filling else slots)))
-        if filling:
-            assert self.basket_key is not None
-            self._filling(column, self.basket_key(column.name))
+        if not filling:
+            return
+        first = self._filled.get(id(column))
+        if first is not None:
+            self.u32(self.origin + first + MAP_OFFSET)
+            return
+        assert self.basket_key is not None
+        self._filled[id(column)] = len(self.data)
+        self._filling(column, self.basket_key(column.name))
 
     def _filling(self, column: Any, keylen: int) -> None:
         """``TBasket::Streamer`` writing a basket in memory: its key's header, its version,

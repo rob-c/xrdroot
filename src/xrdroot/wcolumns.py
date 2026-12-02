@@ -23,6 +23,7 @@ __all__ = [
     "MemberRows",
     "StringRows",
     "CountColumn",
+    "HeldCount",
     "StreamedColumn",
     "PairsColumn",
     "VectorColumn",
@@ -154,6 +155,34 @@ class CountColumn(_ElementColumn, _Variable):
     def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
         counts = np.asarray(values, dtype=np.int64).reshape(-1)
         return bytes(counts.astype(">i4").tobytes()), np.full(len(counts), 4, np.int64)
+
+    def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
+        found = np.frombuffer(raw, ">i4")
+        self.maximum = max(self.maximum, int(found.max(initial=0)))
+
+
+class HeldCount(_ElementColumn, _Column):
+    """How many objects a ``TClonesArray`` member of a split object holds each entry: four bytes
+    an entry and no table of where each begins, since ``TBranchElement::Init`` gives the branch
+    counting a member's array no ``fEntryOffsetLen`` - where a ``TClonesArray`` that is a
+    branch of its own, :class:`CountColumn`, keeps one."""
+
+    __slots__ = ("maximum",)
+
+    #: One count: a four-byte ``Int_t``.
+    WIDTH = 4
+
+    def __init__(self, name: str, basket_size: int) -> None:
+        super().__init__(name, "i", 1, basket_size)
+        self.size = self.WIDTH
+        self.maximum = 0
+
+    def pack(self, value: Any) -> bytes:
+        return struct.pack(">i", int(value))
+
+    def pack_many(self, values: Any) -> tuple[bytes, None]:
+        counts = np.asarray(values, dtype=np.int64).reshape(-1)
+        return bytes(counts.astype(">i4").tobytes()), None
 
     def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
         found = np.frombuffer(raw, ">i4")

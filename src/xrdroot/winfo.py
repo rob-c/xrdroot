@@ -10504,3 +10504,27 @@ INFOS.update(
         ),
     }
 )
+
+
+#: A ``TRefArray`` and the ``TProcessID`` whose objects it names, harvested from
+#: ``split-objects-6.40.root``, which ROOT 6.40.04 wrote with a ``TRefArray`` member split into a
+#: branch of its own: a file holding either describes it. ``TRefArray::Streamer`` writes by hand,
+#: so the description is what a reader is told rather than how the bytes go.
+INFOS.update({
+    "TRefArray": (1207554269, 1, (
+        ('TStreamerBase', 'TSeqCollection', 'Sequenceable collection ABC',
+         0, 0, 0, 0, (0, -60015674, 0, 0, 0), 'BASE', (0,)),
+        ('TStreamerObjectPointer', 'fPID', 'Pointer to Process Unique Identifier',
+         64, 8, 0, 0, (0, 0, 0, 0, 0), 'TProcessID*', ()),
+        ('TStreamerBasicPointer', 'fUIDs', '[fSize] To store uids of referenced objects',
+         53, 4, 0, 0, (0, 0, 0, 0, 0), 'unsigned int*', (3, 'fSize', 'TCollection')),
+        ('TStreamerBasicType', 'fLowerBound', 'Lower bound of the array',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fLast', 'Last element in array containing an object',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+    )),
+    "TProcessID": (729740665, 1, (
+        ('TStreamerBase', 'TNamed', 'The basis for a named object (name, title)',
+         67, 0, 0, 0, (0, -541636036, 0, 0, 0), 'BASE', (1,)),
+    )),
+})

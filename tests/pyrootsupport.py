@@ -13,6 +13,7 @@ from typing import Any
 
 import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.core import directories, files, fitters, hooks, reflection
+from xrdroot.pyroot.trees.branches import TRefTable
 
 
 def expect(*checks: tuple[Any, Any]) -> None:
@@ -51,6 +52,9 @@ def _reset() -> None:
     ROOT.gROOT.GetListOfFiles().Clear()
     ROOT.gROOT.SetBatch(True)
     directories._CURRENT.clear()
+    # The tree a reference reads its entry from: one left over from another test is not this one's.
+    TRefTable._tree, TRefTable._filed = None, None
+    TRefTable._kept.clear()
     hooks.set_draw_hook(None)
     hooks.DRAWN.clear()
     ROOT.TH1.AddDirectory(True)

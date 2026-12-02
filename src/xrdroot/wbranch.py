@@ -161,6 +161,7 @@ class ElementLeaf:
         ftype: int,
         count: Any = None,
         typename: str = "",
+        length: int = 1,
     ) -> None:
         self.name, self.title, self.lentype = name, title, lentype
         self.fid, self.ftype, self.count = fid, ftype, count
@@ -168,6 +169,8 @@ class ElementLeaf:
         #: ``TLeafElement::GetTypeName`` says of it. The branch's record cannot: ROOT writes
         #: the class that *owns* the member there, so the name is kept beside it, unwritten.
         self.typename = typename
+        #: ``fLen``: one value, or a fixed array's N - ``UShort_t fEventTime[3]`` - per object.
+        self.length = length
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         at = buf.tag("TLeafElement")
@@ -175,17 +178,32 @@ class ElementLeaf:
         outer = buf.start(LEAF_ELEMENT_VERSION)
         inner = buf.start(LEAF_VERSION)
         buf.named(self.name, self.title)
-        buf.i32(1)  # fLen: one value, or one row of the collection counting it
+        buf.i32(self.length)
         buf.i32(self.lentype)
         buf.i32(0)  # fOffset
         buf.u8(0)  # fIsRange
-        buf.u8(0)  # fIsUnsigned
+        buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
         buf.i32(self.fid)
         buf.i32(self.ftype)
         buf.end(outer)
         buf.end(at)
+
+
+#: The streamer types ``TLeafElement``'s constructor calls unsigned - ``kUChar`` to ``kULong``
+#: and ``kULong64`` - once a fixed array's ``kOffsetL`` is taken off; ``kBits`` is not one.
+UNSIGNED_TYPES = frozenset({11, 12, 13, 14, 17})
+#: ``kOffsetL`` and ``kOffsetP``, which a fixed and a counted array's streamer type carry on
+#: top of their numbers' type.
+OFFSET_L, OFFSET_P = 20, 40
+
+
+def _unsigned(stype: int) -> bool:
+    """Does ``TLeafElement`` mark a leaf of this streamer type ``fIsUnsigned``? Only one of
+    numbers is - ``kObject`` and above are not - once an array's offset is taken off."""
+    bare = stype - OFFSET_P if stype > OFFSET_P else stype - OFFSET_L if stype > OFFSET_L else stype
+    return bare in UNSIGNED_TYPES and stype < OBJECT
 
 
 class ObjectLeaf:
@@ -324,14 +342,20 @@ class Branch:
         own: list[Any],
         info: ElementInfo,
         children: list[Branch] | None = None,
+        flags: int | None = None,
     ) -> None:
         self.name, self.title, self.split = name, title, split
         self.baskets, self.own, self.info = baskets, own, info
         self.children = children or []
+        #: The bits the branch carries when whoever made it worked them out as ROOT does -
+        #: ``kBranchObject`` or ``kBranchAny`` by its class - rather than by its kind alone.
+        self.flags = flags
 
     @property
     def bits(self) -> int:
         """The bits ROOT's own branch of this kind carries beyond every object's."""
+        if self.flags is not None:
+            return self.flags
         info = self.info
         if info.fid == TOP or info.btype == COLLECTION:
             return SPLIT_BITS

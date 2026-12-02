@@ -34,7 +34,10 @@ plain `Declaration` (each member's name, type as written, comment and array
 lengths), written by `wdobjects` and read back from bytes by `rdobjects`, all
 three knowing nothing of the translator: pyroot's `core.declared` builds the
 declarations from a translated class's `_cxx_layout_` and the objects from the
-plain data read.
+plain data read. A branch of such an object split above level 0 is laid out by
+`wsplit` as `TBranchElement::Unroll` lays one out - a branch per base, member
+and `TClonesArray`, its members' columns taken from that same plain data - and
+held to `tests/data/split-objects-6.40.root`, which ROOT wrote.
 
 Decoding a canvas, RooWorkspace or HistFactory object needs a higher engine.
 These operations use [declared providers](providers.md). Unknown classes retain

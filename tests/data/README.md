@@ -119,6 +119,18 @@ one a `TString`, and a branch `n` whose baskets ROOT was told, with
 file anywhere else in this corpus splits a collection of objects, which the
 ALICE files ROOT's event-display tutorials download do throughout.
 
+`split-objects-6.40.root` was written the same way from `split_objects.C`:
+objects of classes the macro declares, split as `TTree::Branch` splits them -
+two at split level 99 of a class on a base on `TObject`, holding a `TString`,
+fixed arrays, object members with bases of their own and a `TClonesArray` of a
+class with a base, a fixed array and a `TString`; and one at split level 2
+holding a `TVector3` written whole and two `TClonesArray`s, the objects of one
+naming objects of the other through a `TRefArray`, so their `fBits` carry the
+index of the process that numbered them. `split-objects-6.40.txt` is what ROOT
+printed meanwhile: `Show` of the first tree and `Print` of the second while
+each was being filled. They are the donor of the split writer's branches
+(`xrdroot.wsplit`) and of the `TRefArray` and `TProcessID` layouts.
+
 `tail-basket.root` was written the same way from `tail_basket.C`: a branch
 that flushed three baskets and was then written, with `WriteTObject` rather
 than `TTree::Write`, while its fourth was still being filled, so that basket

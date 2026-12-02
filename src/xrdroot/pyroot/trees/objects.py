@@ -283,6 +283,101 @@ class MacroWhole(_Whole):
         return bytes(buf.data)
 
 
+class MacroSplit(Kind):
+    """An object of a class a macro declared, split as ROOT splits one whatever it holds - bases,
+    strings, objects and ``TClonesArray`` members - each entry the object as plain data, and every
+    column's value taken out of that by :class:`~xrdroot.wsplit.SplitDeclared`."""
+
+    def __init__(self, split: Any) -> None:
+        self._split = split
+        #: For each entry filled, which objects of each collection were built again in a slot
+        #: that held one - by the branch of their ``fBits`` - which a file does not keep.
+        self.placed: list[dict[str, list[bool]]] = []
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return self._split  # type: ignore[no-any-return]
+
+    def entry(self, obj: Any) -> Any:
+        from ..core.declared import payload_of
+
+        made = payload_of(obj)
+        assert made is not None  # a macro's class is what made this kind
+        self.placed.append({name: [bool(item.__dict__.get("_placed")) for item in
+                                   _live(obj, path)] for name, path in self._split.placed_bits()})
+        return self._split.taken(made.instance)
+
+    def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
+        """A column per key: each entry's value for it, as its column packs them."""
+        return {key: [entry[at] for entry in entries] for at, key in enumerate(keys)}
+
+    def shown(self, branch: str, entry: int, value: Any) -> Any:
+        """What ``TTree::Show`` of the tree being filled prints for ``branch``: the bits the
+        file holds, as the objects being filled carry them - which ROOT reads the entry back
+        into - so an object built again in a slot of its collection is not on the heap."""
+        placed = self.placed[entry].get(branch) if 0 <= entry < len(self.placed) else None
+        if not placed:
+            return value
+        bits = np.asarray(value).reshape(-1)
+        return np.where(placed[: len(bits)], bits & ~ON_HEAP, bits)
+
+
+#: ``TObject::kIsOnHeap``.
+ON_HEAP = 0x01000000
+
+
+def _live(obj: Any, path: tuple[str, ...]) -> list[Any]:
+    """The objects ``path`` leads to through a live object: a member by its attribute, a base
+    as the object itself, and :data:`~xrdroot.wsplit.EACH` into every object of a collection."""
+    from ...wsplit import EACH
+
+    found = [obj]
+    for step in path:
+        if step == EACH:
+            found = [item for held in found for item in list(held)[: held.GetEntriesFast()]]
+        else:
+            found = [getattr(held, _attribute(step), held) for held in found]
+    return found
+
+
+def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> Kind | None:
+    """The kind splitting an object of a macro's class as ROOT does, or ``None`` for one holding
+    something this writer does not split - which is then written whole, as it always was."""
+    from ...wbranch import Described
+    from ...wdobjects import write_members
+    from ...wsplit import SplitDeclared, unrolled
+    from ..core.declared import payload_of
+
+    made = payload_of(obj)
+    assert made is not None  # a macro's class is what made this kind
+    catalogue = made.catalogue
+    with contextlib.suppress(Exception):  # every class one entry reaches, described
+        write_members(WBuffer(), made.instance, catalogue)
+    try:
+        nodes = unrolled(catalogue, made.instance, name, split)
+    except UnsupportedFeatureError:
+        return None
+    _describe_pointed_at(catalogue)
+    checksum, version, _elements = catalogue.info(made.classname)
+    own, _sum = catalogue.version_of(made.classname)
+    described = tuple(Described(name, info[1], info[0], info[2])
+                      for name, info in catalogue.entries().items())  # fmt: skip
+    return MacroSplit(SplitDeclared(
+        made.classname, checksum, version if own else -1, nodes, catalogue, described,
+        tuple(catalogue.used), _process_index, split=split, basket_size=bufsize,
+    ))  # fmt: skip
+
+
+def _process_index(unique: int) -> int:
+    """The index the file being written gives the process that numbered the object ``unique``
+    identifies - what ``TBufferFile::WriteProcessID`` answers - or 0 with no file to ask."""
+    from ..core.directories import current_file
+    from ..core.references import TProcessID
+
+    file = current_file()
+    process = TProcessID.GetProcessWithUID(unique)
+    return 0 if file is None else int(file.WriteProcessID(process))
+
+
 def _describe_pointed_at(catalogue: Any) -> None:
     """Describe every class the program declares that derives from one described already.
 
@@ -309,15 +404,15 @@ def _describe_pointed_at(catalogue: Any) -> None:
 
 
 def _splittable(obj: Any, split: int) -> bool:
-    """Can this writer split an object of a macro's class: a class of numbers alone, standing
+    """Can :class:`Macro` split an object of a macro's class: a class of numbers alone, standing
     on no base, at a split level above 0?"""
     if split < 1:
         return False
     try:
-        declared(type(obj))
+        layout = declared(type(obj))
     except UnsupportedFeatureError:
         return False
-    return True
+    return not layout.bases  # a base is a branch of its own, which :class:`MacroSplit` makes
 
 
 class Lorentz4(_Whole):
@@ -787,9 +882,20 @@ class ObjectSlot:
     def spec(self) -> Spec:
         return self._spec
 
+    def shown(self, branch: str, entry: int, value: Any) -> Any:
+        """What ``TTree::Show`` prints for ``branch`` of this object in ``entry``, as the kind
+        says the objects filled hold it."""
+        own = getattr(self._kind, "shown", None)
+        return value if own is None else own(branch, entry, value)
+
     def nbytes(self, value: Any) -> int:
-        """What ``Fill`` says this entry took: its bytes, or eight a number."""
-        return len(value) if isinstance(value, bytes) else 8 * int(np.size(value))
+        """What ``Fill`` says this entry took: its bytes, or eight a number - each column's,
+        for an entry that is a value per column."""
+        if isinstance(value, bytes):
+            return len(value)
+        if isinstance(value, tuple):
+            return sum(self.nbytes(part) for part in value)
+        return 8 * int(np.size(value))
 
     def takes(self, value: Any) -> int:
         """How many bytes of a basket one entry took, as a store's slot counts."""
@@ -917,7 +1023,7 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
         _no_layout(obj, name)
         return None
     if isinstance(kind, Macro) and not _splittable(obj, split):
-        kind = MacroWhole()
+        kind = (_split_macro(name, obj, split, bufsize) if split > 0 else None) or MacroWhole()
     return ObjectSlot(name, address, kind, kind.spec(obj, split, bufsize))
 
 def row_object(row: dict[str, Any], classname: str) -> Any:

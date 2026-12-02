@@ -16,6 +16,7 @@ from typing import Any
 from ...wbranch import (
     CLONES,
     COLLECTION,
+    TOP,
     TSTRING,
     WHOLE,
     Branch,
@@ -99,11 +100,12 @@ def _leaf(branch: Branch, leaf: Any) -> LeafInfo:
         leaf.title if classname == "TLeafElement" else leaf.classname,
         typename,
         classname,
-        1,
+        getattr(leaf, "length", 1),  # a fixed array's N, as its TLeafElement keeps it
         None,
         branch.name,
         False,
         typename.startswith("vector<"),
+        branch.info.classname if branch.info.fid == TOP and branch.children else "",
     )
 
 
@@ -114,4 +116,11 @@ def _typename(branch: Branch) -> str:
         return COUNT_TYPE
     if info.fid == WHOLE or info.stype < 0:
         return info.classname
-    return "TString" if info.stype == TSTRING else BASIC[info.stype][2]
+    if info.stype == TSTRING:
+        return "TString"
+    # A fixed array's type is its numbers': ``UShort_t fEventTime[3]`` is a ``UShort_t``.
+    return BASIC[info.stype - FIXED if FIXED < info.stype < 2 * FIXED else info.stype][2]
+
+
+#: ``kOffsetL``: what a fixed array's streamer type carries on top of its numbers' type.
+FIXED = 20
