@@ -6,7 +6,7 @@ tags: [tfile, compression, tree202, benchmarks, oracle]
 created: "2026-12-01T16:40:52.576Z"
 updated: "2026-12-01T16:40:52.576Z"
 ---
-`TFile::GetCompressionFactor` is not a session counter: ROOT scans the file's own bytes from `fBEGIN`, key header by key header (`idcur += nbytes`), charging every key its `nbytes` to `comp` and its `keylen + objlen` to `uncomp`, and answers `uncomp / comp` — with the file's front matter (`fBEGIN` bytes) in both sides, and `objlen == 0` charged as `nbytes − keylen`. The implementation in `pyroot/core/files.py` does the same walk over the file as it is now, so a file ROOT wrote gets ROOT's own answer to five decimals (oracle 1.30224 / 1.30293 on two probe files; our method: identical).
+`TFile::GetCompressionFactor` is not a session counter: ROOT scans the file's own bytes from `fBEGIN`, key header by key header (`idcur += nbytes`), charging every key its `nbytes` to `comp` and its `keylen + objlen` to `uncomp`, and answers `uncomp / comp` — with the file's front matter (`fBEGIN` bytes) in both sides, and `objlen == 0` charged as `nbytes − keylen`. The implementation (`record_sizes` in `file.py`, which `pyroot/core/files.py` asks) does the same walk, in single precision as ROOT's `Float_t` sums are, so a file ROOT wrote gets ROOT's own answer to five decimals (oracle 1.30224 / 1.30293 on two probe files; our method: identical). A file being written keeps the same sums record by record as it puts them out, so it counts what is still gathered in memory too, as ROOT's open file counts every key it has written.
 
 ```text
  front matter (fBEGIN bytes)      key 1            key 2         ...

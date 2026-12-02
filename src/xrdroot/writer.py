@@ -45,7 +45,7 @@ from .buffer import BYTE_COUNT_MASK, CLASS_MASK, IS_REFERENCED, MAP_OFFSET, NEW_
 from .compression import CODES, LEVELS, compress, spelled
 from .efficiency import EFFICIENCIES, Efficiency
 from .errors import UnsupportedFeatureError
-from .file import Key
+from .file import Key, add_record, single
 from .function import FUNCTIONS, Function
 from .graph import GRAPHS, Graph
 from .hist import HISTOGRAMS, Histogram
@@ -335,6 +335,7 @@ class _Output:
         "_pending",
         "_patches",
         "_applied",
+        "written",
     )
 
     def __init__(self, handle: IO[bytes], reserved: int) -> None:
@@ -354,6 +355,8 @@ class _Output:
         #: writes 40 000 directories would otherwise re-apply 40 000 patches at each of 400
         #: writes - 37 million seeks, 428 s of a 509 s macro (``execmanydirs``).
         self._applied = 0
+        #: How many bytes have gone to the file, counting each write over: ``TFile::fBytesWrite``.
+        self.written = 0
 
     @classmethod
     def resume(cls, handle: IO[bytes], head: bytes, end: int) -> _Output:
@@ -373,11 +376,13 @@ class _Output:
         out._pending = bytearray()
         out._patches = []
         out._applied = 0
+        out.written = 0
         handle.seek(end)
         return out
 
     def patch(self, at: int, chunk: bytes) -> None:
         """Write ``chunk`` over what is at ``at``, when the file is finished."""
+        self.written += len(chunk)
         if at + len(chunk) <= len(self.head):
             self.head[at : at + len(chunk)] = chunk
         else:
@@ -387,6 +392,7 @@ class _Output:
         """Put ``chunk`` at the end of the file, sending it once enough gathers."""
         self._pending += chunk
         self.size += len(chunk)
+        self.written += len(chunk)
         if self._streaming and len(self._pending) >= WRITE_BEHIND:
             self._send()
 
@@ -2167,7 +2173,7 @@ class WritableDirectory:
         for header in self._keys:
             key = Key(Buffer(header))
             if key.name == name and cycle in (None, key.cycle):
-                self._file._release((key.seek_key, key.nbytes))
+                self._file._release((key.seek_key, key.nbytes), key.keylen + key.objlen)
                 gone += 1
             else:
                 kept.append(header)
@@ -2278,6 +2284,7 @@ class WritableDirectory:
             self._keys.append(header)
             self._dirty = True
         file._out.append(header + body)
+        file._sizes = add_record(file._sizes, keylen + len(body), keylen + objlen)
         return seek, keylen + len(body)
 
     def _walk(self) -> Iterator[WritableDirectory]:
@@ -2346,9 +2353,12 @@ class WritableFile(WritableDirectory):
         algorithm: str | None,
         level: int | None,
         title: str = "",
+        label: str | None = None,
     ) -> None:
         self._start(handle, owned, algorithm, level)
-        label = _checked(name.rstrip("/").rpartition("/")[2] or name, "file name")
+        # ROOT's file is called what it was opened as, directories and all; a file made here
+        # without saying is called by the last segment of where it is going.
+        label = _checked(label or name.rstrip("/").rpartition("/")[2] or name, "file name")
         # ROOT calls the file title the description of the file - the third
         # argument of ``new TFile(name, option, ftitle)`` - and it is the title
         # of the key in front of the file's own record. That key is written
@@ -2376,6 +2386,9 @@ class WritableFile(WritableDirectory):
         for text in ("TFile", label, titled, label, titled):
             head.string(text)
         self._out.head[BEGIN : BEGIN + len(head.data)] = head.data
+        # ROOT writes the header and the file's own record as it creates the file.
+        self._out.written = _header_length(wide=False) + nname + DIRECTORY_BYTES
+        self._sizes = add_record((single(BEGIN), single(BEGIN)), *(2 * [nname + DIRECTORY_BYTES]))
 
     def _start(
         self, handle: IO[bytes], owned: bool, algorithm: str | None, level: int | None
@@ -2387,6 +2400,9 @@ class WritableFile(WritableDirectory):
         self._level = LEVELS[algorithm] if algorithm is not None and level is None else level
         self._datime = packed_now()
         self._closed = False
+        #: The bytes the records written here take, and would take unpacked, in single
+        #: precision: what ``TFile::GetCompressionFactor`` sums as it walks the file.
+        self._sizes = (0.0, 0.0)
         #: The version of ROOT the header says wrote the file.
         self._version = WRITER_VERSION
         self._used: dict[str, None] = {}
@@ -2438,11 +2454,25 @@ class WritableFile(WritableDirectory):
         squeezed = compress(payload, algorithm, level)
         return squeezed if len(squeezed) < len(payload) else payload
 
-    def _release(self, region: tuple[int, int] | None) -> None:
-        """Give a replaced record's bytes, where and how many, to the free list."""
+    def _release(self, region: tuple[int, int] | None, unpacked: int | None = None) -> None:
+        """Give a replaced record's bytes, where and how many, to the free list.
+
+        ``unpacked`` is how long the record would be unpacked, when it was not stored raw."""
         if region is not None:
             seek, nbytes = region
             self._freed.append((seek, seek + nbytes - 1))
+            self._sizes = add_record(self._sizes, -nbytes, -(unpacked or nbytes))
+
+    def _preceding(self) -> tuple[float, float]:
+        """The sizes of the records the file held before this session wrote: none, when it
+        is new, because :attr:`_sizes` starts from its header and its own record."""
+        return 0.0, 0.0
+
+    def compression_factor(self) -> float:
+        """How much larger the file's records would be unpacked, as it stands now:
+        ``TFile::GetCompressionFactor`` of a file still being written."""
+        before = self._preceding()
+        return single((before[1] + self._sizes[1]) / (before[0] + self._sizes[0]))
 
     def checkpoint(self) -> None:
         """Write the file as far as it goes and leave it open - what ROOT's ``TFile::Write`` does.
@@ -2537,6 +2567,7 @@ class WritableFile(WritableDirectory):
         seek_info, nbytes_info = info
         form = ">qqiiiBiqi" if wide else ">iiiiiBiii"
         head = self._out.head
+        self._out.written += _header_length(wide)
         version = self._version + (WIDE_FILE if wide else 0)
         struct.pack_into(">4sii", head, 0, MAGIC, version, self._seek)
         fields = (nbytes_free, nfree, self._nname, 8 if wide else 4, self._codes)
@@ -2559,6 +2590,11 @@ class WritableFile(WritableDirectory):
         self.close()
 
 
+def _header_length(wide: bool) -> int:
+    """How many bytes ``TFile::WriteHeader`` writes: the header up to its UUID's end."""
+    return 12 + struct.calcsize(">qqiiiBiqi" if wide else ">iiiiiBiii") + 18
+
+
 def create(
     target: Any,
     *,
@@ -2566,6 +2602,7 @@ def create(
     compression: str | None = "zlib",
     level: int | None = None,
     config: Any = None,
+    label: str | None = None,
 ) -> WritableFile:
     """A new ROOT file at ``target``, ready to be given objects.
 
@@ -2583,11 +2620,14 @@ def create(
     ``compression`` is ``zlib`` unless said otherwise - ``lzma``, ``lz4``,
     ``zstd``, or ``None`` to store everything as it is - and each object is
     stored raw anyway when compressing it did not make it smaller.
+    ``label`` is what the file calls itself in its own key, as ROOT's is
+    called by the name it was opened as; the last segment of ``target``
+    unless given.
     """
     _check_compression(compression)
     if hasattr(target, "write"):
         name = getattr(target, "name", "<file>")
-        return WritableFile(target, name, False, compression, level, title)
+        return WritableFile(target, name, False, compression, level, title, label)
     url = parse(target)
     if url.is_local:
         handle: IO[bytes] = open(url.path, "wb")
@@ -2597,7 +2637,7 @@ def create(
         # Persist on successful close: a process that dies part way through
         # leaves the server nothing, where cutting back could not be done.
         handle = open_url(url, "wb", config=config, posc=True)
-    return WritableFile(handle, str(target), True, compression, level, title)
+    return WritableFile(handle, str(target), True, compression, level, title, label)
 
 
 def _check_compression(compression: str | None) -> None:

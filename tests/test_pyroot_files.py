@@ -843,3 +843,45 @@ def test_the_compression_factor_scan_walks_roots_guard_states():
     expect((out.GetCompressionFactor(), 1.0))
     pathlib.Path("guards.root").unlink()
     expect((out.GetCompressionFactor(), 1.0))
+
+
+def test_a_file_counts_the_bytes_it_writes_as_roots_does():
+    """ROOT 6.40.04's numbers for three 1000-bin histograms written raw: the header and the
+    file's own record as it is made, each key as it goes, and the header again at the close.
+    Until then the end is 37 bytes on, the part of the header ROOT does not write."""
+    out = ROOT.TFile("bw.root", "RECREATE", "bill benchmark with keys", 0)
+    seen = [(out.GetBytesWritten(), out.GetEND(), out.GetCompressionFactor())]
+    h = ROOT.TH1F("h", "h", 1000, -3, 3)
+    for i in range(3):
+        h.SetName(f"h{i}")
+        h.Write()
+        seen.append((out.GetBytesWritten(), out.GetEND(), out.GetCompressionFactor()))
+    out.Close()
+    assert seen == [(221, 258, 1.0), (4792, 4829, 1.0), (9363, 9400, 1.0), (13934, 13971, 1.0)]
+    assert (out.GetBytesWritten(), out.GetEND()) == (23705, 23619)
+    again = ROOT.TFile("bw.root")
+    assert (again.GetBytesWritten(), again.GetCompressionFactor()) == (0, 1.0)
+
+
+def test_a_file_is_called_by_the_name_it_was_opened_as_directories_and_all(tmp_path):
+    """ROOT 6.40.04 writes 175 bytes as it makes ``bw3.root``, and two more for each
+    character of a longer name: the name is in the file's key twice."""
+    out = ROOT.TFile(str(tmp_path / "named.root"), "RECREATE")
+    assert out.GetBytesWritten() == 175 + 2 * (len(str(tmp_path / "named.root")) - 8)
+    out.Close()
+    assert pathlib.Path(tmp_path / "named.root").read_bytes().count(str(tmp_path).encode()) == 4
+
+
+def test_a_files_compression_factor_is_roots_walk_over_its_records():
+    assert ROOT.TFile(str(DATA / "gauss-h1.root")).GetCompressionFactor() == pytest.approx(
+        2.4879117, rel=1e-7
+    )  # ROOT 6.40.04's, in single precision
+
+
+def test_a_compressed_file_being_written_says_how_much_it_saves():
+    made = ROOT.TFile("packed.root", "RECREATE")
+    h = ROOT.TH1F("h", "h", 1000, -3, 3)
+    h.FillRandom("gaus", 1000)
+    h.Write()
+    assert made.GetCompressionFactor() > 2
+    made.Close()

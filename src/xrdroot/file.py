@@ -483,6 +483,38 @@ def _directory_record(source: Source, seek: int, empty: bool = False) -> dict[st
     return {"seek_keys": seek_keys, "nbytes_keys": nbytes_keys}
 
 
+#: The front of every record's key: its length, version, unpacked length, date and key length.
+RECORD_FRONT = struct.Struct(">ihiIh")
+#: ``TFile::GetCompressionFactor`` stops this many bytes short of the file's end.
+FACTOR_MARGIN = 100
+
+
+def single(value: float) -> float:
+    """``value`` as a ``Float_t`` holds it: ROOT sums a file's sizes in single precision."""
+    return float(struct.unpack("f", struct.pack("f", value))[0])
+
+
+def add_record(sizes: tuple[float, float], nbytes: int, unpacked: int) -> tuple[float, float]:
+    """``sizes`` - stored and unpacked bytes - with one more record, in single precision."""
+    return single(sizes[0] + nbytes), single(sizes[1] + unpacked)
+
+
+def record_sizes(source: Source, begin: int, end: int) -> tuple[float, float]:
+    """How many bytes the records from ``begin`` take, and would take unpacked, summed as
+    ``TFile::GetCompressionFactor`` walks them: from ``begin`` itself, stepping over each
+    gap by its negated length, and stopping :data:`FACTOR_MARGIN` bytes short of ``end``."""
+    sizes = (single(begin), single(begin))
+    at = begin
+    while at < end - FACTOR_MARGIN:
+        nbytes, _, objlen, _, keylen = RECORD_FRONT.unpack(source.read(at, RECORD_FRONT.size))
+        if nbytes == 0:
+            break
+        if nbytes > 0:
+            sizes = add_record(sizes, nbytes, keylen + (objlen or nbytes - keylen))
+        at += abs(nbytes)
+    return sizes
+
+
 class ROOTFile(Directory):
     """An open ROOT file.
 
@@ -493,7 +525,7 @@ class ROOTFile(Directory):
     names, and closing it closes whatever it was opened over.
     """
 
-    __slots__ = ("version", "compression", "uuid", "_closed", "__weakref__")
+    __slots__ = ("version", "compression", "uuid", "_closed", "_extent", "__weakref__")
 
     def __init__(self, source: Source) -> None:
         header = source.read(0, 100)
@@ -505,9 +537,10 @@ class ROOTFile(Directory):
         version, begin = struct.unpack_from(">ii", header, 4)
         wide = version >= 1000000
         form = ">qqiiiBiqi" if wide else ">iiiiiBiii"
-        (_end, _free, _nfree_bytes, _nfree, nbytes_name, _units, compression, info, ninfo) = (
+        (end, _free, _nfree_bytes, _nfree, nbytes_name, _units, compression, info, ninfo) = (
             struct.unpack_from(form, header, 12)
         )
+        self._extent = (begin, end)
         self.version = version % 1000000
         self.compression = compression
         source.info = (info, ninfo)
@@ -518,6 +551,11 @@ class ROOTFile(Directory):
 
     def __repr__(self) -> str:
         return f"<ROOTFile {self._source.name!r} written by ROOT {self.version}>"
+
+    def compression_factor(self) -> float:
+        """How much larger the records would be unpacked: ``TFile::GetCompressionFactor``."""
+        stored, unpacked = record_sizes(self._source, *self._extent)
+        return single(unpacked / stored)
 
     @property
     def name(self) -> str:

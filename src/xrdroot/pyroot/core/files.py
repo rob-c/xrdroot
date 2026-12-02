@@ -824,6 +824,22 @@ def _file_title(reading: Any) -> str:
     return str(Key(Buffer(source.read(begin, min(nbytes, 512)))).title)
 
 
+def _scanned(name: str) -> float:
+    """``TFile::GetCompressionFactor`` of the file at ``name`` on disk, or 1 for none."""
+    from ...file import Source, record_sizes, single
+
+    if not (_local(name) and os.path.exists(name)):
+        return 1.0
+    with open(name, "rb") as handle:
+        front = handle.read(100)
+        if not front.startswith(b"root"):
+            return 1.0
+        begin = struct.unpack_from(">i", front, 8)[0]
+        stored, unpacked = record_sizes(Source(handle, name, owned=False), begin,
+                                        os.path.getsize(name))  # fmt: skip
+    return single(unpacked / stored)
+
+
 def _exists(name: str) -> bool:
     """Is there a file at ``name`` already? Asked only of a local one; a URL is taken to be."""
     if not _local(name):
@@ -876,6 +892,8 @@ class TFile(TDirectoryFile):
         self._cache_read: Any = None
         self._cache_reads: list[tuple[Any, Any]] = []
         self._zombie = False
+        #: ``fBytesWrite`` as the file was closed with it.
+        self._bytes_written = 0
         self._open(name)
         if self._zombie and from_script():  # PyROOT's pythonization of the constructor
             raise OSError(f"Failed to open file {name}")
@@ -924,7 +942,7 @@ class TFile(TDirectoryFile):
         else:
             algorithm, level = _compression(self._compress)
             self._writing = create(
-                name, title=self.GetTitle(), compression=algorithm, level=level
+                name, title=self.GetTitle(), compression=algorithm, level=level, label=name
             )
         self._writer = self._writing
 
@@ -1007,48 +1025,9 @@ class TFile(TDirectoryFile):
         name = self.GetName()
         return os.path.getsize(name) if _local(name) and os.path.exists(name) else -1
 
-    def GetCompressionFactor(self) -> float:
-        """``GetCompressionFactor``: the object bytes the file holds over the bytes it takes.
-
-        ROOT's answer is a scan of the file's own keys - every key's bytes on
-        one side, the object bytes it says it holds on the other, the front
-        matter in both - so that is what this does too, over the file as it
-        is now.  A file still being written shows what has been flushed so
-        far, which is what ROOT's scan of its own open file sees as well;  a
-        bare or missing file answers 1.
-        """
-        name = self.GetName()
-        if not (_local(name) and os.path.exists(name)):
-            return 1.0
-        with open(name, "rb") as held:
-            front = held.read(100)
-        if not front.startswith(b"root"):
-            return 1.0
-        _version, begin = struct.unpack_from(">ii", front, 4)
-        size = os.path.getsize(name)
-        comp = uncomp = float(begin)
-        at = begin
-        while at < size - 100:
-            with open(name, "rb") as held:
-                held.seek(at)
-                header = held.read(18)
-            (nbytes,) = struct.unpack_from(">i", header, 0)
-            if nbytes == 0:
-                break
-            if nbytes < 0:
-                at -= nbytes
-                continue
-            (objlen,) = struct.unpack_from(">i", header, 6)
-            (keylen,) = struct.unpack_from(">h", header, 14)
-            if not objlen:
-                objlen = nbytes - keylen
-            comp += nbytes
-            uncomp += keylen + objlen
-            at += nbytes
-        return uncomp / comp if comp else 1.0
-
     def GetEND(self) -> int:
-        return self.GetSize()
+        """``GetEND``: where the next record goes - the end of what is written, while it is."""
+        return int(self._writing._out.size) if self._writing is not None else self.GetSize()
 
     def GetVersion(self) -> int:
         return int(getattr(self._reading, "version", 64101))
@@ -1057,6 +1036,25 @@ class TFile(TDirectoryFile):
         if self._writing is not None:
             return int(self._writing._codes)
         return int(getattr(self._reading, "compression", DEFAULT_COMPRESSION))
+
+    def GetBytesWritten(self) -> int:
+        """``GetBytesWritten``: every byte sent to the file so far, the header each time over."""
+        return self._written_now() if self._writing is not None else self._bytes_written
+
+    def _written_now(self) -> int:
+        """``fBytesWrite`` of the file being written: what its output has counted."""
+        return int(getattr(getattr(self._writing, "_out", None), "written", 0))
+
+    def GetCompressionFactor(self) -> float:
+        """``GetCompressionFactor``: the bytes the file's records would take unpacked over the
+        bytes they take - ROOT's walk of its records, key header by key header from
+        ``fBEGIN``, in single precision. A file being written counts every record it has
+        made, sent out yet or not, as ROOT's own open file does; a closed one is walked on
+        disk as it is now, and a missing or no-longer-ROOT file answers 1."""
+        held = self._writing if self._writing is not None else self._reading
+        if held is not None:
+            return float(held.compression_factor())
+        return _scanned(self.GetName())
 
     def GetCompressionLevel(self) -> int:
         return self.GetCompressionSettings() % 100
@@ -1145,6 +1143,8 @@ class TFile(TDirectoryFile):
         for held in (self._writing, self._reading):
             if held is not None:
                 held.close()
+        if self._writing is not None:
+            self._bytes_written = self._written_now()
         self._writing = self._reading = None
         from .troot import gROOT
 
