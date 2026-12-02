@@ -784,30 +784,49 @@ class TTreeViewer:
 
     def plot(self, expression: str, cut: str | None = None, option: str = "",
              bins: Any = None, low: Any = None, high: Any = None,
-             record: bool = True) -> Any:
+             record: bool = True, chart: str = "") -> Any:
         """``expression`` drawn as ``TTree::Draw`` books it: a histogram of one column, a
         scatter of ``"y:x"``, a profile of ``"y:x"`` with PROF — the viewer's one gesture,
         on the cut that is live unless another is given.
 
         ``bins``, ``low`` and ``high`` say how to bin it, and the binning the axis ends up
         with is what the session records — a draw that was told nothing chooses its own.
+        ``chart`` is ROOT's draw option when the window is drawing in a named chart rather
+        than the engine's own default: it is recorded on the step, never handed to the
+        engine, whose own option string is a different language.
         """
         selection = self._selection(cut)
         made = self._draw(expression, selection, option, bins, low, high)
         if record:
-            self._record_plot(str(expression), selection, made)
+            self._record_plot(str(expression), selection, made, str(chart))
         return made
 
-    def _record_plot(self, expression: str, selection: str, made: Any) -> None:
+    def values(self, expressions: Any, cut: str | None = None,
+               entries: int | None = None) -> dict[str, Any]:
+        """The entries a selection keeps, one array per expression: what a scatter, a profile
+        and a statistics box are made of rather than of binned contents.
+
+        The expressions are ``TTree::Draw`` expressions and not only branch names, and a
+        ``cut`` of ``""`` reads the whole tree — which is where a picture's axes are ranged
+        from, so that a cut moves the data inside the frame instead of the frame itself.
+        """
+        names = [str(one) for one in expressions]
+        held = self.tree.arrays(names, 0, entries, cut=self._selection(cut) or None)
+        return {name: held[name] for name in names}
+
+    def _record_plot(self, expression: str, selection: str, made: Any, chart: str = "") -> None:
         """A drawn histogram as the step a macro replays. A step keeps one axis's binning,
-        so a scatter — which has none — and a two-dimensional draw — which has two — are
-        looks rather than results, and stay out of the session."""
-        if len(getattr(made, "axes", ())) == 1:
-            booked = _binning(made)
-            self.session.steps.append(
-                PlotStep(expression=expression, cut=selection, bins=booked.bins,
-                         low=booked.low, high=booked.high)
-            )
+        so a scatter — which has none — is a look rather than a result and stays out of the
+        session; a two-dimensional draw is kept when a chart names how it was drawn, because
+        then the picture itself is what the reader chose and wants back."""
+        axes = len(getattr(made, "axes", ()))
+        if axes == 0 or (axes > 1 and not chart):
+            return
+        booked = _binning(made)
+        self.session.steps.append(
+            PlotStep(expression=expression, cut=selection, bins=booked.bins,
+                     low=booked.low, high=booked.high, chart=chart)
+        )
 
     def n_minus_one(self, name: str, expression: str, bins: Any = None, low: Any = None,
                     high: Any = None, record: bool = True) -> Any:

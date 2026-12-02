@@ -158,3 +158,34 @@ def test_a_session_written_before_starts_were_recorded_still_loads():
     }
     step = Session.from_json(json.dumps(old)).steps[0]
     assert isinstance(step, PeakStep) and step.initial is None
+
+
+def test_the_chart_a_session_was_left_in_is_written_and_read_back():
+    session = Session(file="/data/events.root", tree="t", chart="LEGO2")
+    assert json.loads(session.to_json())["chart"] == "LEGO2"
+    assert Session.from_json(session.to_json()).chart == "LEGO2"
+
+
+def test_a_plot_step_keeps_the_chart_it_was_drawn_as():
+    step = PlotStep(expression="pt:m", cut="", bins=30, low=0.0, high=16.0, chart="LEGO2")
+    back = Session.from_json(Session(steps=[step]).to_json()).steps[0]
+    assert back == step and back.chart == "LEGO2"
+
+
+def test_a_session_written_before_the_charts_existed_reads_back_as_it_was_drawn():
+    # A session from before a chart was kept holds no chart and no step's option: it opens
+    # drawn the default way for its number of expressions, which is how it was drawn.
+    text = json.dumps(
+        {
+            "file": "/data/events.root",
+            "tree": "t",
+            "cuts": [],
+            "steps": [
+                {"kind": "plot", "expression": "m", "cut": "", "bins": 10, "low": 0.0,
+                 "high": 1.0}
+            ],
+        }
+    )
+    session = Session.from_json(text)
+    assert session.chart == ""
+    assert session.steps[0] == PlotStep(expression="m", cut="", bins=10, low=0.0, high=1.0)

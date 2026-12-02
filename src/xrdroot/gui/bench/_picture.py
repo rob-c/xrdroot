@@ -16,7 +16,8 @@ import numpy as np
 from ...errors import UnsupportedFeatureError
 from ...treeview import Comparison
 from ..workbench import numeric
-from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData
+from .charts import PROFILE_MINIMUM
+from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData, Profile
 
 #: How many points a fitted curve is sampled at across its range: enough that a peak a hundred
 #: bins wide still looks like a curve, few enough that a drag can be answered as it happens.
@@ -76,6 +77,24 @@ def cells_of(histogram: Any) -> Cells:
         y_edges=np.asarray(histogram.edges(1), dtype=float),
         values=np.asarray(histogram.values(), dtype=float),
     )
+
+
+def profile_of(drawn: Any, label: str) -> Profile:
+    """A two-expression draw as ``TProfile`` gives it: the mean of the vertical expression in
+    each bin of the horizontal one, with the error on that mean.
+
+    A bin holding fewer than :data:`~.charts.PROFILE_MINIMUM` entries is left out, because the
+    mean of one entry is that entry and the line through such means is a line through noise;
+    leaving the bins out rather than drawing them empty is what keeps the means that are worth
+    reading joined to each other and not to a hole.
+    """
+    edges = np.asarray(drawn.edges(), dtype=float)
+    centres = (edges[:-1] + edges[1:]) / 2
+    means = np.asarray(drawn.values(), dtype=float)
+    errors = np.asarray(drawn.errors(), dtype=float)
+    entries = np.asarray(drawn.bin_entries(), dtype=float)
+    keep = entries >= PROFILE_MINIMUM
+    return Profile(x=centres[keep], mean=means[keep], error=errors[keep], label=label)
 
 
 def curve_of(function: Any, ends: tuple[float, float], label: str) -> Curve:

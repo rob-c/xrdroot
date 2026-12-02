@@ -44,7 +44,13 @@ class NamedCut:
 
 @dataclass(frozen=True)
 class PlotStep:
-    """``expression`` histogrammed under ``cut`` with ``bins`` bins over ``[low, high)``."""
+    """``expression`` histogrammed under ``cut`` with ``bins`` bins over ``[low, high)``.
+
+    ``chart`` is ROOT's draw option when the plot was drawn as one of the named ways of
+    drawing rather than as the default of how many expressions it holds - ``LEGO2`` for a
+    lego of ``pt:m`` - and empty when the default was what was drawn. A step that keeps its
+    option is one the macro can print again as the line ROOT would have drawn it with.
+    """
 
     kind: ClassVar[str] = "plot"
     expression: str
@@ -52,6 +58,7 @@ class PlotStep:
     bins: int
     low: float
     high: float
+    chart: str = ""
 
 
 @dataclass(frozen=True)
@@ -200,12 +207,19 @@ def _step(held: dict[str, Any]) -> Step:
 
 @dataclass
 class Session:
-    """A viewer session: the source, the cut list, and the steps in the order made."""
+    """A viewer session: the source, the cut list, and the steps in the order made.
+
+    ``chart`` is the way of drawing the session last chose - ROOT's draw option, ``LEGO2``,
+    ``PROF`` - and empty while the plot is drawn the default way for its number of
+    expressions. It sits on the session rather than on a step because it is how the reader is
+    looking at the data now, and a session reopened should look the way it was left.
+    """
 
     file: str = ""
     tree: str = ""
     cuts: list[NamedCut] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
+    chart: str = ""
 
     def selection(self) -> str:
         """The enabled cuts, joined: what the macro's pass keeps.
@@ -223,17 +237,23 @@ class Session:
                 "tree": self.tree,
                 "cuts": [asdict(one) for one in self.cuts],
                 "steps": [{"kind": one.kind, **asdict(one)} for one in self.steps],
+                "chart": self.chart,
             },
             indent=2,
         )
 
     @classmethod
     def from_json(cls, text: str) -> Session:
-        """The session :meth:`to_json` wrote, back exactly (tuples as tuples)."""
+        """The session :meth:`to_json` wrote, back exactly (tuples as tuples).
+
+        A session written before the workbench had charts holds no ``chart`` at all, and
+        reads back as a plot drawn the default way, which is how it was drawn.
+        """
         held: dict[str, Any] = json.loads(text)
         return cls(
             file=str(held["file"]),
             tree=str(held["tree"]),
             cuts=[NamedCut(**one) for one in held["cuts"]],
             steps=[_step(one) for one in held["steps"]],
+            chart=str(held.get("chart", "")),
         )

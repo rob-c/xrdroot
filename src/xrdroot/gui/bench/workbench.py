@@ -13,9 +13,11 @@ cannot start is a sentence in ``messages`` (topic ``"messages"``) and in the res
 from __future__ import annotations
 
 import pathlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple, cast
+
+import numpy as np
 
 from ...errors import ROOTError, UnsupportedFeatureError
 from ...formula.functions import TMATH
@@ -23,7 +25,9 @@ from ...treeview import TTreeViewer
 from ...viewmacro import macro_text
 from ...viewsession import Session, join
 from ..studies import FIT_OPTION, MAX_PANELS
+from ..workbench import numeric
 from ._demo import write_demo
+from ._expressions import axes_of, spelling
 from ._format import (
     NAMED,
     cell,
@@ -42,11 +46,21 @@ from ._picture import (
     counted,
     curve_of,
     graph_curve,
+    profile_of,
     side_bands,
 )
+from ._values import (
+    SPARKLINE_ENTRIES,
+    read,
+    robust,
+    sampled,
+    sparkline_counts,
+    stats_rows,
+)
+from .charts import SAMPLE, bins_of, charts_for, default_chart
 from .explorer import Explorer, Item
 from .models import BACKGROUNDS, MODELS
-from .plotdata import Band, PlotData
+from .plotdata import Band, ChartKind, PlotData, Points
 
 #: What a listener is told changed. A face redraws the panel of that name: the Files tree,
 #: the plot, the cut list, the study panel, the rows, the macro text, the steps, the messages,
@@ -87,8 +101,37 @@ NO_NUMERIC = (
 #: axis cannot say what the other was.
 NO_ZOOM_2D = (
     "a two-dimensional expression has two axes and a drag of one cannot say how far the "
-    "other runs · plot one column to zoom along it"
+    "other runs · plot one column to zoom along it, or drag a box across the picture to "
+    "zoom both"
 )
+
+#: What zooming a box says of a picture with no bins in it: a scatter and a cloud in space
+#: are the entries themselves, and there is no binning to redraw over the rectangle.
+NO_ZOOM_UNBINNED = (
+    "a scatter and a cloud in space are the entries themselves and have no bins to zoom to · "
+    "draw the two expressions as a heat map, boxes, contours, a lego or a surface, and zoom that"
+)
+
+#: What zooming a box says of a profile: it is binned across and its height is a mean per bin,
+#: so a rectangle has only one of the two axes to set.
+NO_ZOOM_PROFILE = (
+    "a profile is a mean in each bin across and nothing is binned up the picture, so a "
+    "rectangle has no second range to set · drag across the profile to zoom its one axis, or "
+    "draw the same expressions as a heat map to zoom both"
+)
+
+#: What choosing a chart over a stored histogram or graph says: a file's object is its own
+#: binning, and how it was drawn is part of what was stored.
+STORED_CHART = (
+    "a file's histogram is drawn as it was stored and its binning is not this window's to "
+    "choose · click a branch in Files to draw one of the tree's own columns, and choose a "
+    "chart there"
+)
+
+#: How much of a picture a thumbnail keeps: half the bins across and up, and a fifth of the
+#: points, because a card is a hundred pixels wide and a full picture inside it is a smudge.
+PREVIEW_BINS = 0.5
+PREVIEW_POINTS = 0.2
 
 #: What a user's mistake arrives as: the reader's and the engine's refusals, a formula that
 #: does not read or a number that is not one (both are ``ValueError``), a path that is not
@@ -171,6 +214,16 @@ def _pair(low: Any, high: Any) -> tuple[float, float]:
     return (float(low), float(high)) if float(low) <= float(high) else (float(high), float(low))
 
 
+def _chart_kind(option: str) -> ChartKind:
+    """``option`` as the chart it was checked to be.
+
+    Every chart in this package comes from :data:`~.charts.CHARTS`, whose options are ROOT's
+    own words, so an option that has been found there is one of :data:`~.plotdata.ChartKind` -
+    which is a run of string literals and nothing a reader can test for at a call site.
+    """
+    return cast("ChartKind", option)
+
+
 def model_of(model: str) -> str:
     """The ROOT formula a menu's plain words stand for, or the text itself when it is one.
 
@@ -239,12 +292,37 @@ class RowsPage:
     passing: int
 
 
+class Box(NamedTuple):
+    """A rectangle dragged on a picture of two expressions: the ends of each axis, low first.
+
+    It is a selection and not a cut until *Cut to this box* is pressed, exactly as a dragged
+    range is, and it is a state of its own rather than two ranges in a list: a rectangle has
+    two axes and a range has one, and a face asks for whichever of the two a drag made.
+    """
+
+    x_low: float
+    x_high: float
+    y_low: float
+    y_high: float
+
+    @property
+    def across(self) -> tuple[float, float]:
+        """The horizontal ends of the rectangle, low first."""
+        return self.x_low, self.x_high
+
+    @property
+    def up(self) -> tuple[float, float]:
+        """The vertical ends of the rectangle, low first."""
+        return self.y_low, self.y_high
+
+
 @dataclass(frozen=True)
 class _Snapshot:
     """Everything one undoable gesture can change, kept as plain data.
 
     The session is JSON rather than a viewer's own objects because it is what a saved session
-    is: a state that came back through a file has been checked to be a state at all.
+    is: a state that came back through a file has been checked to be a state at all. The
+    session holds the chart, so a chart chosen and a chart undone go the same way as a cut.
     """
 
     current: str | None = None
@@ -256,6 +334,8 @@ class _Snapshot:
     high: float | None = None
     log_y: bool = False
     selection: tuple[float, float] | None = None
+    box: Box | None = None
+    across_up: tuple[float, float] | None = None
 
 
 @dataclass
@@ -276,6 +356,17 @@ class Workbench:
     _high: float | None = None
     _log_y: bool = False
     _selection: tuple[float, float] | None = None
+    #: A rectangle dragged on a picture of two expressions, until a button spends it.
+    _box: Box | None = None
+    #: The vertical ends a zoom or a box gave, when they are not the draw's own: one axis's
+    #: binning boxes cannot say how far up the second axis of a picture of two runs.
+    _across_up: tuple[float, float] | None = None
+    #: The ends each expression was ranged between, by tree and expression, and each branch's
+    #: sparkline by tree and branch: a paint must not read the tree to work out where to draw.
+    _spans: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
+    _sparklines: dict[tuple[str, str], np.ndarray[Any, Any] | None] = field(
+        default_factory=dict
+    )
     #: A histogram or a graph opened from the Files panel, shown as it was stored.
     _shown: PlotData | None = None
     #: The last study, and the expression it was made on: its curve and its bands belong to
@@ -437,25 +528,42 @@ class Workbench:
         return self._pictured()
 
     def _pictured(self) -> PlotData:
-        """The plotted expression under the live selection, as the face paints it.
+        """The plotted expression under the live selection, as the face paints it."""
+        return self._picture(self._chosen_chart())
+
+    def _picture(self, chart: ChartKind, bins: float = 1.0,
+                 points: float = 1.0) -> PlotData:
+        """One chart of the shown expression, drawn.
 
         A redraw can refuse - a cut typed beside one a reopened session keeps, where each reads
         alone and the two do not read together - and then the plot says why rather than raising:
-        a face asked to draw must always be given something to draw.
+        a face asked to draw must always be given something to draw. ``bins`` and ``points``
+        are what a thumbnail keeps of the chart's own binning and sample.
         """
         try:
-            drawn = self._draw(self._expression)
+            return self._drawn_chart(chart, bins, points)
         except _MISTAKES as why:
-            return PlotData(title=self._expression, message=str(why))
-        if len(drawn.axes) > 1:
-            return PlotData(title=self._expression, x_label=self._expression,
-                            cells=cells_of(drawn), log_y=self._log_y,
-                            entries=int(drawn.selected))
-        return self._one_dimensional(drawn)
+            return PlotData(title=self._expression, message=str(why), chart=chart)
 
-    def _one_dimensional(self, drawn: Any) -> PlotData:
+    def _drawn_chart(self, chart: ChartKind, bins: float, points: float) -> PlotData:
+        """The picture itself, drawn in one way of drawing.
+
+        Which way is a chart's own business: one expression is a distribution, two are a
+        picture of one against the other - binned, sampled, or averaged - and three are a cloud
+        in space. The option was checked against the number of expressions before it arrived.
+        """
+        if len(self.axes) == 1:
+            return self._bars_picture(chart)
+        if chart == "PROF":
+            return self._profile_picture(chart, bins)
+        if chart in SAMPLE:
+            return self._points_picture(chart, points)
+        return self._cells_picture(chart, bins)
+
+    def _bars_picture(self, chart: ChartKind) -> PlotData:
         """A distribution: the bars, the same before the selection behind them, and whatever
         the last study drew over them."""
+        drawn = self._draw(self._expression)
         curves, bands, notes = self._overlay()
         return PlotData(
             title=self._expression,
@@ -466,7 +574,90 @@ class Workbench:
             log_y=self._log_y,
             entries=int(drawn.selected),
             notes=notes,
+            stats=self._stats(),
+            cut=self._live_cut(),
+            chart=chart,
         )
+
+    def _cells_picture(self, chart: ChartKind, scale: float) -> PlotData:
+        """Two expressions binned: the cells of a heat map, of boxes, contours, a lego or a
+        surface, over the ends each axis is drawn between."""
+        across, up = self.axes[0], self.axes[1]
+        drawn = self._draw(self._expression, bins=self._booked(bins_of(chart) * scale))
+        return PlotData(
+            title=self._expression,
+            x_label=across,
+            y_label=up,
+            z_label="entries",
+            cells=cells_of(drawn),
+            log_y=self._log_y,
+            entries=int(drawn.selected),
+            stats=self._stats(),
+            cut=self._live_cut(),
+            chart=chart,
+        )
+
+    def _profile_picture(self, chart: ChartKind, scale: float) -> PlotData:
+        """The mean of the vertical expression in bins of the horizontal one, with the error on
+        each mean - ROOT's own PROFILE, and the bins too empty to have a mean left out."""
+        across, up = self.axes[0], self.axes[1]
+        low, high = self._ranges()[0]
+        count = self._bins or max(round(bins_of(chart) * scale), 2)
+        drawn = self._draw(self._expression, bins=(count, low, high), option="PROF")
+        return PlotData(
+            title=self._expression,
+            x_label=across,
+            y_label=f"mean of {up}",
+            profile=profile_of(drawn, f"mean of {up}"),
+            log_y=self._log_y,
+            entries=int(drawn.selected),
+            stats=self._stats(),
+            cut=self._live_cut(),
+            chart=chart,
+        )
+
+    def _points_picture(self, chart: ChartKind, scale: float) -> PlotData:
+        """The entries themselves: a scatter of two expressions, or a cloud of three.
+
+        A sample of them and not all of them, because a scatter is read as a density and a
+        million discs draw the same shape as nine thousand; the ranges are the axes' own, so
+        that the sample is drawn in the frame the full picture would have had.
+        """
+        names = self.axes
+        held = self._columns(names)
+        total = int(held[names[0]].size)
+        keep = sampled(total, int(SAMPLE[chart] * scale))
+        return PlotData(
+            title=self._expression,
+            x_label=names[0],
+            y_label=names[1],
+            z_label=names[2] if len(names) > 2 else "",
+            points=Points(
+                x=held[names[0]][keep],
+                y=held[names[1]][keep],
+                z=None if len(names) < 3 else held[names[2]][keep],
+                ranges=self._ranges()[: len(names)],
+                total=total,
+            ),
+            log_y=self._log_y,
+            entries=total,
+            stats=stats_rows(names, held),
+            cut=self._live_cut(),
+            chart=chart,
+        )
+
+    def _stats(self) -> tuple[tuple[str, str], ...]:
+        """The statistics box: ROOT's own rows, over the entries the selection keeps."""
+        return stats_rows(self.axes, self._columns(self.axes))
+
+    def _columns(self, names: Sequence[str]) -> dict[str, np.ndarray[Any, Any]]:
+        """The entries the live cut keeps, one array per expression."""
+        return read(self.viewer, names)
+
+    def _live_cut(self) -> str:
+        """The live cut, for the picture's title as ``TTree::Draw`` writes it, or nothing."""
+        viewer = self.viewer
+        return "" if viewer is None else viewer.cut
 
     def _bars_of(self, drawn: Any) -> tuple[Any, ...]:
         """The bars, with the distribution before the cut behind them when a cut is live."""
@@ -486,6 +677,187 @@ class Workbench:
         if self._selection is None:
             return ()
         return (Band(self._selection[0], self._selection[1], "selection"),)
+
+    @property
+    def axes(self) -> tuple[str, ...]:
+        """The expressions the plot shows, x first: ``"pt:m"`` draws m across and pt up."""
+        return axes_of(self._expression)
+
+    @property
+    def chart(self) -> str:
+        """ROOT's draw option the picture is drawn with: the card the gallery outlines."""
+        return self._chosen_chart()
+
+    def plot_axes(self, x: Any, y: Any = "", z: Any = "", record: bool = False) -> PlotData:
+        """Draw the axis wells: x across, y up, and z into the page.
+
+        The three wells and the plot-anything box are two views of one expression, and this is
+        the one that writes it - ``TTree::Draw``'s own spelling, ``"z:y:x"``. A well that is
+        empty is simply not in it, and a z with no y is refused in a sentence rather than moved
+        quietly onto the y axis, because a picture of something else is worse than no picture.
+        """
+        try:
+            text = spelling(x, y, z)
+        except ValueError as why:
+            return self._empty(str(why))
+        return self.show(text, record=record)
+
+    def set_chart(self, option: Any) -> PlotData:
+        """The gallery's click: the same expressions drawn another way. A gesture.
+
+        The option is ROOT's own word for the picture - ``LEGO2``, ``PROF`` - so choosing it is
+        undone like a cut and kept in the session like one: a reader who liked the lego of
+        ``pt:m`` opens the session tomorrow and finds the lego, and one who did not presses
+        undo. A chart of two expressions is refused for one, in a sentence naming the cards
+        that are offered, and nothing changes.
+        """
+        chosen = str(option).strip().upper()
+        refusal = self._chart_refusal(chosen)
+        if refusal:
+            return self._empty(refusal)
+        if chosen == self._chosen_chart():
+            return self.plot_data  # the card already outlined is not a second gesture
+        before = self._snapshot()
+        self.viewer.session.chart = chosen
+        self._step_drawn_as(chosen)
+        self._remember(before)
+        self._notify("plot", "history", *self._recorded())
+        return self.plot_data
+
+    def _chart_refusal(self, option: str) -> str:
+        """Why ``option`` cannot be the chart of this plot, in a sentence, or nothing at all."""
+        blocker = self._chart_blocker()
+        if blocker:
+            return blocker
+        if any(one.option == option for one in charts_for(len(self.axes))):
+            return ""
+        return self._cards_message(option)
+
+    def _chart_blocker(self) -> str:
+        """What stops a chart being chosen at all, in a sentence, or nothing when it can be."""
+        if self.viewer is None:
+            return NO_FILE
+        if self._shown is not None:
+            return STORED_CHART
+        return "" if self._expression else NO_EXPRESSION
+
+    def _cards_message(self, option: str) -> str:
+        """The cards a picture of this many expressions is offered, which is the answer to a
+        chart it is not: a reader who clicked the wrong card wants to see the right ones."""
+        count = len(self.axes)
+        cards = ", ".join(f"{one.name} {one.option}" for one in charts_for(count))
+        return (
+            f"{option or 'no option'} is not a way of drawing {count} "
+            f"expression{'s' if count > 1 else ''} · the cards for {self._expression} are "
+            f"{cards or 'none at all'}"
+        )
+
+    def _chosen_chart(self) -> ChartKind:
+        """The way of drawing the picture is drawn in.
+
+        The session's own choice when it draws this many expressions, and the default of that
+        many when none was ever made: a lego of two expressions says nothing about how to draw
+        one, which has no lego at all.
+        """
+        offered = charts_for(len(self.axes))
+        held = "" if self.viewer is None else self.viewer.session.chart
+        fallback = offered[0].option if offered else "HIST"
+        return next((one.option for one in offered if one.option == held), fallback)
+
+    def preview(self, option: Any) -> PlotData:
+        """The current selection drawn as ``option`` at a thumbnail's size: half the bins, and
+        a fifth of the points.
+
+        A card in the gallery shows the same data the canvas does, and drawing seven of them
+        must not be seven full pictures. Nothing here is recorded, nothing is notified and
+        nothing is remembered, so a face can draw every card on a turn of the event loop and
+        throw the answers away; the only thing left behind is the ends it read, which are the
+        tree's own numbers and not a choice of the reader's.
+        """
+        chosen = str(option).strip().upper()
+        refusal = self._chart_refusal(chosen)
+        if refusal:
+            return PlotData(message=refusal)
+        return self._picture(_chart_kind(chosen), PREVIEW_BINS, PREVIEW_POINTS)
+
+    def sparkline(self, branch: Any) -> np.ndarray[Any, Any] | None:
+        """One branch's distribution in 28 bins, for the row beside its name: the counts, over
+        the branch's middle 99.4%, from at most the first twenty thousand entries.
+
+        Read once per tree and branch and kept, because a row is drawn as soon as it scrolls
+        into view and reading the branch again to draw 28 bars would make the list the slowest
+        thing in the window. The whole tree and not the selection, since the row is a hint about
+        what the branch looks like and the cache belongs to the tree. ``None`` for a branch
+        nothing can be binned from - one the tree does not hold, or a column of strings or of
+        arrays.
+        """
+        if self.viewer is None or self._current is None:
+            return None
+        key = (self._current, str(branch))
+        if key not in self._sparklines:
+            self._sparklines[key] = self._counted_sparkline(key[1])
+        return self._sparklines[key]
+
+    def _counted_sparkline(self, branch: str) -> np.ndarray[Any, Any] | None:
+        """A branch's sparkline counts, or ``None`` when there is nothing in it to bin."""
+        if branch not in numeric(self.viewer):
+            return None
+        held = read(self.viewer, [branch], cut="", entries=SPARKLINE_ENTRIES)[branch]
+        return sparkline_counts(held)
+
+    def _step_index(self) -> int | None:
+        """Where the step of the picture drawn last is, when a step is that very picture."""
+        steps = self.viewer.session.steps
+        last = steps[-1] if steps else None
+        if last is None or str(last.kind) != "plot" or last.expression != self._expression:
+            return None
+        return len(steps) - 1
+
+    def _step_drawn_as(self, chart: str) -> None:
+        """Write the chosen chart on the step of this picture, when the picture is a step.
+
+        A step made in the default and looked at again as a lego is a step a macro should draw
+        as a lego, so the step is rewritten: what is recorded is what the reader is looking at.
+        """
+        at = self._step_index()
+        if at is None:
+            return
+        steps = self.viewer.session.steps
+        named = "" if chart == default_chart(len(self.axes)) else chart
+        steps[at] = replace(steps[at], chart=named)
+
+    def _recorded(self) -> tuple[Topic, ...]:
+        """The topics a change to the picture's own words tells: the macro and the step list,
+        and only when the picture is a step already."""
+        return () if self._step_index() is None else ("macro", "steps")
+
+    def _ranges(self) -> tuple[tuple[float, float], ...]:
+        """The ends each shown expression is drawn between, x first.
+
+        The binning boxes' ends when they gave both, and otherwise the middle 99.4% of the
+        expression over the whole tree, widened to round numbers: over the whole tree and not
+        over the selection, so that a cut moves the data inside the frame instead of moving the
+        frame around the data - watching a shape change is what a cut is for.
+        """
+        ends = [self._range_of(one) for one in self.axes]
+        if self._low is not None and self._high is not None:
+            ends[0] = (self._low, self._high)
+        if len(ends) > 1 and self._across_up is not None:
+            ends[1] = self._across_up
+        return tuple(ends)
+
+    def _range_of(self, expression: str) -> tuple[float, float]:
+        """One expression's own ends, read once per tree: a paint must not read the tree."""
+        key = (str(self._current), expression)
+        if key not in self._spans:
+            self._spans[key] = robust(read(self.viewer, [expression], cut="")[expression])
+        return self._spans[key]
+
+    def _booked(self, count: float) -> tuple[tuple[int, float, float], ...]:
+        """A picture of two expressions' binning, x first: the chart's own count unless the
+        boxes gave one, over the ends each axis is drawn between."""
+        bins = self._bins or max(round(count), 2)
+        return tuple((bins, low, high) for low, high in self._ranges()[:2])
 
     def show(self, expression: str, bins: int | None = None, low: float | None = None,
              high: float | None = None, record: bool = False) -> PlotData:
@@ -509,29 +881,45 @@ class Workbench:
         except ValueError as why:
             return self._empty(str(why))
         before = self._snapshot()
+        previous = len(self.axes)
         self._expression, self._bins, self._low, self._high = text, booked, bottom, top
         self._shown, self._study, self._overlaid = None, None, ""
+        self._box, self._across_up = None, None
+        if previous and previous != len(self.axes):
+            # a chart chosen for a picture of two expressions says nothing about one of three,
+            # and nothing drawn yet is no chart to carry over from
+            self.viewer.session.chart = ""
         try:
-            self._draw(text, record)
+            self._draw(text, record, chart=self._name_of_chart())
         except _MISTAKES as why:
             return self._empty(str(why))
         if record:
             self._remember(before)
         return self.plot_data
 
-    def _draw(self, expression: str, record: bool = False) -> Any:
+    def _name_of_chart(self) -> str:
+        """The chart to write on a step: its option unless it is the default for its count."""
+        chart = self._chosen_chart()
+        return "" if chart == default_chart(len(self.axes)) else chart
+
+    def _draw(self, expression: str, record: bool = False, bins: Any = None,
+              chart: str = "", option: str = "") -> Any:
         """The engine's own draw of one expression at this workbench's binning.
 
-        A two-dimensional expression bins two axes, and one count is not half of that, so it is
-        left to choose both its binnings the way a draw with no binning does.
+        ``bins`` is a picture's own binning - one spec per axis, x first - which a
+        two-dimensional draw needs and a distribution does not. Without it, a distribution is
+        booked at the binning boxes' count and ends, and a two-dimensional expression is left
+        to choose its own, since one count is not half of that. ``option`` is ROOT's own draw
+        option for the *engine* - ``PROF`` for a profile - which is a different word from the
+        chart's, whose lego and surface are this window's own pictures of the same cells.
         """
-        across = ":" in str(expression)
+        if bins is None and len(axes_of(expression)) == 1:
+            bins, low, high = self._bins, self._low, self._high
+        else:
+            low, high = None, None
         return self.viewer.plot(
-            str(expression),
-            bins=None if across else self._bins,
-            low=None if across else self._low,
-            high=None if across else self._high,
-            record=record,
+            str(expression), option=str(option), bins=bins, low=low, high=high,
+            record=record, chart=chart,
         )
 
     def set_log_y(self, on: bool) -> None:
@@ -555,6 +943,17 @@ class Workbench:
         """The dragged range of the plotted expression, ``None`` with none."""
         return self._selection
 
+    @property
+    def box_selection(self) -> Box | None:
+        """The rectangle dragged on a picture of two expressions, ``None`` with none.
+
+        A face draws it the way it draws a range's band: there is nowhere in
+        :class:`~.plotdata.PlotData` for it yet, because a rectangle is two ranges and the plot
+        carries one axis's bands. A face asked to paint the selection reads this beside the
+        picture it is painting, which is also what a thumbnail does.
+        """
+        return self._box
+
     def select(self, low: float, high: float) -> None:
         """A drag across the plot: the range is shaded, and the actions that use it light up."""
         try:
@@ -566,34 +965,101 @@ class Workbench:
             )
             return
         before = self._snapshot()
-        self._selection = ends
+        self._selection, self._box = ends, None
+        self._remember(before)
+        self._notify("plot", "history")
+
+    def select_box(self, x_low: float, x_high: float, y_low: float, y_high: float) -> None:
+        """A drag across a picture of two expressions: a rectangle, and the two conditions it
+        stands for.
+
+        A range and a rectangle are the same gesture on two kinds of picture, so choosing one
+        puts the other away: a face shades whichever the drag made, and *Cut to this* must
+        write one cut and not both.
+        """
+        try:
+            box = Box(*_pair(x_low, x_high), *_pair(y_low, y_high))
+        except (TypeError, ValueError):
+            self._refused(
+                f"a rectangle is four numbers and {x_low!r} to {y_low!r} is not one · drag a "
+                "box across the picture, or give the two ends of each axis"
+            )
+            return
+        if len(self.axes) < 2:
+            self._refused(
+                f"{self._expression or 'the plot'} draws one axis and a box is a range of two · "
+                "drag across the plot to select a range, or draw a second expression up the y "
+                "axis"
+            )
+            return
+        before = self._snapshot()
+        self._box, self._selection = box, None
         self._remember(before)
         self._notify("plot", "history")
 
     def clear_selection(self) -> None:
-        """Escape, or *Clear*."""
-        if self._selection is None:
+        """Escape, or *Clear*: whichever of the two selections is on the plot goes."""
+        if self._selection is None and self._box is None:
             return
         before = self._snapshot()
-        self._selection = None
+        self._selection, self._box = None, None
         self._remember(before)
         self._notify("plot", "history")
 
     def zoom(self) -> None:
         """Redraw over the selection only, with the same number of bins; the selection clears."""
-        ends = self._selection
-        if ends is None or self.viewer is None or not self._expression:
-            self._refused(NO_SELECTION if ends is None else NO_EXPRESSION)
-            return
-        bars = self.plot_data.bars
-        if not bars:
-            self._refused(self.plot_data.message or NO_ZOOM_2D)
+        if self.viewer is None or not self._expression:
+            self._refused(NO_FILE if self.viewer is None else NO_EXPRESSION)
             return
         before = self._snapshot()
-        self._bins, self._low, self._high = len(bars[-1].edges) - 1, ends[0], ends[1]
-        self._selection = None
+        reason = self._zoomed()
+        if reason:
+            self._refused(reason)
+            return
+        self._selection, self._box = None, None
         self._remember(before)
         self._notify("plot", "history")
+
+    def _zoomed(self) -> str:
+        """Set the binning the selection zooms to, and say why when there is none to set.
+
+        One axis's zoom keeps the axis's own count of bins and takes the dragged ends; a
+        rectangle zooms both axes of a binned picture of two expressions, so it also writes
+        the ends of the vertical axis.
+        """
+        if self._box is not None:
+            return self._zoomed_box(self._box)
+        if self._selection is None:
+            return NO_SELECTION
+        return self._zoomed_range(self._selection)
+
+    def _zoomed_range(self, ends: tuple[float, float]) -> str:
+        """Zoom to a dragged range, keeping the bin count it was drawn with."""
+        bars = self.plot_data.bars
+        if not bars:
+            return self.plot_data.message or NO_ZOOM_2D
+        self._bins, self._low, self._high = len(bars[-1].edges) - 1, *ends
+        return ""
+
+    def _zoomed_box(self, box: Box) -> str:
+        """Zoom to a dragged rectangle: both axes' ends, and the count of bins across."""
+        shown = self.plot_data
+        cells = shown.cells
+        if cells is None:
+            return shown.message or self._no_box_zoom(shown)
+        self._bins, self._low, self._high = len(cells.x_edges) - 1, *box.across
+        self._across_up = box.up
+        return ""
+
+    def _no_box_zoom(self, shown: PlotData) -> str:
+        """Why a rectangle cannot be zoomed on ``shown``, in the words of what that picture is.
+
+        A profile is binned across and its height is a mean, so it is refused in its own
+        sentence rather than in the one a scatter and a cloud in space are refused in: a reader
+        told their profile is "the entries themselves" would look for a picture that is not on
+        the screen.
+        """
+        return NO_ZOOM_PROFILE if shown.profile is not None else NO_ZOOM_UNBINNED
 
     # -- the selection (cuts) --------------------------------------------------------------
 
@@ -649,21 +1115,39 @@ class Workbench:
 
     def cut_to_selection(self, name: str | None = None) -> str | None:
         """*Cut to this range*: keep ``low <= x && x < high`` of the plotted expression, named
-        after it (``m range``) unless named; the selection clears."""
+        after it (``m range``) unless named; the selection clears.
+
+        A rectangle dragged on a picture of two expressions is two half-open conditions, each
+        on its own axis and each in the spelling a dragged range already writes: ``0 <= m &&
+        m < 6.5 && 20 <= pt && pt < 80`` is one cut of the box and not two cuts the reader has
+        to keep in step.
+        """
         if self.viewer is None:
             self._say(NO_FILE)
             return None
         if not self._expression:
             self._say(NO_EXPRESSION)
             return None
+        chosen, kept = self._selection_cut(name)
+        if chosen is None:
+            return None
+        before = self._snapshot()
+        self._selection, self._box = None, None  # the drag has become a cut
+        return self._added(self.viewer, chosen, kept, before)
+
+    def _selection_cut(self, name: Any) -> tuple[str | None, str]:
+        """The name and the cut a selection stands for, saying why when nothing is selected."""
+        if self._box is not None:
+            across, up = self.axes[0], self.axes[1]
+            both = f"{cut_text(across, *self._box.across)} && {cut_text(up, *self._box.up)}"
+            return str(name or "").strip() or f"{across} and {up} box", both
         if self._selection is None:
             self._say(NO_SELECTION)
-            return None
-        chosen = str(name or "").strip() or f"{self._expression} range"
-        kept = cut_text(self._expression, *self._selection)
-        before = self._snapshot()
-        self._selection = None  # the range has become a cut, so it is no longer a drag
-        return self._added(self.viewer, chosen, kept, before)
+            return None, ""
+        return (
+            str(name or "").strip() or f"{self._expression} range",
+            cut_text(self._expression, *self._selection),
+        )
 
     def switch(self, name: str, on: bool) -> None:
         """A cut row's switch."""
@@ -1099,7 +1583,9 @@ class Workbench:
         """Clear the plot's own state: what was drawn, how it was binned, and what was studied."""
         self._expression, self._bins, self._low, self._high = "", None, None, None
         self._log_y, self._selection = False, None
+        self._box, self._across_up = None, None
         self._shown, self._study, self._overlaid = None, None, ""
+        self._spans.clear()  # the tree's own numbers, and this is no longer that tree's view
 
     def _stored(self, item: Item) -> None:
         """Show a histogram or a graph as the file stores it, with nothing cut and nothing
@@ -1122,7 +1608,8 @@ class Workbench:
             session="" if viewer is None else viewer.session.to_json(),
             scratch="" if viewer is None else viewer.scratch,
             expression=self._expression, bins=self._bins, low=self._low, high=self._high,
-            log_y=self._log_y, selection=self._selection,
+            log_y=self._log_y, selection=self._selection, box=self._box,
+            across_up=self._across_up,
         )
 
     def _restore(self, snapshot: _Snapshot) -> None:
@@ -1136,6 +1623,7 @@ class Workbench:
         self._expression, self._bins = snapshot.expression, snapshot.bins
         self._low, self._high = snapshot.low, snapshot.high
         self._log_y, self._selection = snapshot.log_y, snapshot.selection
+        self._box, self._across_up = snapshot.box, snapshot.across_up
         self._shown, self._study, self._overlaid = None, None, ""
 
     def _remember(self, before: _Snapshot) -> None:

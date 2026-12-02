@@ -174,7 +174,7 @@ def _unwrapped(text: str) -> str:
 #: How each kind of recorded step reads in the Steps tab, in the words its button carries, so
 #: that what the tab lists and what the macro replays are read as the same act.
 _LINES: dict[str, Callable[[Any], str]] = {
-    "plot": lambda step: f"plot {step.expression}",
+    "plot": lambda step: f"plot {step.expression}{_drawn_as(step)}",
     "peak": lambda step: f"fit {step.model} to {step.expression}",
     "sideband": lambda step: (
         f"side band of {step.expression} in {trimmed(step.window[0])} to {trimmed(step.window[1])}"
@@ -187,3 +187,13 @@ _LINES: dict[str, Callable[[Any], str]] = {
 def step_line(step: Any) -> str:
     """One recorded step as the Steps tab lists it: the gesture, on what, and under what."""
     return _LINES[str(step.kind)](step)
+
+
+def _drawn_as(step: Any) -> str:
+    """The chart a plot step was made in, when it is not the default its expressions get.
+
+    A step that reads ``plot pt:m drawn as LEGO2`` is one a reader can find again in the
+    gallery, and a step that reads ``plot m`` is a distribution drawn the way a distribution is
+    always drawn - so the default is left unsaid rather than repeated on every line.
+    """
+    return f" drawn as {step.chart}" if getattr(step, "chart", "") else ""

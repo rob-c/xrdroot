@@ -572,3 +572,35 @@ def test_the_seeded_macro_reports_the_numbers_the_viewer_found(
             assert int(said) == position
             assert float(value) == pytest.approx(step.parameters[position], rel=1e-5)
             assert float(error) == pytest.approx(float(step.errors[position]), rel=1e-5)
+
+
+def test_a_plot_step_made_in_a_named_chart_carries_the_line_root_would_draw_it_with() -> None:
+    """The comment is what tells a reader who wants the lego back how to ask for it: the
+    booking beside it is the histogram the numbers are read from, and the two are not the same
+    picture."""
+    session = Session(
+        file="events.root", tree="t",
+        steps=[PlotStep(expression="pt:m", cut="m > 3", bins=30, low=0.0, high=16.0,
+                        chart="LEGO2")],
+    )  # fmt: skip
+    text = macro_text(session, "charts")
+    assert '    // drawn as: tree->Draw("pt:m", s0.Data(), "LEGO2");' in text
+
+
+def test_a_plot_step_drawn_the_default_way_carries_no_chart_comment() -> None:
+    session = Session(steps=[PlotStep(expression="m", cut="", bins=10, low=0.0, high=1.0)])
+    assert "drawn as" not in macro_text(session, "plain")
+
+
+def test_a_chart_step_replays_its_booking_and_prints_nothing_of_its_own(
+    tmp_path: Path, data: Path,
+) -> None:
+    session = Session(
+        file=str(data), tree="t",
+        steps=[PlotStep(expression="m", cut="", bins=20, low=0.0, high=20.0, chart="LEGO2")],
+    )  # fmt: skip
+    with _kept_quiet(tmp_path):
+        text, written, printed = _replay(tmp_path, session, "charting")
+    assert "drawn as" in text and printed.strip() == ""
+    with open_root(written) as held:
+        assert held["h0_m"].axes[0].nbins == 20

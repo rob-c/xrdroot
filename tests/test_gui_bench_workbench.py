@@ -19,13 +19,18 @@ import pytest
 from xrdroot import create, open_root
 from xrdroot.graph import Graph
 from xrdroot.gui.bench import _format
+from xrdroot.gui.bench.charts import CHARTS
 from xrdroot.gui.bench.workbench import (
     HISTORY,
     NO_EXPRESSION,
     NO_FILE,
     NO_SELECTION,
+    NO_ZOOM_PROFILE,
+    NO_ZOOM_UNBINNED,
     NOTHING_TO_KEEP,
     NOTHING_UNDONE,
+    STORED_CHART,
+    Box,
     Workbench,
     model_of,
 )
@@ -49,6 +54,11 @@ ON_A_BACKGROUND = "Gaussian + exponential"
 
 #: How many entries the hand-checked tree holds, all of them countable by hand.
 COUNTED = 10
+
+#: The profile's tree: four entries at each of 0, 1 and 2 and three at 3, with values whose
+#: mean and error each bin of a profile can be worked out on paper for.
+PROFILE_A = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3], dtype=float)
+PROFILE_B = np.array([1, 2, 3, 4, 10, 20, 20, 30, 5, 6, 7, 8, 100, 100, 100], dtype=float)
 
 
 def _demo(folder: Path) -> Path:
@@ -477,6 +487,14 @@ def test_zooming_says_why_when_there_is_nothing_to_zoom_to(drawn: Workbench) -> 
     drawn.select(1.0, 2.0)
     drawn.zoom()
     assert "nosuchbranch" in drawn.messages[-1]
+
+
+def test_zooming_needs_a_file_open_and_a_column_drawn(small: Workbench) -> None:
+    nothing = Workbench()
+    nothing.zoom()
+    assert nothing.messages[-1] == NO_FILE
+    small.zoom()  # a tree current and nothing drawn
+    assert small.messages[-1] == NO_EXPRESSION
 
 
 def test_log_y_is_kept_on_the_plot_and_on_a_stored_histogram(
@@ -1021,3 +1039,526 @@ def test_asking_for_the_log_scale_it_already_has_is_not_a_second_gesture(drawn: 
     assert len(drawn._undo) == undos and drawn.log_y is True
     drawn.set_log_y(False)
     assert drawn.log_y is False
+
+
+# -- the ways of drawing ---------------------------------------------------------------------
+#
+# A chart is ROOT's own draw option, so what is held here is what each one draws of *this*
+# data: the bars and their statistics box, the cells of a heat map, a reproducible sample of
+# the entries, a profile's means, the ends a picture is ranged between and the cut a dragged
+# rectangle writes. The numbers are the engine's and NumPy's, asked a second way each time.
+
+
+def _listed(rows: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """The statistics box as a panel reads it: a name and the value beside it."""
+    return dict(rows)
+
+
+def _profiled(folder: Path) -> Workbench:
+    """A workbench over the profile's tree, its tree current and ``b:a`` drawn."""
+    path = folder / "profiled.root"
+    with create(str(path)) as held:
+        held["t"] = {"a": PROFILE_A, "b": PROFILE_B}
+    workbench = Workbench()
+    workbench.open(path)
+    workbench.activate("profiled.root:t")
+    workbench.show("b:a")
+    return workbench
+
+
+@pytest.fixture
+def profiled(tmp_path: Path) -> Workbench:
+    """The profile's tree, drawn as ``b:a``: a picture of two expressions, nothing else done."""
+    return _profiled(tmp_path)
+
+
+def test_a_distribution_carries_root_s_statistics_box_and_the_cut_it_is_drawn_under(
+    small: Workbench,
+) -> None:
+    small.activate("counted.root:t/x")
+    shown = small.plot_data
+    assert (shown.chart, shown.x_label, shown.y_label) == ("HIST", "x", "entries")
+    assert _listed(shown.stats) == {"Entries": "10", "Mean": "4.5", "Std Dev": "2.87228"}
+    assert shown.cut == ""  # nothing is cut, so the title has no braces to draw
+    small.try_cut("x > 3")
+    assert small.plot_data.cut == "x > 3"
+    assert _listed(small.plot_data.stats) == {
+        "Entries": "6", "Mean": "6.5", "Std Dev": "1.70783"
+    }
+
+
+def test_an_axis_with_nothing_in_it_has_no_mean_to_show(small: Workbench) -> None:
+    small.activate("counted.root:t/x")
+    small.try_cut("x > 100")
+    assert _listed(small.plot_data.stats)["Entries"] == "0"
+    assert _listed(small.plot_data.stats)["Mean"] == _format.cell(None)
+
+
+def test_a_picture_of_two_expressions_names_both_axes_and_the_height_that_is_counted(
+    small: Workbench,
+) -> None:
+    shown = small.show("y:x")
+    assert small.axes == ("x", "y") and shown.chart == "COLZ"
+    assert (shown.x_label, shown.y_label, shown.z_label) == ("x", "y", "entries")
+    assert shown.points is None and shown.profile is None and shown.cells is not None
+    assert _listed(shown.stats) == {
+        "Entries": "10", "Mean x": "4.5", "Mean y": "-4.5",
+        "Std Dev x": "2.87228", "Std Dev y": "2.87228",
+    }  # fmt: skip
+
+
+def test_the_axes_are_read_the_way_root_writes_them_the_last_one_first(drawn: Workbench) -> None:
+    cases = (
+        ("pt:m", ("m", "pt")),
+        ("sqrt(pt)*cosh(eta):pt:m", ("m", "pt", "sqrt(pt)*cosh(eta)")),
+        ("TMath::Sqrt(pt):m", ("m", "TMath::Sqrt(pt)")),  # a scope is not a separator
+        ("x > 0 ? 1 : 0 : m", ("m", "x > 0 ? 1 : 0")),  # nor is a ternary's colon
+        ("TMath::Max(a, b) ? c : d", ("TMath::Max(a, b) ? c : d",)),  # nor one in brackets
+    )
+    for written, wanted in cases:
+        drawn.show(written)
+        assert drawn.axes == wanted
+
+
+def test_each_way_of_drawing_two_expressions_bins_them_as_the_design_says(
+    drawn: Workbench,
+) -> None:
+    drawn.show("pt:m")
+    counted = {
+        option: drawn.set_chart(option).cells.values.shape
+        for option in ("COLZ", "BOX", "CONT", "LEGO2", "SURF1")
+    }
+    assert counted == {
+        "COLZ": (44, 44), "BOX": (22, 22), "CONT": (40, 40),
+        "LEGO2": (30, 30), "SURF1": (34, 34),
+    }  # fmt: skip
+    assert drawn.show("pt:m", bins=12).cells.values.shape == (12, 12)  # the boxes win
+
+
+#: The field of a :class:`~xrdroot.gui.bench.plotdata.PlotData` each way of drawing is read from,
+#: which is what a face paints and what no other chart fills.
+READ_FROM: dict[str, str] = {
+    "HIST": "bars", "E1": "bars", "COLZ": "cells", "SCAT": "points", "BOX": "cells",
+    "CONT": "cells", "LEGO2": "cells", "SURF1": "cells", "PROF": "profile",
+    "P": "points", "PCOL": "points",
+}  # fmt: skip
+
+#: One expression of each count, on the demo file and on the hand-checked tree: what a card is
+#: asked to draw a picture of - a column, two columns, and a cloud in space.
+SPELLED: dict[str, dict[int, str]] = {
+    "demo": {1: "m", 2: "pt:m", 3: "sqrt(pt)*cosh(eta):pt:m"},
+    "counted": {1: "x", 2: "y:x", 3: "n:y:x"},
+}
+
+
+def test_every_way_of_drawing_fills_the_field_its_chart_is_read_from(
+    drawn: Workbench, small: Workbench,
+) -> None:
+    """Eleven cards, each asked on the twenty-thousand-entry demo file and again on the tree of
+    ten: a card that draws nothing is a card that lies about what the window can do."""
+    for workbench, written in ((drawn, SPELLED["demo"]), (small, SPELLED["counted"])):
+        for card in CHARTS:
+            workbench.show(written[card.expressions])
+            shown = workbench.set_chart(card.option)
+            assert shown.chart == card.option and not shown.empty
+            assert shown.x_label and shown.stats[0][0] == "Entries"
+            assert getattr(shown, READ_FROM[card.option]) is not None
+            assert shown.cut == "" and shown.log_y is False
+            assert shown.points is None or card.option in ("SCAT", "P", "PCOL")
+
+
+def test_the_ends_a_picture_is_drawn_between_are_round_and_a_cut_does_not_move_them(
+    drawn: Workbench,
+) -> None:
+    """A cut moves the data inside the frame and not the frame around the data: watching a
+    shape change is what a cut is for, and a frame that follows the selection hides it."""
+    drawn.show("pt:m")
+    before = drawn.plot_data.cells
+    ends = ((float(before.x_edges[0]), float(before.x_edges[-1])),
+            (float(before.y_edges[0]), float(before.y_edges[-1])))
+    assert ends == ((0.0, 16.0), (0.0, 100.0))
+    drawn.try_cut("pt > 20")
+    after = drawn.plot_data.cells
+    assert ((float(after.x_edges[0]), float(after.x_edges[-1])),
+            (float(after.y_edges[0]), float(after.y_edges[-1]))) == ends
+    assert after.values.sum() < before.values.sum()
+
+
+def test_a_heat_map_on_the_hand_checked_tree_counts_the_entries_it_was_given(
+    small: Workbench,
+) -> None:
+    """Ten entries of ``x`` from nought to nine against ``y`` of minus the same: every cell of a
+    heat map can be counted from the list, so the total is ten and the cell at the crossing of
+    four and minus four holds the one entry that is both."""
+    small.activate("counted.root:t")
+    cells = small.show("y:x").cells
+    assert cells is not None and cells.values.sum() == COUNTED
+    inside = (cells.x_edges[:-1] <= 4.0) & (cells.x_edges[1:] > 4.0)
+    up = (cells.y_edges[:-1] <= -4.0) & (cells.y_edges[1:] > -4.0)
+    assert cells.values[np.ix_(inside, up)].sum() == 1
+    small.try_cut("x > 3")
+    cut_cells = small.plot_data.cells
+    assert cut_cells is not None and cut_cells.values.sum() == 6  # four to nine kept
+
+
+def test_a_range_of_one_value_still_has_two_ends(tmp_path: Path) -> None:
+    path = tmp_path / "flat.root"
+    with create(str(path)) as held:
+        held["t"] = {"flat": np.zeros(5), "other": np.arange(5.0)}
+    workbench = Workbench()
+    workbench.open(path)
+    workbench.activate("flat.root:t/flat")
+    cells = workbench.show("other:flat").cells
+    assert float(cells.y_edges[0]) < float(cells.y_edges[-1])
+
+
+def test_a_scatter_is_a_reproducible_sample_of_at_most_nine_thousand_entries(
+    drawn: Workbench, small: Workbench,
+) -> None:
+    drawn.show("pt:m")
+    drawn.set_chart("SCAT")
+    first = drawn.plot_data.points
+    again = drawn.plot_data.points
+    assert first is not None and len(first.x) == 9_000 and first.total == 20_000
+    assert np.array_equal(first.x, again.x) and np.array_equal(first.y, again.y)
+    assert first.z is None and first.ranges == ((0.0, 16.0), (0.0, 100.0))
+    small.activate("counted.root:t/x")
+    small.show("y:x")
+    few = small.set_chart("SCAT").points
+    assert few is not None and few.total == COUNTED and len(few.x) == COUNTED
+
+
+def test_the_profile_is_the_mean_of_one_expression_in_bins_of_the_other(
+    profiled: Workbench,
+) -> None:
+    shown = profiled.set_chart("PROF")
+    assert (shown.x_label, shown.y_label) == ("a", "mean of b")
+    profile = shown.profile
+    assert profile is not None and profile.label == "mean of b"
+    # four entries at 0, 1 and 2 and three at 3: one bin each, and each mean by hand
+    assert np.asarray(profile.mean) == pytest.approx([2.5, 20.0, 6.5, 100.0])
+    assert np.asarray(profile.error) == pytest.approx([0.559017, 3.535534, 0.559017, 0.0],
+                                                      abs=1e-6)
+
+
+def test_a_bin_too_empty_for_a_mean_is_left_out_of_a_profile(tmp_path: Path) -> None:
+    """Ten entries spread over forty bins leave every bin holding one entry, and the mean of one
+    entry is that entry: nothing in this picture is a mean, so the profile has no points at
+    all rather than a line through the ten entries it was made of."""
+    path = tmp_path / "sparse.root"
+    with create(str(path)) as held:
+        held["t"] = {"a": np.arange(10.0), "b": np.arange(10.0) * 2.0}
+    workbench = Workbench()
+    workbench.open(path)
+    workbench.activate("sparse.root:t")
+    workbench.show("b:a")
+    profile = workbench.set_chart("PROF").profile
+    assert profile is not None and profile.x.size == 0
+    assert profile.mean.size == profile.error.size == 0
+
+
+def test_the_profile_means_what_numpy_means_over_the_same_bins(drawn: Workbench) -> None:
+    drawn.show("pt:m")
+    profile = drawn.set_chart("PROF").profile
+    mass = np.asarray(drawn.viewer.page(0, None, ["m"])["m"], dtype=float)
+    hard = np.asarray(drawn.viewer.page(0, None, ["pt"])["pt"], dtype=float)
+    edges = np.linspace(0.0, 16.0, 41)  # the picture's own forty bins across mass
+    inside = (mass >= edges[0]) & (mass < edges[-1])
+    which = np.digitize(mass, edges) - 1
+    filled = [at for at in range(40) if (inside & (which == at)).sum() >= 3]
+    assert profile is not None
+    assert np.asarray(profile.mean) == pytest.approx(
+        [hard[inside & (which == at)].mean() for at in filled]
+    )
+    assert np.asarray(profile.x) == pytest.approx(
+        [(edges[at] + edges[at + 1]) / 2 for at in filled]
+    )
+
+
+def test_three_expressions_are_drawn_as_a_cloud_in_space(small: Workbench) -> None:
+    small.activate("counted.root:t")
+    shown = small.plot_axes("x", "y", "n")
+    assert small.axes == ("x", "y", "n") and shown.chart == "P"
+    assert (shown.x_label, shown.y_label, shown.z_label) == ("x", "y", "n")
+    points = shown.points
+    assert points is not None and points.z is not None and len(points.z) == COUNTED
+    assert points.total == COUNTED and len(points.ranges) == 3
+    assert [name for name, _one in shown.stats] == [
+        "Entries", "Mean x", "Mean y", "Mean z",
+        "Std Dev x", "Std Dev y", "Std Dev z",
+    ]  # fmt: skip
+    assert small.set_chart("PCOL").z_label == "n"
+
+
+def test_the_axis_wells_write_the_expression_the_plot_anything_box_reads(
+    drawn: Workbench,
+) -> None:
+    drawn.plot_axes("m", "pt")
+    assert drawn.expression == "pt:m" and drawn.axes == ("m", "pt")
+    assert drawn.plot_axes("m").chart == "HIST"
+    assert drawn.plot_axes("", "pt").empty and "across the x axis" in drawn.messages[-1]
+    assert drawn.plot_axes("m", "", "eta").empty
+    assert "needs an expression up the y axis" in drawn.messages[-1]
+
+
+def test_choosing_a_chart_is_a_gesture_that_is_undone_and_kept_in_the_session(
+    drawn: Workbench, tmp_path: Path,
+) -> None:
+    drawn.show("pt:m")
+    heard = _topics(drawn)
+    assert drawn.set_chart("LEGO2").chart == "LEGO2"
+    assert heard == ["plot", "history"]
+    assert drawn.plot_data.cells.values.shape == (30, 30)
+    drawn.undo()
+    assert drawn.chart == "COLZ" and drawn.plot_data.cells.values.shape == (44, 44)
+    drawn.redo()
+    assert drawn.chart == "LEGO2"
+    saved = drawn.save_session(tmp_path / "session.json")
+    assert json.loads(Path(str(saved)).read_text(encoding="utf-8"))["chart"] == "LEGO2"
+
+
+def test_a_reopened_session_draws_the_chart_it_was_left_in(
+    drawn: Workbench, tmp_path: Path,
+) -> None:
+    drawn.show("pt:m")
+    drawn.set_chart("LEGO2")
+    reopened = Workbench()
+    reopened.open_session(drawn.save_session(tmp_path / "session.json"))
+    assert reopened.viewer.session.chart == "LEGO2"  # kept, though nothing is drawn yet
+    assert reopened.show("pt:m").chart == "LEGO2"
+    undos = len(reopened._undo)
+    assert reopened.set_chart("LEGO2").chart == "LEGO2"  # the card already outlined
+    assert len(reopened._undo) == undos
+
+
+def test_a_chart_that_does_not_draw_this_many_expressions_is_a_sentence(
+    small: Workbench,
+) -> None:
+    small.activate("counted.root:t/x")
+    undos = len(small._undo)
+    shown = small.set_chart("LEGO2")
+    assert shown.empty and "not a way of drawing 1 expression" in shown.message
+    assert "Histogram HIST" in shown.message and "Lego LEGO2" not in shown.message
+    assert small.chart == "HIST" and len(small._undo) == undos
+
+
+def test_a_picture_of_expressions_root_has_no_draw_for_is_refused_by_name(
+    drawn: Workbench,
+) -> None:
+    drawn.show("a:b:c:d")
+    assert drawn.set_chart("COLZ").message.endswith("the cards for a:b:c:d are none at all")
+    assert Workbench().chart == "HIST"  # nothing drawn, drawn as the first card
+
+
+def test_a_chosen_chart_belongs_to_the_number_of_expressions_it_was_chosen_for(
+    drawn: Workbench,
+) -> None:
+    drawn.show("pt:m")
+    drawn.set_chart("SURF1")
+    drawn.show("m")
+    assert drawn.chart == "HIST"  # a surface of two expressions says nothing about one
+    drawn.set_chart("E1")
+    assert drawn.chart == "E1"
+    drawn.show("pt:m")
+    assert drawn.chart == "COLZ"
+
+
+def test_a_preview_is_the_picture_at_a_card_s_size(drawn: Workbench) -> None:
+    """A card in the gallery is a hundred pixels wide, so its picture carries half the bins and a
+    fifth of the points a canvas of the same data would."""
+    drawn.show("pt:m", record=True)
+    small = drawn.preview("LEGO2")
+    assert small.chart == "LEGO2" and small.cells is not None
+    assert small.cells.values.shape == (15, 15)  # half of a lego's thirty bins
+    scatter = drawn.preview("SCAT")
+    assert scatter.points is not None and len(scatter.points.x) == 1_800  # a fifth of nine
+
+
+def test_a_preview_records_notifies_and_remembers_nothing(drawn: Workbench) -> None:
+    drawn.show("pt:m", record=True)
+    session = drawn.viewer.session.to_json()
+    heard = _topics(drawn)
+    undos, redos, steps = drawn.can_undo, drawn.can_redo, drawn.steps()
+    before = drawn.plot_data
+    drawn.preview("LEGO2")
+    drawn.preview("SCAT")
+    assert heard == []  # no panel is told to redraw
+    assert drawn.viewer.session.to_json() == session
+    assert (drawn.can_undo, drawn.can_redo, drawn.steps()) == (undos, redos, steps)
+    after = drawn.plot_data
+    assert drawn.chart == "COLZ" and after.chart == before.chart
+    assert (after.entries, after.stats, after.cut) == (before.entries, before.stats, before.cut)
+    assert after.cells is not None and before.cells is not None
+    assert np.array_equal(after.cells.values, before.cells.values)  # the picture is as it was
+
+
+def test_a_preview_of_a_chart_that_does_not_fit_is_a_sentence_and_nothing_else(
+    drawn: Workbench, small: Workbench,
+) -> None:
+    heard = _topics(drawn)
+    assert drawn.preview("PROF").empty
+    assert "not a way of drawing 1 expression" in drawn.preview("PROF").message
+    assert heard == [] and drawn.messages == []
+    assert small.preview("COLZ").message == NO_EXPRESSION  # a tree current, nothing drawn
+    assert Workbench().preview("COLZ").message == NO_FILE
+
+
+def test_a_branch_s_sparkline_is_twenty_eight_bars_read_once_and_kept(small: Workbench) -> None:
+    counts = small.sparkline("x")
+    assert counts is not None and len(counts) == 28 and counts.sum() == COUNTED
+    assert small.sparkline("x") is counts  # read once for the tree and the branch
+    assert small.sparkline("v") is None  # an array per entry is nothing to bin
+    assert small.sparkline("nosuchbranch") is None
+    assert Workbench().sparkline("x") is None
+
+
+def test_a_branch_of_no_numbers_has_a_sparkline_of_no_bars(tmp_path: Path) -> None:
+    path = tmp_path / "quiet.root"
+    with create(str(path)) as held:
+        held["t"] = {"nan": np.full(4, np.nan), "x": np.arange(4.0)}
+    workbench = Workbench()
+    workbench.open(path)
+    workbench.activate("quiet.root:t")
+    counts = workbench.sparkline("nan")
+    assert counts is not None and counts.sum() == 0
+
+
+def test_a_box_dragged_on_a_picture_selects_both_its_ranges(small: Workbench) -> None:
+    small.activate("counted.root:t")
+    small.show("y:x")
+    small.select(1.0, 2.0)
+    small.select_box(6.5, 0.0, -3.0, -9.0)  # a drag up and to the left selects the same box
+    assert small.box_selection == Box(0.0, 6.5, -9.0, -3.0)
+    assert small.selection is None  # one selection at a time: a rectangle or a range
+    assert small.plot_data.bands == ()
+    small.clear_selection()
+    assert small.box_selection is None
+
+
+def test_cutting_to_a_box_writes_one_cut_of_both_conditions(small: Workbench) -> None:
+    small.activate("counted.root:t")
+    small.show("y:x")
+    small.select_box(0.0, 6.5, -9.0, -3.0)
+    assert small.cut_to_selection() == "x and y box"
+    assert small.viewer.cuts[0].expression == "0 <= x && x < 6.5 && -9 <= y && y < -3"
+    assert small.box_selection is None and small.check().passed == 3
+
+
+def test_the_cut_a_box_writes_is_the_text_the_design_spells(drawn: Workbench) -> None:
+    drawn.show("pt:m")
+    drawn.select_box(0.0, 6.5, 20.0, 80.0)
+    assert drawn.cut_to_selection() == "m and pt box"
+    assert drawn.viewer.cuts[0].expression == "0 <= m && m < 6.5 && 20 <= pt && pt < 80"
+
+
+def test_zooming_a_box_sets_both_ranges(small: Workbench) -> None:
+    small.activate("counted.root:t")
+    small.show("y:x")
+    small.select_box(2.0, 6.0, -8.0, -2.0)
+    small.zoom()
+    cells = small.plot_data.cells
+    assert small.box_selection is None and small.selection is None
+    assert (float(cells.x_edges[0]), float(cells.x_edges[-1])) == (2.0, 6.0)
+    assert (float(cells.y_edges[0]), float(cells.y_edges[-1])) == (-8.0, -2.0)
+    assert cells.values.shape == (44, 44)  # the count of bins it was drawn with
+    assert small.binning == (44, 2.0, 6.0)
+
+
+def test_a_box_on_a_distribution_or_of_things_that_are_not_numbers_is_a_sentence(
+    small: Workbench,
+) -> None:
+    small.activate("counted.root:t/x")
+    small.select_box(1.0, 2.0, 3.0, 4.0)
+    assert small.box_selection is None and "draws one axis" in small.messages[-1]
+    small.show("y:x")
+    small.select_box("left", 2.0, 3.0, 4.0)
+    assert "a rectangle is four numbers" in small.messages[-1]
+    assert small.box_selection is None
+
+
+def test_zooming_a_box_needs_a_picture_with_bins_in_it(small: Workbench) -> None:
+    small.activate("counted.root:t")
+    small.show("y:x")
+    small.set_chart("SCAT")
+    small.select_box(2.0, 6.0, -8.0, -2.0)
+    small.zoom()
+    assert small.messages[-1] == NO_ZOOM_UNBINNED
+    assert small.box_selection is not None  # the box is still there to try again with
+
+
+def test_zooming_a_box_on_a_profile_says_what_a_profile_is(
+    profiled: Workbench,
+) -> None:
+    """A reader told their profile is "the entries themselves" would look for a picture that is
+    not on the screen: a profile is binned across, and only across."""
+    profiled.set_chart("PROF")
+    profiled.select_box(0.5, 2.5, 10.0, 30.0)
+    profiled.zoom()
+    assert profiled.messages[-1] == NO_ZOOM_PROFILE
+    assert "a mean in each bin across" in profiled.messages[-1]
+    assert profiled.box_selection is not None
+
+
+def test_the_steps_name_the_chart_a_picture_was_drawn_as(drawn: Workbench) -> None:
+    drawn.show("pt:m")
+    drawn.set_chart("LEGO2")
+    drawn.show("pt:m", record=True)
+    assert drawn.steps() == ["plot pt:m drawn as LEGO2"]
+    heard = _topics(drawn)
+    drawn.set_chart("SURF1")
+    assert drawn.steps() == ["plot pt:m drawn as SURF1"]
+    assert heard == ["plot", "history", "macro", "steps"]
+    assert [one for one in drawn.macro("cuts").splitlines() if "drawn as" in one] == [
+        '    // drawn as: tree->Draw("pt:m", s0.Data(), "SURF1");'
+    ]
+
+
+def test_a_distribution_drawn_as_points_is_named_in_the_step_list(drawn: Workbench) -> None:
+    drawn.show("m", record=True)
+    assert drawn.steps() == ["plot m"]  # the way a distribution is always drawn, unsaid
+    drawn.set_chart("E1")
+    assert drawn.steps() == ["plot m drawn as E1"]
+    drawn.set_chart("HIST")
+    assert drawn.steps() == ["plot m"]
+
+
+def test_a_bare_picture_of_two_expressions_is_a_look_and_not_a_step(drawn: Workbench) -> None:
+    drawn.show("pt:m", record=True)
+    assert drawn.steps() == [] and "drawn as" not in drawn.macro("cuts")
+
+
+def test_a_study_made_after_the_plot_is_not_the_step_a_chart_renames(drawn: Workbench) -> None:
+    drawn.show("m", record=True)
+    drawn.show("pt:m")  # another picture, drawn in a chart and recorded nowhere
+    heard = _topics(drawn)
+    drawn.set_chart("LEGO2")
+    assert drawn.steps() == ["plot m"]
+    assert heard == ["plot", "history"]  # the last step is not this picture's step
+    drawn.show("m", record=True)
+    drawn.select(*FIT)
+    drawn.fit("Gaussian")
+    drawn.set_chart("E1")
+    assert drawn.steps()[:1] == ["plot m"]  # a fit's step after it is left as it was
+
+
+def test_a_stored_histogram_is_drawn_as_it_was_stored_and_not_as_a_chart(
+    bench: Workbench, counted: Path,
+) -> None:
+    bench.open(counted)
+    bench.activate("counted.root:h_x")
+    assert bench.set_chart("E1").message == STORED_CHART
+    assert bench.preview("E1").message == STORED_CHART
+
+
+def test_a_session_saved_before_the_charts_existed_still_opens(
+    bench: Workbench, counted: Path, tmp_path: Path,
+) -> None:
+    old = tmp_path / "old.json"
+    old.write_text(
+        json.dumps({"file": str(counted), "tree": "t", "cuts": [], "steps": []}),
+        encoding="utf-8",
+    )
+    bench.open_session(old)
+    assert bench.chart == "HIST"
+    bench.show("y:x")
+    assert bench.chart == "COLZ"

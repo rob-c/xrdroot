@@ -1,0 +1,161 @@
+"""The entries themselves, read as plain arrays: ranges, samples, the statistics box, sparklines.
+
+A picture of two expressions has to know where to draw its axes before it reads anything, and
+a scatter, a profile and a sparkline are all the entries rather than a binning of them. That
+arithmetic lives here, once each, so that the same range is used by every chart of the same
+expression and so that the numbers in the statistics box are read from the same array the
+scatter draws. Nothing here knows what a file is or what a widget is; the workbench hands in
+its own viewer and keeps the answers it wants to read only once.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from ._format import cell, count, number
+from .axes import tick_step
+
+__all__ = [
+    "SAMPLE_SEED",
+    "SPARKLINE_BINS",
+    "SPARKLINE_ENTRIES",
+    "read",
+    "robust",
+    "sampled",
+    "sparkline_counts",
+    "stats_rows",
+]
+
+#: The share of the entries a default range cuts off at each end. A distribution with one far
+#: entry in it is common - a mis-measured momentum, a background event - and drawing the whole
+#: range would flatten everything else into a corner of the frame; 0.3% either side leaves a
+#: thousand-entry tail visible in a hundred thousand entries and costs nothing that is read.
+OUTLIER = 0.3
+
+#: How many tick steps a default range is rounded out to: ten steps across is a step of 1, 2 or
+#: 5 times a power of ten per tenth of the data, which puts round numbers on the axis ends.
+RANGE_STEPS = 10
+
+#: The seed every sample is drawn from. One fixed seed, so that a scatter shows the same discs
+#: when the picture is repainted: a cloud that reshuffles under the cursor is not a picture of
+#: anything, and a reader comparing two cuts compares two pictures of different entries.
+SAMPLE_SEED = 1
+
+#: How many bins a branch's sparkline has: the row is a few centimetres wide and 28 bars fill it
+#: without any of them becoming a smudge.
+SPARKLINE_BINS = 28
+
+#: How many entries a sparkline reads: the first twenty thousand, which is the shape of a
+#: distribution and not its every entry - a branch row is drawn as soon as it scrolls into
+#: view, and reading a million entries to draw 28 bars would stall the list.
+SPARKLINE_ENTRIES = 20_000
+
+#: The names the statistics box gives each axis, in the order the axes are shown.
+AXIS_NAMES = ("x", "y", "z")
+
+#: What an axis with nothing in it says where its mean would be: the same mark a table's empty
+#: cell carries, because a mean of no entries is not a number.
+NOTHING = cell(None)
+
+
+def read(
+    viewer: Any, expressions: Sequence[str], cut: str | None = None,
+    entries: int | None = None,
+) -> dict[str, np.ndarray[Any, Any]]:
+    """The entries a selection keeps, one array per expression, read as the engine reads them.
+
+    The expressions are ``TTree::Draw`` expressions and not only branch names, so a picture of
+    ``sqrt(pt)`` is read the way the plot is filled. A ``cut`` of ``""`` reads the whole tree,
+    which is what the axes' ranges are taken from.
+    """
+    names = [str(one) for one in expressions]
+    held = viewer.values(names, cut=cut, entries=entries)
+    return {name: np.asarray(held[name], dtype=float) for name in names}
+
+
+def robust(values: np.ndarray[Any, Any], target: int = RANGE_STEPS) -> tuple[float, float]:
+    """The ends to draw ``values`` between: the middle 99.4% of them, widened to round numbers.
+
+    A quarter of a percent either side is what :data:`OUTLIER` explains; the widening is what
+    makes the axis ends readable, because the 0.3rd percentile of any real distribution is a
+    number like 4.9831 and an axis running from 4.9831 to 6.0214 is a rubbish axis. Values
+    that are not numbers are left out, and a set with none of them - or with one value in it -
+    still gets a range with two ends, since an axis is drawn whatever the data does.
+    """
+    kept = values[np.isfinite(values)]
+    if kept.size == 0:
+        return (0.0, 1.0)
+    low, high = (float(one) for one in np.percentile(kept, [OUTLIER, 100.0 - OUTLIER]))
+    step = tick_step(low, high, target)
+    start, end = math.floor(low / step) * step, math.ceil(high / step) * step
+    #: A bin is half-open at its top, so an end that lands exactly on the data's own last value
+    #: would leave that value outside the picture: one more step out keeps it in, and that is
+    #: what lets a picture of integer counts - a jet multiplicity, say - show its highest one.
+    end = end + step if end == float(kept.max()) else end
+    return (start, end) if end > start else (start, start + step)
+
+
+def sampled(total: int, limit: int) -> np.ndarray[Any, Any]:
+    """Which of ``total`` entries a scatter draws: all of them, or ``limit`` of them.
+
+    A sample rather than the first entries, because the first nine thousand entries of a tree
+    are not a picture of the tree - a file is often ordered by whatever wrote it. The indices
+    are sorted so the sample keeps the tree's own order and the same entries are drawn every
+    time, which is what makes two pictures of two cuts comparable.
+    """
+    if total <= limit:
+        return np.arange(total)
+    drawn = np.random.default_rng(SAMPLE_SEED).permutation(total)[: max(int(limit), 0)]
+    return np.sort(drawn)
+
+
+def stats_rows(
+    expressions: Sequence[str], held: Mapping[str, np.ndarray[Any, Any]]
+) -> tuple[tuple[str, str], ...]:
+    """The statistics box as ROOT's own lists it: the entries, then a mean and a deviation per
+    axis.
+
+    One expression reads ``Entries, Mean, Std Dev``; more than one names the axis each row is
+    of, because a box with two means in it and no word for which is which is a puzzle. The
+    deviation is the population one ROOT reports (``TH1::GetRMS``), not the sample deviation:
+    the box describes the entries drawn rather than estimating a parent distribution. A draw
+    fills one, two or three axes - the engine refuses anything else - so the axes named are x,
+    y and z and no more.
+    """
+    first = held[expressions[0]]
+    rows = [("Entries", count(first.size))]
+    if len(expressions) == 1:
+        rows.extend([("Mean", _mean(first)), ("Std Dev", _deviation(first))])
+        return tuple(rows)
+    rows += [(_axis("Mean", at), _mean(held[one])) for at, one in enumerate(expressions)]
+    rows += [(_axis("Std Dev", at), _deviation(held[one])) for at, one in enumerate(expressions)]
+    return tuple(rows)
+
+
+def _axis(label: str, at: int) -> str:
+    """One row's name for the axis it is of: ``Mean x``, and ``Mean`` for the only axis."""
+    return f"{label} {AXIS_NAMES[at]}"
+
+
+def _mean(values: np.ndarray[Any, Any]) -> str:
+    """One axis's mean, or the mark an empty axis carries."""
+    return NOTHING if values.size == 0 else number(float(np.mean(values)))
+
+
+def _deviation(values: np.ndarray[Any, Any]) -> str:
+    """One axis's deviation, or the mark an empty axis carries."""
+    return NOTHING if values.size == 0 else number(float(np.std(values)))
+
+
+def sparkline_counts(values: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """One branch's distribution as a row of bar heights: its middle 99.4% in 28 bins.
+
+    The same range rule as a picture's axes, so that a row's sparkline and a plot of the same
+    branch have the same shape, and counts rather than densities, because a row says how many
+    entries a bar holds and not how tall it is per unit.
+    """
+    return np.histogram(values, bins=SPARKLINE_BINS, range=robust(values))[0]

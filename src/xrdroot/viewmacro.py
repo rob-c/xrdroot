@@ -263,15 +263,32 @@ def _save(step: SaveStep, index: int) -> list[str]:
 
 def _plot(step: PlotStep, index: int) -> list[str]:
     """A plot step: the histogram the gesture booked, drawn under its own selection and its
-    own binning, and written."""
+    own binning, and written.
+
+    A step made in a named chart carries the line ROOT would have drawn it with, as a comment
+    beside the booking this macro replays: the booking is what the numbers are read from and
+    the comment is what the picture was, so a reader who wants the lego back has the words for
+    it without the macro having to guess at a binning ROOT would choose differently.
+    """
     name = _named("h", index, step.expression)
     return [
         f"    TString s{index} = {_literal(step.cut)};",
         f"    // step {index}: {step.expression}, {step.bins} bins over "
         f"[{_number(step.low)}, {_number(step.high)})",
+        *_chart_line(step, index),
         _draw_line(name, step.expression, f"s{index}", (step.bins, step.low, step.high)),
         _booked(name),
         f"    {name}->Write();",
+    ]
+
+
+def _chart_line(step: PlotStep, index: int) -> list[str]:
+    """The draw a step was made by, when it was made in a named chart, as a comment."""
+    if not step.chart:
+        return []
+    return [
+        f"    // drawn as: tree->Draw({_literal(step.expression)}, s{index}.Data(), "
+        f"{_literal(step.chart)});"
     ]
 
 
