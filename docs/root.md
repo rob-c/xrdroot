@@ -3282,6 +3282,22 @@ expression ROOT keeps; they are refused with a sentence saying what to use.
 `Print`'s byte counts are this writer's baskets', and a tree not yet written
 prints its branches as ROOT's "One basket in memory".
 
+`TTree::Draw("script.C+")`, given a file rather than a formula, is ROOT's
+`DrawScript`: `TTree::MakeProxy` writes `generatedSel.h` - ROOT's
+`TTreeProxyGenerator` text, line for line - and the tree is processed with it,
+so `htemp` is filled with what `double script()` returns for each entry, under a
+cut script given as the selection; `nohist` only calls it. The class holds a
+`TBranchProxyDirector` and one proxy per branch - `TFloatProxy`, `TIntProxy`,
+`TArrayDoubleProxy`, `TArrayCharProxy`, `TArrayProxy<TArrayType<Float_t,3> >` and
+their kin - which the script reads as the numbers and arrays they stand for. This
+header is written for a tree of leaves of numbers or text, one to a branch; a
+tree with branches of objects gets a simpler header of xrdroot's that reads each
+branch whole. A one-dimensional histogram booked with no range,
+`TH1F("h", "h", 100, 0, 0)`, buffers its first thousand entries and takes the
+range `THLimitsFinder` finds for them when the buffer is full or the histogram is
+read, and an axis that may grow (`SetCanExtend`) doubles to take a value past it
+(`TH1::ExtendAxis`), as ROOT's do.
+
 `ROOT::TTreeProcessorMT` and `ROOT::TTreeProcessorMP` hand a function a
 `TTreeReader` over one piece of a dataset at a time - a file of it, or a range
 of a tree's entries. `TTreeProcessorMT(files[, treename, nThreads, range])`,

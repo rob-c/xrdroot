@@ -173,6 +173,8 @@ def test_what_root_will_not_make_of_an_object_is_refused():
 
 def test_a_proxy_without_a_macro_is_root_s_error_and_a_cut_is_refused(capsys):
     tree = ROOT.TTree("t", "t")
+    values = ROOT.std.vector["double"]()
+    tree.Branch("values", values)  # a branch of objects: xrdroot's own proxy, which cuts not
     assert tree.MakeProxy("sel") == 0
     assert "A file name for the user script is required" in capsys.readouterr().err
     assert not Path("sel.h").exists()

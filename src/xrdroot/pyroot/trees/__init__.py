@@ -27,6 +27,8 @@ from .entrylist import TEntryList
 from .formula import TTreeFormula
 from .ntuple import TNtuple, TNtupleD
 from .processors import TTreeProcessorMP, TTreeProcessorMT
+from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own name
+from .proxies import __all__ as _proxies
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
 from .selector import TSelector
 from .tree import TTree
@@ -51,6 +53,7 @@ __all__ = [
     "TTreeViewer",
     "TTreeProcessorMT",
     "TTreeProcessorMP",
+    *_proxies,
 ]
 
 #: The class each of ROOT's tree classes is read back as.

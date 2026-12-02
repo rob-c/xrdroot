@@ -137,6 +137,11 @@ class _Player(_Friends):
         ``None`` for any other expression."""
         if text.startswith(">>"):
             return self._draw_list(text[2:].strip(), selection, nentries, firstentry)
+        from .proxygen import draw_script
+
+        scripted = draw_script(self, text, selection, option, nentries, firstentry)
+        if scripted is not None:
+            return scripted
         parts = len(split_names(text.split(">>")[0]))
         if parts > 3 or (parts > 1 and _picture(option.lower(), parts) == "para"):
             return self._draw_values(text, selection, option, _count(nentries), firstentry)
