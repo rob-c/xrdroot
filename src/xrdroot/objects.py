@@ -464,7 +464,7 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
         clustering = _tree_fields(buf, version, version > 5)
 
     branches = [b for b in buf.objarray(CLASSES) if isinstance(b, BranchRecord)]
-    friends, index = _tree_friends(buf, version)
+    friends, index = _tree_tail(buf, version)
     buf.resume(end)
     tree = TTree(name, title, clustering.entries, branches, source, friends)
     tree.clustering = clustering
@@ -724,7 +724,12 @@ def read_tree_index(buf: Buffer) -> IndexRecord:
 TREE_INDEX: dict[str, Any] = {"TTreeIndex": read_tree_index}
 
 
-def _tree_friends(buf: Buffer, version: int) -> tuple[list[FriendRecord], IndexRecord | None]:
+def _tree_friends(buf: Buffer, version: int) -> list[FriendRecord]:
+    """The friends a tree keeps, from the members written after its branches."""
+    return _tree_tail(buf, version)[0]
+
+
+def _tree_tail(buf: Buffer, version: int) -> tuple[list[FriendRecord], IndexRecord | None]:
     """The friends a tree keeps, and its index, from the members written after its branches.
 
     Between the branches and the friends are the leaves, the aliases, and

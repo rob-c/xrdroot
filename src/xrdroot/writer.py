@@ -1035,6 +1035,11 @@ def _container_element_class(typename: str) -> str | None:
     return inner or None
 
 
+#: Classes a member only points at, which ROOT describes only in a file that holds one: a
+#: tree's ``fTreeIndex`` is a ``TVirtualIndex*``, described once ``BuildIndex`` made one.
+WRITTEN_ONLY = frozenset({"TVirtualIndex"})
+
+
 def _described(owner: str, name: str, stype: int) -> bool:
     """Whether :func:`_closure` takes ``name`` in along with ``owner``, the class it was
     found in.
@@ -1046,6 +1051,8 @@ def _described(owner: str, name: str, stype: int) -> bool:
     """
     if stype in STL_STYPES:
         return name in ARRAY_LAYOUTS
+    if name in WRITTEN_ONLY:
+        return False
     if name in INFOS:
         return True
     return owner in ARRAY_LAYOUTS and name in ARRAY_LAYOUTS

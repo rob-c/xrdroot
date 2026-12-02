@@ -475,6 +475,7 @@ def test_an_index_is_written_with_its_tree_and_found_again_when_it_is_read(tmp_p
         assert (record.major, record.minor, len(record.entries)) == ("Run", "-Event", 14)
         assert list(record.entries[:3]) == [6, 5, 4] and list(record.minors[:2]) == [-18, -15]
         assert read.GetEntryNumberWithIndex(1, -9) == 3
+        assert "TVirtualIndex" in f._source.streamers()  # described as ROOT describes it
     assert wrap(xrdroot.open_root(_write(tmp_path, reversed_events, "plain"))["TF"])._index is None
 
 
