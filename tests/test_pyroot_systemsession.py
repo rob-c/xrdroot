@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 import xrdroot.pyroot as R
 from xrdroot.pyroot.core import system
 
@@ -56,6 +58,16 @@ def test_the_process_has_one_system_and_every_name_says_the_same_object():
     through ``sys.modules`` - one system, not a factory and not two."""
     assert R.gSystem is system.gSystem
     assert isinstance(R.gSystem, R.TSystem)
+
+
+def test_the_session_classes_are_the_host_s_one_class_under_both_names():
+    """``TRint`` and ``TApplication`` read from the module that keeps the system are the very
+    class the namespace answers - the host's session class - and nothing else is made up there."""
+    from xrdroot.pyroot.core import systemsession
+
+    assert systemsession.TRint is systemsession.TApplication is R.TRint
+    with pytest.raises(AttributeError, match="has no attribute 'TNotASession'"):
+        systemsession.TNotASession  # noqa: B018 - the lookup is what is tested
 
 
 def test_a_plugin_handler_is_found_by_the_class_it_serves():
