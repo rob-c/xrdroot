@@ -166,11 +166,27 @@ class TemplateEmitter(ClassEmitter):
         own dispatcher prefers it by kind."""
         if len(funcs) == 1:
             return _sole_template(funcs[0])
+        if self._taken_by_ordinary(funcs, given):
+            return None
         fitting = _fitting(funcs, given, True)
-        if not fitting or _taking_exactly(funcs, given):
+        if not fitting:
             return None
-        if any(one is None for one in given) and _fitting(funcs, given, False):
-            return None
+        return self._the_deducing(func, fitting, given)
+
+    @staticmethod
+    def _taken_by_ordinary(funcs: list[Function], given: list[CType | None]) -> bool:
+        """Is the call an ordinary function's, which C++ prefers to a template - one that
+        takes the arguments as they stand, or, where an argument's type cannot be named,
+        one that takes them at all?"""
+        if _taking_exactly(funcs, given):
+            return True
+        return any(one is None for one in given) and bool(_fitting(funcs, given, False))
+
+    def _the_deducing(
+        self, func: Name, fitting: list[Function], given: list[CType | None]
+    ) -> Function | None:
+        """The one template of those that fit whose parameters deduce, the most specialized
+        where more than one does."""
         if len(fitting) == 1:
             return fitting[0]
         deduced = self._deducing(func, fitting, given)
