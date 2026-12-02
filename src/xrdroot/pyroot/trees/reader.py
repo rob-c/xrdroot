@@ -56,7 +56,7 @@ def _container_of(spelled: Any, value: Any) -> Any:
 
     name = spelled if isinstance(spelled, str) else str(getattr(spelled, "__cpp_name__", ""))
     found = class_for(name) if name else None
-    if found is None or not isinstance(value, (Mapping, list)):
+    if found is None:
         return None
     if isinstance(value, list):
         return found(value)
