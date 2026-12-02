@@ -314,7 +314,7 @@ class Minuit:
         if held is not None:
             self._values = [float(held.Value(name)) for name in self._names]
             self._errors = [float(held.Params()[at].error) for at in range(len(self._names))]
-        self._covariance = _covariance_of(state)
+        self._covariance = _scattered(_covariance_of(state), held, len(self._names))
         self._ncalls = int(getattr(found, "ncalls", self._ncalls))
 
 
@@ -334,6 +334,24 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
     if not size:
         return None
     return [[float(held(row, column)) for column in range(size)] for row in range(size)]
+
+
+def _scattered(covariance: list[list[float]] | None, held: Any,
+               npar: int) -> list[list[float]] | None:  # fmt: skip
+    """The free parameters' covariance spread over every parameter, as iminuit reports it.
+
+    Minuit2's ``MnUserCovariance`` holds only the parameters that float; iminuit's
+    ``covariance`` is one row and column per parameter, with zeros where one is fixed, and
+    RooFit picks its floating block out of that by the parameters' own indices.
+    """
+    if covariance is None or held is None or len(covariance) == npar:
+        return covariance
+    free = [at for at, each in enumerate(held.Params()) if not (each.IsFixed() or each.IsConst())]
+    made = [[0.0] * npar for _ in range(npar)]
+    for row, outer in enumerate(free):
+        for column, inner in enumerate(free):
+            made[outer][inner] = covariance[row][column]
+    return made
 
 
 def migrad(fcn: Any, values: Any, **given: Any) -> Any:

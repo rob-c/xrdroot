@@ -225,6 +225,24 @@ def test_the_facade_reports_what_minuit2_found() -> None:
     assert made.errors[0] == pytest.approx(INTERCEPT_ERROR, rel=1e-4)
 
 
+def test_the_facade_covariance_has_a_row_and_column_for_a_fixed_parameter() -> None:
+    """Minuit2 keeps the covariance of the floating parameters; iminuit reports one row and
+    column per parameter with zeros for a fixed one, which is the shape RooFit indexes."""
+    made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2 + (v[2] - 3.0) ** 2,
+                           [0.0, 0.5, 0.0], name=("a", "b", "c"))  # fmt: skip
+    made.errors = [0.1, 0.1, 0.1]
+    made.fixed = [False, True, False]
+    made.migrad()
+    assert len(made.covariance) == 3
+    assert made.covariance[1] == [0.0, 0.0, 0.0]
+    assert [row[1] for row in made.covariance] == [0.0, 0.0, 0.0]
+    assert made.covariance[0][0] == pytest.approx(1.0, rel=1e-6)
+    assert made.covariance[2][2] == pytest.approx(1.0, rel=1e-6)
+    made.fixed = [False, False, False]
+    made.migrad()
+    assert made.covariance[1][1] == pytest.approx(1.0, rel=1e-6)
+
+
 def test_the_facade_minos_and_contour_go_round_the_minimum() -> None:
     made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0],
                            name=("a", "b"))  # fmt: skip
