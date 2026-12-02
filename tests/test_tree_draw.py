@@ -215,10 +215,11 @@ def test_the_selection_s_value_is_a_weight(flat):
     assert _sumw(h) == (ENTRY % 10).sum() / 2
 
 
-def test_strings_are_selected_on_but_not_drawn(flat):
+def test_strings_are_selected_on_and_drawn_a_bin_for_each(flat):
     assert flat.draw("Int32", 'Str == "evt-042"').mean() == 42
-    with pytest.raises(ValueError, match="strings"):
-        flat.draw("Str")
+    h = flat.draw("Str")
+    assert list(h.axes[0].labels.values()) == [f"evt-{i:03d}" for i in range(100)]
+    assert h.values().tolist() == [1] * 100
 
 
 # -- THLimitsFinder: the axes of a draw given none ------------------------------
@@ -669,3 +670,55 @@ def test_a_limit_is_not_found_below_an_infinity():
     from xrdroot.extending import new_limits
 
     assert new_limits(0.0, 1.0, float("-inf")) is None
+
+
+# -- strings, binned by label ----------------------------------------------------
+
+#: Six people: the cases ROOT 6.40.04 drew from them, by ``nation/C`` and ``division/C``.
+STAFF = {
+    "nation": ["FR", "CH", "FR", "DE", "CH", "FR"],
+    "division": ["EP", "PS", "EP", "EP", "TH", "PS"],
+    "cost": np.arange(1.0, 7.0),
+    "age": np.array([30, 40, 50, 60, 61, 62], dtype=np.int32),
+}
+
+
+@pytest.fixture(scope="module")
+def staff(tmp_path_factory):
+    path = tmp_path_factory.mktemp("draw") / "staff.root"
+    with create(str(path)) as f:
+        f.tree("t", {"nation": str, "division": str, "cost": "f8", "age": "i4"}).extend(STAFF)
+    with open_root(str(path)) as f:
+        yield f["t"]
+
+
+def _labelled(h, axis=0):
+    return list(h.axes[axis].labels.values())
+
+
+def test_strings_are_binned_by_label_in_the_order_they_are_first_seen(staff):
+    h = staff.draw("nation")
+    assert (h.classname, len(h.axes[0]), h.axes[0].low, h.axes[0].high) == ("TH1F", 3, 0.0, 3.0)
+    assert _labelled(h) == ["FR", "CH", "DE"]
+    assert h.values().tolist() == [3, 2, 1]
+    assert not h.extendable  # ROOT deflates a labelled axis and stops extending it
+    picked = staff.draw("nation", "age>45")
+    assert (_labelled(picked), picked.values().tolist()) == (["FR", "DE", "CH"], [2, 1, 1])
+
+
+def test_two_axes_of_strings_label_both_and_a_profile_averages_by_label(staff):
+    h = staff.draw("nation:division")
+    assert (_labelled(h), _labelled(h, 1)) == (["EP", "PS", "TH"], ["FR", "CH", "DE"])
+    assert h.values().T.tolist() == [[2, 1, 0], [0, 1, 1], [1, 0, 0]]
+    p = staff.draw("cost:nation", option="prof")
+    assert _labelled(p) == ["FR", "CH", "DE"]
+    assert p.values().tolist() == pytest.approx([10 / 3, 3.5, 4.0])
+
+
+def test_strings_fill_no_histogram_booked_with_numbered_bins_and_weigh_nothing(staff):
+    with pytest.raises(ValueError, match="booked with numbered bins"):
+        staff.draw("nation", bins=(3, 0, 3))
+    with pytest.raises(ValueError, match="booked with numbered bins"):
+        staff.draw("nation>>ages", histograms={"ages": staff.draw("age")})
+    with pytest.raises(ValueError, match="a weight or a selection is a number"):
+        staff.draw("age", weight="nation")

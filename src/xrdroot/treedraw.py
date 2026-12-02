@@ -345,17 +345,29 @@ def is_integer(formula: Formula, source: Any, whole: Whole | None = None) -> boo
 # -- reading ------------------------------------------------------------------
 
 
-def _numbers(values: Any, valid: Any) -> tuple[Array, Array]:
-    """A result flattened to one value per fill, as doubles, and where it is real."""
+def _values(values: Any, valid: Any) -> tuple[Array, Array]:
+    """A result flattened to one value per fill - doubles, or the strings a labelled axis is
+    filled by - and where it is real."""
     if isinstance(values, Jagged):
         values, valid = values.content, valid.content
     values = np.asarray(values)
-    if values.dtype.kind in "USO":
+    if not _strings(values):
+        values = values.astype(np.float64)
+    return values, np.asarray(valid, dtype=bool)
+
+
+def _strings(values: Array) -> bool:
+    return values.dtype.kind in "USO"
+
+
+def _number(values: Array) -> Array:
+    """A weight or a selection, which is a number whatever an axis is."""
+    if _strings(values):
         raise ValueError(
-            "a draw fills numbers, and this expression is strings; ROOT bins strings by "
-            "label, which this does not - scan them instead, or compare them in the selection"
+            "a weight or a selection is a number, and this expression is strings; compare "
+            "them with == to select by one, as ROOT's selections do"
         )
-    return values.astype(np.float64), np.asarray(valid, dtype=bool)
+    return values
 
 
 def batches(
@@ -399,14 +411,14 @@ def _fills(
     results: list[tuple[Any, Any]], parts: int, weighing: Weighing
 ) -> tuple[list[Array], Array]:
     """One batch's fills: a value per axis and a weight, those of weight zero left out."""
-    found = [_numbers(*result) for result in results]
+    found = [_values(*result) for result in results]
     keep = np.logical_and.reduce([valid for _values, valid in found])
     at = parts
     weight: Array = weighing.weight
     if isinstance(weighing.weight, Formula):
-        weight, at = found[at][0], at + 1
+        weight, at = _number(found[at][0]), at + 1
     if weighing.selection is not None:
-        weight = weight * found[at][0]  # fWeight * fSelect->EvalInstance()
+        weight = weight * _number(found[at][0])  # fWeight * fSelect->EvalInstance()
     weights = np.broadcast_to(np.asarray(weight, dtype=np.float64), keep.shape)
     keep &= weights != 0
     return [values[keep] for values, _valid in found[:parts]], weights[keep]
@@ -441,9 +453,15 @@ class Filling:
             self.histogram = book(None)
         self.held: list[list[Array]] = []
         self.count = 0
+        #: Each axis filled by strings: its labels, by the bin they were first seen in.
+        self.labels: dict[int, dict[str, int]] = {}
 
     def feed(self, columns: list[Array], weights: Array) -> None:
+        columns = self._labelled(columns)
         if self.histogram is None:
+            if self.labels:  # a labelled axis has as many bins as labels, known at the end
+                self.held.append([*columns, weights])
+                return
             room = self.estimate - self.count
             self.held.append([column[:room] for column in [*columns, weights]])
             self.count += min(room, len(weights))
@@ -452,6 +470,23 @@ class Filling:
             self._booked()
             columns, weights = [column[room:] for column in columns], weights[room:]
         self._fill(columns, weights)
+
+    def _labelled(self, columns: list[Array]) -> list[Array]:
+        """The columns, each of strings as the bins its labels have: a new label takes the
+        next bin, as ROOT's alphanumeric axis gives it one."""
+        booked = self.histogram
+        binned = len(self.axes.nbins) if booked is None else len(booked.axes)
+        found = [at for at, column in enumerate(columns[:binned]) if _strings(column)]
+        if found and booked is not None:
+            raise ValueError(
+                "this expression is strings, and the histogram it fills was booked with "
+                "numbered bins; let the draw book it, and it labels a bin for each string"
+            )
+        for at in found:
+            labels = self.labels.setdefault(at, {})
+            bins = [labels.setdefault(str(text), len(labels)) for text in columns[at]]
+            columns = [*columns[:at], np.asarray(bins, dtype=np.float64) + 0.5, *columns[at + 1 :]]
+        return columns
 
     def _fill(self, columns: list[Array], weights: Array) -> None:
         assert self.histogram is not None
@@ -470,8 +505,13 @@ class Filling:
         )
         binned = len(self.axes.nbins)
         ranges = [_extent(column) for column in held[:binned]] or [(DBL_MAX, -DBL_MAX)] * binned
-        self.histogram = self.book(good_axes(self.axes.nbins, ranges, self.integers))
-        self.extendable = True
+        limits = good_axes(self.axes.nbins, ranges, self.integers)
+        for at, labels in self.labels.items():
+            limits[at] = Limits(len(labels), 0.0, float(len(labels)))
+        self.histogram = self.book(limits)
+        for at, labels in self.labels.items():
+            _label(self.histogram.axes[at], labels)
+        self.extendable = not self.labels  # ROOT deflates a labelled axis and stops extending it
         self.held = []
         if held:
             self._fill(held[:-1], held[-1])
@@ -483,6 +523,19 @@ class Filling:
         if isinstance(self.histogram, (DrawnHistogram, DrawnProfile)):
             self.histogram.extendable = self.extendable
         return self.histogram
+
+
+def _label(axis: Any, labels: Mapping[str, int]) -> None:
+    """Name the bins of ``axis`` by ``labels``, kept as ROOT's ``fLabels`` keeps them: each a
+    ``TObjString`` whose ``fUniqueID`` is its bin number."""
+    from .writer import Record
+
+    named = {str(bin + 1): label for label, bin in labels.items()}
+    axis._row["_labels"] = named
+    axis._row["fLabels"] = [
+        Record("TObjString", {"TObject": {"fUniqueID": int(bin), "fBits": 0}, "fString": label})
+        for bin, label in named.items()
+    ]
 
 
 class Scatter:

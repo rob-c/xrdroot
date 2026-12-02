@@ -164,3 +164,34 @@ def test_an_axis_of_no_bins_is_given_one_with_roots_warning(capsys):
         "Warning in <TH1::TH1>: nbins is <=0 - set to nbins = 1",
         "Warning in <TH2::TH2>: nbinsy is <=0 - set to nbinsy = 1",
     ]
+
+
+def test_a_profiles_labelled_bins_sort_by_their_means_and_keep_their_entries():
+    """ROOT 6.40.04's order for these: DE=4 from one entry, CH=3.5 from two, FR=3.33 from three."""
+    p = ROOT.TProfile("p", "", 3, 0, 3)
+    p.Sumw2()
+    for at, name in enumerate(("FR", "CH", "DE")):
+        p.GetXaxis().SetBinLabel(at + 1, name)
+    for at, cost in ((0, 1), (1, 2), (0, 3), (2, 4), (1, 5), (0, 6)):
+        p.Fill(at + 0.5, cost)
+    p.LabelsOption(">")
+    expect(
+        ([(label, round(mean, 4)) for label, mean in _labels(p)],
+         [("DE", 4.0), ("CH", 3.5), ("FR", 3.3333)]),
+        ([p.GetBinEntries(i) for i in (1, 2, 3)], [1.0, 2.0, 3.0]),
+    )  # fmt: skip
+
+
+def test_a_draw_replaces_the_histogram_it_made_last_time_whatever_its_shape():
+    t = ROOT.TTree("t", "t")
+    import array
+
+    x = array.array("d", [0.0])
+    t.Branch("x", x, "x/D")
+    for value in (1.0, 2.0, 3.0):
+        x[0] = value
+        t.Fill()
+    t.Draw("x", "", "goff")
+    t.Draw("x:x", "", "goff")
+    made = [obj.ClassName() for obj in ROOT.gDirectory.GetList() if obj.GetName() == "htemp"]
+    assert made == ["TH2F"]
