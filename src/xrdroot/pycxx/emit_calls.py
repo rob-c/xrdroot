@@ -789,16 +789,25 @@ class CallEmitter(ExprEmitter):
         assert isinstance(target, Call)
         if node.op != "=" and not all(_plain(arg) for arg in target.args):
             return self._compound_call(node, target, result)
-        value = self.assigned_value(node)
         func = target.func
+        into = isinstance(func, Name) and self._names_class(func)
+        value = self._called_value(node, into)
         args = _tuple([self.value(arg) for arg in target.args])
         if isinstance(func, Member):
             return self._method_assignment(func, target, args, value)
         self._own_reference(func, "its operator()", node)
-        if isinstance(func, Name) and self._names_class(func):
+        if into:
             # ``Column(a, 0) = 1.0``: a temporary built, and assigned into.
             return f"assign_into({self.value(target)}, {value})"
         return f"assign_call({self.at(func, P.POSTFIX)}, {args}, {value})"
+
+    def _called_value(self, node: Assign, into: bool) -> str:
+        """What ``f(i) = v`` stores. ``Column(a, 0) = x`` - ``into`` a temporary - goes to the
+        temporary's own operator=, which takes ``x`` as it is (a vector written into a matrix's
+        column), so ``x`` is not first made into the temporary's class."""
+        if into and node.op == "=":
+            return self.value(node.value)
+        return self.assigned_value(node)
 
     def _compound_call(self, node: Assign, target: Call, result: bool) -> str:
         """``v(v.GetUpb()) += 1``: the call's arguments evaluated once, not once to read and
