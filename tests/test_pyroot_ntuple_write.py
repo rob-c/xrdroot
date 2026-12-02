@@ -121,16 +121,19 @@ def test_walking_a_field_visits_every_subfield_depth_first_each_an_rfield_of_its
     assert walked == ["evt.fP", "evt.fP.fX", "evt.fP.fY", "evt.fP.fZ", "evt.fE"]
     assert repr(event[1]) == "<RField 'evt.fP.fX' of double>"
     assert event[1].GetFieldName() == "fX"
-    assert isinstance(event[1], ROOT.RField["double"])
-    assert isinstance(event[0], ROOT.RField)
-    assert not isinstance(event[1], ROOT.RField["float"])
-    assert not isinstance(event[0], ROOT.RField["flaot"])
-    assert not isinstance(3, ROOT.RField["int"])
-    assert len(ROOT.RField["float"]("x")) == 0
     event[1].SetTruncated(16)
     assert repr(event.kind().spec.members[0][1].members[0][1]).startswith("<LowPrecisionSpec")
     tags = ROOT.RField["std::set<int>"]("tags")
     assert [field.GetQualifiedFieldName() for field in tags] == ["tags._0"]
+    assert len(ROOT.RField["float"]("x")) == 0
+
+
+def test_a_field_is_an_rfield_of_the_type_it_holds_as_a_dynamic_cast_asks() -> None:
+    event = ROOT.RFieldBase.Create("evt", "TLorentzVector").Unwrap()
+    kinds = (ROOT.RField["double"], ROOT.RField, ROOT.RField["float"], ROOT.RField["flaot"])
+    assert [isinstance(event[1], kind) for kind in kinds] == [True, True, False, False]
+    assert [isinstance(event[0], kind) for kind in kinds] == [False, True, False, False]
+    assert not isinstance(3, ROOT.RField["int"])
 
 
 def test_a_vectors_items_found_by_a_walk_and_told_to_keep_fewer_bits_are_written_so() -> None:
