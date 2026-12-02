@@ -52,12 +52,12 @@ def _container_of(spelled: Any, value: Any) -> Any:
     items they were - the very container a macro's is, which is what a comparison
     against the one in memory compares.
     """
-    from ...cppstd.containers import class_for
+    from ...cppstd.containers import class_for, is_container_class
 
     name = spelled if isinstance(spelled, str) else str(getattr(spelled, "__cpp_name__", ""))
     found = class_for(name) if name else None
-    if found is None:
-        return None
+    if found is None or not is_container_class(name):
+        return None  # a class a reader names, or a name no one declared: no container's
     if isinstance(value, list):
         return found(value)
     return _mapped_of(found, value)

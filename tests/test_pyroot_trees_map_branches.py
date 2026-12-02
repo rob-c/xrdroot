@@ -339,3 +339,76 @@ def test_a_pairs_spec_with_no_container_of_its_own_spells_the_vector():
 
     branch = Pairs((("first", "i"), ("second", "d"))).build("pairs", 32000)
     assert branch.info.classname == "vector<pair<int,double> >"
+
+
+def test_a_complex_of_an_integer_type_is_no_container_the_trees_name():
+    """``complex<int>`` is a C++ type a streamer of this kit does not write - ROOT's own
+    streamer writes the two floats of a ``complex<float>`` or ``complex<double>`` only -
+    and the parse of a container's type names answers no node for it."""
+    import xrdroot.cxx as cxx
+
+    node = cxx.parse("complex<double>")
+    assert repr(node) == "<Complex of <Prim float64>>"
+    assert cxx.parse("complex<int>") is None
+
+
+def test_a_cell_holding_a_set_reads_into_the_set(tmp_path):
+    """``&set`` as a macro writes it - a cell holding a set bound to the branch of one -
+    reads the set back, item by item as the set keeps them."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "sets.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "sets")
+        held = class_for("set<int>")()
+        held.insert(1)
+        held.insert(2)
+        tree.Branch("s", held, 32000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as back_file:
+        tree = back_file.Get("t")
+        back = Cell(class_for("set<int>")())
+        tree.SetBranchAddress("s", back)
+        tree.GetEntry(0)
+        assert list(back.value) == [1, 2]
+
+
+def test_a_reader_named_for_a_class_no_one_declared_reads_the_plain_value(tmp_path):
+    """A reader declared for a class no session declared - over a branch of a map - hands
+    the value the branch read, the pairs as they are; the class it named is no container's,
+    and no invented class is put in its place."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "m.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "a map")
+        held = class_for("map<int,double>")({1: 1.5, 2: 2.5})
+        tree.Branch("m", held, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as held:
+        reader = ROOT.TTreeReader("t", held)
+        value = ROOT.TTreeReaderValue["NothingDeclared"](reader, "m")
+        assert reader.Next()
+        # the class it named is no container's and invents nothing; the branch's own
+        # class is, and the map it reads is the one the branch holds.
+        made = value.__deref__()
+        assert dict(made) == {1: 1.5, 2: 2.5}
+
+
+def test_rows_of_different_lengths_are_not_a_containers_items():
+    """A split branch's members are rows only while every one is as long as the others' -
+    a ragged pair of columns is some other shape, and the reader leaves it as it read it."""
+    import numpy as np
+
+    from xrdroot.cppstd.containers import class_for
+    from xrdroot.pyroot.trees.reader import _zipped_rows
+
+    found = class_for("map<int,double>")
+    ragged = [np.array([1, 2]), np.array([1.5])]
+    assert _zipped_rows(found, ("first", "second"), ragged) is None
