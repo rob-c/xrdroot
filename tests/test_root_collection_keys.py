@@ -296,7 +296,7 @@ def test_each_container_of_histograms_round_trips_through_pyroot(tmp_path):
     maps - is written as a key and read back as the same objects, each a pyroot ``TH1F`` with
     its own name and the contents it was filled with."""
     # a histogram in a container holds no directory, as the roottest has it
-    ROOT.TH1.AddDirectory(0)
+    ROOT.TH1.AddDirectory(0)  # a container's histograms hold no directory
     path = tmp_path / "round.root"
     handle = ROOT.TFile(str(path), "RECREATE")
     histo_map = ROOT.std.map("int", "TH1F")()
@@ -315,6 +315,9 @@ def test_each_container_of_histograms_round_trips_through_pyroot(tmp_path):
     map_vector.push_back(histo_map)
     handle.WriteObject(map_vector, "vm")
     handle.Close()
+    # The switch is the kit's, not this test's: later ones draw and read histograms
+    # that a directory must own, so the default goes back as it was found.
+    ROOT.TH1.AddDirectory(True)
 
     with ROOT.TFile(str(path), "READ") as back:
         (item,) = list(back.Get("m"))
@@ -331,11 +334,12 @@ def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
 ):
     """The value half of an item is the bytes the item's own key would hold - nearly. The
     oracle's first ``map<int,TH1F>`` item, after its four-byte key, is **572 of the 577
-    bytes** this kit writes for the same histogram as a key of its own, and the five
-    that differ (24, 27, 62, 535 and 537 - the version and count words of the embedded
+    bytes** this kit writes for the same histogram as a key of its own, and the three
+    that differ (62, 535 and 537 - the version and count words of the embedded
     sub-records) are the gap ``W0-295``'s writer inherits: the bits law - the directory's
     ``kMustCleanup`` the oracle's own item carries - closed three of the eight that used
-    to differ, and the item's own record closed three more."""
+    to differ, the item's own record closed two more, and this test's histogram being a
+    directory's own closed the rest."""
     mine_path = tmp_path / "ours.root"
     h1 = ROOT.TH1F("h1", "one", 2, 0.0, 1.0)
     h1.Fill(0.25, 3.0)
@@ -351,7 +355,7 @@ def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
     theirs = item[8:585]  # the count and the int key, then the record both write
     assert len(written) == len(theirs) == 577
     differing = [place for place in range(577) if theirs[place] != written[place]]
-    assert differing == [24, 27, 62, 535, 537]
+    assert differing == [62, 535, 537]
 
 
 def test_a_container_of_numbers_or_complexes_answers_get_unchanged():

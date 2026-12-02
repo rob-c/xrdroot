@@ -131,14 +131,18 @@ class TDirectory(TNamed):
         ROOT sets ``kMustCleanup`` on what a directory takes (``TDirectory::Append``,
         a priori "a ``TDirectory`` object is assumed to not have shared ownership"),
         and that bit rides wherever the object is streamed to - a histogram kept
-        in a tree's branch carries it there.
+        in a tree's branch carries it there.  Only an object of ``TObject``'s has
+        bits to set: a RooFit model is one in ROOT, but an engine-level object of
+        this kit carries no bits until its ``pyroot`` wrapper gives it the surface,
+        and a directory takes it all the same - options documents and models are
+        registered so they can be found, not so their bits can be read.
         """
         if replace and obj.GetName():
             self._replace(obj)
         self._list.Add(obj)
         if "_directory" in getattr(obj, "__dict__", {}):
             obj._directory = self
-        if not isinstance(obj, TDirectory):
+        if not isinstance(obj, TDirectory) and hasattr(obj, "SetBit"):
             obj.SetBit(TObject.kMustCleanup)
 
     def _replace(self, obj: Any) -> None:
