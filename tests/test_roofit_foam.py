@@ -275,3 +275,24 @@ def test_densities_foam_cannot_draw_from_are_refused(
     foam = Foam(lambda p: np.full(len(p), value), 2, TRandom3(), n_cells=cells)
     with pytest.raises(ValueError, match=message):
         foam.initialize()
+
+
+def test_a_density_given_as_a_plain_function_is_the_integrand_foam_samples() -> None:
+    """``SetRhoInt(Camel2)``: ROOT's oldest signature takes ``Double_t fun(Int_t, Double_t*)``.
+
+    foam_kanwa.C still writes it that way - a free function of the dimension and the point
+    - and ``SetRho`` takes a ``TFoamIntegrand*``. A bare callable is that function, adapted
+    to the integrand's one method, and both names set the same thing.
+    """
+    from xrdroot.pyroot.mathsfit import TFoam, TFoamIntegrand
+
+    def flat(ndim, point):  # a constant density: every point weighs the same
+        return 1.0
+
+    foam = TFoam()
+    foam.SetRhoInt(flat)
+    integrand = foam._integrand
+    assert not isinstance(integrand, TFoamIntegrand)
+    assert integrand.Density(2, [0.5, 0.5]) == 1.0
+    foam.SetRho(flat)  # the newer name for the same call
+    assert foam._integrand.Density(2, [0.0, 1.0]) == 1.0

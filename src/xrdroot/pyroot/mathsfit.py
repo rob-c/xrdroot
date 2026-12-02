@@ -469,6 +469,18 @@ class TFoamIntegrand:
         raise NotImplementedError("a TFoamIntegrand must answer Density(ndim, x)")
 
 
+class _FromFunction:
+    """A ``Double_t fun(Int_t, Double_t*)`` as the integrand ``Density(ndim, x)`` FOAM calls."""
+
+    classname = "TFoamIntegrand"
+
+    def __init__(self, function: _typing.Any) -> None:
+        self._function = function
+
+    def Density(self, ndim: int, x: _typing.Sequence[float]) -> float:
+        return float(self._function(int(ndim), x))
+
+
 class TFoam:
     """``TFoam``: an adaptive sampler over a box, drawn from the integrand's density.
 
@@ -523,6 +535,14 @@ class TFoam:
         self._cells = int(cells)
         self.members["fNCells"] = self._cells
 
+    def SetRhoInt(self, integrand: _typing.Any) -> None:
+        """``SetRhoInt``: ROOT's older name for the call :meth:`SetRho` makes.
+
+        ``foam_kanwa.C`` hands its ``TFoamIntegrand`` this way - ``SetRhoInt(Camel2)`` -
+        and newer macros hand the same object to ``SetRho``; one call serves both names.
+        """
+        self.SetRho(integrand)
+
     def SetRho(self, rho: _typing.Any) -> None:
         """``SetRho`` takes the driving weight - or, in ROOT's older signature, the density.
 
@@ -531,6 +551,11 @@ class TFoam:
         """
         if isinstance(rho, (int, float)):
             self._rho = float(rho)
+        elif callable(rho) and not hasattr(rho, "Density"):
+            # ROOT's oldest signature takes a function - ``Double_t fun(Int_t, Double_t*)``
+            # - which foam_kanwa.C still hands to SetRhoInt; a bare callable is that
+            # function, made into the integrand's one method.
+            self._integrand = _FromFunction(rho)
         else:
             self._integrand = rho
 
