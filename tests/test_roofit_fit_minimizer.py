@@ -157,7 +157,6 @@ def test_without_the_wall_bad_points_go_to_minuit_as_they_are(capsys: Any) -> No
     assert (labels, result.statusCodeHistory(0)) == (["MINIMIZE", "HESSE"], -1)
 
 
-@pytest.mark.xfail(strict=True, reason="HESSE's failure is always 100, and not reported")
 def test_a_hesse_that_cannot_invert_says_so_and_scores_as_minuit2_scores_it(capsys: Any) -> None:
     """ROOT reports ``calculateHessErrors() Error when calculating Hessian`` and adds 100 times
     Minuit2's HESSE code - 2, the matrix could not be inverted - to the status: 203."""

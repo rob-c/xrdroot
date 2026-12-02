@@ -506,10 +506,17 @@ def _pos_def(metric: list[list[float]], dcovar: float
 
 def _single_pos_def(work: list[list[float]], dcovar: float
                     ) -> tuple[list[list[float]], float, bool]:  # fmt: skip
-    """The one-by-one case: a healthy entry is the metric, and anything else is a one."""
-    if work[0][0] > EPS:
+    """The one-by-one case: a healthy entry is the metric, and one below ``Eps`` is a one.
+
+    A NaN is neither, and ``MnPosDef`` carries it through the general arithmetic into a
+    NaN it calls made positive definite - which ``Invert`` then refuses, so a function
+    that is NaN all round ends in a failed inversion, not a covariance of one.
+    """
+    if work[0][0] < EPS:
+        return [[1.0]], dcovar, False
+    if work[0][0] >= EPS:
         return work, dcovar, True
-    return [[1.0]], dcovar, False
+    return [[math.nan]], dcovar, False
 
 
 def _correlations(work: list[list[float]], dg: float, size: int) -> list[list[float]]:
