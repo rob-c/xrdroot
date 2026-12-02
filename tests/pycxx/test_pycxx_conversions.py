@@ -368,3 +368,72 @@ def test_a_container_iterator_declared_with_nothing_to_point_at_holds_no_place(c
     assert "at = None" in translate(source, "it.C")
     run_source(source, "it.C")
     assert capsys.readouterr().out == "7\n8\n"
+
+
+def test_decltype_of_a_member_named_through_its_class_is_the_members_declared_type(
+    capsys,
+) -> None:
+    """``MakeField<decltype(Event::id)>`` gives a template the member's own type, at any
+    depth of a template's arguments; a name nothing declares, or what is not a name, is
+    ``auto`` as before."""
+    source = r"""
+    #include <cstdio>
+    #include <cstdint>
+    #include <vector>
+    struct Ev { std::uint32_t id; std::vector<float> v; };
+    int dm() {
+       int x = 3;
+       std::vector<decltype(x)> a;
+       std::vector<decltype(Ev::v)> b;
+       decltype(Ev::id) y = 4;
+       UNUSED
+       b.push_back(std::vector<float>{1.5f});
+       printf("%d %g %u\n", (int)a.size(), b[0][0], y);
+       return 0;
+    }
+    """
+    unknown = """std::vector<decltype(Ev::nothing)> c;
+       std::vector<decltype(Nowhere::x)> d;
+       std::vector<decltype(x + 1)> e;
+       std::vector<decltype(::x)> f;"""
+    python = translate(source.replace("UNUSED", unknown), "dm.C")
+    assert "vector['int']()" in python
+    assert "vector['std::vector<float>']()" in python
+    assert python.count("vector['auto']()") == 4
+    run_source(source.replace("UNUSED", ""), "dm.C")
+    assert capsys.readouterr().out == "0 1.5 4\n"
+
+
+def test_a_copy_of_an_object_points_where_its_pointers_point(capsys) -> None:
+    """C++ copies a pointer, a reference or a shared pointer as the address it holds: a copy
+    of a struct - or of a vector of them - holds the very things the original points at,
+    and copies of everything else."""
+    source = r"""
+    #include <cstdio>
+    #include <memory>
+    #include <vector>
+    struct Base { std::vector<int> *items; };
+    struct Product : Base {
+       std::size_t index;
+       std::vector<int> own;
+       std::shared_ptr<int> count;
+    };
+    int cp() {
+       std::vector<int> data;
+       Product made;
+       made.items = &data;
+       made.count = std::make_shared<int>(1);
+       std::vector<Product> products;
+       products.push_back(made);
+       std::vector<Product> copied = products;
+       data.push_back(5);
+       products[0].own.push_back(6);
+       *products[0].count = 2;
+       printf("%d %d %d\n", (int)copied[0].items->size(), (int)copied[0].own.size(),
+              *copied[0].count);
+       return 0;
+    }
+    """
+    assert "__deepcopy__ = copy_sharing('count', 'items')" in translate(source, "cp.C")
+    run_source(source, "cp.C")
+    assert capsys.readouterr().out == "1 0 2\n"

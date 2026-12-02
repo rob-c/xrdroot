@@ -33,6 +33,7 @@ from ...cppstd.objects import accumulate_op as accumulate_op
 from ...cppstd.objects import advance as advance
 from ...cppstd.objects import array as array
 from ...cppstd.objects import convertible as convertible
+from ...cppstd.objects import copy_sharing as copy_sharing
 from ...cppstd.objects import count_if_range as count_if_range
 from ...cppstd.objects import dynamic_cast as dynamic_cast
 from ...cppstd.objects import equal_ranges as equal_ranges
@@ -68,6 +69,7 @@ __all__ = [
     "construct_at",
     "sizeof_value",
     "value_copy",
+    "copy_sharing",
     "dynamic_cast",
     "set_item",
     "set_attr",

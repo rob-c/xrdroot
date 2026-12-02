@@ -20,6 +20,7 @@ import numpy as np
 
 from .buffers import CharBuffer
 from .cells import ItemRef
+from .valuecopy import copy_sharing as copy_sharing
 from .valuecopy import value_copy as value_copy
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "UNGIVEN",
     "Overloaded",
     "value_copy",
+    "copy_sharing",
     "dynamic_cast",
     "set_item",
     "set_attr",
