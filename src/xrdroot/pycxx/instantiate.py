@@ -164,16 +164,21 @@ class Templates:
         as that template's instance for its arguments is, whether the arguments are
         written out or carried deduced in the parameters.  A specialisation whose
         parameters deduce against no template of its name is keyed by what it wrote,
-        which no instance answers to, as before.
+        which no instance answers to, as before.  One whose arguments this translator
+        cannot work out - ``f<sizeof(int)>`` - is refused, as a class specialisation for
+        such arguments is: it cannot be told which instance it replaces.
         """
         assert func.specialises is not None
         binding = self._specialisation_binding(func)
         if binding is not None:
             template, args = binding
             key = self.key(self._template_spelled(template, None), args)
-            if key is not None:
-                self.specialisations[self.spellings[key]] = func
-                return
+            if key is None:
+                why = (f"a specialisation of {func.name} for arguments this translator "
+                       "cannot work out")
+                raise Refusal(why, func.where)
+            self.specialisations[self.spellings[key]] = func
+            return
         texts = [argument_text(arg, self.spellings, self.program) for arg in func.specialises]
         self.specialisations[f"{func.name}<{', '.join(map(str, texts))}>"] = func
 

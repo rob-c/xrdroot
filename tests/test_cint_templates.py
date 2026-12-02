@@ -526,3 +526,19 @@ def test_a_spare_parameter_the_body_reads_as_a_value_is_not_spare(
     void t() { printf("%d\\n", same(std::vector<int>{1}, std::vector<int>{1})); }
     """
     assert output(capsys, source) == "1\n"
+
+
+def test_a_function_specialisation_for_arguments_it_cannot_work_out_is_refused() -> None:
+    """``f<sizeof(int)>`` names an instance by a value this translator does not compute, so it
+    cannot say which instance the specialisation replaces: refused, as a class specialisation
+    for such arguments is, rather than taken for the template itself."""
+    source = """
+    template <int N> int f() { return N; }
+    template <> int f<sizeof(int)>() { return 0; }
+    void t() { printf("%d\\n", f<2>()); }
+    """
+    from xrdroot.pycint import Refusal
+
+    with pytest.raises(Refusal, match="a specialisation of f for arguments this translator "
+                                      "cannot work out"):
+        translate(source, "t.C")
