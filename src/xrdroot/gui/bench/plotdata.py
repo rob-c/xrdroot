@@ -21,6 +21,15 @@ BarsStyle = Literal["data", "before", "subtracted"]
 #: or one of its side bands.
 BandStyle = Literal["selection", "window", "sideband"]
 
+#: How a plot asks to be drawn, spelt as ROOT's own draw options so that what the gallery
+#: shows is what ``TTree::Draw`` would be told. One expression: HIST (the outline) or E1 (points
+#: with error bars). Two: COLZ (heat map), SCAT (the entries as dots), BOX, CONT (contour
+#: lines), LEGO2 and SURF1 (turned with the mouse), PROF (the mean of one against the other).
+#: Three: P (a scatter in space) or PCOL (the same, coloured by the third).
+ChartKind = Literal[
+    "HIST", "E1", "COLZ", "SCAT", "BOX", "CONT", "LEGO2", "SURF1", "PROF", "P", "PCOL"
+]  # fmt: skip
+
 
 @dataclass(frozen=True)
 class Bars:
@@ -63,10 +72,40 @@ class Cells:
 
 
 @dataclass(frozen=True)
+class Points:
+    """A sample of the entries themselves, for a scatter: ``z`` is set when three expressions
+    were asked for. ``ranges`` are the axes the sample is drawn in, one ``(low, high)`` per
+    coordinate, because a sample's own extremes are not the selection's; ``total`` is how many
+    entries the sample stands for, so a face can say "5,000 of 1.2 million shown"."""
+
+    x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray | None = None
+    ranges: tuple[tuple[float, float], ...] = ()
+    total: int = 0
+
+
+@dataclass(frozen=True)
+class Profile:
+    """``TProfile`` as data: per bin of the horizontal axis, the mean of the vertical expression
+    and the error on that mean. A bin too empty to have a mean is left out, so the three arrays
+    are as long as each other and may be shorter than the binning."""
+
+    x: np.ndarray
+    mean: np.ndarray
+    error: np.ndarray
+    label: str = ""
+
+
+@dataclass(frozen=True)
 class PlotData:
-    """Everything one plot shows. ``cells`` is set for a 2-D expression (and ``bars`` is then
-    empty); an empty plot - nothing open yet, or an expression that refused - has neither and
-    says why in ``message``."""
+    """Everything one plot shows, and how it asks to be drawn.
+
+    ``chart`` is ROOT's own draw option (see :data:`ChartKind`), and decides which of the
+    fields a face reads: ``bars`` for one expression (HIST, E1); ``cells`` for two drawn binned
+    (COLZ, BOX, CONT, LEGO2, SURF1); ``points`` for a scatter of two (SCAT) or three (P, PCOL)
+    expressions; ``profile`` for PROF. An empty plot - nothing open yet, or an expression that
+    refused - has none of them and says why in ``message``."""
 
     title: str = ""
     x_label: str = ""
@@ -82,8 +121,20 @@ class PlotData:
     #: Labels drawn in the plot's corner, ``(name, value)``: a fit's mean and sigma, a side
     #: band's signal - what a reader wants without opening the study panel.
     notes: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    #: ROOT's draw option for this picture, the one the chart gallery chose.
+    chart: ChartKind = "HIST"
+    points: Points | None = None
+    profile: Profile | None = None
+    #: The third axis: what the height of a lego means, or the third expression of a scatter.
+    z_label: str = ""
+    #: The statistics box, ``(name, value)`` rows as ROOT's own lists them: Entries, Mean,
+    #: Std Dev - per axis for more than one expression. ``notes`` follow them in the box.
+    stats: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    #: The live cut, for the title's ``{cut}`` as ``TTree::Draw`` writes it; empty without one.
+    cut: str = ""
 
     @property
     def empty(self) -> bool:
         """Nothing to draw: the face shows ``message`` instead."""
-        return not self.bars and self.cells is None
+        return (not self.bars and self.cells is None and self.points is None
+                and self.profile is None)  # fmt: skip
