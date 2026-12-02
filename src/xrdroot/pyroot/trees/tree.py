@@ -492,6 +492,8 @@ class TTree(_Player):
         """``GetAutoFlush``: the entries a cluster holds when positive, else the compressed bytes
         after which ROOT will choose - its default, -30000000, unless ``SetAutoFlush`` said."""
         store = self._store_if_writable("GetAutoFlush")
+        if self._wrote is not None:  # written: what it flushed at, its first autoflush's own
+            return int(self._wrote.auto_flush)
         if store is not None:
             return int(store.auto_flush)
         clustering = getattr(self._backing(), "clustering", None)  # a chain's trees each have one

@@ -2052,6 +2052,14 @@ class WritableDirectory:
             self._file._carried.setdefault((layout.name, layout.version), entry)
         return tree
 
+    def scratch(self) -> WritableFile:
+        """A file in memory compressed as this one's is: where something can be tried out -
+        how big a tree's baskets come to - before it is written here."""
+        import io
+
+        file = self._file
+        return create(io.BytesIO(), compression=file._algorithm, level=file._level)
+
     def mkdir(self, path: str) -> WritableDirectory:
         """The directory at ``path`` below this one, made if it is not there.
 

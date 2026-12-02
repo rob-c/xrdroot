@@ -244,3 +244,97 @@ def test_a_copy_renamed_keeps_its_branches_titles_and_its_baskets_first_name(tmp
     read = TFile.Open(str(tmp_path / "renamed.root")).Get("TF")
     read.SetName("again")  # a tree read from a file has no branches being made
     assert read.GetName() == "again"
+
+
+#: What ROOT 6.40 prints for :func:`_bytes_flushed`'s tree before ``Write``: the first flush
+#: where its baskets passed a hundred thousand bytes, entry 4788, and the basket sizes
+#: ``TTree::OptimizeBaskets`` chose there - the autosaved tree's key counted in the total.
+BYTES_FLUSHED = """\
+*Entries :    20000 : Total =          563275 bytes  File  Size = 1 *
+*Entries :    20000 : Total  Size=     160968 bytes  File Size  = 1 *
+*Baskets :        5 : Basket Size=      38912 bytes  Compression= 1.0 *
+*Entries :    20000 : Total  Size=      80891 bytes  File Size  = 1 *
+*Baskets :        4 : Basket Size=      19456 bytes  Compression= 1.0 *
+*Entries :    20000 : Total  Size=     321144 bytes  File Size  = 1 *
+*Baskets :        6 : Basket Size=     115200 bytes  Compression= 1.0 *
+"""
+
+
+def test_a_tree_first_flushes_where_its_bytes_pass_the_autoflush_and_resizes_its_baskets(
+    tmp_path, capsys
+):
+    f = TFile(str(tmp_path / "bytes.root"), "RECREATE", "", 0)  # stored: zipped is unpacked
+    t = TTree("t", "bytes")
+    x, n, v = np.zeros(1), np.zeros(1, np.int32), np.zeros(50, np.float32)
+    t.Branch("x", x, "x/D")
+    t.Branch("n", n, "n/I")
+    t.Branch("v", v, "v[n]/F")
+    t.SetAutoFlush(-100000)
+    for i in range(20000):
+        x[0], n[0] = i, i % 7
+        v[: n[0]] = np.arange(n[0]) + i
+        t.Fill()
+    t.Print()
+    assert _counts(capsys.readouterr().out) == _counts(BYTES_FLUSHED)
+    t.Write()
+    assert t.GetAutoFlush() == 4788
+    f.Close()
+
+
+def test_set_auto_flush_resizes_the_baskets_at_its_first_cluster_as_root_does(tmp_path, capsys):
+    f = TFile(str(tmp_path / "every.root"), "RECREATE")
+    trees = [TTree(name, "autoflushed") for name in ("t", "never", "off")]
+    x, s = np.zeros(1, np.int32), np.zeros(3, np.float32)
+    for tree, every in zip(trees, (5, 100, 0), strict=True):
+        tree.Branch("x", x, "x/I")
+        tree.Branch("s", s, "a/F:b:c")
+        tree.SetAutoFlush(every)  # every 5 entries; more than it holds; never
+    for i in range(10):
+        x[0], s[:] = i, (i, 2 * i, 3 * i)
+        for tree in trees:
+            tree.Fill()
+    trees[0].Print()
+    assert _counts(capsys.readouterr().out) == _counts(
+        "*Entries :       10 : Total =            1837 bytes  File  Size = 1 *\n"
+        "*Entries :       10 : Total  Size=        651 bytes  File Size  = 1 *\n"
+        "*Baskets :        2 : Basket Size=        512 bytes  Compression= 1.0 *\n"
+        "*Entries :       10 : Total  Size=        867 bytes  File Size  = 1 *\n"
+        "*Baskets :        2 : Basket Size=        512 bytes  Compression= 1.0 *\n"
+    )
+    for tree in trees[1:]:  # never flushed: their baskets keep the size they were made with
+        tree.Print()
+        assert "Basket Size=      32000 bytes" in capsys.readouterr().out
+    f.Close()
+
+
+def test_optimize_baskets_leaves_a_branch_of_branches_and_caps_a_huge_basket():
+    from types import SimpleNamespace
+
+    from xrdroot.wtree import _optimised
+
+    holding = SimpleNamespace(tot_bytes=0, basket_size=32000, entry_offset_len=0)
+    assert _optimised([(holding, True)], 1000, 10, -30_000_000) == [None]
+    huge = SimpleNamespace(tot_bytes=10**9, basket_size=10**6, entry_offset_len=0)
+    assert _optimised([(huge, False)], 10**9, 10, -30_000_000) == [25_600_000]
+
+
+def test_a_split_object_s_members_are_resized_and_the_branch_holding_them_is_not(tmp_path):
+    ROOT.gInterpreter.Declare("struct FlushedXY { float x; float y; };")
+    path = str(tmp_path / "split.root")
+    f = TFile(path, "RECREATE")
+    t = TTree("t", "split")
+    point, v = ROOT.FlushedXY(), std.vector["float"]()
+    t.Branch("p", point)
+    t.Branch("v", v)
+    t.SetAutoFlush(3)
+    for i in range(6):
+        point.x, point.y = i, -i
+        v.clear()
+        v.push_back(i)
+        t.Fill()
+    t.Write()
+    f.Close()
+    with open_root(path) as opened:
+        sizes = {name: branch.record.basket_size for name, branch in opened["t"].branches.items()}
+    assert sizes.pop("p") == 32000  # it holds the members, and keeps the size it was made with
+    assert set(sizes.values()) == {512}, sizes
