@@ -1244,7 +1244,12 @@ def test_a_hatch_takes_its_colour_where_this_matplotlib_keeps_one(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", missing)
     shapes._hatch_colour.cache_clear()  # an answer given before is not this import's
-    assert shapes._hatch_colour() == "hatchcolor"
+    try:
+        assert shapes._hatch_colour() == "hatchcolor"
+    finally:
+        # The answer without matplotlib must not outlive the test: a matplotlib older than
+        # 3.10's hatchcolor, drawing a hatch later in this process, would be handed it.
+        shapes._hatch_colour.cache_clear()
 
 
 # -- polylines, crowns, arcs and axes of their own ------------------------------------
