@@ -87,6 +87,7 @@ FAMILIES = (
     "bits",
     "macros",
     "merging",
+    "buffermerger",
     "parallel",
     "rootns",
     "typedefs",

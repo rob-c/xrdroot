@@ -107,6 +107,13 @@
     "draw": "a different file: mtbb101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
     "runs": 3
    }
+  ],
+  "io/tree/mt_fillNtupleFromMultipleThreads.C": [
+   {
+    "path": "io/tree/mt_fillNtupleFromMultipleThreads.C",
+    "draw": "a different file: the four threads' entries are merged in the order the threads reach Write, which changes from run to run (18 cached ROOT runs gave 11 different orders)",
+    "runs": 5
+   }
   ]
  }
 }

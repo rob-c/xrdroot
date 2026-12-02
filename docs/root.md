@@ -3255,6 +3255,16 @@ expression ROOT keeps; they are refused with a sentence saying what to use.
 `Print`'s byte counts are this writer's baskets', and a tree not yet written
 prints its branches as ROOT's "One basket in memory".
 
+`ROOT::TBufferMerger(name[, option, compress])` is threads writing one file:
+each thread's `GetFile()` is a `TBufferMergerFile`, a `TMemFile` that becomes
+its current directory and is not in `gROOT`'s list of files, and its `Write()`
+merges it into the output under a lock, as `hadd` merges - histograms added,
+trees' entries appended in the order the files are written - and then empties
+its trees (not its histograms, which ROOT adds again at the next `Write`). The
+output, titled with its name, is whole after every `Write`. `SetNotrees`
+leaves the trees out; `UPDATE` keeps what the output held ahead of what is
+merged; the queue ROOT 6.32 removed answers as ROOT's does, with nothing in it.
+
 `TTree.Draw("y:x")` leaves a `TGraph` named `Graph` in the current pad,
 with the selected coordinates and the tree's line, fill and marker attributes.
 An empty `TH2F` supplies its axes. With `>>name`, the named histogram also

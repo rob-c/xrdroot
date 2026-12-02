@@ -24,6 +24,7 @@ import os
 import shutil
 import struct
 import sys
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -190,8 +191,15 @@ def _listing_marks(keys: list[TKey]) -> list[Any]:
     return marks
 
 
-#: How deep a directory's ``Write`` is nested, so that only the outermost one checkpoints.
-_WRITE_DEPTH: list[int] = [0]
+class _WriteDepth(threading.local):
+    """How deep a directory's ``Write`` is nested on this thread, so that only the outermost
+    one checkpoints: threads writing files of their own each finish their own ``Write``."""
+
+    value = 0
+
+
+#: How deeply this thread's directory writes are nested now.
+_WRITE_DEPTH = _WriteDepth()
 
 
 #: The classes whose objects, and whose subclasses' objects, are folders a browser opens.
@@ -522,13 +530,13 @@ class TDirectoryFile(TDirectory):
         #: 40 000 deep. Only the outermost checkpoints: ROOT lays the bookkeeping out once per
         #: ``Write``, and a checkpoint at every level rewrote the whole key list once per
         #: directory - 421 times in ``execmanydirs``, which then took 509 s against ROOT's 6.
-        _WRITE_DEPTH[0] += 1
+        _WRITE_DEPTH.value += 1
         try:
             total = super().Write(name, option, bufsize)
             self._write_trees()
         finally:
-            _WRITE_DEPTH[0] -= 1
-        if _WRITE_DEPTH[0] == 0:
+            _WRITE_DEPTH.value -= 1
+        if _WRITE_DEPTH.value == 0:
             held._writing.checkpoint()
         return total
 
