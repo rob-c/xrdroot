@@ -187,10 +187,20 @@ def _template(text: str) -> object | None:
     if made is not None:
         return made(inside)
     if head == "complex":
-        found = _BY_NAME.get(inside.strip())
-        if found is not None and found[0] in ("float32", "float64"):
-            return Complex(Prim(*found), Prim(*found))
+        return _complex(inside)
     return None
+
+
+def _complex(inside: str) -> object | None:
+    """A ``std::complex<T>``: the pair of numbers its streamer writes one as.
+
+    C++ makes one only of a floating type, so anything else is no type this reader
+    knows - and the float and the double are the two widths a file of one holds.
+    """
+    found = _BY_NAME.get(inside.strip())
+    if found is None or found[0] not in ("float32", "float64"):
+        return None
+    return Complex(Prim(*found), Prim(*found))
 
 
 def _multimap(inside: str) -> Seq | None:

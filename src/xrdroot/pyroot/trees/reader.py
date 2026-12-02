@@ -60,15 +60,21 @@ def _container_of(spelled: Any, value: Any) -> Any:
         return None
     if isinstance(value, list):
         return found(value)
-    if value and all(isinstance(one, np.ndarray) for one in value.values()):
-        # A split branch: each member's rows, in the order the branch's children were.
-        element = getattr(found, "element", None)
-        if element is not None and str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
-            rows = [element(*one) for one in zip(*value.values(), strict=True)]
-        else:
-            rows = list(zip(*value.values(), strict=True))
-        return found(rows)
-    return found(value.items())
+    return _mapped_of(found, value)
+
+
+def _mapped_of(found: Any, value: Mapping[str, Any]) -> Any:
+    """A container made to hold a mapping's rows: a split branch's members zipped into
+    the items they were, or a map written whole, its pairs as they read."""
+    if not (value and all(isinstance(one, np.ndarray) for one in value.values())):
+        return found(value.items())
+    # A split branch: each member's rows, in the order the branch's children were.
+    element = getattr(found, "element", None)
+    if element is not None and str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
+        rows = [element(*one) for one in zip(*value.values(), strict=True)]
+    else:
+        rows = list(zip(*value.values(), strict=True))
+    return found(rows)
 
 
 def _ambiguous(name: str) -> None:
