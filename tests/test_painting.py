@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+import pytest
+
+from xrdroot import painting
 from xrdroot.painting import Painter, painter_for, register
 
 
@@ -20,7 +25,11 @@ class _Painter:
         return option
 
 
-def test_a_registered_painter_is_found_by_the_class_name():
+def test_a_registered_painter_is_found_by_the_class_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stand-in is registered on a copy of the registry, so ``TH1F`` keeps ``THistPainter``
+    for every test that runs after this one in the same worker."""
+    registry: dict[str, Any] = dict(painting._PAINTERS)
+    monkeypatch.setattr(painting, "_PAINTERS", registry)
     painter = _Painter()
     register("TH1F", painter)
     assert painter_for(_Drawn()) is painter
