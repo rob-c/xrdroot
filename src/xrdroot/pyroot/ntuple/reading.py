@@ -20,11 +20,13 @@ from ...cppstd.streams import cout, ostream
 from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
+from .details import print_details
 from .fields import FieldType, RFieldPtr, field_type
+from .metrics import ReaderMetrics, RNTupleMetrics
 from .model import REntry, RField, RNTupleModel, _put_members
 from .printing import info_text, json_text
 
-__all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor",
+__all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
            "RClusterDescriptor", "RPageRange", "RPageInfo"]
 
 
@@ -202,11 +204,17 @@ def _readable(ntuple: Any) -> dict[str, FieldType]:
 
 
 def _model_of(ntuple: Any) -> RNTupleModel:
-    """A model of every field this layer can hold an entry's value of."""
+    """A model of every field this layer can hold an entry's value of.
+
+    A class type is held as an object of the class a macro or a script declared, as
+    ROOT's own model of the file holds it - ``ntpl017_shared_reader`` loads its
+    ``Point2D`` entry by entry. A class nothing here declares with those members has
+    no object to load into, and is left to the views of its members.
+    """
     model = RNTupleModel()
     for name, kind in _readable(ntuple).items():
-        if kind.record:
-            continue  # a class type: its members are what a view reads
+        if kind.record and isinstance(kind.holder(), dict):
+            continue
         model.AddField(RField(name, kind))
     return model
 
@@ -238,6 +246,7 @@ class RNTupleReader(Guarded):
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
+        self._metrics = ReaderMetrics(ntuple._store)
 
     @staticmethod
     def Open(*args: Any) -> RNTupleReader:
@@ -286,14 +295,31 @@ class RNTupleReader(Guarded):
             self._file.close()
 
     def column(self, name: str) -> Any:
+        """A field's values, every entry's, as a view or a loaded entry reads them - counted
+        by the reader's metrics, once they are on."""
+        return self._metrics.reading(name, lambda: self._read(name))
+
+    def _read(self, name: str) -> Any:
         """A field's values, every entry's, read the first time they are asked for."""
         if name not in self._columns:
             head, _, rest = name.rpartition(".")
             if rest == "_0" and head:  # a vector's items, numbered on their own
-                self._columns[name] = self.column(head).flat
+                self._columns[name] = self._read(head).flat
             else:
                 self._columns[name] = self._ntuple[name].array()
         return self._columns[name]
+
+    def EnableMetrics(self) -> None:
+        """``EnableMetrics()``: the reader counts what it reads from now on."""
+        self._metrics.metrics.Enable()
+
+    def GetMetrics(self) -> RNTupleMetrics:
+        """``GetMetrics()``: the reader's counters, ``RNTupleReader.RPageSourceFile.*``."""
+        return self._metrics.metrics
+
+    def CreateActiveEntryToken(self) -> RActiveEntryToken:
+        """``CreateActiveEntryToken()``: a token saying which entry a thread is about to use."""
+        return RActiveEntryToken()
 
     def LoadEntry(self, entry: Any, into: Any = None) -> None:
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
@@ -312,22 +338,47 @@ class RNTupleReader(Guarded):
 
         return RNTupleCollectionView(self, str(name))
 
-    def PrintInfo(self, what: Any = ENTupleInfo.kSummary) -> None:
-        """``PrintInfo``: the summary box of the RNTuple's fields, as ROOT draws it."""
-        if int(what) != ENTupleInfo.kSummary:
-            raise UnsupportedFeatureError(
-                "RNTupleReader::PrintInfo of the storage details or the metrics is not supported: "
-                "they are the sizes ROOT's own writer gave the pages and the timings of its reads, "
-                "which a reading here neither knows nor makes; the summary, kSummary, is printed.")
-        print(info_text(self._ntuple), end="")
+    def PrintInfo(self, what: Any = ENTupleInfo.kSummary, output: ostream | None = None) -> None:
+        """``PrintInfo([what[, os]])``: the summary box of the RNTuple's fields, the storage
+        its pages take, or the reader's metrics, written to ``std::cout`` or ``os``."""
+        stream, kind = cout if output is None else output, int(what)
+        if kind == ENTupleInfo.kStorageDetails:
+            print_details(self._ntuple, stream)
+        elif kind == ENTupleInfo.kMetrics:
+            self._metrics.metrics.Print(stream)
+        else:
+            stream.write(info_text(self._ntuple))
 
     def Show(self, entry: Any, output: ostream | None = None) -> None:
         """``Show(i[, os])``: entry ``i`` in JSON, as ROOT writes it to ``std::cout`` or
         ``os`` - every field of the RNTuple this layer can read, a record's members
-        among them, whichever the reader's model reads."""
+        among them, whichever the reader's model reads. ROOT shows an entry through a
+        reader of its own, so what it reads is not counted by this one's metrics."""
         stream = cout if output is None else output
-        values = {name: self.column(name)[int(entry)] for name in _readable(self._ntuple)}
+        values = {name: self._read(name)[int(entry)] for name in _readable(self._ntuple)}
         stream.write(json_text(values, stream))
+
+
+class RActiveEntryToken:
+    """``RNTupleReader::RActiveEntryToken``: the entry a thread sharing a reader is about to use.
+
+    ROOT pins that entry's cluster in its cache, so that two threads reading different
+    entries do not evict each other's pages; the reading here holds a field's whole
+    column once read, so there is nothing to pin, and the token keeps only the number.
+    """
+
+    def __init__(self) -> None:
+        self._entry: int | None = None
+
+    def SetEntryNumber(self, entry: Any) -> None:
+        self._entry = int(entry)
+
+    def GetEntryNumber(self) -> int:
+        """The entry set, or ``kInvalidNTupleIndex`` before one is."""
+        return 2**64 - 1 if self._entry is None else self._entry
+
+    def Reset(self) -> None:
+        self._entry = None
 
 
 def _held_as(reader: Any, name: str, kind: Any) -> Any:

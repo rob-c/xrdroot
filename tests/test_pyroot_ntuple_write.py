@@ -262,18 +262,36 @@ def test_a_file_open_for_reading_takes_no_rntuple() -> None:
         ROOT.RNTupleWriter.Append(ROOT.RNTupleModel.Create(), "events", reading)
 
 
-def test_the_options_say_how_the_file_is_compressed() -> None:
+def test_the_options_say_how_the_file_is_compressed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ROOT's default, 505, is zstd at level 5 - zlib where nothing here writes zstd - and
+    a setting of 0 stores the pages as they are."""
     options = ROOT.RNTupleWriteOptions()
+    monkeypatch.setattr(writing, "_packs_zstd", lambda: True)
+    assert options.file_options() == {"compression": "zstd", "level": 5}
+    monkeypatch.setattr(writing, "_packs_zstd", lambda: False)
     assert options.file_options() == {"compression": "zlib", "level": 5}
     options.SetCompression(0)
     assert options.GetCompression() == 0 and options.file_options()["compression"] is None
     options.SetCompression(1, 3)
     assert options.GetCompression() == 103
+    assert options.file_options() == {"compression": "zlib", "level": 3}
     options.SetApproxZippedClusterSize(1000)
     options.SetMaxUnzippedPageSize(64)
     options.SetUseBufferedWrite(False)
     options.SetEnablePageChecksums(True)
     assert (options.GetApproxZippedClusterSize(), options.GetMaxUnzippedPageSize()) == (1000, 64)
+
+
+def test_whether_zstd_can_be_written_is_whether_compressing_with_it_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(data: bytes, algorithm: str) -> bytes:
+        raise xrdroot.UnsupportedFeatureError("writing zstd needs the zstandard package")
+
+    monkeypatch.setattr(writing, "compress", lambda data, algorithm: b"")
+    assert writing._packs_zstd()
+    monkeypatch.setattr(writing, "compress", refused)
+    assert not writing._packs_zstd()
 
 
 def test_writers_still_open_when_the_program_ends_are_finished() -> None:
@@ -390,7 +408,8 @@ def test_a_class_field_is_filled_through_the_object_make_field_hands_out() -> No
 
 def test_a_class_field_is_read_back_into_the_object_a_model_holds() -> None:
     """``LoadEntry`` sets each member of the object the reader's ``MakeField<T>`` handed out,
-    and ``Show`` writes a record's members over a line each, as ROOT's JSON does."""
+    - a reader's own model of the file holds the class a macro declared too - and ``Show``
+    writes a record's members over a line each, as ROOT's JSON does."""
     from xrdroot.pycint.execute import run_source
 
     run_source(RECORD_MACRO, "record_fill.C")
@@ -399,6 +418,10 @@ def test_a_class_field_is_read_back_into_the_object_a_model_holds() -> None:
     reader = ROOT.RNTupleReader.Open(ROOT.std.move(model), "events", "hits.root")
     reader.LoadEntry(1)
     assert (hit.fX, list(hit.fIds), hit.fIn.fN) == (2.5, [1, 2], 20)
+    whole = ROOT.RNTupleReader.Open("events", "hits.root")
+    assert whole.GetModel().GetFieldNames() == ["hit"]
+    whole.LoadEntry(0)
+    assert whole.GetModel().GetDefaultEntry()["hit"].fName == "h"
     stream = ROOT.std.ostringstream()
     reader.Show(0, stream)
     assert stream.str().startswith('{\n  "hit": {\n    "fX": 1.5,\n    "fName": "h",')
@@ -414,6 +437,22 @@ def test_a_class_field_is_given_its_members_by_name_from_the_python_layer() -> N
     hit = model.MakeField["Hit"]("hit")
     model.GetDefaultEntry()["hit"] = {"fX": 4.0, "fIn": {"fN": 3}}
     assert (hit.fX, hit.fIn.fN, model.GetDefaultEntry()["hit"] is hit) == (4.0, 3, True)
+
+
+def test_a_committed_cluster_is_a_cluster_of_the_file() -> None:
+    """``CommitCluster`` every so many entries makes that many clusters, as ROOT's writer
+    does; filling on past a batch's worth hands entries on without ending one."""
+    model = ROOT.RNTupleModel.Create()
+    n = model.MakeField["int"]("n")
+    writer = ROOT.RNTupleWriter.Recreate(model, "events", "c.root")
+    for i in range(300):
+        if i % 100 == 0:
+            writer.CommitCluster()
+        n.value = i
+        writer.Fill()
+    writer.reset()
+    with xrdroot.open_root("c.root") as f:
+        assert f["events"].num_clusters == 3
 
 
 def test_a_snapshot_copies_a_vector_so_refilling_it_leaves_the_entry_be() -> None:

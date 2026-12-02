@@ -1304,6 +1304,13 @@ class WritableRNTuple:
         """
         self.extend({name: [value] for name, value in values.items()})
 
+    def commit_cluster(self) -> None:
+        """End the cluster here, as ROOT's ``CommitCluster`` does: the entries added since the
+        last one are written now, and the next entry starts a cluster of its own. Nothing is
+        written when nothing was added."""
+        self._require_open()
+        self._flush()
+
     def extend(self, rows: Mapping[str, Any] | Iterable[Mapping[str, Any]]) -> None:
         """Add many entries: a batch of values for each field, or entry after entry.
 
@@ -1377,29 +1384,46 @@ class WritableRNTuple:
         return [out for writer in self._writers.values() for out in writer.outs]
 
     def _flush(self) -> None:
-        """Write the cluster gathered: every column's pages, then note where they went."""
+        """Write the cluster gathered: every column's pages, then note where they went.
+
+        The pages of a cluster go into the file together, column after column, in one
+        blob - as ROOT's buffered page sink commits a cluster - so that a column's pages
+        lie end to end and a reader asks for them in one range.
+        """
         if not self._gathered:
             return
+        sealed = []
         for out in self._outs():
             values = out.take()
             if out.kind.index:
                 values = np.cumsum(values, dtype=np.int64)
-            out.pages.append((out.first, self._pages(out, values)))
+            sealed.append((out, out.first, self._pages(out, values)))
             out.first += len(values)
+        places = iter(self._cluster_blob([page for *_, pages in sealed for _, page in pages]))
+        for out, first, pages in sealed:
+            where = [(count, len(page) - 8, next(places)) for count, page in pages]
+            out.pages.append((first, where))
         self._clusters.append((self._entries - self._gathered, self._gathered))
         self._gathered, self._bytes = 0, 0
 
-    def _pages(self, out: _Out, values: np.ndarray[Any, Any]) -> list[tuple[int, int, int]]:
-        """One column of one cluster, in pages of at most ``page_size`` bytes each."""
+    def _pages(self, out: _Out, values: np.ndarray[Any, Any]) -> list[tuple[int, bytes]]:
+        """One column of one cluster, in pages of at most ``page_size`` bytes each: how many
+        elements each holds, and its bytes with their checksum after them."""
         column = out.column
         per = max(int(self._page_size // element_bytes(out.kind, column.bits)), 1)
         pages = []
         for start in range(0, len(values), per):
             chunk = values[start : start + per]
             raw = self._squeezed(encode(out.kind, chunk, column.bits, column.low, column.high))
-            offset = self._blob(raw + checksum(raw).to_bytes(8, "little"))
-            pages.append((len(chunk), len(raw), offset))
+            pages.append((len(chunk), raw + checksum(raw).to_bytes(8, "little")))
         return pages
+
+    def _cluster_blob(self, pages: list[bytes]) -> list[int]:
+        """One unlisted blob holding ``pages`` end to end; where each page starts."""
+        if not pages:
+            return []
+        start = self._blob(b"".join(pages))
+        return [start + int(at) for at in np.cumsum([0] + [len(page) for page in pages[:-1]])]
 
     def _squeezed(self, raw: bytes) -> bytes:
         """``raw`` compressed with the file's algorithm, when that makes it smaller."""

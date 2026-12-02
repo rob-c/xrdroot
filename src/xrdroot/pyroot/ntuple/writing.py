@@ -24,6 +24,8 @@ from typing import Any, cast
 
 import numpy as np
 
+from ...compression import compress, spelled
+from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
 from .fields import FieldType, RFieldPtr
@@ -69,10 +71,22 @@ class RNTupleWriteOptions:
 
     def file_options(self) -> dict[str, Any]:
         """What :func:`xrdroot.create` makes the file with: nothing compressed for a setting of
-        0, else zlib - which every installation has, where ROOT's default zstd needs an extra -
-        at the setting's level; the values read back are the same either way."""
-        level = self._compression % 100
-        return {"compression": "zlib" if level else None, "level": level or None}
+        0, else the setting's algorithm at its level - ROOT's default, 505, is zstd at level 5,
+        whose pages are ROOT's own byte for byte. zstd needs Python 3.14 or the zstandard
+        extra; without it the pages are zlib's, and the values read back are the same."""
+        algorithm, level = spelled(self._compression)
+        if algorithm == "zstd" and not _packs_zstd():
+            algorithm = "zlib"
+        return {"compression": algorithm, "level": level}
+
+
+def _packs_zstd() -> bool:
+    """Whether this installation can write zstd: Python 3.14's own, or the zstandard extra."""
+    try:
+        compress(b"", "zstd")
+    except UnsupportedFeatureError:
+        return False
+    return True
 
 
 def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
@@ -180,12 +194,15 @@ class _Sink:
         it is in was closed by whoever opened it."""
         return self._closed or bool(self.ntuple.closed)
 
-    def commit(self, taken: tuple[dict[str, list[Any]], int]) -> None:
-        """Entries joining the RNTuple, whole, after those any other thread is adding."""
+    def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False) -> None:
+        """Entries joining the RNTuple, whole, after those any other thread is adding - and,
+        with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one."""
         columns, count = taken
-        if count:
-            with self.lock:
+        with self.lock:
+            if count:
                 self.ntuple.extend(columns)
+            if cluster:
+                self.ntuple.commit_cluster()
 
     def close(self) -> None:
         self._closed = True
@@ -249,18 +266,20 @@ class _Filling:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
         taken = self._batch.add(self._model.GetDefaultEntry() if entry is None else entry)
         if self._batch.size >= BATCH:
-            self.FlushCluster()
+            self._flush()
         return taken
 
     def FlushCluster(self) -> None:
-        """``FlushCluster``: the entries gathered so far handed to the file."""
-        self._flush()
+        """``FlushCluster``: the entries gathered so far handed to the file, as a cluster -
+        ``ntpl017_shared_reader`` commits one every hundred entries, and has ten."""
+        self._flush(cluster=True)
 
     CommitCluster = FlushCluster
 
-    def _flush(self) -> None:
-        """The flush itself, private so that letting a closed writer go still works."""
-        self._sink.commit(self._batch.take())
+    def _flush(self, cluster: bool = False) -> None:
+        """The flush itself, private so that letting a closed writer go still works: the batch
+        handed on, and with ``cluster`` the cluster it is in ended."""
+        self._sink.commit(self._batch.take(), cluster)
 
     def FlushColumns(self) -> None:
         """``FlushColumns``: entries are kept whole until their cluster is handed on."""
@@ -354,16 +373,19 @@ class RNTupleFillContext(_Filling):
     def IsStagedClusterCommittingEnabled(self) -> bool:
         return self._staging
 
-    def FlushCluster(self) -> None:
+    def _flush(self, cluster: bool = False) -> None:
+        """A staging context keeps its entries until a cluster is flushed, and then keeps the
+        cluster back: what it gathers goes to the file only when it commits."""
         if not self._staging:
-            super().FlushCluster()
-        elif self._batch.size:
+            super()._flush(cluster)
+        elif cluster and self._batch.size:
             self._staged.append(self._batch.take())
 
     def CommitStagedClusters(self) -> None:
-        """The clusters kept back joining the RNTuple, in the order they were flushed."""
+        """The clusters kept back joining the RNTuple, each a cluster, in the order they were
+        flushed."""
         for staged in self._staged:
-            self._sink.commit(staged)
+            self._sink.commit(staged, cluster=True)
         self._staged.clear()
 
 

@@ -11,6 +11,7 @@ files too was checked outside the suite, which does not depend on it.
 from __future__ import annotations
 
 import io
+import itertools
 import pathlib
 import struct
 
@@ -601,6 +602,38 @@ def test_clusters_close_at_the_size_asked_for_and_pages_at_theirs():
     assert cluster.columns[1].counts == [1000]
     assert found["i"].array().tolist() == values.tolist()
     assert found["b"].array(4990, 5010).tolist() == flags[4990:5010].tolist()
+
+
+def test_a_clusters_pages_lie_end_to_end_column_after_column_as_root_commits_them():
+    """ROOT's buffered sink writes a cluster's sealed pages in one blob, so a column's pages
+    - each followed by its checksum - are one byte range, and the next column's follow."""
+    values = np.arange(1000, dtype=np.int32)
+    found = roundtrip({"i": np.int32, "j": np.int32}, [{"i": values, "j": values}], page_size=1000)
+    pages = found._store.clusters(0)[0].columns
+    places = [
+        (o, s) for column in pages for o, s in zip(column.offsets, column.sizes, strict=True)
+    ]
+    assert len(places) == 8
+    assert all(after == at + size + 8 for (at, size), (after, _) in itertools.pairwise(places))
+    assert found["j"].array().tolist() == values.tolist()
+
+
+def test_a_cluster_is_ended_where_it_is_committed_and_nowhere_when_it_is_empty():
+    """``commit_cluster`` is ROOT's ``CommitCluster``: what came before is a cluster of its
+    own, however small, and committing again with nothing added makes no empty one."""
+    buf = io.BytesIO()
+    with create(buf) as f:
+        ntuple = f.rntuple("events", {"x": np.int32})
+        ntuple.commit_cluster()
+        ntuple.extend({"x": [1, 2]})
+        ntuple.commit_cluster()
+        ntuple.commit_cluster()
+        ntuple.extend({"x": [3]})
+    with pytest.raises(ValueError, match="is closed"):
+        ntuple.commit_cluster()
+    buf.seek(0)
+    found = open_root(buf)["events"]
+    assert found.num_clusters == 2 and found["x"].array().tolist() == [1, 2, 3]
 
 
 def test_a_batch_bigger_than_a_cluster_is_cut_where_the_cluster_fills():

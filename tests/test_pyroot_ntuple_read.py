@@ -9,7 +9,6 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.ntuple.printing import json_text
 from xrdroot.pyroot.ntuple.reading import _held_as
 
@@ -127,8 +126,9 @@ def test_a_reader_prints_its_fields_in_roots_box_and_an_entry_in_json(capsys) ->
                         '  "x": 0.25', "}"]  # fmt: skip
     assert json_text({"x": 1e-07, "ok": False, "s": "c\\d"}) == (
         '{\n  "x": 1e-07,\n  "ok": false,\n  "s": "c\\\\d"\n}\n')  # fmt: skip
-    with pytest.raises(UnsupportedFeatureError, match="storage details"):
-        reader.PrintInfo(ROOT.ENTupleInfo.kStorageDetails)
+    stream = ROOT.std.ostringstream()
+    reader.PrintInfo(ROOT.ENTupleInfo.kSummary, stream)
+    assert stream.str().splitlines()[1] == out[1]
 
 
 def test_an_entry_in_json_has_roots_layout_for_records_in_and_out_of_collections() -> None:

@@ -1587,15 +1587,21 @@ makes the `TH1` of a histogram, and `RDataFrame.Hist` books one on a frame.
 
 **ROOT 7's RNTuple classes.** `RNTupleModel::Create()` and `MakeField<T>`,
 `RNTupleWriter::Recreate` and `Append`, `RNTupleParallelWriter` with its
-fill contexts (staged clusters too), `RNTupleReader` with `LoadEntry`,
-views, collection views, `PrintInfo()` and `Show(i)` as ROOT prints them, and
+fill contexts (staged clusters too) and `CommitCluster`, `RNTupleReader`
+with `LoadEntry`, views, collection views, `PrintInfo()`, its storage details
+and its metrics (`EnableMetrics`, `GetMetrics().GetCounter(name)`), and
+`Show(i)` as ROOT prints them, `CreateActiveEntryToken`, and
 `RNTupleProcessor` chains and joins - all over the RNTuple reader and writer
 below. A field holds a number, a `std::string`, a `std::vector`, a set or a
-map, or a class as a record of its members; a float is kept in fewer bits
+map, or a class - held as an object of the class a macro declared, as
+`MakeField<T>` hands it out, else as a record of its members; a float is kept in fewer bits
 (`SetHalfPrecision`, `SetTruncated`, `SetQuantized`) on its own field or, by
 walking a field's subfields (`for (auto &f : *field)`), on a vector's items.
-`PrintInfo`'s storage details are refused, which are the sizes ROOT's own
-writer chose. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
+Pages are compressed with the setting's own algorithm - ROOT's default 505 is
+zstd, byte for byte ROOT's pages, where the zstd extra or Python 3.14 is there -
+and a cluster's pages are written end to end, as ROOT commits them. The
+metrics count what ROOT's page source reads for the same fields; the times
+are this reading's own. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
 copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
 one number a field, and the arrays a leaf counts gathered into untyped
 collections, projected back to their names as `RVec`s, the count leaf as an
