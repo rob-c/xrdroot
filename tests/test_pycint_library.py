@@ -358,6 +358,22 @@ def test_a_macro_including_a_loaded_library_s_header_uses_the_library_s_definiti
     assert run("use.C") == 14
 
 
+def test_a_copy_of_a_loaded_library_s_header_beside_a_macro_is_the_library_s_header() -> None:
+    # tree130_jets.C: `.L JetEvent.cxx+` builds from the tutorials, and the macro, run from a
+    # directory of its own, includes the copy of JetEvent.h there - whose class only declares
+    # the methods the library defines.
+    shapes()
+    assert load("libShapes") == 0
+    write("run/Shapes.h", SHAPES_H)
+    write("run/Other.h", "int other() { return 3; }")
+    write("run/copy.C", """#include "Shapes.h"
+    #include "Other.h"
+    int copy() { geo::Shape a(5); return (int)a.Area() + other(); }""")
+    assert run("run/copy.C") == 28
+    gone = str(Path("missing.h").resolve())
+    assert loading._digest(gone) == gone  # a file not there is like no other
+
+
 def test_a_macro_compiled_against_a_loaded_library_calls_the_library_s_bodies() -> None:
     # `macro.C+` is a library of its own, and cling's link makes its calls into the loaded
     # library's: a class its header only declares is constructed by that library's code.
