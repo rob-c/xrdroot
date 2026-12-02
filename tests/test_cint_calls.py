@@ -394,3 +394,57 @@ def test_a_container_base_s_member_is_the_object_s_own_not_the_library_s() -> No
     )
     assert "getattr(self" not in other
 
+
+
+def test_deref_hands_the_element_a_container_iterator_points_at(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``*it`` over a container's iterator is the element at the position, and a call handed
+    it - a compare loop over the items - must see the element and not the iterator, which
+    no overload is declared for and whose equality is not the elements'.  The real
+    containers' iterators, not a stand-in's, because the read-through is theirs."""
+    source = (
+        "#include <vector>\n"
+        "void t() { std::vector<int> v {7, 8}; auto it = v.cbegin();"
+        ' printf("%d %d\\n", *it, *v.begin()); }'
+    )
+    run_source(source, "t.C")
+    assert capsys.readouterr().out == "7 7\n"
+
+
+def test_sizeof_inside_a_generic_lambda_is_answered_from_the_value_at_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A generic lambda's parameter has no one type at the place the lambda is written -
+    its size is each call's own, as the closure's ``operator()`` is a template - so the
+    byte copy the bitwise-equal idiom makes is answered at run, from the value."""
+    source = (
+        "void t() { const auto bits = [](auto x, auto y) { unsigned long long lx, ly;"
+        " memcpy(&lx, &x, sizeof(x)); memcpy(&ly, &y, sizeof(y)); return lx == ly; };"
+        ' printf("%d %d\\n", (int)bits(0.5, 0.5), (int)bits(0.5, -0.5)); }'
+    )
+    run_source(source, "t.C")
+    assert capsys.readouterr().out == "1 0\n"
+
+
+def test_a_call_one_argument_of_which_cannot_be_typed_prefers_the_ordinary_function(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``*it`` has no type the translator can name at the call - the element a container's
+    iterator points at is known only at run - so a template it would deduce and an
+    ordinary function that takes the arguments at all cannot be ranked against each
+    other, and the ordinary one is preferred, as the run's own dispatcher prefers it by
+    kind.  The call keeps the dispatcher, and no instance is made whose body would
+    assume a type the call does not have."""
+    source = """
+    #include <vector>
+    template <class T> const char *kind(T x) { return "template"; }
+    const char *kind(const std::string &x) { return "ordinary"; }
+    void t() {
+        std::vector<std::string> v {"a"};
+        auto it = v.begin();
+        printf("%s\\n", kind(*it));
+    }
+    """
+    assert "kind(deref(it))" in translate(source, "t.C")
+    assert "kind__" not in translate(source, "t.C").split("def t")[1]

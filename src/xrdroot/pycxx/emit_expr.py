@@ -995,9 +995,26 @@ class ExprEmitter(NameEmitter):
         ctype = node.ctype if node.ctype is not None else self.typeof(node.operand)
         found = layout(ctype.value(), self.program) if ctype is not None else None
         if found is None:
+            untyped = ctype is None or ctype.name == "auto"
+            if untyped and not node.alignment and self._sized_at_run(node.operand):
+                return f"sizeof_value({self.value(node.operand)[0]})", P.ATOM
             what = "alignof" if node.alignment else "sizeof"
             raise self.refuse(f"{what} of a type whose size this translator does not know", node)
         return str(found[1] if node.alignment else found[0]), P.ATOM
+
+    def _sized_at_run(self, operand: Any) -> bool:
+        """Is ``sizeof``'s operand a parameter the translation left untyped - a generic
+        lambda's ``auto`` - whose size C++ works out per call, as the closure's own
+        ``operator()`` is a template?  The width of the value at run is that call's
+        answer, where a type written out is the layout's."""
+        if not isinstance(operand, Name) or not operand.parts:
+            return False
+        symbol = self.lookup(operand.parts[-1])
+        return (
+            symbol is not None
+            and symbol.kind == "param"
+            and (symbol.ctype is None or symbol.ctype.name == "auto")
+        )
 
     def _typeid(self, node: TypeId) -> Out:
         """``typeid(T)``, or ``typeid(e)``: of ``e``'s dynamic type where its class is
