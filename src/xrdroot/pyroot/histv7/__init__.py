@@ -7,8 +7,9 @@ bins, contents and statistics, as ROOT's ``ConvertToTH1`` makes it.
 ``Experimental.Internal`` has what ROOT's own tests reach for there: the
 axes of a histogram, the slice mapper, ``CreateBinIndexRange`` and the
 atomic additions. Other names under ``ROOT::Experimental`` are ROOT 7's
-graphics, from :mod:`..rcanvas`, and the machine-learning loader; the
-rest are refused by name.
+graphics, from :mod:`..rcanvas`, the file, from :mod:`..rfile`, RNTuple's
+processor, from :mod:`..ntuple`, and the machine-learning loader; the rest
+are refused by name.
 """
 
 from __future__ import annotations
@@ -121,13 +122,17 @@ class _Experimental:
             from ..tmva import Experimental as learning
 
             return learning.ML
-        from .. import rcanvas
+        from .. import ntuple, rcanvas, rfile
 
         if name in rcanvas.__all__:  # ROOT 7's graphics
             return getattr(rcanvas, name)
+        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL}  # RNTuple's, and the file
+        if name in found:
+            return found[name]
         raise UnsupportedFeatureError(f"ROOT::Experimental::{name} is not supported: of ROOT 7's "
                                       "classes, xrdroot has the histograms, RHist and its axes, "
-                                      "and the graphics, RCanvas and what it draws.")
+                                      "the graphics, RCanvas and what it draws, RFile, and "
+                                      "RNTuple's processor and importer.")
 
     def __repr__(self) -> str:
         return "<namespace ROOT::Experimental>"

@@ -1595,6 +1595,15 @@ number; records, nested collections and low-precision floats are refused,
 as are `PrintInfo`'s storage details, which are the sizes ROOT's own writer
 chose.
 
+**ROOT 7's file.** `ROOT.Experimental.RFile` opens a file to read (`Open`),
+to add to (`Update`) or anew (`Recreate`). `Put("a/b/name", obj)` writes an
+object at a path, making the directories on the way, and refuses to write
+over one unless `Overwrite` asks; `Get<T>(path)` reads it back, detached
+from any directory, or gives nothing when there is no `T` there;
+`ListKeys(basePath, flags)` walks the keys depth first as `RKeyInfo`s with
+their path, class and cycle. The file writes itself out as its scope ends,
+or at the end of a `with` block.
+
 **ROOT 7's graphics.** `RCanvas`, its pads, frames and `Divide`, the
 primitives `Draw<T>` puts on them - `RLine`, `RBox`, `RText`, `RMarker`,
 `RPave`, `RPaveText`, `RFrameTitle`, `RAxisDrawable`, `TObjectDrawable` -

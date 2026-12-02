@@ -9,6 +9,8 @@ view, and printed as ROOT prints them.
 
 from __future__ import annotations
 
+from typing import Any
+
 from .fields import RFieldPtr
 from .model import REntry, RField, RFieldBase, RNTupleModel, RResult
 from .processor import RNTupleOpenSpec, RNTupleProcessor
@@ -45,6 +47,10 @@ __all__ = [
     "NTupleSize_t",
     "kInvalidNTupleIndex",
 ]
+
+#: What of the above ROOT 6.40 still keeps under ``ROOT::Experimental``.
+EXPERIMENTAL: dict[str, Any] = {"RNTupleProcessor": RNTupleProcessor,
+                                "RNTupleOpenSpec": RNTupleOpenSpec}  # fmt: skip
 
 #: ``ROOT::NTupleSize_t``: an entry's number, which is a Python ``int``.
 NTupleSize_t = int

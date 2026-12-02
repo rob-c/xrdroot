@@ -68,6 +68,7 @@ LATER = (
     "histv7",
     "ntuple",
     "rcanvas",
+    "rfile",
     "spectra.tspectrum",
     "spectra.tspectrum2",
     "spectra.transforms",
