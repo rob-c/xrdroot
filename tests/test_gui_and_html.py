@@ -56,6 +56,13 @@ def test_the_default_window_system_is_batch_and_says_so() -> None:
     assert "batch" in repr(system)
 
 
+def test_the_session_s_window_system_shows_itself_as_the_one_it_delegates_to() -> None:
+    """``gVirtualX`` is a proxy a macro holds once; printed, it is the system now chosen."""
+    from xrdroot.canvas.virtualx import gVirtualX as session
+
+    assert repr(session) == repr(session._chosen)
+
+
 def test_the_qt_window_system_reports_itself_as_tgqt() -> None:
     system = QtVirtualX()
     assert system.IsBatch() is False
@@ -107,6 +114,13 @@ def test_write_html_writes_the_file_and_returns_it(tmp_path: Any) -> None:
     written = write_html(histogram(), tmp_path / "h.html")
     assert (tmp_path / "h.html").read_text(encoding="utf-8") == written
     assert len(written) > 1000
+
+
+def test_write_html_without_a_path_returns_the_page_and_writes_nothing(tmp_path: Any,
+                                                                     monkeypatch: Any) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert write_html(histogram()) == html_of(histogram())
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_backend_that_cannot_serialise_refuses_by_name() -> None:
