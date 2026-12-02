@@ -852,6 +852,10 @@ class _Vector(_Container):
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, self._size)
 
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
+
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
         an iterator at the first element put in."""
@@ -1021,6 +1025,10 @@ class _ObjectVector(_Container):
 
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, len(self._items))
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
@@ -1343,6 +1351,10 @@ class _Map(_Container):
         """``end()``: the iterator one past the last key."""
         return _MapIterator(self, len(self._items))
 
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
+
     def find(self, key: Any) -> _MapIterator:
         """``find(key)``: an iterator at ``key``, or ``end()`` for a key not there."""
         keys = self.keys()
@@ -1462,6 +1474,10 @@ class _Set(_Container):
     def end(self) -> _SetIterator:
         """``end()``: the iterator one past the last element."""
         return _SetIterator(self, len(self))
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, value: Any) -> None:
         self._items.add(_held(self.kind, self._value(value)))
@@ -1717,6 +1733,10 @@ class _MultiMap(_Container):
 
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, len(self._pairs))
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, pair: Any) -> None:
         """``insert(p)``: after every pair whose key is not greater, as C++ keeps them."""
