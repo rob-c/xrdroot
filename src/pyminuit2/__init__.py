@@ -299,6 +299,11 @@ class MnUserParameterState:
             return MnUserCovariance(size=len(self._parameters))
         return self._covariance
 
+    def HasCovariance(self) -> bool:
+        """``HasCovariance()``: whether the state carries a valid covariance - none before a
+        HESSE, and none after one that failed."""
+        return self._covariance is not None
+
     def IsValid(self) -> bool:
         """``IsValid()``: whether the state came from a minimum that converged."""
         return True
