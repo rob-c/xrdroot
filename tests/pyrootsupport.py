@@ -60,6 +60,9 @@ def _reset() -> None:
     ROOT.TH1.AddDirectory(True)
     ROOT.TH1.SetDefaultSumw2(False)
     ROOT.gRandom.SetSeed(4357)
+    # The include path is the process's: a relative ``-Iinc`` a ``.I inc`` left behind would
+    # find the next test's own ``inc/`` files through its working directory.
+    ROOT.gSystem.SetIncludePath("")
     ROOT.__dict__.pop("gErrorIgnoreLevel", None)
     ROOT.gErrorIgnoreLevel = ROOT.kUnset
     fitters.LATEST["result"] = None
