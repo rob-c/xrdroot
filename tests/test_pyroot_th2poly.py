@@ -151,3 +151,21 @@ def test_a_polygon_histogram_draws_on_a_fixed_grid_of_its_own() -> None:
             found.GetXaxis().GetLast()) == (100, 1, 100)  # fmt: skip
     assert (found.GetYaxis().GetNbins(), found.GetZaxis().GetNbins()) == (100, 1)
     assert found.GetXaxis().TestBit(ROOT.TAxis.kAxisRange) is False
+
+
+def test_a_polygon_keeps_the_contour_levels_a_macro_sets() -> None:
+    """``SetContour``, which a ``TH2Poly`` inherits from ``TH1``: n levels, or the given ones.
+
+    hist040_TH2Poly_europe.C sets 100 levels before it draws its map, and ROOT's painter
+    spreads them evenly over the bins unless the macro named them.
+    """
+    poly = ROOT.TH2Poly("europe", "Europe", -10.0, 30.0, 35.0, 70.0)
+    poly.SetContour(100)
+    assert poly.GetContour() == 100
+    assert poly.GetContourLevel(0) == -9999.0  # ROOT's own "spread them evenly"
+    poly2 = ROOT.TH2Poly("b", "b", 0.0, 1.0, 0.0, 1.0)
+    poly2.SetContour(2, np.array([0.5, 1.5]))
+    assert (poly2.GetContourLevel(0), poly2.GetContourLevel(1)) == (0.5, 1.5)
+    poly2.SetContourLevel(0, 2.5)
+    assert poly2.GetContourLevel(0) == 2.5
+    assert poly2.GetContourLevel(9) == 0.0

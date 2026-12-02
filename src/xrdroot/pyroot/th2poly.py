@@ -189,6 +189,41 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             return self._fill_named(x, float(y))
         return self._xrd_bins.fill(float(x), float(y), float(w))
 
+    def SetContour(self, nlevels: Any = 20, levels: Any = None) -> None:
+        """``SetContour(n[, levels])``: the levels a contour paint uses.
+
+        ROOT's ``TH1::SetContour``, which a ``TH2Poly`` inherits: ``n`` levels, each given
+        or left at ``-9999`` for the painter to spread evenly over the bins' contents.
+        hist040_TH2Poly_europe.C sets 100 before it draws the map.
+        """
+        from .core.funcs import UNSET_LEVEL
+
+        count = max(int(nlevels), 0)
+        chosen = (
+            [float(levels[at]) for at in range(count)]
+            if levels is not None
+            else [UNSET_LEVEL] * count
+        )
+        self.__dict__["_contour"] = chosen
+
+    def GetContour(self, levels: Any = None) -> int:
+        """``GetContour``: how many levels were set, into ``levels`` when one is given."""
+        chosen = self.__dict__.get("_contour", [])
+        for at in range(len(chosen) if levels is not None else 0):
+            levels[at] = float(chosen[at])
+        return len(chosen)
+
+    def GetContourLevel(self, level: Any) -> float:
+        """``GetContourLevel(i)``: one level, or zero where none was set there."""
+        chosen = self.__dict__.get("_contour", [])
+        return float(chosen[int(level)]) if 0 <= int(level) < len(chosen) else 0.0
+
+    def SetContourLevel(self, level: Any, value: Any) -> None:
+        """``SetContourLevel(i, value)``: one level set."""
+        chosen = self.__dict__.setdefault("_contour", [])
+        if 0 <= int(level) < len(chosen):
+            chosen[int(level)] = float(value)
+
     def SetFloat(self, value: bool = True) -> None:
         """``SetFloat``: the bins were added in order of increasing content.
 
