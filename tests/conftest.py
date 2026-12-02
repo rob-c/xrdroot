@@ -42,6 +42,30 @@ def _a_short_data_stream_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_fitted_standard_functions():
+    """Never let one test's fit of ``"gaus"`` start another's.
+
+    ``TH1::Fit("gaus")`` fits ``gROOT``'s one ``gaus`` and leaves its result
+    there, as ROOT does, so the next fit by that name starts from those errors
+    and ``FillRandom("gaus")`` draws from those parameters. Each test starts as
+    a fresh ROOT does, with none of the standard functions made yet. A process
+    that never loaded ROOT's namespace has none to forget, and is left without
+    importing it.
+    """
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    shapes = sys.modules.get("xrdroot.fillrandom")
+    if troot is not None and shapes is not None:
+        held = troot.gROOT.GetListOfFunctions()
+        for name in shapes.STANDARD:
+            found = held.FindObject(name)
+            if found is not None:
+                held.Remove(found)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_pooled_connections():
     """Never let one test's connection be handed to the next.
 
