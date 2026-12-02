@@ -104,3 +104,6 @@ def test_the_fused_multiply_add_rounds_once_and_its_fallback_rounds_twice():
     assert libm.fma(0.1, 10.0, -1.0) == 5.551115123125783e-17
     assert libm._separate_fma(0.1, 10.0, -1.0) == 0.0
     assert libm._separate_fma(2.0, 3.0, 4.0) == 10.0
+    # The C library's own, which is the one used before Python 3.13 gave math.fma: the
+    # same single rounding, whichever Python this is.
+    assert libm._c_fma()(0.1, 10.0, -1.0) == 5.551115123125783e-17
