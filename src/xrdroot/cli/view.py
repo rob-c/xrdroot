@@ -1,18 +1,20 @@
-"""``xrdroot view``: a tree in a browser, as the analysis workbench.
+"""``xrdroot view``: the analysis workbench - a Qt window, or the page a browser shows.
 
-    $ xrdroot view data.root                     # the file's only tree, on port 8050
-    $ xrdroot view data.root events --port 8060  # one named tree, another port
-    $ xrdroot view --session study.json          # a session saved from the page, reopened
+    $ xrdroot view                              # the window, on its welcome page
+    $ xrdroot view data.root                    # the window, on the file's only tree
+    $ xrdroot view data.root --tree events      # one named tree
+    $ xrdroot view --session study.json         # a session saved from the window, reopened
+    $ xrdroot view data.root --web --port 8060  # the same workbench as a page, on another port
 
-The page is :mod:`xrdroot.gui.treeviewer`'s workbench: drag a region on the plot for a fit
-range or a side-band window, keep cuts by name and switch them off while watching the flow,
-fit a peak, subtract another branch's side bands, compare every branch before and after, read
-the rows, and export the session as a ROOT macro that replays it — the cut flow, the pass, and
-every study — together with the entries the selection keeps.
+Without ``--web`` it is :mod:`xrdroot.gui.qtbench`, the window: files on the left, the plot in
+the middle, the selection and the studies on the right, the rows and the ROOT macro below. With
+``--web`` it is :mod:`xrdroot.gui.treeviewer`, the same workbench served by Dash to a browser,
+which is the answer for a machine with no display - so a machine with no display is refused in a
+sentence naming ``--web`` rather than by a window toolkit that aborts the process.
 
-A tree is the one thing the page needs, so it is the file's only tree when none is named, as
-``rootbrowse`` picks one; a file holding several is refused by name rather than guessed at.
-The command prints the URL before it serves, because a page nobody can find is not a page.
+A tree is the one thing a *page* needs, so with ``--web`` the file's only tree is taken when
+none is named, as ``rootbrowse`` picks one; a file holding several is refused by name rather than
+guessed at. The window opens every file named and lets the Files panel choose between trees.
 """
 
 from __future__ import annotations
@@ -28,34 +30,68 @@ __all__ = ["PORT", "add_parser", "run"]
 #: The port the workbench is served on unless ``--port`` says otherwise, Dash's own default.
 PORT = 8050
 
+#: What the refusal says on a machine with no display: the option that still serves a workbench.
+NO_DISPLAY = (
+    "this machine has no display to open a window on, and the workbench is a window; serve it "
+    "to a browser instead with `xrdroot view --web FILE`, which needs no display here"
+)
+
+#: What ``--web`` says when more than one file is named: one page shows one tree of one file.
+ONE_FILE = (
+    "xrdroot view --web serves one tree of one file, and {count} files are named: give the one "
+    "file to serve, or leave --web off, when the window opens them all"
+)
+
 
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "view",
-        help="serve a tree in the browser workbench, where a selection is found",
-        description="Serve the tree viewer's workbench in a browser: the plot and the grid, "
-        "the cut list with its cut flow, the peak fit, side-band and subtraction studies, the "
-        "comparison of every branch, and the export of the session as a ROOT macro.",
+        help="open the analysis workbench on a ROOT file - a window, or a page",
+        description="Open the tree viewer's workbench: the plot, the cut list with its cut "
+        "flow, the peak fit, side-band and subtraction studies, the comparison of every "
+        "branch, and the export of the session as a ROOT macro. It is a native window, and "
+        "--web serves the same workbench as a page for a machine with no display.",
     )
     parser.add_argument(
-        "file", nargs="?", metavar="FILE", help="the ROOT file holding the tree"
+        "files", nargs="*", metavar="FILE",
+        help="the ROOT files to open; with --web, exactly one, holding the tree to serve",
     )
     parser.add_argument(
-        "tree", nargs="?", metavar="TREE",
-        help="the tree to browse; the file's only tree if omitted",
-    )
-    parser.add_argument(
-        "--port", type=int, default=PORT, metavar="N",
-        help=f"the port to serve on ({PORT} unless told)",
+        "--tree", metavar="NAME",
+        help="the tree to show; a file's only tree if omitted",
     )
     parser.add_argument(
         "--session", metavar="S.json",
-        help="reopen a session saved from the page, instead of a file",
+        help="reopen a saved session instead of, or after, the files named",
+    )
+    parser.add_argument(
+        "--web", action="store_true",
+        help="serve the workbench as a page in a browser instead of opening a window",
+    )
+    parser.add_argument(
+        "--port", type=int, default=PORT, metavar="N",
+        help=f"the port --web serves on ({PORT} unless told)",
     )
 
 
 def run(args: argparse.Namespace) -> int:
-    """Serve the viewer the arguments name, print where it is, and return when it is closed."""
+    """Open the workbench the arguments name, and return when it is closed."""
+    return _served(args) if args.web else _opened(args)
+
+
+def _opened(args: argparse.Namespace) -> int:
+    """The window: every file, the tree named, the session, and the loop until it closes."""
+    from ..gui import qtbench
+    from ..gui.browser import qt
+
+    if not qt.has_display():
+        raise UnsupportedFeatureError(NO_DISPLAY)
+    qtbench.open_window(paths=list(args.files), tree=args.tree, session=args.session)
+    return int(qt.run())
+
+
+def _served(args: argparse.Namespace) -> int:
+    """The page: the viewer built, the URL printed, and the server run until it is stopped."""
     from ..gui import treeviewer
 
     viewer = _viewer(args)
@@ -66,7 +102,7 @@ def run(args: argparse.Namespace) -> int:
 
 
 def _viewer(args: argparse.Namespace) -> Any:
-    """The viewer the page is served over: the session named, or the file's tree.
+    """The viewer the page is served over: the session named, or the one file's tree.
 
     With no tree named the file's only tree is taken, and a file holding several is refused in
     a sentence naming them — which is what ``Directory.tree`` already answers, so the command
@@ -75,16 +111,18 @@ def _viewer(args: argparse.Namespace) -> Any:
     from ..file import open_root
     from ..treeview import TTreeViewer
 
-    if args.session and args.file:
+    if args.session and args.files:
         raise UnsupportedFeatureError(
-            f"both {args.file!r} and a session are named, and a session already names the file it "
-            "was made on; give the file to browse, or the session to reopen, not both"
+            f"both {args.files[0]!r} and a session are named, and a session already names the "
+            "file it was made on; give the file to browse, or the session to reopen, not both"
         )
     if args.session:
         return TTreeViewer.open_session(args.session)
-    if not args.file:
+    if not args.files:
         raise UnsupportedFeatureError(
             "xrdroot view serves one tree and neither a file nor a session is named; give the "
             "file to browse, as `xrdroot view data.root`, or --session for a saved session"
         )
-    return TTreeViewer(open_root(args.file).tree(args.tree))
+    if len(args.files) > 1:
+        raise UnsupportedFeatureError(ONE_FILE.format(count=len(args.files)))
+    return TTreeViewer(open_root(args.files[0]).tree(args.tree))

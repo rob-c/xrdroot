@@ -637,7 +637,8 @@ def test_a_fit_by_menu_label_names_the_peak_the_data_was_made_of(drawn: Workbenc
     assert float(rows["mean"]) == pytest.approx(5.0, abs=0.02)
     assert float(rows["sigma"]) == pytest.approx(0.25, abs=0.02)
     assert float(rows["yield"]) == pytest.approx(3_000, rel=0.05)
-    assert "chi2/ndf" in rows and "p3" in rows  # the background's own first parameter
+    # the background's parameters read by the term's own numbering, not the model's offset one
+    assert "chi2/ndf" in rows and "background p0" in rows and "p3" not in rows
     assert [name for name, _ in fitted.plot.notes] == ["mean", "sigma", "yield"]
     assert drawn.plot_data.curves[0].label == "gaus(0)+expo(3)"
 
@@ -938,3 +939,85 @@ def test_the_status_line_says_the_file_the_tree_the_entries_the_pass_and_the_cut
         f"({kept / 20_000:.1%}) · cut pt > 20"
     )
     assert Workbench().status() == NO_FILE
+
+
+# -- what a window reads back out of the workbench ----------------------------------------------
+
+
+def test_the_workbench_hands_back_what_a_window_has_to_show(drawn: Workbench) -> None:
+    """The expression, the binning and the log scale are what the boxes beside the plot say, and
+    none of them is the window's to remember: a zoom writes the binning, an undo puts it back."""
+    assert drawn.expression == "m"
+    assert drawn.binning == (None, None, None)
+    drawn.select(4.0, 5.0)
+    drawn.zoom()
+    assert drawn.binning == (100, 4.0, 5.0)  # the bars' own count, and the range dragged
+    assert drawn.log_y is False
+    drawn.set_log_y(True)
+    assert drawn.log_y is True
+
+
+def test_the_study_a_window_shows_is_the_last_one_and_belongs_to_its_expression(
+    drawn: Workbench,
+) -> None:
+    assert drawn.study is None
+    drawn.select(*FIT)
+    drawn.fit(ON_A_BACKGROUND)
+    assert drawn.study is not None and drawn.study.kind == "fit"
+    drawn.show("pt")  # another expression: the fitted curve does not belong to it
+    assert drawn.study is None
+
+
+def test_a_comparison_is_what_the_study_panel_is_showing_too(drawn: Workbench) -> None:
+    made = drawn.compare()
+    assert made.kind == "compare" and made.panels
+    assert drawn.study is made  # the panel reads it back the way it reads a fit
+
+
+def test_a_file_is_closed_and_its_cuts_and_steps_go_with_it(drawn: Workbench) -> None:
+    drawn.try_cut("pt > 20")
+    drawn.keep("hard")
+    assert drawn.current is not None
+    assert drawn.close_file() == "demo.root"
+    assert drawn.viewer is None and drawn.explorer.roots() == []
+    assert drawn.plot_data.message == NO_FILE and drawn.status() == NO_FILE
+    assert not drawn.can_undo and not drawn.can_redo
+    assert drawn.close_file() is None and drawn.messages[-1] == NO_FILE
+
+
+def test_closing_a_file_that_is_not_open_says_which_ones_are(bench: Workbench) -> None:
+    assert bench.close_file("nosuch.root") is None
+    assert "no file called 'nosuch.root' is open" in bench.messages[-1]
+
+
+def test_a_sentence_a_face_refuses_with_goes_to_messages_too(bench: Workbench) -> None:
+    heard = _topics(bench)
+    bench.say("a window dropped something that is not a file")
+    assert bench.messages[-1] == "a window dropped something that is not a file"
+    assert heard == ["messages"]
+
+
+def test_closing_a_file_that_is_not_the_current_one_leaves_the_plot_alone(
+    demo: Path, tmp_path: Path,
+) -> None:
+    other = tmp_path / "other.root"
+    with create(str(other)) as held:
+        held["events"] = {"m": np.linspace(0.0, 3.0, 10)}
+    workbench = Workbench()
+    workbench.open(other)
+    workbench.open(demo)  # the demo file's only tree becomes current
+    workbench.show("m")
+    assert workbench.close_file("other.root") == "other.root"
+    assert workbench.current == "demo.root:events"  # what was being shown is still shown
+    assert workbench.expression == "m"
+
+
+def test_asking_for_the_log_scale_it_already_has_is_not_a_second_gesture(drawn: Workbench) -> None:
+    """The menu's checkbox and the plot's own box are one state, so each reads the other back
+    and both ask for the same thing: the second ask must not be a second step of the history."""
+    drawn.set_log_y(True)
+    undos = len(drawn._undo)
+    drawn.set_log_y(True)
+    assert len(drawn._undo) == undos and drawn.log_y is True
+    drawn.set_log_y(False)
+    assert drawn.log_y is False

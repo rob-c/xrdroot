@@ -24,7 +24,16 @@ from ...viewmacro import macro_text
 from ...viewsession import Session, join
 from ..studies import FIT_OPTION, MAX_PANELS
 from ._demo import write_demo
-from ._format import NAMED, cell, count, cut_text, number, range_of, step_line, summary_rows
+from ._format import (
+    NAMED,
+    cell,
+    count,
+    cut_text,
+    fit_rows,
+    number,
+    range_of,
+    step_line,
+)
 from ._picture import (
     bars_of,
     before_of,
@@ -301,6 +310,35 @@ class Workbench:
             return None
         return self.open(path)
 
+    def close_file(self, key: str | None = None) -> str | None:
+        """Close the file the key belongs to - the current one when none is named - and forget
+        the viewers over its trees: the cuts and the steps belong to the file they were made on,
+        and a file that is no longer open has none. The closed file's key, or ``None``.
+        """
+        target = self._current if key is None else str(key)
+        if target is None:
+            self._refused(NO_FILE)
+            return None
+        try:
+            self.explorer.close(target)
+        except _MISTAKES as why:
+            self._refused(str(why))
+            return None
+        file_key = target.partition(":")[0]
+        self._forget_file(file_key)
+        self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
+        return file_key
+
+    def _forget_file(self, file_key: str) -> None:
+        """Drop what was held for one closed file: its viewers, its plot and its history."""
+        for held in [one for one in self._viewers if one.partition(":")[0] == file_key]:
+            del self._viewers[held]
+        if self._current is not None and self._current.partition(":")[0] == file_key:
+            self._current = None
+            self._forget_view()
+        self._undo.clear()
+        self._redo.clear()
+
     def activate(self, key: str) -> None:
         """A click in the Files panel: a tree becomes current; a branch makes its tree current
         and is plotted; a histogram or a graph is shown as it is stored."""
@@ -341,6 +379,30 @@ class Workbench:
     def current(self) -> str | None:
         """The key of the current tree, ``None`` before one is chosen."""
         return self._current
+
+    @property
+    def expression(self) -> str:
+        """The expression the plot is showing, empty before one is drawn - what the window's
+        expression box reads back, so that an undo shows the expression it went back to."""
+        return self._expression
+
+    @property
+    def binning(self) -> tuple[int | None, float | None, float | None]:
+        """The binning the plot was asked for: bins, low and high, ``None`` where the engine
+        chooses. A zoom writes all three, and the boxes beside the plot have to say so."""
+        return self._bins, self._low, self._high
+
+    @property
+    def log_y(self) -> bool:
+        """Whether the vertical axis is on a log scale: the two places that set it - the
+        window's menu and the plot's own box - read the one state."""
+        return self._log_y
+
+    @property
+    def study(self) -> StudyResult | None:
+        """The last study made, ``None`` before one is and once another expression is drawn:
+        a study's curve belongs to the expression it was fitted on."""
+        return self._study
 
     @property
     def viewer(self) -> Any:
@@ -473,7 +535,14 @@ class Workbench:
         )
 
     def set_log_y(self, on: bool) -> None:
-        """Draw the vertical axis on a log scale."""
+        """Draw the vertical axis on a log scale.
+
+        The scale two places set - the window's menu and the plot's own box - is one state, so
+        each reads the other back and both end up asking for the same thing: asking twice is
+        not a second gesture, and must not be a second step of the macro or of the history.
+        """
+        if bool(on) == self._log_y:
+            return
         before = self._snapshot()
         self._log_y = bool(on)
         if self._shown is not None:
@@ -564,11 +633,17 @@ class Workbench:
             found += 1
         return f"cut {found}"
 
-    def _added(self, viewer: Any, name: str, expression: str) -> str:
-        """Keep one cut, snapshotting first: what a cut list is before is what undo goes back to."""
-        before = self._snapshot()
+    def _added(self, viewer: Any, name: str, expression: str,
+               before: _Snapshot | None = None) -> str:  # fmt: skip
+        """Keep one cut, snapshotting first: what a cut list is before is what undo goes back to.
+
+        A gesture whose snapshot has already been taken hands it in, because what undo must put
+        back is what was there when the gesture began - the dragged range included, for a range
+        that became a cut.
+        """
+        held = self._snapshot() if before is None else before
         viewer.add_cut(name, expression)
-        self._remember(before)
+        self._remember(held)
         self._notify("cuts", "plot", "rows", "status", "macro", "history")
         return name
 
@@ -585,9 +660,10 @@ class Workbench:
             self._say(NO_SELECTION)
             return None
         chosen = str(name or "").strip() or f"{self._expression} range"
-        kept = self._added(self.viewer, chosen, cut_text(self._expression, *self._selection))
-        self._selection = None
-        return kept
+        kept = cut_text(self._expression, *self._selection)
+        before = self._snapshot()
+        self._selection = None  # the range has become a cut, so it is no longer a drag
+        return self._added(self.viewer, chosen, kept, before)
 
     def switch(self, name: str, on: bool) -> None:
         """A cut row's switch."""
@@ -738,7 +814,7 @@ class Workbench:
                         curves=(curve_of(made.function, ends, model_of(model)),),
                         log_y=self._log_y, entries=int(made.histogram.selected), notes=notes)
         return StudyResult(kind="fit", title=f"{model} of {self._expression}",
-                           rows=summary_rows(summary), plot=plot)
+                           rows=fit_rows(summary), plot=plot)
 
     def sideband(self, model: str = "expo",
                  sidebands: tuple[tuple[float, float], ...] | None = None) -> StudyResult:
@@ -826,8 +902,19 @@ class Workbench:
             return self._study_refused(str(why))
         if not found:
             return self._study_refused(NO_NUMERIC)
-        picked = list(found.items())[:MAX_PANELS]
+        made = self._compared(found)
+        self._study, self._overlaid = made, self._expression
         self._notify("study")
+        return made
+
+    def _compared(self, found: dict[str, Any]) -> StudyResult:
+        """A comparison as the study panel shows it: one row and one small plot per branch.
+
+        A comparison records nothing - it is every branch looked at rather than one gesture
+        pressed - but it is what the study panel is showing, so the panel reads it back from
+        :attr:`study` like the three studies that do record.
+        """
+        picked = list(found.items())[:MAX_PANELS]
         return StudyResult(
             kind="compare",
             title="before and after the selection",
@@ -1067,6 +1154,15 @@ class Workbench:
         """Add a sentence to Messages, which is where every refusal and every export ends up."""
         self.messages.append(sentence)
         self._notify("messages")
+
+    def say(self, sentence: str) -> None:
+        """Put one sentence in Messages, for a refusal the workbench never saw.
+
+        A face refuses things too - a window dropped something that is not a file - and Messages
+        is where a reader looks for what happened. The sentence arrives by the same topic every
+        other message does, so a panel of Messages stays one panel.
+        """
+        self._say(str(sentence))
 
     def _refused(self, sentence: str) -> None:
         """Say why a gesture did nothing, and hand back nothing: the path-returning gestures."""

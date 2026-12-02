@@ -89,6 +89,19 @@ def test_processing_events_without_qt_loaded_wakes_nothing(monkeypatch: pytest.M
     assert qt.process_events() is False
 
 
+def test_a_busy_cursor_round_a_gesture_is_put_back_when_it_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    with qt.busy():
+        assert QApplication.overrideCursor() is not None  # the watch, while the work runs
+    assert QApplication.overrideCursor() is None  # and the arrow again afterwards
+    monkeypatch.delitem(sys.modules, "PySide6.QtWidgets")
+    with qt.busy():  # a process with no application has no cursor to change
+        pass
+
+
 def test_the_loop_returns_at_once_with_no_window_and_serves_one_until_it_closes() -> None:
     assert qt.run() == 0
     window = BrowserWindow("looped")

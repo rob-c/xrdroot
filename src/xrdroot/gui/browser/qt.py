@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from ..window import qt_modules
 
-__all__ = ["OPEN", "application", "event_filter", "has_display", "install_input_hook",
+__all__ = ["OPEN", "application", "busy", "event_filter", "has_display", "install_input_hook",
            "opened", "closed", "process_events", "run", "single_shot", "standard_icon",
            "wait_for_input"]  # fmt: skip
 
@@ -58,6 +59,28 @@ def process_events() -> bool:
         return False
     running.processEvents()
     return True
+
+
+@contextmanager
+def busy() -> Iterator[None]:
+    """The watch cursor around a gesture that reads the tree: a fit, a plot, a file opening.
+
+    A click on a large tree takes long enough that a window which kept its arrow cursor would
+    look dead, and a second click would arrive before the first had answered. Qt's override
+    cursor is a stack, so a gesture inside a gesture puts the arrow back one level at a time
+    and never leaves the whole application pointing at a watch.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    running = widgets.QApplication.instance() if widgets is not None else None
+    if running is None:
+        yield
+        return
+    core = sys.modules["PySide6.QtCore"]
+    running.setOverrideCursor(core.Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        running.restoreOverrideCursor()
 
 
 def run() -> int:

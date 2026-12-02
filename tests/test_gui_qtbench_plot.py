@@ -456,3 +456,22 @@ def test_the_plot_paints_itself_when_it_is_grabbed() -> None:
     made = widget()
     grabbed = made.grab().toImage()
     assert pixel(grabbed, 2, 2) == made.palette().color(QPalette.ColorRole.Base).name()
+
+
+def test_a_uniform_heat_map_has_no_lighter_seam_between_its_cells() -> None:
+    """Every pixel inside the frame is as dark as the cell colour: a cell drawn twice along a
+    shared edge used to leave a half-covered seam, which reads as structure in data that has
+    none. The plot is otherwise antialiased, so this is a claim about the cells alone."""
+    from xrdroot.gui.qtbench.plot import SEQUENTIAL
+
+    values = np.full((4, 3), 7.0)  # one value everywhere, so one colour everywhere
+    plot = PlotData(cells=Cells(x_edges=np.arange(5, dtype=float),
+                                y_edges=np.arange(4, dtype=float), values=values))  # fmt: skip
+    made = widget(plot)
+    image = made.render_image(*SIZE)
+    box = frame_box(plot, *SIZE)
+    cell = QColor(SEQUENTIAL[0])  # a flat map sits at the bottom of the colour scale
+    for x in range(int(box.left) + 1, int(box.right)):
+        for y in range(int(box.top) + 1, int(box.bottom)):
+            drawn = image.pixelColor(x, y)
+            assert drawn.lightness() <= cell.lightness(), f"a seam at {x},{y}"

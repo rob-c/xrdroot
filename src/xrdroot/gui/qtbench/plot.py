@@ -444,22 +444,36 @@ def _cells_ends(cells: Cells) -> tuple[float, float]:
 
 
 def _paint_cells(painter: Painter, cells: Cells, xs: axes.Scale, ys: axes.Scale) -> None:
-    """A two-dimensional histogram as coloured squares, each in the bin it belongs to."""
+    """A two-dimensional histogram as coloured squares, each in the bin it belongs to.
+
+    The cells are painted without antialiasing and snapped to whole pixels, so that two
+    neighbours share one edge: a half-covered edge pixel drawn twice is a seam of a lighter
+    colour between every cell, which reads as structure in data that has none.
+    """
+    qt = _qt()
     low, high = _cells_ends(cells)
+    painter.save()
+    painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, False)
     for column in range(len(cells.x_edges) - 1):
         for row in range(len(cells.y_edges) - 1):
             _paint_cell(painter, cells, (column, row), xs, ys, low, (high - low or 1.0))
+    painter.restore()
 
 
 def _paint_cell(painter: Painter, cells: Cells, which: tuple[int, int], xs: axes.Scale,
                 ys: axes.Scale, low: float, span: float) -> None:  # fmt: skip
-    """One cell: the square between its four edges, coloured by where its value sits."""
+    """One cell: the square between its four edges, coloured by where its value sits.
+
+    Both edges are rounded to the pixel grid rather than the size being rounded, because the
+    rounding has to agree with the neighbouring cell's: a shared edge is then one number, so
+    there is no pixel between the two cells to be painted twice.
+    """
     qt = _qt()
     column, row = which
-    left, right = xs.to_pixel(float(cells.x_edges[column])), xs.to_pixel(
-        float(cells.x_edges[column + 1]))  # fmt: skip
-    bottom, top = ys.to_pixel(float(cells.y_edges[row])), ys.to_pixel(
-        float(cells.y_edges[row + 1]))  # fmt: skip
+    left, right = (round(xs.to_pixel(float(cells.x_edges[column]))),
+                   round(xs.to_pixel(float(cells.x_edges[column + 1]))))  # fmt: skip
+    bottom, top = (round(ys.to_pixel(float(cells.y_edges[row]))),
+                   round(ys.to_pixel(float(cells.y_edges[row + 1]))))  # fmt: skip
     value = float(cells.values[column, row])
     painter.fillRect(qt.core.QRectF(left, top, right - left, bottom - top),
                      _sequential((value - low) / span))  # fmt: skip

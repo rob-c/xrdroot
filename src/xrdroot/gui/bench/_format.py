@@ -24,6 +24,18 @@ NAMED = ("mean", "sigma", "yield")
 #: A name a cut compares without parentheses round it: a branch, or a split object's member.
 _PLAIN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
 
+#: The first parameter a numbered sum leaves to its second term: ``gaus(0)+expo(3)`` gives the
+#: Gaussian p0..p2 and the background p3 onwards, which is why the table reads the background's
+#: own numbering (“background p0”) rather than the model's offset one (“p3”).
+BACKGROUND_FIRST = 3
+
+#: What the second term of a numbered sum is called in the table: a reader of
+#: ``gaus(0)+expo(3)`` is reading a peak on a background, and the background is the word for it.
+BACKGROUND = "background"
+
+#: One of a numbered model's parameters, as the fit result names it.
+_PARAMETER = re.compile(r"p([0-9]+)")
+
 #: A number as this module prints one back into a cut: what ``repr`` gives a double.
 _NUMBER = r"[-+]?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?"
 
@@ -108,6 +120,26 @@ def summary_rows(summary: Mapping[str, float]) -> tuple[tuple[str, str], ...]:
     first = [(name, number(summary[name])) for name in NAMED if name in summary]
     rest = [(name, number(value)) for name, value in summary.items() if name not in NAMED]
     return tuple(first + rest)
+
+
+def fit_rows(summary: Mapping[str, float]) -> tuple[tuple[str, str], ...]:
+    """A fit's answer as a table's rows, the background's parameters numbered from nought.
+
+    The model's own numbering is what the macro spells and what an expert reads, but a newcomer
+    reading ``gaus(0)+expo(3)`` meets ``p3`` for the background's first parameter and has no way
+    to know why it starts at three. Renumbering the second term from its own nought says the same
+    thing in the words the table is already using - and the macro, where the offset matters,
+    keeps ROOT's numbering untouched.
+    """
+    return summary_rows({_own_numbering(name): value for name, value in summary.items()})
+
+
+def _own_numbering(name: str) -> str:
+    """One parameter's name as its own term numbers it: ``p3`` reads ``background p0``."""
+    found = _PARAMETER.fullmatch(str(name))
+    if found is None or int(found.group(1)) < BACKGROUND_FIRST:
+        return str(name)
+    return f"{BACKGROUND} p{int(found.group(1)) - BACKGROUND_FIRST}"
 
 
 def range_of(expression: str, text: str) -> tuple[float, float] | None:

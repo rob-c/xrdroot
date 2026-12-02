@@ -2396,6 +2396,68 @@ than one minimum and the flat default is not always the one holding the peak. Pa
 `initial=(...)` to start where you say instead, and the recorded step keeps the
 start so the exported macro fits from the same place.
 
+### Start here: the workbench
+
+If you have never used ROOT, start with the window rather than with a script. Nothing has to
+be typed before the first picture, the mouse makes the first cut, and everything you do is
+already a ROOT macro to take away.
+
+```bash
+xrdroot view                          # the window, on its welcome page
+xrdroot view data.root                # the window, on the file's only tree
+xrdroot view data.root --tree events  # one named tree; several files open at once
+xrdroot view --session study.json     # a session saved from an earlier one, reopened
+```
+
+- **Open something.** *File → Open…* takes a `.root` file, or a file dropped on the window is
+  opened the same way. With nothing of your own to hand, press *Open the demo file*: it writes a
+  small tree — a peak at 5 on a falling background, with `pt`, `eta` and `nj` beside it — beside
+  the working directory and opens it. The files opened last time are links on the welcome page
+  and entries under *File → Recent*.
+- **Click a branch.** The Files panel on the left lists what is in the file; clicking a branch
+  draws it in the middle with automatic binning. Clicking a histogram or a graph shows it as the
+  file stores it, and double-clicking a tree makes it the tree everything else reads.
+- **Drag across the plot.** A dragged range shades the plot and lights the bar under it:
+  *Cut to this range*, *Fit a peak here*, *Side bands around it*, *Zoom*, *Clear*. *Cut to this
+  range* keeps `4 <= m && m < 6.5` as a cut in the Selection panel; *Fit a peak here* fits the
+  model the Study panel's menu names over exactly that range. Escape lets the range go.
+- **Type a cut.** The Selection panel's *Try a cut* box is counted as you type — `passes 4,927
+  of 20,000 (24.6%)`, or the formula's own refusal in red — and *Keep* adds it to the flow with
+  a bar of what it kept. Untick a row and the plot and every bar below it redraw; drag a row to
+  reorder the flow; the row's menu edits, renames, removes, and shows the plot with all the
+  *other* cuts kept.
+- **Study it.** The Study panel has four tabs: *Fit* (a peak on a background, in plain words,
+  with ROOT's formula as the tooltip), *Side band* (the background read off the bins outside the
+  window), *Subtract* (another branch's side bands taken off this one) and *Compare* (every
+  numeric branch before and after the selection, most sculpted first, one click from the plot).
+- **Watch the macro write itself.** The bottom dock's *ROOT macro* tab is the session as a `.C`
+  file, rewritten after every recorded gesture; *Rows* is the entries that pass, a page at a
+  time, *Steps* is what has been recorded and can be removed, and *Messages* is every refusal
+  and every file written. Only presses record: *Plot*, *Fit*, *Side band*, *Subtract*,
+  *Save pass*. What is only looked at records nothing.
+- **Take it away.** *File → Export macro…* writes that text, and real ROOT runs it unchanged:
+
+```bash
+root -l -b -q analysis.C                            # the session's own file and tree
+root -l -b -q 'analysis.C("next.root", "events")'  # the same selection on the next sample
+```
+
+*File → Save pass…* writes the entries the selection keeps as a tree of their own, and *File →
+Save session…* writes the JSON that `xrdroot view --session` reopens. *Edit → Undo* (Ctrl+Z)
+walks back over every gesture, and the window is remembered where you left it, with the files
+you had open.
+
+The keys are the four a hand expects: Ctrl+O opens a file, Ctrl+E exports the macro, Ctrl+S
+saves the session, Ctrl+Z and Ctrl+Shift+Z undo and redo; Ctrl+L puts the keyboard in the cut
+box, Ctrl+F fits a peak, and Escape clears the selection.
+
+On a machine with no display the window cannot open, and the command says so and points at
+`--web`, which serves the same workbench as a page in a browser instead:
+
+```bash
+xrdroot view --web data.root --port 8060   # the page, at http://127.0.0.1:8060/
+```
+
 ### The workbench in a browser
 
 `xrdroot view data.root events` serves the same viewer as a page — the plot, the cut list
@@ -3728,7 +3790,7 @@ status 2.
 | `TFile::Open(url)` | `gROOT.open(url)`, which goes into the file as ROOT's does |
 | `gROOT->Get("f.root:/dir/h")`, `FindObject("h")` | `gROOT.get("f.root:/dir/h")`, `gROOT["h"]` |
 | `TBrowser`, `rootbrowse` | `new TBrowser` outside batch mode, or `xrdroot browse f.root` - [ROOT's browser window](#the-object-browser-tbrowser); in batch, ROOT's warning |
-| a tree in `TBrowser`, `TTreeViewer` | `xrdroot view f.root events` - [the workbench](#the-workbench-in-a-browser), where cuts, peaks, side bands and the export are the page |
+| a tree in `TBrowser`, `TTreeViewer` | `xrdroot view f.root --tree events` - [the workbench](#start-here-the-workbench), the window where cuts, peaks, side bands and the export are one click from a picture; `--web` serves the same thing as a [page](#the-workbench-in-a-browser) |
 | `rootls`, `rootrm`, `rootmkdir`, `rootmv`, `rootcp` | `xrdroot ls`, `rm`, `mkdir`, `mv`, `cp` - [the same tools](#command-line-file-tools) |
 | `rootprint`, `root-print` | `xrdroot print` |
 | `rootdiff`, `root-diff` | `xrdroot diff`, with `--atol`, `--rtol` and `-k` |
