@@ -25,13 +25,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from itertools import pairwise
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
 from ...tree import Basket
 from .layout import BranchInfo
-from .live import LiveBranch, LiveLeaf, LiveObject, live_column
+from .live import LiveBranch, LiveElement, LiveLeaf, LiveObject, live_column
 from .sizes import Streamed, streamed
 from .store import COUNTED, FIXED, SCALAR, Store
 
@@ -146,7 +146,9 @@ def autoflush_in_memory(
         if _countable(branch) and branch.leaves[0].counter
     }
     described = [
-        _described_object(branch, stats)
+        _described_element(branch, stats)
+        if _whole_element(branch)
+        else _described_object(branch, stats)
         if _whole_objects(branch)
         else _described(branch, tree, store, branch.leaves[0].name in counting)
         if _countable(branch)
@@ -207,8 +209,97 @@ def _whole_objects(branch: Any) -> bool:
     )
 
 
+def _whole_element(branch: Any) -> bool:
+    """Whether the branch is a class description's whole objects, as a histogram's is."""
+    return (
+        not branch.children
+        and len(branch.leaves) == 1
+        and branch.leaves[0].classname == "TLeafElement"
+    )
+
+
 def _described_object(branch: Any, stats: Any) -> tuple[Any, LiveObject] | None:
     """A branch of whole objects as the fill session holds it, from what it wrote.
+
+    The tree as written to memory holds the branch's baskets in ROOT's own
+    layout - this writer makes the same boundaries ROOT's fill would - so the
+    record it read back says what flushing cost and what the last basket, still
+    open in the session, holds: everything but its object and key are the live
+    totals, and its entries' offsets are the open basket's own.
+    """
+    held = _open_basket(branch, stats)
+    if held is None:
+        return None
+    live = held.facts
+    made = branch._replace(
+        tot_bytes=live.tot_bytes,
+        zip_bytes=live.zip_bytes,
+        baskets=live.flushed,
+        streamed=0,
+    )
+    return made, LiveObject(branch.name, branch.leaves[0].title, *live)
+
+
+def _described_element(branch: Any, stats: Any) -> tuple[Any, LiveElement] | None:
+    """A branch of a class description's whole objects, as the fill holds it.
+
+    What the record read back says of the held class - the name, whose member
+    this branch is, the checksum and the class's version - is beside the same
+    live totals every branch of whole objects carries; the leaf's type and
+    identity are the ones ROOT's own whole-object leaf carries, from the probe
+    of its live record (``probes-i22/t201asv.root``).
+    """
+    held = _open_basket(branch, stats)
+    if held is None:
+        return None
+    _parent, clones, checksum, cversion, fid, btype, stype, maximum = held.record.element
+    live = held.facts
+    made = branch._replace(
+        tot_bytes=live.tot_bytes,
+        zip_bytes=live.zip_bytes,
+        baskets=live.flushed,
+        streamed=0,
+    )
+    return made, LiveElement(
+        branch.name,
+        branch.leaves[0].typename,
+        *live,
+        clones=clones,
+        checksum=checksum,
+        cversion=cversion,
+        fid=fid,
+        btype=btype,
+        stype=stype,
+        maximum=maximum,
+    )
+
+
+class LiveFacts(NamedTuple):
+    """What every branch of whole objects shares mid-fill, from its last write."""
+
+    entries: int
+    tot_bytes: int
+    zip_bytes: int
+    flushed: int
+    starts: tuple[int, ...]
+    sizes: tuple[int, ...]
+    open_entries: int
+    open_bytes: int
+    offsets: tuple[int, ...]
+    compress: int
+    basket_size: int
+    entry_offset_len: int
+
+
+class OpenBasket(NamedTuple):
+    """The record a branch last wrote to memory, and the live facts it gives."""
+
+    record: Any
+    facts: LiveFacts
+
+
+def _open_basket(branch: Any, stats: Any) -> OpenBasket | None:
+    """The live facts of a branch of whole objects: what flushing cost, what the open basket holds.
 
     The tree as written to memory holds the branch's baskets in ROOT's own
     layout - this writer makes the same boundaries ROOT's fill would - so the
@@ -231,29 +322,23 @@ def _described_object(branch: Any, stats: Any) -> tuple[Any, LiveObject] | None:
     if last is None:
         return None
     flushed = len(record.basket_seek) - 1
-    live = LiveObject(
-        branch.name,
-        branch.leaves[0].title,
-        record.entries,
-        record.tot_bytes - (last[0] + last[1]),
-        record.zip_bytes - record.basket_bytes[-1],
-        flushed,
-        tuple(record.basket_entry[: flushed + 1]),
-        tuple(record.basket_bytes[:flushed]),
-        basket.nevbuf,
-        basket.last - basket.keylen,
-        tuple(basket.offsets[: basket.nevbuf]),
-        record.compress,
-        record.basket_size,
-        _offset_len(record.basket_entry, flushed),
+    return OpenBasket(
+        record,
+        LiveFacts(
+            record.entries,
+            record.tot_bytes - (last[0] + last[1]),
+            record.zip_bytes - record.basket_bytes[-1],
+            flushed,
+            tuple(record.basket_entry[: flushed + 1]),
+            tuple(record.basket_bytes[:flushed]),
+            basket.nevbuf,
+            basket.last - basket.keylen,
+            tuple(basket.offsets[: basket.nevbuf]),
+            record.compress,
+            record.basket_size,
+            _offset_len(record.basket_entry, flushed),
+        ),
     )
-    made = branch._replace(
-        tot_bytes=live.tot_bytes,
-        zip_bytes=live.zip_bytes,
-        baskets=flushed,
-        streamed=0,
-    )
-    return made, live
 
 
 def _offset_len(entries: Sequence[int], flushed: int) -> int:

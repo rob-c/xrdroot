@@ -22,6 +22,7 @@ import struct
 from collections.abc import Callable, Sequence
 from typing import NamedTuple
 
+from ...wbranch import OBJECT_BITS, WHOLE_BITS
 from ...wmeasure import MAP_OFFSET, Measuring, version
 from ...writer import BITS
 from ...wtree import (
@@ -65,6 +66,9 @@ INNER_KEYLEN = 29
 def _inner_keylen(name: str, tree: str, objects: bool) -> int:
     """The length a basket's header-only key copy claims for itself."""
     return 63 + len(name) + len(tree) if objects else INNER_KEYLEN
+
+#: The record versions ROOT 6.40 streams a ``TBranchElement`` and its leaf at.
+ELEMENT_VERSION, LEAF_ELEMENT_VERSION = 10, 1
 
 #: The record versions ROOT 6.40 streams a basket and a leaf's two records at.
 BASKET_RECORD_VERSION, LEAF_VERSION, SUBLEAF_VERSION = 3, 2, 1
@@ -152,6 +156,49 @@ class LiveObject(NamedTuple):
     entry_offset_len: int = OFFSET_LEN
 
 
+class LiveElement(NamedTuple):
+    """A branch of whole objects a class description streams, mid-fill.
+
+    A ``TBranchElement`` of no member at all - ``fID`` -1 - is the same plain
+    branch's record with the held class's description after the file name: the
+    class's name, whose member this is, the checksum and the class's version,
+    then the member's identity and how it streams.  Its leaf is a
+    ``TLeafElement``, which carries the same identity of its own.
+    """
+
+    name: str
+    #: The class the branch holds, whose description follows the record.
+    classname: str
+    entries: int
+    tot_bytes: int
+    zip_bytes: int
+    #: How many baskets were flushed to the file while filling.
+    flushed: int
+    starts: tuple[int, ...]
+    sizes: tuple[int, ...]
+    open_entries: int
+    open_bytes: int
+    offsets: tuple[int, ...]
+    compress: int = 101
+    basket_size: int = 32000
+    entry_offset_len: int = OFFSET_LEN
+    parent: str = ""
+    clones: str = ""
+    checksum: int = 0
+    #: The version of the class the record names, as the description gives it.
+    cversion: int = 0
+    #: Which member this branch is (-1 for none) and how it streams: ROOT's fID,
+    #: fType, fStreamerType and fMaximum.
+    fid: int = -1
+    btype: int = 0
+    stype: int = -1
+    maximum: int = 0
+    #: The leaf's own type and identity: the element's, again.
+    lentype: int = 0
+    leaffid: int = -1
+    leafftype: int = -1
+
+
 def _basket_key(buf: Measuring, keylen: int, objlen: int, name: str, tree: str) -> None:
     """A basket's key in memory: the file key's shape, every place-holding field zero.
 
@@ -235,7 +282,7 @@ def _leaf_limits(buf: Measuring, leaf: LiveLeaf) -> None:
         buf.i32(leaf.maximum)
 
 
-def _object_leaf(buf: Measuring, held: LiveObject) -> int:
+def _object_leaf(buf: Measuring, held: LiveObject | LiveElement) -> int:
     """The branch's one ``TLeafObject``, titled by the class the branch holds.
 
     Its record carries no limits - it holds objects, not numbers - and the one
@@ -331,17 +378,20 @@ def _leaves_list(
 def _branch_body(
     buf: Measuring,
     held: _HeldBasket,
-    fields: LiveBranch | LiveObject,
+    fields: LiveBranch | LiveObject | LiveElement,
     leaves: Callable[[], int],
     tree: str,
+    bits: int = BITS | BRANCH_BITS,
 ) -> int:
     """The shared middle of a branch's live record, from its name to its file name.
 
-    ``leaves`` writes the branch's list of leaves; the two kinds of branch differ
-    only in what that holds, and in what follows the body.
+    ``leaves`` writes the branch's list of leaves; the kinds of branch differ
+    only in what that holds, in the bits their name carries, and in what follows
+    the body.  A plain branch's live name carries the heap's two bits beside
+    ROOT's own; the two kinds of objects' carry the kind's bits alone.
     """
-    title = fields.name if isinstance(fields, LiveObject) else fields.title
-    buf.named(fields.name, title, BITS | BRANCH_BITS)
+    title = fields.name if isinstance(fields, LiveObject | LiveElement) else fields.title
+    buf.named(fields.name, title, bits)
     fill = buf.start(ATTRIBUTE_VERSION)
     buf.i16(0)
     buf.i16(FILL_STYLE)
@@ -415,8 +465,8 @@ def _live_branch(
     return leaves_at
 
 
-def _object_record(buf: Measuring, held: LiveObject, tree: str) -> int:
-    """The plain branch's record inside a ``TBranchObject``, which is all its size is.
+def _object_record(buf: Measuring, held: LiveObject | LiveElement, tree: str) -> int:
+    """The plain branch's record inside an objects' wrapper, which is all its size is.
 
     ``TBranch::GetTotalSize`` streams a branch as a plain ``TBranch`` however it
     was made - the wrapper and the class it holds are left out - so the column
@@ -435,8 +485,13 @@ def _object_record(buf: Measuring, held: LiveObject, tree: str) -> int:
         b"\x00" * held.open_bytes,
         _inner_keylen(held.name, tree, True),
     )
+    def write_leaves() -> int:
+        if isinstance(held, LiveElement):
+            return _element_leaves(buf, held)
+        return _object_leaves(buf, held)
+
     place = _branch_body(
-        buf, basket, held, lambda: _object_leaves(buf, held), tree
+        buf, basket, held, write_leaves, tree, OBJECT_BITS
     )
     buf.end(index)
     return place
@@ -458,7 +513,72 @@ def _live_object_branch(buf: Measuring, held: LiveObject, tree: str) -> int:
     return place
 
 
-def _object_leaves(buf: Measuring, held: LiveObject) -> int:
+def _live_element_branch(buf: Measuring, held: LiveElement, tree: str) -> int:
+    """A branch of a class description's whole objects: the branch, then what it says of the class.
+
+    A ``TBranchElement`` wraps the plain branch's record as a ``TBranchObject``
+    does, but what follows the file name is the description: the class's name,
+    whose member this branch is, the checksum and the class's version, then the
+    member's identity and how it streams - and its leaf carries the same
+    identity of its own.
+    """
+    at = buf.tag("TBranchElement")
+    index = buf.start(ELEMENT_VERSION)
+    basket = _HeldBasket(
+        held.name,
+        held.basket_size,
+        held.entry_offset_len,
+        True,
+        held.entry_offset_len,
+        held.open_entries,
+        held.open_bytes,
+        held.offsets,
+        b"\x00" * held.open_bytes,
+        _inner_keylen(held.name, tree, True),
+    )
+    place = _branch_body(
+        buf, basket, held, lambda: _element_leaves(buf, held), tree, WHOLE_BITS
+    )
+    _element_info(buf, held)
+    buf.end(index)
+    buf.end(at)
+    return place
+
+
+def _element_info(buf: Measuring, held: LiveElement) -> None:
+    """What a ``TBranchElement`` says beyond its branch, after the inner record."""
+    buf.string(held.classname)
+    buf.string(held.parent)
+    buf.string(held.clones)
+    buf.u32(held.checksum)
+    buf.i16(held.cversion)
+    for value in (held.fid, held.btype, held.stype, held.maximum):
+        buf.i32(value)
+
+
+def _element_leaves(buf: Measuring, held: LiveElement) -> int:
+    """The element branch's list of leaves: its one ``TLeafElement``."""
+    leaves = _objarray(buf, 1)
+    at = buf.tag("TLeafElement")
+    outer = buf.start(LEAF_ELEMENT_VERSION)
+    inner = buf.start(LEAF_VERSION)
+    buf.named(held.name, held.name)
+    buf.i32(1)
+    buf.i32(held.lentype)
+    buf.i32(0)
+    buf.u8(0)
+    buf.u8(0)
+    buf.u32(0)
+    buf.end(inner)
+    buf.i32(held.leaffid)
+    buf.i32(held.leafftype)
+    buf.end(outer)
+    buf.end(at)
+    buf.end(leaves)
+    return at
+
+
+def _object_leaves(buf: Measuring, held: LiveObject | LiveElement) -> int:
     """The object branch's list of leaves: its one ``TLeafObject``."""
     leaves = _objarray(buf, 1)
     at = _object_leaf(buf, held)
@@ -466,7 +586,7 @@ def _object_leaves(buf: Measuring, held: LiveObject) -> int:
     return at
 
 
-Held = LiveBranch | LiveObject
+Held = LiveBranch | LiveObject | LiveElement
 
 
 def live_column(branch: Held, tree: str, counters: dict[str, LiveLeaf] | None = None) -> int:
@@ -478,7 +598,7 @@ def live_column(branch: Held, tree: str, counters: dict[str, LiveLeaf] | None = 
     a counter leaf's name to the leaf itself, which lives in another branch.
     """
     buf = Measuring(held=True)
-    if isinstance(branch, LiveObject):
+    if isinstance(branch, (LiveObject, LiveElement)):
         at = buf.tag("TBranch")
         _object_record(buf, branch, tree)
         buf.end(at)
@@ -523,6 +643,10 @@ def _record_bytes(
     buf.features()
     tops = _objarray(buf, len(branches), BITS | OWNER_BIT)
     for branch in branches:
+        if isinstance(branch, LiveElement):
+            place = _live_element_branch(buf, branch, tree)
+            places[branch.name] = buf.origin + place + MAP_OFFSET
+            continue
         if isinstance(branch, LiveObject):
             place = _live_object_branch(buf, branch, tree)
             places[branch.name] = buf.origin + place + MAP_OFFSET
@@ -533,7 +657,7 @@ def _record_bytes(
     buf.end(tops)
     leaves = _objarray(buf, len(branches))
     for branch in branches:
-        name = branch.name if isinstance(branch, LiveObject) else branch.leaf.name
+        name = branch.name if isinstance(branch, LiveObject | LiveElement) else branch.leaf.name
         buf.u32(places.get(name, 0))
     buf.end(leaves)
     buf.u32(0)
