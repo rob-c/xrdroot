@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 from xrdroot.file import open_root
+from xrdroot.pycint.runtime import Cell
 
 DATA = pathlib.Path(__file__).parent / "data"
 FILE = "map-branches-6.40.root"
@@ -220,3 +221,121 @@ def test_a_map_of_histograms_is_refused_in_words(tmp_path):
         tree = ROOT.TTree("t", "histograms")
         with pytest.raises(TypeError, match="a value of map<int,TH1F> is 'TH1F'"):
             tree.Branch("h", ROOT.std.map("int", "TH1F")(), 16000, 99)
+
+
+def test_a_map_whose_key_is_a_root_typedef_class_writes_and_reads_back(tmp_path):
+    """``map<Long64_t,double>``: the key arrives as the class a typedef stands for, and
+    both shapes answer - the split with the class's own streamer type, and the whole
+    branch read back into the very map the address holds."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "longmap.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "long map")
+        m = class_for("map<Long64_t,double>")({7: 7.5, 9: 9.5})
+        tree.Branch("mq_split", m, 16000, 99)
+        tree.Branch("mq", m, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with open_root(str(path)) as root:
+        written = root["t"]
+        assert written.branches["mq_split.first"].record.element[4:7] == (0, 41, 16)
+        assert written.branches["mq_split.first"].record.leaves[0].ltype == 16
+        assert written["mq"].array(0, 1) == [{7: 7.5, 9: 9.5}]
+
+    with ROOT.TFile.Open(str(path)) as held:
+        tree = held.Get("t")
+        back = Cell(class_for("map<Long64_t,double>")())
+        tree.SetBranchAddress("mq", back)
+        tree.GetEntry(0)
+        assert back.value.size() == 2
+        assert back.value.at(7) == 7.5
+
+
+def test_a_readers_value_of_the_oracles_own_split_shapes_is_the_container(tmp_path):
+    """The fixture's split branches - which the oracle wrote, whose ``vector<pair>`` it
+    split and this kit writes whole - hand the declared container back: the pair's rows
+    zipped into pairs, the complex's into the complexes they are the parts of."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    with ROOT.TFile.Open(str(DATA / FILE)) as held:
+        held.Get("t")  # the tree is there to read; the reader takes it by name
+        reader = ROOT.TTreeReader("t", held)
+        pairs = ROOT.TTreeReaderValue[
+            class_for("vector<pair<int,double> >")
+        ](reader, "vp_split")
+        complexes = ROOT.TTreeReaderValue[
+            class_for("forward_list<complex<double> >")
+        ](reader, "fld_split")
+        assert reader.Next()
+        assert pairs.__deref__() == class_for("vector<pair<int,double> >")(
+            [(10, 1.5), (20, 3.0)]
+        )
+        answer = complexes.__deref__()
+        assert [complex(one) for one in answer] == [1 + 2j, 3 + 4j]
+
+
+def test_a_readers_value_of_a_whole_container_of_pairs_is_the_container(tmp_path):
+    """A whole branch reads as the list of its rows, and the reader hands the container."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "wholepairs.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "whole pairs")
+        vp = class_for("vector<pair<int,double> >")([(10, 1.5), (20, 3.0)])
+        tree.Branch("vp", vp, 32000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as held:
+        reader = ROOT.TTreeReader("t", held)
+        value = ROOT.TTreeReaderValue[class_for("vector<pair<int,double> >")](reader, "vp")
+        assert reader.Next()
+        assert value.__deref__() == class_for("vector<pair<int,double> >")([(10, 1.5), (20, 3.0)])
+
+
+def test_a_readers_value_of_a_number_branch_stays_the_number(tmp_path):
+    """A reader declared for a container over a branch of numbers reads the number it
+    holds, the container it named being no branch's class."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "number.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "numbers")
+        number = Cell(0.0)
+        tree.Branch("x", number, "x/D")
+        number.value = 4.5
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as held:
+        reader = ROOT.TTreeReader("t", held)
+        value = ROOT.TTreeReaderValue[class_for("vector<int> >")](reader, "x")
+        assert reader.Next()
+        assert value.__deref__() == 4.5
+
+
+def test_the_element_class_of_a_code_no_streamer_type_names_is_refused():
+    """The members a column is given are the codes of numbers, and one no streamer type
+    spells is no member a class can be made of."""
+    import pytest as raises
+
+    from xrdroot.wbranch import element_of
+
+    with raises.raises(KeyError):
+        element_of((("first", "z"), ("second", "d")))
+
+
+def test_a_pairs_spec_with_no_container_of_its_own_spells_the_vector():
+    """A ``Pairs`` spec built without the container's own spelling - the low-level tree
+    writer's route - names the branch as the ``std::vector<std::pair<A,B>>`` its members
+    spell."""
+    from xrdroot.wbranch import Pairs
+
+    branch = Pairs((("first", "i"), ("second", "d"))).build("pairs", 32000)
+    assert branch.info.classname == "vector<pair<int,double> >"

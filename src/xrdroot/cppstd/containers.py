@@ -283,6 +283,18 @@ def class_for(typename: str) -> type | None:
     return found if isinstance(found, type) else None
 
 
+def is_container_class(typename: str) -> bool:
+    """Does ``typename`` name one of the standard containers - not a class merely standing
+    beside them among the stand-ins?
+
+    A branch of a container is read into the container's own address, and a ROOT class that
+    happens to be registered among the stand-ins - ``TLorentzVector`` - is still an
+    object, read whole.
+    """
+    found = class_for(typename)
+    return found is not None and issubclass(found, _Container)
+
+
 def element_type(given: Any) -> Any:
     """What an element type is: a NumPy dtype for a number, or a class for anything else.
 

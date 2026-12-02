@@ -203,11 +203,10 @@ def _membered(obj: Any) -> Members | None:
         element = getattr(type(obj), "element", None)
         if element is None or not str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
             return None
-        part = getattr(element, "part", None)
-        if part is None:
-            return None
+        # ``complex_type`` sets ``part`` on every class it makes, so the two members are
+        # the width it names.
         names = ("_real", "_imag")
-        kinds = (part, part)
+        kinds = (element.part, element.part)
     try:
         members = tuple((name, _kind_code(kind)) for name, kind in zip(names, kinds, strict=True))
     except (KeyError, TypeError):

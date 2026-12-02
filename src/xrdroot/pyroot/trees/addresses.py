@@ -389,9 +389,14 @@ def _memory(given: Any, what: str) -> Address | None:
 
 
 def _held(given: Any) -> Address | None:
-    """What a cell holds: a vector it points at, or the value it is - if it is a cell."""
-    if _is_vector(getattr(given, "value", None)):
-        return Vector(given.value)  # &pointer to a vector: the vector it points at
+    """What a cell holds: a container it points at, or the value it is - if it is a cell."""
+    held = getattr(given, "value", None)
+    if _is_vector(held):
+        return Vector(held)  # &pointer to a vector: the vector it points at
+    if _is_map(held):
+        return Map(held)  # &map: the map it points at, read into item by item
+    if _is_set(held):
+        return Collection(held)  # &set: the set it points at
     return Value(given) if hasattr(given, "value") else None
 
 

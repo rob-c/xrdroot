@@ -76,17 +76,21 @@ def _mapped_of(found: Any, value: Mapping[str, Any]) -> Any:
     if not rows_of or not all(isinstance(one, np.ndarray) for one in rows_of):
         return found(value.items())
     names = _row_names(found)
-    if (names is None or list(value) != list(names)
-            or len({len(one) for one in rows_of}) != 1):
+    if names is None or list(value) != list(names):
         return None
-    # A split branch: each member's rows, in the order the branch's children were.
+    return _zipped_rows(found, names, rows_of)
+
+
+def _zipped_rows(found: Any, names: tuple[str, str], rows_of: list[Any]) -> Any:
+    """The items of a split container, zipped back from its members' rows - which the rows
+    only are when every member's is as long as the others'."""
+    if len({len(one) for one in rows_of}) != 1:
+        return None
     element = getattr(found, "element", None)
     if str(names[0]).startswith("_"):
         assert element is not None, found  # the complex its rows are the parts of
-        rows = [element(*one) for one in zip(*rows_of, strict=True)]
-    else:
-        rows = list(zip(*rows_of, strict=True))
-    return found(rows)
+        return found([element(*one) for one in zip(*rows_of, strict=True)])
+    return found(list(zip(*rows_of, strict=True)))
 
 
 def _row_names(found: Any) -> tuple[str, str] | None:
