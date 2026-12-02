@@ -2319,3 +2319,8 @@ def is_vector(value: Any) -> bool:
 def is_set(value: Any) -> bool:
     """Is this one of the ``std::set`` classes here?"""
     return isinstance(value, _Set)
+
+
+def is_map(value: Any) -> bool:
+    """Is this one of the ``std::map`` classes here - ordered, hashed or multi?"""
+    return isinstance(value, (_Map, _MultiMap))

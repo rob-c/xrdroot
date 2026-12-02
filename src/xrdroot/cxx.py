@@ -121,6 +121,18 @@ class Pair:
         return f"<Pair of {self.first!r} and {self.second!r}>"
 
 
+class Complex(Pair):
+    """``std::complex<T>``: the pair of numbers one width its record holds, which a
+    container of them writes member-wise as it writes a pair's two members - all the
+    real parts, then all the imaginary ones - and which comes back as the complex it is
+    rather than as the tuple, because that is what the container holds."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return f"<Complex of {self.first!r}>"
+
+
 _BY_NAME = {
     alias: (typename, code, size) for typename, code, size, aliases in _PRIMS for alias in aliases
 }
@@ -172,7 +184,13 @@ def _template(text: str) -> object | None:
         # so the width in the name is not needed to read one.
         return Seq(Prim(*_BY_NAME["bool"]))
     made = _OF_PAIRS.get(head)
-    return made(inside) if made is not None else None
+    if made is not None:
+        return made(inside)
+    if head == "complex":
+        found = _BY_NAME.get(inside.strip())
+        if found is not None and found[0] in ("float32", "float64"):
+            return Complex(Prim(*found), Prim(*found))
+    return None
 
 
 def _multimap(inside: str) -> Seq | None:
@@ -236,6 +254,8 @@ def py_name(node: object) -> str:
         return "str"
     if isinstance(node, Seq):
         return f"list[{py_name(node.item)}]"
+    if isinstance(node, Complex):
+        return "complex"
     if isinstance(node, Pair):
         return f"tuple[{py_name(node.first)}, {py_name(node.second)}]"
     assert isinstance(node, Mapping)

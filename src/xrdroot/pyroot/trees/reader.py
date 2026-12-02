@@ -41,6 +41,36 @@ def _unqualified(leaf: Any) -> str:
     return str(leaf.column).rsplit(".", 1)[-1]
 
 
+def _container_of(spelled: Any, value: Any) -> Any:
+    """The standard container ``spelled`` names - a class this kit makes, or a C++ name -
+    made to hold the value a branch read, or ``None`` when the name is no container.
+
+    A branch of a container reads back as the plainest thing that holds its items: a
+    ``dict`` for a map written whole, a ``list`` of its rows for a container of pairs,
+    a ``dict`` of each member's rows for one written split. What a ``TTreeReaderValue``
+    was declared to hold is the container itself, so the rows are zipped back into the
+    items they were - the very container a macro's is, which is what a comparison
+    against the one in memory compares.
+    """
+    from ...cppstd.containers import class_for
+
+    name = spelled if isinstance(spelled, str) else str(getattr(spelled, "__cpp_name__", ""))
+    found = class_for(name) if name else None
+    if found is None or not isinstance(value, (Mapping, list)):
+        return None
+    if isinstance(value, list):
+        return found(value)
+    if value and all(isinstance(one, np.ndarray) for one in value.values()):
+        # A split branch: each member's rows, in the order the branch's children were.
+        element = getattr(found, "element", None)
+        if str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
+            rows = [element(*one) for one in zip(*value.values(), strict=True)]
+        else:
+            rows = list(zip(*value.values(), strict=True))
+        return found(rows)
+    return found(value.items())
+
+
 def _ambiguous(name: str) -> None:
     """ROOT's ``AddReader`` warning: one name, several branches, and the first one read."""
     print(f"Warning in <AddReader>: Ignored branch {name} because a branch with the same name "
@@ -198,13 +228,15 @@ class _Read:
         the ``ArrayHolder`` itself, so that ``r->ToString()`` runs the class's own method -
         and otherwise, or when the class was never declared here, what it gave before."""
         value = python_value(self._value(), self._leaf)
-        if self._branch is None or not isinstance(value, Mapping):
+        if self._branch is None:
             return value
-        made = self._made(value)
-        return value if made is None else made
+        if isinstance(value, (Mapping, list)):
+            made = self._made(value)
+            return value if made is None else made
+        return value
 
-    def _made(self, value: Mapping[str, Any]) -> Any:
-        """The object a branch's value is handed over as, or ``None`` for a mapping.
+    def _made(self, value: Any) -> Any:
+        """The object a branch's value is handed over as, or ``None`` for the value itself.
 
         The class is the one the reader was declared for, which is what ROOT types its
         reader from: a branch split out of a class carries the class it was split from -
@@ -215,7 +247,11 @@ class _Read:
         """
         spelled = self._type if isinstance(self._type, str) else ""
         made = made_from(spelled, value) if spelled else None
-        return made if made is not None else made_from(self._branch.classname, value)
+        if made is None:
+            made = made_from(self._branch.classname, value)
+        if made is None:
+            made = _container_of(self._type, value) or _container_of(self._branch.classname, value)
+        return made
 
     def _buffer(self) -> ReaderBuffer | None:
         tree = self._reader._tree

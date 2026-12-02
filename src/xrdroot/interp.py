@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from .buffer import Buffer, as_datetime, gather, numbers
-from .cxx import SEQUENCES, Mapping, Pair, Prim, Seq, Str, parse, py_name
+from .cxx import SEQUENCES, Complex, Mapping, Pair, Prim, Seq, Str, parse, py_name
 from .errors import FormatError, UnsupportedFeatureError
 from .plugins import lookup, lookup_loaded
 from .rootarrays import ARRAYS as ARRAYS
@@ -391,6 +391,31 @@ def _member_string(buf: Buffer) -> str:
     return buf.string()
 
 
+#: How C++ spells each part a ``std::complex`` of numbers here can hold, by its code.
+_COMPLEX_PARTS = {"f": "float", "d": "double"}
+
+
+def _complex_of(code: str) -> Any:
+    """The class a ``std::complex`` of the numbers ``code`` spells is, kept per code.
+
+    A container of complexes comes back as the complexes it holds, not as the pairs of
+    numbers its member-wise record spells them as - which is what a comparison against
+    the container in memory compares, as a key's items already do (:func:`_key_object`).
+    """
+    from .cppstd import containers
+
+    found = _COMPLEX_CLASSES.get(code)
+    if found is None:
+        found = containers.class_for(f"complex<{_COMPLEX_PARTS[code]}>")
+        assert found is not None, code
+        _COMPLEX_CLASSES[code] = found
+    return found
+
+
+#: The class of each width of complex, kept so a column of them is made once.
+_COMPLEX_CLASSES: dict[str, Any] = {}
+
+
 def _sequence(item: Any) -> Callable[[Buffer], Any]:
     def read(buf: Buffer) -> Any:
         version, end = buf.header()
@@ -413,6 +438,9 @@ def _sequence(item: Any) -> Callable[[Buffer], Any]:
                     f"from where it said it would, so what was read out of it "
                     f"cannot be trusted"
                 )
+            if isinstance(item, Complex):
+                return [_complex_of(item.first.typecode)(one, two)
+                        for one, two in zip(firsts, seconds, strict=True)]
             return list(zip(firsts, seconds, strict=True))
         if version & MEMBER_WISE:
             raise UnsupportedFeatureError(

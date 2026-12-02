@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import array
 import ctypes
-from typing import Any
+from typing import Any, Mapping
 
 import numpy as np
 
 from ...cppstd.buffers import CharBuffer
 from ...cppstd.objects import DTYPES as CPP_DTYPES
+from ..stl import is_map as _is_map
 from ..stl import is_set as _is_set
 from ..stl import is_vector as _is_vector
 from ..stl import string
@@ -145,6 +146,38 @@ def _pair_members(value_type: str) -> tuple[tuple[str, str], ...]:
     return (("first", codes[0]), ("second", codes[1]))
 
 
+def _complex_members(kind: Any) -> tuple[tuple[str, str], ...]:
+    """The two members a ``std::complex`` of the numbers ``kind`` names holds, or none.
+
+    A container of complexes is laid out like one of pairs - every ``_real``, then every
+    ``_imag`` - because that is how ROOT's streamer for ``std::complex`` writes one, and
+    the names are the ones its streamer information carries.
+    """
+    part = getattr(kind, "part", None)
+    if part is None:
+        return ()
+    code = np.dtype(part).char
+    return (("_real", code), ("_imag", code))
+
+
+def _code_of(kind: Any, what: str) -> str:
+    """The :mod:`array` type one of a map's key or value is - a NumPy dtype, or the class a
+    ROOT typedef such as ``Long64_t`` stands for, by the streamer type that names it."""
+    if isinstance(kind, np.dtype):
+        return str(kind.char)
+    from ...wclasses import TYPES
+    from ...wpacking import BASIC
+
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    found = TYPES.get(spelled)
+    if found is None or found[0] not in BASIC:
+        raise TypeError(
+            f"{what} is {spelled or kind!r}, which is not one of the numbers a branch of a "
+            f"map holds its keys and values as"
+        )
+    return str(np.dtype(BASIC[found[0]][0]).char)
+
+
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
@@ -155,8 +188,10 @@ class Vector(Address):
         self.vector = vector
         self.dtype = vector.dtype if vector.dtype != np.dtype(object) else None
         self.text = vector.value_type == "string"
-        #: The two members of a ``vector<pair<A,B>>``, or none for a container of numbers.
-        self.members = _pair_members(vector.value_type)
+        #: The two members of a ``vector<pair<A,B>>``, or of a ``vector<complex<T>>``, or none.
+        self.members = _pair_members(vector.value_type) or _complex_members(
+            getattr(vector, "element", None)
+        )
 
     @property
     def type_name(self) -> str:
@@ -193,6 +228,44 @@ class Collection(Address):
         self.given.clear()
         for one in value:
             self.given.insert(one)
+
+
+class Map(Address):
+    """A ``std::map``, hashed or multi: its pairs read as rows, and the entry's made its.
+
+    ROOT writes a map member-wise exactly as it writes a container of pairs - every key,
+    then every value - so a branch of one is the same run of rows, its leaf typed with the
+    map's own class name. The pairs are read as the pair objects the container iterates,
+    which is what a comparison against the map in memory compares.
+    """
+
+    room = None
+    sized = True
+
+    def __init__(self, given: Any) -> None:
+        self.map = given
+        key, value = given.kinds
+        self.dtype = None
+        self.text = False
+        #: The key and the value, as the members of the pair each item is.
+        self.members = (
+            ("first", _code_of(key, f"a key of {given.__cpp_name__}")),
+            ("second", _code_of(value, f"a value of {given.__cpp_name__}")),
+        )
+
+    @property
+    def type_name(self) -> str:
+        """What ``TLeafElement::GetTypeName`` says: the map's own class, spelled as C++ does."""
+        return str(self.map.__cpp_name__)
+
+    def get(self, count: int | None = None) -> Any:
+        return list(self.map)
+
+    def put(self, value: Any) -> None:
+        self.map.clear()
+        pairs = value.items() if isinstance(value, Mapping) else value
+        for one in pairs:
+            self.map.insert(one)
 
 
 class Text(Address):
@@ -286,6 +359,8 @@ def address_of(given: Any, what: str = "the branch") -> Address:
         return made
     if _is_vector(given):
         return Vector(given)
+    if _is_map(given):
+        return Map(given)
     if _is_set(given):
         return Collection(given)
     if isinstance(given, (string, bytearray)):

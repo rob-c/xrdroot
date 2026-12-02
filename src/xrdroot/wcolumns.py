@@ -31,7 +31,7 @@ __all__ = [
 #: The bits ROOT sets in a byte count to say that is what it is.
 BYTE_COUNT = 0x40000000
 #: A container of pairs: byte count, version, whether the pair has a version of its own, length.
-HEAD_BYTES = 12
+HEAD_BYTES = 16
 #: The version a ``std::vector`` writes in front of its values: ``TStreamerInfo``'s own
 #: version, which every ROOT reads past, and which is 10 in the ROOT 6.40 this writer's
 #: baskets are measured against - so they compress to the bytes ROOT's do.
@@ -206,19 +206,26 @@ class VectorColumn(StreamedColumn):
 
 
 class PairsColumn(StreamedColumn):
-    """A ``std::vector`` of ``std::pair`` per entry, written member-wise as ROOT collects one.
+    """A container of pairs per entry, written member-wise as ROOT collects one.
 
-    ``TStreamerSTL`` writes the container's byte count, its version and its length, and then
-    **one member of every element at a time** - all the ``first``s, then all the ``second``s -
-    which is the same order ``writer._pairs`` gives a vector of pairs inside an object.
+    ``TStreamerSTL`` writes the container's byte count, its version and how many it holds,
+    and then **one member of every element at a time** - all the ``first``s, then all the
+    ``second``s - which is the same order ``writer._pairs`` gives a vector of pairs inside
+    an object.
+
+    ``element`` is the checksum of the class the items are of. The head carries it, as
+    ``TBufferFile::WriteVersionMemberWise`` writes a class that has no class version of its
+    own: a zero where a version would be, then the checksum - which is what the reader of a
+    map takes, where a version it could not match would leave it reading at the wrong place.
     """
 
-    __slots__ = ("members", "itemsize")
+    __slots__ = ("members", "itemsize", "element")
 
-    def __init__(self, name: str, members: Any, basket_size: int) -> None:
+    def __init__(self, name: str, members: Any, basket_size: int, element: int) -> None:
         super().__init__(name, basket_size)
         self.members = tuple(members)
         self.itemsize = sum(np.dtype(code).itemsize for _member, code in self.members)
+        self.element = int(element)
 
     def pack(self, value: Any) -> bytes:
         return self.pack_many([value])[0]
@@ -228,14 +235,16 @@ class PairsColumn(StreamedColumn):
         counts = np.asarray([len(row) for row in rows], dtype=np.int64)
         sizes = HEAD_BYTES + counts * self.itemsize
         pieces = [
-            _row_bytes(row, self.members, int(size)) for row, size in zip(rows, sizes, strict=True)
+            _row_bytes(row, self.members, self.element, int(size))
+            for row, size in zip(rows, sizes, strict=True)
         ]
         return b"".join(pieces), sizes
 
 
-def _row_bytes(row: list[Any], members: Any, size: int) -> bytes:
+def _row_bytes(row: list[Any], members: Any, element: int, size: int) -> bytes:
     """One entry: the container's head, then each member's values across every element."""
-    head = struct.pack(">IHHI", (size - 4) | BYTE_COUNT, VECTOR_VERSION | MEMBER_WISE, 1, len(row))
+    head = struct.pack(">IHHII", (size - 4) | BYTE_COUNT, VECTOR_VERSION | MEMBER_WISE, 0,
+                       element, len(row))
     body = b"".join(
         np.asarray([getattr(one, member) for one in row], dtype=code)
         .astype(np.dtype(code).newbyteorder(">"))

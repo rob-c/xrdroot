@@ -191,7 +191,8 @@ class Slot:
         if self.kind == ROWS:
             from ...wbranch import Pairs
 
-            return Pairs(self.members, split=self.split, basket_size=self.basket_size)
+            return Pairs(self.members, classname=self.typename, split=self.split,
+                         basket_size=self.basket_size)
         if self.kind == VECTOR:
             return Vector(self.code, split=self.split, basket_size=self.basket_size)
         if self.kind == COUNTED:

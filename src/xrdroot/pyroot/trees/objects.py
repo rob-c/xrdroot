@@ -32,6 +32,7 @@ from ...errors import UnsupportedFeatureError
 from ...tree import Jagged
 from ...wbranch import (
     COLLECTION,
+    element_of,
     NOT_A_MEMBER,
     WHOLE,
     Branch,
@@ -47,10 +48,11 @@ from ...wbranch import (
     tref_record,
     vector_of,
 )
-from ...wclasses import Layout, declared, harvested
+from ...wclasses import Layout, Member, declared, harvested
 from ...wcolumns import StreamedColumn
 from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
+from ...wpacking import BASIC
 from ...writer import WBuffer
 from .store import OBJECT
 
@@ -142,6 +144,95 @@ class Lorentzes(Kind):
         for at, key in enumerate(keys[1:]):
             columns[key] = Jagged(np.ascontiguousarray(flat[:, at]), offsets)
         return columns
+
+
+class Members(Kind):
+    """A container of pairs, or of complexes, split as ROOT splits a collection of a class.
+
+    ROOT gives such a branch the collection's own class name and a leaf counting its items,
+    then one branch per member of the pair or complex each item is - ``first`` and
+    ``second``, or ``_real`` and ``_imag`` - every leaf counted by the collection's. The
+    class the items are of is described in the file, as ROOT's own dictionary describes it,
+    because that is the streamer the member rows are read by.
+    """
+
+    def __init__(self, element: Layout, container: str, members: tuple[tuple[str, str], ...]) -> None:
+        self.element, self.container = element, container
+        self.members = tuple(members)
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return Collection(self.element, own=True, container=self.container, split=max(split, 1),
+                          basket_size=bufsize)  # fmt: skip
+
+    def entry(self, obj: Any) -> Any:
+        names = tuple(name for name, _code in self.members)
+        rows = np.asarray([[getattr(one, name) for name in names] for one in obj])
+        return rows.reshape(len(rows), len(names))
+
+    def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
+        counts = np.asarray([len(rows) for rows in entries], dtype=np.int64)
+        offsets = np.concatenate([[0], np.cumsum(counts)])
+        flat = np.concatenate(entries) if entries else np.zeros((0, len(self.members)))
+        columns: dict[str, Any] = {keys[0]: counts}
+        for at, key in enumerate(keys[1:]):
+            code = self.members[at][1]
+            columns[key] = Jagged(np.ascontiguousarray(flat[:, at]).astype(code), offsets)
+        return columns
+
+
+def _membered(obj: Any) -> Members | None:
+    """The kind of a container whose items are rows of two numbers, if this is one.
+
+    A ``std::map``'s items are pairs of its key and value; a sequence of ``std::complex``
+    holds the two numbers its streamer writes one as. Both are members a split collection
+    lays out a row per item for, which is what :class:`Members` builds; a map of anything
+    but numbers, and a container of anything but complexes, answer ``None`` - the one a
+    branch holds as the objects its values are, the other the plain column it always was.
+    A ``std::vector`` of pairs is deliberately not one: its whole-object column is what
+    this writer has written since it learned pairs, and nothing pins its branch structure
+    to ROOT's split one.
+    """
+    from ...cppstd.containers import is_map
+
+    if is_map(obj):
+        key, value = obj.kinds
+        names = ("first", "second")
+        kinds, element = (key, value), "pair"
+    else:
+        element = getattr(type(obj), "element", None)
+        if element is None or not str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
+            return None
+        part = getattr(element, "part", None)
+        if part is None:
+            return None
+        names = ("_real", "_imag")
+        kinds, element = (part, part), element
+    try:
+        members = tuple((name, _kind_code(kind)) for name, kind in zip(names, kinds, strict=True))
+    except (KeyError, TypeError):
+        return None  # a map of objects: the column its values stream is another arm's
+    return Members(element_of(members), _spaced(str(obj.__cpp_name__)), members)
+
+
+def _kind_code(kind: Any) -> str:
+    """The :mod:`array` type one member's kind is - a NumPy dtype, or a class a ROOT
+    typedef such as ``Long64_t`` stands for."""
+    from ...wbranch import _streamer_kind
+
+    if isinstance(kind, np.dtype):
+        return str(kind.char)
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    from ...wclasses import TYPES
+
+    found = TYPES.get(spelled)
+    if found is None or found[0] not in BASIC:
+        raise KeyError(spelled)  # the caller takes a map of objects back to its own arm
+    return str(np.dtype(BASIC[found[0]][0]).char)
+
+
+def _spaced(cpp_name: str) -> str:
+    """ROOT's spacing of a container's own name: a closing ``>`` spaced from one before it."""
+    return cpp_name[:-1] + " >" if cpp_name.endswith(">>") else cpp_name
 
 
 class _Whole(Kind):
@@ -478,6 +569,12 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
         return Lorentz4()
     if isinstance(obj, TClonesArray):
         return Clones() if split < 1 else SplitArray(_element(obj._class))
+    membered = _membered(obj)
+    if membered is not None:
+        # A container of pairs or of complexes splits at a level above 0 and is written
+        # whole below it, as ROOT writes it: the whole column is the leaf the address's
+        # members make, which is what ``TTree::Branch`` falls back to here.
+        return membered if split >= 1 else None
     return _held_kind(obj)
 
 

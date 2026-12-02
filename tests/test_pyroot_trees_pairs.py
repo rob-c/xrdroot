@@ -54,16 +54,23 @@ def test_a_branch_of_pairs_is_one_leaf_of_the_container(tmp_path):
 
 
 def test_a_pair_column_packs_one_entry_at_a_time():
-    """The column lays a row out on its own, which is what a ``Fill`` of one entry asks for."""
+    """The column lays a row out on its own, which is what a ``Fill`` of one entry asks for.
+
+    The head is ROOT's own, as ``TBufferFile::WriteVersionMemberWise`` writes it for a
+    content class with no class version: a zero where one would be, then the checksum of
+    the ``pair<int,double>`` the rows are - 3270786586, measured on the 6.40 oracle's own
+    file and reproduced by the kit's checksum of the pair's members.
+    """
     from xrdroot.wcolumns import PairsColumn
 
-    column = PairsColumn("pairs", (("first", "i"), ("second", "d")), 32000)
+    column = PairsColumn("pairs", (("first", "i"), ("second", "d")), 32000, 3270786586)
     packed = column.pack([Pair(7, 0.5)])
-    assert packed[:4] == bytes.fromhex("40000014")
+    assert packed[:4] == bytes.fromhex("40000018")
     assert packed[4:6] == bytes.fromhex("400a")
-    assert packed[6:8] == bytes.fromhex("0001")
-    assert packed[8:12] == bytes.fromhex("00000001")
-    assert packed[12:] == np.asarray([7], dtype=">i4").tobytes() + np.asarray(
+    assert packed[6:8] == bytes.fromhex("0000")
+    assert packed[8:12] == bytes.fromhex("c2f43e1a")
+    assert packed[12:16] == bytes.fromhex("00000001")
+    assert packed[16:] == np.asarray([7], dtype=">i4").tobytes() + np.asarray(
         [0.5], dtype=">f8"
     ).tobytes()
 
@@ -73,4 +80,4 @@ def test_a_pair_whose_member_is_not_a_number_is_no_row_a_branch_writes():
     with pytest.raises(TypeError):
         from xrdroot.wcolumns import PairsColumn
 
-        PairsColumn("pairs", (("first", "ClassA"), ("second", "i")), 32000)
+        PairsColumn("pairs", (("first", "ClassA"), ("second", "i")), 32000, 0)

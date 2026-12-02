@@ -36,6 +36,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+import numpy as np
+
 from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
 from .wclasses import OBJECT, Layout, Member, _mixed, harvested
@@ -468,16 +470,84 @@ class Vector(Spec):
 
 @dataclass(frozen=True)
 class Pairs(Spec):
-    """A ``std::vector<std::pair<A,B>>`` per entry, its rows laid out member-wise."""
+    """A container of pairs per entry, its rows laid out member-wise.
+
+    ``classname`` is the container's own C++ spelling when the address it was branched from
+    knows it - ``map<int,double>``, ``forward_list<complex<double> >`` - and empty for the
+    ``std::vector<std::pair<A,B>>`` a pair's members spell on their own.
+    """
 
     members: tuple[tuple[str, str], ...]
+    classname: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
-        column = PairsColumn(name, self.members, self._size(basket_size))
-        spelled = ",".join(_SPELLED.get(code) or CXX[code] for _member, code in self.members)
-        info = _collection_info(f"vector<pair<{spelled}> >", "", MEMBER)
+        column = PairsColumn(name, self.members, self._size(basket_size),
+                             element_of(self.members).checksum)
+        spelled = self.classname or _pairs_spelled(self.members)
+        info = _collection_info(spelled, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
+
+    def declared(self) -> tuple[Any, ...]:
+        # The class the items are of, described in the file: ROOT's reader of a container
+        # written member-wise looks the content class up by the checksum the head carries,
+        # and finds it among the file's own records - a file without it ROOT reads as a
+        # count it cannot say the length of, which is what the 6.40 oracle does with a
+        # branch of pairs it was given no description for.
+        return (element_of(self.members),)
+
+
+def element_of(members: tuple[tuple[str, str], ...]) -> Layout:
+    """The class a container of these members holds an item of - a ``std::pair`` of the two,
+    or the ``std::complex`` its ``_real`` and ``_imag`` are - as a file has to describe it.
+
+    Measured on the 6.40 oracle, this is the description ROOT's own dictionary gives both:
+    ``pair<int,double>`` v1 checksum 3270786586 and ``complex<double>`` v1 3676533153, which
+    :func:`~xrdroot.wclasses.checksum` reproduces from exactly these members - and that
+    checksum is also what the member-wise head a whole container writes in front of its
+    rows carries, as ``TBufferFile::WriteVersionMemberWise`` writes it for a class that
+    has no class version of its own.
+    """
+    from .wclasses import checksum
+
+    first, second = members[0][0], members[1][0]
+    kinds = (_streamer_kind(members[0][1]), _streamer_kind(members[1][1]))
+    if (first, second) == ("first", "second"):
+        name = f"pair<{kinds[0][1]},{kinds[1][1]}>"
+    else:
+        assert (first, second) == ("_real", "_imag"), members
+        name = f"complex<{kinds[0][1]}>"
+    rows = tuple(
+        Member(member, kind[0], kind[1], "", kind[2])
+        for member, kind in zip((first, second), kinds, strict=True)
+    )  # fmt: skip
+    made = Layout(name, 1, 0, rows)
+    return Layout(name, 1, checksum(name, made.elements()), rows)
+
+
+def _streamer_kind(code: str) -> tuple[int, str, int]:
+    """The streamer type, spelling and width of the numbers an :mod:`array` code names, from
+    the tables the writer's own elements are spelled by.
+
+    Only the key that is the streamer's own spelling is taken - ``Long64_t``, not the ``long
+    long`` that spells the same numbers - because that is the name a member's element
+    carries, and so the one in its class's checksum.
+    """
+    from .wclasses import TYPES
+
+    for spelled, found in TYPES.items():
+        if spelled != found[1]:
+            continue  # an alias of one already taken
+        if found[0] in BASIC and np.dtype(BASIC[found[0]][0]).char == code:
+            return found
+    raise KeyError(code)  # every number a member can be is in BASIC
+
+
+def _pairs_spelled(members: tuple[tuple[str, str], ...]) -> str:
+    """The ``std::vector<std::pair<A,B>>`` a container of these members is, as ROOT spells
+    it - every member's C++ type, and the closing bracket spaced as ROOT spaces it."""
+    spelled = ",".join(_SPELLED.get(code) or CXX[code] for _member, code in members)
+    return f"vector<pair<{spelled}> >"
 
 
 @dataclass(frozen=True)
@@ -662,18 +732,22 @@ def vector_of(name: str) -> str:
 
 @dataclass(frozen=True)
 class Collection(Spec):
-    """A ``std::vector`` of objects of class ``element``, split as ROOT splits a collection.
+    """A container of objects of class ``element``, split as ROOT splits a collection.
 
-    ``own`` says the class is a macro's, described as it was declared.
+    ``own`` says the class is a macro's, described as it was declared, and ``container``
+    names a container that is not the ``std::vector`` the element's class alone spells -
+    a ``map<int,double>``, whose element is the pair its items are.
     """
 
     element: Layout
     own: bool = False
+    container: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
         size, owner = self._size(basket_size), self.element
         count = ElementLeaf(f"{name}_", f"{name}_", 0, WHOLE, NOT_A_MEMBER)
-        info = _collection_info(vector_of(owner.name), owner.name, COLLECTION)
+        spelled = self.container or vector_of(owner.name)
+        info = _collection_info(spelled, owner.name, COLLECTION)
         counts = CountColumn(name, size)
         top = CollectionBranch(name, f"{name}_", self.split, counts, [count], info)
         for fid, member in enumerate(owner.members):
