@@ -177,6 +177,10 @@ with (`p.error_mode`): the error on the mean, the spread, the spread with a
 floor of `1/sqrt(12)` for identical integers, or one over the root of the
 weights. `variances()` is its square. `sum()` and `density()` refuse, since
 a sum of means is not a thing; `sums()` has what the file stored.
+`p.add(other, c)` is `TProfile::Add`: every sum `other` keeps, `c` times its
+sums of `w*y` and `|c|` times the rest, so `p.add(other)` is the two merged -
+what `hadd` and a macro doing its work by hand both rely on. Only a profile
+binned alike is added; the rest of a histogram's arithmetic is refused.
 
 ### Efficiencies
 
@@ -3199,7 +3203,9 @@ time so that the entry-by-entry loop costs a read per branch per thousand;
 `tree.px` after `GetEntry`, `for event in tree`, `TTreeReader` with
 `TTreeReaderValue["float"]` and `TTreeReaderArray["double"]`, `GetLeaf(...).GetValue()`,
 `SetBranchStatus`, `AddFriend` (read entry for entry, or by `BuildIndex`),
-`SetEntryList`, `CloneTree`, `CopyTree`, `TChain.Add` with wildcards, and
+`SetEntryList`, `CloneTree`, `CopyTree` (whose copy of a `TNtuple`, or of a
+chain of them, is a `TNtuple`), `TChain.Add` with wildcards, `TChain.Merge`
+into a file, and
 `Draw`, `Scan`, `Show` and `Print` with ROOT's arguments, return values and
 text all work the same on a tree being filled and on one read from a file.
 Fixed numeric reader leaves share writable branch storage: `value.Get()[0]`,

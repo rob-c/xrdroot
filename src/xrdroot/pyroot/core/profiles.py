@@ -20,11 +20,15 @@ from ...errors import UnsupportedFeatureError
 from ...filling import one_bin
 from ...profile import ERROR_MODES
 from .histcore import axis_specs
+from .histops import _histogram
 from .hists import TH1, TH2, TH3, _appearance, _cpp_text, _number, _save_name, _written
 from .objects import TObject
-from .wrapping import adopt, register, wrap
+from .wrapping import adopt, register, unwrap, wrap
 
 __all__ = ["TProfile", "TProfile2D", "TProfile3D"]
+
+#: What ``TProfile::Add`` says of a function, which only a histogram adds.
+NO_FUNCTION = "Function not implemented for TProfile"
 
 
 def _value_range(rest: tuple[Any, ...]) -> tuple[Any, str]:
@@ -139,11 +143,24 @@ def _fast_moments(terms: Sequence[tuple[dict[str, Any], str]], weight: float,
         home[name] = home[name] + value
 
 
+def _not_added(h1: Any, h2: Any) -> str:
+    """What ``TProfile::Add`` says of operands it will not add, or nothing for profiles."""
+    from ...profile import Profile
+
+    given = [h1] if h2 is None else [h1, h2]
+    if all(isinstance(unwrap(one), Profile) for one in given):
+        return ""
+    plain = h2 is not None or _histogram(h1)
+    return "Attempt to add a non-profile object" if plain else NO_FUNCTION
+
+
 class _Profiled:
     """What the three profiles share over their histogram's methods."""
 
     _xrd: Any
     DIM: int
+    Error: Any
+    ResetStats: Any
 
     def SavePrimitive(self, out: list[str], option: str = "") -> None:
         """``SavePrimitive``: a two- or three-dimensional profile's own text is ROOT's
@@ -176,6 +193,23 @@ class _Profiled:
 
     def ClassName(self) -> str:
         return str(self._xrd.classname)
+
+    def Add(self, h1: Any, *rest: Any) -> bool:
+        """``TProfile::Add(p1, c1)`` and ``Add(p1, p2, c1, c2)``: profiles only, as ROOT's.
+
+        A function, or anything that is not a profile, is ROOT's error and ``kFALSE``.
+        The two-profile form makes its running sums again from the bins when either
+        coefficient is below zero, which ``TProfile::Add`` does after the sums are added.
+        """
+        pair = bool(rest) and _histogram(rest[0])
+        refused = _not_added(h1, rest[0] if pair else None)
+        if refused:
+            self.Error("Add", refused)
+            return False
+        done = bool(TH1.Add(self, h1, *rest))  # type: ignore[arg-type]  # a profile is a TH1
+        if pair and min(float(c) for c in (*rest[1:3], 1.0)) < 0:
+            self.ResetStats()
+        return done
 
     def Fill(self, *args: Any) -> int:
         """``Fill(x[, y[, z]], value[, w])``: a value averaged in the bin of the coordinates."""

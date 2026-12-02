@@ -346,6 +346,49 @@ def test_reset_stats_of_a_grid_and_a_profile_takes_every_bin():
     assert p.GetEntries() == pytest.approx(72.00000000000001, rel=1e-15)
 
 
+def profiles_to_add():
+    a, b = ROOT.TProfile("a", "", 2, 0, 2), ROOT.TProfile("b", "", 2, 0, 2)
+    for x, y in ((0.5, 1.0), (1.5, 4.0), (1.5, 2.0)):
+        a.Fill(x, y)
+    b.Fill(0.5, 3.0, 2.0)
+    b.Fill(1.5, 5.0)
+    return a, b
+
+
+def test_two_profiles_add_as_root_adds_them_and_negative_coefficients_reset_the_sums():
+    """``TProfile::Add``: ROOT 6.40.04's numbers for the same fills. ``a + b`` holds the
+    means 7/3 and 11/3 from five entries; ``Add(a, b, 1, -1)`` holds -5/3 and 1/3, and
+    makes its sums again from the bins, which gives ROOT's 0.2562... entries."""
+    a, b = profiles_to_add()
+    assert a.Add(b) is True
+    expect(
+        ([a.GetBinContent(i) for i in (1, 2)], [pytest.approx(7 / 3), pytest.approx(11 / 3)]),
+        ([a.GetBinEntries(i) for i in (1, 2)], [3.0, 3.0]),
+        (a.GetEntries(), 5.0),
+    )
+    a, b = profiles_to_add()
+    difference = ROOT.TProfile("d", "", 2, 0, 2)
+    assert difference.Add(a, b, 1.0, -1.0) is True
+    expect(
+        ([difference.GetBinContent(i) for i in (1, 2)],
+         [pytest.approx(-5 / 3), pytest.approx(1 / 3)]),
+        (difference.GetEntries(), pytest.approx(0.25622775800711745, rel=1e-12)),
+    )
+    total = ROOT.TProfile("t", "", 2, 0, 2)
+    assert total.Add(a, b, 1.0, 1.0) is True
+    assert total.GetEntries() == 5.0
+
+
+def test_a_profile_adds_neither_a_histogram_nor_a_function(capsys):
+    a, _ = profiles_to_add()
+    assert a.Add(ROOT.TH1D("h", "", 2, 0, 2)) is False
+    assert a.Add(ROOT.TH1D("h1", "", 2, 0, 2), ROOT.TH1D("h2", "", 2, 0, 2)) is False
+    assert a.Add(ROOT.TF1("f", "x", 0, 2)) is False
+    err = capsys.readouterr().err
+    assert err.count("Error in <TProfile::Add>: Attempt to add a non-profile object") == 2
+    assert "Error in <TProfile::Add>: Function not implemented for TProfile" in err
+
+
 def test_a_profile_fills_a_column_at_a_time_or_an_entry_at_a_time():
     """``TProfile::Fill`` takes one entry and ``FillN`` a column of them, and the two must
     hold the same sums: a loop of ``Fill`` is how ROOT's own tests fill a profile."""
