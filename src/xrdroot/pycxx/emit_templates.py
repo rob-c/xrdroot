@@ -201,8 +201,12 @@ class TemplateEmitter(ClassEmitter):
         return found
 
     def _concrete(self, value: Any) -> bool:
-        """An argument that names no parameter of a template being written generically."""
+        """An argument that names no parameter of a template being written generically -
+        and no ``auto``, which is a parameter the run types, not a type an instance can
+        be made of: a call inside a generic lambda keeps the dispatcher."""
         if isinstance(value, CType):
+            if value.name == "auto":
+                return False
             names = {value.name, value.name.split("::")[0]}
             return not (names & self.template_names) and all(
                 self._concrete(arg) for arg in value.args

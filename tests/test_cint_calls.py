@@ -448,3 +448,31 @@ def test_a_call_one_argument_of_which_cannot_be_typed_prefers_the_ordinary_funct
     """
     assert "kind(deref(it))" in translate(source, "t.C")
     assert "kind__" not in translate(source, "t.C").split("def t")[1]
+
+
+def test_sizeof_of_a_call_inside_a_generic_lambda_is_refused_still() -> None:
+    """Only a parameter's own size is answered at run; the size of a call's result is no
+    value's, and the refusal keeps its sentence."""
+    source = (
+        "void t() { const auto f = [](auto x) { return sizeof(h(x)); };"
+        ' printf("%d\\n", (int)f(1.5)); }'
+    )
+    with pytest.raises(Refusal, match="sizeof of a type whose size"):
+        translate(source, "t.C")
+
+
+def test_a_call_inside_a_generic_lambda_keeps_the_run_s_dispatcher() -> None:
+    """An argument that is the lambda's own ``auto`` parameter has no kind the fit rules
+    can rank, so the call keeps the dispatcher: the run sees the value the call passes."""
+    source = """
+    #include <vector>
+    const char *kind(int x) { return "int"; }
+    template <class T> const char *kind(T x) { return "template"; }
+    void t() {
+        const auto tell = [](auto x) { return kind(x); };
+        printf("%s %s\\n", tell(1), tell("one"));
+    }
+    """
+    python = translate(source, "t.C")
+    assert "kind(x)" in python
+    assert "kind__" not in python.split("def t")[1]
