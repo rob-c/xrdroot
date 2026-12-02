@@ -248,6 +248,9 @@ class MnMigrad(_Configured):
         # minimum already carries the covariance and each parameter its error; a second
         # Hessian here would spend the calls a caller's ``NFcn`` counts for the same matrix.
         found = self._done(minimum)
+        # Whether the EDM is above the maximum is MIGRAD's own verdict, ten times the goal
+        # the call's tolerance set: an EDM a little over the goal is a converged minimum.
+        found.is_above_max_edm = minimum.IsAboveMaxEdm()
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
         if found.has_reached_call_limit:
             # A cap the fit ran past is a minimum Minuit does not believe: iminuit folds

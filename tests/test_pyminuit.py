@@ -416,3 +416,26 @@ def test_the_names_root_s_own_tminuit_answers_are_here() -> None:
     made.mnset()
     made.mncler()
     assert made.GetNumPars() == 0
+
+
+def _quartic(values: list[float]) -> float:
+    """A bowl whose MIGRAD, asked for a tolerance of 1, stops with an EDM of about 5e-4."""
+    return (values[0] - 1.0) ** 4 + (values[1] + 2.0) ** 2 + 0.3 * values[0] * values[1]
+
+
+def test_whether_the_edm_is_above_the_maximum_is_migrad_s_own_verdict() -> None:
+    """Minuit2 calls a minimum above the maximum EDM only past ten times the goal the call's
+    tolerance sets: roofit/rf602_chi2fit.py ends with an EDM of 7.8e-4 against a goal of 2e-3
+    and ROOT says status 0, where the goal of the default tolerance, 2e-4, said status 3."""
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.1)
+    parameters.Add("b", 0.0, 0.1)
+    found = pyminuit.core.MnMigrad(_quartic, pyminuit2.MnUserParameterState(parameters))(0, 1.0)
+    assert found.is_valid
+    assert 0.002 * 0.1 < found.edm < 0.002 * 1.0
+    assert found.is_above_max_edm is False
+    assert found._src.IsAboveMaxEdm() is False
+    state = pyminuit2.MnUserParameterState(parameters)
+    above = pyminuit2.FunctionMinimum(1.0, state, 1.0, False, 1, 1, above_max_edm=True)
+    assert above.IsAboveMaxEdm()
+

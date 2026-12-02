@@ -325,17 +325,26 @@ class FunctionMinimum:
     """``FunctionMinimum``: what a minimiser found, with Minuit's EDM and the state."""
 
     def __init__(self, fval: float, state: MnUserParameterState, edm: float, valid: bool,
-                 ncalls: int, iterations: int, internal: Any = None) -> None:  # fmt: skip
+                 ncalls: int, iterations: int, internal: Any = None,
+                 above_max_edm: bool = False) -> None:  # fmt: skip
         self._fval, self._state = float(fval), state
         self._edm, self._valid = float(edm), bool(valid)
         self._ncalls, self._iterations = int(ncalls), int(iterations)
         #: The port's last internal state, which ``MnHesse`` starts from rather than measuring
         #: the gradient again - the state a ``FunctionMinimum`` hands ``MnHesse`` in Minuit2.
         self._internal = internal
+        self._above_max_edm = bool(above_max_edm)
 
     def IsValid(self) -> bool:
         """``IsValid()``: whether the descent reached Minuit's EDM."""
         return self._valid
+
+    def IsAboveMaxEdm(self) -> bool:
+        """``IsAboveMaxEdm()``: the builder's own verdict that the EDM ended more than ten
+        times above the one asked for - which an EDM between the two is not, though it is
+        above the ask: Minuit2 calls that minimum converged, and ``Minuit2Minimizer`` gives
+        it status 0, not 3 (roofit/rf602_chi2fit.py)."""
+        return self._above_max_edm
 
     def FVal(self) -> float:
         """``FVal()``: the function at the minimum."""
@@ -617,7 +626,8 @@ class MnMigrad:
         result = _migrad_of(self._fcn, self._parameters, self._strategy.Strategy(),
                             self._tolerance, int(maxfcn))  # fmt: skip
         return _reported(self._fcn, self._parameters, result.state, result.fval, result.edm,
-                         result.valid, result.calls, result.iterations)  # fmt: skip
+                         result.valid, result.calls, result.iterations,
+                         result.above_max_edm)  # fmt: skip
 
     #: How many Newton steps the polish at the end may take over.
     POLISH_STEPS = 8
@@ -949,7 +959,8 @@ class MnHesse:
 
 
 def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, edm: float,
-              valid: bool, calls: int, iterations: int) -> FunctionMinimum:  # fmt: skip
+              valid: bool, calls: int, iterations: int,
+              above_max_edm: bool = False) -> FunctionMinimum:  # fmt: skip
     """A port result mapped out to the parameters, their errors and the covariance.
 
     ``MnUserParameterState``'s own arithmetic, from ``MnUserTransformation``: the values
@@ -967,7 +978,8 @@ def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, e
     outside = trafo.int2ext_covariance(state.x, state.metric)
     covariance = MnUserCovariance([[scaled * each for each in row] for row in outside])  # fmt: skip
     return FunctionMinimum(fval, MnUserParameterState(parameters, covariance), edm, valid,
-                           calls, iterations, internal=state)  # fmt: skip
+                           calls, iterations, internal=state,
+                           above_max_edm=above_max_edm)  # fmt: skip
 
 
 def _up_of(fcn: Any) -> float:
