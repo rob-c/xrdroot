@@ -162,23 +162,21 @@ def _complex_members(kind: Any) -> tuple[tuple[str, str], ...]:
 
 
 def _code_of(kind: Any, what: str) -> str:
-    """The :mod:`array` type one of a map's key or value is - a NumPy dtype, or the class a
-    ROOT typedef such as ``Long64_t`` stands for, by the streamer type that names it."""
+    """The :mod:`array` type one of a map's key or value is.
+
+    Every number a map holds arrives as a NumPy dtype - ROOT's typedefs too, ``Long64_t``
+    being ``int64`` by the time the map is made - so anything else is a class, which is no
+    number a map's branch holds, and is refused by name.
+    """
     if isinstance(kind, np.dtype):
         from .tree import PLATFORM
 
         return str(PLATFORM.get(kind.char, kind.char))
-    from ...interp import BASIC
-    from ...wclasses import TYPES
-
     spelled = str(getattr(kind, "__cpp_name__", ""))
-    found = TYPES.get(spelled)
-    if found is None or found[0] not in BASIC:
-        raise TypeError(
-            f"{what} is {spelled or kind!r}, which is not one of the numbers a branch of a "
-            f"map holds its keys and values as"
-        )
-    return BASIC[found[0]].typecode
+    raise TypeError(
+        f"{what} is {spelled or kind!r}, which is not one of the numbers a branch of a "
+        f"map holds its keys and values as"
+    )
 
 
 class Vector(Address):

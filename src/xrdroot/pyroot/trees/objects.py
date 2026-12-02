@@ -52,7 +52,6 @@ from ...wclasses import Layout, declared, harvested
 from ...wcolumns import StreamedColumn
 from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
-from ...wpacking import BASIC
 from ...writer import WBuffer
 from .store import OBJECT
 
@@ -215,21 +214,14 @@ def _membered(obj: Any) -> Members | None:
 
 
 def _kind_code(kind: Any) -> str:
-    """The :mod:`array` type one member's kind is - a NumPy dtype, or a class a ROOT
-    typedef such as ``Long64_t`` stands for, by the streamer type that names it."""
+    """The :mod:`array` type one member's kind is: a NumPy dtype, which every number a map
+    or a complex holds arrives as - ROOT's typedefs included. A class is a map of objects,
+    whose column is another arm's, and the caller is told so."""
     if isinstance(kind, np.dtype):
         from .tree import PLATFORM
 
         return str(PLATFORM.get(kind.char, kind.char))
-    spelled = str(getattr(kind, "__cpp_name__", ""))
-    from ...wclasses import TYPES
-
-    found = TYPES.get(spelled)
-    if found is None or found[0] not in BASIC:
-        raise KeyError(spelled)  # the caller takes a map of objects back to its own arm
-    from ...interp import BASIC as STREAMED
-
-    return STREAMED[found[0]].typecode
+    raise KeyError(str(getattr(kind, "__cpp_name__", "")))  # the caller takes it to its own arm
 
 
 def _spaced(cpp_name: str) -> str:
