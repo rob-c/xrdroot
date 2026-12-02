@@ -212,6 +212,8 @@ class Text(Address):
     def get(self, count: int | None = None) -> str:
         if isinstance(self.holder, bytearray):
             return bytes(self.holder).split(b"\0", 1)[0].decode()
+        if isinstance(self.holder, ctypes.Array):  # a struct's char[n]
+            return bytes(self.holder).split(b"\0", 1)[0].decode("latin-1")
         return str(self.holder)
 
     def put(self, value: Any) -> None:
@@ -219,6 +221,15 @@ class Text(Address):
         if isinstance(holder, bytearray):
             raw = str(value).encode() + b"\0"
             holder[: len(raw)] = raw
+            return
+        if isinstance(holder, ctypes.Array):  # a struct's char[n]: C writes the bytes and a NUL
+            raw = str(value).encode("latin-1", "replace")
+            if len(raw) >= len(holder):
+                raise IndexError(
+                    f"writing {len(raw) + 1} bytes into a char[{len(holder)}], past its end, "
+                    "which C leaves undefined")
+            ctypes.memset(holder, 0, len(holder))
+            ctypes.memmove(holder, raw + b"\0", len(raw) + 1)
             return
         if isinstance(holder, np.ndarray):  # a char[n] from new char[n]
             raw = str(value).encode("latin-1", "replace")
@@ -300,6 +311,11 @@ def _memory(given: Any, what: str) -> Address | None:
     """The view over memory a tree can write into - an array's, a ``ctypes`` object's, or a
     macro's ``char name[n]``, which is text - or ``None`` for anything else."""
     if isinstance(given, CharBuffer):
+        return Text(given)
+    if isinstance(given, ctypes.Array) and given._type_ is ctypes.c_char:
+        # A ``char name[n]`` of a ctypes struct - the ``Char_t Division[4]`` staff.py branches -
+        # is the same C string a macro's ``char buf[n]`` is, not an array of four numbers: ROOT
+        # reads and writes it up to its first NUL.
         return Text(given)
     if isinstance(given, np.ndarray):
         return View(_numpy_view(given, what))

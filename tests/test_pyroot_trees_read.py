@@ -411,3 +411,37 @@ def test_a_member_of_an_empty_split_collection_reads_as_no_values():
     rows = Branch._rows(_Branch(), _Branch.column, 0, 3)
     assert isinstance(rows, Jagged)
     assert [list(row) for row in rows] == [[], [1, 2], [3]]
+
+
+def test_a_struct_s_char_array_branch_writes_the_whole_string(tmp_path) -> None:
+    """``Char_t Division[4]`` branched as ``Division/C``: four bytes holding a C string.
+
+    staff.py branches a ``ctypes`` struct's ``char[4]`` that way, and it was read as an
+    array of four numbers - so a three-character value became its first character in the
+    file. A ``char[n]`` is the same C string a macro's ``char buf[n]`` is: its bytes up to
+    the first NUL, and writing it clears the rest.
+    """
+    import ctypes
+
+    from xrdroot.pyroot import TFile, TTree
+
+    cell = (ctypes.c_char * 4)()
+    path = tmp_path / "chars.root"
+    handle = TFile(str(path), "RECREATE")
+    tree = TTree("T", "t")
+    tree.Branch("D", cell, "D/C")
+    for value in ("SPS", "PS", "LEP"):
+        ctypes.memmove(cell, value.encode() + b"\0", len(value) + 1)
+        tree.Fill()
+    tree.Write()
+    handle.Close()
+
+    back = TFile(str(path))
+    tree = back.Get("T")
+    fresh = (ctypes.c_char * 4)()
+    tree.SetBranchAddress("D", fresh)  # the reader fills this cell, entry by entry
+    read = []
+    for entry in range(3):
+        tree.GetEntry(entry)
+        read.append(bytes(fresh).split(b"\0", 1)[0].decode())
+    assert read == ["SPS", "PS", "LEP"]
