@@ -337,8 +337,7 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
     Two shapes are met: :mod:`pyminuit2`'s ``Covariance()``, whose size is ``Nrow()``, and
     this package's own state, whose ``covariance`` answers ``nrow`` and ``cov[i, j]``.
     """
-    if state is None or not getattr(state, "HasCovariance", lambda: True)():
-        # iminuit has no covariance where Minuit2's state has no valid one.
+    if not _has_covariance(state):
         return None
     held = state.Covariance() if hasattr(state, "Covariance") else getattr(
         state, "covariance", None)  # fmt: skip
@@ -348,6 +347,12 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
     if not size:
         return None
     return [[float(held(row, column)) for column in range(size)] for row in range(size)]
+
+
+def _has_covariance(state: Any) -> bool:
+    """Whether there is a state, and it holds a valid covariance - iminuit has none where
+    Minuit2's state has none."""
+    return state is not None and bool(getattr(state, "HasCovariance", lambda: True)())
 
 
 def _scattered(covariance: list[list[float]] | None, held: Any,
