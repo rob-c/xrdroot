@@ -136,3 +136,21 @@ def test_a_c_array_of_pointers_is_cast_as_the_range_the_two_root_forms_declare()
         ([item.Class().GetName() for item in statically], ["TBaseClass"] * 3),
         ([item == base for item in dynamically], [True] * 3),
     )
+
+
+def test_an_element_copied_is_a_copy_of_the_object_itself_sharing_nothing():
+    """``auto v = *static_cast<TNamed *>(element)``: the copy is the object's, not the
+    wrapper's, which a copy made without its object would recurse into for ever."""
+    import copy
+
+    named = ROOT.TNamed("n", "t")
+    element = rt.iterate(held(named))[0]
+    shallow, deep = copy.copy(element), copy.deepcopy(element)
+    deep.SetTitle("changed")
+    expect(
+        (type(shallow) is ROOT.TNamed, True),
+        (type(deep) is ROOT.TNamed, True),
+        (shallow.GetName(), "n"),
+        (named.GetTitle(), "t"),
+        (rt.value_copy(element).GetName(), "n"),
+    )
