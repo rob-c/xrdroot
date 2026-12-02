@@ -21,6 +21,7 @@ describes it, with the checksum its members make - which is what the lookup find
 from __future__ import annotations
 
 import pathlib
+from typing import Any
 
 import pytest
 
@@ -137,10 +138,8 @@ def test_a_written_map_branch_is_roots_own_bytes(tmp_path):
         assert [complex(one) for one in written["fld"].array(0, 1)[0]] == [1 + 2j, 3 + 4j]
 
 
-def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
-    """The count branch and one per member, every field the oracle's own dump measured:
-    a ``TBranchElement`` of ``fType`` 4 whose clones name is the pair class, and one of
-    ``fType`` 41 per member, its leaf titled with the member's name and the count's."""
+def _write_split_map(tmp_path: Any) -> Any:
+    """A file with one split branch of a one-pair map, to walk the structure of."""
     import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 
@@ -151,8 +150,13 @@ def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
         tree.Branch("m_split", m, 16000, 99)
         tree.Fill()
         tree.Write()
+    return open_root(str(path))
 
-    with open_root(str(path)) as root:
+
+def test_a_written_split_map_counts_with_the_collection_own_record(tmp_path):
+    """The top of the split: the map's own class name, the pair as its clones name, a
+    branch of ``fType`` 4 whose one leaf counts the items."""
+    with _write_split_map(tmp_path) as root:
         tree = root["t"]
         assert list(tree.branches) == ["m_split", "m_split.first", "m_split.second"]
         top = tree.branches["m_split"].record
@@ -160,6 +164,13 @@ def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
         assert top.element[1] == "pair<int,double>"  # fClonesName: the class the items are of
         assert top.element[5] == 4  # fType: a split collection
         assert [(leaf.name, leaf.title) for leaf in top.leaves] == [("m_split_", "m_split_")]
+
+
+def test_each_member_of_a_written_split_map_is_a_counted_row_of_the_pair(tmp_path):
+    """One branch of ``fType`` 41 per member, its leaf titled with the member's name and
+    the count's - the fields the oracle's own dump measured, and the rows at entry 0."""
+    with _write_split_map(tmp_path) as root:
+        tree = root["t"]
         first = tree.branches["m_split.first"].record
         assert first.classname == "pair<int,double>"
         assert first.element[4:7] == (0, 41, 3)  # fID, fType and the int's streamer type
