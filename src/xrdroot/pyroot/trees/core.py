@@ -126,7 +126,9 @@ class _TreeCore(_TObjectLike):
         self._index: Any = None
         self._weight = 1.0
         self._estimate = 1_000_000
-        self._directory = hooks.directory() if dir is None else dir
+        # ``TTree()``, ROOT's default constructor, belongs to no directory; a named one to
+        # the current directory, whose ``Write`` writes it.
+        self._directory = (hooks.directory() if name else None) if dir is None else dir
         append = getattr(self._directory, "Append", None)
         if append is not None:
             append(self)

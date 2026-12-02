@@ -183,6 +183,7 @@ def test_a_reference_notify_reads_the_branch_of_the_entry_asked_for():
     for value in (1.0, 2.0):
         x[0] = value
         tree.Fill()
+    out.Write()
     out.Close()
     back = ROOT.TFile("a.root").Get("t")
     ref = TBranchRef(back)  # what the tree record's fBranchRef slot gives a reader

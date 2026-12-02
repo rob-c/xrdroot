@@ -533,7 +533,6 @@ class TDirectoryFile(TDirectory):
         _WRITE_DEPTH.value += 1
         try:
             total = super().Write(name, option, bufsize)
-            self._write_trees()
         finally:
             _WRITE_DEPTH.value -= 1
         if _WRITE_DEPTH.value == 0:
@@ -611,18 +610,11 @@ class TDirectoryFile(TDirectory):
         """
         write_project(self, str(dirname), str(classes), str(option))
 
-    def _write_trees(self) -> None:
-        """The trees not yet written - but not one with no name, as ``new TTree()`` makes."""
-        for tree in [obj for obj in self._list if _inherits(obj, "TTree")]:
-            if not getattr(tree, "_written", True) and tree.GetName():
-                tree.Write()
-
     def Close(self, option: str = "") -> None:
-        """``Close``: trees not yet written written, then what is in memory here forgotten."""
+        """``Close``: what is in memory here forgotten - a tree never written included, which
+        ``TDirectoryFile::Close`` leaves out of the file as it does every other object."""
         for below in self._subdirs.values():
             below.Close(option)
-        if self._writable() is not None:
-            self._write_trees()
         self.Clear()
         here = current_directory()
         if here is self:

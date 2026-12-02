@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import importlib
 import pathlib
+from typing import Any
 
 import numpy as np
 import pytest
@@ -53,8 +54,7 @@ def test_an_object_that_writes_itself_is_asked_to(tmp_path):
     out.Close()
 
 
-def test_trees_are_written_when_their_file_closes_and_read_back_as_trees():
-    out = ROOT.TFile("trees.root", "RECREATE")
+def _three_entries(out: Any) -> Any:
     tree = ROOT.TTree("t", "a tree")
     x = array.array("d", [0.0])
     tree.Branch("x", x, "x/D")
@@ -66,6 +66,24 @@ def test_trees_are_written_when_their_file_closes_and_read_back_as_trees():
         if hasattr(tree, "GetDirectory")
         else True
     )
+    return tree
+
+
+def test_a_tree_never_written_is_left_out_of_the_file_its_directory_closes():
+    """``TDirectoryFile::Close`` writes none of the objects in its list - a tree filled and
+    never written among them: the 6.40 oracle's file of one closed so holds no key at all."""
+    out = ROOT.TFile("unwritten.root", "RECREATE")
+    _three_entries(out)
+    out.Close()
+    back = ROOT.TFile("unwritten.root")
+    assert back.GetListOfKeys().GetSize() == 0
+    back.Close()
+
+
+def test_trees_are_written_with_their_file_and_read_back_as_trees():
+    out = ROOT.TFile("trees.root", "RECREATE")
+    _three_entries(out)
+    out.Write()
     out.Close()
     back = ROOT.TFile("trees.root")
     read = back.Get("t")

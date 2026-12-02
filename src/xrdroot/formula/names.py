@@ -8,12 +8,14 @@ more than one way the longest branch it spells wins, so ``evt.P3.Px`` is the
 member and never the object ``P3`` with something left over. An object the tree
 holds whole names its members beside these - ``fNtrack``, and ``GetNtrack()``
 for it as a class's getter spells it - which is what :class:`~.objects.Whole`
-learned from the objects themselves.
+learned from the objects themselves. And a leaf of a branch of several is
+``point.x``, or ``x`` alone when no other name ends that way.
 """
 
 from __future__ import annotations
 
 import difflib
+from collections import Counter
 from collections.abc import Collection, Iterator, Sequence
 
 from .objects import Whole
@@ -24,7 +26,7 @@ __all__ = ["Names"]
 class Names:
     """The branches an expression may name, and how to find one from what was written."""
 
-    __slots__ = ("names", "exact", "bare", "whole")
+    __slots__ = ("names", "exact", "bare", "whole", "leaves")
 
     def __init__(self, names: Collection[str], whole: Whole | None = None) -> None:
         self.names = list(names)
@@ -36,6 +38,14 @@ class Names:
         for name in self.names:
             if "[" in name:
                 self.bare.setdefault(name.partition("[")[0], name)
+        #: A leaf of a branch of several by its own name - ``x`` for ``point.x`` - where no
+        #: other name ends the same way: ``TTree::FindLeaf`` finds a leaf by its name alone.
+        self.leaves: dict[str, str] = {}
+        ends = Counter(name.rpartition(".")[2] for name in self.names)
+        for name in self.names:
+            end = name.rpartition(".")[2]
+            if "." in name and ends[end] == 1 and end not in self.exact:
+                self.leaves[end] = name
 
     def find(self, written: str) -> str | None:
         """The branch spelled exactly ``written``, or with its array size left off."""
@@ -55,7 +65,8 @@ class Names:
                 found = self.find(".".join(parts[start:stop]))
                 if found is not None:
                     return found, ".".join(parts[stop:])
-        return None
+        leaf = self.leaves.get(written)
+        return None if leaf is None else (leaf, "")
 
     def _starts(self, parts: list[str], stop: int) -> Iterator[int]:
         """Where a name may start: the front, or past a leading object's name."""
