@@ -53,7 +53,7 @@ VERSION_INT = 64004
 VERSION_CODE = (6 << 16) + (40 << 8) + 4
 #: ``TROOT::GetVersionDate``: the day 6.40.04 was released, as ROOT writes it - YYYYMMDD,
 #: which is why a macro compares it with a number (``< 20030406`` means "older than 2003").
-VERSION_DATE = 20250417
+VERSION_DATE = 20260827
 #: ``TROOT::GetVersionTime``: the release's time of day, as ROOT writes it - HHMMSS. ROOT's
 #: own is the compiler's ``__TIME__``, which for the 6.40.04 build this follows is 0.
 VERSION_TIME = 0

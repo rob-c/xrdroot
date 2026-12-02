@@ -62,6 +62,8 @@ REWRITES = [
     # An RNTuple reader's metrics, "name|unit|description|value": the times its reads took
     # and the bandwidths worked out from them, which ROOT's own two runs never share.
     (re.compile(r"^(\S+\|(?:ns|MB/s)\|[^|]*\|)\S+$"), r"\1<time>"),
+    # A benchmark's speed, worked out from how long it took: "*  ROOTMARKS =3334.5   *".
+    (re.compile(r"\bROOTMARKS *= *\d+(\.\d+)?"), "ROOTMARKS = <speed>"),
     (re.compile(r"(/private)?/(var/folders|tmp)/\S*?tutorial-[^/\s]+"), "<workdir>"),
     # TTree::Print's compressed sizes: zlib builds (ROOT's ARM-tuned one among them) pack the
     # same bytes differently. The uncompressed "Total" beside them stays exact.

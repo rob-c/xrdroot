@@ -361,6 +361,13 @@ def test_compressed_sizes_are_masked_and_uncompressed_totals_kept():
     assert compare.normalise(one.replace("243106", "243107")) != compare.normalise(two)
 
 
+def test_a_benchmarks_speed_is_masked_as_its_timings_are():
+    one = "*  ROOTMARKS =3334.5   *  Root6.40.04   20260827/0"
+    two = "*  ROOTMARKS = 153.9   *  Root6.40.04   20260827/0"
+    assert compare.normalise(one) == compare.normalise(two)
+    assert compare.normalise(one) != compare.normalise(two.replace("20260827", "20250417"))
+
+
 def test_the_first_differing_line_is_reported_with_both_sides():
     found = compare.first_difference(["a 1", "b 2"], ["a 1", "b 3"], TOLERANCE)
     assert found == "line 2: ROOT 'b 2', xrdroot 'b 3'"
