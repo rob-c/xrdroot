@@ -56,7 +56,13 @@ def _hash(*parts: str) -> str:
 def key(source: str, file: str, dialect: Dialect | None = None) -> str:
     """The name a translation of ``source`` from ``file`` in ``dialect`` is filed under."""
     chosen = dialect or active()
-    return _hash(_translator_digest(chosen.sources), chosen.name, file, source)
+    return _hash(_translator_digest(chosen.sources), chosen.name, _placed(file), source)
+
+
+def _placed(file: str) -> str:
+    """``file`` as ``__FILE__`` spells it in the translation: a relative path to a file there
+    is names a different file in each directory, and its translation holds that place."""
+    return str(Path(file).absolute()) if Path(file).is_file() else file
 
 
 def _included_hash(paths: list[str]) -> str:
