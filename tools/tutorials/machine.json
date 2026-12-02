@@ -29,6 +29,11 @@
       "draw": "ROOT's BayesianCalculator puts the parameter of interest one ulp past 1 and its RooRealVar::setVal warns 'Value 1 is slightly outside the default range [-1, 1]'; our scan lands exactly on 1.0 and says nothing",
       "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90: the warning itself is the kit's, word for word, but the ulp that triggers it belongs to ROOT's own arithmetic",
       "ref": "W0-207"
+    },
+    "io/tree/staff.py": {
+      "draw": "ROOT's own staff.root holds 'PSS' for entries whose datum is 'PS' - 2234 of the 3354 Divisions entries differ from cernstaff.dat; ours holds the data",
+      "why": "ROOT's side is its own char[4] assignment: PyROOT copies the new value without clearing the four bytes, so a shorter string leaves the tail of the previous one and the leaf's length is the stale strlen. Measured twice with the tutorial's own data (both runs garbled the same way) and read back with ROOT's own TTree, so neither side's value is a property of the code - ours is the source data",
+      "ref": "iteration 34"
     }
   }
 }
