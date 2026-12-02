@@ -106,9 +106,12 @@ def _taking_exactly(funcs: list[Function], given: list[CType | None]) -> bool:
     type its own, with no conversion?  C++ prefers such a function to a template that also
     fits, but not one a number merely converts into: there the template's exact deduction
     is the better match, and the template is the call's - ``name(1)`` of a ``name(double)``
-    specialisation beside ``template <typename T> name(T)`` is the primary's, ``any``."""
+    specialisation beside ``template <typename T> name(T)`` is the primary's, ``any``.
+    A full specialisation is no veto: the template it is of deduces the call, and the
+    instance that makes is the specialisation's own body, which is C++'s pick."""
     return any(
         not _is_template(func)
+        and func.specialises is None
         and len(func.params) == len(given)
         and all(
             one is not None and one.value().name == param.ctype.value().name

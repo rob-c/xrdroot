@@ -470,7 +470,6 @@ def test_a_specialisations_body_reaches_its_own_call_through_the_template_it_spe
     }
     """
     python = translate(source, "t.C")
-    assert "same(s, s)" in python
-    assert "same__" not in python.split("def t")[1]
+    assert "same_std_unordered_set__T_std_unordered_set_T_double(s, s)" in python
     run_source(source, "t.C")
     assert capsys.readouterr().out == "any set-double\n"

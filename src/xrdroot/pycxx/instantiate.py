@@ -817,9 +817,13 @@ def deduce_call(
     """The arguments of the function template ``func`` for a call that writes ``explicit`` in
     its ``<...>`` and passes arguments of the types ``given``: those written, those deduced
     from the arguments as C++ deduces them, then the defaults - or ``None`` if one is left
-    unknown, or the arguments contradict each other."""
+    unknown, or the arguments contradict each other.
+
+    A parameter that names an argument the call wrote is matched still: C++ fixes the
+    value and requires the parameter to take the argument as it then is, so a written
+    ``f<double>`` whose parameter is ``const T&`` takes a double and refuses a set."""
     names = list(func.template or [])
-    params = set(names[len(explicit) :])
+    params = set(names)
     vacuous = _vacuous_parameters(func, params)
     found: Bindings = dict(zip(names, explicit, strict=False))
     for param, kind in zip(func.params, given, strict=False):
