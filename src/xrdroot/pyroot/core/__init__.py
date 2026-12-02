@@ -22,6 +22,7 @@ from .hooks import _remember as _remember  # the default hook, which the graphic
 FAMILIES = (
     "colors",
     "cformat",
+    "cmemory",
     "messages",
     "minuit",
     "fumili",
