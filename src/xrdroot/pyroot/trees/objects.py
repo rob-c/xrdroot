@@ -318,7 +318,7 @@ class MacroSplit(Kind):
         if not placed:
             return value
         bits = np.asarray(value).reshape(-1)
-        return np.where(placed[: len(bits)], bits & ~ON_HEAP, bits)
+        return np.where(placed[: len(bits)], bits ^ (bits & ON_HEAP), bits)  # ~ON_HEAP overflows uint32
 
 
 #: ``TObject::kIsOnHeap``.
