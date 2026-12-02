@@ -83,14 +83,15 @@ def test_a_binning_becomes_a_polygons_bins_with_every_count_kept() -> None:
     assert sum(poly.GetBinContent(bin) for bin in ROOT.THistRange(poly)) == 400
 
 
-def test_a_bin_tree_answers_its_least_and_greatest_density() -> None:
-    """``GetBinMinDensity``/``GetBinMaxDensity``: the extremes of ``GetBinDensity``.
+def test_a_bin_tree_answers_the_number_of_its_least_and_most_dense_bin() -> None:
+    """``GetBinMinDensity``/``GetBinMaxDensity``: the NUMBER of a bin, not its density.
 
-    kdTreeBinning.C prints the pair to say which of its bins is the densest; both are
-    the densities it already asks for one bin at a time.
+    ROOT's header declares both ``UInt_t``, and kdTreeBinning.C prints them beside each
+    other as a pair of bin numbers (the oracle prints "13" and "29"). The tie is broken
+    by the lowest number, as ``min`` over the bins does.
     """
     import numpy as np
     bins = ROOT.TKDTreeBinning(500, 2, np.random.default_rng(7).random((500, 2)), 10)
     densities = [bins.GetBinDensity(number) for number in range(bins.GetNBins())]
-    assert bins.GetBinMinDensity() == min(densities)
-    assert bins.GetBinMaxDensity() == max(densities)
+    assert bins.GetBinMinDensity() == densities.index(min(densities))
+    assert bins.GetBinMaxDensity() == densities.index(max(densities))

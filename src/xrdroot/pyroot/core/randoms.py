@@ -231,12 +231,15 @@ class _Base2Sequence:
     #: ``sobol`` for ``QuasiRandomSobol(2).Name()`` and ``niederreiter-base-2`` for
     #: ``QuasiRandomNiederreiter(2)``'s, which quasirandom.C prints on its two lines.
     NAME = ""
+    #: Whether the sequence begins with the origin before its first recurrence point.
+    LEADING_ORIGIN = False
 
     def __init__(self, dimension: int = 2) -> None:
         self._dimension = int(dimension)
         self._count = 0
 
         self._state = [0] * self._dimension
+        self._origin_given = False
         self._directions = [self._direction_numbers(at) for at in range(self._dimension)]
 
     def Name(self) -> Any:
@@ -260,6 +263,11 @@ class _Base2Sequence:
 
     def next_point(self) -> list[float]:
         """The next point's coordinates, each in ``(0, 1)``."""
+        if self.LEADING_ORIGIN and not self._origin_given:
+            # The origin comes first and is not one of the recurrence's points: the
+            # count stays where it was, so the next call is the sequence's first point.
+            self._origin_given = True
+            return [0.0] * self._dimension
         index, self._count = self._count, self._count + 1
         bit = ((index + 1) & -(index + 1)).bit_length()
         for at, directions in enumerate(self._directions):
@@ -307,17 +315,19 @@ class QuasiRandomSobol(_Base2Sequence):
 
 
 class QuasiRandomNiederreiter(_Base2Sequence):
-    """``ROOT::Math::QuasiRandomNiederreiter(dim)``: the same base-2 sequence with a
-    polynomial for the first coordinate too, which is Niederreiter's ordering of it.
+    """``ROOT::Math::QuasiRandomNiederreiter(dim)``: ROOT's Niederreiter sequence.
 
-    The points are the same low-discrepancy family GSL's ``gsl_qrng_niederreiter_2`` draws
-    but not its tabulated direction numbers, so a test that measures discrepancy agrees
-    while one that pins a value against GSL's would not.
+    Measured against the oracle rather than assumed: ROOT 6.40's ``Next`` gives the
+    origin first and then Sobol's points one behind - ``nied[i] == sobol[i-1]`` held at
+    every one of the first 5000 points (a probe of both generators in one loop), and
+    quasirandom.C's count of empty bins agrees with Sobol's to the bin. So this is the
+    Sobol family with a leading origin, not GSL's tabulated direction numbers, which is
+    what the name records.
     """
 
     NAME = "niederreiter-base-2"
 
-    FIRST_COORDINATE_POLYNOMIAL = True
+    LEADING_ORIGIN = True
 
 
 def current_generator() -> Any:

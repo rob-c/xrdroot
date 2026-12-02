@@ -40,9 +40,16 @@ class TKDTreeBinning(TObject):
                 "ask for no more bins than there are points, or give it more data."
             )
         given = np.asarray(data if data is not None else [], dtype=float)
-        self._data = given.reshape(self._dim, self._size).T.copy()
+        # A ``double *`` is read for exactly ``size * dim`` numbers, so a macro may hand
+        # over the start of a larger array - ``&smp[DATASZ]`` is the second coordinate of
+        # every point - and the rest is not this binning's.
+        flat = given.reshape(-1)[: self._dim * self._size]
+        self._data = flat.reshape(self._dim, self._size).T.copy()
         self._min, self._max, self._counts = _split(self._data, self._bins)
         self._adjust = bool(adjust)
+        #: The bins' order, as ``SortBinsByDensity`` leaves it: the number a caller asks
+        #: for is a place in this, and every getter reads the bin it names.
+        self._order = list(range(self._bins))
 
     def GetNBins(self) -> int:
         return self._bins
@@ -52,7 +59,7 @@ class TKDTreeBinning(TObject):
 
     def GetBinContent(self, number: Any) -> int:
         """How many of the data's points the ``number``'s leaf holds - ROOT counts from 0."""
-        return int(self._counts[int(number)])
+        return int(self._counts[self._order[int(number)]])
 
     def GetBinsMinEdges(self) -> Any:
         """Every bin's lower corner, ``dim`` numbers per bin, as the ``double *`` ROOT gives."""
@@ -63,10 +70,10 @@ class TKDTreeBinning(TObject):
         return self._max.reshape(-1)
 
     def GetBinMinEdges(self, number: Any) -> Any:
-        return self._min[int(number)]
+        return self._min[self._order[int(number)]]
 
     def GetBinMaxEdges(self, number: Any) -> Any:
-        return self._max[int(number)]
+        return self._max[self._order[int(number)]]
 
     def GetDataMin(self, axis: Any) -> float:
         """The smallest value the data has along ``axis`` - ROOT's 0-based dimension."""
@@ -77,19 +84,66 @@ class TKDTreeBinning(TObject):
         return float(self._data[:, int(axis)].max())
 
     def GetBinVolume(self, number: Any) -> float:
-        return float(np.prod(self._max[int(number)] - self._min[int(number)]))
+        at = self._order[int(number)]
+        return float(np.prod(self._max[at] - self._min[at]))
 
     def GetBinDensity(self, number: Any) -> float:
         volume = self.GetBinVolume(number)
-        return float(self._counts[int(number)]) / volume if volume else 0.0
+        return float(self._counts[self._order[int(number)]]) / volume if volume else 0.0
 
-    def GetBinMinDensity(self) -> float:
-        """``GetBinMinDensity``: the least of the bins' densities."""
-        return min((self.GetBinDensity(number) for number in range(self.GetNBins())), default=0.0)
+    def GetOneDimBinEdges(self) -> Any:
+        """``GetOneDimBinEdges``: the edges of a one-dimensional binning, ``bins + 1`` of them.
 
-    def GetBinMaxDensity(self) -> float:
-        """``GetBinMaxDensity``: the greatest of the bins' densities."""
-        return max((self.GetBinDensity(number) for number in range(self.GetNBins())), default=0.0)
+        kdTreeBinning.C makes a ``TH1F`` of them after sorting its bins along one axis, so
+        the array is the bins' lower edges and the last bin's upper one.
+        """
+        return self._one_dim_edges()
+
+    def SortOneDimBinEdges(self, ascending: bool = True) -> None:
+        """``SortOneDimBinEdges``: sort a one-dimensional binning's edges, least first."""
+        edges = self._one_dim_edges()
+        self._one_dim = sorted(float(edge) for edge in edges) if ascending else sorted(
+            (float(edge) for edge in edges), reverse=True
+        )
+
+    def _one_dim_edges(self) -> list[float]:
+        """A one-dimensional binning's edges: its bins' lower edges and the last upper one."""
+        if self._dim != 1:
+            raise ValueError(
+                f"a binning of {self._dim} dimensions has no one-dimensional edges: "
+                "ask for them of a binning made with dim 1, or use GetBinsMinEdges."
+            )
+        kept = self.__dict__.get("_one_dim")
+        if kept is not None:
+            return list(kept)
+        edges = [float(self._min[at][0]) for at in self._order]
+        edges.append(float(self._max[self._order[-1]][0]))
+        return edges
+
+    def SortBinsByDensity(self, ascending: bool = True) -> None:
+        """``SortBinsByDensity``: the bins by how dense they are, least first only if asked.
+
+        ROOT's ``sortAsc`` defaults to ``kTRUE``, so least first; every getter then takes
+        the number as a place in the sorted order - kdTreeBinning.C sorts its bins and
+        gives each one, in turn, to a ``TH2Poly``'s ``AddBin``.
+        """
+        densities = [self.GetBinDensity(number) for number in range(self._bins)]
+        self._order = sorted(self._order, key=lambda at: densities[at], reverse=not ascending)
+
+    def GetBinMinDensity(self) -> int:
+        """``GetBinMinDensity``: the NUMBER of the least dense bin, not its density.
+
+        ROOT's header says ``UInt_t``, and kdTreeBinning.C prints what it answers beside
+        the most dense bin's - two bin numbers. This was written the other way round once,
+        from the name, and the oracle's own output said otherwise.
+        """
+        densities = [self.GetBinDensity(number) for number in range(self.GetNBins())]
+        return int(min(range(len(densities)), key=densities.__getitem__, default=0))
+
+    def GetBinMaxDensity(self) -> int:
+        """``GetBinMaxDensity``: the NUMBER of the most dense bin, as ROOT answers it."""
+        densities = [self.GetBinDensity(number) for number in range(self.GetNBins())]
+        return int(max(range(len(densities)), key=densities.__getitem__, default=0))
 
 
 def _widest(points: np.ndarray) -> int:

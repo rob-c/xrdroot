@@ -189,6 +189,20 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             return self._fill_named(x, float(y))
         return self._xrd_bins.fill(float(x), float(y), float(w))
 
+    def SetFloat(self, value: bool = True) -> None:
+        """``SetFloat``: the bins were added in order of increasing content.
+
+        ROOT keeps the flag to make a fill's search cheaper - the bin a point falls in is
+        looked for from where the last one was found - and kdTreeBinning.C sets it on the
+        polygon it fills from density-sorted bins. Nothing about the bins changes, so
+        the flag is kept and answered by :meth:`GetFloat`.
+        """
+        self._float_ordered = bool(value)
+
+    def GetFloat(self) -> bool:
+        """``GetFloat``: whether :meth:`SetFloat` was set."""
+        return bool(getattr(self, "_float_ordered", False))
+
     def FindBin(self, x: float, y: float = 0.0, z: float = 0.0) -> int:
         """``FindBin(x, y)``: the bin holding the point - a region's number when none does.
 

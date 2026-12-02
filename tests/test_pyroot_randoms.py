@@ -194,12 +194,23 @@ def test_sobols_first_coordinate_is_the_van_der_corput_sequence_and_the_second_i
     assert (sequence.Size(), sequence.Dimension()) == (2, 2)
 
 
-def test_the_niederreiter_order_gives_every_coordinate_a_polynomial_of_its_own():
-    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter
+def test_the_niederreiter_sequence_begins_at_the_origin_and_then_follows_sobols():
+    """ROOT 6.40's ``QuasiRandomNiederreiter``, measured rather than assumed.
+
+    A probe of the oracle that draws from both generators in one loop gives the origin
+    first and then Sobol's points one behind - ``nied[i] == sobol[i-1]`` at every one of
+    the first 5000 points - and this sequence's first coordinate the same way. Its
+    ``Next`` on a three-dimensional sequence prints 0.000, 0.500, 0.750, 0.250.
+    """
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
 
     sequence = QuasiRandomNiederreiter(3)
-    assert [sequence.next_point()[0] for _ in range(4)] == [0.5, 0.25, 0.75, 0.375]
-    assert all(0.0 < value < 1.0 for value in sequence.next_point())
+    assert [sequence.next_point()[0] for _ in range(4)] == [0.0, 0.5, 0.75, 0.25]
+    assert all(0.0 <= value < 1.0 for value in sequence.next_point())
+    sobol, niederreiter = QuasiRandomSobol(2), QuasiRandomNiederreiter(2)
+    assert niederreiter.next_point() == [0.0, 0.0]
+    for _ in range(50):  # nied[i] == sobol[i-1], from the measured relation
+        assert niederreiter.next_point() == sobol.next_point()
 
 
 def test_a_point_and_a_column_of_points_go_into_the_array_the_call_gave():
@@ -209,8 +220,10 @@ def test_a_point_and_a_column_of_points_go_into_the_array_the_call_gave():
     assert QuasiRandomSobol(2).Next(point) == [0.5, 0.5]
     assert point.tolist() == [0.5, 0.5]
     column = np.zeros(4)
+    # The oracle's ``QuasiRandomNiederreiter(2).RndmArray(2, column)`` gives 0 0 0.5 0.5:
+    # the origin first, then Sobol's first point.
     QuasiRandomNiederreiter(2).RndmArray(2, column)
-    assert column.tolist() == [0.5, 0.5, 0.25, 0.25]
+    assert column.tolist() == [0.0, 0.0, 0.5, 0.5]
 
 
 def test_discard_steps_over_points_with_and_without_a_stride():
