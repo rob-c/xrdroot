@@ -28,6 +28,7 @@ from .printing import MnPrint
 __all__ = [
     "FCNBase",
     "FunctionMinimum",
+    "MinimumError",
     "MinuitParameter",
     "MnHesse",
     "MnMigrad",
@@ -323,6 +324,48 @@ class MnStrategy:
         return self.CYCLES[self._strategy]
 
 
+class MinimumError:
+    """``MinimumError``: the status the last state's covariance was left in.
+
+    Minuit2 keeps one status per error - positive definite, made so, not so, the Hessian
+    failed, its inversion failed, the call limit reached - and every flag
+    ``Minuit2Minimizer`` reports is read off it: a status that is not a valid error is
+    still an *available* one, which is why a failed HESSE has a covariance quality of 0
+    and not -1, and why its code is 3 unless the inversion is what failed.
+    """
+
+    def __init__(self, state: Any) -> None:
+        self._state = state
+
+    def IsAvailable(self) -> bool:
+        """``IsAvailable()``: a status was set; only a minimum with no internal state has none."""
+        return self._state is not None
+
+    def IsValid(self) -> bool:
+        """``IsValid()``: available and positive definite, made so, or inverted as it was."""
+        return self._state is not None and bool(self._state.valid)
+
+    def IsPosDef(self) -> bool:
+        """``IsPosDef()``: the Hessian was positive definite as measured."""
+        return self.IsValid() and bool(self._state.pos_def)
+
+    def IsMadePosDef(self) -> bool:
+        """``IsMadePosDef()``: ``MnPosDef`` had to shift its diagonal."""
+        return self.IsValid() and bool(self._state.made_pos_def)
+
+    def IsAccurate(self) -> bool:
+        """``IsAccurate()``: positive definite, and the metric moved less than a tenth."""
+        return self.IsPosDef() and float(self._state.dcovar) < 0.1
+
+    def HesseFailed(self) -> bool:
+        """``HesseFailed()``: a second derivative could not be measured."""
+        return self._state is not None and bool(self._state.hesse_failed)
+
+    def InvertFailed(self) -> bool:
+        """``InvertFailed()``: the Hessian was measured but would not invert."""
+        return self._state is not None and bool(self._state.invert_failed)
+
+
 class FunctionMinimum:
     """``FunctionMinimum``: what a minimiser found, with Minuit's EDM and the state."""
 
@@ -368,6 +411,34 @@ class FunctionMinimum:
         parameters = copy.deepcopy(self._state._parameters)
         self._state = _user_state(parameters, self._internal, float(up))
         self._up = float(up)
+
+    def Error(self) -> MinimumError:
+        """``Error()``: the last state's error, whose status every covariance flag reads."""
+        return MinimumError(self._internal)
+
+    def HasCovariance(self) -> bool:
+        """``HasCovariance()``: the last state's error is available."""
+        return self.Error().IsAvailable()
+
+    def HasValidCovariance(self) -> bool:
+        """``HasValidCovariance()``: the last state's error is a valid one."""
+        return self.Error().IsValid()
+
+    def HasPosDefCovar(self) -> bool:
+        """``HasPosDefCovar()``: the covariance was positive definite as measured."""
+        return self.Error().IsPosDef()
+
+    def HasMadePosDefCovar(self) -> bool:
+        """``HasMadePosDefCovar()``: the covariance had to be made positive definite."""
+        return self.Error().IsMadePosDef()
+
+    def HasAccurateCovar(self) -> bool:
+        """``HasAccurateCovar()``: positive definite, and settled."""
+        return self.Error().IsAccurate()
+
+    def HesseFailed(self) -> bool:
+        """``HesseFailed()``: the last Hessian could not be measured."""
+        return self.Error().HesseFailed()
 
     def FVal(self) -> float:
         """``FVal()``: the function at the minimum."""
@@ -977,7 +1048,11 @@ class MnHesse:
         ``maximum_calls`` is the caller's limit, zero asking for Minuit's own default.
         """
         parameters = self._held._parameters
-        found = _hesse_of(self._fcn, parameters, 1, 0, self._internal,
+        # Over a minimum, ``MnFcn`` carries on from the minimum's own count, so a caller's cap
+        # is on the calls the minimisation and the Hessian have made together - a MIGRAD
+        # that already spent it leaves the Hessian one diagonal before it gives up.
+        start = self._minimum.NCalls() if self._minimum is not None else 0
+        found = _hesse_of(self._fcn, parameters, 1, start, self._internal,
                           int(maximum_calls))  # fmt: skip
         made = _reported(self._fcn, parameters, found, found.fval, found.edm, True,
                          found.nfcn, 0)  # fmt: skip
@@ -985,9 +1060,16 @@ class MnHesse:
             # ``MnHesse::operator()(fcn, FunctionMinimum &)``: the minimum takes the Hessian's
             # state as its own, so a MINOS after it kicks along, and seeds its probes from,
             # this covariance rather than the one MIGRAD ended with.
+            # ``FunctionMinimum::Add`` makes the new state the last one: the EDM is the one the
+            # Hessian's covariance gives, the minimum is as valid as that state, and the
+            # builder's above-maximum and call-limit verdicts are cleared.
             self._minimum._internal = found
             self._minimum._state = made.UserState()
             self._minimum._up = made._up
+            self._minimum._edm = found.edm
+            self._minimum._valid = bool(found.valid)
+            self._minimum._above_max_edm = False
+            self._minimum._ncalls = found.nfcn
         return made.UserState()
 
 
@@ -1008,8 +1090,20 @@ def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, e
 
 
 def _user_state(parameters: MnUserParameters, state: Any, up: float) -> MnUserParameterState:
-    """The internal state ``state`` mapped out into ``parameters``, its errors in ``up``."""
+    """The internal state ``state`` mapped out into ``parameters``, its errors in ``up``.
+
+    An error that is not a valid one - a Hessian that failed, would not invert, or ran out
+    of calls - gives no covariance, and each error is the parameters' own ``Dirin()``
+    instead, as ``MnUserParameterState``'s constructor takes it. A descent's points are
+    built without one, so that is zero: what RooFit reports for a fit whose every call
+    was invalid.
+    """
     trafo = _Trafo(parameters)
+    if not state.valid:
+        for i, parameter in enumerate(parameters.free()):
+            parameter.value = trafo.int2ext(i, state.x[i])
+            parameter.error = trafo.int2ext_error(i, state.x[i], 0.0)
+        return MnUserParameterState(parameters)
     for i, parameter in enumerate(parameters.free()):
         parameter.value = trafo.int2ext(i, state.x[i])
         inside = math.sqrt(2.0 * up * max(state.metric[i][i], 0.0))

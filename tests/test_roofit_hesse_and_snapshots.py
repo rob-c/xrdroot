@@ -15,22 +15,23 @@ from xrdroot.roofit.workspace import RooWorkspace
 
 
 def fmin(**flags: bool) -> Any:
-    base = {"has_covariance": False, "hesse_failed": False, "has_posdef_covar": True}
+    base = {"has_valid_covariance": False, "invert_failed": False}
     return SimpleNamespace(**{**base, **flags})
 
 
 def test_hesse_scores_what_it_could_not_do_as_minuit2_does() -> None:
-    """0 with a covariance; without one, 3 not positive definite, 1 failed, 4 otherwise - and a
-    failed HESSE has none, whatever iminuit still shows."""
+    """0 with a valid covariance; without one, 2 when the inversion failed and 3 otherwise.
+
+    ``Minuit2Minimizer::Hesse`` sets 1 for a failed Hessian and then, in an ``if``/``else if``
+    that follows, 2 for a failed inversion or else 3 for any error that is not positive
+    definite - which a failed Hessian never is - so with a minimum present 1 never survives,
+    and 4 is only for a HESSE run with no minimum at all, which RooMinimizer never does."""
     codes = [
-        minimizer._hesse_code(fmin(has_covariance=True)),
-        minimizer._hesse_code(fmin(hesse_failed=True)),
-        minimizer._hesse_code(fmin(has_posdef_covar=False)),
+        minimizer._hesse_code(fmin(has_valid_covariance=True)),
+        minimizer._hesse_code(fmin(invert_failed=True)),
         minimizer._hesse_code(fmin()),
-        minimizer._hesse_code(fmin(has_covariance=True, hesse_failed=True, has_posdef_covar=False)),
-        minimizer._hesse_code(fmin(has_covariance=True, hesse_failed=True)),
     ]
-    assert codes == [0, 1, 3, 4, 3, 0]
+    assert codes == [0, 2, 3]
 
 
 def test_a_hessian_a_parameter_does_not_move_fails_with_roots_status_302(

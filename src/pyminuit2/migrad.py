@@ -70,6 +70,11 @@ class _State:
     made_pos_def: bool = False
     not_pos_def: bool = False
     reached_limit: bool = False
+    #: ``MnHesseFailed`` and ``MnInvertFailed``: a Hessian that could not be measured, or
+    #: not inverted. Neither is a valid error, but both are an available one, whose
+    #: diagonal ``Minuit2Minimizer::Hesse`` reads its failure code from.
+    hesse_failed: bool = False
+    invert_failed: bool = False
 
     @property
     def valid(self) -> bool:
@@ -837,8 +842,12 @@ def _inverted(fcn: _Counted, state: _State, vhmat: list[list[float]], grd: list[
         return _failed_inverse(state, g2, n, fcn.calls)
     inverse = _symmetrised(inverse)
     edm = _edm(grd, inverse)
+    # A Hessian ``MnPosDef`` had to change is ``MnMadePosDef`` when the strategy forces it
+    # positive and ``MnNotPosDef`` when it was inverted as measured.
+    forced = bool(table["force"])
     return _State(list(state.x), state.fval, grd, g2, gst, inverse, 0.0, edm, fcn.calls,
-                  pos_def=kept, made_pos_def=not kept)  # fmt: skip
+                  pos_def=kept, made_pos_def=not kept and forced,
+                  not_pos_def=not kept and not forced)  # fmt: skip
 
 
 def _symmetrised(matrix: list[list[float]]) -> list[list[float]]:
@@ -866,14 +875,15 @@ def _failed(fcn: _Counted, state: _State, g2: list[float], n: int, exhausted: bo
     """``MnHesseFailed``, or the call limit: the diagonal of ``1/g2`` is the answer."""
     return _State(list(state.x), state.fval, state.grad, g2, state.gstep,
                   _diagonal_inverse(g2, n), state.dcovar, state.edm, fcn.calls,
-                  available=False, reached_limit=exhausted)  # fmt: skip
+                  available=False, pos_def=False, reached_limit=exhausted,
+                  hesse_failed=not exhausted)  # fmt: skip
 
 
 def _failed_inverse(state: _State, g2: list[float], n: int, calls: int) -> _State:
     """``MnInvertFailed``: the diagonal again, which at least is positive."""
     return _State(list(state.x), state.fval, state.grad, g2, state.gstep,
                   _diagonal_inverse(g2, n), state.dcovar, state.edm, calls,
-                  available=False)  # fmt: skip
+                  available=False, pos_def=False, invert_failed=True)  # fmt: skip
 
 
 def squeezed(covariance: list[list[float]], index: int) -> list[list[float]]:
@@ -907,7 +917,17 @@ def _diagonal_of(values: list[float]) -> list[list[float]]:
 
 
 def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
-    """``Invert``: the inverse, or nothing for a matrix it cannot turn."""
+    """``Invert``: the inverse, or nothing for a matrix it cannot turn.
+
+    Minuit2's own refusals come first: a one-by-one matrix inverts only if its entry is
+    above zero - so a curvature that came out NaN, from a function that is NaN all round,
+    is a failed inversion and HESSE's code 2 - and ``mnvert`` refuses a larger one with a
+    diagonal entry below zero before it scales by the diagonal's square roots.
+    """
+    if len(matrix) == 1:
+        return [[1.0 / matrix[0][0]]] if matrix[0][0] > 0.0 else None
+    if any(matrix[i][i] < 0.0 for i in range(len(matrix))):
+        return None
     try:
         return _listed(np.linalg.inv(np.asarray(matrix, dtype=float)))
     except np.linalg.LinAlgError:

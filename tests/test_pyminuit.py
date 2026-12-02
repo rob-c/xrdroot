@@ -243,6 +243,17 @@ def test_the_facade_covariance_has_a_row_and_column_for_a_fixed_parameter() -> N
     assert made.covariance[1][1] == pytest.approx(1.0, rel=1e-6)
 
 
+def test_the_facade_refuses_minos_at_a_minimum_that_is_not_valid() -> None:
+    """A MIGRAD cut short by its call cap is no minimum to walk from, as iminuit refuses it."""
+    made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 4 + (v[1] + 1.0) ** 2, [0.0, 0.0],
+                           name=("a", "b"))  # fmt: skip
+    made.migrad(ncall=3)
+    assert not made.valid
+    with pytest.raises(RuntimeError, match="MINOS needs a valid minimum"):
+        made.minos()
+    assert made.merrors == {}
+
+
 def test_the_facade_minos_and_contour_go_round_the_minimum() -> None:
     made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0],
                            name=("a", "b"))  # fmt: skip
