@@ -45,6 +45,7 @@ from pyntuple.schema import (
     ATTRIBUTE_SCHEMA,
     COLLECTION,
     LEAF,
+    PROJECTED,
     RANGED,
     RECORD,
     REPETITIVE,
@@ -125,6 +126,8 @@ CXX = {numpy: cxx for cxx, numpy in FUNDAMENTALS.items() if cxx not in ("char", 
 PYTHON = {bool: "bool", int: "int64", float: "float64"}
 #: The spellings of a vector a field can be declared with.
 VECTORS = ("std::vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "vector<")
+#: How a projected field reading a collection's sizes is spelled: ROOT's cardinality type.
+CARDINALITY = "ROOT::RNTupleCardinality<"
 #: How a ``std::bitset<N>`` field is declared, its width between the angle brackets.
 BITSETS = "std::bitset<"
 #: The column type ROOT stores each kind of low-precision float in.
@@ -318,17 +321,22 @@ class _Record(_Writer):
         self.members: list[tuple[str, _Writer]] = []
 
     def prepare(self, values: Any) -> Any:
-        rows = _members(self.name, values, [member for member, _ in self.members])
-        return rows, [
-            writer.prepare([row[member] for row in rows]) for member, writer in self.members
-        ]
+        """Entries as mappings of member to value - or, the fast way, a mapping of member to
+        every entry's values, as a tree's branches give them."""
+        names = [member for member, _ in self.members]
+        if isinstance(values, Mapping):
+            count, columns = _member_columns(self.name, values, names)
+        else:
+            rows = _members(self.name, values, names)
+            count, columns = len(rows), {name: [row[name] for row in rows] for name in names}
+        return count, [writer.prepare(columns[member]) for member, writer in self.members]
 
     def length(self, prepared: Any) -> int:
-        return len(prepared[0])
+        return int(prepared[0])
 
     def sizes(self, prepared: Any) -> np.ndarray[Any, Any]:
         members = prepared[1]
-        total = np.zeros(len(prepared[0]), np.int64)
+        total = np.zeros(int(prepared[0]), np.int64)
         for (_member, writer), member_values in zip(self.members, members, strict=True):
             total += writer.sizes(member_values)
         return total
@@ -452,11 +460,35 @@ class _Collection(_Writer):
 
     def prepare(self, values: Any) -> Any:
         assert self.item is not None
+        if isinstance(values, Mapping) and isinstance(self.item, _Record):
+            return self._columns(values)
         rows = [_row_items(self.name, row) for row in values]
         offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows], dtype=np.int64)])
         items = [item for row in rows for item in row]
         if self.keyed:
             items = [_pair_item(self.name, item) for item in items]
+        return offsets, self.item.prepare(items)
+
+    def _columns(self, values: Mapping[str, Any]) -> Any:
+        """A collection of records given a member at a time, each a :class:`Jagged` of every
+        entry's items - a tree's leaf-count arrays sharing their count - which must agree
+        on how many items each entry has."""
+        assert self.item is not None
+        offsets, items = None, {}
+        for member, rows in values.items():
+            if not isinstance(rows, Jagged):
+                raise ValueError(f"the collection {self.name!r} is given its items a member at "
+                                 f"a time, and {member!r} is a {type(rows).__name__}, not "
+                                 f"a Jagged of every entry's items")  # fmt: skip
+            starts = np.asarray(rows.offsets, np.int64)
+            items[member] = np.asarray(rows.content)[starts[0] : starts[-1]]
+            if offsets is not None and not np.array_equal(offsets, starts - starts[0]):
+                raise ValueError(f"the members of the collection {self.name!r} are given "
+                                 f"different numbers of items for the same entries")  # fmt: skip
+            offsets = starts - starts[0]
+        if offsets is None:
+            raise ValueError(f"the collection {self.name!r} is given no member's items, so how "
+                             f"many items each entry has is unknown")  # fmt: skip
         return offsets, self.item.prepare(items)
 
     def length(self, prepared: Any) -> int:
@@ -925,6 +957,16 @@ def _members(name: str, values: Any, members: list[str]) -> list[Mapping[str, An
     return rows
 
 
+def _member_columns(name: str, values: Mapping[str, Any], members: list[str]) -> Any:
+    """A record's entries given a member at a time: how many, and each member's values."""
+    _check_record(name, values, members)
+    counts = {len(values[member]) for member in members}
+    if len(counts) > 1:
+        raise ValueError(f"the members of the record {name!r} are given different numbers "
+                         f"of entries: {sorted(counts)}")  # fmt: skip
+    return (counts.pop() if counts else 0), values
+
+
 def _check_record(name: str, row: Any, members: list[str]) -> None:
     """One entry of a record: every member, and nothing the record does not hold."""
     if not isinstance(row, Mapping):
@@ -1052,6 +1094,71 @@ class WritableRNTuple:
         made._listed = False
         self._attributes.append(made)
         return made
+
+    def project(self, name: str, cxx: str, source: str) -> None:
+        """A projected field: ``name`` reads another field's values, as a type of its own.
+
+        It has no columns - the file says which of the field at ``source``, a dotted
+        path such as ``_collection0._0.pt``, it reads - and takes no values when
+        entries are added. Three kinds are made, as ROOT's ``AddProjectedField``
+        makes them: a field of one value onto another of the same type; a
+        ``ROOT::RNTupleCardinality<...>`` onto a collection, whose sizes it reads;
+        and a vector - ``ROOT::VecOps::RVec<T>`` or ``std::vector<T>`` - onto a
+        ``T`` under a collection's items, reading the collection's index and the
+        member's values: the arrays ROOT's importer makes of a tree's leaf-count arrays.
+        """
+        _check_name(name, "field")
+        if any(field.top and field.name == name for field in self._schema.fields):
+            raise ValueError(f"{self.name!r} already has a field called {name!r}")
+        target = self._field_at(source)
+        item = _vector_item(cxx)
+        if cxx.startswith(CARDINALITY):
+            _require_projected(target.role == COLLECTION, name, cxx, source, "a collection")
+            self._projected(name, cxx, LEAF, None, target)
+        elif item is not None:
+            _require_projected(target.type == item and target.role == LEAF, name, cxx, source,
+                               f"a field of {item}")  # fmt: skip
+            above = self._projected(name, cxx, COLLECTION, None, self._collection_of(target))
+            self._projected("_0", item, LEAF, above, target)
+        else:
+            _require_projected(target.type == cxx and target.role == LEAF, name, cxx, source,
+                               f"a field of {cxx}")  # fmt: skip
+            self._projected(name, cxx, LEAF, None, target)
+        self._schema.link()
+
+    def _field_at(self, path: str) -> Field:
+        """The field a dotted path names: a top-level field, then a child by name at each dot."""
+        fields = self._schema.fields
+        head, *rest = path.split(".")
+        found = [field for field in self._schema.tops() if field.name == head]
+        for part in rest:
+            under = [fields[child] for child in found[0].children] if found else []
+            found = [field for field in under if field.name == part]
+        if not found:
+            raise ValueError(f"{self.name!r} has no field at {path!r} to project")
+        return found[0]
+
+    def _collection_of(self, field: Field) -> Field:
+        """The nearest collection above ``field``, whose entries are a vector of its values."""
+        fields = self._schema.fields
+        while not field.top:
+            field = fields[field.parent]
+            if field.role == COLLECTION:
+                return field
+        raise ValueError(f"the field {field.name!r} of {self.name!r} is in no collection, so "
+                         f"no vector can be projected onto what is under it")  # fmt: skip
+
+    def _projected(self, name: str, cxx: str, role: int, parent: int | None, source: Field) -> int:
+        """A projected field, its source, and its alias of each column the source is stored in."""
+        fields = self._schema.fields
+        id = len(fields)
+        field = Field(id, id if parent is None else parent, role, name, cxx)
+        field.flags |= PROJECTED
+        field.source = source.id
+        fields.append(field)
+        columns = [column.id for column in self._schema.columns if column.field == source.id]
+        self._schema.aliases.extend((column, id) for column in columns)
+        return id
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
         if isinstance(spec, RecordSpec):
@@ -1402,6 +1509,12 @@ def _check_setup(name: str, fields: Any, cluster_size: Any, page_size: Any) -> N
     for what, size in (("cluster", cluster_size), ("page", page_size)):
         if not isinstance(size, int) or isinstance(size, bool) or size < 1:
             raise ValueError(f"the {what} size is {size!r}, which is not a size in bytes")
+
+
+def _require_projected(fits: bool, name: str, cxx: str, source: str, wanted: str) -> None:
+    if not fits:
+        raise ValueError(f"the projected field {name!r} is a {cxx}, so the field it reads must "
+                         f"be {wanted}, and {source!r} is not")  # fmt: skip
 
 
 def _check_name(name: Any, what: str) -> None:

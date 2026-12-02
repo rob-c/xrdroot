@@ -19,6 +19,7 @@ from .attributes import (
     RNTupleAttrSetWriter,
 )
 from .fields import RFieldPtr
+from .importer import RNTupleImporter
 from .model import REntry, RField, RFieldBase, RNTupleModel, RResult
 from .processor import RNTupleOpenSpec, RNTupleProcessor
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView
@@ -64,6 +65,7 @@ EXPERIMENTAL: dict[str, Any] = {
     "RNTupleAttrSetDescriptor": RNTupleAttrSetDescriptor,
     "RNTupleAttrSetReader": RNTupleAttrSetReader,
     "RNTupleAttrSetWriter": RNTupleAttrSetWriter,
+    "RNTupleImporter": RNTupleImporter,
 }
 
 #: ``ROOT::NTupleSize_t``: an entry's number, which is a Python ``int``.

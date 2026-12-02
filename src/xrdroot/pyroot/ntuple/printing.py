@@ -30,7 +30,8 @@ def _rows(fields: list[Any], ids: list[int], prefix: str, depth: int) -> list[tu
     for at, field_id in enumerate(ids, start=1):
         field = fields[field_id]
         number = f"{prefix}{at}"
-        rows.append((f"{'  ' * depth}Field {number}", f"{field.name} ({field.type})"))
+        typed = f" ({field.type})" if field.type else ""  # an untyped record or collection
+        rows.append((f"{'  ' * depth}Field {number}", f"{field.name}{typed}"))
         children = [child for child in field.children if child != field_id]
         rows.extend(_rows(fields, children, f"{number}.", depth + 1))
     return rows

@@ -58,7 +58,7 @@ def test_ranges_committed_while_filling_are_read_back_by_the_entries_they_hold()
     runs = reader.OpenAttributeSet("Runs")
     assert runs.GetDescriptor().GetName() == "Runs"
     assert runs.GetDescriptor().GetDescription() == "the runs"
-    assert runs.GetNEntries() == 3 and runs.GetAttributes() == [0, 1, 2]
+    assert (runs.GetNEntries(), runs.GetAttributes()) == (3, [0, 1, 2])
     run = runs.GetModel().GetDefaultEntry().GetPtr["std::int32_t"]("run")
     seen = []
     for entry in reader.GetEntryRange():
@@ -66,14 +66,20 @@ def test_ranges_committed_while_filling_are_read_back_by_the_entries_they_hold()
             held = runs.LoadEntry(number)
             seen.append((entry, run[0], held.GetFirst(), held.GetLast()))
     assert seen == [(0, 0, 0, 2), (1, 0, 0, 2), (2, 0, 0, 2), (3, 1, 3, 4), (4, 1, 3, 4)]
+
+
+def test_an_attribute_entry_is_loaded_with_its_range_and_found_by_ranges_held_or_holding() -> None:
+    _write([(0, 3), (3, 2), (5, 0)])
+    reader = ROOT.RNTupleReader.Open("ntpl", "a.root")
+    runs = reader.OpenAttributeSet("Runs")
     empty = runs.LoadEntry(2)
     assert (empty.GetFirst(), empty.GetLast(), empty.GetFirstLast()) == (None, None, None)
     assert (empty.GetStartLength(), empty.GetEnd(), empty.GetLength()) == ((5, 0), 5, 0)
     entry = runs.CreateEntry()
-    assert runs.LoadEntry(1, entry).GetFirstLast() == (3, 4) and entry["run"] == 1
+    assert (runs.LoadEntry(1, entry).GetFirstLast(), entry["run"]) == ((3, 4), 1)
     assert runs.GetAttributesContainingRange(0, 2) == [0]
     assert runs.GetAttributesContainingRange(2, 4) == [] == runs.GetAttributesContainingRange(4, 4)
-    assert runs.GetAttributesInRange(0, 5) == [0, 1, 2] and runs.GetAttributesInRange(1, 1) == []
+    assert (runs.GetAttributesInRange(0, 5), runs.GetAttributesInRange(1, 1)) == ([0, 1, 2], [])
     with pytest.raises(IndexError, match="has 3 entries, so there is no entry 3"):
         runs.LoadEntry(3)
 

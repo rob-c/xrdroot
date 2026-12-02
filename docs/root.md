@@ -1595,7 +1595,11 @@ map, or a class as a record of its members; a float is kept in fewer bits
 (`SetHalfPrecision`, `SetTruncated`, `SetQuantized`) on its own field or, by
 walking a field's subfields (`for (auto &f : *field)`), on a vector's items.
 `PrintInfo`'s storage details are refused, which are the sizes ROOT's own
-writer chose. A model's `SetDescription` is what the RNTuple says it is. Attribute
+writer chose. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
+copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
+one number a field, and the arrays a leaf counts gathered into untyped
+collections, projected back to their names as `RVec`s, the count leaf as an
+`RNTupleCardinality`. A model's `SetDescription` is what the RNTuple says it is. Attribute
 sets keep values that hold for ranges of entries: a writer's
 `CreateAttributeSet(model, name)`, then `BeginRange()` and
 `CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,

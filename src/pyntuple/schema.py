@@ -356,22 +356,37 @@ def _pages(cursor: Cursor) -> Pages:
 
 def write_description(out: Builder, schema: Schema | None) -> None:
     """The four lists of a schema description - all of ``schema``, or nothing."""
-    fields = schema.fields if schema else []
-    columns = schema.columns if schema else []
-    mark = out.list(len(fields))
-    for field in fields:
-        _write_field(out, field)
-    out.close(mark)
-    mark = out.list(len(columns))
-    for column in columns:
-        record = out.record()
-        out.pack("HHIHH", column.type, column.bits, column.field, column.flags, column.rep)
-        if column.flags & RANGED:
-            out.pack("dd", column.low, column.high)
-        out.close(record)
-    out.close(mark)
-    out.empty_list()  # no alias columns: nothing written here is projected
+    if schema is None:
+        for _ in range(4):
+            out.empty_list()
+        return
+    _write_each(out, schema.fields, _write_field)
+    _write_each(out, schema.columns, _write_column)
+    _write_each(out, schema.aliases, _write_alias)
     out.empty_list()  # no extra type information: nothing is streamed
+
+
+def _write_each(out: Builder, items: list[Any], write: Any) -> None:
+    """A list frame of ``items``, each written as its own record by ``write``."""
+    mark = out.list(len(items))
+    for item in items:
+        write(out, item)
+    out.close(mark)
+
+
+def _write_column(out: Builder, column: Column) -> None:
+    record = out.record()
+    out.pack("HHIHH", column.type, column.bits, column.field, column.flags, column.rep)
+    if column.flags & RANGED:
+        out.pack("dd", column.low, column.high)
+    out.close(record)
+
+
+def _write_alias(out: Builder, alias: tuple[int, int]) -> None:
+    """An alias column: a projected field reading another field's physical column."""
+    record = out.record()
+    out.pack("II", *alias)
+    out.close(record)
 
 
 def _write_field(out: Builder, field: Field) -> None:
@@ -381,4 +396,6 @@ def _write_field(out: Builder, field: Field) -> None:
         out.string(text)
     if field.flags & REPETITIVE:
         out.pack("Q", field.array_size)
+    if field.flags & PROJECTED:
+        out.pack("I", field.source)
     out.close(record)
