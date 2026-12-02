@@ -83,6 +83,14 @@ class TKDTreeBinning(TObject):
         volume = self.GetBinVolume(number)
         return float(self._counts[int(number)]) / volume if volume else 0.0
 
+    def GetBinMinDensity(self) -> float:
+        """``GetBinMinDensity``: the least of the bins' densities."""
+        return min((self.GetBinDensity(number) for number in range(self.GetNBins())), default=0.0)
+
+    def GetBinMaxDensity(self) -> float:
+        """``GetBinMaxDensity``: the greatest of the bins' densities."""
+        return max((self.GetBinDensity(number) for number in range(self.GetNBins())), default=0.0)
+
 
 def _widest(points: np.ndarray) -> int:
     """The dimension ``points`` spreads over most, the lowest index winning a tie."""

@@ -265,3 +265,15 @@ def test_asking_a_named_generator_for_the_same_numbers_twice_gives_the_same_numb
     second = ROOT.TRandom3(11)
     assert [first.Gaus(1.0, 2.0) for _ in range(50)] == [second.Gaus(1.0, 2.0) for _ in range(50)]
     assert [first.Rndm() for _ in range(50)] == [second.Rndm() for _ in range(50)]
+
+
+def test_a_quasi_random_generator_is_named_as_roots_own_prints_it() -> None:
+    """``Name()``: quasirandom.C prints it beside each generator's count of empty bins.
+
+    The oracle prints ``sobol`` and ``niederreiter-base-2``, which is what these answer -
+    a ``TString``, as ROOT's own method returns.
+    """
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
+
+    assert str(QuasiRandomSobol(2).Name()) == "sobol"
+    assert str(QuasiRandomNiederreiter(2).Name()) == "niederreiter-base-2"

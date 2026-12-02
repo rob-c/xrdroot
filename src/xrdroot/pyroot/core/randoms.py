@@ -227,11 +227,23 @@ class _Base2Sequence:
     #: van der Corput sequence, ``True`` gives every coordinate its own polynomial.
     FIRST_COORDINATE_POLYNOMIAL = False
 
+    #: What ``Name()`` answers, as ROOT's own generators do: the oracle prints
+    #: ``sobol`` for ``QuasiRandomSobol(2).Name()`` and ``niederreiter-base-2`` for
+    #: ``QuasiRandomNiederreiter(2)``'s, which quasirandom.C prints on its two lines.
+    NAME = ""
+
     def __init__(self, dimension: int = 2) -> None:
         self._dimension = int(dimension)
         self._count = 0
+
         self._state = [0] * self._dimension
         self._directions = [self._direction_numbers(at) for at in range(self._dimension)]
+
+    def Name(self) -> Any:
+        """``Name()``: the generator's name, as ROOT spells it - a ``TString``."""
+        from .strings import TString
+
+        return TString(self.NAME)
 
     def _direction_numbers(self, dimension: int) -> list[int]:
         """The ``2**32``-wide direction numbers of one coordinate."""
@@ -291,6 +303,8 @@ class QuasiRandomSobol(_Base2Sequence):
     """``ROOT::Math::QuasiRandomSobol(dim)``: Sobol's sequence, the first coordinate the van
     der Corput one and each later coordinate its own primitive polynomial."""
 
+    NAME = "sobol"
+
 
 class QuasiRandomNiederreiter(_Base2Sequence):
     """``ROOT::Math::QuasiRandomNiederreiter(dim)``: the same base-2 sequence with a
@@ -300,6 +314,8 @@ class QuasiRandomNiederreiter(_Base2Sequence):
     but not its tabulated direction numbers, so a test that measures discrepancy agrees
     while one that pins a value against GSL's would not.
     """
+
+    NAME = "niederreiter-base-2"
 
     FIRST_COORDINATE_POLYNOMIAL = True
 

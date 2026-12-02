@@ -189,6 +189,17 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             return self._fill_named(x, float(y))
         return self._xrd_bins.fill(float(x), float(y), float(w))
 
+    def FindBin(self, x: float, y: float = 0.0, z: float = 0.0) -> int:
+        """``FindBin(x, y)``: the bin holding the point - a region's number when none does.
+
+        ROOT's ``TH2Poly::FindBin`` answers what ``Fill`` fills, which is the region the
+        point fell outside the bins in: ``-1``..``-9`` for the four side strips, the four
+        corners and the out-of-range remainder, and ``-5`` for a point inside the
+        polygon's rectangle that no bin holds. kdTreeBinning.C asks for the bin of each
+        point it has already plotted.
+        """
+        return int(self._xrd_bins.find(float(x), float(y)))
+
     def _fill_named(self, name: str, w: float) -> int:
         names = self.__dict__.get("_names", {})
         found = names.get(name)

@@ -81,3 +81,16 @@ def test_a_binning_becomes_a_polygons_bins_with_every_count_kept() -> None:
         poly.SetBinContent(number + 1, bins.GetBinContent(number))
     assert (poly.GetNumberOfBins(), poly.Integral()) == (32, 400)
     assert sum(poly.GetBinContent(bin) for bin in ROOT.THistRange(poly)) == 400
+
+
+def test_a_bin_tree_answers_its_least_and_greatest_density() -> None:
+    """``GetBinMinDensity``/``GetBinMaxDensity``: the extremes of ``GetBinDensity``.
+
+    kdTreeBinning.C prints the pair to say which of its bins is the densest; both are
+    the densities it already asks for one bin at a time.
+    """
+    import numpy as np
+    bins = ROOT.TKDTreeBinning(500, 2, np.random.default_rng(7).random((500, 2)), 10)
+    densities = [bins.GetBinDensity(number) for number in range(bins.GetNBins())]
+    assert bins.GetBinMinDensity() == min(densities)
+    assert bins.GetBinMaxDensity() == max(densities)
