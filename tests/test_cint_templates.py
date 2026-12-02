@@ -363,7 +363,7 @@ def test_a_specialisation_no_template_of_its_name_takes_is_keyed_by_what_it_wrot
     specialisation's body."""
     source = """
     template <class A, class B> const char *h(A a, B b) { return "two"; }
-    template <> const char *h(int a) { return "one"; }
+    template <> const char *h<>(int a) { return "one"; }
     void t() { printf("%s\\n", h(1, 2)); }
     """
     assert output(capsys, source) == "two\n"
@@ -379,7 +379,7 @@ def test_a_specialisation_is_deduced_past_the_ordinary_functions_of_its_name(
     source = """
     void f(int x) { printf("ordinary %d\\n", x); }
     template <class T> void f(T x) { printf("template %d\\n", (int)x); }
-    template <> void f(double x) { printf("double %d\\n", (int)x); }
+    template <> void f<>(double x) { printf("double %d\\n", (int)x); }
     void t() { f(2); f(3.0); }
     """
     assert output(capsys, source) == "ordinary 2\ndouble 3\n"
@@ -473,3 +473,56 @@ def test_a_specialisations_body_reaches_its_own_call_through_the_template_it_spe
     assert "same_std_unordered_set__T_std_unordered_set_T_double(s, s)" in python
     run_source(source, "t.C")
     assert capsys.readouterr().out == "any set-double\n"
+
+
+def test_a_pointer_argument_of_no_kind_and_a_template_none_deduces_keep_the_dispatch() -> None:
+    """An ``int *`` is no object the fit rules can rank and no number either - its kind is
+    none - so it passes for any parameter, and a container template it fits by that
+    nothing-rule is still one no deduction finishes: no instance is made, and the call
+    keeps the dispatcher the run chooses with."""
+    source = """
+    #include <vector>
+    void only(int *p) { printf("pointer\\n"); }
+    template <class Nested> void only(std::vector<Nested> &c) { printf("vector\\n"); }
+    void t() { int n = 1; only(&n); }
+    """
+    python = translate(source, "t.C")
+    assert "only(n)" in python
+    assert "only__" not in python.split("def t")[1]
+
+
+def test_a_spare_slot_settled_once_refuses_a_conflicting_second_argument(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The spare allocator settles and the slot's own parameter deduces; a second argument
+    that deduces it differently is the contradiction C++ refuses the call for, and the
+    call is the generic's."""
+    source = """
+    #include <vector>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return 2;
+    }
+    void t() {
+        printf("%d\\n", same(std::vector<int>{1}, std::vector<double>{1.0}));
+    }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_spare_parameter_the_body_reads_as_a_value_is_not_spare(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A trailing parameter the body reads as a value of its own - a static member of it,
+    named as an expression - is one the body could read, and the overload stays refused."""
+    source = """
+    #include <vector>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return ALLOCATOR::value != 0 && a.size() == b.size();
+    }
+    void t() { printf("%d\\n", same(std::vector<int>{1}, std::vector<int>{1})); }
+    """
+    assert output(capsys, source) == "1\n"

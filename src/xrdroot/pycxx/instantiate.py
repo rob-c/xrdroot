@@ -824,7 +824,7 @@ def deduce_call(
     ``f<double>`` whose parameter is ``const T&`` takes a double and refuses a set."""
     names = list(func.template or [])
     params = set(names)
-    vacuous = _vacuous_parameters(func, params)
+    vacuous = _vacuous_parameters(func, set(names[len(explicit) :]))
     found: Bindings = dict(zip(names, explicit, strict=False))
     for param, kind in zip(func.params, given, strict=False):
         pattern = _parameter_pattern(param.ctype)
@@ -908,10 +908,10 @@ def _vacuous_parameters(func: Function, params: set[str]) -> frozenset[str]:
 
 def _names_it(body: Node, walk: Any, name: str) -> bool:
     """Does ``body`` name ``name`` anywhere - as a value, or in a type one of its
-    declarations or calls writes?"""
+    declarations or calls writes?  Every node the walk reaches is read through its own
+    fields, which is where a name in it is: a node's children are yielded after it, so
+    the field read finds each one first."""
     for one in walk(body):
-        if _mentions(one, {name}) if isinstance(one, Name) else False:
-            return True
         for item in dataclasses.fields(one):
             if _named_there(getattr(one, item.name), name):
                 return True
