@@ -82,6 +82,18 @@ class _State:
         return self.available and (self.pos_def or self.made_pos_def or self.not_pos_def)
 
 
+#: ``long double``, the type Minuit2's parameter transformations compute in. Where it is
+#: wider than a double - x87's 80 bits on x86-64 Linux, a 128-bit quad on Linux arm64 -
+#: NumPy's ``longdouble`` is the same type, and its ``sin``, ``asin`` and ``sqrt`` are the
+#: C library's ``sinl``, ``asinl`` and ``sqrtl``; where it is a double, as on macOS, the
+#: transformations are double arithmetic that the compiler contracts into fused
+#: multiply-adds. A start that goes in and comes back out of the transformation at
+#: ``1.2`` comes back ``1.2`` in the wide type and ``1.2000000000000002`` in a double that
+#: is not contracted, so the type is the platform's and not a choice made here.
+WIDE = bool(np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant)
+_LD = np.longdouble
+
+
 def _sin_int2ext(value: float, upper: float, lower: float) -> float:
     """``SinParameterTransformation::Int2ext``, for a parameter bounded both ways.
 
@@ -89,6 +101,8 @@ def _sin_int2ext(value: float, upper: float, lower: float) -> float:
     as the compiled library contracts it - a plain product and add rounds twice, which
     is a last place in the external coordinate every function call sees.
     """
+    if WIDE:
+        return float(_LD(lower) + 0.5 * (_LD(upper) - _LD(lower)) * (np.sin(_LD(value)) + 1.0))
     return fma(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
 
 
@@ -96,38 +110,55 @@ def _sin_ext2int(value: float, upper: float, lower: float) -> float:
     """``SinParameterTransformation::Ext2int``, kept off the transformation's ends."""
     piby2 = 2.0 * math.atan(1.0)
     distnn = 8.0 * math.sqrt(EPS2)
+    if WIDE:
+        wide = 2.0 * (_LD(value) - _LD(lower)) / (_LD(upper) - _LD(lower)) - 1.0
+        if wide * wide > 1.0 - EPS2:
+            return piby2 - distnn if wide > 0.0 else -piby2 + distnn
+        return float(np.arcsin(wide))
     yy = 2.0 * (value - lower) / (upper - lower) - 1.0
     if yy * yy > 1.0 - EPS2:
         return piby2 - distnn if yy > 0.0 else -piby2 + distnn
     return math.asin(yy)
 
 
-def _sqrt_low_int2ext(value: float, lower: float) -> float:
-    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only.
+def _root_of_square_plus_one(value: float) -> Any:
+    """``std::sqrt(value * value + 1.)`` in ``long double``: one fused multiply-add under
+    the root where that is a double, as the compiled library contracts it."""
+    if WIDE:
+        return np.sqrt(_LD(value) * _LD(value) + 1.0)
+    return math.sqrt(fma(value, value, 1.0))
 
-    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
-    library, not a product and an add.
-    """
-    return lower - 1.0 + math.sqrt(fma(value, value, 1.0))
+
+def _root_of_square_less_one(yy: Any) -> float:
+    """``yy2 < 1. ? 0 : std::sqrt(yy2 - 1)``, the square-root transformations' inverse."""
+    yy2 = yy * yy
+    if yy2 < 1.0:
+        return 0.0
+    return float(np.sqrt(yy2 - 1.0)) if WIDE else math.sqrt(yy2 - 1.0)
+
+
+def _sqrt_low_int2ext(value: float, lower: float) -> float:
+    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only."""
+    if WIDE:
+        return float(_LD(lower) - 1.0 + _root_of_square_plus_one(value))
+    return float(lower - 1.0 + _root_of_square_plus_one(value))
 
 
 def _sqrt_low_ext2int(value: float, lower: float) -> float:
-    yy = value - lower + 1.0
-    return math.sqrt(yy * yy - 1.0) if yy * yy >= 1.0 else 0.0
+    yy = (_LD(value) - _LD(lower) + 1.0) if WIDE else value - lower + 1.0
+    return _root_of_square_less_one(yy)
 
 
 def _sqrt_up_int2ext(value: float, upper: float) -> float:
-    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only.
-
-    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
-    library, not a product and an add.
-    """
-    return upper + 1.0 - math.sqrt(fma(value, value, 1.0))
+    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only."""
+    if WIDE:
+        return float(_LD(upper) + 1.0 - _root_of_square_plus_one(value))
+    return float(upper + 1.0 - _root_of_square_plus_one(value))
 
 
 def _sqrt_up_ext2int(value: float, upper: float) -> float:
-    yy = upper - value + 1.0
-    return math.sqrt(yy * yy - 1.0) if yy * yy >= 1.0 else 0.0
+    yy = (_LD(upper) - _LD(value) + 1.0) if WIDE else upper - value + 1.0
+    return _root_of_square_less_one(yy)
 
 
 class _Trafo:
