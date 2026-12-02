@@ -205,6 +205,18 @@
     "draw": "'[0] Real16: 0.332031, Real32Trunc: 0.724365, Real32Quant: 0.' where the other run has '[0] Real16: 0.894043, Real32Trunc: 0.378174, Real32Quant: 0.'",
     "runs": 3
    }
+  ],
+  "io/ntuple/ntpl014_framework.C": [
+   {
+    "path": "io/ntuple/ntpl014_framework.C",
+    "draw": "a different file: ntpl014_framework.root: Runs.runId: entries differ in 362 of 400 places, first at 0: 100 and 0",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl014_framework.C",
+    "draw": "a different file: ntpl014_framework.root: Runs.runId: entries differ in 390 of 400 places, first at 0: 100 and 0",
+    "runs": 3
+   }
   ]
  }
 }
