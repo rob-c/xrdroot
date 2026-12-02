@@ -14,6 +14,7 @@ Every number here is checked against CERN ROOT's own Minuit2: the fixtures in
 
 from __future__ import annotations
 
+import copy
 import math
 from dataclasses import dataclass
 from typing import Any, ClassVar
@@ -21,6 +22,7 @@ from typing import Any, ClassVar
 from .migrad import _Trafo
 from .migrad import hesse as _hesse_of
 from .migrad import migrad as _migrad_of
+from .migrad import squeezed as _squeezed
 from .printing import MnPrint
 
 __all__ = [
@@ -326,7 +328,7 @@ class FunctionMinimum:
 
     def __init__(self, fval: float, state: MnUserParameterState, edm: float, valid: bool,
                  ncalls: int, iterations: int, internal: Any = None,
-                 above_max_edm: bool = False) -> None:  # fmt: skip
+                 above_max_edm: bool = False, up: float = UP) -> None:  # fmt: skip
         self._fval, self._state = float(fval), state
         self._edm, self._valid = float(edm), bool(valid)
         self._ncalls, self._iterations = int(ncalls), int(iterations)
@@ -334,6 +336,8 @@ class FunctionMinimum:
         #: the gradient again - the state a ``FunctionMinimum`` hands ``MnHesse`` in Minuit2.
         self._internal = internal
         self._above_max_edm = bool(above_max_edm)
+        #: The error definition the user state's errors are measured in.
+        self._up = float(up)
 
     def IsValid(self) -> bool:
         """``IsValid()``: whether the descent reached Minuit's EDM."""
@@ -345,6 +349,25 @@ class FunctionMinimum:
         above the ask: Minuit2 calls that minimum converged, and ``Minuit2Minimizer`` gives
         it status 0, not 3 (roofit/rf602_chi2fit.py)."""
         return self._above_max_edm
+
+    def SetErrorDef(self, up: float) -> None:
+        """``SetErrorDef(up)``: the user state again, its errors and covariance measured in a
+        new ``up`` - the same Hessian, read at another error definition.
+
+        MINOS starts one error out, so a crossing asked for at another level - a 95%
+        interval's 1.92 - must start one error *at that level* out, as Minuit2's does
+        once ``Minuit2Minimizer::GetMinosError`` has called this
+        (roostats/StandardProfileLikelihoodDemo.C). The parameters are copied, not
+        changed where they stand: a state handed out before keeps the errors it had. A
+        minimum with no internal state - one a caller put together - has nothing to
+        rescale, and stays as it is; so does one already at that ``up``, whose errors may
+        be a later ``MnHesse``'s, as ``GetMinosError`` asks only when the two differ.
+        """
+        if self._internal is None or float(up) == self._up:
+            return
+        parameters = copy.deepcopy(self._state._parameters)
+        self._state = _user_state(parameters, self._internal, float(up))
+        self._up = float(up)
 
     def FVal(self) -> float:
         """``FVal()``: the function at the minimum."""
@@ -908,6 +931,8 @@ class MnHesse:
         self._held = state._state if isinstance(state, FunctionMinimum) else state
         self._internal = getattr(state, "_internal", None)
         self._tolerance = float(tolerance)
+        #: The minimum handed over, which the Hessian's state then updates, as in Minuit2.
+        self._minimum = state if isinstance(state, FunctionMinimum) else None
 
     def _hessian(self, values: list[float], problem: _Problem, step: float = 1e-4) -> Any:
         """The Hessian by central differences, which is the one Minuit's ``MnHesse`` builds."""
@@ -954,8 +979,16 @@ class MnHesse:
         parameters = self._held._parameters
         found = _hesse_of(self._fcn, parameters, 1, 0, self._internal,
                           int(maximum_calls))  # fmt: skip
-        return _reported(self._fcn, parameters, found, found.fval, found.edm, True,
-                         found.nfcn, 0).UserState()  # fmt: skip
+        made = _reported(self._fcn, parameters, found, found.fval, found.edm, True,
+                         found.nfcn, 0)  # fmt: skip
+        if self._minimum is not None:
+            # ``MnHesse::operator()(fcn, FunctionMinimum &)``: the minimum takes the Hessian's
+            # state as its own, so a MINOS after it kicks along, and seeds its probes from,
+            # this covariance rather than the one MIGRAD ended with.
+            self._minimum._internal = found
+            self._minimum._state = made.UserState()
+            self._minimum._up = made._up
+        return made.UserState()
 
 
 def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, edm: float,
@@ -969,6 +1002,13 @@ def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, e
     that makes a chi-square's errors the errors a reader expects.
     """
     up = _up_of(fcn)
+    return FunctionMinimum(fval, _user_state(parameters, state, up), edm, valid,
+                           calls, iterations, internal=state,
+                           above_max_edm=above_max_edm, up=up)  # fmt: skip
+
+
+def _user_state(parameters: MnUserParameters, state: Any, up: float) -> MnUserParameterState:
+    """The internal state ``state`` mapped out into ``parameters``, its errors in ``up``."""
     trafo = _Trafo(parameters)
     for i, parameter in enumerate(parameters.free()):
         parameter.value = trafo.int2ext(i, state.x[i])
@@ -977,9 +1017,11 @@ def _reported(fcn: Any, parameters: MnUserParameters, state: Any, fval: float, e
     scaled = 2.0 * up
     outside = trafo.int2ext_covariance(state.x, state.metric)
     covariance = MnUserCovariance([[scaled * each for each in row] for row in outside])  # fmt: skip
-    return FunctionMinimum(fval, MnUserParameterState(parameters, covariance), edm, valid,
-                           calls, iterations, internal=state,
-                           above_max_edm=above_max_edm)  # fmt: skip
+    return MnUserParameterState(parameters, covariance)
+
+
+class _AtLimit(Exception):
+    """``MnCross::CrossParLimit``: MINOS walked onto the parameter's limit still below its aim."""
 
 
 def _up_of(fcn: Any) -> float:
@@ -1010,6 +1052,9 @@ class MnMinos:
         self._internal = getattr(state, "_internal", None)
         self._tolerance = float(tolerance)
         self._strategy = int(getattr(strategy, "Strategy", lambda: strategy)())
+        #: The internal covariance the next probe's MIGRAD is seeded from, as the state
+        #: ``MnFunctionCross``'s one ``MnMigrad`` carries from probe to probe holds it.
+        self._carried: list[list[float]] | None = None
 
     #: ``MnFunctionCross``'s own numbers: the tolerances are fixed at 0.01 whatever the
     #: caller's tolerance - which only scales the MIGRAD tolerance inside, as ``mgr_tlr``.
@@ -1018,17 +1063,30 @@ class MnMinos:
 
     def __call__(self, maximum_calls: Any = 0, precision: Any = None) -> Any:
         up = self._up()
-        held = self._state._parameters
-        centre, error = held.Value(self._name), held.Error(self._name)
-        upper = self._crossing(1, int(maximum_calls))
-        lower = self._crossing(-1, int(maximum_calls))
-        # ``MinosError::Upper`` and ``Lower``: the interval is the state's error times
-        # one more than the crossing's ``aopt`` - which is itself measured in units of
-        # that error, from the point one error out. An invalid crossing falls back to
-        # the Hessian error, as Minuit2's own ``MinosError`` does.
-        above = error * (1.0 + upper) if upper is not None else error
-        below = -error * (1.0 + lower) if lower is not None else -error
+        centre = self._state._parameters.Value(self._name)
+        above = self._side(1, int(maximum_calls))
+        below = self._side(-1, int(maximum_calls))
         return (centre + below, up), (centre + above, up)
+
+    def _side(self, direction: int, maxcalls: int) -> float:
+        """``MinosError::Upper`` or ``Lower``: how far that end is from the minimum.
+
+        It is the state's error times one more than the crossing's ``aopt`` - which is
+        itself measured in units of that error, from the point one error out - the
+        error cut back to the room the parameter's limit leaves. A crossing past the
+        limit is the limit itself, and an invalid crossing falls back to the Hessian
+        error, as Minuit2's own ``MinosError`` does.
+        """
+        entry = self._state._parameters[self._name]
+        bound = entry.UpperLimit() if direction > 0 else entry.LowerLimit()
+        try:
+            crossing = self._crossing(direction, maxcalls)
+        except _AtLimit:
+            return bound - entry.value
+        if crossing is None:
+            return direction * entry.error
+        room = min(entry.error, direction * (bound - entry.value))
+        return direction * room * (1.0 + crossing)
 
     def _up(self) -> float:
         """The function's own error definition, which is what a MINOS crossing is measured in."""
@@ -1037,17 +1095,12 @@ class MnMinos:
     def _crossing(self, direction: int, maxcalls: int) -> float | None:
         """``FindCrossValue``: the crossing one way, as ``aopt`` in units of the error."""
         held = self._state._parameters
-        entry = held[self._name]
-        error = direction * entry.error
-        val = entry.value + error
-        if entry.IsLimited():
-            bound = entry.UpperLimit() if direction > 0 else entry.LowerLimit()
-            val = min(val, bound) if direction > 0 else max(val, bound)
-        error = val - entry.value
+        val, error = self._start(direction)
         internal = self._internal
         if internal is None:
             return None
         walked = self._kicked(held, internal, direction)
+        self._carried = self._fixed_covariance(walked, internal)
         walked.Fix(self._name)
         walked.SetValue(self._name, val)
         if maxcalls <= 0:
@@ -1055,13 +1108,37 @@ class MnMinos:
             maxcalls = 2 * (nvar + 1) * (200 + 100 * nvar + 5 * nvar * nvar)
         return self._walk(walked, val, error, internal.fval, maxcalls)
 
+    def _start(self, direction: int) -> tuple[float, float]:
+        """Where the walk starts, one error out but not past the limit, and that step."""
+        entry = self._state._parameters[self._name]
+        bound = entry.UpperLimit() if direction > 0 else entry.LowerLimit()
+        val = entry.value + direction * entry.error
+        val = min(val, bound) if direction > 0 else max(val, bound)
+        error = val - entry.value
+        if abs(error) < EPS and abs(bound - val) < EPS:
+            # ``MnFunctionCross``: a parameter whose minimum sits on its limit has no room
+            # to walk that way, and the crossing is the limit before any MIGRAD is run.
+            raise _AtLimit
+        return val, error
+
+    def _fixed_covariance(self, walked: MnUserParameters,
+                          internal: Any) -> list[list[float]] | None:  # fmt: skip
+        """``upar.Fix(par)``: the user state keeps its covariance, less the scanned parameter,
+        and the first probe's MIGRAD is seeded from what is left."""
+        free = [each.name for each in walked.free()]
+        if self._name not in free or len(internal.metric) != len(free):
+            return None
+        return _squeezed(internal.metric, free.index(self._name))
+
     def _kicked(self, held: MnUserParameters, internal: Any, direction: int) -> MnUserParameters:
         """The other parameters moved along the covariance line to where the crossing sits.
 
         One unit of the scanned parameter's error is ``sqrt(up / m(ind, ind))`` of its
         internal coordinate, and the covariance says how every other one moves with it -
         the kick that starts each probe where MINOS expects the crossing, not back at the
-        minimum.
+        minimum. ``m`` is ``MinimumError::Matrix()``, which is *twice* the inverse
+        Hessian the state keeps, so the kick is a root two longer than the inverse
+        Hessian alone would make it (roostats/StandardProfileLikelihoodDemo.C).
         """
         walked = _walked_copy(held)
         metric = internal.metric
@@ -1070,12 +1147,13 @@ class MnMinos:
             return walked
         ind = names.index(self._name)
         trafo = _Trafo(held)
-        diagonal = max(abs(metric[ind][ind]), 1e-300)
+        diagonal = max(abs(2.0 * metric[ind][ind]), 1e-300)
         xunit = math.sqrt(self._up() / diagonal)
         for i in range(len(internal.x)):
             if i == ind:
                 continue
-            unew = trafo.int2ext(i, internal.x[i] + direction * xunit * metric[ind][i])
+            xdev = xunit * (2.0 * metric[ind][i])
+            unew = trafo.int2ext(i, internal.x[i] + direction * xdev)
             other = walked[trafo.ext_of_int(i)]
             if other.IsLimited():
                 unew = min(max(unew, other.LowerLimit()), other.UpperLimit())
@@ -1086,10 +1164,19 @@ class MnMinos:
         """One warm MIGRAD of the free parameters - ``migrad(maxcalls, mgr_tlr)`` - which
         leaves its found values in ``walked`` so the next probe starts from them."""
         found = _migrad_of(self._fcn, walked, max(0, self._strategy - 1),
-                           0.5 * self._tolerance)  # fmt: skip
+                           0.5 * self._tolerance, covariance=self._carried)  # fmt: skip
+        state = found.state
+        # ``MnApplication`` keeps the minimum's user state - ``fState = min.UserState()`` -
+        # so the next probe starts from its values, its errors (which set the first
+        # gradient's steps) and its covariance, the last two only where the minimum's
+        # error matrix is a valid one.
+        self._carried = state.metric if state.valid else None
+        if state.valid:
+            _user_state(walked, state, self._up())
+            return found
         trafo = _Trafo(walked)
         for i, parameter in enumerate(walked.free()):
-            parameter.value = trafo.int2ext(i, found.state.x[i])
+            parameter.value = trafo.int2ext(i, state.x[i])
         return found
 
     def _probe_at(self, walked: MnUserParameters, pmid: float, pdir: float,
@@ -1097,6 +1184,21 @@ class MnMinos:
         """A probe with the scanned parameter fixed at ``pmid + aopt pdir``."""
         walked.SetValue(self._name, pmid + aopt * pdir)
         return self._probe(walked)
+
+    def _probe_held(self, walked: MnUserParameters, pmid: float, pdir: float, aopt: float,
+                    aulim: float, amin: float) -> tuple[float, Any]:  # fmt: skip
+        """A probe at ``aopt``, held back to the parameter's limit if it would pass it.
+
+        ``MnFunctionCross``'s ``CrossParLimit``: a probe held on the limit whose
+        likelihood is still below the aim has no crossing inside the range, and MINOS's
+        end is the limit itself - raised, as the C++ returns straight out of the walk.
+        """
+        limset = aopt > aulim
+        aopt = min(aopt, aulim)
+        found = self._probe_at(walked, pmid, pdir, aopt)
+        if limset and self._usable(found, amin) and found.fval < amin + self._up():
+            raise _AtLimit
+        return aopt, found
 
     def _usable(self, found: Any, amin: float) -> bool:
         """Whether a probe's minimum can carry the walk on: valid, and no new minimum found."""
@@ -1113,13 +1215,13 @@ class MnMinos:
         found = self._probe(walked)
         if not self._usable(found, amin):
             return None
+        if aulim < self.WALK_TOLERANCE and found.fval < aim:
+            raise _AtLimit  # the first probe is already on the limit, and still below the aim
         flsb0 = max(found.fval, amin + 0.1 * up)
         if abs(flsb0 - aim) < tlf:
             return math.sqrt(up / (flsb0 - amin)) - 1.0
         aopt = min(1.0, max(-0.5, math.sqrt(up / (flsb0 - amin)) - 1.0))
-        if aopt > aulim:
-            aopt = aulim
-        found = self._probe_at(walked, pmid, pdir, aopt)
+        aopt, found = self._probe_held(walked, pmid, pdir, aopt, aulim, amin)
         if not self._usable(found, amin):
             return None
         alsb, flsb = [0.0, aopt, 0.0], [flsb0, found.fval, 0.0]
@@ -1163,8 +1265,8 @@ class MnMinos:
             return predicted
         if ipt > self.MAX_ITERATIONS:
             return None
-        aopt = _clamped_among(alsb, aulim, alsb[1] + (aim - flsb[1]) / slope)
-        found = self._probe_at(walked, pmid, pdir, aopt)
+        aopt = _clamped_among(alsb, alsb[1] + (aim - flsb[1]) / slope)
+        aopt, found = self._probe_held(walked, pmid, pdir, aopt, aulim, amin)
         if not self._usable(found, amin):
             return None
         alsb[2], flsb[2] = aopt, found.fval
@@ -1198,8 +1300,8 @@ class MnMinos:
         """``L300``: step outward by fifths until the likelihood rises toward the crossing."""
         for it in range(self.MAX_ITERATIONS - ipt):
             alsb[0], flsb[0] = alsb[1], flsb[1]
-            aopt = min(alsb[0] + 0.2 * (it + 1), aulim)
-            found = self._probe_at(walked, pmid, pdir, aopt)
+            aopt, found = self._probe_held(walked, pmid, pdir, alsb[0] + 0.2 * (it + 1),
+                                           aulim, amin)  # fmt: skip
             if not self._usable(found, amin):
                 return None
             alsb[1], flsb[1] = aopt, found.fval
@@ -1253,8 +1355,8 @@ class MnMinos:
             tla = self.WALK_TOLERANCE * max(1.0, abs(aopt))
             if abs(aopt - alsb[ibest]) < tla and abs(flsb[ibest] - aim) < tlf:
                 return aopt
-            aopt = self._window(aim, alsb, flsb, aopt, slope, tlf, tla, aulim)
-            found = self._probe_at(walked, pmid, pdir, aopt)
+            aopt = self._window(aim, alsb, flsb, aopt, slope, tlf, tla)
+            aopt, found = self._probe_held(walked, pmid, pdir, aopt, aulim, amin)
             if not self._usable(found, amin):
                 return None
             ipt += 1
@@ -1263,8 +1365,9 @@ class MnMinos:
         return None
 
     def _window(self, aim: float, alsb: list[float], flsb: list[float], aopt: float,
-                slope: float, tlf: float, tla: float, aulim: float) -> float:  # fmt: skip
-        """The parabola's next point, held between the two that bracket the crossing."""
+                slope: float, tlf: float, tla: float) -> float:  # fmt: skip
+        """The parabola's next point, held between the two that bracket the crossing - the
+        parameter's limit is the probe's to hold it to."""
         iout = _odd_one_out(aim, flsb)
         if max(abs(value - aim) for value in flsb) > 10.0 * abs(flsb[iout] - aim):
             aopt = 0.5 * (aopt + 0.5 * (alsb[_above(aim, flsb)] + alsb[_below(aim, flsb)]))
@@ -1275,17 +1378,17 @@ class MnMinos:
         aopt = min(max(aopt, left), right)
         if left > right:
             aopt = 0.5 * (left + right)
-        return min(aopt, aulim)
+        return aopt
 
 
-def _clamped_among(alsb: list[float], aulim: float, aopt: float) -> float:
-    """A prediction held among the points it came from, and inside the limit.
+def _clamped_among(alsb: list[float], aopt: float) -> float:
+    """A prediction held among the points it came from.
 
     ``MnFunctionCross`` clamps into a band one wide around the two points before it
-    looks at the limit, and the limit only ever pulls a step back, never pushes it out.
+    looks at the limit, and the limit only ever pulls a step back, never pushes it out -
+    which the probe does, as :meth:`MnMinos._probe_held`.
     """
-    aopt = min(max(aopt, min(alsb[0], alsb[1]) - 1.0), max(alsb[0], alsb[1]) + 1.0)
-    return min(aopt, aulim)
+    return min(max(aopt, min(alsb[0], alsb[1]) - 1.0), max(alsb[0], alsb[1]) + 1.0)
 
 
 def _walked_copy(parameters: MnUserParameters) -> MnUserParameters:

@@ -528,19 +528,22 @@ def _eigen_ends(matrix: list[list[float]]) -> tuple[float, float]:
     return float(values[0]), float(values[-1])
 
 
-def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool
-          ) -> _State:  # fmt: skip
+def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool,
+          covariance: list[list[float]] | None = None) -> _State:  # fmt: skip
     """``MnSeedGenerator``: the first state, its metric and its EDM.
 
     The metric is the inverse of the curvature the two-point gradient measured -
     ``1/g2``, or one where the curvature is nothing - and ``Dcovar`` starts at one,
     which says the metric is a guess. An FCN with its own gradient but no second
     derivative is seeded numerically all the same, because the seed needs a curvature;
-    the builder then uses the FCN's gradient.
+    the builder then uses the FCN's gradient. A start that carries a covariance is
+    seeded from that instead (:func:`_seeded_from`).
     """
     x = trafo.initial()
     fval = fcn(x)
     grad, g2, gstep = _seed_gradient(fcn, trafo, x, fval, table)
+    if covariance is not None and len(covariance) == len(x):
+        return _seeded_from(fcn, (x, fval, grad, g2, gstep), covariance, analytical)
     metric = [[0.0] * len(x) for _ in range(len(x))]
     for i in range(len(x)):
         metric[i][i] = 1.0 / g2[i] if g2[i] > EPS else 1.0
@@ -553,6 +556,26 @@ def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: boo
         # than the curvature guesses, which is what walks the bound cases to their edges.
         return _hesse(fcn, state, trafo, table, 200 + 100 * len(x) + 5 * len(x) * len(x))
     return state
+
+
+def _seeded_from(fcn: _Counted, point: tuple[list[float], float, list[float], list[float],
+                                              list[float]],
+                 covariance: list[list[float]], analytical: bool) -> _State:  # fmt: skip
+    """``MnSeedGenerator`` over a state that carries an internal covariance.
+
+    That covariance is the metric, and trusted - ``Dcovar`` is nothing - save a diagonal
+    element too small to be one, which the curvature's ``1/g2`` (or one) stands in for;
+    neither the negative-curvature walk nor a seeding Hessian is run. This is how each
+    MINOS probe starts from the one before it: ``MnApplication`` keeps the minimum's
+    user state, covariance and all, and the next MIGRAD is seeded from it.
+    """
+    x, fval, grad, g2, gstep = point
+    metric = [[float(value) for value in row] for row in covariance]
+    for i, row in enumerate(metric):
+        if not row[i] > EPS:
+            row[i] = 1.0 / g2[i] if g2[i] > EPS else 1.0
+    return _State(x, fval, grad, g2, gstep, metric, 0.0, _edm(grad, metric), fcn.calls,
+                  analytical=analytical)  # fmt: skip
 
 
 def _seed_gradient(fcn: _Counted, trafo: _Trafo, x: list[float], fval: float,
@@ -851,6 +874,36 @@ def _failed_inverse(state: _State, g2: list[float], n: int, calls: int) -> _Stat
     return _State(list(state.x), state.fval, state.grad, g2, state.gstep,
                   _diagonal_inverse(g2, n), state.dcovar, state.edm, calls,
                   available=False)  # fmt: skip
+
+
+def squeezed(covariance: list[list[float]], index: int) -> list[list[float]]:
+    """``MnCovarianceSqueeze``: the covariance once parameter ``index`` is fixed.
+
+    The parameter is struck out of the Hessian - the covariance's inverse - and what is
+    left inverted back, which is the covariance of the rest *with that one held*, not
+    the covariance with its row and column struck out. A matrix that will not invert
+    either way is answered with a diagonal, as Minuit2 warns and does.
+    """
+    keep = [i for i in range(len(covariance)) if i != index]
+    hessian = _inverse(covariance)
+    if hessian is None:
+        return _diagonal_of([covariance[i][i] for i in keep])
+    reduced = _symmetrised(_struck_out(hessian, keep))
+    back = _inverse(reduced)
+    if back is None:
+        return _diagonal_of([1.0 / reduced[a][a] for a in range(len(keep))])
+    return _symmetrised(back)
+
+
+def _struck_out(matrix: list[list[float]], keep: list[int]) -> list[list[float]]:
+    """The rows and columns of ``matrix`` that ``keep`` names, in order."""
+    return [[matrix[i][j] for j in keep] for i in keep]
+
+
+def _diagonal_of(values: list[float]) -> list[list[float]]:
+    """The square matrix with ``values`` down its diagonal and nothing else."""
+    size = len(values)
+    return [[values[a] if a == b else 0.0 for b in range(size)] for a in range(size)]
 
 
 def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
@@ -1162,14 +1215,16 @@ def _result(fcn: _Counted, states: list[_State], edm: float, edmval: float,
 
 
 def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float,
-          maxfcn: int = 0) -> _Result:  # fmt: skip
+          maxfcn: int = 0, covariance: list[list[float]] | None = None) -> _Result:  # fmt: skip
     """``MnMigrad``: the whole of Minuit2's chain, from the parameters as given.
 
     The tolerance is scaled by the function's own ``up`` and floored at the machine
     precision, as ``ModularFunctionMinimizer`` does; the call limit is Minuit's own
     ``200 + 100n + 5n²`` unless the caller passed one, which zero asks for here, as
-    ``MnApplication::operator()(maxfcn, tolerance)`` reads it. The answer is the final
-    internal state, from which the caller maps values, errors and the covariance back out.
+    ``MnApplication::operator()(maxfcn, tolerance)`` reads it. ``covariance`` is the
+    internal covariance a user state carries, which seeds the descent when it is given.
+    The answer is the final internal state, from which the caller maps values, errors
+    and the covariance back out.
     """
     trafo = _Trafo(parameters)
     table = _strategy(int(strategy))
@@ -1191,7 +1246,7 @@ def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float,
     effective = float(tolerance) * counted.up()
     if effective < EPS2:
         effective = EPS2
-    seed = _seed(counted, trafo, table, analytical)
+    seed = _seed(counted, trafo, table, analytical, covariance)
     return _minimum(counted, trafo, table, analytical, seed, maxfcn, effective)
 
 

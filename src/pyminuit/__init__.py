@@ -123,7 +123,12 @@ class Minuit:
 
     @errordef.setter
     def errordef(self, value: float) -> None:
+        """A new error definition, which the minimum found already is told of, as iminuit
+        tells it: Minuit2 rescales that minimum's errors, and MINOS starts from them."""
         self._errordef = float(value)
+        minimum = getattr(self._found, "_src", None)
+        if minimum is not None:
+            minimum.SetErrorDef(self._errordef)
 
     @property
     def tol(self) -> float:

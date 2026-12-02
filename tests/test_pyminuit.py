@@ -16,12 +16,15 @@ The references are named, because two of them are exact and one is a second impl
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
 import pyfumili
 import pyminuit
 import pyminuit2
+from pyminuit2.migrad import migrad as port_migrad
+from pyminuit2.migrad import squeezed
 
 #: Five points on ``y = 1.02 + 2.01 x``, so the least-squares answer is those two numbers.
 XS = (0.0, 1.0, 2.0, 3.0, 4.0)
@@ -439,3 +442,113 @@ def test_whether_the_edm_is_above_the_maximum_is_migrad_s_own_verdict() -> None:
     above = pyminuit2.FunctionMinimum(1.0, state, 1.0, False, 1, 1, above_max_edm=True)
     assert above.IsAboveMaxEdm()
 
+
+def _bowl(values: list[float]) -> float:
+    return (values[0] - 1.0) ** 2 + (values[1] - values[0]) ** 2
+
+
+def test_a_minimum_told_another_error_definition_measures_its_errors_in_it() -> None:
+    """``Minuit.errordef = 4`` after MIGRAD tells the minimum, as iminuit does, and Minuit2's
+    ``FunctionMinimum::SetErrorDef`` reads the same Hessian at the new ``up``: twice the error.
+    A state handed out before keeps its errors, and the same ``up`` again rebuilds nothing."""
+    made = pyminuit.Minuit(_bowl, [0.0, 0.0], name=("a", "b"))
+    made.errordef = 1.0  # no minimum yet: nothing to tell
+    made.migrad()
+    minimum = made._found._src
+    before = minimum.UserState()
+    error = before.Error("a")
+    made.errordef = 4.0
+    assert minimum.UserState().Error("a") == pytest.approx(2.0 * error, rel=1e-12)
+    assert minimum.UserState().Covariance()(0, 0) == pytest.approx(4.0 * error**2, rel=1e-12)
+    assert before.Error("a") == error
+    again = minimum.UserState()
+    made.errordef = 4.0
+    assert minimum.UserState() is again
+
+
+def test_a_minimum_with_no_internal_state_has_nothing_to_rescale() -> None:
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 1.0, 0.5)
+    state = pyminuit2.MnUserParameterState(parameters)
+    minimum = pyminuit2.FunctionMinimum(0.0, state, 0.0, True, 1, 1)
+    minimum.SetErrorDef(4.0)
+    assert minimum.UserState() is state and state.Error("a") == 0.5
+
+
+def test_hesse_on_a_minimum_makes_its_state_the_minimum_s_own() -> None:
+    """``MnHesse::operator()(fcn, FunctionMinimum &)`` adds the Hessian's state to the minimum,
+    so a MINOS after it starts from that covariance - as ROOT's ``RooMinimizer::minos`` after
+    ``hesse`` does."""
+    made = pyminuit.Minuit(_bowl, [0.0, 0.0], name=("a", "b"))
+    made.migrad()
+    minimum = made._found._src
+    measured = minimum._internal
+    made.hesse()
+    assert minimum._internal is not measured
+    assert minimum.UserState().Error("a") == pytest.approx(made.errors[0], rel=1e-12)
+
+
+def test_a_minos_crossing_past_the_limit_is_the_limit_as_minuit2_s_is() -> None:
+    """``MnCross::CrossParLimit``: where the profile is still below ``up`` at the parameter's
+    limit, MINOS's end is the limit itself - ``MinosError::Lower`` is the limit less the
+    minimum - not the Hessian error it falls back to for a walk that fails. The first case
+    starts one error out already past the limit, the second walks onto it from inside
+    (roostats/StandardProfileLikelihoodDemo.C's interval is [0, 2.32744])."""
+    first = pyminuit.Minuit(lambda v: (v[0] - 0.5) ** 2 + (v[1] - v[0]) ** 2, [0.4, 0.3],
+                            name=("a", "b"))  # fmt: skip
+    first.limits = [(0.0, 10.0), (-100.0, 100.0)]
+    first.migrad()
+    found = first.minos("a")["a"]
+    assert first.values[0] + found.lower == 0.0
+    assert found.upper == pytest.approx(1.0, rel=1e-2)
+
+    def shallow_below(a: float) -> float:
+        return (a - 1.0) ** 2 if a >= 1.0 else 0.2 * (a - 1.0) ** 2
+
+    second = pyminuit.Minuit(lambda v: shallow_below(v[0]) + (v[1] - v[0]) ** 2, [1.2, 1.1],
+                             name=("a", "b"))  # fmt: skip
+    second.limits = [(0.0, 10.0), (-100.0, 100.0)]
+    second.migrad()
+    walked = second.minos("a")["a"]
+    assert second.values[0] + walked.lower == 0.0
+    assert walked.upper == pytest.approx(1.0, rel=1e-2)
+
+
+def test_a_parameter_whose_minimum_sits_on_its_limit_has_its_minos_end_there() -> None:
+    """``MnFunctionCross``: no room to walk towards the limit, so the end is the limit before any
+    MIGRAD is run; the other side, with no internal state to walk from, is the error."""
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.5)
+    parameters.SetLimits("a", 0.0, 10.0)
+    minimum = pyminuit2.FunctionMinimum(0.0, pyminuit2.MnUserParameterState(parameters), 0.0,
+                                        True, 1, 1)  # fmt: skip
+    (lower, _), (upper, _) = pyminuit2.MnMinos("a", lambda v: v[0] ** 2, minimum)()
+    assert (lower, upper) == (0.0, 0.5)
+
+
+def test_fixing_a_parameter_squeezes_it_out_of_the_hessian_not_the_covariance() -> None:
+    """``MnCovarianceSqueeze``: the covariance of the rest with one held is the inverse of the
+    Hessian less that row and column - ``[[2, 1], [1, 2]]`` less the first leaves 1.5, not 2 -
+    and a covariance that will not invert leaves its diagonal."""
+    assert squeezed([[2.0, 1.0], [1.0, 2.0]], 0) == [[pytest.approx(1.5)]]
+    assert squeezed([[1.0, 1.0], [1.0, 1.0]], 1) == [[1.0]]
+
+
+def test_a_start_with_a_covariance_is_seeded_from_it() -> None:
+    """``MnSeedGenerator`` over a state that carries a covariance trusts it as the metric: the
+    exact inverse Hessian of a bowl takes MIGRAD to the minimum in fewer calls than the
+    curvature guesses, and a diagonal too small to be one is the curvature's instead."""
+
+    def fresh() -> Any:
+        parameters = pyminuit2.MnUserParameters()
+        parameters.Add("a", 3.0, 0.1)
+        parameters.Add("b", -1.0, 0.1)
+        return parameters
+
+    bowl = lambda v: (v[0] - 1.0) ** 2 + 4.0 * (v[1] - 2.0) ** 2  # noqa: E731
+    guessed = port_migrad(bowl, fresh(), 1, 0.1)
+    seeded = port_migrad(bowl, fresh(), 1, 0.1, covariance=[[0.5, 0.0], [0.0, 0.125]])
+    patched = port_migrad(bowl, fresh(), 1, 0.1, covariance=[[0.0, 0.0], [0.0, 0.125]])
+    for result in (guessed, seeded, patched):
+        assert result.valid and result.state.x == [pytest.approx(1.0), pytest.approx(2.0)]
+    assert seeded.calls < guessed.calls
