@@ -1542,6 +1542,19 @@ does, and cuts what is drawn with `[cutname]`; `TExec` runs its line of C++
 each time its pad is painted - what it paints with `PaintText` put where it
 stands among the pad's primitives - and `TPavesText` is the stacked pave.
 
+**Pictures of many variables.** `tree.Draw("x:y:z:u", "", "para")` makes a
+`TParallelCoord` - an upright `TParallelCoordVar` axis a variable, coloured
+along its length by how many entries cross it with its bar histogram beside it,
+and a line an entry across them - drawn as `TParallelCoord::Paint` paints it.
+`TParallelCoordRange`s on the axes make a `TParallelCoordSelect`, whose
+entries are drawn again in its colour; the horizontal layout, candle charts and
+logarithmic axes are refused. `TSpider(tree, "a:b:c", selection, "average")`
+divides its canvas a pad an entry, a polygon across a spoke a variable over the
+average's, or arcs with `segment`. `Draw("a:b:c:d:e", "", "gl5d")` keeps the
+five variables in a `TGL5DDataSet`, which only OpenGL draws: its pad is empty,
+as ROOT's is in batch. A colour made see-through with `TColor::SetAlpha` darkens
+where its lines cross as `TASImage` lays one over another.
+
 **Matrices by element and by promise.** A ROOT macro can fill a matrix with a
 class of its own: `class FillMatrix : public TElementPosActionD` writes
 `void Operation(Double_t &element) const` and reads `fI` and `fJ`, and

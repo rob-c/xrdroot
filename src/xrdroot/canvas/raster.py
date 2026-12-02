@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["PixelLine", "polyline_pixels", "segment_pixels"]
+__all__ = ["PixelLine", "polyline_pixels", "segment_pixels", "thin_pixels"]
 
 #: Pixels as ``TASImage`` sets them: their columns, and their rows.
 Pixels = tuple[list[int], list[int]]
@@ -212,6 +212,80 @@ def polyline_pixels(points: np.ndarray[Any, Any], thick: int = 1,
     return np.unique(np.column_stack([xs, ys]), axis=0)
 
 
+def thin_pixels(lines: Sequence[Any]) -> np.ndarray[Any, Any]:
+    """Every pixel of each of ``lines`` - solid, one pixel wide - with the line it is of:
+    rows of ``line, x, y``, each once a line. :func:`polyline_pixels`' rules, worked out for
+    every segment of every line at once."""
+    starts, ends, owners = [], [], []
+    for at, line in enumerate(lines):
+        whole = np.asarray(line, dtype=np.int64).reshape(-1, 2)
+        starts.append(whole[:-1])
+        ends.append(whole[1:])
+        owners.append(np.full(max(len(whole) - 1, 0), at, dtype=np.int64))
+    if not starts:
+        return np.zeros((0, 3), dtype=np.int64)
+    first, last, owner = np.concatenate(starts), np.concatenate(ends), np.concatenate(owners)
+    moving = np.any(first != last, axis=1)
+    first, last, owner = first[moving], last[moving], owner[moving]
+    straight = np.any(first == last, axis=1)
+    found = [
+        _straight_many(first[straight], last[straight], owner[straight]),
+        _bresenham_many(first[~straight], last[~straight], owner[~straight]),
+    ]
+    return unique_rows(np.concatenate(found))
+
+
+def unique_rows(rows: np.ndarray[Any, Any], counts: bool = False) -> Any:
+    """``np.unique(rows, axis=0)`` of whole numbers - and how many times each is there - each
+    row packed into one number first, which sorts millions of pixels many times faster."""
+    if not len(rows):
+        return (rows, np.zeros(0, dtype=np.int64)) if counts else rows
+    low = rows.min(axis=0)
+    spans = rows.max(axis=0) - low + 1
+    places = np.cumprod(np.r_[1, spans[:0:-1]])[::-1]
+    packed = (rows - low) @ places
+    found = np.unique(packed, return_counts=counts)
+    keys = found[0] if counts else found
+    unpacked = (keys[:, None] // places) % spans + low
+    return (unpacked, found[1]) if counts else unpacked
+
+
+def _along(counts: np.ndarray[Any, Any]) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+    """For segments of ``counts`` pixels: each pixel's segment, and how far along it is."""
+    segment = np.repeat(np.arange(len(counts)), counts)
+    return segment, np.arange(int(counts.sum())) - np.repeat(np.cumsum(counts) - counts, counts)
+
+
+def _straight_many(first: Any, last: Any, owner: Any) -> np.ndarray[Any, Any]:
+    """``DrawHLine`` and ``DrawVLine`` of one pixel: every pixel from one end to the other."""
+    across = first[:, 1] == last[:, 1]
+    axis = np.where(across, 0, 1)
+    rows = np.arange(len(first))
+    low = np.minimum(first[rows, axis], last[rows, axis])
+    segment, step = _along(np.maximum(first[rows, axis], last[rows, axis]) - low + 1)
+    run = low[segment] + step
+    xs = np.where(across[segment], run, first[segment, 0])
+    ys = np.where(across[segment], first[segment, 1], run)
+    return np.column_stack([owner[segment], xs, ys])
+
+
+def _bresenham_many(first: Any, last: Any, owner: Any) -> np.ndarray[Any, Any]:
+    """``DrawLineInternal``: Bresenham's pixels, the first on and the last off - the step
+    across after ``k`` steps along being the closed form of its running decision."""
+    steep = np.abs(last[:, 1] - first[:, 1]) > np.abs(last[:, 0] - first[:, 0])
+    a = np.where(steep[:, None], first[:, ::-1], first)
+    b = np.where(steep[:, None], last[:, ::-1], last)
+    flip = a[:, 0] > b[:, 0]
+    a, b = np.where(flip[:, None], b, a), np.where(flip[:, None], a, b)
+    major, minor = b[:, 0] - a[:, 0], np.abs(b[:, 1] - a[:, 1])
+    segment, step = _along(major)
+    across = (2 * minor[segment] * step + major[segment]) // (2 * major[segment])
+    along = a[segment, 0] + step
+    side = a[segment, 1] + np.where(b[segment, 1] > a[segment, 1], 1, -1) * across
+    xs, ys = np.where(steep[segment], side, along), np.where(steep[segment], along, side)
+    return np.column_stack([owner[segment], xs, ys])
+
+
 def root_dashes(style: Any) -> tuple[int, ...]:
     """``TImageDump``'s dashes for ``fLineStyle``: a quarter of each of ``gStyle``'s lengths.
 
@@ -301,14 +375,42 @@ class PixelLine(_artist_base()):  # type: ignore[misc]
 
     def pixels(self) -> np.ndarray[Any, Any]:
         """Every pixel the lines set, inside their clip."""
-        parts = [polyline_pixels(line, self.thick, self.dashes) for line in self.lines]
-        none = np.zeros((0, 2), dtype=np.int64)
-        found = np.unique(np.concatenate(parts), axis=0) if parts else none
+        return unique_rows(self._owned()[:, 1:])
+
+    def _owned(self) -> np.ndarray[Any, Any]:
+        """Every pixel each line sets, inside the clip, with the line: ``line, x, y``."""
+        if self.thick == 1 and not self.dashes:
+            found = thin_pixels(self.lines)
+        else:
+            parts = [polyline_pixels(line, self.thick, self.dashes) for line in self.lines]
+            owners = [np.full((len(part), 1), at) for at, part in enumerate(parts)]
+            found = np.column_stack([np.concatenate(owners), np.concatenate(parts)]) if parts \
+                else np.zeros((0, 3), dtype=np.int64)
         if self.pixel_clip is not None and len(found):
             x0, y0, x1, y1 = self.pixel_clip
-            across, down = found[:, 0], found[:, 1]
+            across, down = found[:, 1], found[:, 2]
             found = found[(across >= x0) & (across <= x1) & (down >= y0) & (down <= y1)]
         return found
+
+    def layers(self) -> list[tuple[tuple[float, ...], np.ndarray[Any, Any]]]:
+        """The pixels by the colour they are drawn in, see-through.
+
+        ``TASImage`` lays a colour of alpha ``a`` (of 255) over a pixel as
+        ``(under * (255 - a) + colour * a) >> 8``; laid ``k`` times - by ``k`` lines - that
+        is the colour times ``a / (a + 1)`` laid over once with an opacity of
+        ``1 - ((255 - a) / 256) ** k``, which is what each pixel is drawn with here.
+        """
+        from matplotlib.colors import to_rgba
+
+        red, green, blue, alpha = to_rgba(self.color)
+        found = self._owned()[:, 1:]
+        if alpha == 1.0:
+            return [((red, green, blue, 1.0), unique_rows(found))]
+        weight = int(alpha * 255)
+        shade, keep = weight / (weight + 1), (255 - weight) / 256
+        pixels, counts = unique_rows(found, counts=True)
+        return [((red * shade, green * shade, blue * shade, 1.0 - keep ** int(count)),
+                 pixels[counts == count]) for count in np.unique(counts)]  # fmt: skip
 
     def draw(self, renderer: Any) -> None:
         """Pixel for pixel in a raster (Agg), and stroked in anything else."""
@@ -325,19 +427,17 @@ class PixelLine(_artist_base()):  # type: ignore[misc]
         """The pixels filled as rectangles, unantialiased, so no pixel is shaded but a set one."""
         from matplotlib.transforms import IdentityTransform
 
-        found = self.pixels()
-        if not len(found):
-            return
-        from matplotlib.colors import to_rgba
-
         scale = renderer.width / self.canvas_size[0]
-        gc = renderer.new_gc()
-        gc.set_foreground(self.color)
-        gc.set_antialiased(False)
-        gc.set_linewidth(0.0)
-        path = _rectangles(_runs(found), renderer.height, scale)
-        renderer.draw_path(gc, path, IdentityTransform(), to_rgba(self.color))
-        gc.restore()
+        for colour, found in self.layers():
+            if not len(found):
+                continue
+            gc = renderer.new_gc()
+            gc.set_foreground(colour)
+            gc.set_antialiased(False)
+            gc.set_linewidth(0.0)
+            path = _rectangles(_runs(found), renderer.height, scale)
+            renderer.draw_path(gc, path, IdentityTransform(), colour)
+            gc.restore()
 
     def _draw_stroke(self, renderer: Any) -> None:
         """The lines stroked through the middles of their pixels, as wide and dashed as ROOT's."""

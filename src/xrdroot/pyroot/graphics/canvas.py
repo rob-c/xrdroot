@@ -68,6 +68,10 @@ class TCanvas(TPad):
 
     ToggleToolBar = ToggleEditor = ToggleToolTips = ToggleEventStatus
 
+    def Selected(self, pad: Any = None, obj: Any = None, event: int = 0) -> None:
+        """``Selected``: the signal an object picked in the canvas emits - to an editor a
+        canvas with no window has none of."""
+
     @staticmethod
     def SaveAll(pads: Any = None, filename: Any = "allcanvases.pdf", option: Any = "") -> bool:
         """``TCanvas::SaveAll``: the pads - every canvas, when none are given - to one file a

@@ -62,6 +62,11 @@ def _split(filename: str, option: str) -> tuple[str, str, str]:
     return name, FORMATS[wanted], bracket
 
 
+#: How each picture is written beyond its format: a JPEG as ``TASImage`` writes one, whose
+#: quantisation tables are libjpeg's standard ones doubled - libjpeg's quality 25.
+SAVED: dict[str, dict[str, Any]] = {"jpg": {"pil_kwargs": {"quality": 25}}}
+
+
 def _announce(what: str) -> None:
     print(f"Info in <TCanvas::Print>: {what}", file=sys.stderr)
 
@@ -87,7 +92,7 @@ def save(pad: Any, filename: str, option: str = "") -> None:
         if kind == "gif":
             _gif(figure, name)
         else:
-            figure.savefig(name, format=kind, dpi=figure.dpi)
+            figure.savefig(name, format=kind, dpi=figure.dpi, **SAVED.get(kind, {}))
     _announce(f"{kind} file {name} has been created")
 
 

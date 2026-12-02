@@ -55,6 +55,27 @@ def _entries_before(varexp: str, registry: Any) -> float:
     return float(getattr(held, "entries", 0.0))
 
 
+def _picture(option: str, parts: int) -> str | None:
+    """What a draw of more than three expressions makes: nothing with ``goff``, parallel
+    coordinates with ``para``, the OpenGL data set with ``gl5d`` of five; ``None`` for a
+    picture that is not drawn here."""
+    if "goff" in option:
+        return "goff"
+    if "para" in option and "candle" not in option:
+        return "para"
+    return "gl5d" if "gl5d" in option and parts == 5 else None
+
+
+def _refuse_picture(text: str, option: str) -> None:
+    from ...errors import UnsupportedFeatureError
+
+    drawn = "candles of each variable" if "candle" in option else "a picture of them"
+    raise UnsupportedFeatureError(
+        f"{text!r} draws more than three variables at once, and {drawn} is not drawn here; "
+        f"draw with option para for parallel coordinates, or goff and use GetVal(i)"
+    )
+
+
 class _Player(_Friends):
     """What a tree draws, scans and prints."""
 
@@ -115,7 +136,8 @@ class _Player(_Friends):
         ``None`` for any other expression."""
         if text.startswith(">>"):
             return self._draw_list(text[2:].strip(), selection, nentries, firstentry)
-        if len(split_names(text.split(">>")[0])) > 3:
+        parts = len(split_names(text.split(">>")[0]))
+        if parts > 3 or (parts > 1 and _picture(option.lower(), parts) == "para"):
             return self._draw_values(text, selection, option, _count(nentries), firstentry)
         from .methods import method_draw
 
@@ -141,24 +163,23 @@ class _Player(_Friends):
     def _draw_values(
         self, text: str, selection: str, option: str, count: int | None, first: int
     ) -> int:
-        """A draw of more than three expressions: with ``goff``, each one's values for
-        ``GetVal(i)``, and how many entries the selection kept - as ROOT keeps them; the
-        pictures of so many variables at once, parallel coordinates and candles, are refused."""
+        """A draw of more than three expressions: each one's values kept for ``GetVal(i)``,
+        and how many entries the selection kept - as ROOT keeps them - drawn as parallel
+        coordinates with ``para``, and with ``gl5d`` as the five variables OpenGL draws."""
         lowered = option.lower()
-        if "goff" not in lowered:
-            from ...errors import UnsupportedFeatureError
-
-            drawn = (
-                "parallel coordinates (TParallelCoord)"
-                if "para" in lowered
-                else ("candles of each variable" if "candle" in lowered else "a picture of them")
-            )
-            raise UnsupportedFeatureError(
-                f"{text!r} draws more than three variables at once, and {drawn} is not drawn "
-                f"here; draw with option goff and use GetVal(i), or draw them three at a time"
-            )  # fmt: skip
+        picture = _picture(lowered, len(split_names(text.split(">>")[0])))
+        if picture is None:
+            _refuse_picture(text, lowered)
         values = self._evaluated(text, selection, count, first)
         self._drawn = values
+        if picture == "para":
+            from ..graphics.parallel import drawn_from
+
+            drawn_from(self, split_names(text.split(">>")[0]), values, selection)
+        elif picture == "gl5d":
+            from ..graphics.gl5d import TGL5DDataSet
+
+            TGL5DDataSet(self).Draw(option)
         return 0 if not values else len(values[0])
 
     def GetVal(self, index: int) -> Any:
