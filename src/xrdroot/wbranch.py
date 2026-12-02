@@ -528,14 +528,17 @@ def _streamer_kind(code: str) -> tuple[int, str, int]:
 
     Only the key that is the streamer's own spelling is taken - ``Long64_t``, not the
     ``long long`` that spells the same numbers - because that is the name a member's
-    element carries, and so the one in its class's checksum. Where the code spells more
-    than one streamer type - an eight-byte integer is ``long`` and ``Long64_t`` alike on
-    this platform - the last of them wins, which is the ``Long64_t`` this kit spells every
-    eight-byte integer as (:data:`~xrdroot.pyroot.trees.tree.PLATFORM`).
+    element carries, and so the one in its class's checksum. The platform's own eight-byte
+    code - ``l``, which :mod:`array` gives a ``long`` and a pair member keeps - is spelled
+    ``q`` first, as this kit spells every eight-byte integer
+    (:data:`~xrdroot.pyroot.trees.tree.PLATFORM`); where a code still spells more than one
+    streamer type - ``q`` is ``long`` and ``Long64_t`` alike - the last of them wins, which
+    is the ``Long64_t``.
     """
     from .interp import BASIC
     from .wclasses import TYPES
 
+    code = {"l": "q", "L": "Q"}.get(code, code)
     found = None
     for spelled, entry in TYPES.items():
         if spelled != entry[1]:
