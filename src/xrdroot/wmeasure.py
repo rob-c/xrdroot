@@ -10,7 +10,10 @@ first; a 6.40 ``TTree`` and ``TBranch`` are a version on and carry their
 ``fIOFeatures``, and its ``TAttMarker`` is a version on too; ``TObject::Streamer``
 no longer writes the bits saying an object is on the heap and not deleted;
 and the places of baskets are there only while the tree that wrote them is
-open - ``held``.
+open - ``held``. A tree still being filled holds more: each branch's basket
+that is filling yet, in memory, which ``TBranch::Streamer`` streams whole in
+its place among the branch's baskets - when told how long such a basket's key
+is, a :class:`Measuring` buffer streams those too (:meth:`Measuring.baskets`).
 
 A :class:`Measuring` buffer is one the writers stream into as they do into a
 record, and that makes those differences, byte for byte: its length is
@@ -19,9 +22,12 @@ ROOT's, and so - its bytes being ROOT's - is what compressing it takes.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from .writer import BITS, WBuffer
 
-__all__ = ["IO_FEATURES", "Measuring", "version"]
+__all__ = ["IO_FEATURES", "Measuring", "basket_slots", "version"]
 
 #: What a ROOT 6.40 ``TBranch`` or ``TTree`` streams as its ``fIOFeatures``: a record of
 #: version 0, so with the class's checksum, around its one byte of bits, none set.
@@ -32,6 +38,13 @@ ROOT_VERSIONS = {"TTree": 20, "TBranch": 13, "TAttMarker": 3}
 TRANSIENT = 0x03000000
 #: What ROOT adds to a place in a buffer to make a reference to it, and marks a class with.
 MAP_OFFSET, CLASS_MASK = 2, 0x80000000
+#: ``TBasket``'s class version, which ``TBasket::Streamer`` writes bare, with no byte count.
+BASKET_VERSION = 3
+#: What a basket's key holds past the ``TKey``'s own header: the version, four sizes, a flag.
+BASKET_HEADER = 19
+#: The flag ``TBasket::Streamer`` writes for a basket in memory: ten for its buffer being
+#: there, plus one when a table of where each entry begins comes first, else two.
+WITH_TABLE, WITHOUT_TABLE = 11, 12
 
 
 def version(buf: WBuffer, classname: str, ours: int) -> int:
@@ -39,13 +52,27 @@ def version(buf: WBuffer, classname: str, ours: int) -> int:
     return ROOT_VERSIONS.get(classname, ours) if isinstance(buf, Measuring) else ours
 
 
+def basket_slots(buf: WBuffer, column: Any, slots: int) -> None:
+    """``fBaskets``' slots: none set for a basket on file - the last, when a tree being filled
+    is measured, holds the basket still filling (:meth:`Measuring.baskets`)."""
+    if isinstance(buf, Measuring):
+        buf.baskets(column, slots)
+    else:
+        buf.raw(bytes(4 * slots))
+
+
 class Measuring(WBuffer):
     """A buffer streamed into as a record is, whose bytes are what ROOT 6.40's would be."""
 
-    def __init__(self, held: bool, origin: int = 0) -> None:
+    def __init__(
+        self, held: bool, origin: int = 0, basket_key: Callable[[str], int] | None = None
+    ) -> None:
         super().__init__()
         self.held = held
         self.origin = origin
+        #: How long the key of a basket of the named branch is, for a tree being filled
+        #: whose baskets still filling are streamed with their branches; ``None`` otherwise.
+        self.basket_key = basket_key
         self._named: dict[str, int] = {}
 
     def tag(self, classname: str) -> int:
@@ -66,3 +93,32 @@ class Measuring(WBuffer):
         """Where ROOT 6.40 streams an ``fIOFeatures`` this writer does not."""
         self.raw(IO_FEATURES)
 
+
+    def baskets(self, column: Any, slots: int) -> None:
+        """``fBaskets``' slots: none set for a basket on file, and for a tree being filled the
+        basket still filling - a column's entries not yet sent out - in the last of them."""
+        filling = self.basket_key is not None and slots > 0 and column.pending > 0
+        self.raw(bytes(4 * (slots - 1 if filling else slots)))
+        if filling:
+            assert self.basket_key is not None
+            self._filling(column, self.basket_key(column.name))
+
+    def _filling(self, column: Any, keylen: int) -> None:
+        """``TBasket::Streamer`` writing a basket in memory: its key's header, its version,
+        its sizes and a flag - which ``keylen`` counts with the header - where each entry
+        begins when entries differ in size, and its buffer, which begins with room for the
+        whole key, as a basket's buffer always does."""
+        at = self.tag("TBasket")
+        self.raw(bytes(keylen - BASKET_HEADER))  # TKey::Streamer: the key less the basket's own
+        self.u16(BASKET_VERSION)
+        last = keylen + len(column.buffer)
+        table = column.table(keylen)
+        for value in (max(column.basket_size, last), column.nevbuf_size, column.pending, last):
+            self.i32(value)
+        self.u8(WITH_TABLE if table else WITHOUT_TABLE)
+        if table:  # the table on file has a slot more than the entries; this one does not
+            self.i32(column.pending)
+            self.raw(table[4 : 4 + 4 * column.pending])
+        self.raw(bytes(keylen))
+        self.raw(bytes(column.buffer))
+        self.end(at)

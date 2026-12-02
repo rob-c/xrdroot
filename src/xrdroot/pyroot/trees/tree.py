@@ -25,7 +25,7 @@ from .copying import clone
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import INTEGERS, Slot
+from .store import AUTO_FLUSH, INTEGERS, Slot
 
 __all__ = ["TTree"]
 
@@ -486,7 +486,16 @@ class TTree(_Player):
         given = int(autof)
         store = self._store_if_writable("SetAutoFlush")
         if store is not None:
-            store.auto_flush = max(given, 0)
+            store.auto_flush = given
+
+    def GetAutoFlush(self) -> int:
+        """``GetAutoFlush``: the entries a cluster holds when positive, else the compressed bytes
+        after which ROOT will choose - its default, -30000000, unless ``SetAutoFlush`` said."""
+        store = self._store_if_writable("GetAutoFlush")
+        if store is not None:
+            return int(store.auto_flush)
+        clustering = getattr(self._backing(), "clustering", None)  # a chain's trees each have one
+        return AUTO_FLUSH if clustering is None else int(clustering.auto_flush)
 
     def SetBit(self, bit: int, value: bool = True) -> None:
         """``SetBit``: ``kOnlyFlushAtCluster`` also tells the writer how to lay its baskets."""

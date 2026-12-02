@@ -32,6 +32,7 @@ tree's, :meth:`leaves` names what the tree's list of leaves points at, and
 from __future__ import annotations
 
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -48,7 +49,7 @@ from .wcolumns import (
     VectorColumn,
 )
 from .winfo import INFOS
-from .wmeasure import Measuring, version
+from .wmeasure import Measuring, basket_slots, version
 from .wobjects import IGNORED
 from .wpacking import BASIC
 from .writer import BITS, WBuffer
@@ -227,9 +228,12 @@ class NoBaskets:
 
 
 
-def streamed_size(branch: Branch, entries: int, held: bool) -> int:
-    """How long ROOT streams this branch on its own: what ``Print`` counts beyond its baskets."""
-    buf = Measuring(held)
+def streamed_size(
+    branch: Branch, entries: int, held: bool, basket_key: Callable[[str], int] | None = None
+) -> int:
+    """How long ROOT streams this branch on its own: what ``Print`` counts beyond its baskets -
+    and, given ``basket_key``, the baskets still filling of a tree being filled with it."""
+    buf = Measuring(held, basket_key=basket_key)
     # The branch itself is streamed by its TBranch part alone, with no place of its own in
     # the buffer: a branch under it pointing at it, as a collection's members point at what
     # counts them, streams it again, whole, where the pointer is - and so ROOT counts it twice.
@@ -295,7 +299,7 @@ def _baskets(buf: WBuffer, baskets: Any) -> None:
     if isinstance(buf, Measuring) and not buf.held:
         slots = 0  # a tree read from a file holds none of its baskets' places at all
     held = _objarray(buf, slots)
-    buf.raw(bytes(4 * slots))
+    basket_slots(buf, baskets, slots)
     buf.end(held)
     _table(buf, baskets.sizes, width, "i")  # fBasketBytes
     _table(buf, baskets.starts, width, "q")  # fBasketEntry

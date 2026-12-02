@@ -18,6 +18,7 @@ from ..stl import std
 from ._base import _TObjectLike, hooks
 from .addresses import Address
 from .batch import Batch
+from .filling import Filled, filled
 from .layout import BranchInfo, LeafInfo, from_store, from_tree
 from .memory import circular, tree_record
 from .store import Store, memory_tree
@@ -111,6 +112,8 @@ class _TreeCore(_TObjectLike):
         #: The key the tree was read from, if whoever read it said: what ``Print`` counts.
         self._tree_key: Any = None
         self._layout_cache: list[BranchInfo] | None = None
+        #: The length of the record of a tree being filled into a file, as ``Print`` counts it.
+        self._filled_record: int | None = None
         self._addresses: dict[str, Address] = {}  # SetBranchAddress's, which a clone reads through
         self._own_addresses: dict[str, Address] = {}  # the branch's own object, for this tree
         self._disabled: set[str] = set()
@@ -246,14 +249,31 @@ class _TreeCore(_TObjectLike):
 
     def _layout(self) -> list[BranchInfo]:
         if self._layout_cache is None:
-            if self._store is not None:
+            self._filled_record = None
+            if self._store is None:
+                self._layout_cache = from_tree(_first_tree(self._source))
+            elif self._filling_a_file():
+                self._layout_cache, self._filled_record = filled(
+                    self._store, self._name or "tree", self._title, self._classname,
+                    self._compression(),
+                )  # fmt: skip
+            elif self._wrote is not None and len(self._wrote) == self._store.entries:
+                # Written, and nothing filled since: the branches as the writer left them.
+                self._layout_cache = from_store(self._store, Filled(self._wrote.filling()), True)
+            else:
                 stats = self._backing() if self._store.slots else None
                 self._layout_cache = from_store(self._store, stats, self._written)
                 if self._in_memory():
                     self._layout_cache = circular(self._layout_cache, self._name, self._store)
-            else:
-                self._layout_cache = from_tree(_first_tree(self._source))
         return self._layout_cache
+
+    def _filling_a_file(self) -> bool:
+        """Whether this is a tree being filled into a file it is not yet written to - whose
+        full baskets ROOT has sent out already, each branch's last one still in memory."""
+        store = self._store
+        if store is None or not store.slots or store.circular or self._written:
+            return False
+        return hasattr(getattr(self._directory, "_xrd", self._directory), "tree")
 
     def _in_memory(self) -> bool:
         """Whether this is a circular tree not written: its one basket, in memory, ROOT counts."""
@@ -265,6 +285,8 @@ class _TreeCore(_TObjectLike):
         if self._wrote is not None:
             known: tuple[int | None, int] = self._wrote.root_record()
             return known
+        if self._filled_record is not None:
+            return self._filled_record, 0
         return (tree_record(self._name, self._title, layout) if self._in_memory() else None), 0
 
     def _leaves(self) -> list[Any]:

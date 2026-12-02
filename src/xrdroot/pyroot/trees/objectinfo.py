@@ -10,6 +10,7 @@ streams the branch to (:func:`xrdroot.wbranch.streamed_size`).
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...wbranch import (
@@ -37,6 +38,9 @@ COUNTING = (COLLECTION, CLONES)
 def object_info(slot: Any, stats: Any, entries: int, written: bool) -> BranchInfo:
     """The branch an object slot fills, its baskets as ``stats`` - the tree read back - has
     them; until the tree is ``written``, none of them on file."""
+    tops = getattr(stats, "tops", None)
+    if tops is not None:  # a tree being filled: its branch as it stands, baskets and all
+        return _info(tops[slot.name], entries, written, stats.basket_key)
     top = slot.spec().build(slot.name, BASKET_BYTES)
     records = getattr(stats, "branches", {})
     for branch in _walk(top):
@@ -60,9 +64,13 @@ def _restore(column: Any, record: Any) -> None:
         column.offset_len = record.entry_offset_len
 
 
-def _info(branch: Branch, entries: int, written: bool) -> BranchInfo:
+def _info(
+    branch: Branch, entries: int, written: bool, basket_key: Callable[[str], int] | None = None
+) -> BranchInfo:
+    """The branch and those under it; ``basket_key`` streams the baskets still filling of a
+    tree being filled, which ``TBranch::Streamer`` streams with their branch."""
     baskets = branch.baskets
-    children = tuple(_info(child, entries, written) for child in branch.children)
+    children = tuple(_info(child, entries, written, basket_key) for child in branch.children)
     on_file = written and not isinstance(baskets, NoBaskets)
     return BranchInfo(
         branch.name,
@@ -74,7 +82,7 @@ def _info(branch: Branch, entries: int, written: bool) -> BranchInfo:
         baskets.zip_bytes if on_file else 0,
         len(baskets.seeks) if on_file else 0,
         baskets.basket_size,
-        streamed_size(branch, entries, held=written),
+        streamed_size(branch, entries, held=written, basket_key=basket_key),
         children,
         branch.info.fid,
         branch.info.btype,

@@ -43,6 +43,8 @@ ROWS = "rows"
 OBJECT = "object"
 #: ROOT's compression when nothing says another: zlib at level 1.
 ZLIB: tuple[str | None, int | None] = ("zlib", 1)
+#: ``TTree``'s own ``fAutoFlush`` until something sets it: thirty million compressed bytes.
+AUTO_FLUSH = -30_000_000
 
 #: The type codes a counter can be: the integers.
 INTEGERS = "bBhHiIqQ"
@@ -223,8 +225,9 @@ class Store:
         #: Where each cluster ``FlushBaskets`` closed ends: one past its last entry.
         self.clusters: list[int] = []
         #: ``TTree::SetAutoFlush``: how many entries make a cluster, so the tree's baskets
-        #: close where one ends; 0 or less leaves it to their size.
-        self.auto_flush = 0
+        #: close where one ends; 0 or less leaves it to their size. ROOT's own default is
+        #: the compressed bytes - thirty million - after which it chooses.
+        self.auto_flush = AUTO_FLUSH
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends.
         self.only_at_cluster = False
         #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch.
@@ -278,11 +281,13 @@ class Store:
         flushes at each boundary; an explicit ``FlushBaskets`` may have ended one sooner, and a
         boundary it already ended is not a second one.
         """
-        ends = set(self.clusters)
-        if self.auto_flush > 0:
-            ends.update(range(self.auto_flush, self.entries + 1, self.auto_flush))
-        ends.add(self.entries)
-        return sorted(ends)
+        return sorted({*self.clusters, *self._autoflushed(), self.entries})
+
+    def _autoflushed(self) -> set[int]:
+        """Where ``SetAutoFlush``'s every ``n`` entries ended a cluster: none without one."""
+        if self.auto_flush <= 0:
+            return set()
+        return set(range(self.auto_flush, self.entries + 1, self.auto_flush))
 
     def extend(self, columns: Mapping[str, Any], count: int) -> None:
         """Take in many entries at once, a column for every slot, as a copy of a tree does."""
@@ -349,11 +354,19 @@ class Store:
         return {name: own for name, own in found if own is not None and name not in joined}
 
     def write(
-        self, directory: Any, name: str, title: str, classname: str = "TTree", empty: bool = False
+        self,
+        directory: Any,
+        name: str,
+        title: str,
+        classname: str = "TTree",
+        empty: bool = False,
+        finish: bool = True,
     ) -> Any:
         """Write every entry into ``directory``, as a tree of this name, title and class - a
         cluster ending wherever ``FlushBaskets`` ended one; ``empty`` writes a tree of no
-        branches, which is otherwise refused."""
+        branches, which is otherwise refused. Without ``finish`` the baskets ROOT would still
+        be filling are left so, as they are in a tree being filled: see
+        :meth:`xrdroot.wtree.WritableTree.filling`."""
         tree = directory.tree(
             name, self.specs(), title=title, counters=self.counters(), classname=classname,
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
@@ -363,22 +376,34 @@ class Store:
             codes = self.compressions.get(slot.branch)
             if codes is not None and slot.kind != OBJECT:
                 tree.compress(slot.name, codes)
+        for joined in self.joined().keys() & self.titles.keys():
+            tree.title_leaves(joined, self.titles[joined])
         if self.entries:
-            self._clustered(tree, self.columns())
-            tree._flush_all()  # TTree::Write sends every basket out, the last ones with it
+            self._clustered(tree, self.columns(), finish)
         return tree
 
-    def _clustered(self, tree: Any, columns: dict[str, Any]) -> None:
+    def _clustered(self, tree: Any, columns: dict[str, Any], finish: bool) -> None:
         """The entries written cluster by cluster, each ended where a cluster does.
 
         A cluster ends where ``FlushBaskets`` ended one or where the tree's autoflush says -
-        every ``SetAutoFlush``-th entry - and the baskets part filled go out there.
+        every ``SetAutoFlush``-th entry - and the baskets part filled go out there. Only an
+        explicit ``FlushBaskets`` is a range of its own in the record
+        (``TTree::MarkEventCluster``): the autoflush's are the tree's ``fAutoFlush``, and
+        ``Write`` sends the last baskets out without marking anything - which, for a tree not
+        to be ``finish``-ed, nothing does: those baskets are still filling.
         """
+        if self.auto_flush > 0:
+            tree.auto_flush = self.auto_flush
+        marked = set(self.clusters)
+        ended = marked | self._autoflushed()
         stops = [stop for stop in self.cluster_ends() if stop > 0]
         for start, stop in zip([0, *stops[:-1]], stops, strict=True):
             rows = np.arange(start, stop)
             tree.extend({key: take(values, rows) for key, values in columns.items()})
-            tree.flush()
+            if stop in marked:
+                tree.flush()
+            elif finish or stop in ended:
+                tree._flush_all()  # TTree::Write sends every basket out, the last ones with it
 
     def reset(self) -> None:
         """Forget every entry, keeping the branches: ``TTree::Reset``."""
@@ -407,10 +432,17 @@ def memory_tree(name: str, write: Any, compression: tuple[str | None, int | None
     what its baskets took on file is what they will take.
     """
     from ...file import open_root
+
+    return open_root(io.BytesIO(in_memory(write, compression)))[name]
+
+
+def in_memory(write: Any, compression: tuple[str | None, int | None] = ZLIB) -> bytes:
+    """The bytes of a ROOT file in memory that ``write(directory)`` wrote into, compressed
+    as ``compression`` says."""
     from ...writer import create
 
     algorithm, level = compression
     buffer = io.BytesIO()
     with create(buffer, compression=algorithm, level=level) as out:
         write(out)
-    return open_root(io.BytesIO(buffer.getvalue()))[name]
+    return buffer.getvalue()

@@ -34,6 +34,8 @@ __all__ = ["circular", "branch_in_memory", "tree_record"]
 #: A basket streamed with its branch, less its two copies of the branch's and the tree's
 #: names: its byte count and class tag, key header and fields, and the header again.
 BASKET_RECORD = 142
+#: The null pointer a branch's slot for a basket holds when no basket is in it.
+NULL = 4
 #: The tree's own record without its branches, less its name and title.
 TREE_RECORD = 267
 #: A branch in the tree's list: its byte count, and the tree's reference to its leaf.
@@ -76,9 +78,11 @@ def branch_in_memory(branch: BranchInfo, tree: str, itemsize: int) -> BranchInfo
         leaf.typename.startswith("U"),
         leaf.size,
         None,
-        1,
+        0,
     )
-    return branch._replace(tot_bytes=values + basket, streamed=streamed(record))
+    # The basket is streamed in the branch's one slot for one, not beside a null: and a branch
+    # never filled has no basket, nor a slot for one.
+    return branch._replace(tot_bytes=values + basket, streamed=streamed(record) - NULL)
 
 
 def tree_record(name: str, title: str, branches: Sequence[BranchInfo]) -> int | None:
