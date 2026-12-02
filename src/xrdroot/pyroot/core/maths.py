@@ -389,6 +389,69 @@ class WrappedTF1(IGenFunction):
         return float(self._function.Derivative(float(x)))
 
 
+class WrappedFunction(IGenFunction):
+    """``ROOT::Math::WrappedFunction<>``: a plain C function as the function of one number.
+
+    ROOT's wrapper takes any ``double f(double)`` - or a functor of it - and hands it to
+    ``Integrator``, ``GSLMinimizer1D`` and the rest of ROOT::Math; ``operator()`` is the
+    function itself, as ROOT's is. mathmoreIntegration.C wraps a free function this way
+    and integrates it a hundred thousand times.
+    """
+
+    def __init__(self, function: Any) -> None:
+        self._function = function
+
+    def DoEval(self, x: float) -> float:
+        """``DoEval(x)``: the function at ``x``."""
+        return float(self._function(float(x)))
+
+    def __call__(self, x: Any) -> float:
+        return self.DoEval(x)
+
+
+class GSLRandomEngine:
+    """``ROOT::Math::GSLRandomEngine``: a generator of vectors from a covariance.
+
+    ROOT's engine is GSL's ``mt19937`` with GSL's own normal draws; ``GaussianND(dim,
+    mean, cov, out)`` fills ``out`` with one vector drawn from the multivariate normal the
+    mean and covariance describe, which is the Cholesky factor of the covariance applied to
+    standard normal draws - the same construction GSL uses, drawn from this kit's own
+    ``TRandom3`` stream so a macro that seeds nothing still repeats.
+    """
+
+    def __init__(self, engine: Any = None) -> None:
+        #: The generator the standard normals come from: ``gRandom``, as ROOT's engine
+        #: draws its own, unless a caller hands one over.
+        from .randoms import gRandom as current
+
+        self._random = current if engine is None else engine
+        self._ready = False
+
+    def Initialize(self) -> None:
+        """``Initialize()``: ROOT constructs the engine's state here; nothing else to do."""
+        self._ready = True
+
+    def GaussianND(self, dim: Any, mean: Any, cov: Any, out: Any) -> None:
+        """``GaussianND(dim, mean, cov, out)``: one vector from the multivariate normal."""
+        size = int(dim)
+        means = [float(mean[at]) for at in range(size)]
+        matrix = np.asarray(
+            [[float(cov[row * size + column]) for column in range(size)] for row in range(size)],
+            dtype=float,
+        )
+        try:
+            factor = np.linalg.cholesky(matrix)
+        except np.linalg.LinAlgError as why:
+            raise ValueError(
+                f"GaussianND was given a covariance that is not positive definite ({why}); "
+                "give a symmetric matrix whose every eigenvalue is positive"
+            ) from why
+        standard = np.asarray([self._random.Gaus(0.0, 1.0) for _ in range(size)])
+        drawn = np.asarray(means) + factor @ standard
+        for at in range(size):
+            out[at] = float(drawn[at])
+
+
 class GSLMinimizer1D:
     """``ROOT::Math::GSLMinimizer1D``: where a function of one number is least inside a bracket.
 
