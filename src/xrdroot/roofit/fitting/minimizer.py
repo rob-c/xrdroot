@@ -333,14 +333,14 @@ class RooMinimizer:
         if type:
             self.setMinimizerType(type)
         if str(alg).lower() in ("simplex",):
-            return self._run("MINIMIZE", lambda m: m.simplex(ncall=self.max_calls))
+            return self._run("MINIMIZE", self._simplex)
         return self._run("MINIMIZE", self._migrad)
 
     def migrad(self) -> int:
         return self._run("MIGRAD", self._migrad)
 
     def simplex(self) -> int:
-        return self._run("SIMPLEX", lambda m: m.simplex(ncall=self.max_calls))
+        return self._run("SIMPLEX", self._simplex)
 
     def improve(self) -> int:
         return self._run("IMPROVE", self._migrad)
@@ -348,13 +348,21 @@ class RooMinimizer:
     def seek(self) -> int:
         return self._run("SEEK", self._migrad)
 
-    def _migrad(self, minuit: Any) -> None:
+    def _announce(self) -> None:
+        """``Minuit2Minimizer::Minimize``'s first line, which it prints for every algorithm."""
         if self.print_level >= 0:  # Minuit's level is RooFit's plus one
             cout.line(
                 f"Minuit2Minimizer: Minimize with max-calls {self.max_calls} convergence for edm < "
                 f"{g(self.eps)} strategy {self.strategy}"
             )
+
+    def _migrad(self, minuit: Any) -> None:
+        self._announce()
         minuit.migrad(ncall=self.max_calls, iterate=1, use_simplex=False)
+
+    def _simplex(self, minuit: Any) -> None:
+        self._announce()
+        minuit.simplex(ncall=self.max_calls)
 
     def _run(self, label: str, run: Any) -> int:
         if not self.params:

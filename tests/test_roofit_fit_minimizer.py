@@ -612,7 +612,6 @@ def test_an_invalid_minimum_prints_its_value_at_six_digits(capsys: Any) -> None:
     assert "Invalid minimum - status = 4\nFVAL  = 102.533\nEdm   = 0.239047\nNfcn  = 9\n" in out
 
 
-@pytest.mark.xfail(strict=True, reason="SIMPLEX does not print Minuit2's first line")
 def test_simplex_says_what_it_was_asked_as_migrad_does(capsys: Any) -> None:
     """``Minuit2Minimizer::Minimize`` prints its settings for every algorithm."""
     g, data, _, _ = _gauss()
