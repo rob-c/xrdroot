@@ -2175,6 +2175,8 @@ class _Namespace:
     normal_distribution = _random.normal_distribution
     uniform_real_distribution = _random.uniform_real_distribution
     uniform_int_distribution = _random.uniform_int_distribution
+    exponential_distribution = _random.exponential_distribution
+    poisson_distribution = _random.poisson_distribution
     string = string
     #: ``std::thread``: ``std.thread(f, args...)``, and ``std.thread.hardware_concurrency()``.
     thread = _threads.thread
@@ -2211,7 +2213,6 @@ class _Namespace:
     cv_status = _stdlib.cv_status
     max_align_t = _stdlib.max_align_t
     align_val_t = _stdlib.align_val_t
-    poisson_distribution = _stdlib.poisson_distribution
     placeholders = _stdlib.placeholders
     bind = staticmethod(_stdlib.bind)
     #: ``std::cin``, and the stream classes a macro names: the readers ``istreams`` has.

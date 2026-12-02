@@ -1055,51 +1055,10 @@ class cv_status:
     timeout = "timeout"
 
 
-#: The mean above which a Poisson count is drawn by the normal approximation, as C++'s own
-#: ``std::poisson_distribution`` does: below it ``e^-mean`` is a number the walk can reach.
-LARGE_MEAN = 30.0
-
 #: ``std::max_align_t``: the widest alignment, which is a ``long double``'s here.
 max_align_t = 16
 #: ``std::align_val_t``: an over-aligned ``new``'s alignment, which a value carries.
 align_val_t = int
-
-
-class poisson_distribution:
-    """``std::poisson_distribution<int>(mean)``: a count drawn with Knuth's method.
-
-    The draws come from the engine it is handed, as every other distribution here does,
-    so a macro that seeds its engine draws the sequence it draws on ROOT's machine.
-    """
-
-    def __init__(self, mean: Any = 1.0) -> None:
-        self.mean = float(mean)
-
-    @classmethod
-    def __class_getitem__(cls, kind: Any) -> type:
-        return cls
-
-    def __call__(self, engine: Any) -> int:
-        """``d(g)``: one count.
-
-        Knuth's walk - draw until the product of the draws falls under ``e^-mean`` - for a
-        mean small enough to reach it, and the normal approximation C++'s own distribution
-        switches to for a large one, where ``e^-mean`` underflows to zero and the walk would
-        never end.
-        """
-        if self.mean > LARGE_MEAN:
-            deviation = math.sqrt(self.mean)
-            down = max(float(engine.uniform()), 1e-12)
-            angle = 2.0 * math.pi * engine.uniform()
-            z = math.sqrt(-2.0 * math.log(down)) * math.cos(angle)
-            return max(round(self.mean + deviation * z), 0)
-        threshold = math.exp(-self.mean)
-        product, count = 1.0, 0
-        while True:
-            product *= float(engine.uniform())
-            if product <= threshold:
-                return count
-            count += 1
 
 
 class _Placeholder:

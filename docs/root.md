@@ -1683,8 +1683,10 @@ namespace, ROOT's classes in it - `addressof`, `bind_object`, `nullptr`,
 `import cppyy` this module when no real cppyy is installed.
 
 **A macro's random numbers.** `std::mt19937`, `std::uniform_real_distribution`
-and `std::normal_distribution` draw what libc++ draws, number for number, so
-a macro that fills from them fills what ROOT filled.
+(of a `double`, or of a `float` from one word), `std::normal_distribution`,
+`std::exponential_distribution` and `std::poisson_distribution` draw what
+libc++ draws, number for number - with the multiply-adds clang fuses on an arm64
+Mac rounded once, as there - so a macro that fills from them fills what ROOT filled.
 
 ## Ratio plots
 
