@@ -80,3 +80,16 @@ def test_the_runtime_writer_is_found_through_the_class_a_value_derives_from(
     stream_formatter(Base, lambda os, value: os << "a base")
     cout << Derived() << "\n"
     assert capsys.readouterr().out == "a base\n"
+
+
+def test_this_streamed_is_the_address_of_an_object_with_no_operator_of_its_own(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``cout << this``: a class with no ``operator<<`` cannot be streamed by value, so what
+    reaches the stream is a pointer, which C++ writes as its address."""
+    source = """
+    class Hits { public: Hits() { std::cout << "ctor Hits " << this << std::endl; } };
+    void t() { Hits h; }
+    """
+    printed = output(capsys, source + "\nvoid run() { t(); }")
+    assert printed.startswith("ctor Hits 0x") and "object at" not in printed
