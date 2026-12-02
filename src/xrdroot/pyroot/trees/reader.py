@@ -64,17 +64,46 @@ def _container_of(spelled: Any, value: Any) -> Any:
 
 
 def _mapped_of(found: Any, value: Mapping[str, Any]) -> Any:
-    """A container made to hold a mapping's rows: a split branch's members zipped into
-    the items they were, or a map written whole, its pairs as they read."""
-    if not (value and all(isinstance(one, np.ndarray) for one in value.values())):
+    """A container made to hold a mapping's rows: a split branch's members zipped into the
+    items they were, or a map written whole, its pairs as they read.
+
+    A split container's rows are told from any other mapping of arrays by their keys being
+    the two members the container's items are rows of - a class's own members read as a
+    row are another dict of arrays, and a map of containers a third, and neither is a
+    container's items waiting to be zipped.
+    """
+    rows_of = list(value.values())
+    if not rows_of or not all(isinstance(one, np.ndarray) for one in rows_of):
         return found(value.items())
+    names = _row_names(found)
+    if (names is None or list(value) != list(names)
+            or len({len(one) for one in rows_of}) != 1):
+        return None
     # A split branch: each member's rows, in the order the branch's children were.
     element = getattr(found, "element", None)
-    if element is not None and str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
-        rows = [element(*one) for one in zip(*value.values(), strict=True)]
+    if str(names[0]).startswith("_"):
+        assert element is not None, found  # the complex its rows are the parts of
+        rows = [element(*one) for one in zip(*rows_of, strict=True)]
     else:
-        rows = list(zip(*value.values(), strict=True))
+        rows = list(zip(*rows_of, strict=True))
     return found(rows)
+
+
+def _row_names(found: Any) -> tuple[str, str] | None:
+    """The two members the items of ``found`` are rows of, if its items are rows of two.
+
+    A map's items are pairs of its key and value; a sequence of complexes holds the two
+    numbers its streamer writes one as; a sequence of pairs, the pair's own two.
+    """
+    if getattr(found, "kinds", None) is not None:
+        return ("first", "second")
+    element = getattr(found, "element", None)
+    spelled = str(getattr(element, "__cpp_name__", ""))
+    if spelled.startswith("complex<"):
+        return ("_real", "_imag")
+    if spelled.startswith("pair<"):
+        return ("first", "second")
+    return None
 
 
 def _ambiguous(name: str) -> None:
