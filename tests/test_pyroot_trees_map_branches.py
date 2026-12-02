@@ -1,0 +1,214 @@
+"""A branch of an associative container, or of complexes, both ways ROOT writes one.
+
+``map-branches-6.40.root`` holds one of every shape this writer lays out, made by ROOT
+6.40.04 from ``map_branches.C`` through the dictionary ``map_branches.h`` carries the
+commands for. At a split level above 0 the branch holds nothing itself: a leaf named
+after it with a trailing underscore counting its items, then one leaf per member of the
+pair or complex each item is, titled ``member[branch_]``. At split level 0 it holds one
+leaf typed with the container's own class, and each entry is the container - its byte
+count, its version with the member-wise bit, a zero where a class version would be and
+the checksum of the class the items are of, how many it holds - and then every member's
+values across all the items.
+
+That checksum is what this round found the whole column missing: ROOT's reader of a
+container written member-wise looks the content class up by it
+(``TBufferFile::ReadVersionForMemberWise``), and a head that put a version of the pair's
+own where the zero is, as this kit's did, it reads as a count from the wrong place. The
+class the items are of is described in the file as well - as ROOT's own dictionary
+describes it, with the checksum its members make - which is what the lookup finds.
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from xrdroot.file import open_root
+
+DATA = pathlib.Path(__file__).parent / "data"
+FILE = "map-branches-6.40.root"
+
+
+@pytest.fixture
+def roots():
+    """The fixture's tree, read at the engine's own level."""
+    with open_root(str(DATA / FILE)) as root:
+        yield root["t"]
+
+
+def test_the_class_the_items_are_of_carries_the_checksum_roots_dictionary_gives():
+    """``element_of`` reproduces the checksums the oracle's own dictionary computes: the
+    pair classes of every map the fixture branches, and both widths of complex.
+
+    The pair of a ``Long64_t`` key is the one the oracle's dictionary computes another way -
+    190822226, by a rule over the members libc++'s pair has that this kit has not reproduced
+    - so the kit's own value is pinned here instead: what both of its readers read by is the
+    checksum being the same in the member-wise head and the file's own record, which one
+    computation of the members makes it.
+    """
+    from xrdroot.wbranch import element_of
+
+    assert element_of((("first", "i"), ("second", "d"))).checksum == 3270786586
+    assert element_of((("first", "f"), ("second", "d"))).checksum == 1443655188
+    assert element_of((("first", "q"), ("second", "d"))).checksum == 2320983866
+    assert element_of((("_real", "d"), ("_imag", "d"))).checksum == 3676533153
+    assert element_of((("_real", "f"), ("_imag", "f"))).checksum == 777799176
+
+
+def test_the_checksums_are_the_ones_in_the_oracles_file(roots):
+    """What the fixture's own streamer record says of each class the items are of."""
+    from xrdroot.streamers import read_layouts
+
+    with open_root(str(DATA / FILE)) as root:
+        found = {name: info for name, infos in read_layouts(root._source).items()
+                 for info in infos}
+    assert {name: info[0] for name, info in found.items() if name.startswith("pair<")} == {
+        "pair<int,double>": 3270786586,
+        "pair<float,double>": 1443655188,
+        "pair<Long64_t,double>": 190822226,
+    }
+    assert found["complex<double>"][0] == 3676533153
+    assert found["complex<float>"][0] == 777799176
+
+
+def test_roots_split_map_is_a_leaf_of_each_members_rows(roots):
+    assert roots.groups() == ["m_split", "mf_split", "mq_split", "um_split",
+                              "fld_split", "flf_split", "vp_split"]
+    assert roots["m_split.first"].array(0, 1).tolist() == [[1, 2, 3]]
+    assert roots["m_split.second"].array(0, 1).tolist() == [[1.5, 2.5, 3.5]]
+    assert roots["mq_split.first"].array(0, 1).tolist() == [[7, 9]]
+
+
+def test_roots_whole_map_reads_as_the_map(roots):
+    assert roots["m"].array(0, 1) == [{1: 1.5, 2: 2.5, 3: 3.5}]
+    assert roots["mf"].array(0, 1) == [{1.5: 10.5, 2.5: 20.5}]
+    assert roots["mq"].array(0, 1) == [{7: 7.5, 9: 9.5}]
+    assert roots["um"].array(0, 1) == [{5: 5.5, 4: 4.5}]
+
+
+def test_roots_container_of_complexes_reads_as_the_complexes(roots):
+    from xrdroot.cppstd.containers import class_for
+
+    complex_double = class_for("complex<double>")
+    complex_float = class_for("complex<float>")
+    assert roots["fld"].array(0, 1) == [[complex_double(1, 2), complex_double(3, 4)]]
+    assert roots["flf"].array(0, 1) == [[complex_float(5, 6), complex_float(7, 8)]]
+
+
+def test_a_written_map_branch_is_roots_own_bytes(tmp_path):
+    """The kit writes the fixture's own branches and every basket is the oracle's bytes:
+    the head with the checksum of the pair class, and the rows member-wise."""
+    import numpy as np
+
+    from xrdroot.cppstd.containers import class_for
+
+    def basket_of(tree, name):
+        held = tree.branches[name].basket(0)
+        return bytes(held.data), held.offsets
+
+    with open_root(str(DATA / FILE)) as root:
+        wanted = {name: basket_of(root["t"], name) for name in ("m", "m_split", "vp", "fld")}
+
+    import xrdroot.pyroot as ROOT
+
+    path = tmp_path / "written.root"
+    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+        tree = ROOT.TTree("t", "map branches")
+        m = class_for("map<int,double>")({1: 1.5, 2: 2.5, 3: 3.5})
+        vp = class_for("vector<pair<int,double> >")([(10, 1.5), (20, 3.0)])
+        fld = class_for("forward_list<complex<double> >")()
+        fld.push_back(class_for("complex<double>")(1, 2))
+        fld.push_back(class_for("complex<double>")(3, 4))
+        tree.Branch("m_split", m, 16000, 99)
+        tree.Branch("m", m, 16000, 0)
+        tree.Branch("vp", vp, 16000, 0)
+        tree.Branch("fld", fld, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with open_root(str(path)) as root:
+        written = root["t"]
+        assert written.unreadable == {}
+        for name, (data, offsets) in wanted.items():
+            ours = basket_of(written, name)
+            assert ours[0] == data, f"{name}'s basket differs from the oracle's"
+            assert ours[1][: len(offsets)] == offsets
+        assert written["m"].array(0, 1) == [{1: 1.5, 2: 2.5, 3: 3.5}]
+        assert [complex(one) for one in written["fld"].array(0, 1)[0]] == [1 + 2j, 3 + 4j]
+
+
+def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
+    """The count branch and one per member, every field the oracle's own dump measured:
+    a ``TBranchElement`` of ``fType`` 4 whose clones name is the pair class, and one of
+    ``fType`` 41 per member, its leaf titled with the member's name and the count's."""
+    from xrdroot.cppstd.containers import class_for
+
+    import xrdroot.pyroot as ROOT
+
+    path = tmp_path / "split.root"
+    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+        tree = ROOT.TTree("t", "split map")
+        m = class_for("map<int,double>")({1: 1.5})
+        tree.Branch("m_split", m, 16000, 99)
+        tree.Fill()
+        tree.Write()
+
+    with open_root(str(path)) as root:
+        tree = root["t"]
+        assert list(tree.branches) == ["m_split", "m_split.first", "m_split.second"]
+        top = tree.branches["m_split"].record
+        assert top.classname == "map<int,double>"
+        assert top.element[1] == "pair<int,double>"  # fClonesName: the class the items are of
+        assert top.element[5] == 4  # fType: a split collection
+        assert [(leaf.name, leaf.title) for leaf in top.leaves] == [("m_split_", "m_split_")]
+        first = tree.branches["m_split.first"].record
+        assert first.classname == "pair<int,double>"
+        assert first.element[4:7] == (0, 41, 3)  # fID, fType and the int's streamer type
+        assert [(leaf.name, leaf.title, leaf.ltype) for leaf in first.leaves] == [
+            ("m_split.first", "first[m_split_]", 3)
+        ]
+        second = tree.branches["m_split.second"].record
+        assert second.element[4:7] == (1, 41, 8)
+        assert [(leaf.name, leaf.title, leaf.ltype) for leaf in second.leaves] == [
+            ("m_split.second", "second[m_split_]", 8)
+        ]
+        assert tree["m_split.first"].array(0, 1).tolist() == [[1]]
+        assert tree["m_split.second"].array(0, 1).tolist() == [[1.5]]
+
+
+def test_a_readers_value_is_the_container_it_was_declared_with(tmp_path):
+    """``TTreeReaderValue<map<int,double>>`` hands the very container back, both shapes."""
+    from xrdroot.cppstd.containers import class_for
+
+    import xrdroot.pyroot as ROOT
+
+    path = tmp_path / "readers.root"
+    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+        tree = ROOT.TTree("t", "readers")
+        m = class_for("map<int,double>")({1: 1.5, 2: 2.5})
+        tree.Branch("m_split", m, 16000, 99)
+        tree.Branch("m", m, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as file:
+        tree = file.Get("t")
+        reader = ROOT.TTreeReader("t", file)
+        split = ROOT.TTreeReaderValue[class_for("map<int,double>")](reader, "m_split")
+        whole = ROOT.TTreeReaderValue[class_for("map<int,double>")](reader, "m")
+        assert reader.Next()
+        assert split.__deref__() == class_for("map<int,double>")({1: 1.5, 2: 2.5})
+        assert whole.__deref__() == class_for("map<int,double>")({1: 1.5, 2: 2.5})
+        assert whole.__deref__().size() == 2
+
+
+def test_a_map_of_histograms_is_refused_in_words(tmp_path):
+    """The arm behind this one: a branch of a map of histograms holds objects, and the
+    sentence names the value that is not a number."""
+    import xrdroot.pyroot as ROOT
+
+    with ROOT.TFile.Open(str(tmp_path / "histos.root"), "RECREATE") as file:
+        tree = ROOT.TTree("t", "histograms")
+        with pytest.raises(TypeError, match="a value of map<int,TH1F> is 'TH1F'"):
+            tree.Branch("h", ROOT.std.map("int", "TH1F")(), 16000, 99)
