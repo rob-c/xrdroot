@@ -86,6 +86,27 @@
     "draw": "'RooDataSet::ds[x,y] = 65 entries' where the other run has 'RooDataSet::ds[y,x] = 65 entries'",
     "runs": 4
    }
+  ],
+  "io/tree/mt_fillNtuples.C": [
+   {
+    "path": "io/tree/mt_fillNtuples.C",
+    "draw": "a different file: mt101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
+  ],
+  "io/tree/mp_fillNtuples.C": [
+   {
+    "path": "io/tree/mp_fillNtuples.C",
+    "draw": "a different file: mp101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
+  ],
+  "io/tree/mtbb_fillNtuples.C": [
+   {
+    "path": "io/tree/mtbb_fillNtuples.C",
+    "draw": "a different file: mtbb101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
   ]
  }
 }
