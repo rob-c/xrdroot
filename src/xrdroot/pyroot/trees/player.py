@@ -79,11 +79,12 @@ def _refuse_picture(text: str, option: str) -> None:
 class _Player(_Friends):
     """What a tree draws, scans and prints."""
 
-    def _view(self) -> Any:
-        """What is drawn and scanned: every entry, or the ones the entry list names."""
+    def _view(self, text: str = "") -> Any:
+        """What is drawn and scanned: every entry, or the ones the entry list names - and of
+        those, when ``text`` reads a friend with an index, the ones that friend has."""
         backing = self._backing()
         if self._entry_list is None:
-            return backing
+            return self._matched(backing, text)
         from .copying import subset
 
         return subset(backing, self._entry_list._entries(), self._name or "tree")
@@ -112,7 +113,7 @@ class _Player(_Friends):
                 return selected
         registry = hooks.registry()
         before = _entries_before(text, registry)
-        made = self._view().draw(
+        made = self._view(f"{text} {selection}").draw(
             text,
             selection,
             option,
@@ -154,7 +155,7 @@ class _Player(_Friends):
     def _evaluated(self, text: str, selection: str, count: int | None, first: int) -> list[Any]:
         """Each expression a ``Draw`` drew, for the entries its selection kept."""
         parts = split_names(text.split(">>")[0])
-        batches = list(self._view().iterate(
+        batches = list(self._view(f"{text} {selection}").iterate(
             parts, entry_start=first, entry_stop=_stop(first, count), cut=selection or None,
             aliases=self._aliases or None,
         ))  # fmt: skip

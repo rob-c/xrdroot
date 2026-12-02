@@ -451,3 +451,59 @@ def test_a_count_read_off_the_entry_last_read_holds_one_value_for_one_string():
     assert copying.CountOf(_CountingTree(b"ab"), "c.x").get() == 1
     assert copying.CountOf(_CountingTree(7.0), "c.x").get() == 1
     copying.CountOf(_CountingTree(7.0), "c.x").put(3.0)  # a clone's leaves are the other tree's
+
+
+def _friend_of(parent: TTree, cut: str) -> TTree:
+    friend = parent.CopyTree(cut)
+    friend.SetName("TF")
+    friend.BuildIndex("Run", "Event")
+    return friend
+
+
+def test_an_index_is_written_with_its_tree_and_found_again_when_it_is_read(tmp_path):
+    """``TF->BuildIndex(...); TF->Write()``, as ``tree109_friend.C`` writes it: the file keeps
+    the ``TTreeIndex``, sorted by its values, and the tree read back finds entries by it."""
+    parent = _parent()
+    friend = parent.CopyTree("Event % 3 == 0")
+    friend.SetName("TF")
+    reversed_events = friend.CopyTree("")
+    friend.BuildIndex("Run", "-Event")  # sorted, the entries come back last first
+    path = _write(tmp_path, friend, "indexed")
+    with xrdroot.open_root(path) as f:
+        record = f["TF"].index
+        read = wrap(f["TF"])
+        assert (record.major, record.minor, len(record.entries)) == ("Run", "-Event", 14)
+        assert list(record.entries[:3]) == [6, 5, 4] and list(record.minors[:2]) == [-18, -15]
+        assert read.GetEntryNumberWithIndex(1, -9) == 3
+    assert wrap(xrdroot.open_root(_write(tmp_path, reversed_events, "plain"))["TF"])._index is None
+
+
+def test_a_draw_reading_a_shorter_friend_with_an_index_draws_the_entries_it_matches(tmp_path):
+    parent = _parent()
+    friend = _friend_of(parent, "Event % 4 == 0")
+    with xrdroot.open_root(_write(tmp_path, friend, "friend")) as f:
+        parent.AddFriend(wrap(f["TF"]), "TF")
+        assert parent.Draw("x:TF.x", "", "goff") == 10
+        assert list(parent.GetV2()[:3]) == [0.0, 1.0, 2.0] and list(parent.GetV1()[:3]) == [
+            0.0, 1.0, 2.0]  # fmt: skip
+        assert parent.Draw("x", "TF.Event > 30", "goff") == 2
+        assert parent.Draw("x", "", "goff") == ENTRIES  # the friend not read: every entry
+
+
+def test_an_index_of_the_first_version_has_no_minor_values():
+    from xrdroot.buffer import Buffer
+    from xrdroot.objects import read_tree_index
+    from xrdroot.writer import WBuffer
+
+    buf = WBuffer()
+    record = buf.start(1)
+    base = buf.start(1)
+    buf.named("", "")
+    buf.end(base)
+    buf.string("Event")
+    buf.string("0")
+    buf.i64(2)
+    buf.raw(np.asarray([3, 5, 1, 0], dtype=">i8").tobytes())
+    buf.end(record)
+    read = read_tree_index(Buffer(bytes(buf.data)))
+    assert (list(read.majors), list(read.minors), list(read.entries)) == ([3, 5], [0, 0], [1, 0])

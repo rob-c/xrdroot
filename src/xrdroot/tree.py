@@ -554,6 +554,7 @@ class TTree(Drawable):
         "_recorded",
         "records",
         "clustering",
+        "index",
         # What formulas learn of the objects the tree holds whole is kept against the
         # tree itself, so a tree has to be pointable at: a table of names lives as long
         # as the tree it was learned from and no longer, and the file goes with it.
@@ -585,6 +586,8 @@ class TTree(Drawable):
         self.records = list(records)
         #: How the file says the entries are grouped into clusters.
         self.clustering = Clustering(num_entries)
+        #: The ``TTreeIndex`` the file keeps with the tree, if ``BuildIndex`` made one.
+        self.index: Any = None
         for top in records:
             self._add(top, source)
 

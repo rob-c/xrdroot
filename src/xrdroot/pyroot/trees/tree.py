@@ -373,6 +373,8 @@ class TTree(_Player):
             )
         self._check_ref(directory)
         self._wrote = store.write(directory, name, self._title, self._classname)
+        if self._index is not None:
+            self._wrote.set_index(self._index.record())
         if self._ref_branch is not None:
             self._wrote._ref_table = self._ref_branch._described()
         self._written = True

@@ -6245,6 +6245,16 @@ INFOS.update(
     }
 )
 
+#: The base of a tree's ``TTreeIndex``, harvested from a donor written by ROOT 6.40.04 - a tree
+#: written after ``BuildIndex``. ``TTreeIndex`` streams itself by hand, and ROOT describes only
+#: this, its base.
+INFOS.update({
+    "TVirtualIndex": (1008215460, 1, (
+        ('TStreamerBase', 'TNamed', 'The basis for a named object (name, title)',
+         67, 0, 0, 0, (0, -541636036, 0, 0, 0), 'BASE', (1,)),
+    )),
+})
+
 #: One colour, harvested from a donor written by ROOT 6.40.04 - a ``TColor`` at index 2.
 INFOS.update({
     "TColor": (3541594740, 2, (

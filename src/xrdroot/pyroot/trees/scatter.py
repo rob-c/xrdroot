@@ -121,7 +121,7 @@ def draw(
 ) -> int | None:
     """Leave ROOT's Graph and frame without evaluating the tree a second time."""
     treedraw._checked_range(first, count, treedraw.STEP, tree._estimate)
-    source, registry = tree._view(), hooks.registry()
+    source, registry = tree._view(f"{text} {selection}"), hooks.registry()
     chosen, found = treedraw.plan(text, selection, option, None, None, registry)
     if chosen.kind == "prof":
         return None

@@ -137,6 +137,9 @@ class _TreeCore(_TObjectLike):
         made._store = None
         made._source = source
         made._classname = classname or made._classname
+        from .friends import index_of
+
+        made._index = index_of(source)
         return made
 
     def __repr__(self) -> str:

@@ -56,6 +56,8 @@ TREE_VERSION = 19
 #: the tree's own - a ``TNtuple`` is a tree followed by how many variables it has.
 TREE_KINDS = {"TTree": None, "TNtuple": 2, "TNtupleD": 1}
 BRANCH_VERSION = 12
+#: ``TTreeIndex``'s version: the one that keeps the minor values beside the major.
+TREE_INDEX_VERSION = 2
 LEAF_VERSION = 2
 SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
@@ -854,6 +856,27 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
+def _tree_index(buf: WBuffer, index: Any) -> None:
+    """``fTreeIndex``: none, or the ``TTreeIndex`` as its own ``Streamer`` writes it - its
+    ``TVirtualIndex`` base, the two names, how many entries, and three arrays of that many:
+    the major values, the minor ones and the entries, in the order the values sort."""
+    if index is None:
+        buf.u32(0)
+        return
+    at = buf.tag("TTreeIndex")
+    record = buf.start(TREE_INDEX_VERSION)
+    base = buf.start(1)
+    buf.named("", "")
+    buf.end(base)
+    buf.string(index.major)
+    buf.string(index.minor)
+    buf.i64(len(index.entries))
+    for values in (index.majors, index.minors, index.entries):
+        buf.raw(np.asarray(values, dtype=">i8").tobytes())
+    buf.end(record)
+    buf.end(at)
+
+
 def _attributes(buf: WBuffer) -> None:
     """The line, fill and marker bases a tree carries, at ROOT's defaults."""
     index = buf.start(ATTRIBUTE_VERSION)
@@ -1111,6 +1134,8 @@ class WritableTree:
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
+        self.index: Any = None
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1536,11 +1561,18 @@ class WritableTree:
         buf.u32(0)  # fAliases: none
         buf.i32(0)  # fIndexValues: an empty TArrayD
         buf.i32(0)  # fIndex: an empty TArrayI
-        buf.u32(0)  # fTreeIndex: none
+        _tree_index(buf, self.index)
         buf.u32(0)  # fFriends: none
         buf.u32(0)  # fUserInfo: none
         buf.u32(0)  # fBranchRef: none
         buf.end(index)
+
+    def set_index(self, index: Any) -> None:
+        """Write ``index`` - an :class:`~.objects.IndexRecord` - with the tree, as ROOT writes
+        the ``TTreeIndex`` ``BuildIndex`` made; its base is described in the file, as ROOT
+        describes it, and the index itself, streamed by hand, is not."""
+        self.index = index
+        self._file._file._used["TVirtualIndex"] = None
 
     def _cluster_ranges(self) -> list[int]:
         """``fClusterRangeEnd``: the last entry of each cluster :meth:`flush` closed - none when
