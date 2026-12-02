@@ -218,7 +218,7 @@ def _rule(scene: Scene, line: Any, corners: Corners, at_y: float) -> None:
 def draw_lines(scene: Scene, holder: Any, lines: list[Any], corners: Corners) -> None:
     """``TPaveText::PaintPrimitives``: the pave's lines, each a row from the top."""
     x1, y1, x2, y2 = corners
-    rows = len(lines) or 5
+    rows = sum(1 for line in lines if _is_text(line)) or 5  # GetSize counts the texts alone
     row = (y2 - y1) / rows
     size = float(lookup(holder, "fTextSize", 0.0) or 0.0)
     size = size or _fitted(scene, holder, lines, row, x2 - x1)

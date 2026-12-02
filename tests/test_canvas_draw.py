@@ -970,7 +970,9 @@ def test_a_pave_text_stacks_its_lines_in_its_box_with_its_shadow():
     assert np.max(np.asarray(shadow.get_xy())[:, 1]) > np.max(np.asarray(box.get_xy())[:, 1])
     box_edge, rule = polylines(ax)
     assert box_edge == [[70, 200], [70, 50], [350, 50], [350, 200], [70, 200]]
-    assert rule == [[70, 106], [350, 106]]  # a line at x 0 is ruled right across the box
+    # A line at x 0 is ruled right across the box, where the third row starts: the three
+    # texts are the rows, as TPaveText::GetSize counts them, so each is a third of the box.
+    assert rule == [[70, 125], [350, 125]]
     texts = written(ax)
     alpha = texts["\u03b1"]  # the Greek letter, from the Symbol font
     assert texts["first"].get_position()[1] < alpha.get_position()[1]  # down the box
