@@ -18,8 +18,9 @@ import numpy as np
 BarsStyle = Literal["data", "before", "subtracted"]
 
 #: How a shaded band is meant to read: the drag selection, a side-band study's signal window,
-#: or one of its side bands.
-BandStyle = Literal["selection", "window", "sideband"]
+#: one of its side bands, or a region - one of the any number of ranges a reader has marked on
+#: the plot, which a face draws with its ends written on it and lets the mouse move and remove.
+BandStyle = Literal["selection", "window", "sideband", "region"]
 
 #: How a plot asks to be drawn, spelt as ROOT's own draw options so that what the gallery
 #: shows is what ``TTree::Draw`` would be told. One expression: HIST (the outline) or E1 (points
@@ -50,6 +51,12 @@ class Curve:
     x: np.ndarray
     y: np.ndarray
     label: str
+    #: The ranges the function was fitted in, when it was fitted in regions: a face draws the
+    #: curve solid inside them and dashed across the gaps, where it is a prediction and not a
+    #: fit - under a peak, the background its side bands expect. Empty for a fit over the axis.
+    ranges: tuple[tuple[float, float], ...] = ()
+    #: A function being tried and not yet kept, drawn dashed throughout.
+    preview: bool = False
 
 
 @dataclass(frozen=True)
