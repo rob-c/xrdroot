@@ -482,8 +482,8 @@ def test_a_pointer_argument_of_no_kind_and_a_template_none_deduces_keep_the_disp
     keeps the dispatcher the run chooses with."""
     source = """
     #include <vector>
-    void only(int *p) { printf("pointer\\n"); }
     template <class Nested> void only(std::vector<Nested> &c) { printf("vector\\n"); }
+    template <class Nested> void only(std::map<Nested, int> &c) { printf("map\\n"); }
     void t() { int n = 1; only(&n); }
     """
     python = translate(source, "t.C")
