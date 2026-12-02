@@ -109,6 +109,20 @@ def _fit(pdf: Any, data: Any, rng: str) -> Any:
     return pdf.fitTo(data, Range=rng, PrintLevel=-1, Save=True)
 
 
+def _converged(error: float) -> dict[str, float]:
+    """How near rf204b's fourth fit must stop: ROOT's point on its machine, and elsewhere
+    what MIGRAD's convergence promises.
+
+    MIGRAD's first step moves Nsig's internal coordinate by some -473 radians through its
+    sine, so where Nsig - and with it Nbkg and alpha - ends up hangs on the last place of
+    everything before it. ROOT's builds agree (9987.857840597 on x86-64, ...650699 on
+    arm64), but a fit ending one ulp away - the first fit already does, in every arithmetic
+    the port can take off ROOT's machine - stops elsewhere in the flat valley. Off it the
+    check is within a thousandth of an error: sqrt(2 EDM) of one at ROOT's EDM of 5e-7.
+    """
+    return {"rel": FIT_REL} if ROOTS_MACHINE else {"abs": 1e-3 * error}
+
+
 def test_rf204bs_four_fits_in_ranges_are_roots(capsys: Any) -> None:
     """rf204b: an extended fit in one range, a plain and an extended fit in two, and a sum of
     signal and background in two - its signal yield at its lower limit, where only where
@@ -134,14 +148,21 @@ def test_rf204bs_four_fits_in_ranges_are_roots(capsys: Any) -> None:
     sig = RooGaussian("sig", "Signal model", x, 40.0, 5.0)
     total = RooAddPdf("modelsum", "NSig*signal + NBkg*background", [sig, model], [nsig, nbkg])
     fourth = _fit(total, data, "LEFT,RIGHT")
-    assert (fourth.minNll(), nbkg.getVal(), alpha.getVal()) == pytest.approx(
-        (-19036.888797514861, 9987.8578405968965, -0.03997441901008781), rel=FIT_REL
-    )
+    _assert_the_sum_stops_where_roots_does(fourth, nbkg, alpha, nsig)
     if ROOTS_MACHINE:
         assert (third.edm(), fourth.edm()) == (3.9013354366067862e-05, 5.0029290349580108e-07)
+    capsys.readouterr()
+
+
+def _assert_the_sum_stops_where_roots_does(fourth: Any, nbkg: Any, alpha: Any, nsig: Any) -> None:
+    """rf204b's fourth fit: ROOT's minimum, and its yields where :func:`_converged` says."""
+    assert fourth.minNll() == pytest.approx(-19036.888797514861, rel=FIT_REL)
+    assert nbkg.getVal() == pytest.approx(9987.8578405968965, **_converged(149.88782073999391))
+    assert alpha.getVal() == pytest.approx(-0.03997441901008781,
+                                           **_converged(5.5975966623601423e-4))  # fmt: skip
+    if ROOTS_MACHINE:
         assert nsig.getVal() == 1.3503490751791414e-08
     assert 0 <= nsig.getVal() < 0.1
-    capsys.readouterr()
 
 
 def test_rf312s_fit_in_two_boxes_normalises_the_products_over_their_union(capsys: Any) -> None:
