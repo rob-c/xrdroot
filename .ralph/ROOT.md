@@ -8776,3 +8776,56 @@ with every file this round touched complete but for the three statements of the 
 typedef-kind arms the coverage tracer's numpy reload cannot reach
 (`addresses.py:181`, `objects.py:230-232` — the gotcha page records why they stay),
 ruff, mypy, maintainability, components and mkdocs all exit 0.
+
+## Round 202 — the class-valued column: a branch of a container of objects writes each item as its record
+
+**Target**: `W0-271`'s (a) arm — the class-valued column (`map<int,TH1F>`, `vector<TH1F>`,
+`forward_list<TH1F>` as branches), the wall both remaining `io/cpp11Containers` FAILs
+stood at.
+
+**What landed** (commits `7daecc40` feat, `0d80eafd` docs):
+- `addresses._held_code` answers a map value's class when the writer carries a layout for
+  it (INFOS-gated); a nested container refuses in a sentence that names it.
+- `wcolumns.PairsColumn` separates a held (class) member from the numbered ones: every key
+  a block, every value the record `writer.object_payload` streams — sizes measured, not
+  counted. A new `RecordsColumn` writes a sequence of one class's objects: a plain count
+  and the records, no member-wise bit — the arm `interp._objects`' first read takes.
+- `wbranch.element_of` gives the pair's class member `(OBJECT, classname, 0)` —
+  `TStreamerObject`, the class's name in the checksum, as ROOT's own pair dictionary does.
+  `Pairs.classes()` names the classes the records reach; `declared()` describes the pair.
+- The read dresses twice, at the same places a key's does: `interp._dress_held` (the
+  pair's columns) and `interp._dressed_object` (a container's) make the engine object
+  through `kinds.dress`; `reader._container_of` wraps through `files.items_dressed`.
+  `interp._whole_container` now answers a map of objects (`_pair_mapped`), its pairs read
+  through the file's own record of them.
+- `store.Slot.takes` for a row of members: `len(value) * itemsize` — `np.size` of a list
+  of pairs answers the numbers in it, which an object member is not.
+
+**Measured**:
+- `io/cpp11Containers`: 3 PASS/2 FAIL/2 UNSUPPORTED → **3 PASS/0 FAIL/4 UNSUPPORTED**;
+  walls `execUnorderedMap.C:78 → :80`, `execForwardList.C:91 → :93` — both now the nested
+  containers (`vector<map<int,TH1F>>`, `vector<list<TH1F>>`).
+- io whole (770, same base `141b2932`): 11 rows moved, **0 PASS lost** — 2 my walls, 3
+  merge DIFFs + 5 perf TIMEOUTs all PASS alone (load at 6 workers), 1 FAIL identical at
+  the base alone.
+- tree whole (296 common): **0 PASS lost**, 3 moves (2 rebase-lineage FAIL→DIFF, 1 load).
+- part 1 fresh at the tip: **41 failed/16445 passed, zero in this round's area**, green by
+  set-diff vs R201's gate (the one difference is the glviewer flake swapping siblings).
+- ruff, mypy (1173), maintainability (40349), components (13989 imports, 0 undeclared),
+  `mkdocs --strict` all exit 0.
+- The oracle cross-read: a rootcling dictionary of the shapes loads, and its interpreted
+  `TTreeReaderValue` **segfaults** on the kit's branch file — W0-309's gap, now recorded
+  for the object-valued shapes too; the kit's self round-trip is the pinned contract.
+
+**Tests**: `tests/test_pyroot_trees_map_branches.py` 16→23 (the map/vector/forward_list
+round-trips through both split levels, the class-member element, the nested and
+no-layout refusals, the key refusal), `test_pyroot_trees_pairs.py` the held-member column
+and `RecordsColumn.pack`.
+
+**Docs**: `docs/instructions/a-branch-of-a-container-of-objects-...md` (the shape, the
+two dressings, what refuses and what is next) and
+`docs/gotchas/a-container-deep-copies-...md` (a container deep-copies the class values it
+holds; `TH1::AddDirectory(0)` first, as ROOT's own tests do).
+
+**Next**: W0-271's nested containers (the item payload is the inner container's key shape)
+and arm (b)'s declared-class containers; then W0-309, W0-296..303, W0-261.
