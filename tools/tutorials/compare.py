@@ -50,6 +50,10 @@ class Tolerance:
 REWRITES = [
     (re.compile(r"\x1b\[[0-9;]*[A-Za-z]"), ""),
     (re.compile(r"\b0x[0-9a-fA-F]+\b"), "0x<addr>"),
+    # An address a macro printed straight after its own text, ``"ctor X" << this``: no word
+    # boundary goes before it, so the rule above passes it by. Only a pointer's width of digits
+    # is one - eight and more - so a short hex number glued to a word stays compared.
+    (re.compile(r"(?<=[A-Za-z_])0x[0-9a-fA-F]{8,}\b"), "0x<addr>"),
     (re.compile(r"\b\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?\b"), "<date>"),
     (
         re.compile(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|"

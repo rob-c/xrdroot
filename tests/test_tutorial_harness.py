@@ -264,6 +264,13 @@ def test_normalising_drops_what_differs_between_runs():
     assert lines == ["object at 0x<addr>", "made on <date>", "a b", "<workdir>/file"]
 
 
+def test_an_address_printed_straight_after_text_is_masked_and_a_short_hex_number_is_not():
+    """tree131_clones_event's constructor prints ``"ctor TMrbSubevent_Caen" << this``: the
+    address follows a letter, with no word boundary before it, and still differs run to run."""
+    lines = compare.normalise("ctor TMrbSubevent_Caen0x60000a389b00\nmask0x1f\nid 0x2a")
+    assert lines == ["ctor TMrbSubevent_Caen0x<addr>", "mask0x1f", "id 0x<addr>"]
+
+
 def test_a_stopwatchs_times_are_masked_and_the_rest_of_its_line_kept():
     """minuit2FitBench2D.C prints each fitter's real and CPU time, which differ run to run."""
     lines = compare.normalise("Fumili, npass=0  : RT=  2.013 s, Cpu=  0.110 s\nRT= 1 s")
