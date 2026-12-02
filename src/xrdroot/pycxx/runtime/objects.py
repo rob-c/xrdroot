@@ -66,6 +66,7 @@ __all__ = [
     "Overloaded",
     "delete",
     "construct_at",
+    "sizeof_value",
     "value_copy",
     "dynamic_cast",
     "set_item",
@@ -197,11 +198,40 @@ def deref(pointer: Any) -> Any:
 
 
 def held(pointer: Any) -> Any:
-    """What a cell, a reference or a library's value holder holds - or ``pointer`` itself."""
+    """What a cell, a reference, an iterator or a library's value holder holds - or
+    ``pointer`` itself.
+
+    A container's iterator is a container and a position, and reading through one -
+    ``*it`` in a compare loop over ``it->first``-style pairs - is the element at that
+    position, which is what its own read-through answers; without this, a call handed
+    ``*it`` would see the iterator and rank no overload for it, and a ``a == b`` over
+    two iterators compares the iterators.
+    """
     named = type(pointer).__name__ in ("Cell", "ItemRef", "AttrRef")
     if hasattr(pointer, "value") and (named or getattr(pointer, "_cint_cell", False)):
         return pointer.value
+    if hasattr(pointer, "_position") and hasattr(pointer, "__deref__"):
+        return pointer.__deref__()
     return pointer
+
+
+def sizeof_value(value: Any) -> int:
+    """``sizeof(x)`` where the type of ``x`` was not one the translation could name - the
+    parameter of a generic lambda, whose size C++ works out per call, and this answers
+    at run, where the value is the call's own.
+
+    That answer is the width of the value as it is: a NumPy scalar's own width, a real the
+    eight bytes of the double the runtime holds every real as.  A Python integer serves
+    the ints of every width C++ has and is the size of none of them, so it is refused.
+    """
+    if isinstance(value, np.floating | np.integer):
+        return int(value.dtype.itemsize)
+    if isinstance(value, float):
+        return 8
+    raise TypeError(
+        "sizeof of a value the translation could not type, which at run is neither a real "
+        "nor a NumPy scalar; write the type out or pass a typed value instead"
+    )
 
 
 def uninstantiated(template: str, why: str) -> None:

@@ -279,12 +279,31 @@ def _agrees(args: tuple[Any, ...], declared: tuple[str | None, ...], *, exact: b
 
 
 def _same_shape(mine: str, wanted: str) -> bool:
-    """Are two C++ types the same template with the same number of arguments?"""
+    """Are two C++ types the same template with the same number of arguments - the spare
+    trailing parameters of the declared one excepted?
+
+    A real ``std::vector<T>`` is a ``std::vector<T, std::allocator<T>>``, so a pattern
+    declared ``vector<T, ALLOCATOR>`` meets an argument one slot short here, this kit's
+    containers being built with one argument: the slot a real container carries is no part
+    of the shape, and only a bare parameter name can be spare - a type written out is a
+    slot the argument must carry.  The same rule the translator's deduction applies where
+    it knows the types, for the calls it could not and this dispatcher answers.
+    """
     head, opened, rest = mine.partition("<")
     other, other_opened, other_rest = wanted.partition("<")
     if not opened or not other_opened or head != other:
         return False
-    return len(_arguments(rest[:-1])) == len(_arguments(other_rest[:-1]))
+    have = _arguments(rest[:-1])
+    asked = _arguments(other_rest[:-1])
+    if len(have) == len(asked):
+        return True
+    return len(asked) > len(have) and all(_bare(one) for one in asked[len(have) :])
+
+
+def _bare(one: str) -> bool:
+    """Is this template argument a bare parameter name - ``ALLOCATOR``, ``T`` - rather
+    than a type written out?  ``3`` and ``unsigned int`` are types and sizes, not names."""
+    return one.isidentifier()
 
 
 def _arguments(inside: str) -> list[str]:
@@ -301,11 +320,16 @@ def _arguments(inside: str) -> list[str]:
 
 def cpp_name_of(value: Any) -> str:
     """The C++ type a value says it is: a container names its element type, a program's
-    class names itself in the layout the translation wrote on it, and nothing else has
-    a name of its own - a number, a string and a null pointer are read by kind alone."""
+    class names itself in the layout the translation wrote on it, a library object that
+    knows its own class - every ROOT object's ``ClassName()`` - says that name, and nothing
+    else has a name of its own - a number, a string and a null pointer are read by kind
+    alone."""
     given = getattr(type(value), "__cpp_name__", None)
     if given:
         return _spaceless(str(given))
+    classname = getattr(value, "ClassName", None)
+    if callable(classname):
+        return _spaceless(str(classname()))
     layout = getattr(type(value), "_cxx_layout_", None)
     return _spaceless(layout[0]) if layout else ""
 
