@@ -248,3 +248,44 @@ def test_a_reader_reads_one_leaf_of_a_branch_that_holds_several():
     while reader.Next():
         seen.append((b.Get()[0], b.__deref__()))
     assert seen == [(0.0, 0.0), (0.5, 0.5)]
+
+
+def test_a_chain_merged_into_a_file_kept_open_or_closed_holds_every_entry(files, tmp_path):
+    """``TChain::Merge(file, 0, "keep")`` writes the tree and leaves the file open, as
+    ``hadd.C`` merges a tree; ``Merge(name, option)`` makes the file and closes it."""
+    from xrdroot.pyroot.core.files import TFile
+
+    kept = TFile(str(tmp_path / "kept.root"), "RECREATE")
+    chains = _chained(files), _chained(files)
+    assert chains[0].Merge(kept, 0, "keep") == 1
+    assert kept.IsOpen()
+    kept.Close()
+    assert chains[1].Merge(str(tmp_path / "closed.root"), "") == 1
+    for chain in chains:
+        chain._xrd.close()
+    for name in ("kept.root", "closed.root"):
+        with xrdroot.open_root(str(tmp_path / name)) as merged:
+            assert (merged.classnames()["events"], len(merged["events"])) == ("TTree", 30)
+
+
+def test_a_chain_of_ntuples_copies_as_an_ntuple_even_from_a_directory(tmp_path):
+    """ROOT's ``CloneTree`` of a chain clones its first file's tree, so a chain of
+    ``TNtuple``s - here one in a directory - is copied, and merged, as a ``TNtuple``."""
+    from xrdroot.pyroot.core.files import TFile
+    from xrdroot.pyroot.trees import TNtuple
+
+    path = str(tmp_path / "ntuple.root")
+    written = TFile(path, "RECREATE")
+    written.mkdir("dir").cd()
+    ntuple = TNtuple("nt", "", "a:b")
+    ntuple.Fill(1.0, 2.0)
+    ntuple.Write()
+    written.Close()
+    chain = TChain("dir/nt")
+    chain.Add(path)
+    assert chain.CloneTree().ClassName() == "TNtuple"
+    assert chain.CopyTree("a > 0").GetEntries() == 1
+    chain.Merge(str(tmp_path / "merged.root"))
+    chain._xrd.close()
+    with xrdroot.open_root(str(tmp_path / "merged.root")) as merged:
+        assert merged.classnames() == {"nt": "TNtuple"}

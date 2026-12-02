@@ -441,7 +441,18 @@ class TTree(_Player):
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()
         stop = total if nentries < 0 else min(int(nentries), total)
-        return clone(self, TTree(self._name, self._title), 0, stop, None)  # type: ignore[no-any-return]
+        return clone(self, self._copy_to_fill(), 0, stop, None)  # type: ignore[no-any-return]
+
+    def _copy_to_fill(self) -> TTree:
+        """The empty tree a copy is filled into: of this one's class, as ROOT's ``Clone`` is,
+        so that a ``TNtuple`` copied is written as a ``TNtuple``."""
+        made = TTree(self._name, self._title)
+        made._classname = self._cloned_class()
+        return made
+
+    def _cloned_class(self) -> str:
+        """The class a copy of this tree is: its own."""
+        return self._classname
 
     def CopyTree(
         self,
@@ -452,7 +463,7 @@ class TTree(_Player):
     ) -> TTree:
         """A tree of the same branches, holding the entries ``selection`` keeps."""
         stop = min(self.GetEntries(), firstentry + nentries)
-        made = TTree(self._name, self._title)
+        made = self._copy_to_fill()
         return clone(self, made, int(firstentry), stop, selection)  # type: ignore[no-any-return]
 
     def ReadFile(self, filename: str, descriptor: str = "", delimiter: str = " ") -> int:

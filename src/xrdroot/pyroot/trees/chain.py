@@ -229,3 +229,32 @@ class TChain(TTree):
 
     def GetTreeOffset(self) -> list[int]:
         return list(self._backing().starts())
+
+    def _cloned_class(self) -> str:
+        """A copy of a chain is of the class of its first file's tree, as ROOT clones that."""
+        return str(self._backing().classname(0))
+
+    def Merge(self, target: Any, basketsize: Any = 0, option: Any = "") -> int:
+        """``TChain::Merge(file, basketsize, option)``: every entry of every file, one tree.
+
+        The tree goes into ``target`` - a file, or the name of one made afresh - named
+        as the chain is, and is written there; the file is then closed, as ROOT deletes
+        it, unless ``option`` says ``"keep"``. ``Merge(name, option)`` is the same with
+        the option second. How many files the tree was written to comes back: one, as
+        this tree never outgrows its file.
+        """
+        from ..core.directories import current_directory, set_current
+        from ..core.files import TFile
+
+        if isinstance(basketsize, str):
+            option = basketsize
+        previous = current_directory()
+        file = TFile(str(target), "RECREATE") if isinstance(target, str) else target
+        merged = self.CloneTree()
+        merged.SetDirectory(file)
+        merged.SetName(self._name.rpartition("/")[2])
+        merged.Write()
+        set_current(previous)
+        if "keep" not in str(option).lower():
+            file.Close()
+        return 1
