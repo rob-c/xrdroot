@@ -375,3 +375,17 @@ def test_see_through_lines_laid_over_each_other_darken_as_tasimage_lays_them(tmp
     pixels = np.asarray(Image.open(tmp_path / "clear.png").convert("L"))
     shades = sorted(set(pixels.ravel().tolist()))
     assert abs(shades[0] - 255 / 8) <= 1.5 and 127 in shades  # three lines, and one
+
+
+def test_a_string_is_kept_for_getval_as_the_code_of_its_first_character(tmp_path):
+    """ROOT 6.40.04's ``GetVal`` of ``Division`` for ``PS``, ``EP`` and an empty string."""
+    import xrdroot
+    from xrdroot.pyroot.trees import wrap
+
+    path = str(tmp_path / "words.root")
+    with xrdroot.create(path) as f:
+        f.tree("s", {"d": str}).extend({"d": ["PS", "EP", ""]})
+    with xrdroot.open_root(path) as f:
+        tree = wrap(f["s"])
+        assert tree.Draw("d:d:d:d", "", "goff") == 3
+        assert list(tree.GetVal(0)) == [80.0, 69.0, 0.0]

@@ -325,5 +325,14 @@ def _stop(first: int, count: int | None) -> int | None:
 
 def _joined_values(batches: list[Any], part: str) -> Any:
     """One expression's values from every batch, as one array of doubles."""
-    found = [np.asarray(batch[part], dtype=np.float64) for batch in batches]
+    found = [_doubles(batch[part]) for batch in batches]
     return np.concatenate(found) if found else np.zeros(0)
+
+
+def _doubles(values: Any) -> Any:
+    """Values as ``TSelectorDraw::fVal`` keeps them: a string as the code of its first
+    character - what a ``char`` leaf's ``GetValue`` is - and 0 for an empty one."""
+    held = np.asarray(values)
+    if held.dtype.kind not in "USO":
+        return held.astype(np.float64)
+    return np.asarray([ord(str(text)[0]) if str(text) else 0 for text in held], dtype=np.float64)
