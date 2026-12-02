@@ -17,7 +17,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, ClassVar, NamedTuple
 
 from .migrad import _Trafo
 from .migrad import hesse as _hesse_of
@@ -832,31 +832,45 @@ def _inside_box(parameters: Any, index: int, value: float) -> bool:
 
 
 class MnContours:
-    """``MnContours``: the contour two parameters' covariance traces at one ``up``.
+    """``MnContours``: the points round a minimum where the function has risen by ``up``.
 
-    For a quadratic problem - a chi-square near its minimum, which is where Minuit's
-    covariance is defined - the contour is an ellipse, and that is what this returns:
-    ``points`` on it, in parameter space, at ``up`` standard deviations.
+    Over a ``FunctionMinimum`` it is Minuit2's own walk (``MnContours::Contour``): MINOS
+    on each parameter gives the two ends of each, MIGRAD with one end held finds where
+    the other parameter sits there, and each further point is the crossing found along
+    the perpendicular through the middle of the widest gap - so every point is on the
+    likelihood's own contour, at the error definition the function answers now, not on
+    the covariance's ellipse. A bare state has no minimum to walk from - ``TMinuit``'s
+    ``mncont`` hands one over - and is answered with that ellipse.
     """
 
-    #: How many points the ellipse is sampled at, as ROOT's default contour resolves it.
+    #: How many points the contour is found at when the caller does not say, as
+    #: ``MnContours::operator()``'s default.
     POINTS = 20
 
-    def __init__(self, fcn: Any, state: MnUserParameterState, tolerance: Any = 0.1) -> None:
+    def __init__(self, fcn: Any, state: Any, tolerance: Any = 0.1, strategy: Any = 1) -> None:
         self._fcn, self._state = fcn, state
         self._tolerance = float(tolerance)
+        self._strategy = int(getattr(strategy, "Strategy", lambda: strategy)())
 
     def __call__(self, first: Any, second: Any, points: Any = None) -> list[tuple[float, float]]:
+        count = int(points or self.POINTS)
+        minimum = getattr(self._state, "_src", self._state)
+        if isinstance(minimum, FunctionMinimum) and minimum._internal is not None:
+            walk = _Contour(self._fcn, minimum, self._strategy)
+            return walk.points(str(first), str(second), count)
+        return self._ellipse(str(first), str(second), count)
+
+    def _ellipse(self, first: str, second: str, count: int) -> list[tuple[float, float]]:
+        """The covariance's ellipse at one ``up``, its points inside the parameters' bounds."""
         parameters = self._state._parameters
         names = [parameter.name for parameter in parameters.Params()]
-        rows = [names.index(str(first)), names.index(str(second))]
+        rows = [names.index(first), names.index(second)]
         covariance = self._state.Covariance()
-        centre = [parameters.Value(str(first)), parameters.Value(str(second))]
+        centre = [parameters.Value(first), parameters.Value(second)]
         a, b = math.sqrt(max(covariance(rows[0]), 0.0)), math.sqrt(max(covariance(rows[1]), 0.0))
         rho = 0.0
         if a > 0 and b > 0:
             rho = covariance(rows[0], rows[1]) / (a * b)
-        count = int(points or self.POINTS)
         made = []
         for index in range(count):
             # Minuit2's contour walk leaves from the crossing on the first parameter's
@@ -1038,6 +1052,37 @@ def _user_state(parameters: MnUserParameters, state: Any, up: float) -> MnUserPa
     return MnUserParameterState(parameters, covariance)
 
 
+def _carried_migrad(fcn: Any, walked: MnUserParameters, strategy: int, tolerance: float,
+                    carried: list[list[float]] | None) -> tuple[Any, list[list[float]] | None]:
+    """One MIGRAD of an application that keeps its state from one run to the next.
+
+    ``MnApplication`` keeps the minimum's user state - ``fState = min.UserState()`` - so
+    the next run starts from its values, its errors (which set the first gradient's
+    steps) and its covariance, the last two only where the minimum's error matrix is a
+    valid one. The values are left in ``walked``; the covariance the next run is seeded
+    from is answered beside the minimum.
+    """
+    found = _migrad_of(fcn, walked, strategy, tolerance, covariance=carried)
+    state = found.state
+    if state.valid:
+        _user_state(walked, state, _up_of(fcn))
+        return found, state.metric
+    trafo = _Trafo(walked)
+    for i, parameter in enumerate(walked.free()):
+        parameter.value = trafo.int2ext(i, state.x[i])
+    return found, None
+
+
+class _End(NamedTuple):
+    """``MinosError``'s view of one end: the error, whether it sits on the limit, and
+    whether the crossing was found - an end at the limit is a found one, as Minuit2's
+    ``CrossParLimit`` is a valid ``MnCross``."""
+
+    error: float
+    at_limit: bool
+    valid: bool
+
+
 class _AtLimit(Exception):
     """``MnCross::CrossParLimit``: MINOS walked onto the parameter's limit still below its aim."""
 
@@ -1095,16 +1140,23 @@ class MnMinos:
         limit is the limit itself, and an invalid crossing falls back to the Hessian
         error, as Minuit2's own ``MinosError`` does.
         """
+        return self._end(direction, maxcalls).error
+
+    def _end(self, direction: int, maxcalls: int) -> _End:
+        """One end of the interval with ``MinosError``'s two verdicts on it: whether the walk
+        stopped on the parameter's limit, and whether it found its crossing at all - which a
+        new minimum, a probe Minuit2 could not minimise or a walk that ran out of steps
+        each deny, and which ``MnContours`` reads before it walks anywhere."""
         entry = self._state._parameters[self._name]
         bound = entry.UpperLimit() if direction > 0 else entry.LowerLimit()
         try:
             crossing = self._crossing(direction, maxcalls)
         except _AtLimit:
-            return bound - entry.value
+            return _End(bound - entry.value, True, True)
         if crossing is None:
-            return direction * entry.error
+            return _End(direction * entry.error, False, False)
         room = min(entry.error, direction * (bound - entry.value))
-        return direction * room * (1.0 + crossing)
+        return _End(direction * room * (1.0 + crossing), False, True)
 
     def _up(self) -> float:
         """The function's own error definition, which is what a MINOS crossing is measured in."""
@@ -1181,20 +1233,8 @@ class MnMinos:
     def _probe(self, walked: MnUserParameters) -> Any:
         """One warm MIGRAD of the free parameters - ``migrad(maxcalls, mgr_tlr)`` - which
         leaves its found values in ``walked`` so the next probe starts from them."""
-        found = _migrad_of(self._fcn, walked, max(0, self._strategy - 1),
-                           0.5 * self._tolerance, covariance=self._carried)  # fmt: skip
-        state = found.state
-        # ``MnApplication`` keeps the minimum's user state - ``fState = min.UserState()`` -
-        # so the next probe starts from its values, its errors (which set the first
-        # gradient's steps) and its covariance, the last two only where the minimum's
-        # error matrix is a valid one.
-        self._carried = state.metric if state.valid else None
-        if state.valid:
-            _user_state(walked, state, self._up())
-            return found
-        trafo = _Trafo(walked)
-        for i, parameter in enumerate(walked.free()):
-            parameter.value = trafo.int2ext(i, state.x[i])
+        found, self._carried = _carried_migrad(self._fcn, walked, max(0, self._strategy - 1),
+                                               0.5 * self._tolerance, self._carried)  # fmt: skip
         return found
 
     def _probe_at(self, walked: MnUserParameters, pmid: float, pdir: float,
@@ -1482,3 +1522,232 @@ def _parabola_root(coeffs: tuple[float, float, float],
     first, second = (-b + root) / (2.0 * a), (-b - root) / (2.0 * a)
     s1, s2 = b + 2.0 * first * a, b + 2.0 * second * a
     return (second, s2) if s2 > 0 else (first, s1)
+
+
+class _Cross(MnMinos):
+    """``MnFunctionCross`` over several parameters held together, as ``MnContours`` runs it.
+
+    MINOS walks one parameter out from one error; a contour walks two at once from the
+    middle of two points already on it, along the perpendicular. The search is the same -
+    a warm MIGRAD of the rest at each probe, a straight line and then a parabola toward
+    ``fmin + up`` - so only where a probe puts the held parameters, and how far their
+    limits let the walk go, are this class's own. Each walk starts again from the state
+    the cross was made over, as each call of the C++ makes a new ``MnMigrad`` from it.
+    """
+
+    def __init__(self, fcn: Any, held: list[str], strategy: int, amin: float) -> None:
+        super().__init__(held[0], fcn, None, 0.1, strategy)
+        self._held, self._amin = held, amin
+        self._mid: list[float] = []
+        self._way: list[float] = []
+        self._walked = MnUserParameters()
+
+    def run(self, start: MnUserParameters, carried: list[list[float]] | None, mid: list[float],
+            way: list[float]) -> tuple[float | None, bool]:  # fmt: skip
+        """The crossing from ``mid`` along ``way``: ``aopt`` (``None`` where there is none),
+        and whether the walk stopped on a limit, where ``MnCross`` answers ``aopt`` zero."""
+        self._mid, self._way, self._carried = mid, way, carried
+        self._walked = _walked_copy(start)
+        for name, value in zip(self._held, mid, strict=True):
+            self._walked.Fix(name)
+            self._walked.SetValue(name, value)
+        try:
+            return self._walk(self._walked, 0.0, 1.0, self._amin, 0), False
+        except _AtLimit:
+            return 0.0, True
+
+    def _probe_at(self, walked: MnUserParameters, pmid: float, pdir: float,
+                  aopt: float) -> Any:  # fmt: skip
+        """A probe with every held parameter at ``mid + aopt way``."""
+        for name, mid, way in zip(self._held, self._mid, self._way, strict=True):
+            walked.SetValue(name, mid + aopt * way)
+        return self._probe(walked)
+
+    def _aulim(self, entry: Any, pmid: float, pdir: float) -> float:
+        """The largest step every held parameter's limits allow together."""
+        return min(MnMinos._aulim(self, self._walked[name], mid, way)
+                   for name, mid, way in zip(self._held, self._mid, self._way, strict=True))
+
+
+def _held_covariance(free: list[str], metric: list[list[float]],
+                     held: list[str]) -> list[list[float]]:  # fmt: skip
+    """``MnUserParameterState::Fix`` of each of ``held`` in turn: the internal covariance
+    of the rest with those held, which seeds the MIGRAD that runs over them."""
+    names, covariance = list(free), metric
+    for name in dict.fromkeys(held):
+        at = names.index(name)
+        covariance = _squeezed(covariance, at)
+        names.pop(at)
+    return covariance
+
+
+class _Contour:
+    """``MnContours::Contour`` over one minimum, step by step.
+
+    Minuit2 stops a contour after ``100 (npoints + 5) (nvar + 1)`` calls; that cap is not
+    counted here, and a contour that would have hit it is walked to its end.
+    """
+
+    def __init__(self, fcn: Any, minimum: FunctionMinimum, strategy: int) -> None:
+        self._fcn, self._minimum, self._strategy = fcn, minimum, strategy
+        self._params = minimum.UserParameters()
+        self._free = [each.name for each in self._params.free()]
+        self._metric = minimum._internal.metric
+        self._amin = minimum.FVal()
+        self._up = _up_of(fcn)
+        #: ``ustate``: the state the border crossings run over, which each of them changes,
+        #: as the C++ lambdas change the one state their ``MnFunctionCross`` holds.
+        self._ustate = _walked_copy(self._params)
+        self._uheld: list[str] = []
+
+    def points(self, px: str, py: str, npoints: int) -> list[tuple[float, float]]:
+        """The contour's points in Minuit2's order, or as many as it found before it failed."""
+        ex, ey = self._minos(px), self._minos(py)
+        if ex is None or ey is None:
+            return []
+        found = self._first(px, py, ex, ey)
+        if found is None:
+            return []
+        return self._filled(px, py, found, (ex[1].error - ex[0].error, ey[1].error - ey[0].error),
+                            npoints)  # fmt: skip
+
+    def _minos(self, name: str) -> tuple[_End, _End] | None:
+        """``MnMinos::Minos``: the upper end and then the lower, or nothing if either failed."""
+        minos = MnMinos(name, self._fcn, self._minimum, 0.1, self._strategy)
+        upper = minos._end(1, 0)
+        lower = minos._end(-1, 0)
+        if not (upper.valid and lower.valid):
+            return None
+        return lower, upper
+
+    def _first(self, px: str, py: str, ex: tuple[_End, _End],
+               ey: tuple[_End, _End]) -> list[tuple[float, float]] | None:  # fmt: skip
+        """The first four points - each MINOS end with the other parameter minimised there -
+        and the second point at a limit's corner where an end sits on one."""
+        valx, valy = self._params.Value(px), self._params.Value(py)
+        along_x = self._along(px, py, (valx + ex[0].error, valx + ex[1].error), ex, (False, True))
+        along_y = self._along(py, px, (valy + ey[0].error, valy + ey[1].error), ey, (True, False))
+        if along_x is None or along_y is None:
+            return None
+        made = [(valx + ex[0].error, y) for y in along_x[0]]
+        made += [(x, valy + ey[0].error) for x in along_y[0]]
+        made += [(valx + ex[1].error, y) for y in along_x[1]]
+        made += [(x, valy + ey[1].error) for x in along_y[1]]
+        return made
+
+    def _along(self, fixed: str, other: str, values: tuple[float, float],
+               ends: tuple[_End, _End],
+               orders: tuple[bool, bool]) -> list[list[float]] | None:  # fmt: skip
+        """``migrad0``: ``other`` minimised with ``fixed`` held at each end in turn, the one
+        application carrying its state from the lower end to the upper."""
+        walked = _walked_copy(self._params)
+        carried: list[list[float]] | None = _held_covariance(self._free, self._metric, [fixed])
+        walked.Fix(fixed)
+        entry = self._params[fixed]
+        made = []
+        for value, end, order, limit in zip(values, ends, orders,
+                                            (entry.LowerLimit(), entry.UpperLimit()),
+                                            strict=True):  # fmt: skip
+            walked.SetValue(fixed, value)
+            found, carried = _carried_migrad(self._fcn, walked, max(0, self._strategy - 1),
+                                             0.1, carried)  # fmt: skip
+            if not found.valid:
+                return None
+            others = [walked.Value(other)]
+            if end.at_limit:
+                others = self._border(fixed, other, limit, (walked, found.fval), order)
+                if not others:
+                    return None
+            made.append(others)
+        return made
+
+    def _border(self, p1: str, p2: str, limit: float, minp2: tuple[MnUserParameters, float],
+                order: bool) -> list[float]:  # fmt: skip
+        """``findContourPointsAtBorder``: with ``p1`` on its limit, where ``p2`` crosses the
+        contour either way from its minimum there - one point, or both in order."""
+        self._ustate.SetValue(p1, limit)
+        self._ustate.Fix(p1)
+        self._uheld.append(p1)
+        walked, fval = minp2
+        delta = self._amin + self._up - fval
+        pmid, pdir = walked.Value(p2), walked.Error(p2) * delta / self._up
+        found = [each for each in (self._crossed(p2, pmid, pdir), self._crossed(p2, pmid, -pdir))
+                 if each is not None]  # fmt: skip
+        if len(found) == 2 and abs(found[0] - found[1]) <= 1e-4 * self._params.Error(p2):
+            found = found[:1]
+        return sorted(found, reverse=not order)
+
+    def _crossed(self, name: str, start: float, direction: float) -> float | None:
+        """``findCrossValue``: the one-parameter crossing over ``ustate``, ``name`` held."""
+        self._ustate.Fix(name)
+        self._uheld.append(name)
+        carried = _held_covariance(self._free, self._metric, self._uheld)
+        cross = _Cross(self._fcn, [name], self._strategy, self._amin)
+        aopt, _ = cross.run(self._ustate, carried, [start], [direction])
+        return None if aopt is None else start + aopt * direction
+
+    def _filled(self, px: str, py: str, made: list[tuple[float, float]],
+                widths: tuple[float, float], npoints: int) -> list[tuple[float, float]]:
+        """The rest of the points, each in the widest gap, until there are ``npoints``."""
+        upar = _walked_copy(self._params)
+        upar.Fix(px)
+        upar.Fix(py)
+        carried = _held_covariance(self._free, self._metric, [px, py])
+        cross = _Cross(self._fcn, [px, py], self._strategy, self._amin)
+        scales = (1.0 / widths[0], 1.0 / widths[1])
+        limits = (self._params[px], self._params[py])
+        for _ in range(len(made), npoints):
+            gap = _widest(made, scales, limits)
+            if not _inserted(made, gap, cross, (upar, carried), scales):
+                break
+        return made
+
+
+def _on_limit(entry: MinuitParameter, value: float) -> bool:
+    """Whether a coordinate sits exactly on its parameter's limit."""
+    return entry.IsLimited() and value in (entry.LowerLimit(), entry.UpperLimit())
+
+
+def _widest(made: list[tuple[float, float]], scales: tuple[float, float],
+            limits: tuple[MinuitParameter, MinuitParameter]) -> tuple[int, int]:  # fmt: skip
+    """The two neighbours furthest apart in units of the MINOS widths, the closing pair
+    (last, first) first - a gap that runs along a limit is no gap, as the C++ has it."""
+    def distance(one: tuple[float, float], two: tuple[float, float]) -> float:
+        dx, dy = one[0] - two[0], one[1] - two[1]
+        return scales[0] ** 2 * dx * dx + scales[1] ** 2 * dy * dy
+
+    gap = (len(made) - 1, 0)
+    widest = distance(made[-1], made[0])
+    for at in range(len(made) - 1):
+        one, two = made[at], made[at + 1]
+        dist = distance(one, two)
+        along = [one[k] == two[k] and _on_limit(limits[k], one[k]) for k in (0, 1)]
+        if any(along):
+            dist = 0.0
+        if dist > widest:
+            widest, gap = dist, (at, at + 1)
+    return gap
+
+
+#: The weights ``MnContours`` tries the gap's midpoint at, in the order it tries them:
+#: the middle, then nearer the first point, then nearer the second.
+_WEIGHTS = (0.5, 0.75, 0.25)
+
+
+def _inserted(made: list[tuple[float, float]], gap: tuple[int, int], cross: _Cross,
+              start: tuple[MnUserParameters, list[list[float]]],
+              scales: tuple[float, float]) -> bool:  # fmt: skip
+    """A new point found in the gap and put between its two ends - ``False`` when no
+    weight finds one, or the crossing stops on a limit, which is not on the contour."""
+    one, two = made[gap[0]], made[gap[1]]
+    xdir, ydir = two[1] - one[1], one[0] - two[0]
+    scale = max(abs(xdir * scales[0]), abs(ydir * scales[1]))
+    way = [xdir / scale, ydir / scale]
+    for a1 in _WEIGHTS:
+        mid = [a1 * one[0] + (1.0 - a1) * two[0], a1 * one[1] + (1.0 - a1) * two[1]]
+        aopt, at_limit = cross.run(start[0], start[1], mid, way)
+        if aopt is not None and not at_limit:
+            point = (mid[0] + aopt * way[0], mid[1] + aopt * way[1])
+            made.insert(gap[1] if gap[1] else len(made), point)
+            return True
+    return False

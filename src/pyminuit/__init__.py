@@ -311,7 +311,9 @@ class Minuit:
         """``mncontour(x, y, npoints)``: the contour round the minimum in two parameters."""
         if self._found is None:
             self.migrad()
-        made = core.MnContours(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+        # The minimum itself, not its state: Minuit2's contour walks from the minimum's
+        # MINOS ends, which a bare state has none of.
+        made = core.MnContours(self._fcn, self._found, core.MnStrategy(self._strategy),
                                self._tol)  # fmt: skip
         _first, _second, points = made(int(x), int(y), int(npoints))
         return list(points)
