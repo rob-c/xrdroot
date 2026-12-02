@@ -131,6 +131,24 @@ def test_a_reader_prints_its_fields_in_roots_box_and_an_entry_in_json(capsys) ->
         reader.PrintInfo(ROOT.ENTupleInfo.kStorageDetails)
 
 
+def test_an_entry_in_json_has_roots_layout_for_records_in_and_out_of_collections() -> None:
+    """A record outside a collection takes a line per member, its brace under its name's
+    indent even when empty; inside one it is written on one line, as ROOT's single-line
+    printing of a collection's items does - and an entry of no fields is ``{}``."""
+    text = json_text({"r": {"a": 1, "in": {}}, "v": [{"b": 2.5, "c": [1]}]})
+    assert text == ('{\n  "r": {\n    "a": 1,\n    "in": {    }\n  },\n'
+                    '  "v": [{"b": 2.5, "c": [1]}]\n}\n')  # fmt: skip
+    assert json_text({}) == "{}\n"
+
+
+def test_an_entry_in_json_takes_the_streams_format_for_its_numbers() -> None:
+    """ROOT writes each number through the stream it shows the entry on, so a stream left
+    fixed at two places writes a double as ``-0.15``."""
+    stream = ROOT.std.ostringstream()
+    stream << ROOT.std.fixed << ROOT.std.setprecision(2)
+    assert json_text({"x": -0.1535}, stream) == '{\n  "x": -0.15\n}\n'
+
+
 def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:
     """ROOT's Python layer wraps a reader: one ``with`` block, then nothing.
 

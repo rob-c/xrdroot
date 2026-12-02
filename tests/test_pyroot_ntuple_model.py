@@ -74,8 +74,25 @@ def test_a_record_is_held_as_the_object_its_class_default_constructs(
 
     monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
     held = field_type("TLorentzVector").holder()
+    assert isinstance(held, Event) and held.fE == 4.0
+    assert (held.fP.fX, held.fP.fZ) == (1.0, 3.0)
+
+
+def test_a_record_whose_object_lacks_a_member_is_held_as_its_members_holders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object that does not keep every member the dictionary lists as an attribute of that
+    name cannot be what a fill reads, so the holder is a ``dict`` of the members' holders,
+    each starting from what the object has of it, or else the member's zero."""
+
+    class Event:
+        def __init__(self) -> None:
+            self.fE = 4.0
+
+    monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
+    held = field_type("TLorentzVector").holder()
     assert held["fE"].value == 4.0
-    assert (held["fP"]["fX"].value, held["fP"]["fZ"].value) == (1.0, 3.0)
+    assert (held["fP"]["fX"].value, held["fP"]["fZ"].value) == (0.0, 0.0)
 
 
 def test_a_default_object_is_the_class_a_dictionary_declares_or_there_is_none() -> None:

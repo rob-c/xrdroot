@@ -338,6 +338,84 @@ def test_a_context_that_stages_its_clusters_adds_them_when_it_commits() -> None:
     assert _read("s.root")["thread"] == [2, 1]
 
 
+#: A macro whose class field is filled through the object ``MakeField<T>`` hands out, as
+#: ``ntpl017_shared_reader`` sets ``ptrPoint->fX`` and ``ntpl005_introspection`` calls
+#: ``fldVector3->SetXYZ``: every kind of member a record can hold, one class inside another.
+RECORD_MACRO = """
+#include <bitset>
+#include <string>
+#include <vector>
+struct Inner {
+   int fN = 7;
+};
+class Hit {
+public:
+   float fX = 0;
+   std::string fName;
+   std::vector<int> fIds;
+   std::bitset<4> fBits;
+   Inner fIn;
+   void Set(float x) { fX = x; fIds.push_back(int(x)); }
+};
+void record_fill() {
+   auto model = ROOT::RNTupleModel::Create();
+   auto hit = model->MakeField<Hit>("hit");
+   auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", "hits.root");
+   for (int i = 1; i < 3; ++i) {
+      hit->Set(i + 0.5);
+      hit->fName = "h";
+      hit->fBits = std::bitset<4>(i);
+      hit->fIn.fN = 10 * i;
+      writer->Fill();
+   }
+}
+"""
+
+
+def test_a_class_field_is_filled_through_the_object_make_field_hands_out() -> None:
+    """``MakeField<T>`` hands out an object of the class - not its members' holders - so a
+    macro sets its members and calls its methods, and each fill writes what it holds then."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    hits = _read("hits.root")["hit"]
+    assert [hit["fX"] for hit in hits] == [1.5, 2.5]
+    assert [list(hit["fIds"]) for hit in hits] == [[1], [1, 2]]
+    assert [hit["fIn"]["fN"] for hit in hits] == [10, 20]
+    assert [hit["fName"] for hit in hits] == ["h", "h"]
+    assert [list(hit["fBits"]) for hit in hits] == [
+        [True, False, False, False], [False, True, False, False]
+    ]
+
+
+def test_a_class_field_is_read_back_into_the_object_a_model_holds() -> None:
+    """``LoadEntry`` sets each member of the object the reader's ``MakeField<T>`` handed out,
+    and ``Show`` writes a record's members over a line each, as ROOT's JSON does."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    model = ROOT.RNTupleModel.Create()
+    hit = model.MakeField["Hit"]("hit")
+    reader = ROOT.RNTupleReader.Open(ROOT.std.move(model), "events", "hits.root")
+    reader.LoadEntry(1)
+    assert (hit.fX, list(hit.fIds), hit.fIn.fN) == (2.5, [1, 2], 20)
+    stream = ROOT.std.ostringstream()
+    reader.Show(0, stream)
+    assert stream.str().startswith('{\n  "hit": {\n    "fX": 1.5,\n    "fName": "h",')
+    assert stream.str().endswith('    "fIn": {\n      "fN": 10\n    }\n  }\n}\n')
+
+
+def test_a_class_field_is_given_its_members_by_name_from_the_python_layer() -> None:
+    """``entry[name] = {...}`` sets the object's members, a class member's member by member."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    model = ROOT.RNTupleModel.Create()
+    hit = model.MakeField["Hit"]("hit")
+    model.GetDefaultEntry()["hit"] = {"fX": 4.0, "fIn": {"fN": 3}}
+    assert (hit.fX, hit.fIn.fN, model.GetDefaultEntry()["hit"] is hit) == (4.0, 3, True)
+
+
 def test_a_snapshot_copies_a_vector_so_refilling_it_leaves_the_entry_be() -> None:
     vector = ROOT.std.vector["float"]([1.0])
     copied = writing._snapshot(vector)

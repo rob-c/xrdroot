@@ -16,11 +16,12 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.streams import cout, ostream
 from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
-from .fields import RFieldPtr, field_type
-from .model import REntry, RField, RNTupleModel
+from .fields import FieldType, RFieldPtr, field_type
+from .model import REntry, RField, RNTupleModel, _put_members
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor",
@@ -189,24 +190,35 @@ def _columns(schema: Any) -> list[str]:
     return names
 
 
+def _readable(ntuple: Any) -> dict[str, FieldType]:
+    """The type of every top field this layer can read a value of, by name."""
+    found = {}
+    for name, cxx in ntuple.cxx_types().items():
+        try:
+            found[name] = field_type(cxx)
+        except UnsupportedFeatureError:
+            continue  # a nested collection or a variant: read through views of its parts
+    return found
+
+
 def _model_of(ntuple: Any) -> RNTupleModel:
     """A model of every field this layer can hold an entry's value of."""
     model = RNTupleModel()
-    for name, cxx in ntuple.cxx_types().items():
-        try:
-            kind = field_type(cxx)
-        except UnsupportedFeatureError:
-            continue  # a record or a nested collection: read through views of its parts
+    for name, kind in _readable(ntuple).items():
         if kind.record:
             continue  # a class type: its members are what a view reads
         model.AddField(RField(name, kind))
     return model
 
 
-def _load(held: Any, value: Any) -> None:
-    """Put one entry's value in its holder: a number or string, or a vector's items."""
+def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
+    """Put one entry's value in its holder: a number or string, a vector's items, or - for a
+    record, whose field type ``kind`` names its members - each member's value."""
     if isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
+    elif kind is not None and kind.members is not None:
+        members = {name: member.value(value[name]) for name, member in kind.members}
+        _put_members(held, kind, members)
     else:
         held.assign(value)
 
@@ -287,7 +299,7 @@ class RNTupleReader(Guarded):
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
         for name, held in target.values().items():
-            _load(held, self.column(name)[int(entry)])
+            _load(held, self.column(name)[int(entry)], target.kind(name))
 
     @typed
     def GetView(self, kind: Any, name: Any) -> RNTupleView:
@@ -309,12 +321,13 @@ class RNTupleReader(Guarded):
                 "which a reading here neither knows nor makes; the summary, kSummary, is printed.")
         print(info_text(self._ntuple), end="")
 
-    def Show(self, entry: Any) -> None:
-        """``Show(i)``: entry ``i`` in JSON, as ROOT writes it - every field of the RNTuple
-        this layer can hold, whichever the reader's model reads."""
-        names = _model_of(self._ntuple).GetFieldNames()
-        values = {name: self.column(name)[int(entry)] for name in names}
-        print(json_text(values), end="")
+    def Show(self, entry: Any, output: ostream | None = None) -> None:
+        """``Show(i[, os])``: entry ``i`` in JSON, as ROOT writes it to ``std::cout`` or
+        ``os`` - every field of the RNTuple this layer can read, a record's members
+        among them, whichever the reader's model reads."""
+        stream = cout if output is None else output
+        values = {name: self.column(name)[int(entry)] for name in _readable(self._ntuple)}
+        stream.write(json_text(values, stream))
 
 
 def _held_as(reader: Any, name: str, kind: Any) -> Any:

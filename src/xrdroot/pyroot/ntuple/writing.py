@@ -26,7 +26,7 @@ import numpy as np
 
 from ..stl import _Container, _Map, string
 from .context import Guarded
-from .fields import RFieldPtr
+from .fields import FieldType, RFieldPtr
 from .model import REntry, RNTupleModel
 
 __all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext"]
@@ -75,24 +75,47 @@ class RNTupleWriteOptions:
         return {"compression": "zlib" if level else None, "level": level or None}
 
 
-def _snapshot(held: Any) -> Any:
+def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be.
 
-    A record's holder is a mapping of member to holder, which is copied member by
-    member, so that a value of a class is its members' values and nothing else. A
-    set's or a map's is the C++ container itself, given as the row of items it
-    holds - a map's each a key with its value - which is what the collection
-    field's writer takes.
+    A record's holder is an object of its class, or a mapping of member to holder,
+    which is copied member by member, so that a value of a class is its members'
+    values and nothing else; ``kind`` is the field's type, which names an object's
+    members. A set's or a map's is the C++ container itself, given as the row of
+    items it holds - a map's each a key with its value - which is what the
+    collection field's writer takes.
     """
     if isinstance(held, RFieldPtr):
         return held.value
-    if isinstance(held, Mapping):
-        return {name: _snapshot(value) for name, value in held.items()}
+    if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
+        return _record(held, kind)
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
     if isinstance(held, _Container):
         return [_item(each) for each in cast(Any, held)]
     return np.array(held)
+
+
+def _record(held: Any, kind: FieldType | None) -> dict[str, Any]:
+    """A record's members as they are now: from a mapping of member to holder, or from the
+    object of its class, whose members ``kind`` names."""
+    if isinstance(held, Mapping):
+        return {name: _snapshot(value) for name, value in held.items()}
+    assert kind is not None and kind.members is not None
+    return {name: _member(getattr(held, name), member) for name, member in kind.members}
+
+
+def _member(value: Any, kind: FieldType) -> Any:
+    """One member of an object a record is held as, as its own field's writer takes it.
+
+    A member that is a class, a vector, a set or a map is copied as a holder of that
+    kind is; a number or a string is the member's value as the field keeps it - a
+    ``float`` member written as a float, whatever the macro assigned - and a bitset
+    is the bitset itself, as a bitset field's holder gives it.
+    """
+    if kind.record or kind.vector or kind.collection:
+        return _snapshot(value, kind)
+    return value if kind.bits else kind.value(value)
 
 
 def _item(value: Any) -> Any:
@@ -112,8 +135,8 @@ def _item(value: Any) -> Any:
 class _Batch:
     """Entries gathered, a list of values per field, until they go to the file."""
 
-    def __init__(self, names: list[str]) -> None:
-        self._names = names
+    def __init__(self, names: list[str], kinds: dict[str, FieldType]) -> None:
+        self._names, self._kinds = names, kinds
         self.columns: dict[str, list[Any]] = {name: [] for name in names}
         self.size = 0
 
@@ -122,7 +145,7 @@ class _Batch:
         values = entry.values()
         taken = 0
         for name in self._names:
-            value = _snapshot(values[name])
+            value = _snapshot(values[name], self._kinds[name])
             self.columns[name].append(value)
             taken += value.nbytes if isinstance(value, np.ndarray) else 8
         self.size += 1
@@ -213,7 +236,8 @@ class _Filling:
 
     def __init__(self, model: RNTupleModel, sink: _Sink) -> None:
         self._model, self._sink = model, sink
-        self._batch = _Batch(sink.names)
+        fields = model.fields()
+        self._batch = _Batch(sink.names, {name: fields[name].kind() for name in sink.names})
 
     def GetModel(self) -> RNTupleModel:
         return self._model

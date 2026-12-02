@@ -261,6 +261,10 @@ class REntry:
         """The holders, by field name, as a writer reads them."""
         return self._values
 
+    def kind(self, name: str) -> FieldType:
+        """The type of the field called ``name``, which says how its holder is filled."""
+        return self._fields[name].kind()
+
     def __getitem__(self, name: Any) -> Any:
         """``entry[name]``: the field's value - what PyROOT's ``GetPtr<T>(name)`` hands back."""
         held = self._held(name)
@@ -276,13 +280,30 @@ class REntry:
         """
         held, field = self._held(name), self._fields[str(name)]
         if field.kind().record:
-            held.update(_stored(field, value))
+            _put_members(held, field.kind(), _stored(field, value))
         elif field.kind().collection:
             _fill(held, field, value)
         elif isinstance(held, RFieldPtr):
             held.value = _stored(field, value)
         else:
             held.assign(value)
+
+
+def _put_members(held: Any, kind: FieldType, members: Mapping[str, Any]) -> None:
+    """A record's holder given its members' values: a ``dict`` updated, an object's members set.
+
+    A member that is itself a class, given as a mapping, is set member by member in the
+    object the holder already has, as C++'s ``p->fPos = {...}`` sets the one it holds.
+    """
+    if isinstance(held, dict):
+        held.update(members)
+        return
+    inner = dict(kind.members or ())
+    for name, value in members.items():
+        if isinstance(value, Mapping) and name in inner and inner[name].record:
+            _put_members(getattr(held, name), inner[name], value)
+        else:
+            setattr(held, name, value)
 
 
 def _stored(field: RField, value: Any) -> Any:

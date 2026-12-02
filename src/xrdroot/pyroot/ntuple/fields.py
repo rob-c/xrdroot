@@ -94,13 +94,18 @@ class FieldType:
     def holder(self) -> Any:
         """A fresh value for an entry of this field: zero, empty, or an empty vector.
 
-        A record's is its members' values of an object of its class default-constructed,
-        which is what ``MakeField<T>(name)`` hands out and a ``Fill()`` with nothing set
-        writes: a class's default member initialisers are part of the value the file gets.
+        A record's is an object of its class default-constructed, which is what
+        ``MakeField<T>(name)`` hands out - a macro sets ``p->fX`` or calls ``p->SetXYZ``
+        on it - and what a ``Fill()`` with nothing set writes: a class's default member
+        initialisers are part of the value the file gets. Where no class here keeps the
+        members as attributes of those names, the holder is a ``dict`` of the members'
+        holders instead, which is what the Python layer's ``entry[name] = {...}`` fills.
         """
         if self.record:
             assert self.members is not None
             made = _default_object(self.cxx)
+            if made is not None and all(hasattr(made, name) for name, _ in self.members):
+                return made
             return {name: _member_holder(name, member, made) for name, member in self.members}
         if self.item is not None:
             return _container_class(self.cxx)()
