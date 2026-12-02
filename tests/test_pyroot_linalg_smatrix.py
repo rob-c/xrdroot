@@ -71,6 +71,18 @@ def test_a_vectors_scalar_product_is_in_its_element_type():
         Dot(x, SVector["double", 2](1, 2))
 
 
+def test_dot_of_two_rvecs_is_the_one_vecops_has_as_cxx_finds_it_by_its_arguments():
+    """``Dot(v1, v2)`` of two ``RVec``s is ``ROOT::VecOps::Dot``, which C++ finds by the
+    arguments' namespace: math/vecops/vo002_VectorCalculations.C calls it unqualified, and the
+    translation's ``ROOT.Dot`` is this module's."""
+    import xrdroot.pyroot as root
+
+    v1 = root.RVec["float"]([1.0, 2.0, 3.0])
+    v2 = root.RVec["float"]([4.0, 5.0, 6.0])
+    assert root.Dot is Dot
+    assert Dot(v1, v2) == root.VecOps.Dot(v1, v2) == 32.0
+
+
 def test_a_vector_writes_elements_and_windows():
     x = SVector["double", 3](4, 5, 6)
     assert str(x) == "4, 5, 6"
