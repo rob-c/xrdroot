@@ -68,6 +68,8 @@ nav:
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
       - "Minuit2's expression templates evaluate their arms back to front": discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md
       - "Minuit2's warnings travel one level, and the relay reads them off standard output": discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md
+      - "A non-deducible second template parameter makes the generic overload win": discoveries/a-non-deducible-second-template-parameter-makes-the-generic.md
+      - "A full specialisation is keyed by the template its own parameters deduce against": discoveries/a-full-specialisation-is-keyed-by-the-template-its-own.md
       - "git stash is shared across worktrees, and a parallel session can take yours": gotchas/git-stash-is-shared-across-worktrees-and-a-parallel-session-can.md
       - "What a std::set branch target needs": instructions/what-a-std-set-branch-target-needs-three-seams-not-one.md
       - "The class a streamer list names is written from ROOT's header": instructions/the-class-a-streamer-list-names-is-written-from-root-s-header-md.md
