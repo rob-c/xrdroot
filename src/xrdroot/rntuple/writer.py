@@ -185,10 +185,20 @@ def _vector_spec(name: str, spec: Any) -> tuple[np.dtype[Any], int] | None:
         item, depth = inner, depth + 1
     if not depth:
         return None
+    if isinstance(item, LowPrecisionSpec):  # floats each kept in fewer bits
+        return _low_precision(name, item)[0], depth
     try:
         return _number(name, item), depth
     except ValueError:
         raise _refuse(name, spec) from None
+
+
+def _innermost(spec: Any) -> LowPrecisionSpec | None:
+    """The low precision a vector's leaves are declared at - ``[LowPrecisionSpec...]`` - or
+    ``None`` for a vector of numbers kept as they are."""
+    while (inner := _vector_item(spec)) is not None:
+        spec = inner
+    return spec if isinstance(spec, LowPrecisionSpec) else None
 
 
 def _bitset(name: str, spec: Any) -> int | None:
@@ -369,16 +379,27 @@ class _Rows(_Writer):
     columns over one of floats, which is how ROOT lays it out.
     """
 
-    __slots__ = ("dtype", "depth")
+    __slots__ = ("dtype", "depth", "precision")
 
-    def __init__(self, name: str, dtype: np.dtype[Any], depth: int = 1) -> None:
+    def __init__(
+        self,
+        name: str,
+        dtype: np.dtype[Any],
+        depth: int = 1,
+        precision: LowPrecisionSpec | None = None,
+    ) -> None:
         super().__init__(name)
         self.dtype = dtype
         #: How many vectors nest here; one is a plain vector of numbers.
         self.depth = depth
+        #: What the leaves' column says of floats kept in fewer bits; ``None`` for others.
+        self.precision = precision
 
     def prepare(self, values: Any) -> Any:
-        return _deep_rows(self.name, values, self.dtype, self.depth)
+        prepared = _deep_rows(self.name, values, self.dtype, self.depth)
+        if self.precision is not None and self.precision.encoding == "quantized":
+            _require_in_range(self.name, prepared[0], self.precision)
+        return prepared
 
     def length(self, prepared: Any) -> int:
         return len(prepared[1][0]) - 1
@@ -1073,13 +1094,15 @@ class WritableRNTuple:
         found = _vector_spec(name, spec)
         assert found is not None, "a vector was asked for by a declaration that is none"
         dtype, depth = found
-        writer = _Rows(name, dtype, depth)
+        precision = _innermost(spec)
+        writer = _Rows(name, dtype, depth, precision)
         under = self._add(name, _vector(dtype, depth), COLLECTION, [self._index()], writer, parent)
         for level in range(depth - 1, 0, -1):
             under = self._add(
                 "_0", _vector(dtype, level), COLLECTION, [self._index()], writer, under
             )
-        self._add("_0", CXX[dtype.name], LEAF, [self._kind(dtype)], writer, under)
+        kind = self._kind(dtype) if precision is None else _low_precision(name, precision)[1]
+        self._add("_0", CXX[dtype.name], LEAF, [kind], writer, under, precision=precision)
         return writer
 
     def _collection(self, name: str, spec: CollectionSpec, parent: int | None) -> _Writer:

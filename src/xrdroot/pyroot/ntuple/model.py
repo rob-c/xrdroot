@@ -70,27 +70,52 @@ class RFieldBase:
         return RResult(RField(name, type_name, description))
 
 
-class RField(RFieldBase):
+class _FieldClass(type):
+    """The class of ``RField<T>``: a field is an ``RField<T>`` when it holds a ``T``.
+
+    ``RField[T]`` makes a class for the type each time it is named, and the fields
+    a walk finds are made from the types the parent's holds, so whether a field is
+    one - ``dynamic_cast<RField<double> *>(&field)`` - is a question of its type.
+    """
+
+    def __instancecheck__(cls, obj: Any) -> bool:
+        named = cls.__dict__.get("kind_name") if cls.__dict__.get("_typed") else None
+        if named is None or not isinstance(obj, RField):
+            return super().__instancecheck__(obj)
+        try:
+            return obj.kind().cxx == field_type(named).cxx
+        except UnsupportedFeatureError:
+            return False
+
+
+class RField(RFieldBase, metaclass=_FieldClass):
     """``RField<T>``: a field's name and type, before a model holds it."""
 
-    def __init__(self, name: Any, kind: Any = None, description: Any = "") -> None:
+    def __init__(
+        self, name: Any, kind: Any = None, description: Any = "", parent: str = ""
+    ) -> None:
         self._name = str(name)
         self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
         self._description = str(description)
+        #: The qualified name of the field this one is a subfield of; empty at the top.
+        self._parent = parent
+        self._walked: list[RField] | None = None
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
 
     def __class_getitem__(cls, kind: Any) -> type:
-        return type(f"RField<{kind}>", (cls,), {"kind_name": str(kind)})
+        return _FieldClass(f"RField<{kind}>", (cls,), {"kind_name": str(kind), "_typed": True})
 
     def __repr__(self) -> str:
-        return f"<RField {self._name!r} of {self._type.cxx}>"
+        return f"<RField {self.GetQualifiedFieldName()!r} of {self._type.cxx}>"
 
     def GetFieldName(self) -> str:
         return self._name
 
-    GetQualifiedFieldName = GetFieldName
+    def GetQualifiedFieldName(self) -> str:
+        """The name from the top field down, dotted: ``myEvents.fPt._0``."""
+        return f"{self._parent}.{self._name}" if self._parent else self._name
 
     def GetTypeName(self) -> str:
         """The type as ROOT's files keep it: ``std::int32_t`` for ``int``."""
@@ -109,27 +134,37 @@ class RField(RFieldBase):
     def kind(self) -> FieldType:
         return self._type
 
-    def __len__(self) -> int:
-        """Refuse a walk over a field's hierarchy, which is what ROOT's ``begin()`` is for.
+    def _subfields(self) -> list[RField]:
+        """Every field under this one, depth first: ``for (auto &field : *parent)``.
 
-        ``for (auto &field : someField)`` visits the field and every subfield under
-        it, so that a class's members can be told to be stored another way. Nothing
-        here walks a field: a class that a model holds is written from the members
-        its dictionary declares, and a member is changed by declaring it so.
+        ROOT's walk visits a class's members and what is under each - a vector's
+        items, ``_0``, among them - so that one of them can be told to be stored
+        another way; each field found here shares its type with the parent's, so
+        what it is told changes how the parent is written.
         """
-        raise UnsupportedFeatureError(
-            f"walking the subfields of the RNTuple field {self._name!r} is not supported: "
-            f"xrdroot writes a class's members from its dictionary, and a member is given "
-            f"another precision by being declared with it - as "
-            f"LowPrecisionSpec.truncated(16) - rather than found by walking the field"
-        )
+        if self._walked is None:
+            here = self.GetQualifiedFieldName()
+            self._walked = []
+            for name, kind in _children(self._type):
+                child = RField(name, kind, parent=here)
+                self._walked += [child, *child._subfields()]
+        return self._walked
+
+    def __len__(self) -> int:
+        return len(self._subfields())
+
+    def __getitem__(self, index: int) -> RField:
+        return self._subfields()[index]
+
+    def __iter__(self) -> Iterator[RField]:
+        return iter(self._subfields())
 
     def _low_precision(self, precision: LowPrecisionSpec) -> None:
         """Store this field in fewer bits than its type holds, as ROOT's columns do.
 
         Only a field holding one ``float`` or one ``double`` has a precision to give
-        up - a vector's items are a field of their own, one lower, which ROOT reaches
-        by walking the vector's field, and nothing here walks one.
+        up - a vector's items are a field of their own, one lower, which a walk over
+        the vector's field reaches.
         """
         if not _stores_one_float(self._type):
             raise UnsupportedFeatureError(
@@ -155,6 +190,22 @@ class RField(RFieldBase):
         """
         low, high, bits = _quantized_arguments(args)
         self._low_precision(LowPrecisionSpec.quantized(bits, low, high, self._type.dtype))
+
+
+def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
+    """The fields right under a field of ``kind``: a record's members, a set's or a map's
+    item, or a vector's items - whose type the vector keeps from then on, so that what
+    they are told is what the vector is written with."""
+    if kind.members is not None:
+        return list(kind.members)
+    if kind.item is not None:
+        return [("_0", kind.item)]
+    if kind.vector:
+        assert kind.dtype is not None, "a vector field here holds numbers"
+        if kind.leaf is None:
+            kind.leaf = FieldType(kind.cxx[len("std::vector<") : -1], kind.dtype, False)
+        return [("_0", kind.leaf)]
+    return []
 
 
 def _stores_one_float(kind: FieldType) -> bool:

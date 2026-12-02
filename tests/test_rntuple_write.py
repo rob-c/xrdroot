@@ -310,6 +310,26 @@ def test_a_quantized_field_refuses_a_batch_that_leaves_its_range():
         assert len(ntuple) == 0
 
 
+def test_a_vector_of_low_precision_floats_keeps_each_item_in_fewer_bits():
+    """``ntpl018_low_precision_floats`` walks a class's vector member down to its items'
+    field and truncates it: the vector's leaf column is the lossy one, the offsets not."""
+    found = roundtrip(
+        {"t": [LowPrecisionSpec.truncated(16)], "q": [[LowPrecisionSpec.quantized(8, 0, 10)]]},
+        [{"t": [[1.2345, 2.5], []], "q": [[[1.0], [9.0]], []]}],
+    )
+    columns = found._store.schema.columns
+    assert [(ENCODINGS[c.type].name, c.bits) for c in columns] == [
+        ("SplitIndex64", 64), ("Real32Trunc", 16),
+        ("SplitIndex64", 64), ("SplitIndex64", 64), ("Real32Quant", 8),
+    ]  # fmt: skip
+    assert found.cxx_types() == {"t": "std::vector<float>", "q": "std::vector<std::vector<float>>"}
+    assert plain(found.arrays())["t"] == [[1.234375, 2.5], []]
+    with create(io.BytesIO()) as f:
+        ntuple = f.rntuple("e", {"q": [LowPrecisionSpec.quantized(8, 0, 10)]})
+        with pytest.raises(ValueError, match="is quantized between 0 and 10"):
+            ntuple.extend({"q": [[11.0]]})
+
+
 @pytest.mark.parametrize(
     ("spec", "message"),
     [

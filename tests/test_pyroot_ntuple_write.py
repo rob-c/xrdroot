@@ -113,12 +113,35 @@ def test_a_quantized_field_is_set_by_the_range_and_the_bits_in_either_order() ->
         field.SetQuantized(-1.0)
 
 
-def test_walking_a_fields_subfields_is_refused_by_name() -> None:
-    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy in ROOT, to
-    find the float under each member; nothing here walks one."""
-    field = ROOT.RField["float"]("pt")
-    with pytest.raises(xrdroot.UnsupportedFeatureError, match="walking the subfields"):
-        len(field)
+def test_walking_a_field_visits_every_subfield_and_what_they_are_told_is_written() -> None:
+    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy, depth first,
+    and ``ntpl018_low_precision_floats`` truncates the float under each vector member
+    found there by ``dynamic_cast<RField<float> *>``; the vector is then written so."""
+    event = ROOT.RFieldBase.Create("evt", "TLorentzVector").Unwrap()
+    walked = [field.GetQualifiedFieldName() for field in event]
+    assert walked == ["evt.fP", "evt.fP.fX", "evt.fP.fY", "evt.fP.fZ", "evt.fE"]
+    assert repr(event[1]) == "<RField 'evt.fP.fX' of double>" and event[1].GetFieldName() == "fX"
+    assert isinstance(event[1], ROOT.RField["double"]) and isinstance(event[0], ROOT.RField)
+    assert not isinstance(event[1], ROOT.RField["float"]) and len(ROOT.RField["float"]("x")) == 0
+    assert not isinstance(event[0], ROOT.RField["flaot"]) and not isinstance(3, ROOT.RField["int"])
+    event[1].SetTruncated(16)
+    assert repr(event.kind().spec.members[0][1].members[0][1]).startswith("<LowPrecisionSpec")
+    pt = ROOT.RField["std::vector<float>"]("pt")
+    (items,) = list(pt)
+    assert items.GetQualifiedFieldName() == "pt._0" and items is pt[0]
+    items.SetTruncated(16)
+    assert pt.Clone("again")[0].kind() is items.kind()  # the items' type is the vector's own
+    tags = ROOT.RField["std::set<int>"]("tags")
+    assert [field.GetQualifiedFieldName() for field in tags] == ["tags._0"]
+    model = ROOT.RNTupleModel.Create()
+    model.AddField(pt)
+    model.GetDefaultEntry()["pt"] = [1.2345, 2.5]
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    assert _read("w.root")["pt"] == [[1.234375, 2.5]]  # the top 16 bits of each float
+    with xrdroot.open_root("w.root") as f:
+        assert [column.bits for column in f["events"]._store.schema.columns] == [64, 16]
 
 
 def test_a_set_and_a_map_field_are_written_from_the_items_they_hold() -> None:

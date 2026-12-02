@@ -56,6 +56,9 @@ class FieldType:
         #: For a set or a map, the type of the item under it; ``None`` for every other
         #: kind of field. A map's item is the ``std::pair`` of its key and its value.
         self.item = item
+        #: For a vector, the type of its items as a field of their own - made when the
+        #: field is walked, and kept, so that the items can be stored in fewer bits.
+        self.leaf: FieldType | None = None
 
     @property
     def collection(self) -> bool:
@@ -84,6 +87,8 @@ class FieldType:
             return CollectionSpec(self.cxx, self.item.spec)
         if self.bits:
             return self.cxx
+        if self.leaf is not None and self.leaf.precision is not None:
+            return [self.leaf.precision]  # a vector of floats each kept in fewer bits
         return self.cxx if self.dtype is not None else str
 
     def holder(self) -> Any:

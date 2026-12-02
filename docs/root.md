@@ -1590,10 +1590,12 @@ makes the `TH1` of a histogram, and `RDataFrame.Hist` books one on a frame.
 fill contexts (staged clusters too), `RNTupleReader` with `LoadEntry`,
 views, collection views, `PrintInfo()` and `Show(i)` as ROOT prints them, and
 `RNTupleProcessor` chains and joins - all over the RNTuple reader and writer
-below. A field holds a number, a `std::string` or a `std::vector` of a
-number; records, nested collections and low-precision floats are refused,
-as are `PrintInfo`'s storage details, which are the sizes ROOT's own writer
-chose. A model's `SetDescription` is what the RNTuple says it is. Attribute
+below. A field holds a number, a `std::string`, a `std::vector`, a set or a
+map, or a class as a record of its members; a float is kept in fewer bits
+(`SetHalfPrecision`, `SetTruncated`, `SetQuantized`) on its own field or, by
+walking a field's subfields (`for (auto &f : *field)`), on a vector's items.
+`PrintInfo`'s storage details are refused, which are the sizes ROOT's own
+writer chose. A model's `SetDescription` is what the RNTuple says it is. Attribute
 sets keep values that hold for ranges of entries: a writer's
 `CreateAttributeSet(model, name)`, then `BeginRange()` and
 `CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,
