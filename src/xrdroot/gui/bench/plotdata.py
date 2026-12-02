@@ -57,6 +57,10 @@ class Curve:
     ranges: tuple[tuple[float, float], ...] = ()
     #: A function being tried and not yet kept, drawn dashed throughout.
     preview: bool = False
+    #: The knots of a fitted spline, their positions and their heights: a face marks them on
+    #: the curve as ROOT's ``P`` option marks a ``TSpline``'s, so that a reader sees how many
+    #: there are and where the curve was free to bend. ``None`` for a function of a formula.
+    knots: tuple[np.ndarray, np.ndarray] | None = None
 
 
 @dataclass(frozen=True)

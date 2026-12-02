@@ -4,7 +4,7 @@ kind: "architecture"
 summary: "The tree workbench's second design: a ROOT pad on white paper in a quiet native window - the statistics box with its shadow, minor ticks, kBird, LEGO2 and SURF1 by name - with a gallery of live 1-D, 2-D and 3-D pictures, as many dragged regions as a side-band study needs, and a Fit panel that is a function explorer."
 tags: [gui, qt, treeviewer, workbench, design, charts, fit, sideband]
 created: "2026-12-02T16:30:00.000Z"
-updated: "2026-12-02T18:00:00.000Z"
+updated: "2026-12-02T19:00:00.000Z"
 ---
 
 # The workbench looks like ROOT and moves like a modern tool
@@ -289,7 +289,7 @@ regions, or to the peak that was clicked), and each is a tile.
 
 - **The tiles**, three to a row: Gaussian `gaus`, Landau `landau`, Crystal Ball `crystalball`,
   Breit-Wigner `breitwigner`; Exponential `expo`, Constant `pol0`, Line `pol1`, Parabola
-  `pol2`, Cubic `pol3`. A tile is a 96×44 thumbnail of the data with that function's fit over
+  `pol2`, Cubic `pol3`; Spline `TSpline3`. A tile is a 96×44 thumbnail of the data with that function's fit over
   it in red, its plain name, and its `χ²/ndf` (or "does not fit"); the best of them has a ★.
   The tooltip is ROOT's line: `h->Fit("gaus(0)+pol1(3)")`.
 - **Hovering a tile** draws its curve dashed on the pad; **clicking** keeps it: the curve
@@ -300,10 +300,25 @@ regions, or to the peak that was clicked), and each is a tile.
   (the default), an exponential, a parabola. The formula box under the tiles shows the result
   as ROOT writes it (`gaus(0)+pol1(3)`) and takes **any formula of TF1's** instead
   (`[0]*exp(-x/[1]) + [2]`), which becomes a tile of its own for as long as it is there.
+- **The spline tile** is the smooth line a spreadsheet draws through a chart's points, made
+  with ROOT's own spline and made a fit. The curve is a `TSpline3` through knots whose
+  positions stand evenly among the bins being fitted and whose **heights are the fit's
+  parameters** - a linear problem, solved exactly and at once - so it has a `χ²/ndf` like any
+  other tile. A slider beside "A spline has" sets how many knots: 3 at the left is a gentle
+  trend, 12 is the default, and the right-hand end is "through every bin", the spreadsheet's
+  line exactly, which has no degrees of freedom left and says "through the points" where the
+  others say `χ²/ndf`. Moving the slider refits as it moves. A kept spline shows its knots as
+  small open circles on the curve (ROOT's `P`), "Knots 14" in the statistics box, and the
+  knots with their errors in the result card. Knots stand only inside the regions when there
+  are regions, so across the gap between two side bands the spline is a prediction like any
+  other smooth function's, and gives the same side-band estimate. A switch in the tile's
+  context menu makes it quintic (`TSpline5`). The macro replays it as
+  `TSpline3 spline("spline", x, y, n); spline.Draw("same");` with the fitted knots written out,
+  which ROOT draws as the same curve because the coefficients are ROOT's own.
 - **Clicking the data** - a click on or under the histogram's line, not a drag - opens a short
   menu at the mouse: "A Gaussian peak here", "A Landau peak here", "A Crystal Ball peak here",
   "A Breit-Wigner peak here"; "An exponential through everything shown", "A line", "A
-  parabola"; "Mark this peak as a region". A peak "here" is fitted over a window found from
+  parabola", "A smooth spline through everything shown"; "Mark this peak as a region". A peak "here" is fitted over a window found from
   the data: the highest bin near the click, its full width at half maximum, and 2.6 of those
   widths either side.
 - **The kept fit follows the data.** When a cut is typed, switched or removed, the tiles and the
@@ -341,6 +356,10 @@ decides what is on the plot, a face decides how it is painted.
   `chart`, `points`, `profile`, `z_label`, `stats` and `cut`; a `Curve` gains the ranges it was
   fitted in and whether it is a preview, and a `Band` the style `region`.
 - **`gui/bench/charts.py`**: the table of ways of drawing as data.
+- **`pyroot/core/splines.py`** gains `TSpline3` beside the `TSpline5` it has: ROOT's cubic,
+  `BuildCoeff` transcribed term for term with its end conditions (`b1`, `e1`, `b2`, `e2` and the
+  default), `Eval`, `Derivative`, `GetKnot`, `GetCoeff`, `SaveAs`, drawn by a canvas. Its
+  arithmetic is plain code beneath `pyroot`, so that the workbench's fit uses the same one.
 - **`gui/bench/functions.py`**: the explorer's functions as data - plain name, ROOT's name,
   peak or smooth, ROOT's parameter names - and the formula of a peak on a background.
 - **`gui/bench/workbench.py`**: `axes`, `plot_axes`, `chart` / `set_chart`, `preview(option)`,
@@ -368,7 +387,7 @@ decides what is on the plot, a face decides how it is painted.
    turning, reading, thumbnails; the colours and the turning maths. Runs beside phase 1.
 3. **Regions and the explorer in the workbench**: the regions as state and as cuts, every
    function fitted over them by the engine, the side-band estimate, the clicked peak, the
-   macro's steps. After phase 1.
+   macro's steps; `TSpline3`, and the spline fitted through its knots. After phase 1.
 4. **The shell**: the window above over phases 1 to 3, the welcome page, the keys, the
    settings; `docs/root.md`'s "Start here" rewritten for it.
 5. **Large trees**: the first slice, the worker, the cache, the Entries table that reads what
