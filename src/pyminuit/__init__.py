@@ -359,12 +359,24 @@ def _scattered(covariance: list[list[float]] | None, held: Any,
     """
     if covariance is None or held is None or len(covariance) == npar:
         return covariance
-    free = [at for at, each in enumerate(held.Params()) if not (each.IsFixed() or each.IsConst())]
+    free = [at for at, each in enumerate(held.Params()) if _floats(each)]
     made = [[0.0] * npar for _ in range(npar)]
     for row, outer in enumerate(free):
-        for column, inner in enumerate(free):
-            made[outer][inner] = covariance[row][column]
+        made[outer] = _spread_row(covariance[row], free, npar)
     return made
+
+
+def _spread_row(row: list[float], free: list[int], npar: int) -> list[float]:
+    """One free parameter's covariance row, at the free parameters' own places."""
+    made = [0.0] * npar
+    for column, inner in enumerate(free):
+        made[inner] = row[column]
+    return made
+
+
+def _floats(parameter: Any) -> bool:
+    """Whether Minuit moves the parameter: neither fixed nor a constant."""
+    return not (parameter.IsFixed() or parameter.IsConst())
 
 
 def migrad(fcn: Any, values: Any, **given: Any) -> Any:
