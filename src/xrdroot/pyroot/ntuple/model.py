@@ -309,6 +309,7 @@ class RNTupleModel:
         self._fields: dict[str, RField] = {}
         self._entry: REntry | None = None if bare else REntry({})
         self._frozen = False
+        self._description = ""
 
     @staticmethod
     def Create() -> RNTupleModel:
@@ -366,6 +367,13 @@ class RNTupleModel:
 
     CreateBareEntry = CreateEntry
 
+    def SetDescription(self, description: Any) -> None:
+        """``SetDescription(text)``: what the RNTuple written from this model says it is."""
+        self._description = str(description)
+
+    def GetDescription(self) -> str:
+        return self._description
+
     def Freeze(self) -> None:
         self._frozen = True
 
@@ -374,6 +382,7 @@ class RNTupleModel:
 
     def Clone(self) -> RNTupleModel:
         made = RNTupleModel(bare=self._entry is None)
+        made._description = self._description
         for field in self._fields.values():
             made.AddField(field.Clone(field.GetFieldName()))
         return made

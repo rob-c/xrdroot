@@ -11,6 +11,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from .attributes import (
+    RNTupleAttrPendingRange,
+    RNTupleAttrRange,
+    RNTupleAttrSetDescriptor,
+    RNTupleAttrSetReader,
+    RNTupleAttrSetWriter,
+)
 from .fields import RFieldPtr
 from .model import REntry, RField, RFieldBase, RNTupleModel, RResult
 from .processor import RNTupleOpenSpec, RNTupleProcessor
@@ -49,8 +56,15 @@ __all__ = [
 ]
 
 #: What of the above ROOT 6.40 still keeps under ``ROOT::Experimental``.
-EXPERIMENTAL: dict[str, Any] = {"RNTupleProcessor": RNTupleProcessor,
-                                "RNTupleOpenSpec": RNTupleOpenSpec}  # fmt: skip
+EXPERIMENTAL: dict[str, Any] = {
+    "RNTupleProcessor": RNTupleProcessor,
+    "RNTupleOpenSpec": RNTupleOpenSpec,
+    "RNTupleAttrPendingRange": RNTupleAttrPendingRange,
+    "RNTupleAttrRange": RNTupleAttrRange,
+    "RNTupleAttrSetDescriptor": RNTupleAttrSetDescriptor,
+    "RNTupleAttrSetReader": RNTupleAttrSetReader,
+    "RNTupleAttrSetWriter": RNTupleAttrSetWriter,
+}
 
 #: ``ROOT::NTupleSize_t``: an entry's number, which is a Python ``int``.
 NTupleSize_t = int

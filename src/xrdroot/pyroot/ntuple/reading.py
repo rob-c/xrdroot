@@ -81,6 +81,16 @@ class RNTupleDescriptor:
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
 
+    def GetAttrSetIterable(self) -> list[Any]:
+        """The attribute sets the RNTuple's footer links, as ``RNTupleAttrSetDescriptor``\\ s."""
+        from .attributes import RNTupleAttrSetDescriptor
+
+        linked = self._ntuple._store.schema.attributes
+        return [RNTupleAttrSetDescriptor(each) for each in linked]
+
+    def GetNAttributeSets(self) -> int:
+        return len(self._ntuple._store.schema.attributes)
+
     def GetNFields(self) -> int:
         """Every field, the hidden top one ROOT counts included."""
         return len(self._ntuple._store.schema.fields) + 1
@@ -245,6 +255,12 @@ class RNTupleReader(Guarded):
 
     def GetDescriptor(self) -> RNTupleDescriptor:
         return RNTupleDescriptor(self._ntuple, self)
+
+    def OpenAttributeSet(self, name: Any) -> Any:
+        """``OpenAttributeSet(name)``: a reader of one of the RNTuple's attribute sets."""
+        from .attributes import RNTupleAttrSetReader
+
+        return RNTupleAttrSetReader(self._ntuple.attribute_set(str(name)), self)
 
     def get(self) -> RNTupleReader:
         return self

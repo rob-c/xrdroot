@@ -42,14 +42,17 @@ from pyntuple.convert import _module
 from pyntuple.envelope import FOOTER, HEADER, PAGE_LIST, Anchor, Builder, Link, envelope
 from pyntuple.fields import FUNDAMENTALS
 from pyntuple.schema import (
+    ATTRIBUTE_SCHEMA,
     COLLECTION,
     LEAF,
     RANGED,
     RECORD,
     REPETITIVE,
+    AttributeSet,
     Column,
     Field,
     Schema,
+    write_attribute_sets,
     write_description,
 )
 
@@ -977,6 +980,11 @@ class WritableRNTuple:
         self._clusters: list[tuple[int, int]] = []
         self._gathered = 0
         self._bytes = 0
+        #: The attribute sets linked to this RNTuple. One that is itself an attribute set
+        #: has an anchor no directory lists, and its RNTuple's footer says where it went.
+        self._attributes: list[WritableRNTuple] = []
+        self._listed = True
+        self._anchored: Link | None = None
 
     def __repr__(self) -> str:
         return (
@@ -1001,6 +1009,28 @@ class WritableRNTuple:
     def fields(self) -> dict[str, str]:
         """What each field is, in the C++ the file will say: ``{'pt': 'std::vector<float>'}``."""
         return {field.name: field.type for field in self._schema.tops()}
+
+    def attribute_set(
+        self, name: str, fields: Mapping[str, Any], description: str = ""
+    ) -> WritableRNTuple:
+        """An attribute set linked to this RNTuple: values that hold for ranges of its entries.
+
+        It is an RNTuple of its own, whose anchor no directory lists - this one's
+        footer points at it - with ROOT's fixed fields, ``_rangeStart`` and
+        ``_rangeLen``, then the user's ``fields`` as one untyped record, ``_userData``.
+        Each range is an entry of it: ``fill(_rangeStart=..., _rangeLen=...,
+        _userData={...})``. It is written out just before this RNTuple's footer.
+        """
+        _check_name(name, "attribute set")
+        if any(made.name == name for made in self._attributes):
+            raise ValueError(f"{self.name!r} already has an attribute set called {name!r}")
+        meta = {"_rangeStart": "std::uint64_t", "_rangeLen": "std::uint64_t",
+                "_userData": RecordSpec("", fields.items())}  # fmt: skip
+        made = WritableRNTuple(self._file, name, meta, 1, self._cluster_size, self._page_size,
+                               description)  # fmt: skip
+        made._listed = False
+        self._attributes.append(made)
+        return made
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
         if isinstance(spec, RecordSpec):
@@ -1269,14 +1299,21 @@ class WritableRNTuple:
         write_description(header, self._schema)
         header_link, whole = self._envelope(HEADER, bytes(header.data))
         header_sum = int.from_bytes(whole[-8:], "little")
-        footer = self._footer(header_sum)
+        footer = self._footer(header_sum, [made._linked() for made in self._attributes])
         footer_link, _whole = self._envelope(FOOTER, footer)
-        anchor = Anchor(VERSION, header_link, footer_link, MAX_KEY)
-        self._file._put(
-            "ROOT::RNTuple", self.name, "", anchor.payload(), self._cycle, listed=True, packed=False
-        )
+        payload = Anchor(VERSION, header_link, footer_link, MAX_KEY).payload()
+        seek, nbytes = self._file._put("ROOT::RNTuple", self.name, "", payload, self._cycle,
+                                       listed=self._listed, packed=False)  # fmt: skip
+        self._anchored = Link(seek + nbytes - len(payload), len(payload), len(payload))
 
-    def _footer(self, header_sum: int) -> bytes:
+    def _linked(self) -> AttributeSet:
+        """This attribute set written out, and what its RNTuple's footer says of it: an
+        anchor that no directory lists, whose payload the footer points at."""
+        self._finish()
+        assert self._anchored is not None, "an RNTuple finished is one anchored"
+        return AttributeSet(self.name, ATTRIBUTE_SCHEMA, self._anchored)
+
+    def _footer(self, header_sum: int, attributes: list[AttributeSet]) -> bytes:
         out = Builder()
         out.pack("QQ", 0, header_sum)
         extension = out.record()
@@ -1289,6 +1326,7 @@ class WritableRNTuple:
             out.link(self._page_list(header_sum))
             out.close(record)
         out.close(groups)
+        write_attribute_sets(out, attributes)
         return bytes(out.data)
 
     def _page_list(self, header_sum: int) -> Link:

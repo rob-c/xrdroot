@@ -18,7 +18,18 @@ import numpy as np
 from . import errors
 from .envelope import Builder, Cursor, Link
 
-__all__ = ["Field", "Column", "Schema", "Group", "Cluster", "Pages", "read_header", "read_footer"]
+__all__ = [
+    "Field",
+    "Column",
+    "Schema",
+    "Group",
+    "Cluster",
+    "Pages",
+    "AttributeSet",
+    "read_header",
+    "read_footer",
+    "write_attribute_sets",
+]
 
 #: The structural roles a field can have, by the number the file gives.
 LEAF, COLLECTION, RECORD, VARIANT, STREAMER = range(5)
@@ -28,6 +39,9 @@ REPETITIVE, PROJECTED, TYPE_CHECKSUM = 0x01, 0x02, 0x04
 DEFERRED, RANGED = 0x01, 0x02
 #: Flag bits in a cluster summary: sharded clusters, reserved for the future.
 SHARDED = 0x01
+#: The version of the attribute schema - a range's start and length, then the user's
+#: values as one record - that this reads and writes.
+ATTRIBUTE_SCHEMA = (1, 0)
 
 
 class Field:
@@ -104,7 +118,7 @@ class Column:
 class Schema:
     """The fields and columns, in the order the file numbers them."""
 
-    __slots__ = ("name", "description", "writer", "fields", "columns", "aliases")
+    __slots__ = ("name", "description", "writer", "fields", "columns", "aliases", "attributes")
 
     def __init__(self, name: str, description: str, writer: str) -> None:
         self.name = name
@@ -114,6 +128,8 @@ class Schema:
         self.columns: list[Column] = []
         #: ``(physical column, projected field)`` for every alias column.
         self.aliases: list[tuple[int, int]] = []
+        #: The attribute sets the footer links, in its order.
+        self.attributes: list[AttributeSet] = []
 
     def link(self) -> None:
         """Fill in the child and column lists the serialized order leaves implicit."""
@@ -210,7 +226,47 @@ def read_footer(cursor: Cursor, schema: Schema) -> list[Group]:
     cursor.seek(end)
     groups: list[Group] = []
     _each(cursor, lambda: groups.append(_group(cursor)))
-    return groups  # linked attribute sets may follow; nothing here reads them
+    if cursor.pos < cursor.end:  # a footer older than the attribute sets ends here
+        _each(cursor, lambda: schema.attributes.append(_attribute_set(cursor)))
+    return groups
+
+
+class AttributeSet:
+    """An attribute set the footer links: its name, its schema's version, and where the anchor
+    of the RNTuple holding it lies - its payload's offset and size, and its length unpacked.
+
+    An attribute set is an RNTuple of its own, one entry per range of the main RNTuple's
+    entries: the range's start and length, then the values the range was given, as one
+    record of the fields its model declares.
+    """
+
+    __slots__ = ("name", "version", "anchor")
+
+    def __init__(self, name: str, version: tuple[int, int], anchor: Link) -> None:
+        self.name = name
+        self.version = version
+        self.anchor = anchor
+
+    def __repr__(self) -> str:
+        return f"<AttributeSet {self.name!r} of schema {self.version[0]}.{self.version[1]}>"
+
+
+def _attribute_set(cursor: Cursor) -> AttributeSet:
+    major, minor, length = cursor.u16(), cursor.u16(), cursor.u32()
+    size, offset = cursor.locator()
+    return AttributeSet(cursor.string(), (major, minor), Link(offset, size, length))
+
+
+def write_attribute_sets(out: Builder, sets: list[AttributeSet]) -> None:
+    """The footer's last list: every attribute set linked, as :func:`read_footer` reads it."""
+    mark = out.list(len(sets))
+    for linked in sets:
+        record = out.record()
+        out.pack("HHI", *linked.version, linked.anchor.length)
+        out.locator(linked.anchor.size, linked.anchor.offset)
+        out.string(linked.name)
+        out.close(record)
+    out.close(mark)
 
 
 def _group(cursor: Cursor) -> Group:

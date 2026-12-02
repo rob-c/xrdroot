@@ -145,7 +145,8 @@ class _Sink:
         specs = {field: made.kind().spec for field, made in model.fields().items()}
         sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
                  "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
-        self.ntuple = directory.rntuple(str(name), specs, **sizes)
+        self.ntuple = directory.rntuple(str(name), specs, description=model.GetDescription(),
+                                        **sizes)  # fmt: skip
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False
@@ -270,6 +271,17 @@ class RNTupleWriter(Guarded, _Filling):
 
     def GetNEntries(self) -> int:
         return len(self._sink.ntuple) + self._batch.size
+
+    def CreateAttributeSet(self, model: Any, name: Any) -> Any:
+        """``CreateAttributeSet(model, name)``: an attribute set of this RNTuple, its values
+        those of ``model``'s fields, given to ranges of entries (see :mod:`.attributes`)."""
+        from .attributes import RNTupleAttrSetWriter
+
+        return RNTupleAttrSetWriter(self, model, str(name))
+
+    def CloseAttributeSet(self, attributes: Any) -> None:
+        """``CloseAttributeSet(set)``: no more ranges; the set is written with the RNTuple."""
+        attributes._closed = True
 
     def get(self) -> RNTupleWriter:
         """``unique_ptr::get()``: the writer itself, as every pointer is here."""

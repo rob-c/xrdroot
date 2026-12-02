@@ -1593,7 +1593,14 @@ views, collection views, `PrintInfo()` and `Show(i)` as ROOT prints them, and
 below. A field holds a number, a `std::string` or a `std::vector` of a
 number; records, nested collections and low-precision floats are refused,
 as are `PrintInfo`'s storage details, which are the sizes ROOT's own writer
-chose.
+chose. A model's `SetDescription` is what the RNTuple says it is. Attribute
+sets keep values that hold for ranges of entries: a writer's
+`CreateAttributeSet(model, name)`, then `BeginRange()` and
+`CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,
+whose `GetAttributes(entry)` and `LoadEntry(n)` give each range's values back,
+and `GetDescriptor().GetAttrSetIterable()` lists them. They are written as
+ROOT writes them, an RNTuple of their own the main one's footer links, which
+ROOT reads back.
 
 **ROOT 7's file.** `ROOT.Experimental.RFile` opens a file to read (`Open`),
 to add to (`Update`) or anew (`Recreate`). `Put("a/b/name", obj)` writes an
