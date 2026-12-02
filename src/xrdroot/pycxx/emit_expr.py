@@ -895,14 +895,18 @@ class ExprEmitter(NameEmitter):
         reference = self.reference(target)
         return f"set_attr({reference}, 'value', {value})", P.POSTFIX
 
-    def assigned_value(self, node: Assign) -> str:
-        """What an assignment stores, compound operators applied and C's conversion made."""
+    def assigned_value(self, node: Assign, through_call: bool = False) -> str:
+        """What an assignment stores, compound operators applied and C's conversion made.
+
+        ``through_call`` is passed on for an assignment into what a call returns a
+        reference to, where the reference's own ``operator=`` takes the value.
+        """
         value: Expr = node.value
         if node.op != "=":
             value = Binary(node.where, node.op[:-1], node.target, node.value)
-        return self.store(self.typeof(node.target), value)
+        return self.store(self.typeof(node.target), value, through_call)
 
-    def store(self, ctype: CType | None, node: Expr) -> str:
+    def store(self, ctype: CType | None, node: Expr, through_call: bool = False) -> str:
         raise NotImplementedError
 
     def _ternary(self, node: Ternary) -> Out:

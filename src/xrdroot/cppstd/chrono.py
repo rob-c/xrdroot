@@ -184,10 +184,20 @@ class tm:
 
 
 def _when(t: Any) -> float:
-    """The seconds a ``time_t *`` points at, or the clock's own now when it points nowhere."""
+    """The seconds a ``time_t *`` points at, or the clock's own now when it points nowhere.
+
+    A pointer to an element arrives as what the element is held in - a cell with a
+    ``value``, or, for an array's element, the slice beginning at it - so pointing
+    at a place means the first thing there, which is the ``*t`` a ``time_t *`` reads.
+    """
     if t is None:
         return time.time()
-    return float(t.value if hasattr(t, "value") else t)
+    if hasattr(t, "value"):
+        return float(t.value)
+    try:
+        return float(t)
+    except TypeError:
+        return float(t[0])
 
 
 def localtime(t: Any = None) -> tm:

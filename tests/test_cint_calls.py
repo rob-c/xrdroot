@@ -370,6 +370,19 @@ def test_strftime_gives_its_character_array_the_time_it_formatted(
     assert printed(capsys, "void t() {" + source + "}") == "1970-01-01 00:00:00 1970\n"
 
 
+def test_a_time_pointer_into_an_array_is_the_element_it_points_at(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``localtime(t + i)`` of a ``time_t t[]``: a pointer into an array points at an
+    element, so the seconds it names are that element's - the array arrives as the slice
+    beginning at it, and ``*t`` is the first thing there. timeonaxis3.C formats a table of
+    times this way, one row per offset.
+    """
+    source = r"""time_t t[] = {36000, 72000}; struct tm *tt = gmtime(t + 1); char buf[64];
+    strftime(buf, sizeof(buf), "%H:%M", tt); printf("%s\n", buf);"""
+    assert printed(capsys, "void t() {" + source + "}") == "20:00\n"
+
+
 def test_a_container_base_s_member_is_the_object_s_own_not_the_library_s() -> None:
     """C++ looks in the class and its bases before the namespace, so ``size()`` in a method of a
     class derived from ``std::vector`` is the object's own - not ``std::size(x)``, which takes an

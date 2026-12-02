@@ -772,7 +772,7 @@ class CallEmitter(ExprEmitter):
         assert isinstance(target, Call)
         if node.op != "=" and not all(_plain(arg) for arg in target.args):
             return self._compound_call(node, target, result)
-        value = self.assigned_value(node)
+        value = self.assigned_value(node, through_call=True)
         func = target.func
         args = _tuple([self.value(arg) for arg in target.args])
         if isinstance(func, Member):
@@ -834,8 +834,13 @@ class CallEmitter(ExprEmitter):
 
     # -- converting stores ---------------------------------------------------------
 
-    def store(self, ctype: CType | None, node: Expr) -> str:
-        """``node`` as stored into a ``ctype``: converted as C converts on assignment."""
+    def store(self, ctype: CType | None, node: Expr, through_call: bool = False) -> str:
+        """``node`` as stored into a ``ctype``: converted as C converts on assignment.
+
+        ``through_call`` says the store is an assignment into what a call returns a
+        reference to - ``Column(A, 1) = v`` - where C++ calls the reference's own
+        ``operator=`` rather than building one of those classes out of ``v``.
+        """
         if ctype is None or ctype.is_array:
             return self.value(node)
         if isinstance(node, InitList) and node.ctype is None:
@@ -848,16 +853,16 @@ class CallEmitter(ExprEmitter):
                 return self.store(ctype, node.items[0]) if node.items else zero(ctype)
         if ctype.scalar:
             return self._arithmetic_store(ctype, node)
-        return self._object_store(ctype, node)
+        return self._object_store(ctype, node, through_call)
 
-    def _object_store(self, ctype: CType, node: Expr) -> str:
+    def _object_store(self, ctype: CType, node: Expr, through_call: bool = False) -> str:
         """``node`` stored into an object: a string class made of a C string, built to be
         converted, copied - which Python would otherwise share - or shared as it is; a pointer
         to an object set to ``0`` is null, which ``if (p)`` then finds it to be."""
         streamed = self._rest_of_a_stream(ctype, node)
         if streamed is not None:
             return streamed
-        built = self._built_from(ctype, node)
+        built = self._built_from(ctype, node, through_call)
         if built is not None:
             return built
         if self._copied(ctype, node):
@@ -879,7 +884,7 @@ class CallEmitter(ExprEmitter):
         stream = _streambuf(node.args[0])
         return None if stream is None else f"stream_rest({self.value(stream)})"
 
-    def _built_from(self, ctype: CType, node: Expr) -> str | None:
+    def _built_from(self, ctype: CType, node: Expr, through_call: bool = False) -> str | None:
         """``node`` as the object ``ctype`` builds of it, or ``None`` when it builds none."""
         braced = self._from_a_braced_list(ctype, node)
         if braced is not None:
@@ -890,7 +895,9 @@ class CallEmitter(ExprEmitter):
             return "None"
         if self._made_string(ctype, node):
             return f"{self.host_name(ctype.name.split('::'))}({self.value(node)})"
-        if self._converted_from_pointer(ctype, node) or self._converted_from_class(ctype, node):
+        if self._converted_from_pointer(ctype, node) or (
+            not through_call and self._converted_from_class(ctype, node)
+        ):
             return f"{self.class_expr(ctype)}({self.value(node)})"
         return None
 

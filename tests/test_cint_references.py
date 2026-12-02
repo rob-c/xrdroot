@@ -45,6 +45,13 @@ class Matrix:
         ("c.ParSettings(i) = s;", "assign_method(ROOT.c, 'ParSettings', (ROOT.i,), ROOT.s)"),
         ("items.at(k - 1) = x;", "set_item(ROOT.items, ROOT.k - 1, ROOT.x)"),
         ("TMatrixDColumn(A, 0) = 1.0;", "assign_into(ROOT.TMatrixDColumn(ROOT.A, 0), 1.0)"),
+        # A vector assigned into a matrix's column is the column's own ``operator=``,
+        # not a column built out of the vector: solveLinear.C writes ``x`` into a
+        # ``TMatrixDColumn`` and ROOT reads it as ``operator=(const TVectorD&)``.
+        (
+            "TVectorD x(2); TMatrixD A(2, 2); TMatrixDColumn(A, 1) = x;",
+            "assign_into(ROOT.TMatrixDColumn(A, 1), value_copy(x))",
+        ),
         ("TMatrixD A(2, 2); TMatrixDDiag d(A); d = 0.0;", "assign_into(d, 0.0)"),
         ("TDecompQRH q(A); auto Q = q.GetOrthogonalMatrix(); auto QT = Q;", "QT = value_copy(Q)"),
         ("TDecompLU lu(A); Double_t d1, d2; lu.Det(d1, d2);", "lu.Det(d1, d2)"),
