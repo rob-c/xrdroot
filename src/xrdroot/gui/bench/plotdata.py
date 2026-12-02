@@ -14,13 +14,18 @@ from typing import Literal
 import numpy as np
 
 #: How a set of bars is meant to read: the histogram being explored, the same before the
-#: selection (drawn behind, lighter), or what a study subtracted.
-BarsStyle = Literal["data", "before", "subtracted"]
+#: selection (drawn behind, lighter), what a study subtracted, or the entries inside the regions
+#: marked on another expression, drawn over everything shown in the regions' own colour.
+BarsStyle = Literal["data", "before", "subtracted", "regions"]
 
 #: How a shaded band is meant to read: the drag selection, a side-band study's signal window,
 #: one of its side bands, or a region - one of the any number of ranges a reader has marked on
 #: the plot, which a face draws with its ends written on it and lets the mouse move and remove.
 BandStyle = Literal["selection", "window", "sideband", "region"]
+
+#: The outline of a region marked on a picture of two expressions. Each is a cut a reader can
+#: read: a rectangle and an ellipse are plain formulas, a polygon is a ``TCutG``.
+ShapeKind = Literal["rectangle", "ellipse", "polygon"]
 
 #: How a plot asks to be drawn, spelt as ROOT's own draw options so that what the gallery
 #: shows is what ``TTree::Draw`` would be told. One expression: HIST (the outline) or E1 (points
@@ -70,6 +75,55 @@ class Band:
     low: float
     high: float
     style: BandStyle = "selection"
+    #: A region's name, written with its ends above the frame: ``band 1``, ``peak``.
+    label: str = ""
+    #: The axis the range is of. A band of the vertical axis is a horizontal stripe: a region
+    #: marked on an expression that is now drawn up the page.
+    axis: Literal["x", "y"] = "x"
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A region marked on a picture of two expressions.
+
+    ``x`` and ``y`` are its corners: two opposite ones for a rectangle, the same two for the
+    ellipse drawn inside that rectangle, and every corner in order for a polygon, which a face
+    closes itself. Any number may be on a plot, and they are regions like the bands of one
+    axis - labelled, moved and removed with the mouse."""
+
+    kind: ShapeKind
+    x: np.ndarray
+    y: np.ndarray
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class Surface:
+    """A function of two variables fitted to the cells, sampled on a grid: ``z[i, j]`` is its
+    height at ``x[i]``, ``y[j]``.
+
+    ``levels`` are the heights a face draws its contours at over a flat picture - for a peak,
+    those holding one, two and three sigma of it; on a lego or a surface the same grid is drawn
+    as a wire mesh. A ``preview`` is a function being tried, drawn dashed."""
+
+    x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray
+    levels: tuple[float, ...] = ()
+    label: str = ""
+    preview: bool = False
+
+
+@dataclass(frozen=True)
+class Pulls:
+    """What a kept fit leaves over, per bin: (data - fit) / error, for the strip under the pad.
+
+    ``fitted`` says which bins the fit was made to; a face draws the others hollow, because
+    between two side bands the pull of a bin measures the signal and not the fit."""
+
+    x: np.ndarray
+    value: np.ndarray
+    fitted: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -143,6 +197,16 @@ class PlotData:
     stats: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     #: The live cut, for the title's ``{cut}`` as ``TTree::Draw`` writes it; empty without one.
     cut: str = ""
+    #: The regions marked on a picture of two expressions.
+    shapes: tuple[Shape, ...] = ()
+    #: A fitted function of two variables, drawn as contours or as a mesh.
+    surface: Surface | None = None
+    #: The pulls of the kept fit, for the strip under the pad; ``None`` without a kept fit.
+    pulls: Pulls | None = None
+    #: The projections drawn in the margins of a flat picture that has regions: the bars above
+    #: the frame, then those to its right, each the whole (``data``) and the part inside the
+    #: regions (``regions``). ``None`` when there is nothing to project.
+    margins: tuple[tuple[Bars, ...], tuple[Bars, ...]] | None = None
 
     @property
     def empty(self) -> bool:

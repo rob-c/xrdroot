@@ -281,6 +281,67 @@ sorted, and one dragged over another joins it.
 Regions belong to the plot like its expression: undone and redone, kept in the session, and
 written into the macro's side-band and fit steps as their ranges.
 
+### A region writes its own cut
+
+A region is a condition with a name, and the window says so while it is being made. Each is
+named as it is dragged - `band 1`, `band 2`, and `peak` for one marked from a clicked peak -
+and the name is editable in its label. While there are regions the region line shows, in the
+macro's own typeface, the cut they stand for, changing as an edge moves:
+
+`(5203 <= mass && mass < 5318) || (5424 <= mass && mass < 5551)`
+
+It can be selected and copied, and it is character for character what *Keep only these* keeps
+and what the macro writes: nothing is selected in this window that cannot be read as a line of
+ROOT. The count beside it follows the drag from values already read (see the large trees
+below), never from a new pass over the file.
+
+### Regions follow from picture to picture
+
+A region belongs to its expression, not to the picture it was dragged on. Two side bands marked
+on `mass` are still there when X becomes `time`:
+
+- Whenever the region's expression is on an axis - across or up - it is drawn there as a band.
+- When it is on no axis, the entries inside the regions are drawn **over** the picture in
+  `region`: a second, filled histogram over the outline of everything shown; amber points over
+  a scatter; amber contours over a heat map. The region line reads `2 regions on mass · 18,187
+  entries · drawn in amber`, with a check box *Same area* that scales the overlay to the area
+  of the whole so that two shapes can be compared.
+- This is the side-band study of any other branch without a study: mark the bands on the mass,
+  click `time`, and the background's lifetime is on the pad over everyone's.
+
+## Regions on two axes
+
+A flat picture of two expressions (heat map, scatter, boxes, contours, profile) takes regions
+too, and they are the same thing: shaded shapes with a label and a ×, any number of them, a
+region line that says what they hold and writes their cut. The shape follows from how the mouse
+is used, with no tool to pick first:
+
+| The mouse | The shape | The cut it writes |
+|---|---|---|
+| a drag inside the frame | a rectangle | `5300 <= mass && mass < 5420 && 0.5 <= time && time < 3` |
+| a drag along the scale under the frame | a band of x, the full height | `5300 <= mass && mass < 5420` |
+| a drag along the scale left of the frame | a band of y, the full width | `0.5 <= time && time < 3` |
+| a drag with Alt held | the ellipse inside the dragged rectangle | `pow((mass-5360)/60, 2) + pow((time-1.75)/1.25, 2) < 1` |
+| clicks with Shift held, a double click to close | a polygon | `cutg1`, a `TCutG` on `mass` and `time` |
+
+- Rectangles, bands and ellipses are plain formulas, read by any ROOT that runs the macro. A
+  polygon is ROOT's own graphical cut: the macro declares `TCutG *cutg1 = new TCutG("cutg1",
+  5); cutg1->SetVarX("mass"); cutg1->SetVarY("time"); cutg1->SetPoint(0, …);` and the selection
+  names it. That needs `TTree::Draw`, and the viewer's cuts, to accept a `TCutG`'s name in a
+  selection, which the engine refuses today.
+- There is **no free-hand lasso**. A lasso is a polygon of hundreds of points that cannot be
+  read, edited or kept as a cut; a polygon of a few clicked corners reaches the same entries and
+  is the `TCutG` a ROOT user already knows.
+- A rectangle's and an ellipse's edges and corners resize, a polygon's corners drag, the inside
+  of any of them drags the whole; the label's numbers are editable in place.
+- The region line offers what it offers on one axis: *Keep only these · Cut these out · Zoom ·
+  Fit in them · Clear*. Shapes that overlap are joined with `||` and stay two shapes.
+- **The margins answer the drag.** While a flat picture has regions, a strip above the frame
+  and one to its right, each 14% of the pad, draw the projection of everything shown as an
+  outline and of the entries inside the regions filled in `region` - ROOT's `ProjectionX` and
+  `ProjectionY` under a `TCutG` - and both follow the shape as it moves. A click on a margin
+  draws that expression alone, with the regions carried over as above.
+
 ## The function explorer
 
 The Fit section of the inspector is ROOT's Fit Panel turned inside out: instead of choosing a
@@ -327,10 +388,61 @@ regions, or to the peak that was clicked), and each is a tile.
 - The tiles are fitted after the picture is drawn, cheapest first, and a fit that takes more
   than a quarter of a second is abandoned as "does not fit" rather than holding the window.
 
-The fits are the engine's (`xrdroot.fit` on Minuit2, ROOT's χ² with empty bins' errors as the
-viewer already treats them), seeded as the viewer seeds a peak on a background; a kept fit is a
-recorded step, replayed by the macro as `h->Fit("…", "", "", low, high)` or, over several
-regions, as a function that rejects the points between them.
+The fits are the engine's (`xrdroot.fit`, ROOT's χ² with empty bins' errors as the viewer
+already treats them); a kept fit is a recorded step, replayed by the macro as
+`h->Fit("…", "", "", low, high)` or, over several regions, as a function that rejects the points
+between them.
+
+### A fit that cannot be trusted shows no numbers
+
+The first window's peak on an exponential, fitted to the demo tree with its automatic binning,
+answered a mean of −1.94 and a yield of −12 million over the whole axis, and a mean of 11.7
+with a negative width and no degrees of freedom between 4.2 and 5.8 - and said nothing either
+time. Between 3 and 8 the same model was right (5.001, 0.278, 3,029 entries). A beginner cannot
+tell those three apart, so the explorer does it for them:
+
+- **Seeds come from the data, not from the histogram's moments**, which describe the
+  background. The smooth part is fitted alone first, to the outer fifth of the bins at each end
+  (or to the regions); the peak's seed is the tallest bin of what stands above it, its width
+  the width of that excess at half its height, its height the excess.
+- **What has a meaning is bounded**: a peak's position stays inside the fitted range, its width
+  between half a bin and the range, a height or a yield at or above nought.
+- **It refuses rather than reports.** A tile reads "does not fit" with one plain reason, and
+  its numbers appear nowhere, when the minimiser did not converge or its covariance is not
+  valid; when there are no more bins than parameters; when a parameter ended on a bound; when a
+  width or a yield is not positive, or a peak is narrower than a bin; when an error is not
+  finite or is wider than the range. The reasons are a short fixed list, each with what to do
+  ("fewer bins than parameters · widen the range or draw more bins"; "the peak ran to the edge
+  of the range · mark a region around it"), and a refused fit is not given to the macro.
+- **What is left over is shown.** A kept fit adds a strip under the pad, a fifth of its height
+  and on its x scale: the pulls, (data − fit)/error, as points about a line at nought with
+  dotted lines at ±3 - the second pad a ROOT user draws by hand. Bins outside the regions of a
+  regions-only fit are hollow. The result card gives `χ²/ndf` and its probability
+  (`TMath::Prob`), and a `χ²/ndf` above 3 is written in `region` with "a poor description of
+  these bins" beside it.
+
+### Fitting two axes
+
+A flat picture of two expressions has the explorer too, with the tiles ROOT's `TF2` formulas
+give: a 2-D Gaussian `xygaus`, a tilted one `bigaus` (which has a correlation), a plane
+`[0]+[1]*x+[2]*y`, a 2-D exponential `xyexpo`, a 2-D Landau `xylandau`, and a peak on a plane
+`xygaus(0)+[5]+[6]*x+[7]*y`; the formula box takes any formula of `TF2`'s. Each is fitted to
+the cells shown - to the cells inside the regions when there are regions - seeded from the
+tallest cell and the excess's widths, bounded and refused as on one axis.
+
+- A tile is a thumbnail of the heat map with the function's contours over it in red. Hovering
+  draws the contours dashed on the pad; keeping draws them solid, at the heights that hold 39%,
+  86% and 99% of a Gaussian (one, two and three sigma), or at five even heights for a function
+  that is not a peak. On a lego or a surface the kept function is a red wire mesh over the
+  columns, as ROOT draws a `TF2` on a `LEGO`.
+- A click on the picture offers "A 2-D Gaussian peak here" and "A tilted one here", fitted in a
+  window found from the cells about the click as a clicked peak's is on one axis.
+- **What is left over** is a way of drawing: a kept fit adds *Pulls* to the gallery, the heat
+  map of (data − fit)/error in a palette that is white at nought, and the margins above and to
+  the right draw the data's projections with the fit's own over them in red, which is where a
+  poor 2-D fit is seen first.
+- The macro replays it as `TF2 *f = new TF2("f", "bigaus", xlow, xhigh, ylow, yhigh);
+  h->Fit(f, "R");` with the seeds written out.
 
 ## Trees too large to redraw at a keystroke
 
@@ -346,6 +458,36 @@ Correct, and unusable as it stands.
 - What has been read is **kept**: a branch's values for the session (within a memory budget),
   so that a second cut on it costs nothing to read.
 - The Entries table reads the rows it shows.
+- **A gesture is one pass over the file at most, and usually none.** An expression's values are
+  read once and kept with the bin each entry falls in; a cut's answer is kept as a mask. A
+  histogram under another cut is then a count over kept indices (33 ms for ten million entries
+  on two axes, where binning them afresh takes 2.4 s), a region's entries are a count of a
+  slice, and dragging an edge, switching a cut off, choosing another chart or changing a number
+  in a cut whose branch is read all read nothing. Today one click reads the tree several times:
+  for the picture, for the outline before cuts, for the statistics and for each cut's row.
+- **A drag has a tenth of a second.** Whatever follows the mouse - a region's count and the cut
+  it writes, the margins, the amber overlay - is answered inside 100 ms from what is kept. When
+  the whole tree would take longer it is answered from the first slice, written with `≈`, and
+  made exact when the button is let go.
+
+## What other tools do, and what is taken from them
+
+The window was compared, in December 2026, with the tools people explore tables with:
+
+- **glue and TOPCAT** make a selection a named, coloured subset with a condition behind it,
+  drawn over every view at once; TOPCAT writes the condition out as it is drawn. Taken: regions
+  with names, that write their cut and follow from picture to picture. Not taken: a free-hand
+  lasso, and a wall of linked windows - here one pad, its margins and its gallery are the
+  linked views.
+- **Falcon, Mosaic and crossfilter** keep a brush at the speed of the hand over millions of
+  rows by indexing once and never scanning the table during a drag. Taken: kept values, bins
+  and masks, and the tenth of a second.
+- **ROOT's Fit Panel** fits one function over one range and prints to the terminal: no disjoint
+  ranges, no residuals, no comparison of models. **Origin, Igor and fityk** seed a peak from a
+  click and show residuals as a matter of course. Taken: every function fitted and compared on
+  its tile, a fit over several regions with its errors, the click that seeds, the pulls.
+- None of them has this window's last step: every gesture is a line of a ROOT macro that
+  replays it, over a file that may be behind an XRootD door.
 
 ## Layers
 
@@ -354,7 +496,11 @@ decides what is on the plot, a face decides how it is painted.
 
 - **`gui/bench/plotdata.py`** has `ChartKind`, `Points`, `Profile`, and on `PlotData` the fields
   `chart`, `points`, `profile`, `z_label`, `stats` and `cut`; a `Curve` gains the ranges it was
-  fitted in and whether it is a preview, and a `Band` the style `region`.
+  fitted in and whether it is a preview, and a `Band` the style `region`, a label and the
+  axis it lies on. For two axes it has `Shape` (rectangle, ellipse or polygon, with a label),
+  `Surface` (a fitted function of two variables on a grid, with the heights of its contours),
+  `Pulls`, and on `PlotData` the fields `shapes`, `surface`, `pulls` and `margins`; the bars
+  style `regions` is the entries inside the regions drawn over everything shown.
 - **`gui/bench/charts.py`**: the table of ways of drawing as data.
 - **`pyroot/core/splines.py`** gains `TSpline3` beside the `TSpline5` it has: ROOT's cubic,
   `BuildCoeff` transcribed term for term with its end conditions (`b1`, `e1`, `b2`, `e2` and the
@@ -381,15 +527,19 @@ decides what is on the plot, a face decides how it is painted.
 
 ## Phases
 
-1. **The data**: charts, three expressions, points and profiles, the chart as a gesture, the
-   sparkline and the preview, the box selection.
-2. **The pad**: every way of drawing as a ROOT pad, regions, the click on the data, morphing,
-   turning, reading, thumbnails; the colours and the turning maths. Runs beside phase 1.
-3. **Regions and the explorer in the workbench**: the regions as state and as cuts, every
-   function fitted over them by the engine, the side-band estimate, the clicked peak, the
-   macro's steps; `TSpline3`, and the spline fitted through its knots. After phase 1.
+1. **The data** (landed): charts, three expressions, points and profiles, the chart as a
+   gesture, the sparkline and the preview, the box selection.
+2. **The pad** (landed): every way of drawing as a ROOT pad, regions, the click on the data,
+   morphing, turning, reading, thumbnails; the colours and the turning maths.
+3. **Regions and the explorer in the workbench**: the regions as named state and as cuts,
+   every function fitted over them by the engine with seeds from the data, bounds and refusals,
+   the side-band estimate, the clicked peak, the pulls, the macro's steps; `TSpline3`, and the
+   spline fitted through its knots.
 4. **The shell**: the window above over phases 1 to 3, the welcome page, the keys, the
    settings; `docs/root.md`'s "Start here" rewritten for it.
-5. **Large trees**: the first slice, the worker, the cache, the Entries table that reads what
-   it shows.
-6. **After**: `TTree::StartViewer` opens it; the browser face restyled from the same table.
+5. **Two axes**: a `TCutG`'s name in a selection; rectangles, bands, ellipses and polygons as
+   regions that write their cut; regions that follow from picture to picture; the margins; the
+   `TF2` tiles, their contours and their pulls.
+6. **Large trees**: kept values, bins and masks so that a gesture is one pass at most; the
+   first slice, the worker, the Entries table that reads what it shows.
+7. **After**: `TTree::StartViewer` opens it; the browser face restyled from the same table.
