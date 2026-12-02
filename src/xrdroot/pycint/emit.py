@@ -5,7 +5,8 @@ where the dialect says a construct of ROOT's is not what plain C++ would
 make of it: ``TString::Format`` and ``s.Form(...)`` build a ``TString``, a
 counted loop filling histograms from ``gRandom`` draws every turn at once,
 and a loop over ``ROOT::TSeq`` reading an ntuple into one histogram fills it
-in a batch when it can.
+in a batch when it can, as does a ``while`` over a reader's entries filling one
+histogram with one of its values.
 """
 
 from __future__ import annotations
@@ -14,12 +15,12 @@ from typing import Any
 
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
-from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl
+from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl, While
 from .fill_loops import VectorDraw, vector_fill
-from .tree_loops import NtupleFill, ntuple_fill
+from .tree_loops import NtupleFill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
-            "SEQUENCES", "CLASS_VERSION"]
+            "while_loop", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -84,6 +85,20 @@ def range_loop(emitter: Any, node: RangeFor) -> bool:
         _ntuple_fill(emitter, node, fill)
         return True
     return False
+
+
+def while_loop(emitter: Any, node: While) -> bool:
+    """``while (reader.Next()) h->Fill(*value);``: the runtime fills the histogram from the
+    value's branch in a batch when the objects it gets are those, and the loop runs as
+    written when they are not - else not written here."""
+    fill = reader_fill(node)
+    if fill is None:
+        return False
+    arguments = ", ".join(emitter.value(name) for name in (fill.reader, fill.histogram, fill.value))
+    emitter.out.line(f"if not fill_reader_histogram({arguments}):", node.where)
+    with emitter.out.indented():
+        emitter.while_loop(node)
+    return True
 
 
 def _all_at_once(emitter: Any, node: For | RangeFor, draw: VectorDraw, turns: str) -> None:

@@ -487,6 +487,14 @@ class StmtEmitter(CallEmitter):
             self.loops.pop()
 
     def _while(self, node: While) -> None:
+        written = active().while_loop
+        if written is not None and written(self, node):
+            return
+        self.while_loop(node)
+
+    def while_loop(self, node: While) -> None:
+        """``while (c) s`` as ``while c:`` - or, declaring in its condition, a ``while True``
+        that tests the declaration each turn."""
         if isinstance(node.cond, VarDecl):
             self.out.line("while True:", node.where)
             with self.out.indented(), self.scoped():

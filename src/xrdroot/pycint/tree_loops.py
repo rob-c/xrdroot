@@ -1,9 +1,22 @@
-"""Only a plain ntuple read followed by one histogram fill can become a batch."""
+"""Only a plain ntuple read followed by one histogram fill can become a batch - or a reader's
+one value filled into one histogram, entry after entry."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..pycxx.nodes import Block, Call, ExprStmt, Index, Literal, Member, Name, Stmt
+from ..pycxx.nodes import (
+    Block,
+    Call,
+    Expr,
+    ExprStmt,
+    Index,
+    Literal,
+    Member,
+    Name,
+    Stmt,
+    Unary,
+    While,
+)
 
 
 @dataclass
@@ -13,6 +26,45 @@ class NtupleFill:
     tree: Name
     histogram: Name
     column: int
+
+
+@dataclass
+class ReaderFill:
+    """``while (reader.Next()) h->Fill(*value);``: still checked by the runtime before batching."""
+
+    reader: Name
+    histogram: Name
+    value: Name
+
+
+def reader_fill(loop: While) -> ReaderFill | None:
+    """The reader, histogram and value of a loop that is nothing but ``h->Fill(*value)``
+    while ``reader.Next()`` - else ``None``, and the loop is written as it is."""
+    reader = _advanced(loop.cond)
+    statements = loop.body.body if isinstance(loop.body, Block) else [loop.body]
+    fill = _method(statements[0], 'Fill') if reader is not None and len(statements) == 1 else None
+    if fill is None or len(fill.args) != 1:
+        return None
+    value = _dereferenced(fill.args[0])
+    if value is None:
+        return None
+    assert reader is not None and isinstance(fill.func, Member) and isinstance(fill.func.obj, Name)
+    return ReaderFill(reader, fill.func.obj, value)
+
+
+def _advanced(condition: object) -> Name | None:
+    """``reader.Next()``: the reader it moves on."""
+    if not isinstance(condition, Call) or condition.args or not isinstance(condition.func, Member):
+        return None
+    moved = condition.func
+    return moved.obj if moved.name == 'Next' and isinstance(moved.obj, Name) else None
+
+
+def _dereferenced(expression: Expr) -> Name | None:
+    """``*value``: the reader's value read."""
+    if not isinstance(expression, Unary) or expression.op != '*' or expression.postfix:
+        return None
+    return expression.operand if isinstance(expression.operand, Name) else None
 
 
 def _method(statement: Stmt, name: str) -> Call | None:

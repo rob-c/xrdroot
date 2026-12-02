@@ -435,6 +435,7 @@ ROOT = Dialect(
     vector_spellings=frozenset({"RVec", "ROOT::RVec", "ROOT::VecOps::RVec"}),
     counted_loop=emit.counted_loop,
     range_loop=emit.range_loop,
+    while_loop=emit.while_loop,
     spelling=returned.spelling,
     shown=returned.shown,
     status=returned.status,
