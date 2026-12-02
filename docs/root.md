@@ -2357,6 +2357,11 @@ habit, each one gesture from the grid:
 ```python
 fit = viewer.fit("mass", "gaus", fit_range=(4.6, 5.4))     # a peak: fitted and drawn
 fit.parameters, fit.errors, fit.function                   # the curve is on the histogram
+print(fit.summary())                     # mean, sigma and the peak's yield, chi2/ndf
+
+# a peak on a background, spelled the numbered way: five parameters, and seeded for you
+sum_ = viewer.fit("mass", "gaus(0)+expo(3)", fit_range=(1, 12))
+sum_.summary()                           # the Gaussian term's mean, sigma and yield, then p3, p4
 
 study = viewer.sideband("mass", (4.5, 5.5), "expo")          # the side-band extraction
 study.observed, study.expected, study.signal                 # seen, expected, the difference
@@ -2378,6 +2383,65 @@ off its integral. `cascade()` is cumulative, as a cut flow is: each cut counts
 what reached it, and `export_c()` writes plain ROOT C++ — the named cuts, a
 `TTree::GetEntries` per cut in order, each one's pass and fail written to
 `cutflow.root` — that real ROOT runs unchanged.
+
+A sum of shapes is spelled the numbered way — `gaus(0)+expo(3)`, never `gaus+expo`.
+ROOT gives the unnumbered sum's two terms the same `p0..p2`, so it is three
+parameters and no background of its own; the numbered one is a peak plus a
+background, and it is what `viewer.fit` seeds, what `summary()` reads a term off,
+and what the page's model menu offers. Seeding is `initial=None`'s default for
+that shape: the Gaussian starts at the highest bin of the fit range with the
+width of its half-maximum crossing, and the background at its own fit to the bins
+three sigma away from that peak, because a fit of five or six parameters has more
+than one minimum and the flat default is not always the one holding the peak. Pass
+`initial=(...)` to start where you say instead, and the recorded step keeps the
+start so the exported macro fits from the same place.
+
+### The workbench in a browser
+
+`xrdroot view data.root events` serves the same viewer as a page — the plot, the cut list
+with its flow, the studies, the comparison, the grid and an export bar — and prints the URL
+it is on (`--port` moves it, `--session` reopens a session saved from it). With no tree
+named the file's only tree is taken, and a file holding several is refused naming them.
+Dash is the one thing the page needs and it is optional: `pip install xrdroot[gui]`.
+Without it the viewer still answers in Python, and the page's refusals are shown in its
+status lines rather than raised.
+
+- **plot.** Type an expression, and its bins and range if you want them, and the picture
+follows; `plot` records the gesture, so the exported macro replays that histogram too.
+- **cut.** Type an expression in the cut box and add it under a name; the checkbox beside
+the list switches a cut on and off while the cut-flow bars redraw — the tree's total, then
+what each cut leaves, cumulatively. `remove`, `up` and `down` edit the list and its order.
+Typing a cut or switching a kept one on or off redraws the plot and the grid's count at
+once: nothing has to be pressed for the page to answer the selection it is showing.
+- **drag a region.** Box-select across the plot and the region is kept under it: it is the
+fit range of the next peak, and the window of the next side band.
+- **fit a peak.** Choose the model — `gaus`, `gaus(0)+pol1(3)`, `gaus(0)+pol2(3)`,
+`gaus(0)+expo(3)`, `crystalball`, `landau` — and press `fit peak`: the curve is drawn over
+the histogram, the range it looked at shaded, and mean, sigma, yield and chi2/ndf are the
+table beside it. A numbered sum is fitted from the seed the histogram gives it, and the fit
+is quiet, so Minuit's banner does not land on the server's console for every press.
+- **side band.** Press `side band` for the background fitted to the bins outside the region —
+or to the one band the two side-band boxes name — drawn over the distribution, with observed,
+expected and signal in the table.
+- **subtract.** Choose another branch and press `subtract`: its distribution in the window
+less the background's own share of it, and the scale that was taken off it.
+- **compare.** Press `compare` for every numeric branch before and after the selection, as
+normalised small multiples, the most sculpted first — and N-1 for the cut chosen beside it,
+which is the plot that says where that cut belongs.
+- **export.** `download the macro` sends `cuts.C`, `save pass` writes the entries the
+selection keeps, and `save session` writes the JSON a later `xrdroot view --session` reopens.
+
+The macro is plain C++ that replays the session — the cut flow, the pass, and every plot,
+fit, side band and subtraction under the selection and the binning each was made with — so
+the numbers keep coming back without the page:
+
+```bash
+root -l -b -q cuts.C                            # the defaults are the session's file and tree
+root -l -b -q 'cuts.C("next.root", "events")'  # the same selection on the next sample
+```
+
+What is pressed on purpose — Plot, Fit peak, Side band, Subtract, Save pass — records a
+step and replays; what is only looked at records nothing.
 
 The tree is read a batch at a time — `step` entries, a hundred thousand
 unless told — so memory is one batch and never the tree. Every axis, the
@@ -3664,6 +3728,7 @@ status 2.
 | `TFile::Open(url)` | `gROOT.open(url)`, which goes into the file as ROOT's does |
 | `gROOT->Get("f.root:/dir/h")`, `FindObject("h")` | `gROOT.get("f.root:/dir/h")`, `gROOT["h"]` |
 | `TBrowser`, `rootbrowse` | `new TBrowser` outside batch mode, or `xrdroot browse f.root` - [ROOT's browser window](#the-object-browser-tbrowser); in batch, ROOT's warning |
+| a tree in `TBrowser`, `TTreeViewer` | `xrdroot view f.root events` - [the workbench](#the-workbench-in-a-browser), where cuts, peaks, side bands and the export are the page |
 | `rootls`, `rootrm`, `rootmkdir`, `rootmv`, `rootcp` | `xrdroot ls`, `rm`, `mkdir`, `mv`, `cp` - [the same tools](#command-line-file-tools) |
 | `rootprint`, `root-print` | `xrdroot print` |
 | `rootdiff`, `root-diff` | `xrdroot diff`, with `--atol`, `--rtol` and `-k` |

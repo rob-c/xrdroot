@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pytest
 
-from test_gui_and_html import _fake_dash_modules, _FakeDash
+from test_gui_and_html import _callback, _fake_dash_modules, _FakeDash
 from xrdroot import create, open_root
 from xrdroot.gui import treeviewer
 from xrdroot.treeview import TTreeViewer
@@ -133,33 +133,35 @@ def _empty_tree() -> Any:
     return _Empty()
 
 
-def test_the_served_page_is_one_callback_over_the_grid_the_cut_and_the_expression(
+def test_the_served_page_is_the_workbench_with_a_pane_for_each_gesture(
     fake_dash: Any,
 ) -> None:
     made = TTreeViewer(_empty_tree())
     app = treeviewer.serve(made)
     assert isinstance(app, _FakeDash)
-    graph, expression, cut, start, grid, count = app.layout.children
-    assert '"data"' not in str(graph.figure) or graph.figure == {}
-    assert expression.kwargs["value"] == "" and cut.kwargs["value"] == ""
-    assert start.kwargs["value"] == 0
-    assert 'class="grid"' in grid.children and "of 0 entries" in count.children
-    (wired, _), = _FakeDash.callbacks
-    assert [end[1] for end in wired[3:]] == [
-        "expression", "cut", "start",
-    ]  # after the three outputs
+    panes = app.layout.children
+    assert [pane.children[0].children for pane in panes] == [
+        "plot", "cuts", "studies", "comparison", "rows", "export",
+    ]
+    plot = panes[0].children
+    assert plot[1].kwargs["value"] == "" and plot[2].kwargs["value"] == ""
+    assert plot[6].figure == {}  # no expression, no picture
+    assert plot[7].kwargs["data"] is None  # and no region selected yet
+    grid = panes[4].children
+    assert 'class="grid"' in grid[4].children and "of 0 entries" in grid[5].children
+    assert len(_FakeDash.callbacks) == 9  # one callback per group of controls, and the box
 
 
-def test_the_one_callback_moves_the_grid_the_figure_and_the_count_together(
+def test_the_callbacks_move_the_grid_the_figure_and_the_count_together(
     fake_dash: Any, viewer: TTreeViewer,
 ) -> None:
     treeviewer.serve(viewer)
-    (_wired, function), = _FakeDash.callbacks
-    figure, grid, count = function("x", "x > 2", 2)
-    assert '"data"' in figure
-    assert "rows 2-" in count and "cut 'x > 2'" in count
-    assert "<td>dd</td>" in grid or "<td>e</td>" in grid or "<td>f</td>" in grid
-    assert "<td>alpha</td>" not in grid  # the cut and the window, applied together
-    figure, grid, count = function("", "", "")
-    assert "<td>alpha</td>" in grid  # no cut, no expression: the whole first page
-    assert "rows 0-" in count and "cut" not in count
+    figure, status = _callback("plot", "status-plot")("x", "", "", "", None, "")
+    assert figure["data"] and status == "plotted x"
+    viewer.cut = "x > 2"
+    figure, status = _callback("plot", "status-plot")("x", "", "", "", None, "x > 2")
+    assert figure["data"] and status == "plotted x under x > 2"
+    viewer.cut = ""
+    grid, count, page = _callback("grid", "count", "page")(None, None, "", 1)
+    assert "rows 0-6 of 6 entries" in count and page == 0  # six rows are one page
+    assert "<td>alpha</td>" in grid

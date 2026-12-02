@@ -493,10 +493,15 @@ class _FakeDash:
     """A Dash stand-in: records the layout and the callbacks this module registers."""
 
     callbacks: ClassVar[list[tuple[Any, Any]]] = []
+    runs: ClassVar[list[tuple[int, bool]]] = []
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.layout: Any = None
+
+    def run(self, port: int = 8050, debug: bool = False) -> None:
+        """Where the port a command asked for is checked: a served page is never started."""
+        _FakeDash.runs.append((int(port), bool(debug)))
 
 
 def _fake_dash_modules() -> tuple[Any, Any, Any]:
@@ -510,16 +515,31 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
     class Div:
         def __init__(self, children: Any = None, **rest: Any) -> None:
             self.children = children
+            self.kwargs = rest
 
     class Graph:
         def __init__(self, figure: Any = None, **rest: Any) -> None:
             self.figure = figure
+            self.kwargs = rest
 
     class Control:
-        """The option box and the slider alike: it records what it was given."""
+        """The option box, the slider, the checklist, the menu and the store alike: it
+        records what it was given."""
 
         def __init__(self, **kwargs: Any) -> None:
             self.kwargs = kwargs
+
+    class Button(Control):
+        """A button: its caption is its children, and what it records is its id and clicks."""
+
+        def __init__(self, children: Any = None, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self.children = children
+
+    class Triggered:
+        """``dash.ctx``: which control fired, set by the test that calls the callback."""
+
+        triggered_id: str | None = None
 
     def callback(*wired: Any) -> Any:
         def wrap(function: Any) -> Any:
@@ -534,12 +554,27 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
     def Output(component: str, prop: str) -> tuple[str, str, str]:
         return ("out", component, prop)
 
+    def State(component: str, prop: str) -> tuple[str, str, str]:
+        return ("state", component, prop)
+
+    def send_file(path: str) -> dict[str, str]:
+        """``dcc.send_file``: the download a page sends, cut down to where the file is."""
+        return {"filename": path}
+
     dcc.Input = Control
     dcc.RangeSlider = Control
+    dcc.Checklist = Control
+    dcc.Dropdown = Control
+    dcc.Store = Control
+    dcc.Download = Control
+    dcc.send_file = send_file
     html.Div = Div
+    html.Button = Button
     dcc.Graph = Graph
     dash.Input = Input
     dash.Output = Output
+    dash.State = State
+    dash.ctx = Triggered()
     dash.Dash = _FakeDash
     dash.html = html
     dash.dcc = dcc
@@ -548,6 +583,19 @@ def _fake_dash_modules() -> tuple[Any, Any, Any]:
     sys.modules["dash.html"] = html
     sys.modules["dash.dcc"] = dcc
     return (dash, html, dcc)
+
+
+def _callback(*outputs: str) -> Any:
+    """The function a served page registered for the outputs named, in their order.
+
+    Both pages below are found this way rather than by position: what is under test is that
+    a control's callback leaves the right things on the page, not the order Dash was handed
+    them in.
+    """
+    for wired, function in _FakeDash.callbacks:
+        if [end[1] for end in wired[: len(outputs)]] == list(outputs):
+            return function
+    raise AssertionError(f"no callback writes {outputs}: {_FakeDash.callbacks}")
 
 
 def test_the_served_page_is_one_callback_with_the_option_box_and_a_range_slider(
