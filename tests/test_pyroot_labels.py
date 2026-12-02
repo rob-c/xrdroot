@@ -136,10 +136,8 @@ def test_labelled_bins_sort_by_label_or_by_content_errors_and_all():
     assert _labels(plain) == [("q", 1.0), ("", 0.0)]
 
 
-def test_an_axis_of_no_range_is_filled_by_label_and_refuses_a_number():
+def test_an_axis_of_no_range_is_filled_by_label_and_buffers_a_number():
     """df029: ``TH1F("h", "", 7, 0, -1)`` filled by label is ROOT's ``0`` to ``7`` of them."""
-    from xrdroot.errors import UnsupportedFeatureError
-
     h = ROOT.TH1F("unranged", "", 7, 0, -1)
     for label in ("Linux", "win32", "Linux", "macosx64"):
         h.Fill(label, 1)
@@ -147,8 +145,9 @@ def test_an_axis_of_no_range_is_filled_by_label_and_refuses_a_number():
     h.LabelsDeflate("X")
     labels = [h.GetXaxis().GetBinLabel(i) for i in range(1, h.GetNbinsX() + 1)]
     assert labels == ["Linux", "macosx64", "win32"] and h.GetBinContent(1) == 2
-    with pytest.raises(UnsupportedFeatureError, match="no range"):
-        h.Fill(1.0)
+    assert h.Fill(1.0) == -2  # into the buffer of the axis booked with no range, as ROOT's
+    # Read, it is filled at 1 on the labels' range, which it keeps: ROOT 6.40's numbers.
+    assert (h.GetEntries(), h.GetBinContent(2), h.GetXaxis().GetXmax()) == (5.0, 2.0, 3.0)
     loose = ROOT.TAxis(3, 0.0, 1.0)
     loose.LabelsOption("v")
     assert loose._row["_labels_option"] == "v"
