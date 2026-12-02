@@ -704,17 +704,19 @@ class function_template:
 
 
 def for_each_range(
-    container: Any, start: Any, stop: Any, action: Callable[[Any], Any]
+    container: Any, start: Any, stop: Any, action: Callable[[Any], Any], references: bool = True
 ) -> Callable[[Any], Any]:
     """``std::for_each(begin, end, f)``: ``f`` over every element in order, and ``f`` back.
 
     What ``f`` is handed is a **reference** to the element - an
     :class:`~.cells.ItemRef`, which reads and writes as ``.value`` - so a macro's
     ``[](int &x) { x += 1; }`` changes the container it walks, as C++'s does.
+    A function the translator knows takes no such reference - ``[](const TH1F &h)``
+    - is handed the element itself, with ``references`` false.
     """
     end = len(container) if stop is None else int(stop)
     for index in range(int(start), end):
-        action(ItemRef(container, index))
+        action(ItemRef(container, index) if references else container[index])
     return action
 
 

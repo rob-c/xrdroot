@@ -60,6 +60,41 @@ def test_for_each_hands_each_element_by_reference() -> None:
     assert list(values) == [1, 9, 3]
 
 
+def test_for_each_hands_a_function_taking_no_reference_the_elements_themselves() -> None:
+    """A function that takes its element by value or by ``const`` reference never writes it
+    back, so it is handed the element - an object answers its own methods."""
+    seen: list[object] = []
+    objects.for_each_range(["a", "b"], 0, None, seen.append, False)
+    assert seen == ["a", "b"]
+
+
+def test_a_lambda_of_a_const_object_reference_calls_the_objects_own_methods() -> None:
+    from xrdroot.pycint.execute import run_source
+
+    source = (
+        "#include <algorithm>\n#include <vector>\n"
+        "struct Box { int n = 0; int get() const { return n; } };\n"
+        "int f() { std::vector<Box> v(3); v[1].n = 4; v[2].n = 5; int total = 0;\n"
+        "  std::for_each(v.begin(), v.end(), [&total](const Box &b) { total += b.get(); });\n"
+        "  return total; }\n"
+    )
+    assert run_source(source, "f.C", root=ROOT) == 9
+
+
+def test_a_function_named_for_for_each_is_handed_references_as_before() -> None:
+    """Only a lambda written in place says how it takes its element; a function named there
+    is handed the reference, which reads as the value it points at."""
+    from xrdroot.pycint import translate
+
+    source = (
+        "#include <algorithm>\n#include <vector>\n"
+        "int total = 0; void add(int x) { total += x; }\n"
+        "void f() { std::vector<int> v{1, 2}; std::for_each(v.begin(), v.end(), add); }\n"
+    )
+    written = translate(source, "f.C")
+    assert "for_each_range(" in written and ", False)" not in written
+
+
 def test_count_if_and_find_answer_what_cxx_does() -> None:
     values = [1, 2, 3, 4, 5]
     assert objects.count_if_range(values, 0, None, lambda x: x % 2 == 1) == 3

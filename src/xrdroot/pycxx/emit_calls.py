@@ -34,6 +34,7 @@ from .nodes import (
     Function,
     Index,
     InitList,
+    Lambda,
     Literal,
     Member,
     Name,
@@ -82,6 +83,21 @@ def _not_by_value(ctype: CType) -> bool:
     """Is ``ctype`` anything but a class held by value - a pointer, a reference, a callable?"""
     held = ctype.pointer or ctype.is_smart or ctype.reference or ctype.callable
     return bool(held or not ctype.is_class or ctype.dims or ctype.is_auto)
+
+
+def _takes_a_value(node: Expr) -> bool:
+    """Is ``node`` a lambda of one parameter that is no cell - ``(int x)``, ``(const TH1F &h)``?
+
+    Such a lambda reads the element and never writes it back through its
+    parameter, so ``std::for_each`` hands it the element itself rather than a
+    reference to it: an object is then the object, whose own methods a call
+    on it reaches. ``auto`` says nothing of how the element is used, and keeps
+    the reference a writing lambda would need.
+    """
+    if not isinstance(node, Lambda) or len(node.params) != 1:
+        return False
+    ctype = node.params[0].ctype
+    return not ctype.is_auto and not by_reference(ctype)
 
 
 def _plain(node: Expr) -> bool:
@@ -546,7 +562,8 @@ class CallEmitter(ExprEmitter):
         if len(node.args) != 3:
             raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
         container, start, stop = self.iterator_range(node.args[0], node.args[1], node)
-        return (f"for_each_range({container}, {start}, {stop}, {self.value(node.args[2])})",
+        values = ", False" if _takes_a_value(node.args[2]) else ""
+        return (f"for_each_range({container}, {start}, {stop}, {self.value(node.args[2])}{values})",
                 P.POSTFIX)
 
     def _count_if(self, func: Name, node: Call) -> Out | None:
