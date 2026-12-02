@@ -1,0 +1,169 @@
+"""One expression as a ROOT pad draws it: the bars, or the points, and the curves over them.
+
+A histogram is not a bar chart: it is the step outline of bins that tile their axis, so a bin is
+drawn as a step and never as a bar with a gap beside it, and what a reader measures off the
+picture is a bin's content and not the height of a rectangle. That is the whole of what this
+module knows - the paper, the frame and the statistics box are :mod:`plotparts`'s, and the
+curves over the bars are the fit's own, drawn solid where they were fitted and dashed where they
+are a prediction.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+
+from ..bench.plotdata import Bars, Curve, PlotData
+from .plotparts import Box, Look, scales_for, stroke, tint, tools
+
+__all__ = ["paint", "paint_curve", "scaled_before"]
+
+#: How wide the data's outline and a dashed prediction are drawn, in pixels: ROOT's hairline for
+#: a histogram is a little heavier than one, and a curve being tried is lighter than one kept.
+OUTLINE_WIDTH, CURVE_WIDTH, PREVIEW_WIDTH, GHOST_WIDTH = 1.3, 2.0, 1.4, 1.2
+
+#: The radius of an E1 marker and the half-width of its error bar's cap.
+DISC_RADIUS, CAP_WIDTH = 2.0, 3.0
+
+
+def scaled_before(plot: PlotData) -> np.ndarray | None:
+    """The uncut distribution scaled so that its *area* is the data's, or ``None`` without it.
+
+    A cut that keeps a fifth of the entries leaves a fifth of the bars, and drawn to its own
+    height the uncut picture would dwarf the one being explored. Scaling it to the same area
+    turns the comparison into one of shape - which is what the reader is looking for - and
+    keeps the selection using the whole height of the frame.
+    """
+    before = [bars for bars in plot.bars if bars.style == "before"]
+    data = [bars for bars in plot.bars if bars.style == "data"]
+    if not before or not data:
+        return None
+    uncut = float(np.sum(before[0].values * np.diff(before[0].edges)))
+    kept = float(np.sum(data[0].values * np.diff(data[0].edges)))
+    return before[0].values * (kept / uncut if uncut else 0.0)
+
+
+def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
+    """The bars or the points in the order they stack, and then every curve over them."""
+    xs, ys = scales_for(plot, box)
+    ghost = scaled_before(plot)
+    for bars in plot.bars:
+        _layer(painter, plot, bars, ghost, xs, ys, box)
+    for curve in plot.curves:
+        paint_curve(painter, curve, xs, ys, box)
+
+
+def _layer(painter: Any, plot: PlotData, bars: Bars, ghost: np.ndarray | None, xs: Any,
+           ys: Any, box: Box) -> None:  # fmt: skip
+    """One set of bars, drawn the way its style asks for: filled, as points, or as an outline."""
+    if bars.style != "data":
+        _ghost(painter, bars, ghost if bars.style == "before" else None, xs, ys, box)
+    elif plot.chart == "E1":
+        _points(painter, bars, xs, ys)
+    else:
+        _filled(painter, bars, xs, ys, box)
+
+
+def _outline(bars: Bars, heights: Any, xs: Any, ys: Any, box: Box) -> Any:
+    """The bars as the step outline of a histogram, closed on the axis floor."""
+    qt = tools()
+    values = np.nan_to_num(np.asarray(heights, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    path = qt.gui.QPainterPath(qt.core.QPointF(xs.to_pixel(float(bars.edges[0])), box.bottom))
+    for index in range(len(values)):
+        top = ys.to_pixel(float(values[index]))
+        for edge in (bars.edges[index], bars.edges[index + 1]):
+            path.lineTo(qt.core.QPointF(xs.to_pixel(float(edge)), top))
+    path.lineTo(qt.core.QPointF(xs.to_pixel(float(bars.edges[-1])), box.bottom))
+    return path
+
+
+def _filled(painter: Any, bars: Bars, xs: Any, ys: Any, box: Box) -> None:
+    """The histogram as ROOT draws it by default: a flat fill under the data's own outline."""
+    qt = tools()
+    path = _outline(bars, bars.values, xs, ys, box)
+    painter.setPen(qt.core.Qt.PenStyle.NoPen)
+    painter.setBrush(tint("fill"))
+    painter.drawPath(path)
+    painter.setPen(stroke("data", OUTLINE_WIDTH))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    painter.drawPath(path)
+
+
+def _ghost(painter: Any, bars: Bars, heights: np.ndarray | None, xs: Any, ys: Any,
+           box: Box) -> None:  # fmt: skip
+    """A distribution that is not the one being explored, as an outline and never as a fill.
+
+    What was there before cuts is dashed, so that it cannot be mistaken for data; what a study
+    subtracted is solid, because it is a result rather than a memory.
+    """
+    qt = tools()
+    path = _outline(bars, bars.values if heights is None else heights, xs, ys, box)
+    painter.setPen(stroke("faint", GHOST_WIDTH, dashed=heights is not None))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    painter.drawPath(path)
+
+
+def _points(painter: Any, bars: Bars, xs: Any, ys: Any) -> None:
+    """A disc per non-empty bin with its error bar through it: ROOT's ``E1``.
+
+    An empty bin has no measurement to draw, so ROOT leaves it out rather than drawing a disc on
+    the axis floor, and so does this: a row of dots along the bottom reads as data that is not
+    there.
+    """
+    qt = tools()
+    values = np.nan_to_num(bars.values, nan=0.0, posinf=0.0)
+    errors = np.nan_to_num(bars.errors, nan=0.0, posinf=0.0)
+    painter.setPen(stroke("ink"))
+    painter.setBrush(tint("ink"))
+    for index in np.nonzero(values > 0.0)[0]:
+        centre = (xs.to_pixel(float(bars.edges[index]))
+                  + xs.to_pixel(float(bars.edges[index + 1]))) / 2.0  # fmt: skip
+        over = ys.to_pixel(float(values[index] + errors[index]))
+        under = ys.to_pixel(float(values[index] - errors[index]))
+        painter.drawLine(qt.core.QPointF(centre, over), qt.core.QPointF(centre, under))
+        painter.drawLine(qt.core.QPointF(centre - CAP_WIDTH, over),
+                         qt.core.QPointF(centre + CAP_WIDTH, over))  # fmt: skip
+        painter.drawEllipse(qt.core.QPointF(centre, ys.to_pixel(float(values[index]))),
+                            DISC_RADIUS, DISC_RADIUS)  # fmt: skip
+
+
+def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box) -> None:
+    """A function over the bars: solid where it was fitted, dashed where it only predicts.
+
+    Fitted in two side bands, the background is a fit inside them and a *guess* between them -
+    the dashes under the peak are the background those bands expect where nobody looked. A curve
+    being tried from the function explorer is dashed everywhere, because nothing is kept yet.
+    """
+    qt = tools()
+    heights = np.nan_to_num(curve.y, nan=0.0, posinf=0.0, neginf=0.0)
+    points = [qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(y)))
+              for x, y in zip(curve.x, heights, strict=False)]  # fmt: skip
+    if len(points) < 2:
+        return
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    if curve.preview or not curve.ranges:
+        _line(painter, points, PREVIEW_WIDTH if curve.preview else CURVE_WIDTH,
+              dashed=curve.preview)  # fmt: skip
+        return
+    _line(painter, points, PREVIEW_WIDTH, dashed=True)
+    for low, high in curve.ranges:
+        _within(painter, points, (low, high), xs, box)
+
+
+def _line(painter: Any, points: list[Any], width: float, dashed: bool) -> None:
+    """The curve's polyline, in the fit colour, at the weight it is meant to read at."""
+    painter.setPen(stroke("fit", width, dashed=dashed))
+    painter.drawPolyline(points)
+
+
+def _within(painter: Any, points: list[Any], span: tuple[float, float], xs: Any,
+            box: Box) -> None:  # fmt: skip
+    """The curve solid inside one range it was fitted in, and nowhere else."""
+    qt = tools()
+    low, high = sorted((xs.to_pixel(span[0]), xs.to_pixel(span[1])))
+    painter.save()
+    painter.setClipRect(qt.core.QRectF(low, box.top, high - low, box.height()),
+                        qt.core.Qt.ClipOperation.IntersectClip)  # fmt: skip
+    _line(painter, points, CURVE_WIDTH, dashed=False)
+    painter.restore()

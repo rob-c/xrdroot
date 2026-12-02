@@ -7,6 +7,7 @@ back into the boxes - which is what makes an undo visible rather than merely eff
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -210,7 +211,9 @@ def test_the_hover_sentence_becomes_the_pane_s_tooltip(pane: Any, workbench: Wor
     start, _end = support.frame_middle(pane.plot, 4.5, 5.5)
     event = _moving(start)
     pane.plot.mouseMoveEvent(event)
-    assert "bin " in pane.toolTip()
+    # the pad writes ROOT's own sentence for a bin: its two edges, then its content and error
+    assert re.fullmatch(r"[-\d,.e+]+ \u2013 [-\d,.e+]+:  [-\d,.e+]+ \u00b1 [-\d,.e+]+",
+                        pane.toolTip())  # fmt: skip
 
 
 def _moving(where: Any) -> Any:

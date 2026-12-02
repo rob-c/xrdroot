@@ -1,627 +1,203 @@
-"""``PlotWidget``: the workbench's plot, painted natively with ``QPainter``.
+"""``PlotWidget``: the workbench's plot - a ROOT pad on paper, painted with ``QPainter``.
 
-The workbench decides what is on the plot - the bars of a histogram, the curve a study fitted,
-the window it looked in - and hands it over as the plain data of
-:mod:`xrdroot.gui.bench.plotdata`. This widget decides only how that is painted, and turns
-three gestures back into data: a drag across the frame is a range, a click is a position, a
-double click is *show it all again*. The numbers behind all three are
-:mod:`xrdroot.gui.bench.axes`, so what the picture shows and what a drag says agree by
-construction.
+The workbench decides what is on the plot - the bars of a histogram, the curve a fit kept, the
+regions a reader dragged - and hands it over as the plain data of
+:mod:`xrdroot.gui.bench.plotdata`. This widget decides only how that is painted and turns the
+mouse into workbench data: a drag marks a region, a second drag another, an edge resizes one, a
+click on the data asks to fit, a rectangle asks for both axes, a drag on a lego turns it. It
+*reports* and never owns: ``on_regions`` says what the reader did and the caller answers with new
+data, so the macro, the undo stack and the session see one set of regions and not two.
 
-Painting is parsed out into the small functions below, one element each - a band, the bars,
-their error bars, a curve, the heat map, the axes, the corner's notes - because a single
-``paintEvent`` that drew everything would be the one function in the package nobody could
-change. Qt is imported where a widget is made rather than at import, so a headless machine
-can import the workbench and never touch Qt at all.
+Qt is imported where a widget is made rather than at import, so a headless process can import the
+workbench and never touch a toolkit; the painting itself is :mod:`plotparts` and the three
+families beside it, one function per element, so that no single function in the package is the
+one nobody dares change.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import numpy as np
 
-from ..bench import axes
-from ..bench.plotdata import Bars, Cells, Curve, PlotData
+from ..bench.plotdata import PlotData
+from ..bench.view3d import DEFAULT, View
 from ..window import qt_modules
-
-__all__ = ["PALETTE", "SEQUENTIAL", "Box", "PlotWidget", "bin_sentence", "frame_box", "ink",
-           "scales_for", "x_range"]  # fmt: skip
-
-#: The colour each thing the plot draws is given. A reader learns four hues once - blue is the
-#: histogram being explored, grey what it looked like before the selection, orange what a study
-#: subtracted, red a function drawn over the bars - and the bands reuse the first and the last.
-#: Text, frames and the background are *not* here: they come from the window's own palette, so
-#: a dark theme is as readable as a light one.
-PALETTE: dict[str, str] = {
-    "data": "#3b7dd8",
-    "before": "#a9b1b9",
-    "subtracted": "#dd8b1a",
-    "curve": "#c93a2e",
-    "selection": "#3b7dd8",
-    "window": "#2f9e44",
-    "sideband": "#d9a520",
-}
-
-#: How see-through a shaded range is: enough to mark it, little enough that the bars under it
-#: still read as bars rather than as a wash of colour.
-BAND_ALPHA = 0.22
-
-#: How see-through the corner's notes box is: it sits over the bars, and what is behind it
-#: must still be guessed at rather than hidden.
-NOTE_ALPHA = 0.85
-
-#: A perceptual sequential palette for a heat map: viridis' own stops, dark violet through teal
-#: to yellow, written out so that a cell gets a colour with no dependency and no colour science.
-#: Sequential and perceptually even is what makes a heat map readable - a rainbow invents
-#: boundaries that are not in the data.
-SEQUENTIAL: tuple[str, ...] = (
-    "#440154", "#46327e", "#365c8d", "#277f8e", "#1fa187", "#4ac16d", "#a0da39", "#fde725",
+from . import plot1d, plot2d, plot3d, plotparts
+from .plotparts import (
+    ONE_D,
+    TURNED,
+    Box,
+    Look,
+    bin_sentence,
+    blend,
+    frame_box,
+    frame_for,
+    merge_regions,
+    morphable,
+    paint_bands,
+    paint_box_selection,
+    paint_chart,
+    paint_frame,
+    paint_grid,
+    paint_hint,
+    paint_message,
+    paint_note,
+    paint_palette,
+    paint_paper,
+    paint_region_edges,
+    paint_region_fills,
+    paint_region_labels,
+    paint_stats,
+    paint_titles,
+    paint_x_axis,
+    paint_y_axis,  # fmt: skip
+    region_labels,
+    regions_of,
+    scales_for,
+    tools,
+    x_range,
 )
 
-#: The room the frame leaves around itself: the y tick labels and the y axis name on the left,
-#: the title above, the x tick labels and the x axis name below, a small margin on the right.
-MARGIN_LEFT, MARGIN_RIGHT, MARGIN_TOP, MARGIN_BOTTOM = 62.0, 18.0, 30.0, 48.0
-
-#: The strip a heat map's colour bar takes on the right of the frame, the gap before it, and
-#: the room its two end labels need after it.
-COLOURBAR_WIDTH, COLOURBAR_GAP, COLOURBAR_LABELS = 14.0, 14.0, 34.0
-
-#: A frame never shrinks past this, however small the widget is: a drag still means something
-#: in a window too short to draw a whole plot in.
-MINIMUM_FRAME = 24.0
-
-#: A drag shorter than this many pixels is a click - a hand shakes by a pixel or two, and a
-#: range that narrow is not what anybody meant.
-CLICK_PIXELS = 3.0
+__all__ = ["CLICK_PIXELS", "PlotWidget", "bin_sentence", "frame_box", "merge_regions",
+           "parse_region", "regions_of", "scales_for", "thumbnail", "x_range"]  # fmt: skip
 
 #: The size the plot asks for in a layout, and the smallest it will accept one.
 PREFERRED, MINIMUM = (640, 420), (320, 200)
 
-#: The label size in pixels, the length of a tick mark, the half-width of a label's box and its
-#: height, the half-width of an error bar's cap, and the room a name is set back from its axis.
-TEXT_PIXELS, NAME_PIXELS, TICK_PIXELS = 11, 12, 4.0
-LABEL_HALF, LABEL_HEIGHT, CAP_PIXELS = 90.0, 16.0, 3.0
-TITLE_GAP, AXIS_NAME_GAP, YNAME_GAP = -24.0, 22.0, 44.0
+#: A drag shorter than this many pixels is a click - a hand shakes by a pixel or two, and a
+#: region that narrow is not what anybody meant. An edge is grabbed from this far away, and a
+#: click this far above a bin's top still counts as on the bar, as ROOT's own picking does.
+CLICK_PIXELS, EDGE_PIXELS, DATA_PIXELS = 3.0, 5.0, 6.0
 
-#: The padding inside the corner's notes box, in pixels.
-NOTE_PADDING = 6.0
+#: How long the contents take to travel to their new heights, on an ease-out cubic: long enough
+#: to be seen, short enough that a reader typing a cut is not waiting for the picture.
+MORPH_MS = 240
 
-#: What a ``QPainter`` is as far as this module is concerned: Qt is imported lazily and no stub
-#: says what one is, so what is painted with is held as the widest type there is.
-Painter = Any
+#: What the pad's grey line says the mouse does, by the kind of picture under it.
+HINTS = {
+    "one": "drag to mark a region (as many as you like)  ·  click the data to fit it",
+    "two": "drag to select a rectangle  ·  double-click to show it all again",
+    "turned": "drag to turn  ·  θ {theta:.0f}°  φ {phi:.0f}°  ·  double-click to reset",
+}
 
-
-def _qt() -> Tools:
-    """Qt's two modules the painting reaches, asked for once per element drawn.
-
-    Points, sizes and rectangles are QtCore's and the paint itself is QtGui's, and the pair is
-    named rather than unpacked so that a helper using only one of them still reads plainly.
-    """
-    core, gui, _widgets = qt_modules()
-    return Tools(core=core, gui=gui)
+#: What separates the two numbers of a region's label: the dash it is written with, a space,
+#: or the comma a reader who thinks in thousands types instead.
+SEPARATORS = re.compile(r"[\u2013\u2014,\s]+")
 
 
-class Tools(NamedTuple):
-    """The two modules a painter reaches: QtCore for geometry and enums, QtGui for the paint."""
+class Hit(NamedTuple):
+    """What the mouse is on: nothing, a region's cross, its label, an edge, or its body."""
 
-    core: Any
-    gui: Any
-
-
-class Box(NamedTuple):
-    """The plotting area in pixels - the frame the data is drawn inside, y down."""
-
-    left: float
-    top: float
-    right: float
-    bottom: float
-
-    def width(self) -> float:
-        """How wide the frame is."""
-        return self.right - self.left
-
-    def height(self) -> float:
-        """How tall the frame is."""
-        return self.bottom - self.top
-
-    def contains(self, x: float, y: float) -> bool:
-        """Whether a point in widget coordinates is inside the frame."""
-        return self.left <= x <= self.right and self.top <= y <= self.bottom
+    kind: str
+    region: int
+    end: int
 
 
-def frame_box(plot: PlotData, width: float, height: float) -> Box:
-    """Where the frame goes in a widget (or an image) of this size.
-
-    The margins are the room the labels take, and a heat map needs a colour bar on the right,
-    so the frame is what is left. It never shrinks past a minimum: a widget dragged small must
-    still show a frame to drag in rather than a negative rectangle.
-    """
-    bar = COLOURBAR_WIDTH + COLOURBAR_GAP + COLOURBAR_LABELS if plot.cells is not None else 0.0
-    right = MARGIN_RIGHT + bar
-    return Box(MARGIN_LEFT, MARGIN_TOP, max(float(width) - right, MARGIN_LEFT + MINIMUM_FRAME),
-               max(float(height) - MARGIN_BOTTOM, MARGIN_TOP + MINIMUM_FRAME))  # fmt: skip
-
-
-def x_range(plot: PlotData) -> tuple[float, float]:
-    """The horizontal span of what is drawn: the bars' edges, else a heat map's, else a curve's."""
-    if plot.bars:
-        return float(np.min(plot.bars[0].edges)), float(np.max(plot.bars[0].edges))
-    if plot.cells is not None:
-        return float(np.min(plot.cells.x_edges)), float(np.max(plot.cells.x_edges))
-    if plot.curves:
-        return float(np.min(plot.curves[0].x)), float(np.max(plot.curves[0].x))
-    return 0.0, 1.0
+def parse_region(text: str) -> tuple[float, float] | None:
+    """The two ends a label's text names, or ``None`` where it does not name two numbers."""
+    parts = [part for part in SEPARATORS.split(text.strip()) if part]
+    if len(parts) != 2:
+        return None
+    try:
+        first, second = float(parts[0]), float(parts[1])
+    except ValueError:
+        return None
+    return (min(first, second), max(first, second))
 
 
-def scales_for(plot: PlotData, box: Box) -> tuple[axes.Scale, axes.Scale]:
-    """The two data-to-pixel maps of ``plot`` across ``box``: x left to right, y bottom up."""
-    cells = plot.cells
-    drawn = (float(np.min(cells.y_edges)), float(np.max(cells.y_edges))) if cells is not None else (
-        axes.y_range(plot))  # fmt: skip
-    low, high = x_range(plot)
-    return (axes.Scale(low, high, box.left, box.right),
-            axes.Scale(drawn[0], drawn[1], box.bottom, box.top, log=plot.log_y))  # fmt: skip
+def chosen_after(merged: tuple[tuple[float, float], ...],
+                 span: tuple[float, float]) -> int | None:  # fmt: skip
+    """Which region a drag left chosen: the merged one that swallowed the span it marked."""
+    for index, (low, high) in enumerate(merged):
+        if low <= span[0] and span[1] <= high:
+            return index
+    return None
 
 
-def _primary(plot: PlotData) -> Bars:
-    """The bars a hover reads: the ones being explored, else the first there are.
-
-    A plot with no bars at all is never asked - :attr:`PlotData.empty` is what a hover checks
-    first - so the fallback only has to choose between styles.
-    """
-    explored = _explored(plot)
-    return explored[0] if explored else plot.bars[0]
-
-
-def _index(edges: Any, value: float) -> int:
-    """The bin of ``edges`` that ``value`` falls in, held inside the histogram's own bins."""
-    found = int(np.searchsorted(edges, value, side="right")) - 1
-    return min(max(found, 0), len(edges) - 2)
-
-
-def _number(value: float) -> str:
-    """A number as short as it can be said: 412, 4.95, 20.3, 1e+06."""
-    return f"{value:g}"
-
-
-def _short(value: float) -> str:
-    """A number to three figures, for a colour scale's ends, where the last digit is noise."""
-    return f"{value:.3g}"
-
-
-def bin_sentence(plot: PlotData, box: Box, x: float, y: float) -> str:
-    """What the plot says about the spot under the mouse, and nothing outside the frame.
-
-    A reader hovering a histogram wants the bin's number, its edges and its contents with the
-    error; a heat map has two dimensions to name instead of one. The sentence is the same one
-    a tooltip shows and a status bar echoes, so it is built here rather than in either.
-    """
-    if plot.empty or not box.contains(x, y):
-        return ""
-    xs, ys = scales_for(plot, box)
-    cells = plot.cells
-    if cells is not None:
-        return _cell_sentence(cells, xs, ys, x, y)
-    return _bar_sentence(_primary(plot), xs, x)
-
-
-def _bar_sentence(bars: Bars, xs: axes.Scale, x: float) -> str:
-    """The sentence for the bin of ``bars`` that holds this pixel."""
-    index = _index(bars.edges, xs.to_data(x))
-    low, high = float(bars.edges[index]), float(bars.edges[index + 1])
-    count, error = float(bars.values[index]), float(bars.errors[index])
-    return (f"bin {index + 1}: {_number(low)} to {_number(high)}, "
-            f"{_number(count)} entries ± {_number(error)}")  # fmt: skip
-
-
-def _cell_sentence(cells: Cells, xs: axes.Scale, ys: axes.Scale, x: float, y: float) -> str:
-    """The sentence for the heat map's cell under this pixel: both edges and the value."""
-    column = _index(cells.x_edges, xs.to_data(x))
-    row = _index(cells.y_edges, ys.to_data(y))
-    x_low, x_high = float(cells.x_edges[column]), float(cells.x_edges[column + 1])
-    y_low, y_high = float(cells.y_edges[row]), float(cells.y_edges[row + 1])
-    count = float(cells.values[column, row])
-    return (f"x {_number(x_low)} to {_number(x_high)}, y {_number(y_low)} to {_number(y_high)}: "
-            f"{_number(count)} entries")  # fmt: skip
-
-
-# -- the colours ---------------------------------------------------------------------------
-
-
-def ink(widget: Any) -> dict[str, str]:
-    """The picture's colours: the hues the styles mean, plus the window's own ink and paper.
-
-    Taking the text, the frame and the background from the widget's palette is what makes the
-    plot legible in a dark theme without a second set of colours to keep in step.
-    """
-    qt = _qt()
-    palette = widget.palette()
-    text = palette.color(qt.gui.QPalette.ColorRole.WindowText).name()
-    return {**PALETTE, "text": text, "frame": text,
-            "background": palette.color(qt.gui.QPalette.ColorRole.Base).name()}  # fmt: skip
-
-
-def _colour(name: str, alpha: float | None = None) -> Any:
-    """One of the plot's colours as Qt knows it, made see-through when an alpha is given."""
-    qt = _qt()
-    made = qt.gui.QColor(name)
-    if alpha is not None:
-        made.setAlphaF(alpha)
-    return made
-
-
-def _pen(colour: Any, width: float = 1.0) -> Any:
-    """A pen of one colour, ``width`` pixels wide, drawn the same at any zoom."""
-    qt = _qt()
-    pen = qt.gui.QPen(colour)
-    pen.setWidthF(width)
-    pen.setCosmetic(True)
-    return pen
-
-
-def _font(painter: Painter, pixels: int, bold: bool = False) -> None:
-    """Set the label size on ``painter``: the tick labels are many, so the text stays small."""
-    qt = _qt()
-    font = qt.gui.QFont(painter.font())
-    font.setPixelSize(pixels)
-    font.setBold(bold)
-    painter.setFont(font)
-
-
-def _sequential(portion: float) -> Any:
-    """The colour a cell this far up a heat map's scale is given, interpolated between stops."""
-    qt = _qt()
-    place = min(max(portion, 0.0), 1.0) * (len(SEQUENTIAL) - 1)
-    stop = min(int(place), len(SEQUENTIAL) - 2)
-    start, end = qt.gui.QColor(SEQUENTIAL[stop]), qt.gui.QColor(SEQUENTIAL[stop + 1])
-    mix = place - stop
-    return qt.gui.QColor(
-        round(start.red() + (end.red() - start.red()) * mix),
-        round(start.green() + (end.green() - start.green()) * mix),
-        round(start.blue() + (end.blue() - start.blue()) * mix),
-    )
+def family(kind: str) -> Callable[[Any, PlotData, Box, Look], None]:
+    """Which painter draws this way of drawing: one expression, a turned box, or a flat map."""
+    if kind in ONE_D:
+        return plot1d.paint
+    if kind in TURNED:
+        return plot3d.paint
+    return plot2d.paint
 
 
 # -- the picture ---------------------------------------------------------------------------
 
 
-def _paint_plot(painter: Painter, plot: PlotData, width: float, height: float,
-                colours: dict[str, str], band: tuple[float, float] | None) -> None:  # fmt: skip
-    """The whole picture, drawn into ``painter``: what the widget shows and what it copies."""
-    qt = _qt()
-    painter.fillRect(qt.core.QRectF(0.0, 0.0, float(width), float(height)),
-                     _colour(colours["background"]))  # fmt: skip
-    box = frame_box(plot, width, height)
+def paint_plot(painter: Any, plot: PlotData, look: Look) -> None:
+    """The whole picture: the page, what is drawn on it, then the pad's furniture over that."""
+    paint_paper(painter, look)
+    box = frame_for(plot, look)
     if plot.empty:
-        _paint_message(painter, plot, box, colours)
+        _paint_empty(painter, plot, box, look)
         return
-    xs, ys = scales_for(plot, box)
-    _paint_content(painter, plot, box, xs, ys, colours)
-    if band is not None:
-        _shade(painter, band[0], band[1], box, colours["selection"])
-    _paint_axes(painter, plot, box, xs, ys, colours)
-    _paint_notes(painter, plot, box, colours)
+    _paint_under(painter, plot, box, look)
+    paint_chart(painter, plot, box, look, family(plot.chart))
+    paint_box_selection(painter, plot, box, look)
+    if not look.mini:
+        _paint_over(painter, plot, box, look)
 
 
-def _paint_message(painter: Painter, plot: PlotData, box: Box, colours: dict[str, str]) -> None:
-    """The words an empty plot shows instead of a picture, centred in the frame."""
-    qt = _qt()
-    _font(painter, NAME_PIXELS)
-    painter.setPen(_pen(_colour(colours["text"])))
-    flags = int(qt.core.Qt.AlignmentFlag.AlignCenter) | int(qt.core.Qt.TextFlag.TextWordWrap)
-    painter.drawText(qt.core.QRectF(box.left, box.top, box.width(), box.height()), flags,
-                     plot.message or "nothing to plot yet")  # fmt: skip
-
-
-def _paint_content(painter: Painter, plot: PlotData, box: Box, xs: axes.Scale, ys: axes.Scale,
-                   colours: dict[str, str]) -> None:  # fmt: skip
-    """Everything that is data, clipped to the frame so a bar taller than the axis stays inside.
-
-    Bands go under the bars because they mark a range of the axis rather than a height, and
-    what was there before the selection goes under the selection for the same reason: the
-    picture is a stack, and the thing being explored is on top of it.
-    """
-    qt = _qt()
-    painter.save()
-    painter.setClipRect(qt.core.QRectF(box.left, box.top, box.width(), box.height()))
-    _paint_under(painter, plot, box, xs, ys, colours)
-    painter.restore()
-    _colourbar_of(painter, plot, box, colours)
-
-
-def _colourbar_of(painter: Painter, plot: PlotData, box: Box,
-                  colours: dict[str, str]) -> None:  # fmt: skip
-    """A heat map's colour bar, drawn outside the clip: it is the key to the data, not data."""
-    cells = plot.cells
-    if cells is not None:
-        _paint_colourbar(painter, cells, box, colours)
-
-
-def _paint_under(painter: Painter, plot: PlotData, box: Box, xs: axes.Scale, ys: axes.Scale,
-                 colours: dict[str, str]) -> None:  # fmt: skip
-    """The bands, then the heat map or the bars, drawn inside the frame's clip."""
-    for band in plot.bands:
-        _shade(painter, xs.to_pixel(band.low), xs.to_pixel(band.high), box, colours[band.style])
-    cells = plot.cells
-    if cells is not None:
-        _paint_cells(painter, cells, xs, ys)
+def _paint_empty(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
+    """An empty plot: its frame, and the words saying why - neither of which a thumbnail has."""
+    if look.mini:
         return
-    _paint_layers(painter, plot, box, xs, ys, colours)
+    paint_frame(painter, box)
+    paint_message(painter, plot, box)
 
 
-def _paint_layers(painter: Painter, plot: PlotData, box: Box, xs: axes.Scale, ys: axes.Scale,
-                  colours: dict[str, str]) -> None:  # fmt: skip
-    """The bars in the order they are stacked, the error bars of the data, then the curves."""
-    for bars in _stacked(plot):
-        _paint_bars(painter, bars, box, xs, ys, colours)
-    for bars in _explored(plot):
-        _paint_errors(painter, bars, xs, ys, colours)
-    for curve in plot.curves:
-        _paint_curve(painter, curve, xs, ys, colours)
+def _paint_under(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
+    """What goes beneath the data: the shaded ranges, the grid, the regions' own bands."""
+    paint_bands(painter, plot, box)
+    if look.grid:
+        paint_grid(painter, plot, box)
+    paint_region_fills(painter, plot, box, look)
 
 
-def _explored(plot: PlotData) -> list[Bars]:
-    """The sets of bars being explored: the ones that carry the error bars."""
-    return [bars for bars in plot.bars if bars.style == "data"]
+def _paint_over(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
+    """The furniture drawn over the data: this kind's scales and titles, then the box and note."""
+    if plot.chart not in TURNED:
+        paint_frame(painter, box)
+        paint_x_axis(painter, plot, box)
+        paint_y_axis(painter, plot, box)
+        if plot.chart == "COLZ":
+            paint_palette(painter, plot, box)
+        paint_region_edges(painter, plot, box, look)
+        paint_region_labels(painter, plot, box)
+    paint_titles(painter, plot, box)
+    if look.stats:
+        paint_stats(painter, plot, box)
+    if look.hover is not None:
+        paint_note(painter, bin_sentence(plot, box, *look.hover), look.hover, box)
+    paint_hint(painter, hint_for(plot, look), look)
 
 
-def _stacked(plot: PlotData) -> list[Bars]:
-    """The sets of bars in the order they are painted: what was there before, then the data."""
-    return [bars for bars in plot.bars if bars.style != "data"] + _explored(plot)
+def hint_for(plot: PlotData, look: Look) -> str:
+    """What the mouse does on this picture, in the pad's small grey line along its bottom."""
+    if plot.chart in TURNED:
+        return HINTS["turned"].format(theta=look.view.theta, phi=look.view.phi)
+    return HINTS["one"] if plot.chart in ONE_D else HINTS["two"]
 
 
-def _shade(painter: Painter, x_low: float, x_high: float, box: Box, colour: str) -> None:
-    """Fill the frame between two x pixels with a see-through colour: a band, or the drag."""
-    qt = _qt()
-    painter.fillRect(qt.core.QRectF(min(x_low, x_high), box.top, abs(x_high - x_low), box.height()),
-                     _colour(colour, BAND_ALPHA))  # fmt: skip
+def thumbnail(plot: PlotData, width: int, height: int) -> Any:
+    """A small picture of ``plot`` alone: no scales, titles, box, labels or hints.
 
-
-def _outline(bars: Bars, box: Box, xs: axes.Scale, ys: axes.Scale) -> list[Any]:
-    """The bars as the step outline of a histogram, closed on the axis floor."""
-    qt = _qt()
-    values = np.nan_to_num(bars.values, nan=0.0, posinf=0.0, neginf=0.0)
-    points = [qt.core.QPointF(xs.to_pixel(float(bars.edges[0])), box.bottom)]
-    for index in range(len(values)):
-        top = ys.to_pixel(float(values[index]))
-        left, right = xs.to_pixel(float(bars.edges[index])), xs.to_pixel(
-            float(bars.edges[index + 1]))  # fmt: skip
-        points.extend((qt.core.QPointF(left, top), qt.core.QPointF(right, top)))
-    points.append(qt.core.QPointF(xs.to_pixel(float(bars.edges[-1])), box.bottom))
-    return points
-
-
-def _paint_bars(painter: Painter, bars: Bars, box: Box, xs: axes.Scale, ys: axes.Scale,
-                colours: dict[str, str]) -> None:  # fmt: skip
-    """One binned distribution: filled with its own colour, outlined a shade stronger."""
-    qt = _qt()
-    colour = _colour(colours[bars.style])
-    painter.setBrush(qt.gui.QBrush(colour))
-    painter.setPen(_pen(colour.darker(140), 1.2))
-    painter.drawPolygon(qt.gui.QPolygonF(_outline(bars, box, xs, ys)))
-
-
-def _paint_errors(painter: Painter, bars: Bars, xs: axes.Scale, ys: axes.Scale,
-                  colours: dict[str, str]) -> None:  # fmt: skip
-    """A line through each bin's top, with the caps that say how far it could be.
-
-    The error bars are drawn in the window's ink rather than the fill's colour: a histogram
-    filled solid hides its own colour, and an uncertainty has to be seen against it.
+    A gallery shows a way of drawing before it is chosen, and a picture carrying its own
+    furniture at 108 by 66 px is a grey smudge with a title in it. The same painter is asked for
+    the data alone, with a 3 px margin and a grey edge to say where the thumbnail ends.
     """
-    qt = _qt()
-    values = np.nan_to_num(bars.values, nan=0.0, posinf=0.0, neginf=0.0)
-    errors = np.nan_to_num(bars.errors, nan=0.0, posinf=0.0, neginf=0.0)
-    painter.setPen(_pen(_colour(colours["text"]), 1.0))
-    for index in range(len(values)):
-        centre = (xs.to_pixel(float(bars.edges[index]))
-                  + xs.to_pixel(float(bars.edges[index + 1]))) / 2.0  # fmt: skip
-        over, under = ys.to_pixel(float(values[index] + errors[index])), ys.to_pixel(
-            float(values[index] - errors[index]))  # fmt: skip
-        painter.drawLine(qt.core.QPointF(centre, over), qt.core.QPointF(centre, under))
-        painter.drawLine(qt.core.QPointF(centre - CAP_PIXELS, over),
-                         qt.core.QPointF(centre + CAP_PIXELS, over))  # fmt: skip
-
-
-def _paint_curve(painter: Painter, curve: Curve, xs: axes.Scale, ys: axes.Scale,
-                 colours: dict[str, str]) -> None:  # fmt: skip
-    """A function over the bars as one polyline: dense enough that it reads as smooth."""
-    qt = _qt()
-    heights = np.nan_to_num(curve.y, nan=0.0, posinf=0.0, neginf=0.0)
-    points = [qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(y)))
-              for x, y in zip(curve.x, heights, strict=False)]  # fmt: skip
-    painter.setPen(_pen(_colour(colours["curve"]), 2.0))
-    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
-    if len(points) > 1:
-        painter.drawPolyline(points)
-
-
-def _cells_ends(cells: Cells) -> tuple[float, float]:
-    """The lowest and highest value a heat map holds: the two ends of its colour scale."""
-    values = np.nan_to_num(cells.values, nan=0.0, posinf=0.0, neginf=0.0)
-    return float(np.min(values)), float(np.max(values))
-
-
-def _paint_cells(painter: Painter, cells: Cells, xs: axes.Scale, ys: axes.Scale) -> None:
-    """A two-dimensional histogram as coloured squares, each in the bin it belongs to.
-
-    The cells are painted without antialiasing and snapped to whole pixels, so that two
-    neighbours share one edge: a half-covered edge pixel drawn twice is a seam of a lighter
-    colour between every cell, which reads as structure in data that has none.
-    """
-    qt = _qt()
-    low, high = _cells_ends(cells)
-    painter.save()
-    painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, False)
-    for column in range(len(cells.x_edges) - 1):
-        for row in range(len(cells.y_edges) - 1):
-            _paint_cell(painter, cells, (column, row), xs, ys, low, (high - low or 1.0))
-    painter.restore()
-
-
-def _paint_cell(painter: Painter, cells: Cells, which: tuple[int, int], xs: axes.Scale,
-                ys: axes.Scale, low: float, span: float) -> None:  # fmt: skip
-    """One cell: the square between its four edges, coloured by where its value sits.
-
-    Both edges are rounded to the pixel grid rather than the size being rounded, because the
-    rounding has to agree with the neighbouring cell's: a shared edge is then one number, so
-    there is no pixel between the two cells to be painted twice.
-    """
-    qt = _qt()
-    column, row = which
-    left, right = (round(xs.to_pixel(float(cells.x_edges[column]))),
-                   round(xs.to_pixel(float(cells.x_edges[column + 1]))))  # fmt: skip
-    bottom, top = (round(ys.to_pixel(float(cells.y_edges[row]))),
-                   round(ys.to_pixel(float(cells.y_edges[row + 1]))))  # fmt: skip
-    value = float(cells.values[column, row])
-    painter.fillRect(qt.core.QRectF(left, top, right - left, bottom - top),
-                     _sequential((value - low) / span))  # fmt: skip
-
-
-def _paint_colourbar(painter: Painter, cells: Cells, box: Box,
-                     colours: dict[str, str]) -> None:  # fmt: skip
-    """The strip right of a heat map that says what a colour means, its ends named.
-
-    It is drawn outside the frame's clip: it is not data, it is the key to the data, and it
-    sits beside the frame rather than inside it.
-    """
-    qt = _qt()
-    ends = _cells_ends(cells)
-    left = box.right + COLOURBAR_GAP
-    gradient = qt.gui.QLinearGradient(left, box.bottom, left, box.top)
-    for index, stop in enumerate(SEQUENTIAL):
-        gradient.setColorAt(index / (len(SEQUENTIAL) - 1), _colour(stop))
-    painter.fillRect(qt.core.QRectF(left, box.top, COLOURBAR_WIDTH, box.height()),
-                     qt.gui.QBrush(gradient))  # fmt: skip
-    painter.setPen(_pen(_colour(colours["text"])))
-    _font(painter, TEXT_PIXELS)
-    for value, at in ((ends[1], box.top), (ends[0], box.bottom)):
-        _left_aligned(painter, left + COLOURBAR_WIDTH + 2.0, at, _short(value))
-
-
-def _paint_axes(painter: Painter, plot: PlotData, box: Box, xs: axes.Scale, ys: axes.Scale,
-                colours: dict[str, str]) -> None:  # fmt: skip
-    """The frame, the ticks and their labels, and the three names a plot has."""
-    _paint_frame(painter, box, colours)
-    _paint_x_ticks(painter, box, xs, colours)
-    _paint_y_ticks(painter, box, ys, plot.log_y, colours)
-    _paint_names(painter, plot, box, colours)
-
-
-def _paint_frame(painter: Painter, box: Box, colours: dict[str, str]) -> None:
-    """The box the data is drawn inside: a hairline in the window's own ink."""
-    qt = _qt()
-    painter.setPen(_pen(_colour(colours["frame"])))
-    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
-    painter.drawRect(qt.core.QRectF(box.left, box.top, box.width(), box.height()))
-
-
-def _paint_x_ticks(painter: Painter, box: Box, xs: axes.Scale, colours: dict[str, str]) -> None:
-    """A tick under the frame's edge and a label centred on it for every round value."""
-    qt = _qt()
-    _font(painter, TEXT_PIXELS)
-    painter.setPen(_pen(_colour(colours["frame"])))
-    step = axes.tick_step(xs.data_low, xs.data_high)
-    for tick in axes.nice_ticks(xs.data_low, xs.data_high):
-        at = xs.to_pixel(tick)
-        painter.drawLine(qt.core.QPointF(at, box.bottom),
-                         qt.core.QPointF(at, box.bottom + TICK_PIXELS))  # fmt: skip
-        _centred(painter, at, box.bottom + TICK_PIXELS + 2.0, axes.label(tick, step))
-
-
-def _paint_y_ticks(painter: Painter, box: Box, ys: axes.Scale, log: bool,
-                   colours: dict[str, str]) -> None:  # fmt: skip
-    """A tick left of the frame and a label right-aligned against it, decades on a log axis."""
-    qt = _qt()
-    _font(painter, TEXT_PIXELS)
-    painter.setPen(_pen(_colour(colours["frame"])))
-    ticks = axes.log_ticks(ys.data_low, ys.data_high) if log else axes.nice_ticks(
-        ys.data_low, ys.data_high)  # fmt: skip
-    step = axes.tick_step(ys.data_low, ys.data_high)
-    for tick in ticks:
-        at = ys.to_pixel(tick)
-        painter.drawLine(qt.core.QPointF(box.left - TICK_PIXELS, at), qt.core.QPointF(box.left, at))
-        text = axes.label(tick, abs(tick)) if log else axes.label(tick, step)
-        _right_aligned(painter, box.left - TICK_PIXELS - 2.0, at, text)
-
-
-def _paint_names(painter: Painter, plot: PlotData, box: Box, colours: dict[str, str]) -> None:
-    """The title above the frame and the two axis names beside it, the y's turned upright."""
-    painter.setPen(_pen(_colour(colours["text"])))
-    middle = (box.left + box.right) / 2.0
-    if plot.title:
-        _font(painter, NAME_PIXELS, bold=True)
-        _centred(painter, middle, box.top + TITLE_GAP, plot.title)
-    _font(painter, TEXT_PIXELS)
-    _centred(painter, middle, box.bottom + AXIS_NAME_GAP, plot.x_label)
-    painter.save()
-    painter.translate(box.left - YNAME_GAP, (box.top + box.bottom) / 2.0)
-    painter.rotate(-90.0)
-    _centred(painter, 0.0, -LABEL_HEIGHT / 2.0, plot.y_label)
-    painter.restore()
-
-
-def _centred(painter: Painter, x: float, top: float, text: str) -> None:
-    """``text`` centred on the x pixel ``x``, its top at ``top``."""
-    qt = _qt()
-    _at(painter, qt.core.QRectF(x - LABEL_HALF, top, 2 * LABEL_HALF, LABEL_HEIGHT),
-        qt.core.Qt.AlignmentFlag.AlignHCenter, text)  # fmt: skip
-
-
-def _right_aligned(painter: Painter, right: float, centre: float, text: str) -> None:
-    """``text`` with its right edge at ``right``, level with the y pixel ``centre``."""
-    qt = _qt()
-    _at(painter, qt.core.QRectF(right - 2 * LABEL_HALF, centre - LABEL_HEIGHT / 2,
-                                2 * LABEL_HALF, LABEL_HEIGHT),
-        qt.core.Qt.AlignmentFlag.AlignRight, text)  # fmt: skip
-
-
-def _left_aligned(painter: Painter, left: float, centre: float, text: str) -> None:
-    """``text`` with its left edge at ``left``, level with the y pixel ``centre``."""
-    qt = _qt()
-    _at(painter, qt.core.QRectF(left, centre - LABEL_HEIGHT / 2, 2 * LABEL_HALF, LABEL_HEIGHT),
-        qt.core.Qt.AlignmentFlag.AlignLeft, text)  # fmt: skip
-
-
-def _at(painter: Painter, rect: Any, across: Any, text: str) -> None:
-    """Draw ``text`` in ``rect``, aligned ``across`` and vertically centred."""
-    qt = _qt()
-    painter.drawText(rect, int(across | qt.core.Qt.AlignmentFlag.AlignVCenter), text)
-
-
-def _note_lines(plot: PlotData) -> list[str]:
-    """What the corner box says: how many entries the selection kept, then each note."""
-    counted = [f"{plot.entries} entries"] if plot.entries else []
-    return counted + [f"{name}: {value}" for name, value in plot.notes]
-
-
-def _paint_notes(painter: Painter, plot: PlotData, box: Box, colours: dict[str, str]) -> None:
-    """The entry count and the study's notes, in a small box in the frame's top-right corner."""
-    qt = _qt()
-    lines = _note_lines(plot)
-    if not lines:
-        return
-    _font(painter, TEXT_PIXELS)
-    metrics = painter.fontMetrics()
-    width = max(metrics.horizontalAdvance(line) for line in lines) + 2 * NOTE_PADDING
-    height = metrics.height() * len(lines) + 2 * NOTE_PADDING
-    left, top = box.right - width - NOTE_PADDING, box.top + NOTE_PADDING
-    painter.setPen(_pen(_colour(colours["frame"])))
-    painter.setBrush(_brush(qt.gui.QColor(colours["background"]), NOTE_ALPHA))
-    painter.drawRoundedRect(qt.core.QRectF(left, top, width, height), 4.0, 4.0)
-    painter.setPen(_pen(_colour(colours["text"])))
-    for index, line in enumerate(lines):
-        bottom = top + NOTE_PADDING + metrics.ascent() + index * metrics.height()
-        painter.drawText(qt.core.QPointF(left + NOTE_PADDING, bottom), line)
-
-
-def _brush(colour: Any, alpha: float) -> Any:
-    """A brush of ``colour``, ``alpha`` of the way solid."""
-    qt = _qt()
-    made = qt.gui.QColor(colour)
-    made.setAlphaF(alpha)
-    return qt.gui.QBrush(made)
+    qt = tools()
+    image = qt.gui.QImage(int(width), int(height), qt.gui.QImage.Format.Format_ARGB32)
+    painter = qt.gui.QPainter(image)
+    painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, True)
+    paint_plot(painter, plot, Look(width=float(width), height=float(height), mini=True))
+    painter.end()
+    return image
 
 
 # -- the widget ----------------------------------------------------------------------------
@@ -648,17 +224,25 @@ def _plot_class() -> Any:
     core, gui, widgets = qt_modules()
 
     class _Plot(widgets.QWidget):  # type: ignore[misc, name-defined]
-        """A histogram with its axis, its selection and its hover: see :func:`PlotWidget`.
+        """The pad: see :func:`PlotWidget`.
 
-        The widget holds the data and the four gesture callbacks and does nothing else with
-        them; every pixel is drawn by the functions above, which paint into a widget's painter
-        and into an image's alike, so "copy picture" writes exactly what is on the screen.
+        The widget holds the data, the gestures in flight and the callbacks, and does nothing
+        else with them; every pixel is drawn by :func:`paint_plot`, which paints into a widget's
+        painter and an image's alike, so "copy picture" writes exactly what is on the screen.
         """
 
         def __init__(self, parent: Any = None) -> None:
             super().__init__(parent)
             self._data = PlotData()
-            #: ``(low, high)`` of the range a drag selected, then the callbacks above it.
+            #: The whole new set of regions, sorted and merged, after any drag or key.
+            self.on_regions: list[Callable[[tuple[tuple[float, float], ...]], None]] = []
+            #: A click on the data: the value under it and where to open a menu.
+            self.on_data_click: list[Callable[[float, Any], None]] = []
+            #: A rectangle dragged on a heat map, a scatter or boxes, in data coordinates.
+            self.on_box: list[Callable[[float, float, float, float], None]] = []
+            #: The view a turn left behind.
+            self.on_turn: list[Callable[[float, float], None]] = []
+            #: The range a drag selected, as the window before the regions understood it.
             self.on_select: list[Callable[[float, float], None]] = []
             #: The x value a click without a drag landed on.
             self.on_click: list[Callable[[float], None]] = []
@@ -668,13 +252,38 @@ def _plot_class() -> Any:
             self.on_reset: list[Callable[[], None]] = []
             #: What the plot says about the bin under the mouse, called as it moves.
             self.on_hover: list[Callable[[str], None]] = []
-            self._from: float | None = None
-            self._to: float | None = None
+            self._from: tuple[float, float] | None = None
+            self._to: tuple[float, float] | None = None
+            self._gesture = ""
+            self._on_region: int | None = None
+            self._edge_region = 0
+            self._edge_end = 0
+            self._chosen: int | None = None
+            self._dragging: tuple[float, float] | None = None
+            self._rectangle: tuple[float, float, float, float] | None = None
+            self._hover: tuple[float, float] | None = None
+            self._view = DEFAULT
+            self._turned_from = DEFAULT
+            self._old: PlotData | None = None
+            self._morph = 1.0
+            self._animated = True
+            self._grid = False
+            self._stats = True
+            self._editor: Any = None
+            self._editing: int | None = None
+            self._animation = core.QVariantAnimation(self)
+            self._animation.setDuration(MORPH_MS)
+            self._animation.setStartValue(0.0)
+            self._animation.setEndValue(1.0)
+            self._animation.setEasingCurve(core.QEasingCurve(core.QEasingCurve.Type.OutCubic))
+            self._animation.valueChanged.connect(self._advance)
             self.setMouseTracking(True)
             self.setFocusPolicy(core.Qt.FocusPolicy.StrongFocus)
             self.setMinimumSize(*MINIMUM)
             self.setSizePolicy(widgets.QSizePolicy.Policy.Expanding,
                                widgets.QSizePolicy.Policy.Expanding)  # fmt: skip
+
+        # -- what is shown ---------------------------------------------------------------
 
         def sizeHint(self) -> Any:
             """The size the plot is worth of a layout."""
@@ -689,45 +298,110 @@ def _plot_class() -> Any:
             return self._data
 
         def _write_data(self, plot: PlotData) -> None:
-            """Show another plot, painted at once: the workbench's one way in."""
-            self._data = plot
-            self.update()
+            """Show another plot, painted at once, morphing into place where it can."""
+            self._show(plot)
 
         #: What the plot shows, as an attribute: setting it repaints.
         data = property(_read_data, _write_data)
 
         def set_data(self, plot: PlotData) -> None:
-            """Show ``plot`` at once - the workbench's one way of changing the picture."""
-            self.data = plot
+            """Show ``plot`` - the workbench's one way of changing the picture."""
+            self._show(plot)
 
-        def _box(self) -> Box:
+        def _show(self, plot: PlotData) -> None:
+            """Take a new picture, keeping the chosen region if it still exists, and morph."""
+            self._animation.stop()
+            self._old = self._data if self._animated and morphable(self._data, plot) else None
+            self._data = plot
+            self._rectangle = None
+            self._dragging = None
+            self._chosen = _still_chosen(self._chosen, plot)
+            if self._old is None:
+                self._morph = 1.0
+            else:
+                self._morph = 0.0
+                self._animation.start()
+            self.update()
+
+        def set_animated(self, animated: bool) -> None:
+            """Whether a picture whose binning is unchanged morphs into the new one."""
+            self._animated = bool(animated)
+
+        def set_options(self, grid: bool = False, stats: bool = True) -> None:
+            """The Grid and Stats switches above the pad."""
+            self._grid, self._stats = bool(grid), bool(stats)
+            self.update()
+
+        def _advance(self, value: Any) -> None:
+            """One frame of a morph: the contents have travelled this far, so repaint."""
+            self._morph = float(value)
+            if self._morph >= 1.0:
+                self._old = None
+            self.update()
+
+        def _shown(self) -> PlotData:
+            """What is painted: a morph in flight is the old picture part way to the new one."""
+            if self._old is None or self._morph >= 1.0:
+                return self._data
+            return blend(self._old, self._data, self._morph)
+
+        def _look(self, width: float, height: float, mini: bool = False) -> Look:
+            """Everything the painters need besides the data."""
+            return Look(width=float(width), height=float(height), grid=self._grid,
+                        stats=self._stats, view=self._view, morph=self._morph,
+                        chosen=self._chosen, dragging=self._dragging, box=self._rectangle,
+                        hover=self._hover, mini=mini, coarse=self._turning())
+
+        def _turning(self) -> bool:
+            """Whether a turned picture is being turned right now: it is drawn with fewer bins.
+
+            A frame measured at more than the 30 frames a second a turn has to hold is drawn
+            coarser rather than late, and nothing else about the picture changes.
+            """
+            return self._data.chart in TURNED and self._from is not None
+
+        def _frame(self) -> Box:
             """Where the frame is at the widget's present size."""
-            return frame_box(self._data, self.width(), self.height())
+            return frame_for(self._data, self._look(self.width(), self.height()))
 
-        def _clamped(self, x: float) -> float:
-            """``x`` held inside the frame: a drag past the edge still means the edge."""
-            box = self._box()
-            return min(max(x, box.left), box.right)
+        # -- the pads of a window --------------------------------------------------------
 
-        def _band(self) -> tuple[float, float] | None:
-            """The rubber band's two edges while the button is down, nothing while it is up."""
-            if self._from is None or self._to is None:
-                return None
-            return (self._from, self._to)
+        @property
+        def view(self) -> View:
+            """Where the eye is on a turned picture."""
+            return self._view
+
+        def set_view(self, theta: float, phi: float) -> None:
+            """Look at a turned picture from this elevation and azimuth."""
+            self._view = View(theta=float(theta), phi=float(phi))
+            self.update()
+
+        @property
+        def chosen_region(self) -> int | None:
+            """Which of the plot's regions is chosen, or ``None``."""
+            return self._chosen
+
+        @chosen_region.setter
+        def chosen_region(self, index: int | None) -> None:
+            """Choose a region by its index among the plot's regions."""
+            self._chosen = index
+            self.update()
+
+        # -- painting --------------------------------------------------------------------
 
         def paintEvent(self, _event: Any) -> None:
             """Draw the plot: the widget's own pixels, the way :meth:`render_image` draws them."""
             painter = gui.QPainter(self)
             painter.setRenderHint(gui.QPainter.RenderHint.Antialiasing, True)
-            _paint_plot(painter, self._data, self.width(), self.height(), ink(self), self._band())
+            paint_plot(painter, self._shown(), self._look(self.width(), self.height()))
             painter.end()
 
         def render_image(self, width: int, height: int) -> Any:
-            """The plot painted into a ``QImage`` of this size, for a test or a copy picture."""
+            """The plot painted into a ``QImage`` of this size: always the finished picture."""
             image = gui.QImage(int(width), int(height), gui.QImage.Format.Format_ARGB32)
             painter = gui.QPainter(image)
             painter.setRenderHint(gui.QPainter.RenderHint.Antialiasing, True)
-            _paint_plot(painter, self._data, width, height, ink(self), self._band())
+            paint_plot(painter, self._data, self._look(width, height))
             painter.end()
             return image
 
@@ -737,70 +411,353 @@ def _plot_class() -> Any:
                               self.height() or PREFERRED[1]).save(str(path), "PNG")  # fmt: skip
             return str(path)
 
+        # -- the mouse -------------------------------------------------------------------
+
         def mousePressEvent(self, event: Any) -> None:
-            """Start a drag inside the frame; anything else is the window's to handle."""
-            spot = event.position()
-            if event.button() != core.Qt.MouseButton.LeftButton or not self._box().contains(
-                    spot.x(), spot.y()):  # fmt: skip
+            """Begin whatever the press is over: an edge, a label, a region, a rectangle, a turn."""
+            spot = (event.position().x(), event.position().y())
+            if event.button() != core.Qt.MouseButton.LeftButton:
                 super().mousePressEvent(event)
                 return
-            self._from = self._to = self._clamped(spot.x())
+            self.setFocus()
+            hit = self._hit(spot)
+            if hit.kind == "close":
+                spans = list(regions_of(self._data))
+                self._announce(spans[:hit.region] + spans[hit.region + 1:])
+                return
+            if hit.kind == "label":
+                self._chosen = hit.region
+                self.update()
+                return
+            if not self._frame().contains(*spot):
+                super().mousePressEvent(event)
+                return
+            self._begin(spot, hit)
+
+        def _begin(self, spot: tuple[float, float], hit: Hit) -> None:
+            """Start the gesture this kind of picture and this spot begin."""
+            self._from = self._to = spot
+            self._on_region = hit.region if hit.kind == "inside" else None
+            self._gesture = self._gesture_for(hit)
+            self._edge_region, self._edge_end = hit.region, hit.end
+            self._turned_from = self._view
             self.update()
+
+        def _gesture_for(self, hit: Hit) -> str:
+            """Which gesture a press inside the frame begins, from the chart and the hit."""
+            if self._data.chart in TURNED:
+                return "turn"
+            if self._data.chart not in ONE_D:
+                return "rectangle"
+            return "edge" if hit.kind == "edge" else "region"
+
+        def _hit(self, spot: tuple[float, float]) -> Hit:
+            """What the mouse is on: a region's cross, a label, an edge, a body, or nothing."""
+            box = self._frame()
+            for label in region_labels(self._data, box):
+                if label.closing(*spot):
+                    return Hit("close", label.region, 0)
+                if label.contains(*spot):
+                    return Hit("label", label.region, 0)
+            if not box.contains(*spot):
+                return Hit("", 0, 0)
+            xs, _ys = scales_for(self._data, box)
+            for index, (low, high) in enumerate(regions_of(self._data)):
+                if any(abs(spot[0] - xs.to_pixel(value)) <= EDGE_PIXELS for value in (low, high)):
+                    return Hit("edge", index, int(
+                        abs(spot[0] - xs.to_pixel(high)) <= EDGE_PIXELS))  # fmt: skip
+                if xs.to_pixel(low) < spot[0] < xs.to_pixel(high):
+                    return Hit("inside", index, 0)
+            return Hit("frame", 0, 0)
 
         def mouseMoveEvent(self, event: Any) -> None:
-            """Stretch the rubber band while dragging, and read out the bin under the mouse."""
-            spot = event.position()
+            """Carry on the gesture in flight, and read out what is under the mouse."""
+            spot = (event.position().x(), event.position().y())
             if self._from is not None:
-                self._to = self._clamped(spot.x())
-                self.update()
-            self._report(spot)
+                self._moving(spot)
+            self._read(spot)
 
-        def _report(self, spot: Any) -> None:
-            """Say what is under the mouse to the tooltip and to whoever is listening."""
-            sentence = bin_sentence(self._data, self._box(), spot.x(), spot.y())
+        def _moving(self, spot: tuple[float, float]) -> None:
+            """Turn the picture, stretch a region's edge, mark a region, or draw a rectangle."""
+            start = self._from or spot
+            if self._gesture == "turn":
+                self._view = self._turned_from.turned(spot[0] - start[0], spot[1] - start[1])
+                self.update()
+                return
+            self._to = spot
+            if self._gesture == "edge":
+                self._dragging = self._edge_span(spot[0])
+            elif self._gesture == "region":
+                self._dragging = self._span(start[0], spot[0]) if self._far(start, spot) else None
+            elif self._far(start, spot):
+                self._rectangle = self._rect(start, spot)
+            self.update()
+
+        def _read(self, spot: tuple[float, float]) -> None:
+            """Say what is under the mouse to the tooltip and to whoever is listening.
+
+            The cursor says what the mouse would do here before it is done: a region's edge is
+            a resize, its cross removes it, and the frame is somewhere a drag means something.
+            """
+            qt = plotparts.tools()
+            hit = self._hit(spot)
+            self._hover = spot if hit.kind != "" else None
+            cursors = {"edge": qt.core.Qt.CursorShape.SizeHorCursor,
+                       "close": qt.core.Qt.CursorShape.PointingHandCursor,
+                       "label": qt.core.Qt.CursorShape.PointingHandCursor}  # fmt: skip
+            resting = (qt.core.Qt.CursorShape.CrossCursor if hit.kind
+                       else qt.core.Qt.CursorShape.ArrowCursor)  # fmt: skip
+            self.setCursor(cursors.get(hit.kind, resting))
+            sentence = bin_sentence(self._data, self._frame(), *spot)
             self.setToolTip(sentence)
-            for callback in self.on_hover:
-                callback(sentence)
+            for heard in self.on_hover:
+                heard(sentence)
+            self.update()
+
+        def leaveEvent(self, event: Any) -> None:
+            """The mouse has left: the note about a bin goes with it."""
+            self._hover = None
+            self.update()
+            super().leaveEvent(event)
 
         def mouseReleaseEvent(self, event: Any) -> None:
-            """Finish a drag: a range if it went anywhere, a click if it did not."""
-            start = self._from
-            if event.button() != core.Qt.MouseButton.LeftButton or start is None:
+            """Finish a gesture: a region, a rectangle, a click or a turn."""
+            if event.button() != core.Qt.MouseButton.LeftButton or self._from is None:
                 super().mouseReleaseEvent(event)
                 return
-            end = self._clamped(event.position().x())
+            spot = (event.position().x(), event.position().y())
+            gesture, start = self._gesture, self._from
             self._from = self._to = None
+            self._dragging = None
+            self._gesture = ""
+            self._finished(gesture, start, spot, event.globalPosition().toPoint())
             self.update()
-            self._released(start, end)
 
-        def _released(self, start: float, end: float) -> None:
-            """What a finished drag means: a range, or - under a few pixels - a click on a bin."""
-            xs, _ys = scales_for(self._data, self._box())
-            if abs(end - start) < CLICK_PIXELS:
-                for clicked in self.on_click:
-                    clicked(xs.to_data(end))
-                return
-            low, high = sorted((xs.to_data(start), xs.to_data(end)))
+        def _finished(self, gesture: str, start: tuple[float, float], spot: tuple[float, float],
+                      where: Any) -> None:  # fmt: skip
+            """What a finished gesture means, in the order the window expects to hear it."""
+            if gesture == "turn":
+                self._turned()
+            elif gesture == "edge":
+                self._resized(spot[0])
+            elif gesture == "rectangle" and self._far(start, spot):
+                self._rectangled(start, spot)
+            elif self._far(start, spot):
+                self._regioned(start, spot)
+            else:
+                self._clicked(spot, where)
+
+        def _turned(self) -> None:
+            """The turn is done: the window records where the eye ended up."""
+            for told in self.on_turn:
+                told(self._view.theta, self._view.phi)
+
+        def _resized(self, x: float) -> None:
+            """A region's edge moved to where the button let go, and the whole set is reported."""
+            spans = list(regions_of(self._data))
+            low, high = spans[self._edge_region]
+            moved = self._value(x)
+            first, other = (moved, high) if self._edge_end == 0 else (low, moved)
+            spans[self._edge_region] = (min(first, other), max(first, other))
+            self._announce(spans, spans[self._edge_region])
+
+        def _regioned(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
+            """A drag across the frame marks a region, and the window hears both forms of it."""
+            low, high = self._span(start[0], spot[0])
             for selected in self.on_select:
                 selected(low, high)
+            self._announce([*list(regions_of(self._data)), (low, high)], (low, high))
+
+        def _rectangled(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
+            """A rectangle is kept until the next picture, and reported on both axes."""
+            self._rectangle = self._rect(start, spot)
+            low, high = self._span(start[0], spot[0])
+            for selected in self.on_select:
+                selected(low, high)
+            for told in self.on_box:
+                told(*self._rectangle)
+
+        def _clicked(self, spot: tuple[float, float], where: Any) -> None:
+            """A press and release in one place: choose a region, read the data, or a click."""
+            if self._on_region is not None:
+                self._chosen = self._on_region
+                self.update()
+                return
+            value = self._value(spot[0])
+            if self._on_data(spot, value, where):
+                return
+            for clicked in self.on_click:
+                clicked(value)
+
+        def _on_data(self, spot: tuple[float, float], value: float, where: Any) -> bool:
+            """Whether the click landed on or just under the bars, and tell whoever asked."""
+            if not self._data.bars or not self._near_bars(spot):
+                return False
+            for told in self.on_data_click:
+                told(value, where)
+            return True
+
+        def _near_bars(self, spot: tuple[float, float]) -> bool:
+            """Whether a pixel is on the histogram's line or within a few pixels above it."""
+            _xs, ys = scales_for(self._data, self._frame())
+            bars = _primary(self._data)
+            index = min(max(int(np.searchsorted(bars.edges, self._value(spot[0]),
+                                                side="right")) - 1, 0),
+                        len(bars.values) - 1)  # fmt: skip
+            return spot[1] >= ys.to_pixel(float(bars.values[index])) - DATA_PIXELS
 
         def mouseDoubleClickEvent(self, event: Any) -> None:
-            """A double click means *show it all again*: the window decides what that redraws."""
+            """Double-clicking a label edits it in place; anywhere else shows it all again."""
             if event.button() != core.Qt.MouseButton.LeftButton:
                 super().mouseDoubleClickEvent(event)
                 return
-            for callback in self.on_reset:
-                callback()
+            label = self._label_at((event.position().x(), event.position().y()))
+            if label is not None:
+                self._edit(label.region, label.low, label.high,
+                           (label.left, label.top, label.width, label.height))  # fmt: skip
+                return
+            self._view = DEFAULT
+            for reset in self.on_reset:
+                reset()
+            self.update()
+
+        def _label_at(self, spot: tuple[float, float]) -> Any:
+            """The region label a point is on, or ``None``."""
+            for label in region_labels(self._data, self._frame()):
+                if label.contains(*spot):
+                    return label
+            return None
+
+        # -- the keys --------------------------------------------------------------------
 
         def keyPressEvent(self, event: Any) -> None:
-            """Escape drops a drag in flight and tells the window the selection is done with."""
+            """Backspace removes the chosen region; Escape clears them all and ends a drag."""
+            if event.key() in (core.Qt.Key.Key_Backspace, core.Qt.Key.Key_Delete):
+                self._removed_chosen()
+                return
             if event.key() != core.Qt.Key.Key_Escape:
                 super().keyPressEvent(event)
                 return
+            self._escaped()
+
+        def _removed_chosen(self) -> None:
+            """Remove the region a click chose, and leave every other one where it was."""
+            spans = list(regions_of(self._data))
+            if self._chosen is None or self._chosen >= len(spans):
+                return
+            del spans[self._chosen]
+            self._announce(spans)
+
+        def _escaped(self) -> None:
+            """Drop a drag in flight, clear every region, and tell the window the range is done."""
             self._from = self._to = None
+            self._dragging = None
+            self._gesture = ""
+            self._chosen = None
+            if regions_of(self._data):
+                self._announce([])
+            for escaped in self.on_escape:
+                escaped()
             self.update()
-            for callback in self.on_escape:
-                callback()
+
+        # -- the label's editor ----------------------------------------------------------
+
+        def _edit(self, index: int, low: float, high: float, where: tuple[float, ...]) -> None:
+            """Open a one-line editor over a label: its two ends in place, Return to keep them."""
+            self._editing = index
+            self._editor = widgets.QLineEdit(self)
+            self._editor.setText(f"{plotparts.short(low)} {plotparts.RANGE_DASH} "
+                                 f"{plotparts.short(high)}")
+            self._editor.setGeometry(int(where[0]), int(where[1]), int(max(where[2], 90.0)),
+                                     int(where[3]))  # fmt: skip
+            self._editor.selectAll()
+            self._editor.returnPressed.connect(self._applied)
+            self._editor.installEventFilter(self)
+            self._editor.show()
+            self._editor.setFocus()
+
+        def eventFilter(self, watched: Any, event: Any) -> bool:
+            """Escape in the label editor abandons the edit, as it does everywhere else."""
+            escaped = (watched is self._editor and event.type() == core.QEvent.Type.KeyPress
+                       and event.key() == core.Qt.Key.Key_Escape)  # fmt: skip
+            if escaped:
+                self._closed()
+                return True
+            return bool(super().eventFilter(watched, event))
+
+        def _applied(self) -> None:
+            """The numbers typed into a label: the region's new ends, if both of them parse."""
+            ends = parse_region(self._editor.text())
+            if ends is not None and self._editing is not None:
+                spans = list(regions_of(self._data))
+                spans[self._editing] = ends
+                self._announce(spans)
+            self._closed()
+
+        def _closed(self) -> None:
+            """Take the editor away, whether its text was kept or abandoned."""
+            editor, self._editor = self._editor, None
+            self._editing = None
+            editor.deleteLater()
+            self.setFocus()
+
+        # -- the regions, reported -------------------------------------------------------
+
+        def _announce(self, spans: list[tuple[float, float]],
+                     focus: tuple[float, float] | None = None) -> None:  # fmt: skip
+            """Report the whole new set of regions: sorted, merged and chosen, as one answer.
+
+            The caller answers with new data and never with a choice of ours: which region is
+            chosen is the reader's last gesture, and it is worked out from the span they marked.
+            """
+            merged = merge_regions(spans)
+            self._chosen = (chosen_after(merged, focus) if focus is not None
+                            else len(merged) - 1 if merged else None)  # fmt: skip
+            for told in self.on_regions:
+                told(merged)
+            self.update()
+
+        def _value(self, x: float) -> float:
+            """The data value at a pixel of the frame, held inside the frame's own edges."""
+            box = self._frame()
+            xs, _ys = scales_for(self._data, box)
+            return xs.to_data(min(max(x, box.left), box.right))
+
+        def _span(self, x_from: float, x_to: float) -> tuple[float, float]:
+            """The range a drag across pixels covers, the right way round."""
+            low, high = sorted((self._value(x_from), self._value(x_to)))
+            return (low, high)
+
+        def _edge_span(self, x: float) -> tuple[float, float]:
+            """One region with the edge being dragged moved to where the mouse is."""
+            spans = list(regions_of(self._data))
+            low, high = spans[self._edge_region]
+            value = self._value(x)
+            return (min(value, high), max(value, high)) if self._edge_end == 0 else (
+                min(value, low), max(value, low))  # fmt: skip
+
+        def _rect(self, start: tuple[float, float],
+                  spot: tuple[float, float]) -> tuple[float, float, float, float]:  # fmt: skip
+            """The data rectangle two pixels cover, low before high on both axes."""
+            xs, ys = scales_for(self._data, self._frame())
+            across = sorted((xs.to_data(start[0]), xs.to_data(spot[0])))
+            along = sorted((ys.to_data(start[1]), ys.to_data(spot[1])))
+            return (across[0], along[0], across[1], along[1])
+
+        def _far(self, start: tuple[float, float], spot: tuple[float, float]) -> bool:
+            """Whether a drag has gone far enough to mean a range rather than a click."""
+            return abs(spot[0] - start[0]) >= CLICK_PIXELS
 
     _CLASS.append(_Plot)
     return _Plot
+
+
+def _still_chosen(index: int | None, plot: PlotData) -> int | None:
+    """The chosen region's index in the new picture, or ``None`` where it no longer exists."""
+    return index if index is not None and index < len(regions_of(plot)) else None
+
+
+def _primary(plot: PlotData) -> Any:
+    """The bars a click reads: the ones being explored, else the first there are."""
+    explored = [bars for bars in plot.bars if bars.style == "data"]
+    return explored[0] if explored else plot.bars[0]
