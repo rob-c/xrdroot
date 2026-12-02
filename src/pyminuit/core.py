@@ -310,20 +310,17 @@ class MnSimplex(_Configured):
 
     def __call__(self, maxfcn: Any = 0, tolerance: Any = 0.1) -> Found:
         made = pyminuit2.MnSimplex(self._fcn, self._parameters(),
-                                   pyminuit2.MnStrategy(self._strategy))  # fmt: skip
+                                   pyminuit2.MnStrategy(self._strategy),
+                                   float(tolerance) if tolerance else self._tolerance)
         minimum = made(int(maxfcn))
-        # Minuit2's MIGRAD ends with a covariance at the minimum, so one is built here too:
-        # the flags a caller reads (``has_posdef_covar``) and the errors are its.
-        hesse = pyminuit2.MnHesse(self._fcn, minimum.UserState(), self._tolerance)
-        minimum = pyminuit2.FunctionMinimum(
-            minimum.FVal(), hesse(int(maxfcn)), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
-            minimum.NIterations())
-        # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
-        # ``NCalls`` counts the minimisation alone.
+        # Minuit2's simplex ends with no covariance and runs no Hessian of its own: the
+        # minimum is reported as it stands, which ``Minuit2Minimizer`` calls status 5, and
+        # the errors are the simplex's spread. The verdicts are the builder's own - an EDM
+        # above ``tolerance * up``, or calls past the limit - not MIGRAD's.
         found = self._done(minimum)
-        found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
-        if found.has_reached_call_limit:
-            found.is_valid = False
+        found.has_covariance = False
+        found.is_above_max_edm = minimum.IsAboveMaxEdm()
+        found.has_reached_call_limit = minimum.HasReachedCallLimit()
         return found
 
 

@@ -24,6 +24,7 @@ from .migrad import hesse as _hesse_of
 from .migrad import migrad as _migrad_of
 from .migrad import squeezed as _squeezed
 from .printing import MnPrint
+from .simplex import simplex as _simplex_of
 
 __all__ = [
     "FCNBase",
@@ -371,7 +372,8 @@ class FunctionMinimum:
 
     def __init__(self, fval: float, state: MnUserParameterState, edm: float, valid: bool,
                  ncalls: int, iterations: int, internal: Any = None,
-                 above_max_edm: bool = False, up: float = UP) -> None:  # fmt: skip
+                 above_max_edm: bool = False, up: float = UP,
+                 reached_limit: bool = False) -> None:  # fmt: skip
         self._fval, self._state = float(fval), state
         self._edm, self._valid = float(edm), bool(valid)
         self._ncalls, self._iterations = int(ncalls), int(iterations)
@@ -381,6 +383,9 @@ class FunctionMinimum:
         self._above_max_edm = bool(above_max_edm)
         #: The error definition the user state's errors are measured in.
         self._up = float(up)
+        #: Whether the builder ran out of calls - a flag of its own in Minuit2, which
+        #: ``Minuit2Minimizer`` reports as status 4 whatever else is true of the minimum.
+        self._reached_limit = bool(reached_limit)
 
     def IsValid(self) -> bool:
         """``IsValid()``: whether the descent reached Minuit's EDM."""
@@ -392,6 +397,10 @@ class FunctionMinimum:
         above the ask: Minuit2 calls that minimum converged, and ``Minuit2Minimizer`` gives
         it status 0, not 3 (roofit/rf602_chi2fit.py)."""
         return self._above_max_edm
+
+    def HasReachedCallLimit(self) -> bool:
+        """``HasReachedCallLimit()``: the builder's own verdict that its calls ran out."""
+        return self._reached_limit
 
     def SetErrorDef(self, up: float) -> None:
         """``SetErrorDef(up)``: the user state again, its errors and covariance measured in a
@@ -864,109 +873,24 @@ class MnContours:
 
 
 class MnSimplex(MnMigrad):
-    """``MnSimplex``: Nelder and Mead's simplex, Minuit's other minimiser."""
+    """``MnSimplex``: Nelder and Mead's simplex, as Minuit2's ``SimplexBuilder`` runs it.
 
-    @staticmethod
-    def _scored(problem: Any, simplex: list[list[float]]) -> list[tuple[float, list[float]]]:
-        """Every corner with its function value, best first."""
-        scored = [(problem.value(point), point) for point in simplex]
-        scored.sort(key=lambda pair: pair[0])
-        return scored
-
-    #: Nelder and Mead's coefficients: reflect, expand, contract, shrink.
-    REFLECT, EXPAND, CONTRACT, SHRINK = 1.0, 2.0, 0.5, 0.5
-
-    @staticmethod
-    def _spread(scored: list[tuple[float, list[float]]]) -> float:
-        """The widest coordinate distance of any corner from the best one.
-
-        Minuit stops its simplex on how far apart the corners still are, not on the spread of
-        their function values: a quadratic valley has a small value spread over a wide simplex,
-        and stopping on the value leaves the answer a whole parameter error short.
-        """
-        best = scored[0][1]
-        return max((abs(point[index] - best[index])
-                    for _, point in scored[1:] for index in range(len(best))), default=0.0)
-
-    def _shrunk(self, problem: Any, scored: list[tuple[float, list[float]]]
-                ) -> list[tuple[float, list[float]]]:  # fmt: skip
-        """Every corner but the best moved halfway towards it, which is what unsticks a stall."""
-        best = scored[0][1]
-        moved = list(scored[:1])
-        for _, point in scored[1:]:
-            towards = [best[index] + self.SHRINK * (point[index] - best[index])
-                       for index in range(len(best))]  # fmt: skip
-            moved.append((problem.value(towards), towards))
-        moved.sort(key=lambda pair: pair[0])
-        return moved
-
-    def _stretched(self, problem: Any, centre: list[float], reflected: list[float],
-                   reflected_value: float) -> tuple[float, list[float]]:  # fmt: skip
-        """A reflection that beat the best corner is stretched again, keeping the better one."""
-        further = [centre[index] + self.EXPAND * (reflected[index] - centre[index])
-                   for index in range(len(centre))]  # fmt: skip
-        further_value = problem.value(further)
-        if further_value < reflected_value:
-            return further_value, further
-        return reflected_value, reflected
-
-    def _along(self, problem: Any, centre: list[float], towards: list[float]
-               ) -> tuple[float, list[float]]:  # fmt: skip
-        """The midpoint of a contraction from the centroid towards one corner."""
-        half = [centre[index] + self.CONTRACT * (towards[index] - centre[index])
-                for index in range(len(centre))]  # fmt: skip
-        return problem.value(half), half
-
-    def _stepped(self, problem: Any, scored: list[tuple[float, list[float]]]
-                 ) -> list[tuple[float, list[float]]]:  # fmt: skip
-        """One iteration: reflect the worst corner, expand or contract it, else shrink them all."""
-        best_value = scored[0][0]
-        worst_value, worst = scored[-1]
-        centre = [sum(point[index] for _, point in scored[:-1]) / (len(scored) - 1)
-                  for index in range(len(worst))]  # fmt: skip
-        reflected = [centre[index] + self.REFLECT * (centre[index] - worst[index])
-                     for index in range(len(worst))]  # fmt: skip
-        reflected_value = problem.value(reflected)
-        if reflected_value < best_value:
-            replacement = self._stretched(problem, centre, reflected, reflected_value)
-        elif reflected_value < scored[-2][0]:
-            replacement = (reflected_value, reflected)
-        else:
-            outside = reflected_value < worst_value
-            value, point = self._along(problem, centre, reflected if outside else worst)
-            if value < (reflected_value if outside else worst_value):
-                replacement = (value, point)
-            else:
-                return self._shrunk(problem, scored)
-        scored[-1] = replacement
-        scored.sort(key=lambda pair: pair[0])
-        return scored
-
-    def _first_simplex(self, values: list[float]) -> list[list[float]]:
-        """The first simplex: each corner one parameter error along one axis.
-
-        Minuit's simplex is as wide as the step the user gave each parameter. A fixed offset is
-        narrower than a chi-square's curvature, so the search never leaves the first valley.
-        """
-        steps = [abs(float(parameter.error)) or 0.1 for parameter in self._parameters.Params()]
-        return [list(values)] + [[value + (steps[corner] if index == corner else 0.0)
-                                  for index, value in enumerate(values)]
-                                 for corner in range(len(values))]  # fmt: skip
+    The search is the port in :mod:`pyminuit2.simplex`. Its minimum carries no covariance -
+    Minuit2's simplex state has none, which ``Minuit2Minimizer`` reports as status 5 - and
+    each parameter's error is the simplex's own spread scaled to one standard deviation,
+    which is what ``MnUserParameterState`` reads when there is no covariance to read.
+    """
 
     def __call__(self, maxfcn: Any = 0) -> FunctionMinimum:
-        values = self._parameters.values()
-        scored = self._scored(self._problem, self._first_simplex(values))
-        stop = max(1e-8, float(self._tolerance))
-        steps = 0
-        limit = int(maxfcn) or 200 + 100 * len(values) + 5 * len(values) ** 2
-        while steps < MAX_STEPS and self._spread(scored) >= stop \
-                and self._problem.calls < limit:
-            scored = self._stepped(self._problem, scored)
-            steps += 1
-        best_value, best = scored[0]
-        self._parameters.SetValues(best)
-        return FunctionMinimum(best_value, MnUserParameterState(self._parameters), 0.0,
-                               True, self._problem.calls, steps)  # fmt: skip
+        found = _simplex_of(self._fcn, self._parameters, self._tolerance, int(maxfcn))
+        trafo = _Trafo(self._parameters)
+        for i, parameter in enumerate(self._parameters.free()):
+            parameter.value = trafo.int2ext(i, found.x[i])
+            parameter.error = trafo.int2ext_error(i, found.x[i], found.dirin[i])
+        return FunctionMinimum(found.fval, MnUserParameterState(self._parameters), found.edm,
+                               found.valid, found.calls, found.iterations,
+                               above_max_edm=found.above_max_edm, up=_up_of(self._fcn),
+                               reached_limit=found.reached_limit)  # fmt: skip
 
 
 class MnScan(MnMigrad):
