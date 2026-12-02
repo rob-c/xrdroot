@@ -8701,3 +8701,30 @@ Round dir: `$R` = `~/.cache/xrdroot-runs/ralph-round-202612012116` (`/tmp/r199`)
 `execmanydirs-{alone,base,tip2}/`, `probe/` (the interpreted oracle probes `rours.C`,
 `rours2.C`, the dictionary `libth1fkey.so`, the verbose-comparison `vc/`, the deduction
 probes `ded/ded2.C`, `ded/ded3.C`).
+
+## Round 200 (2026-12-02): the RowWise compare answers; W0-308 closed at both layers
+
+`W0-308` was the round's priced target: `deduce_call` refused an overload whose trailing
+template parameter (an `ALLOCATOR`) never deduced against this kit's one-argument
+containers, so ROOT's `commonUtils.h` container compares fell to the generic `a == b`.
+The fix settled the spare parameter (to the standard allocator of the container's first
+argument, as real C++ deduces from the vector's own second slot) and taught the run's
+dispatcher the same rule for declared shapes. Then the instrumented macro walked the whole
+compare chain, and every layer had its own defect: `*it` handed the iterator; the full
+specialisations were keyed by what they wrote (every `<>` of one name overwriting the
+last, and the `unordered_set` one colliding with the plain double one); `template <>`
+counted as a vacuously-deducing template that stole number calls; `sizeof` inside the
+generic lambda refused the specialisation's whole body; `memcpy` was missing from the
+ROOT namespace. All fixed, C++ rule by C++ rule - and `execUnorderedMap.C`'s RowWise block
+now compares every object the same, stopping only at `execUnorderedMap.C:76`'s ColumnWise
+split branch: `W0-271`, now the sole wall in all four cpp11Containers keys.
+
+Measured: cpp11Containers 3 PASS / 2 FAIL / 2 UNSUPPORTED (round 199's figures, the
+failing keys now at the wall); io whole 770 tests at 532 PASS with exactly one row moved
+against round 199's tip (the load-lost `execmanydirs` PASS recovered); tree+hist 313
+common rows, 0 moved. The round's own regression - `execSourceTypes-build` lost to a
+too-strict veto - was caught by the first io run and fixed (an untyped argument keeps the
+loose ordinary-function preference). Gates: all green, coverage `TOTAL 138642 31` with
+every file this round touched at 100% and every miss in the trunk's inherited red; +30
+unit tests; the R199 discovery page committed with its fix note and a new page for the
+specialisation-keying finding.
