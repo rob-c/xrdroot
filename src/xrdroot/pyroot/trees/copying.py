@@ -447,10 +447,19 @@ def _slot(tree: Any, leaf: Any, backing: Any) -> Any:
         follow,
         size=leaf.size,
         counter=leaf.counter,
-        title=leaf.title,
+        title=_branch_title(leaf, branch),
     )
     slot.source = leaf.column
     return slot
+
+
+def _branch_title(leaf: Any, branch: Any) -> str:
+    """What a copied leaf's branch is titled: the leaf list the source's was made from - ROOT's
+    copy keeps ``Run/I`` - when the branch is the leaf's alone, else the leaf's own title."""
+    record = getattr(branch, "record", None)
+    if record is None or leaf.branch != leaf.column:
+        return str(leaf.title)
+    return str(record.title)
 
 
 def _element(leaf: Any, backing: Any) -> tuple[str, int] | None:

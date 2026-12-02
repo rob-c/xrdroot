@@ -1163,6 +1163,10 @@ class WritableTree:
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: What the keys of the tree's baskets are titled with: the tree's name, unless it was
+        #: renamed after its branches were made - ROOT's baskets keep the name they were made
+        #: under, and a branch reuses its basket once it is written.
+        self.basket_tree = name
         #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
         self.index: Any = None
         self._columns: dict[str, _Column] = {}
@@ -1426,7 +1430,7 @@ class WritableTree:
 
     def _basket_key(self, branch: str) -> int:
         """How long the key of a basket of the branch ``branch`` is."""
-        return self._file._key_length("TBasket", branch, self.name, extra=19, wide=True)
+        return self._file._key_length("TBasket", branch, self.basket_tree, extra=19, wide=True)
 
     def filling(self) -> Filling:
         """What ROOT holds of this tree while it is still being filled: what ``TTree::Print``
@@ -1483,7 +1487,7 @@ class WritableTree:
         seek, nbytes = self._file._put(
             "TBasket",
             column.name,
-            self.name,
+            self.basket_tree,
             payload + table,
             0,
             listed=False,

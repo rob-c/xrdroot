@@ -230,6 +230,9 @@ class Store:
         self.auto_flush = AUTO_FLUSH
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends.
         self.only_at_cluster = False
+        #: The name the tree had when its branches were made, when it has been renamed since:
+        #: what its baskets' keys are titled with. ``None`` for a tree never renamed.
+        self.basket_tree: str | None = None
         #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch.
         self.basket_sizes: dict[str, int] = {}
 
@@ -372,6 +375,7 @@ class Store:
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
+        tree.basket_tree = self.basket_tree or tree.name
         for slot in self.slots.values():
             codes = self.compressions.get(slot.branch)
             if codes is not None and slot.kind != OBJECT:

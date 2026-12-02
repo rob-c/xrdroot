@@ -211,3 +211,36 @@ def test_a_cloned_ntuple_is_an_ntuple_on_file(tmp_path):
     f.Close()
     with open_root(path) as opened:
         assert opened.key("copied").classname == "TNtuple"
+
+
+def test_a_copy_renamed_keeps_its_branches_titles_and_its_baskets_first_name(tmp_path, capsys):
+    """ROOT 6.40's numbers for ``CopyTree`` and ``SetName("TF")``: the branches keep their leaf
+    lists as titles, and the baskets, made while the copy was still ``T``, keep that name."""
+    f = TFile.Open(str(tmp_path / "renamed.root"), "recreate")
+    t = TTree("T", "renamed")
+    t.SetName("T")  # renamed before it has branches: its baskets take the name it has now
+    x, y = np.zeros(1, np.int32), np.zeros(1, np.float32)
+    t.Branch("x", x, "x/I")
+    t.Branch("y", y, "y/F")
+    for i in range(10000):
+        x[0], y[0] = i, 0.5 * i
+        t.Fill()
+    copied = t.CopyTree("x < 9000")
+    copied.SetName("TF")
+    copied.SetName("TF")  # a second renaming does not change what the baskets were made as
+    copied.Write()
+    capsys.readouterr()
+    copied.Print()
+    printed = capsys.readouterr().out
+    f.Close()
+    assert "*Br    0 :x         : x/I " in printed
+    assert _counts(printed) == _counts(
+        "*Entries :     9000 : Total =           73573 bytes  File  Size = 1 *\n"
+        "*Entries :     9000 : Total  Size=      36611 bytes  File Size  = 1 *\n"
+        "*Baskets :        2 : Basket Size=      32000 bytes  Compression= 1.0 *\n"
+        "*Entries :     9000 : Total  Size=      36611 bytes  File Size  = 1 *\n"
+        "*Baskets :        2 : Basket Size=      32000 bytes  Compression= 1.0 *\n"
+    )
+    read = TFile.Open(str(tmp_path / "renamed.root")).Get("TF")
+    read.SetName("again")  # a tree read from a file has no branches being made
+    assert read.GetName() == "again"

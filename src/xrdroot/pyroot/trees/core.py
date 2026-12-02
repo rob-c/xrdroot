@@ -131,6 +131,15 @@ class _TreeCore(_TObjectLike):
         if append is not None:
             append(self)
 
+    def SetName(self, name: Any) -> None:
+        """``SetName``: and a tree whose branches are made keeps the name they were made under
+        for their baskets - ROOT's baskets are titled by the tree when they were made, and a
+        branch's basket, once written, is the one it fills next."""
+        store = getattr(self, "_store", None)
+        if store is not None and store.slots and store.basket_tree is None:
+            store.basket_tree = self._name
+        super().SetName(name)
+
     @classmethod
     def _over(cls, source: Any, classname: str | None = None) -> Any:
         """One of these over a tree or chain that was read, as ``TFile::Get`` hands it back."""
