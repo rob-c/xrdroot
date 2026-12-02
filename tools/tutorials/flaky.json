@@ -193,6 +193,18 @@
     "draw": "'Size on storage: 7709 B' where the other run has 'Size on storage: 7732 B'",
     "runs": 3
    }
+  ],
+  "io/ntuple/ntpl018_low_precision_floats.C": [
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "'[0] Real16: 0.898438, Real32Trunc: 0.184937, Real32Quant: 0.' where the other run has '[0] Real16: 0.894043, Real32Trunc: 0.378174, Real32Quant: 0.'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "'[0] Real16: 0.332031, Real32Trunc: 0.724365, Real32Quant: 0.' where the other run has '[0] Real16: 0.894043, Real32Trunc: 0.378174, Real32Quant: 0.'",
+    "runs": 3
+   }
   ]
  }
 }
