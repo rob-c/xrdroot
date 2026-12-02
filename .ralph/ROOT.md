@@ -8728,3 +8728,51 @@ loose ordinary-function preference). Gates: all green, coverage `TOTAL 138642 31
 every file this round touched at 100% and every miss in the trunk's inherited red; +30
 unit tests; the R199 discovery page committed with its fix note and a new page for the
 specialisation-keying finding.
+
+## Round 201 (2026-12-03): W0-271's numbers arms - map and complex branches, both shapes
+
+The round priced `W0-271`'s numbers half and landed it: a branch of a `std::map` of
+numbers or a sequence of `std::complex`, in both shapes ROOT writes. The oracle was
+measured first, with a `rootcling`-built probe dictionary: split (splitlevel 99) is a
+`TBranchElement` of `fType` 4 counting the items plus one of `fType` 41 per member
+(`first[m_]`/`second[m_]`, or `_real`/`_imag`); unsplit (level 0) is one leaf typed
+the container's own class. The member-wise head carries the checksum of the class the
+items are of - `[bytecount|0x400a][i16 0][u32 checksum][u32 count]` - and the kit's
+`wclasses.checksum` reproduces the oracle's pair/complex checksums from the members
+exactly (`pair<Long64_t,double>` the one exception, an un-reproduced libc++ rule,
+written self-consistently and pinned honestly as such).
+
+The writer: `cxx` gains a `Complex` node, `interp` answers complex sequences and traces
+the 16-byte head, `addresses` gains a `Map` address, `objects` a `Members` kind for
+split collections, `wbranch`'s `Pairs` describes the element class in the file and
+`wcolumns`' `PairsColumn` writes the checksum head; `reader` zips a split's rows back
+into the declared container so `TTreeReaderValue<map>` answers `IsSame`. Verified
+asymmetrically against the oracle: it reads the kit's split map branch and its
+`vector<pair>` branch perfectly; its own `TTreeReaderValue<map>` bus-errors on the
+kit's *unsplit* branch with every structural field byte-identical to its own file
+(W0-309, a verification gap, not a feature one).
+
+The whole gate caught what the focused runs missed twice: a raw `'l'` array code
+crashing the streamer-type lookup (105 errors through the fixture-reset cascade, fixed
+by the platform normalisation the tree's own tables use), and a class-with-members
+mapping misread as a split container's rows (told apart now by the members their keys
+name). The full-suite coverage named seventeen cold arms; the read-back route they
+opened was itself a defect - `SetBranchAddress(&map)` read `size=0` because a container
+branch bound as an object branch - so a branch of a standard container now reads into
+the container's own address, `TLorentzVector` still an object.
+
+Measured: cpp11Containers 3 PASS / 2 FAIL / 2 UNSUPPORTED, the stops moved
+`execUnorderedMap.C:76` -> `:78` and `execForwardList.C:87` -> `:91`, both now at the
+container of histograms (the class-valued arm, W0-271's remainder); io whole 770 rows,
+0 PASS lost (two load-TIMEOUTs disproven alone); tree+hist guards 318 rows, 0 moved.
+Eleven commits: the writer, the fixture and its tests (a new `map-branches-6.40.root`
+written by the oracle through a `rootcling` dictionary), lint, the CCN splits, the
+checksum gotcha page, the `'l'` fix, the reader's rows-vs-members fix, the container-
+address fix with its coverage arms, the undeclared-reader-name fix, and the docs page
+for the numpy-identity flip. The canonical two-command gate answers at the tip: part 1
+42 failed / 16118 passed (the inherited roofit/roostats trunk red and the painters/glviewer
+load flakes, each of which passes alone), part 2 `TOTAL 138859 34 34332 13` at 99.97%
+with every file this round touched complete but for the three statements of the two
+typedef-kind arms the coverage tracer's numpy reload cannot reach
+(`addresses.py:181`, `objects.py:230-232` — the gotcha page records why they stay),
+ruff, mypy, maintainability, components and mkdocs all exit 0.
