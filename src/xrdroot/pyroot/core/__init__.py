@@ -40,6 +40,7 @@ FAMILIES = (
     "strings",
     "kahan",
     "principal",
+    "ndhists",
     "sparse",
     "regexp",
     "urls",

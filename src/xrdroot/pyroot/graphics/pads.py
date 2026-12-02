@@ -302,6 +302,13 @@ class TPad(Drawn):
         if modified:
             self.Modified()
 
+    def Write(self, name: Any = None, option: int = 0, bufsize: int = 0) -> int:
+        """``Write``: this pad - a canvas with its window - into the current directory, under
+        ``name`` or its own, as :mod:`.padfile` records it."""
+        from ..core.directories import current_directory
+
+        return int(current_directory().WriteTObject(self, name, option))
+
     def GetListOfPrimitives(self) -> Any:
         """The pad's primitives as a ``TList``: what it draws, then what painting it made."""
         from ..core.collections import TList

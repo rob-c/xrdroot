@@ -23,6 +23,7 @@ from .function.function import dress as function
 from .graph import GRAPHS, Graph
 from .hist import HISTOGRAMS, Histogram
 from .image import IMAGES, Image
+from .ndhist import DENSE, DenseHistogram
 from .plugins import keys, lookup, lookup_loaded, require
 from .profile import PROFILES, Profile
 from .sparse import SPARSE, SparseHistogram
@@ -39,6 +40,7 @@ _CLASSES: dict[str, Callable[[str, dict[str, Any]], Any]] = {
     **dict.fromkeys(GRAPHS, Graph),
     **dict.fromkeys(EFFICIENCIES, Efficiency),
     **dict.fromkeys(SPARSE, SparseHistogram),
+    **dict.fromkeys(DENSE, DenseHistogram),
     **dict.fromkeys(ENTRY_LISTS, EntryList),
     **dict.fromkeys(FUNCTIONS, function),
     **COLLECTIONS,

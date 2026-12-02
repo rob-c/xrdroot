@@ -55,7 +55,9 @@ def test_a_para_draw_is_an_axis_a_variable_across_the_frame_and_a_line_an_entry(
         ([var.GetX() for var in made.GetVarList()], pytest.approx([0.2, 0.4, 0.6, 0.8])),
         (list(first.GetX()), pytest.approx([0.2, 0.4, 0.6, 0.8])),
         (list(first.GetY()), pytest.approx([0.1, 0.9, 0.1, 0.5])),  # d is constant: midway
-        (ROOT.gPad.GetListOfPrimitives().At(1).ClassName(), "TPaveText"),
+        # ROOT 6.40's pad holds a frame first, then the coordinates, then the title's pave
+        ([obj.ClassName() for obj in ROOT.gPad.GetListOfPrimitives()],
+         ["TFrame", "TParallelCoord", "TPaveText"]),
     )
 
 

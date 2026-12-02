@@ -192,3 +192,12 @@ def test_nothing_warns_when_a_canvas_is_only_read(tmp_path):
         warnings.simplefilter("error")
         with open_root(f"{DATA}/tcanvas.root") as f:
             f["c1"]
+
+
+def test_a_list_of_colours_with_a_hole_for_each_number_unused_is_a_colour_table():
+    """ROOT's ``ListOfColors`` keeps a colour at its number, and nothing at a number no
+    colour has: the holes leave it a colour table all the same - and a list of nothing is
+    none."""
+    colour = Primitive("TColor", {"fNumber": 2})
+    pad = Pad("TPad", {"fName": "p", "fPrimitives": Listed([[None, colour], [None]], ["", ""])})
+    assert (len(pad.colors), pad.primitives) == (1, [([None], "")])

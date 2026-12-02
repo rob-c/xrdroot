@@ -7,7 +7,9 @@
     1
 
 The names in each directory, the class of each, and then what each holds:
-a histogram's edges, contents, errors and entries, a graph's points and
+a histogram's edges, contents, errors and entries - of a histogram of many
+axes, the bins it holds by their coordinates - a canvas's pads and what each
+draws, by class, name and option and as data where it is data, a graph's points and
 bars, a tree's entries column by column, a function's parameters, a
 workspace's model and data, and the members of anything else. Numbers are
 the same within ``--atol`` and ``--rtol`` - exactly, unless told otherwise -
@@ -27,12 +29,14 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ..canvas.model import Canvas, Pad
 from ..efficiency import Efficiency
 from ..errors import ROOTError
 from ..file import Directory, open_root
 from ..function import Function
 from ..graph import Graph
-from ..hist import Histogram
+from ..hist import Axis, Histogram
+from ..ndhist import NDHistogram
 from ..roofit.io.compare import workspace as workspace_values
 from ..roofit.workspace import RooWorkspace
 from ..tree import Jagged
@@ -198,6 +202,70 @@ def _histograms(one: Histogram, two: Histogram, path: str, tolerance: Tolerance)
     yield from _numbers(one.entries, two.entries, path, tolerance, "entries")
 
 
+def _many_axes(one: NDHistogram, two: NDHistogram, path: str, tolerance: Tolerance) -> Found:
+    """A histogram of many axes: its axes, then its bins by their coordinates - their
+    contents, errors and the entries.
+
+    A sparse histogram numbers its bins in the order they were first filled, which is how
+    it was filled rather than what it holds, so the bins are compared in the order of
+    their coordinates.
+    """
+    if one.shape != two.shape:
+        yield f"{path}: {one.shape} bins and {two.shape} bins"
+        return
+    for axis, (mine, theirs) in enumerate(zip(one.rows, two.rows, strict=True)):
+        yield from _numbers(
+            Axis(mine).edges(), Axis(theirs).edges(), path, tolerance, f"edges of axis {axis}"
+        )
+    first, second = _ordered(one), _ordered(two)
+    yield from _numbers(first[0], second[0], path, tolerance, "filled bins")
+    yield from _numbers(first[1], second[1], path, tolerance, "contents")
+    yield from _numbers(first[2], second[2], path, tolerance, "errors")
+    yield from _numbers(one.entries, two.entries, path, tolerance, "entries")
+
+
+def _ordered(hist: NDHistogram) -> tuple[Any, Any, Any]:
+    """A histogram's bins in the order of their coordinates: those, contents and errors."""
+    coordinates, values, squares = hist.filled()
+    order = np.lexsort(coordinates.T[::-1]) if len(coordinates) else np.zeros(0, np.int64)
+    errors = values if squares is None else squares
+    return coordinates[order], values[order], errors[order]
+
+
+def _pads(one: Pad, two: Pad, path: str, tolerance: Tolerance) -> Found:
+    """A canvas or a pad: its size in pixels, then what it draws, in order.
+
+    Each thing drawn is the same class, of the same name, drawn with the same option; a
+    pad is then compared the same way, and a histogram, graph or function as it is
+    anywhere else. The rest - a frame, a pave, a line - is where it is drawn and how it
+    looks, which is what comparing the pictures is for. The colour tables ROOT saves with
+    a canvas are the session's colours, not what it draws, and are left out.
+    """
+    if isinstance(one, Canvas) and isinstance(two, Canvas):
+        if (one.width, one.height) != (two.width, two.height):
+            yield f"{path}: {one.width}x{one.height} pixels and {two.width}x{two.height}"
+    mine, theirs = one.primitives, two.primitives
+    if len(mine) != len(theirs):
+        yield f"{path}: {len(mine)} things drawn and {len(theirs)}"
+        return
+    for at, ((first, option), (second, other)) in enumerate(zip(mine, theirs, strict=True)):
+        where = f"{path}[{at}]"
+        if _drawn_as(first, option) != _drawn_as(second, other):
+            yield f"{where}: {_drawn_as(first, option)} and {_drawn_as(second, other)}"
+        elif isinstance(first, (Pad, *DRAWN_DATA)):
+            yield from _values(first, second, where, tolerance)
+
+
+def _drawn_as(obj: Any, option: str) -> tuple[str, str, str]:
+    """What a pad draws is: its class, its name, and the option it is drawn with."""
+    name = getattr(obj, "name", "")
+    return str(getattr(obj, "classname", type(obj).__name__)), str(name or ""), option
+
+
+#: What a pad draws that is compared as data, wherever it is drawn.
+DRAWN_DATA = (Histogram, NDHistogram, Graph, Efficiency, Function)
+
+
 def _graphs(one: Graph, two: Graph, path: str, tolerance: Tolerance) -> Found:
     """A graph's points, then its bars."""
     if len(one) != len(two):
@@ -307,6 +375,8 @@ COMPARISONS: list[tuple[Callable[[Any], bool], Callable[[Any, Any, str, Toleranc
     (_kind(RooWorkspace), _workspaces),
     (_is_table, _tables),
     (_kind(Histogram), _histograms),
+    (_kind(NDHistogram), _many_axes),
+    (_kind(Pad), _pads),
     (_kind(Graph), _graphs),
     (_kind(Efficiency), _efficiencies),
     (_kind(Function), _functions),

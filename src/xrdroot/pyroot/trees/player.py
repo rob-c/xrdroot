@@ -181,7 +181,8 @@ class _Player(_Friends):
         if picture == "para":
             from ..graphics.parallel import drawn_from
 
-            drawn_from(self, split_names(text.split(">>")[0]), values, selection)
+            entries = self._evaluated("Entry$", selection, count, first)[0]
+            drawn_from(self, split_names(text.split(">>")[0]), values, selection, entries)
         elif picture == "gl5d":
             from ..graphics.gl5d import TGL5DDataSet
 

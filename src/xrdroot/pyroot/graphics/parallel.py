@@ -399,6 +399,15 @@ class TParallelCoord(TNamed, TAttLine):
         self._dots = 0
         #: ``TFrame``'s corners: where the axes stand, in the pad's fractions.
         self.frame = (0.1, 0.1, 0.9, 0.9)
+        #: The tree's entries drawn, in order - its own first ``nentries`` unless a draw
+        #: with a selection says which: what ROOT's ``TEntryList`` of them holds.
+        self.drawn_entries: Any = None
+
+    def entries(self) -> np.ndarray[Any, Any]:
+        """The numbers of the tree's entries each line is, in the order they are drawn."""
+        if self.drawn_entries is None:
+            return np.arange(self._nentries, dtype=np.int64)
+        return np.asarray(self.drawn_entries, dtype=np.int64)
 
     def GetTree(self) -> Any:
         return self._tree
@@ -530,9 +539,11 @@ class TParallelCoord(TNamed, TAttLine):
         _refuse_unless(not lt, "logarithmic axes")
 
     def Draw(self, option: str = "") -> None:
-        """``Draw``: the pad cleared, set to its own fractions, and this drawn in it with its
-        title in a pave at the top left."""
+        """``Draw``: the pad cleared and set to its own fractions, an empty frame drawn in it
+        the colour of the pad, then this, and its title in a pave at the top left - drawn
+        with the pave's own option, as ``TPave::Draw`` draws one."""
         from .canvas import default_canvas
+        from .decorations import TFrame
         from .paves import TPaveText
 
         if "candle" in str(option).lower():
@@ -540,10 +551,14 @@ class TParallelCoord(TNamed, TAttLine):
         pad = current() or default_canvas()
         pad.Clear()
         pad.Range(0.0, 0.0, 1.0, 1.0)
+        frame = TFrame(*self.frame)
+        frame.members.update(fBorderSize=0, fBorderMode=0, fFillStyle=0,
+                             fLineColor=pad.members["fFillColor"])  # fmt: skip
+        pad.add(frame, "")
         pad.add(self, str(option))
         title = TPaveText(0.05, 0.95, 0.35, 1.0)
         title.AddText(self.GetTitle())
-        pad.add(title, "")
+        pad.add(title, title.GetOption())
         self._place()
 
     def spacing(self) -> float:
@@ -600,10 +615,14 @@ class TParallelCoord(TNamed, TAttLine):
         return _attribute(held, "fLineColor"), _attribute(held, "fLineWidth"), dashes
 
 
-def drawn_from(tree: Any, parts: list[str], values: list[Any], selection: str) -> Any:
+def drawn_from(
+    tree: Any, parts: list[str], values: list[Any], selection: str, entries: Any = None
+) -> Any:  # fmt: skip
     """``TParallelCoord::BuildParallelCoord``: an axis for each expression a tree's draw
-    evaluated, titled by them and the selection, and drawn."""
+    evaluated, titled by them and the selection, and drawn - ``entries`` the numbers of the
+    tree's entries the selection kept."""
     made = TParallelCoord(tree, len(values[0]) if values else 0)
+    made.drawn_entries = entries
     for part, column in zip(parts, values, strict=True):
         made.AddVariable(np.asarray(column, dtype=np.float64), part)
     made.SetTitle(":".join(parts) + (f"{{{selection}}}" if selection else ""))

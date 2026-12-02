@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import fresh_session, gaussian, graph  # noqa: F401
 from xrdroot.canvas import Canvas, Pad
@@ -250,11 +251,9 @@ def test_ls_lists_what_a_pad_holds(capsys):
     assert repr(ROOT.TPad("p", "p")) == "<TPad 'p' of 0 primitives>"
 
 
-def test_canvases_are_saved_all_at_once_to_pictures_a_book_or_not_to_a_root_file(
-    tmp_path, monkeypatch
+def test_canvases_are_saved_all_at_once_to_pictures_a_book_or_a_root_file(
+    tmp_path, monkeypatch, capsys
 ):
-    from xrdroot.errors import UnsupportedFeatureError
-
     monkeypatch.chdir(tmp_path)
     assert not ROOT.TCanvas.SaveAll()  # no canvas yet
     first, second = ROOT.TCanvas("first", "", 200, 150), ROOT.TCanvas("second", "", 200, 150)
@@ -264,8 +263,12 @@ def test_canvases_are_saved_all_at_once_to_pictures_a_book_or_not_to_a_root_file
     made = sorted(path.name for path in tmp_path.iterdir())
     assert made == ["allcanvases.pdf", "one.pdf", "plain0.svg", "plain1.svg", "shot00.png",
                     "shot01.png"]  # fmt: skip
-    with pytest.raises(UnsupportedFeatureError, match="SaveAll to the ROOT file"):
-        ROOT.TCanvas.SaveAll([first], "all.root")
+    capsys.readouterr()
+    assert ROOT.TCanvas.SaveAll([first, second], "all.root")
+    told = "Info in <TCanvas::SaveAll>: ROOT file all.root has been created\n"
+    assert capsys.readouterr().err == told
+    with xrdroot.open_root("all.root") as file:
+        assert [key.classname for key in file.all_keys()] == ["TCanvas", "TCanvas"]
 
 
 def test_add_puts_an_object_in_that_pad_without_clearing_it_or_making_it_current(capsys):

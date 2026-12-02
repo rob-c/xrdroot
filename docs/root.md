@@ -231,6 +231,26 @@ Coordinates count from zero the way a `Histogram` does, so `-1` is an
 underflow and `len(axis)` an overflow. `to_dense(flow=True)` keeps the flow
 bins, and a grid of more than ten million cells is refused.
 
+`ROOT.THnSparseD` - and `C`, `S`, `I`, `L` and `F` - is ROOT's class over
+that engine, and `ROOT.THnD` and its kin the dense `THn`, every cell kept.
+Both fill, number and round their bins as ROOT 6.40 does: a sparse
+histogram's bins in the order they were first filled, each content cast to
+its array's type, the sums along each axis fused as ROOT's compiler fuses
+them. A projection onto one, two or three axes is the `TH1D`, `TH2D` or
+`TH3D` ROOT makes - its name, title, binning, entries and errors - and
+`Write` puts either in a file as ROOT writes it.
+
+```python
+hs = ROOT.THnSparseD("hs", "title;x;y;z", 3, bins, xmin, xmax)
+hs.Fill(x)  # or hs.Fill(x0, x1, x2[, w])
+coord = array("int", 3)
+hs.GetBinContent(i, coord)  # bin i's content, its coordinates into coord
+hs.GetAxis(1).SetRange(2, 4)  # what a projection and an integral keep
+h3 = hs.Projection(0, 1, 2)  # a TH3D; Projection(y, x) is a TH2D, y first
+hn = hs.ProjectionND(2, dims)  # a THnSparseD of two of the axes
+THnIter(hs, True).Next(coord)  # the bins in range, one at a time
+```
+
 A `TH2Poly` and a `TKDTreeBinning` are there too, for bins that are not a
 grid: a poly's bins are the polygons a program adds, and a k-d binning is
 the leaves of a tree over a data set, each leaf a box and the count of the
@@ -1398,7 +1418,7 @@ decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 
 | What | ROOT's names here |
 | --- | --- |
-| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
+| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
 | styles | `TStyle`, `gStyle`: a `Set` and `Get` for every field of ROOT's - `SetOptStat` (digits or `"nemruoisk"`), `SetOptFit`, `SetOptTitle`, `SetStatX`..., `SetTitleX`..., `SetTitleFontSize`, `SetLabelSize(size, "xyz")` and every per-axis field, `SetPadTickX`, `SetPalette(number or kBird, kRainBow...)` or colours of one's own; `set_style("Plain")` for `gROOT->SetStyle` - `Modern`, `Plain`, `Classic`, `Default`, `Bold`, `Video`, `Pub`, `ATLAS`, `BELLE2` |
 | colours | `TColor(index, r, g, b)`, `TColor.GetColor(r, g, b)` or `("#rrggbb")` (an existing colour when there is one), `GetFreeColorIndex` (1179 at the start, as in ROOT), `CreateGradientColorTable`, `GetColorBright`/`Dark`/`Transparent`; the palettes `kDeepSea` to `kCividis` by name |
 | text | `TText`, `TLatex`, `TMathText`: `DrawText`, `DrawLatex`, `DrawLatexNDC`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
