@@ -235,6 +235,7 @@ def _described_object(branch: Any, stats: Any) -> tuple[Any, LiveObject] | None:
         tot_bytes=live.tot_bytes,
         zip_bytes=live.zip_bytes,
         baskets=live.flushed,
+        basket_size=live.basket_size,
         streamed=0,
     )
     return made, LiveObject(branch.name, branch.leaves[0].title, *live)
@@ -258,6 +259,7 @@ def _described_element(branch: Any, stats: Any) -> tuple[Any, LiveElement] | Non
         tot_bytes=live.tot_bytes,
         zip_bytes=live.zip_bytes,
         baskets=live.flushed,
+        basket_size=live.basket_size,
         streamed=0,
     )
     return made, LiveElement(

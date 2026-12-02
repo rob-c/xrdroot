@@ -223,7 +223,8 @@ class Store:
         #: Where each cluster ``FlushBaskets`` closed ends: one past its last entry.
         self.clusters: list[int] = []
         #: ``TTree::SetAutoFlush``: how many entries make a cluster, so the tree's baskets
-        #: close where one ends; 0 or less leaves it to their size.
+        #: close where one ends; a negative count is ROOT's compressed-byte target for
+        #: its first autoflush, which the writer emulates; zero leaves it to their size.
         self.auto_flush = 0
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends.
         self.only_at_cluster = False
@@ -359,6 +360,9 @@ class Store:
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
+        if self.auto_flush < 0:
+            # ROOT's compressed-byte target, at which its first autoflush fires.
+            tree.autoflush = self.auto_flush
         for slot in self.slots.values():
             codes = self.compressions.get(slot.branch)
             if codes is not None and slot.kind != OBJECT:

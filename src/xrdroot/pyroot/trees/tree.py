@@ -467,13 +467,14 @@ class TTree(_Player):
     def SetAutoFlush(self, autof: int = -30_000_000) -> None:
         """``SetAutoFlush``: how many entries make a cluster, so the tree flushes where one ends.
 
-        A positive number is that many entries per cluster; zero or less is ROOT's own choice,
-        which here means the baskets' size alone decides when one goes out.
+        A positive number is that many entries per cluster; a negative one is
+        ROOT's own target in compressed bytes, at which its first autoflush
+        fires and the branches' baskets are sized again; zero leaves it to the
+        baskets' size alone.
         """
-        given = int(autof)
         store = self._store_if_writable("SetAutoFlush")
         if store is not None:
-            store.auto_flush = max(given, 0)
+            store.auto_flush = int(autof)
 
     def SetBit(self, bit: int, value: bool = True) -> None:
         """``SetBit``: ``kOnlyFlushAtCluster`` also tells the writer how to lay its baskets."""

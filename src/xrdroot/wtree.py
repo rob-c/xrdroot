@@ -32,7 +32,7 @@ from __future__ import annotations
 import array
 import heapq
 import struct
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
@@ -75,6 +75,8 @@ OWNER_BIT = 1 << 14
 MAX_ENTRIES = 1_000_000_000_000
 AUTO_SAVE = -300_000_000
 AUTO_FLUSH = -30_000_000
+#: The most ROOT's basket sizing gives one branch, before the tree's memory is shared out.
+BASKET_CEILING = 256_000
 ESTIMATE = 1_000_000
 SCAN_FIELD = 25
 OFFSET_LEN = 1000
@@ -495,6 +497,16 @@ class _Column:
         """What a basket carries after its entries: nothing, for a fixed column."""
         return b""
 
+    @property
+    def entries(self) -> int:
+        """The entries this column has taken: those sent to a basket, and the open ones."""
+        return self.starts[-1] + self.pending
+
+    @property
+    def leaf_count(self) -> int:
+        """How many of the tree's leaves ROOT's list holds for this column."""
+        return 1
+
     def pack(self, value: Any) -> bytes:
         """One entry's bytes, or a ``ValueError`` saying what was wrong with it."""
         if self.typecode == "B" and isinstance(value, (bytes, bytearray, memoryview)):
@@ -595,6 +607,10 @@ class _Record(_Column):
     def __init__(self, name: str, typecode: str, leaves: tuple[str, ...], basket_size: int) -> None:
         super().__init__(name, typecode, len(leaves), basket_size)
         self.leaves = leaves
+
+    @property
+    def leaf_count(self) -> int:
+        return len(self.leaves)
 
     @property
     def title(self) -> str:
@@ -1111,6 +1127,13 @@ class WritableTree:
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: ``fAutoFlush`` as the fill session holds it: negative is the compressed bytes
+        #: at which ROOT's first autoflush fires - the branches' baskets are sized again
+        #: where it does, and the tree counts entries from there on.  A positive count
+        #: is the store's clusters, which the store ends itself.
+        self.autoflush = AUTO_FLUSH
+        #: ``fAutoSave``, which the first autoflush sets beside ``fAutoFlush``.
+        self._autosave = AUTO_SAVE
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1277,9 +1300,13 @@ class WritableTree:
             code = np.dtype(counter.typecode)
             _require_fits(counter, lengths, code)
             packed[counter.name] = (bytes(lengths.astype(code.newbyteorder(">")).tobytes()), None)
-        feeds = [self._feed(column, packed[self._keys[id(column)]]) for column in self._branches]
-        _interleaved(feeds)
-        self._entries += entries
+        halves = self._halved_at(packed, entries)
+        if halves is None:
+            self._poured(packed, entries)
+            return
+        before, after, at = halves
+        self._poured(before, at)  # the check at the end fires the first autoflush here
+        self._poured(after, entries - at)
 
     def _lengths(self, counter: _Counter, packed: dict[str, Packed]) -> np.ndarray[Any, Any]:
         """What a counter says for each entry: the one length every column it counts has."""
@@ -1436,6 +1463,152 @@ class WritableTree:
         if self._entries > (self._clusters[-1] if self._clusters else 0):
             self._clusters.append(self._entries)
 
+    def _poured(self, packed: dict[str, Packed], count: int) -> None:
+        """Feed one batch of entries to every column, in the order ROOT's baskets go
+        out, then make ROOT's check at the end of every ``Fill``: whether the tree's
+        written baskets have reached its first autoflush."""
+        feeds = [self._feed(column, packed[self._keys[id(column)]]) for column in self._branches]
+        _interleaved(feeds)
+        self._entries += count
+        self._maybe_autoflushed()
+
+    def _maybe_autoflushed(self) -> None:
+        """Whether the tree's written baskets have passed its autoflush target with
+        the first autoflush still to fire - which grows the branches' baskets here
+        (TTree::Fill's own check, at the end of every entry)."""
+        if self.only_at_cluster or self.autoflush >= 0:
+            return
+        if sum(column.zip_bytes for column in self._branches) <= -self.autoflush:
+            return
+        self._autoflushed()
+
+    def _autoflushed(self) -> None:
+        """ROOT's first autoflush: every basket still open goes out, each branch's
+        baskets take the share of the tree the branch fills, and the tree counts
+        entries rather than bytes from here (TTree::Fill, OptimizeBaskets)."""
+        self._flush_all()
+        for column, size in zip(self._branches, _sized_for(self._branches), strict=True):
+            column.basket_size = size
+        self.autoflush = self._autosave = self._entries
+
+    def _halved_at(
+        self, packed: dict[str, Packed], entries: int
+    ) -> tuple[dict[str, Packed], dict[str, Packed], int] | None:
+        """The batch cut at the entry whose baskets carry the tree past its autoflush
+        target, or None when none of this batch's baskets does.
+
+        Baskets go out while the columns are fed, so a batch fed whole would carry
+        columns far past the crossing before the tree could flush there.  The entry
+        that crosses is found first, without writing anything, and the batch is
+        poured to it and then onwards - so every column's open basket closes at the
+        crossing, as ROOT's entry-at-a-time fill has it.
+        """
+        if self.only_at_cluster or self.autoflush >= 0 or entries < 2:
+            return None
+        plans = [
+            self._planned(column, packed[self._keys[id(column)]]) for column in self._branches
+        ]
+        written = sum(column.zip_bytes for column in self._branches)
+        crossed = _crossed_at(plans, written, -self.autoflush)
+        return None if crossed is None else self._carved(packed, crossed)
+
+    def _carved(
+        self, packed: dict[str, Packed], at: int
+    ) -> tuple[dict[str, Packed], dict[str, Packed], int]:
+        """Every column's packed entries cut at ``at`` of them: those, then the rest."""
+        before: dict[str, Packed] = {}
+        after: dict[str, Packed] = {}
+        for column in self._branches:
+            name = self._keys[id(column)]
+            before[name], after[name] = _halved(packed[name], at, column.size)
+        return before, after, at
+
+    def _planned(self, column: _Column, pair: Packed) -> list[tuple[int, int]]:
+        """One column's baskets as this batch would send them: the entry each closes
+        at, and the bytes it would take on file - found without writing, so the tree
+        can tell where its first autoflush fires before it feeds.
+
+        The rule is the one :meth:`_feed_fixed` and :meth:`_feed_rows` pour by,
+        walked a basket at a time; the bytes are what :meth:`_flush` would put out,
+        squeezed as it would squeeze them.
+        """
+        raw, sizes = pair
+        if not raw:
+            return []
+        if sizes is None:
+            return self._planned_fixed(column, raw)
+        return self._planned_rows(column, raw, sizes)
+
+    def _planned_fixed(self, column: _Column, raw: bytes) -> list[tuple[int, int]]:
+        """A fixed column's baskets: every basket holds the same number of entries,
+        the first also the ones a basket before this batch left open."""
+        keylen = self._basket_keylen(column)
+        room = column.basket_size - keylen - column.size
+        per = max(1, -(-room // column.size))
+        whole = len(raw) // column.size
+        held = bytes(column.buffer)
+        out: list[tuple[int, int]] = []
+        at, made = per - column.pending, 0
+        while at <= whole:
+            basket = raw[made * column.size : at * column.size]
+            body = held + basket if not made else basket
+            out.append((at, self._basket_cost(column, keylen, body)))
+            made = at
+            at += per
+        return out
+
+    def _planned_rows(
+        self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any]
+    ) -> list[tuple[int, int]]:
+        """A counted column's baskets: each closes at the first entry whose fill
+        reaches the basket's size, as :meth:`_feed_rows` has it."""
+        keylen = self._basket_keylen(column)
+        ends = np.cumsum(sizes)
+        whole = len(sizes)
+        held = len(column.buffer)
+        out: list[tuple[int, int]] = []
+        done, count, base = 0, column.pending, 0
+        while done < whole:
+            counts = count + np.arange(1, whole - done + 1)
+            weights = keylen + held + (ends[done:] - base) + 2 * 4 * counts + sizes[done:]
+            over = np.flatnonzero(weights >= column.basket_size)
+            if not len(over):
+                break  # the rest stays in the open basket, for the next batch or the final flush
+            stop = done + int(over[0]) + 1
+            body = self._basket_body(column, raw, sizes, ends, keylen, held, base, done, stop)
+            out.append((stop, self._basket_cost(column, keylen, body)))
+            done, count, held, base = stop, 0, 0, int(ends[stop - 1])
+        return out
+
+    def _basket_body(
+        self,
+        column: _Column,
+        raw: bytes,
+        sizes: np.ndarray[Any, Any],
+        ends: np.ndarray[Any, Any],
+        keylen: int,
+        held: int,
+        base: int,
+        done: int,
+        stop: int,
+    ) -> bytes:
+        """What one basket of a counted column holds: its entries, then the table of
+        where each of them begins, exactly as :meth:`_flush` writes them."""
+        first = bytes(column.buffer) if held else b""
+        body = first + raw[base : int(ends[stop - 1])]
+        places = (ends[done:stop] - sizes[done:stop] - base).astype(np.int64) + keylen
+        if first:
+            places = places + len(first)
+        table = struct.pack(">i", len(places) + 1) + bytes(
+            np.append(places, 0).astype(">i4").tobytes()
+        )
+        return body + table
+
+    def _basket_cost(self, column: _Column, keylen: int, body: bytes) -> int:
+        """What one basket would take on file: its key, and its entries squeezed as
+        its column squeezes them."""
+        return keylen + len(self._file._file._squeeze(body, column.compress))
+
     def _adopt(self, column: _Column, place: tuple[int, int], entries: int, size: int) -> None:
         """Take in a basket that is already on file, as a basket of ``column``.
 
@@ -1519,8 +1692,8 @@ class WritableTree:
         buf.i64(MAX_ENTRIES)
         buf.i64(MAX_ENTRIES)  # fMaxEntryLoop
         buf.i64(0)  # fMaxVirtualSize
-        buf.i64(AUTO_SAVE)
-        buf.i64(AUTO_FLUSH)
+        buf.i64(self._autosave)
+        buf.i64(self.autoflush)
         buf.i64(ESTIMATE)
         _cluster_arrays(buf, ranges, [end - start for start, end in _pairs(self._clusters)])
         if isinstance(buf, Measuring):
@@ -1580,6 +1753,83 @@ class WritableTree:
             buf, column, self._entries, codes, count, titles_type=self.classname == "TTree"
         )
         return [origin + place + MAP_OFFSET for place in places[column.name]]
+
+
+def _crossed_at(
+    plans: Sequence[list[tuple[int, int]]], written: int, target: int
+) -> int | None:
+    """The entry whose basket carries the tree past its autoflush target.
+
+    The plans' baskets are walked in the order ROOT's would go out - the entry
+    each closes at, and the branches in order within an entry - and the bytes
+    each would take are added up: the first basket that carries the total past
+    the target is the one whose entry the tree flushes at.
+    """
+    events = sorted(
+        (entry, order, cost) for order, plan in enumerate(plans) for entry, cost in plan
+    )
+    for entry, _order, cost in events:
+        written += cost
+        if written > target:
+            return entry
+    return None
+
+
+def _sized_for(branches: Sequence[Any]) -> list[int]:
+    """Each branch's basket size at ROOT's first autoflush (TTree::OptimizeBaskets).
+
+    A branch's baskets take its share of the tree so far, times how much memory
+    the tree allows beside what its branches would take at that share; a branch
+    whose entries a table finds gets a cluster of theirs beside the data.  Every
+    size rounds up to 512 bytes and stays above one entry and the smallest
+    basket ROOT allows.  Only this first autoflush sizes the baskets: the later
+    ones, every ``fAutoFlush`` entries, flush without resizing.
+    """
+    leaves = sum(column.leaf_count for column in branches)
+    written = sum(column.tot_bytes for column in branches)
+    if not leaves or not written:
+        return [column.basket_size for column in branches]
+    share = written / leaves
+    factor = min(written / _memoried(branches, share), 100.0)
+    return [_grown(column, share, factor) for column in branches]
+
+
+def _memoried(branches: Sequence[Any], share: float) -> float:
+    """The memory the branches' baskets would take at their share of the tree:
+    OptimizeBaskets' first pass, which its second pass scales by."""
+    whole = sum(
+        min(column.basket_size * column.tot_bytes / share, BASKET_CEILING)
+        for column in branches
+    )
+    return float(whole)
+
+
+def _grown(column: Any, share: float, factor: float) -> int:
+    """One branch's basket size at the first autoflush, by OptimizeBaskets' second
+    pass: its share of the tree within the memory the tree allows, a cluster of
+    entry offsets beside them, and the floors and ceiling ROOT keeps a basket between."""
+    ceiling = int(BASKET_CEILING * factor)
+    size = int(min(column.basket_size * column.tot_bytes / share * factor, ceiling))
+    if column.entry_offset_len:
+        size += column.entries * 8
+    size = size - size % 512 + 512
+    if column.entries:
+        size = max(size, 1 + int(column.tot_bytes / column.entries))
+    size = max(size, int(512 * factor), 8)
+    if size > 10_000_000:
+        size = ceiling
+    return size
+
+
+def _halved(pair: Packed, at: int, size: int) -> tuple[Packed, Packed]:
+    """One column's packed entries cut at ``at`` of them: the first ``at``, then the rest."""
+    raw, sizes = pair
+    if sizes is None:
+        return (raw[: at * size], None), (raw[at * size :], None)
+    if at >= len(sizes):
+        return pair, (b"", sizes[:0])
+    cut = int(np.cumsum(sizes)[at - 1]) if at else 0
+    return (raw[:cut], sizes[:at]), (raw[cut:], sizes[at:])
 
 
 def _interleaved(feeds: list[Iterator[int]]) -> None:
