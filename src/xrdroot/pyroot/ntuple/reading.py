@@ -21,9 +21,9 @@ from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
 from .details import print_details
-from .fields import FieldType, RFieldPtr, field_type
+from .fields import FieldType, RFieldPtr, data_key, field_type
 from .metrics import ReaderMetrics, RNTupleMetrics
-from .model import REntry, RField, RNTupleModel, _put_members
+from .model import REntry, RField, RNTupleModel, _fill, _put_members
 from .printing import info_text, json_text
 
 __all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
@@ -213,10 +213,15 @@ def _model_of(ntuple: Any) -> RNTupleModel:
     """
     model = RNTupleModel()
     for name, kind in _readable(ntuple).items():
-        if kind.record and isinstance(kind.holder(), dict):
+        if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
             continue
         model.AddField(RField(name, kind))
     return model
+
+
+def _undeclared(kind: FieldType) -> bool:
+    """Whether a record's class is one nothing here declared, so that no object holds it."""
+    return kind.record and isinstance(kind.holder(), dict)
 
 
 def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
@@ -225,8 +230,11 @@ def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
     if isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
     elif kind is not None and kind.members is not None:
-        members = {name: member.value(value[name]) for name, member in kind.members}
+        members = {name: member.value(value[data_key(name, member)])
+                   for name, member in kind.members}  # fmt: skip
         _put_members(held, kind, members)
+    elif kind is not None and kind.item is not None and kind.item.record:
+        _fill(held, RField("", kind), value)
     else:
         held.assign(value)
 

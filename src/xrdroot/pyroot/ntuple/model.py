@@ -9,6 +9,7 @@ default entry: whoever fills with it makes entries of their own.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
@@ -18,9 +19,13 @@ from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import LowPrecisionSpec
 from ..core.objects import typed
 from ..stl import std
-from .fields import FieldType, RFieldPtr, field_type
+from .fields import FieldType, RFieldPtr, field_type, inherited, is_base
 
-__all__ = ["RField", "RFieldBase", "RResult", "REntry", "RNTupleModel"]
+__all__ = ["RField", "RFieldBase", "RResult", "REntry", "RRawPtrWriteEntry", "RFieldToken",
+           "RNTupleModel"]
+
+#: The schemas models are made with, one number each: a model and its clones share one.
+_SCHEMAS = itertools.count(1)
 
 
 class RResult:
@@ -229,18 +234,70 @@ def _quantized_arguments(given: tuple[Any, ...]) -> tuple[float, float, int]:
     return float(low), float(high), int(bits)
 
 
-class REntry:
-    """``REntry``: one value per field - the holders a fill reads and a read writes into."""
+class RFieldToken:
+    """``ROOT::RFieldToken``: a top-level field found once by name, to be used without the name.
 
-    def __init__(self, fields: dict[str, RField]) -> None:
+    ``GetToken(name)`` gives the field's place among the model's fields and the model's
+    schema, so that an entry of a model with other fields refuses it; a clone of a model
+    keeps its schema, which is how a token taken before a writer copies the model still
+    binds the entries the writer's copy makes.
+    """
+
+    __slots__ = ("index", "schema")
+
+    def __init__(self, index: int, schema: int) -> None:
+        self.index, self.schema = index, schema
+
+    def __repr__(self) -> str:
+        return f"<RFieldToken {self.index} of schema {self.schema}>"
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, RFieldToken):
+            return NotImplemented
+        return (self.index, self.schema) == (other.index, other.schema)
+
+    def __hash__(self) -> int:
+        return hash((self.index, self.schema))
+
+
+def _token(fields: Mapping[str, Any], name: Any, schema: int) -> RFieldToken:
+    """The token of the top-level field ``name`` among ``fields``, or ROOT's refusal."""
+    names = list(fields)
+    if str(name) not in names:
+        raise KeyError(f"invalid field name: {name}")
+    return RFieldToken(names.index(str(name)), schema)
+
+
+class REntry:
+    """``REntry``: one value per field - the holders a fill reads and a read writes into.
+
+    A field is named by its name, or by the :class:`RFieldToken` its model gave out.
+    """
+
+    def __init__(self, fields: dict[str, RField], schema: int = 0) -> None:
         self._values = {name: field.kind().holder() for name, field in fields.items()}
         self._fields = fields
+        #: The schema of the model the entry was made from; tokens of another are refused.
+        self._schema = schema
 
     def __iter__(self) -> Iterator[RValue]:
         return (RValue(self._fields[name], held) for name, held in self._values.items())
 
+    def GetToken(self, name: Any) -> RFieldToken:
+        """``GetToken(name)``: the field's token, which names it in this entry's schema."""
+        return _token(self._values, name, self._schema)
+
+    def _name(self, key: Any) -> str:
+        """The field a name or a token names; a token of another schema is ROOT's error."""
+        if not isinstance(key, RFieldToken):
+            return str(key)
+        if key.schema != self._schema:
+            raise RuntimeError("invalid token for this entry, make sure to use a token from a "
+                               "model with the same schema as this entry.")  # fmt: skip
+        return list(self._values)[key.index]
+
     def _held(self, name: Any) -> Any:
-        found = self._values.get(str(name))
+        found = self._values.get(self._name(name))
         if found is None:
             raise KeyError(f"invalid field name: {name}; this entry has "
                            f"{', '.join(self._values) or 'no fields'}")  # fmt: skip
@@ -255,7 +312,7 @@ class REntry:
     def BindValue(self, kind: Any, name: Any, value: Any) -> None:
         """``BindValue(name, ptr)``: the field's value is kept in ``ptr`` from now on."""
         self._held(name)
-        self._values[str(name)] = value
+        self._values[self._name(name)] = value
 
     def values(self) -> dict[str, Any]:
         """The holders, by field name, as a writer reads them."""
@@ -278,7 +335,7 @@ class REntry:
         Anything else is a ``TypeError``, as storing through a
         ``shared_ptr<T>`` of another type is in cppyy.
         """
-        held, field = self._held(name), self._fields[str(name)]
+        held, field = self._held(name), self._fields[self._name(name)]
         if field.kind().record:
             _put_members(held, field.kind(), _stored(field, value))
         elif field.kind().collection:
@@ -300,7 +357,9 @@ def _put_members(held: Any, kind: FieldType, members: Mapping[str, Any]) -> None
         return
     inner = dict(kind.members or ())
     for name, value in members.items():
-        if isinstance(value, Mapping) and name in inner and inner[name].record:
+        if is_base(name):  # a base class's members are the object's own
+            _put_members(held, inner[name], inherited(value))
+        elif isinstance(value, Mapping) and name in inner and inner[name].record:
             _put_members(getattr(held, name), inner[name], value)
         else:
             setattr(held, name, value)
@@ -328,11 +387,12 @@ def _stored(field: RField, value: Any) -> Any:
 
 
 def _fill(held: Any, field: RField, value: Any) -> None:
-    """A set's or a map's holder given the items an entry is to hold.
+    """A set's, a map's or a vector of a class's holder given the items an entry is to hold.
 
     C++ has no assignment of a list to a container either, so an entry is filled
     the way a macro fills one: what the holder held is cleared, then an item is
-    inserted - for a map a key, and the value kept with it.
+    inserted - for a map a key, and the value kept with it - or, to a vector, pushed
+    back: an object of the class, made from its members where those are given.
     """
     kind = field.kind()
     assert kind.item is not None
@@ -341,23 +401,48 @@ def _fill(held: Any, field: RField, value: Any) -> None:
         raise TypeError(
             f"{where}, so it holds the items of a list, not a {type(value).__name__}"
         )
-    pairs, keyed = (value.items() if isinstance(value, Mapping) else value), kind.item.record
+    pairs = value.items() if isinstance(value, Mapping) else value
     held.clear()
     for item in pairs:
-        if not keyed:
-            held.insert(item)
-            continue
+        _put_item(held, kind, item)
+
+
+def _put_item(held: Any, kind: FieldType, item: Any) -> None:
+    """One item into a container: pushed back onto a vector - an object of its class, made
+    from its members when those are given - inserted into a set, or for a map a key and
+    the value kept with it."""
+    assert kind.item is not None
+    if kind.cxx.startswith("std::vector<"):
+        held.push_back(kind.item.value(item) if isinstance(item, Mapping) else item)
+    elif not kind.item.record:
+        held.insert(item)
+    elif hasattr(held, "__setitem__"):  # a map: the value kept under its key
         key, kept = item
-        if hasattr(held, "__setitem__"):  # a map: the value kept under its key
-            held[key] = kept
-        else:  # a multimap: the pair inserted, so that a key may come more than once
-            held.insert((key, kept))
+        held[key] = kept
+    else:  # a multimap: the pair inserted, so that a key may come more than once
+        key, kept = item
+        held.insert((key, kept))
 
 
 def _bitset_value(size: int, value: Any) -> Any:
     """A ``std::bitset`` of ``size`` bits from a number, or from another bitset's bits."""
     handed = getattr(value, "to_ulong", None)
     return std.bitset[size](value if handed is None else handed())
+
+
+class RRawPtrWriteEntry(REntry):
+    """``ROOT::Detail::RRawPtrWriteEntry``: an entry a fill reads through pointers bound to it.
+
+    A framework keeps its values where it likes and binds each field to one,
+    ``BindRawPtr(token, &value)``, before every fill; what is bound is read when the
+    entry is filled - the value a cell or a member reference holds then, or the object
+    itself. Until a field is bound it holds its type's zero.
+    """
+
+    def BindRawPtr(self, key: Any, pointer: Any) -> None:
+        """``BindRawPtr(token, ptr)``: the field is read from ``ptr`` when the entry is filled."""
+        self._held(key)
+        self._values[self._name(key)] = pointer
 
 
 class RValue:
@@ -379,7 +464,8 @@ class RNTupleModel:
 
     def __init__(self, bare: bool = False) -> None:
         self._fields: dict[str, RField] = {}
-        self._entry: REntry | None = None if bare else REntry({})
+        self._schema = next(_SCHEMAS)
+        self._entry: REntry | None = None if bare else REntry({}, self._schema)
         self._frozen = False
         self._description = ""
 
@@ -424,6 +510,11 @@ class RNTupleModel:
     def GetFieldNames(self) -> list[str]:
         return list(self._fields)
 
+    def GetToken(self, name: Any) -> RFieldToken:
+        """``GetToken(name)``: a top-level field's token, which binds an entry's value faster
+        than its name - in this model, its clones, and the entries any of them make."""
+        return _token(self._fields, name, self._schema)
+
     def fields(self) -> dict[str, RField]:
         return self._fields
 
@@ -435,9 +526,13 @@ class RNTupleModel:
 
     def CreateEntry(self) -> REntry:
         """``CreateEntry()``: an entry of fresh values, one per field."""
-        return REntry(self._fields)
+        return REntry(self._fields, self._schema)
 
     CreateBareEntry = CreateEntry
+
+    def CreateRawPtrWriteEntry(self) -> RRawPtrWriteEntry:
+        """``CreateRawPtrWriteEntry()``: an entry to bind the values a fill reads to, one by one."""
+        return RRawPtrWriteEntry(self._fields, self._schema)
 
     def SetDescription(self, description: Any) -> None:
         """``SetDescription(text)``: what the RNTuple written from this model says it is."""
@@ -454,6 +549,9 @@ class RNTupleModel:
 
     def Clone(self) -> RNTupleModel:
         made = RNTupleModel(bare=self._entry is None)
+        made._schema = self._schema
+        if made._entry is not None:
+            made._entry._schema = self._schema
         made._description = self._description
         for field in self._fields.values():
             made.AddField(field.Clone(field.GetFieldName()))

@@ -20,7 +20,7 @@ from .attributes import (
 )
 from .fields import RFieldPtr
 from .importer import RNTupleImporter
-from .model import REntry, RField, RFieldBase, RNTupleModel, RResult
+from .model import REntry, RField, RFieldBase, RFieldToken, RNTupleModel, RResult
 from .processor import RNTupleOpenSpec, RNTupleProcessor
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView
 from .views import (
@@ -29,7 +29,13 @@ from .views import (
     RNTupleReadOptions,
     kInvalidDescriptorId,
 )
-from .writing import RNTupleFillContext, RNTupleParallelWriter, RNTupleWriteOptions, RNTupleWriter
+from .writing import (
+    RNTupleFillContext,
+    RNTupleFillStatus,
+    RNTupleParallelWriter,
+    RNTupleWriteOptions,
+    RNTupleWriter,
+)
 
 __all__ = [
     "RNTupleModel",
@@ -38,10 +44,12 @@ __all__ = [
     "RFieldBase",
     "RResult",
     "RFieldPtr",
+    "RFieldToken",
     "RNTupleWriter",
     "RNTupleWriteOptions",
     "RNTupleParallelWriter",
     "RNTupleFillContext",
+    "RNTupleFillStatus",
     "RNTupleReader",
     "RNTupleView",
     "RNTupleDescriptor",

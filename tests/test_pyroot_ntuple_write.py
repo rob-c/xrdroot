@@ -512,3 +512,108 @@ def test_a_writer_recreates_a_model_from_a_list_of_make_pair_fields() -> None:
         entry["f"], entry["s"] = 42, "answer"
         held.Fill(entry)
     assert _read("pairs.root") == {"f": [42], "s": ["answer"]}
+
+
+#: A framework's filling, as ``ntpl014_framework`` does it: a bare model whose fields are the
+#: members' types, ``decltype(Event::member)``; tokens for them; values bound by address to an
+#: entry of raw pointers; and fills that say when the cluster is full, flushed by the caller.
+FRAMEWORK_MACRO = """
+#include <cstdint>
+#include <vector>
+struct Track {
+   float eta;
+   float pt;
+};
+struct ChargedTrack : public Track {
+   std::int8_t charge;
+};
+struct Event {
+   std::uint32_t id;
+   std::vector<ChargedTrack> muons;
+   std::vector<Track> photons;
+};
+void framework() {
+   auto model = ROOT::RNTupleModel::CreateBare();
+   model->MakeField<decltype(Event::id)>("id");
+   model->MakeField<decltype(Event::muons)>("muons");
+   model->MakeField<decltype(Event::photons)>("photons");
+   std::vector<ROOT::RFieldToken> tokens{model->GetToken("id"), model->GetToken("muons"),
+                                         model->GetToken("photons")};
+   auto file = TFile::Open("framework.root", "RECREATE");
+   ROOT::RNTupleWriteOptions options;
+   options.SetApproxZippedClusterSize(60);
+   auto writer = ROOT::RNTupleWriter::Append(std::move(model), "events", *file, options);
+   auto entry = writer->GetModel().CreateRawPtrWriteEntry();
+   Event event;
+   entry->BindRawPtr(tokens[0], &event.id);
+   entry->BindRawPtr(tokens[1], &event.muons);
+   entry->BindRawPtr(tokens[2], &event.photons);
+   int flushed = 0;
+   for (std::uint32_t i = 0; i < 4; ++i) {
+      event.id = i;
+      event.muons.resize(i);
+      for (auto &muon : event.muons) {
+         muon.eta = 0.5f * i;
+         muon.pt = 2.0f;
+         muon.charge = -1;
+      }
+      event.photons.resize(1);
+      event.photons[0].pt = 10.0f + i;
+      ROOT::RNTupleFillStatus status;
+      writer->FillNoFlush(*entry, status);
+      printf("%llu %zu %zu %d\\n", (unsigned long long)status.GetNEntries(),
+             status.GetUnzippedClusterSize(), status.GetLastEntrySize(),
+             (int)status.ShouldFlushCluster());
+      if (status.ShouldFlushCluster()) {
+         writer->FlushColumns();
+         writer->FlushCluster();
+         ++flushed;
+      }
+   }
+   writer.reset();
+   file->Close();
+   printf("%d\\n", flushed);
+}
+"""
+
+
+def test_a_framework_binds_values_by_token_and_flushes_when_the_fill_says_so(capsys) -> None:
+    """Each fill reads what the bound addresses hold then - a number a member holds, a
+    vector of a class with a base, whose base ROOT writes as a record of its own - and
+    says how large the cluster has grown, which the caller flushes when it is full."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(FRAMEWORK_MACRO, "framework.C")
+    # 4 (id) + 8 (muons' index) + 9 a muon + 8 (photons' index) + 8 a photon
+    assert capsys.readouterr().out == "1 28 28 0\n2 65 37 1\n1 46 46 0\n2 101 55 1\n2\n"
+    found = _read("framework.root")
+    assert found["id"] == [0, 1, 2, 3]
+    assert found["muons"][2] == [{"Track": {"eta": 1.0, "pt": 2.0}, "charge": -1}] * 2
+    assert [row[0]["pt"] for row in found["photons"]] == [10.0, 11.0, 12.0, 13.0]
+    model = ROOT.RNTupleModel.Create()
+    muons = model.MakeField["std::vector<ChargedTrack>"]("muons")
+    reader = ROOT.RNTupleReader.Open(ROOT.std.move(model), "events", "framework.root")
+    reader.LoadEntry(3)
+    assert [(muon.eta, muon.pt, muon.charge) for muon in muons] == [(1.5, 2.0, -1)] * 3
+    whole = ROOT.RNTupleReader.Open("events", "framework.root")
+    assert whole.GetModel().GetFieldNames() == ["id", "muons", "photons"]
+    whole.LoadEntry(1)
+    assert whole.GetModel().GetDefaultEntry()["photons"][0].pt == 11.0
+    model = ROOT.RNTupleModel.Create()
+    track = model.MakeField["ChargedTrack"]("track")
+    model.GetDefaultEntry()["track"] = {":_0": {"eta": 1.0, "pt": 2.0}, "charge": 1}
+    assert (track.eta, track.pt, track.charge) == (1.0, 2.0, 1)
+
+
+def test_a_fill_counts_the_bytes_each_kind_of_value_adds_to_its_columns() -> None:
+    """A string is its index and its characters, a vector its index and its items, a set
+    of strings its index and each item measured, a map's items each a key and a value, and
+    a record holding any of those its members' sum."""
+    from xrdroot.pyroot.ntuple.fields import field_type
+
+    assert writing._bytes("abc", field_type("std::string")) == 11
+    assert writing._bytes([1.0, 2.0], field_type("std::vector<float>")) == 16
+    assert writing._bytes(["ab", "c"], field_type("std::set<std::string>")) == 8 + 10 + 9
+    assert writing._bytes([("ab", 1)], field_type("std::map<std::string,int>")) == 8 + 10 + 4
+    assert writing._bytes({"fX": 1.0}, field_type("std::bitset<3>")) == 3
+    assert field_type("std::bitset<3>").width == 3

@@ -11,7 +11,7 @@ when it fills; a reader writes into them when it loads an entry.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -26,10 +26,12 @@ class FieldType:
     """A field's type: the C++ name ROOT's files keep, and the number type of its values.
 
     A class type is a *record*: the type name is the class's, as the file keeps it,
-    and what it holds is its members, each a field of its own. ROOT learns them
-    from the class's dictionary, which is where :func:`field_type` reads them. A
-    set or a map is a *collection*: an item field under it - for a map the
-    ``std::pair`` record of the key and the value - as a ``std::vector`` has.
+    and what it holds is its members, each a field of its own - its base classes
+    first, each a record ROOT names ``:_0``, ``:_1``. ROOT learns them from the
+    class's dictionary, which is where :func:`field_type` reads them. A set or a
+    map is a *collection*: an item field under it - for a map the ``std::pair``
+    record of the key and the value - as a ``std::vector`` has, and a vector of
+    a class is one too, over the class's record.
     """
 
     def __init__(
@@ -71,6 +73,17 @@ class FieldType:
         return self.members is not None
 
     @property
+    def width(self) -> int | None:
+        """The bytes every value of this type adds to its columns, or ``None`` where that
+        varies - a string, a vector, a set or a map, or a record holding one."""
+        if self.members is not None:
+            widths = [member.width for _name, member in self.members]
+            return None if None in widths else sum(cast(list[int], widths))
+        if self.item is not None or self.vector or self.dtype is None:
+            return self.bits or None
+        return int(self.dtype.itemsize)
+
+    @property
     def spec(self) -> Any:
         """What :meth:`xrdroot.WritableFile.rntuple` declares a field of this type with.
 
@@ -104,7 +117,7 @@ class FieldType:
         if self.record:
             assert self.members is not None
             made = _default_object(self.cxx)
-            if made is not None and all(hasattr(made, name) for name, _ in self.members):
+            if made is not None and all(_has(made, name) for name, _ in self.members):
                 return made
             return {name: _member_holder(name, member, made) for name, member in self.members}
         if self.item is not None:
@@ -181,11 +194,12 @@ COLLECTIONS = {
     "unordered_multimap": True,
 }
 
-#: The cppstd template a set's or a map's holder is made with, by the name it is
-#: spelled with. cppstd has no unordered multiset or multimap, and the ordered one
-#: of the same kinds iterates its items the same way - a key with its value - so a
-#: holder keeps them there; the field itself is written as the C++ type says.
+#: The cppstd template a set's, a map's or a vector of a class's holder is made with, by
+#: the name it is spelled with. cppstd has no unordered multiset or multimap, and the
+#: ordered one of the same kinds iterates its items the same way - a key with its value -
+#: so a holder keeps them there; the field itself is written as the C++ type says.
 HOLDERS = {
+    "vector": "vector",
     "set": "set",
     "multiset": "multiset",
     "unordered_set": "unordered_set",
@@ -199,15 +213,47 @@ HOLDERS = {
 
 def _record_value(kind: FieldType, data: Any) -> Any:
     """A record as an object of its class, its members under their names - or, where no
-    dictionary here declares the class, the members' values alone, as a ``dict``."""
+    dictionary here declares the class, the members' values alone, as a ``dict``. A base
+    class's members are the object's own, as C++ lays a derived object out."""
     assert kind.members is not None
-    members = {name: member.value(data[name]) for name, member in kind.members}
+    members = {name: member.value(data[data_key(name, member)]) for name, member in kind.members}
     made = _default_object(kind.cxx)
     if made is None:
         return members
     for name, held in members.items():
-        setattr(made, name, held)
+        if is_base(name):
+            for inner, value in inherited(held).items():
+                setattr(made, inner, value)
+        else:
+            setattr(made, name, held)
     return made
+
+
+def is_base(name: str) -> bool:
+    """Whether a record's member is a base class, which ROOT names ``:_0``, ``:_1``..."""
+    return name.startswith(":")
+
+
+def data_key(name: str, member: FieldType) -> str:
+    """Where a record's member is in the values a file's reader gives: under its name, or for
+    a base class under the class's - which is how a reader of the file names it."""
+    return member.cxx if is_base(name) else name
+
+
+def inherited(value: Any) -> dict[str, Any]:
+    """A base class's members, by name: of the ``dict`` it was read as, or of its object."""
+    return value if isinstance(value, dict) else vars(value)
+
+
+def _has(made: Any, name: str) -> bool:
+    """Whether an object holds a record's member: a base class always, it being the object."""
+    return is_base(name) or hasattr(made, name)
+
+
+def part(held: Any, name: str) -> Any:
+    """A record's member of an object: the object itself for a base class, which C++ lays
+    out inside it, and the attribute of that name for any other."""
+    return held if is_base(name) else getattr(held, name)
 
 
 def _collection_value(kind: FieldType, data: Any) -> Any:
@@ -259,7 +305,7 @@ def _member_holder(name: str, member: FieldType, made: Any) -> Any:
     ``made`` is the default-constructed object of the class the member belongs to, or
     ``None`` where no dictionary here declared that class.
     """
-    value = None if made is None else getattr(made, name, None)
+    value = None if made is None else (made if is_base(name) else getattr(made, name, None))
     if member.record:
         return {sub: _member_holder(sub, sub_kind, value) for sub, sub_kind in member.members or ()}
     held = member.holder()
@@ -306,10 +352,7 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     if found is not None:
         return _collection_type(*found, str(cxx), seen)
     if text.startswith(VECTORS) and text.endswith(">"):
-        item = _number(text[text.index("<") + 1 : -1], str(cxx))
-        if item is None:  # a vector of strings: a nested collection
-            raise _refusal(str(cxx))
-        return FieldType(f"std::vector<{CXX[item.name]}>", item, True)
+        return _vector_type(text, str(cxx), seen)
     try:
         found = _number(text, str(cxx))
     except UnsupportedFeatureError:
@@ -317,6 +360,22 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
             raise
         return _record(text, seen)
     return FieldType("std::string" if found is None else CXX[found.name], found, False)
+
+
+def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
+    """A vector: of numbers, a column of its items; of a class - ``std::vector<Track>`` - a
+    collection over the class's record, which is how ROOT writes a vector of objects."""
+    inner = text[text.index("<") + 1 : -1]
+    try:
+        item = _number(inner, whole)
+    except UnsupportedFeatureError:
+        if not (text.startswith("vector<") and _is_class(inner)):
+            raise
+        record = _record(inner, seen)
+        return FieldType(f"std::vector<{record.cxx}>", None, False, item=record)
+    if item is None:  # a vector of strings: a nested collection
+        raise _refusal(whole)
+    return FieldType(f"std::vector<{CXX[item.name]}>", item, True)
 
 
 def _collection(text: str) -> tuple[str, list[str]] | None:
@@ -370,24 +429,35 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
 
 
 def _members(cxx: str, seen: frozenset[str]) -> list[tuple[str, FieldType]]:
-    """The members the class's dictionary lists, each a field of its own.
+    """The members the class's dictionary lists, each a field of its own, its bases first.
 
     The class's own data members are what the dictionary declares beneath it: ROOT
     lists the enum constants it declares among its members too, and a record holds
-    none of those - nor its bases, which ROOT writes as records of their own. A
-    library the kit cannot read describes nothing, and then there are no members.
+    none of those. Each base class a macro declared is a record of its own ahead of
+    them, which ROOT names ``:_0``, ``:_1`` in the order the class derives; a library's
+    base - ``TObject`` - is left out, its members being no attributes of the object
+    here. A library the kit cannot read describes nothing, and then there are no members.
     """
     from ..core.reflection import TClass
 
     try:
         found = TClass.GetClass(cxx)
         declared = [] if found is None else found._fields()
+        bases = [] if found is None else [b for b in found._base_names() if _declared(b)]
     except Exception:  # a dictionary xrdroot cannot read: no member of it is known
         return []
-    return [
-        (str(name), field_type(spelled, seen | {cxx}))
-        for name, spelled, _comment, _dims in declared
+    inner = seen | {cxx}
+    return [(f":_{at}", _record(base, inner)) for at, base in enumerate(bases)] + [
+        (str(name), field_type(spelled, inner)) for name, spelled, _comment, _dims in declared
     ]
+
+
+def _declared(cxx: str) -> bool:
+    """Whether a macro declared the class ``cxx``, so that its members are an object's own."""
+    from ..core.reflection import TClass
+
+    found = TClass.GetClass(cxx)
+    return found is not None and found._cxx_fields() is not None
 
 
 class RFieldPtr:

@@ -1607,9 +1607,15 @@ and its metrics (`EnableMetrics`, `GetMetrics().GetCounter(name)`), and
 `RNTupleProcessor` chains and joins - all over the RNTuple reader and writer
 below. A field holds a number, a `std::string`, a `std::vector`, a set or a
 map, or a class - held as an object of the class a macro declared, as
-`MakeField<T>` hands it out, else as a record of its members; a float is kept in fewer bits
+`MakeField<T>` hands it out, else as a record of its members, its base classes
+records of their own (`:_0`) - or a `std::vector` of such a class; a float is kept in fewer bits
 (`SetHalfPrecision`, `SetTruncated`, `SetQuantized`) on its own field or, by
 walking a field's subfields (`for (auto &f : *field)`), on a vector's items.
+A framework fills as `ntpl014_framework` does: `GetToken(name)` gives an
+`RFieldToken`, `CreateRawPtrWriteEntry()` an entry whose fields are bound to
+its own values, `BindRawPtr(token, &value)`, and `FillNoFlush(entry, status)`
+fills it, its `RNTupleFillStatus` saying when the cluster is full for the
+caller to `FlushColumns()` and `FlushCluster()`.
 Pages are compressed with the setting's own algorithm - ROOT's default 505 is
 zstd, byte for byte ROOT's pages, where the zstd extra or Python 3.14 is there -
 and a cluster's pages are written end to end, as ROOT commits them. The
