@@ -21,7 +21,8 @@ from __future__ import annotations
 
 import array
 import ctypes
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 
@@ -164,9 +165,11 @@ def _code_of(kind: Any, what: str) -> str:
     """The :mod:`array` type one of a map's key or value is - a NumPy dtype, or the class a
     ROOT typedef such as ``Long64_t`` stands for, by the streamer type that names it."""
     if isinstance(kind, np.dtype):
-        return str(kind.char)
+        from .tree import PLATFORM
+
+        return str(PLATFORM.get(kind.char, kind.char))
+    from ...interp import BASIC
     from ...wclasses import TYPES
-    from ...wpacking import BASIC
 
     spelled = str(getattr(kind, "__cpp_name__", ""))
     found = TYPES.get(spelled)
@@ -175,7 +178,7 @@ def _code_of(kind: Any, what: str) -> str:
             f"{what} is {spelled or kind!r}, which is not one of the numbers a branch of a "
             f"map holds its keys and values as"
         )
-    return str(np.dtype(BASIC[found[0]][0]).char)
+    return BASIC[found[0]].typecode
 
 
 class Vector(Address):

@@ -32,7 +32,6 @@ from ...errors import UnsupportedFeatureError
 from ...tree import Jagged
 from ...wbranch import (
     COLLECTION,
-    element_of,
     NOT_A_MEMBER,
     WHOLE,
     Branch,
@@ -45,10 +44,11 @@ from ...wbranch import (
     _collection_info,
     clones_members,
     column_keys,
+    element_of,
     tref_record,
     vector_of,
 )
-from ...wclasses import Layout, Member, declared, harvested
+from ...wclasses import Layout, declared, harvested
 from ...wcolumns import StreamedColumn
 from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
@@ -156,7 +156,8 @@ class Members(Kind):
     because that is the streamer the member rows are read by.
     """
 
-    def __init__(self, element: Layout, container: str, members: tuple[tuple[str, str], ...]) -> None:
+    def __init__(self, element: Layout, container: str,
+                 members: tuple[tuple[str, str], ...]) -> None:
         self.element, self.container = element, container
         self.members = tuple(members)
 
@@ -197,7 +198,7 @@ def _membered(obj: Any) -> Members | None:
     if is_map(obj):
         key, value = obj.kinds
         names = ("first", "second")
-        kinds, element = (key, value), "pair"
+        kinds = (key, value)
     else:
         element = getattr(type(obj), "element", None)
         if element is None or not str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
@@ -206,7 +207,7 @@ def _membered(obj: Any) -> Members | None:
         if part is None:
             return None
         names = ("_real", "_imag")
-        kinds, element = (part, part), element
+        kinds = (part, part)
     try:
         members = tuple((name, _kind_code(kind)) for name, kind in zip(names, kinds, strict=True))
     except (KeyError, TypeError):
@@ -216,18 +217,20 @@ def _membered(obj: Any) -> Members | None:
 
 def _kind_code(kind: Any) -> str:
     """The :mod:`array` type one member's kind is - a NumPy dtype, or a class a ROOT
-    typedef such as ``Long64_t`` stands for."""
-    from ...wbranch import _streamer_kind
-
+    typedef such as ``Long64_t`` stands for, by the streamer type that names it."""
     if isinstance(kind, np.dtype):
-        return str(kind.char)
+        from .tree import PLATFORM
+
+        return str(PLATFORM.get(kind.char, kind.char))
     spelled = str(getattr(kind, "__cpp_name__", ""))
     from ...wclasses import TYPES
 
     found = TYPES.get(spelled)
     if found is None or found[0] not in BASIC:
         raise KeyError(spelled)  # the caller takes a map of objects back to its own arm
-    return str(np.dtype(BASIC[found[0]][0]).char)
+    from ...interp import BASIC as STREAMED
+
+    return STREAMED[found[0]].typecode
 
 
 def _spaced(cpp_name: str) -> str:

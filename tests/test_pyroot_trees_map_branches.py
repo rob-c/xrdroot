@@ -99,7 +99,6 @@ def test_roots_container_of_complexes_reads_as_the_complexes(roots):
 def test_a_written_map_branch_is_roots_own_bytes(tmp_path):
     """The kit writes the fixture's own branches and every basket is the oracle's bytes:
     the head with the checksum of the pair class, and the rows member-wise."""
-    import numpy as np
 
     from xrdroot.cppstd.containers import class_for
 
@@ -113,7 +112,7 @@ def test_a_written_map_branch_is_roots_own_bytes(tmp_path):
     import xrdroot.pyroot as ROOT
 
     path = tmp_path / "written.root"
-    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+    with ROOT.TFile.Open(str(path), "RECREATE"):
         tree = ROOT.TTree("t", "map branches")
         m = class_for("map<int,double>")({1: 1.5, 2: 2.5, 3: 3.5})
         vp = class_for("vector<pair<int,double> >")([(10, 1.5), (20, 3.0)])
@@ -142,12 +141,11 @@ def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
     """The count branch and one per member, every field the oracle's own dump measured:
     a ``TBranchElement`` of ``fType`` 4 whose clones name is the pair class, and one of
     ``fType`` 41 per member, its leaf titled with the member's name and the count's."""
+    import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 
-    import xrdroot.pyroot as ROOT
-
     path = tmp_path / "split.root"
-    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+    with ROOT.TFile.Open(str(path), "RECREATE"):
         tree = ROOT.TTree("t", "split map")
         m = class_for("map<int,double>")({1: 1.5})
         tree.Branch("m_split", m, 16000, 99)
@@ -179,12 +177,11 @@ def test_a_written_split_map_is_the_structure_roots_print_shows(tmp_path):
 
 def test_a_readers_value_is_the_container_it_was_declared_with(tmp_path):
     """``TTreeReaderValue<map<int,double>>`` hands the very container back, both shapes."""
+    import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 
-    import xrdroot.pyroot as ROOT
-
     path = tmp_path / "readers.root"
-    with ROOT.TFile.Open(str(path), "RECREATE") as file:
+    with ROOT.TFile.Open(str(path), "RECREATE"):
         tree = ROOT.TTree("t", "readers")
         m = class_for("map<int,double>")({1: 1.5, 2: 2.5})
         tree.Branch("m_split", m, 16000, 99)
@@ -192,9 +189,9 @@ def test_a_readers_value_is_the_container_it_was_declared_with(tmp_path):
         tree.Fill()
         tree.Write()
 
-    with ROOT.TFile.Open(str(path)) as file:
-        tree = file.Get("t")
-        reader = ROOT.TTreeReader("t", file)
+    with ROOT.TFile.Open(str(path)) as held:
+        tree = held.Get("t")
+        reader = ROOT.TTreeReader("t", held)
         split = ROOT.TTreeReaderValue[class_for("map<int,double>")](reader, "m_split")
         whole = ROOT.TTreeReaderValue[class_for("map<int,double>")](reader, "m")
         assert reader.Next()
@@ -208,7 +205,7 @@ def test_a_map_of_histograms_is_refused_in_words(tmp_path):
     sentence names the value that is not a number."""
     import xrdroot.pyroot as ROOT
 
-    with ROOT.TFile.Open(str(tmp_path / "histos.root"), "RECREATE") as file:
+    with ROOT.TFile.Open(str(tmp_path / "histos.root"), "RECREATE"):
         tree = ROOT.TTree("t", "histograms")
         with pytest.raises(TypeError, match="a value of map<int,TH1F> is 'TH1F'"):
             tree.Branch("h", ROOT.std.map("int", "TH1F")(), 16000, 99)

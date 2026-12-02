@@ -63,7 +63,7 @@ def _container_of(spelled: Any, value: Any) -> Any:
     if value and all(isinstance(one, np.ndarray) for one in value.values()):
         # A split branch: each member's rows, in the order the branch's children were.
         element = getattr(found, "element", None)
-        if str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
+        if element is not None and str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
             rows = [element(*one) for one in zip(*value.values(), strict=True)]
         else:
             rows = list(zip(*value.values(), strict=True))

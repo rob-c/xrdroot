@@ -36,8 +36,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
-import numpy as np
-
 from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
 from .wclasses import OBJECT, Layout, Member, _mixed, harvested
@@ -526,21 +524,27 @@ def element_of(members: tuple[tuple[str, str], ...]) -> Layout:
 
 
 def _streamer_kind(code: str) -> tuple[int, str, int]:
-    """The streamer type, spelling and width of the numbers an :mod:`array` code names, from
-    the tables the writer's own elements are spelled by.
+    """The streamer type, spelling and width of the numbers an :mod:`array` code names.
 
-    Only the key that is the streamer's own spelling is taken - ``Long64_t``, not the ``long
-    long`` that spells the same numbers - because that is the name a member's element
-    carries, and so the one in its class's checksum.
+    Only the key that is the streamer's own spelling is taken - ``Long64_t``, not the
+    ``long long`` that spells the same numbers - because that is the name a member's
+    element carries, and so the one in its class's checksum. Where the code spells more
+    than one streamer type - an eight-byte integer is ``long`` and ``Long64_t`` alike on
+    this platform - the last of them wins, which is the ``Long64_t`` this kit spells every
+    eight-byte integer as (:data:`~xrdroot.pyroot.trees.tree.PLATFORM`).
     """
+    from .interp import BASIC
     from .wclasses import TYPES
 
-    for spelled, found in TYPES.items():
-        if spelled != found[1]:
+    found = None
+    for spelled, entry in TYPES.items():
+        if spelled != entry[1]:
             continue  # an alias of one already taken
-        if found[0] in BASIC and np.dtype(BASIC[found[0]][0]).char == code:
-            return found
-    raise KeyError(code)  # every number a member can be is in BASIC
+        if entry[0] in BASIC and BASIC[entry[0]].typecode == code:
+            found = entry
+    if found is None:
+        raise KeyError(code)  # every number a member can be is in BASIC
+    return found
 
 
 def _pairs_spelled(members: tuple[tuple[str, str], ...]) -> str:

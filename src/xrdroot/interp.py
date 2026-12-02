@@ -439,8 +439,9 @@ def _sequence(item: Any) -> Callable[[Buffer], Any]:
                     f"cannot be trusted"
                 )
             if isinstance(item, Complex):
-                return [_complex_of(item.first.typecode)(one, two)
-                        for one, two in zip(firsts, seconds, strict=True)]
+                one_of = cast(Prim, item.first)
+                return [_complex_of(one_of.typecode)(real, imaginary)
+                        for real, imaginary in zip(firsts, seconds, strict=True)]
             return list(zip(firsts, seconds, strict=True))
         if version & MEMBER_WISE:
             raise UnsupportedFeatureError(
