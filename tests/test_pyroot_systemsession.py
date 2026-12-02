@@ -58,6 +58,7 @@ def test_the_process_has_one_system_and_every_name_says_the_same_object():
     through ``sys.modules`` - one system, not a factory and not two."""
     assert R.gSystem is system.gSystem
     assert isinstance(R.gSystem, R.TSystem)
+    assert R.gSystem() is R.gSystem  # a script that calls the pointer gets the object itself
 
 
 def test_the_session_classes_are_the_host_s_one_class_under_both_names():
