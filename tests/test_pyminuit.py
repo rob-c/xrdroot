@@ -552,3 +552,18 @@ def test_a_start_with_a_covariance_is_seeded_from_it() -> None:
     for result in (guessed, seeded, patched):
         assert result.valid and result.state.x == [pytest.approx(1.0), pytest.approx(2.0)]
     assert seeded.calls < guessed.calls
+
+
+def test_the_parabola_replaces_the_odd_point_on_the_side_that_has_two() -> None:
+    """``MnFunctionCross``'s ``L500``: the best point below the aim, the best above, and the
+    other on the doubled side - the one the next probe replaces, so the crossing stays
+    bracketed (roofit/rf601_intminuit.py ran out of points above it when the furthest from the
+    aim was replaced instead). Ties go to the newer point, as the C++'s strict tests do."""
+    assert pyminuit2._bracket(10.0, [9.0, 11.0, 12.0]) == (0, 1, 2)
+    assert pyminuit2._bracket(10.0, [12.0, 11.0, 9.0]) == (2, 1, 0)
+    assert pyminuit2._bracket(10.0, [9.0, 8.0, 11.0]) == (0, 2, 1)
+    assert pyminuit2._bracket(10.0, [9.0, 9.0, 11.0]) == (1, 2, 0)
+    assert pyminuit2._bracket(10.0, [8.0, 9.0, 7.0])[1] == pyminuit2.NO_POINT
+    assert pyminuit2._closest(10.0, [9.5, 10.5, 9.0]) == 0
+    assert pyminuit2._closest(10.0, [9.5, 10.5, 10.5]) == 2  # a tie keeps the third
+    assert pyminuit2._closest(10.0, [9.0, 11.0, 10.2]) == 2

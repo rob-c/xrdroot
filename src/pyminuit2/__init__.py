@@ -1344,6 +1344,7 @@ class MnMinos:
         """``L500``: a parabola through the three points predicts the crossing, until it lands."""
         up = self._up()
         tlf = self.WALK_TOLERANCE * up
+        ibest = _closest(aim, flsb)
         while ipt <= self.MAX_ITERATIONS:
             coeffs = _parabola_of(alsb, flsb)
             if coeffs is None:
@@ -1351,30 +1352,35 @@ class MnMinos:
             aopt, slope = _parabola_root(coeffs, aim)
             if aopt is None:
                 return None
-            ibest = min(range(3), key=lambda i: abs(flsb[i] - aim))
             tla = self.WALK_TOLERANCE * max(1.0, abs(aopt))
             if abs(aopt - alsb[ibest]) < tla and abs(flsb[ibest] - aim) < tlf:
                 return aopt
-            aopt = self._window(aim, alsb, flsb, aopt, slope, tlf, tla)
+            ends = _bracket(aim, flsb)
+            if NO_POINT in ends:
+                return None  # nothing brackets the crossing any more
+            aopt = self._window(aim, alsb, flsb, aopt, slope, tlf, tla, ends)
             aopt, found = self._probe_held(walked, pmid, pdir, aopt, aulim, amin)
             if not self._usable(found, amin):
                 return None
             ipt += 1
-            iout = _odd_one_out(aim, flsb)
-            alsb[iout], flsb[iout] = aopt, found.fval
+            # The odd point out is replaced by the new one, which the next pass then asks
+            # about first - Minuit2's ``ibest = iout``.
+            ibest = ends[2]
+            alsb[ibest], flsb[ibest] = aopt, found.fval
         return None
 
     def _window(self, aim: float, alsb: list[float], flsb: list[float], aopt: float,
-                slope: float, tlf: float, tla: float) -> float:  # fmt: skip
+                slope: float, tlf: float, tla: float,
+                ends: tuple[int, int, int]) -> float:  # fmt: skip
         """The parabola's next point, held between the two that bracket the crossing - the
         parameter's limit is the probe's to hold it to."""
-        iout = _odd_one_out(aim, flsb)
+        ileft, iright, iout = ends
         if max(abs(value - aim) for value in flsb) > 10.0 * abs(flsb[iout] - aim):
-            aopt = 0.5 * (aopt + 0.5 * (alsb[_above(aim, flsb)] + alsb[_below(aim, flsb)]))
+            aopt = 0.5 * (aopt + 0.5 * (alsb[iright] + alsb[ileft]))
         smalla = 0.1 * tla
         if slope * smalla > tlf:
             smalla = tlf / slope
-        left, right = alsb[_below(aim, flsb)] + smalla, alsb[_above(aim, flsb)] - smalla
+        left, right = alsb[ileft] + smalla, alsb[iright] - smalla
         aopt = min(max(aopt, left), right)
         if left > right:
             aopt = 0.5 * (left + right)
@@ -1403,19 +1409,36 @@ def _walked_copy(parameters: MnUserParameters) -> MnUserParameters:
     return made
 
 
-def _odd_one_out(aim: float, flsb: list[float]) -> int:
-    """The point the parabola's next probe replaces: the furthest from the crossing."""
-    return max(range(3), key=lambda i: abs(flsb[i] - aim))
+#: ``MnFunctionCross``'s "no such point" index: one past the three it keeps.
+NO_POINT = 3
 
 
-def _above(aim: float, flsb: list[float]) -> int:
-    """The bracketing point whose value is above the aim."""
-    return next(i for i in range(3) if flsb[i] > aim)
+def _closest(aim: float, flsb: list[float]) -> int:
+    """The point nearest the aim, as the three-point stage finds it: the third unless an
+    earlier one is strictly nearer."""
+    ibest = 2
+    for i in range(3):
+        if abs(flsb[i] - aim) < abs(flsb[ibest] - aim):
+            ibest = i
+    return ibest
 
 
-def _below(aim: float, flsb: list[float]) -> int:
-    """The bracketing point whose value is below the aim."""
-    return next(i for i in range(3) if flsb[i] < aim)
+def _bracket(aim: float, flsb: list[float]) -> tuple[int, int, int]:
+    """``L500``'s ``ileft``, ``iright`` and ``iout``: the best point below the aim, the best
+    above it, and the other one on the side that has two - which is the one replaced, so
+    the crossing stays bracketed. Either side may have none, :data:`NO_POINT`."""
+    sides = {True: NO_POINT, False: NO_POINT}
+    iout = NO_POINT
+    for i in range(3):
+        above = flsb[i] > aim
+        kept = sides[above]
+        if kept == NO_POINT:
+            sides[above] = i
+        elif flsb[i] > flsb[kept] if above else flsb[i] < flsb[kept]:
+            iout = i  # further from the aim than the one kept on its side
+        else:
+            sides[above], iout = i, kept
+    return sides[False], sides[True], iout
 
 
 def _parabola_of(xs: list[float], ys: list[float]) -> tuple[float, float, float] | None:
