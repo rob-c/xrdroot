@@ -7,6 +7,7 @@ library's objects, which a translation in that dialect then calls instead.
 
 from __future__ import annotations
 
+import atexit
 from typing import Any
 
 import numpy as np
@@ -166,6 +167,41 @@ def release(obj: Any) -> None:
     ``TClass::Destructor`` still runs the destructor, as cppyy's proxy allows."""
     if HEURISTIC and hasattr(obj, "__dict__"):
         obj.__dict__["_cxx_released"] = True
+
+
+#: The namespaces a program's globals live in: the objects C++ destroys when a program exits.
+STATIC: list[dict[str, Any]] = []
+
+
+def static_storage(namespace: dict[str, Any]) -> None:
+    """Say that ``namespace`` holds a program's globals, whose objects - and no others - have
+    their destructors run as the program exits."""
+    if not any(held is namespace for held in STATIC):
+        STATIC.append(namespace)
+
+
+def exiting() -> None:
+    """At exit C++ destroys the objects of static storage and nothing else: an object made with
+    ``new`` and never deleted - one a ROOT tree still points at - never has its destructor run.
+
+    Python collects every object still alive as it shuts down, and a translated class runs its
+    destructor when one of its objects is collected; so each class a program declared is told
+    its objects are released now, all but a global's, which keeps its own and is destroyed as
+    its namespace is cleared, as before.
+    """
+    from .namespace import DECLARED
+
+    kept = [value for namespace in STATIC for value in list(namespace.values())]
+    for declared in list(DECLARED.values()):
+        if isinstance(declared, type) and "_cxx_released" in declared.__dict__:
+            type.__setattr__(declared, "_cxx_released", True)
+    for value in kept:
+        held = getattr(value, "__dict__", None)
+        if isinstance(held, dict) and hasattr(type(value), "_cxx_released"):
+            held.setdefault("_cxx_released", False)
+
+
+atexit.register(exiting)
 
 
 def delete(obj: Any) -> bool:

@@ -29,6 +29,7 @@ from .dialect import Dialect, active
 from .errors import MacroError, Refusal, Where
 from .runtime import cerr, clog, cout
 from .runtime.namespace import DECLARED
+from .runtime.objects import static_storage
 from .runtime.streams import FORMATTERS, ostream
 from .translation import Translation, translation
 
@@ -178,6 +179,7 @@ def run_program(
     chosen = dialect or active()
     wheres = [Path(path) for path in paths]
     module: dict[str, Any] = {"__name__": MODULE, "__file__": str(wheres[0])}
+    static_storage(module)
     gtest.reset()
     _reset_streams()
     try:
