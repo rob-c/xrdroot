@@ -316,6 +316,10 @@ class _ThreePoint:
             f3 = self._value_at(_along(self._start, self._step, self._slam))
             if not self._worse_than_all(f3):
                 return self._replace(f3)
+            # A point worse than all three closes the bracket on its side of the best
+            # before the step is halved towards it, as ``MnLineSearch`` does: a parabola
+            # that later proposes a step past it is held back inside.
+            self._tightened(self._slam)
             self._slam = 0.5 * (self._slam + self._xvmin)
             self._niter += 1
             if self._niter >= self.MAXITER:
@@ -342,11 +346,15 @@ class _ThreePoint:
         if f3 < self._fvmin:
             self._fvmin, self._xvmin = f3, self._slam
         else:
-            if self._slam > self._xvmin:
-                self._overall = min(self._overall, self._slam - self._toler8)
-            if self._slam < self._xvmin:
-                self._undral = max(self._undral, self._slam + self._toler8)
+            self._tightened(self._slam)
         return True
+
+    def _tightened(self, slam: float) -> None:
+        """The bracket narrowed to just short of a point no better than the best, on its side."""
+        if slam > self._xvmin:
+            self._overall = min(self._overall, slam - self._toler8)
+        if slam < self._xvmin:
+            self._undral = max(self._undral, slam + self._toler8)
 
 
 def nearest_positive_definite(metric: list[list[float]], floor: float = 1e-12) -> Any:
