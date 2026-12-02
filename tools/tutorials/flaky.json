@@ -183,6 +183,13 @@
     "path": "roofit/roostats/rs101_limitexample.py",
     "runs": 6
    }
+  ],
+  "visualisation/rcanvas/rcanvas_mt.cxx": [
+   {
+    "draw": "ROOT's own two runs print the three 'canvas started' lines in different orders (Second, First, Third in one, First, Second, Third in the other): the canvases are made on threads and the scheduler decides which reports first",
+    "path": "visualisation/rcanvas/rcanvas_mt.cxx",
+    "runs": 2
+   }
   ]
  }
 }
