@@ -59,6 +59,9 @@ REWRITES = [
     (re.compile(r"\b\d{1,2}:\d{2}:\d{2}\b"), "<time>"),
     # TStopwatch's times as the fitting tutorials print them: "RT=  0.902 s, Cpu=  0.460 s".
     (re.compile(r"\bRT= *\d+\.\d+ s, Cpu= *\d+\.\d+ s\b"), "RT=<time>, Cpu=<time>"),
+    # An RNTuple reader's metrics, "name|unit|description|value": the times its reads took
+    # and the bandwidths worked out from them, which ROOT's own two runs never share.
+    (re.compile(r"^(\S+\|(?:ns|MB/s)\|[^|]*\|)\S+$"), r"\1<time>"),
     (re.compile(r"(/private)?/(var/folders|tmp)/\S*?tutorial-[^/\s]+"), "<workdir>"),
     # TTree::Print's compressed sizes: zlib builds (ROOT's ARM-tuned one among them) pack the
     # same bytes differently. The uncompressed "Total" beside them stays exact.

@@ -270,6 +270,19 @@ def test_a_stopwatchs_times_are_masked_and_the_rest_of_its_line_kept():
     assert lines == ["Fumili, npass=0 : RT=<time>, Cpu=<time>", "RT= 1 s"]
 
 
+def test_an_rntuple_readers_times_and_bandwidths_are_masked_and_its_counts_kept():
+    """ntpl005_introspection prints the reader's metrics: two runs of ROOT's read the same
+    bytes in different times."""
+    lines = compare.normalise(
+        "R.timeWallRead|ns|wall clock time spent reading|903917\n"
+        "R.bwRead|MB/s|bandwidth compressed bytes read per second|7660.725487\n"
+        "R.nRead||number of byte ranges read|2"
+    )
+    assert lines == ["R.timeWallRead|ns|wall clock time spent reading|<time>",
+                     "R.bwRead|MB/s|bandwidth compressed bytes read per second|<time>",
+                     "R.nRead||number of byte ranges read|2"]  # fmt: skip
+
+
 @pytest.mark.parametrize("duration", ["0", "82.593169", "5e+2"])
 def test_split_execution_timings_keep_the_benchmark_results(duration):
     """The Python Bayesian tutorial prints its execution time on the following line."""
@@ -916,6 +929,46 @@ def test_a_draw_of_the_same_lines_and_a_clean_one_say_so():
     assert "no line of its own" in variances.distinctive_line(
         result(stdout=""), result(stdout="extra\n")
     )
+
+
+def test_outputs_that_differ_only_in_their_bytes_are_the_same_draw_when_both_were_kept(tmp_path):
+    """A ROOT file carries when it was written, so two writings of the same values differ in
+    their bytes: where the runs' outputs were kept, they are compared as the judge compares
+    them, and only a difference in what they hold makes another draw."""
+    places = (tmp_path / "one", tmp_path / "other")
+    for place, text in zip(places, ("x = 1\n", "x =  1\n"), strict=True):
+        place.mkdir()
+        (place / "out.txt").write_text(text)
+    one = result(stdout="a\n", files={"out.txt": "aa"})
+    other = result(stdout="a\n", files={"out.txt": "bb"})
+    assert variances.same_output(one, other, places)
+    assert not variances.same_output(one, result(stdout="a\n", files={"b.txt": "aa"}), places)
+    (places[1] / "out.txt").write_text("x = 2\n")
+    assert not variances.same_output(one, other, places)
+    said = variances.distinctive_line(other, one, places[::-1])
+    assert said.startswith("a different file: out.txt: line 1: ROOT 'x = 2', xrdroot 'x = 1'")
+    assert variances.file_difference(one, one, places) is None
+
+
+def test_a_tutorial_whose_outputs_hold_other_values_is_recorded_by_the_first_difference(
+    tmp_path, monkeypatch
+):
+    """``varying`` keeps each run's outputs where it ran, so the row says what differs in
+    them - ROOT's own ``ntpl007_mtFill`` writes another random RNTuple every time."""
+    tutorial = cat.Tutorial("io/ntuple/ntpl007_mtFill.C", test="t", labels=("tutorial",))
+    texts = ["n = 1\n", "n = 1\n", "n = 2\n"]
+
+    def run(tutorial, settings, oracle, keep):
+        (keep / "files").mkdir(parents=True)
+        text = texts.pop(0)
+        (keep / "files" / "out.txt").write_text(text)
+        return result(stdout="done\n", files={"out.txt": text})
+
+    monkeypatch.setattr(variances, "_one", run)
+    rows = variances.varying(tutorial, Settings(tutorials=tmp_path), None, 3, tmp_path)
+    assert [row["draw"] for row in rows] == [
+        "a different file: out.txt: line 1: ROOT 'n = 2', xrdroot 'n = 1'"
+    ]
 
 
 def test_a_tutorial_whose_root_runs_agree_is_not_recorded(tmp_path, monkeypatch):
