@@ -2,11 +2,13 @@
 
 ``TTree``, ``TNtuple``, ``TNtupleD`` and ``TChain``, their ``TBranch`` and
 ``TLeaf``, ``TEntryList``, ``TTreeFormula`` - one expression of a tree's
-branches, evaluated an entry at a time - and ``TTreeReader`` with its values
-and arrays - by ROOT's names, with ROOT's arguments and what ROOT gives back - over
-xrdroot's own reader, writer, ``Draw`` and ``Scan``. A tree is filled
-through addresses, as in C++: see :mod:`.addresses` for what stands for a
-pointer here, and :mod:`.tree` for how ``Branch`` and ``Fill`` use them.
+branches, evaluated an entry at a time - ``TTreeReader`` with its values and
+arrays, and ``TTreeProcessorMT`` and ``TTreeProcessorMP``, which hand a
+function a reader over one piece of a dataset at a time - by ROOT's names,
+with ROOT's arguments and what ROOT gives back - over xrdroot's own reader,
+writer, ``Draw`` and ``Scan``. A tree is filled through addresses, as in
+C++: see :mod:`.addresses` for what stands for a pointer here, and
+:mod:`.tree` for how ``Branch`` and ``Fill`` use them.
 
 :func:`wrap` is how ``TFile::Get`` - ``core``'s - hands back a tree it read:
 the :class:`xrdroot.TTree` or :class:`xrdroot.Chain` as one of these. The
@@ -24,6 +26,7 @@ from .chain import TChain
 from .entrylist import TEntryList
 from .formula import TTreeFormula
 from .ntuple import TNtuple, TNtupleD
+from .processors import TTreeProcessorMP, TTreeProcessorMT
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
 from .selector import TSelector
 from .tree import TTree
@@ -46,6 +49,8 @@ __all__ = [
     "TSelector",
     "TBasket",
     "TTreeViewer",
+    "TTreeProcessorMT",
+    "TTreeProcessorMP",
 ]
 
 #: The class each of ROOT's tree classes is read back as.

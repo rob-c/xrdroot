@@ -3255,6 +3255,21 @@ expression ROOT keeps; they are refused with a sentence saying what to use.
 `Print`'s byte counts are this writer's baskets', and a tree not yet written
 prints its branches as ROOT's "One basket in memory".
 
+`ROOT::TTreeProcessorMT` and `ROOT::TTreeProcessorMP` hand a function a
+`TTreeReader` over one piece of a dataset at a time - a file of it, or a range
+of a tree's entries. `TTreeProcessorMT(files[, treename, nThreads, range])`,
+or of a tree with a `TEntryList` or a range, runs `Process(f)`; `f` fills
+`TThreadedObject`s, merged afterwards. `TTreeProcessorMP(nWorkers).Process(
+dataset, f[, entries][, treename])` merges what `f` returns for each piece
+with `Merge`, into the first piece's object, detached from its directory as
+ROOT's workers detach it; the dataset is a file, several, a `TChain` or a
+`TTree`. The pieces run here one after another, a file at a time, which gives
+the merged result ROOT's threads or processes give in whatever order they run.
+`nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
+`jFirst` is warned of and ignored, as ROOT ignores it. A translated
+`while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
+branch in one batch, bit for bit what the loop fills.
+
 `ROOT::TBufferMerger(name[, option, compress])` is threads writing one file:
 each thread's `GetFile()` is a `TBufferMergerFile`, a `TMemFile` that becomes
 its current directory and is not in `gROOT`'s list of files, and its `Write()`
