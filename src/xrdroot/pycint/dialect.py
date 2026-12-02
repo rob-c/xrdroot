@@ -175,6 +175,9 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``ROOT::TMetaUtils::GetCppName(name, text)`` fills the string the macro hands it, which is
     # how ROOT's own unit test reads the name back.
     ("GetCppName", 2): (0,),
+    # ``TSplot::GetResult(i, value, error)`` fills the two the macro hands it - fitFraction.C
+    # reads every fitted parameter back that way - so both are cells.
+    ("GetResult", 3): (1, 2),
     # ``SMatrix::Inverse(int &ifail)`` sets ``ifail`` to 0 where the inversion worked and to 1
     # where it did not (``Math/SMatrix.h``), so the macro's own local is a cell - and a macro
     # that never reads it is no worse off, since the matrix is handed back either way.

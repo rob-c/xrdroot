@@ -55,6 +55,12 @@ class Matrix:
         ("TMatrixD A(2, 2); TMatrixDDiag d(A); d = 0.0;", "assign_into(d, 0.0)"),
         ("TDecompQRH q(A); auto Q = q.GetOrthogonalMatrix(); auto QT = Q;", "QT = value_copy(Q)"),
         ("TDecompLU lu(A); Double_t d1, d2; lu.Det(d1, d2);", "lu.Det(d1, d2)"),
+        # ``TSplot::GetResult(i, value, error)`` fills both, so both are cells - fitFraction.C
+        # reads every fitted parameter back this way.
+        (
+            "TSplot fit; Double_t p0, e0; fit.GetResult(0, p0, e0);",
+            "fit.GetResult(0, p0, e0)",
+        ),
         ("auto pt = model->MakeField<float>(\"pt\"); *pt = 1;", "pt[0] = f32(1)"),
         ("auto pt = make(); *pt = 1;", "store_through(pt, 1)"),
         ("TH1F *h; *h = *g;", "store_through(h, deref(ROOT.g))"),
