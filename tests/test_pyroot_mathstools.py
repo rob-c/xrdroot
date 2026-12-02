@@ -227,7 +227,6 @@ def test_a_file_hands_out_objects_by_subscript(tmp_path):
 
 
 def test_a_fitter_set_up_first_minimises_from_its_parameters_settings():
-    pytest.importorskip("iminuit")
 
     def bowl(xx):
         return (xx[0] - 3) ** 2 + 4 * (xx[1] + 1) ** 2 + 1
@@ -339,7 +338,6 @@ def test_a_minimizer_cleared_is_ready_to_be_set_up_again():
 
 
 def test_minos_gives_the_errors_either_side_of_a_parameter():
-    pytest.importorskip("iminuit")
     minimizer = ROOT.Math.Minimizer()
     minimizer.SetFunction(ROOT.Math.Functor(lambda v: (v[0] - 1) ** 2 + 2 * (v[1] - 3) ** 2, 2))
     minimizer.SetVariable(0, "x", -1.0, 0.01)
@@ -359,7 +357,6 @@ def test_minos_gives_the_errors_either_side_of_a_parameter():
 
 
 def test_minos_says_so_when_it_finds_no_error():
-    pytest.importorskip("iminuit")
     minimizer = ROOT.Math.Minimizer()
     # A linear direction never converges, so there is no minimum for MINOS to start from.
     minimizer.SetFunction(ROOT.Math.Functor(lambda v: (v[0] - 1) ** 2 + 1e-6 * v[1], 2))
@@ -389,7 +386,6 @@ def test_minos_says_so_when_it_finds_no_error():
 
 
 def test_a_cleared_minimizer_keeps_its_variables_and_has_no_minimum():
-    pytest.importorskip("iminuit")
     minimizer = ROOT.Math.Minimizer()
     minimizer.SetFunction(ROOT.Math.Functor(lambda v: (v[0] - 2) ** 2, 1))
     minimizer.SetVariable(0, "a", 0.0, 0.1)

@@ -18,8 +18,6 @@ from xrdroot.roofit.pdfs.basic import RooGaussian
 from xrdroot.roofit.rng import generator
 from xrdroot.roofit.variables import RooRealVar
 
-pytest.importorskip("iminuit")
-
 
 def _fitted() -> tuple[RooMinimizer, Any, Any, Any]:
     """MIGRAD and MINOS run on 200 events of a Gaussian, and the minimizer, nll, mean, width."""

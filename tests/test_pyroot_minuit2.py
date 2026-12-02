@@ -11,8 +11,6 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 
-pytest.importorskip("iminuit")
-
 
 class Quad(ROOT.FCNBase):
     """``Quad4F``: a quadratic bowl in four parameters."""
