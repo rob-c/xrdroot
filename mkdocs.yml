@@ -69,6 +69,7 @@ nav:
       - "A columns that is a method is not a table": gotchas/a-columns-that-is-a-method-is-not-a-table.md
       - "A constraint with no observable has normalisation one": discoveries/a-constraint-with-no-observable-has-normalisation-one.md
       - "A GDML structure holds surfaces as well as volumes": gotchas/a-gdml-structure-holds-surfaces-as-well-as-volumes.md
+      - "A friend shorter than its tree is not attached in this kit": gotchas/a-friend-shorter-than-its-tree-is-not-attached-in-this-kit.md
       - "A braced list of one string is a string or a one-element vector": decisions/a-braced-list-of-one-string-is-a-string-or-a-one-element-vector.md
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
       - "Minuit2's expression templates evaluate their arms back to front": discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md
