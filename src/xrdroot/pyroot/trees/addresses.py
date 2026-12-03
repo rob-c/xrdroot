@@ -266,7 +266,14 @@ class Vector(Address):
 
 
 class Collection(Address):
-    """A ``std::set``: read as its elements in order, and made to hold the entry's."""
+    """A ``std::set`` - ordered, hashed or multi: read as its elements in order, and made to
+    hold the entry's.
+
+    ROOT writes a set member-wise exactly as it writes any other container of its element -
+    every element, one member at a time - so a branch of one carries the same rows of members
+    a vector of that element does: a set of a class's objects holds each element's own
+    record, which is what a reader of one expects, and never the container's printed form.
+    """
 
     room = None
     sized = True
@@ -274,7 +281,20 @@ class Collection(Address):
     def __init__(self, given: Any) -> None:
         self.given = given
         self.dtype = given.kind if isinstance(given.kind, np.dtype) else None
-        self.text = not isinstance(given.kind, np.dtype)
+        self.text = given.kind is string
+        #: The members of the element, the same ones a vector of it carries: a pair's two, a
+        #: complex's, a class's own one, a nested container's - or none, for plain numbers.
+        self.members = (
+            _pair_members(given.value_type)
+            or _complex_members(getattr(given, "element", None))
+            or _object_members(given.value_type)
+            or _nested_members(given.value_type)
+        )
+
+    @property
+    def type_name(self) -> str:
+        """What ``TLeafElement::GetTypeName`` says: the set's own class, spelled as C++ does."""
+        return str(self.given.__cpp_name__)
 
     def get(self, count: int | None = None) -> Any:
         return list(self.given)

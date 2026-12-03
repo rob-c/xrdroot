@@ -45,7 +45,10 @@ _PRIMS = [
 
 #: Containers whose contents are simply one value after another. ``RVec`` is
 #: the vector ``RDataFrame`` hands out, and is written exactly like one.
-SEQUENCES = ("vector", "list", "forward_list", "deque", "set", "multiset", "unordered_set", "RVec")
+SEQUENCES = (
+    "vector", "list", "forward_list", "deque", "set", "multiset",
+    "unordered_set", "unordered_multiset", "RVec",
+)
 
 #: Containers of pairs. ``multimap`` is missing on purpose: a Python dict
 #: would silently drop the duplicate keys that are the point of one.

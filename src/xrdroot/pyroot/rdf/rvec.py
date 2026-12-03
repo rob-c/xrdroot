@@ -76,7 +76,9 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     def __ne__(self, other: object) -> Any:
         return _made(np.not_equal(self.data(), np.asarray(other)))
 
-    __hash__ = None
+    #: An ``RVec``'s ``==`` answers the elementwise array NumPy makes of two, not a
+    #: predicate a hash can agree with, so it stays what an unhashable value is.
+    __hash__ = None  # type: ignore[assignment]
 
 
 def _rvec_class(kind: Any) -> type:

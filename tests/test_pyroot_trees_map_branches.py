@@ -696,3 +696,112 @@ def test_a_value_neither_number_class_nor_container_refuses_in_words() -> None:
 
     with pytest.raises(TypeError, match="a value of map<int,bogus> is 'bogus', which is neither"):
         _held_code("bogus", "a value of map<int,bogus>")
+
+
+def test_a_branch_of_an_unordered_set_of_objects_round_trips_through_its_reader(tmp_path):
+    """A hashed container of a class's objects is written as the records the class streams,
+    under the container's own honest name - not, as a set of a class once was, the
+    container's printed form in a ``Char_t`` leaf - and read back through a reader declared
+    for the set itself, both split levels taking the same whole shape."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "usets.root"
+    ROOT.TH1.AddDirectory(False)
+    made = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    made.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "unordered sets")
+        held = class_for("unordered_set<TH1F>")()
+        held.insert(made)
+        tree.Branch("whole", held, 16000, 0)
+        tree.Branch("split", held, 16000, 99)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        tree = opened.Get("t")
+        assert tree.GetBranch("whole").GetClassName() == "unordered_set<TH1F>"
+        reader = ROOT.TTreeReader("t", opened)
+        whole = ROOT.TTreeReaderValue[class_for("unordered_set<TH1F>")](reader, "whole")
+        split = ROOT.TTreeReaderValue[class_for("unordered_set<TH1F>")](reader, "split")
+        assert reader.Next()
+        for back in (whole.__deref__(), split.__deref__()):
+            assert back.__cpp_name__ == "unordered_set<TH1F>"
+            read = next(iter(back))
+            assert (read.GetName(), read.GetNbinsX()) == ("h1", 100)
+            assert read.GetBinContent(50) == made.GetBinContent(50)
+
+
+def test_a_branch_of_an_unordered_multiset_of_containers_round_trips(tmp_path):
+    """The hashed spelling whose items are containers: each element the entry its own whole
+    branch would take, read back through the ``unordered_multiset`` the reader was declared
+    for, the sequence table the reader decodes carrying it."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "umsets.root"
+    ROOT.TH1.AddDirectory(False)
+    one = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    one.FillRandom("gaus", 50)
+    two = ROOT.TH1F("h2", "ht", 10, -1.0, 1.0)
+    two.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "unordered multisets")
+        held = class_for("unordered_multiset<vector<TH1F>>")()
+        for made in (one, two):
+            row = class_for("vector<TH1F>")()
+            row.push_back(made)
+            held.insert(row)
+        tree.Branch("ms", held, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[class_for("unordered_multiset<vector<TH1F>>")](reader, "ms")
+        assert reader.Next()
+        back = value.__deref__()
+        assert back.__cpp_name__ == "unordered_multiset<vector<TH1F>>"
+        names = sorted(next(iter(row)).GetName() for row in back)
+        assert names == ["h1", "h2"]
+        for row in back:
+            made = one if next(iter(row)).GetName() == "h1" else two
+            assert next(iter(row)).GetBinContent(5) == made.GetBinContent(5)
+
+
+def test_a_branch_of_an_unordered_set_of_containers_round_trips(tmp_path):
+    """The hashed spelling whose items are containers - ROOT's own ``contHistoVec`` shape - each
+    element the entry its own whole branch would take, and the read back through the set the
+    reader was declared for."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "usetvecs.root"
+    ROOT.TH1.AddDirectory(False)
+    one = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    one.FillRandom("gaus", 50)
+    two = ROOT.TH1F("h2", "ht", 10, -1.0, 1.0)
+    two.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "a set of vectors of histograms")
+        held = class_for("unordered_set<vector<TH1F>>")()
+        for made in (one, two):
+            row = class_for("vector<TH1F>")()
+            row.push_back(made)
+            held.insert(row)
+        tree.Branch("sv", held, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[class_for("unordered_set<vector<TH1F>>")](reader, "sv")
+        assert reader.Next()
+        back = value.__deref__()
+        assert back.__cpp_name__ == "unordered_set<vector<TH1F>>"
+        names = sorted(next(iter(row)).GetName() for row in back)
+        assert names == ["h1", "h2"]
+        for row in back:
+            made = one if next(iter(row)).GetName() == "h1" else two
+            assert next(iter(row)).GetBinContent(5) == made.GetBinContent(5)
