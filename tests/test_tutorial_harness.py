@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -865,6 +866,20 @@ def test_xrdroot_is_told_where_the_tutorials_are_as_root_knows_its_own(tmp_path,
     assert made._xrdroot_env()["ROOT_TUTORIAL_DIR"] == str(tmp_path)
     monkeypatch.setenv("ROOT_TUTORIAL_DIR", "/elsewhere")
     assert made._xrdroot_env()["ROOT_TUTORIAL_DIR"] == "/elsewhere"
+
+
+def test_xrdroot_imports_the_engines_of_the_checkout_being_measured(tmp_path):
+    """An editable install elsewhere must not lend a run its engines: each engine project
+    beside ``src`` goes on the path after it, and a directory with no project does not."""
+    for name in ("pyrandom", "pyquaf"):
+        (tmp_path / name / "src").mkdir(parents=True)
+        (tmp_path / name / "pyproject.toml").write_text("")
+    (tmp_path / "docs" / "src").mkdir(parents=True)
+    src = tmp_path / "src"
+    made = harnessing.Harness.__new__(harnessing.Harness)
+    made.settings = harnessing.Settings(tutorials=tmp_path, xrdroot_src=src)
+    assert made._xrdroot_env()["PYTHONPATH"].split(os.pathsep) == [
+        str(src), str(tmp_path / "pyquaf" / "src"), str(tmp_path / "pyrandom" / "src")]
 
 
 def test_what_root_builds_into_its_tutorials_is_put_beside_the_ones_run(tmp_path, monkeypatch):

@@ -204,6 +204,14 @@ def ci_environment(tutorial: Tutorial) -> dict[str, str]:
     return env
 
 
+def source_trees(src: Path) -> list[Path]:
+    """``src`` and the engine projects' source trees beside it - ``pyrandom/src`` and the
+    rest, each a directory with its own ``pyproject.toml`` - so a run imports every engine
+    from the checkout being measured, not from wherever an editable install points."""
+    engines = src.parent.glob("*/src")
+    return [src, *sorted(tree for tree in engines if (tree.parent / "pyproject.toml").is_file())]
+
+
 def oracle_environment(tutorial: Tutorial, oracle: Oracle, tutorials: Path) -> dict[str, str]:
     env = ci_environment(tutorial)
     env["PYTHONPATH"] = oracle.pythonpath
@@ -243,7 +251,7 @@ class Harness:
     def _xrdroot_env(self, tutorial: Tutorial | None = None) -> dict[str, str]:
         env = ci_environment(tutorial) if tutorial is not None else dict(os.environ)
         if self.settings.xrdroot_src is not None:
-            env["PYTHONPATH"] = str(self.settings.xrdroot_src)
+            env["PYTHONPATH"] = os.pathsep.join(map(str, source_trees(self.settings.xrdroot_src)))
         # ROOT answers gROOT->GetTutorialDir() with the tutorials it was
         # installed with, which a hundred-odd tutorials read their data from;
         # xrdroot has none of its own, so it is told where the ones being run
