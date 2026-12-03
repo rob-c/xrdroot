@@ -218,7 +218,9 @@ def fmuladd(a: Any, b: Any, c: Any) -> Any:
     if not CONTRACTS:
         return a * b + c
     if type(a) is float and type(b) is float and type(c) is float:
-        return _scalar(a, b, c)
+        # A factor of one makes the product exact, and an exact product rounds once either
+        # way: no call into the C library for a fill's weight of one or a unit width.
+        return a * b + c if a == 1.0 or b == 1.0 else _scalar(a, b, c)
     if _numeric(a) and _numeric(b) and _numeric(c):
         return fma(a, b, c)
     return a * b + c

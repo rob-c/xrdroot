@@ -104,6 +104,8 @@ def test_arrays_of_floats_are_fused_and_rounded_to_a_float_element_by_element():
 
 def test_fmuladd_fuses_on_a_machine_that_contracts(fusing):
     assert contraction.fmuladd(0.1, 10.0, -1.0) == ONCE
+    assert contraction.fmuladd(1.0, 0.1, 0.2) == contraction.fma(1.0, 0.1, 0.2) == 0.1 + 0.2
+    assert contraction.fmuladd(0.1, 1.0, 0.2) == 0.1 + 0.2
     assert contraction.fmuladd(np.float64(0.1), 10, -1) == ONCE
     assert contraction.fmuladd(np.array([0.1]), 10.0, -1.0).tolist() == [ONCE]
     assert contraction.fmuladd(np.array([True]), 2.0, 1.0).tolist() == [3.0]
@@ -162,6 +164,8 @@ def test_sums_into_cells_are_each_cells_loop_over_its_own_entries(fusing):
     cells = np.full(6, 0.5)
     contraction.accumulate_at(cells, index, heads, heads)
     expected = [_loop(0.5, heads[index == cell], heads[index == cell]) for cell in range(6)]
+    assert cells.tolist() == expected
+    contraction.accumulate_at(cells, np.array([], dtype=np.int64), [], [])  # no entries
     assert cells.tolist() == expected
 
 
