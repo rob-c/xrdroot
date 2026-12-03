@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from xrdroot.pycint import translate
 
 
@@ -79,3 +81,33 @@ def test_a_root_object_names_itself_by_the_class_it_answers() -> None:
     from xrdroot.cppstd.objects import cpp_name_of
 
     assert cpp_name_of(ROOT.TH1F("h", "t", 10, 0.0, 1.0)) == "TH1F"
+
+
+def test_the_more_specialized_of_two_templates_that_share_a_shape_is_called(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A call inside a template's own body cannot name its argument's type, so the runtime
+    dispatcher ranks it, as C++'s partial ordering does: ``unordered_set<T>`` and
+    ``unordered_set<vector<T>>`` both take a set of vectors, and the call goes to the one
+    that pins the vector - while a set of integers, whose deduction the vector pattern
+    refuses, goes to the bare one.  The real containers, for their names are what the
+    dispatcher compares."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        """
+        #include <unordered_set>
+        #include <vector>
+        template<class T> int which(const std::unordered_set<T>&) { return 1; }
+        template<class T> int which(const std::unordered_set<std::vector<T>>&) { return 2; }
+        template<class T> void report(const T& a) { printf("%d\\n", which(a)); }
+        void t() {
+           std::unordered_set<std::vector<int>> nested;
+           report(nested);
+           std::unordered_set<int> plain;
+           report(plain);
+        }
+        """,
+        "t.C",
+    )
+    assert capsys.readouterr().out == "2\n1\n"

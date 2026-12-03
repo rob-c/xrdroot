@@ -234,12 +234,25 @@ def _accepts(one: Candidate, args: tuple[Any, ...]) -> bool:
 
 
 def _ranked(fitting: list[Candidate], args: tuple[Any, ...]) -> Candidate | None:
-    """The first candidate whose declared types match - exactly, then by shape."""
-    for rank in (_matches, _shaped):
-        for one in fitting:
-            if rank(args, one[4]):
-                return one
+    """The first candidate whose declared types match - exactly, then by shape.
+
+    Several can share a shape - ``unordered_set<T>`` and ``unordered_set<vector<T>>``
+    both take a set of vectors - and C++ orders templates that both fit by partial
+    ordering: the one that pins more of the structure is the more specialized, and it
+    is the one the call goes to, as it is the one C++'s own choice is.
+    """
+    for rank, ordered in ((_matches, False), (_shaped, True)):
+        agreeing = [one for one in fitting if rank(args, one[4])]
+        if agreeing:
+            return max(agreeing, key=_pins) if ordered and len(agreeing) > 1 else agreeing[0]
     return None
+
+
+def _pins(one: Candidate) -> int:
+    """How much of the arguments' structure a candidate's declared patterns pin - a count
+    of the templates they write out, so an ``unordered_set<vector<T>>`` outranks the
+    ``unordered_set<T>`` it is more specialized than."""
+    return sum(spelled.count("<") for spelled in one[4] if spelled is not None)
 
 
 def _first(candidates: list[Candidate]) -> Candidate | None:
@@ -290,6 +303,11 @@ def _same_shape(mine: str, wanted: str) -> bool:
     of the shape, and only a bare parameter name can be spare - a type written out is a
     slot the argument must carry.  The same rule the translator's deduction applies where
     it knows the types, for the calls it could not and this dispatcher answers.
+
+    An argument written out as a template of its own - ``vector<T>`` of a
+    ``unordered_set<vector<T>>`` - meets only an argument of that template, as a deduction
+    that could not bind it would refuse the candidate: a set of histograms is a set of
+    vectors' overload's to refuse, which is what leaves the more specialized one the call.
     """
     head, opened, rest = mine.partition("<")
     other, other_opened, other_rest = wanted.partition("<")
@@ -297,9 +315,20 @@ def _same_shape(mine: str, wanted: str) -> bool:
         return False
     have = _arguments(rest[:-1])
     asked = _arguments(other_rest[:-1])
-    if len(have) == len(asked):
-        return True
-    return len(asked) > len(have) and all(_bare(one) for one in asked[len(have) :])
+    if len(asked) != len(have):
+        # The pattern's spare trailing parameters - a bare name - are the slots a real
+        # container's defaults fill; any other count no C++ type can meet.
+        return len(asked) > len(have) and all(_bare(one) for one in asked[len(have) :])
+    return all(_drew(one, other_one) for one, other_one in zip(have, asked, strict=True))
+
+
+def _drew(have: str, asked: str) -> bool:
+    """Does one argument of the value meet the one the pattern asks for?  A bare parameter
+    name binds anything; a template written out meets only an argument of the same
+    template, its own arguments bound the same way, as C++'s deduction does."""
+    if not asked.partition("<")[1]:
+        return True  # a parameter name, or a type the exact tier matched
+    return bool(have.partition("<")[1]) and _same_shape(have, asked)
 
 
 def _bare(one: str) -> bool:
