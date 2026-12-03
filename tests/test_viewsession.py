@@ -15,6 +15,7 @@ import pytest
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.viewsession import (
     STEPS,
+    MarkedRegion,
     NamedCut,
     PeakStep,
     PlotStep,
@@ -189,3 +190,30 @@ def test_a_session_written_before_the_charts_existed_reads_back_as_it_was_drawn(
     session = Session.from_json(text)
     assert session.chart == ""
     assert session.steps[0] == PlotStep(expression="m", cut="", bins=10, low=0.0, high=1.0)
+
+
+def test_a_session_keeps_the_regions_marked_on_each_expression() -> None:
+    """A region belongs to the column it was dragged on, and a session is what was dragged."""
+    session = Session(
+        file="a.root", tree="t",
+        regions={
+            "mass": [
+                MarkedRegion("band 1", 5203.0, 5318.0),
+                MarkedRegion("band 2", 5424.0, 5551.0),
+            ],
+            "time": [MarkedRegion("peak", 0.5, 1.5)],
+        },
+    )  # fmt: skip
+    back = Session.from_json(session.to_json())
+    assert {name: [(one.name, one.low, one.high) for one in held]
+            for name, held in back.regions.items()} == {
+        "mass": [("band 1", 5203.0, 5318.0), ("band 2", 5424.0, 5551.0)],
+        "time": [("peak", 0.5, 1.5)],
+    }  # fmt: skip
+
+
+def test_a_session_written_before_regions_existed_reads_back_with_none() -> None:
+    """An older session has no regions in its JSON, and reading it must not need any."""
+    held = Session(file="a.root", tree="t").to_json()
+    without = held.replace(',\n  "regions": {}', "")
+    assert Session.from_json(without).regions == {}

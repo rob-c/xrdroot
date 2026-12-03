@@ -400,6 +400,7 @@ def test_an_empty_study_panel_shows_no_table(inspector: Any) -> None:
 
 
 def test_a_study_that_has_run_shows_its_table(inspector: Any) -> None:
+    inspector.study.fit_model.setCurrentIndex(3)  # a model the demo's own bins can carry
     inspector.study.fit_here()
     inspector.studies()
     assert inspector.study.table.rowCount() > 0 and inspector.study.table.isVisible()
@@ -408,7 +409,9 @@ def test_a_study_that_has_run_shows_its_table(inspector: Any) -> None:
 def test_the_inspector_refreshes_the_studies_when_the_workbench_says_so(
     inspector: Any, workbench: Workbench,
 ) -> None:
+    inspector.study.fit_model.setCurrentIndex(3)  # a model the demo's own bins can carry
     inspector.study.fit_here()
+    assert inspector.study.table.rowCount() > 0
     workbench.show("pt")
     inspector.studies()  # the workbench let the study go when another expression was drawn
     assert inspector.study.table.rowCount() == 0

@@ -18,6 +18,7 @@ from typing import Any, ClassVar, cast, get_args, get_origin, get_type_hints
 from .errors import UnsupportedFeatureError
 
 __all__ = [
+    "MarkedRegion",
     "NamedCut",
     "PeakStep",
     "PlotStep",
@@ -40,6 +41,22 @@ class NamedCut:
     name: str
     expression: str
     enabled: bool = True
+
+
+@dataclass
+class MarkedRegion:
+    """One region a reader marked on an expression's axis: a name, and two ends.
+
+    A region is a condition with a name - ``band 1``, ``peak`` - and it is kept with the
+    expression it was marked on and not with the picture it was dragged on, so two side bands
+    marked on ``mass`` are still there when ``time`` is drawn. It lives on the session because
+    a region is part of what a session did: undone like a cut, saved with the rest, and
+    written into the macro as the range of the fit that used it.
+    """
+
+    name: str
+    low: float
+    high: float
 
 
 @dataclass(frozen=True)
@@ -85,6 +102,18 @@ class PeakStep:
     #: sets them rather than letting ROOT initialise the same model differently. ``None``
     #: means the engine's own initialisation, which the macro reproduces by fitting by name.
     initial: tuple[float, ...] | None = None
+    #: The regions the fit was made to, when it was made to regions and not to a range: the
+    #: macro then rejects the bins between them with ROOT's ``TF1::RejectPoint``, because a
+    #: ROOT fit takes one range and a side-band study needs two.
+    regions: tuple[Region, ...] | None = None
+    #: The bounds each parameter was kept in, when the fit was seeded: a bound is part of what
+    #: made the answer, so a replay that dropped it could find another minimum entirely.
+    limits: tuple[tuple[float, float] | None, ...] | None = None
+    #: The fitted function as C++, over ``x[0]`` and ``p[i]``, recorded by whatever made the fit:
+    #: a ROOT fit takes one range, so a fit made to several regions is replayed by a function
+    #: that rejects the bins between them, and that function has to be written out. It is data
+    #: like the seed and the bounds - what the replay needs - and not a rendering of anything.
+    body: str = ""
 
 
 @dataclass(frozen=True)
@@ -220,6 +249,9 @@ class Session:
     cuts: list[NamedCut] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
     chart: str = ""
+    #: The regions marked on each expression's axis, by expression: a region belongs to the
+    #: column it was dragged on, so redrawing another column and coming back finds it again.
+    regions: dict[str, list[MarkedRegion]] = field(default_factory=dict)
 
     def selection(self) -> str:
         """The enabled cuts, joined: what the macro's pass keeps.
@@ -238,6 +270,10 @@ class Session:
                 "cuts": [asdict(one) for one in self.cuts],
                 "steps": [{"kind": one.kind, **asdict(one)} for one in self.steps],
                 "chart": self.chart,
+                "regions": {
+                    expression: [asdict(one) for one in marked]
+                    for expression, marked in self.regions.items()
+                },
             },
             indent=2,
         )
@@ -247,7 +283,9 @@ class Session:
         """The session :meth:`to_json` wrote, back exactly (tuples as tuples).
 
         A session written before the workbench had charts holds no ``chart`` at all, and
-        reads back as a plot drawn the default way, which is how it was drawn.
+        reads back as a plot drawn the default way, which is how it was drawn. One written
+        before it had regions holds none either, and reads back with none marked - which is
+        what it was.
         """
         held: dict[str, Any] = json.loads(text)
         return cls(
@@ -256,4 +294,8 @@ class Session:
             cuts=[NamedCut(**one) for one in held["cuts"]],
             steps=[_step(one) for one in held["steps"]],
             chart=str(held.get("chart", "")),
+            regions={
+                str(expression): [MarkedRegion(**one) for one in marked]
+                for expression, marked in held.get("regions", {}).items()
+            },
         )

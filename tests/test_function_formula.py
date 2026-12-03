@@ -96,7 +96,8 @@ def test_every_shape_root_names_the_parameters_of_is_named_as_root_names_them():
         "SigmaY",
     )
     assert Function("f", "crystalball").parameter_names[-2:] == ("Alpha", "N")
-    assert Function("f", "breitwigner").parameter_names == ("Constant", "Mean", "Gamma")
+    # ROOT 6.40.04 gives a Breit-Wigner no names of its own: GetParName answers p0, p1, p2.
+    assert Function("f", "breitwigner").parameter_names == ("p0", "p1", "p2")
     assert Function("f", "landau").parameter_names == ("Constant", "MPV", "Sigma")
     assert Function("f", "bigaus").parameter_names[-1] == "Rho"
     assert Function("f", "xyzgaus").parameter_names == tuple(f"p{i}" for i in range(7))

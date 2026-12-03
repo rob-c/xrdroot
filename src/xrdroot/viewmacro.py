@@ -12,6 +12,7 @@ The macro's layout is section 4 of
 
 from __future__ import annotations
 
+import itertools
 import pathlib
 from typing import Any
 
@@ -301,26 +302,215 @@ def _peak_lines(step: PeakStep, index: int, name: str,
     the fit looks at and sets the parameters one at a time (``SetParameters`` takes at most
     eleven), because a fit's answer depends on its start: ROOT's own initialisation of a
     five-parameter sum is not the one the viewer used, so a replay that let ROOT choose
-    would find another minimum and stop being a replay.
+    would find another minimum and stop being a replay. The bounds the workbench kept each
+    parameter in are set the same way and for the same reason.
+
+    A step that recorded regions is fitted by a function that rejects the bins between them,
+    because ROOT's fit takes one range and a side-band study has two. The function is built
+    from ROOT's own formula text for the shape - see :mod:`xrdroot.gui.bench.functions` -
+    so that what the macro hands the minimiser is the same curve, written in C++.
 
     A step with no recorded start is fitted by name over its recorded range, or over the
     whole axis when it recorded none, and its answers are read from ``GetFunction`` after
     the fit - the macro every earlier session was exported as.
     """
+    if step.regions is not None:
+        return _rejected_lines(step, index, name, option)
     ends = (step.low, step.high) if step.fit_range is None else step.fit_range
     if step.initial is None:
         return [
+            *_range_note(step),
             _fit_line(name, _literal(step.model), option, step.fit_range),
             f"    TF1 *f{index} = {name}->GetFunction({_literal(step.model)});",
         ], f"f{index}"
     named = f"pk{index}"
     return [
+        *_range_note(step),
         f"    TF1 *{named} = new TF1({_literal(named)}, {_literal(step.model)}, "
         f"{_number(ends[0])}, {_number(ends[1])});",
         *(f"    {named}->SetParameter({at}, {_number(value)});"
           for at, value in enumerate(step.initial)),
+        *_limit_lines(step, named),
         _fit_line(name, named, option, ends),
     ], named
+
+
+def _range_note(step: PeakStep) -> list[str]:
+    """A word on a fit made over less than the picture's axis: why the range reads as it does.
+
+    The range is the span the entries occupy, because the bins a rounded axis pads past the
+    data hold a handful of entries and describing them is what turned a peak at 5.0 into a mean
+    of 3.4. It is written out exactly, since that is what makes the replay the same fit, and a
+    reader meeting ``1.0001021768662568`` deserves the reason for it.
+    """
+    if step.fit_range is None or tuple(step.fit_range) == (step.low, step.high):
+        return []
+    low, high = (f"{one:.6g}" for one in step.fit_range)
+    return [
+        f"    // Where the fit is made is {low} to {high}: the span the entries themselves",
+        "    // occupy, because the bins a rounded axis pads past them hold a handful of entries",
+        "    // and those are not the fit's business. The range is exact so that ROOT finds",
+        "    // the same minimum the viewer did.",
+    ]
+
+
+def _limit_lines(step: PeakStep, named: str) -> list[str]:
+    """``SetParLimits`` for every parameter the workbench kept inside a bound."""
+    if step.limits is None:
+        return []
+    return [
+        f"    {named}->SetParLimits({at}, {_number(pair[0])}, {_number(pair[1])});"
+        for at, pair in enumerate(step.limits)
+        if pair is not None
+    ]
+
+
+def _rejected_lines(step: PeakStep, index: int, name: str,
+                    option: str) -> tuple[list[str], str]:
+    """A fit made to the bins inside several regions: the gaps are rejected, not fitted.
+
+    ROOT's ``TF1::RejectPoint`` is how a fitted function tells the minimiser that a point is
+    not its business, so the macro writes a plain C++ function that rejects every bin outside
+    the regions and otherwise returns the shape. The fit is then an ordinary ``Fit`` of that
+    function over the whole span, and the bins between the regions take no part in it - which
+    is what a side-band study is, and what ROOT's one range cannot say.
+    """
+    named = f"pk{index}"
+    ends = (step.low, step.high) if step.fit_range is None else step.fit_range
+    found = f"fit{index}"
+    return [
+        *_range_note(step),
+        f"    TF1 *{named} = new TF1({_literal(named)}, reject{index}, "
+        f"{_number(ends[0])}, {_number(ends[1])}, {len(step.parameters)});",
+        *(f"    {named}->SetParameter({at}, {_number(value)});"
+          for at, value in enumerate(step.initial or ())),
+        *_limit_lines(step, named),
+        f"    TFitResultPtr {found} = " + _fit_line(name, named, "S " + option, ends).lstrip(),
+        *_gap_lines(step, index, named, found),
+    ], named
+
+
+def _gap_lines(step: PeakStep, index: int, named: str, found: str) -> list[str]:
+    """The side-band estimate of every gap between the regions, printed as the card shows it.
+
+    The background is the fitted function's integral over the gap in counts, and its error is
+    ``TF1::IntegralError`` - ROOT's own propagation of the covariance the fit found through the
+    integral's gradient, which is exactly what the result card's ``+- 59`` is. The signal's error
+    is that and the observed count's Poisson error in quadrature, because the two are
+    independent and what is shown is their difference.
+    """
+    width = f"width{index}"
+    shape, cov = f"shape{index}", f"cov{index}"
+    lines = [
+        f"    double {width} = ({_number(step.high)} - {_number(step.low)}) / {int(step.bins)};",
+        "    // The same function without the rejection, so that it can be asked what lies between",
+        "    // the regions: a function that rejects a point has nothing to say about it.",
+        f"    TF1 *{shape} = new TF1({_literal(shape)}, {_literal(step.model)}, "
+        f"{_number(step.low)}, {_number(step.high)});",
+        f"    {shape}->SetParameters({named}->GetParameters());",
+        f"    TMatrixDSym {cov} = {found}->GetCovarianceMatrix();",
+    ]
+    regions = step.regions or ()
+    for at, (one, two) in enumerate(itertools.pairwise(regions)):
+        if one[1] >= two[0]:
+            continue
+        low, high = _number(one[1]), _number(two[0])
+        seen, back = f"observed{index}_{at}", f"background{index}_{at}"
+        error, spread = f"error{index}_{at}", f"spread{index}_{at}"
+        inside = _joined([step.cut, _in_window(step.expression, (one[1], two[0]))])
+        lines += [
+            f"    // Between {low} and {high}: what the gap holds, what the background fitted to",
+            "    // the regions says is in it, and what is left of it.",
+            f"    double {seen} = (double)t->GetEntries({_literal(inside)});",
+            f"    double {back} = {shape}->Integral({low}, {high}) / {width};",
+            f"    double {error} = integral_error({shape}, {low}, {high}, {cov}) / {width};",
+            f"    double {spread} = TMath::Sqrt({error} * {error} + {seen});",
+            f"    printf(\"between %.6g and %.6g: observed %.0f background %.4g +- %.4g "
+            f"signal %.4g +- %.4g\\n\", {low}, {high}, {seen}, {back}, {error}, "
+            f"{seen} - {back}, {spread});",
+        ]
+    return lines
+
+
+def _rejecting(session: Session) -> list[str]:
+    """The C++ functions a regions fit rejects the gaps with, written before the entry function.
+
+    One per step, named after the step's own number, so that a macro replaying three studies is
+    read with the three functions above it and the three fits below. The error on a fitted
+    function's integral is written once, above them, because a side-band estimate's ``+- 59`` is
+    that error and every step that has a gap needs it.
+    """
+    lines: list[str] = []
+    for index, step in enumerate(session.steps):
+        if isinstance(step, PeakStep) and step.regions is not None:
+            lines += _rejecting_one(step, index)
+    if not lines:
+        return []
+    return [*_INTEGRAL_ERROR, *lines]
+
+
+#: The one helper a macro with a gap between two regions needs: the error on a fitted
+#: function's integral, which is what the result card shows after the background.
+#:
+#: ROOT has ``TF1::IntegralError`` for exactly this and it answers nonsense on a closed form -
+#: measured at 9.7e24 for an error of 59 - so the propagation is written out: how the integral
+#: moves as each parameter moves, times the covariance the fit found.
+_INTEGRAL_ERROR = [
+    "// The error on a fitted function's integral between two ends: what the integral does as",
+    "// each parameter moves, times the covariance the fit found. It is what a result card's",
+    "// \"+- 59\" is, and it is written out here because TF1::IntegralError is not to be trusted.",
+    "double integral_error(TF1 *f, double low, double high, const TMatrixDSym &cov) {",
+    "    const int n = f->GetNpar();",
+    "    double best[16], up[16], down[16], gradient[16];",
+    "    for (int i = 0; i < n; ++i) best[i] = f->GetParameter(i);",
+    "    for (int i = 0; i < n; ++i) {",
+    "        for (int j = 0; j < n; ++j) { up[j] = best[j]; down[j] = best[j]; }",
+    "        const double step = 1e-6 * TMath::Max(TMath::Abs(best[i]), 1.0);",
+    "        up[i] += step;   f->SetParameters(up);   const double above = f->Integral(low, high);",
+    "        down[i] -= step; f->SetParameters(down); const double below = f->Integral(low, high);",
+    "        gradient[i] = (above - below) / (2 * step);",
+    "    }",
+    "    f->SetParameters(best);",
+    "    double variance = 0.0;",
+    "    for (int i = 0; i < n; ++i)",
+    "        for (int j = 0; j < n; ++j) variance += gradient[i] * gradient[j] * cov(i, j);",
+    "    return TMath::Sqrt(variance);",
+    "}",
+    "",
+]
+
+
+def _rejecting_one(step: PeakStep, index: int) -> list[str]:
+    """The function that rejects the bins between step ``index``'s regions.
+
+    A step records the C++ its function is, because only whoever fitted it knows the shape: a
+    formula is text and a macro cannot invent the expression that means the same thing. A step
+    without it is refused here rather than written as a function nobody defined, which would be
+    a macro that does not compile and says nothing about why.
+    """
+    if not step.body:
+        raise UnsupportedFeatureError(
+            f"step {index} fits {step.model!r} over {len(step.regions or ())} regions, and the "
+            "C++ that function is was not recorded with it; ROOT's fit takes one range, so a fit "
+            "over several is replayed by a function that rejects the bins between them, and that "
+            "function cannot be written without the shape"
+        )
+    return [
+        f"// Step {index}: {step.model} fitted to the regions and to nothing between them. ROOT's",
+        "// own TF1::RejectPoint is how a function tells the fit that a bin is not its business.",
+        f"double reject{index}(double *x, double *p) {{",
+        f"    if (!({_kept_test(step.regions or ())})) {{ TF1::RejectPoint(); return 0.0; }}",
+        f"    return {step.body};",
+        "}",
+        "",
+    ]
+
+
+def _kept_test(regions: tuple[Region, ...]) -> str:
+    """The C++ test a bin has to pass to be one of the bins the fit is made to."""
+    return " || ".join(
+        f"(x[0] >= {_number(low)} && x[0] < {_number(high)})" for low, high in regions
+    )
 
 
 def _fit_line(name: str, target: str, option: str, span: Region | None) -> str:
@@ -515,6 +705,7 @@ def macro_text(session: Session, stem: str, output: str = "") -> str:
         )
     return "\n".join(
         [
+            *_rejecting(session),
             *_header(entry, session, output or f"{stem}_out.root"),
             *_cut_flow(_enabled(session)),
             *_pass(_enabled(session)),

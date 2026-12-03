@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import math
 import os
 import re
 from collections.abc import Iterator
@@ -24,6 +25,7 @@ import pytest
 from xrdroot import create, open_root
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.graph import Graph
+from xrdroot.gui.bench import _format
 from xrdroot.pycint.execute import run
 from xrdroot.pycxx import cache
 from xrdroot.treedraw import draw
@@ -604,3 +606,154 @@ def test_a_chart_step_replays_its_booking_and_prints_nothing_of_its_own(
     assert "drawn as" in text and printed.strip() == ""
     with open_root(written) as held:
         assert held["h0_m"].axes[0].nbins == 20
+
+
+# -- a fit made to regions, which ROOT's one range cannot say ---------------------------------
+
+
+def _estimate(printed: str) -> Any:
+    """The gap's own line in what the macro printed: its two ends and its four numbers."""
+    return re.search(
+        r"between (\S+) and (\S+): observed (\d+) background (\S+) \+- (\S+) "
+        r"signal (\S+) \+- (\S+)",
+        printed,
+    )
+
+
+@pytest.fixture(scope="module")
+def banded(
+    data: Path, tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str, str, Any]:
+    """The macro of a fit made to two side bands, written and run once, and what it printed.
+
+    The session is the workbench's own - the same object the window exports - so what is run
+    here is the macro a reader would get, over the side-band study the pad shows: an
+    exponential fitted to two regions and to nothing between them, and the estimate that gap
+    stands for.
+    """
+    from xrdroot.gui.bench.workbench import Workbench
+
+    workbench = Workbench()
+    workbench.open(data)
+    workbench.activate(f"{Path(data).name}:t/m")
+    workbench.show("m", bins=400, low=0.0, high=20.0)
+    workbench.add_region(2.0, 4.0)
+    workbench.add_region(6.0, 9.0)
+    kept = workbench.fit("Exponential")
+    assert kept.kind == "fit"
+    held = tmp_path_factory.mktemp("banded")
+    with _kept_quiet(held):
+        return (*_replay(held, workbench.viewer.session, "banded"), workbench)
+
+
+def test_a_fit_over_regions_rejects_the_bins_between_them(
+    banded: tuple[str, str, str, Any],
+) -> None:
+    """ROOT's ``TF1::RejectPoint`` is how a function says a bin is not the fit's business.
+
+    The booked function covers the range the fit is made over - the entries' own span inside the
+    axis the pad drew, since the bins a rounded axis pads past the data are not the fit's - and
+    it says which bins those are, so that the gaps between them take no part.
+    """
+    text, _written, _printed, bench = banded
+    span = bench.viewer.session.steps[-1].fit_range
+    assert span is not None and 0.0 < span[0] < span[1] < 20.0
+    low, high = repr(float(span[0])), repr(float(span[1]))
+    assert f'TF1 *pk0 = new TF1("pk0", reject0, {low}, {high}, 2);' in text
+    assert f'h0_m->Fit(pk0, "S Q B", "", {low}, {high});' in text
+    assert "double reject0(double *x, double *p) {" in text
+    assert "if (!((x[0] >= 2.0 && x[0] < 4.0) || (x[0] >= 6.0 && x[0] < 9.0)))" in text
+    assert "TF1::RejectPoint(); return 0.0;" in text
+    assert "return exp(p[0]+p[1]*x[0]);" in text
+
+
+def test_a_fit_over_regions_sets_the_seed_and_the_bounds_the_viewer_used(data: Path) -> None:
+    """A fit's answer depends on its start and on its bounds, so a replay carries both."""
+    step = PeakStep(
+        expression="m", cut="", bins=400, low=0.0, high=20.0,
+        model="gaus(0)+pol1(3)", option="Q B", fit_range=None,
+        parameters=(10.0, 5.0, 0.3, 1.0, -0.1), errors=(0.1, 0.01, 0.01, 0.01, 0.001),
+        chi2=1.0, ndf=1, initial=(10.0, 5.0, 0.3, 1.0, -0.1),
+        regions=((2.0, 4.0), (6.0, 9.0)),
+        limits=((0.0, 1000.0), (0.0, 20.0), (0.05, 19.95), None, None),
+        body="p[0]*exp(-0.5*((x[0]-p[1])/p[2])*((x[0]-p[1])/p[2])) + (p[3]+p[4]*x[0])",
+    )  # fmt: skip
+    text = macro_text(Session(file=str(data), tree="t", steps=[step]), "seeded")
+    assert "    pk0->SetParameter(0, 10.0);" in text
+    assert "    pk0->SetParLimits(1, 0.0, 20.0);" in text
+    assert "SetParLimits(3, " not in text  # an unbounded parameter is left unbounded
+    assert 'h0_m->Fit(pk0, "S Q B", "", 0.0, 20.0);' in text
+    assert "    return p[0]*exp(-0.5*((x[0]-p[1])/p[2])*" in text
+
+
+def test_the_macro_works_out_the_side_band_estimate_for_itself(
+    banded: tuple[str, str, str, Any],
+) -> None:
+    """Observed, background and signal, and the two errors, as the result card prints them.
+
+    The background's error is the integral's gradient times the covariance the fit found, and
+    the signal's is that and the observed count's in quadrature - the note's ``+- 59`` and
+    ``+- 200``.
+    """
+    _text, _written, printed, _bench = banded
+    found = _estimate(printed)
+    assert found is not None, printed
+    assert (float(found[1]), float(found[2])) == (4.0, 6.0)
+    observed, background, error = (float(found[3]), float(found[4]), float(found[5]))
+    signal, spread = float(found[6]), float(found[7])
+    assert error > 0.0
+    assert signal == pytest.approx(observed - background, rel=1e-3)
+    assert spread == pytest.approx(math.sqrt(error**2 + observed), rel=1e-3)
+
+
+def test_the_macro_and_the_result_card_say_the_same_numbers(
+    banded: tuple[str, str, str, Any],
+) -> None:
+    """The card under the tiles and the macro are one answer, to the digits each shows.
+
+    A replay that answered differently would not be a replay, so what ROOT prints is held against
+    the sentence the window prints for the same gap: the card is the note's own rounding of the
+    five numbers the macro worked out for itself, so a background the macro put somewhere else
+    and a covariance it read differently both show up here.
+    """
+    _text, _written, printed, bench = banded
+    came = _estimate(printed)
+    assert came is not None, printed
+    card = dict(bench.study.rows if bench.study else ())["Between 4 and 6"]
+    assert card == _format.estimate(
+        int(float(came[3])), float(came[4]), float(came[5]), float(came[6]), float(came[7])
+    )
+
+
+def test_the_macro_spends_one_helper_on_the_error_of_an_integral(
+    banded: tuple[str, str, str, Any],
+) -> None:
+    """One helper however many gaps: ROOT's own ``TF1::IntegralError`` is not to be trusted."""
+    text, _written, printed, _bench = banded
+    assert text.count("double integral_error(TF1 *f, double low, double high") == 1
+    assert "integral_error(shape0, 4.0, 6.0, cov0)" in text
+    assert "TF1 *shape0 = new TF1(\"shape0\", \"expo\", 0.0, 20.0);" in text
+    assert "background" in printed
+
+
+def test_a_regions_step_without_the_cpp_it_was_fitted_from_is_refused(data: Path) -> None:
+    """A step is data and a macro cannot invent the curve it did not record."""
+    step = PeakStep(
+        expression="m", cut="", bins=400, low=0.0, high=20.0, model="expo", option="Q B",
+        fit_range=None, parameters=(1.0, 2.0), errors=(0.1, 0.2), chi2=1.0, ndf=1,
+        initial=(1.0, 2.0), regions=((2.0, 4.0), (6.0, 9.0)),
+    )
+    session = Session(file=str(data), tree="t", steps=[step])
+    with pytest.raises(UnsupportedFeatureError, match="the C\\+\\+ that function is"):
+        macro_text(session, "nobody")
+
+
+def test_two_regions_that_touch_have_no_gap_to_estimate(data: Path) -> None:
+    """Bands that meet leave nothing between them, so the macro prints no estimate for it."""
+    step = PeakStep(
+        expression="m", cut="", bins=400, low=0.0, high=20.0, model="expo", option="Q B",
+        fit_range=None, parameters=(1.0, 2.0), errors=(0.1, 0.2), chi2=1.0, ndf=1,
+        initial=(1.0, 2.0), regions=((2.0, 4.0), (4.0, 6.0)), body="exp(p[0]+p[1]*x[0])",
+    )
+    text = macro_text(Session(file=str(data), tree="t", steps=[step]), "touching")
+    assert "reject0" in text and "// Between " not in text

@@ -317,15 +317,18 @@ def test_a_range_dragged_on_the_pad_offers_a_cut_and_the_studies(drawn: Any) -> 
 
 def test_a_study_runs_from_the_pad_and_shows_its_answer_in_the_inspector(drawn: Any) -> None:
     drawn.inspector.study.fit_model.setCurrentIndex(3)  # Gaussian + exponential
-    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
+    # A window 1.2 units across holds two and a half widths of a peak 0.25 wide, and no fit can
+    # measure a width from that much of a peak; this one is wide enough to determine it.
+    start, end = support.frame_middle(drawn.padpane.plot, 3.0, 8.0)
     support.drag(drawn.padpane.plot, start, end)
     drawn.padpane.fit_button.click()
     support.pump()
     rows = dict(_table(drawn.inspector.study.table))
-    assert {"mean", "sigma", "yield"} <= set(rows)
+    assert {"mean", "sigma", "Entries in the peak"} <= set(rows)
+    assert " ± " in rows["sigma"]  # a fitted parameter is listed beside the error on it
     # the window's pad is a little narrower than a pane of its own, so the drag lands on the
     # nearest pixel of a bin and the fit's range is a fraction of a bin wider than the drag
-    assert float(rows["mean"]) == pytest.approx(support.MIDDLE, abs=0.2)
+    assert float(rows["mean"].split(" ± ")[0]) == pytest.approx(support.MIDDLE, abs=0.2)
     assert drawn.padpane.plot.data.curves
 
 

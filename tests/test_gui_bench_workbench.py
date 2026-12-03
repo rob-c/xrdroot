@@ -17,13 +17,15 @@ import numpy as np
 import pytest
 
 from xrdroot import create, open_root
+from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.graph import Graph
-from xrdroot.gui.bench import _format
+from xrdroot.gui.bench import _fits, _format, functions
 from xrdroot.gui.bench.charts import CHARTS
 from xrdroot.gui.bench.workbench import (
     HISTORY,
     NO_EXPRESSION,
     NO_FILE,
+    NO_REGION,
     NO_SELECTION,
     NO_ZOOM_PROFILE,
     NO_ZOOM_UNBINNED,
@@ -72,6 +74,20 @@ def _demo(folder: Path) -> Path:
 def demo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The demo file, written once for every test in this module."""
     return _demo(tmp_path_factory.mktemp("demo"))
+
+
+@pytest.fixture(autouse=True)
+def _time_is_free(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fit here is given all the time it needs: nothing is charged to the fitter's clock.
+
+    A fit that takes more than a quarter of a second of this process's CPU time is abandoned as
+    "does not fit", which is the right rule for a window and the wrong one for a test: a machine
+    with a hundred other builds on it runs the same fit three times slower, and a test that asks
+    which bins were fitted would then fail for the machine's sake and not the code's. The budget
+    is checked where the fitter is, in ``test_gui_bench_fits``, against a clock made slow on
+    purpose.
+    """
+    monkeypatch.setattr(_fits, "CLOCK", lambda: 0.0)
 
 
 @pytest.fixture
@@ -652,13 +668,31 @@ def test_a_fit_by_menu_label_names_the_peak_the_data_was_made_of(drawn: Workbenc
     fitted = drawn.fit(ON_A_BACKGROUND)
     assert fitted.kind == "fit" and fitted.plot is not None
     rows = dict(fitted.rows)
-    assert float(rows["mean"]) == pytest.approx(5.0, abs=0.02)
-    assert float(rows["sigma"]) == pytest.approx(0.25, abs=0.02)
-    assert float(rows["yield"]) == pytest.approx(3_000, rel=0.05)
+    numbers = dict(fitted.summary)
+    assert float(numbers["mean"]) == pytest.approx(5.0, abs=0.02)
+    assert float(numbers["sigma"]) == pytest.approx(0.25, abs=0.02)
+    assert float(rows["Entries in the peak"]) == pytest.approx(3_000, rel=0.05)
+    assert float(dict(fitted.summary)["yield"]) == pytest.approx(3_000, rel=0.05)
     # the background's parameters read by the term's own numbering, not the model's offset one
     assert "chi2/ndf" in rows and "background p0" in rows and "p3" not in rows
     assert [name for name, _ in fitted.plot.notes] == ["mean", "sigma", "yield"]
     assert drawn.plot_data.curves[0].label == "gaus(0)+expo(3)"
+
+
+def test_every_fitted_parameter_is_listed_beside_the_error_on_it(drawn: Workbench) -> None:
+    """A number without its error cannot be compared with another study's, so the card has both.
+
+    The peak's own area is the exception and is listed as the count it is: it is the integral of
+    a formula and not one of its parameters, and no fit puts an error on it here.
+    """
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    fitted = drawn.fit(ON_A_BACKGROUND)
+    rows, numbers = dict(fitted.rows), dict(fitted.summary)
+    value, error = rows["mean"].split(" ± ")
+    assert float(value) == pytest.approx(numbers["mean"]) and 0.0 < float(error) < 0.05
+    assert dict(fitted.plot.stats)["sigma"] == rows["sigma"]
+    assert rows["Entries in the peak"] == f"{numbers['yield']:.6g}"
+    assert " ± " not in rows["chi2/ndf"]  # a figure of merit is not a fitted parameter
 
 
 def test_a_fit_by_formula_is_the_fit_the_menu_label_names(drawn: Workbench) -> None:
@@ -674,15 +708,18 @@ def test_a_fit_with_no_range_dragged_reads_the_whole_axis(drawn: Workbench) -> N
     """With nothing dragged the range is the axis, so *Fit* works before any drag is made.
 
     The curve is drawn over that whole range and not over a window nobody chose - what the
-    buttons in the plot's own bar promise when they light up with no selection on the plot.
+    buttons in the plot's own bar promise when they light up with no selection on the plot. The
+    model has to be one these bins can carry: a bare Gaussian asked to describe a peak on a
+    falling background widens until its own centre leaves the axis, and that refusal is
+    ``test_a_peak_the_bins_cannot_carry_is_refused_rather_than_reported``'s business.
     """
     drawn.show("m", bins=400, low=0.0, high=20.0)
-    fitted = drawn.fit("Gaussian")
+    fitted = drawn.fit(ON_A_BACKGROUND)
     assert fitted.kind == "fit" and fitted.plot is not None
     assert drawn.selection is None
     assert fitted.plot.curves[0].x[0] == pytest.approx(0.0)
     assert fitted.plot.curves[0].x[-1] == pytest.approx(20.0)
-    assert float(dict(fitted.rows)["yield"]) > 0.0
+    assert float(dict(fitted.rows)["Entries in the peak"]) > 0.0
 
 
 def test_a_fit_of_nothing_is_a_sentence() -> None:
@@ -777,7 +814,7 @@ def test_a_macro_called_after_a_reserved_word_is_a_sentence(drawn: Workbench) ->
 
 
 def test_a_step_can_be_removed_and_the_macro_no_longer_replays_it(drawn: Workbench) -> None:
-    drawn.show("m", record=True)
+    drawn.show("m", bins=200, low=0.0, high=20.0, record=True)
     assert drawn.steps() == ["plot m"]
     drawn.select(*WINDOW)
     drawn.fit("Gaussian")
@@ -1562,3 +1599,392 @@ def test_a_session_saved_before_the_charts_existed_still_opens(
     assert bench.chart == "HIST"
     bench.show("y:x")
     assert bench.chart == "COLZ"
+
+
+# -- regions -----------------------------------------------------------------------------------
+
+#: The two side bands of the RapidFit study, and the gap between them where the peak is.
+LOW_BAND, HIGH_BAND = (5203.0, 5318.0), (5424.0, 5551.0)
+GAP = "Between 5318 and 5424"
+
+
+def test_a_drag_marks_a_region_and_a_second_drag_marks_another(drawn: Workbench) -> None:
+    """Two bands are two: named in the order they are dragged, kept in the order they lie."""
+    first = drawn.add_region(4.0, 4.5)
+    second = drawn.add_region(5.5, 6.0)
+    assert first is not None and first.name == "band 1"
+    assert second is not None and second.name == "band 2"
+    assert [(one.low, one.high) for one in drawn.regions] == [(4.0, 4.5), (5.5, 6.0)]
+
+
+def test_a_region_marks_the_plot_with_its_own_name(drawn: Workbench) -> None:
+    """A region is drawn as a band of the style the note names, labelled with its own name."""
+    drawn.add_region(4.0, 4.5)
+    bands = [one for one in drawn.plot_data.bands if one.style == "region"]
+    assert [(one.low, one.high, one.label) for one in bands] == [(4.0, 4.5, "band 1")]
+
+
+def test_a_region_dragged_over_another_joins_it(drawn: Workbench) -> None:
+    """Two overlapping bands are one band drawn twice, and the one it met names it."""
+    drawn.add_region(4.0, 5.0)
+    joined = drawn.add_region(4.8, 6.0)
+    assert [(one.name, one.low, one.high) for one in drawn.regions] == [("band 1", 4.0, 6.0)]
+    assert joined is not None and joined.name == "band 1"
+
+
+def test_a_region_is_moved_renamed_and_taken_off_by_name(drawn: Workbench) -> None:
+    """Every gesture on a region is by name, and each is undone like any other."""
+    drawn.add_region(4.0, 4.5)
+    drawn.move_region("band 1", 4.2, 4.7)
+    drawn.rename_region("band 1", "low side")
+    assert [(one.name, one.low, one.high) for one in drawn.regions] == [("low side", 4.2, 4.7)]
+    drawn.remove_region("low side")
+    assert drawn.regions == ()
+    drawn.undo()
+    assert [one.name for one in drawn.regions] == ["low side"]
+
+
+def test_a_region_that_is_not_marked_cannot_be_moved(drawn: Workbench) -> None:
+    """A refusal names the regions that are marked, because that is what a reader wants next."""
+    drawn.add_region(4.0, 4.5)
+    drawn.move_region("band 9", 0.0, 1.0)
+    assert "no region called 'band 9' is marked" in drawn.messages[-1]
+    assert drawn.regions == (drawn.regions[0],)
+
+
+def test_regions_need_a_plot_and_a_tree() -> None:
+    """Marking a region before anything is drawn is a sentence and not a mistake."""
+    workbench = Workbench()
+    assert workbench.add_region(1.0, 2.0) is None and workbench.messages[-1] == NO_FILE
+    assert workbench.move_region("band 1", 1.0, 2.0) is None
+    assert workbench.keep_regions("only") is None
+    assert workbench.region_cut == "" and workbench.region_cut() == ""
+    assert workbench.region_entries() == 0
+
+
+def test_a_region_needs_an_expression(bench: Workbench) -> None:
+    """A region belongs to a column, and a plot with no column has nothing to belong to."""
+    assert bench.add_region(1.0, 2.0) is None and bench.messages[-1] == NO_EXPRESSION
+
+
+def test_the_cut_a_region_stands_for_is_the_line_the_macro_reads(drawn: Workbench) -> None:
+    """Character for character the note's, and it is the crop the plot's title carries.
+
+    The same text is what a face shows beside the regions and what a caller asks for, so the
+    note's ``region_cut()`` and the region line's value are one object and not two spellings.
+    """
+    drawn.add_region(4.0, 6.0)
+    assert drawn.region_cut == "(4 <= m && m < 6)" and drawn.region_cut() == drawn.region_cut
+    drawn.try_cut(drawn.region_cut)
+    assert drawn.check().ok and drawn.check().passed > 0
+
+
+def test_a_region_is_marked_from_a_clicked_peak(drawn: Workbench) -> None:
+    """``Mark this peak as a region``: the window the same click fits a peak in, named ``peak``."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    marked = drawn.mark_peak(5.0)
+    assert marked is not None and marked.name == "peak"
+    assert marked.low < 5.0 < marked.high
+
+
+def test_a_click_that_is_not_on_a_peak_marks_nothing(drawn: Workbench) -> None:
+    """A plateau is not a peak, and a window round it would be a window of noise."""
+    drawn.show("m", bins=20, low=0.0, high=20.0)
+    assert drawn.mark_peak(12.0) is None
+    assert "no peak stands there" in drawn.messages[-1]
+    assert Workbench().mark_peak(1.0) is None
+
+
+def test_keep_regions_keeps_the_three_cuts_the_line_offers(drawn: Workbench) -> None:
+    """Only these, these cut out, and what lies between: each one cut, kept by its own name."""
+    drawn.add_region(4.0, 4.5)
+    drawn.add_region(5.5, 6.0)
+    assert drawn.keep_regions("only") == "m regions"
+    assert drawn.keep_regions("between") == "m between the regions"
+    assert drawn.keep_regions("out") == "m outside the regions"
+    kept = {one.name: one.expression for one in drawn.viewer.cuts}
+    assert kept["m regions"] == "(4 <= m && m < 4.5) || (5.5 <= m && m < 6)"
+    assert kept["m between the regions"] == "(4.5 <= m && m < 5.5)"
+    assert kept["m outside the regions"].startswith("!(")
+
+
+def test_keep_regions_says_what_it_cannot_do(drawn: Workbench) -> None:
+    """Nothing marked, and a word that is not one of the three, are both sentences."""
+    assert drawn.keep_regions("only") is None and drawn.messages[-1] == NO_REGION
+    drawn.add_region(4.0, 4.5)
+    assert drawn.keep_regions("nonsense") is None
+    assert "is not one of the three things the region line offers" in drawn.messages[-1]
+    assert drawn.keep_regions("between") is None
+    assert "needs two of them" in drawn.messages[-1]
+
+
+def test_regions_are_cleared_in_one_gesture_and_come_back_by_undo(drawn: Workbench) -> None:
+    """Escape is a gesture like any other: the bands are state, so they are undone like one."""
+    drawn.add_region(4.0, 4.5)
+    drawn.add_region(5.5, 6.0)
+    drawn.clear_regions()
+    assert drawn.regions == ()
+    drawn.undo()
+    assert [one.name for one in drawn.regions] == ["band 1", "band 2"]
+
+
+def test_a_region_belongs_to_its_expression_and_is_there_when_it_comes_back(
+    drawn: Workbench,
+) -> None:
+    """Two side bands marked on ``m`` are still there after ``pt`` is drawn and undone."""
+    drawn.add_region(4.0, 4.5)
+    drawn.show("pt")
+    assert drawn.regions == ()
+    drawn.show("m")
+    assert [one.name for one in drawn.regions] == ["band 1"]
+
+
+def test_regions_are_saved_in_the_session_and_read_back(drawn: Workbench, tmp_path: Path) -> None:
+    """A session is what a window did: a region marked yesterday is marked today."""
+    drawn.add_region(4.0, 4.5)
+    saved = drawn.save_session(tmp_path / "session.json")
+    reopened = Workbench()
+    reopened.open_session(saved)
+    assert reopened.show("m").bars
+    assert [(one.name, one.low, one.high) for one in reopened.regions] == [("band 1", 4.0, 4.5)]
+
+
+def test_the_region_count_is_the_entries_the_regions_hold(drawn: Workbench) -> None:
+    """Counted on the live selection, so a cut narrows what the region line says it holds."""
+    drawn.add_region(4.0, 6.0)
+    inside = drawn.region_entries()
+    drawn.try_cut("pt > 20")
+    assert 0 < drawn.region_entries() < inside
+
+
+def test_the_region_count_is_read_off_the_bars_and_not_off_the_tree(
+    drawn: Workbench,
+) -> None:
+    """No pass over the file: the count is the bars' own, however often it is asked for.
+
+    The note's promise beside the region line is that the count follows a dragged edge from
+    values already read, and a drag is a stream of gestures - so counting must be arithmetic on
+    the picture and never a fresh draw. The draw is counted here at the viewer's own verb.
+    """
+    drawn.add_region(4.0, 6.0)
+    viewer, draws = drawn.viewer, []
+    plotting = viewer.plot
+
+    def recorded(*a: object, **k: object) -> object:
+        """The same draw, counted."""
+        draws.append(a)
+        return plotting(*a, **k)
+
+    viewer.plot = recorded  # type: ignore[method-assign]
+    counts = [drawn.region_entries() for _ in range(3)]
+    drawn.move_region("band 1", 4.5, 6.5)
+    moved = drawn.region_entries()
+    assert counts == [counts[0]] * 3 and counts[0] > 0
+    assert moved != counts[0] and len(draws) == 0
+
+
+# -- the function explorer ---------------------------------------------------------------------
+
+def test_explore_offers_one_entry_per_function_cheapest_first(drawn: Workbench) -> None:
+    """Every function of the table, the cheap ones first so the tiles arrive as they are made."""
+    tried = drawn.explore()
+    assert len(tried) == len(functions.FUNCTIONS)
+    assert [one.name for one in tried] == [
+        "Constant", "Exponential", "Line", "Gaussian", "Landau", "Breit-Wigner", "Parabola",
+        "Cubic", "Crystal Ball",
+    ]  # fmt: skip
+    assert drawn.steps() == [] and not drawn.macro("cuts").count("Fit(")
+
+
+def test_explore_fits_every_function_when_the_bins_and_the_background_allow_it(
+    drawn: Workbench,
+) -> None:
+    """Nine tiles fitted, on a picture binned finely enough and a background of the right shape.
+
+    The table offers nine, and on the demo's own hundred-bin picture two of them are refused: a
+    bin 0.34 wide cannot resolve a peak 0.25 wide, and a line cannot describe a background that
+    falls by a factor of e over thirty units. Both are the note's own refusals and both are told
+    in words - so the tiles that *can* be trusted are asked for here, and each carries the
+    numbers and the preview curve a tile is drawn from.
+    """
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    tried = drawn.explore("an exponential")
+    assert [one.name for one in tried if not one.ok] == []
+    best = {one.name: one for one in tried}["Gaussian"]
+    assert best.ok and best.prob > 0.0 and best.function is not None
+    assert [one.name for one in best.parameters][:3] == ["p0", "p1", "p2"]
+    assert best.entries == pytest.approx(3_000, rel=0.3)
+    assert best.curve is not None and best.curve.preview
+    assert best.curve.ranges == ()  # fitted over an axis and not over regions
+
+
+def test_a_tile_that_cannot_be_trusted_says_why_and_shows_no_numbers(drawn: Workbench) -> None:
+    """On the demo's own hundred bins a line under the peak cannot describe the background."""
+    tried = {one.name: one for one in drawn.explore()}
+    refused = tried["Gaussian"]
+    assert not refused.ok and refused.reason in (
+        _fits.ON_A_LIMIT, _fits.NARROW, _fits.NO_SETTLE
+    )
+    assert refused.parameters == () and refused.function is None and refused.chi2 == 0.0
+
+
+def test_explore_needs_something_to_fit() -> None:
+    """No file, no column: an explorer with nothing to look at says nothing rather than raising."""
+    assert Workbench().explore() == ()
+
+
+def test_a_formula_a_reader_typed_is_one_more_tile_of_its_own(drawn: Workbench) -> None:
+    """The box under the tiles takes any formula of ``TF1``'s, and it is fitted like the rest.
+
+    It comes after the table's own tiles because it is not the table's, and it is named by the
+    text that was typed — so a reader who writes ``[0]*exp(-[1]*x)`` sees that text on a tile
+    with a chi-square beside it, and the same formula goes to the macro unchanged.
+    """
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    tried = drawn.explore(also="[0]*exp(-[1]*x)")
+    assert len(tried) == len(functions.FUNCTIONS) + 1
+    typed = tried[-1]
+    assert typed.formula == "[0]*exp(-[1]*x)" and typed.name == typed.formula
+    assert typed.ok and typed.ndf > 0 and typed.curve is not None
+    assert [one.name for one in typed.parameters] == ["p0", "p1"]
+    assert [one.formula for one in drawn.explore(also="   ")] == [
+        one.formula for one in drawn.explore()
+    ]
+
+
+def test_explore_fits_inside_the_regions_when_there_are_some(drawn: Workbench) -> None:
+    """With regions marked, every function is fitted to the bins inside them and no others."""
+    drawn.add_region(4.0, 6.0)
+    tried = {one.name: one for one in drawn.explore()}
+    assert tried["Gaussian"].fitted is not None
+    assert tried["Gaussian"].fitted.sum() < len(tried["Gaussian"].fitted)
+    assert tried["Gaussian"].curve is not None
+    assert tried["Gaussian"].curve.ranges == ((4.0, 6.0),)
+
+
+def test_a_kept_fit_that_describes_its_bins_poorly_says_so(drawn: Workbench) -> None:
+    """A ``chi2/ndf`` above three is written in the region colour beside the figures.
+
+    The note's third bullet: a reader shown a ratio of eight is told what it means rather than
+    left to judge a number, and the words travel with the figures so that a face paints them.
+    """
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    kept = drawn.fit("Line")
+    assert kept.kind == "fit" and kept.plot is not None
+    assert float(dict(kept.rows)["chi2/ndf"]) > 3.0
+    assert (_format.POOR, "") in kept.plot.notes
+    assert _format.POOR not in [name for name, _ in drawn.fit(ON_A_BACKGROUND).plot.notes]
+
+
+def test_a_kept_fit_is_drawn_measured_and_recorded(drawn: Workbench) -> None:
+    """The curve, the pulls, the figures in the box and one step the macro replays."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    kept = drawn.fit(ON_A_BACKGROUND)
+    assert kept.kind == "fit"
+    curve = kept.plot.curves[0]
+    assert curve.label == "gaus(0)+expo(3)" and not curve.preview
+    assert kept.plot.pulls is not None and kept.plot.pulls.fitted is not None
+    assert dict(kept.plot.stats)["chi2/ndf"] == dict(kept.rows)["chi2/ndf"]
+    assert drawn.steps() == ["fit gaus(0)+expo(3) to m"]
+    assert "expo" in drawn.macro("cuts")
+
+
+def test_a_fit_over_regions_is_solid_inside_them_and_dashed_between(drawn: Workbench) -> None:
+    """The curve's ranges are the regions, which is the fit's own account of where it is a fit."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    drawn.add_region(3.5, 4.5)
+    drawn.add_region(5.5, 6.5)
+    kept = drawn.fit("Exponential")
+    assert kept.plot.curves[0].ranges == ((3.5, 4.5), (5.5, 6.5))
+    assert [one for one in kept.plot.bands if one.style == "region"]
+
+
+def test_two_regions_and_a_smooth_function_give_the_side_band_estimate(drawn: Workbench) -> None:
+    """Observed, the background the fit predicts, and what is left, each with its error."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    drawn.add_region(3.5, 4.5)
+    drawn.add_region(5.5, 6.5)
+    kept = dict(drawn.fit("Exponential").rows)
+    estimate = kept["Between 4.5 and 5.5"]
+    assert estimate.startswith("observed ")
+    assert "background " in estimate and "±" in estimate and "signal " in estimate
+
+
+def test_a_peak_over_two_regions_gives_no_side_band_estimate(drawn: Workbench) -> None:
+    """A peak fitted to the side bands predicts a peak between them, and that is not a signal."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    drawn.add_region(3.5, 4.5)
+    drawn.add_region(5.5, 6.5)
+    kept = dict(drawn.fit(ON_A_BACKGROUND).rows)
+    assert not [one for one in kept if one.startswith("Between")]
+
+
+def test_a_fit_that_cannot_be_trusted_is_a_sentence_and_no_numbers(drawn: Workbench) -> None:
+    """A bare Gaussian over a falling background widens until its centre leaves the axis.
+
+    This is the brief's own reproduction: a mean outside the range and a yield of minus twelve
+    million, reported as if it were an answer. It is a refusal with its reason now, and the
+    numbers appear nowhere - not in the table, not in the plot, not in the macro.
+    """
+    refused = drawn.fit("Gaussian")
+    assert refused.kind == "none" and "does not fit" in refused.message
+    assert refused.rows == () and refused.plot is None
+    assert drawn.steps() == []
+    assert "fit" not in drawn.macro("cuts")
+
+
+def test_a_kept_fit_is_fitted_again_when_a_cut_is_typed(drawn: Workbench) -> None:
+    """A fit is a fit to what is shown, so a cut that changes what is shown changes the fit."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    kept = dict(drawn.fit(ON_A_BACKGROUND).rows)
+    drawn.try_cut("pt > 15")
+    refitted = dict(drawn.study.summary) if drawn.study else {}
+    assert refitted and refitted["yield"] != float(kept["Entries in the peak"])
+    assert drawn.steps() == ["fit gaus(0)+expo(3) to m"]
+
+
+def test_a_clicked_peak_is_fitted_over_the_window_the_bins_describe(drawn: Workbench) -> None:
+    """``A Gaussian peak here``: the peak's own width at half maximum, 2.6 either side."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    kept = drawn.fit_at(5.0, "Gaussian")
+    assert kept.kind == "fit"
+    assert dict(kept.summary)["mean"] == pytest.approx(5.0, abs=0.03)
+    assert dict(kept.rows)["mean"].startswith(f"{dict(kept.summary)['mean']:.6g} ± ")
+    curve = kept.plot.curves[0]
+    assert curve.x[0] > 3.0 and curve.x[-1] < 7.0
+
+
+def test_a_clicked_peak_stands_on_a_background_unless_told_otherwise(drawn: Workbench) -> None:
+    """A bare Gaussian in a window answers about the window's slope, not about the peak."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    kept = drawn.fit_at(5.0, "Gaussian")
+    assert "pol1" in drawn.steps()[-1]
+    assert dict(kept.summary)["mean"] == pytest.approx(5.0, abs=0.03)
+
+
+def test_a_click_that_is_not_on_a_peak_fits_nothing(drawn: Workbench) -> None:
+    """A refusal with its sentence, and nothing drawn: what a window of noise would not be."""
+    drawn.show("m", bins=20, low=0.0, high=20.0)
+    refused = drawn.fit_at(12.0, "Gaussian")
+    assert refused.kind == "none" and "no peak stands there" in refused.message
+    assert Workbench().fit_at(1.0) .kind == "none"
+
+
+def test_keep_regions_needs_an_expression(bench: Workbench) -> None:
+    """With a file open and nothing drawn there is no column for a region to be on."""
+    assert bench.keep_regions("only") is None and bench.messages[-1] == NO_EXPRESSION
+
+
+def test_a_kept_fit_that_a_cut_makes_untrustworthy_says_nothing(drawn: Workbench) -> None:
+    """A cut typed character by character must not put a sentence in Messages per keystroke."""
+    drawn.show("m", bins=400, low=0.0, high=20.0)
+    drawn.fit(ON_A_BACKGROUND)
+    drawn.try_cut("abs(m - 5) > 100")
+    assert drawn.study is not None and drawn.study.kind == "none"
+    assert drawn.plot_data.curves == () and drawn.plot_data.pulls is None
+
+
+def test_a_study_with_nothing_drawn_has_no_plot_to_read(bench: Workbench) -> None:
+    """The guard every study goes through: no column drawn, no study to make of it."""
+    with pytest.raises(UnsupportedFeatureError, match=NO_EXPRESSION):
+        bench._needs_plot()

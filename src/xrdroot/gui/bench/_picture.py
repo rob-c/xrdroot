@@ -17,7 +17,7 @@ from ...errors import UnsupportedFeatureError
 from ...treeview import Comparison
 from ..workbench import numeric
 from .charts import PROFILE_MINIMUM
-from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData, Profile
+from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData, Profile, Pulls
 
 #: How many points a fitted curve is sampled at across its range: enough that a peak a hundred
 #: bins wide still looks like a curve, few enough that a drag can be answered as it happens.
@@ -97,10 +97,19 @@ def profile_of(drawn: Any, label: str) -> Profile:
     return Profile(x=centres[keep], mean=means[keep], error=errors[keep], label=label)
 
 
-def curve_of(function: Any, ends: tuple[float, float], label: str) -> Curve:
-    """A fitted function sampled across the range it was fitted over, at :data:`SAMPLES` points."""
+def curve_of(function: Any, ends: tuple[float, float], label: str,
+             ranges: tuple[tuple[float, float], ...] = (),
+             preview: bool = False) -> Curve:  # fmt: skip
+    """A fitted function sampled across the range it was fitted over, at :data:`SAMPLES` points.
+
+    ``ranges`` says where the fit was made when it was made in regions: a face draws the curve
+    solid inside them and dashed across the gaps, where it is a prediction and not a fit - under
+    a peak, the background its side bands expect. ``preview`` marks a function being tried, which
+    is dashed throughout because nothing has been kept.
+    """
     points = np.linspace(float(ends[0]), float(ends[1]), SAMPLES)
-    return Curve(x=points, y=np.asarray(function(points), dtype=float), label=label)
+    return Curve(x=points, y=np.asarray(function(points), dtype=float), label=label,
+                 ranges=ranges, preview=preview)
 
 
 def graph_curve(graph: Any, label: str) -> Curve:
@@ -117,6 +126,22 @@ def side_bands(window: tuple[float, float], span: tuple[float, float],
     bands = [Band(min(first, second), max(first, second), "sideband")
              for first, second in regions]
     return tuple(one for one in bands if one.low < one.high)
+
+
+def pulls_of(centres: np.ndarray[Any, Any], values: np.ndarray[Any, Any],
+             function: Any, fitted: np.ndarray[Any, Any]) -> Pulls:  # fmt: skip
+    """What a kept fit leaves over, bin by bin: ``(data - fit) / error``.
+
+    The error is the bin's own Poisson one, with an empty bin given one rather than nought - the
+    strip a ROOT user draws by hand under a fitted pad, and the fastest way to see that the
+    model is wrong in a way a chi-square per degree of freedom hides: it is right on average and
+    wrong in shape here, or wrong at one end there.
+    """
+    errors = np.sqrt(np.where(values > 0, values, 1.0))
+    return Pulls(x=np.asarray(centres, dtype=float),
+                 value=(np.asarray(values, dtype=float) - np.asarray(function(
+                     np.asarray(centres, dtype=float)), dtype=float)) / errors,
+                 fitted=np.asarray(fitted, dtype=bool))
 
 
 def comparison_plot(name: str, found: Comparison, log_y: bool = False) -> PlotData:

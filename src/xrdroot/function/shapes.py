@@ -65,7 +65,6 @@ NAMES: dict[tuple[str, int], tuple[str, ...]] = {
     ("landaun", 1): ("Constant", "MPV", "Sigma"),
     ("crystalball", 1): ("Constant", "Mean", "Sigma", "Alpha", "N"),
     ("crystalballn", 1): ("Constant", "Mean", "Sigma", "Alpha", "N"),
-    ("breitwigner", 1): ("Constant", "Mean", "Gamma"),
 }
 
 #: The older spellings that name their variables, and what they are.

@@ -23,16 +23,20 @@ from ...errors import ROOTError, UnsupportedFeatureError
 from ...formula.functions import TMATH
 from ...treeview import TTreeViewer
 from ...viewmacro import macro_text
-from ...viewsession import Session, join
-from ..studies import FIT_OPTION, MAX_PANELS
+from ...viewsession import MarkedRegion, PeakStep, Session, join
+from ..studies import MAX_PANELS
 from ..workbench import numeric
+from . import _fits, _regions, functions
 from ._demo import write_demo
 from ._expressions import axes_of, spelling
 from ._format import (
     NAMED,
+    POOR,
+    between,
     cell,
     count,
     cut_text,
+    estimate,
     fit_rows,
     number,
     range_of,
@@ -47,6 +51,7 @@ from ._picture import (
     curve_of,
     graph_curve,
     profile_of,
+    pulls_of,
     side_bands,
 )
 from ._values import (
@@ -60,7 +65,7 @@ from ._values import (
 from .charts import SAMPLE, bins_of, charts_for, default_chart
 from .explorer import Explorer, Item
 from .models import BACKGROUNDS, MODELS
-from .plotdata import Band, ChartKind, PlotData, Points
+from .plotdata import Band, ChartKind, Curve, PlotData, Points, Pulls
 
 #: What a listener is told changed. A face redraws the panel of that name: the Files tree,
 #: the plot, the cut list, the study panel, the rows, the macro text, the steps, the messages,
@@ -118,6 +123,16 @@ NO_ZOOM_PROFILE = (
     "a profile is a mean in each bin across and nothing is binned up the picture, so a "
     "rectangle has no second range to set · drag across the profile to zoom its one axis, or "
     "draw the same expressions as a heat map to zoom both"
+)
+
+#: How many bins a clicked peak's window is drawn afresh at: ROOT's own default for a draw, and
+#: fine enough that a window of a few widths at half maximum holds a peak rather than four bins.
+CLICK_BINS = 100
+
+#: What *Keep only these* and its two companions say with nothing marked on the plot.
+NO_REGION = (
+    "no region is marked · drag across the plot to mark one, and the region line says what "
+    "the regions hold and what cut they stand for"
 )
 
 #: What choosing a chart over a stored histogram or graph says: a file's object is its own
@@ -214,6 +229,15 @@ def _pair(low: Any, high: Any) -> tuple[float, float]:
     return (float(low), float(high)) if float(low) <= float(high) else (float(high), float(low))
 
 
+def _covered(regions: tuple[MarkedRegion, ...] | None, low: float,
+             high: float) -> MarkedRegion | None:  # fmt: skip
+    """The region that now covers a drag, which is the one a face draws chosen."""
+    for one in regions or ():
+        if one.low <= min(low, high) and max(low, high) <= one.high:
+            return one
+    return None
+
+
 def _chart_kind(option: str) -> ChartKind:
     """``option`` as the chart it was checked to be.
 
@@ -230,11 +254,18 @@ def model_of(model: str) -> str:
     The peak menu says "Gaussian + exponential" and the macro says ``gaus(0)+expo(3)``; the
     side-band menu says "Exponential" for ``expo``. A user who types a formula instead of
     choosing a menu entry gets what they typed, which is how a model the menus do not offer is
-    still reachable.
+    still reachable. The explorer's table is read as well, so that the words above a tile name a
+    function a caller may ask *Fit* for as they stand: "Line" is ``pol1`` and "Breit-Wigner" is
+    a Breit-Wigner standing on the line a peak stands on unless a reader says otherwise.
     """
     text = str(model).strip()
     known = dict(MODELS) | dict(BACKGROUNDS)
-    return known.get(text, text)
+    if text in known:
+        return known[text]
+    # Only a plain name is looked up in the table: ROOT's own spellings are formulas already,
+    # and ``gaus`` is a Gaussian on nothing while the tile beside it is a Gaussian on a line.
+    shape = next((one for one in functions.FUNCTIONS if one.plain == text), None)
+    return text if shape is None else functions.formula(shape)
 
 
 @dataclass(frozen=True)
@@ -280,6 +311,27 @@ class StudyResult:
     plot: PlotData | None = None
     panels: tuple[PlotData, ...] = ()
     message: str = ""
+    #: A fit's answer as named numbers and not as text - ``mean``, ``sigma``, ``yield`` and the
+    #: parameters under ROOT's names - for a caller that has to compute with it or check it. The
+    #: rows are the same numbers spelled for a reader, and a peak's area is written there in the
+    #: note's words, "Entries in the peak".
+    summary: tuple[tuple[str, float], ...] = ()
+
+
+@dataclass(frozen=True)
+class _Over:
+    """What a study leaves drawn over the bars: its curves, its bands, its notes, its pulls.
+
+    The study's own plot is a picture made when the study was made; what the pad shows
+    afterwards is *this* expression's picture with these four things over it, because a curve
+    that belongs to ``mass`` must not be drawn over ``pt`` and a band of the study's window must
+    not vanish when a cut is typed.
+    """
+
+    curves: tuple[Curve, ...] = ()
+    bands: tuple[Band, ...] = ()
+    notes: tuple[tuple[str, str], ...] = ()
+    pulls: Pulls | None = None
 
 
 @dataclass(frozen=True)
@@ -369,10 +421,17 @@ class Workbench:
     )
     #: A histogram or a graph opened from the Files panel, shown as it was stored.
     _shown: PlotData | None = None
+    #: The bars of the plot as last drawn, with the state they were drawn from: the region line's
+    #: count is summed from them, so that the count follows a dragged edge off values the picture
+    #: has already read instead of asking the tree again on every movement of the mouse.
+    _paint: tuple[tuple[Any, ...], tuple[Any, ...]] | None = None
     #: The last study, and the expression it was made on: its curve and its bands belong to
     #: that expression and vanish when another one is drawn.
     _study: StudyResult | None = None
     _overlaid: str = ""
+    #: The model and the range of the fit that is kept, so that a cut typed beside it fits it
+    #: again: a fit is a fit to what is shown, and what is shown is what the cuts leave.
+    _last_fit: tuple[str, tuple[float, float], Any] | None = None
     _undo: list[_Snapshot] = field(default_factory=list)
     _redo: list[_Snapshot] = field(default_factory=list)
 
@@ -564,19 +623,22 @@ class Workbench:
         """A distribution: the bars, the same before the selection behind them, and whatever
         the last study drew over them."""
         drawn = self._draw(self._expression)
-        curves, bands, notes = self._overlay()
+        bars = self._bars_of(drawn)
+        self._paint = (self._paint_state(), bars)
+        over = self._overlay()
         return PlotData(
             title=self._expression,
             x_label=self._expression,
-            bars=self._bars_of(drawn),
-            curves=curves,
-            bands=self._selection_band() + bands,
+            bars=bars,
+            curves=over.curves,
+            bands=self._selection_band() + self._region_bands() + over.bands,
             log_y=self._log_y,
             entries=int(drawn.selected),
-            notes=notes,
+            notes=over.notes,
             stats=self._stats(),
             cut=self._live_cut(),
             chart=chart,
+            pulls=over.pulls,
         )
 
     def _cells_picture(self, chart: ChartKind, scale: float) -> PlotData:
@@ -666,11 +728,16 @@ class Workbench:
             bars.insert(0, before_of(self.viewer, self._expression, drawn))
         return tuple(bars)
 
-    def _overlay(self) -> tuple[tuple[Any, ...], tuple[Band, ...], tuple[tuple[str, str], ...]]:
-        """What the last study drew over this expression: its curves, its bands, its notes."""
+    def _overlay(self) -> _Over:
+        """What the last study drew over this expression: its curves, bands, notes and pulls."""
         if self._study is None or self._study.plot is None or self._overlaid != self._expression:
-            return (), (), ()
-        return self._study.plot.curves, self._study.plot.bands, self._study.plot.notes
+            return _Over()
+        shown = self._study.plot
+        return _Over(shown.curves, shown.bands, shown.notes, shown.pulls)
+
+    def _region_bands(self) -> tuple[Band, ...]:
+        """The regions marked on this expression, as the bands a face shades and labels."""
+        return tuple(Band(one.low, one.high, "region", one.name) for one in self.regions)
 
     def _selection_band(self) -> tuple[Band, ...]:
         """The drag, shaded: the gesture every button in the plot's own bar acts on."""
@@ -1075,6 +1142,7 @@ class Workbench:
             self._say(str(why))
             return CutCheck(ok=False, total=viewer.entries, message=str(why))
         viewer.scratch = str(text)
+        self._refit()
         self._notify("plot", "cuts", "rows", "status")
         return CutCheck(ok=True, passed=passed, total=total)
 
@@ -1110,6 +1178,7 @@ class Workbench:
         held = self._snapshot() if before is None else before
         viewer.add_cut(name, expression)
         self._remember(held)
+        self._refit()
         self._notify("cuts", "plot", "rows", "status", "macro", "history")
         return name
 
@@ -1213,6 +1282,7 @@ class Workbench:
             self._refused(str(why))
             return
         self._remember(before)
+        self._refit()
         self._notify("cuts", "plot", "rows", "status", "macro", "history")
 
     def cut_rows(self) -> list[CutRow]:
@@ -1276,30 +1346,446 @@ class Workbench:
         ends = range_of(self._expression, self._kept(self.viewer, name).expression)
         return () if ends is None else (Band(ends[0], ends[1], "window"),)
 
+    # -- regions ---------------------------------------------------------------------------
+
+    @property
+    def regions(self) -> tuple[MarkedRegion, ...]:
+        """The regions marked on the plotted expression, in the order they lie along the axis.
+
+        A region belongs to its expression and not to the picture it was dragged on, so two side
+        bands marked on ``mass`` are still there when another column is drawn and ``mass`` comes
+        back: the study is of the column, and the column has not changed.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return ()
+        return tuple(viewer.session.regions.get(self._expression, ()))
+
+    def add_region(self, low: float, high: float,
+                   name: str | None = None) -> MarkedRegion | None:  # fmt: skip
+        """Mark ``[low, high)`` on the plotted expression: a drag across the plot, and a gesture.
+
+        A region dragged over one already marked joins it and takes its name, because two
+        overlapping bands are one band drawn twice; a region dragged where nothing is marked is
+        named with ``name``, or ``band 1``, ``band 2`` … The region that now covers the drag is
+        handed back, which is the one a face draws heavier.
+        """
+        found = self._remarked(lambda held: _regions.added(held, low, high, name))
+        return _covered(found, low, high)
+
+    def move_region(self, name: str, low: float, high: float) -> None:
+        """Move or resize the region called ``name``, keeping its name however far it grows."""
+        self._remarked(lambda held: _regions.moved(held, name, low, high))
+
+    def rename_region(self, name: str, new_name: str) -> None:
+        """Give the region called ``name`` another label; a label is a label, not an identity."""
+        self._remarked(lambda held: _regions.renamed(held, name, new_name))
+
+    def remove_region(self, name: str) -> None:
+        """Take the region called ``name`` off the plot."""
+        self._remarked(lambda held: _regions.without(held, name))
+
+    def clear_regions(self) -> None:
+        """Escape: every region marked on this expression goes."""
+        self._remarked(lambda held: ())
+
+    def mark_peak(self, x: float) -> MarkedRegion | None:
+        """Mark the peak the click landed on as one region, named ``peak``.
+
+        The region is the window the same click fits a peak in - the tallest bin near the click,
+        its full width at half maximum, and 2.6 of those either side - so that the region a
+        reader keeps and the fit they keep are of the same thing.
+        """
+        try:
+            low, high = self._peak_window(x)
+        except _MISTAKES as why:
+            self._refused(str(why))
+            return None
+        return self.add_region(low, high, _regions.PEAK)
+
+    @property
+    def region_cut(self) -> _regions.Cut:
+        """The cut the marked regions stand for, character for character as the line shows it.
+
+        ``(5203 <= mass && mass < 5318) || (5424 <= mass && mass < 5551)``: each region one
+        half-open range written as a dragged range is written, joined with ``||``. It is what
+        *Keep only these* keeps and what the macro replays - nothing is selected in this window
+        that cannot be read as a line of ROOT. It is a string that may also be called, so that a
+        face showing it and a caller asking for it read the same thing.
+        """
+        return _regions.Cut(
+            "" if not self.regions else _regions.cut_of(self._expression, self.regions)
+        )
+
+    def region_entries(self) -> int:
+        """How many of the entries the pad is showing lie inside the marked regions.
+
+        Summed from the bars already drawn and never from a new pass over the file: the note's
+        promise beside the region line is that the count follows the edge being dragged from
+        values already read, and the bars *are* those values - the picture's own pass is the pass
+        that filled them. A fresh read per movement of an edge would make the one number that
+        must keep up with the mouse the one that cannot.
+        """
+        bars = self._shown_bars()
+        held = self.regions
+        if bars is None or not held:
+            return 0
+        return _regions.inside(held, bars.edges, bars.values)
+
+    def keep_regions(self, how: str) -> str | None:
+        """*Keep only these*, *Cut these out*, *Keep what lies between*: one cut, kept by name.
+
+        The cut is the region line's own text, which is the promise the line makes. The name is
+        the expression and which of the three it was, so that the cut list says what was done
+        rather than ``cut 3``; keeping it is a gesture like any other and is undone like one.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            self._say(NO_FILE)
+            return None
+        if not self._expression:
+            self._say(NO_EXPRESSION)
+            return None
+        if not self.regions:
+            self._say(NO_REGION)
+            return None
+        try:
+            kept, name = self._region_choice(how)
+        except _MISTAKES as why:
+            self._say(str(why))
+            return None
+        before = self._snapshot()
+        return self._added(viewer, name, kept, before)
+
+    def _region_choice(self, how: str) -> tuple[str, str]:
+        """The cut one of the three buttons keeps, and the name it is kept under."""
+        held = self.regions
+        choices = {
+            "only": (_regions.cut_of, "regions"),
+            "out": (_regions.outside, "outside the regions"),
+            "between": (_regions.between, "between the regions"),
+        }
+        if how not in choices:
+            raise ValueError(
+                f"'{how}' is not one of the three things the region line offers · keep 'only' "
+                "these regions, keep what is 'out' of them, or keep what lies 'between' two of them"
+            )
+        make, said = choices[how]
+        return make(self._expression, held), f"{self._expression} {said}"
+
+    def _remarked(self,
+                  action: Callable[[tuple[MarkedRegion, ...]], tuple[MarkedRegion, ...]]
+                  ) -> tuple[MarkedRegion, ...] | None:  # fmt: skip
+        """One change to the marked regions: refused in a sentence, or made and recorded."""
+        viewer = self.viewer
+        if viewer is None:
+            self._refused(NO_FILE)
+            return None
+        if not self._expression:
+            self._refused(NO_EXPRESSION)
+            return None
+        before = self._snapshot()
+        try:
+            held = action(self.regions)
+        except _MISTAKES as why:
+            self._restore(before)
+            self._refused(str(why))
+            return None
+        viewer.session.regions[self._expression] = list(held)
+        self._remember(before)
+        self._refit()
+        self._notify("plot", "study", "history")
+        return held
+
+    def _peak_window(self, x: Any) -> tuple[float, float]:
+        """The window a peak at ``x`` is fitted in, read off the bars the pad is showing."""
+        bars = self._shown_bars()
+        if bars is None:
+            raise UnsupportedFeatureError(NO_EXPRESSION)
+        centres = (bars.edges[:-1] + bars.edges[1:]) / 2
+        return _fits.peak_window(centres, bars.values, float(x))
+
+    def _shown_bars(self) -> Any:
+        """The bars of the plotted expression, as the pad last drew them, or ``None``.
+
+        The last of them, because :meth:`_bars_of` puts the distribution before the selection
+        first and the one the selection drew last: the fit is of what the selection left.
+        """
+        bars = self._painted_bars()
+        return None if bars is None else bars[-1]
+
+    def _painted_bars(self) -> tuple[Any, ...] | None:
+        """The bars the pad is painting, drawn afresh only when the state they were drawn from
+        has moved on since: a read of the picture is the picture's own pass over the tree, and a
+        gesture answered on every movement of the mouse must not cost one per movement.
+        """
+        if self.viewer is None:
+            return None
+        if self._paint is not None and self._paint[0] == self._paint_state():
+            return self._paint[1]
+        bars = self.plot_data.bars
+        return tuple(bars) if bars else None
+
+    def _paint_state(self) -> tuple[Any, ...]:
+        """Everything the bars are drawn from, as one value to compare: the expression, the cut
+        it is drawn under, the binning the boxes gave, and which stored object is shown if one
+        is. Two states that agree draw the same bars, so bars drawn under one answer for the
+        other.
+        """
+        viewer = self.viewer
+        return (self._current, self._expression, "" if viewer is None else viewer.cut,
+                self._bins, self._low, self._high, id(self._shown))  # fmt: skip
+
     # -- studies ---------------------------------------------------------------------------
+
+    def explore(self, stand: str = functions.DEFAULT_STAND,
+                also: str = "") -> tuple[_fits.Attempt, ...]:  # fmt: skip
+        """Every function of the explorer's table fitted to the bins inside the regions, or to
+        what is shown when there are none: the tiles' answers, cheapest first.
+
+        Nothing is recorded, nothing is notified and nothing is kept: a face may draw nine tiles
+        on a turn of the event loop and throw the answers away, which is what makes a panel that
+        is *already* fitted the thing a reader meets instead of a menu they must choose from. A
+        function that cannot be trusted answers with its reason and no numbers, and the order is
+        by how many parameters it has, so the cheap tiles arrive first however slow the rest are.
+
+        ``stand`` is what a peak is offered standing on, which is the panel's own *A peak stands
+        on* menu: on a background that falls like an exponential a line cannot describe it, and
+        the tiles then say so until the reader chooses the shape the background is. ``also`` is a
+        formula a reader typed into the box instead of choosing a tile - ``[0]*exp(-x/[1])`` -
+        which is one more tile of its own, after the table's because it is not the table's.
+        """
+        drawn = self._fit_bars()
+        if drawn is None:
+            return ()
+        edges, values, occupied = drawn
+        spans = _regions.fitted(self.regions) or None
+        models = [functions.formula(shape, stand)
+                  for shape in sorted(functions.FUNCTIONS, key=lambda one: one.npar)]
+        if str(also).strip():
+            models.append(str(also).strip())
+        return tuple(
+            _fits.attempt(self._expression, edges, values, (edges[0], edges[-1]),
+                          spans, model, occupied)
+            for model in models
+        )
 
     def fit(self, model: str) -> StudyResult:
         """*Fit*: ``model`` is a menu label or a ROOT formula; the range is the selection, else
         the axis. Recorded."""
-        return self._studied(lambda: self._fitted(model))
+        return self._studied(lambda: self._fitted(model, self._fit_span(), label=str(model)))
 
-    def _fitted(self, model: str) -> StudyResult:
-        """The peak fit itself, refused in a sentence when there is nothing to fit."""
-        made = self._needs_plot().fit(
-            self._expression, model_of(model), option=FIT_OPTION, fit_range=self._selection,
-            bins=self._bins, low=self._low, high=self._high,
+    def fit_at(self, x: float, model: str = "gaus") -> StudyResult:
+        """*A Gaussian peak here*: the same fit, in the window a click on the data describes.
+
+        The window is found from the bins and not from the click: the peak's own full width at
+        half maximum, 2.6 of those either side. A click that is not on a peak is refused in a
+        sentence rather than fitted to a window of noise, which is what a click on a plateau
+        would otherwise be. The window is drawn afresh at :data:`CLICK_BINS` bins, because a
+        window found on a picture binned three units to the bin holds four bins and no fit of a
+        peak can be made in four bins: the click asks a question about sixteen units, and it is
+        answered about those sixteen and not about the picture's own grid.
+        """
+        return self._studied(lambda: self._clicked_fit(x, model))
+
+    def _clicked_fit(self, x: Any, model: str) -> StudyResult:
+        """The clicked peak's fit, in a binning fine enough to see the peak in.
+
+        A bare peak name is fitted standing on what the explorer says a peak stands on, because
+        a peak in a window always has that window's background under it as well: a bare Gaussian
+        asked about a peak on a falling background answers with a bell wide enough to cover the
+        slope, which is a description of the window and not of the peak.
+        """
+        low, high = self._clicked(x)
+        return self._fitted(model, (low, high), bins=(CLICK_BINS, low, high),
+                            formula=functions.formula(model_of(model)),
+                            label=str(model))  # fmt: skip
+
+    def _clicked(self, x: Any) -> tuple[float, float]:
+        """The window a click at ``x`` fits in, refused in a sentence when no peak is there."""
+        return self._peak_window(x)
+
+    def _fit_span(self) -> tuple[float, float]:
+        """Where the fit looks: the dragged range, or the axis the picture was booked with."""
+        if self._selection is not None:
+            return self._selection
+        bars = self._shown_bars()
+        if bars is None:
+            raise UnsupportedFeatureError(NO_EXPRESSION)
+        return float(bars.edges[0]), float(bars.edges[-1])
+
+    def _fit_bars(self) -> tuple[Any, Any, tuple[float, float] | None] | None:
+        """The plotted expression's bins and where its entries are, or ``None`` for nothing drawn.
+
+        The span the entries occupy is read once here and handed to the fitter, because an axis
+        the automatic binning has rounded out is padded past the data and a fit made over the
+        padding answers a question about a column that does not exist.
+        """
+        if self.viewer is None or not self._expression:
+            return None
+        held = self._draw(self._expression)
+        edges = np.asarray(held.edges(), dtype=float)
+        values = np.asarray(held.values(), dtype=float)
+        shown = self._columns([self._expression])[self._expression]
+        return edges, values, _fits.occupied_span(shown)
+
+    def _fitted(self, model: str, span: tuple[float, float], record: bool = True,
+                bins: Any = None, formula: str | None = None,
+                label: str | None = None) -> StudyResult:  # fmt: skip
+        """One function fitted to the bins inside the regions, or to ``span``, and kept.
+
+        A fit that cannot be trusted is a refusal with its reason and no numbers anywhere; a fit
+        that can is a curve solid where it was fitted and dashed where it is a prediction, the
+        pulls of what it leaves over, its figures in the statistics box, and - over two regions
+        and a smooth function - the side-band estimate each gap stands for. ``bins`` re-draws the
+        expression finer than the picture shows it, which is what a clicked window needs, and a
+        range whose own grid cannot hold the model is drawn again at a fitter's binning: a peak
+        one and a half bins wide is not a peak, and a five-parameter sum has nothing to say
+        about three bins. ``label`` is what the reader asked for and the card's title repeats -
+        the menu's own words, since a card headed "Gaussian" for the menu's "Gaussian +
+        exponential" would not say what was fitted.
+        """
+        text = model_of(model if formula is None else formula)
+        spans = _regions.fitted(self.regions)
+        drawn, tried, shown = self._attempted(text, span, bins)
+        if not tried.ok and tried.reason == _fits.TOO_FEW and bins is None:
+            # The picture's grid cannot hold this model in this range: a window a thirty-fifth
+            # of the axis has three bins in it, and three bins are no five-parameter sum. The
+            # answer is about the range and not about the grid, so the range is drawn again at
+            # a fitter's binning rather than the fit refused for a picture's sake.
+            bins = (CLICK_BINS, span[0], span[1])
+            drawn, tried, shown = self._attempted(text, span, bins)
+        if not tried.ok:
+            raise UnsupportedFeatureError(
+                f"{tried.name} does not fit {self._expression} here · {tried.reason}"
+            )
+        if record:
+            self._record_fit(tried, drawn, spans)
+        self._last_fit = (model, span, bins)
+        return self._kept_fit(tried, drawn, span, spans, shown, label)
+
+    def _attempted(self, text: str, span: tuple[float, float],
+                   bins: Any) -> tuple[Any, _fits.Attempt, np.ndarray[Any, Any]]:
+        """One try at a fit: the histogram it was made on, what came of it, and the entries."""
+        drawn = self._draw(self._expression, bins=bins)
+        shown = self._columns([self._expression])[self._expression]
+        tried = _fits.attempt(
+            self._expression, np.asarray(drawn.edges(), dtype=float),
+            np.asarray(drawn.values(), dtype=float), span,
+            _regions.fitted(self.regions) or None, text, _fits.occupied_span(shown),
         )
-        summary = made.summary()
-        ends = self._selection or (float(made.histogram.axes[0].low),
-                                   float(made.histogram.axes[0].high))
-        notes = tuple((one, number(summary[one])) for one in NAMED if one in summary)
-        plot = PlotData(title=self._expression, x_label=self._expression,
-                        bars=self._bars_of(made.histogram),
-                        curves=(curve_of(made.function, ends, model_of(model)),),
-                        log_y=self._log_y, entries=int(made.histogram.selected), notes=notes)
-        return StudyResult(kind="fit", title=f"{model} of {self._expression}",
-                           rows=fit_rows(summary), plot=plot)
+        return drawn, tried, shown
 
+    def _kept_fit(self, tried: _fits.Attempt, drawn: Any, span: tuple[float, float],
+                  spans: tuple[tuple[float, float], ...],
+                  shown: np.ndarray[Any, Any],
+                  label: str | None = None) -> StudyResult:  # fmt: skip
+        """The kept fit as the panel shows it: its curve, its pulls, its figures, its estimate.
+
+        The curve is solid where the fit was made and dashed between the regions, where it is
+        the background the side bands predict; the pulls are what it leaves over, bin by bin,
+        with the bins it was not made to marked so a face draws them hollow; the figures go into
+        the statistics box as ``gStyle->SetOptFit`` puts them there, in red, after ROOT's own
+        rows, each parameter beside the error the fit put on it, because a number without one
+        cannot be compared with another study's; and over two regions and a smooth function each
+        gap gets the estimate the study used to be a separate panel for, in the note's own words.
+        A fit that is a poor description of its bins says so in a note of its own, which a face
+        writes in ``region`` beside ``chi2/ndf`` rather than leaving a reader to judge a number.
+        """
+        summary = tried.summary()
+        offset = 3 if tried.peak else None
+        errors = tried.errors()
+        rows = list(fit_rows(summary, offset, errors))
+        widths = (drawn.axes[0].high - drawn.axes[0].low) / drawn.axes[0].nbins
+        for one in self._gaps(tried, spans, shown, widths):
+            rows.append((
+                between(one.low, one.high),
+                estimate(one.observed, one.background, one.background_error, one.signal,
+                         one.signal_error),
+            ))
+        notes = tuple((one, number(summary[one])) for one in NAMED if one in summary)
+        if tried.poor:
+            notes += ((POOR, ""),)
+        centres = (np.asarray(drawn.edges(), dtype=float)[:-1]
+                   + np.asarray(drawn.edges(), dtype=float)[1:]) / 2  # fmt: skip
+        plot = PlotData(
+            title=self._expression, x_label=self._expression,
+            bars=self._bars_of(drawn),
+            curves=(curve_of(tried.function, span, tried.formula, spans),),
+            bands=self._selection_band() + self._region_bands(),
+            pulls=pulls_of(centres, np.asarray(drawn.values(), dtype=float), tried.function,
+                           tried.fitted if tried.fitted is not None else centres > 0),
+            log_y=self._log_y, entries=int(drawn.selected), notes=notes,
+            stats=self._stats() + fit_rows(summary, offset, errors),
+            cut=self._live_cut(), chart=self._chosen_chart(),
+        )
+        return StudyResult(
+            kind="fit", title=f"{label or tried.name} of {self._expression}", rows=tuple(rows),
+            plot=plot, summary=tuple(summary.items()),
+        )  # fmt: skip
+
+    def _gaps(self, tried: _fits.Attempt, spans: tuple[tuple[float, float], ...],
+              shown: np.ndarray[Any, Any], width: float) -> tuple[_fits.Estimate, ...]:  # fmt: skip
+        """The side-band estimate of each gap, for a smooth function fitted over two regions.
+
+        Only a smooth function, because the estimate is what the regions say about the space
+        between them: a peak fitted to the regions predicts a peak there and the difference of
+        two predictions is not a signal. The observed count is a count of the entries already in
+        hand, so the estimate costs no pass over the file.
+        """
+        if len(spans) < 2 or tried.peak:
+            return ()
+        return _fits.estimates(
+            tried, spans, lambda low, high: int(((shown >= low) & (shown < high)).sum()), width
+        )
+
+    def _record_fit(self, tried: _fits.Attempt, drawn: Any,
+                    spans: tuple[tuple[float, float], ...]) -> None:  # fmt: skip
+        """The kept fit as the step the macro replays: what was fitted, where, and from where.
+
+        The seed and the bounds are recorded because a fit's answer depends on both: a replay
+        that let ROOT initialise the same sum would find another minimum and stop being a
+        replay. The regions are recorded when there are any, because a ROOT fit takes one range
+        and the macro then has to reject the bins between them by hand.
+
+        The range is the one the fit was actually made over and not the axis the picture was
+        booked with: an axis the automatic binning has rounded out is padded past the data, and
+        the padding holds a handful of entries that the fit leaves out. Handing ROOT the whole
+        axis instead answered a mean of 3.4 for a peak at 5.0 - the macro's own histogram had
+        the padding the viewer's fit had thrown away - so the range is recorded as it was fitted.
+        """
+        axis = drawn.axes[0]
+        self.viewer.session.steps.append(
+            PeakStep(
+                expression=self._expression, cut=self.viewer.cut,
+                bins=int(axis.nbins), low=float(axis.low), high=float(axis.high),
+                model=tried.formula, option="Q B", fit_range=tried.span,
+                parameters=tuple(one.value for one in tried.parameters),
+                errors=tuple(one.error for one in tried.parameters),
+                chi2=tried.chi2, ndf=tried.ndf,
+                initial=tried.started, regions=spans or None, limits=tried.bounds,
+                body=functions.cpp_of(tried.formula) or "",
+            )
+        )  # fmt: skip
+
+    def _refit(self) -> None:
+        """Fit the kept fit again, because a cut changed what is shown and it is a fit to that.
+
+        A refusal here is not said: the reader is typing a cut character by character, and a
+        fit that cannot be trusted halfway through a number would put a sentence in Messages for
+        every keystroke. The picture says it instead - no curve, no numbers - and the next cut
+        that makes sense brings both back.
+        """
+        if self._last_fit is None or self._study is None or self._study.kind != "fit":
+            return
+        model, span, bins = self._last_fit
+        try:
+            result = self._fitted(model, span, record=False, bins=bins, label=model)
+        except _MISTAKES:
+            self._study = StudyResult(kind="none")
+            self._overlaid = self._expression
+            return
+        self._study, self._overlaid = result, self._expression
     def sideband(self, model: str = "expo",
                  sidebands: tuple[tuple[float, float], ...] | None = None) -> StudyResult:
         """*Side band*: the window is the selection, refused in a sentence without one. Recorded."""
@@ -1586,6 +2072,7 @@ class Workbench:
         self._box, self._across_up = None, None
         self._shown, self._study, self._overlaid = None, None, ""
         self._spans.clear()  # the tree's own numbers, and this is no longer that tree's view
+        self._paint = None  # nor are these bars that tree's bars
 
     def _stored(self, item: Item) -> None:
         """Show a histogram or a graph as the file stores it, with nothing cut and nothing
