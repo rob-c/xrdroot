@@ -226,3 +226,32 @@ def test_a_dataset_adds_what_a_python_sets_variables_hold_now():
     row = d.get(0)
     assert (row.getRealValue("x"), row.getRealValue("y")) == (4.5599, 9.98933)
     assert d.get(1).getRealValue("x") == 4.5599
+
+
+def test_a_dataset_writes_its_columns_and_reads_back_as_a_tree(tmp_path: Any) -> None:
+    """``d.Write()`` in rf402_datahandling.C persists the DATA: RooFit's own streamer is not
+    this kit's, so the entry is the tree of the observables' columns - readable back by name,
+    which is the round trip the tutorial's commented-out reload asks for. A dataset has a
+    ``columns()`` METHOD, and reading that as a table's column list iterated a bound method.
+    """
+    fresh(tmp_path)
+    x, y = ROOT.RooRealVar("x", "x", -10, 10), ROOT.RooRealVar("y", "y", -10, 10)
+    data = ROOT.RooDataSet("d", "d", ROOT.RooArgSet(x, y))
+    for i in range(4):
+        x.setVal(i * 1.0)
+        y.setVal(i * 2.0)
+        data.add(ROOT.RooArgSet(x, y))
+    path = tmp_path / "rs.root"
+    written = ROOT.TFile(str(path), "RECREATE")
+    assert data.Write() == 1
+    written.Close()
+    read = ROOT.TFile(str(path))
+    tree = read.Get("d")
+    assert (tree.ClassName(), tree.GetEntries()) == ("TTree", 4)
+    assert tree.GetBranch("x") is not None and tree.GetBranch("y") is not None
+    rows = []
+    for i in range(4):
+        tree.GetEntry(i)
+        rows.append((tree.GetLeaf("x").GetValue(), tree.GetLeaf("y").GetValue()))
+    assert rows == [(0.0, 0.0), (1.0, 2.0), (2.0, 4.0), (3.0, 6.0)]
+    read.Close()

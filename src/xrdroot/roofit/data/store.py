@@ -143,16 +143,22 @@ class RooAbsData(RooPrintable):
         return selected(self, cut, rng)
 
     def Write(self, name: str = "", option: int = 0, bufsize: int = 0) -> int:
-        """``TObject::Write``: into whatever directory is current, as a workspace is.
+        """``TObject::Write``: the dataset's columns into whatever directory is current.
 
         A dataset is written by the ROOT layer, which owns the directories; this asks
         it for the current one rather than importing the layer above.
+
+        ROOT streams a ``RooDataSet`` through RooFit's own streamer, which this kit does
+        not have yet; what is written instead is the DATA - one array per observable - so
+        the entry survives a round trip and can be read back by column, as
+        ``RooDataSet::Write`` in rf402_datahandling.C expects. The weight column, when the
+        data are weighted, is written under its own name.
         """
         from ... import plugins
 
         current = plugins.lookup("roofit.current_directory")
         write = getattr(current(), "WriteTObject", None) if current is not None else None
-        return int(write(self, name or self.GetName())) if write is not None else 0
+        return int(write(self.columns(), name or self.GetName())) if write is not None else 0
 
     def sumEntries(self, cut: Any = None, rng: Any = None) -> float:
         keep = self.mask(cut, rng)

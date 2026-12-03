@@ -443,6 +443,12 @@ class TDirectoryFile(TDirectory):
                 self.GetName(),
             )
             return 0
+        if isinstance(obj, Mapping):
+            # A table of columns - the values a RooDataSet's ``Write`` hands over, since
+            # RooFit's own streamer is not this kit's - is written as the tree of them.
+            writer.write(called, dict(obj))
+            self._note_key(called, called, "TTree")
+            return 1
         own = getattr(obj, "_write_into", None)
         if own is not None:
             return int(own(self, called))

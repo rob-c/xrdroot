@@ -55,13 +55,11 @@ nav:
   - Project knowledge:
       - "TEfficiency: four frequentist intervals match ROOT, three do not": discoveries/tefficiency-s-four-frequentist-intervals-match-root-s-bayesian.md
       - "An in-memory GetEntry never refills a container": discoveries/an-in-memory-getentry-never-refills-a-container-branch-not-even.md
-      - "A pad's tick values come from the span it is drawn in": gotchas/a-pads-tick-values-come-from-the-span-it-is-drawn-in.md
-      - "A QPixmap and a QImage rasterise antialiased polygons differently": gotchas/a-qpixmap-and-a-qimage-rasterise-antialiased-polygons.md
-      - "A frame's cost is the process's CPU time, not the wall clock": gotchas/a-frames-cost-is-process-time-not-the-wall-clock-on-a-shared-machine.md
       - "A half-wired container branch reads back the last entry": gotchas/a-half-wired-container-branch-reads-back-the-last-entry-for.md
       - "A branch of a whole std::vector describes its items and never the container": gotchas/a-branch-of-a-whole-std-vector-describes-its-items-and-never-the.md
       - "An overload set ranks an exact type before an object that merely fits": gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md
       - "A clean diff against a collapsed base proves nothing": gotchas/a-clean-diff-against-a-collapsed-base-proves-nothing.md
+      - "A class standing where a container key item goes is its own record": gotchas/a-class-standing-where-a-container-key-s-item-goes-is-its-own.md
       - "Every std:: name the ROOT corpus names is answered, and the survey reads four tables": instructions/every-std-name-the-root-corpus-names-is-answered-and-the-survey.md
       - "A class is named by GetNormalizedName, which ShortType is not": gotchas/a-class-is-named-by-getnormalizedname-which-shorttype-is-not.md
       - "A container written as a file's key is its length and then its items": gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md

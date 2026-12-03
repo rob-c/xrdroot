@@ -1693,6 +1693,10 @@ def _table(obj: Any) -> dict[str, Any] | None:
     names = getattr(obj, "column_names", None)
     if names is None and not isinstance(obj, np.ndarray):
         names = getattr(obj, "columns", None)
+    if callable(names):
+        # A ``columns()`` METHOD is not a table's column list: a RooDataSet has one, and
+        # asking it for its columns would iterate a bound method.
+        names = None
     if names is None:
         return None
     return {str(name): np.asarray(obj[name]) for name in names}
