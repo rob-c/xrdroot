@@ -38,6 +38,7 @@ from xrdroot.gui.bench.workbench import (
 )
 from xrdroot.hist import Histogram
 from xrdroot.viewmacro import macro_text
+from xrdroot.viewsession import MarkedRegion
 
 #: The committed file whose tree's branches are split objects, written by real ROOT: the one
 #: shape xrdroot's own writer cannot make, so the one fixture here not written by ``create``.
@@ -1787,6 +1788,29 @@ def test_the_region_count_is_the_entries_the_cut_passes_and_costs_no_pass_over_t
     # The same number by a different road: the whole column, read and tested in one mask.
     column = drawn.viewer.tree.arrays(["m"], 0, None)["m"]
     assert moved == int(np.count_nonzero((column >= 4.5) & (column < 6.5)))
+
+
+def test_a_region_count_can_be_read_for_regions_nobody_has_marked(drawn: Workbench) -> None:
+    """The line under the pad reads a drag in flight, so the count comes before the marking.
+
+    ``entries_in`` is the same exact count from the same kept values as ``region_entries`` - a
+    set of regions that is merely intended counts exactly like a set that is kept - and it marks
+    nothing: the drag is still one gesture when the button is let go.
+    """
+    drawn.add_region(4.0, 6.0)
+    marked = drawn.region_entries()
+    would = drawn.entries_in((MarkedRegion("band 9", 4.0, 6.0),))
+    assert would == marked > 0
+    assert drawn.entries_in(()) == 0  # nothing intended holds nothing
+    assert [one.name for one in drawn.regions] == ["band 1"]  # and nothing was marked
+    # An edge inside a bin: the count in flight is the cut's own and not the bars' sum.
+    column = drawn.viewer.tree.arrays(["m"], 0, None)["m"]
+    inside = drawn.entries_in((MarkedRegion("band 9", 4.03, 6.01),))
+    assert inside == int(np.count_nonzero((column >= 4.03) & (column < 6.01)))
+
+
+def test_a_drag_with_no_file_open_holds_nothing() -> None:
+    assert Workbench().entries_in((MarkedRegion("band 1", 4.0, 6.0),)) == 0
 
 
 # -- the function explorer ---------------------------------------------------------------------

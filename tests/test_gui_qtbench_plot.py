@@ -305,6 +305,62 @@ def test_a_drag_in_flight_draws_the_region_it_is_marking_and_a_finished_one_is_t
     assert pulled != quiet
 
 
+def test_the_band_being_dragged_is_reported_as_it_moves_and_not_only_when_it_ends() -> None:
+    """The pad says what a drag would leave on every movement, and the gesture on its release.
+
+    A reader watching an edge move is watching the numbers it stands for, so the whole set of
+    bands a drag in flight would leave is reported as the mouse moves. It is only reported:
+    nothing is announced as the plot's own until the button is let go, which is what keeps one
+    drag one step of the macro.
+    """
+    made = widget()
+    told = keeping(made)
+    live: list[tuple[Band, ...]] = []
+    made.on_bands_dragged.append(live.append)
+    made.on_bands.append(lambda bands: live.append(bands))
+    box = made._frame()
+    row = int((box.top + box.bottom) / 2.0)
+    QTest.mousePress(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(box.left + 100), row))  # fmt: skip
+    QTest.mouseMove(made, QPoint(int(box.left + 150), row))
+    QTest.mouseMove(made, QPoint(int(box.left + 200), row))
+    assert len(live) == 2  # two movements, two readings, and no release yet
+    assert [band.high for band in live[1]] == [pytest.approx(live[1][0].high)]
+    assert live[0][0].high < live[1][0].high  # the band grows with the hand
+    assert told == []  # the plot's own regions have not moved
+    QTest.mouseRelease(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       QPoint(int(box.left + 200), row))  # fmt: skip
+    assert len(told) == 1  # one gesture, one report of the set that is now the plot's
+    assert regions_of(made.data)[0][1] == pytest.approx(live[-1][0].high)
+
+
+def test_a_band_dragged_along_a_scale_is_read_as_it_moves_as_well() -> None:
+    """The same reading for the scale under the frame, which marks a band the same way."""
+    made = widget()
+    keeping(made)
+    live: list[tuple[Band, ...]] = []
+    made.on_bands_dragged.append(live.append)
+    box = made._frame()
+    bottom = int(box.bottom + 10)
+    QTest.mousePress(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(at_value(made.data, 2.0), bottom))  # fmt: skip
+    QTest.mouseMove(made, QPoint(at_value(made.data, 4.0), bottom))
+    assert len(live) == 1 and live[0][0].axis == "x"
+    QTest.mouseRelease(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       QPoint(at_value(made.data, 4.0), bottom))  # fmt: skip
+
+
+def test_a_gesture_that_is_not_a_band_reads_no_bands_at_all() -> None:
+    """A rectangle on two expressions is not a region across this one, and reads nothing."""
+    made = widget(replace(histogram(), chart="COLZ"))
+    keeping(made)
+    live: list[tuple[Band, ...]] = []
+    made.on_bands_dragged.append(live.append)
+    box = made._frame()
+    drag_between(made, (box.left + 40, box.top + 40), (box.left + 120, box.top + 90))
+    assert live == []
+
+
 def test_longer_and_shorter_drags_take_their_places_in_the_sorted_list() -> None:
     made = widget()
     told = keeping(made)

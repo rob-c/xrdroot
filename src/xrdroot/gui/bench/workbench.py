@@ -1824,7 +1824,28 @@ class Workbench:
         puts a bin's entries on one side of an edge that falls inside it. A shape marked on
         another pair of expressions is counted from its own two columns, read in the same pass.
         """
-        pairs, shapes = self._probes()
+        return self._entries(*self._probes())
+
+    def entries_in(self, regions: Sequence[MarkedRegion]) -> int:
+        """The count :meth:`region_entries` would give were ``regions`` the axis's own, unmarked.
+
+        The region line reads the count a drag in flight would leave, and a drag is not a step of
+        the macro until the button is let go - so the count of a set nobody has marked has to be
+        readable without marking it. It is the same exact count from the same kept values as the
+        marked ones get, so the number under the mouse is the number the release leaves, and a
+        movement of the mouse costs two binary searches and no pass over the file. ``regions``
+        stand in for the ones marked on the axis across; every other expression's regions and
+        every shape count as they are.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return 0
+        marked = {**viewer.session.regions, self._band_key: tuple(regions)}
+        return self._entries(_shapes.pairs_of(self.axes, marked), self._probes()[1])
+
+    def _entries(self, pairs: Sequence[tuple[str, MarkedRegion]],
+                 shapes: Sequence[MarkedShape]) -> int:  # fmt: skip
+        """How many of the entries shown ``pairs`` and ``shapes`` pass, from the values kept."""
         if not pairs and not shapes:
             return 0
         held = self._read(_shapes.needed(self.axes, pairs, shapes), shapes)

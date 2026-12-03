@@ -35,7 +35,7 @@ from ..browser import qt as qtapp
 from ..window import qt_modules
 from .branches import BRANCH_MIME
 from .plot import PlotWidget
-from .regionline import RegionLine, follow
+from .regionline import RegionLine, follow, wanted
 
 __all__ = ["NONE", "PadPane", "SWITCHES", "WELLS"]
 
@@ -200,6 +200,7 @@ def _pane_class() -> Any:
             self.switches["stats"].toggled.connect(self._repainted)
             self.switches["before"].toggled.connect(self._repainted)
             self.plot.on_bands.append(self._banded)
+            self.plot.on_bands_dragged.append(self._dragging)
             self.plot.on_box.append(self._boxed)
             self.plot.on_escape.append(self.workbench.clear_regions)
             self.plot.on_data_click.append(self._clicked)
@@ -212,6 +213,18 @@ def _pane_class() -> Any:
             """The pad's whole set of regions, made the workbench's: a drag, an edge, a label."""
             with qtapp.busy():
                 follow(self.workbench, bands)
+
+        def _dragging(self, bands: Any) -> None:
+            """A gesture in flight: the line reads what it would hold if the button were let go.
+
+            Nothing is marked, recorded or replayed here - the count is the exact one, looked up
+            in the values the picture has already read, and the cut is the string the same ends
+            write - so that the region line follows an edge at the speed of the mouse, says the
+            number the release will leave, and the macro still records the drag once, when it
+            ends.
+            """
+            regions = wanted(self.workbench, bands)
+            self.regionline.preview(regions, self.workbench.entries_in(regions))
 
         def _boxed(self, *ends: Any) -> None:
             """The pad's rectangle, when it has one to report: a picture redrawn during the

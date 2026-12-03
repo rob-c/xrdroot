@@ -10,6 +10,7 @@ tick drawn across half a column is grey rather than black.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import replace
 from typing import Any
@@ -965,13 +966,42 @@ def test_the_pulls_are_points_about_a_line_at_nought_with_dotted_lines_at_three(
     pads = padded(plot)
     image = picture(plot, {"stats": False})
     assert pads.pulls is not None
-    middle = (pads.pulls.top + pads.pulls.bottom) / 2.0
-    assert inked(image, (pads.pulls.left + pads.pulls.right) / 2.0, middle)  # the line at nought
+    ys = ys_of_pulls(pads, plot)
+    middle = ys.to_pixel(0.0)
+    # the rule at nought is dashed, so it is read along its row and not at one pixel of it
+    assert inked_in(image, pads.pulls.left, pads.pulls.right, middle - 1.0, middle + 1.0)
     assert inked_in(image, pads.pulls.left, pads.pulls.left + 30.0,
                     middle - 2.0, middle + 2.0)  # its own scale, at the left
-    _xs, ys = scales_for(plot, pads.frame)
-    reach = pads.pulls.height() / 2.0 - pads.pulls.height() / 8.0
-    assert abs(ys.to_pixel(0.0) - middle) < 3.0 or reach > 0.0
+    for value in (-3.0, 3.0):
+        at = ys.to_pixel(value)
+        assert inked_in(image, pads.pulls.left + 1.0, pads.pulls.right - 1.0, at - 1.0, at + 1.0)
+
+
+def test_the_pulls_scale_is_set_by_the_bins_the_fit_was_made_to_alone() -> None:
+    """A wild pull in a bin the fit was not made to must not flatten the ones it was."""
+    fitted = np.array([0.2, -0.4, 0.1, 0.3, 0.0, 0.5, -0.2, 0.1, 0.0, 0.4])
+    beyond = np.array([0.2, -0.4, 0.1, 90.0, 0.0, 0.5, -0.2, 0.1, 0.0, 0.4])
+    mask = np.array([True] * 3 + [False] + [True] * 6)
+    quiet = Pulls(x=(EDGES[:-1] + EDGES[1:]) / 2.0, value=fitted, fitted=mask)
+    loud = replace(quiet, value=beyond)
+    assert plotparts._pulls_span(quiet) == plotparts.PULLS_SIGMA == 3.0
+    assert plotparts._pulls_span(loud) == 3.0  # the bin at 90 was not the fit's
+
+
+def test_a_pull_past_three_widens_the_scale_and_one_past_eight_is_drawn_as_an_arrow() -> None:
+    wide = pulls_of([0.0, 4.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    plot = histogram(pulls=wide)
+    pads = padded(plot)
+    assert plotparts._pulls_span(wide) == 5.0  # up to the next whole number the pull needs
+    ys = ys_of_pulls(pads, plot)
+    assert pads.pulls.top <= ys.to_pixel(4.5) <= pads.pulls.bottom  # inside the widened scale
+    wild = pulls_of([0.0, 42.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    assert plotparts._pulls_span(wild) == plotparts.PULLS_WIDEST == 8.0
+    image = picture(histogram(pulls=wild), {"stats": False})
+    held = padded(histogram(pulls=wild))
+    assert held.pulls is not None
+    at = where(histogram(pulls=wild), 1.5, 0.0)[0]  # the bin whose pull is 42
+    assert inked_in(image, at - 4.0, at + 4.0, held.pulls.top, held.pulls.top + 8.0)
 
 
 def test_a_bin_the_fit_was_not_made_to_draws_its_pull_hollow() -> None:
@@ -987,9 +1017,16 @@ def test_a_bin_the_fit_was_not_made_to_draws_its_pull_hollow() -> None:
 
 
 def ys_of_pulls(pads: Any, plot: PlotData) -> Any:
-    """The strip's own vertical scale: what a pull is drawn against, either side of nought."""
-    worst = max(4.0, float(np.max(np.abs(plot.pulls.value))))
-    return axes.Scale(-worst, worst, pads.pulls.bottom, pads.pulls.top)
+    """The strip's own vertical scale: what a pull is drawn against, either side of nought.
+
+    Set by the bins the fit was made to and by nothing else, held between three and eight:
+    :func:`~.plotparts._pulls_span`'s own rule, which the pictures are read against here.
+    """
+    values = np.abs(np.asarray(plot.pulls.value, dtype=float))
+    fitted = np.asarray(plot.pulls.fitted, dtype=bool)
+    worst = float(np.max(values[fitted])) if fitted.any() else 0.0
+    span = min(max(3.0, math.ceil(worst)), 8.0)
+    return axes.Scale(-span, span, pads.pulls.bottom, pads.pulls.top)
 
 
 # -- the margins ----------------------------------------------------------------------------
@@ -1414,6 +1451,55 @@ def test_a_heat_map_of_the_same_entries_in_every_cell_keeps_the_box_where_root_p
     box = frame_box(plot, *SIZE)
     assert box_top_left(plot, box) == (box.right - box_width(plot) - plotparts.STATS_INSET,
                                        box.top + plotparts.STATS_INSET)  # fmt: skip
+
+
+def test_a_box_moves_off_a_marked_region_when_the_other_corner_is_free_of_both() -> None:
+    """A region is part of what a reader is looking at, so a corner over one is the worse corner.
+
+    The bars here are low across the whole axis, so both top corners are nearly free of data: it
+    is the region on the right that decides, and the box goes to the left - where ROOT's own
+    place would have stood between the region's two edge lines.
+    """
+    plot = replace(histogram(), bars=(bars_of([4.0] * 10),), stats=(("Entries", "40"),))
+    region = replace(plot, bands=(Band(6.0, 9.0, "region", "band 1"),))
+    box = frame_box(region, *SIZE)
+    left, top = box_top_left(region, box)
+    assert (left, top) == (box.left + plotparts.STATS_INSET, box.top + plotparts.STATS_INSET)
+    assert box_top_left(plot, box)[0] == pytest.approx(
+        box.right - box_width(plot) - plotparts.STATS_INSET)  # fmt: skip
+    image = picture(region)
+    assert not inked_in(image, box.right - 140.0, box.right - 12.0, top + 7.0, top + 9.0)
+
+
+def test_a_box_counts_the_labels_of_the_regions_as_occupied_space() -> None:
+    """A box under a label's own columns reads as one block of numbers with it."""
+    plot = replace(histogram(), bars=(bars_of([4.0] * 10),), stats=(("Entries", "40"),),
+                   bands=(Band(6.0, 9.0, "region", "band 1"),))  # fmt: skip
+    box = frame_box(plot, *SIZE)
+    height = plotparts.STATS_ROW * len(plotparts.stats_rows(plot)) + 4.0
+    labels = plotparts.region_labels(plot, box, SIZE[0], 1)
+    assert labels  # the label a reader drags
+    placed = plotparts.stats_anchor(plot, box, plotparts.STATS_WIDTH, height + 22.0, labels)
+    assert placed[0] == pytest.approx(box.left + plotparts.STATS_INSET)
+    # and a label standing over the other corner is what sends the box away from that one
+    elsewhere = plotparts.RegionLabel(0, 0.0, 10.0, box.right - 120.0, 0.0, 120.0, 18.0,
+                                      "band 1", "band 1  0 \u2013 10")  # fmt: skip
+    cornered = plotparts.stats_anchor(plot, box, plotparts.STATS_WIDTH, height + 22.0,
+                                      (elsewhere,))  # fmt: skip
+    assert cornered[0] == pytest.approx(box.left + plotparts.STATS_INSET)
+
+
+def test_a_pull_strip_too_short_for_three_numbers_writes_nought_alone() -> None:
+    """Two numbers on one pixel are neither of them: the rule the pad's own axis follows."""
+    plot = histogram(pulls=pulls_of([1.0] * 10))
+    short = plotparts.Pads(frame=plotparts.Box(0.0, 0.0, 200.0, 20.0), title=None,
+                           pulls=plotparts.Box(0.0, 22.0, 200.0, 40.0))  # fmt: skip
+    assert short.pulls is not None
+    assert plotparts._pull_marks(short.pulls, ys_of_pulls(short, plot)) == (0.0,)
+    tall = padded(plot)
+    assert tall.pulls is not None
+    assert plotparts._pull_marks(tall.pulls, ys_of_pulls(tall, plot)) == (
+        -plotparts.PULLS_SIGMA, 0.0, plotparts.PULLS_SIGMA)
 
 
 def test_a_profile_or_a_sample_of_entries_takes_its_box_away_from_its_own_points() -> None:

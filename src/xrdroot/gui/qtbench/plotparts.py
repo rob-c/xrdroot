@@ -14,6 +14,7 @@ argues with the gesture.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Callable, Iterator, Sequence
@@ -1083,22 +1084,26 @@ def paint_box_selection(painter: Any, plot: PlotData, box: Box, look: Look) -> N
 # -- what a fit leaves over, and what the regions project ------------------------------------
 
 
-#: The dotted lines of the pulls strip stand at three standard deviations either side of nought,
-#: and the strip's own scale reaches this far so that both of them are inside it.
-PULLS_SIGMA, PULLS_LIMIT = 3.0, 4.0
+#: The faint lines of the pulls strip stand at three standard deviations either side of nought,
+#: and the strip's own scale always holds both of them and never reaches past eight: a scale set
+#: by the worst pull anywhere - and the wildest pull in a fit is a bin the fit was not made to -
+#: would flatten every pull the fit is answerable for into a line along nought.
+PULLS_SIGMA, PULLS_WIDEST = 3.0, 8.0
 
-#: The radius of a pull's point, and how strong the margin strips' fill is: a strip is a
-#: projection and not a picture, so its fill has to read without hiding its own outline.
-PULL_DOT, MARGIN_ALPHA = 2.0, 0.35
+#: The radius of a pull's point and the half-width of the arrow that stands for one past the
+#: strip's scale, and how strong the margin strips' fill is: a strip is a projection and not a
+#: picture, so its fill has to read without hiding its own outline.
+PULL_DOT, PULL_ARROW, MARGIN_ALPHA = 2.0, 3.5, 0.35
 
 
 def paint_pulls(painter: Any, plot: PlotData, pads: Pads) -> None:
     """The strip under the pad where a kept fit's leftovers are drawn: (data - fit) / error.
 
     It is the second pad a ROOT user draws by hand under a fit, on the same horizontal scale so
-    that a pull can be read against the bin above it, with dotted lines at ±3 where a bin stops
-    being described by the fit at all. A bin the fit was not made to is drawn hollow, because
-    between two side bands its pull measures the signal and not the fit.
+    that a pull can be read against the bin above it: a dashed line at nought where the fit is
+    exact, faint lines at ±3 where a bin stops being described by the fit at all, and arrows at
+    the edges for the pulls the scale cannot show. A bin the fit was not made to is drawn hollow,
+    because between two side bands its pull measures the signal and not the fit.
     """
     strip, pulls = pads.pulls, plot.pulls
     if strip is None or pulls is None:
@@ -1107,46 +1112,87 @@ def paint_pulls(painter: Any, plot: PlotData, pads: Pads) -> None:
     span = _pulls_span(pulls)
     ys = axes.Scale(-span, span, strip.bottom, strip.top)
     _hairline(painter, strip.rect(), "line")
-    painter.setPen(stroke("mute"))
-    painter.drawLine(tools().core.QPointF(strip.left, ys.to_pixel(0.0)),
-                     tools().core.QPointF(strip.right, ys.to_pixel(0.0)))  # fmt: skip
+    painter.setPen(stroke("mute", 1.0, dashed=True))
+    _pull_rule(painter, strip, ys.to_pixel(0.0))
     painter.setPen(stroke("faint", 1.0, dashed=True))
     for value in (-PULLS_SIGMA, PULLS_SIGMA):
         _pull_rule(painter, strip, ys.to_pixel(value))
-    _pull_points(painter, pulls, xs, ys)
+    _pull_points(painter, pulls, xs, ys, span, strip)
     _pull_scale(painter, strip, ys)
 
 
 def _pull_rule(painter: Any, strip: Box, at: float) -> None:
-    """One dotted rule across the strip, at a height the pulls are read against."""
+    """One rule across the strip, at a height the pulls are read against: nought, or ±3."""
     painter.drawLine(tools().core.QPointF(strip.left, at),
                      tools().core.QPointF(strip.right, at))  # fmt: skip
 
 
-def _pull_points(painter: Any, pulls: Pulls, xs: axes.Scale, ys: axes.Scale) -> None:
-    """A point per bin, filled where the fit was made to it and hollow where it was not."""
+def _pull_points(painter: Any, pulls: Pulls, xs: axes.Scale, ys: axes.Scale, span: float,
+                 strip: Box) -> None:  # fmt: skip
+    """A point per bin, filled where the fit was made to it and hollow where it was not.
+
+    A pull past the end of the strip's own scale is an arrow at that end, as ROOT draws a point
+    off the top of a ratio plot: the bins the fit was made to set the scale, so a bin it was not
+    made to - which is the whole signal in a gap between two side bands - would otherwise have
+    nowhere to be drawn but over everything else.
+    """
     qt = tools()
     values = np.nan_to_num(np.asarray(pulls.value, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
     painter.setPen(stroke("ink"))
     for x, value, fitted in zip(pulls.x, values, pulls.fitted, strict=False):
         painter.setBrush(tint("ink") if fitted else qt.core.Qt.BrushStyle.NoBrush)
-        painter.drawEllipse(qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(value))),
-                            PULL_DOT, PULL_DOT)  # fmt: skip
+        at = xs.to_pixel(float(x))
+        if abs(float(value)) > span:
+            _pull_arrow(painter, at, strip, float(value) > 0.0)
+            continue
+        painter.drawEllipse(qt.core.QPointF(at, ys.to_pixel(float(value))), PULL_DOT, PULL_DOT)
+
+
+def _pull_arrow(painter: Any, at: float, strip: Box, up: bool) -> None:
+    """One pull too large for the scale, as a triangle at the end of the strip it ran past."""
+    qt = tools()
+    tip = strip.top + 1.0 if up else strip.bottom - 1.0
+    base = tip + 2.0 * PULL_ARROW if up else tip - 2.0 * PULL_ARROW
+    painter.drawPolygon(qt.gui.QPolygonF([qt.core.QPointF(at - PULL_ARROW, base),
+                                          qt.core.QPointF(at + PULL_ARROW, base),
+                                          qt.core.QPointF(at, tip)]))  # fmt: skip
 
 
 def _pull_scale(painter: Any, strip: Box, ys: axes.Scale) -> None:
-    """The strip's own small scale, left of it: the two edges of what it means, and nought."""
+    """The strip's own small scale, left of it: what its ends mean, and nought.
+
+    The numbers are laid out by the rule the pad's own axis follows - none written over
+    another - so a strip too short for all three writes nought alone, which is the one number
+    the other two are read from.
+    """
     mount(painter, HINT_PIXELS)
     painter.setPen(stroke("mute"))
-    for value in (-PULLS_SIGMA, 0.0, PULLS_SIGMA):
+    for value in _pull_marks(strip, ys):
         _right_aligned(painter, strip.left - 4.0, ys.to_pixel(value), short(value))
 
 
+def _pull_marks(strip: Box, ys: axes.Scale) -> tuple[float, ...]:
+    """Which of -3, nought and +3 the strip has the height to write, none over another."""
+    values = (-PULLS_SIGMA, 0.0, PULLS_SIGMA)
+    places = [ys.to_pixel(value) for value in values]
+    nearest = min((abs(first - second) for first, second in itertools.pairwise(places)),
+                  default=math.inf)  # fmt: skip
+    return values if nearest >= LABEL_HEIGHT + LABEL_GAP else (0.0,)
+
+
 def _pulls_span(pulls: Pulls) -> float:
-    """How far the strip's own scale reaches either side of nought: past the worst pull there is."""
+    """How far the strip's own scale reaches either side of nought: from the fitted bins alone.
+
+    Symmetric, three units at least so that the lines at ±3 are always inside it, and eight at
+    most: a pull past eight is not a pull but a bin the fit had nothing to say about, and it is
+    drawn as an arrow at the edge instead of being allowed to set the scale for everything else.
+    """
     values = np.abs(np.nan_to_num(np.asarray(pulls.value, dtype=float), nan=0.0, posinf=0.0))
-    worst = float(np.max(values)) if len(values) else 0.0
-    return max(PULLS_LIMIT, math.ceil(worst))
+    fitted = np.zeros(values.shape, dtype=bool)
+    used = np.asarray(pulls.fitted, dtype=bool)[: len(values)]
+    fitted[: len(used)] = used
+    worst = float(np.max(values[fitted])) if fitted.any() else 0.0  # worst fitted pull
+    return min(max(PULLS_SIGMA, math.ceil(worst)), PULLS_WIDEST)
 
 
 def paint_margins(painter: Any, plot: PlotData, pads: Pads) -> None:
@@ -1473,13 +1519,15 @@ STATS_CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
 STATS_ONES = ("top-right", "top-left")
 
 
-def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
+def paint_stats(painter: Any, plot: PlotData, box: Box,
+                labels: Sequence[Any] = ()) -> None:  # fmt: skip
     """The statistics box in the corner of the frame that hides the least of the picture.
 
     The expression is the box's heading, ruled off from the rows; a fit's rows follow in red,
     which is what ``gStyle->SetOptFit`` does and what makes a chi-square readable without a
     second panel to look in. Where the box stands is :func:`stats_anchor`'s answer, and it is
     not ROOT's top right wherever that corner is over the data and another is over paper.
+    ``labels`` are the region labels the pad is about to write, which count as occupied space.
     """
     qt = tools()
     rows = stats_rows(plot)
@@ -1487,7 +1535,7 @@ def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
         return
     width = STATS_WIDE if plot.notes else STATS_WIDTH
     height = _stats_heading(plot) + STATS_ROW * len(rows) + 4.0
-    left, top = stats_anchor(plot, box, width, height)
+    left, top = stats_anchor(plot, box, width, height, labels)
     painter.fillRect(qt.core.QRectF(left + STATS_SHADOW, top + STATS_SHADOW, width, height),
                      tint("ink", SHADOW_ALPHA))  # fmt: skip
     painter.setPen(stroke("ink"))
@@ -1498,8 +1546,8 @@ def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
         _stats_row(painter, row, left, width, top + _stats_heading(plot) + STATS_ROW * index + 2.0)
 
 
-def stats_anchor(plot: PlotData, box: Box, width: float,
-                 height: float) -> tuple[float, float]:  # fmt: skip
+def stats_anchor(plot: PlotData, box: Box, width: float, height: float,
+                 labels: Sequence[Any] = ()) -> tuple[float, float]:  # fmt: skip
     """The corner a statistics box of this size is drawn from: the one it would hide least in.
 
     A box over the peak is the one thing a reader of a fit most needs to see past, and a pad
@@ -1507,6 +1555,13 @@ def stats_anchor(plot: PlotData, box: Box, width: float,
     would cover and the least covered one is taken. A tie keeps ROOT's place, the top right,
     and a turned picture keeps it outright: its box is drawn on a card of white paper already,
     and what stands under a corner of it is a column of the *back* wall.
+
+    What a box covers is not only data: the regions a reader dragged are part of what is being
+    looked at, and their labels are numbers read off the same pad, so a corner over a region's
+    band or under its label is worth less than one over nothing at all. ``labels`` are those
+    labels where the caller already had them laid out; a box never covers one outright - they
+    stand above the frame - so what is counted is the strip of the frame's top edge in the
+    label's own columns, where a box and a label run into one another.
     """
     if plot.chart in TURNED:
         return _corner_rect(box, width, height, STATS_CORNERS[0])
@@ -1514,7 +1569,7 @@ def stats_anchor(plot: PlotData, box: Box, width: float,
     best = (math.inf, _corner_rect(box, width, height, corners[0]))
     for corner in corners:
         left, top = _corner_rect(box, width, height, corner)
-        cost = _hidden(plot, box, Box(left, top, left + width, top + height))
+        cost = _hidden(plot, box, Box(left, top, left + width, top + height), labels)
         if cost < best[0]:
             best = (cost, (left, top))
     return best[1]
@@ -1528,16 +1583,42 @@ def _corner_rect(box: Box, width: float, height: float,
     return (left, top)
 
 
-def _hidden(plot: PlotData, box: Box, under: Box) -> float:
-    """How much of the picture a box standing at ``under`` would cover: what decides its corner."""
+def _hidden(plot: PlotData, box: Box, under: Box, labels: Sequence[Any] = ()) -> float:
+    """How much of the picture a box standing at ``under`` would cover: what decides its corner.
+
+    The data and the regions marked on it, in pixels of the pad's own paper: two corners that
+    hide as little as each other leave the box where ROOT puts it.
+    """
     xs, ys = scales_for(plot, box)
     if plot.cells is not None:
-        return _cells_under(plot.cells, xs, ys, under)
-    if plot.profile is not None:
-        return _marks_under(plot.profile.x, plot.profile.mean, xs, ys, under)
-    if plot.points is not None:
-        return _marks_under(plot.points.x, plot.points.y, xs, ys, under)
-    return _bars_under(plot, xs, ys, box, under)
+        covered = _cells_under(plot.cells, xs, ys, under)
+    elif plot.profile is not None:
+        covered = _marks_under(plot.profile.x, plot.profile.mean, xs, ys, under)
+    elif plot.points is not None:
+        covered = _marks_under(plot.points.x, plot.points.y, xs, ys, under)
+    else:
+        covered = _bars_under(plot, xs, ys, box, under)
+    return covered + _regions_under(plot, xs, box, under, labels)
+
+
+def _regions_under(plot: PlotData, xs: axes.Scale, box: Box, under: Box,
+                   labels: Sequence[Any]) -> float:  # fmt: skip
+    """The area of the regions' own drawing a box standing at ``under`` would cover.
+
+    A band is drawn as a shaded body between two edge lines, and the edge lines are the numbers
+    the region was dragged to, so a box over either is a box over a number a reader is reading.
+    A label stands from the frame's top edge upward, so a box on that edge under the label's own
+    columns reads as one block of numbers with the label: that strip is counted as well, and it
+    is the only place the two can meet.
+    """
+    total = 0.0
+    for low, high in regions_of(plot):
+        total += _overlap(xs.to_pixel(low) - REGION_PIXELS, under.top,
+                          xs.to_pixel(high) + REGION_PIXELS, under.bottom, under)  # fmt: skip
+    for label in labels:
+        total += _overlap(label.left, max(under.top, box.top), label.right,
+                          min(under.bottom, box.top + REGION_LABEL_HEIGHT), under)  # fmt: skip
+    return total
 
 
 def _cells_under(cells: Cells, xs: axes.Scale, ys: axes.Scale, under: Box) -> float:

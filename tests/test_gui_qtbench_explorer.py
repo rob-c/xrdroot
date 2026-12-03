@@ -11,6 +11,7 @@ the drawer's place.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -19,14 +20,19 @@ import pytest
 
 import qtbenchsupport as support
 from xrdroot.gui.bench import _fits, functions
+from xrdroot.gui.bench._format import THROUGH
 from xrdroot.gui.bench.theme import PAPER
 from xrdroot.gui.bench.workbench import StudyResult, Workbench
 from xrdroot.gui.browser import qt
 from xrdroot.gui.qtbench.explorer import (
     CARD_HINT,
+    CARD_ROWS,
     COLUMNS,
     EVERYWHERE,
     HERE,
+    KINDS,
+    KNOT_DEBOUNCE,
+    KNOT_ROWS,
     MARKED,
     NO_TARGET,
     NO_TILES,
@@ -618,6 +624,187 @@ def test_one_region_is_the_window_a_side_band_reads(
     _kept(workbench, (4.5, 5.5))
     assert explorer.sideband_here().kind == "sideband"
     assert workbench.selection == (4.5, 5.5)
+
+
+# -- the knots of a kept spline ---------------------------------------------------------------
+
+
+def _splined(explorer: Any, workbench: Workbench) -> Any:
+    """The spline tile of a filled explorer, kept, with the row under the tiles speaking of it."""
+    filled(explorer)
+    explorer.kept(_tile_for(explorer, "TSpline3").attempt)
+    assert workbench.study is not None and workbench.study.kind == "fit"
+    return explorer.splines()[0]
+
+
+def _slid(explorer: Any, count: int) -> None:
+    """Move the knot slider to a count and let its wait expire, as a drag on it does."""
+    explorer.slider.setValue(count)
+    explorer.knot_timer.timeout.emit()
+    support.pump()
+
+
+def test_the_knots_row_stands_under_the_tiles_only_while_a_spline_is_kept(
+    explorer: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    filled(explorer)
+    assert explorer.knots_row.isVisible() is False  # nothing is kept, so nothing is asked
+    _splined(explorer, workbench)
+    support.pump()
+    assert explorer.knots_row.isVisible() is True
+    assert (explorer.slider.minimum(), explorer.slider.maximum()) == workbench.spline_knot_limits
+    assert explorer.slider.value() == workbench.spline_knots
+    assert explorer.count.text() == str(workbench.spline_knots)
+    assert explorer.auto.text() == "Auto"
+    assert [one.text() for one in explorer.orders.values()] == list(KINDS) == ["cubic", "quintic"]
+    assert explorer.orders[workbench.spline_kind].isChecked() is True  # a cubic, as it starts
+    assert explorer.knots_row.objectName() == "knotsrow"
+
+
+def test_the_row_is_not_under_the_tiles_for_any_other_fit(
+    explorer: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    filled(explorer)
+    explorer.kept(_tile_for(explorer, "expo").attempt)
+    assert workbench.study is not None and explorer.knots_row.isVisible() is False
+
+
+def test_moving_the_knot_slider_refits_once_the_drag_has_paused(
+    explorer: Any, workbench: Workbench, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """A slider dragged across its range is one refit per pause and never one per pixel."""
+    _splined(explorer, workbench)
+    asked: list[int | None] = []
+    original = workbench.set_spline_knots
+
+    def recorded(count: int | None = None) -> None:
+        asked.append(count)
+        original(count)
+
+    monkeypatch.setattr(workbench, "set_spline_knots", recorded)
+    assert explorer.knot_timer.interval() == KNOT_DEBOUNCE == 40
+    assert explorer.knot_timer.isSingleShot()
+    for count in (5, 6, 7):
+        explorer.slider.setValue(count)
+    assert explorer.count.text() == "7"  # the number beside the slider follows at once
+    assert asked == []  # and the fit waits for the pause
+    explorer.knot_timer.timeout.emit()
+    assert asked == [7]  # three movements of the slider, one refit
+    assert workbench.spline_knots == 7
+    assert len(workbench.plot_data.curves[-1].knots[0]) == 7  # the curve follows the number
+    support.pump()
+    assert explorer.slider.value() == 7 and explorer.count.text() == "7"
+
+
+def test_auto_gives_the_choice_of_knots_back_to_the_bins(
+    explorer: Any, workbench: Workbench, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    _splined(explorer, workbench)
+    asked: list[int | None] = []
+    monkeypatch.setattr(workbench, "set_spline_knots", lambda count=None: asked.append(count))
+    explorer.auto.click()
+    assert asked == [None]  # as many knots as the bins ask for, which is where a spline starts
+    assert explorer.auto.objectName() == "knots-auto"
+
+
+def test_the_two_order_switches_make_the_spline_cubic_or_quintic(
+    explorer: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    _splined(explorer, workbench)
+    assert workbench.spline_kind == "cubic"
+    explorer.orders["quintic"].setChecked(True)
+    support.pump()
+    assert workbench.spline_kind == "quintic"
+    assert explorer.orders["quintic"].isChecked() is True
+    assert explorer.orders["cubic"].isChecked() is False  # one order at a time
+    assert len(explorer.splines()) == 1  # and the kept curve is refitted, not dropped
+    assert next(one for one in filled(explorer) if one.attempt.spline).attempt.formula == (
+        "TSpline5")  # fmt: skip
+    assert workbench.study is not None and workbench.study.kind == "fit"
+    explorer.orders["cubic"].setChecked(True)
+    support.pump()
+    assert workbench.spline_kind == "cubic" and explorer.orders["cubic"].isChecked()
+    assert next(one for one in filled(explorer) if one.attempt.spline).attempt.formula == (
+        "TSpline3")  # fmt: skip
+
+
+def test_undo_of_the_kept_spline_takes_the_knots_row_with_it(
+    explorer: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    _splined(explorer, workbench)
+    support.pump()
+    assert explorer.knots_row.isVisible() is True
+    workbench.undo()
+    support.pump()
+    assert workbench.study is None and explorer.knots_row.isVisible() is False
+
+
+def test_a_spline_through_every_bin_says_so_where_the_others_say_chi_square() -> None:
+    """A knot per bin leaves nothing over to judge the curve by, and the tile says what it is."""
+    made = _fits.Attempt(name="Spline", formula="TSpline3", ok=True, chi2=0.0, ndf=0,
+                         spline=True)  # fmt: skip
+    assert made.through and score_of(made) == THROUGH == "through the points"
+    assert score_of(replace(made, ndf=3)) != THROUGH
+
+
+def test_the_knots_row_moves_the_tile_and_the_pad_together(explorer: Any) -> None:
+    """The number on the slider is the number of knots on the curve, the tile and the card."""
+    filled(explorer)
+    explorer.kept(_tile_for(explorer, "TSpline3").attempt)
+    _slid(explorer, 8)
+    tile = next(one for one in filled(explorer) if one.attempt.spline)
+    assert len(tile.attempt.parameters) == 8
+    assert len(explorer.splines()[0].knots[0]) == 8
+    assert len(_knots(explorer)) == 8
+    assert all(name.startswith("knot at ") for name, _value in _knots(explorer))
+    assert next(name for name, _value in _rows(explorer)) == "chi2"  # its figures are above
+
+
+def test_a_card_of_forty_knots_keeps_its_figures_where_they_are(explorer: Any) -> None:
+    """A spline's knots scroll; its chi-square stays where a reader decides with it."""
+    filled(explorer)
+    explorer.kept(_tile_for(explorer, "TSpline3").attempt)
+    _slid(explorer, explorer.slider.maximum())
+    figures, knots = _rows(explorer), _knots(explorer)
+    assert [name for name, _value in figures][:1] == ["chi2"]
+    assert THROUGH in [name for name, _value in figures]  # no degrees of freedom, and it says so
+    assert len(knots) == explorer.slider.maximum() > 20
+    assert all(name.startswith("knot at ") for name, _value in knots)
+    assert explorer.card_parts["knots"].isVisible() is True
+    assert explorer.card_parts["knots"].maximumHeight() <= KNOT_ROWS
+    assert explorer.card_parts["rows"].maximumHeight() <= CARD_ROWS  # the figures fit themselves
+    assert len(figures) + len(knots) == len(explorer.workbench.study.rows)  # every row is read
+
+
+def test_a_knot_count_that_arrives_after_the_spline_is_gone_fits_nothing(
+    explorer: Any, workbench: Workbench, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """A slider moved and then the fit removed: the wait expires on a row that is not there."""
+    _splined(explorer, workbench)
+    asked: list[int | None] = []
+    monkeypatch.setattr(workbench, "set_spline_knots", lambda count=None: asked.append(count))
+    explorer.slider.setValue(explorer.slider.minimum() + 2)
+    explorer.card_parts["remove"].click()  # the kept spline goes, and the row with it
+    support.pump()
+    assert explorer.knots_row.isVisible() is False
+    explorer.knot_timer.timeout.emit()
+    assert asked == []  # there is no spline left to fit with those knots
+
+
+def test_a_card_with_no_knots_has_one_table_of_rows(explorer: Any, workbench: Workbench) -> None:
+    """Every study but a spline is a handful of rows, and reads as it always has."""
+    filled(explorer)
+    explorer.kept(_tile_for(explorer, "expo").attempt)
+    assert workbench.study is not None
+    assert _rows(explorer) == list(workbench.study.rows)
+    assert explorer.card_parts["knots"].isVisible() is False
+
+
+def _knots(explorer: Any) -> list[tuple[str, str]]:
+    """The card's scrolling rows, as a reader reads the knots off them."""
+    table = explorer.card_parts["knots"]
+    return [(table.item(at, 0).text(), table.item(at, 1).text())
+            for at in range(table.rowCount())]  # fmt: skip
 
 
 def _press(button: str) -> Any:

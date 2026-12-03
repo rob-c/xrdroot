@@ -27,6 +27,7 @@ from xrdroot.gui.qtbench.regionline import (
     follow,
     rounded,
     sentence,
+    wanted,
 )
 
 
@@ -143,6 +144,44 @@ def test_a_band_up_the_picture_is_not_a_region_of_this_one(workbench: Workbench)
     assert workbench.regions == ()
 
 
+# -- what a drag in flight would leave, without its being marked ---------------------------
+
+
+def test_the_regions_a_drag_would_leave_are_worked_out_without_marking_them(
+    workbench: Workbench,
+) -> None:  # fmt: skip
+    """The line under the pad reads an edge while it moves, and a drag is not a gesture yet."""
+    follow(workbench, [_band(5203.0, 5318.0)])
+    would = wanted(workbench, [_band(5203.0, 5318.0, "band 1"), _band(5424.0, 5551.0)])
+    assert [(one.name, one.low, one.high) for one in would] == [
+        ("band 1", 5203.0, 5318.0), ("band 2", 5424.0, 5551.0)]
+    assert [one.name for one in workbench.regions] == ["band 1"]  # nothing was marked
+    assert workbench.region_cut == "(5203 <= m && m < 5318)"  # and no cut was written
+
+
+def test_a_band_a_drag_widens_is_one_region_while_it_is_being_dragged(
+    workbench: Workbench,
+) -> None:  # fmt: skip
+    follow(workbench, [_band(5203.0, 5318.0)])
+    would = wanted(workbench, [_band(5100.0, 5318.0, "band 1")])
+    assert [(one.name, one.low, one.high) for one in would] == [("band 1", 5100.0, 5318.0)]
+    assert workbench.regions[0].low == 5203.0  # the marked one has not moved
+
+
+def test_a_drag_that_lands_on_a_marked_region_joins_it_on_the_way(workbench: Workbench) -> None:
+    follow(workbench, [_band(5203.0, 5318.0)])
+    would = wanted(workbench, [_band(5203.0, 5318.0, "band 1"), _band(5300.0, 5400.0)])
+    assert [(one.name, one.high) for one in would] == [("band 1", 5400.0)]
+
+
+def test_the_same_regions_follow_would_mark_are_the_ones_wanted(workbench: Workbench) -> None:
+    """One translation, read twice: what the line shows during a drag and what is marked."""
+    bands = [_band(5203.0, 5318.0, "band 1"), _band(5424.0, 5551.0)]
+    would = wanted(workbench, bands)
+    follow(workbench, bands)
+    assert workbench.regions == would
+
+
 # -- the widget ------------------------------------------------------------------------------
 
 
@@ -174,6 +213,24 @@ def test_the_cut_follows_an_edge_as_the_workbench_counts_it(
     workbench.move_region("band 1", 5100.0, 5318.0)
     assert (line.count.text(), line.cut.text()) != before
     assert line.cut.text() == workbench.region_cut
+
+
+def test_the_line_reads_the_count_and_the_cut_of_regions_nobody_has_marked(
+    line: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """A drag in flight: the number and the cut it would leave, and nothing marked yet."""
+    workbench.show("m")
+    support.pump()
+    regions = wanted(workbench, [_band(5203.0, 5318.0)])
+    entries = workbench.entries_in(regions)
+    line.preview(regions, entries)
+    assert line.isVisible() is True
+    assert line.count.text() == sentence(1, entries) == f"1 region · {entries:,} entries in it"
+    assert line.cut.text() == "(5203 <= m && m < 5318)"
+    assert line.buttons["zoom"].isVisible() is True
+    assert workbench.regions == ()  # the regions are read and not marked
+    line.refresh()  # and when the drag is over the marked set is what it says again
+    assert line.isVisible() is False and line.count.text() == NOTHING and line.cut.text() == ""
 
 
 def test_what_lies_between_is_offered_only_for_two_regions(

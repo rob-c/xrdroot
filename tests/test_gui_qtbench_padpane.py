@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 import qtbenchsupport as support
 from xrdroot.gui.bench.workbench import Workbench
@@ -290,6 +292,72 @@ def test_a_region_belongs_to_its_expression_and_not_to_the_picture(
     assert pane.regionline.isVisible()
 
 
+def test_a_drag_reads_its_count_and_its_cut_before_the_button_is_let_go(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """The line under the pad follows the edge as it moves, and the drag stays one step.
+
+    A reader dragging a band is looking at the numbers it stands for, so the count and the cut
+    are read while the mouse moves - from the bars already drawn and from the same cut the
+    workbench writes - and nothing is marked, recorded or replayed until the button is released.
+    """
+    pane.choose_x("m")
+    support.pump()
+    start, end = support.frame_middle(pane.plot, 4.0, 6.0)
+    macro, steps = workbench.macro(), len(workbench.viewer.session.steps)
+    points = [*[_at(pane.plot, value, start.y()) for value in (4.6, 5.2, 5.8)], end]
+    reads = _dragged(pane, start, points)
+    assert len(set(reads)) == len(points)  # four movements, four readings
+    assert all(count.startswith("1 region · ") for count, _cut in reads)
+    assert "m &&" in reads[-1][1]  # the cut is the one the band now stands for
+    assert reads[-1][1] != reads[0][1]  # and it moved with the hand, not once at the end
+    assert workbench.regions == ()  # nothing is marked while the button is down
+    assert workbench.macro() == macro  # nor replayed: the macro is the same line for line
+    assert len(workbench.viewer.session.steps) == steps  # nor is a step added
+    QTest.mouseRelease(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+
+
+def test_the_drag_is_marked_once_and_only_when_the_button_is_let_go(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """One drag is one region, one undo entry and the cut the line was already showing."""
+    pane.choose_x("m")
+    support.pump()
+    start, end = support.frame_middle(pane.plot, 4.0, 6.0)
+    points = [_at(pane.plot, value, start.y()) for value in (4.6, 5.2, 6.0)]
+    reads = _dragged(pane, start, points)
+    QTest.mouseRelease(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end)
+    support.pump()  # fmt: skip
+    assert [one.name for one in workbench.regions] == ["band 1"]
+    assert pane.regionline.cut.text() == reads[-1][1]
+    assert pane.regionline.cut.text() == workbench.region_cut
+    workbench.undo()  # the drag is one entry on the undo stack, and one is all it is
+    assert workbench.regions == ()
+
+
+def test_the_note_about_a_bin_goes_when_the_mouse_leaves_the_pad(pane: Any) -> None:
+    """A note left behind names a bin that is not under the mouse any more."""
+    pane.choose_x("m")
+    support.pump()
+    start, _end = support.frame_middle(pane.plot, 4.5, 5.5)
+    pane.plot.mouseMoveEvent(_moving(start))
+    assert pane.toolTip() and pane.plot.toolTip()
+    pane.plot.leaveEvent(_left())
+    assert pane.toolTip() == "" and pane.plot.toolTip() == ""
+
+
+def test_the_note_goes_when_the_menu_over_the_pad_opens(pane: Any) -> None:
+    """A click that opens a menu takes the pad's note with it: the menu is where the eye is."""
+    told: list[float] = []
+    pane.on_data_click.append(lambda x, where: told.append(x))
+    pane.choose_x("m")
+    support.pump()
+    pane.plot.mouseMoveEvent(_moving(support.on_the_data(pane.plot, 5.0)))
+    assert pane.toolTip()
+    support.click(pane.plot, support.on_the_data(pane.plot, 5.0))
+    assert told and pane.toolTip() == "" and pane.plot.toolTip() == ""
+
+
 def test_a_click_on_the_data_is_the_explorer_s_menu(pane: Any, workbench: Workbench) -> None:
     told: list[tuple[float, Any]] = []
     pane.on_data_click.append(lambda x, where: told.append((x, where)))
@@ -395,6 +463,34 @@ def _moving(where: Any) -> Any:
     return QMouseEvent(QEvent.Type.MouseMove, QPointF(where), QPointF(where),
                        Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
                        Qt.KeyboardModifier.NoModifier)  # fmt: skip
+
+
+def _left() -> Any:
+    """The event Qt hands a widget when the mouse goes off it."""
+    from PySide6.QtCore import QEvent
+
+    return QEvent(QEvent.Type.Leave)
+
+
+def _at(plot: Any, value: float, down: float) -> Any:
+    """The point on the pad at a value of the horizontal axis, at the height given."""
+    from PySide6.QtCore import QPoint
+
+    from xrdroot.gui.qtbench.plot import frame_box, scales_for
+
+    box = frame_box(plot.data, plot.width(), plot.height())
+    xs, _ys = scales_for(plot.data, box)
+    return QPoint(round(xs.to_pixel(value)), round(down))
+
+
+def _dragged(pane: Any, start: Any, points: list[Any]) -> list[tuple[str, str]]:
+    """Press at ``start``, move through ``points``, and read the line after each movement."""
+    QTest.mousePress(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    reads: list[tuple[str, str]] = []
+    for where in points:
+        QTest.mouseMove(pane.plot, where)
+        reads.append((pane.regionline.count.text(), pane.regionline.cut.text()))
+    return reads
 
 
 def test_the_pane_says_what_a_click_and_a_drag_do(pane: Any) -> None:

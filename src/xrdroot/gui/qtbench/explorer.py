@@ -32,6 +32,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..bench import functions
+from ..bench._format import THROUGH
 from ..bench.plotdata import PlotData
 from ..bench.theme import PAPER
 from ..bench.workbench import StudyResult, Workbench
@@ -40,8 +41,9 @@ from ..window import qt_modules
 from ..workbench import numeric
 from .plot import PlotWidget, thumbnail
 
-__all__ = ["CARD_HINT", "COLUMNS", "Comparison", "DEBOUNCE", "Explorer", "HERE", "MARKED",
-           "NO_TARGET", "NO_TILES", "NO_WINDOW", "TILE", "name_of", "score_of", "tipped"]
+__all__ = ["CARD_HINT", "CARD_ROWS", "COLUMNS", "Comparison", "DEBOUNCE", "Explorer", "HERE",
+           "KINDS", "KNOTS", "KNOT_DEBOUNCE", "KNOT_ROWS", "MARKED", "NO_TARGET", "NO_TILES",
+           "NO_WINDOW", "TILE", "name_of", "score_of", "tipped"]  # fmt: skip
 
 #: The size of a tile's picture - the note's own - and how many tiles stand in a row.
 TILE = (96, 44)
@@ -50,6 +52,21 @@ COLUMNS = 3
 #: How long the explorer waits after the plot changes before fitting everything again: a burst
 #: of workbench calls is one refit, and a drag that ends is one more.
 DEBOUNCE = 150
+
+#: How long it waits after the knot slider moves before fitting the spline again: dragging a
+#: slider is a stream of values a few milliseconds apart, and a fit per value would be a hundred
+#: fits for one gesture. Forty is under three frames of a screen, so the curve still follows the
+#: hand while the fits stay as far apart as a reader can see.
+KNOT_DEBOUNCE = 40
+
+#: What the knots row says, and the two words the order of a spline is chosen by: ROOT's own
+#: ``TSpline3`` and ``TSpline5``, named as the note names them.
+KNOTS = "Knots"
+KINDS = ("cubic", "quintic")
+
+#: How wide the number beside the slider is given: wide enough for the most knots a spline is
+#: offered, so that the slider does not move under the hand as its own number grows.
+COUNT_WIDTH = 28
 
 #: What a click on the data offers, in the note's words: a peak fitted where it was clicked, the
 #: same peak marked as a region, and a smooth function fitted to everything shown.
@@ -94,9 +111,13 @@ def score_of(attempt: Any) -> str:
 
     A refused fit shows no numbers anywhere, so the tile says the one thing that is true of it
     and the reason is its tooltip - a reader who is shown a chi-square is entitled to trust it.
+    A spline with a knot on every bin has no degrees of freedom left and so no ratio to show: it
+    says that its line goes through the points, which is what such a curve is.
     """
     if not attempt.ok:
         return "does not fit"
+    if attempt.through:
+        return THROUGH
     return f"\u03c7\u00b2/ndf {attempt.chi2:,.0f} / {attempt.ndf}"
 
 
@@ -198,11 +219,15 @@ def _explorer_class() -> Any:
             #: The smooth function fitted last, which is the background *Fit the background in
             #: them* fits over the regions: an exponential until a reader has kept another.
             self._smooth = SMOOTH
+            #: The two order switches of a spline, by the word each is chosen by.
+            self.orders: dict[str, Any] = {}
             self.stand = self._stands(widgets)
             self.grid, self.area = self._grid(widgets)
+            self.knots_row, self.slider, self.count = self._knots(widgets)
             self.card, self.card_parts = self._card(widgets)
             self.timer = self._timer(core, DEBOUNCE, self._fitted)
             self.painter = self._timer(core, 0, self._one)
+            self.knot_timer = self._timer(core, KNOT_DEBOUNCE, self._knot_fitted)
             self._lay_out(widgets)
             self.stand.currentIndexChanged.connect(self._chosen_stand)
 
@@ -232,6 +257,83 @@ def _explorer_class() -> Any:
             made.setSpacing(4)
             return made, area
 
+        def _knots(self, widgets: Any) -> tuple[Any, Any, Any]:
+            """The row a kept spline is steered from: how many knots, or Auto, and which order.
+
+            A spline is the one tile whose shape is a number rather than a formula, and moving
+            that number is how a reader finds the fewest knots that describe the bins - the
+            slider is the spreadsheet's smoothing made ROOT's, because what it fits is a
+            ``TSpline3``. *Auto* hands the choice back to the bins, and the two switches make
+            the spline cubic or quintic, which is ``TSpline3`` or ``TSpline5``.
+
+            The column a panel is given is narrower than the row the note draws, so the slider
+            keeps the line its number is read on and the three gestures that go with it stand
+            under it: a slider squeezed into what is left of a single line is a control that
+            cannot be dragged to a number.
+            """
+            core, _gui, widgets = qt_modules()
+            row = widgets.QWidget()
+            row.setObjectName("knotsrow")
+            down = widgets.QVBoxLayout(row)
+            down.setContentsMargins(0, 0, 0, 0)
+            down.setSpacing(2)
+            across = widgets.QHBoxLayout()
+            across.setSpacing(6)
+            label = widgets.QLabel(KNOTS)
+            label.setObjectName("dim")
+            self.slider = widgets.QSlider(core.Qt.Orientation.Horizontal)
+            self.slider.setObjectName("knots-slider")
+            self.slider.setAccessibleName(KNOTS)
+            self.slider.setMinimumWidth(120)
+            self.slider.setToolTip("how many places the spline is free to bend at · three is a "
+                                   "gentle trend and one knot per bin is the line through every "
+                                   "point")
+            label.setBuddy(self.slider)
+            count = widgets.QLabel("")
+            count.setObjectName("knots-count")
+            count.setMinimumWidth(COUNT_WIDTH)
+            count.setAlignment(core.Qt.AlignmentFlag.AlignRight
+                               | core.Qt.AlignmentFlag.AlignVCenter)  # fmt: skip
+            across.addWidget(label)
+            across.addWidget(self.slider, 1)
+            across.addWidget(count)
+            under = widgets.QHBoxLayout()
+            under.setSpacing(6)
+            under.addWidget(self._automatic(widgets))
+            for kind in KINDS:
+                under.addWidget(self._order(widgets, kind))
+            under.addStretch(1)
+            down.addLayout(across)
+            down.addLayout(under)
+            self.slider.valueChanged.connect(self._slid)
+            row.setVisible(False)
+            return row, self.slider, count
+
+        def _automatic(self, widgets: Any) -> Any:
+            """*Auto*: as many knots as the bins ask for, which is where a spline starts."""
+            made = widgets.QPushButton("Auto")
+            made.setObjectName("knots-auto")
+            made.setAccessibleName("Fit the spline with the knots the bins ask for")
+            made.setToolTip("choose the fewest knots whose fit describes the bins · the smallest "
+                            "number whose chi-square probability is above one per cent")
+            made.clicked.connect(lambda *_args: self._knots_auto())
+            self.auto = made
+            return made
+
+        def _order(self, widgets: Any, kind: str) -> Any:
+            """One switch of the spline's order: cubic (``TSpline3``) or quintic (``TSpline5``)."""
+            made = widgets.QRadioButton(kind)
+            made.setObjectName(f"knots-{kind}")
+            made.setAccessibleName(f"Fit the spline as a {kind}")
+            made.setToolTip({"cubic": "ROOT's TSpline3: three derivatives continuous between "
+                                       "the knots, the gentler line a background is read with",
+                             "quintic": "ROOT's TSpline5: five derivatives continuous between "
+                                         "the knots, so a sharp turn in the bins is followed "
+                                         "more closely"}[kind])  # fmt: skip
+            made.toggled.connect(lambda checked, one=kind: self._kinded(one) if checked else None)
+            self.orders[kind] = made
+            return made
+
         def _card(self, widgets: Any) -> tuple[Any, dict[str, Any]]:
             """The card a kept study is read from: its title, its rows, its sentence, Remove."""
             card = widgets.QWidget()
@@ -242,7 +344,11 @@ def _explorer_class() -> Any:
                 "message": self._line(widgets, "dim"),
                 "hint": self._line(widgets, "dim", CARD_HINT),
                 "rows": self._table(widgets),
+                "knots": self._table(widgets),
             }
+            parts["knots"].setObjectName("knotsrows")
+            parts["knots"].setMaximumHeight(KNOT_ROWS)
+            parts["knots"].setVisible(False)
             parts["remove"] = self._remove(widgets)
             down = widgets.QVBoxLayout(card)
             down.setContentsMargins(8, 6, 8, 6)
@@ -252,6 +358,7 @@ def _explorer_class() -> Any:
             across.addWidget(parts["remove"])
             down.addLayout(across)
             down.addWidget(parts["rows"])
+            down.addWidget(parts["knots"])
             down.addWidget(parts["message"])
             down.addWidget(parts["hint"])
             return card, parts
@@ -297,7 +404,7 @@ def _explorer_class() -> Any:
             return made
 
         def _lay_out(self, widgets: Any) -> None:
-            """A peak stands on …, then the tiles, then the card of whatever was kept."""
+            """A peak stands on …, then the tiles, the knots of a spline, then the card."""
             down = widgets.QVBoxLayout(self)
             down.setContentsMargins(0, 0, 0, 0)
             down.setSpacing(6)
@@ -309,6 +416,7 @@ def _explorer_class() -> Any:
             across.addWidget(self.stand, 1)
             down.addLayout(across)
             down.addWidget(self.area)
+            down.addWidget(self.knots_row)
             down.addWidget(self.card)
             self.card.setVisible(False)
 
@@ -320,10 +428,12 @@ def _explorer_class() -> Any:
             Debounced, because one gesture is often several workbench calls - marking two regions
             is two - and nine fits per call is nine fits for one gesture. A drag refits when it
             ends and not while it is in progress, since the pad reports a region when the button
-            is let go.
+            is let go. The knots of a kept spline are read here and not per tile, because the
+            row under the tiles is one question about the picture and not nine.
             """
             self.cleared()
             self.showing(self.workbench.study)
+            self._knots_synced()
             self.timer.start()
 
         def _fitted(self) -> None:
@@ -385,6 +495,55 @@ def _explorer_class() -> Any:
         def _chosen_stand(self, *_args: Any) -> None:
             """Another background under a peak: everything is fitted again with it there."""
             self.timer.start()
+
+        # -- the knots of a kept spline -----------------------------------------------------
+
+        def splines(self) -> tuple[Any, ...]:
+            """The kept curves on the pad that are a spline's: the ones carrying their knots.
+
+            A fit's curve says how it was made: a formula's is a formula, and a spline's brings
+            the knots it was free to bend at, which is the one fact this row is for. Reading it
+            off the picture means the row appears when the curve does and goes when the curve
+            does - including when an *Undo* takes the fit away - without a second record of
+            which fit is kept that could disagree with the first.
+            """
+            return tuple(one for one in self.picture().curves
+                         if one.knots is not None and not one.preview)  # fmt: skip
+
+        def _slid(self, count: int) -> None:
+            """The slider moved: the number beside it follows at once, the fit waits its turn."""
+            self.count.setText(str(int(count)))
+            self.knot_timer.start()
+
+        def _knot_fitted(self) -> None:
+            """Fit the spline with the knots the slider is on, once the drag has paused."""
+            if self.knots_row.isVisible():
+                self.workbench.set_spline_knots(self.slider.value())
+
+        def _knots_auto(self) -> None:
+            """*Auto*: the fewest knots that describe the bins, found from them."""
+            self.workbench.set_spline_knots(None)
+
+        def _kinded(self, kind: str) -> None:
+            """One of the two order switches: the spline is refitted as a cubic or a quintic."""
+            self.workbench.set_spline_kind(kind)
+
+        def _knots_synced(self) -> None:
+            """Show the row while a spline is kept, and say what the workbench has fitted."""
+            kept = bool(self.splines())
+            self.knots_row.setVisible(kept)
+            if not kept:
+                return
+            low, high = self.workbench.spline_knot_limits
+            count = self.workbench.spline_knots
+            for which in (self.slider, *self.orders.values()):
+                which.blockSignals(True)
+            self.slider.setRange(int(low), int(high))
+            self.slider.setValue(int(count))
+            self.count.setText(str(int(count)))
+            self.orders[self.workbench.spline_kind].setChecked(True)
+            for which in (self.slider, *self.orders.values()):
+                which.blockSignals(False)
 
         # -- the tiles' pictures and the preview -------------------------------------------
 
@@ -595,21 +754,59 @@ def _explorer_class() -> Any:
 
             A chi-square per degree of freedom above ROOT's own threshold of three is written in
             the region colour with its sentence beside it, because a number a reader is shown
-            without a warning is a number they will believe.
+            without a warning is a number they will believe. A spline's rows are split: its
+            figures stand on the card and its knots scroll under them, so that the chi-square a
+            reader decides by is still there when they have scrolled to the fortieth knot.
+            """
+            figures, knots = self._split(result)
+            self._filled_rows(self.card_parts["rows"], figures, _poor(result), CARD_ROWS)
+            self._filled_rows(self.card_parts["knots"], knots, False, KNOT_ROWS)
+            self.card_parts["knots"].setVisible(bool(knots))
+
+        def _split(self, result: StudyResult) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+            """A study's rows, with a spline's knot rows parted from the figures above them.
+
+            Which rows are the knots is the kept curve's own answer - one row per knot it was
+            fitted through - so no row's name has to be read for it, and a card of forty knots
+            pushes nothing off itself: the figures keep their place and the knots scroll.
+            """
+            rows = tuple(result.rows)
+            kept = self.splines()
+            many = len(kept[0].knots[0]) if kept and result.kind == "fit" else 0
+            if not many or many >= len(rows):
+                return rows, ()
+            return rows[:-many], rows[-many:]
+
+        def _filled_rows(self, table: Any, rows: tuple[Any, ...], poor: bool, cap: int) -> None:
+            """One table of the card: its rows, and a poor chi-square in the warning colour.
+
+            The table is made exactly as tall as its rows, up to ``cap``, so that a reader
+            scrolls the knots and never a figure: a table given the room it happens to have
+            would leave the figures floating with paper under them and the knots a whisker away.
             """
             widgets = qt_modules()[2]
-            table = self.card_parts["rows"]
-            table.setRowCount(len(result.rows))
-            poor = _poor(result)
-            for at, (name, value) in enumerate(result.rows):
+            table.setRowCount(len(rows))
+            for at, (name, value) in enumerate(rows):
                 for column, text in enumerate((name, value)):
                     table.setItem(at, column, widgets.QTableWidgetItem(str(text)))
                 if poor and name == "chi2/ndf":
                     table.item(at, 1).setForeground(qt_modules()[1].QColor(PAPER["region"]))
                     table.item(at, 1).setToolTip(POOR)
             table.resizeRowsToContents()
+            table.setMaximumHeight(_table_height(table, len(rows), cap))
 
     return Explorer
+
+
+def _table_height(table: Any, rows: int, cap: int) -> int:
+    """How tall a table of ``rows`` rows is, never past ``cap``: no paper, and no hidden row.
+
+    A table shown taller than its content is a table with paper under its numbers and a
+    scrollbar that scrolls nothing, and one shown shorter than its content hides a figure the
+    reader kept the fit for.
+    """
+    tall = table.horizontalHeader().height() + sum(table.rowHeight(at) for at in range(rows))
+    return int(min(cap, tall + 4))
 
 
 def _comparison_class() -> Any:
@@ -697,6 +894,10 @@ NAME_WIDTH = 116
 #: card is eight rows and a smooth function's six, and a card that scrolls a reader past the
 #: number they kept the fit for is a card that hid it.
 CARD_ROWS = 250
+
+#: The most of the card a spline's knots take before they scroll: a spline of forty knots is an
+#: ordinary spline, and forty rows given their heads would push the figures off the window.
+KNOT_ROWS = 132
 
 _TILE: list[Any] = []
 _EXPLORER: list[Any] = []

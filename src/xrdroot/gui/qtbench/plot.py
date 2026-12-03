@@ -244,7 +244,7 @@ def _paint_over(painter: Any, plot: PlotData, pads: Pads, look: Look,
     paint_titles(painter, plot, pads)
     paint_pulls(painter, plot, pads)
     if look.stats:
-        paint_stats(painter, plot, box)
+        paint_stats(painter, plot, box, region_labels(plot, box, look.width, rows))
     if look.hover is not None:
         paint_note(painter, bin_sentence(plot, box, *look.hover), look.hover, box)
     paint_hint(painter, hint_for(plot, look), look)
@@ -309,9 +309,12 @@ def _plot_class() -> Any:
             self._data = PlotData()
             #: The whole new set of regions across the plot, sorted and merged, after any drag.
             self.on_regions: list[Callable[[tuple[tuple[float, float], ...]], None]] = []
-            #: Every region marked, with the axis it lies on and the name it was given: the whole
-            #: tuple, reported beside :attr:`on_regions`, which stays the x-only view.
+            #: Every region the plot carries, with the axis it lies on and the name it was given:
+            #: the whole tuple, reported beside :attr:`on_regions`, which stays the x-only view.
             self.on_bands: list[Callable[[tuple[Band, ...]], None]] = []
+            #: The regions as a gesture in flight would leave them, reported as the mouse moves:
+            #: what the region line reads while a band is dragged, and never a gesture of its own.
+            self.on_bands_dragged: list[Callable[[tuple[Band, ...]], None]] = []
             #: The whole new set of shapes marked on a picture of two expressions, after a drag.
             self.on_shapes: list[Callable[[tuple[Shape, ...]], None]] = []
             #: A click on one of the margin strips: "x" for the strip above the frame, else "y".
@@ -684,6 +687,7 @@ def _plot_class() -> Any:
                 self._dragging = self._span(start[0], spot[0]) if self._far(start, spot) else None
             elif self._far(start, spot):
                 self._rectangle = self._rect(start, spot)
+            self._would_be()
             self.update()
 
         def _shape_moved(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
@@ -714,16 +718,29 @@ def _plot_class() -> Any:
             resting = (qt.core.Qt.CursorShape.CrossCursor if hit.kind
                        else qt.core.Qt.CursorShape.ArrowCursor)  # fmt: skip
             self.setCursor(cursors.get(hit.kind, resting))
-            sentence = bin_sentence(self._data, self._frame(), *spot)
+            self._noted(bin_sentence(self._data, self._frame(), *spot))
+            self.update()
+
+        def _noted(self, sentence: str) -> None:
+            """The note about a bin under the mouse, or the empty sentence that takes it away."""
             self.setToolTip(sentence)
             for heard in self.on_hover:
                 heard(sentence)
+
+        def _forgot(self) -> None:
+            """Take the note about a bin away: the mouse has left, or a menu has taken the pad.
+
+            A note left behind says a bin is under a mouse that is somewhere else at best, and
+            over a menu at worst - so it goes whether the mouse left the pad or the pad's own
+            gesture opened something over it.
+            """
+            self._hover = None
+            self._noted("")
             self.update()
 
         def leaveEvent(self, event: Any) -> None:
-            """The mouse has left: the note about a bin goes with it."""
-            self._hover = None
-            self.update()
+            """The mouse has left: the note about a bin goes with it, and so does the tooltip."""
+            self._forgot()
             super().leaveEvent(event)
 
         def mouseReleaseEvent(self, event: Any) -> None:
@@ -779,17 +796,54 @@ def _plot_class() -> Any:
 
         def _resized(self, x: float) -> None:
             """A region's edge moved to where the button let go, and the whole set is reported."""
+            span = self._edge_span(x)
+            self._announce([*self._edge_bands(*span), *self._stripe_bands()], span)
+
+        def _edge_bands(self, low: float, high: float) -> list[Band]:
+            """Every region across the plot, with the one whose edge is held at ``low``/``high``.
+
+            The same set is read twice in one drag: as it stands while the mouse moves - which
+            the region line shows - and as the gesture it becomes when the button is let go.
+            """
             spans = list(regions_of(self._data))
-            low, high = spans[self._edge_region]
-            moved = self._value(x)
-            first, other = (moved, high) if self._edge_end == 0 else (low, moved)
-            span = (min(first, other), max(first, other))
             names = [name for _low, _high, name in named_regions(self._data)]
             across = [Band(low_band, high_band, "region", name)
                       for (low_band, high_band), name in zip(spans, names, strict=False)]
-            across[self._edge_region] = Band(span[0], span[1], "region",
+            across[self._edge_region] = Band(min(low, high), max(low, high), "region",
                                              names[self._edge_region])  # fmt: skip
-            self._announce([*across, *self._stripe_bands()], span)
+            return across
+
+        def _would_be(self) -> None:
+            """Tell whoever listens what the regions would be if the button were let go now.
+
+            A gesture is reported once, when it ends, because a drag is one step of the macro
+            and one entry on the undo stack. But the reader watching an edge move is watching
+            the numbers it stands for, so the whole set a drag in flight would leave is
+            reported on every movement of the mouse as well - and it is only *reported*: nothing
+            is marked, recorded or replayed until the button is released.
+            """
+            bands = self._maybe_bands()
+            if bands is None:
+                return
+            for told in self.on_bands_dragged:
+                told(tuple(bands))
+
+        def _maybe_bands(self) -> list[Band] | None:
+            """The set of bands the drag in flight would leave, or none where it leaves none.
+
+            Only a drag that shapes a range sets what is being dragged, so the three gestures
+            below are all of them: a new region across the picture, an edge of one that is
+            being held, and a band dragged along a scale.
+            """
+            if self._dragging is None:
+                return None
+            low, high = self._dragging
+            if self._gesture == "region":
+                return [*self._region_bands(), Band(low, high, "region")]
+            if self._gesture.startswith("band-"):
+                axis: Literal["x", "y"] = "x" if self._gesture == "band-x" else "y"
+                return [*self._region_bands(), Band(low, high, "region", "", axis)]
+            return [*self._edge_bands(low, high), *self._stripe_bands()]
 
         def _regioned(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
             """A drag across the frame marks a region, and the window hears both forms of it."""
@@ -851,6 +905,7 @@ def _plot_class() -> Any:
             inside = self._frame().contains(*spot)
             if not self._data.bars or not inside or not self._near_bars(spot):
                 return False
+            self._forgot()  # the menu takes the pad's place, and the note with it
             for told in self.on_data_click:
                 told(value, where)
             return True

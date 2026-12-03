@@ -23,12 +23,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from ...viewsession import MarkedRegion
+from ..bench import _regions
 from ..bench.plotdata import Band
 from ..bench.workbench import Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
 
-__all__ = ["CUT_HINT", "OFFERS", "RegionLine", "follow", "rounded", "sentence"]
+__all__ = ["CUT_HINT", "OFFERS", "RegionLine", "follow", "rounded", "sentence", "wanted"]
 
 #: How much wider than the regions themselves *Zoom* draws them: a fifteenth either side, so
 #: that a band is a band in the picture and not the frame's own edge.
@@ -101,11 +103,56 @@ def follow(workbench: Workbench, bands: Sequence[Band]) -> None:
     Only the bands across the picture are regions: a band up it is the same gesture on a picture
     of two expressions, which is a later phase of the note.
     """
-    reported = [(*rounded((one.low, one.high)), str(one.label))
-                for one in bands if one.axis == "x"]  # fmt: skip
-    _dropped(workbench, {label for _low, _high, label in reported if label})
+    wanted_ = wanted(workbench, bands)
+    kept = {one.name for one in wanted_}
+    _dropped(workbench, kept)
+    for one in wanted_:
+        _placed(workbench, one)
+
+
+def wanted(workbench: Workbench, bands: Sequence[Band]) -> tuple[MarkedRegion, ...]:
+    """The regions the pad's report would leave, worked out without touching the workbench.
+
+    This is :func:`follow`'s translation made on a copy of the regions instead of on them, and
+    it is what the line under the pad reads while a drag is in flight: the count and the cut a
+    reader sees as an edge moves are the ones they will get when they let go, and nothing is
+    marked, recorded or replayed until they do.
+    """
+    reported = _reported(bands)
+    held = _without(workbench.regions, {label for _low, _high, label in reported if label})
     for low, high, label in reported:
-        _placed(workbench, low, high, label)
+        held = _grew(held, low, high, label)
+    return held
+
+
+def _reported(bands: Sequence[Band]) -> list[tuple[float, float, str]]:
+    """The bands across the picture, as the ends and the name the workbench keeps them under.
+
+    Only the bands across the picture are regions: a band up it is the same gesture on a picture
+    of two expressions, which is a later phase of the note.
+    """
+    return [(*rounded((one.low, one.high)), str(one.label))
+            for one in bands if one.axis == "x"]  # fmt: skip
+
+
+def _grew(held: Sequence[MarkedRegion], low: float, high: float,
+          label: str) -> tuple[MarkedRegion, ...]:  # fmt: skip
+    """``held`` with the region ``label`` moved to these ends, or a new one marked there.
+
+    A region whose name the workbench still holds is moved and keeps its name however far it
+    grows; a band with no name is something new, and lands on a marked band by joining it.
+    """
+    found = next((one for one in held if label and one.name == label), None)
+    if found is None:
+        return _regions.added(held, low, high, label or None)
+    if (found.low, found.high) == (low, high):
+        return tuple(held)
+    return _regions.moved(held, found.name, low, high)
+
+
+def _without(held: Sequence[MarkedRegion], named: set[str]) -> tuple[MarkedRegion, ...]:
+    """``held`` less every region the pad no longer reports, by the name it kept."""
+    return tuple(one for one in held if one.name in named)
 
 
 def _dropped(workbench: Workbench, named: set[str]) -> None:
@@ -115,13 +162,13 @@ def _dropped(workbench: Workbench, named: set[str]) -> None:
             workbench.remove_region(one.name)
 
 
-def _placed(workbench: Workbench, low: float, high: float, label: str) -> None:
-    """Move the region ``label`` names, or mark ``[low, high)`` as a new one called ``label``."""
-    held = next((one for one in workbench.regions if label and one.name == label), None)
+def _placed(workbench: Workbench, one: MarkedRegion) -> None:
+    """Mark the region ``one``, or move the one of its name if the workbench holds it yet."""
+    held = next((other for other in workbench.regions if other.name == one.name), None)
     if held is None:
-        workbench.add_region(low, high, label or None)
-    elif (held.low, held.high) != (low, high):
-        workbench.move_region(held.name, low, high)
+        workbench.add_region(one.low, one.high, one.name)
+    elif (held.low, held.high) != (one.low, one.high):
+        workbench.move_region(held.name, one.low, one.high)
 
 
 def _line_class() -> Any:
@@ -191,12 +238,34 @@ def _line_class() -> Any:
 
         def refresh(self) -> None:
             """Say what the regions hold now, and which of the buttons this set of them is for."""
-            held = self.workbench.regions
-            self.count.setText(sentence(len(held), self.workbench.region_entries()))
-            self.cut.setText(str(self.workbench.region_cut))
+            self.reading(self.workbench.regions, self.workbench.region_entries())
+
+        def preview(self, regions: Sequence[MarkedRegion], entries: int) -> None:
+            """Read a set of regions that is not marked yet: what a drag in flight would leave.
+
+            The count comes from the workbench, from the bars already drawn, so it is the number
+            the reader will see when they let go - and nothing here marks, records or replays
+            anything, which is what keeps a drag one step of the macro instead of a hundred.
+            """
+            self.reading(regions, entries)
+
+        def reading(self, held: Sequence[MarkedRegion], entries: int) -> None:
+            """Write one set of regions and its count into the strip, whichever set it is."""
+            self.count.setText(sentence(len(held), entries))
+            self.cut.setText(self._cut(held))
             self.setVisible(bool(held))
             self.buttons["between"].setVisible(len(held) >= 2)
             self.buttons["zoom"].setVisible(len(held) == 1)
+
+        def _cut(self, held: Sequence[MarkedRegion]) -> str:
+            """The cut a set of regions stands for, character for character as the workbench's.
+
+            The same function makes the workbench's own ``region_cut``, so a cut read under a
+            drag and the cut *Keep only these* keeps are one line and not two spellings of it.
+            """
+            if not held:
+                return ""
+            return str(_regions.cut_of(self.workbench.expression, held))
 
         # -- what the buttons do ------------------------------------------------------------
 
