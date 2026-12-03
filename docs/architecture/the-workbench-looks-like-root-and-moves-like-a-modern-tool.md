@@ -366,9 +366,13 @@ regions, or to the peak that was clicked), and each is a tile.
   positions stand evenly among the bins being fitted and whose **heights are the fit's
   parameters** - a linear problem, solved exactly and at once - so it has a `χ²/ndf` like any
   other tile. A slider beside "A spline has" sets how many knots: 3 at the left is a gentle
-  trend, 12 is the default, and the right-hand end is "through every bin", the spreadsheet's
-  line exactly, which has no degrees of freedom left and says "through the points" where the
-  others say `χ²/ndf`. Moving the slider refits as it moves. A kept spline shows its knots as
+  trend and the right-hand end is "through every bin", the spreadsheet's line exactly, which
+  has no degrees of freedom left and says "through the points" where the others say `χ²/ndf`.
+  The slider starts at **the fewest knots that describe the bins** - the smallest number whose
+  fit has a chi-square probability above 1%, found by trying 3, 4, 5 … (each one linear solve)
+  and never more than a knot per bin - because no fixed number is right: twelve evenly spread
+  knots draw a smooth background well and a narrow peak badly (`χ²/ndf` 198/28 on the test
+  peak). Moving the slider refits as it moves. A kept spline shows its knots as
   small open circles on the curve (ROOT's `P`), "Knots 14" in the statistics box, and the
   knots with their errors in the result card. Knots stand only inside the regions when there
   are regions, so across the gap between two side bands the spline is a prediction like any
