@@ -31,14 +31,13 @@ from ._columns import Columns, Kept
 from ._demo import write_demo
 from ._expressions import axes_of, spelling
 from ._format import (
-    NAMED,
+    ENTRIES,
     POOR,
     between,
     cell,
     count,
     cut_text,
     estimate,
-    fit_rows,
     number,
     range_of,
     step_line,
@@ -317,17 +316,35 @@ def _curved(tried: _fits.Attempt, span: tuple[float, float],
     return made if knots is None else replace(made, knots=knots)
 
 
-def _fit_boxed(tried: _fits.Attempt,
-               summary: dict[str, float]) -> tuple[tuple[str, str], ...]:  # fmt: skip
-    """The statistics box's rows: the fit's figures, and a spline's counts instead of its knots.
+def _fit_boxed(tried: _fits.Attempt) -> tuple[tuple[str, str], ...]:
+    """The statistics box's rows: the fit's own, and a spline's counts instead of its knots.
 
-    The box is ROOT's own - ``gStyle->SetOptFit`` adds the figures to it - and a spline's forty
-    knot heights in it would be a wall of numbers where three belong. ``Knots 39`` says how many
-    there are, and the card under the tiles lists them with their errors.
+    The rows are the result card's own - :meth:`~._fits.Attempt.rows` - because the picture
+    and the card have to say the same word for the same number: ``Mean (p1)`` in both, and
+    not a box reading ``p1`` under a card reading ``Mean``. The box is ROOT's own - ``gStyle->
+    SetOptFit`` adds the figures to it - and a spline's forty knot heights in it would be a
+    wall of numbers where three belong, so ``Knots 39`` says how many there are and the card
+    under the tiles lists them with their errors.
     """
     if tried.spline:
         return _splines.boxed(tried)
-    return fit_rows(summary, 3 if tried.peak else None, tried.errors())
+    return tried.rows()
+
+
+def _headlined(tried: _fits.Attempt,
+               summary: dict[str, float]) -> tuple[tuple[str, str], ...]:  # fmt: skip
+    """The three numbers a peak study exists to produce, under the result card's names.
+
+    Where the peak stands, how wide it is and how many entries it holds are what a reader looks
+    for before anything else, so the statistics box carries them in the colour a fit's rows are
+    painted in - and in the card's own words, ``Mean (p1)`` and "Entries in the peak", because a
+    second spelling of one number on one picture reads as a second fit. A function that is not a
+    peak has no such three numbers and answers with nothing.
+    """
+    labels = tried.labels()
+    keys = [one.name for one in tried.parameters[1:3]] if tried.peak else []
+    return tuple((labels.get(one, one), number(summary[one]))
+                 for one in (*keys, ENTRIES) if one in summary)  # fmt: skip
 
 
 def model_of(model: str) -> str:
@@ -394,10 +411,10 @@ class StudyResult:
     plot: PlotData | None = None
     panels: tuple[PlotData, ...] = ()
     message: str = ""
-    #: A fit's answer as named numbers and not as text - ``mean``, ``sigma``, ``yield`` and the
-    #: parameters under ROOT's names - for a caller that has to compute with it or check it. The
-    #: rows are the same numbers spelled for a reader, and a peak's area is written there in the
-    #: note's words, "Entries in the peak".
+    #: A fit's answer as named numbers and not as text - every parameter under ROOT's own name
+    #: for it, ``p0`` first and a sum numbered as ROOT numbers it, then the figures of merit,
+    #: then a peak's area in the note's own words, "Entries in the peak" - for a caller that
+    #: has to compute with it or check it. The rows are the same numbers spelled for a reader.
     summary: tuple[tuple[str, float], ...] = ()
 
 
@@ -2444,25 +2461,25 @@ class Workbench:
         summary = tried.summary()
         return StudyResult(
             kind="fit", title=f"{label or tried.name} of {self._expression}",
-            rows=self._fit_card(tried, drawn, spans, shown, summary),
+            rows=self._fit_card(tried, drawn, spans, shown),
             plot=self._kept_plot(tried, drawn, span, spans, summary),
             summary=tuple(summary.items()),
         )  # fmt: skip
 
     def _fit_card(self, tried: _fits.Attempt, drawn: Any,
                   spans: tuple[tuple[float, float], ...],
-                  shown: np.ndarray[Any, Any],
-                  summary: dict[str, float]) -> tuple[tuple[str, str], ...]:  # fmt: skip
-        """The result card's rows: the fit's figures and parameters, and each gap's estimate.
+                  shown: np.ndarray[Any, Any]) -> tuple[tuple[str, str], ...]:  # fmt: skip
+        """The result card's rows: the fit's parameters and figures, and each gap's estimate.
 
         A spline's parameters are its knots' heights, which are more of them than a card would
         read as parameters, so its rows are the ones :mod:`~. _splines` writes - a knot per row,
-        where it stands and how high - and a formula's are the fit's own names.
+        where it stands and how high - and a formula's are the rows the statistics box has too,
+        every parameter under the shape's own name for it and ROOT's number beside it in a sum.
         """
         if tried.spline:
             rows = list(_splines.rows(tried))
         else:
-            rows = list(fit_rows(summary, 3 if tried.peak else None, tried.errors()))
+            rows = list(tried.rows())
         widths = (drawn.axes[0].high - drawn.axes[0].low) / drawn.axes[0].nbins
         rows += [(_between(one), _estimated(one))
                  for one in self._gaps(tried, spans, shown, widths)]  # fmt: skip
@@ -2475,9 +2492,11 @@ class Workbench:
 
         The statistics box gets the fit's figures and not its parameters' whole list - a spline's
         forty knot heights belong on the card under the tiles - and the notes keep the three
-        numbers a peak study exists to produce, plus the word a poor description is given.
+        numbers a peak study exists to produce, plus the word a poor description is given. Those
+        three are repeated in the box's own colour because a reader looks for them first, and
+        they carry the card's names so that the picture and the card say one word per number.
         """
-        notes = tuple((one, number(summary[one])) for one in NAMED if one in summary)
+        notes = _headlined(tried, summary)
         if tried.poor:
             notes += ((POOR, ""),)
         centres = (np.asarray(drawn.edges(), dtype=float)[:-1]
@@ -2494,7 +2513,7 @@ class Workbench:
                 centres[drawn_bins], values[drawn_bins], tried.function, fitted[drawn_bins]
             ),
             log_y=self._log_y, entries=int(drawn.selected), notes=notes,
-            stats=self._stats() + _fit_boxed(tried, summary),
+            stats=self._stats() + _fit_boxed(tried),
             cut=self._live_cut(), chart=self._chosen_chart(),
         )
 

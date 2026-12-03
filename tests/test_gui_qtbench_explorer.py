@@ -454,8 +454,8 @@ def test_the_menu_fits_a_peak_where_the_click_landed(
 ) -> None:  # fmt: skip
     _pressed(explorer.data_menu(PEAK), f"A Gaussian{HERE}")
     assert workbench.study is not None
-    assert workbench.study.rows[0][0] == "mean"
-    assert float(workbench.study.rows[0][1].split(" \u00b1 ")[0]) == pytest.approx(PEAK, abs=0.2)
+    assert workbench.study.rows[1][0] == "Mean (p1)"
+    assert float(workbench.study.rows[1][1].split(" \u00b1 ")[0]) == pytest.approx(PEAK, abs=0.2)
 
 
 def test_the_menu_also_fits_a_shape_of_the_whole_distribution(

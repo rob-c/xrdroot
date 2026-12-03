@@ -670,13 +670,18 @@ def test_a_fit_by_menu_label_names_the_peak_the_data_was_made_of(drawn: Workbenc
     assert fitted.kind == "fit" and fitted.plot is not None
     rows = dict(fitted.rows)
     numbers = dict(fitted.summary)
-    assert float(numbers["mean"]) == pytest.approx(5.0, abs=0.02)
-    assert float(numbers["sigma"]) == pytest.approx(0.25, abs=0.02)
-    assert float(rows["Entries in the peak"]) == pytest.approx(3_000, rel=0.05)
-    assert float(dict(fitted.summary)["yield"]) == pytest.approx(3_000, rel=0.05)
-    # the background's parameters read by the term's own numbering, not the model's offset one
-    assert "chi2/ndf" in rows and "background p0" in rows and "p3" not in rows
-    assert [name for name, _ in fitted.plot.notes] == ["mean", "sigma", "yield"]
+    assert float(numbers["p1"]) == pytest.approx(5.0, abs=0.02)
+    assert float(numbers["p2"]) == pytest.approx(0.25, abs=0.02)
+    assert float(rows[_format.ENTRIES]) == pytest.approx(3_000, rel=0.05)
+    assert float(dict(fitted.summary)[_format.ENTRIES]) == pytest.approx(3_000, rel=0.05)
+    # the shape's own words, with ROOT's numbering beside them as its printout spells it
+    assert "chi2/ndf" in rows and _format.row_name("Mean", 1, True) in rows
+    assert "background p0" not in rows and "p3" not in rows
+    assert [name for name, _ in fitted.plot.notes] == [
+        _format.row_name("Mean", 1, True),
+        _format.row_name("Sigma", 2, True),
+        _format.ENTRIES,
+    ]
     assert drawn.plot_data.curves[0].label == "gaus(0)+expo(3)"
 
 
@@ -689,10 +694,12 @@ def test_every_fitted_parameter_is_listed_beside_the_error_on_it(drawn: Workbenc
     drawn.show("m", bins=400, low=0.0, high=20.0)
     fitted = drawn.fit(ON_A_BACKGROUND)
     rows, numbers = dict(fitted.rows), dict(fitted.summary)
-    value, error = rows["mean"].split(" ± ")
-    assert float(value) == pytest.approx(numbers["mean"]) and 0.0 < float(error) < 0.05
-    assert dict(fitted.plot.stats)["sigma"] == rows["sigma"]
-    assert rows["Entries in the peak"] == f"{numbers['yield']:.6g}"
+    value, error = rows[_format.row_name("Mean", 1, True)].split(" ± ")
+    assert float(value) == pytest.approx(numbers["p1"]) and 0.0 < float(error) < 0.05
+    assert dict(fitted.plot.stats)[_format.row_name("Sigma", 2, True)] == rows[
+        _format.row_name("Sigma", 2, True)
+    ]
+    assert rows[_format.ENTRIES] == f"{numbers[_format.ENTRIES]:.6g}"
     assert " ± " not in rows["chi2/ndf"]  # a figure of merit is not a fitted parameter
 
 
@@ -701,7 +708,9 @@ def test_a_fit_by_formula_is_the_fit_the_menu_label_names(drawn: Workbench) -> N
     drawn.select(*FIT)
     by_label = drawn.fit(ON_A_BACKGROUND)
     by_formula = drawn.fit("gaus(0)+expo(3)")
-    assert dict(by_label.rows)["mean"] == dict(by_formula.rows)["mean"]
+    assert dict(by_label.rows)[_format.row_name("Mean", 1, True)] == dict(by_formula.rows)[
+        _format.row_name("Mean", 1, True)
+    ]
     assert len(drawn.plot_data.curves[0].x) == 400
 
 
@@ -720,7 +729,7 @@ def test_a_fit_with_no_range_dragged_reads_the_whole_axis(drawn: Workbench) -> N
     assert drawn.selection is None
     assert fitted.plot.curves[0].x[0] == pytest.approx(0.0)
     assert fitted.plot.curves[0].x[-1] == pytest.approx(20.0)
-    assert float(dict(fitted.rows)["Entries in the peak"]) > 0.0
+    assert float(dict(fitted.rows)[_format.ENTRIES]) > 0.0
 
 
 def test_a_fit_of_nothing_is_a_sentence() -> None:
@@ -1976,7 +1985,7 @@ def test_a_kept_fit_is_fitted_again_when_a_cut_is_typed(drawn: Workbench) -> Non
     kept = dict(drawn.fit(ON_A_BACKGROUND).rows)
     drawn.try_cut("pt > 15")
     refitted = dict(drawn.study.summary) if drawn.study else {}
-    assert refitted and refitted["yield"] != float(kept["Entries in the peak"])
+    assert refitted and refitted[_format.ENTRIES] != float(kept[_format.ENTRIES])
     assert drawn.steps() == ["fit gaus(0)+expo(3) to m"]
 
 
@@ -1985,8 +1994,10 @@ def test_a_clicked_peak_is_fitted_over_the_window_the_bins_describe(drawn: Workb
     drawn.show("m", bins=400, low=0.0, high=20.0)
     kept = drawn.fit_at(5.0, "Gaussian")
     assert kept.kind == "fit"
-    assert dict(kept.summary)["mean"] == pytest.approx(5.0, abs=0.03)
-    assert dict(kept.rows)["mean"].startswith(f"{dict(kept.summary)['mean']:.6g} ± ")
+    assert dict(kept.summary)["p1"] == pytest.approx(5.0, abs=0.03)
+    assert dict(kept.rows)[_format.row_name("Mean", 1, True)].startswith(
+        f"{dict(kept.summary)['p1']:.6g} ± "
+    )
     curve = kept.plot.curves[0]
     assert curve.x[0] > 3.0 and curve.x[-1] < 7.0
 
@@ -1996,7 +2007,7 @@ def test_a_clicked_peak_stands_on_a_background_unless_told_otherwise(drawn: Work
     drawn.show("m", bins=400, low=0.0, high=20.0)
     kept = drawn.fit_at(5.0, "Gaussian")
     assert "pol1" in drawn.steps()[-1]
-    assert dict(kept.summary)["mean"] == pytest.approx(5.0, abs=0.03)
+    assert dict(kept.summary)["p1"] == pytest.approx(5.0, abs=0.03)
 
 
 def test_a_click_that_is_not_on_a_peak_fits_nothing(drawn: Workbench) -> None:

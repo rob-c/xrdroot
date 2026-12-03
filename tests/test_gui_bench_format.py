@@ -71,34 +71,34 @@ def test_a_parameter_is_listed_beside_the_error_the_fit_put_on_it() -> None:
 
 
 def test_a_peak_s_area_is_listed_as_the_count_it_is_and_not_as_a_parameter() -> None:
-    """``Entries in the peak`` has no error, because no formula has an area for a parameter."""
-    rows = _format.summary_rows(
-        {"mean": 5.0, "sigma": 0.25, "yield": 3_000.0, "prob": 0.9}, {"mean": 0.01, "sigma": 0.005}
+    """``Entries in the peak`` has no error, because no formula has an area for a parameter.
+
+    It comes after the fit's own figures too, because it is not one of them: the parameters
+    are what was fitted, the figures are what the fit thought of the bins, and the area is
+    what the peak turned out to hold.
+    """
+    rows = _format.fit_rows(
+        {"p1": 5.0, "p2": 0.25, "prob": 0.9, _format.ENTRIES: 3_000.0},
+        {"p1": 0.01, "p2": 0.005},
     )
     assert rows == (
-        ("mean", "5 ± 0.01"),
-        ("sigma", "0.25 ± 0.005"),
-        ("Entries in the peak", "3000"),
+        ("p1", "5 ± 0.01"),
+        ("p2", "0.25 ± 0.005"),
         ("prob", "0.9"),
+        (_format.ENTRIES, "3000"),
     )
 
 
-def test_a_background_s_parameters_are_renumbered_with_their_errors() -> None:
-    """``p3`` reads ``background p0``, and the error that belongs to it goes with it."""
-    rows = dict(
-        _format.fit_rows(
-            {"mean": 5.0, "sigma": 0.25, "yield": 3_000.0, "p3": 8.0, "p4": -0.4},
-            3,
-            {"mean": 0.01, "sigma": 0.005, "p3": 0.02, "p4": 0.003},
-        )
+def test_a_sum_s_rows_carry_root_s_number_beside_the_shape_s_own_word() -> None:
+    """``Mean (p1)``: ROOT numbers a sum's parameters, and the shape has a name for each.
+
+    A shape fitted alone carries no bracket, because ROOT's own printout already names it and
+    there is no second term for the number to be told apart from.
+    """
+    names = {"p1": _format.row_name("Mean", 1, True), "p4": _format.row_name("Slope", 4, True)}
+    assert _format.fit_rows({"p1": 5.0, "p4": -0.4}, {"p1": 0.01, "p4": 0.003}, names) == (
+        ("Mean (p1)", "5 ± 0.01"),
+        ("Slope (p4)", "-0.4 ± 0.003"),
     )
-    assert rows["background p0"] == "8 ± 0.02"
-    assert rows["background p1"] == "-0.4 ± 0.003"
-    assert rows["mean"] == "5 ± 0.01"
-    assert "p3" not in rows
-
-
-def test_a_function_of_one_term_has_no_second_numbering_to_read_by() -> None:
-    """No background means no offset, so ROOT's own names and errors are left as they are."""
-    rows = dict(_format.fit_rows({"p0": 1.0, "p1": 2.0}, None, {"p0": 0.1}))
-    assert rows == {"p0": "1 ± 0.1", "p1": "2"}
+    assert _format.row_name("Mean", 1, False) == "Mean"
+    assert _format.row_name("p0", 3, True) == "p0 (p3)"

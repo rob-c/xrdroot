@@ -3,7 +3,8 @@ data, bounded where a number has a meaning, and refused rather than reported whe
 trusted.
 
 The engine's fit is ROOT's, statement for statement, and that is the problem this module
-answers. ROOT's ``h->Fit("gaus(0)+expo(3)")`` starts a five-parameter sum from the histogram's
+answers. ROOT's own fit of ``gaus(0)+expo(3)`` - a ``TF1`` handed to ``TH1::Fit``, which is the
+only form ROOT 6.40.04 runs a sum in - starts a five-parameter sum from the histogram's
 moments and wherever its own first step reaches; on a peak on a falling background it lands on
 the background's shoulder, and on an axis the automatic binning has padded past the data it
 answers with a mean outside the axis and a yield of minus twelve million. Real ROOT does the
@@ -43,9 +44,11 @@ from typing import Any
 import numpy as np
 
 from ...function import Function as Shape
+from ...function import shapes
 from ...graph import Graph
 from ...hist import Histogram
 from . import functions
+from ._format import ENTRIES, fit_rows, row_name
 from ._picture import curve_of
 from .plotdata import Curve
 
@@ -215,45 +218,63 @@ class Attempt:
     def summary(self) -> dict[str, float]:
         """The fit's answer as named numbers, for a table or a log line.
 
-        A peak answers with the three numbers a peak study exists to produce - where it is, how
-        wide it is and how many entries it is made of - and then its background's parameters by
-        ROOT's own names. Any other function answers with its parameters by name. The figures
-        of merit come with either, because a reader who is shown a number is entitled to know
-        what the fit thought of the bins it came from.
+        Every parameter is here, in ROOT's order and under ROOT's own name for it - a sum is
+        numbered p0… because that is what its printout and its macro say - and the figures of
+        merit follow, because a reader who is shown a number is entitled to know what the fit
+        thought of the bins it came from. A peak adds the entries it is made of, which is the
+        number a peak study exists to produce and is the integral of a formula rather than one
+        of its parameters, so it is written in the words the note's result card uses for it.
         """
-        answer: dict[str, float] = {}
-        if self.peak and len(self.parameters) >= 3:
-            answer = {
-                "mean": self.parameters[1].value,
-                "sigma": self.parameters[2].value,
-                "yield": self.entries,
-            }
-        first = 3 if self.peak else 0
-        answer.update((one.name, one.value) for one in self.parameters[first:])
+        answer = {one.name: one.value for one in self.parameters}
         answer["chi2"] = self.chi2
         answer["ndf"] = float(self.ndf)
         if self.ndf > 0:
             answer["chi2/ndf"] = self.chi2 / self.ndf
         answer["prob"] = self.prob
+        if self.peak:
+            answer[ENTRIES] = self.entries
         return answer
 
     def errors(self) -> dict[str, float]:
-        """The error the fit put on each name in :meth:`summary`, as far as it has one.
+        """The error the fit put on each parameter in :meth:`summary`.
 
         A card that lists a parameter without its error leaves the reader unable to say whether
-        two studies agree, so the two dictionaries are keyed alike and a face reads the pair. The
-        peak's area is not a parameter of any formula - it is the integral of one - and no fit
-        gives it an error here, so it is simply absent and is written as the count it is.
+        two studies agree, so the two dictionaries are keyed alike for every parameter the
+        formula has. The peak's area is not one of them - it is the integral of a formula, and
+        no fit gives it an error here - so it is simply absent and is written as the count it
+        is.
         """
-        answer: dict[str, float] = {}
-        if self.peak and len(self.parameters) >= 3:
-            answer = {
-                "mean": self.parameters[1].error,
-                "sigma": self.parameters[2].error,
-            }
-        first = 3 if self.peak else 0
-        answer.update((one.name, one.error) for one in self.parameters[first:])
-        return answer
+        return {one.name: one.error for one in self.parameters}
+
+    def labels(self) -> dict[str, str]:
+        """What the result card calls each parameter, keyed by ROOT's own name for it.
+
+        The word is the shape's own - ``Constant``, ``MPV``, ``Slope``, and ``p0`` for the
+        shapes ROOT only ever numbers - because a card that took it from anywhere else could
+        list a Breit-Wigner's mass under a name ROOT never uses. The number beside it is the
+        slot the parameter keeps in ROOT's numbering of the whole formula, which is what the
+        macro and ROOT's own printout say - and that slot is where the term started, not where
+        the row stands: ``gaus(0)+pol2(5)`` numbers its parabola ``p5``, ``p6`` and ``p7``
+        because ROOT numbers a sum as one formula and a term written at five starts at five. A
+        formula the table cannot read term by term - one a reader typed - is absent here, and
+        its rows keep whatever names ``TF1`` gave its parameters.
+        """
+        terms = functions.terms_of(self.formula)
+        if terms is None:
+            return {}
+        summed = len(terms) > 1
+        return {root: row_name(own, number, summed)
+                for own, root, number in _slotted(terms)}  # fmt: skip
+
+    def rows(self) -> tuple[tuple[str, str], ...]:
+        """The fit's answer as the result card and the statistics box both list it.
+
+        One method and not two, because the picture and the card have to say the same word for
+        the same number: every parameter with the error the fit put on it, under the shape's own
+        name for it and ROOT's number beside that name in a sum, then the figures of merit, then
+        the entries a peak is made of.
+        """
+        return fit_rows(self.summary(), self.errors(), self.labels())
 
     @property
     def poor(self) -> bool:
@@ -528,34 +549,52 @@ def _background_area(attempted: Attempt, background: str, span: tuple[float, flo
     return float(behind.integral(*span))
 
 
+def _slotted(terms: tuple[tuple[functions.Function, int], ...]) -> tuple[tuple[str, str, int], ...]:
+    """Every parameter a formula's terms use: its shape's own name for it, ROOT's name for it
+    in this formula, and the slot in ROOT's numbering it keeps.
+
+    A term's parameters are named by the shape and placed by the offset it was written with,
+    and neither comes from the row the number is printed in: ``gaus(0)+expo(3)`` gives the
+    peak ``Constant``, ``Mean`` and ``Sigma`` in p0 to p2 and the exponential its own
+    ``Constant`` and ``Slope`` in p3 and p4, while ``gaus(0)+pol2(5)`` reaches p5, p6 and p7
+    and leaves p3 and p4 empty, because ROOT numbers a sum as one formula and a term written
+    at five starts at five. The engine's table is where those names live - ``Constant``,
+    ``MPV``, ``Slope``, and ``p0`` for the shapes ROOT only ever numbers - and expanding a
+    shape is how it is read, so no second table of them is written here. A formula that is one
+    shape alone keeps ROOT's words for its parameters, ``Constant`` and not ``p0``, because
+    that is what ROOT's printout of it says.
+    """
+    alone = len(terms) == 1 and terms[0][1] == 0
+    return tuple(
+        (own, own if alone else f"p{at + index}", at + index)
+        for shape, at in terms
+        for index, own in enumerate(shapes.expand(shape.root).names)
+    )
+
+
 def _named(found: Any, model: str) -> tuple[Parameter, ...]:
-    """The fitted numbers under ROOT's own names, which is what the result card lists.
+    """The fitted numbers under ROOT's own names, which is what a sum's brackets quote.
 
     The names are the explorer's table's wherever the formula is made of the table's own
     shapes, because the table is where ROOT's names are written down and a card that took
     them from anywhere else could list a Breit-Wigner's mass under a name ROOT never uses.
     A formula a reader typed is not in the table at all, and its names are the engine's.
-    """
-    names = _root_names(model) or tuple(str(one) for one in found.parameter_names)
-    return tuple(
-        Parameter(str(name), float(value), float(error))
-        for name, value, error in zip(names, found.parameters, found.errors, strict=False)
-    )
 
-
-def _root_names(model: str) -> tuple[str, ...]:
-    """ROOT's names for the parameters of a formula the table reads term by term.
-
-    ROOT *names* a single shape's parameters - ``Constant``, ``Mean``, ``Sigma`` - and
-    *numbers* the parameters of a sum, which is why ``gaus(0)+pol1(3)`` is ``p0`` to ``p4``
-    and why the table's names cannot simply be pasted together for a peak on a background.
+    Each number comes from the slot its term reached and not from the front of the engine's
+    array: a sum with a hole in its numbering - ``gaus(0)+pol2(5)`` leaves p3 and p4 empty -
+    holds slots no term touches, and the fit can say nothing about them. Taking the first n of
+    them instead would print an empty slot's value beside the name of a real coefficient.
     """
     terms = functions.terms_of(model)
-    if terms is None:
-        return ()
-    if len(terms) == 1 and terms[0][1] == 0:
-        return terms[0][0].parameters
-    return tuple(f"p{at}" for at in range(sum(shape.npar for shape, _ in terms)))
+    slots = () if terms is None else _slotted(terms)
+    if not slots:
+        return tuple(
+            Parameter(str(name), float(value), float(error))
+            for name, value, error in zip(found.parameter_names, found.parameters,
+                                          found.errors, strict=False)
+        )
+    return tuple(Parameter(root, float(found.parameters[at]), float(found.errors[at]))
+                 for _, root, at in slots if at < len(found.parameters))  # fmt: skip
 
 
 def _doubted(shape: functions.Function | None, found: Any, span: tuple[float, float],

@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pytest
 
-from xrdroot.gui.bench import _fits, functions
+from xrdroot.gui.bench import _fits, _format, functions
 
 #: Where the generated peak is, how wide, and how many entries it is made of.
 MEAN, SIGMA, YIELD = 5.0, 0.25, 3_000.0
@@ -59,6 +59,11 @@ def _bins(peak: bool = True, background: float = 200.0) -> tuple[np.ndarray, np.
     return edges, np.round(counts)
 
 
+def _slotted(text: str) -> tuple[tuple[str, str, int], ...]:
+    """What :func:`_fits._slotted` says of a formula written as text, its terms and all."""
+    return _fits._slotted(functions.terms_of(text) or ())
+
+
 def _fitted(model: str = "gaus(0)+expo(3)", **kwargs: Any) -> _fits.Attempt:
     """One fit of the generated bins, with the parameters a test may change."""
     edges, counts = _bins(peak=kwargs.pop("peak", True))
@@ -88,13 +93,34 @@ def test_the_seed_a_fit_was_given_is_part_of_its_answer() -> None:
 
 
 def test_the_parameters_are_named_as_root_names_them() -> None:
-    """``Constant``, ``Mean``, ``Sigma`` for a Gaussian is what the result card lists it under."""
+    """``p0`` to ``p4`` for a sum, in ROOT's order, and every one of them in the answer."""
     found = _fitted()
     names = [one.name for one in found.parameters]
     assert names == ["p0", "p1", "p2", "p3", "p4"]
     assert list(found.summary()) == [
-        "mean", "sigma", "yield", "p3", "p4", "chi2", "ndf", "chi2/ndf", "prob"
+        "p0", "p1", "p2", "p3", "p4", "chi2", "ndf", "chi2/ndf", "prob", _format.ENTRIES
     ]  # fmt: skip
+
+
+def test_every_parameter_is_a_row_under_the_shape_s_word_and_root_s_number() -> None:
+    """The note's result card: ``Mean (p1)`` in a sum, and ``Mean`` for a shape fitted alone.
+
+    ROOT names a shape's parameters and numbers a sum's, so a card that said only one of the two
+    would either hide the number the macro and ROOT's printout use or hide the word a reader
+    looks for. The peak's ``Constant`` is one of the rows - its height is a number the fit found
+    like any other - and a polynomial's or a Breit-Wigner's parameters are the ``p0``… ROOT only
+    ever numbers.
+    """
+    found = _fitted()
+    rows = dict(found.rows())
+    assert [name for name, _ in found.rows()][:5] == [
+        "Constant (p0)", "Mean (p1)", "Sigma (p2)", "Constant (p3)", "Slope (p4)"
+    ]  # fmt: skip
+    assert rows["Constant (p0)"].startswith(f"{found.value('p0'):.6g} ± ")
+    assert rows["Mean (p1)"].startswith(f"{found.value('p1'):.6g} ± ")
+    assert list(_fitted("gaus").labels().values()) == ["Constant", "Mean", "Sigma"]
+    assert list(_fitted("pol2").labels().values()) == ["p0", "p1", "p2"]
+    assert list(_fitted("breitwigner").labels().values()) == ["p0", "p1", "p2"]
 
 
 def test_a_single_shape_is_named_and_a_sum_is_numbered_as_root_does_it() -> None:
@@ -103,12 +129,39 @@ def test_a_single_shape_is_named_and_a_sum_is_numbered_as_root_does_it() -> None
     The names a card lists come from the explorer's table, which is where ROOT's answer is
     written down; ROOT itself answers ``Constant``, ``Mean``, ``Sigma`` for ``gaus`` and
     ``p0`` to ``p4`` for ``gaus(0)+pol1(3)``, and a formula a reader typed is not the table's
-    to name at all.
+    to name at all. Each name travels with the slot ROOT keeps it in, which is where its term
+    was written and not the row's place: ``gaus(0)+pol2(5)`` reaches p5 to p7.
     """
-    assert _fits._root_names("gaus") == ("Constant", "Mean", "Sigma")
-    assert _fits._root_names("breitwigner") == ("p0", "p1", "p2")
-    assert _fits._root_names("gaus(0)+pol1(3)") == ("p0", "p1", "p2", "p3", "p4")
-    assert _fits._root_names("[0]*exp(-x/[1])") == ()
+    assert _slotted("gaus") == (
+        ("Constant", "Constant", 0), ("Mean", "Mean", 1), ("Sigma", "Sigma", 2),
+    )  # fmt: skip
+    assert _slotted("breitwigner") == (("p0", "p0", 0), ("p1", "p1", 1), ("p2", "p2", 2))
+    assert _slotted("gaus(0)+pol1(3)") == (
+        ("Constant", "p0", 0), ("Mean", "p1", 1), ("Sigma", "p2", 2),
+        ("p0", "p3", 3), ("p1", "p4", 4),
+    )  # fmt: skip
+    assert [root for _, root, _ in _slotted("gaus(0)+pol2(5)")] == [
+        "p0", "p1", "p2", "p5", "p6", "p7"
+    ]  # fmt: skip
+    assert _slotted("[0]*exp(-x/[1])") == ()
+
+
+def test_a_sum_numbered_past_three_names_its_rows_at_the_term_s_own_offset() -> None:
+    """A parabola written at five is the parabola ROOT calls p5, p6 and p7, bracket and all.
+
+    The numbers step where the terms step, so a card of ``gaus(0)+pol2(5)`` reads ``p0 (p5)``
+    and not ``p0 (p3)`` - which would be a number the macro and ROOT's printout never say for
+    that coefficient, because ROOT leaves p3 and p4 empty and the fit cannot determine them.
+    """
+    made = _fits.Attempt(
+        name="Gaussian", formula="gaus(0)+pol2(5)", ok=True, peak=True,
+        parameters=tuple(_fits.Parameter(f"p{at}", float(at), 0.1)
+                         for at in (0, 1, 2, 5, 6, 7)),
+    )  # fmt: skip
+    assert list(made.labels().values()) == [
+        "Constant (p0)", "Mean (p1)", "Sigma (p2)", "p0 (p5)", "p1 (p6)", "p2 (p7)",
+    ]  # fmt: skip
+    assert [name for name, _ in made.rows()][:6] == list(made.labels().values())
 
 
 def test_a_breit_wigner_is_listed_under_the_names_root_gives_it() -> None:
@@ -123,7 +176,7 @@ def test_a_gaussian_alone_answers_with_its_own_three_numbers() -> None:
     found = _fitted("gaus")
     assert found.ok
     assert [one.name for one in found.parameters] == ["Constant", "Mean", "Sigma"]
-    assert found.summary()["yield"] == pytest.approx(found.entries)
+    assert found.summary()[_format.ENTRIES] == pytest.approx(found.entries)
 
 
 def test_a_smooth_function_is_left_to_root_and_solved_exactly() -> None:
@@ -217,10 +270,18 @@ def test_an_error_wider_than_the_range_is_not_shown() -> None:
 
 
 def test_a_fit_of_a_formula_the_table_does_not_hold_is_left_to_root() -> None:
-    """A reader who types a formula knows what it takes, so nothing is seeded or bounded."""
+    """A reader who types a formula knows what it takes, so nothing is seeded or bounded.
+
+    Nor is it spelled for them: the table has no name for a typed formula's parameters, so its
+    rows keep whatever names ``TF1`` gave them and carry no second number beside them.
+    """
     found = _fitted("[0]+[1]*x")
     assert found.ok and found.started is None
     assert found.name == "[0]+[1]*x"
+    assert found.labels() == {}
+    assert [name for name, _ in found.rows()] == [
+        "p0", "p1", "chi2", "ndf", "chi2/ndf", "prob"
+    ]  # fmt: skip
 
 
 def test_a_model_the_engine_refuses_is_a_sentence_and_not_a_crash() -> None:
@@ -362,11 +423,50 @@ class _Made:
     function = None
 
 
+class _Spread:
+    """An engine's answer whose parameter in slot *n* holds *n*, so a card's reading is visible.
+
+    Eight slots is what ``gaus(0)+pol2(5)`` asks a ``TF1`` for: the peak's three, two no term
+    touches, and the parabola's three from five onwards.
+    """
+
+    parameter_names = tuple(f"p{at}" for at in range(8))
+    parameters: ClassVar[list[float]] = [float(at) for at in range(8)]
+    errors: ClassVar[list[float]] = [0.1] * 8
+
+
+#: The eight slots of ``gaus(0)+pol2(5)``, as the engine answers them.
+_SPREAD = _Spread()
+
+
 def test_a_number_the_table_does_not_name_is_not_a_number_the_fit_found() -> None:
     """Asking a fit for a parameter it has not got is ``nan`` and not a crash: a card may ask."""
     found = _fitted()
     assert math.isnan(found.value("nonsense")) and math.isnan(found.error("nonsense"))
     assert found.error("p1") > 0
+
+
+def test_the_numbers_a_sum_lists_come_from_the_slots_its_terms_reach() -> None:
+    """A hole in ROOT's numbering is a parameter no term touches, and no row of the card.
+
+    ``gaus(0)+pol2(5)`` hands the engine eight slots and determines six: p3 and p4 appear in
+    no term, so the value in them is whatever the minimiser left there and its error is the
+    one a parameter nothing depends on gets. Listing the first six slots instead would print
+    an empty slot under the name of a real coefficient - so the rows are read off the slots
+    the terms reach, and a term reaching past what the engine answered with keeps what it has.
+    """
+    assert [one.name for one in _fits._named(_SPREAD, "gaus(0)+pol2(5)")] == [
+        "p0", "p1", "p2", "p5", "p6", "p7"
+    ]  # fmt: skip
+    assert [one.value for one in _fits._named(_SPREAD, "gaus(0)+pol2(5)")] == [
+        0.0, 1.0, 2.0, 5.0, 6.0, 7.0
+    ]  # fmt: skip
+    assert [one.name for one in _fits._named(_Made(), "gaus(0)+pol1(3)")] == [
+        "p0", "p1", "p2", "p3", "p4"
+    ]  # fmt: skip
+    assert [one.name for one in _fits._named(_Made(), "gaus(0)+pol2(5)")] == [
+        "p0", "p1", "p2"
+    ]  # fmt: skip
 
 
 def test_a_smooth_fit_answers_with_its_parameters_and_no_peak() -> None:

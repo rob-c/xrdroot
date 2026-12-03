@@ -409,7 +409,7 @@ def test_a_click_on_the_data_opens_the_menu_and_a_peak_is_fitted_where_it_landed
     next(one for one in menu.actions() if str(one.text()) == "A Gaussian peak here").trigger()
     support.pump(2)
     rows = dict(_table(drawn.inspector.explorer.card_parts["rows"]))
-    assert float(rows["mean"].split(" \u00b1 ")[0]) == pytest.approx(support.MIDDLE, abs=0.25)
+    assert float(rows["Mean (p1)"].split(" \u00b1 ")[0]) == pytest.approx(support.MIDDLE, abs=0.25)
 
 
 def test_the_menu_s_other_answer_marks_the_clicked_peak_as_a_region(drawn: Any) -> None:

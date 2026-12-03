@@ -18,14 +18,9 @@ import numpy as np
 #: How many items of a variable-length entry a row shows before it says there are more.
 CELL_ITEMS = 4
 
-#: The order a fit's table reads in: the three numbers a peak study exists to produce come
-#: first, and the fit's own quality after them, because that is what a reader checks second.
-NAMED = ("mean", "sigma", "yield")
-
-#: How a fit's table writes the names it was answered with. ``yield`` is the peak's own name for
-#: its area in the summary a caller reads, and "Entries in the peak" is what the note's result
-#: card says it in, because a count of entries is what the number is.
-LABELS = {"yield": "Entries in the peak"}
+#: The row a peak's area is written as: it is the integral of a formula and not one of its
+#: parameters, and a count of entries is what the number is, so it is said in words.
+ENTRIES = "Entries in the peak"
 
 #: How many significant figures an error is written to: two, which is what a fit's covariance
 #: supports and what the note's own sentence shows - "background 7,932 ± 59", not "± 59.3189".
@@ -33,15 +28,6 @@ ERROR_FIGURES = 2
 
 #: A name a cut compares without parentheses round it: a branch, or a split object's member.
 _PLAIN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
-
-#: The first parameter a numbered sum leaves to its second term: ``gaus(0)+expo(3)`` gives the
-#: Gaussian p0..p2 and the background p3 onwards, which is why the table reads the background's
-#: own numbering (“background p0”) rather than the model's offset one (“p3”).
-BACKGROUND_FIRST = 3
-
-#: What the second term of a numbered sum is called in the table: a reader of
-#: ``gaus(0)+expo(3)`` is reading a peak on a background, and the background is the word for it.
-BACKGROUND = "background"
 
 #: What a fit says where the others say ``chi2/ndf`` when it has no degree of freedom left: a
 #: spline with a knot per bin passes through every point, and a chi-square over nothing is not a
@@ -53,9 +39,6 @@ THROUGH = "through the points"
 #: three is a number a reader has to be told how to read, so it travels with the figures in
 #: ``PlotData.notes`` and a face writes it in the region colour, not in the ink of an answer.
 POOR = "a poor description of these bins"
-
-#: One of a numbered model's parameters, as the fit result names it.
-_PARAMETER = re.compile(r"p([0-9]+)")
 
 #: A number as this module prints one back into a cut: what ``repr`` gives a double.
 _NUMBER = r"[-+]?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?"
@@ -136,22 +119,20 @@ def _short(value: Any) -> str:
     return f"{shown}…" if len(held) > CELL_ITEMS else shown
 
 
-def summary_rows(summary: Mapping[str, float],
-                 errors: Mapping[str, float] | None = None,
-                 ) -> tuple[tuple[str, str], ...]:  # fmt: skip
-    """A fit's answer as a table's rows, the peak's own numbers first and the rest by name.
+def row_name(name: str, index: int, summed: bool) -> str:
+    """One parameter's name as the result card says it: the shape's own word for it and, in a
+    sum, ROOT's number beside it.
 
-    A peak's area is written "Entries in the peak", which is what the note's result card calls
-    it and what the number is; the other names are ROOT's own and are left as ROOT spelled them.
-    ``errors`` is the error the fit put on each of those names, and a name it has none for - a
-    count of entries is not a parameter - is written as the plain number it is.
+    ROOT *names* a single shape's parameters - ``Constant``, ``Mean``, ``Sigma`` - and
+    *numbers* the parameters of a sum, ``p0``…, because a sum is one formula and its terms
+    share one numbering. So ``Mean`` on its own is the mean of a Gaussian fitted alone, and
+    ``Mean (p1)`` is the same number in a formula whose printout and whose macro will call it
+    ``p1``. ``index`` is where ROOT keeps the number, which is the slot the term was written
+    at and not the row's place: ``gaus(0)+pol2(5)`` numbers its parabola ``p0 (p5)``. A shape
+    alone carries no bracket, because ROOT's own printout already says ``Mean`` there and a
+    bracketed ``p1`` beside it would be a second number for one thing.
     """
-    slack = errors or {}
-    first = [(LABELS.get(name, name), with_error(summary[name], slack.get(name)))
-             for name in NAMED if name in summary]
-    rest = [(name, with_error(value, slack.get(name)))
-            for name, value in summary.items() if name not in NAMED]  # fmt: skip
-    return tuple(first + rest)
+    return f"{name} (p{index})" if summed else str(name)
 
 
 def with_error(value: Any, error: Any) -> str:
@@ -164,32 +145,24 @@ def with_error(value: Any, error: Any) -> str:
     return number(value) if error is None else f"{number(value)} ± {number(error)}"
 
 
-def fit_rows(summary: Mapping[str, float], offset: int | None = None,
-             errors: Mapping[str, float] | None = None) -> tuple[tuple[str, str], ...]:  # fmt: skip
-    """A fit's answer as a table's rows, the background's parameters numbered from nought.
+def fit_rows(summary: Mapping[str, float],
+             errors: Mapping[str, float] | None = None,
+             names: Mapping[str, str] | None = None,
+             ) -> tuple[tuple[str, str], ...]:  # fmt: skip
+    """A fit's answer as a table's rows, in the order the fit answers it.
 
-    The model's own numbering is what the macro spells and what an expert reads, but a newcomer
-    reading ``gaus(0)+expo(3)`` meets ``p3`` for the background's first parameter and has no way
-    to know why it starts at three. Renumbering the second term from its own nought says the same
-    thing in the words the table is already using - and the macro, where the offset matters,
-    keeps ROOT's numbering untouched. ``offset`` is where the second term starts, and ``None``
-    for a function that has one term and therefore no second numbering to read by. The errors
-    are renumbered with the names, so that a row and its error are one entry.
+    Every number the fit produced is a row, in the order ROOT's own printout reads in - the
+    parameters first, p0 before p1, then the figures of merit and then the entries a peak is
+    made of - because a card that reordered them would be a second account of the same fit.
+    ``errors`` is the error the fit put on each of those names, and a name it has none for - a
+    count of entries is not one of a formula's parameters - is written as the plain number it
+    is. ``names`` is what a row is called where ROOT's own name for a number is not the word a
+    reader is looking for: ``Mean (p1)`` for ``p1``, since a sum numbers its parameters and the
+    shape has a name for each of them.
     """
-    if offset is None:
-        return summary_rows(summary, errors)
-    return summary_rows(
-        {_own_numbering(name, offset): value for name, value in summary.items()},
-        {_own_numbering(name, offset): value for name, value in (errors or {}).items()},
-    )
-
-
-def _own_numbering(name: str, offset: int = BACKGROUND_FIRST) -> str:
-    """One parameter's name as its own term numbers it: ``p3`` reads ``background p0``."""
-    found = _PARAMETER.fullmatch(str(name))
-    if found is None or int(found.group(1)) < offset:
-        return str(name)
-    return f"{BACKGROUND} p{int(found.group(1)) - offset}"
+    slack, shown = errors or {}, names or {}
+    return tuple((shown.get(name, name), with_error(value, slack.get(name)))
+                 for name, value in summary.items())  # fmt: skip
 
 
 def between(low: Any, high: Any) -> str:
