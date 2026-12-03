@@ -979,15 +979,19 @@ def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
         return [[1.0 / matrix[0][0]]] if matrix[0][0] > 0.0 else None
     if any(matrix[i][i] < 0.0 for i in range(len(matrix))):
         return None
-    # A zero diagonal scales by C's infinity, as the library's does, and the sweep goes on in NaN.
-    diagonal = [matrix[i][i] for i in range(len(matrix))]
-    scale = [1.0 / math.sqrt(value) if value else math.inf for value in diagonal]
+    scale = [_unit_scale(matrix[i][i]) for i in range(len(matrix))]
     upper = _scaled_upper(matrix, scale)
     for pivot in range(len(matrix)):
         if upper[pivot][pivot] == 0.0:
             return None
         _sweep(upper, pivot)
     return _mirrored(_scaled_upper(upper, scale))
+
+
+def _unit_scale(diagonal: float) -> float:
+    """``1/sqrt(a(i, i))``: a zero diagonal scales by C's infinity, as the library's does,
+    and the sweep goes on in NaN rather than refusing."""
+    return 1.0 / math.sqrt(diagonal) if diagonal else math.inf
 
 
 def _scaled_upper(matrix: list[list[float]], scale: list[float]) -> list[list[float]]:
