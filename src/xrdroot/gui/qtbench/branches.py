@@ -367,14 +367,14 @@ def _column_class() -> Any:
             for child in self._children(key):
                 made.append(Row(child, depth))
                 if self._inside(child):
-                    deeper = depth + 1 if child.kind == "directory" else depth
-                    made.extend(self._below(child.key, deeper))
+                    opened = child.kind in ("directory", "branch")
+                    made.extend(self._below(child.key, depth + 1 if opened else depth))
             return made
 
         def _inside(self, item: Item) -> bool:
-            """Whether a row shows what it holds: a folder the reader opened, and the tree the
-            window is showing."""
-            if item.kind == "directory":
+            """Whether a row shows what it holds: a folder the reader opened, a branch of sub-
+            branches they opened, and the tree the window is showing."""
+            if item.kind in ("directory", "branch") and item.expandable:
                 return self.is_open(item.key)
             return item.kind == "tree" and item.key == self.workbench.current
 
@@ -447,12 +447,12 @@ def _column_class() -> Any:
             self.list.addItem(made)
 
         def _labelled(self, item: Item) -> str:
-            """What a row reads: a folder's disclosure mark and its name, and the name alone for
-            everything that is not a folder - a tree's or a branch's name is a name and not a
+            """What a row reads: a folder's or a split object's disclosure mark and its name, and
+            the name alone for everything else - a tree's or a leaf's name is a name and not a
             place."""
             if item.kind == "more":
                 return item.name
-            if item.kind == "directory":
+            if item.kind in ("directory", "branch") and item.expandable:
                 return f"{OPEN if self.is_open(item.key) else SHUT} {item.name}"
             return item.name
 
@@ -508,15 +508,23 @@ def _column_class() -> Any:
             self._picked(item, shift_held())
 
         def _picked(self, item: Item, shift: bool = False) -> None:
-            """One row pointed at: a folder opens or shuts, a branch is handed to the window,
-            which owns the axes, and anything else a click opens - a tree, a histogram, a graph -
-            is opened here."""
-            if item.kind == "branch":
+            """One row pointed at: a folder or a branch with members under it opens or shuts, a
+            branch that holds numbers is handed to the window, which owns the axes, and anything
+            else a click opens - a tree, a histogram, a graph - is opened here.
+
+            A branch with sub-branches is a row that opens exactly as a folder is, because a split
+            object is a folder of columns: ROOT leaves the object itself holding nothing and keeps
+            its members as the branches under it. A branch that is neither - an object written
+            whole, a column of words - goes to the workbench, which answers in the file's terms.
+            """
+            if item.kind == "directory":
+                self.toggle(item.key)
+            elif item.kind == "branch" and item.plottable:
                 for hear in self.on_pick:
                     hear(item, shift)
-            elif item.kind == "directory":
+            elif item.kind == "branch" and item.expandable:
                 self.toggle(item.key)
-            elif item.kind in ("tree", "histogram", "graph", "object"):
+            elif item.kind in ("branch", "tree", "histogram", "graph", "object"):
                 self.workbench.activate(item.key)
 
         # -- the folders, opened and shut --------------------------------------------------
@@ -533,8 +541,9 @@ def _column_class() -> Any:
             self.open_folder(key)
 
         def open_folder(self, key: str) -> None:
-            """Open a folder and keep it open for as long as its file is: what Right and Enter
-            on its row do, and one of the two things a click on it does."""
+            """Open a folder - or a branch whose members are the columns under it - and keep it
+            open for as long as its file is: what Right and Enter on its row do, and one of the
+            two things a click on it does."""
             if not self.is_open(key):
                 self._opened.add(key)
                 self.refresh()
@@ -548,22 +557,33 @@ def _column_class() -> Any:
                 self.refresh()
 
         def _folder_of(self, key: str) -> str | None:
-            """The nearest open folder a row is in, itself when it is one: a row is shut with
-            the folder it came out of, and never with the whole file."""
+            """The nearest open folder - or opened branch - a row is in, itself when it is one.
+
+            A row is shut with the one it came out of, and never with the whole file. A folder's
+            keys carry the folder's path, so the folder above a row is a prefix of it; a split
+            object's members are branches of their own and are named as the tree names them, so a
+            member is found by asking each opened row what it holds.
+            """
             if self.is_open(key):
                 return key
             above = [one for one in self._opened if key.startswith(f"{one}/")]
-            return max(above, key=len) if above else None
+            if above:
+                return max(above, key=len)
+            return next((one for one in sorted(self._opened) if self._holds(one, key)), None)
+
+        def _holds(self, holder: str, key: str) -> bool:
+            """Whether the row ``holder`` is the one whose contents the row ``key`` is among."""
+            return any(child.key == key for child in self._children(holder))
 
         # -- the keyboard, which walks the same tree the mouse does -------------------------
 
         def open_row(self, made: Any) -> None:
-            """Right or Enter on the row under the keyboard: a folder lists what it holds, and
-            anything else does what a click on it does."""
+            """Right or Enter on the row under the keyboard: a folder, or a branch of columns,
+            lists what it holds, and anything else does what a click on it does."""
             item = made.data(ITEM_ROLE) if made is not None else None
             if item is None or item.kind in ("file", "more"):
                 return
-            if item.kind == "directory":
+            if item.kind == "directory" or (item.kind == "branch" and item.expandable):
                 self.open_folder(item.key)
                 return
             self._picked(item)

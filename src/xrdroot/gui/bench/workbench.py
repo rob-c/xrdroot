@@ -777,15 +777,17 @@ class Workbench:
             )
 
     def _chosen_branch(self, item: Item) -> None:
-        """A branch click: its tree becomes current, and the column is drawn."""
+        """A branch click: its tree becomes current, and the column is drawn.
+
+        A branch that is not a column of numbers - an object ROOT wrote whole, a split object, a
+        column of words - is answered in the file's own terms rather than by handing its name to
+        the expression parser: the name is a name, and what is wrong with it is what it holds.
+        """
         self._choose(item.key.rpartition("/")[0])
         if item.plottable:
             self._show(item.name)
             return
-        self._say(
-            f"{item.name} is a split object and not one column · plot one of the branches it "
-            "holds, or type the member's own name"
-        )
+        self._say(self.explorer.cannot_draw(item.key))
 
     @property
     def current(self) -> str | None:
@@ -3503,16 +3505,38 @@ class Workbench:
         return bool(self._redo)
 
     def status(self) -> str:
-        """The status bar: file · tree · entries · how many pass (share) · the live cut."""
+        """The status bar: file · tree · entries · how many pass (share) · the live cut.
+
+        The share passing is a sentence about a check, and a tree nothing can be counted on - one
+        whose branches are all objects or words, so there is no column to fill a histogram with -
+        has no share to report. Saying ``0 pass (0.0%)`` about it would be a failure invented by
+        the sentence rather than found in the file, so the line stops at the entries.
+        """
         viewer = self.viewer
         if viewer is None or self._current is None:
             return NO_FILE
         file_key, _, tree = self._current.partition(":")
         shown = next((one.name for one in self.explorer.roots() if one.key == file_key), file_key)
         check = self.check()
-        said = (f"{shown} · {tree} · {count(viewer.entries)} entries · "
-                f"{count(check.passed)} pass ({check.fraction:.1%})")
+        said = f"{shown} · {tree} · {count(viewer.entries)} entries"
+        if check.ok:
+            said += f" · {count(check.passed)} pass ({check.fraction:.1%})"
         return f"{said} · cut {viewer.cut}" if viewer.cut else said
+
+    def choose_tree(self, file_key: str, name: Any) -> None:
+        """Make the tree ``--tree`` named current: by its path inside the file, or by its bare
+        name when one tree of the file, at any depth, is called that.
+
+        A command line names a tree the way the reader was told it - ``--tree DecayTree`` - and
+        an analysis file keeps that tree in a folder. Two trees of one name are refused with
+        their paths, because picking one of them is how a session starts on the wrong tree.
+        """
+        try:
+            key = self.explorer.tree_key(file_key, name)
+        except _MISTAKES as why:
+            self._refused(_sentence(why))
+            return
+        self.activate(key)
 
     # -- the private machinery every gesture shares ----------------------------------------
 

@@ -2536,7 +2536,15 @@ xrdroot view --session study.json     # a session saved from an earlier one, reo
   tree of five hundred branches opens at once. A click fills the X well and draws it; a
   Shift-click fills the next empty well, so two clicks make a picture of one against the other and
   three make a cloud in space. A branch dragged out of the column and let go on a well fills that
-  well. The filter narrows the column as it is typed.
+  well. The filter narrows the column as it is typed, and matches a row's type as well as its
+  name — `float64` is every column of doubles in every open tree.
+- **A branch that holds other branches opens like a folder.** ROOT writes a split object as one
+  branch per member and leaves the object itself holding nothing, so `evt` is a row with a `▸` that
+  opens into its members, an object among them again, to any depth; a member that holds a number is
+  drawn by a click under the name `TTree::Draw` takes for it, exactly as a top-level branch is. A
+  branch that is not a column of numbers — an object the file streamed whole, a class this reader
+  does not decode, a column of words — says so in a full sentence naming the branch, the class the
+  file wrote it with, and what to read it with instead, rather than failing inside the expression.
 - **A file's folders open.** Real analysis files keep their trees in folders — an LHCb ntuple is
   `GetIntegratedLuminosity/LumiTuple` and `Btree/DecayTree` and nothing else — so a folder is a
   row with a `▸` that a click, Right or Enter turns to `▾` and lists what the folder holds one
@@ -2545,10 +2553,16 @@ xrdroot view --session study.json     # a session saved from an earlier one, reo
   or a graph is drawn. A file opens on its only tree wherever that sits, or on the largest of
   several with a sentence naming the others, and the folders above the tree the window is showing
   are always open so that the way to it is visible; `--tree Btree/DecayTree` and a saved session
-  name a tree by that same path. Finding the trees reads each folder's key list and each tree's
+  name a tree by that same path, and `--tree DecayTree` is enough when only one tree of the file,
+  at any depth, is called that — two of one name are refused with both of their paths. Finding the
+  trees reads each folder's key list and each tree's
   one record and no basket of entries, and stops after eight folders or five thousand keys,
   saying so; a folder of more than 200 keys lists the first 200 and a last row saying how many
   more there are, which the filter then finds by name, each match shown with its path.
+- **The status line tells the truth.** A tree is named with its entries and the share of them the
+  cuts keep; a tree with nothing to count — every branch an object or a word, so there is no column
+  to fill a histogram with — is named with its entries alone, because `0 pass (0.0%)` would be a
+  failure invented by the sentence rather than found in the file.
 - **Say what to draw.** The Draw box in the header is `TTree::Draw`'s own argument —
   `mass`, `time:mass`, `sqrt(a*a+b²)` — completed from the tree's branches and `TMath::`, and
   Return draws it. It and the X, Y and Z wells are two views of one expression, `z:y:x`, so a

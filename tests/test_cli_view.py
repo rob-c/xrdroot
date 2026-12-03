@@ -144,6 +144,32 @@ def test_a_named_tree_is_the_one_served(fake_dash: Any, two_trees: Path) -> None
     assert _FakeDash.runs == [(view_cli.PORT, False)]
 
 
+def test_a_tree_is_served_by_its_bare_name_wherever_in_the_file_it_sits(
+    fake_dash: Any, tmp_path: Path,
+) -> None:
+    """The window finds a named tree the same way the page does: an analysis file keeps its
+    tree in a folder, so ``--tree DecayTree`` has to mean the tree called that."""
+    path = tmp_path / "folded.root"
+    with create(str(path)) as held:
+        held["Btree/DecayTree"] = {"m": np.linspace(0.0, 5.0, 10)}
+        held["Lumi/lumi"] = {"m": np.linspace(0.0, 5.0, 3)}
+    viewer = view_cli._opened_on(str(path), "DecayTree")
+    assert viewer.session.tree == "Btree/DecayTree"  # what TFile::Get takes, folder and all
+    assert viewer.entries == 10
+    with pytest.raises(KeyError, match="holds 0 trees"):
+        view_cli._opened_on(str(path), None)  # unnamed, a page takes a tree at the top and no other
+
+
+def test_two_trees_of_one_name_are_refused_with_both_paths(tmp_path: Path) -> None:
+    path = tmp_path / "twice.root"
+    with create(str(path)) as held:
+        held["one/Btree"] = {"m": np.linspace(0.0, 5.0, 4)}
+        held["two/Btree"] = {"m": np.linspace(0.0, 5.0, 3)}
+    with pytest.raises(UnsupportedFeatureError) as refused:
+        view_cli._opened_on(str(path), "Btree")
+    assert "one/Btree, two/Btree" in str(refused.value)
+
+
 def test_a_file_with_several_trees_refuses_in_a_sentence_naming_them(
     fake_dash: Any, two_trees: Path,
 ) -> None:

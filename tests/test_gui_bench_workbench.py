@@ -426,6 +426,41 @@ def test_a_file_that_holds_no_tree_at_all_says_nothing_and_shows_nothing(tmp_pat
     assert workbench.current is None and workbench.messages == []
 
 
+def test_a_tree_named_by_its_bare_name_becomes_current(tmp_path: Path) -> None:
+    """``--tree DecayTree`` is how a reader who was told a tree's name asks for it: the name one
+    tree of the file has, at any depth, is enough - and a path is still a path."""
+    workbench = Workbench()
+    workbench.open(_nested(tmp_path))
+    workbench.choose_tree("nested.root", "deep")
+    assert workbench.current == "nested.root:a/b/deep"
+    workbench.choose_tree("nested.root", "a/b/deep")
+    assert workbench.current == "nested.root:a/b/deep"
+    workbench.close_file()
+
+
+def test_two_trees_of_one_name_are_refused_with_their_paths(tmp_path: Path) -> None:
+    path = tmp_path / "twice.root"
+    with create(str(path)) as held:
+        held["one/Btree"] = {"m": np.arange(4.0)}
+        held["two/Btree"] = {"m": np.arange(3.0)}
+    workbench = Workbench()
+    workbench.open(path)
+    workbench.choose_tree("twice.root", "Btree")
+    said = workbench.messages[-1]
+    assert "'Btree' names 2 trees" in said and "one/Btree, two/Btree" in said
+    assert "--tree one/Btree" in said  # what does say which one was meant
+    workbench.close_file()
+
+
+def test_a_tree_name_no_tree_of_the_file_has_is_a_sentence(tmp_path: Path) -> None:
+    workbench = Workbench()
+    workbench.open(_nested(tmp_path))
+    workbench.choose_tree("nested.root", "nope")
+    assert "holds no tree called 'nope'" in workbench.messages[-1]
+    assert "a/b/deep" in workbench.messages[-1]
+    workbench.close_file()
+
+
 def test_a_file_that_cannot_be_read_is_a_sentence_in_messages(tmp_path: Path) -> None:
     broken = tmp_path / "broken.root"
     broken.write_text("not a ROOT file")
@@ -518,6 +553,45 @@ def test_a_click_on_a_split_object_says_it_holds_branches() -> None:
     workbench.open(SPLIT)
     workbench.activate("small-evnt-tree-fullsplit.root:tree/evt")
     assert "is a split object" in workbench.messages[-1]
+    assert "open it in the Branches column" in workbench.messages[-1]
+    workbench.close_file()
+
+
+def test_a_click_on_a_number_under_a_split_object_draws_it_by_the_name_root_uses() -> None:
+    """A member of a split object is a branch of the tree under the name ``TTree::Draw`` takes
+    for it, so a click on the member row draws exactly what a click on a top-level branch does.
+    """
+    workbench = Workbench()
+    workbench.open(SPLIT)
+    workbench.activate("small-evnt-tree-fullsplit.root:tree/P3.Py")
+    shown = workbench.plot_data
+    assert shown.x_label == "P3.Py" and shown.message == ""
+    assert shown.entries == 100  # every entry of the tree, filled from the member's own column
+    assert "P3.Py" in [one.name for one in workbench.viewer.columns()]
+    assert workbench.status().startswith("small-evnt-tree-fullsplit.root · tree · "
+                                          "100 entries · 100 pass (100.0%)")  # fmt: skip
+    workbench.close_file()
+
+
+def test_a_click_on_a_branch_nothing_can_be_drawn_from_names_its_class_and_the_way_out() -> None:
+    """The whole-object branch is not a column of numbers, and the answer a reader gets is about
+    the branch and its class - never the expression parser complaining about a character."""
+    workbench = Workbench()
+    workbench.open(Path(__file__).parent / "data" / "vector-of-class-6.40.root")
+    workbench.activate("vector-of-class-6.40.root:tree/whole")
+    said = workbench.messages[-1]
+    assert "'whole'" in said and "an object of class vector<VectorItem>" in said
+    assert "draw a branch of this tree that holds a number an entry" in said
+    assert "character" not in said
+    workbench.close_file()
+
+
+def test_a_click_on_a_word_says_it_is_not_a_number() -> None:
+    workbench = Workbench()
+    workbench.open(SPLIT)
+    workbench.activate("small-evnt-tree-fullsplit.root:tree/Beg")
+    assert "'Beg'" in workbench.messages[-1] and "holds str" in workbench.messages[-1]
+    workbench.close_file()
 
 
 def test_a_click_on_a_key_no_file_has_is_a_sentence(bench: Workbench) -> None:
@@ -1139,6 +1213,23 @@ def test_the_status_line_says_the_file_the_tree_the_entries_the_pass_and_the_cut
         f"({kept / 20_000:.1%}) · cut pt > 20"
     )
     assert Workbench().status() == NO_FILE
+
+
+def test_the_status_line_of_a_tree_with_nothing_to_count_gives_its_entries(tmp_path: Path
+                                                                           ) -> None:  # fmt: skip
+    """A tree whose branches are all objects or words has no column to fill a histogram with, so
+    there is no share passing to report: ``0 pass (0.0%)`` would be a failure invented by the
+    sentence rather than found in the file - the DST that showed it holds 73,275 entries."""
+    path = tmp_path / "words.root"
+    with create(str(path)) as held:
+        held["words"] = {"word": np.array(["a", "b", "c"])}
+    workbench = Workbench()
+    workbench.open(path)
+    assert workbench.status() == "words.root · words · 3 entries"
+    assert "pass" not in workbench.status()
+    assert not workbench.check().ok  # and Messages is not given a sentence for merely looking
+    assert workbench.messages == []
+    workbench.close_file()
 
 
 # -- what a window reads back out of the workbench ----------------------------------------------

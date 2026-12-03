@@ -25,6 +25,10 @@ from xrdroot.hist import Histogram
 #: one shape xrdroot's own writer cannot make, and so the only thing here not written by it.
 SPLIT = Path(__file__).parent / "data" / "small-evnt-tree-fullsplit.root"
 
+#: The committed file holding one branch of objects split member by member and one streamed
+#: whole, which is the branch a click cannot draw and has to explain.
+WHOLE = Path(__file__).parent / "data" / "vector-of-class-6.40.root"
+
 #: How many entries the fixture tree holds.
 ENTRIES = 200
 
@@ -122,20 +126,129 @@ def test_a_leaf_has_no_children(files: Explorer) -> None:
     assert files.children("sample.root:events/m") == []
 
 
+#: How a member's one-line answer starts when what it holds is a number, one per entry or a
+#: collection of them: the branches a click draws.
+_NUMBERS = ("int", "float", "uint")
+
+
 def test_a_split_object_lists_its_members_under_it() -> None:
+    """The guarantee that every member of a split object was plottable moved when a click stopped
+    claiming to draw what it cannot: ``test_a_member_that_holds_a_number_is_a_row_a_click_draws``
+    holds what is left of it, ``test_a_member_that_holds_a_word_says_it_is_not_a_number`` the
+    other half, and ``test_a_split_object_opens_to_any_depth_and_a_number_under_it_is_drawn``
+    (the column's own tests) that a click draws what it says it draws."""
     explorer = Explorer()
     explorer.open(SPLIT)
-    tree_key = "small-evnt-tree-fullsplit.root:tree"
-    split = explorer.item(f"{tree_key}/evt")
-    assert split.detail.startswith("split object · ")
-    assert split.expandable and not split.plottable
-    members = explorer.children(split.key)
-    assert "I32" in [one.name for one in members]
-    assert all(one.key.startswith(f"{tree_key}/") for one in members)
-    assert all(one.plottable for one in members if one.name != "P3")
-    nested = explorer.item(f"{tree_key}/P3")
-    assert [one.name for one in explorer.children(nested.key)] == ["P3.Px", "P3.Py", "P3.Pz"]
-    assert explorer.tree(f"{tree_key}/I32").num_entries == 100
+    try:
+        tree_key = "small-evnt-tree-fullsplit.root:tree"
+        split = explorer.item(f"{tree_key}/evt")
+        assert split.detail == "split object · 39 branches"
+        assert split.expandable and not split.plottable
+        members = explorer.children(split.key)
+        assert [one.name for one in members][:3] == ["Beg", "I16", "I32"]
+        assert all(one.key.startswith(f"{tree_key}/") for one in members)
+        nested = explorer.item(f"{tree_key}/P3")
+        assert [one.name for one in explorer.children(nested.key)] == ["P3.Px", "P3.Py", "P3.Pz"]
+        assert explorer.tree(f"{tree_key}/I32").num_entries == 100
+    finally:
+        explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_a_member_that_holds_a_number_is_a_row_a_click_draws() -> None:
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    try:
+        members = explorer.children("small-evnt-tree-fullsplit.root:tree/evt")
+        for one in members:
+            assert one.plottable == one.detail.startswith(_NUMBERS), one.name
+        assert sum(1 for one in members if one.plottable) == 33  # 39, less five words and P3
+    finally:
+        explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_a_tree_lists_its_own_branches_and_the_members_under_the_object_that_holds_them() -> None:
+    """A split object's members are branches of the tree in the file, and listing them beside
+    the object as well as under it would draw every column twice: ROOT's own browser lists the
+    object and opens it, which is the shape a tree with an object in it has."""
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    top = explorer.children("small-evnt-tree-fullsplit.root:tree")
+    assert [one.name for one in top] == ["evt"]
+    assert top[0].detail == "split object · 39 branches"
+    under = [one.name for one in explorer.children(top[0].key)]
+    assert under[:2] == ["Beg", "I16"] and len(under) == 39
+    explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_a_member_that_holds_a_word_says_it_is_not_a_number() -> None:
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    word = explorer.item("small-evnt-tree-fullsplit.root:tree/Beg")
+    assert word.detail == "str" and not word.plottable and not word.expandable
+    said = explorer.cannot_draw(word.key)
+    assert "'Beg'" in said and "str" in said and "holds numbers" in said
+    assert "character" not in said  # never the expression parser's complaint
+    explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_a_column_this_reader_refuses_is_not_offered_as_one_to_draw() -> None:
+    """A branch whose value the reader does not decode is not a column a click can fill, even
+    when its type is a number: a click says what this reader could not do and what to do."""
+    from xrdroot.interp import Refused
+
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    tree = explorer.tree("small-evnt-tree-fullsplit.root:tree")
+    tree.branches["I16"].column = Refused("a shape no file has written")
+    tree.unreadable["I16"] = "a shape no file has written"
+    reason = explorer.item("small-evnt-tree-fullsplit.root:tree/I16")
+    assert not reason.plottable
+    said = explorer.cannot_draw(reason.key)
+    assert "'I16'" in said and "cannot decode it" in said
+    assert "a shape no file has written" in said
+    explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_the_refusal_for_something_that_is_not_a_branch_says_what_it_is(files: Explorer
+                                                                        ) -> None:  # fmt: skip
+    with pytest.raises(UnsupportedFeatureError, match="is a TDirectory and not a branch"):
+        files.cannot_draw("sample.root:dir")
+
+
+def test_the_sentence_about_a_split_object_is_that_it_holds_branches() -> None:
+    """A split object is opened rather than drawn, and the sentence a click on it gets - from a
+    name typed at it, or from a face that cannot open rows - says so."""
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    said = explorer.cannot_draw("small-evnt-tree-fullsplit.root:tree/evt")
+    assert "'evt' is a split object of 39 branches" in said
+    assert "open it in the Branches column" in said
+    explorer.close("small-evnt-tree-fullsplit.root")
+
+
+def test_a_branch_of_a_class_written_whole_is_a_sentence_and_not_a_plot() -> None:
+    """ROOT either splits an object into a branch per member or streams the whole object; the
+    second is a column of objects and no column of numbers, and a click has to say which it met
+    rather than fail inside the expression parser."""
+    explorer = Explorer()
+    explorer.open(WHOLE)
+    whole = explorer.item("vector-of-class-6.40.root:tree/whole")
+    assert not whole.plottable and not whole.expandable
+    said = explorer.cannot_draw(whole.key)
+    assert "'whole'" in said and "an object of class vector<VectorItem>" in said
+    assert "writes whole instead of splitting it into branches" in said
+    assert "nothing in it to draw" in said and "character" not in said
+    explorer.close("vector-of-class-6.40.root")
+
+
+def test_the_sentence_about_a_whole_object_names_lhcb_for_an_lhcb_class() -> None:
+    """An LHCb DST's event branches are one object each, streamed with LHCb's own streamers:
+    the class needs LHCb's software to read, and a reader is told so by name."""
+    said = Explorer()._whole_object("_Event.", "LHCb::RecHeader")
+    assert "an object of class LHCb::RecHeader" in said
+    assert "read it with LHCb's own software" in said
+    else_where = Explorer()._whole_object("event", "MyClass")
+    assert "read it with a program with the MyClass dictionary" in else_where
 
 
 def test_a_key_no_open_file_has_names_nothing(files: Explorer) -> None:
@@ -168,6 +281,16 @@ def test_find_searches_every_open_file_through_every_level(files: Explorer) -> N
     assert "sample.root:events/m" in found and "sample.root:dir/h_m" in found
     assert "sample.root:dir/g" not in found
     assert [one.key for one in files.find("nothing at all")] == []
+
+
+def test_find_matches_a_type_as_well_as_a_name(files: Explorer) -> None:
+    """A reader who wants a number to plot types the type: ``float64`` is every column of
+    doubles the open files hold, and the name still finds what is in a folder."""
+    typed = [one.key for one in files.find("float64")]
+    assert typed == ["sample.root:events/m", "sample.root:events/v", "sample.root:other/x"]
+    assert [one.key for one in files.find("fold")] == ["sample.root:dir"]
+    assert [one.key for one in files.find("dir")] == ["sample.root:dir"]
+    assert [one.key for one in files.find("tgraph")] == ["sample.root:dir/g"]
 
 
 def test_the_tree_of_a_branch_is_the_tree_the_branch_belongs_to(files: Explorer) -> None:
@@ -354,3 +477,58 @@ def test_find_reaches_into_every_folder_of_every_file(tmp_path: Path) -> None:
     files.open(_folded(tmp_path))
     assert [one.key for one in files.find("lumi")] == ["folded.root:Btree/Lumi"]
     assert [one.key for one in files.find("h")] == ["folded.root:a/b/h"]
+
+
+# -- a tree named by its bare name ------------------------------------------------------------
+
+
+def test_a_tree_is_found_by_its_bare_name_wherever_in_the_file_it_sits(tmp_path: Path) -> None:
+    """``--tree DecayTree`` is how a reader who was told a tree's name asks for it, and the name
+    an LHCb ntuple's tree has is enough however many folders above it there are."""
+    files = Explorer()
+    files.open(_folded(tmp_path))
+    try:
+        assert files.tree_key("folded.root", "DecayTree") == "folded.root:Btree/DecayTree"
+        assert files.tree_key("folded.root", "Btree/Lumi") == "folded.root:Btree/Lumi"
+        assert files.tree_key("folded.root", " Btree/DecayTree ") == "folded.root:Btree/DecayTree"
+        with pytest.raises(UnsupportedFeatureError, match="holds no tree called ''"):
+            files.tree_key("folded.root", "")  # an empty name names no tree
+    finally:
+        files.close("folded.root")
+
+
+def test_two_trees_of_one_name_are_refused_with_both_paths(tmp_path: Path) -> None:
+    path = tmp_path / "twice.root"
+    with create(str(path)) as held:
+        held["one/Btree"] = {"m": np.arange(4.0)}
+        held["two/Btree"] = {"m": np.arange(3.0)}
+    files = Explorer()
+    files.open(path)
+    try:
+        with pytest.raises(UnsupportedFeatureError) as refused:
+            files.tree_key("twice.root", "Btree")
+        assert "'Btree' names 2 trees in 'twice.root'" in str(refused.value)
+        assert "one/Btree, two/Btree" in str(refused.value)
+        assert "--tree one/Btree" in str(refused.value)  # the path that does say which one
+        assert files.tree_key("twice.root", "two/Btree") == "twice.root:two/Btree"
+    finally:
+        files.close("twice.root")
+
+
+def test_a_name_no_tree_of_the_file_has_says_what_the_file_holds(tmp_path: Path) -> None:
+    files = Explorer()
+    files.open(_folded(tmp_path))
+    try:
+        with pytest.raises(UnsupportedFeatureError) as refused:
+            files.tree_key("folded.root", "nope")
+        assert "holds no tree called 'nope'" in str(refused.value)
+        assert "Btree/DecayTree, Btree/Lumi" in str(refused.value)
+    finally:
+        files.close("folded.root")
+
+
+def test_a_key_a_name_cannot_be_asked_for_as_a_tree_is_refused(files: Explorer) -> None:
+    """A folder is not a tree even when its name is the one asked for: a click on a path is a
+    path, and only a tree at it can be shown."""
+    with pytest.raises(UnsupportedFeatureError, match="holds no tree called 'dir'"):
+        files.tree_key("sample.root", "dir")

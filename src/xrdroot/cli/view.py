@@ -106,9 +106,10 @@ def _viewer(args: argparse.Namespace) -> Any:
 
     With no tree named the file's only tree is taken, and a file holding several is refused in
     a sentence naming them — which is what ``Directory.tree`` already answers, so the command
-    keeps one spelling of that refusal rather than a second one that could drift from it.
+    keeps one spelling of that refusal rather than a second one that could drift from it. With a
+    tree named, a name that only one tree of the file has is enough, which is what
+    ``Explorer.tree_key`` answers for both this command and the window.
     """
-    from ..file import open_root
     from ..treeview import TTreeViewer
 
     if args.session and args.files:
@@ -125,4 +126,30 @@ def _viewer(args: argparse.Namespace) -> Any:
         )
     if len(args.files) > 1:
         raise UnsupportedFeatureError(ONE_FILE.format(count=len(args.files)))
-    return TTreeViewer(open_root(args.files[0]).tree(args.tree))
+    return _opened_on(args.files[0], args.tree)
+
+
+def _opened_on(path: str, name: str | None) -> Any:
+    """The viewer over the tree a file holds, named by ``--tree`` or the only one there is.
+
+    A name counts as well as a path, for the reason the window's ``--tree`` does: an analysis
+    file keeps its tree in a folder, and the reader who was told its name should not have to
+    know which one. ``--web`` and the window then find a tree the same way, and refuse the same
+    way when a name the file has twice cannot say which tree was meant.
+    """
+    from ..file import open_root
+    from ..gui.bench.explorer import Explorer
+    from ..treeview import TTreeViewer
+
+    holder = Explorer()
+    item = holder.open(path)
+    if name is None:
+        return TTreeViewer(open_root(path).tree())
+    try:
+        key = holder.tree_key(item.key, name)
+    except UnsupportedFeatureError:
+        holder.close(item.key)  # nothing is going to read the file, so say so now and not later
+        raise
+    viewer = TTreeViewer(holder.tree(key))
+    viewer.session.tree = key.partition(":")[2]  # what TFile::Get takes, folder and all
+    return viewer

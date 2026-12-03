@@ -32,6 +32,17 @@ _HISTOGRAMS = ("TH", "TProfile")
 #: split object is a branch, and its members are the branches under it.
 _BRANCH = "TBranch"
 
+#: How a branch's type starts when its values are numbers - one an entry, or a collection of
+#: them - which is what a histogram is filled with and the only thing a click can draw. Every
+#: other type is a row with something else to say: ``str`` is text, ``dict`` is an object the
+#: file wrote whole, and ``? (TLeafElement)`` is a leaf nothing here decodes.
+_NUMBERS = ("bool", "float", "int", "uint")
+
+#: The classes whose objects only the experiment's own software reads back: an LHCb file writes
+#: its event classes and their Gaudi bases with their own streamers, and the sentence about one
+#: names LHCb rather than sending a reader after a dictionary that is not on PyPI.
+_EXPERIMENT = ("DataObject", "Gaudi::", "LHCb::")
+
 #: How many keys a folder lists before it stops and says how many it left: a directory of
 #: thousands is a wall of rows nobody reads, and the filter finds one by name anyway.
 LISTED = 200
@@ -173,7 +184,12 @@ class Explorer:
         return name if name not in self._files else asked
 
     def close(self, key: str) -> None:
-        """Close the file the item ``key`` belongs to."""
+        """Close the file the item ``key`` belongs to, and the handle under it.
+
+        The handle is closed here and not left to the collector: a window closed on a file of a
+        gigabyte has no reason to hold its descriptor until the next collection answers, and a
+        reader on a machine that counts descriptors has no reason to let it.
+        """
         file_key = str(key).partition(":")[0]
         opened = self._files.pop(file_key, None)
         if opened is None:
@@ -182,6 +198,7 @@ class Explorer:
                 f"open are {self._names()}"
             )
         self._paths.pop(opened.path, None)
+        opened.file.close()  # a handle left to the collector is a descriptor held for nothing
         for held in [one for one in self._read if one.partition(":")[0] == file_key]:
             del self._read[held]
 
@@ -234,9 +251,27 @@ class Explorer:
                     detail="", expandable=False, plottable=False)  # fmt: skip
 
     def _branches(self, found: _Found) -> list[Item]:
-        """A tree's branches, a split object among them as the branch it is."""
+        """A tree's branches as ROOT keeps them: the ones at the top of the tree, a split object
+        among them as the branch it is.
+
+        ROOT writes a split object as one branch per member, and the file records every member as
+        a branch of the tree, so a listing of every record draws the columns twice - once under
+        the object and once beside it. A member is listed under the object it belongs to, which
+        is the shape a ``TTree`` has and the shape its own browser draws; nothing is lost, since
+        opening the object is one click and the filter looks under it for free.
+        """
         file_key, _, inside = found.key.partition(":")
-        return [self.item(f"{file_key}:{inside}/{name}") for name in found.holder.keys()]
+        nested = self._nested(found.holder)
+        return [self.item(f"{file_key}:{inside}/{name}")
+                for name in found.holder.keys() if name not in nested]
+
+    def _nested(self, tree: Any) -> set[str]:
+        """The branches the file keeps as members of a split object rather than at the top of
+        the tree: where a listing of the top of the tree stops and the objects begin."""
+        members: set[str] = set()
+        for name in tree.groups():
+            members.update(tree.branches[name].members.values())
+        return members
 
     def _members(self, found: _Found) -> list[Item]:
         """The branches under a split object, which is what a folder of columns looks like."""
@@ -251,11 +286,16 @@ class Explorer:
         return [] if not isinstance(branch, Group) else list(branch.members.values())
 
     def find(self, text: str) -> list[Item]:
-        """Every item whose name contains ``text`` (case-insensitive), searched through all
-        open files - the Files panel's filter box."""
+        """Every item whose name or one-line answer contains ``text`` (case-insensitive),
+        searched through all open files - the Files panel's filter box.
+
+        The answer counts as well as the name, because a type is what a reader filters by when
+        they want a number to plot: ``float64`` is every column of doubles in every open tree,
+        whether it sits at the top of its file or three folders in.
+        """
         wanted = str(text).lower()
         return [item for root in self.roots() for item in self._walk(root)
-                if wanted in item.name.lower()]
+                if wanted in item.name.lower() or wanted in item.detail.lower()]
 
     def _walk(self, item: Item) -> list[Item]:
         """``item`` and everything under it, a level at a time: a filter has to see a branch
@@ -324,6 +364,53 @@ class Explorer:
         queue.append((f"{inside}/", self._held(key, directory, name), depth + 1))
         return False
 
+    def tree_key(self, file_key: str, name: Any) -> str:
+        """The key of the tree a tree's name names in one open file: the tree at that path
+        inside the file when there is one there, and otherwise the one tree anywhere in it that
+        is called that.
+
+        ``--tree DecayTree`` is how a reader who was told a tree's name asks for it, and an
+        analysis file keeps that tree in a folder: a name that one tree has is enough, wherever
+        the folder is. Two trees of one name are two trees, so those are refused with both paths
+        rather than one of them guessed at - a session that starts on the wrong tree starts
+        wrong all the way down.
+        """
+        wanted = str(name).strip()
+        file_key = str(file_key).partition(":")[0]
+        at_path = self._path_to_tree(file_key, wanted)
+        if at_path is not None:
+            return at_path
+        search = self.trees(file_key)
+        found = [key for key, path in zip(search.keys(), search.paths(), strict=True)
+                 if path.rsplit("/", 1)[-1] == wanted]
+        return self._one_named(file_key, wanted, found, search.paths())
+
+    def _path_to_tree(self, file_key: str, wanted: str) -> str | None:
+        """The key of the tree at exactly that path in the file, ``None`` when nothing is."""
+        if not wanted:
+            return None
+        try:
+            found = self._lookup(f"{file_key}:{wanted}")
+        except UnsupportedFeatureError:
+            return None
+        return found.key if found.kind == "tree" else None
+
+    def _one_named(self, file_key: str, wanted: str, found: list[str],
+                   paths: list[str]) -> str:  # fmt: skip
+        """The one key a bare name found, or the sentence saying which trees have that name."""
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise UnsupportedFeatureError(
+                f"{wanted!r} names {sized(len(found), 'tree', 'trees')} in {file_key!r}: "
+                f"{', '.join(paths)} · give the path of the one you meant, as in --tree "
+                f"{paths[0]}"
+            )
+        raise UnsupportedFeatureError(
+            f"{file_key!r} holds no tree called {wanted!r} · it holds "
+            f"{', '.join(paths) or 'no tree at all'}"
+        )
+
     # -- the things an item names ----------------------------------------------------------
 
     def tree(self, key: str) -> Any:
@@ -358,9 +445,79 @@ class Explorer:
             key=found.key,
             detail=self._detail(found),
             expandable=self._expandable(found),
-            plottable=found.kind in ("histogram", "graph")
-            or (found.kind == "branch" and not self._member_names(found)),
+            plottable=self._drawable(found),
         )
+
+    def _drawable(self, found: _Found) -> bool:
+        """Whether a click on the item draws it: a histogram or a graph as the file stores it,
+        and a branch that holds numbers - one an entry, or a collection of them - under the name
+        ``TTree::Draw`` takes for it.
+
+        A split object holds no number of its own, because ROOT leaves the object itself empty
+        and its members are the branches under it, so a click on one opens it instead; a branch
+        of a class the file wrote whole is not a column at all, and :meth:`cannot_draw` is where
+        a click on one is answered.
+        """
+        if found.kind in ("histogram", "graph"):
+            return True
+        if found.kind != "branch" or self._member_names(found):
+            return False
+        if found.name in getattr(found.holder, "unreadable", {}):
+            return False  # a column this reader does not decode is no column to draw either
+        return self._type(found).startswith(_NUMBERS)
+
+    def cannot_draw(self, key: str) -> str:
+        """Why a click on the branch ``key`` draws nothing: a sentence naming the branch, the
+        class the file wrote it with, and what there is to do instead.
+
+        A refusal is what a reader gets for pointing at something real, so it cannot be the
+        expression parser's complaint about a character - an object branch's name is not an
+        expression, and the reason is in the file: whether ROOT split that object into branches,
+        whether it streamed the whole object, and whether this reader follows the class at all.
+        """
+        found = self._lookup(key)
+        if found.kind != "branch":
+            raise UnsupportedFeatureError(
+                f"{found.name!r} is a {found.classname} and not a branch, so there is no column "
+                "to draw; click a row of a tree instead"
+            )
+        members = self._member_names(found)
+        if members:
+            return (f"{found.name!r} is a split object of "
+                    f"{sized(len(members), 'branch', 'branches')} and holds no number of its "
+                    "own · open it in the Branches column and draw one of the branches it "
+                    "holds")
+        return self._not_a_column(found)
+
+    def _not_a_column(self, found: _Found) -> str:
+        """The sentence for a leaf that is not a number: a whole object, a value this reader
+        refuses, or a word.
+
+        A member of a split object carries its object's class name on its record, and it is the
+        record's ``whole`` that says a branch holds the object itself: a member is a column of
+        whatever it holds, and only the object is the thing no column of numbers describes.
+        """
+        branch = found.holder.branches[found.name]
+        reason = getattr(found.holder, "unreadable", {}).get(found.name, "")
+        if branch.record.whole and branch.record.classname:
+            return self._whole_object(found.name, branch.record.classname)
+        kind = self._type(found)
+        if reason:
+            return (f"the branch {found.name!r} holds {kind} and this reader cannot decode it: "
+                    f"{reason} · draw a branch of this tree that holds a number an entry")
+        return (f"the branch {found.name!r} holds {kind}, not a number an entry, so there is "
+                "nothing in it to put in a histogram · draw a branch that holds numbers")
+
+    def _whole_object(self, name: str, classname: str) -> str:
+        """The sentence for a branch holding one object per entry, which ROOT takes one of two
+        ways: split into a branch per member, whose members are then drawable here, or streamed
+        whole, which is a column of objects and never a column of numbers."""
+        whose = ("LHCb's own software" if classname.startswith(_EXPERIMENT)
+                 else f"a program with the {classname} dictionary")  # fmt: skip
+        return (f"the branch {name!r} holds an object of class {classname}, which this file "
+                "writes whole instead of splitting it into branches, so it is not a column of "
+                f"numbers and there is nothing in it to draw · read it with {whose}, or draw a "
+                "branch of this tree that holds a number an entry")
 
     def _expandable(self, found: _Found) -> bool:
         """Whether a click on the item opens something: a level's worth of children, so a
@@ -398,9 +555,14 @@ class Explorer:
         members = self._member_names(found)
         if members:
             return f"split object · {sized(len(members), 'branch', 'branches')}"
+        kind = self._type(found)
+        return f"{kind} · variable" if found.holder.branches[found.name].is_jagged else kind
+
+    def _type(self, found: _Found) -> str:
+        """What a branch holds in the reader's words: its own type, or - when the file says
+        nothing better of it - the class of the leaf that carries it."""
         branch = found.holder.branches[found.name]
-        kind = branch.typename or f"? ({branch.leaf.classname})"
-        return f"{kind} · variable" if branch.is_jagged else kind
+        return branch.typename or f"? ({branch.leaf.classname})"
 
     def _held(self, key: str, holder: Any, name: str) -> Any:
         """The object an item names, read once: a tree read for its entry count is the tree the

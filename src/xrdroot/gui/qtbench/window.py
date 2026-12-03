@@ -480,7 +480,7 @@ class BenchWindow:
         self.status_label.setText(self.workbench.status())
         check = self.workbench.check()
         self.pass_bar.setValue(round(max(min(check.fraction, 1.0), 0.0) * 1000))
-        self.pass_bar.setVisible(True)
+        self.pass_bar.setVisible(check.ok)
 
     def _refresh_history(self) -> None:
         """Whether undo and redo are worth pressing: the header's buttons and the menu's two
@@ -555,9 +555,9 @@ class BenchWindow:
         self._refresh_status()
 
     def _chosen(self, item: Any, tree: str | None) -> None:
-        """The tree the command line named, if it named one."""
+        """The tree the command line named, if it named one: a name counts as well as a path."""
         if tree:
-            self.workbench.activate(f"{item.key}:{tree}")
+            self.workbench.choose_tree(item.key, tree)
 
     def _one_path(self, path: str) -> None:
         """A recent file was clicked in the welcome page."""

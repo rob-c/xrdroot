@@ -737,7 +737,24 @@ def test_a_tree_named_on_the_command_line_is_the_one_made_current(
     window = support.opened(support.settings_at(tmp_path), [demo], tree="events")
     assert window.workbench.current == "demo.root:events"
     other = support.opened(support.settings_at(tmp_path / "two"), [demo], tree="nosuch")
-    assert "holds no key called" in other.workbench.messages[-1]
+    assert "holds no tree called 'nosuch'" in other.workbench.messages[-1]
+
+
+def test_a_tree_named_by_its_bare_name_is_found_wherever_in_the_file_it_sits(
+    tmp_path: Path,
+) -> None:
+    """``--tree DecayTree`` on a file that keeps it at ``Btree/DecayTree``: the name the reader
+    was told is enough, and two trees of one name are refused instead of guessed between."""
+    path = tmp_path / "folded.root"
+    with create(str(path)) as held:
+        held["Btree/DecayTree"] = {"m": np.linspace(0.0, 5.0, 10)}
+        held["Lumi/lumi"] = {"m": np.linspace(0.0, 5.0, 3)}
+    window = support.opened(support.settings_at(tmp_path), [path], tree="DecayTree")
+    assert window.workbench.current == "folded.root:Btree/DecayTree"
+    assert window.workbench.viewer.session.tree == "Btree/DecayTree"  # the macro's own spelling
+    assert window.branches.is_open("folded.root:Btree")  # and the way to it is open in the column
+    assert "m" in [one.name for one in window.workbench.explorer.children(
+        "folded.root:Btree/DecayTree")]
 
 
 def test_close_file_lets_everything_about_it_go(window: Any) -> None:

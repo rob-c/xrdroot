@@ -453,9 +453,10 @@ def test_the_keyboard_walks_the_folders_too(tmp_path: Path) -> None:
         assert column.is_open("folders.root:other/deeper")
         _pressed(column, Qt.Key.Key_Left)  # the graph is in the deepest folder
         assert not column.is_open("folders.root:other/deeper")
-        column.list.setCurrentRow(_row_index(column, "other"))
+        column.list.setCurrentRow(_row_index(column, "h"))  # a key of the folder still open
         _pressed(column, Qt.Key.Key_Left)
-        assert not column.is_open("folders.root:other")
+        assert not column.is_open("folders.root:other")  # Left shuts the folder the row is in
+        column.list.setCurrentRow(_row_index(column, "folders.root"))
         assert _pressed(column, Qt.Key.Key_Left) is None  # a top-level file has nothing above it
     finally:
         column.close()
@@ -548,6 +549,22 @@ def test_the_filter_finds_something_in_a_folder_and_says_where_it_is(tmp_path: P
         support.shut(bench)
 
 
+def test_the_filter_finds_a_column_by_its_type_as_well_as_by_its_name(tmp_path: Path) -> None:
+    """A reader who wants a number to plot types the type: ``float64`` narrows a tree of hundreds
+    of branches to the doubles in it, and a name still reaches into a folder."""
+    bench, column = _folded(tmp_path)
+    try:
+        column.filter.setText("float64")
+        support.pump()
+        assert [one.name for one in _rows(column)] == ["m", "pt"]
+        column.filter.setText("graph")
+        support.pump()
+        assert _labels(column) == ["other/deeper/g"]
+    finally:
+        column.close()
+        support.shut(bench)
+
+
 def test_a_folder_of_more_than_two_hundred_keys_lists_two_hundred_and_says_how_many_more(
     tmp_path: Path,
 ) -> None:
@@ -579,6 +596,102 @@ def test_a_folder_of_more_than_two_hundred_keys_lists_two_hundred_and_says_how_m
         made.close()
         support.shut(bench)
 
+
+
+# -- a branch of sub-branches, which opens like a folder ---------------------------------------
+
+
+#: The committed file written by real ROOT whose tree holds a split object two levels deep: an
+#: object whose members are the branches under it, which xrdroot's own writer cannot make.
+SPLIT = Path(__file__).parent / "data" / "small-evnt-tree-fullsplit.root"
+
+
+def _split() -> tuple[Workbench, Any]:
+    """A workbench over that file and the column over it: one row, the object, and its members
+    under it - ROOT's own shape for a tree with an object in it."""
+    bench = Workbench()
+    bench.open(SPLIT)
+    made = Branches(bench)
+    made.resize(BRANCHES_WIDTH, 600)
+    made.show()
+    made.refresh()
+    support.pump()
+    return bench, made
+
+
+def test_a_branch_of_sub_branches_is_a_row_with_a_mark_and_opens_like_a_folder() -> None:
+    bench, column = _split()
+    try:
+        assert [one.name for one in _rows(column)] == ["small-evnt-tree-fullsplit.root",
+                                                       "tree", "evt"]  # fmt: skip
+        assert _labels(column)[-1] == "\u25b8 evt"  # shut, and saying so
+        column._picked(_item(column, "evt"))
+        support.pump()
+        assert "\u25be evt" in _labels(column)
+        assert [one.name for one in _rows(column)][3:5] == ["Beg", "I16"]
+        assert _depths(column)[3:5] == [1, 1]  # its members are one indent in
+        assert column.is_open("small-evnt-tree-fullsplit.root:tree/evt")
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_left_on_a_member_shuts_the_object_it_came_out_of() -> None:
+    """A split object's members are branches of their own, named as the tree names them and not
+    by the object's path, so Left on one has to find the row it came out of by asking what is
+    open rather than by reading a path."""
+    bench, column = _split()
+    try:
+        column._picked(_item(column, "evt"))
+        support.pump()
+        column.list.setCurrentRow(_row_index(column, "I32"))
+        _pressed(column, Qt.Key.Key_Left)
+        assert not column.is_open("small-evnt-tree-fullsplit.root:tree/evt")
+        assert [one.name for one in _rows(column)] == ["small-evnt-tree-fullsplit.root",
+                                                       "tree", "evt"]  # fmt: skip
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_split_object_opens_to_any_depth_and_a_number_under_it_is_drawn() -> None:
+    """Two objects deep: the object opens, the object inside it opens, and a number under both
+    is drawn by a click - by the name ``TTree::Draw`` takes for it, as a top-level branch is."""
+    bench, column = _split()
+    try:
+        column.on_pick.append(lambda item, shift: bench.show(item.name))
+        column._picked(_item(column, "evt"))
+        support.pump()
+        column._picked(_item(column, "P3"))
+        support.pump()
+        assert "\u25be P3" in _labels(column)
+        under = _row_index(column, "P3.Px")
+        assert [one.name for one in _rows(column)][under:under + 3] == ["P3.Px", "P3.Py", "P3.Pz"]
+        assert _depths(column)[under:under + 3] == [2, 2, 2]  # two objects in, two indents in
+        column._picked(_rows(column)[under + 1])
+        assert bench.plot_data.x_label == "P3.Py" and bench.plot_data.bars
+        assert bench.plot_data.entries == 100
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_branch_that_holds_no_number_is_answered_by_the_workbench() -> None:
+    """A click on a branch nothing can be drawn from is a sentence about the branch - never the
+    expression parser's complaint about a character, which is what a name handed to
+    ``TTree::Draw`` would earn it."""
+    bench, column = _split()
+    try:
+        column._picked(_item(column, "evt"))
+        support.pump()
+        column._picked(_item(column, "Beg"))  # a member holding a word
+        said = bench.messages[-1]
+        assert "'Beg'" in said and "holds str" in said and "character" not in said
+        assert "character" not in bench.plot_data.message  # and nothing was refused on the pad
+        assert bench.expression == ""  # nothing was drawn
+    finally:
+        column.close()
+        support.shut(bench)
 
 
 # -- the drag a branch makes -----------------------------------------------------------------
