@@ -19,6 +19,7 @@ from typing import Any
 from .cutflow import _identifier
 from .errors import UnsupportedFeatureError
 from .viewsession import (
+    MarkedShape,
     PeakStep,
     PlotStep,
     SaveStep,
@@ -54,6 +55,9 @@ RESERVED = frozenset(
 
 #: A region of one axis, ``(low, high)`` - the shape ``viewsession`` records one in.
 Region = tuple[float, float]
+
+#: The kind of shape that is a graphical cut and not a formula: ROOT's own ``TCutG``, by name.
+_POLYGON = "polygon"
 
 
 # -- the pieces of C++ text every emitter shares -------------------------------------------
@@ -183,6 +187,63 @@ def _header(entry: str, session: Session, output: str) -> list[str]:
         "    TTree *t = (TTree *)input.Get(tree);",
         f'    if (!t) {{ Error("{_TAG}", "no tree %s in %s", tree, file); return; }}',
         '    TFile *out = new TFile(output, "recreate");  // open before anything is booked',
+    ]
+
+
+def _cut_identifier(name: Any) -> str:
+    """A shape's label as the name its cut writes and its ``TCutG`` is declared by.
+
+    The rule is the window's own, in ``gui/bench/_shapes.identifier``: a name written by a person
+    may hold a space or a dash and neither a selection nor a C++ declaration takes one, so
+    everything that is not a letter, a digit or an underscore becomes an underscore. Two copies of
+    two lines, because the macro is written by a component the window is built on and cannot ask
+    it; the tests hold the two to each other, and a name is not a place to be clever.
+    """
+    flat = "".join(
+        one if one.isascii() and (one.isalnum() or one == "_") else "_" for one in str(name).strip()
+    )
+    return flat if flat and not flat[0].isdigit() else f"cutg{flat}"
+
+
+def _polygons(session: Session) -> list[str]:
+    """The graphical cuts of the session, built point by point before any selection names one.
+
+    A polygon is ROOT's own ``TCutG``: a name a selection may write, which ROOT keeps among
+    ``gROOT``'s specials and reads the polygon out of. Every one the session marked is declared
+    here, before the cut flow and before the steps, because either may name it and a name that
+    arrives after its selection is a macro that does not compile.
+    """
+    lines: list[str] = []
+    for made in session.shapes.values():
+        for one in made:
+            if one.kind == _POLYGON:
+                lines += _polygon(one)
+    return lines
+
+
+def _polygon(one: MarkedShape) -> list[str]:
+    """One polygon as C++: declared, its two variables named, then a point at a time.
+
+    ROOT reads a graphical cut by the two variables the picture is drawn over, so they are named
+    before the corners: without them ``TTreeFormula`` reports "Found a TCutG without leaf
+    information" and the selection does not compile. The first corner is written again at the end,
+    which is how ROOT's own tutorials write a polygon a reader clicked closed; the crossing count
+    is the same either way, and this is the spelling a reader will meet in ROOT's examples.
+    """
+    name = _cut_identifier(one.name)
+    corners = list(zip(one.x, one.y, strict=True))
+    lines = [
+        f"    // {one.name}: the polygon marked on {one.x_expression} and {one.y_expression}.",
+        f"    TCutG *{name} = new TCutG({_literal(name)}, {len(corners) + 1});",
+        f"    {name}->SetVarX({_literal(one.x_expression)});",
+        f"    {name}->SetVarY({_literal(one.y_expression)});",
+    ]
+    return [
+        *lines,
+        *(
+            f"    {name}->SetPoint({at}, {_number(x)}, {_number(y)});"
+            for at, (x, y) in enumerate([*corners, corners[0]])
+        ),
     ]
 
 
@@ -926,6 +987,7 @@ def macro_text(session: Session, stem: str, output: str = "") -> str:
             *_splines(session),
             *_rejecting(session),
             *_header(entry, session, output or f"{stem}_out.root"),
+            *_polygons(session),
             *_cut_flow(_enabled(session)),
             *_pass(_enabled(session)),
             *_steps(session),

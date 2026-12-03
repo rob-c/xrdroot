@@ -8,9 +8,11 @@ without a workbench, so a failure says which rule went and not which gesture.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from xrdroot.gui.bench import _regions
+from xrdroot.gui.bench._columns import Kept, in_ranges
 from xrdroot.viewsession import MarkedRegion
 
 
@@ -157,20 +159,30 @@ def test_the_regions_a_fit_is_made_to_are_their_two_ends() -> None:
     assert _regions.fitted(()) == ()
 
 
-def test_the_count_inside_the_regions_is_summed_off_the_bars() -> None:
-    """A bin counts when its centre is inside a region, so a bar's entries are never split.
+def test_the_entries_a_region_holds_are_the_ones_its_cut_passes_and_not_a_sum_of_bars() -> None:
+    """The count is exact: an edge inside a bin does not round the bin in or out.
 
-    The bars are the values already read to draw the picture, and the number the region line
-    shows has to be the number those bars hold: a count made by asking the tree again would be
-    a second pass over the file for every movement of a dragged edge.
+    The note's promise beside the region line is that the number it shows is the number the cut
+    passes - the one the footer says after *Keep only these*, and the one ``GetEntries`` prints in
+    ROOT - and never a sum of the bars the picture happens to draw. The column below is drawn on a
+    grid of one unit with an entry either side of each edge of the region, so the bars would say
+    six and the cut passes two; the count that is exact is the one taken from the column, and it
+    costs a sort and two binary searches rather than a pass over the file.
     """
-    edges = [0.0, 1.0, 2.0, 3.0, 4.0]
-    values = [10.0, 20.0, 30.0, 40.0]
-    # The centres are 0.5, 1.5, 2.5 and 3.5: the first is on the region's low edge and counts,
-    # the last is on its high edge and does not, which is the half-open range every cut writes.
-    assert _regions.inside((MarkedRegion("band 1", 0.5, 2.5),), edges, values) == 30
-    assert _regions.inside((MarkedRegion("band 1", 0.5, 3.5),), edges, values) == 60
-    assert _regions.inside((MarkedRegion("band 1", 3.5, 4.0),), edges, values) == 40
-    assert _regions.inside(_bands(), edges, values) == 0
-    assert _regions.inside((), edges, values) == 0
-    assert _regions.inside(_bands(), [], []) == 0
+    column = np.array([0.4, 1.2, 1.4, 1.6, 1.8, 2.6])
+    kept = Kept(("m",), {"m": column})
+    assert in_ranges(kept.sorted("m"), [(1.3, 1.7)]) == 2
+    assert in_ranges(kept.sorted("m"), [(0.3, 0.5), (2.5, 2.7)]) == 2
+    assert in_ranges(kept.sorted("m"), [(0.5, 2.5)]) == 4
+    assert in_ranges(kept.sorted("m"), []) == 0 and in_ranges(np.array([]), [(0.0, 1.0)]) == 0
+    edges, bars = np.array([0.0, 1.0, 2.0, 3.0]), np.array([1.0, 4.0, 1.0])
+    assert _bar_sum((MarkedRegion("band 1", 1.3, 1.7),), edges, bars) == 4  # bins, not entries
+
+
+def _bar_sum(regions: tuple[MarkedRegion, ...], edges: np.ndarray, bars: np.ndarray) -> float:
+    """What the bars say a region holds: a bin counts whole when its centre is inside it."""
+    centres = (edges[:-1] + edges[1:]) / 2
+    taken = np.zeros(bars.shape, dtype=bool)
+    for one in regions:
+        taken |= (centres >= one.low) & (centres < one.high)
+    return float(bars[taken].sum())

@@ -23,10 +23,11 @@ from ...errors import ROOTError, UnsupportedFeatureError
 from ...formula.functions import TMATH
 from ...treeview import TTreeViewer
 from ...viewmacro import macro_text
-from ...viewsession import MarkedRegion, PeakStep, Session, SplineStep, join
+from ...viewsession import MarkedRegion, MarkedShape, PeakStep, Session, SplineStep, join
 from ..studies import MAX_PANELS
 from ..workbench import numeric
-from . import _fits, _regions, _splines, functions
+from . import _fits, _regions, _shapes, _splines, functions
+from ._columns import Columns, Kept
 from ._demo import write_demo
 from ._expressions import axes_of, spelling
 from ._format import (
@@ -65,7 +66,7 @@ from ._values import (
 from .charts import SAMPLE, bins_of, charts_for, default_chart
 from .explorer import Explorer, Item
 from .models import BACKGROUNDS, MODELS
-from .plotdata import Band, ChartKind, Curve, PlotData, Points, Pulls
+from .plotdata import Band, Bars, ChartKind, Curve, PlotData, Points, Pulls, Shape
 
 #: What a listener is told changed. A face redraws the panel of that name: the Files tree,
 #: the plot, the cut list, the study panel, the rows, the macro text, the steps, the messages,
@@ -227,6 +228,28 @@ def _number(box: Any) -> float | None:
 def _pair(low: Any, high: Any) -> tuple[float, float]:
     """The two ends a drag covered, low first: a drag right to left covers the same range."""
     return (float(low), float(high)) if float(low) <= float(high) else (float(high), float(low))
+
+
+def _no_region(name: Any, taken: Sequence[str]) -> str:
+    """What a rename or a removal says of a name no band and no shape is called.
+
+    A region is a band of one axis or a shape of two, and the list a reader reads names them all;
+    so the refusal names the ones that are there rather than the ones of one kind of them.
+    """
+    return (
+        f"no region or shape called {name!r} is marked; the ones marked are "
+        f"{', '.join(repr(one) for one in taken) or 'none yet'}"
+    )
+
+
+def _alike(one: MarkedShape, corners: tuple[tuple[float, float], tuple[float, float]]) -> bool:
+    """Whether a shape is this rectangle: the same kind, the same edges, the same two columns.
+
+    One drag is one rectangle, whichever way round a face reports it: the pad sends the box its
+    bar acts on and the shapes it drew, and a rectangle already marked at the box's own edges is
+    that rectangle and not a second one laid over it.
+    """
+    return one.kind == _shapes.RECTANGLE and one.x == corners[0] and one.y == corners[1]
 
 
 def _covered(regions: tuple[MarkedRegion, ...] | None, low: float,
@@ -444,7 +467,7 @@ class _Snapshot:
     high: float | None = None
     log_y: bool = False
     selection: tuple[float, float] | None = None
-    box: Box | None = None
+    boxed: str = ""
     across_up: tuple[float, float] | None = None
 
 
@@ -466,8 +489,11 @@ class Workbench:
     _high: float | None = None
     _log_y: bool = False
     _selection: tuple[float, float] | None = None
-    #: A rectangle dragged on a picture of two expressions, until a button spends it.
-    _box: Box | None = None
+    #: The name of the rectangle a drag is selecting on a picture of two expressions, until a
+    #: button spends it. The rectangle itself is a region like any other and is kept with the
+    #: session; this is only which of them the plot's own bar is acting on, so that *Keep only
+    #: this*, *Zoom* and *Clear* can spend it and undo can put it back.
+    _boxed: str = ""
     #: The vertical ends a zoom or a box gave, when they are not the draw's own: one axis's
     #: binning boxes cannot say how far up the second axis of a picture of two runs.
     _across_up: tuple[float, float] | None = None
@@ -487,6 +513,14 @@ class Workbench:
     #: that expression and vanish when another one is drawn.
     _study: StudyResult | None = None
     _overlaid: str = ""
+    #: The picture's expressions as the last read left them, by (expressions, live cut): a region's
+    #: count and a shape's, the amber overlay and the margins are all answered from here, so that
+    #: nothing that follows the mouse is a pass over the file.
+    _held: Columns = field(default_factory=Columns)
+    #: How the entries inside a region are scaled when they are drawn over another expression:
+    #: ``entries`` as they are, ``area`` to the area of everything shown so that two can be read
+    #: against each other. A way of looking, and not part of what a session did.
+    _overlay_scale: str = "entries"
     #: The model and the range of the fit that is kept, so that a cut typed beside it fits it
     #: again: a fit is a fit to what is shown, and what is shown is what the cuts leave.
     _last_fit: tuple[str, tuple[float, float], Any] | None = None
@@ -676,6 +710,7 @@ class Workbench:
         picture of one against the other - binned, sampled, or averaged - and three are a cloud
         in space. The option was checked against the number of expressions before it arrived.
         """
+        self._settled()  # a picture may be drawn under a cut that names a polygon
         if len(self.axes) == 1:
             return self._bars_picture(chart)
         if chart == "PROF":
@@ -686,7 +721,8 @@ class Workbench:
 
     def _bars_picture(self, chart: ChartKind) -> PlotData:
         """A distribution: the bars, the same before the selection behind them, and whatever
-        the last study drew over them."""
+        the last study drew over them - and, over both, the entries inside the regions a reader
+        marked on another expression, in amber, which is what a side band looks like from here."""
         drawn = self._draw(self._expression)
         bars = self._bars_of(drawn)
         self._paint = (self._paint_state(), bars)
@@ -694,7 +730,7 @@ class Workbench:
         return PlotData(
             title=self._expression,
             x_label=self._expression,
-            bars=bars,
+            bars=bars + self._amber(bars[-1]),
             curves=over.curves,
             bands=self._selection_band() + self._region_bands() + over.bands,
             log_y=self._log_y,
@@ -708,20 +744,28 @@ class Workbench:
 
     def _cells_picture(self, chart: ChartKind, scale: float) -> PlotData:
         """Two expressions binned: the cells of a heat map, of boxes, contours, a lego or a
-        surface, over the ends each axis is drawn between."""
+        surface, over the ends each axis is drawn between.
+
+        A flat one of them takes regions like a distribution does, and its margins are the two
+        projections those regions are read against: the whole above and the part inside filled.
+        """
         across, up = self.axes[0], self.axes[1]
         drawn = self._draw(self._expression, bins=self._booked(bins_of(chart) * scale))
+        cells = cells_of(drawn)
         return PlotData(
             title=self._expression,
             x_label=across,
             y_label=up,
             z_label="entries",
-            cells=cells_of(drawn),
+            cells=cells,
             log_y=self._log_y,
             entries=int(drawn.selected),
             stats=self._stats(),
             cut=self._live_cut(),
             chart=chart,
+            bands=self._region_bands(),
+            shapes=self._painted_shapes(),
+            margins=self._measured((cells.x_edges, cells.y_edges)),
         )
 
     def _profile_picture(self, chart: ChartKind, scale: float) -> PlotData:
@@ -741,6 +785,8 @@ class Workbench:
             stats=self._stats(),
             cut=self._live_cut(),
             chart=chart,
+            bands=self._region_bands(),
+            shapes=self._painted_shapes(),
         )
 
     def _points_picture(self, chart: ChartKind, scale: float) -> PlotData:
@@ -771,6 +817,9 @@ class Workbench:
             stats=stats_rows(names, held),
             cut=self._live_cut(),
             chart=chart,
+            bands=self._region_bands(),
+            shapes=self._painted_shapes(),
+            margins=self._measured(self._even(max(round(bins_of(chart) * scale), 2))),
         )
 
     def _stats(self) -> tuple[tuple[str, str], ...]:
@@ -801,8 +850,67 @@ class Workbench:
         return _Over(shown.curves, shown.bands, shown.notes, shown.pulls)
 
     def _region_bands(self) -> tuple[Band, ...]:
-        """The regions marked on this expression, as the bands a face shades and labels."""
-        return tuple(Band(one.low, one.high, "region", one.name) for one in self.regions)
+        """The regions marked on this picture's expressions, as the bands a face shades.
+
+        A picture of two expressions has one band per region of either axis, each carrying the
+        axis its expression is drawn on: a region of the expression across is a stripe up the
+        picture and one of the expression up the page is a stripe across it.
+        """
+        return _shapes.drawn(self.axes, self.viewer.session.regions)
+
+    def _painted_shapes(self) -> tuple[Shape, ...]:
+        """The shapes marked on this picture, as the pad is handed them: kind, corners, label."""
+        return tuple(_shapes.shape_of(one) for one in self.shapes)
+
+    def _amber(self, drawn: Bars) -> tuple[Bars, ...]:
+        """The entries inside the regions of another expression, binned as this picture is.
+
+        This is the side-band study of any other branch without a study: mark two bands on the
+        mass, click the lifetime, and the background's own shape is on the pad over everyone's.
+        The values are read once, together with the regions' own columns, so the overlay costs one
+        pass of the file and not two - and nothing at all once they are kept. The regions are the
+        ones this picture answers for, so a rectangle marked on another pair of expressions is in
+        the amber of the lifetime exactly as a band of the mass is.
+        """
+        pairs, shapes = self._elsewhere(), self._carried()
+        if not pairs and not shapes:
+            return ()
+        held = self._read(_shapes.needed((self._expression,), pairs, shapes), shapes)
+        amber = _shapes.overlaid(held, self._expression, pairs, shapes, drawn.edges,
+                                 self._overlay_scale)  # fmt: skip
+        return () if amber is None else (amber,)
+
+    def _elsewhere(self) -> tuple[tuple[str, MarkedRegion], ...]:
+        """The regions marked on an expression that none of this picture's axes is: in amber."""
+        axes = self.axes[:2]
+        return tuple((one, marked) for one, marked in self._live_pairs() if one not in axes)
+
+    def _measured(self, edges: Sequence[Any]) -> tuple[tuple[Bars, ...], tuple[Bars, ...]] | None:
+        """The projections of a flat picture's margins, or none when there is nothing to project.
+
+        The binning is the picture's own - a bin of a strip is a column of the heat map - so that
+        a shape dragged over the picture moves the filled part of the projection and not the grid
+        it is counted on. Both parts are cut from the arrays the picture has read, and over the
+        same regions the region line counts, so that a strip and the number beside it agree.
+        """
+        pairs, shapes = self._probes()
+        if not pairs and not shapes:
+            return None
+        held = self._read(_shapes.needed(self.axes, pairs, shapes), shapes)
+        ends = [(float(np.min(one)), float(np.max(one))) for one in edges]
+        return _shapes.margins(held, self.axes, pairs, shapes, ends,
+                               [len(one) - 1 for one in edges])  # fmt: skip
+
+    def _even(self, count: int) -> tuple[np.ndarray[Any, Any], ...]:
+        """Evenly spaced bin edges across each axis, for a picture that bins nothing of its own.
+
+        A scatter draws the entries themselves, so it has no binning to project onto; the margins
+        of one are counted on the ranges its frame is drawn between, at the count of bins its
+        chart asks for, which is the grid a heat map of the same entries would have had.
+        """
+        return tuple(
+            np.linspace(float(low), float(high), int(count) + 1) for low, high in self._ranges()[:2]
+        )
 
     def _selection_band(self) -> tuple[Band, ...]:
         """The drag, shaded: the gesture every button in the plot's own bar acts on."""
@@ -1016,7 +1124,7 @@ class Workbench:
         previous = len(self.axes)
         self._expression, self._bins, self._low, self._high = text, booked, bottom, top
         self._shown, self._study, self._overlaid = None, None, ""
-        self._box, self._across_up = None, None
+        self._boxed, self._across_up = "", None
         if previous and previous != len(self.axes):
             # a chart chosen for a picture of two expressions says nothing about one of three,
             # and nothing drawn yet is no chart to carry over from
@@ -1079,12 +1187,17 @@ class Workbench:
     def box_selection(self) -> Box | None:
         """The rectangle dragged on a picture of two expressions, ``None`` with none.
 
-        A face draws it the way it draws a range's band: there is nowhere in
-        :class:`~.plotdata.PlotData` for it yet, because a rectangle is two ranges and the plot
-        carries one axis's bands. A face asked to paint the selection reads this beside the
-        picture it is painting, which is also what a thumbnail does.
+        A drag is one thing and not two: it marks a rectangle region, and the rectangle is also
+        what the plot's own bar acts on until one of its three buttons spends it. So the box is
+        read off the shape the drag marked - see :meth:`select_box` - rather than kept beside it,
+        and the selection a face paints and the region the region line counts cannot come apart.
+        A shape removed by name takes its selection with it, which is why this is a reading of
+        what is marked and not a state of its own.
         """
-        return self._box
+        held = next((one for one in self.shapes if one.name == self._boxed), None)
+        if held is None:
+            return None
+        return Box(held.x[0], held.x[1], held.y[0], held.y[1])
 
     def select(self, low: float, high: float) -> None:
         """A drag across the plot: the range is shaded, and the actions that use it light up."""
@@ -1097,17 +1210,23 @@ class Workbench:
             )
             return
         before = self._snapshot()
-        self._selection, self._box = ends, None
+        self._selection = ends
+        self._unbox()  # one selection at a time: a range and a rectangle are one gesture
         self._remember(before)
         self._notify("plot", "history")
 
     def select_box(self, x_low: float, x_high: float, y_low: float, y_high: float) -> None:
-        """A drag across a picture of two expressions: a rectangle, and the two conditions it
-        stands for.
+        """A drag across a picture of two expressions: a rectangle region, and its conditions.
+
+        A rectangle is a region of two axes like a band is of one, and the note's gesture table
+        has the drag mark it: so it is named, shaded, counted into the region line's cut and
+        undone like any other shape. It is also what the plot's own bar acts on - *Keep only
+        this*, *Zoom* and *Clear* - and a second drag moves that one rectangle and keeps its
+        name, because one box at a time is what those three buttons offer.
 
         A range and a rectangle are the same gesture on two kinds of picture, so choosing one
-        puts the other away: a face shades whichever the drag made, and *Cut to this* must
-        write one cut and not both.
+        puts the other away: a face shades whichever the drag made, and *Cut to this* must write
+        one cut and not both.
         """
         try:
             box = Box(*_pair(x_low, x_high), *_pair(y_low, y_high))
@@ -1125,18 +1244,67 @@ class Workbench:
             )
             return
         before = self._snapshot()
-        self._box, self._selection = box, None
+        self._selection, self._boxed = None, self._rectangle(box)
         self._remember(before)
-        self._notify("plot", "history")
+        self._settled()
+        self._refit()
+        self._notify("plot", "study", "history")
+
+    def _rectangle(self, box: Box) -> str:
+        """The rectangle a dragged box is, marked on this picture, and the name it is called.
+
+        The rectangle is a shape and not a state of the workbench's own, so that what a face
+        paints as the selection and what the region line counts is one rectangle: the box's four
+        numbers are its two corners, and its cut is the two half-open conditions the note writes.
+        A second drag over the same picture moves that rectangle rather than marking another - the
+        plot's bar offers one box at a time - and a rectangle already marked at the box's own edges
+        is that rectangle, because a face reports one drag as a box and as a shape and the two are
+        not two regions.
+        """
+        held = self.shapes
+        corners = ((box.x_low, box.x_high), (box.y_low, box.y_high))
+        name = next(
+            (
+                one.name
+                for one in held
+                if one.name == self._boxed or _alike(one, corners)
+            ),
+            "",
+        )
+        if name:
+            moved = _shapes.moved(held, name, *corners)
+            name = self._boxed or name
+        else:
+            made = _shapes.made(held, _shapes.RECTANGLE, corners[0], corners[1],
+                                self.axes[0], self.axes[1], None, self._names())  # fmt: skip
+            moved, name = (*held, made), made.name
+        self.viewer.session.shapes[self._expression] = list(moved)
+        return name
+
+    def _unbox(self) -> None:
+        """Take the rectangle the drag marked off the picture, when one is being selected.
+
+        The three buttons spend a selection: what *Keep only this* keeps is a cut of it, what
+        *Zoom* shows is its range, and *Clear* rubs it out - so the rectangle that was the drag
+        goes with it rather than lying over the picture as a region nobody is selecting any more.
+        It stays where the reader put it when nothing spends it, because it is a region and a
+        region is what an analysis is made of.
+        """
+        name, self._boxed = self._boxed, ""
+        if self.viewer is not None and any(one.name == name for one in self.shapes):
+            self.viewer.session.shapes[self._expression] = list(_shapes.without(self.shapes, name))
+            self._settled()
+            self._refit()
 
     def clear_selection(self) -> None:
         """Escape, or *Clear*: whichever of the two selections is on the plot goes."""
-        if self._selection is None and self._box is None:
+        if self._selection is None and self.box_selection is None:
             return
         before = self._snapshot()
-        self._selection, self._box = None, None
+        self._selection = None
+        self._unbox()
         self._remember(before)
-        self._notify("plot", "history")
+        self._notify("plot", "study", "history")
 
     def zoom(self) -> None:
         """Redraw over the selection only, with the same number of bins; the selection clears."""
@@ -1148,9 +1316,10 @@ class Workbench:
         if reason:
             self._refused(reason)
             return
-        self._selection, self._box = None, None
+        self._selection = None
+        self._unbox()
         self._remember(before)
-        self._notify("plot", "history")
+        self._notify("plot", "study", "history")
 
     def _zoomed(self) -> str:
         """Set the binning the selection zooms to, and say why when there is none to set.
@@ -1159,8 +1328,9 @@ class Workbench:
         rectangle zooms both axes of a binned picture of two expressions, so it also writes
         the ends of the vertical axis.
         """
-        if self._box is not None:
-            return self._zoomed_box(self._box)
+        box = self.box_selection
+        if box is not None:
+            return self._zoomed_box(box)
         if self._selection is None:
             return NO_SELECTION
         return self._zoomed_range(self._selection)
@@ -1266,14 +1436,16 @@ class Workbench:
         if chosen is None:
             return None
         before = self._snapshot()
-        self._selection, self._box = None, None  # the drag has become a cut
+        self._selection = None
+        self._unbox()  # the drag has become a cut, and the rectangle it was goes with it
         return self._added(self.viewer, chosen, kept, before)
 
     def _selection_cut(self, name: Any) -> tuple[str | None, str]:
         """The name and the cut a selection stands for, saying why when nothing is selected."""
-        if self._box is not None:
+        box = self.box_selection
+        if box is not None:
             across, up = self.axes[0], self.axes[1]
-            both = f"{cut_text(across, *self._box.across)} && {cut_text(up, *self._box.up)}"
+            both = f"{cut_text(across, *box.across)} && {cut_text(up, *box.up)}"
             return str(name or "").strip() or f"{across} and {up} box", both
         if self._selection is None:
             self._say(NO_SELECTION)
@@ -1419,12 +1591,112 @@ class Workbench:
 
         A region belongs to its expression and not to the picture it was dragged on, so two side
         bands marked on ``mass`` are still there when another column is drawn and ``mass`` comes
-        back: the study is of the column, and the column has not changed.
+        back: the study is of the column, and the column has not changed. A picture of two
+        expressions has two axes, and the regions of both are its own - marked on ``mass`` they
+        are bands shaded across it, on ``time`` they are stripes over it - which is what makes a
+        region follow from picture to picture wherever its column is drawn.
         """
         viewer = self.viewer
         if viewer is None or not self._expression:
             return ()
-        return tuple(viewer.session.regions.get(self._expression, ()))
+        return _shapes.bands_of(self.axes, viewer.session.regions)
+
+    @property
+    def shapes(self) -> tuple[MarkedShape, ...]:
+        """The shapes marked on this picture of two expressions, in the order they were made.
+
+        A shape is kept with the pair of expressions the picture was drawn from, because a
+        rectangle is not two halves of two other shapes: drawn again, the pair brings its regions
+        back with it, and drawn as one of the two alone it brings them back as the entries inside
+        them, over the picture.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return ()
+        return tuple(viewer.session.shapes.get(self._expression, ()))
+
+    def _carried(self) -> tuple[MarkedShape, ...]:
+        """The shapes marked on another picture, whose entries this one draws over itself.
+
+        A region follows from picture to picture: the bands of an expression that is on no axis
+        are drawn over the picture in amber, and a rectangle is the same promise made of two
+        expressions - its entries are the selection, so they are counted, written into the region
+        line and projected, from one read that holds this picture's column and the two the shape
+        was drawn on.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return ()
+        return _shapes.carried(viewer.session.shapes, self._expression)
+
+    def _probes(self) -> tuple[tuple[tuple[str, MarkedRegion], ...], tuple[MarkedShape, ...]]:
+        """The regions this picture answers for: the bands of every marked column, every shape.
+
+        One answer, asked for by the region line's cut and count, by the amber overlay and by the
+        margins, so that the four of them cannot disagree about what is marked: the bands of the
+        two axes and of any other expressed column, then the shapes drawn here and those of any
+        other pair - each with the expression it is a region of, which is what a cut has to name.
+        """
+        return self._live_pairs(), (*self.shapes, *self._carried())
+
+    def add_shape(self, kind: str, x: Any, y: Any,
+                  name: str | None = None) -> MarkedShape | None:  # fmt: skip
+        """Mark a region of two axes: the drag's rectangle, the ellipse inside it, a polygon.
+
+        The shape follows from how the mouse was used and not from a tool chosen first, so this
+        is the one verb every one of them arrives by: ``x`` and ``y`` are the corners the gesture
+        covered, and the kind says which region those corners stand for.
+        """
+        if self.viewer is None:
+            self._refused(NO_FILE)
+            return None
+        axes = self.axes
+        if len(axes) < 2:
+            self._refused(
+                f"{self._expression or 'the plot'} draws one axis and a shape is a region of two "
+                "· drag across the plot to mark a band of its axis, or draw a second expression "
+                "up the y axis"
+            )
+            return None
+        found = self._reshaped(
+            lambda held: (*held, _shapes.made(held, kind, x, y, axes[0], axes[1], name,
+                                              self._names()))
+        )
+        return None if found is None else found[-1]
+
+    def add_band(self, axis: str, low: float, high: float,
+                 name: str | None = None) -> MarkedRegion | None:  # fmt: skip
+        """Mark ``[low, high)`` of one axis of the picture: a drag along that axis's scale.
+
+        It is a region of that column like any other, because that is what it is: a band of the
+        x axis of a heat map is two side bands on ``mass`` seen from a picture that also shows
+        ``time``, and keeping it keeps the cut it writes.
+        """
+        if self.viewer is None:
+            self._refused(NO_FILE)
+            return None
+        if str(axis) not in ("x", "y"):
+            self._refused(
+                f"{axis!r} is not an axis of a picture · mark a band of 'x', across, or of 'y', "
+                "up the page"
+            )
+            return None
+        at = 0 if str(axis) == "x" else 1
+        if at >= len(self.axes):
+            self._refused(
+                f"{self._expression or 'the plot'} has no axis up the page to mark a band of · "
+                "draw a second expression up the y axis, or mark a band of 'x'"
+            )
+            return None
+        found = self._noted(
+            self.axes[at],
+            lambda held: _regions.added(held, low, high, name or self._free_name()),
+        )
+        return _covered(found, low, high)
+
+    def move_shape(self, name: str, x: Any, y: Any) -> None:
+        """Move or resize the shape called ``name``, keeping its name and its kind."""
+        self._reshaped(lambda held: _shapes.moved(held, name, x, y))
 
     def add_region(self, low: float, high: float,
                    name: str | None = None) -> MarkedRegion | None:  # fmt: skip
@@ -1435,24 +1707,81 @@ class Workbench:
         named with ``name``, or ``band 1``, ``band 2`` … The region that now covers the drag is
         handed back, which is the one a face draws heavier.
         """
-        found = self._remarked(lambda held: _regions.added(held, low, high, name))
+        found = self._remarked(
+            lambda held: _regions.added(held, low, high, name or self._free_name())
+        )
         return _covered(found, low, high)
 
     def move_region(self, name: str, low: float, high: float) -> None:
-        """Move or resize the region called ``name``, keeping its name however far it grows."""
-        self._remarked(lambda held: _regions.moved(held, name, low, high))
+        """Move or resize the region called ``name``, keeping its name however far it grows.
+
+        The region is found where it is kept - under the expression it is a region of, which for
+        a picture of two expressions may be either axis - because a band of the scale beside the
+        frame is a region of the column up the page and not of the one across it.
+        """
+        self._noted(
+            self._band_expression(name),
+            lambda held: _regions.moved(held, name, low, high),
+        )
 
     def rename_region(self, name: str, new_name: str) -> None:
-        """Give the region called ``name`` another label; a label is a label, not an identity."""
-        self._remarked(lambda held: _regions.renamed(held, name, new_name))
+        """Give the region called ``name`` another label; a label is a label, not an identity.
+
+        The same verb renames a shape, because a name is what a reader edits and not what a
+        gesture made: one list of named regions, and a name has to be unique in it.
+        """
+        if self._named_shape(name):
+            self._reshaped(lambda held: _shapes.renamed(held, name, new_name, self._unlike(name)))
+            return
+        if not self._marked(name):
+            self._refused(_no_region(name, self._names()))
+            return
+        self._noted(
+            self._band_expression(name),
+            lambda held: _regions.renamed(held, name, new_name, self._unlike(name)),
+        )
 
     def remove_region(self, name: str) -> None:
-        """Take the region called ``name`` off the plot."""
-        self._remarked(lambda held: _regions.without(held, name))
+        """Take the region called ``name`` off the plot, whether it is a band or a shape."""
+        if self._named_shape(name):
+            self._reshaped(lambda held: _shapes.without(held, name))
+            return
+        if not self._marked(name):
+            self._refused(_no_region(name, self._names()))
+            return
+        self._noted(
+            self._band_expression(name), lambda held: _regions.without(held, name)
+        )
 
     def clear_regions(self) -> None:
-        """Escape: every region marked on this expression goes."""
-        self._remarked(lambda held: ())
+        """Escape: every region this picture answers for goes, bands and shapes alike.
+
+        One gesture and not two, because a reader who presses Escape twice expects to be back in
+        the window they had rather than half back: the snapshot is of the picture before anything
+        went, and what undo puts back is all of it. What goes is what the region line was counting -
+        the bands of every marked column, and the shapes, including the ones another picture marked
+        and this one is drawing over itself in amber, since a reader pressing Escape is looking at
+        them and means them.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            self._refused(NO_FILE)
+            return
+        if not self._expression:
+            self._refused(NO_EXPRESSION)
+            return
+        pairs, shapes = self._probes()
+        if not shapes and not pairs:
+            return
+        before = self._snapshot()
+        for expression in viewer.session.shapes:
+            viewer.session.shapes[expression] = []
+        for expression, _ in pairs:
+            viewer.session.regions[expression] = []
+        self._remember(before)
+        self._settled()
+        self._refit()
+        self._notify("plot", "study", "history")
 
     def mark_peak(self, x: float) -> MarkedRegion | None:
         """Mark the peak the click landed on as one region, named ``peak``.
@@ -1475,27 +1804,31 @@ class Workbench:
         ``(5203 <= mass && mass < 5318) || (5424 <= mass && mass < 5551)``: each region one
         half-open range written as a dragged range is written, joined with ``||``. It is what
         *Keep only these* keeps and what the macro replays - nothing is selected in this window
-        that cannot be read as a line of ROOT. It is a string that may also be called, so that a
-        face showing it and a caller asking for it read the same thing.
+        that cannot be read as a line of ROOT. A shape writes its own condition, exactly as the
+        note spells it - a rectangle and an ellipse are formulas and a polygon is the name of the
+        ``TCutG`` it is - and the regions of an expression that is not on an axis are in it too,
+        because they are the ones the picture is showing in amber, as are the shapes marked on
+        another picture. It is a string that may also be called, so that a face showing it and a
+        caller asking for it read the same thing.
         """
-        return _regions.Cut(
-            "" if not self.regions else _regions.cut_of(self._expression, self.regions)
-        )
+        return _regions.Cut(_shapes.region_cut(*self._probes()))
 
     def region_entries(self) -> int:
-        """How many of the entries the pad is showing lie inside the marked regions.
+        """The entries the marked regions pass: the cut's own count, and never the bars' sum.
 
-        Summed from the bars already drawn and never from a new pass over the file: the note's
-        promise beside the region line is that the count follows the edge being dragged from
-        values already read, and the bars *are* those values - the picture's own pass is the pass
-        that filled them. A fresh read per movement of an edge would make the one number that
-        must keep up with the mouse the one that cannot.
+        Exact, from values the picture has already read and never from a new pass over the file:
+        a region's count is two binary searches into a sorted column, and a shape's is comparisons
+        over arrays in memory. The note's promise beside the region line is that this number is
+        the one the footer will say after *Keep only these* - so it is what ``GetEntries`` of
+        :attr:`region_cut` answers, and not a sum of the bars the picture happens to draw, which
+        puts a bin's entries on one side of an edge that falls inside it. A shape marked on
+        another pair of expressions is counted from its own two columns, read in the same pass.
         """
-        bars = self._shown_bars()
-        held = self.regions
-        if bars is None or not held:
+        pairs, shapes = self._probes()
+        if not pairs and not shapes:
             return 0
-        return _regions.inside(held, bars.edges, bars.values)
+        held = self._read(_shapes.needed(self.axes, pairs, shapes), shapes)
+        return _shapes.count(held, pairs, shapes)
 
     def keep_regions(self, how: str) -> str | None:
         """*Keep only these*, *Cut these out*, *Keep what lies between*: one cut, kept by name.
@@ -1511,7 +1844,7 @@ class Workbench:
         if not self._expression:
             self._say(NO_EXPRESSION)
             return None
-        if not self.regions:
+        if not any(self._probes()):
             self._say(NO_REGION)
             return None
         try:
@@ -1524,24 +1857,48 @@ class Workbench:
 
     def _region_choice(self, how: str) -> tuple[str, str]:
         """The cut one of the three buttons keeps, and the name it is kept under."""
-        held = self.regions
-        choices = {
-            "only": (_regions.cut_of, "regions"),
-            "out": (_regions.outside, "outside the regions"),
-            "between": (_regions.between, "between the regions"),
+        said = {
+            "only": "regions",
+            "out": "outside the regions",
+            "between": "between the regions",
         }
-        if how not in choices:
+        if how not in said:
             raise ValueError(
                 f"'{how}' is not one of the three things the region line offers · keep 'only' "
                 "these regions, keep what is 'out' of them, or keep what lies 'between' two of them"
             )
-        make, said = choices[how]
-        return make(self._expression, held), f"{self._expression} {said}"
+        return str(self._one_of(how)), f"{self._expression} {said[how]}"
+
+    def _one_of(self, how: str) -> _regions.Cut:
+        """The cut one of the three buttons stands for, as the region line writes it."""
+        if how == "between":
+            return self._between()
+        return self.region_cut if how == "only" else _regions.Cut(f"!({self.region_cut})")
+
+    def _between(self) -> _regions.Cut:
+        """The gaps between the bands marked across the picture: the signal window of two of them.
+
+        A shape has no between: two rectangles bound four gaps and not one, and what a reader
+        would mean by them is a window they have not dragged.
+        """
+        held = self.regions
+        return _regions.between(self._band_key, held)
 
     def _remarked(self,
                   action: Callable[[tuple[MarkedRegion, ...]], tuple[MarkedRegion, ...]]
                   ) -> tuple[MarkedRegion, ...] | None:  # fmt: skip
-        """One change to the marked regions: refused in a sentence, or made and recorded."""
+        """One change to the regions marked across the picture: refused, or made and recorded."""
+        return self._noted(self._band_key, action)
+
+    def _noted(self, expression: str,
+               action: Callable[[tuple[MarkedRegion, ...]], tuple[MarkedRegion, ...]]
+               ) -> tuple[MarkedRegion, ...] | None:  # fmt: skip
+        """One change to the regions marked on ``expression``, refused or made and recorded.
+
+        By expression and not by picture, because a picture of two expressions can be marked on
+        either of them: a drag along the scale under the frame marks ``mass`` and one along the
+        scale beside it marks ``time``, and each is kept under the column it is a region of.
+        """
         viewer = self.viewer
         if viewer is None:
             self._refused(NO_FILE)
@@ -1551,16 +1908,152 @@ class Workbench:
             return None
         before = self._snapshot()
         try:
-            held = action(self.regions)
+            held = action(tuple(viewer.session.regions.get(str(expression), ())))
         except _MISTAKES as why:
             self._restore(before)
             self._refused(str(why))
             return None
-        viewer.session.regions[self._expression] = list(held)
+        viewer.session.regions[str(expression)] = list(held)
         self._remember(before)
         self._refit()
         self._notify("plot", "study", "history")
         return held
+
+    def _reshaped(self,
+                  action: Callable[[tuple[MarkedShape, ...]], tuple[MarkedShape, ...]]
+                  ) -> tuple[MarkedShape, ...] | None:  # fmt: skip
+        """One change to the shapes marked on this picture: refused, or made and recorded.
+
+        Undone like any other gesture, because the shapes are kept in the session with the
+        regions: a rectangle dragged on by mistake comes back off with the undo button, and what
+        a saved session opens with is what the macro replays.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            self._refused(NO_FILE)
+            return None
+        if not self._expression:
+            self._refused(NO_EXPRESSION)
+            return None
+        before = self._snapshot()
+        try:
+            held = action(self.shapes)
+        except _MISTAKES as why:
+            self._restore(before)
+            self._refused(str(why))
+            return None
+        viewer.session.shapes[self._expression] = list(held)
+        self._remember(before)
+        self._settled()
+        self._refit()
+        self._notify("plot", "study", "history")
+        return held
+
+    def _names(self) -> tuple[str, ...]:
+        """Every name the picture's regions and shapes have taken, so that the next one is new.
+
+        One list of named regions, so a shape cannot be called what a band is called: the region
+        line names them all, and two rows of one name would act on whichever came first.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            return ()
+        bands = [one.name for marked in viewer.session.regions.values() for one in marked]
+        return tuple(bands) + tuple(
+            one.name for made in viewer.session.shapes.values() for one in made
+        )
+
+    def _marked(self, name: str) -> bool:
+        """Whether a band of any marked column is called ``name``: the other way a region is.
+
+        Every marked column and not only the ones on an axis, because the region line names them
+        all: a band of an expression this picture does not draw is drawn over it in amber, and a
+        reader who sees it there can rename it and take it off from here.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            return False
+        return any(
+            one.name == str(name)
+            for marked in viewer.session.regions.values()
+            for one in marked
+        )
+
+    def _band_expression(self, name: str) -> str:
+        """The expression the band called ``name`` is a region of, or the axis across with none.
+
+        A move, a rename and a removal act on one expression's list of regions, and a picture of
+        two expressions has two of them: the name is looked up in both. A name that is nowhere
+        answers the axis across, which is the list a refusal about it is written against.
+        """
+        viewer = self.viewer
+        marked = {} if viewer is None else viewer.session.regions
+        return _shapes.expression_of(marked, name, self._band_key)
+
+    def _unlike(self, name: str) -> tuple[str, ...]:
+        """Every name the picture has taken apart from ``name``: what a rename may not use."""
+        return tuple(one for one in self._names() if one != str(name))
+
+    def _free_name(self) -> str:
+        """The first ``band`` number the picture's regions and shapes have not taken."""
+        return _regions.next_name(self.regions, self._names())
+
+    def _named_shape(self, name: str) -> MarkedShape | None:
+        """The shape called ``name``, when it is a shape the reader means and not a band."""
+        return next((one for one in self.shapes if one.name == str(name)), None)
+
+    def _settled(self) -> None:
+        """Let the viewer read the session's polygons by name, as a ROOT session's ``TCutG`` is.
+
+        A polygon's cut is its name, so a kept cut can only read back if the name stands for the
+        polygon: the viewer is told, on every change to the shapes, every name the session holds -
+        a rectangle marked on another picture is a region this one carries, and the polygon among
+        them is named by the cut it writes there too.
+        """
+        viewer = self.viewer
+        if viewer is not None:
+            _shapes.register(viewer, _shapes.every(viewer.session.shapes))
+
+    def _live_pairs(self) -> tuple[tuple[str, MarkedRegion], ...]:
+        """Every region this picture answers for, each with the expression it was marked on."""
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return ()
+        return _shapes.pairs_of(self.axes, viewer.session.regions)
+
+    def _read(self, expressions: Sequence[str], shapes: Sequence[MarkedShape] = ()) -> Kept:
+        """``expressions`` under the live cut, read once and kept: one pass, and then none.
+
+        The cells a polygon is counted in are worked out here too when there is one to count:
+        that is a reading of the entries and not a gesture, so it belongs to the pass that reads
+        them, and what follows the mouse is then a lookup and not the making of the grid.
+        """
+        held = self._held.kept(self.viewer, expressions, self._live_cut())
+        _shapes.grids_of(held, shapes)
+        return held
+
+    @property
+    def _band_key(self) -> str:
+        """The expression a region dragged across this picture is marked on: the axis across."""
+        axes = self.axes
+        return axes[0] if axes else self._expression
+
+    def set_overlay_scale(self, how: str) -> None:
+        """How the entries inside a region are scaled when they are drawn over another picture.
+
+        ``entries`` draws them as they are; ``area`` scales them to the area of everything shown,
+        so that two pictures of two selections can be read one against the other. A way of
+        looking and not a gesture that changed anything, so it is not part of the history.
+        """
+        if str(how) not in ("entries", "area"):
+            self._refused(
+                f"{how!r} is not a way of scaling an overlay · ask for 'entries', which draws "
+                "the entries inside the regions as they are, or 'area', which scales them to the "
+                "area of everything shown so that two can be compared"
+            )
+            return
+        self._overlay_scale = str(how)
+        self._notify("plot")
 
     def _peak_window(self, x: Any) -> tuple[float, float]:
         """The window a peak at ``x`` is fitted in, read off the bars the pad is showing."""
@@ -2301,6 +2794,7 @@ class Workbench:
         self._current = f"{item.key}:{viewer.session.tree}"
         self._adopt_spline(viewer)
         self._forget_view()
+        self._settled()  # the session's polygons are names a selection in it may write
         self._undo.clear()
         self._redo.clear()
         self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
@@ -2381,7 +2875,7 @@ class Workbench:
         """Clear the plot's own state: what was drawn, how it was binned, and what was studied."""
         self._expression, self._bins, self._low, self._high = "", None, None, None
         self._log_y, self._selection = False, None
-        self._box, self._across_up = None, None
+        self._boxed, self._across_up = "", None
         self._shown, self._study, self._overlaid = None, None, ""
         self._spans.clear()  # the tree's own numbers, and this is no longer that tree's view
         self._paint = None  # nor are these bars that tree's bars
@@ -2407,7 +2901,7 @@ class Workbench:
             session="" if viewer is None else viewer.session.to_json(),
             scratch="" if viewer is None else viewer.scratch,
             expression=self._expression, bins=self._bins, low=self._low, high=self._high,
-            log_y=self._log_y, selection=self._selection, box=self._box,
+            log_y=self._log_y, selection=self._selection, boxed=self._boxed,
             across_up=self._across_up,
         )
 
@@ -2422,7 +2916,8 @@ class Workbench:
         self._expression, self._bins = snapshot.expression, snapshot.bins
         self._low, self._high = snapshot.low, snapshot.high
         self._log_y, self._selection = snapshot.log_y, snapshot.selection
-        self._box, self._across_up = snapshot.box, snapshot.across_up
+        self._boxed, self._across_up = snapshot.boxed, snapshot.across_up
+        self._settled()  # what came back may hold polygons, and their names go with them
         self._shown, self._study, self._overlaid = None, None, ""
 
     def _remember(self, before: _Snapshot) -> None:

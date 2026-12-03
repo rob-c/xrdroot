@@ -613,6 +613,10 @@ class TTreeViewer:
         self._cuts: list[NamedCut] = []
         #: The expression being tried, not yet kept — the cut box's own text.
         self.scratch = ""
+        #: The polygons a reader has marked on two axes, by the name each cut writes for one:
+        #: ``cutg1`` stands for the ``TCutG`` it is, so a selection naming it is read by the same
+        #: crossing count ROOT reads a graphical cut with. Empty until one is marked.
+        self.polygons: dict[str, str] = {}
         file, tree = _where(self.tree)
         #: What this session did: the source, the cut list above, and one step per result.
         self.session = Session(file=file, tree=tree, cuts=self._cuts)
@@ -775,11 +779,12 @@ class TTreeViewer:
               bins: Any = None, low: Any = None, high: Any = None) -> Any:
         """One draw at the engine's own verb, the binning spelled out when it is given."""
         return draw(self.tree, str(expression), str(selection), str(option),
-                    bins=_asked(bins, low, high))
+                    bins=_asked(bins, low, high), aliases=self.polygons or None)  # fmt: skip
 
     def _values(self, expression: str, selection: str) -> np.ndarray:
         """One column's values under a selection, as the studies read them."""
-        held = self.tree.arrays([str(expression)], 0, None, cut=selection or None)
+        held = self.tree.arrays([str(expression)], 0, None, cut=selection or None,
+                                aliases=self.polygons or None)  # fmt: skip
         return np.asarray(held[str(expression)], dtype=float)
 
     def plot(self, expression: str, cut: str | None = None, option: str = "",
@@ -811,7 +816,8 @@ class TTreeViewer:
         from, so that a cut moves the data inside the frame instead of the frame itself.
         """
         names = [str(one) for one in expressions]
-        held = self.tree.arrays(names, 0, entries, cut=self._selection(cut) or None)
+        held = self.tree.arrays(names, 0, entries, cut=self._selection(cut) or None,
+                                aliases=self.polygons or None)  # fmt: skip
         return {name: held[name] for name in names}
 
     def _record_plot(self, expression: str, selection: str, made: Any, chart: str = "") -> None:

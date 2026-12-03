@@ -1757,30 +1757,36 @@ def test_the_region_count_is_the_entries_the_regions_hold(drawn: Workbench) -> N
     assert 0 < drawn.region_entries() < inside
 
 
-def test_the_region_count_is_read_off_the_bars_and_not_off_the_tree(
+def test_the_region_count_is_the_entries_the_cut_passes_and_costs_no_pass_over_the_tree(
     drawn: Workbench,
 ) -> None:
-    """No pass over the file: the count is the bars' own, however often it is asked for.
+    """The count is exact, and asking again or moving an edge reads nothing.
 
-    The note's promise beside the region line is that the count follows a dragged edge from
-    values already read, and a drag is a stream of gestures - so counting must be arithmetic on
-    the picture and never a fresh draw. The draw is counted here at the viewer's own verb.
+    The note promises that the number beside the region line is the number of entries the cut
+    passes - not the sum of the bars the picture happens to draw - and that it follows a dragged
+    edge from values already read, because a drag is a stream of gestures. Both are checked here:
+    the count is the tree's own answer for the cut, read a second way, and the reads are counted
+    at the viewer's own verb, which is where a pass over the file would show. (This replaces the
+    bar-summed count this test used to pin; the note now says exact.)
     """
     drawn.add_region(4.0, 6.0)
-    viewer, draws = drawn.viewer, []
-    plotting = viewer.plot
+    viewer, reads = drawn.viewer, []
+    reading = viewer.values
 
     def recorded(*a: object, **k: object) -> object:
-        """The same draw, counted."""
-        draws.append(a)
-        return plotting(*a, **k)
+        """The same read, counted."""
+        reads.append(a)
+        return reading(*a, **k)
 
-    viewer.plot = recorded  # type: ignore[method-assign]
+    viewer.values = recorded  # type: ignore[method-assign]
     counts = [drawn.region_entries() for _ in range(3)]
     drawn.move_region("band 1", 4.5, 6.5)
     moved = drawn.region_entries()
     assert counts == [counts[0]] * 3 and counts[0] > 0
-    assert moved != counts[0] and len(draws) == 0
+    assert moved != counts[0] and len(reads) == 1
+    # The same number by a different road: the whole column, read and tested in one mask.
+    column = drawn.viewer.tree.arrays(["m"], 0, None)["m"]
+    assert moved == int(np.count_nonzero((column >= 4.5) & (column < 6.5)))
 
 
 # -- the function explorer ---------------------------------------------------------------------

@@ -17,9 +17,6 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable, Sequence
-from typing import Any
-
-import numpy as np
 
 from ...viewsession import MarkedRegion
 from ._format import cut_text
@@ -30,7 +27,6 @@ __all__ = [
     "between",
     "cut_of",
     "fitted",
-    "inside",
     "next_name",
     "outside",
     "renamed",
@@ -59,14 +55,15 @@ BAND = "band"
 PEAK = "peak"
 
 
-def next_name(regions: Sequence[MarkedRegion]) -> str:
+def next_name(regions: Sequence[MarkedRegion], also: Sequence[str] = ()) -> str:
     """The first ``band`` number no marked region has taken.
 
     Counting from the regions rather than from a counter of its own means a rename frees the
     number it left: a reader who calls ``band 1`` "low side" and drags another region gets
-    ``band 1`` again, which is the number they would say.
+    ``band 1`` again, which is the number they would say. ``also`` is what else the picture has
+    named - a band of the other axis of it, a shape - because the region line is one list.
     """
-    taken = {one.name for one in regions}
+    taken = {one.name for one in regions} | {str(one) for one in also}
     found = 1
     while f"{BAND} {found}" in taken:
         found += 1
@@ -113,12 +110,17 @@ def _ends(low: float, high: float) -> tuple[float, float]:
     return min(float(low), float(high)), max(float(low), float(high))
 
 
-def renamed(regions: Sequence[MarkedRegion], name: str,
-            new_name: str) -> tuple[MarkedRegion, ...]:
-    """The region called ``name`` called ``new_name``: a label is a label, not an identity."""
+def renamed(regions: Sequence[MarkedRegion], name: str, new_name: str,
+            also: Sequence[str] = ()) -> tuple[MarkedRegion, ...]:  # fmt: skip
+    """The region called ``name`` called ``new_name``: a label is a label, not an identity.
+
+    ``also`` is the other names the picture has taken - the shapes of two axes - because the region
+    line is one list of named regions and a band called what a shape is called would be two rows
+    of one name, which a removal could only answer with a guess.
+    """
     held = _found(regions, name)
     wanted = str(new_name).strip() or held.name
-    if any(one.name == wanted and one is not held for one in regions):
+    if wanted in ({one.name for one in regions if one is not held} | {str(one) for one in also}):
         raise ValueError(
             f"a region called {wanted!r} is already marked, so renaming {name!r} to it would "
             "make two regions of one name · choose another name"
@@ -176,27 +178,6 @@ def between(expression: str, regions: Sequence[MarkedRegion]) -> Cut:
 def fitted(regions: Sequence[MarkedRegion]) -> tuple[tuple[float, float], ...]:
     """The regions as the pairs a fit takes: the bins inside any of them are the fit's own."""
     return tuple((one.low, one.high) for one in regions)
-
-
-def inside(regions: Sequence[MarkedRegion], edges: Any, values: Any) -> int:
-    """How many of the entries bars already drawn hold are inside ``regions``.
-
-    Counted off the bars and not off the column, because the number the region line shows has to
-    follow an edge as it is dragged: a drag is a stream of gestures, and a pass over the file per
-    movement of the mouse is the one thing the window cannot afford at the moment it must answer
-    at once. A bin is counted when its centre lies inside a region - the centre is where a bin's
-    entries are taken to be, since the bar is drawn there and a bin is one bin wide - so the
-    count and the picture beside it are made of the same entries.
-    """
-    ends = np.asarray(edges, dtype=float)
-    heights = np.asarray(values, dtype=float)
-    if ends.size < 2 or not len(regions):
-        return 0
-    centres = (ends[:-1] + ends[1:]) / 2
-    taken = np.zeros(heights.shape, dtype=bool)
-    for one in regions:
-        taken |= (centres >= float(one.low)) & (centres < float(one.high))
-    return round(float(heights[taken].sum()))
 
 
 def _found(regions: Sequence[MarkedRegion], name: str) -> MarkedRegion:

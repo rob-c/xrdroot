@@ -19,6 +19,7 @@ from .errors import UnsupportedFeatureError
 
 __all__ = [
     "MarkedRegion",
+    "MarkedShape",
     "NamedCut",
     "PeakStep",
     "PlotStep",
@@ -58,6 +59,25 @@ class MarkedRegion:
     name: str
     low: float
     high: float
+
+
+@dataclass
+class MarkedShape:
+    """One region a reader marked on a picture of two expressions: a name, a kind, its corners.
+
+    A rectangle and an ellipse are two opposite corners of the box they are drawn in, a polygon
+    every corner in the order they were clicked; the two expressions are the axes the picture was
+    drawn over, so that a shape knows what its cut says without a picture in front of it. It is a
+    region of two axes the way :class:`MarkedRegion` is a region of one: kept with the session,
+    undone like a cut, and written into the macro - a polygon as the ``TCutG`` it is.
+    """
+
+    name: str
+    kind: str
+    x_expression: str
+    y_expression: str
+    x: tuple[float, ...]
+    y: tuple[float, ...]
 
 
 @dataclass(frozen=True)
@@ -250,6 +270,33 @@ def _as_declared(declared: Any, value: Any) -> Any:
     return declared(value)
 
 
+def _marks(held: dict[str, Any]) -> dict[str, list[MarkedRegion]]:
+    """The regions a session wrote, by expression, read back as the regions they were."""
+    return {
+        str(expression): [MarkedRegion(**one) for one in marked]
+        for expression, marked in held.items()
+    }
+
+
+def _shapes(held: dict[str, Any]) -> dict[str, list[MarkedShape]]:
+    """The shapes a session wrote, by expression, their corners tuples again and not lists.
+
+    JSON has no tuples, and a shape's corners are a run of numbers rather than a list of anything:
+    a session read back has to give the same shape, or a saved rectangle would not compare equal
+    to the one that was drawn and the region line would read a cut of nothing.
+    """
+    declared = get_type_hints(MarkedShape)
+    return {
+        str(expression): [
+            MarkedShape(**{
+                name: _as_declared(declared[name], value) for name, value in one.items()
+            })
+            for one in made
+        ]
+        for expression, made in held.items()
+    }
+
+
 def _step(held: dict[str, Any]) -> Step:
     """One step read back: its fields coerced to the types its own class declares."""
     kind = str(held["kind"])
@@ -289,6 +336,10 @@ class Session:
     #: The regions marked on each expression's axis, by expression: a region belongs to the
     #: column it was dragged on, so redrawing another column and coming back finds it again.
     regions: dict[str, list[MarkedRegion]] = field(default_factory=dict)
+    #: The regions marked on a picture of two expressions, by the expression the picture was
+    #: drawn from: a rectangle is not a pair of halves of two other shapes, so a shape is kept
+    #: with the pair it was marked on and is there again when that pair is drawn.
+    shapes: dict[str, list[MarkedShape]] = field(default_factory=dict)
 
     def selection(self) -> str:
         """The enabled cuts, joined: what the macro's pass keeps.
@@ -311,6 +362,10 @@ class Session:
                     expression: [asdict(one) for one in marked]
                     for expression, marked in self.regions.items()
                 },
+                "shapes": {
+                    expression: [asdict(one) for one in made]
+                    for expression, made in self.shapes.items()
+                },
             },
             indent=2,
         )
@@ -331,8 +386,6 @@ class Session:
             cuts=[NamedCut(**one) for one in held["cuts"]],
             steps=[_step(one) for one in held["steps"]],
             chart=str(held.get("chart", "")),
-            regions={
-                str(expression): [MarkedRegion(**one) for one in marked]
-                for expression, marked in held.get("regions", {}).items()
-            },
+            regions=_marks(held.get("regions", {})),
+            shapes=_shapes(held.get("shapes", {})),
         )
