@@ -56,10 +56,16 @@ from .errors import UnsupportedFeatureError as UnsupportedFeatureError
 from .fields import FUNDAMENTALS as FUNDAMENTALS
 from .jagged import Jagged as Jagged
 from .schema import (
+    ATTRIBUTE_SCHEMA as ATTRIBUTE_SCHEMA,
+)
+from .schema import (
     COLLECTION as COLLECTION,
 )
 from .schema import (
     LEAF as LEAF,
+)
+from .schema import (
+    PROJECTED as PROJECTED,
 )
 from .schema import (
     RANGED as RANGED,
@@ -71,6 +77,9 @@ from .schema import (
     REPETITIVE as REPETITIVE,
 )
 from .schema import (
+    AttributeSet as AttributeSet,
+)
+from .schema import (
     Column as Column,
 )
 from .schema import (
@@ -78,6 +87,9 @@ from .schema import (
 )
 from .schema import (
     Schema as Schema,
+)
+from .schema import (
+    write_attribute_sets as write_attribute_sets,
 )
 from .schema import (
     write_description as write_description,
@@ -167,6 +179,8 @@ CXX = {numpy: cxx for cxx, numpy in FUNDAMENTALS.items() if cxx not in ("char", 
 PYTHON = {bool: "bool", int: "int64", float: "float64"}
 #: The spellings of a vector a field can be declared with.
 VECTORS = ("std::vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "vector<")
+#: How a projected field reading a collection's sizes is spelled: ROOT's cardinality type.
+CARDINALITY = "ROOT::RNTupleCardinality<"
 #: How a ``std::bitset<N>`` field is declared, its width between the angle brackets.
 BITSETS = "std::bitset<"
 #: The column type ROOT stores each kind of low-precision float in.
@@ -227,10 +241,20 @@ def _vector_spec(name: str, spec: Any) -> tuple[np.dtype[Any], int] | None:
         item, depth = inner, depth + 1
     if not depth:
         return None
+    if isinstance(item, LowPrecisionSpec):  # floats each kept in fewer bits
+        return _low_precision(name, item)[0], depth
     try:
         return _number(name, item), depth
     except ValueError:
         raise _refuse(name, spec) from None
+
+
+def _innermost(spec: Any) -> LowPrecisionSpec | None:
+    """The low precision a vector's leaves are declared at - ``[LowPrecisionSpec...]`` - or
+    ``None`` for a vector of numbers kept as they are."""
+    while (inner := _vector_item(spec)) is not None:
+        spec = inner
+    return spec if isinstance(spec, LowPrecisionSpec) else None
 
 
 def _bitset(name: str, spec: Any) -> int | None:
@@ -350,17 +374,22 @@ class _Record(_Writer):
         self.members: list[tuple[str, _Writer]] = []
 
     def prepare(self, values: Any) -> Any:
-        rows = _members(self.name, values, [member for member, _ in self.members])
-        return rows, [
-            writer.prepare([row[member] for row in rows]) for member, writer in self.members
-        ]
+        """Entries as mappings of member to value - or, the fast way, a mapping of member to
+        every entry's values, as a tree's branches give them."""
+        names = [member for member, _ in self.members]
+        if isinstance(values, Mapping):
+            count, columns = _member_columns(self.name, values, names)
+        else:
+            rows = _members(self.name, values, names)
+            count, columns = len(rows), {name: [row[name] for row in rows] for name in names}
+        return count, [writer.prepare(columns[member]) for member, writer in self.members]
 
     def length(self, prepared: Any) -> int:
-        return len(prepared[0])
+        return int(prepared[0])
 
     def sizes(self, prepared: Any) -> np.ndarray[Any, Any]:
         members = prepared[1]
-        total = np.zeros(len(prepared[0]), np.int64)
+        total = np.zeros(int(prepared[0]), np.int64)
         for (_member, writer), member_values in zip(self.members, members, strict=True):
             total += writer.sizes(member_values)
         return total
@@ -411,16 +440,27 @@ class _Rows(_Writer):
     columns over one of floats, which is how ROOT lays it out.
     """
 
-    __slots__ = ("dtype", "depth")
+    __slots__ = ("dtype", "depth", "precision")
 
-    def __init__(self, name: str, dtype: np.dtype[Any], depth: int = 1) -> None:
+    def __init__(
+        self,
+        name: str,
+        dtype: np.dtype[Any],
+        depth: int = 1,
+        precision: LowPrecisionSpec | None = None,
+    ) -> None:
         super().__init__(name)
         self.dtype = dtype
         #: How many vectors nest here; one is a plain vector of numbers.
         self.depth = depth
+        #: What the leaves' column says of floats kept in fewer bits; ``None`` for others.
+        self.precision = precision
 
     def prepare(self, values: Any) -> Any:
-        return _deep_rows(self.name, values, self.dtype, self.depth)
+        prepared = _deep_rows(self.name, values, self.dtype, self.depth)
+        if self.precision is not None and self.precision.encoding == "quantized":
+            _require_in_range(self.name, prepared[0], self.precision)
+        return prepared
 
     def length(self, prepared: Any) -> int:
         return len(prepared[1][0]) - 1
@@ -473,11 +513,35 @@ class _Collection(_Writer):
 
     def prepare(self, values: Any) -> Any:
         assert self.item is not None
+        if isinstance(values, Mapping) and isinstance(self.item, _Record):
+            return self._columns(values)
         rows = [_row_items(self.name, row) for row in values]
         offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows], dtype=np.int64)])
         items = [item for row in rows for item in row]
         if self.keyed:
             items = [_pair_item(self.name, item) for item in items]
+        return offsets, self.item.prepare(items)
+
+    def _columns(self, values: Mapping[str, Any]) -> Any:
+        """A collection of records given a member at a time, each a :class:`Jagged` of every
+        entry's items - a tree's leaf-count arrays sharing their count - which must agree
+        on how many items each entry has."""
+        assert self.item is not None
+        offsets, items = None, {}
+        for member, rows in values.items():
+            if not isinstance(rows, Jagged):
+                raise ValueError(f"the collection {self.name!r} is given its items a member at "
+                                 f"a time, and {member!r} is a {type(rows).__name__}, not "
+                                 f"a Jagged of every entry's items")  # fmt: skip
+            starts = np.asarray(rows.offsets, np.int64)
+            items[member] = np.asarray(rows.content)[starts[0] : starts[-1]]
+            if offsets is not None and not np.array_equal(offsets, starts - starts[0]):
+                raise ValueError(f"the members of the collection {self.name!r} are given "
+                                 f"different numbers of items for the same entries")  # fmt: skip
+            offsets = starts - starts[0]
+        if offsets is None:
+            raise ValueError(f"the collection {self.name!r} is given no member's items, so how "
+                             f"many items each entry has is unknown")  # fmt: skip
         return offsets, self.item.prepare(items)
 
     def length(self, prepared: Any) -> int:
@@ -946,6 +1010,16 @@ def _members(name: str, values: Any, members: list[str]) -> list[Mapping[str, An
     return rows
 
 
+def _member_columns(name: str, values: Mapping[str, Any], members: list[str]) -> Any:
+    """A record's entries given a member at a time: how many, and each member's values."""
+    _check_record(name, values, members)
+    counts = {len(values[member]) for member in members}
+    if len(counts) > 1:
+        raise ValueError(f"the members of the record {name!r} are given different numbers "
+                         f"of entries: {sorted(counts)}")  # fmt: skip
+    return (counts.pop() if counts else 0), values
+
+
 def _check_record(name: str, row: Any, members: list[str]) -> None:
     """One entry of a record: every member, and nothing the record does not hold."""
     if not isinstance(row, Mapping):
@@ -1022,6 +1096,11 @@ class WritableRNTuple:
         self._clusters: list[tuple[int, int]] = []
         self._gathered = 0
         self._bytes = 0
+        #: The attribute sets linked to this RNTuple. One that is itself an attribute set
+        #: has an anchor no directory lists, and its RNTuple's footer says where it went.
+        self._attributes: list[WritableRNTuple] = []
+        self._listed = True
+        self._anchored: Link | None = None
 
     def __repr__(self) -> str:
         return (
@@ -1046,6 +1125,93 @@ class WritableRNTuple:
     def fields(self) -> dict[str, str]:
         """What each field is, in the C++ the file will say: ``{'pt': 'std::vector<float>'}``."""
         return {field.name: field.type for field in self._schema.tops()}
+
+    def attribute_set(
+        self, name: str, fields: Mapping[str, Any], description: str = ""
+    ) -> WritableRNTuple:
+        """An attribute set linked to this RNTuple: values that hold for ranges of its entries.
+
+        It is an RNTuple of its own, whose anchor no directory lists - this one's
+        footer points at it - with ROOT's fixed fields, ``_rangeStart`` and
+        ``_rangeLen``, then the user's ``fields`` as one untyped record, ``_userData``.
+        Each range is an entry of it: ``fill(_rangeStart=..., _rangeLen=...,
+        _userData={...})``. It is written out just before this RNTuple's footer.
+        """
+        _check_name(name, "attribute set")
+        if any(made.name == name for made in self._attributes):
+            raise ValueError(f"{self.name!r} already has an attribute set called {name!r}")
+        meta = {"_rangeStart": "std::uint64_t", "_rangeLen": "std::uint64_t",
+                "_userData": RecordSpec("", fields.items())}  # fmt: skip
+        made = WritableRNTuple(self._file, name, meta, 1, self._cluster_size, self._page_size,
+                               description)  # fmt: skip
+        made._listed = False
+        self._attributes.append(made)
+        return made
+
+    def project(self, name: str, cxx: str, source: str) -> None:
+        """A projected field: ``name`` reads another field's values, as a type of its own.
+
+        It has no columns - the file says which of the field at ``source``, a dotted
+        path such as ``_collection0._0.pt``, it reads - and takes no values when
+        entries are added. Three kinds are made, as ROOT's ``AddProjectedField``
+        makes them: a field of one value onto another of the same type; a
+        ``ROOT::RNTupleCardinality<...>`` onto a collection, whose sizes it reads;
+        and a vector - ``ROOT::VecOps::RVec<T>`` or ``std::vector<T>`` - onto a
+        ``T`` under a collection's items, reading the collection's index and the
+        member's values: the arrays ROOT's importer makes of a tree's leaf-count arrays.
+        """
+        _check_name(name, "field")
+        if any(field.top and field.name == name for field in self._schema.fields):
+            raise ValueError(f"{self.name!r} already has a field called {name!r}")
+        target = self._field_at(source)
+        item = _vector_item(cxx)
+        if cxx.startswith(CARDINALITY):
+            _require_projected(target.role == COLLECTION, name, cxx, source, "a collection")
+            self._projected(name, cxx, LEAF, None, target)
+        elif item is not None:
+            _require_projected(target.type == item and target.role == LEAF, name, cxx, source,
+                               f"a field of {item}")  # fmt: skip
+            above = self._projected(name, cxx, COLLECTION, None, self._collection_of(target))
+            self._projected("_0", item, LEAF, above, target)
+        else:
+            _require_projected(target.type == cxx and target.role == LEAF, name, cxx, source,
+                               f"a field of {cxx}")  # fmt: skip
+            self._projected(name, cxx, LEAF, None, target)
+        self._schema.link()
+
+    def _field_at(self, path: str) -> Field:
+        """The field a dotted path names: a top-level field, then a child by name at each dot."""
+        fields = self._schema.fields
+        head, *rest = path.split(".")
+        found = [field for field in self._schema.tops() if field.name == head]
+        for part in rest:
+            under = [fields[child] for child in found[0].children] if found else []
+            found = [field for field in under if field.name == part]
+        if not found:
+            raise ValueError(f"{self.name!r} has no field at {path!r} to project")
+        return found[0]
+
+    def _collection_of(self, field: Field) -> Field:
+        """The nearest collection above ``field``, whose entries are a vector of its values."""
+        fields = self._schema.fields
+        while not field.top:
+            field = fields[field.parent]
+            if field.role == COLLECTION:
+                return field
+        raise ValueError(f"the field {field.name!r} of {self.name!r} is in no collection, so "
+                         f"no vector can be projected onto what is under it")  # fmt: skip
+
+    def _projected(self, name: str, cxx: str, role: int, parent: int | None, source: Field) -> int:
+        """A projected field, its source, and its alias of each column the source is stored in."""
+        fields = self._schema.fields
+        id = len(fields)
+        field = Field(id, id if parent is None else parent, role, name, cxx)
+        field.flags |= PROJECTED
+        field.source = source.id
+        fields.append(field)
+        columns = [column.id for column in self._schema.columns if column.field == source.id]
+        self._schema.aliases.extend((column, id) for column in columns)
+        return id
 
     def _declare(self, name: str, spec: Any, parent: int | None = None) -> _Writer:
         if isinstance(spec, RecordSpec):
@@ -1088,13 +1254,15 @@ class WritableRNTuple:
         found = _vector_spec(name, spec)
         assert found is not None, "a vector was asked for by a declaration that is none"
         dtype, depth = found
-        writer = _Rows(name, dtype, depth)
+        precision = _innermost(spec)
+        writer = _Rows(name, dtype, depth, precision)
         under = self._add(name, _vector(dtype, depth), COLLECTION, [self._index()], writer, parent)
         for level in range(depth - 1, 0, -1):
             under = self._add(
                 "_0", _vector(dtype, level), COLLECTION, [self._index()], writer, under
             )
-        self._add("_0", CXX[dtype.name], LEAF, [self._kind(dtype)], writer, under)
+        kind = self._kind(dtype) if precision is None else _low_precision(name, precision)[1]
+        self._add("_0", CXX[dtype.name], LEAF, [kind], writer, under, precision=precision)
         return writer
 
     def _collection(self, name: str, spec: CollectionSpec, parent: int | None) -> _Writer:
@@ -1189,6 +1357,13 @@ class WritableRNTuple:
         """
         self.extend({name: [value] for name, value in values.items()})
 
+    def commit_cluster(self) -> None:
+        """End the cluster here, as ROOT's ``CommitCluster`` does: the entries added since the
+        last one are written now, and the next entry starts a cluster of its own. Nothing is
+        written when nothing was added."""
+        self._require_open()
+        self._flush()
+
     def extend(self, rows: Mapping[str, Any] | Iterable[Mapping[str, Any]]) -> None:
         """Add many entries: a batch of values for each field, or entry after entry.
 
@@ -1262,29 +1437,46 @@ class WritableRNTuple:
         return [out for writer in self._writers.values() for out in writer.outs]
 
     def _flush(self) -> None:
-        """Write the cluster gathered: every column's pages, then note where they went."""
+        """Write the cluster gathered: every column's pages, then note where they went.
+
+        The pages of a cluster go into the file together, column after column, in one
+        blob - as ROOT's buffered page sink commits a cluster - so that a column's pages
+        lie end to end and a reader asks for them in one range.
+        """
         if not self._gathered:
             return
+        sealed = []
         for out in self._outs():
             values = out.take()
             if out.kind.index:
                 values = np.cumsum(values, dtype=np.int64)
-            out.pages.append((out.first, self._pages(out, values)))
+            sealed.append((out, out.first, self._pages(out, values)))
             out.first += len(values)
+        places = iter(self._cluster_blob([page for *_, pages in sealed for _, page in pages]))
+        for out, first, pages in sealed:
+            where = [(count, len(page) - 8, next(places)) for count, page in pages]
+            out.pages.append((first, where))
         self._clusters.append((self._entries - self._gathered, self._gathered))
         self._gathered, self._bytes = 0, 0
 
-    def _pages(self, out: _Out, values: np.ndarray[Any, Any]) -> list[tuple[int, int, int]]:
-        """One column of one cluster, in pages of at most ``page_size`` bytes each."""
+    def _pages(self, out: _Out, values: np.ndarray[Any, Any]) -> list[tuple[int, bytes]]:
+        """One column of one cluster, in pages of at most ``page_size`` bytes each: how many
+        elements each holds, and its bytes with their checksum after them."""
         column = out.column
         per = max(int(self._page_size // element_bytes(out.kind, column.bits)), 1)
         pages = []
         for start in range(0, len(values), per):
             chunk = values[start : start + per]
             raw = self._squeezed(encode(out.kind, chunk, column.bits, column.low, column.high))
-            offset = self._blob(raw + checksum(raw).to_bytes(8, "little"))
-            pages.append((len(chunk), len(raw), offset))
+            pages.append((len(chunk), raw + checksum(raw).to_bytes(8, "little")))
         return pages
+
+    def _cluster_blob(self, pages: list[bytes]) -> list[int]:
+        """One unlisted blob holding ``pages`` end to end; where each page starts."""
+        if not pages:
+            return []
+        start = self._blob(b"".join(pages))
+        return [start + int(at) for at in np.cumsum([0] + [len(page) for page in pages[:-1]])]
 
     def _squeezed(self, raw: bytes) -> bytes:
         """``raw`` compressed with the file's algorithm, when that makes it smaller."""
@@ -1320,14 +1512,21 @@ class WritableRNTuple:
         write_description(header, self._schema)
         header_link, whole = self._envelope(HEADER, bytes(header.data))
         header_sum = int.from_bytes(whole[-8:], "little")
-        footer = self._footer(header_sum)
+        footer = self._footer(header_sum, [made._linked() for made in self._attributes])
         footer_link, _whole = self._envelope(FOOTER, footer)
-        anchor = Anchor(VERSION, header_link, footer_link, MAX_KEY)
-        self._file._put(
-            "ROOT::RNTuple", self.name, "", anchor.payload(), self._cycle, listed=True, packed=False
-        )
+        payload = Anchor(VERSION, header_link, footer_link, MAX_KEY).payload()
+        seek, nbytes = self._file._put("ROOT::RNTuple", self.name, "", payload, self._cycle,
+                                       listed=self._listed, packed=False)  # fmt: skip
+        self._anchored = Link(seek + nbytes - len(payload), len(payload), len(payload))
 
-    def _footer(self, header_sum: int) -> bytes:
+    def _linked(self) -> AttributeSet:
+        """This attribute set written out, and what its RNTuple's footer says of it: an
+        anchor that no directory lists, whose payload the footer points at."""
+        self._finish()
+        assert self._anchored is not None, "an RNTuple finished is one anchored"
+        return AttributeSet(self.name, ATTRIBUTE_SCHEMA, self._anchored)
+
+    def _footer(self, header_sum: int, attributes: list[AttributeSet]) -> bytes:
         out = Builder()
         out.pack("QQ", 0, header_sum)
         extension = out.record()
@@ -1340,6 +1539,7 @@ class WritableRNTuple:
             out.link(self._page_list(header_sum))
             out.close(record)
         out.close(groups)
+        write_attribute_sets(out, attributes)
         return bytes(out.data)
 
     def _page_list(self, header_sum: int) -> Link:
@@ -1392,6 +1592,12 @@ def _check_setup(name: str, fields: Any, cluster_size: Any, page_size: Any) -> N
     for what, size in (("cluster", cluster_size), ("page", page_size)):
         if not isinstance(size, int) or isinstance(size, bool) or size < 1:
             raise ValueError(f"the {what} size is {size!r}, which is not a size in bytes")
+
+
+def _require_projected(fits: bool, name: str, cxx: str, source: str, wanted: str) -> None:
+    if not fits:
+        raise ValueError(f"the projected field {name!r} is a {cxx}, so the field it reads must "
+                         f"be {wanted}, and {source!r} is not")  # fmt: skip
 
 
 def _check_name(name: Any, what: str) -> None:

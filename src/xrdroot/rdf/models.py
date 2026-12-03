@@ -26,7 +26,7 @@ import numpy as np
 from ..hist import Histogram
 from ..profile import Profile
 
-__all__ = ["model_of", "is_model"]
+__all__ = ["model_of", "is_model", "unranged"]
 
 
 def is_model(given: Any) -> bool:
@@ -93,6 +93,18 @@ def model_of(given: Any, dimensions: int, profile: bool, column: str, what: str)
     if rest:
         raise ValueError(f"{what}'s model has {rest!r} left over after its {dimensions} axes")
     return Histogram.book(name, *axes, title=title)
+
+
+def unranged(given: Any, column: str) -> tuple[str, str, int] | None:
+    """The name, title and bins of a one-axis model of no range - ``("h", "", 100, 0, 0)`` -
+    which ROOT fills from every value, the range found from them; ``None`` for any other."""
+    if isinstance(given, Histogram):
+        return None
+    name, title, parts = _named(list(given), column)
+    if len(parts) != 3 or not all(_number(part) for part in parts):
+        return None
+    bins, low, high = parts
+    return (name, title, int(bins)) if float(low) == float(high) else None
 
 
 def _template(given: Histogram, dimensions: int, profile: bool, what: str) -> Any:

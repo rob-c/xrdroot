@@ -30,6 +30,9 @@ from pycxx.cache import (
     _included_hash as _included_hash,
 )
 from pycxx.cache import (
+    _placed as _placed,
+)
+from pycxx.cache import (
     _translator_digest as _translator_digest,
 )
 from pycxx.cache import (

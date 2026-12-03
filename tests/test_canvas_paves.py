@@ -86,3 +86,15 @@ def test_a_stats_box_of_nothing_it_paints_is_its_box_and_a_bar_line_is_not_measu
             prim("TLatex", fTitle="Entries = 10")]  # fmt: skip
     ax = make([(_stats(held, fTextSize=0.0), "")]).plot().axes[0]
     assert "a | b" in words(ax)
+
+
+
+def test_a_rule_in_a_pave_takes_no_row_of_its_own():
+    """``TPaveText::GetSize`` counts the texts alone: two lines of text with a rule between
+    them sit in the box's two rows, just where the two would sit without it."""
+    texts = [prim("TText", fTitle=title, fTextSize=0.0, fTextAlign=22) for title in ("a", "b")]
+    placed = []
+    for held in (texts, [texts[0], prim("TLine"), texts[1]]):
+        ax = make([(_pave("TPaveText", fLines=Listed(held), fTextSize=0.0), "")]).plot().axes[0]
+        placed.append([t.get_position() for t in ax.texts])
+    assert placed[0] == placed[1]

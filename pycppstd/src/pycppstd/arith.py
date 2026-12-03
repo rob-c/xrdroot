@@ -104,8 +104,12 @@ def f32(value: Any) -> Any:
 
 
 def wrap(value: Any, bits: int, signed: bool) -> int:
-    """``value`` reduced to an integer ``bits`` wide, two's complement if ``signed``."""
-    number = to_int(value) & ((1 << bits) - 1)
+    """``value`` reduced to an integer ``bits`` wide, two's complement if ``signed``.
+
+    A plain ``int`` - what a translated loop's running sum almost always is - skips
+    :func:`to_int`'s questions, which cost more than the masking itself.
+    """
+    number = (value if type(value) is int else to_int(value)) & ((1 << bits) - 1)
     if signed and number >> (bits - 1):
         return number - (1 << bits)
     return number

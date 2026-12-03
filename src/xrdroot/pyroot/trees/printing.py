@@ -273,6 +273,9 @@ def show_lines(entry: int, leaves: Sequence[tuple[LeafInfo, Any]]) -> list[str]:
     """What ``TTree::Show`` prints for one entry, given each leaf and its value in it."""
     lines = [f"======> EVENT:{entry}"]
     for leaf, value in leaves:
+        if getattr(leaf, "pointer", ""):  # a split object's top: where the object is, ROOT's way
+            lines.append(f" {leaf.branch:<15} = ({leaf.pointer}*)0x{id(value):x}")
+            continue
         if isinstance(value, Mapping):
             if _count_leaf(leaf):  # a collection: ROOT prints how many objects it holds
                 lines.append(f" {leaf.branch:<15} = {_objects_in(value)}")
@@ -283,10 +286,53 @@ def show_lines(entry: int, leaves: Sequence[tuple[LeafInfo, Any]]) -> list[str]:
             continue
         if not leaf.text and not leaf.vector and np.size(value) == 0:
             continue
-        texts = _texts(value)
-        printed = _joined(leaf, value) if texts is None else ", ".join(texts)
-        lines.append(f" {leaf.name:<15} = {printed}")
+        lines.append(_member_line(leaf, value))
     return lines
+
+
+def _member_line(leaf: LeafInfo, value: Any) -> str:
+    """One leaf's line: a branch of objects' by its branch's name, which ``TBranchElement``
+    prints - ``fEventTime[3]``, where its leaf is ``fEventTime`` - and a fixed array of every
+    object as ``TStreamerInfo::PrintValueAux`` lays it out."""
+    element = leaf.classname == "TLeafElement"
+    name = leaf.branch if element else leaf.name
+    texts = _texts(value)
+    if texts is not None:
+        return f" {name:<15} = {', '.join(texts)}"
+    if element and getattr(leaf, "size", 1) > 1:
+        return f" {name:<15} = {_arrays(leaf, value)}"
+    return f" {name:<15} = {_joined(leaf, value)}"
+
+
+def _arrays(leaf: LeafInfo, value: Any) -> str:
+    """Every object's fixed array, each value followed by a space and then a comma - or, after
+    an object's last, a new line - and the objects themselves a comma apart: ``PrintValueClones``
+    round ``PrintValueAux``'s arrays, whose closing new line leaves a blank one under them."""
+    flat = np.asarray(value).reshape(-1)
+    per_line = ARRAY_LINE.get(leaf.typename, ARRAY_LINE_DEFAULT)
+    objects = [flat[at : at + leaf.size] for at in range(0, len(flat), leaf.size)]
+    return ", ".join(_array(leaf, one, per_line) for one in objects)
+
+
+def _array(leaf: LeafInfo, values: Any, per_line: int) -> str:
+    """One object's array, as ``PrintValueAux`` and its ``PrintCR`` print it."""
+    text = ""
+    for at, each in enumerate(values):
+        text += f"{_printed(leaf, each)} "
+        if at == len(values) - 1:
+            text += "\n"
+        else:
+            text += ", " + ("\n" + " " * 20 if at % per_line == per_line - 1 else "")
+    return text
+
+
+#: How many of an array's values ``PrintCR`` puts on a line, by their type: twenty one-byte
+#: values, ten of two or four bytes - but an unsigned int's - and five of anything else.
+ARRAY_LINE = {
+    **dict.fromkeys(("Bool_t", "Char_t", "UChar_t"), 20),
+    **dict.fromkeys(("Short_t", "Int_t", "UShort_t"), 10),
+}
+ARRAY_LINE_DEFAULT = 5
 
 
 def _numbers_or_text(value: Any) -> bool:

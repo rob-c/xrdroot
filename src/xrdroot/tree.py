@@ -403,8 +403,9 @@ class Branch:
             # marker nor a count for it - so its row starts past its own end, which is
             # no values rather than a row of negative length.
             at = np.minimum(at, end)
-            counts.append((end - at) // column.itemsize)
-            pieces.append(gather(basket.data, at, end - at))
+            count, piece = column.taken(basket.data, at, end)
+            counts.append(count)
+            pieces.append(piece)
         values = column.decode(b"".join(pieces))
         lengths = np.concatenate(counts)
         offsets = np.zeros(len(lengths) + 1, np.int64)
@@ -554,6 +555,8 @@ class TTree(Drawable):
         "_recorded",
         "records",
         "clustering",
+        "index",
+        "_own_names",
         # What formulas learn of the objects the tree holds whole is kept against the
         # tree itself, so a tree has to be pointable at: a table of names lives as long
         # as the tree it was learned from and no longer, and the file goes with it.
@@ -585,10 +588,26 @@ class TTree(Drawable):
         self.records = list(records)
         #: How the file says the entries are grouped into clusters.
         self.clustering = Clustering(num_entries)
+        #: The ``TTreeIndex`` the file keeps with the tree, if ``BuildIndex`` made one.
+        self.index: Any = None
+        #: The name each branch has of its own, by the name it is kept under where the two
+        #: differ: a member's branch named as another object's already is, kept under both.
+        self._own_names: dict[str, str] = {}
         for top in records:
             self._add(top, source)
 
-    def _add(self, record: BranchRecord, source: Source) -> list[str]:
+    def _label(self, name: str, top: str) -> str:
+        """What a branch named ``name`` under the top branch ``top`` is kept under: its name,
+        or - when a branch of another object already has it, as two objects of a class with
+        members ``fMer`` both do - the top branch's name and its own, ``top2.fMer``, which is
+        what ROOT's ``TTree::GetBranch`` finds the second one by too."""
+        if not top or name == top or name not in self.branches:
+            return name
+        label = f"{top}.{name}"
+        self._own_names[label] = name
+        return label
+
+    def _add(self, record: BranchRecord, source: Source, top: str = "") -> list[str]:
         """Take in one branch and everything below it; say what it is called.
 
         A branch that holds no baskets but has branches under it is ROOT's
@@ -601,23 +620,27 @@ class TTree(Drawable):
         from .objects import LeafRecord
 
         many = len(record.leaves) > 1
-        labels = self._add_leaves(record, source, many)
+        labels = self._add_leaves(record, source, many, top)
         empty = not record.basket_seek or record.collection
         split = record.branches and empty and not many
+        below = top or record.name
         if not split:
-            self._add_children(record, source)
+            self._add_children(record, source, below)
             return labels
         leaf = record.leaves[0] if record.leaves else LeafRecord("TLeafElement")
-        group = Group(record.name, record, leaf, source, self.branches)
-        self.branches[record.name] = group  # in place, where its own leaf was
-        self.unreadable.pop(record.name, None)
-        self._add_group_children(record, source, group)
-        return [record.name]
+        name = labels[0] if labels and not many else self._label(record.name, top)
+        group = Group(name, record, leaf, source, self.branches)
+        self.branches[name] = group  # in place, where its own leaf was
+        self.unreadable.pop(name, None)
+        self._add_group_children(record, source, group, below)
+        return [name]
 
-    def _add_leaves(self, record: BranchRecord, source: Source, many: bool) -> list[str]:
+    def _add_leaves(
+        self, record: BranchRecord, source: Source, many: bool, top: str = ""
+    ) -> list[str]:
         labels = []
         for leaf in record.leaves:
-            label = f"{record.name}.{leaf.name}" if many else record.name
+            label = self._label(f"{record.name}.{leaf.name}" if many else record.name, top)
             column = build(record, leaf, source)
             self.branches[label] = Branch(label, record, leaf, column, source)
             if isinstance(column, Refused):
@@ -625,15 +648,17 @@ class TTree(Drawable):
             labels.append(label)
         return labels
 
-    def _add_children(self, record: BranchRecord, source: Source) -> None:
+    def _add_children(self, record: BranchRecord, source: Source, top: str = "") -> None:
         for child in record.branches:
-            self._add(child, source)
+            self._add(child, source, top)
 
-    def _add_group_children(self, record: BranchRecord, source: Source, group: Group) -> None:
+    def _add_group_children(
+        self, record: BranchRecord, source: Source, group: Group, top: str = ""
+    ) -> None:
         prefix = f"{record.name}."
         for child in record.branches:
-            for label in self._add(child, source):
-                group.members[label.removeprefix(prefix)] = label
+            for label in self._add(child, source, top):
+                group.members[self._own_names.get(label, label).removeprefix(prefix)] = label
 
     def __repr__(self) -> str:
         return (

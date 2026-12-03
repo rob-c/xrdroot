@@ -13,16 +13,18 @@ twin, and counts its baskets alone.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
-from ...writer import BASKET_BYTES, WBuffer
+from ...wmeasure import Measuring
+from ...writer import BASKET_BYTES
 from ...wtree import LEAVES, _branch, _Column, _Counter, _leaf, _Rows, _Text
 
 __all__ = ["Streamed", "streamed"]
 
 #: The bytes in front of a branch streamed as an object - byte count, new-class
 #: tag and ``TBranch``'s name - that ``TBranch::Streamer`` alone does not write.
-TAG_BYTES = 13
+TAG_BYTES = 4 + 4 + len("TBranch") + 1
 
 #: The byte count in front of an object streamed as an object of its own.
 COUNT_BYTES = 4
@@ -60,29 +62,43 @@ def _column(branch: Streamed) -> Any:
 def _counter_leaf(column: Any) -> int:
     """The counter's leaf, streamed whole where the counted leaf points at it.
 
-    Streamed as the object a pointer leads to, it has no byte count of its
-    own in front, and its class is named only if the counted leaf's is
-    another: a class already streamed in the buffer is a reference to it.
+    It takes the place of the four bytes of the pointer, and its class is
+    named only if the counted leaf's is another: a class already streamed in
+    the buffer is a reference to it.
     """
     if not isinstance(column, _Rows):
         return 0
-    buf = WBuffer()
+    buf = Measuring(held=True)
+    if column.counter.classname == column.classname:
+        buf.tag(column.classname)  # the counted leaf's, streamed first
+    start = len(buf.data)
     _leaf(buf, column.counter, 0)
-    named = len(column.counter.classname) + 1
-    return (
-        len(buf.data) - COUNT_BYTES - (named if column.counter.classname == column.classname else 0)
-    )
+    return len(buf.data) - start - COUNT_BYTES
 
 
-def streamed(branch: Streamed) -> int:
-    """The length of a one-leaf branch streamed alone, or 0 for a leaf of another class."""
+def alone(
+    column: Any,
+    held: bool = True,
+    basket_key: Callable[[str], int] | None = None,
+    titles_type: bool = True,
+) -> int:
+    """How long ``TBranch::Streamer`` streams a plain branch on its own, as ROOT 6.40 does:
+    the branch less the class tag in front, its counter's leaf whole, the places of its
+    baskets if ``held`` - and, given ``basket_key``, for a tree being filled, its basket
+    still filling. ``titles_type`` is as :func:`xrdroot.wtree._branch` has it."""
+    buf = Measuring(held=held, basket_key=basket_key)
+    _branch(buf, column, 0, 1, 0, titles_type=titles_type)
+    return len(buf.data) - TAG_BYTES + _counter_leaf(column)
+
+
+def streamed(branch: Streamed, held: bool = True) -> int:
+    """The length of a one-leaf branch streamed alone, or 0 for a leaf of another class;
+    ``held`` as :func:`alone` has it."""
     column = _column(branch)
     if column is None:
         return 0
     column.seeks, column.sizes = [0] * branch.baskets, [0] * branch.baskets
     column.starts = [0] * (branch.baskets + 1)
-    buf = WBuffer()
-    _branch(buf, column, 0, 1, 0)
     renamed = (
         len(branch.title)
         - len(column.title)
@@ -91,4 +107,4 @@ def streamed(branch: Streamed) -> int:
         + len(branch.leaf_title)
         - len(column.leaf_title)
     )
-    return len(buf.data) - TAG_BYTES + renamed + _counter_leaf(column)
+    return alone(column, held) + renamed

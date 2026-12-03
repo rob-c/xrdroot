@@ -83,6 +83,21 @@ def _tbits(obj: Any, writer: Any) -> dict[str, Any]:
     return {"TObject": _tobject(obj, writer), **obj._members()}
 
 
+def _macro(obj: Any, writer: Any) -> dict[str, Any]:
+    """A ``TMacro``'s members: its name, its lines as records and their parameters.
+
+    The lines are a list ROOT always books, however few, so an empty one is
+    written as an empty ``TList`` rather than as no list at all.
+    """
+    from ...writer import BookedList
+
+    return {
+        "TNamed": _named(obj, writer),
+        "fLines": BookedList(recorded(line, writer) for line in obj.GetListOfLines()),
+        "fParams": obj._params,
+    }
+
+
 #: How each class is made into members, by the name ROOT gives it.
 MEMBERS = {
     "TObject": _tobject,
@@ -94,6 +109,7 @@ MEMBERS = {
     "TRef": _tref,
     "TRefArray": _trefarray,
     "TBits": _tbits,
+    "TMacro": _macro,
 }
 #: The classes that, written, need a file to say which of its processes they name.
 PROCESSED = ("TRef", "TRefArray")
@@ -161,6 +177,12 @@ def _bits_from(members: Any) -> Any:
     return _identity(TBits._from_members(members), members)
 
 
+def _macro_from(members: Any) -> Any:
+    from .macros import TMacro
+
+    return _identity(TMacro._from_members(members), members)
+
+
 def _entry(item: Any, classname: str) -> Any:
     """One object a list read holds, as the namespace has it."""
     from .files import TOther
@@ -202,6 +224,7 @@ def _register() -> None:
     register_members("TList", _list_from(TList))
     register_members("THashList", _list_from(THashList))
     register_members("TBits", _bits_from)
+    register_members("TMacro", _macro_from)
 
 
 _register()

@@ -16,15 +16,20 @@ from typing import Any
 import numpy as np
 
 from ...booking import ERROR_OPTIONS
+from ...cppstd.contraction import fmuladd
 from ...errors import UnsupportedFeatureError
-from ...filling import one_bin
+from ...filling import one_bin, one_values
 from ...profile import ERROR_MODES
 from .histcore import axis_specs
+from .histops import _histogram
 from .hists import TH1, TH2, TH3, _appearance, _cpp_text, _number, _save_name, _written
 from .objects import TObject
-from .wrapping import adopt, register, wrap
+from .wrapping import adopt, register, unwrap, wrap
 
 __all__ = ["TProfile", "TProfile2D", "TProfile3D"]
+
+#: What ``TProfile::Add`` says of a function, which only a histogram adds.
+NO_FUNCTION = "Function not implemented for TProfile"
 
 
 def _value_range(rest: tuple[Any, ...]) -> tuple[Any, str]:
@@ -92,14 +97,13 @@ def _fast_fill(profile: Any, target: tuple[Any, ...], coordinates: Sequence[floa
     if not (low == high or low <= value <= high):
         return cell  # outside the range of values averaged: counted nowhere, as ROOT does
     counts = weight * value
-    squared = counts * value
     core["fEntries"] = float(core["fEntries"]) + 1
     cells[cell] += cells.dtype.type(counts)  # a float bin adds in its own precision
-    squares[cell] += squared
+    squares[cell] = fmuladd(counts, value, float(squares[cell]))  # ``+= u*y*y``, fused
     _fast_squares(profile, sq2, cell, weight)
     weights[cell] += weight
     if all(1 <= found[at] <= nbins[at] for at in range(len(nbins))):
-        _fast_moments(terms, weight, coordinates, counts, squared)
+        _fast_moments(terms, weight, coordinates, value)
     return cell
 
 
@@ -118,25 +122,31 @@ def _fast_squares(profile: Any, sq2: Any, cell: int, weight: float) -> None:
     if sq2 is None and weight != 1.0:
         sq2 = profile._ensure_sumw2()  # the first weight that is not one starts them
     if sq2 is not None:
-        sq2[cell] += weight * weight
+        sq2[cell] = fmuladd(weight, weight, float(sq2[cell]))
 
 
 def _fast_moments(terms: Sequence[tuple[dict[str, Any], str]], weight: float,
-                  coordinates: Sequence[float], counts: float, squared: float) -> None:  # fmt: skip
+                  coordinates: Sequence[float], value: float) -> None:  # fmt: skip
     """:func:`~.filling.one_terms` added to the moments each belongs to, in its order.
 
-    ``w*x`` is formed before it meets the second ``x``, as ``one_terms`` forms it, so
-    each sum takes the double ROOT's own loop takes.
+    ``w*x`` is formed before it meets the second ``x``, as ``one_terms`` forms it, and
+    each product is added as ROOT's compiled ``+=`` adds it - fused where the machine
+    fuses - so each sum takes the double ROOT's own loop takes.
     """
-    values = [weight, weight * weight]
-    for x in coordinates:
-        values += [weight * x, weight * x * x]
-    for first in range(len(coordinates)):
-        for second in range(first + 1, len(coordinates)):
-            values.append(weight * coordinates[first] * coordinates[second])
-    values += [counts, squared]
-    for (home, name), value in zip(terms, values, strict=True):
-        home[name] = home[name] + value
+    values = [*one_values(weight, coordinates), (weight, value), (weight * value, value)]
+    for (home, name), (head, last) in zip(terms, values, strict=True):
+        home[name] = home[name] + head if last is None else fmuladd(head, last, home[name])
+
+
+def _not_added(h1: Any, h2: Any) -> str:
+    """What ``TProfile::Add`` says of operands it will not add, or nothing for profiles."""
+    from ...profile import Profile
+
+    given = [h1] if h2 is None else [h1, h2]
+    if all(isinstance(unwrap(one), Profile) for one in given):
+        return ""
+    plain = h2 is not None or _histogram(h1)
+    return "Attempt to add a non-profile object" if plain else NO_FUNCTION
 
 
 class _Profiled:
@@ -144,6 +154,8 @@ class _Profiled:
 
     _xrd: Any
     DIM: int
+    Error: Any
+    ResetStats: Any
 
     def SavePrimitive(self, out: list[str], option: str = "") -> None:
         """``SavePrimitive``: a two- or three-dimensional profile's own text is ROOT's
@@ -176,6 +188,23 @@ class _Profiled:
 
     def ClassName(self) -> str:
         return str(self._xrd.classname)
+
+    def Add(self, h1: Any, *rest: Any) -> bool:
+        """``TProfile::Add(p1, c1)`` and ``Add(p1, p2, c1, c2)``: profiles only, as ROOT's.
+
+        A function, or anything that is not a profile, is ROOT's error and ``kFALSE``.
+        The two-profile form makes its running sums again from the bins when either
+        coefficient is below zero, which ``TProfile::Add`` does after the sums are added.
+        """
+        pair = bool(rest) and _histogram(rest[0])
+        refused = _not_added(h1, rest[0] if pair else None)
+        if refused:
+            self.Error("Add", refused)
+            return False
+        done = bool(TH1.Add(self, h1, *rest))  # type: ignore[arg-type]  # a profile is a TH1
+        if pair and min(float(c) for c in (*rest[1:3], 1.0)) < 0:
+            self.ResetStats()
+        return done
 
     def Fill(self, *args: Any) -> int:
         """``Fill(x[, y[, z]], value[, w])``: a value averaged in the bin of the coordinates."""

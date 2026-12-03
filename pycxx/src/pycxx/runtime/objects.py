@@ -7,6 +7,7 @@ library's objects, which a translation in that dialect then calls instead.
 
 from __future__ import annotations
 
+import atexit as atexit
 from typing import Any as Any
 
 import numpy as np
@@ -33,6 +34,7 @@ from pycppstd.objects import accumulate_op as accumulate_op
 from pycppstd.objects import advance as advance
 from pycppstd.objects import array as array
 from pycppstd.objects import convertible as convertible
+from pycppstd.objects import copy_sharing as copy_sharing
 from pycppstd.objects import count_if_range as count_if_range
 from pycppstd.objects import dynamic_cast as dynamic_cast
 from pycppstd.objects import equal_ranges as equal_ranges
@@ -67,7 +69,9 @@ __all__ = [
     "Overloaded",
     "delete",
     "construct_at",
+    "sizeof_value",
     "value_copy",
+    "copy_sharing",
     "dynamic_cast",
     "set_item",
     "set_attr",
@@ -166,6 +170,41 @@ def release(obj: Any) -> None:
         obj.__dict__["_cxx_released"] = True
 
 
+#: The namespaces a program's globals live in: the objects C++ destroys when a program exits.
+STATIC: list[dict[str, Any]] = []
+
+
+def static_storage(namespace: dict[str, Any]) -> None:
+    """Say that ``namespace`` holds a program's globals, whose objects - and no others - have
+    their destructors run as the program exits."""
+    if not any(held is namespace for held in STATIC):
+        STATIC.append(namespace)
+
+
+def exiting() -> None:
+    """At exit C++ destroys the objects of static storage and nothing else: an object made with
+    ``new`` and never deleted - one a ROOT tree still points at - never has its destructor run.
+
+    Python collects every object still alive as it shuts down, and a translated class runs its
+    destructor when one of its objects is collected; so each class a program declared is told
+    its objects are released now, all but a global's, which keeps its own and is destroyed as
+    its namespace is cleared, as before.
+    """
+    from .namespace import DECLARED
+
+    kept = [value for namespace in STATIC for value in list(namespace.values())]
+    for declared in list(DECLARED.values()):
+        if isinstance(declared, type) and "_cxx_released" in declared.__dict__:
+            type.__setattr__(declared, "_cxx_released", True)
+    for value in kept:
+        held = getattr(value, "__dict__", None)
+        if isinstance(held, dict) and hasattr(type(value), "_cxx_released"):
+            held.setdefault("_cxx_released", False)
+
+
+atexit.register(exiting)
+
+
 def delete(obj: Any) -> bool:
     """``delete p``: a class's destructor runs, if it has one - and whether it had."""
     destructor = getattr(obj, "_destruct", None)
@@ -198,11 +237,40 @@ def deref(pointer: Any) -> Any:
 
 
 def held(pointer: Any) -> Any:
-    """What a cell, a reference or a library's value holder holds - or ``pointer`` itself."""
+    """What a cell, a reference, an iterator or a library's value holder holds - or
+    ``pointer`` itself.
+
+    A container's iterator is a container and a position, and reading through one -
+    ``*it`` in a compare loop over ``it->first``-style pairs - is the element at that
+    position, which is what its own read-through answers; without this, a call handed
+    ``*it`` would see the iterator and rank no overload for it, and a ``a == b`` over
+    two iterators compares the iterators.
+    """
     named = type(pointer).__name__ in ("Cell", "ItemRef", "AttrRef")
     if hasattr(pointer, "value") and (named or getattr(pointer, "_cint_cell", False)):
         return pointer.value
+    if hasattr(pointer, "_position") and hasattr(pointer, "__deref__"):
+        return pointer.__deref__()
     return pointer
+
+
+def sizeof_value(value: Any) -> int:
+    """``sizeof(x)`` where the type of ``x`` was not one the translation could name - the
+    parameter of a generic lambda, whose size C++ works out per call, and this answers
+    at run, where the value is the call's own.
+
+    That answer is the width of the value as it is: a NumPy scalar's own width, a real the
+    eight bytes of the double the runtime holds every real as.  A Python integer serves
+    the ints of every width C++ has and is the size of none of them, so it is refused.
+    """
+    if isinstance(value, np.floating | np.integer):
+        return int(value.dtype.itemsize)
+    if isinstance(value, float):
+        return 8
+    raise TypeError(
+        "sizeof of a value the translation could not type, which at run is neither a real "
+        "nor a NumPy scalar; write the type out or pass a typed value instead"
+    )
 
 
 def uninstantiated(template: str, why: str) -> None:

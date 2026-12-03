@@ -89,7 +89,17 @@ def _painted(pad: TPad) -> list[tuple[Any, str]]:
     from .cutg import cut_drawn
 
     cut = [cut_drawn(obj, option) for obj, option in pad.primitives if not _lays_out(obj)]
-    return [(_converted(obj), option) for obj, option in cut]
+    return [(_converted(obj), option) for obj, option in _pieces(pad, cut)]
+
+
+def _pieces(pad: TPad, drawn: list[tuple[Any, str]]) -> list[tuple[Any, str]]:
+    """Each primitive, or what it paints in ``pad`` in its place: a ``TParallelCoord`` is
+    the lines, boxes and labels its ``Paint`` paints, as ROOT's pad paints it."""
+    made: list[tuple[Any, str]] = []
+    for obj, option in drawn:
+        painted = getattr(type(obj), "pieces", None)
+        made += obj.pieces(pad) if callable(painted) else [(obj, option)]
+    return made
 
 
 def _drawn(pad: TPad) -> list[tuple[Any, str]]:
@@ -165,13 +175,20 @@ def model(pad: TPad) -> Pad:
     return Canvas("TCanvas", {"TPad": members, "fCw": pad.GetWw(), "fCh": pad.GetWh()})
 
 
+def _tabled() -> dict[int, tuple[float, float, float]]:
+    """The colours a canvas saves: those made in the session, and ROOT's own made see-through."""
+    clear = {n: colors.rgb_of(n) for n, alpha in colors.ALPHA.items() if alpha != 1.0}
+    return {**clear, **colors.MADE}
+
+
 def _colour_tables() -> list[list[Primitive]]:
     """The colours made in the session and the palette, as a saved canvas carries them."""
     from .gradients import GRADIENTS
 
     made = [
-        Primitive("TColor", {"fNumber": n, "fRed": r, "fGreen": g, "fBlue": b})
-        for n, (r, g, b) in sorted(colors.MADE.items()) if n not in GRADIENTS
+        Primitive("TColor", {"fNumber": n, "fRed": r, "fGreen": g, "fBlue": b,
+                             "fAlpha": colors.ALPHA.get(n, 1.0)})
+        for n, (r, g, b) in sorted(_tabled().items()) if n not in GRADIENTS
     ] + [Primitive(type(g).__name__, g.members()) for n, g in sorted(GRADIENTS.items())
          if n in colors.MADE]  # fmt: skip
     palette = gStyle.custom_palette()

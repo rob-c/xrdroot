@@ -25,7 +25,7 @@ from .copying import clone
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import INTEGERS, Slot
+from .store import AUTO_FLUSH, INTEGERS, Slot
 
 __all__ = ["TTree"]
 
@@ -240,13 +240,24 @@ class TTree(_Player):
     def _branch_from(
         self, name: str, address: Any, leaflist: Any, splitlevel: int, bufsize: int
     ) -> TBranch:
-        """The branch a name and an address make: an object's own, or a leaf list's columns."""
+        """The branch a name and an address make: an object's own, or a leaf list's columns.
+
+        A branch whose layout the tree cannot make is refused whole: the slots it began to
+        add go with it, or the tree would carry a column every later read re-refuses, and
+        no good branch could be added after it.
+        """
         store = self._writable("Branch")
-        made = object_slot(name, address, splitlevel, bufsize) if leaflist is None else None
-        if made is not None:
-            store.add(made)
-            return self._added(name)
-        return self._leaf_branch(store, name, address, leaflist, splitlevel, bufsize)
+        before = set(store.slots)
+        try:
+            made = object_slot(name, address, splitlevel, bufsize) if leaflist is None else None
+            if made is not None:
+                store.add(made)
+                return self._added(name)
+            return self._leaf_branch(store, name, address, leaflist, splitlevel, bufsize)
+        except BaseException:
+            for added in set(store.slots) - before:
+                del store.slots[added]
+            raise
 
     def _leaf_branch(
         self, store: Any, name: str, address: Any, leaflist: Any, splitlevel: int, bufsize: int
@@ -373,6 +384,8 @@ class TTree(_Player):
             )
         self._check_ref(directory)
         self._wrote = store.write(directory, name, self._title, self._classname)
+        if self._index is not None:
+            self._wrote.set_index(self._index.record())
         if self._ref_branch is not None:
             self._wrote._ref_table = self._ref_branch._described()
         self._written = True
@@ -441,7 +454,18 @@ class TTree(_Player):
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()
         stop = total if nentries < 0 else min(int(nentries), total)
-        return clone(self, TTree(self._name, self._title), 0, stop, None)  # type: ignore[no-any-return]
+        return clone(self, self._copy_to_fill(), 0, stop, None)  # type: ignore[no-any-return]
+
+    def _copy_to_fill(self) -> TTree:
+        """The empty tree a copy is filled into: of this one's class, as ROOT's ``Clone`` is,
+        so that a ``TNtuple`` copied is written as a ``TNtuple``."""
+        made = TTree(self._name, self._title)
+        made._classname = self._cloned_class()
+        return made
+
+    def _cloned_class(self) -> str:
+        """The class a copy of this tree is: its own."""
+        return self._classname
 
     def CopyTree(
         self,
@@ -452,7 +476,7 @@ class TTree(_Player):
     ) -> TTree:
         """A tree of the same branches, holding the entries ``selection`` keeps."""
         stop = min(self.GetEntries(), firstentry + nentries)
-        made = TTree(self._name, self._title)
+        made = self._copy_to_fill()
         return clone(  # type: ignore[no-any-return]
             self, made, int(firstentry), stop, selection, self._selection_aliases()
         )
@@ -475,7 +499,18 @@ class TTree(_Player):
         given = int(autof)
         store = self._store_if_writable("SetAutoFlush")
         if store is not None:
-            store.auto_flush = max(given, 0)
+            store.auto_flush = given
+
+    def GetAutoFlush(self) -> int:
+        """``GetAutoFlush``: the entries a cluster holds when positive, else the compressed bytes
+        after which ROOT will choose - its default, -30000000, unless ``SetAutoFlush`` said."""
+        store = self._store_if_writable("GetAutoFlush")
+        if self._wrote is not None:  # written: what it flushed at, its first autoflush's own
+            return int(self._wrote.auto_flush)
+        if store is not None:
+            return int(store.auto_flush)
+        clustering = getattr(self._backing(), "clustering", None)  # a chain's trees each have one
+        return AUTO_FLUSH if clustering is None else int(clustering.auto_flush)
 
     def SetBit(self, bit: int, value: bool = True) -> None:
         """``SetBit``: ``kOnlyFlushAtCluster`` also tells the writer how to lay its baskets."""

@@ -17,6 +17,9 @@ from pycppstd.streams import (
     IOS_MODES as IOS_MODES,
 )
 from pycppstd.streams import (
+    TEXTLESS as TEXTLESS,
+)
+from pycppstd.streams import (
     Manipulator as Manipulator,
 )
 from pycppstd.streams import (
@@ -30,6 +33,9 @@ from pycppstd.streams import (
 )
 from pycppstd.streams import (
     _is_integer as _is_integer,
+)
+from pycppstd.streams import (
+    _object_text as _object_text,
 )
 from pycppstd.streams import (
     _OpenMode as _OpenMode,
@@ -204,6 +210,7 @@ __all__ = [
     "streamsize",
     "ws",
     "ws_type",
+    "TEXTLESS",
 ]
 
 

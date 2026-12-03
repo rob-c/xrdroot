@@ -23,7 +23,7 @@ NAMES = (
 "TGLManager", "TGLPaintDevice", "TGlobalMappedFunction", "TGuiFactory",
 "TInspectorImp", "TInterpreterValue", "TIsAProxy", "TListOfDataMembers",
 "TListOfEnumsWithLockIter", "TListOfFunctionTemplates", "TListOfFunctions",
-"TListOfFunctionsIter", "TLockGuard", "TMD5", "TMacOSXSystem", "TMacro", "TMemberInspector",
+"TListOfFunctionsIter", "TLockGuard", "TMD5", "TMacOSXSystem", "TMemberInspector",
 "TMemberStreamer", "TMessageHandler", "TMethodArg", "TMethodCall", "TNotifyLinkBase",
 "TObjOptLink", "TObjectRefSpy", "TObjectSpy", "TObjectTable", "TOptionListItem",
 "TOrdCollectionIter", "TPickerStackGuard", "TPoint", "TProcessEventTimer", "TProtoClass",

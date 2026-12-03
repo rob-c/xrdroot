@@ -24,7 +24,7 @@ class Colors:
     (1.0, 0.0, 0.0)
     """
 
-    __slots__ = ("saved", "palette", "gradients", "gray")
+    __slots__ = ("saved", "palette", "gradients", "gray", "alphas")
 
     def __init__(self) -> None:
         #: The colours the canvas saved, by index, over ROOT's own.
@@ -35,6 +35,8 @@ class Colors:
         self.gradients: dict[int, Any] = {}
         #: Whether every colour is drawn as its grey, as a canvas ``SetGrayscale`` draws.
         self.gray = False
+        #: The colours the canvas saved as see-through, ``TColor::SetAlpha``'s, by index.
+        self.alphas: dict[int, float] = {}
 
     def adopt(self, colors: list[Any]) -> None:
         """Take the ``TColor`` objects a canvas saved, each by its number - a gradient among
@@ -51,6 +53,7 @@ class Colors:
                     float(color.get("fGreen", 0.0)),
                     float(color.get("fBlue", 0.0)),
                 )
+                self.alphas[number] = float(color.get("fAlpha", 1.0))
 
     def rgb(self, index: Any) -> RGB:
         """The colour of ``index``: saved, ROOT's, or black for one nobody defined."""
@@ -65,6 +68,12 @@ class Colors:
         """The colour of ``index`` with an opacity, as matplotlib takes one."""
         red, green, blue = self.rgb(index)
         return (red, green, blue, alpha)
+
+    def stroke(self, index: Any) -> tuple[float, ...]:
+        """What a line of colour ``index`` is drawn in: the colour, see-through as far as
+        ``TColor::SetAlpha`` made it - each line laid over what is under it."""
+        alpha = self.alphas.get(int(index), 1.0)
+        return self.rgb(index) if alpha == 1.0 else self.rgba(index, alpha)
 
     def hexed(self, index: Any) -> str:
         """The colour of ``index`` as ``"#rrggbb"``, which every drawing library takes."""

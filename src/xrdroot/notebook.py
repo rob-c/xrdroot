@@ -11,7 +11,7 @@ import html
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-__all__ = ["chain_table", "directory_table", "rntuple_table", "table", "tree_table"]
+__all__ = ["chain_table", "directory_table", "table", "tree_table"]
 
 #: How the tables look: compact, left-aligned, in the notebook's own font.
 STYLE = (
@@ -53,16 +53,6 @@ def chain_table(name: str, files: Sequence[str], counts: Sequence[int] | None) -
     """A chain's files, with their entries once something has counted them."""
     rows = [(file, "" if counts is None else counts[at]) for at, file in enumerate(files)]
     return table(f"Chain {name!r} over {len(rows)} files", ("file", "entries"), rows)
-
-
-def rntuple_table(ntuple: Any) -> str:
-    """An RNTuple's fields: each name, its Python type and the C++ it was written from."""
-    rows = [
-        (name, field.typename, field.cxx_type, ntuple.unreadable.get(name, ""))
-        for name, field in ntuple.fields.items()
-    ]
-    caption = f"RNTuple {ntuple.name!r}: {ntuple.num_entries} entries, {len(rows)} fields"
-    return table(caption, ("field", "type", "C++ type", "not read because"), rows)
 
 
 def directory_table(caption: str, keys: Iterable[Any]) -> str:

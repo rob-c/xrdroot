@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from .builder import line_search
-from .fma import fma
+from .fma import fmuladd
 from .printing import warn
 
 #: ``MnMachinePrecision``: ``4 * DBL_EPSILON``.
@@ -34,6 +34,11 @@ EPS = 4.0 * 2.220446049250313e-16
 _Gradient = tuple[list[float], list[float], list[float]]
 #: ...and ``Eps2 = 2 * sqrt(Eps)``, the step sizes' own floor.
 EPS2 = 2.0 * math.sqrt(EPS)
+
+#: How many elements the compiled library's vectorised reductions take at a time: two lanes
+#: interleaved four deep. Over those blocks a strict reduction rounds each product before it
+#: adds it in order; only the scalar tail past them fuses its multiply-adds.
+VECTOR_BLOCK = 8
 
 
 def _strategy(level: int) -> dict[str, float]:
@@ -70,11 +75,28 @@ class _State:
     made_pos_def: bool = False
     not_pos_def: bool = False
     reached_limit: bool = False
+    #: ``MnHesseFailed`` and ``MnInvertFailed``: a Hessian that could not be measured, or
+    #: not inverted. Neither is a valid error, but both are an available one, whose
+    #: diagonal ``Minuit2Minimizer::Hesse`` reads its failure code from.
+    hesse_failed: bool = False
+    invert_failed: bool = False
 
     @property
     def valid(self) -> bool:
         """``MinimumState::IsValid()``: an error one of the good statuses gives."""
         return self.available and (self.pos_def or self.made_pos_def or self.not_pos_def)
+
+
+#: ``long double``, the type Minuit2's parameter transformations compute in. Where it is
+#: wider than a double - x87's 80 bits on x86-64 Linux, a 128-bit quad on Linux arm64 -
+#: NumPy's ``longdouble`` is the same type, and its ``sin``, ``asin`` and ``sqrt`` are the
+#: C library's ``sinl``, ``asinl`` and ``sqrtl``; where it is a double, as on macOS, the
+#: transformations are double arithmetic that the compiler contracts into fused
+#: multiply-adds. A start that goes in and comes back out of the transformation at
+#: ``1.2`` comes back ``1.2`` in the wide type and ``1.2000000000000002`` in a double that
+#: is not contracted, so the type is the platform's and not a choice made here.
+WIDE = bool(np.finfo(np.longdouble).nmant > np.finfo(np.float64).nmant)
+_LD = np.longdouble
 
 
 def _sin_int2ext(value: float, upper: float, lower: float) -> float:
@@ -84,45 +106,64 @@ def _sin_int2ext(value: float, upper: float, lower: float) -> float:
     as the compiled library contracts it - a plain product and add rounds twice, which
     is a last place in the external coordinate every function call sees.
     """
-    return fma(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
+    if WIDE:
+        return float(_LD(lower) + 0.5 * (_LD(upper) - _LD(lower)) * (np.sin(_LD(value)) + 1.0))
+    return fmuladd(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
 
 
 def _sin_ext2int(value: float, upper: float, lower: float) -> float:
     """``SinParameterTransformation::Ext2int``, kept off the transformation's ends."""
     piby2 = 2.0 * math.atan(1.0)
     distnn = 8.0 * math.sqrt(EPS2)
+    if WIDE:
+        wide = 2.0 * (_LD(value) - _LD(lower)) / (_LD(upper) - _LD(lower)) - 1.0
+        if wide * wide > 1.0 - EPS2:
+            return piby2 - distnn if wide > 0.0 else -piby2 + distnn
+        return float(np.arcsin(wide))
     yy = 2.0 * (value - lower) / (upper - lower) - 1.0
     if yy * yy > 1.0 - EPS2:
         return piby2 - distnn if yy > 0.0 else -piby2 + distnn
     return math.asin(yy)
 
 
-def _sqrt_low_int2ext(value: float, lower: float) -> float:
-    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only.
+def _root_of_square_plus_one(value: float) -> Any:
+    """``std::sqrt(value * value + 1.)`` in ``long double``: one fused multiply-add under
+    the root where that is a double, as the compiled library contracts it."""
+    if WIDE:
+        return np.sqrt(_LD(value) * _LD(value) + 1.0)
+    return math.sqrt(fmuladd(value, value, 1.0))
 
-    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
-    library, not a product and an add.
-    """
-    return lower - 1.0 + math.sqrt(fma(value, value, 1.0))
+
+def _root_of_square_less_one(yy: Any) -> float:
+    """``yy2 < 1. ? 0 : std::sqrt(yy2 - 1)``, the square-root transformations' inverse."""
+    yy2 = yy * yy
+    if yy2 < 1.0:
+        return 0.0
+    return float(np.sqrt(yy2 - 1.0)) if WIDE else math.sqrt(yy2 - 1.0)
+
+
+def _sqrt_low_int2ext(value: float, lower: float) -> float:
+    """``SqrtLowParameterTransformation::Int2ext``, for a lower bound only."""
+    if WIDE:
+        return float(_LD(lower) - 1.0 + _root_of_square_plus_one(value))
+    return float(lower - 1.0 + _root_of_square_plus_one(value))
 
 
 def _sqrt_low_ext2int(value: float, lower: float) -> float:
-    yy = value - lower + 1.0
-    return math.sqrt(yy * yy - 1.0) if yy * yy >= 1.0 else 0.0
+    yy = (_LD(value) - _LD(lower) + 1.0) if WIDE else value - lower + 1.0
+    return _root_of_square_less_one(yy)
 
 
 def _sqrt_up_int2ext(value: float, upper: float) -> float:
-    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only.
-
-    The ``value**2 + 1`` under the root is one fused multiply-add in the compiled
-    library, not a product and an add.
-    """
-    return upper + 1.0 - math.sqrt(fma(value, value, 1.0))
+    """``SqrtUpParameterTransformation::Int2ext``, for an upper bound only."""
+    if WIDE:
+        return float(_LD(upper) + 1.0 - _root_of_square_plus_one(value))
+    return float(upper + 1.0 - _root_of_square_plus_one(value))
 
 
 def _sqrt_up_ext2int(value: float, upper: float) -> float:
-    yy = upper - value + 1.0
-    return math.sqrt(yy * yy - 1.0) if yy * yy >= 1.0 else 0.0
+    yy = (_LD(upper) - _LD(value) + 1.0) if WIDE else upper - value + 1.0
+    return _root_of_square_less_one(yy)
 
 
 class _Trafo:
@@ -381,7 +422,7 @@ def _dual(update: list[list[float]], delgam: float, gvg: float, dx: list[float],
     into it with the ``1/delgam`` product - and its outer product carries ``gvg`` as
     the scale, all as the expression templates evaluate it.
     """
-    weight = [fma(1.0 / delgam, moved, held * (-(1.0 / gvg)))
+    weight = [fmuladd(1.0 / delgam, moved, held * (-(1.0 / gvg)))
               for moved, held in zip(dx, vg, strict=True)]  # fmt: skip
     _spr(update, gvg, weight)
 
@@ -452,9 +493,15 @@ def _abs_triangle(matrix: Any) -> float:
     Minuit2's own helper sums ``std::abs`` over the ``n(n+1)/2`` elements a symmetric
     matrix keeps, which is why a ``Dcovar`` is never negative however much of the
     metric an update replaces - and a descent whose update cancelled half its metric
-    keeps iterating instead of reading a negative share as a stop.
+    keeps iterating instead of reading a negative share as a stop. The sum runs in the order
+    the packed storage keeps them, column by column down to the diagonal, one at a time.
     """
-    return float(np.triu(np.abs(np.asarray(matrix, dtype=float))).sum())
+    rows = np.asarray(matrix, dtype=float).tolist()
+    total = 0.0
+    for column in range(len(rows)):
+        for row in range(column + 1):
+            total += abs(rows[row][column])
+    return total
 
 
 def _listed(matrix: Any) -> list[list[float]]:
@@ -501,10 +548,17 @@ def _pos_def(metric: list[list[float]], dcovar: float
 
 def _single_pos_def(work: list[list[float]], dcovar: float
                     ) -> tuple[list[list[float]], float, bool]:  # fmt: skip
-    """The one-by-one case: a healthy entry is the metric, and anything else is a one."""
-    if work[0][0] > EPS:
+    """The one-by-one case: a healthy entry is the metric, and one below ``Eps`` is a one.
+
+    A NaN is neither, and ``MnPosDef`` carries it through the general arithmetic into a
+    NaN it calls made positive definite - which ``Invert`` then refuses, so a function
+    that is NaN all round ends in a failed inversion, not a covariance of one.
+    """
+    if work[0][0] < EPS:
+        return [[1.0]], dcovar, False
+    if work[0][0] >= EPS:
         return work, dcovar, True
-    return [[1.0]], dcovar, False
+    return [[math.nan]], dcovar, False
 
 
 def _correlations(work: list[list[float]], dg: float, size: int) -> list[list[float]]:
@@ -528,19 +582,22 @@ def _eigen_ends(matrix: list[list[float]]) -> tuple[float, float]:
     return float(values[0]), float(values[-1])
 
 
-def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool
-          ) -> _State:  # fmt: skip
+def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: bool,
+          covariance: list[list[float]] | None = None) -> _State:  # fmt: skip
     """``MnSeedGenerator``: the first state, its metric and its EDM.
 
     The metric is the inverse of the curvature the two-point gradient measured -
     ``1/g2``, or one where the curvature is nothing - and ``Dcovar`` starts at one,
     which says the metric is a guess. An FCN with its own gradient but no second
     derivative is seeded numerically all the same, because the seed needs a curvature;
-    the builder then uses the FCN's gradient.
+    the builder then uses the FCN's gradient. A start that carries a covariance is
+    seeded from that instead (:func:`_seeded_from`).
     """
     x = trafo.initial()
     fval = fcn(x)
     grad, g2, gstep = _seed_gradient(fcn, trafo, x, fval, table)
+    if covariance is not None and len(covariance) == len(x):
+        return _seeded_from(fcn, (x, fval, grad, g2, gstep), covariance, analytical)
     metric = [[0.0] * len(x) for _ in range(len(x))]
     for i in range(len(x)):
         metric[i][i] = 1.0 / g2[i] if g2[i] > EPS else 1.0
@@ -553,6 +610,26 @@ def _seed(fcn: _Counted, trafo: _Trafo, table: dict[str, float], analytical: boo
         # than the curvature guesses, which is what walks the bound cases to their edges.
         return _hesse(fcn, state, trafo, table, 200 + 100 * len(x) + 5 * len(x) * len(x))
     return state
+
+
+def _seeded_from(fcn: _Counted, point: tuple[list[float], float, list[float], list[float],
+                                              list[float]],
+                 covariance: list[list[float]], analytical: bool) -> _State:  # fmt: skip
+    """``MnSeedGenerator`` over a state that carries an internal covariance.
+
+    That covariance is the metric, and trusted - ``Dcovar`` is nothing - save a diagonal
+    element too small to be one, which the curvature's ``1/g2`` (or one) stands in for;
+    neither the negative-curvature walk nor a seeding Hessian is run. This is how each
+    MINOS probe starts from the one before it: ``MnApplication`` keeps the minimum's
+    user state, covariance and all, and the next MIGRAD is seeded from it.
+    """
+    x, fval, grad, g2, gstep = point
+    metric = [[float(value) for value in row] for row in covariance]
+    for i, row in enumerate(metric):
+        if not row[i] > EPS:
+            row[i] = 1.0 / g2[i] if g2[i] > EPS else 1.0
+    return _State(x, fval, grad, g2, gstep, metric, 0.0, _edm(grad, metric), fcn.calls,
+                  analytical=analytical)  # fmt: skip
 
 
 def _seed_gradient(fcn: _Counted, trafo: _Trafo, x: list[float], fval: float,
@@ -814,8 +891,12 @@ def _inverted(fcn: _Counted, state: _State, vhmat: list[list[float]], grd: list[
         return _failed_inverse(state, g2, n, fcn.calls)
     inverse = _symmetrised(inverse)
     edm = _edm(grd, inverse)
+    # A Hessian ``MnPosDef`` had to change is ``MnMadePosDef`` when the strategy forces it
+    # positive and ``MnNotPosDef`` when it was inverted as measured.
+    forced = bool(table["force"])
     return _State(list(state.x), state.fval, grd, g2, gst, inverse, 0.0, edm, fcn.calls,
-                  pos_def=kept, made_pos_def=not kept)  # fmt: skip
+                  pos_def=kept, made_pos_def=not kept and forced,
+                  not_pos_def=not kept and not forced)  # fmt: skip
 
 
 def _symmetrised(matrix: list[list[float]]) -> list[list[float]]:
@@ -843,22 +924,105 @@ def _failed(fcn: _Counted, state: _State, g2: list[float], n: int, exhausted: bo
     """``MnHesseFailed``, or the call limit: the diagonal of ``1/g2`` is the answer."""
     return _State(list(state.x), state.fval, state.grad, g2, state.gstep,
                   _diagonal_inverse(g2, n), state.dcovar, state.edm, fcn.calls,
-                  available=False, reached_limit=exhausted)  # fmt: skip
+                  available=False, pos_def=False, reached_limit=exhausted,
+                  hesse_failed=not exhausted)  # fmt: skip
 
 
 def _failed_inverse(state: _State, g2: list[float], n: int, calls: int) -> _State:
     """``MnInvertFailed``: the diagonal again, which at least is positive."""
     return _State(list(state.x), state.fval, state.grad, g2, state.gstep,
                   _diagonal_inverse(g2, n), state.dcovar, state.edm, calls,
-                  available=False)  # fmt: skip
+                  available=False, pos_def=False, invert_failed=True)  # fmt: skip
+
+
+def squeezed(covariance: list[list[float]], index: int) -> list[list[float]]:
+    """``MnCovarianceSqueeze``: the covariance once parameter ``index`` is fixed.
+
+    The parameter is struck out of the Hessian - the covariance's inverse - and what is
+    left inverted back, which is the covariance of the rest *with that one held*, not
+    the covariance with its row and column struck out. A matrix that will not invert
+    either way is answered with a diagonal, as Minuit2 warns and does.
+    """
+    keep = [i for i in range(len(covariance)) if i != index]
+    hessian = _inverse(covariance)
+    if hessian is None:
+        return _diagonal_of([covariance[i][i] for i in keep])
+    reduced = _symmetrised(_struck_out(hessian, keep))
+    back = _inverse(reduced)
+    if back is None:
+        return _diagonal_of([1.0 / reduced[a][a] for a in range(len(keep))])
+    return _symmetrised(back)
+
+
+def _struck_out(matrix: list[list[float]], keep: list[int]) -> list[list[float]]:
+    """The rows and columns of ``matrix`` that ``keep`` names, in order."""
+    return [[matrix[i][j] for j in keep] for i in keep]
+
+
+def _diagonal_of(values: list[float]) -> list[list[float]]:
+    """The square matrix with ``values`` down its diagonal and nothing else."""
+    size = len(values)
+    return [[values[a] if a == b else 0.0 for b in range(size)] for a in range(size)]
 
 
 def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
-    """``Invert``: the inverse, or nothing for a matrix it cannot turn."""
-    try:
-        return _listed(np.linalg.inv(np.asarray(matrix, dtype=float)))
-    except np.linalg.LinAlgError:
+    """``Invert``: the inverse, or nothing for a matrix it cannot turn.
+
+    A one-by-one matrix inverts only if its entry is above zero - so a curvature that came
+    out NaN, from a function that is NaN all round, is a failed inversion and HESSE's code
+    2 - and a larger one goes to ``mnvert``, step for step: scaled to a unit diagonal, swept
+    a pivot at a time with no pivoting, and scaled back, each ``+=`` of a product one
+    multiply-add fused where the library's is. A diagonal below zero, or a pivot of zero,
+    is ``mnvert``'s refusal.
+    """
+    if len(matrix) == 1:
+        return [[1.0 / matrix[0][0]]] if matrix[0][0] > 0.0 else None
+    if any(matrix[i][i] < 0.0 for i in range(len(matrix))):
         return None
+    scale = [_unit_scale(matrix[i][i]) for i in range(len(matrix))]
+    upper = _scaled_upper(matrix, scale)
+    for pivot in range(len(matrix)):
+        if upper[pivot][pivot] == 0.0:
+            return None
+        _sweep(upper, pivot)
+    return _mirrored(_scaled_upper(upper, scale))
+
+
+def _unit_scale(diagonal: float) -> float:
+    """``1/sqrt(a(i, i))``: a zero diagonal scales by C's infinity, as the library's does,
+    and the sweep goes on in NaN rather than refusing."""
+    return 1.0 / math.sqrt(diagonal) if diagonal else math.inf
+
+
+def _scaled_upper(matrix: list[list[float]], scale: list[float]) -> list[list[float]]:
+    """``a(i, j) *= s(i) * s(j)`` over the upper triangle, the lower left at zero."""
+    size = len(matrix)
+    upper = [[0.0] * size for _ in range(size)]
+    for i in range(size):
+        for j in range(i, size):
+            upper[i][j] = matrix[i][j] * (scale[i] * scale[j])
+    return upper
+
+
+def _mirrored(upper: list[list[float]]) -> list[list[float]]:
+    """The full symmetric matrix an upper triangle stands for."""
+    size = len(upper)
+    return [[upper[min(i, j)][max(i, j)] for j in range(size)] for i in range(size)]
+
+
+def _sweep(upper: list[list[float]], k: int) -> None:
+    """One pivot of ``mnvert``'s sweep, on the upper triangle it keeps."""
+    size = len(upper)
+    q, pp = [0.0] * size, [0.0] * size
+    q[k], pp[k], upper[k][k] = 1.0 / upper[k][k], 1.0, 0.0
+    for j in range(k):
+        pp[j], q[j], upper[j][k] = upper[j][k], upper[j][k] * q[k], 0.0
+    for j in range(k + 1, size):
+        pp[j], q[j], upper[k][j] = upper[k][j], -upper[k][j] * q[k], 0.0
+    for j in range(size):
+        row = upper[j]
+        for column in range(j, size):
+            row[column] = fmuladd(pp[j], q[column], row[column])
 
 
 def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[float]:  # fmt: skip
@@ -866,19 +1030,21 @@ def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[fl
 
     The packed walk is column by column over the upper triangle: the off-diagonal shares
     fold into each output as they come, the diagonal's share and the column's folded
-    ``temp2`` land last, and every multiply-then-add is one fused rounding - a row-major
-    plain sum is a different rounding at every element.
+    ``temp2`` land last, and every multiply-then-add is one fused rounding - but for
+    ``temp2``'s running sum over the whole blocks of eight the compiled loop vectorises,
+    which rounds each product before adding it in order, as :func:`_dot` does.
     """
     size = len(vec)
     out = [0.0] * size
     for column in range(size):
         head = alpha * vec[column]
         tail = 0.0
+        whole = column - column % VECTOR_BLOCK
         for row in range(column):
             above = metric[row][column]
-            out[row] = fma(head, above, out[row])
-            tail = fma(above, vec[row], tail)
-        out[column] = fma(alpha, tail, fma(head, metric[column][column], out[column]))
+            out[row] = fmuladd(head, above, out[row])
+            tail = tail + above * vec[row] if row < whole else fmuladd(above, vec[row], tail)
+        out[column] = fmuladd(alpha, tail, fmuladd(head, metric[column][column], out[column]))
     return out
 
 
@@ -893,7 +1059,7 @@ def _spr(matrix: list[list[float]], alpha: float, vec: list[float]) -> None:
             continue
         head = alpha * vec[column]
         for row in range(column + 1):
-            matrix[row][column] = fma(vec[row], head, matrix[row][column])
+            matrix[row][column] = fmuladd(vec[row], head, matrix[row][column])
 
 
 def _newton(state: _State) -> list[float]:
@@ -902,10 +1068,16 @@ def _newton(state: _State) -> list[float]:
 
 
 def _dot(left: list[float], right: list[float]) -> float:
-    """``inner_product``: the running scalar, each share one fused multiply-add."""
+    """``inner_product``: ``std::inner_product``'s running scalar, as the library computes it.
+
+    The compiled loop is vectorised eight elements at a time: within those blocks each product
+    is rounded and then added in order - a strict reduction keeps the order but not the fusion
+    - and only the tail past the last whole block is one fused multiply-add per element.
+    """
     total = 0.0
-    for one, other in zip(left, right, strict=True):
-        total = fma(one, other, total)
+    whole = len(left) - len(left) % VECTOR_BLOCK
+    for at, (one, other) in enumerate(zip(left, right, strict=True)):
+        total = total + one * other if at < whole else fmuladd(one, other, total)
     return total
 
 
@@ -1162,14 +1334,16 @@ def _result(fcn: _Counted, states: list[_State], edm: float, edmval: float,
 
 
 def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float,
-          maxfcn: int = 0) -> _Result:  # fmt: skip
+          maxfcn: int = 0, covariance: list[list[float]] | None = None) -> _Result:  # fmt: skip
     """``MnMigrad``: the whole of Minuit2's chain, from the parameters as given.
 
     The tolerance is scaled by the function's own ``up`` and floored at the machine
     precision, as ``ModularFunctionMinimizer`` does; the call limit is Minuit's own
     ``200 + 100n + 5n²`` unless the caller passed one, which zero asks for here, as
-    ``MnApplication::operator()(maxfcn, tolerance)`` reads it. The answer is the final
-    internal state, from which the caller maps values, errors and the covariance back out.
+    ``MnApplication::operator()(maxfcn, tolerance)`` reads it. ``covariance`` is the
+    internal covariance a user state carries, which seeds the descent when it is given.
+    The answer is the final internal state, from which the caller maps values, errors
+    and the covariance back out.
     """
     trafo = _Trafo(parameters)
     table = _strategy(int(strategy))
@@ -1191,7 +1365,7 @@ def migrad(fcn: Any, parameters: Any, strategy: int, tolerance: float,
     effective = float(tolerance) * counted.up()
     if effective < EPS2:
         effective = EPS2
-    seed = _seed(counted, trafo, table, analytical)
+    seed = _seed(counted, trafo, table, analytical, covariance)
     return _minimum(counted, trafo, table, analytical, seed, maxfcn, effective)
 
 

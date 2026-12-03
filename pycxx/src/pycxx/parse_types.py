@@ -55,6 +55,15 @@ def _typedef(spelled: str, name: str) -> str:
     return spelled if spelled != name else ""
 
 
+def _qualified_id(words: list[Any]) -> str:
+    """The name ``words`` spell when they are one - ``m`` or ``Event::id``, names joined by
+    ``::`` - and nothing when they are some other expression."""
+    names, joins = words[::2], words[1::2]
+    if not words or len(words) % 2 == 0 or any(word.kind != "id" for word in names):
+        return ""
+    return "::".join(word.text for word in names) if all(j.is_("::") for j in joins) else ""
+
+
 class TypeParser(Cursor):
     """The part of the parser that reads types."""
 
@@ -116,15 +125,16 @@ class TypeParser(Cursor):
 
     def _decltype(self) -> CType:
         """``decltype(...)``: a type to be worked out - of the variable named, ``decltype(m)``,
-        which is kept, or of an initialiser, as ``auto``'s is."""
+        or of a class's data member named through its class, ``decltype(Event::id)``, which
+        is kept by name; or of an initialiser, as ``auto``'s is."""
         self.take()
         self.expect("(")
         depth, words = 1, []
         while depth:
             depth += self.at_("(") - self.at_(")")
             words.append(self.take())
-        named = len(words) == 2 and words[0].kind == "id"
-        return CType("decltype", [words[0].text]) if named else CType("auto")
+        named = _qualified_id(words[:-1])
+        return CType("decltype", [named]) if named else CType("auto")
 
     def named_type(self, strict: bool) -> CType:
         """A type by name, ``Point`` or ``std::map<int, std::string>``, typedefs looked through."""

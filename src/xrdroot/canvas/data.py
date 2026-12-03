@@ -242,6 +242,8 @@ def paint_histogram(scene: Scene, h: Histogram, option: str) -> None:
 
     upper = option.upper()
     if "AXIS" in upper:
+        if "SAME" in upper:
+            scene.raise_frame(h)  # the owner's axes painted again, over what came between
         return  # The frame painter supplies axes; neither bins nor statistics are drawn.
     if len(h.axes) > 2:
         if not _boxed(upper):

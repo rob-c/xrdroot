@@ -15,6 +15,11 @@ rounded once, which differs in the last bit a fifth of the time - and sums
 of such values squared by more.
 Python's double arithmetic on two single-precision values rounds exactly as
 single precision would, so rounding each result is all it takes.
+
+A product added to or taken from something in the same expression is one call,
+``fmuladd(a, b, c)``, because clang contracts the two operations into a fused
+multiply-add that rounds once - on the machines where it does, which the call
+decides when it runs (:mod:`xrdroot.cppstd.contraction`).
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from typing import ClassVar as ClassVar
 
 from .base import Out as Out
 from .base import P as P
+from .ctype import FLOATING as FLOATING
 from .ctype import STRINGS as STRINGS
 from .ctype import CType as CType
 from .dialect import active as active
@@ -100,6 +106,9 @@ from .sizes import layout as layout
 from .typeids import polymorphic as polymorphic
 from .typeids import qualified_names as qualified_names
 from .typeids import spelled as spelled
+
+#: An operand of a fused multiply-add, and whether it is negated.
+Signed = tuple[Expr, bool]
 
 __all__ = ["ExprEmitter", "COMPARISONS", "CONTAINERS", "is_container", "zero"]
 
@@ -179,6 +188,13 @@ def _characters(ctype: CType) -> bool:
         return False
     plain = not ctype.pointer and ctype.name in active().string_classes
     return ctype.is_string or plain
+
+
+def _constant(node: Expr) -> bool:
+    """Is ``node`` a number written out - which clang folds with another before fusing?"""
+    if isinstance(node, Unary) and node.op in ("-", "+") and not node.postfix:
+        return _constant(node.operand)
+    return isinstance(node, Literal)
 
 
 def _is_null(node: Expr) -> bool:
@@ -309,9 +325,70 @@ class ExprEmitter(NameEmitter):
         called = self._free_call(node)
         if called is not None:
             return called
+        fused = self.contracted(node)
+        if fused is not None:
+            return fused
         if node.op in SINGLE and self.single(node):
             return f"f32({self._operation(node)[0]})", P.POSTFIX
         return self._operation(node)
+
+    def contracted(self, node: Binary) -> Out | None:
+        """``a * b + c`` as the one fused multiply-add clang contracts it into, or ``None``.
+
+        Clang fuses a ``+`` or ``-`` of floating type with a product that is directly one of
+        its operands - the left one first - of the same type: not a product converted on
+        the way, nor one of two constants, which it folds first. ``a * b - c`` is
+        ``fmuladd(a, b, -c)``, ``c - a * b`` is ``fmuladd(-a, b, c)``, and ``-(a * b)`` is
+        looked through as clang looks through it. Whether the call fuses is the machine's
+        (:mod:`xrdroot.cppstd.contraction`), so the translation is the same everywhere.
+        """
+        parts = self.contraction(node)
+        if parts is None:
+            return None
+        first, second, addend = parts
+        found = self.typeof(node)
+        call = "fmuladdf" if found is not None and found.name == "float" else "fmuladd"
+        operands = [self._signed(*first), self.value(second), self._signed(*addend)]
+        return f"{call}({', '.join(operands)})", P.POSTFIX
+
+    def contraction(self, node: Binary) -> tuple[Signed, Expr, Signed] | None:
+        """The first factor, the second and the addend - each with whether it is negated - of
+        the fused multiply-add ``node`` is, or ``None`` where clang would not fuse it."""
+        result = self.typeof(node) if node.op in ("+", "-") else None
+        if result is None or not result.floating:
+            return None
+        subtract = node.op == "-"
+        found = self._factors(node.left, result)
+        if found is not None:
+            return (found[0], found[2]), found[1], (node.right, subtract)
+        found = self._factors(node.right, result)
+        if found is None:
+            return None
+        return (found[0], found[2] != subtract), found[1], (node.left, False)
+
+    def _factors(self, operand: Expr, result: CType) -> tuple[Expr, Expr, bool] | None:
+        """The two factors of ``operand`` where it is a product clang fuses into an add of
+        ``result``'s type, and whether it is negated; ``None`` where it is not one."""
+        negated = isinstance(operand, Unary) and operand.op == "-" and not operand.postfix
+        product = operand.operand if isinstance(operand, Unary) and negated else operand
+        if not isinstance(product, Binary) or product.op != "*":
+            return None
+        if not self._fusable(product, result):
+            return None
+        return product.left, product.right, negated
+
+    def _fusable(self, product: Binary, result: CType) -> bool:
+        """Is ``product`` of ``result``'s own width, of numbers that are not both written out,
+        and C++'s own multiplication rather than a class's?"""
+        found = self.typeof(product)
+        if found is None or not found.floating or FLOATING[found.name] != FLOATING[result.name]:
+            return False
+        if _constant(product.left) and _constant(product.right):
+            return False
+        return self._free_call(product) is None
+
+    def _signed(self, node: Expr, negated: bool) -> str:
+        return f"-{self.at(node, P.UNARY)}" if negated else self.value(node)
 
     def single(self, node: Expr) -> bool:
         """Is ``node`` an operation C does in ``float``, whose result the Python rounds?"""
@@ -1039,9 +1116,26 @@ class ExprEmitter(NameEmitter):
         ctype = node.ctype if node.ctype is not None else self.typeof(node.operand)
         found = layout(ctype.value(), self.program) if ctype is not None else None
         if found is None:
+            untyped = ctype is None or ctype.name == "auto"
+            if untyped and not node.alignment and self._sized_at_run(node.operand):
+                return f"sizeof_value({self.value(node.operand)[0]})", P.ATOM
             what = "alignof" if node.alignment else "sizeof"
             raise self.refuse(f"{what} of a type whose size this translator does not know", node)
         return str(found[1] if node.alignment else found[0]), P.ATOM
+
+    def _sized_at_run(self, operand: Any) -> bool:
+        """Is ``sizeof``'s operand a parameter the translation left untyped - a generic
+        lambda's ``auto`` - whose size C++ works out per call, as the closure's own
+        ``operator()`` is a template?  The width of the value at run is that call's
+        answer, where a type written out is the layout's."""
+        if not isinstance(operand, Name) or not operand.parts:
+            return False
+        symbol = self.lookup(operand.parts[-1])
+        return (
+            symbol is not None
+            and symbol.kind == "param"
+            and (symbol.ctype is None or symbol.ctype.name == "auto")
+        )
 
     def _typeid(self, node: TypeId) -> Out:
         """``typeid(T)``, or ``typeid(e)``: of ``e``'s dynamic type where its class is

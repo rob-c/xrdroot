@@ -36,6 +36,7 @@ from .runtime import cerr as cerr
 from .runtime import clog as clog
 from .runtime import cout as cout
 from .runtime.namespace import DECLARED as DECLARED
+from .runtime.objects import static_storage as static_storage
 from .runtime.streams import FORMATTERS as FORMATTERS
 from .runtime.streams import ostream as ostream
 from .translation import Translation as Translation
@@ -187,6 +188,7 @@ def run_program(
     chosen = dialect or active()
     wheres = [Path(path) for path in paths]
     module: dict[str, Any] = {"__name__": MODULE, "__file__": str(wheres[0])}
+    static_storage(module)
     gtest.reset()
     _reset_streams()
     try:

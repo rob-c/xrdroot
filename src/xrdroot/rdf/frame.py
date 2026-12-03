@@ -49,7 +49,7 @@ from .graph import (
     named_filters,
 )
 from .loop import DEFAULT_STEP, Batch, Plan, execute
-from .models import is_model, model_of, split_arguments
+from .models import is_model, model_of, split_arguments, unranged
 from .parallel import configured_workers
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
@@ -343,6 +343,19 @@ class Variation(NamedTuple):
         """The branch name of each tag: ``<column>:<name>:<tag>``, or ``<column>:<tag>`` unnamed."""
         middle = f":{self.name}" if self.name else ""
         return [f"{column}{middle}:{tag}" for tag in self.tags]
+
+
+def _histogram_action(node: Any, inputs: list[Any], booking: Any, what: str) -> actions.Action:
+    """What fills a histogram from a model - ``booking`` is the model, its shape, the first
+    column and whether it is weighted: the model's own bins, or, for a ``Histo1D`` model
+    of no range, the bins its buffer finds, as ROOT's ``TH1`` of no range does."""
+    model, shape, column, weighted = booking
+    empty = unranged(model, column) if what == "Histo1D" else None
+    if empty is not None:
+        return actions.AutoHisto(node, inputs, weighted, empty)
+    dimensions, profile = shape
+    booked = model_of(model, dimensions, profile, column, what)
+    return actions.Histo(node, inputs, booked, weighted, what)
 
 
 class RDataFrame:
@@ -801,8 +814,8 @@ class RDataFrame:
             raise TypeError(
                 f"{what} needs a model: ('name', 'title', bins...) or a booked histogram"
             )
-        booked = model_of(model, dimensions, profile, names[0], what)
-        return self._book(actions.Histo(self._node, inputs, booked, weight is not None, what))
+        booking = (model, shape, names[0], weight is not None)
+        return self._book(_histogram_action(self._node, inputs, booking, what))
 
     def Histo1D(self, *args: Any, model: Any = None, weight: str | None = None) -> Result:
         """A histogram of a column: ``Histo1D(model, column, weight)``, or ``Histo1D(column)``.

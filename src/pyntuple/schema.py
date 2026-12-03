@@ -12,6 +12,9 @@ from __future__ import annotations
 
 from pyrntuple import schema as _engine
 from pyrntuple.schema import (
+    ATTRIBUTE_SCHEMA as ATTRIBUTE_SCHEMA,
+)
+from pyrntuple.schema import (
     COLLECTION as COLLECTION,
 )
 from pyrntuple.schema import (
@@ -45,6 +48,9 @@ from pyrntuple.schema import (
     VARIANT as VARIANT,
 )
 from pyrntuple.schema import (
+    AttributeSet as AttributeSet,
+)
+from pyrntuple.schema import (
     Builder as Builder,
 )
 from pyrntuple.schema import (
@@ -72,6 +78,9 @@ from pyrntuple.schema import (
     Schema as Schema,
 )
 from pyrntuple.schema import (
+    _attribute_set as _attribute_set,
+)
+from pyrntuple.schema import (
     _column as _column,
 )
 from pyrntuple.schema import (
@@ -90,6 +99,15 @@ from pyrntuple.schema import (
     _summary as _summary,
 )
 from pyrntuple.schema import (
+    _write_alias as _write_alias,
+)
+from pyrntuple.schema import (
+    _write_column as _write_column,
+)
+from pyrntuple.schema import (
+    _write_each as _write_each,
+)
+from pyrntuple.schema import (
     _write_field as _write_field,
 )
 from pyrntuple.schema import (
@@ -103,6 +121,9 @@ from pyrntuple.schema import (
 )
 from pyrntuple.schema import (
     read_page_list as read_page_list,
+)
+from pyrntuple.schema import (
+    write_attribute_sets as write_attribute_sets,
 )
 from pyrntuple.schema import (
     write_description as write_description,
@@ -134,6 +155,9 @@ __all__ = [
     "read_header",
     "read_page_list",
     "write_description",
+    "ATTRIBUTE_SCHEMA",
+    "AttributeSet",
+    "write_attribute_sets",
 ]
 
 import sys as _sys

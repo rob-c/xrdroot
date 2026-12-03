@@ -62,6 +62,7 @@ nav:
       - "A branch of a whole std::vector describes its items and never the container": gotchas/a-branch-of-a-whole-std-vector-describes-its-items-and-never-the.md
       - "An overload set ranks an exact type before an object that merely fits": gotchas/an-overload-set-ranks-an-exact-type-before-an-object-that-merely.md
       - "A clean diff against a collapsed base proves nothing": gotchas/a-clean-diff-against-a-collapsed-base-proves-nothing.md
+      - "A class standing where a container key item goes is its own record": gotchas/a-class-standing-where-a-container-key-s-item-goes-is-its-own.md
       - "Every std:: name the ROOT corpus names is answered, and the survey reads four tables": instructions/every-std-name-the-root-corpus-names-is-answered-and-the-survey.md
       - "A class is named by GetNormalizedName, which ShortType is not": gotchas/a-class-is-named-by-getnormalizedname-which-shorttype-is-not.md
       - "A container written as a file's key is its length and then its items": gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md
@@ -71,6 +72,8 @@ nav:
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
       - "Minuit2's expression templates evaluate their arms back to front": discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md
       - "Minuit2's warnings travel one level, and the relay reads them off standard output": discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md
+      - "A non-deducible second template parameter makes the generic overload win": discoveries/a-non-deducible-second-template-parameter-makes-the-generic.md
+      - "A full specialisation is keyed by the template its own parameters deduce against": discoveries/a-full-specialisation-is-keyed-by-the-template-its-own.md
       - "git stash is shared across worktrees, and a parallel session can take yours": gotchas/git-stash-is-shared-across-worktrees-and-a-parallel-session-can.md
       - "What a std::set branch target needs": instructions/what-a-std-set-branch-target-needs-three-seams-not-one.md
       - "The class a streamer list names is written from ROOT's header": instructions/the-class-a-streamer-list-names-is-written-from-root-s-header-md.md
@@ -177,9 +180,18 @@ nav:
   - "A declared class's own layout is the emulated spelling": gotchas/a-declared-class-s-own-layout-is-the-emulated-spelling-and-only.md
   - "A class's own layout has three answers": gotchas/a-class-s-own-layout-has-three-answers-and-a-library-load-after.md
   - "A class with a dictionary of its own is laid out from it": gotchas/a-class-with-a-dictionary-of-its-own-is-laid-out-from-it-at.md
+  - "A container written member-wise heads with the checksum of the class its items are": gotchas/a-container-written-member-wise-heads-with-the-checksum.md
   - "The local NumPy is 1.26 and CI's is 2": gotchas/the-local-numpy-is-1-26-and-ci-s-is-2-float-of-a-one-element.md
   - "A nested class's qualified name finds no class": gotchas/a-member-typed-with-a-nested-class-s-qualified-name-finds-no.md
   - "SVector and SMatrix are ROOT::Math's": gotchas/root-math-s-svector-and-smatrix-are-math-s-not-root-s.md
+  - "A map's typedef kind flips with NumPy's module identity": gotchas/a-map-s-typedef-kind-flips-with-numpy-s-module-identity.md
+  - "class_for answers non-containers; test containers with is_container_class": gotchas/class-for-answers-non-containers-test-containers-with-is.md
+  - "A container deep-copies the class values it holds": gotchas/a-container-deep-copies-the-class-values-it-holds-and-a.md
+  - "A fill snapshots its rows at the fill": gotchas/a-fill-snapshots-its-rows-at-the-fill-a-refilled.md
+  - "A branch of a container of objects writes each item as its record": instructions/a-branch-of-a-container-of-objects-writes-each-item-as-the.md
+  - "A tree reader value hands back the container it was declared for": instructions/a-tree-reader-value-hands-back-the-container-it-was.md
+  - "A branch of a set of a class's objects is the records its elements stream": gotchas/a-branch-of-a-set-of-a-classs-objects-is-the-records.md
+  - "An unordered container iterates without asking its elements to order themselves": instructions/an-unordered-container-iterates-without-asking-its.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md

@@ -69,6 +69,9 @@ from pycxx.emit_templates import (
     _takes as _takes,
 )
 from pycxx.emit_templates import (
+    _taking_exactly as _taking_exactly,
+)
+from pycxx.emit_templates import (
     deduce_call as deduce_call,
 )
 from pycxx.emit_templates import (

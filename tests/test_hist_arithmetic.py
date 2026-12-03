@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from xrdroot import Histogram, Profile, UnsupportedFeatureError
+from xrdroot.moments import statistics
 
 
 def counted():
@@ -181,6 +182,62 @@ def test_profiles_merge_every_sum_they_keep():
     assert merged.entries == 2
     both = Profile.merge([heavy, light])
     assert both.members["fBinSumw2"].tolist() == [0, 4 + 1, 0]
+
+
+def profile_sums(p):
+    """Every sum a profile keeps: per bin, the running sums and the entries."""
+    per_bin = [p.sums(True), p._value_squares(), p.bin_entries(True), p._bin_sumw2()]
+    return [np.asarray(each).tolist() for each in per_bin], statistics(p), p.entries
+
+
+def two_profiles():
+    """Three fills of one and two of the other, one weighted: the sums ROOT's oracle added."""
+    one, other = Profile.book("a", (2, 0, 2)), Profile.book("b", (2, 0, 2))
+    one.fill([0.5, 1.5, 1.5], [1.0, 4.0, 2.0])
+    other.fill(0.5, 3.0, weight=2.0)
+    other.fill(1.5, 5.0)
+    return one, other
+
+
+def test_a_profile_added_once_is_the_two_merged():
+    one, other = two_profiles()
+    merged = Profile.merge([one, other])
+    one.add(other)
+    assert profile_sums(one) == profile_sums(merged)
+    assert one.values().tolist() == merged.values().tolist()
+
+
+def test_a_profile_added_with_a_coefficient_weighs_every_sum_as_root_does():
+    """``TProfile::Add(b, -0.5)``: the sums of ``w*y`` take the sign, the rest ``|c|`` and
+    the squared weights ``c*c`` - ROOT 6.40.04 prints means of -1 and 1.4, bin entries of
+    2 and 2.5, four entries and ``GetStats`` of 4.5, 4.25, 4.75, 6.125, 12.5, 42.5."""
+    one, other = two_profiles()
+    one.add(other, -0.5)
+    assert one.values().tolist() == [-1.0, pytest.approx(1.4, rel=1e-15)]
+    assert one.bin_entries().tolist() == [2.0, 2.5]
+    assert one.entries == 4.0
+    assert statistics(one)[:6] == [4.5, 4.25, 4.75, 6.125, 12.5, 42.5]
+    assert one.members["fBinSumw2"].tolist() == [0.0, 1 + 0.25 * 4, 2 + 0.25 * 1, 0.0]
+
+
+def test_a_profile_keeps_squared_weights_only_when_either_side_does():
+    plain, other = Profile.book("p", (1, 0, 1)), Profile.book("q", (1, 0, 1))
+    plain.fill(0.5, 1.0)
+    other.fill(0.5, 2.0)
+    plain.add(other)
+    assert not plain.weighted and plain.bin_entries().tolist() == [2]
+    heavy = Profile.book("h", (1, 0, 1))
+    heavy.fill(0.5, 1.0, weight=3.0)
+    heavy.add(other, 2.0)  # the other's weights stand in for squares it never kept
+    assert heavy.members["fBinSumw2"].tolist() == [0, 9 + 4 * 1, 0]
+
+
+def test_a_profile_adds_only_a_profile_binned_as_it_is():
+    one, _ = two_profiles()
+    with pytest.raises(TypeError, match="'one' is not a profile"):
+        one.add(counted())
+    with pytest.raises(ValueError, match="binned differently"):
+        one.add(Profile.book("wide", (3, 0, 2)))
 
 
 def test_arithmetic_on_a_profile_is_refused_with_the_way_out():

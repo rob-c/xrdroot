@@ -397,3 +397,15 @@ def test_every_way_of_spelling_a_compression_setting_is_read_as_root_reads_it():
             resolve_compression(wrong, 0)
     with pytest.raises(ValueError, match=r"compression must be one of"):
         resolve_compression("snappy", 0)
+
+
+def test_a_new_output_takes_the_title_it_is_given_and_hadds_none_otherwise(tmp_path):
+    import xrdroot.pyroot as ROOT
+
+    source = histogram_file(tmp_path / "in.root")
+    merge(tmp_path / "titled.root", [source], title="the output")
+    merge(tmp_path / "plain.root", [source])
+    for name, title in (("titled.root", "the output"), ("plain.root", "")):
+        opened = ROOT.TFile(str(tmp_path / name))
+        assert opened.GetTitle() == title
+        opened.Close()

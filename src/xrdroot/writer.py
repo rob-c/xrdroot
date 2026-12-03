@@ -45,11 +45,12 @@ from .buffer import BYTE_COUNT_MASK, CLASS_MASK, IS_REFERENCED, MAP_OFFSET, NEW_
 from .compression import CODES, LEVELS, compress, spelled
 from .efficiency import EFFICIENCIES, Efficiency
 from .errors import UnsupportedFeatureError
-from .file import Key
+from .file import Key, add_record, single
 from .function import FUNCTIONS, Function
 from .graph import GRAPHS, Graph
 from .hist import HISTOGRAMS, Histogram
 from .interp import MEMBER_WISE, OFFSET_L, OFFSET_P
+from .ndhist import NDHistogram
 from .profile import PROFILES
 from .rootarrays import ARRAYS
 from .stacks import MultiGraph
@@ -164,7 +165,7 @@ PAIR_CHECKSUM = 0xD7BED200
 STL_VERSION = 9
 
 #: The objects this writer writes by their members, and the classes they are.
-WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph)
+WRITABLE = (Histogram, Graph, Efficiency, Function, MultiGraph, NDHistogram)
 OBJECTS = (*HISTOGRAMS, *PROFILES, *EFFICIENCIES, *GRAPHS, *FUNCTIONS, "TMultiGraph")
 
 
@@ -189,7 +190,7 @@ class WBuffer:
     and :meth:`tag` does the same for an object that names its class first.
     """
 
-    __slots__ = ("backrefs", "data", "origin", "_first")
+    __slots__ = ("backrefs", "data", "origin", "_first", "_objects")
 
     def __init__(self, origin: int = 0) -> None:
         self.data = bytearray()
@@ -203,6 +204,10 @@ class WBuffer:
         #: whole record - the ``StreamerInfo`` list is the one.
         self.backrefs = False
         self._first: dict[str, int] = {}
+        #: Each object written here behind its class, and where: a second pointer to one is
+        #: a reference back to it, as ``TBufferFile::WriteObjectAny`` writes one. The object
+        #: is held so that no other can take its ``id`` while the record is being written.
+        self._objects: dict[int, tuple[Any, int]] = {}
 
     def raw(self, chunk: bytes) -> None:
         self.data += chunk
@@ -272,6 +277,23 @@ class WBuffer:
             self.u32(CLASS_MASK | (self.origin + first + 4 + MAP_OFFSET))
         return index
 
+    def remember(self, obj: Any, index: int) -> None:
+        """Note that ``obj`` was written behind the byte count at ``index``."""
+        self._objects[id(obj)] = (obj, index)
+
+    def refer(self, obj: Any) -> bool:
+        """Write a reference back to ``obj`` if it was written here before, and say so.
+
+        The reference is where the earlier one's byte count is, counted from the start of
+        the record the way ROOT counts it - key and all - plus ``kMapOffset``, which is
+        what ``ReadObjectAny`` looks it up by.
+        """
+        found = self._objects.get(id(obj))
+        if found is None or found[0] is not obj:
+            return False
+        self.u32(self.origin + found[1] + MAP_OFFSET)
+        return True
+
     def end(self, index: int) -> None:
         """Close a record or a tag by filling in how long it turned out to be."""
         count = (len(self.data) - index - 4) | BYTE_COUNT_MASK
@@ -335,6 +357,7 @@ class _Output:
         "_pending",
         "_patches",
         "_applied",
+        "written",
     )
 
     def __init__(self, handle: IO[bytes], reserved: int) -> None:
@@ -354,6 +377,8 @@ class _Output:
         #: writes 40 000 directories would otherwise re-apply 40 000 patches at each of 400
         #: writes - 37 million seeks, 428 s of a 509 s macro (``execmanydirs``).
         self._applied = 0
+        #: How many bytes have gone to the file, counting each write over: ``TFile::fBytesWrite``.
+        self.written = 0
 
     @classmethod
     def resume(cls, handle: IO[bytes], head: bytes, end: int) -> _Output:
@@ -373,11 +398,13 @@ class _Output:
         out._pending = bytearray()
         out._patches = []
         out._applied = 0
+        out.written = 0
         handle.seek(end)
         return out
 
     def patch(self, at: int, chunk: bytes) -> None:
         """Write ``chunk`` over what is at ``at``, when the file is finished."""
+        self.written += len(chunk)
         if at + len(chunk) <= len(self.head):
             self.head[at : at + len(chunk)] = chunk
         else:
@@ -387,6 +414,7 @@ class _Output:
         """Put ``chunk`` at the end of the file, sending it once enough gathers."""
         self._pending += chunk
         self.size += len(chunk)
+        self.written += len(chunk)
         if self._streaming and len(self._pending) >= WRITE_BEHIND:
             self._send()
 
@@ -467,12 +495,14 @@ def _list(
     name: str = "",
 ) -> None:
     """A ``TList`` of what this writer writes - fits, a multigraph's graphs, a macro's
-    ``TObjString``s - or of nothing.
+    ``TObjString``s, a pad's primitives - or of nothing; or a ``TObjArray`` of them.
 
-    Each entry is the object naming its class, then the option it was added
-    with, which is written as none. Anything else is refused: what a list
-    carries could be anything at all, and writing it wrongly would be worse
-    than refusing.
+    Each entry of a list is the object naming its class, then the option it was added
+    with: the ``options`` the entries carry - a :class:`~.buffer.Listed`'s, as a pad's
+    primitives are drawn with theirs - or none. A
+    ``TObjArray`` keeps its lower bound instead, and no options, as its own streamer writes
+    it. Anything else is refused: what a list carries could be anything at all, and
+    writing it wrongly would be worse than refusing.
     """
     held = list(entries or ())
     strangers = [type(entry).__name__ for entry in held if not _streamable(entry)]
@@ -483,17 +513,25 @@ def _list(
             f"what else a list carries could be anything at all, which writing wrongly would "
             f"be worse than refusing; take them out first"
         )
-    index = buf.start(5)
+    index = buf.start(LIST_VERSIONS[classname])
     buf.tobject(bits)
     buf.string(name)
     buf.i32(len(held))
-    if classname == "TObjArray":  #: ``TObjArray`` keeps where its entries start and end
+    if classname == "TObjArray":  # where its slots are counted from, and no options
         buf.i32(0)
-        buf.i32(len(held) - 1)
-    for entry in held:
-        _listed(buf, entry, used)
-        buf.string("")
+        for entry in held:
+            _listed(buf, entry, used)
+    else:
+        options = list(getattr(entries, "options", None) or ())
+        for at, entry in enumerate(held):
+            _listed(buf, entry, used)
+            buf.string(str(options[at]) if at < len(options) else "")
     buf.end(index)
+
+
+#: The version each list class streams itself with: ``TList::Streamer`` writes ``TList``'s
+#: own for itself and a ``THashList`` alike, and ``TObjArray``'s is ``ClassDef``'s 3.
+LIST_VERSIONS = {"TList": 5, "THashList": 5, "TObjArray": 3}
 
 
 def _streamable(entry: Any) -> bool:
@@ -507,10 +545,17 @@ def _streamable(entry: Any) -> bool:
 
 
 def _listed(buf: WBuffer, entry: Any, used: dict[str, None]) -> None:
-    """One object a list holds, naming its class: a bare ``TObject`` has no byte count."""
+    """One object a list holds, naming its class: a bare ``TObject`` has no byte count, and
+    one written before in the same record is a reference back to it."""
+    if buf.refer(entry):
+        return
     tag = buf.tag(entry.classname)
+    buf.remember(entry, tag)
     hand = BY_HAND.get(entry.classname)
-    if hand is not None:
+    if entry.classname in ARRAYS:  # an array, which streams itself with no record
+        used[entry.classname] = None
+        _array(buf, entry.classname, _row(entry))
+    elif hand is not None:
         used.update(dict.fromkeys(hand(buf, _row(entry))))
     elif entry.classname == "TObject":
         used["TObject"] = None
@@ -606,15 +651,24 @@ def _pointed_array(
 
 def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> None:
     """A pointer that may be null: nothing, or an object naming its class."""
-    if value is None or (isinstance(value, (list, tuple)) and not value):
+    if value is None or (
+        isinstance(value, (list, tuple)) and not value and not isinstance(value, BookedList)
+    ):
         buf.u32(0)
         return
+    if isinstance(value, WRITABLE) or _names_class(value):
+        _listed(buf, value, used)
+        return
     classname = typename.rstrip("*")
-    if isinstance(value, WRITABLE):
-        classname, value = value.classname, _row(value)
     index = buf.tag(classname)
     _record(buf, classname, value, used)
     buf.end(index)
+
+
+def _names_class(value: Any) -> bool:
+    """Does ``value`` say what class it is and what it is written from - a record, or a
+    part of one such as a sparse histogram's chunk?"""
+    return hasattr(value, "classname") and hasattr(value, "members")
 
 
 #: The streamer types one element kind covers: the bases and the string, the objects and
@@ -757,6 +811,8 @@ def _base_element(
     used: dict[str, None],
     row: dict[str, Any],
 ) -> None:
+    if name in SILENT_BASES:
+        return
     if stype in (0, 66, 67):
         value = _flat_base(row, name, value)
     if stype == 66:  # the TObject base, which streams itself
@@ -767,6 +823,11 @@ def _base_element(
         _write_base(buf, name, value, used)
     else:  # stype 65: a TString member, its bytes and no record - the only kind left
         buf.string(str(value if value is not None else ""))
+
+
+#: The bases whose streamer writes nothing at all - not even a record - so a class built on
+#: one carries no trace of it: ``TQObject``, the signals and slots under every pad.
+SILENT_BASES = frozenset({"TQObject"})
 
 
 def _flat_base(row: dict[str, Any], name: str, value: Any) -> Any:
@@ -912,6 +973,24 @@ STL_WRITERS: dict[str, Callable[[WBuffer, str, Any], None]] = {
 }
 
 
+def _numbers_of(typecode: str) -> Callable[[WBuffer, str, Any], None]:
+    """A ``vector`` of one kind of number, as a ``THnT``'s cells are: how many, then each."""
+
+    def write(buf: WBuffer, name: str, value: Any) -> None:
+        values = np.asarray(value if value is not None else (), dtype=typecode).ravel()
+        buf.u32(len(values))
+        _numbers(buf, typecode, values)
+
+    return write
+
+
+#: The vectors of numbers a ``TNDArrayT`` keeps its cells and sizes in, by NumPy's code.
+NUMBER_VECTORS = {"float": "f", "Long64_t": "q", "int": "i", "short": "h", "char": "b"}
+STL_WRITERS.update(
+    {f"vector<{kind}>": _numbers_of(code) for kind, code in NUMBER_VECTORS.items()}
+)
+
+
 def _write_tobject(buf: WBuffer, value: Any) -> None:
     """``TObject::Streamer``: and for an object a ``TRef`` may point at - ``kIsReferenced``,
     with ``pidf`` saying which of the file's ``ProcessID`` records numbered it - its number
@@ -952,6 +1031,8 @@ def _write_base(buf: WBuffer, name: str, value: Any, used: dict[str, None]) -> N
 def _object_element(
     buf: WBuffer, stype: int, typename: str, value: Any, used: dict[str, None]
 ) -> None:
+    if stype != 64 and stype != 69 and _names_class(value):  # written in place: its members
+        value = _row(value)
     if stype in (61, 62):  # an object held by value
         if typename in ARRAYS:
             _array(buf, typename, value)
@@ -1027,6 +1108,11 @@ def _container_element_class(typename: str) -> str | None:
     return inner or None
 
 
+#: Classes a member only points at, which ROOT describes only in a file that holds one: a
+#: tree's ``fTreeIndex`` is a ``TVirtualIndex*``, described once ``BuildIndex`` made one.
+WRITTEN_ONLY = frozenset({"TVirtualIndex"})
+
+
 def _described(owner: str, name: str, stype: int) -> bool:
     """Whether :func:`_closure` takes ``name`` in along with ``owner``, the class it was
     found in.
@@ -1038,6 +1124,8 @@ def _described(owner: str, name: str, stype: int) -> bool:
     """
     if stype in STL_STYPES:
         return name in ARRAY_LAYOUTS
+    if name in WRITTEN_ONLY:
+        return False
     if name in INFOS:
         return True
     return owner in ARRAY_LAYOUTS and name in ARRAY_LAYOUTS
@@ -1222,6 +1310,16 @@ class ObjString(str):
     """
 
 
+class BookedList(list):  # type: ignore[type-arg]
+    """A member's list that ROOT always books, written as a list however empty.
+
+    A pointer member that holds nothing would be written as a null pointer,
+    which is right for a histogram's optional ``fUser`` but wrong for a
+    ``TMacro``'s ``fLines``: ROOT constructs the list whatever happens, and a
+    macro of no lines carries an empty ``TList``, not no list at all.
+    """
+
+
 class Record:
     """An object of a class this writer carries a layout for, written from its members.
 
@@ -1300,6 +1398,40 @@ def _tbits(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     return ("TBits",)
 
 
+#: ``ClassDef(TCanvas, 8)``: the version ``TCanvas::Streamer`` writes its record with.
+CANVAS_VERSION = 8
+#: The sizes a canvas keeps as ``float``, in the order ``TCanvas::Streamer`` writes them.
+CANVAS_SIZES = ("fXsizeUser", "fYsizeUser", "fXsizeReal", "fYsizeReal")
+#: Where its window was and how big, and how big its drawing area is - in that order.
+CANVAS_WINDOW = (("fWindowTopX", "i"), ("fWindowTopY", "i"), ("fWindowWidth", "I"),
+                 ("fWindowHeight", "I"), ("fCw", "I"), ("fCh", "I"))  # fmt: skip
+#: The flags that end the record, after the highlight colour - which comes between the
+#: first two and the rest.
+CANVAS_FLAGS = ("fBatch", "kShowEventStatus", "kAutoExec", "kMenuBar")
+
+
+def _tcanvas(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
+    """``TCanvas::Streamer``: the pad by its description, then the canvas's own members a
+    member at a time in an order of its own - which the file describes nowhere."""
+    used: dict[str, None] = {}
+    index = buf.start(CANVAS_VERSION)
+    _record(buf, "TPad", members["TPad"], used)
+    buf.string(str(members.get("fDISPLAY", "$DISPLAY")))
+    buf.i32(int(members.get("fDoubleBuffer", 0)))
+    buf.u8(int(bool(members.get("fRetained", True))))
+    _numbers(buf, "f", [float(members.get(name, 0.0)) for name in CANVAS_SIZES])
+    for name, form in CANVAS_WINDOW:
+        buf.raw(struct.pack(">" + form, int(members.get(name, 0))))
+    _record(buf, "TAttCanvas", members["fCatt"], used)
+    buf.u8(int(bool(members.get("kMoveOpaque", True))))
+    buf.u8(int(bool(members.get("kResizeOpaque", True))))
+    buf.i16(int(members.get("fHighLightColor", 5)))
+    for name in CANVAS_FLAGS:
+        buf.u8(int(bool(members.get(name, name != "kShowEventStatus"))))
+    buf.end(index)
+    return tuple(used)
+
+
 #: Classes ROOT streams by hand rather than by their description, and how each is laid out;
 #: what comes back is the described classes the record used.
 BY_HAND: dict[str, Callable[[WBuffer, dict[str, Any]], tuple[str, ...]]] = {
@@ -1307,11 +1439,14 @@ BY_HAND: dict[str, Callable[[WBuffer, dict[str, Any]], tuple[str, ...]]] = {
     "TRefArray": _trefarray,
     "TProcessID": _tprocessid,
     "TBits": _tbits,
+    "TCanvas": _tcanvas,
 }
 
 
-def _record_payload(value: Record) -> tuple[str, bytes, tuple[str, ...]]:
-    buf = WBuffer()
+def _record_payload(value: Record, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]]:
+    """A record's bytes, ``origin`` the length of the key in front of them - which a
+    reference back to an object written earlier in them counts from."""
+    buf = WBuffer(origin)
     used: dict[str, None] = {value.classname: None}
     hand = BY_HAND.get(value.classname)
     if hand is not None:
@@ -1642,12 +1777,12 @@ def _is_tarray(obj: Any) -> bool:
     return _tarray_name(obj) in ARRAY_CLASSES.values() and hasattr(obj, "__array__")
 
 
-def _payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
+def _payload(obj: Any, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]]:
     """What one object writes as: its class, its bytes, the layouts it needs."""
     if isinstance(obj, ObjString):
         return _objstring_payload(obj)
     if isinstance(obj, Record):
-        return _record_payload(obj)
+        return _record_payload(obj, origin)
     if isinstance(obj, str):
         return _string_payload(obj)
     shaped = _shaped_payload(obj)
@@ -1721,7 +1856,7 @@ def _array_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
 
 
 def _object_payload(
-    value: Histogram | Graph | Efficiency | Function | MultiGraph,
+    value: Histogram | Graph | Efficiency | Function | MultiGraph | NDHistogram,
 ) -> tuple[str, bytes, tuple[str, ...]]:
     classname = value.classname
     if classname not in INFOS:
@@ -1975,7 +2110,8 @@ class WritableDirectory:
             for key, entry in carried.items():
                 self._file._carried.setdefault(key, entry)
         else:
-            classname, payload, used = _payload(obj)
+            origin = _keylen(obj.classname, name, title) if isinstance(obj, Record) else 0
+            classname, payload, used = _payload(obj, origin)
         self._file._used.update(dict.fromkeys(used))
         self._put(classname, name, title, payload, self._next_cycle(name), listed=True)
 
@@ -2033,6 +2169,14 @@ class WritableDirectory:
             entry = info_entry(layout.name, layout.checksum, layout.version, layout.elements())
             self._file._carried.setdefault((layout.name, layout.version), entry)
         return tree
+
+    def scratch(self) -> WritableFile:
+        """A file in memory compressed as this one's is: where something can be tried out -
+        how big a tree's baskets come to - before it is written here."""
+        import io
+
+        file = self._file
+        return create(io.BytesIO(), compression=file._algorithm, level=file._level)
 
     def mkdir(self, path: str) -> WritableDirectory:
         """The directory at ``path`` below this one, made if it is not there.
@@ -2155,7 +2299,7 @@ class WritableDirectory:
         for header in self._keys:
             key = Key(Buffer(header))
             if key.name == name and cycle in (None, key.cycle):
-                self._file._release((key.seek_key, key.nbytes))
+                self._file._release((key.seek_key, key.nbytes), key.keylen + key.objlen)
                 gone += 1
             else:
                 kept.append(header)
@@ -2266,6 +2410,7 @@ class WritableDirectory:
             self._keys.append(header)
             self._dirty = True
         file._out.append(header + body)
+        file._sizes = add_record(file._sizes, keylen + len(body), keylen + objlen)
         return seek, keylen + len(body)
 
     def _walk(self) -> Iterator[WritableDirectory]:
@@ -2334,9 +2479,12 @@ class WritableFile(WritableDirectory):
         algorithm: str | None,
         level: int | None,
         title: str = "",
+        label: str | None = None,
     ) -> None:
         self._start(handle, owned, algorithm, level)
-        label = _checked(name.rstrip("/").rpartition("/")[2] or name, "file name")
+        # ROOT's file is called what it was opened as, directories and all; a file made here
+        # without saying is called by the last segment of where it is going.
+        label = _checked(label or name.rstrip("/").rpartition("/")[2] or name, "file name")
         # ROOT calls the file title the description of the file - the third
         # argument of ``new TFile(name, option, ftitle)`` - and it is the title
         # of the key in front of the file's own record. That key is written
@@ -2364,6 +2512,9 @@ class WritableFile(WritableDirectory):
         for text in ("TFile", label, titled, label, titled):
             head.string(text)
         self._out.head[BEGIN : BEGIN + len(head.data)] = head.data
+        # ROOT writes the header and the file's own record as it creates the file.
+        self._out.written = _header_length(wide=False) + nname + DIRECTORY_BYTES
+        self._sizes = add_record((single(BEGIN), single(BEGIN)), *(2 * [nname + DIRECTORY_BYTES]))
 
     def _start(
         self, handle: IO[bytes], owned: bool, algorithm: str | None, level: int | None
@@ -2375,6 +2526,9 @@ class WritableFile(WritableDirectory):
         self._level = LEVELS[algorithm] if algorithm is not None and level is None else level
         self._datime = packed_now()
         self._closed = False
+        #: The bytes the records written here take, and would take unpacked, in single
+        #: precision: what ``TFile::GetCompressionFactor`` sums as it walks the file.
+        self._sizes = (0.0, 0.0)
         #: The version of ROOT the header says wrote the file.
         self._version = WRITER_VERSION
         self._used: dict[str, None] = {}
@@ -2426,11 +2580,25 @@ class WritableFile(WritableDirectory):
         squeezed = compress(payload, algorithm, level)
         return squeezed if len(squeezed) < len(payload) else payload
 
-    def _release(self, region: tuple[int, int] | None) -> None:
-        """Give a replaced record's bytes, where and how many, to the free list."""
+    def _release(self, region: tuple[int, int] | None, unpacked: int | None = None) -> None:
+        """Give a replaced record's bytes, where and how many, to the free list.
+
+        ``unpacked`` is how long the record would be unpacked, when it was not stored raw."""
         if region is not None:
             seek, nbytes = region
             self._freed.append((seek, seek + nbytes - 1))
+            self._sizes = add_record(self._sizes, -nbytes, -(unpacked or nbytes))
+
+    def _preceding(self) -> tuple[float, float]:
+        """The sizes of the records the file held before this session wrote: none, when it
+        is new, because :attr:`_sizes` starts from its header and its own record."""
+        return 0.0, 0.0
+
+    def compression_factor(self) -> float:
+        """How much larger the file's records would be unpacked, as it stands now:
+        ``TFile::GetCompressionFactor`` of a file still being written."""
+        before = self._preceding()
+        return single((before[1] + self._sizes[1]) / (before[0] + self._sizes[0]))
 
     def checkpoint(self) -> None:
         """Write the file as far as it goes and leave it open - what ROOT's ``TFile::Write`` does.
@@ -2525,6 +2693,7 @@ class WritableFile(WritableDirectory):
         seek_info, nbytes_info = info
         form = ">qqiiiBiqi" if wide else ">iiiiiBiii"
         head = self._out.head
+        self._out.written += _header_length(wide)
         version = self._version + (WIDE_FILE if wide else 0)
         struct.pack_into(">4sii", head, 0, MAGIC, version, self._seek)
         fields = (nbytes_free, nfree, self._nname, 8 if wide else 4, self._codes)
@@ -2547,6 +2716,11 @@ class WritableFile(WritableDirectory):
         self.close()
 
 
+def _header_length(wide: bool) -> int:
+    """How many bytes ``TFile::WriteHeader`` writes: the header up to its UUID's end."""
+    return 12 + struct.calcsize(">qqiiiBiqi" if wide else ">iiiiiBiii") + 18
+
+
 def create(
     target: Any,
     *,
@@ -2554,6 +2728,7 @@ def create(
     compression: str | None = "zlib",
     level: int | None = None,
     config: Any = None,
+    label: str | None = None,
 ) -> WritableFile:
     """A new ROOT file at ``target``, ready to be given objects.
 
@@ -2571,11 +2746,14 @@ def create(
     ``compression`` is ``zlib`` unless said otherwise - ``lzma``, ``lz4``,
     ``zstd``, or ``None`` to store everything as it is - and each object is
     stored raw anyway when compressing it did not make it smaller.
+    ``label`` is what the file calls itself in its own key, as ROOT's is
+    called by the name it was opened as; the last segment of ``target``
+    unless given.
     """
     _check_compression(compression)
     if hasattr(target, "write"):
         name = getattr(target, "name", "<file>")
-        return WritableFile(target, name, False, compression, level, title)
+        return WritableFile(target, name, False, compression, level, title, label)
     url = parse(target)
     if url.is_local:
         handle: IO[bytes] = open(url.path, "wb")
@@ -2585,7 +2763,7 @@ def create(
         # Persist on successful close: a process that dies part way through
         # leaves the server nothing, where cutting back could not be done.
         handle = open_url(url, "wb", config=config, posc=True)
-    return WritableFile(handle, str(target), True, compression, level, title)
+    return WritableFile(handle, str(target), True, compression, level, title, label)
 
 
 def _check_compression(compression: str | None) -> None:

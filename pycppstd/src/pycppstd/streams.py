@@ -46,6 +46,11 @@ __all__ = [
     "stream_formatter",
 ]
 
+#: What a class with no text of its own gives for one: ``object``'s, which is its ``repr``.
+#: A C++ object without an ``operator<<`` cannot be streamed at all, so one that reaches a
+#: stream is a pointer to it, which C++ writes as its address.
+TEXTLESS: Any = object.__str__
+
 #: The macro's own ``operator<<(ostream&, const T&)``, by the class ``T`` it writes.
 FORMATTERS: dict[type, Any] = {}
 
@@ -112,6 +117,17 @@ def _dereferenced(value: Any) -> Any:
     return value if deref is None else deref(value)
 
 
+def _object_text(value: Any) -> str:
+    """An object as a stream writes it: by its class's own ``operator<<``, its text - or, for
+    one with neither, as the pointer to it that is all C++ could have streamed."""
+    inline = getattr(value, "cxx_ostream", None)  # a class with an operator<< of its own
+    if callable(inline):
+        return str(inline())
+    if type(value).__str__ is TEXTLESS:
+        return f"0x{id(value):x}"
+    return str(value)
+
+
 class ostream:
     """A C++ output stream over a Python text file: ``<<`` writes, as C++ would format it."""
 
@@ -175,8 +191,7 @@ class ostream:
             return self._floating(float(value))
         if value is None:
             return "0"
-        inline = getattr(value, "cxx_ostream", None)  # a class with an operator<< of its own
-        return str(inline() if callable(inline) else value)
+        return _object_text(value)
 
     def _integer(self, value: int) -> str:
         if self.base == 16:

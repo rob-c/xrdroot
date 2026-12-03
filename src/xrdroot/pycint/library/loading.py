@@ -29,6 +29,7 @@ on the search path that provides a name nothing else does.
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 import sys
 from dataclasses import dataclass, field
@@ -408,13 +409,50 @@ def rebind(module: dict[str, Any], made: Translation) -> None:
 
 def _rebound(module: dict[str, Any], made: Translation, headers: dict[str, Loaded]) -> None:
     """Bind ``module``'s names that came from one of ``headers`` to its library's objects."""
-    included = {str(Path(path).resolve()) for path in made.included}
-    if not included & headers.keys():
+    owners = _owners(made.included, headers)
+    if not owners:
         return
     for name, file in _defined_in(made):
-        loaded = headers.get(file)
+        loaded = owners.get(file)
         if loaded is not None and name in loaded.module:
             module[name] = loaded.module[name]
+
+
+def _owners(included: list[str], headers: dict[str, Loaded]) -> dict[str, Loaded]:
+    """The library each file a translation read was built from, by the file's absolute path.
+
+    A header is the library's whether the macro reads the very file the library was built
+    from or a copy of it: a tutorial run from a directory of its own finds ``JetEvent.h``
+    beside it, while ``.L JetEvent.cxx+`` built the library from the one in the tutorials.
+    Cling has parsed that header already, its guard is defined, and the copy declares
+    nothing new - so a file with the same text as one of the library's is that header too,
+    and the class it declares is the library's, not a second one without its methods.
+    """
+    found: dict[str, Loaded] = {}
+    texts: dict[str, Loaded] | None = None
+    for path in included:
+        file = str(Path(path).resolve())
+        loaded = headers.get(file)
+        if loaded is None:
+            texts = _by_text(headers) if texts is None else texts
+            loaded = texts.get(_digest(file))
+        if loaded is not None:
+            found[file] = loaded
+    return found
+
+
+def _by_text(headers: dict[str, Loaded]) -> dict[str, Loaded]:
+    """``headers`` by the digest of each one's text: what a copy of one of them is found by."""
+    return {_digest(file): loaded for file, loaded in headers.items()}
+
+
+def _digest(file: str) -> str:
+    """The digest of a file's text, or its path where it cannot be read - which no copy of
+    another file shares."""
+    try:
+        return hashlib.sha256(Path(file).read_bytes()).hexdigest()
+    except OSError:
+        return file
 
 
 def _undefined(module: dict[str, Any], loaded: Loaded) -> None:

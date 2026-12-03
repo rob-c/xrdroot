@@ -10,10 +10,11 @@ entry begins - whose entries are what a ``TBranchElement`` or
 from __future__ import annotations
 
 import struct
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 
+from .errors import UnsupportedFeatureError
 from .interp import MEMBER_WISE
 from .wpacking import BASIC, pack_member, packed_size
 from .wtree import _Column, _rows_of, _Variable
@@ -23,15 +24,20 @@ __all__ = [
     "MemberRows",
     "StringRows",
     "CountColumn",
+    "HeldCount",
     "StreamedColumn",
     "PairsColumn",
+    "RecordsColumn",
     "VectorColumn",
 ]
 
 #: The bits ROOT sets in a byte count to say that is what it is.
 BYTE_COUNT = 0x40000000
 #: A container of pairs: byte count, version, whether the pair has a version of its own, length.
-HEAD_BYTES = 12
+HEAD_BYTES = 16
+#: A container of one class's objects: byte count, version, length - each item a whole
+#: record of its own, so there is no member-wise bit and no checksum to say.
+COUNTED_HEAD_BYTES = 10
 #: The version a ``std::vector`` writes in front of its values: ``TStreamerInfo``'s own
 #: version, which every ROOT reads past, and which is 10 in the ROOT 6.40 this writer's
 #: baskets are measured against - so they compress to the bytes ROOT's do.
@@ -160,6 +166,34 @@ class CountColumn(_ElementColumn, _Variable):
         self.maximum = max(self.maximum, int(found.max(initial=0)))
 
 
+class HeldCount(_ElementColumn, _Column):
+    """How many objects a ``TClonesArray`` member of a split object holds each entry: four bytes
+    an entry and no table of where each begins, since ``TBranchElement::Init`` gives the branch
+    counting a member's array no ``fEntryOffsetLen`` - where a ``TClonesArray`` that is a
+    branch of its own, :class:`CountColumn`, keeps one."""
+
+    __slots__ = ("maximum",)
+
+    #: One count: a four-byte ``Int_t``.
+    WIDTH = 4
+
+    def __init__(self, name: str, basket_size: int) -> None:
+        super().__init__(name, "i", 1, basket_size)
+        self.size = self.WIDTH
+        self.maximum = 0
+
+    def pack(self, value: Any) -> bytes:
+        return struct.pack(">i", int(value))
+
+    def pack_many(self, values: Any) -> tuple[bytes, None]:
+        counts = np.asarray(values, dtype=np.int64).reshape(-1)
+        return bytes(counts.astype(">i4").tobytes()), None
+
+    def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
+        found = np.frombuffer(raw, ">i4")
+        self.maximum = max(self.maximum, int(found.max(initial=0)))
+
+
 class StreamedColumn(_ElementColumn, _Variable):
     """Whole objects, each entry the bytes their class's streamer made of one."""
 
@@ -206,43 +240,287 @@ class VectorColumn(StreamedColumn):
 
 
 class PairsColumn(StreamedColumn):
-    """A ``std::vector`` of ``std::pair`` per entry, written member-wise as ROOT collects one.
+    """A container of pairs per entry, written member-wise as ROOT collects one.
 
-    ``TStreamerSTL`` writes the container's byte count, its version and its length, and then
-    **one member of every element at a time** - all the ``first``s, then all the ``second``s -
-    which is the same order ``writer._pairs`` gives a vector of pairs inside an object.
+    ``TStreamerSTL`` writes the container's byte count, its version and how many it holds,
+    and then **one member of every element at a time** - all the ``first``s, then all the
+    ``second``s - which is the same order ``writer._pairs`` gives a vector of pairs inside
+    an object.
+
+    ``element`` is the checksum of the class the items are of. The head carries it, as
+    ``TBufferFile::WriteVersionMemberWise`` writes a class that has no class version of its
+    own: a zero where a version would be, then the checksum - which is what the reader of a
+    map takes, where a version it could not match would leave it reading at the wrong place.
+
+    A member that is a class - a map's ``TH1F`` value - is not a number a block can hold:
+    each of its values is the record the class streams for itself, so the block is those
+    records one after another and the entry's size is measured rather than counted.
     """
 
-    __slots__ = ("members", "itemsize")
+    __slots__ = ("members", "held", "itemsize", "element")
 
-    def __init__(self, name: str, members: Any, basket_size: int) -> None:
+    def __init__(self, name: str, members: Any, basket_size: int, element: int) -> None:
         super().__init__(name, basket_size)
-        self.members = tuple(members)
+        self.members = tuple((one, code) for one, code in members if _numbered(code))
+        self.held = tuple((one, code) for one, code in members if not _numbered(code))
+        for _member, code in self.held:
+            _require_laid_out(code)
         self.itemsize = sum(np.dtype(code).itemsize for _member, code in self.members)
+        self.element = int(element)
 
     def pack(self, value: Any) -> bytes:
         return self.pack_many([value])[0]
 
     def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
         rows = [list(row) for row in values]
-        counts = np.asarray([len(row) for row in rows], dtype=np.int64)
-        sizes = HEAD_BYTES + counts * self.itemsize
+        bodies = [_row_body(row, self.members, self.held) for row in rows]
+        sizes = np.asarray([HEAD_BYTES + len(body) for body in bodies], dtype=np.int64)
         pieces = [
-            _row_bytes(row, self.members, int(size)) for row, size in zip(rows, sizes, strict=True)
+            _row_bytes(body, self.element, int(size), len(row))
+            for row, body, size in zip(rows, bodies, sizes, strict=True)
         ]
         return b"".join(pieces), sizes
 
 
-def _row_bytes(row: list[Any], members: Any, size: int) -> bytes:
-    """One entry: the container's head, then each member's values across every element."""
-    head = struct.pack(">IHHI", (size - 4) | BYTE_COUNT, VECTOR_VERSION | MEMBER_WISE, 1, len(row))
+def _require_laid_out(code: str) -> None:
+    """A held member of the items a pair holds has to be a shape both sides take: a
+    class this writer streams, or a container laid out by its own members - and neither
+    a map, which this kit's reader reads only at the top of a branch or as a sequence's
+    item, never inside another container, nor a container of numbers anywhere below,
+    which no record holds. Writing either would put a shape in the file nothing reads
+    back."""
+    from .cppstd.containers import is_container_class
+
+    if not is_container_class(code):
+        return  # a class: the record it streams is what the member holds
+    if code.replace("std::", "").strip().partition("<")[0] in MAPPED:
+        raise UnsupportedFeatureError(
+            f"a map - {code} - held by the items of a branch here is a shape this kit's "
+            f"reader does not take: it reads a map at the top of a branch or as a sequence's "
+            f"item, not inside another container; hold the numbers or the classes it holds "
+            f"in the outer container instead"
+        )
+    _require_item(code)  # a sequence: the one member it holds, by the item's own rule
+
+
+def _require_item(code: str) -> None:
+    """The item a nested sequence holds, and an item of that, one level in at a time: a
+    class or a laid-out container is taken, and a container of numbers - a run of values
+    no record holds - is refused wherever it sits below the top."""
+    from .cppstd.containers import is_container_class
+
+    if not is_container_class(code):
+        return
+    members = nested_members(code)
+    if members is None:
+        _refuse_unlaid_numbers(code)
+    for _name, one in members:
+        _require_item(one)
+
+
+def _refuse_unlaid_numbers(code: str) -> NoReturn:
+    """The refusal a container whose members cannot be laid out gets: this writer lays out
+    the items a nested container holds by their members - a pair's two, a class's one -
+    and numbers have none."""
+    raise UnsupportedFeatureError(
+        f"a container of numbers - {code} - held by the items of a branch here has no "
+        f"members of its own to lay out: give the branch the {code} itself, or hold "
+        f"classes or pairs in the outer container instead"
+    )
+
+
+def _row_bytes(body: bytes, element: int, size: int, count: int) -> bytes:
+    """One entry: the container's head, then the members' values across every element."""
+    head = struct.pack(">IHHII", (size - 4) | BYTE_COUNT, VECTOR_VERSION | MEMBER_WISE, 0,
+                       element, count)
+    return head + body
+
+
+def _row_body(row: list[Any], members: Any, held: Any) -> bytes:
+    """One entry's members: every number's values across every element, then the bytes
+    each held member's values are.
+
+    A member that is a class - a map's ``TH1F`` value - has sizes of its own, so it is not a
+    number a block holds: each of its values is the record the class streams for itself,
+    written one after another the way a member-wise block collects them. A member that is a
+    container - a map of a ``vector<TH1F>`` - is the entry its own whole branch would take,
+    which is the shape the reader of a nested item reads it by.
+    """
     body = b"".join(
         np.asarray([getattr(one, member) for one in row], dtype=code)
         .astype(np.dtype(code).newbyteorder(">"))
         .tobytes()
         for member, code in members
     )
-    return head + body
+    return body + b"".join(
+        held_bytes(code, getattr(one, member)) for one in row for member, code in held
+    )
+
+
+def record_bytes(value: Any) -> bytes:
+    """The record one object of a class streams for itself: what a member of a container of
+    classes holds. A pyroot wrapper is unwrapped to the engine object it stands for, which
+    is the thing the writer streams."""
+    from .writer import object_payload
+
+    return object_payload(getattr(value, "_xrd", value))[1]
+
+
+#: The containers whose items are a key and a value, which a nested container may be.
+MAPPED = frozenset({"map", "multimap", "unordered_map", "unordered_multimap"})
+
+
+def nested_members(spelled: str) -> tuple[tuple[str, str], ...] | None:
+    """The members one nested container's own entry is laid out by, from its spelling.
+
+    A container a branch holds as an item is written the way its own whole branch would
+    write it - a map as its pairs' members, a sequence as its one class's records - so the
+    members its own column lays them out by have to be read out of the spelling the address
+    named, before a single entry exists: ``map<int,TH1F>`` is a ``first`` of ``int`` and a
+    ``second`` of ``TH1F``, and ``list<TH1F>`` is the one class a ``RecordsColumn`` writes.
+
+    ``None`` for a spelling that is no standard container, or one whose members are
+    neither numbers, classes this writer streams, nor containers of their own - and for a
+    sequence of numbers, whose own entry is a run of values no record holds: the nested
+    arm is for containers whose items carry a size of their own.
+    """
+    from .cppstd.containers import is_container_class
+
+    head, angle, rest = spelled.replace("std::", "").strip().partition("<")
+    if not angle or not rest.endswith(">") or not is_container_class(spelled):
+        return None
+    parts = _spelled_parts(rest[:-1])
+    if len(parts) != (2 if head in MAPPED else 1):
+        return None
+    codes = _codes_of(parts)
+    if codes is None:
+        return None
+    return _members_laid_out(head, codes)
+
+
+def _codes_of(parts: list[str]) -> tuple[str, ...] | None:
+    """Each argument's code, or ``None`` where one has none a record holds."""
+    codes = tuple(_nested_code(one) for one in parts)
+    if any(code is None for code in codes):
+        return None
+    return tuple(str(code) for code in codes)
+
+
+def _members_laid_out(head: str, codes: tuple[str, ...]) -> tuple[tuple[str, str], ...] | None:
+    """The members a nested container's items are laid out by: a map's pair, or the one
+    class a sequence holds - a sequence of numbers being no record, refused here."""
+    laid = tuple(str(code) for code in codes)
+    if head in MAPPED:
+        return (("first", laid[0]), ("second", laid[1]))
+    if any(_numbered(code) for code in laid):
+        return None
+    return ((ITEM, laid[0]),)
+
+
+def _spelled_parts(inside: str) -> list[str]:
+    """The arguments of a template spelling, split at the commas its own brackets do not hold."""
+    parts: list[str] = []
+    depth, start = 0, 0
+    for at, one in enumerate(inside):
+        if one == "<":
+            depth += 1
+        elif one == ">":
+            depth -= 1
+        elif one == "," and depth == 0:
+            parts.append(inside[start:at].strip())
+            start = at + 1
+    parts.append(inside[start:].strip())
+    return parts
+
+
+def _nested_code(spelled: str) -> str | None:
+    """The code one member of a nested container is: a number's :mod:`array` code, the name
+    of a class this writer streams, or the spelling of a container of its own."""
+    from .cppstd.containers import is_container_class
+    from .cppstd.objects import DTYPES
+    from .winfo import INFOS
+
+    found = DTYPES.get(spelled)
+    if found is not None:
+        return str(np.dtype(found).char)
+    if spelled in INFOS or is_container_class(spelled):
+        return spelled
+    return None
+
+
+def held_bytes(code: str, value: Any) -> bytes:
+    """The bytes one held member's value is: the record its class streams - or, for a member
+    that is a container, the entry its own whole branch would take, laid out by the members
+    its spelling names and read back by the same shapes the reader of a nested item has."""
+    from .cppstd.containers import is_container_class
+
+    if not is_container_class(code):
+        return record_bytes(value)
+    return _nested_column(code).pack(value)
+
+
+def _nested_column(code: str) -> StreamedColumn:
+    """The column one nested container's own entry is, built once from its spelling. Its
+    members the caller has already required laid out: the pair gate at the column build
+    refused what no record holds."""
+    from typing import cast
+
+    from .wbranch import element_of
+
+    members = cast("tuple[tuple[str, str], ...]", nested_members(code))
+    if len(members) == 1:
+        return RecordsColumn(code, 0, members[0][1])
+    return PairsColumn(code, members, 0, element_of(members, code).checksum)
+
+
+#: The name of the one member a container of one class's objects is: the item itself, which
+#: no attribute of it names - so no name does, and the column writes each item whole.
+ITEM = ""
+
+
+def _numbered(code: str) -> bool:
+    """Whether a member's code is the :mod:`array` code of a number, rather than the name of
+    the class a member that is an object holds."""
+    try:
+        np.dtype(code)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+class RecordsColumn(StreamedColumn):
+    """A container of one class's objects per entry: its head, then each item's record.
+
+    A class that streams itself - a ``TH1F`` is one - carries sizes no row of numbers can
+    hold, so the container is written the way its own key is: how many it holds and then one
+    record per item, with no member-wise bit and no checksum in front, which is the shape
+    the reader of a whole container of such objects takes. A container whose items are
+    containers - a ``vector`` of maps - takes the same head with each item the entry its
+    own whole branch would be, so both sides of a nesting are the one shape.
+    """
+
+    __slots__ = ("code",)
+
+    def __init__(self, name: str, basket_size: int, code: str = "") -> None:
+        super().__init__(name, basket_size)
+        #: The one member's code: the class its items are, or the spelling of a container.
+        self.code = code
+
+    def pack(self, value: Any) -> bytes:
+        return self.pack_many([value])[0]
+
+    def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
+        rows = [list(row) for row in values]
+        bodies = [[held_bytes(self.code, one) for one in row] for row in rows]
+        sizes = np.asarray(
+            [COUNTED_HEAD_BYTES + sum(map(len, body)) for body in bodies], dtype=np.int64
+        )
+        pieces = [
+            struct.pack(">IHI", (size - 4) | BYTE_COUNT, VECTOR_VERSION, len(row))
+            + b"".join(body)
+            for row, body, size in zip(rows, bodies, sizes, strict=True)
+        ]
+        return b"".join(pieces), sizes
 
 
 def _interleaved(heads: np.ndarray[Any, Any], data: np.ndarray[Any, Any], lengths: Any) -> bytes:

@@ -42,6 +42,30 @@ def _a_short_data_stream_probe(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_fitted_standard_functions():
+    """Never let one test's fit of ``"gaus"`` start another's.
+
+    ``TH1::Fit("gaus")`` fits ``gROOT``'s one ``gaus`` and leaves its result
+    there, as ROOT does, so the next fit by that name starts from those errors
+    and ``FillRandom("gaus")`` draws from those parameters. Each test starts as
+    a fresh ROOT does, with none of the standard functions made yet. A process
+    that never loaded ROOT's namespace has none to forget, and is left without
+    importing it.
+    """
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    shapes = sys.modules.get("xrdroot.fillrandom")
+    if troot is not None and shapes is not None:
+        held = troot.gROOT.GetListOfFunctions()
+        for name in shapes.STANDARD:
+            found = held.FindObject(name)
+            if found is not None:
+                held.Remove(found)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_pooled_connections():
     """Never let one test's connection be handed to the next.
 
@@ -84,6 +108,30 @@ def _root_globals_restored():
             namespace.__dict__[name] = saved[name]
         else:
             namespace.__dict__.pop(name, None)
+
+
+@pytest.fixture
+def unfused(monkeypatch):
+    """xrdroot rounding as ROOT did on the x86-64 machine a test's numbers were printed on.
+
+    Clang fuses ``a * b + c`` into one rounding on arm64 and not on x86-64
+    (:mod:`xrdroot.cppstd.contraction`), so ROOT's own draws and fills differ between the two
+    in the last place. A test holding numbers ROOT printed on x86-64 - a committed reference
+    file, a sequence of ``TRandom`` draws - is that machine's to the bit, whichever machine
+    runs it, when nothing is fused.
+    """
+    from xrdroot.cppstd import contraction
+
+    monkeypatch.setattr(contraction, "CONTRACTS", False)
+
+
+@pytest.fixture
+def fused(monkeypatch):
+    """xrdroot rounding as ROOT does on the arm64 Mac a test's numbers were printed on: every
+    multiply-add clang contracts is fused, whichever machine runs the test."""
+    from xrdroot.cppstd import contraction
+
+    monkeypatch.setattr(contraction, "CONTRACTS", True)
 
 
 @pytest.fixture

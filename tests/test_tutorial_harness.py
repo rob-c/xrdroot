@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -264,10 +265,30 @@ def test_normalising_drops_what_differs_between_runs():
     assert lines == ["object at 0x<addr>", "made on <date>", "a b", "<workdir>/file"]
 
 
+def test_an_address_printed_straight_after_text_is_masked_and_a_short_hex_number_is_not():
+    """tree131_clones_event's constructor prints ``"ctor TMrbSubevent_Caen" << this``: the
+    address follows a letter, with no word boundary before it, and still differs run to run."""
+    lines = compare.normalise("ctor TMrbSubevent_Caen0x60000a389b00\nmask0x1f\nid 0x2a")
+    assert lines == ["ctor TMrbSubevent_Caen0x<addr>", "mask0x1f", "id 0x<addr>"]
+
+
 def test_a_stopwatchs_times_are_masked_and_the_rest_of_its_line_kept():
     """minuit2FitBench2D.C prints each fitter's real and CPU time, which differ run to run."""
     lines = compare.normalise("Fumili, npass=0  : RT=  2.013 s, Cpu=  0.110 s\nRT= 1 s")
     assert lines == ["Fumili, npass=0 : RT=<time>, Cpu=<time>", "RT= 1 s"]
+
+
+def test_an_rntuple_readers_times_and_bandwidths_are_masked_and_its_counts_kept():
+    """ntpl005_introspection prints the reader's metrics: two runs of ROOT's read the same
+    bytes in different times."""
+    lines = compare.normalise(
+        "R.timeWallRead|ns|wall clock time spent reading|903917\n"
+        "R.bwRead|MB/s|bandwidth compressed bytes read per second|7660.725487\n"
+        "R.nRead||number of byte ranges read|2"
+    )
+    assert lines == ["R.timeWallRead|ns|wall clock time spent reading|<time>",
+                     "R.bwRead|MB/s|bandwidth compressed bytes read per second|<time>",
+                     "R.nRead||number of byte ranges read|2"]  # fmt: skip
 
 
 @pytest.mark.parametrize("duration", ["0", "82.593169", "5e+2"])
@@ -346,6 +367,13 @@ def test_compressed_sizes_are_masked_and_uncompressed_totals_kept():
         "* : : Tree compression factor = <ratio> *"
     ]
     assert compare.normalise(one.replace("243106", "243107")) != compare.normalise(two)
+
+
+def test_a_benchmarks_speed_is_masked_as_its_timings_are():
+    one = "*  ROOTMARKS =3334.5   *  Root6.40.04   20260827/0"
+    two = "*  ROOTMARKS = 153.9   *  Root6.40.04   20260827/0"
+    assert compare.normalise(one) == compare.normalise(two)
+    assert compare.normalise(one) != compare.normalise(two.replace("20260827", "20250417"))
 
 
 def test_the_first_differing_line_is_reported_with_both_sides():
@@ -840,6 +868,20 @@ def test_xrdroot_is_told_where_the_tutorials_are_as_root_knows_its_own(tmp_path,
     assert made._xrdroot_env()["ROOT_TUTORIAL_DIR"] == "/elsewhere"
 
 
+def test_xrdroot_imports_the_engines_of_the_checkout_being_measured(tmp_path):
+    """An editable install elsewhere must not lend a run its engines: each engine project
+    beside ``src`` goes on the path after it, and a directory with no project does not."""
+    for name in ("pyrandom", "pyquaf"):
+        (tmp_path / name / "src").mkdir(parents=True)
+        (tmp_path / name / "pyproject.toml").write_text("")
+    (tmp_path / "docs" / "src").mkdir(parents=True)
+    src = tmp_path / "src"
+    made = harnessing.Harness.__new__(harnessing.Harness)
+    made.settings = harnessing.Settings(tutorials=tmp_path, xrdroot_src=src)
+    assert made._xrdroot_env()["PYTHONPATH"].split(os.pathsep) == [
+        str(src), str(tmp_path / "pyquaf" / "src"), str(tmp_path / "pyrandom" / "src")]
+
+
 def test_what_root_builds_into_its_tutorials_is_put_beside_the_ones_run(tmp_path, monkeypatch):
     """ROOT installs ``hsimple.root`` among its tutorials: xrdroot is shown the same file, in a
     directory of links to the tutorials being run and to it."""
@@ -916,6 +958,46 @@ def test_a_draw_of_the_same_lines_and_a_clean_one_say_so():
     assert "no line of its own" in variances.distinctive_line(
         result(stdout=""), result(stdout="extra\n")
     )
+
+
+def test_outputs_that_differ_only_in_their_bytes_are_the_same_draw_when_both_were_kept(tmp_path):
+    """A ROOT file carries when it was written, so two writings of the same values differ in
+    their bytes: where the runs' outputs were kept, they are compared as the judge compares
+    them, and only a difference in what they hold makes another draw."""
+    places = (tmp_path / "one", tmp_path / "other")
+    for place, text in zip(places, ("x = 1\n", "x =  1\n"), strict=True):
+        place.mkdir()
+        (place / "out.txt").write_text(text)
+    one = result(stdout="a\n", files={"out.txt": "aa"})
+    other = result(stdout="a\n", files={"out.txt": "bb"})
+    assert variances.same_output(one, other, places)
+    assert not variances.same_output(one, result(stdout="a\n", files={"b.txt": "aa"}), places)
+    (places[1] / "out.txt").write_text("x = 2\n")
+    assert not variances.same_output(one, other, places)
+    said = variances.distinctive_line(other, one, places[::-1])
+    assert said.startswith("a different file: out.txt: line 1: ROOT 'x = 2', xrdroot 'x = 1'")
+    assert variances.file_difference(one, one, places) is None
+
+
+def test_a_tutorial_whose_outputs_hold_other_values_is_recorded_by_the_first_difference(
+    tmp_path, monkeypatch
+):
+    """``varying`` keeps each run's outputs where it ran, so the row says what differs in
+    them - ROOT's own ``ntpl007_mtFill`` writes another random RNTuple every time."""
+    tutorial = cat.Tutorial("io/ntuple/ntpl007_mtFill.C", test="t", labels=("tutorial",))
+    texts = ["n = 1\n", "n = 1\n", "n = 2\n"]
+
+    def run(tutorial, settings, oracle, keep):
+        (keep / "files").mkdir(parents=True)
+        text = texts.pop(0)
+        (keep / "files" / "out.txt").write_text(text)
+        return result(stdout="done\n", files={"out.txt": text})
+
+    monkeypatch.setattr(variances, "_one", run)
+    rows = variances.varying(tutorial, Settings(tutorials=tmp_path), None, 3, tmp_path)
+    assert [row["draw"] for row in rows] == [
+        "a different file: out.txt: line 1: ROOT 'n = 2', xrdroot 'n = 1'"
+    ]
 
 
 def test_a_tutorial_whose_root_runs_agree_is_not_recorded(tmp_path, monkeypatch):

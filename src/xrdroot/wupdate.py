@@ -25,7 +25,7 @@ from typing import IO, Any, NamedTuple
 from .buffer import BYTE_COUNT_MASK, CLASS_MASK, MAP_OFFSET, NEW_CLASS_TAG, Buffer
 from .compression import CODES
 from .errors import FormatError, UnsupportedFeatureError
-from .file import Key, Source
+from .file import Key, Source, record_sizes
 from .transport import parse
 from .writer import (
     DIRECTORY_BYTES,
@@ -353,8 +353,18 @@ class UpdatedFile(WritableFile):
         self._file_uuid = header.uuid
         self._gaps, free = _read_free(source, header)
         self._release(free)
+        self._sizes = (0.0, 0.0)  # ROOT lets the old free list go only as it writes a new one
         self._infos, self._info_at = _read_infos(source, header)
         self._out = _Output.resume(handle, source.read(0, at + DIRECTORY_BYTES), header.end)
+        self._walk_from = (source, header.begin, header.end)
+        self._found_sizes: tuple[float, float] | None = None
+
+    def _preceding(self) -> tuple[float, float]:
+        """The sizes of the records the file already held, walked the first time they are
+        asked for: an update that never asks reads nothing more than it needs."""
+        if self._found_sizes is None:
+            self._found_sizes = record_sizes(*self._walk_from)
+        return self._found_sizes
 
     def _write_streamers(self) -> tuple[int, int]:
         """The streamer information, rewritten only if new classes need describing."""

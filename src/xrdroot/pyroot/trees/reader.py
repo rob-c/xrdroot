@@ -24,6 +24,8 @@ from typing import Any
 import numpy as np
 
 from ..core.declared import made_from
+from ..core.files import items_dressed
+from ..core.genvector import four_vector
 from ._base import _TObjectLike
 from .core import python_value
 from .layout import element_class
@@ -38,6 +40,80 @@ ENTRY_VALID, ENTRY_NO_TREE, ENTRY_BEYOND_END = 0, 2, 7
 def _unqualified(leaf: Any) -> str:
     """A leaf's name without the branch it is under: ``fPx`` for ``C1.fPx``."""
     return str(leaf.column).rsplit(".", 1)[-1]
+
+
+def _container_of(spelled: Any, value: Any) -> Any:
+    """The standard container ``spelled`` names - a class this kit makes, or a C++ name -
+    made to hold the value a branch read, or ``None`` when the name is no container.
+
+    A branch of a container reads back as the plainest thing that holds its items: a
+    ``dict`` for a map written whole, a ``list`` of its rows for a container of pairs,
+    a ``dict`` of each member's rows for one written split. What a ``TTreeReaderValue``
+    was declared to hold is the container itself, so the rows are zipped back into the
+    items they were - the very container a macro's is, which is what a comparison
+    against the one in memory compares.
+    """
+    from ...cppstd.containers import class_for, is_container_class
+
+    name = spelled if isinstance(spelled, str) else str(getattr(spelled, "__cpp_name__", ""))
+    found = class_for(name) if name else None
+    if found is None or not is_container_class(name):
+        return None  # a class a reader names, or a name no one declared: no container's
+    if isinstance(value, list):
+        return items_dressed(name, found(value))
+    if hasattr(type(value), "__cpp_name__"):
+        # A container the branch dressed the value as - a vector the leaf said it was -
+        # which the declared type may name another: rebuilt from its items either way.
+        return items_dressed(name, found(value))
+    made = _mapped_of(found, value)
+    return None if made is None else items_dressed(name, made)
+
+
+def _mapped_of(found: Any, value: Mapping[str, Any]) -> Any:
+    """A container made to hold a mapping's rows: a split branch's members zipped into the
+    items they were, or a map written whole, its pairs as they read.
+
+    A split container's rows are told from any other mapping of arrays by their keys being
+    the two members the container's items are rows of - a class's own members read as a
+    row are another dict of arrays, and a map of containers a third, and neither is a
+    container's items waiting to be zipped.
+    """
+    rows_of = list(value.values())
+    if not rows_of or not all(isinstance(one, np.ndarray) for one in rows_of):
+        return found(value.items())
+    names = _row_names(found)
+    if names is None or list(value) != list(names):
+        return None
+    return _zipped_rows(found, names, rows_of)
+
+
+def _zipped_rows(found: Any, names: tuple[str, str], rows_of: list[Any]) -> Any:
+    """The items of a split container, zipped back from its members' rows - which the rows
+    only are when every member's is as long as the others'."""
+    if len({len(one) for one in rows_of}) != 1:
+        return None
+    element = getattr(found, "element", None)
+    if str(names[0]).startswith("_"):
+        assert element is not None, found  # the complex its rows are the parts of
+        return found([element(*one) for one in zip(*rows_of, strict=True)])
+    return found(list(zip(*rows_of, strict=True)))
+
+
+def _row_names(found: Any) -> tuple[str, str] | None:
+    """The two members the items of ``found`` are rows of, if its items are rows of two.
+
+    A map's items are pairs of its key and value; a sequence of complexes holds the two
+    numbers its streamer writes one as; a sequence of pairs, the pair's own two.
+    """
+    if getattr(found, "kinds", None) is not None:
+        return ("first", "second")
+    element = getattr(found, "element", None)
+    spelled = str(getattr(element, "__cpp_name__", ""))
+    if spelled.startswith("complex<"):
+        return ("_real", "_imag")
+    if spelled.startswith("pair<"):
+        return ("first", "second")
+    return None
 
 
 def _ambiguous(name: str) -> None:
@@ -197,13 +273,18 @@ class _Read:
         the ``ArrayHolder`` itself, so that ``r->ToString()`` runs the class's own method -
         and otherwise, or when the class was never declared here, what it gave before."""
         value = python_value(self._value(), self._leaf)
-        if self._branch is None or not isinstance(value, Mapping):
+        if self._branch is None:
             return value
-        made = self._made(value)
-        return value if made is None else made
+        if isinstance(value, (Mapping, list)) or hasattr(type(value), "__cpp_name__"):
+            # A container of any kind - the rows a whole branch gave, the members a split
+            # one did, or the very container the leaf dressed the value as - is asked what
+            # the reader was declared for before it is handed over.
+            made = self._made(value)
+            return value if made is None else made
+        return value
 
-    def _made(self, value: Mapping[str, Any]) -> Any:
-        """The object a branch's value is handed over as, or ``None`` for a mapping.
+    def _made(self, value: Any) -> Any:
+        """The object a branch's value is handed over as, or ``None`` for the value itself.
 
         The class is the one the reader was declared for, which is what ROOT types its
         reader from: a branch split out of a class carries the class it was split from -
@@ -211,10 +292,21 @@ class _Read:
         so a reader declared ``TTreeReaderValue<ClassC>`` must hand out a ``ClassC``.
         The branch's own ``fClassName`` is the answer only when the declared type names
         no class of this session, which a numeric reader's ``T`` never does.
+
+        A container is the container the reader was declared for, before the branch's
+        own class is asked: ROOT types its reader's ``Get`` by the template argument, so a
+        ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even though
+        this writer's branch records spell every sequence's leaf the vector way.
         """
         spelled = self._type if isinstance(self._type, str) else ""
         made = made_from(spelled, value) if spelled else None
-        return made if made is not None else made_from(self._branch.classname, value)
+        if made is None:
+            made = _container_of(self._type, value)
+        if made is None:
+            made = made_from(self._branch.classname, value)
+        if made is None:
+            made = _container_of(self._branch.classname, value)
+        return made
 
     def _buffer(self) -> ReaderBuffer | None:
         tree = self._reader._tree
@@ -305,15 +397,19 @@ class TTreeReaderArray(_Read):
 
         A collection of a class this session declared reads as its members' columns; ROOT's
         reader hands a macro the objects, so ``arr[i].fPosX`` is the member's value at that
-        index, and a class that was never declared here keeps the mapping it came as.
+        index. GenVector's four-vectors are made as this session's ``PxPyPzEVector`` and its
+        kin, and a class that was never declared here keeps the mapping it came as.
         """
         columns = [item for item in value.values() if hasattr(item, "__len__")]
         length = max((len(item) for item in columns), default=0)
+        held = element_class(self._branch, self._leaf)
         elements = []
         for index in range(length):
             members = {name: (item[index] if hasattr(item, "__len__") else item)
                        for name, item in value.items()}
-            made = made_from(element_class(self._branch, self._leaf), members)
+            made = made_from(held, members)
+            if made is None:
+                made = four_vector(held, members)
             elements.append(members if made is None else made)
         return elements
 

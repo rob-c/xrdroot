@@ -357,11 +357,15 @@ def test_an_include_is_spelled_out_only_when_only_the_run_directory_has_it(tmp_p
 
 
 def test_a_proxy_class_is_written_with_a_member_per_branch(tmp_path, monkeypatch):
+    # A branch of a std::vector makes the tree one whose proxy is xrdroot's own: ROOT's
+    # nests a class for it, which is not written (see test_pyroot_trees_proxygen.py).
     monkeypatch.chdir(tmp_path)
     (tmp_path / "dude.C").write_text("double dude() { return 3; }\n")
     tree = ROOT.TTree("Tree", "a tree")
     ev = np.zeros(1, dtype=np.int32)
     tree.Branch("ev", ev, "ev/I")
+    values = ROOT.std.vector["double"]()
+    tree.Branch("values", values)
     assert tree.MakeProxy("Proxy", "dude.C", "", "goff") == 1
     header = (tmp_path / "Proxy.h").read_text()
     assert "class Proxy : public TSelector {" in header
@@ -372,11 +376,13 @@ def test_a_proxy_class_is_written_with_a_member_per_branch(tmp_path, monkeypatch
     assert 'called with option "goff"' in header.lower()
 
 
-def test_a_proxy_of_a_tree_with_no_branch_has_nothing_to_read(tmp_path, monkeypatch):
+def test_a_proxy_of_a_tree_with_no_branch_it_can_read_has_nothing_to_read(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    tree = ROOT.TTree("Plain", "a tree of no branches")
-    assert tree.MakeProxy("", "dude.C") == 1
-    header = (tmp_path / "PlainProxy.h").read_text()
+    obj = LeafInfo("o.", "o.", "", "ClassB", "TLeafElement", 1, None, "o", False, False)
+    tree = Fake([obj], [_branch("o.", [obj], "ClassB")], {})
+    tree._friends = []
+    assert made.make_proxy(tree, "", "dude.C") == 1
+    header = (tmp_path / "fakeProxy.h").read_text()
     assert "   // (no proxy)" in header
     assert "   // (nothing to read)" in header
     assert "   dude();" in header

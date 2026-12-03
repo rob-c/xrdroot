@@ -60,6 +60,41 @@ def test_for_each_hands_each_element_by_reference() -> None:
     assert list(values) == [1, 9, 3]
 
 
+def test_for_each_hands_a_function_taking_no_reference_the_elements_themselves() -> None:
+    """A function that takes its element by value or by ``const`` reference never writes it
+    back, so it is handed the element - an object answers its own methods."""
+    seen: list[object] = []
+    objects.for_each_range(["a", "b"], 0, None, seen.append, False)
+    assert seen == ["a", "b"]
+
+
+def test_a_lambda_of_a_const_object_reference_calls_the_objects_own_methods() -> None:
+    from xrdroot.pycint.execute import run_source
+
+    source = (
+        "#include <algorithm>\n#include <vector>\n"
+        "struct Box { int n = 0; int get() const { return n; } };\n"
+        "int f() { std::vector<Box> v(3); v[1].n = 4; v[2].n = 5; int total = 0;\n"
+        "  std::for_each(v.begin(), v.end(), [&total](const Box &b) { total += b.get(); });\n"
+        "  return total; }\n"
+    )
+    assert run_source(source, "f.C", root=ROOT) == 9
+
+
+def test_a_function_named_for_for_each_is_handed_references_as_before() -> None:
+    """Only a lambda written in place says how it takes its element; a function named there
+    is handed the reference, which reads as the value it points at."""
+    from xrdroot.pycint import translate
+
+    source = (
+        "#include <algorithm>\n#include <vector>\n"
+        "int total = 0; void add(int x) { total += x; }\n"
+        "void f() { std::vector<int> v{1, 2}; std::for_each(v.begin(), v.end(), add); }\n"
+    )
+    written = translate(source, "f.C")
+    assert "for_each_range(" in written and ", False)" not in written
+
+
 def test_count_if_and_find_answer_what_cxx_does() -> None:
     values = [1, 2, 3, 4, 5]
     assert objects.count_if_range(values, 0, None, lambda x: x % 2 == 1) == 3
@@ -209,34 +244,13 @@ def test_shared_from_this_hands_the_object_back() -> None:
     assert (ROOT.std.max_align_t, ROOT.std.align_val_t) == (16, int)
 
 
-def test_a_poisson_count_is_knuths_walk_and_ends() -> None:
-    class Counter:
-        """An engine answering ``uniform()`` from a fixed list, then 0.0 for ever."""
-
-        def __init__(self) -> None:
-            self.values = [0.5, 0.5, 0.5, 0.0]
-
-        def uniform(self) -> float:
-            return self.values.pop(0) if self.values else 0.0
-
-    # e^-1 is 0.368: 0.5 x 0.5 is under it, so the count is one; a first draw under it is none.
-    assert ROOT.std.poisson_distribution["int"](1.0)(Counter()) == 1
-
-    class First:
-        def uniform(self) -> float:
-            return 0.1
-
-    assert ROOT.std.poisson_distribution["int"](1.0)(First()) == 0
-    class Middle:
-        """An engine drawing 0.5 twice: ``z = sqrt(-2 ln 0.5) cos(pi) = -1.1774``."""
-
-        def uniform(self) -> float:
-            return 0.5
-
-    drawn = ROOT.std.poisson_distribution(1e6)(Middle())
-    assert abs(drawn - 1_000_000) <= 5 * 1000, drawn  # within five deviations of the mean
-    assert abs(drawn - 998_823) <= 1, drawn  # and exactly the number Box-Muller gives
-    assert ROOT.std.poisson_distribution(31.0)(First()) >= 0  # the same path above 30
+def test_a_poisson_count_is_libcxxs_for_a_small_mean_and_a_large_one() -> None:
+    """The first counts libc++ draws from ``std::mt19937`` seeded 0, by the oracle's own run:
+    below a mean of ten the product walk, from ten on the normal approximation."""
+    engine = ROOT.std.mt19937(0)
+    small, large = ROOT.std.poisson_distribution["int"](5), ROOT.std.poisson_distribution(30.5)
+    assert [small(engine) for _ in range(6)] == [7, 6, 7, 6, 3, 3]
+    assert [large(engine) for _ in range(6)] == [35, 31, 33, 26, 30, 31]
 
 
 def test_bind_fills_the_placeholders_it_was_given() -> None:

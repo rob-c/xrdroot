@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from .buffer import Buffer, as_datetime, gather, numbers
-from .cxx import SEQUENCES, Mapping, Pair, Prim, Seq, Str, parse, py_name
+from .cxx import SEQUENCES, Complex, Mapping, Pair, Prim, Seq, Str, parse, py_name
 from .errors import FormatError, UnsupportedFeatureError
 from .plugins import lookup, lookup_loaded
 from .rootarrays import ARRAYS as ARRAYS
@@ -103,6 +103,10 @@ OFFSET_P = 40  # a pointer to a counted one, ``x[n]``
 #: The streamer types that are a class instance written into the entry: a base
 #: class, and a member held by value with or without a dictionary of its own.
 OBJECTS = (0, 61, 62)
+
+#: The members held by value among those: which a pair's read dresses as the objects
+#: their classes are, the way the same class's own key answers one.
+OBJECTS_HELD_BY_VALUE = (61, 62)
 
 #: The streamer types that are a pointer: the ones the class promises are
 #: always there, which ROOT writes in place, and the ones that may be null and
@@ -292,6 +296,12 @@ class Rows(Numeric):
             )
         return start, stop
 
+    def taken(
+        self, data: bytes, at: np.ndarray[Any, Any], end: np.ndarray[Any, Any]
+    ) -> tuple[np.ndarray[Any, Any], bytes]:
+        """How many values each of the entries ``data[at:end]`` holds, and their bytes."""
+        return (end - at) // self.itemsize, gather(data, at, end - at)
+
 
 class Values(Column):
     """One Python object per entry: a string, a list, a dict."""
@@ -391,6 +401,31 @@ def _member_string(buf: Buffer) -> str:
     return buf.string()
 
 
+#: How C++ spells each part a ``std::complex`` of numbers here can hold, by its code.
+_COMPLEX_PARTS = {"f": "float", "d": "double"}
+
+
+def _complex_of(code: str) -> Any:
+    """The class a ``std::complex`` of the numbers ``code`` spells is, kept per code.
+
+    A container of complexes comes back as the complexes it holds, not as the pairs of
+    numbers its member-wise record spells them as - which is what a comparison against
+    the container in memory compares, as a key's items already do (:func:`_key_object`).
+    """
+    from .cppstd import containers
+
+    found = _COMPLEX_CLASSES.get(code)
+    if found is None:
+        found = containers.class_for(f"complex<{_COMPLEX_PARTS[code]}>")
+        assert found is not None, code
+        _COMPLEX_CLASSES[code] = found
+    return found
+
+
+#: The class of each width of complex, kept so a column of them is made once.
+_COMPLEX_CLASSES: dict[str, Any] = {}
+
+
 def _sequence(item: Any) -> Callable[[Buffer], Any]:
     def read(buf: Buffer) -> Any:
         version, end = buf.header()
@@ -413,6 +448,10 @@ def _sequence(item: Any) -> Callable[[Buffer], Any]:
                     f"from where it said it would, so what was read out of it "
                     f"cannot be trusted"
                 )
+            if isinstance(item, Complex):
+                one_of = cast(Prim, item.first)
+                return [_complex_of(one_of.typecode)(real, imaginary)
+                        for real, imaginary in zip(firsts, seconds, strict=True)]
             return list(zip(firsts, seconds, strict=True))
         if version & MEMBER_WISE:
             raise UnsupportedFeatureError(
@@ -1208,7 +1247,11 @@ def _column(
     if isinstance(node, Mapping):
         return _map_column(label, node)
     held = _class_held(member.typename) if node is None else None
-    if held is not None and not held[1]:
+    if held is not None and not held[1] and _columns(held[0], source, seen) is not None:
+        # A container of a class the file describes member by member, one record for every
+        # object's. One whose class streams itself - a ``vector<TH1F>`` a map's value is -
+        # has no columns to read that way, and each object's member is the whole container
+        # its own branch would hold, which is the step below reads.
         return _container_column(label, held[0], source, seen)
     fill = _each_row(label, step)
     return fill if fold is None else _folded(fill, label, fold)
@@ -1833,17 +1876,34 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     if node is not None:
         return _parsed_step(member, node, named)
     if held is None:
-        return _pointer_map(named, source, seen) or _pair_map(named, source, seen)
+        mapped = _pointer_map(named, source, seen) or _pair_map(named, source, seen)
+        if mapped is not None:
+            return mapped
+        return _nested_containers(named, source, seen)
     name, _pointed = held
-    # A class the file describes can also be written field by field; one
-    # that streams itself, such as a TArrayD, only ever comes whole.
+    # A class the file describes can also be written field by field; one that streams
+    # itself, such as a TArrayD or a TH1F, only ever comes whole - one record per item,
+    # with no member-wise bit in front, which is how such a container's own key holds its
+    # items and how a branch of them is written here. Its columns answer ``None``, which
+    # is what refuses a member-wise one at read time; each item whole comes back dressed
+    # as the object its class is in this kit.
     return _plainly(
         _objects(
-            _embedded(name, source, seen),
+            _dressed_object(name, source, seen),
             _columns(name, _read_by_memory(source, name), seen),
             (_divergence(source, name), _byte_count(member.typename, source)),
         )
     )
+
+
+def _dressed_object(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any]:
+    """One object of a class read where it stands, made the object its class is in this kit:
+    a ``TH1F`` in a container comes back the histogram its own key would answer, where a
+    class the kit has no object of stays the members it read as."""
+    from . import kinds
+
+    one = _embedded(name, source, seen)
+    return lambda buf: kinds.dress(name, one(buf))
 
 
 class _MemberWise:
@@ -1982,18 +2042,27 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
         return None
     pair = f"{PAIR_CLASS}<{rest[:-1]}>"
     found: list[list[tuple[str, Fill]]] = []
+    #: The pair's members that are a class held by value - a map's ``TH1F`` value - which read
+    #: back dressed as the objects they are, the way the same class's own key answers one.
+    by_value: list[tuple[str, str]] = []
 
     def columns() -> list[tuple[str, Fill]]:
         if not found:
-            held = _columns(pair, source, seen)
-            if held is None or len(held) != 2:
+            members = source.streamers().get(pair)
+            plan = _columns(pair, source, seen)
+            if plan is None or len(plan) != 2:
                 raise UnsupportedFeatureError(
                     f"a {typename} is written as a container of {pair}, and this file's "
                     f"streamer information does not describe a pair well enough to read "
                     f"one: read the file with a reader that has ROOT's own description of "
                     f"{pair} instead"
                 )
-            found.append(held)
+            found.append(plan)
+            by_value.extend(
+                (member.name, member.typename)
+                for member in (members or {}).values()
+                if member.stype in OBJECTS_HELD_BY_VALUE
+            )
         return found[0]
 
     def read(buf: Buffer) -> list[tuple[Any, Any]]:
@@ -2010,11 +2079,23 @@ def _pair_map(typename: str, source: Source, seen: tuple[str, ...]) -> Step | No
         rows: list[dict[str, Any]] = [{} for _ in range(count)]
         for _label, column in plan:
             column(buf, rows)
+        _dress_held(rows, by_value)
         _ended(buf, end, f"{count} pairs of {typename}")
         key, value = (label for label, _column in plan) if plan else ("first", "second")
         return [(row[key], row[value]) for row in rows]
 
     return _plainly(read)
+
+
+def _dress_held(rows: list[dict[str, Any]], held: list[tuple[str, str]]) -> None:
+    """Each row's members that are a class held by value, made the objects that class's own
+    key would answer - a pair's ``TH1F`` side, which a comparison against the map in memory
+    compares against the histogram it is."""
+    from . import kinds
+
+    for row in rows:
+        for label, classname in held:
+            row[label] = kinds.dress(classname, row[label])
 
 
 #: The streamer type of a ``TStreamerLoop``: ``x[n]`` of a class.
@@ -2184,13 +2265,21 @@ def _whole_container(name: str, source: Source) -> Column | None:
     read by the member-wise columns :func:`_container_step` already lays out
     for a member of that type.
 
-    ``None`` for a name that is no container of one class, which is what says
-    the entry is an object of a class after all, and for one whose items this
+    A map of objects is such a container too - its pairs are a class the file
+    describes - where a map of numbers is not: that is a type its name spells,
+    which the column the leaf's type builds reads without a description.
+
+    ``None`` for a name that is no container of one class, which is what says the
+    entry is an object of a class after all, and for one whose items this
     reader cannot read - a class the file does not describe, or an array of
-    pointers to containers - which the caller refuses by name.
+    pointers to containers - which the caller refuses by name. A container
+    whose items are containers is one of these: its own count, then each
+    item the entry its own whole branch would take, is what the writer of a
+    branch of one lays out.
     """
-    if _class_held(name) is None:
-        return None
+    if _class_held(name) is None and (parse(name) is not None or not _pair_mapped(name)):
+        if _inside_container(name) is None:
+            return None
     try:
         step = _container_step(Member("", "", STL, name, 0), source, ())
     except _Unreadable:
@@ -2198,6 +2287,46 @@ def _whole_container(name: str, source: Source) -> Column | None:
     # A container of one class is one of the shapes `_container_step` lays out - it answers
     # `None` only for a member that is no container at all, which this name has just said it is.
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
+
+
+def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Step | None:
+    """A container whose items are containers: one count of its own, then each item the
+    entry its own whole branch would take - the same shape whatever the branch's split
+    level, which is the freedom this writer's unsplit containers keep, and what makes a
+    nesting of any depth one rule: the item's own read is this very walk one level in.
+
+    ``None`` for a name whose content is no container, which the caller refuses as the
+    member it could not read.
+    """
+    inside = _inside_container(named)
+    if inside is None:
+        return None
+    # `_container_step` answers no step only for a member that is no container, and
+    # `_inside_container` has just said this one is - a nesting of any depth one rule.
+    inner = cast(Step, _container_step(Member("", "", STL, inside, 0), source, seen))
+    return _plainly(_objects(lambda buf: inner(buf, {})))
+
+
+def _inside_container(typename: str) -> str | None:
+    """The spelling of what a container holds, when that is a container of its own.
+
+    ``vector<map<int,TH1F>>`` holds maps, whose own entries this reader lays out by the
+    same walk as a branch of one; a ``vector<TH1F>`` holds a class, which is the arm before
+    this one, and a map of a container goes by its pairs. ``None`` for anything else.
+    """
+    from .cppstd.containers import is_container_class
+
+    head, angle, rest = typename.replace("std::", "").strip().partition("<")
+    if not angle or not rest.endswith(">") or head not in SEQUENCES:
+        return None
+    inside = rest[:-1].strip()
+    return inside if "<" in inside and is_container_class(inside) else None
+
+
+def _pair_mapped(name: str) -> bool:
+    """Whether a name is one of the maps, whose items are the pairs a file describes."""
+    head, angle, _rest = name.replace("std::", "").strip().partition("<")
+    return bool(angle) and head in POINTER_MAPS
 
 
 def _key_container(name: str, source: Source | None = None) -> Callable[[Buffer], Any] | None:
@@ -2276,7 +2405,8 @@ def _whole_run(
 
 
 def _key_item(kind: Any, source: Source | None = None) -> Callable[[Buffer], Any] | None:
-    """How one item of a container key reads: a number, a string, or one object's record."""
+    """How one item of a container key reads: a number, a string, one object's record - or,
+    for an item that is a container of its own, the very key that item would be."""
     from .cppstd.containers import string as text
 
     if kind is text:
@@ -2284,6 +2414,9 @@ def _key_item(kind: Any, source: Source | None = None) -> Callable[[Buffer], Any
     if isinstance(kind, np.dtype):
         outer = kind.newbyteorder(">")
         return lambda buf: np.frombuffer(buf.take(kind.itemsize), dtype=outer)[0].item()
+    nested = _key_container(str(getattr(kind, "__cpp_name__", "")), source)
+    if nested is not None:  # a container of containers: a map's value a vector holds
+        return nested
     return _key_object(kind, source)
 
 
@@ -2292,8 +2425,12 @@ def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | N
 
     A ``std::complex`` is answered as the complex it is rather than as the two numbers the
     record holds, because that is what the container's items are and what a comparison against
-    the container in memory compares. Any other class is answered as its members by name.
+    the container in memory compares. A class the kit has an object of - a histogram, which a
+    ``map<int,TH1F>`` holds one of per item - is answered as that object, dressed by the same
+    table a key of its own is, so an item met inside a container is the object it would be
+    read alone. Any other class is answered as its members by name.
     """
+    from . import kinds
     from .cppstd import containers
 
     spelled = str(getattr(kind, "__cpp_name__", ""))
@@ -2301,7 +2438,7 @@ def _key_object(kind: Any, source: Source | None) -> Callable[[Buffer], Any] | N
         return None
     described = _streamed(_members(spelled, source))
     if not spelled.startswith("complex<"):
-        return described  # a class with no Python object of its own: its members, by name
+        return lambda buf: kinds.dress(spelled, described(buf))
     made = containers.class_for(spelled)
     assert made is not None, spelled
     return lambda buf: made(*_complex_parts(described(buf)))
@@ -2535,6 +2672,39 @@ class HeapRows(Rows):
 
     def decode(self, raw: bytes) -> np.ndarray[Any, Any]:
         return _with_heap_bits(super().decode(raw))
+
+    def taken(
+        self, data: bytes, at: np.ndarray[Any, Any], end: np.ndarray[Any, Any]
+    ) -> tuple[np.ndarray[Any, Any], bytes]:
+        """Each entry's words, read as ``TStreamerInfo`` reads a split ``fBits``: four bytes,
+        and two more naming the process that numbered an object a reference names
+        (``kIsReferenced``) - which are no value of the member, and are left out here."""
+        words = [_bit_words(data[int(low) : int(high)]) for low, high in zip(at, end, strict=True)]
+        counts = np.asarray([len(one) for one in words], dtype=np.int64)
+        return counts, b"".join(one.astype(">u4").tobytes() for one in words)
+
+
+#: ``TObject::kIsReferenced``: an object a ``TRef`` may name, whose bits a process's index follows.
+REFERENCED = 1 << 4
+#: The bytes of a split ``fBits`` with, and without, the process's index after it.
+WORD, NAMED_WORD = 4, 6
+
+
+def _bit_words(raw: bytes) -> np.ndarray[Any, Any]:
+    """One entry's ``fBits`` words: every object plain, every one referenced - which a NumPy
+    stride reads at once - or, in between, one at a time."""
+    plain = np.frombuffer(raw[: len(raw) // WORD * WORD], ">u4")
+    if len(raw) % WORD == 0 and not np.any(plain & REFERENCED):
+        return plain
+    named = np.frombuffer(raw[: len(raw) // NAMED_WORD * NAMED_WORD], [("w", ">u4"), ("p", ">u2")])
+    if len(raw) % NAMED_WORD == 0 and np.all(named["w"] & REFERENCED):
+        return named["w"]
+    found, at = [], 0
+    while at + WORD <= len(raw):
+        word = struct.unpack_from(">I", raw, at)[0]
+        found.append(word)
+        at += NAMED_WORD if word & REFERENCED else WORD
+    return np.asarray(found, dtype=">u4")
 
 
 class HeapFlat(Flat):

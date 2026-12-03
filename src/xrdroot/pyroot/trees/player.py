@@ -58,14 +58,36 @@ def _entries_before(varexp: str, registry: Any) -> float:
     return float(getattr(held, "entries", 0.0))
 
 
+def _picture(option: str, parts: int) -> str | None:
+    """What a draw of more than three expressions makes: nothing with ``goff``, parallel
+    coordinates with ``para``, the OpenGL data set with ``gl5d`` of five; ``None`` for a
+    picture that is not drawn here."""
+    if "goff" in option:
+        return "goff"
+    if "para" in option and "candle" not in option:
+        return "para"
+    return "gl5d" if "gl5d" in option and parts == 5 else None
+
+
+def _refuse_picture(text: str, option: str) -> None:
+    from ...errors import UnsupportedFeatureError
+
+    drawn = "candles of each variable" if "candle" in option else "a picture of them"
+    raise UnsupportedFeatureError(
+        f"{text!r} draws more than three variables at once, and {drawn} is not drawn here; "
+        f"draw with option para for parallel coordinates, or goff and use GetVal(i)"
+    )
+
+
 class _Player(_Friends):
     """What a tree draws, scans and prints."""
 
-    def _view(self) -> Any:
-        """What is drawn and scanned: every entry, or the ones the entry list names."""
+    def _view(self, text: str = "") -> Any:
+        """What is drawn and scanned: every entry, or the ones the entry list names - and of
+        those, when ``text`` reads a friend with an index, the ones that friend has."""
         backing = self._backing()
         if self._entry_list is None:
-            return backing
+            return self._matched(backing, text)
         from .copying import subset
 
         return subset(backing, self._entry_list._entries(), self._name or "tree")
@@ -94,7 +116,7 @@ class _Player(_Friends):
                 return selected
         registry = hooks.registry()
         before = _entries_before(text, registry)
-        made = self._view().draw(
+        made = self._view(f"{text} {selection}").draw(
             text,
             selection,
             option,
@@ -118,7 +140,13 @@ class _Player(_Friends):
         ``None`` for any other expression."""
         if text.startswith(">>"):
             return self._draw_list(text[2:].strip(), selection, nentries, firstentry)
-        if len(split_names(text.split(">>")[0])) > 3:
+        from .proxygen import draw_script
+
+        scripted = draw_script(self, text, selection, option, nentries, firstentry)
+        if scripted is not None:
+            return scripted
+        parts = len(split_names(text.split(">>")[0]))
+        if parts > 3 or (parts > 1 and _picture(option.lower(), parts) == "para"):
             return self._draw_values(text, selection, option, _count(nentries), firstentry)
         from .methods import method_draw
 
@@ -142,9 +170,9 @@ class _Player(_Friends):
         """
         parts = split_names(text.split(">>")[0])
         cut = selection or None
-        batches = list(self._view().iterate(
-            parts if cut is None else [*parts, cut], entry_start=first,
-            entry_stop=_stop(first, count), cut=cut, aliases=self._selection_aliases(),
+        batches = list(self._view(f"{text} {selection}").iterate(
+            parts, entry_start=first, entry_stop=_stop(first, count), cut=cut,
+            aliases=self._selection_aliases(),
         ))  # fmt: skip
         widths = [_row_widths(batch) for batch in batches]
         return [_joined_values(batches, part, widths) for part in parts]
@@ -152,24 +180,24 @@ class _Player(_Friends):
     def _draw_values(
         self, text: str, selection: str, option: str, count: int | None, first: int
     ) -> int:
-        """A draw of more than three expressions: with ``goff``, each one's values for
-        ``GetVal(i)``, and how many entries the selection kept - as ROOT keeps them; the
-        pictures of so many variables at once, parallel coordinates and candles, are refused."""
+        """A draw of more than three expressions: each one's values kept for ``GetVal(i)``,
+        and how many entries the selection kept - as ROOT keeps them - drawn as parallel
+        coordinates with ``para``, and with ``gl5d`` as the five variables OpenGL draws."""
         lowered = option.lower()
-        if "goff" not in lowered:
-            from ...errors import UnsupportedFeatureError
-
-            drawn = (
-                "parallel coordinates (TParallelCoord)"
-                if "para" in lowered
-                else ("candles of each variable" if "candle" in lowered else "a picture of them")
-            )
-            raise UnsupportedFeatureError(
-                f"{text!r} draws more than three variables at once, and {drawn} is not drawn "
-                f"here; draw with option goff and use GetVal(i), or draw them three at a time"
-            )  # fmt: skip
+        picture = _picture(lowered, len(split_names(text.split(">>")[0])))
+        if picture is None:
+            _refuse_picture(text, lowered)
         values = self._evaluated(text, selection, count, first)
         self._drawn = values
+        if picture == "para":
+            from ..graphics.parallel import drawn_from
+
+            entries = self._evaluated("Entry$", selection, count, first)[0]
+            drawn_from(self, split_names(text.split(">>")[0]), values, selection, entries)
+        elif picture == "gl5d":
+            from ..graphics.gl5d import TGL5DDataSet
+
+            TGL5DDataSet(self).Draw(option)
         return 0 if not values else len(values[0])
 
     def GetVal(self, index: int) -> Any:
@@ -327,11 +355,21 @@ class _Player(_Friends):
         at = max(self._read_entry, 0)
         self._read_entry = at
         leaves = [
-            (leaf, self._batch.value(leaf.column, at))
-            for leaf in self._leaves()
+            (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
+            for top in self._layout()
+            for branch in top.walk()
+            if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf
+            for leaf in branch.leaves
             if self._active(leaf.column)
         ]
         print("\n".join(show_lines(at, leaves)))
+
+    def _shown(self, top: str, branch: str, entry: int, value: Any) -> Any:
+        """A branch's value in ``entry`` as ``Show`` prints it: as read, unless the tree is
+        being filled and the object its top branch holds says what reading it back sets."""
+        slot = self._store.slots.get(top) if self._store is not None else None
+        shown = getattr(slot, "shown", None)
+        return value if shown is None else shown(branch, entry, value)
 
     def SetAlias(self, alias: str, expression: str) -> bool:
         self._aliases[alias] = expression
@@ -354,6 +392,11 @@ class _Player(_Friends):
 
     def SetScanField(self, count: int = 50) -> None:
         """How many rows ``Scan`` pauses after in ROOT; a script never waits here."""
+
+
+#: ``TBranchElement``'s ``fType`` for a base and for an object member split, branches holding
+#: only the branches of their members - which a reader keeps a column for, and ROOT no leaf.
+NODES = (1, 2)
 
 
 def _column_refused(refused: Any, name: str) -> None:
@@ -386,10 +429,17 @@ def _row_widths(batch: dict[str, Any]) -> np.ndarray[Any, Any] | None:
 
 
 def _flat(value: Any) -> np.ndarray[Any, Any]:
-    """One batch's values for one expression, every row of them in one array."""
+    """One batch's values for one expression, every row of them in one array.
+
+    A string leaf is the code of its first character - what a ``char`` leaf's
+    ``GetValue`` is, as ``TSelectorDraw``'s ``fVal`` keeps it - and 0 for an empty one.
+    """
     if isinstance(value, Jagged):
         return np.asarray(value.flat, dtype=np.float64)
-    return np.asarray(value, dtype=np.float64)
+    held = np.asarray(value)
+    if held.dtype.kind not in "USO":
+        return held.astype(np.float64)
+    return np.asarray([ord(str(text)[0]) if str(text) else 0 for text in held], dtype=np.float64)
 
 
 def _joined_values(

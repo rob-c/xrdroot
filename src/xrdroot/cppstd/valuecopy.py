@@ -11,11 +11,15 @@ from __future__ import annotations
 
 from pycppstd import valuecopy as _engine
 from pycppstd.valuecopy import (
+    copy_sharing as copy_sharing,
+)
+from pycppstd.valuecopy import (
     value_copy as value_copy,
 )
 
 __all__ = [
     "value_copy",
+    "copy_sharing",
 ]
 
 

@@ -261,7 +261,7 @@ def _record_order(args: argparse.Namespace) -> int:
     total = 0
     for tutorial in variance.paths(found, args.tutorials_to_record):
         added = variance.record_order(
-            tutorial, settings, oracle, args.runs, args.cache / "orders", index=args.index
+            tutorial, settings, oracle, args.runs, settings.cache / "orders", index=args.index
         )
         print(f"{tutorial.path}: {added} other draw(s) recorded")
         total += added
@@ -278,7 +278,8 @@ def _record_flaky(args: argparse.Namespace) -> int:
     settings = Settings(tutorials=args.tutorials.resolve(), cache=args.cache.expanduser())
     rows: list[dict[str, Any]] = []
     for tutorial in variance.paths(found, args.tutorials_to_record):
-        rows.extend(variance.varying(tutorial, settings, oracle, args.runs, args.cache / "varying"))
+        work = settings.cache / "varying"
+        rows.extend(variance.varying(tutorial, settings, oracle, args.runs, work))
     added = variance.keep(rows, args.index)
     print(f"{added} draw(s) recorded across {len({row['path'] for row in rows})} tutorial(s)")
     return 0

@@ -207,13 +207,22 @@ class Inference(EmitterBase):
 
     def _type_name(self, node: Name) -> CType | None:
         symbol = self.symbol(node)
-        if symbol is None and is_limit(node.parts, node.targs):
-            return limit_type(node.targs[0] if node.targs else None, node.last)
-        if symbol is None and is_trait(node):
-            return BOOL
-        if symbol is None or symbol.ctype is None:
+        if symbol is None:
+            return self._type_unbound(node)
+        if symbol.ctype is None:
             return None
         return symbol.ctype.value() if not symbol.ctype.dims else symbol.ctype
+
+    def _type_unbound(self, node: Name) -> CType | None:
+        """A name that is none of the macro's variables: a limit, a trait, or a class's data
+        member named through its class - ``decltype(Event::id)`` is the member's type."""
+        if is_limit(node.parts, node.targs):
+            return limit_type(node.targs[0] if node.targs else None, node.last)
+        if is_trait(node):
+            return BOOL
+        info = self.program.classes.get(node.parts[-2]) if len(node.parts) > 1 else None
+        found = info.fields.get(node.last) if info is not None else None
+        return found.ctype if found is not None else None
 
     def free_operator(self, op: str, operands: list[CType | None]) -> FreeOperator | None:
         """The macro's own ``operator<op>`` defined outside a class that operands of these

@@ -80,6 +80,10 @@ __all__ = [
 #: process made the object is not the writer's to say - so a reader puts them back, and they
 #: are in every bits word an object hands out.
 HEAP_BITS = 0x03000000
+#: ``TObject::kNotDeleted`` alone: what an object built again in memory ROOT kept for it - a slot
+#: of a ``TClonesArray`` that held one before - carries, ``kIsOnHeap`` being only for memory
+#: ``TObject::operator new`` handed out fresh.
+NOT_DELETED = 0x02000000
 
 #: ROOT's ``nullptr``, which PyROOT spells as Python's ``None``.
 nullptr = None
@@ -376,9 +380,12 @@ class TObject(TObjectBase):
 
         The heap's two bits are always there, as they are in ROOT's own objects: they say
         what the *reader* did, not what the file says, so :meth:`_store_bits` drops them and
-        they come back here. ``TTree::Show`` prints this word, which is what makes it ROOT's.
+        they come back here. ``TTree::Show`` prints this word, which is what makes it ROOT's -
+        and an object built again in a slot of a ``TClonesArray`` (see
+        ``TClonesArray.AddAt``) is not on the heap, as ROOT's placement ``new`` leaves it.
         """
-        return int(self.__dict__.get("_bits", 0)) | HEAP_BITS
+        held = self.__dict__
+        return int(held.get("_bits", 0)) | (NOT_DELETED if held.get("_placed") else HEAP_BITS)
 
     def _store_bits(self, bits: int) -> None:
         """Keep the bits a file or a script set; the heap's own are not its to keep."""

@@ -113,6 +113,8 @@ class RooMinimizer:
         self.print_eval_errors = 10
         self._max_fcn = -math.inf
         self._last: list[float] = []
+        #: The parameters the function was last evaluated at, and what it gave there.
+        self._cached: tuple[tuple[float, ...], float] | None = None
         self._optimizing = False
         #: Minuit's count of calls when ``zeroEvalCount`` was last asked for, in this run.
         self._nfcn_zero = 0
@@ -203,11 +205,28 @@ class RooMinimizer:
                 if self.verbose:
                     cout.write(f"{par.GetName()}={g(float(value), PRECISION[0])}, ")
                 par.setVal(_at_limit(par, float(value)))
-        value = self._handled(self._evaluate())
+        value = self._handled(self._value_here())
         self.evaluations += 1
         if self.verbose:
             cout.write(f"\nprevFCN = {g(value, 10)}  ")
             PRECISION[0] = 4  # RooFit leaves std::cout at four digits from here on
+        return value
+
+    def _value_here(self) -> float:
+        """The function where the parameters stand, from its cache if none of them moved.
+
+        A RooFit function keeps its value until a server changes, so a call Minuit makes
+        again at the point it has just evaluated computes nothing and logs no evaluation
+        error: the wrapper still says the value has an error status, with an empty log.
+        """
+        from .. import evalerrors
+
+        here = tuple(float(p.getVal()) for p in self.params)
+        if self._cached is not None and self._cached[0] == here:
+            evalerrors.clear()
+            return self._cached[1]
+        value = self._evaluate()
+        self._cached = (here, value)
         return value
 
     def _evaluate(self) -> float:
@@ -314,14 +333,14 @@ class RooMinimizer:
         if type:
             self.setMinimizerType(type)
         if str(alg).lower() in ("simplex",):
-            return self._run("MINIMIZE", lambda m: m.simplex(ncall=self.max_calls))
+            return self._run("MINIMIZE", self._simplex)
         return self._run("MINIMIZE", self._migrad)
 
     def migrad(self) -> int:
         return self._run("MIGRAD", self._migrad)
 
     def simplex(self) -> int:
-        return self._run("SIMPLEX", lambda m: m.simplex(ncall=self.max_calls))
+        return self._run("SIMPLEX", self._simplex)
 
     def improve(self) -> int:
         return self._run("IMPROVE", self._migrad)
@@ -329,19 +348,28 @@ class RooMinimizer:
     def seek(self) -> int:
         return self._run("SEEK", self._migrad)
 
-    def _migrad(self, minuit: Any) -> None:
+    def _announce(self) -> None:
+        """``Minuit2Minimizer::Minimize``'s first line, which it prints for every algorithm."""
         if self.print_level >= 0:  # Minuit's level is RooFit's plus one
             cout.line(
                 f"Minuit2Minimizer: Minimize with max-calls {self.max_calls} convergence for edm < "
                 f"{g(self.eps)} strategy {self.strategy}"
             )
+
+    def _migrad(self, minuit: Any) -> None:
+        self._announce()
         minuit.migrad(ncall=self.max_calls, iterate=1, use_simplex=False)
+
+    def _simplex(self, minuit: Any) -> None:
+        self._announce()
+        minuit.simplex(ncall=self.max_calls)
 
     def _run(self, label: str, run: Any) -> int:
         if not self.params:
             log(self, 4, "Minimization", "RooMinimizer::fitFCN(): FCN function has zero parameters")
             return -1
         self.minuit, self._nfcn_zero = self._settings(), 0
+        self._cached = None
         log(
             self,
             INFO,
@@ -563,17 +591,14 @@ def as_set(items: Any) -> RooArgSet:
 
 
 def _hesse_code(fmin: Any) -> int:
-    """``Minuit2Minimizer::Hesse``'s code for a HESSE that gave no covariance: 3 the matrix is
-    not positive definite, else 1 it failed, else 4; 0 for one that gave it.
+    """``Minuit2Minimizer::Hesse``'s code for a HESSE that left no valid covariance; 0 for one
+    that did.
 
-    A HESSE that failed over a matrix not positive definite leaves Minuit2's
-    user state without a covariance, though iminuit still shows the one it
-    had (a failure flag with a good matrix is MIGRAD's own, and harmless).
-    ``Hesse`` tests the matrix after the failure (``if failed 1; if not
-    inverted 2; else if not positive 3``), so that failure scores 3.
+    ``Hesse`` tests the minimum's error after the failure - ``if failed 1; if not inverted 2;
+    else if not positive definite 3`` - and as a failed Hessian is never a positive definite
+    one, its 1 is always overwritten: a HESSE that could not measure a second derivative, or
+    ran out of calls, scores 3, and only one whose matrix would not invert scores 2.
     """
-    if fmin.has_covariance and (fmin.has_posdef_covar or not fmin.hesse_failed):
+    if fmin.has_valid_covariance:
         return 0
-    if not fmin.has_posdef_covar:
-        return 3
-    return 1 if fmin.hesse_failed else 4
+    return 2 if fmin.invert_failed else 3

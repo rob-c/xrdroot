@@ -42,6 +42,13 @@ def _wrapper(obj: Any) -> bool:
     return isinstance(obj, (TH1, TGraph, TEfficiency))
 
 
+def _forget(here: Any, name: str, kept: Any) -> None:
+    """Take every object called ``name`` out of ``here`` but ``kept``: what a draw made there
+    before, which ``TSelectorDraw`` deletes as it makes its next."""
+    for old in [obj for obj in here.GetList() if obj.GetName() == name and obj is not kept]:
+        here.Remove(old)
+
+
 class Registry(MutableMapping[str, Any]):
     """``gDirectory`` as ``Draw`` sees it: xrdroot histograms by name, anything else as it is.
 
@@ -73,7 +80,10 @@ class Registry(MutableMapping[str, Any]):
         # A name this registry filled in this directory is replaced silently: ROOT's
         # ``TSelectorDraw`` deletes the histogram it made last time before it makes this
         # one, so there is no leak to warn of; a name it did not fill warns, as ROOT does.
-        here.Append(made, self._filled.get(str(name)) is not here)
+        filled = self._filled.get(str(name)) is here
+        if filled:
+            _forget(here, str(name), made)
+        here.Append(made, not filled)
         self._filled[str(name)] = here
 
     def __delitem__(self, name: str) -> None:

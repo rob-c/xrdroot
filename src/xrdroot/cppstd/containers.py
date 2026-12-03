@@ -128,6 +128,12 @@ from pycppstd.containers import (
     _GetTemplate as _GetTemplate,
 )
 from pycppstd.containers import (
+    _hashed_elements as _hashed_elements,
+)
+from pycppstd.containers import (
+    _hashed_tally as _hashed_tally,
+)
+from pycppstd.containers import (
     _held as _held,
 )
 from pycppstd.containers import (
@@ -192,6 +198,9 @@ from pycppstd.containers import (
 )
 from pycppstd.containers import (
     _opaque as _opaque,
+)
+from pycppstd.containers import (
+    _ordered_by_less as _ordered_by_less,
 )
 from pycppstd.containers import (
     _Pair as _Pair,
@@ -311,6 +320,12 @@ from pycppstd.containers import (
     greater_equal as greater_equal,
 )
 from pycppstd.containers import (
+    is_container_class as is_container_class,
+)
+from pycppstd.containers import (
+    is_map as is_map,
+)
+from pycppstd.containers import (
     is_set as is_set,
 )
 from pycppstd.containers import (
@@ -374,6 +389,8 @@ __all__ = [
     "stack",
     "std",
     "string",
+    "is_container_class",
+    "is_map",
 ]
 
 

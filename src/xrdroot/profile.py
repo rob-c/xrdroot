@@ -14,9 +14,9 @@ the plotting protocol, and ``to_hist()`` gives a ``hist.Hist`` with ``Mean``
 storage, which keeps the same sums the same way.
 
 A profile is booked and filled the way ROOT's is, too - :meth:`Profile.book`
-and :meth:`Profile.fill` - with the same bookkeeping, and merges with others
-as ``hadd`` merges them. The rest of a histogram's arithmetic is refused: on
-means it is a different arithmetic.
+and :meth:`Profile.fill` - with the same bookkeeping, merges with others as
+``hadd`` merges them, and adds another as ``TProfile::Add`` does. The rest of
+a histogram's arithmetic is refused: on means it is a different arithmetic.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import Any
 
 import numpy as np
 
-from . import arithmetic, filling
+from . import arithmetic, filling, moments
 from .booking import profile_members
 from .errors import UnsupportedFeatureError
 from .hist import Histogram
@@ -205,18 +205,19 @@ class Profile(Histogram):
     def _moment_axes(self) -> int:
         return len(self.axes) + 1
 
-    def _bin_terms(self) -> dict[str, np.ndarray[Any, Any]]:
+    def _bin_terms(self) -> dict[str, filling.Term]:
         """``TProfile::GetStats`` from the bins: the weights, and the sums they average."""
         weights = self._flat_inner(self.bin_entries(True))
         squares = self._bin_sumw2()
         terms = dict(filling.axis_terms(weights, self._centre_grid()))
         if squares is not None:
-            terms["fTsumw2"] = self._flat_inner(self._shaped(squares, True))
+            terms["fTsumw2"] = (self._flat_inner(self._shaped(squares, True)), None)
         else:
-            terms["fTsumw2"] = weights
+            terms["fTsumw2"] = (weights, None)
         letter = self._value_letter()
-        terms[f"fTsumw{letter}"] = self._flat_inner(self.sums(True))
-        terms[f"fTsumw{letter}2"] = self._flat_inner(self._shaped(self._value_squares(), True))
+        terms[f"fTsumw{letter}"] = (self._flat_inner(self.sums(True)), None)
+        value_squares = self._flat_inner(self._shaped(self._value_squares(), True))
+        terms[f"fTsumw{letter}2"] = (value_squares, None)
         return terms
 
     def _per_cell(self) -> list[np.ndarray[Any, Any]]:
@@ -236,6 +237,40 @@ class Profile(Histogram):
         if squares is not None:
             squares += theirs if theirs is not None else other._bin_weights()
         self._bin_weights()[:] += other._bin_weights()
+
+    def add(self, other: Histogram, c: float = 1.0) -> None:
+        """``TProfile::Add(other, c)``: every sum ``other`` keeps, ``c`` times, added to this one's.
+
+        A profile adds as ``TProfileHelper::Add`` adds: the sums of ``w*y`` take
+        ``c`` itself, and everything else - the sums of ``w*y*y``, the weights
+        per bin, the running sums and the entries - takes ``|c|``, the squared
+        weights and ``fTsumw2`` ``c*c``. That is a merge when ``c`` is one,
+        which is what ``hadd`` and the macros that do its work by hand rely on.
+        """
+        if not isinstance(other, Profile):
+            raise TypeError(
+                f"{other.name!r} is not a profile, and a profile adds only profiles, "
+                f"whose bins keep the same sums its own do"
+            )
+        arithmetic.compatible(self, other)
+        factor = float(c)
+        size = abs(factor)
+        mine, theirs = moments.statistics(self), moments.statistics(other)
+        entries = self.entries + size * other.entries
+        sums, squares = other._bins.astype(np.float64), other._value_squares().copy()
+        weights = other._bin_weights().copy()
+        their_squares = other._bin_sumw2()
+        if their_squares is not None or self._bin_sumw2() is not None:
+            spread = weights if their_squares is None else their_squares.copy()
+            self._ensure_sumw2()[:] += size * size * spread
+        filling.add_to_cells(self._cells(), factor * sums)
+        self._value_squares()[:] += size * squares
+        self._bin_weights()[:] += size * weights
+        scales = [factor * factor if at == 1 else size for at in range(len(mine))]
+        arithmetic.put_statistics(
+            self, [a + w * b for a, w, b in zip(mine, scales, theirs, strict=False)]
+        )
+        self._core["fEntries"] = entries
 
     @classmethod
     def merge(cls, histograms: Any) -> Profile:

@@ -14,6 +14,10 @@ from xrdroot.random import TRandom3
 from xrdroot.roofit import rng
 from xrdroot.roofit.rng import Generator, RooRandom
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 
 @pytest.fixture(autouse=True)
 def fresh_generator(monkeypatch: pytest.MonkeyPatch) -> None:

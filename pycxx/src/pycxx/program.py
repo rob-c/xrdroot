@@ -166,8 +166,20 @@ def _overload_key(func: Function) -> tuple[Any, ...]:
             func.const, func.kind)  # fmt: skip
 
 
-def _same_type_key(ctype: CType) -> tuple[str, int, bool]:
-    return (ctype.name, ctype.pointer, ctype.reference)
+def _same_type_key(ctype: CType) -> tuple[Any, ...]:
+    """A type's identity for a prototype and its definition: its name, its indirections,
+    and the template arguments it is written with - ``unordered_set<T>`` and
+    ``unordered_set<double>`` are two overloads, not one prototype and one definition
+    of the other."""
+    return (
+        ctype.name,
+        ctype.pointer,
+        ctype.reference,
+        tuple(
+            _same_type_key(arg) if isinstance(arg, CType) else str(arg)
+            for arg in ctype.args
+        ),
+    )
 
 
 def _same_signature(one: Function, other: Function) -> bool:
@@ -423,6 +435,12 @@ class Program:
             self.templates.member(decl)
             if decl.specialises is not None and not decl.scope:
                 self.templates.specialised(decl)
+                # A specialisation is also an overload of its own name, with concrete
+                # parameters: a call the translator could not type resolves at run, and
+                # the runtime dispatcher can pick it - by its exact types - only where it
+                # is among the candidates.  It files after the templates of its name, so
+                # the first-fit order that begins with the most generic stays what it was.
+                self._function(decl)
             elif owner is not None:
                 owner.add_method(decl)
             elif decl.body is not None or decl.name not in self.functions:

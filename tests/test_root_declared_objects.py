@@ -2268,7 +2268,7 @@ void front(const char *name) {
    TFile f(name, "RECREATE");
    TTree t("t", "whole");
    Whole one;
-   t.Branch("w", &one);
+   t.Branch("w", &one, 32000, 0);
    for (int i = 0; i < 3; ++i) {
       one.fY = i * 1.5;
       one.fPart.fX = i;

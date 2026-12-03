@@ -180,6 +180,43 @@ def test_a_mixture_keeps_its_parts_and_the_material_it_derives_from_keeps_its_de
            (geometry.GetVolume("WORLD").GetShape().GetDY(), 2.0))
 
 
+def test_a_manager_read_as_its_members_is_built_from_them_and_told_its_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A record the reader hands back as the members it streamed, not as a ``TGeoManager``,
+    is built into the geometry those members describe - and told which record it came
+    from, so ``Export`` can write it again."""
+
+    class Key:
+        @staticmethod
+        def GetName() -> str:
+            return "Geometry"
+
+        @staticmethod
+        def GetClassName() -> str:
+            return "TGeoManager"
+
+    class Streamed:
+        _xrd = _members()
+
+    class Reading:
+        @staticmethod
+        def GetListOfKeys() -> list[Any]:
+            return [Key()]
+
+        @staticmethod
+        def Get(name: str) -> Any:
+            return Streamed()
+
+    told = []
+    monkeypatch.setattr(rootfile, "TFile", type("TFile", (), {"Open": staticmethod(
+        lambda filename: Reading())}))
+    monkeypatch.setattr(rootfile, "_recorded",
+                        lambda manager, reading, key, read: told.append(key) or manager)
+    geometry = rootfile.from_file("some.root")
+    expect((geometry.GetTopVolume().GetName(), "WORLD"), (len(told), 1))
+
+
 def test_a_volume_of_no_daughters_has_no_daughters_to_count() -> None:
     geometry = rootfile._built(_members())
     expect((geometry.GetVolume("OUTER").GetNdaughters(), 0),

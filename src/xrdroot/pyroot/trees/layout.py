@@ -57,6 +57,9 @@ class LeafInfo(NamedTuple):
     #: Does it hold text, or a ``std::vector``?
     text: bool
     vector: bool
+    #: The class of the object a split branch's top stands for, which ``Show`` prints as a
+    #: pointer to one; empty for any other leaf.
+    pointer: str = ""
 
 
 class BranchInfo(NamedTuple):
@@ -161,20 +164,61 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
         )
         grouped.setdefault(slot.branch, []).append(leaf)
     made = [
-        objects.get(name) or _plain(_stored(name, leaves, store, stats), written)
+        objects.get(name) or _plain(_stored(name, leaves, store, stats), written, stats)
         for name, leaves in grouped.items()
     ]
-    return made
+    return _labelled(made)
 
 
-def _plain(info: BranchInfo, written: bool) -> BranchInfo:
+def _labelled(made: list[BranchInfo]) -> list[BranchInfo]:
+    """The branches with each object's leaves named as the tree read back names their columns:
+    a member's branch named as another object's already is goes by its top branch's name and
+    its own, ``top2.fMer`` - :meth:`xrdroot.tree.TTree._label`'s rule, in the tree's order."""
+    seen: set[str] = set()
+    found = []
+    for info in made:
+        if info.children:
+            found.append(_labelled_branch(info, "", seen))
+            continue
+        seen.update(leaf.column for leaf in info.leaves)
+        found.append(info)
+    return found
+
+
+def _labelled_branch(info: BranchInfo, top: str, seen: set[str]) -> BranchInfo:
+    """One branch of an object and those under it, each leaf's column its label."""
+    many = len(info.leaves) > 1
+    leaves = [
+        leaf._replace(column=_label(f"{info.name}.{leaf.name}" if many else info.name, top, seen))
+        for leaf in info.leaves
+    ]
+    if not leaves:  # a branch holding only others is kept under its own name all the same
+        _label(info.name, top, seen)
+    below = top or info.name
+    children = tuple(_labelled_branch(child, below, seen) for child in info.children)
+    return info._replace(leaves=leaves, children=children)
+
+
+def _label(name: str, top: str, seen: set[str]) -> str:
+    label = f"{top}.{name}" if top and name != top and name in seen else name
+    seen.add(label)
+    return label
+
+
+def _plain(info: BranchInfo, written: bool, stats: Any) -> BranchInfo:
     """A branch of numbers, with its record's length; none of its baskets on file until
-    the tree is ``written``."""
+    the tree is ``written``. A tree being filled has measured each branch as it stands,
+    its basket in memory and all, and says so."""
+    found = stats.branches.get(info.name) if stats is not None else None
+    measured = getattr(found.record, "measured", None) if found is not None else None
+    if measured is not None:
+        return info._replace(streamed=measured)
     return _with_record(info if written else info._replace(zip_bytes=0, baskets=0))
 
 
-def _with_record(info: BranchInfo) -> BranchInfo:
-    """A branch with the length of its own record, when it is one leaf this writer knows."""
+def _with_record(info: BranchInfo, held: bool = True) -> BranchInfo:
+    """A branch with the length of its own record, when it is one leaf this writer knows -
+    ``held`` by a tree that has its baskets' places, which one read from a file has not."""
     if len(info.leaves) != 1:
         return info
     leaf = info.leaves[0]
@@ -182,14 +226,14 @@ def _with_record(info: BranchInfo) -> BranchInfo:
         info.name,
         info.title,
         leaf.name,
-        leaf.title,
+        leaf.title.split("/")[0],  # ROOT titles the leaf by its leaf list, less the type
         leaf.classname,
         leaf.typename.startswith("U"),
         leaf.size,
         leaf.counter,
         info.baskets,
     )
-    return info._replace(streamed=streamed(made))
+    return info._replace(streamed=streamed(made, held))
 
 
 def _stored(name: str, leaves: list[LeafInfo], store: Store, stats: Any) -> BranchInfo:
@@ -197,12 +241,19 @@ def _stored(name: str, leaves: list[LeafInfo], store: Store, stats: Any) -> Bran
     classname = leaves[0].typename if leaves[0].vector else ""
     # One branch is one set of baskets: a leaf list's leaves share the branch's own record, and
     # only a branch's name is a key in what was written - a leaf's is not.
-    found = stats.branches.get(name) if stats is not None else None
+    found = _found(stats, name, leaves)
     records = [found.record] if found is not None else []
     compress = records[0].compress if records else -1
     return BranchInfo(
         name, title, classname, leaves, store.entries, *_sizes(records), compress=compress
     )
+
+
+def _found(stats: Any, name: str, leaves: list[LeafInfo]) -> Any:
+    """The branch ``name`` among what was written, or ``None``: a reader lists a branch of
+    several leaves by each of its leaves, ``branch.leaf``, all of them that branch's record."""
+    branches = getattr(stats, "branches", {})  # a tree with nothing written has none
+    return branches.get(name) or branches.get(f"{name}.{leaves[0].name}")
 
 
 def _sizes(records: list[Any]) -> tuple[int, int, int, int]:
@@ -232,7 +283,18 @@ def _read_leaf(label: str, branch: Any) -> LeafInfo:
         record.name,
         leaf.classname == "TLeafC" or typename in ("string", "TString"),
         vector,
+        _split_class(record),
     )
+
+
+#: ``TBranchElement``'s ``fID`` for the top of a split object.
+SPLIT_TOP = -2
+
+
+def _split_class(record: Any) -> str:
+    """The class of the object a split branch's top stands for; empty for any other branch."""
+    top = record.element is not None and record.element[4] == SPLIT_TOP
+    return str(record.classname) if top else ""
 
 
 def _typename(leaf: Any) -> str:
@@ -257,7 +319,7 @@ def _nested(record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]]) -> Bran
     children = tuple(_nested(child, grouped) for child in record.branches)
     fid, btype = (record.element[4], record.element[5]) if record.element else (-1, 0)
     clones = record.element[1] if record.element else ""
-    made = _with_record(_recorded(record, leaves))
+    made = _with_record(_recorded(record, leaves), held=False)
     return made._replace(children=children, fid=fid, btype=btype, clones=clones)
 
 

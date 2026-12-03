@@ -437,3 +437,38 @@ def test_a_file_with_no_free_list_is_given_one(tmp_path):
     assert struct.unpack_from(">i", data, 100 + nbytes_name + 26) == (old_keys,)
     with open_root(io.BytesIO(written)) as back:
         assert (back["s"], back["t"]) == ("x", "y")
+
+
+def test_a_file_being_added_to_says_how_much_its_records_save_as_roots_walk_does(tmp_path):
+    target = copied(tmp_path, "gauss-h1.root")
+    with open_root(str(target)) as read:
+        assert read.compression_factor() == pytest.approx(2.4879117, rel=1e-7)  # ROOT 6.40.04
+    with update(str(target)) as f:
+        assert f.compression_factor() == pytest.approx(2.4879117, rel=1e-7)
+        f["more"] = Histogram.new("more", np.linspace(0, 1, 1001), np.ones(1000))
+        assert f.compression_factor() > 2.4879117  # a thousand ones pack far better
+        f.delete("more")
+        assert f.compression_factor() == pytest.approx(2.4879117, rel=1e-7)
+
+
+def test_a_file_made_anew_counts_only_its_own_records(tmp_path):
+    with create(str(tmp_path / "fresh.root"), compression=None) as f:
+        f["h"] = Histogram.new("h", np.linspace(0, 1, 11), np.arange(10.0))
+        assert f.compression_factor() == 1.0
+
+
+def test_the_walk_over_records_steps_over_gaps_and_stops_at_a_record_of_no_length():
+    """``TFile::GetCompressionFactor``'s walk: a gap is its negated length, a record whose
+    unpacked length is 0 was stored as it is, and a length of 0 ends the walk."""
+    from xrdroot.file import RECORD_FRONT, Source, record_sizes
+
+    def record(nbytes: int, objlen: int, keylen: int) -> bytes:
+        front = RECORD_FRONT.pack(nbytes, 4, objlen, 0, keylen)
+        return front + bytes(max(abs(nbytes), len(front)) - len(front))
+
+    raw = bytes(100) + record(-20, 0, 0) + record(50, 0, 30) + record(40, 90, 30)
+    raw += record(0, 0, 0) + bytes(300)
+    assert record_sizes(Source(io.BytesIO(raw), "made", owned=False), 100, len(raw)) == (
+        100 + 50 + 40,
+        100 + 50 + 30 + 90,
+    )

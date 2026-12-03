@@ -34,17 +34,29 @@ ORACLE = {
 }
 
 
+def _added(terms):
+    """The terms added one after another, as the oracle's C++ loop adds them.
+
+    Python 3.12's ``sum`` of floats compensates its rounding, so it is not the sum the
+    oracle's FCN computes, and a numerical Hessian of it differs in the ninth digit.
+    """
+    total = 0.0
+    for term in terms:
+        total += term
+    return total
+
+
 def line(values):
-    return sum((values[0] + values[1] * x - y) ** 2 for x, y in LINE)
+    return _added((values[0] + values[1] * x - y) ** 2 for x, y in LINE)
 
 
 def curved(values):
-    return sum((values[0] * math.exp(-values[1] * x) - y) ** 2 for x, y in CURVED)
+    return _added((values[0] * math.exp(-values[1] * x) - y) ** 2 for x, y in CURVED)
 
 
 def gauss(values):
-    return sum((values[0] * math.exp(-0.5 * ((x - values[1]) / values[2]) ** 2) - y) ** 2
-               for x, y in GAUSS)
+    return _added((values[0] * math.exp(-0.5 * ((x - values[1]) / values[2]) ** 2) - y) ** 2
+                  for x, y in GAUSS)
 
 
 def fits(function, names, start, tolerance=1e-12):

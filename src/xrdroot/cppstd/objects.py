@@ -71,6 +71,9 @@ from pycppstd.objects import (
     _as as _as,
 )
 from pycppstd.objects import (
+    _bare as _bare,
+)
+from pycppstd.objects import (
     _comparison as _comparison,
 )
 from pycppstd.objects import (
@@ -78,6 +81,9 @@ from pycppstd.objects import (
 )
 from pycppstd.objects import (
     _counting as _counting,
+)
+from pycppstd.objects import (
+    _drew as _drew,
 )
 from pycppstd.objects import (
     _fill as _fill,
@@ -117,6 +123,9 @@ from pycppstd.objects import (
 )
 from pycppstd.objects import (
     _own as _own,
+)
+from pycppstd.objects import (
+    _pins as _pins,
 )
 from pycppstd.objects import (
     _ranked as _ranked,

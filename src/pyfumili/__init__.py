@@ -128,12 +128,24 @@ def _inside(values: np.ndarray[Any, Any], limits: Any) -> np.ndarray[Any, Any]:
     return made
 
 
+#: How far a singular Hessian's diagonal is lifted, relative to its largest entry.
+SINGULAR_LIFT = 1e-12
+
+
 def _inverted(matrix: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-    """``matrix`` inverted, or its pseudo-inverse when it is singular."""
+    """``matrix`` inverted - and a singular one lifted first, so the direction it cannot see
+    comes back with an enormous error rather than none.
+
+    A pseudo-inverse would give a combination of parameters that the function does not
+    depend on the error of the ones it does - a small error for a parameter that is not
+    measured at all - and whether LAPACK calls a numerically singular matrix singular
+    differs from one library build to the next, so the answer must not hang on it.
+    """
     try:
         return np.linalg.inv(matrix)
     except np.linalg.LinAlgError:
-        return np.linalg.pinv(matrix)
+        lift = SINGULAR_LIFT * max(float(np.max(np.abs(np.diag(matrix)))), 1.0)
+        return np.linalg.inv(matrix + lift * np.eye(len(matrix)))
 
 
 def minimize(

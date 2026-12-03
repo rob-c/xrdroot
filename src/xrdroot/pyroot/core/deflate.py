@@ -95,14 +95,23 @@ def sorted_by_label(histogram: Any, order: str) -> None:
     axis = histogram.GetXaxis()
     labels = {int(bin): label for bin, label in axis._labels().items()}
     bins = sorted(labels)
-    cells, errors = histogram._xrd._cells(), histogram._xrd._sumw2()
     if order == "a":
         chosen = sorted(bins, key=lambda bin: labels[bin])
     else:
-        chosen = sorted(bins, key=lambda bin: float(cells[bin]), reverse=order == ">")
-    cells[bins] = cells[chosen]
-    if errors is not None:
-        errors[bins] = errors[chosen]
+        # By what each bin shows: its content, which is a profile's mean, not its sum.
+        shown = {bin: float(histogram.GetBinContent(bin)) for bin in bins}
+        chosen = sorted(bins, key=shown.__getitem__, reverse=order == ">")
+    for kept in _per_bin(histogram._xrd):
+        kept[bins] = kept[chosen]
     axis._labels().clear()
     for bin, old in zip(bins, chosen, strict=False):
         axis.SetBinLabel(bin, labels[old])
+
+
+def _per_bin(engine: Any) -> list[Any]:
+    """Every array a histogram keeps a number per bin in: a profile's weights per bin beside
+    its sums, and the squared weights when it keeps them."""
+    held = [engine._cells(), engine._sumw2()]
+    if hasattr(engine, "_bin_weights"):
+        held += [engine._bin_weights(), engine._bin_sumw2()]
+    return [kept for kept in held if kept is not None and len(kept)]

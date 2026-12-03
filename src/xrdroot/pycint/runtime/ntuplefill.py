@@ -1,4 +1,10 @@
-"""A callback-free ntuple loop can fill whole columns in their original entry order."""
+"""A callback-free ntuple loop can fill whole columns in their original entry order.
+
+Two loops are filled so: a ``TSeq`` loop reading one ntuple column into one
+histogram (:func:`fill_ntuple_histogram`), and ``while (reader.Next())
+h->Fill(*value);`` - a reader's one numeric value into one histogram
+(:func:`fill_reader_histogram`).
+"""
 from __future__ import annotations
 
 import inspect
@@ -13,10 +19,15 @@ from ...pyroot.core.hists import TH1D, TH1F
 from ...pyroot.core.rootns import TSeqI
 from ...pyroot.trees.batch import Batch
 from ...pyroot.trees.ntuple import TNtuple, TNtupleD
+from ...pyroot.trees.reader import TTreeReader, TTreeReaderValue
 from ...roofit.fitting import hfnative
 from ...tree import Branch, TTree
 
-__all__ = ['fill_ntuple_histogram']
+__all__ = ['fill_ntuple_histogram', 'fill_reader_histogram']
+
+#: The leaf types a reader's value reads as one plain number, which a histogram fills as such.
+NUMERIC_LEAVES = frozenset(('Float_t', 'Double_t', 'Int_t', 'UInt_t', 'Short_t', 'UShort_t',
+                            'Long64_t', 'ULong64_t'))
 
 
 def _canonical(node: Any, name: str, definition: tuple[str, str]) -> bool:
@@ -168,4 +179,45 @@ def fill_ntuple_histogram(tree: Any, histogram: Any, sequence: Any, column: int)
     for batch in tree._source.iterate(names, entry_start=entries.start, entry_stop=entries.stop):
         histogram.Fill(np.asarray(batch[names[column]], dtype=tree._code))
     tree.GetEntry(entries.stop - 1)
+    return True
+
+
+def _reader_column(reader: Any, value: Any) -> str | None:
+    """The column a reader's value reads, when it is one plain number of the reader's tree."""
+    if type(reader) is not TTreeReader or reader._list is not None or reader.GetTree() is None:
+        return None
+    if not isinstance(value, TTreeReaderValue) or value._reader is not reader:
+        return None
+    value._attach()
+    leaf = value._leaf
+    if leaf.size != 1 or leaf.counter is not None or leaf.typename not in NUMERIC_LEAVES:
+        return None
+    return cast(str, leaf.column)
+
+
+def _filled_alike(histogram: Any) -> bool:
+    expected = ((histogram, 'Fill', ('xrdroot.pyroot.core.histbins', 'Bins.Fill')),
+                (histogram, '_fill_arrays', ('xrdroot.pyroot.core.histbins', 'Bins._fill_arrays')),
+                (histogram._xrd, 'fill', ('xrdroot.hist', 'Histogram.fill')))
+    return all(_canonical(node, name, definition) for node, name, definition in expected)
+
+
+def fill_reader_histogram(reader: Any, histogram: Any, value: Any) -> bool:
+    """``while (reader.Next()) h->Fill(*value);`` at once: every entry the loop would read
+    filled in their order, and the reader left past the last, as the loop leaves it.
+
+    False, before a fill, when the loop must run as written: a reader of a list
+    of entries, a value that is not one number of a branch, a histogram that is
+    not a plain ``TH1F`` or ``TH1D`` of one fixed axis.
+    """
+    with hfnative.checking():
+        column = _reader_column(reader, value)
+        if column is None or not _histogram(histogram) or not _filled_alike(histogram):
+            return False
+    start, stop = max(reader.GetCurrentEntry() + 1, reader._begin), reader._stop()
+    if stop > start:
+        values = reader.GetTree()._batch._source()[column].array(start, stop)
+        histogram.Fill(np.asarray(values, dtype=np.float64))
+        reader.SetEntry(stop - 1)
+    reader.SetEntry(max(start, stop))
     return True

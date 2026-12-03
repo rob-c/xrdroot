@@ -99,6 +99,9 @@ from pycxx.emit_expr import (
     Refusal as Refusal,
 )
 from pycxx.emit_expr import (
+    Signed as Signed,
+)
+from pycxx.emit_expr import (
     SizeOf as SizeOf,
 )
 from pycxx.emit_expr import (
@@ -136,6 +139,9 @@ from pycxx.emit_expr import (
 )
 from pycxx.emit_expr import (
     _characters as _characters,
+)
+from pycxx.emit_expr import (
+    _constant as _constant,
 )
 from pycxx.emit_expr import (
     _copy_store as _copy_store,
@@ -261,6 +267,7 @@ __all__ = [
     "qualified_names",
     "spelled",
     "zero",
+    "Signed",
 ]
 
 import sys as _sys

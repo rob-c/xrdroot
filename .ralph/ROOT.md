@@ -8658,3 +8658,350 @@ today. One missing arm in `wdobjects._members`' histogram route is the writer's 
 The round's own process note: the shared-checkout stash gotcha from round 197's incident is
 merged into the Nov 30 page (`3c7194a5`) - one page, both failure modes: the wrong entry,
 and the wrong tree.
+
+## Round 199 (worktree ralph-round-202612012116, base d799b651)
+
+`W0-295` closed, both halves. The writer's map route (`_mapped_key`/`_mapped_payload` in
+`_CollectionKey`) writes each item as the key's bytes and then the value's own record: a nested
+container through its own `_CollectionKey.of`, a class the layer knows through
+`writer.object_payload`/`record_payload`, a described value through `_ValueObject` - and the
+`_refuse_map` sentence is gone. The reader (`_items_dressed`/`_dressed_item`/`_dressed_half`
+in `files.py`, `_key_item`/`_key_object` in `interp.py`) rebuilds a read container with its
+class items dressed by the same table a key of their own is dressed by (`kinds.dress`), so
+`TFile::Get` answers the pyroot objects the test's `IsSame` compares.
+
+Both directions measured on the 6.40 oracle: ROOT reads the keys this kit writes
+(`m size=2 [1] h1 nbins=2 content=3.0 [9] h2 nbins=10`; `mv size=1 [2] n=1: h4 nbins=2`),
+through the rootcling dictionary `tests/data/th1f_key.h` carries - the probe macros run
+interpreted, since ACLiC has no compiler here. A `std::set<TH1F>` proxy cannot even be built
+on libc++ (no `operator<`), so the test's set family is `unordered_set` with a custom hash.
+
+The four cpp11Containers tests walk their whole RowWise block and stop at two other rows:
+the compare fails in the test's own `IsSame` - the container overload
+`IsSame(const std::vector<T,ALLOCATOR>&, ...)` loses to the generic `a==b` one because
+`ALLOCATOR` cannot deduce against this kit's one-parameter `vector[T]` (opened as `W0-308`,
+pinned by a two-parameter/one-parameter probe pair where the oracle answers 1 to both) - and
+the ColumnWise stop is `W0-271`'s split-branch family (`execUnorderedMap.C:76`'s
+`map<int,double>` branch, `execForwardList.C:87`'s `vector<complex<double>>`), which takes
+`W0-271` to 14 tests.
+
+Blast radius: `roottest/root/io/*` whole either side (770 tests) moves four rows - the two
+walls above, `RowWiseNoProxyWarning` UNSUPPORTED->DIFF (the base's refusal was this round's
+removed map sentence; the `.ref` holds ROOT's proxy warnings, a stdout-presentation
+difference), and `execmanydirs` PASS->TIMEOUT at `--jobs 2` under load 106 - **PASS again
+alone at the tip (181 s, faster than the base's 205 s): load, not code**. The seven
+shared-code areas (202 tests, `--jobs 1`) move 0 rows. Unit gates green; the coverage gate
+part 1's 41 failures are all the trunk's inherited roofit/roostats red, none in this round's
+files, and this round's one `files.py:756` miss is closed by the new numbers-and-complexes
+`Get` test (20 tests in the file now). A coverage rerun under load 106 lost its worker data
+(`total of 18`, the `W0-103` shape) - the settled-load rerun is the one the ledger cites.
+
+Round dir: `$R` = `~/.cache/xrdroot-runs/ralph-round-202612012116` (`/tmp/r199`):
+`base-cpp11/`, `tip2-cpp11/`, `guards/`, `io-tip/`, `gate-p1/p2/cov.log`, `gate3-*`,
+`execmanydirs-{alone,base,tip2}/`, `probe/` (the interpreted oracle probes `rours.C`,
+`rours2.C`, the dictionary `libth1fkey.so`, the verbose-comparison `vc/`, the deduction
+probes `ded/ded2.C`, `ded/ded3.C`).
+
+## Round 200 (2026-12-02): the RowWise compare answers; W0-308 closed at both layers
+
+`W0-308` was the round's priced target: `deduce_call` refused an overload whose trailing
+template parameter (an `ALLOCATOR`) never deduced against this kit's one-argument
+containers, so ROOT's `commonUtils.h` container compares fell to the generic `a == b`.
+The fix settled the spare parameter (to the standard allocator of the container's first
+argument, as real C++ deduces from the vector's own second slot) and taught the run's
+dispatcher the same rule for declared shapes. Then the instrumented macro walked the whole
+compare chain, and every layer had its own defect: `*it` handed the iterator; the full
+specialisations were keyed by what they wrote (every `<>` of one name overwriting the
+last, and the `unordered_set` one colliding with the plain double one); `template <>`
+counted as a vacuously-deducing template that stole number calls; `sizeof` inside the
+generic lambda refused the specialisation's whole body; `memcpy` was missing from the
+ROOT namespace. All fixed, C++ rule by C++ rule - and `execUnorderedMap.C`'s RowWise block
+now compares every object the same, stopping only at `execUnorderedMap.C:76`'s ColumnWise
+split branch: `W0-271`, now the sole wall in all four cpp11Containers keys.
+
+Measured: cpp11Containers 3 PASS / 2 FAIL / 2 UNSUPPORTED (round 199's figures, the
+failing keys now at the wall); io whole 770 tests at 532 PASS with exactly one row moved
+against round 199's tip (the load-lost `execmanydirs` PASS recovered); tree+hist 313
+common rows, 0 moved. The round's own regression - `execSourceTypes-build` lost to a
+too-strict veto - was caught by the first io run and fixed (an untyped argument keeps the
+loose ordinary-function preference). Gates: all green, coverage `TOTAL 138642 31` with
+every file this round touched at 100% and every miss in the trunk's inherited red; +30
+unit tests; the R199 discovery page committed with its fix note and a new page for the
+specialisation-keying finding.
+
+## Round 201 (2026-12-03): W0-271's numbers arms - map and complex branches, both shapes
+
+The round priced `W0-271`'s numbers half and landed it: a branch of a `std::map` of
+numbers or a sequence of `std::complex`, in both shapes ROOT writes. The oracle was
+measured first, with a `rootcling`-built probe dictionary: split (splitlevel 99) is a
+`TBranchElement` of `fType` 4 counting the items plus one of `fType` 41 per member
+(`first[m_]`/`second[m_]`, or `_real`/`_imag`); unsplit (level 0) is one leaf typed
+the container's own class. The member-wise head carries the checksum of the class the
+items are of - `[bytecount|0x400a][i16 0][u32 checksum][u32 count]` - and the kit's
+`wclasses.checksum` reproduces the oracle's pair/complex checksums from the members
+exactly (`pair<Long64_t,double>` the one exception, an un-reproduced libc++ rule,
+written self-consistently and pinned honestly as such).
+
+The writer: `cxx` gains a `Complex` node, `interp` answers complex sequences and traces
+the 16-byte head, `addresses` gains a `Map` address, `objects` a `Members` kind for
+split collections, `wbranch`'s `Pairs` describes the element class in the file and
+`wcolumns`' `PairsColumn` writes the checksum head; `reader` zips a split's rows back
+into the declared container so `TTreeReaderValue<map>` answers `IsSame`. Verified
+asymmetrically against the oracle: it reads the kit's split map branch and its
+`vector<pair>` branch perfectly; its own `TTreeReaderValue<map>` bus-errors on the
+kit's *unsplit* branch with every structural field byte-identical to its own file
+(W0-309, a verification gap, not a feature one).
+
+The whole gate caught what the focused runs missed twice: a raw `'l'` array code
+crashing the streamer-type lookup (105 errors through the fixture-reset cascade, fixed
+by the platform normalisation the tree's own tables use), and a class-with-members
+mapping misread as a split container's rows (told apart now by the members their keys
+name). The full-suite coverage named seventeen cold arms; the read-back route they
+opened was itself a defect - `SetBranchAddress(&map)` read `size=0` because a container
+branch bound as an object branch - so a branch of a standard container now reads into
+the container's own address, `TLorentzVector` still an object.
+
+Measured: cpp11Containers 3 PASS / 2 FAIL / 2 UNSUPPORTED, the stops moved
+`execUnorderedMap.C:76` -> `:78` and `execForwardList.C:87` -> `:91`, both now at the
+container of histograms (the class-valued arm, W0-271's remainder); io whole 770 rows,
+0 PASS lost (two load-TIMEOUTs disproven alone); tree+hist guards 318 rows, 0 moved.
+Eleven commits: the writer, the fixture and its tests (a new `map-branches-6.40.root`
+written by the oracle through a `rootcling` dictionary), lint, the CCN splits, the
+checksum gotcha page, the `'l'` fix, the reader's rows-vs-members fix, the container-
+address fix with its coverage arms, the undeclared-reader-name fix, and the docs page
+for the numpy-identity flip. The canonical two-command gate answers at the tip: part 1
+42 failed / 16118 passed (the inherited roofit/roostats trunk red and the painters/glviewer
+load flakes, each of which passes alone), part 2 `TOTAL 138859 34 34332 13` at 99.97%
+with every file this round touched complete but for the three statements of the two
+typedef-kind arms the coverage tracer's numpy reload cannot reach
+(`addresses.py:181`, `objects.py:230-232` — the gotcha page records why they stay),
+ruff, mypy, maintainability, components and mkdocs all exit 0.
+
+## Round 202 — the class-valued column: a branch of a container of objects writes each item as its record
+
+**Target**: `W0-271`'s (a) arm — the class-valued column (`map<int,TH1F>`, `vector<TH1F>`,
+`forward_list<TH1F>` as branches), the wall both remaining `io/cpp11Containers` FAILs
+stood at.
+
+**What landed** (commits `7daecc40` feat, `0d80eafd` docs):
+- `addresses._held_code` answers a map value's class when the writer carries a layout for
+  it (INFOS-gated); a nested container refuses in a sentence that names it.
+- `wcolumns.PairsColumn` separates a held (class) member from the numbered ones: every key
+  a block, every value the record `writer.object_payload` streams — sizes measured, not
+  counted. A new `RecordsColumn` writes a sequence of one class's objects: a plain count
+  and the records, no member-wise bit — the arm `interp._objects`' first read takes.
+- `wbranch.element_of` gives the pair's class member `(OBJECT, classname, 0)` —
+  `TStreamerObject`, the class's name in the checksum, as ROOT's own pair dictionary does.
+  `Pairs.classes()` names the classes the records reach; `declared()` describes the pair.
+- The read dresses twice, at the same places a key's does: `interp._dress_held` (the
+  pair's columns) and `interp._dressed_object` (a container's) make the engine object
+  through `kinds.dress`; `reader._container_of` wraps through `files.items_dressed`.
+  `interp._whole_container` now answers a map of objects (`_pair_mapped`), its pairs read
+  through the file's own record of them.
+- `store.Slot.takes` for a row of members: `len(value) * itemsize` — `np.size` of a list
+  of pairs answers the numbers in it, which an object member is not.
+
+**Measured**:
+- `io/cpp11Containers`: 3 PASS/2 FAIL/2 UNSUPPORTED → **3 PASS/0 FAIL/4 UNSUPPORTED**;
+  walls `execUnorderedMap.C:78 → :80`, `execForwardList.C:91 → :93` — both now the nested
+  containers (`vector<map<int,TH1F>>`, `vector<list<TH1F>>`).
+- io whole (770, same base `141b2932`): 11 rows moved, **0 PASS lost** — 2 my walls, 3
+  merge DIFFs + 5 perf TIMEOUTs all PASS alone (load at 6 workers), 1 FAIL identical at
+  the base alone.
+- tree whole (296 common): **0 PASS lost**, 3 moves (2 rebase-lineage FAIL→DIFF, 1 load).
+- part 1 fresh at the tip: **41 failed/16445 passed, zero in this round's area**, green by
+  set-diff vs R201's gate (the one difference is the glviewer flake swapping siblings).
+- ruff, mypy (1173), maintainability (40349), components (13989 imports, 0 undeclared),
+  `mkdocs --strict` all exit 0.
+- The oracle cross-read: a rootcling dictionary of the shapes loads, and its interpreted
+  `TTreeReaderValue` **segfaults** on the kit's branch file — W0-309's gap, now recorded
+  for the object-valued shapes too; the kit's self round-trip is the pinned contract.
+
+**Tests**: `tests/test_pyroot_trees_map_branches.py` 16→23 (the map/vector/forward_list
+round-trips through both split levels, the class-member element, the nested and
+no-layout refusals, the key refusal), `test_pyroot_trees_pairs.py` the held-member column
+and `RecordsColumn.pack`.
+
+**Docs**: `docs/instructions/a-branch-of-a-container-of-objects-...md` (the shape, the
+two dressings, what refuses and what is next) and
+`docs/gotchas/a-container-deep-copies-...md` (a container deep-copies the class values it
+holds; `TH1::AddDirectory(0)` first, as ROOT's own tests do).
+
+**Next**: W0-271's nested containers (the item payload is the inner container's key shape)
+and arm (b)'s declared-class containers; then W0-309, W0-296..303, W0-261.
+
+## Round 203 — the nested containers: both cpp11Containers walls become PASSes, and the fill's snapshot plus the reader's declared container land under them
+
+**Target**: `W0-271`'s (a-nested) arm — `vector<map<int,TH1F>>` at `execUnorderedMap.C:80`,
+`vector<list<TH1F>>` at `execForwardList.C:93`, then `map<int,vector<TH1F>>` — with two
+further bugs the walls' own output measured on the way.
+
+**What landed** (commits `0a545cde` fix, `8aec5b1b` feat, `275dcb21` docs):
+- **The nested containers write and read.** `wcolumns.nested_members` reads a container
+  spelling's own members out before a single entry exists — `map<K,V>` a `first` and a
+  `second`, a sequence of one class the one `ITEM` member; a sequence of numbers has no
+  members of its own and is refused in a sentence at column build
+  (`wcolumns._require_laid_out`) rather than falling to `record_bytes` on a container it
+  would crash on. `held_bytes` writes a held container member as the entry its own whole
+  branch would take, recursively. `wbranch.element_of` names the pair a nested map's
+  items are from the container's own text (`_pair_name` — `map<long,TH1F>`'s branch had
+  been unreadable for the pair spelling), and the pair layout's member record carries
+  the `TStreamerSTL` words (`_stl_extras`, `wclasses.STL = 300`). The read walks a
+  sequence of containers back (`interp._nested_containers` / `_inside_container`,
+  `_whole_container` admitting them, `files._dressed_half` dressing a branch-read one),
+  and all four shapes — `vector<map<int,TH1F>>`, `map<int,vector<TH1F>>`,
+  `forward_list<forward_list<TH1F>>`, `vector<list<TH1F>>` — round-trip through
+  `TTreeReaderValue` at both split levels, bin contents matching.
+- **`TTree::Fill` snapshots its rows.** The round's own probe found every written entry
+  holding the *final* state of a container refilled between fills (read-back event 0
+  answered `entries=20` where the fill-time state was 10), because `store.Slot.keep`
+  kept the live objects and the bytes were packed at seal time. A `ROWS` column's items
+  are deep-copied at the fill (`store._at_fill`) — the same copy the reading side's
+  `containers._held` makes, with the same `TH1::AddDirectory(0)` rule — which is what
+  lets ROOT's own accumulate-and-compare loops (the `cpp11Containers` checks) match.
+- **A `TTreeReaderValue` hands back the container it was declared for.** The written
+  branch records spell every sequence's leaf the `vector` way (the recorded freedom), so
+  a `TTreeReaderValue<std::list<double>>` answered `vector<double>` and ROOT's own
+  `IsSame` overloads fell through to the generic template — two ERROR lines per event on
+  stdout, a DIFF against the `.ref`. `reader._made` now asks the declared type before
+  the branch's classname (ROOT types the reader's `Get` by its template argument),
+  `_container_of` accepts a value the branch already dressed as a container, and
+  `_object_value` consults `_made` of such values too.
+- **`std::forward_list` sat outside the parser's tables.**
+  `check<std::forward_list>("forward_list")` — a template-template call whose head
+  carries `typename V=allocator<T>` — was emitted as a *comparison*
+  (`(check < ROOT.std.forward_list) > 'forward_list'`), because `pycxx.cursor`'s
+  `STD_TYPES` and `KNOWN_TEMPLATES` carried `list` and `deque` but not `forward_list`
+  (nor `unordered_multimap`/`unordered_multiset`). All three are in both now.
+
+**Measured**: `io/cpp11Containers` whole goes **3 PASS / 0 FAIL / 4 UNSUPPORTED →
+5 PASS / 1 FAIL / 1 UNSUPPORTED** of 7 — `forwardList` and `unorderedMap` **PASS**
+(their ColumnWise compares run clean: no ERROR, no differ), and `unorderedSet` walks
+past its `check<std::list>` block to a **new measured wall**:
+`execUnorderedSet.C:45: TypeError: unhashable type: 'vector<TH1F>'` — the kit's unordered
+containers need a hash for a class-valued vector's items.
+
+**Blast radius**: `roottest/root/io/*` whole at the tip (770 tests, `--jobs 3`, 25 min)
+is **522 PASS / 131 FAIL / 36 DIFF / 81 UNSUPPORTED / 0 TIMEOUT**, and at this round's
+true base `fc3c1bf9` (770 tests, `--jobs 3`, 33 min) **520 PASS / 130 FAIL / 36 DIFF /
+84 UNSUPPORTED / 0 TIMEOUT** — the set-diff moves exactly **three rows and loses no
+PASS**: the two feature PASSes and `unorderedSet`'s new wall. The wrong baseline was
+measured first: against round 202's *pre-rebase* io run the diff moved 26 rows and 14
+looked like losses — the whole `io/tree` TRef chain — which at the true base is
+**identical on both sides** (`io/tree`: 5 PASS / 13 FAIL / 2 UNSUPPORTED of 20, 0 rows
+moved; a fresh-dir chain `first` → `create-r` → `test-r` passes at the tip). Those 14
+are the rebase lineage's own: the other session's commits flipped the `N.fUniqueID`
+leaf's `fIsUnsigned` to the honest 1 for a `UInt_t`, a one-byte difference in every
+`tref_test_pid.root` — round 202's pre-rebase run predates it, this round's base does
+not. **The tree kind** whole at the tip (`roottest/root/tree/*`, 296 rows): three rows
+moved against round 202's run — two DIFF→FAIL, non-PASS either side, and one PASS lost,
+`evolution/split/missingsplit`, **which fails alone at the true base `fc3c1bf9` too** —
+the rebase lineage's, like the fourteen io/tree rows. `meta/evolution` whole at the tip: **20 / 7 / 8 / 2** of 37 — round 202's figures.
+
+**Tests**: the map-branches file grows the fill-snapshot and the declared-sequence
+reader tests (25 now), and the two nested refusal pins are rewritten as the round-trip
+tests they now are (`map<int,vector<TH1F>>` round-trips; `map<int,vector<int>>` is
+refused in the new sentence at column build); `tests/test_cint_templates.py` grows the
+defaulted-head template-template call; `cintfake`'s `std` grows the sequences a
+translated program names in a call's arguments. 2 827 pass in the touched families.
+
+**The gate's own findings, closed with it**: a map below the top of another
+container wrote but never read back — the writer refuses it now in the reader's own words,
+the gate recursing through a sequence's items (`map<int,vector<vector<int>>>` refuses at
+the Branch); a refused branch left its slot in the tree, poisoning every later read —
+`_branch_from` takes the slots back on failure; and the dead arms the coverage named went
+(`files._dressed_half`'s list-rebuild, `_reached`'s and `_nested_column`'s None arms,
+`_stl_extras`' number content). A `vector<vector<int>>` — a sequence of number sequences —
+is still claimed by the `Nested` object path and unmeasured; it is priced in the queue.
+
+**Docs**: `docs/gotchas/a-fill-snapshots-its-rows-at-the-fill-a-refilled.md` and
+`docs/instructions/a-tree-reader-value-hands-back-the-container-it-was.md`, both in nav.
+
+**Gates**: ruff clean; mypy 1174 files; maintainability green once `nested_members` was
+split (`_members_laid_out`); components 1174 modules / 14 054 imports / 0 undeclared;
+`mkdocs --strict`; the two-command coverage gate: part 1 **1 failed / 16 582 passed** — the glviewer
+`SavePicture` flake, which fails identically alone at the round's own base — and part 2
+44 passed, `coverage report` **`TOTAL 144305 0 35798 0 100%`**, every statement and branch
+covered.
+
+**Next**: `W0-271`'s hashed containers (`execUnorderedSet.C:45`) and arm (b)'s
+declared-class containers (`01/test1.cxx:125`); `W0-310` (the branch records' vector
+spelling, ten `startswith("vector<")` gates measured); then W0-309, W0-296..303, W0-261.
+## Round 204 (2026-12-03) — the hashed containers: `execUnorderedSet.C` passes whole, four root causes under one wall
+
+**Target**: `W0-271`'s (a-hashed) arm — `execUnorderedSet.C:45: TypeError: unhashable type:
+'vector<TH1F>'`, the wall round 203 measured.
+
+**What landed**:
+- **Every container hashes what its `==` compares** (`containers.py`): `_Vector`,
+  `_ObjectVector`, `_Pair`, `_Map`, `_Set`, `_MultiMap` each gained a `__hash__` over the same
+  projection their `__eq__` reads — the law a Python set needs to hold them, and the generic
+  answer to the `std::hash` specialisation a test supplies in C++ (which `cppstd`, the bottom
+  component, cannot reach). An `RVec` stays unhashable: its `==` answers NumPy's elementwise
+  array.
+- **An unordered spelling iterates without asking `<`** — `std::set<T>` promises element
+  order and C++ refuses one whose `T` has no `operator<`; `unordered_set<T>` promises nothing.
+  `_renamed`'s made classes override `_ordered`/`_flat` with the hash table's own order, but
+  only when the elements cannot order themselves (`_ordered_by_less`: a `<` any class in the
+  kind's MRO before `object` wrote) — numbers, strings and `TObject`-derived classes keep the
+  sorted iteration every existing pin records. `_Set.__repr__` routes through `_ordered` too
+  (a repr that sorts is the same crash).
+- **A branch of a set of a class's objects was its printed form** — `Collection`'s `text`
+  flag was answered "is the element kind not a dtype", so `unordered_set<TH1F>` claimed text
+  and wrote one `Char_t` leaf of `str(the_set)`, which the reader read back as that string.
+  `text` now means "the elements are strings"; the address carries the same members a vector
+  of the element does (`_pair_members`/`_complex_members`/`_object_members`/`_nested_members`),
+  `type_name` is the set's own honest class (`unordered_set<TH1F>` in the branch record and
+  the leaf), the set classes carry `value_type`/`element` as a vector's do, and `cxx.py`'s
+  `SEQUENCES` gained `unordered_multiset` — the reader's decode table had the same hole
+  round 203 found in the translator's `STD_TYPES`/`KNOWN_TEMPLATES`.
+- **The dispatcher orders templates that share a shape** (`cppstd/objects.py`):
+  `IsSame(unordered_set<T>, …)` and `IsSame(unordered_set<vector<T>>, …)` both fit a set of
+  vectors, and the first-fit shape tier picked the generic. `_ranked` now applies C++'s own
+  two steps: `_same_shape` refuses a pattern whose written-out template argument cannot be
+  deduced (`_drew` — `unordered_set<vector<T>>` will not take a set of histograms), and among
+  the survivors `_pins` (the count of templates the declared pattern writes out) prefers the
+  more specialized. A call inside a template's own body reaches this tier because its `T` is
+  opaque until the instance runs — which is exactly the `checkObjects` shape.
+
+**Harness**: `io/cpp11Containers` goes **5 PASS / 1 FAIL / 1 UNSUPPORTED → 6 PASS / 0 FAIL /
+1 UNSUPPORTED** of 7 — `execUnorderedSet.C` PASSES (exit 0, stdout byte-equal to the `.ref`,
+all five blocks — list, vector, deque, unordered_set, unordered_multiset — RowWise and
+ColumnWise, 0 differ lines). `execForwardList.C` re-run alone still exits 0. `execUnorderedMap.C`
+TIMEOUTs identically at the round's own base under this machine's load (87 users, load 35–138
+through the day; it passed at 128 s in round 203's quieter run, and `--jobs 1` alone-runs of
+both sides TIMEOUT) — load, not code. `Names` keeps its UNSUPPORTED.
+
+**Blast radius**: `roottest/root/io/*` measured whole at the tip (770 tests, `--jobs 2`, 36 m)
+is **523 PASS / 130 FAIL / 36 DIFF / 81 UNSUPPORTED / 0 TIMEOUT**, and at the round's true
+base `05084619` (same window, 36 m) **522 / 131 / 36 / 81 / 0** — the set-diff moves **exactly
+one row, `unorderedSet` FAIL → PASS, and no PASS is lost**. The ratchet's baseline is stale for
+the thirteen `io/tree` TRef rows (the other session's `fIsUnsigned` world, as round 203
+measured) and for `emulated/readAbstract` — all identical at both sides here.
+
+The tree kind measured whole both sides too (`roottest/root/tree/*`, 296 rows, `--jobs 2`, 10 m each): **identical - 136 PASS / 102 FAIL / 25 DIFF / 32 UNSUPPORTED / 1 SKIP - 0 rows moved** - the dispatcher's new ordering touched no
+translated call the kind makes.
+**Gates**: ruff; mypy (1174 files); maintainability (40667 functions); components (1174
+modules, 14055 imports, 0 undeclared); `mkdocs --strict`. The two-command coverage gate: run again at the rebased tip, part 1 **16636 passed, 4 failed** - every failure the glviewer
+family the loaded machine makes (the machine's 89 users had it at 35-138 through the day),
+disproven the round's way: the same file passes **44/44 alone** with `--cov-append`, and the
+same tests fail identically at the round's own base under the same load; part 2 44 passed, and
+**`TOTAL 144581 0 35878 0 100%`** - every statement and every branch covered, 1176 files
+skipped as complete.
+
+**Tests**: +7 unit tests — the unordered set of objects and of containers and the unordered
+multiset of containers round-tripped through their readers with the honest classname pinned
+(33 in the map-branches file); the hash law over six container kinds and the no-`<` iteration
+(47 in the containers file); the more-specialized template, both directly over `Overloaded`
+and executed through the real std inside a template's body (the cint/objects files).
+
+**Docs**: `docs/gotchas/a-branch-of-a-set-of-a-classs-objects-is-the-records.md` (the printed
+form), `docs/instructions/an-unordered-container-iterates-without-asking-its.md` (the no-`<`
+iteration), both in the nav, plus the round's `docs_record` page.
+
+**W0-271 re-priced**: the hashed containers are written and round-tripped — object-valued and
+container-valued, `unordered_set` and `unordered_multiset`, both split levels. What is left is
+arm (b)'s declared-class containers (`01/test1.cxx:125`'s `vector<ClassA>` with its base and
+nested members, then `vector<ClassA*>`, ClassB/C/D — the ten `01`/`cms-00` rows), the
+`unordered_map` of class-valued *keys* (`_Map.items()` still sorts by key — the map twin of
+the set fix, no test needs it yet), and the `vector<vector<int>>` Nested-path asymmetry.

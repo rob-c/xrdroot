@@ -660,3 +660,61 @@ def test_a_slice_of_a_vector_of_objects_takes_each_value_as_its_own_element():
     made.push_back(pair(1, 2))
     made[0:1] = [(7, 8), (9, 10)]
     assert [(one.first, one.second) for one in made] == [(7, 8), (9, 10)]
+
+
+def test_a_hashed_container_holds_containers_by_their_own_equality() -> None:
+    """``std::unordered_set<std::vector<int>>`` is a C++ type with no operator< to order
+    itself by, so the kit's unordered containers have to hold one without asking: a
+    container element hashes as the read its own ``==`` compares, and two that are equal
+    hash the same, so the set keeps each distinct element once."""
+    made = containers.std.unordered_set["std::vector<int>"]()
+    first = containers.std.vector["int"]([1, 2])
+    made.insert(first)
+    made.insert(containers.std.vector["int"]([1, 2]))
+    made.insert(containers.std.vector["int"]([3]))
+    assert len(made) == 2
+    assert made == containers.std.unordered_set["std::vector<int>"](
+        [first, containers.std.vector["int"]([3])]
+    )
+
+
+def test_every_container_hashes_what_its_equality_compares() -> None:
+    """A container may be the element a hashed container holds or the value a map keeps,
+    so each one's hash is the same read its ``==`` makes: equal containers hash equal."""
+    alike = (
+        (containers.std.vector["int"]([1, 2]), containers.std.vector["int"]([1, 2])),
+        (containers.std.list["double"]([1.5]), containers.std.list["double"]([1.5])),
+        (
+            containers.std.pair["int", "double"](1, 2.0),
+            containers.std.pair["int", "double"](1, 2.0),
+        ),
+        (
+            containers.std.map["int", "double"]({1: 2.0}),
+            containers.std.map["int", "double"]({1: 2.0}),
+        ),
+        (containers.std.set["int"]([1, 2]), containers.std.set["int"]([1, 2])),
+        (
+            containers.std.multimap["int", "double"]([(1, 2.0)]),
+            containers.std.multimap["int", "double"]([(1, 2.0)]),
+        ),
+    )
+    for one, other in alike:
+        assert one == other, one
+        assert hash(one) == hash(other), one
+
+
+def test_an_unordered_container_iterates_without_asking_its_elements_to_order() -> None:
+    """An unordered spelling promises C++ nothing about its order, so it asks no ``<`` of
+    its elements: a set of vectors - a type whose ordered spelling C++ refuses to compile -
+    iterates, in the order its hash table keeps.  Elements that do order themselves keep the
+    sorted order the set of them always had."""
+    vectors = containers.std.unordered_set["std::vector<int>"](
+        [containers.std.vector["int"]([1]), containers.std.vector["int"]([2])]
+    )
+    assert sorted(list(one) for one in vectors) == [[1], [2]]
+    assert list(containers.std.unordered_set["std::vector<int>"]()) == []
+    tallied = containers.std.unordered_multiset["std::vector<int>"](
+        [containers.std.vector["int"]([1]), containers.std.vector["int"]([2])]
+    )
+    assert sorted(list(one) for one in tallied) == [[1], [2]]
+    assert list(containers.std.unordered_set["int"]([4, 2, 7])) == [2, 4, 7]

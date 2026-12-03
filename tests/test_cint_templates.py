@@ -59,6 +59,34 @@ def test_a_template_parameter_stands_for_the_class_template_the_call_gives(
     assert "std.vector['double']" in first and "std.list['double']" in second
 
 
+def test_a_defaulted_template_template_head_still_takes_the_sequences_a_call_names(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The head ROOT's own ``check`` templates use - ``template <template <typename T,
+    typename V = allocator<T>> class Cont>`` - is no reason for the call to stop being a
+    call: ``check<std::forward_list>("forward_list")`` instantiates the template and is
+    not read as a comparison of the wrapped template with a ``<``. A sequence the
+    standard spells with a leading word - ``forward_list`` - has to sit in the tables
+    the parser guesses a type from, as ``list`` and ``deque`` already did, or the call's
+    template argument fails to parse as a type and the whole call falls apart.
+    """
+    source = """
+    #include <forward_list>
+    #include <deque>
+    template <template <typename T, typename V=allocator<T>> class Cont>
+    void fill(const char* name) {
+       Cont<double> c {1., 2.};
+       printf("%s %d\\n", name, (int)c.size());
+    }
+    void t() { fill<std::forward_list>("fwd"); fill<std::deque>("deq"); }
+    """
+    translated = translate(source, "t.C")
+    assert "def fill__std_forward_list" in translated
+    assert "fill__std_forward_list('fwd')" in translated
+    assert "fill < " not in translated and "(fill <" not in translated
+    assert output(capsys, source) == "fwd 2\ndeq 2\n"
+
+
 def test_a_template_parameter_written_as_an_expression_is_the_template_it_stands_for() -> None:
     """``C<int> make() { return C<int>(); }`` with ``C`` a template parameter: the return type and
     the expression both name the template the call gave, so the instance answers ``Box<int>``."""
@@ -200,9 +228,9 @@ def test_among_template_overloads_the_arguments_deduce_which_one_a_call_names(
     }
     """
     python = translate(source, "t.C")
-    assert "def say__int(c):\n    printf('vector" in python
-    assert "def say__std_map_int_int(c):\n    printf('nested" in python
-    assert "say__int(v)" in python and "say__std_map_int_int(m)" in python
+    assert "def say_std_vector__Nested_int(c):\n    printf('vector" in python
+    assert "def say_Nested__std_map_int_int(c):\n    printf('nested" in python
+    assert "say_std_vector__Nested_int(v)" in python and "say_Nested__std_map_int_int(m)" in python
     assert output(capsys, source) == "vector 3\nnested 1\n"
 
 
@@ -219,7 +247,7 @@ def test_a_vector_names_the_more_specialized_of_two_overloads_that_deduce(
     template <class Nested> void tell(Nested &c) { printf("generic %d\\n", (int)c.size()); }
     void t() { std::vector<int> v {1}; tell(v); }
     """
-    assert "tell__int(v)" in translate(source, "t.C")
+    assert "tell_std_vector__Nested_int(v)" in translate(source, "t.C")
     assert output(capsys, source) == "special 1\n"
 
 
@@ -238,3 +266,307 @@ def test_a_call_no_template_overload_deduces_keeps_the_run_s_choice() -> None:
     """
     python = translate(source, "t.C")
     assert "only(s)" in python and "only__" not in python.split("def t")[1]
+
+
+def test_a_spare_trailing_template_parameter_still_deduces_the_container_overload(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A real ``std::vector<T>`` is a ``std::vector<T, std::allocator<T>>``, and ROOT's
+    own ``roottest/root/io/cpp11Containers/commonUtils.h`` writes its container overloads
+    with that second parameter spelled as a template parameter of their own. A deduction
+    that insists every parameter be deduced by the argument refuses the call - this kit's
+    containers being built with one argument - so a spare trailing parameter that no
+    argument mentions is settled rather than refused, and partial ordering still takes
+    the container overload over the generic one."""
+    source = """
+    #include <vector>
+    template <class T> bool same(const T &a, const T &b) { return false; }
+    template <class T, class ALLOCATOR>
+    bool same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return a.size() == b.size();
+    }
+    void t() {
+        std::vector<int> v {1, 2};
+        std::vector<int> w {1, 2, 3};
+        printf("%d %d\\n", (int)same(v, v), (int)same(v, w));
+    }
+    """
+    assert output(capsys, source) == "1 0\n"
+
+
+def test_a_full_specialisations_arguments_are_deduced_from_its_own_parameters(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``template <> same<>(const double&, ...)`` writes none of its arguments: they are
+    carried in its own parameters, as C++ deduces them, and each is keyed by those - so
+    the instance the primary makes for a double finds the double one, not the primary's
+    own body, and no two of them overwrite each other on one empty argument list."""
+    source = """
+    template <class T> const char *same(const T &a, const T &b) { return "any"; }
+    template <> const char *same<>(const int &a, const int &b) { return "int"; }
+    template <> const char *same<>(const double &a, const double &b) { return "double"; }
+    void t() { printf("%s %s\\n", same(1, 1), same(2.0, 2.0)); }
+    """
+    assert output(capsys, source) == "int double\n"
+
+
+def test_two_templates_of_one_name_keep_their_specialisations_apart(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``same<double>(const unordered_set<double>&, ...)`` specialises the unordered_set
+    overload and not the primary a plain ``same<double>`` of doubles would, so a key of
+    the arguments alone cannot tell them apart: the template's own parameter patterns are
+    in its instances' keys, as C++'s mangling has them, and each call finds its own
+    specialisation's body."""
+    source = """
+    #include <vector>
+    template <class T> const char *same(const T &a, const T &b) { return "any"; }
+    template <class T>
+    const char *same(const std::vector<T> &a, const std::vector<T> &b) { return "vector"; }
+    template <> const char *same<double>(const double &a, const double &b) { return "double"; }
+    void t() {
+        printf("%s %s %s\\n", same(1, 1), same(2.0, 2.0),
+               same(std::vector<int>{1}, std::vector<int>{1}));
+    }
+    """
+    assert output(capsys, source) == "any double vector\n"
+
+
+def test_a_call_the_specialisation_of_another_overload_would_convert_is_the_templates(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """C++ prefers an ordinary function to a template only where it takes the arguments
+    as they stand: ``name(1)`` of a ``name(double)`` specialisation beside ``name(T)``
+    converts the int, the template deduces it exactly, and the template is the call's."""
+    source = """
+    template <typename T> const char *name(T x) { return "any"; }
+    template <> const char *name<double>(double x) { return "double"; }
+    void t() { printf("%s %s\\n", name(1), name(2.0)); }
+    """
+    assert output(capsys, source) == "any double\n"
+
+
+def test_a_spare_parameter_written_out_is_still_a_slot_the_argument_carries(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A spare trailing parameter written as a type - ``std::allocator<T>``, not a bare
+    ``ALLOCATOR`` - is a slot the argument must carry, and this kit's one-argument
+    containers do not: the overload is refused as C++ refuses a deduction it cannot
+    finish, and the call is the generic's."""
+    source = """
+    #include <vector>
+    template <class T> bool same(const T &a, const T &b) { return a.size() == b.size(); }
+    template <class T>
+    bool same(const std::vector<T, std::allocator<T>> &a,
+              const std::vector<T, std::allocator<T>> &b) { return false; }
+    void t() { std::vector<int> v {1, 2}; printf("%d\\n", (int)same(v, v)); }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_spare_parameter_the_body_names_is_not_spare(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A trailing parameter the function's own body reads - ``sizeof(ALLOCATOR)`` - is not
+    one to settle quietly: no value this kit can work out is one the body could rightly
+    use, so the overload stays refused and the call is the generic's."""
+    source = """
+    #include <vector>
+    template <class T> bool same(const T &a, const T &b) { return a.size() == b.size(); }
+    template <class T, class ALLOCATOR>
+    bool same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return sizeof(ALLOCATOR) > 0 && a.size() == b.size();
+    }
+    void t() { std::vector<int> v {1, 2}; printf("%d\\n", (int)same(v, v)); }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_specialisation_no_template_of_its_name_takes_is_keyed_by_what_it_wrote(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A specialisation whose parameters deduce against no template of its name - an arity
+    no template has - is keyed by the arguments it wrote, which no instance answers to:
+    the call is the primary's, as C++ would refuse the program that needed the
+    specialisation's body."""
+    source = """
+    template <class A, class B> const char *h(A a, B b) { return "two"; }
+    template <> const char *h<>(int a) { return "one"; }
+    void t() { printf("%s\\n", h(1, 2)); }
+    """
+    assert output(capsys, source) == "two\n"
+
+
+def test_a_specialisation_is_deduced_past_the_ordinary_functions_of_its_name(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The templates of the name are asked in their order, and the ordinary functions
+    filed before them - an ``f(int)`` beside ``template <class T> f(T)`` - are stepped
+    over, not asked: the specialisation is of the template its parameters deduce
+    against."""
+    source = """
+    void f(int x) { printf("ordinary %d\\n", x); }
+    template <class T> void f(T x) { printf("template %d\\n", (int)x); }
+    template <> void f<>(double x) { printf("double %d\\n", (int)x); }
+    void t() { f(2); f(3.0); }
+    """
+    assert output(capsys, source) == "ordinary 2\ndouble 3\n"
+
+
+def test_a_spare_trailing_parameter_saves_only_the_container_it_shapes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The spare-allocator rule does not reach a container the pattern does not name: a
+    map argument against a ``vector<T,ALLOCATOR>`` pattern is a shape mismatch whatever
+    the spare, and a count parameter of an array pattern is a name and no allocator."""
+    source = """
+    #include <vector>
+    #include <map>
+    #include <array>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) { return 2; }
+    template <class T, int N>
+    int same(const std::array<T, N> &a, const std::array<T, N> &b) { return 3; }
+    void t() {
+        std::map<int, double> m;
+        printf("%d %d\\n", same(m, m), same(std::vector<int>{1}, std::vector<int>{1}));
+    }
+    """
+    assert output(capsys, source) == "1 2\n"
+
+
+def test_a_spare_parameter_a_declaration_of_the_body_names_is_not_spare(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A trailing parameter the body names - even only in a declaration's type, not in a
+    ``sizeof`` - is one the body could read, and no value this kit can work out is one it
+    could rightly use: the overload stays refused and the call is the generic's."""
+    source = """
+    #include <cstddef>
+    #include <vector>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        ALLOCATOR *p = nullptr;
+        return p == nullptr ? 2 : 3;
+    }
+    void t() { printf("%d\\n", same(std::vector<int>{1}, std::vector<int>{1})); }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_call_whose_fitting_templates_deduces_none_of_keeps_the_run_s_choice() -> None:
+    """A template the arguments reach - one untypeable and one that leaves a parameter
+    unbound, with no default for it - is a fitting template no deduction finishes, so no
+    instance is made and the call keeps the dispatcher the run chooses with."""
+    source = """
+    #include <vector>
+    template <class A, class B> const char *g(A a, B b) { return "template"; }
+    void t() {
+        std::vector<int> v {1};
+        auto it = v.begin();
+        printf("%s\\n", g(*it, 1));
+    }
+    """
+    python = translate(source, "t.C")
+    assert "g(deref(it), 1)" in python
+    assert "g__" not in python.split("def t")[1]
+
+
+def test_a_specialisations_body_reaches_its_own_call_through_the_template_it_specialises(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A call the translator can type makes the instance of the template it deduces
+    against, and that instance carries the specialisation's body where one is keyed for
+    its arguments - so the unordered_set compare answers the set's own, not the
+    primary's."""
+    source = """
+    #include <vector>
+    #include <unordered_set>
+    template <class T> const char *same(const T &a, const T &b) { return "any"; }
+    template <class T>
+    const char *same(const std::unordered_set<T> &a, const std::unordered_set<T> &b) {
+        return "set";
+    }
+    template <>
+    const char *same<double>(const std::unordered_set<double> &a,
+                             const std::unordered_set<double> &b) { return "set-double"; }
+    void t() {
+        std::unordered_set<double> s {1.0};
+        printf("%s %s\\n", same(1, 1), same(s, s));
+    }
+    """
+    python = translate(source, "t.C")
+    assert "same_std_unordered_set__T_std_unordered_set_T_double(s, s)" in python
+    run_source(source, "t.C")
+    assert capsys.readouterr().out == "any set-double\n"
+
+
+def test_a_pointer_argument_of_no_kind_and_a_template_none_deduces_keep_the_dispatch() -> None:
+    """An ``int *`` is no object the fit rules can rank and no number either - its kind is
+    none - so it passes for any parameter, and a container template it fits by that
+    nothing-rule is still one no deduction finishes: no instance is made, and the call
+    keeps the dispatcher the run chooses with."""
+    source = """
+    #include <vector>
+    template <class Nested> void only(std::vector<Nested> &c) { printf("vector\\n"); }
+    template <class Nested> void only(std::map<Nested, int> &c) { printf("map\\n"); }
+    void t() { int n = 1; only(&n); }
+    """
+    python = translate(source, "t.C")
+    assert "only(n)" in python
+    assert "only__" not in python.split("def t")[1]
+
+
+def test_a_spare_slot_settled_once_refuses_a_conflicting_second_argument(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The spare allocator settles and the slot's own parameter deduces; a second argument
+    that deduces it differently is the contradiction C++ refuses the call for, and the
+    call is the generic's."""
+    source = """
+    #include <vector>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return 2;
+    }
+    void t() {
+        printf("%d\\n", same(std::vector<int>{1}, std::vector<double>{1.0}));
+    }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_spare_parameter_the_body_reads_as_a_value_is_not_spare(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A trailing parameter the body reads as a value of its own - a static member of it,
+    named as an expression - is one the body could read, and the overload stays refused."""
+    source = """
+    #include <vector>
+    template <class T> int same(const T &a, const T &b) { return 1; }
+    template <class T, class ALLOCATOR>
+    int same(const std::vector<T, ALLOCATOR> &a, const std::vector<T, ALLOCATOR> &b) {
+        return ALLOCATOR::value != 0 && a.size() == b.size();
+    }
+    void t() { printf("%d\\n", same(std::vector<int>{1}, std::vector<int>{1})); }
+    """
+    assert output(capsys, source) == "1\n"
+
+
+def test_a_function_specialisation_for_arguments_it_cannot_work_out_is_refused() -> None:
+    """``f<sizeof(int)>`` names an instance by a value this translator does not compute, so it
+    cannot say which instance the specialisation replaces: refused, as a class specialisation
+    for such arguments is, rather than taken for the template itself."""
+    source = """
+    template <int N> int f() { return N; }
+    template <> int f<sizeof(int)>() { return 0; }
+    void t() { printf("%d\\n", f<2>()); }
+    """
+    from xrdroot.pycint import Refusal
+
+    with pytest.raises(Refusal, match="a specialisation of f for arguments this translator "
+                                      "cannot work out"):
+        translate(source, "t.C")

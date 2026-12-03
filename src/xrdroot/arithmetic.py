@@ -9,8 +9,9 @@ own. Every function here does what the ROOT method it is named after does, in
 the same order, so the numbers that come out are ROOT's.
 
 A profile's bins are means rather than counts, and ROOT's arithmetic on them
-is a different arithmetic; only merging - adding up what went into each bin,
-as ``hadd`` does - is offered for profiles, and the rest refuses them.
+is a different arithmetic; only merging and adding - adding up what went into
+each bin, as ``hadd`` does, which ``Profile.merge`` and ``Profile.add`` do - are
+offered for profiles, and the rest refuses them.
 """
 
 from __future__ import annotations

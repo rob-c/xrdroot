@@ -107,7 +107,7 @@ def test_fitting_a_user_function_by_name_and_by_object():
     r2 = h.Fit(mine, "QS")
     expect(
         (r2.Chi2(), pytest.approx(r.Chi2(), rel=1e-6)),
-        (fits._model("gaus"), "gaus"),
+        (fits._model("gaus") is wrapping.unwrap(ROOT.gROOT.GetFunction("gaus")), True),
         (fits._model("nothing_named_so"), "nothing_named_so"),
     )
 
@@ -262,3 +262,15 @@ def test_the_trees_are_connected_whichever_is_imported_first(monkeypatch):
     monkeypatch.setattr(treelinks.importlib.util, "find_spec", lambda name: None)
     monkeypatch.delitem(treelinks.sys.modules, treelinks.BASE)
     assert not treelinks.connect()
+
+
+def test_a_standard_shape_named_in_a_fit_is_groots_one_function_and_keeps_its_errors():
+    """``TH1::Fit("gaus")`` fits ``gROOT->GetFunction("gaus")``, and the fit writes its result
+    there: a second fit of the name starts from the first one's errors as its steps, which
+    is why ROOT's second fit of the same histogram takes another path to the same minimum."""
+    h, first = fitted()
+    shared = ROOT.gROOT.GetFunction("gaus")
+    assert fits._model("gaus") is fits._model("gaus") is wrapping.unwrap(shared)
+    assert [shared.GetParError(i) for i in range(3)] == [first.ParError(i) for i in range(3)]
+    second = h.Fit("gaus", "QS")
+    assert second.Parameter(1) == pytest.approx(first.Parameter(1), rel=1e-4)

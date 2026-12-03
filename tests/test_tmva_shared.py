@@ -47,7 +47,7 @@ def test_the_root_session_changes_into_a_directory_of_an_open_file_by_its_path(s
     made.Close()
 
 
-def test_a_tree_with_no_name_is_not_written_when_its_file_closes(session):
+def test_a_tree_with_no_name_is_not_written_with_its_file(session):
     made = ROOT.TFile("t.root", "RECREATE")
     nameless = ROOT.TTree()
     value = np.zeros(1)
@@ -56,6 +56,7 @@ def test_a_tree_with_no_name_is_not_written_when_its_file_closes(session):
     named = ROOT.TTree("kept", "kept")
     named.Branch("x", value, "x/D")
     named.Fill()
+    made.Write()
     made.Close()
     with xrdroot.open_root("t.root") as read:
         assert [key.name for key in read.all_keys()] == ["kept"]

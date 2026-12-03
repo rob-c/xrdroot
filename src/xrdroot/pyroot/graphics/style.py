@@ -139,6 +139,20 @@ class TStyle:
         shades = self.palette()
         return shades[int(i) % len(shades)]
 
+    def SetLineStyleString(self, i: int, text: Any) -> None:
+        """``SetLineStyleString``: line style ``i`` (1 to 29) drawn as the dash and gap
+        lengths ``text`` lists - for every pad, as ROOT's table of them is one."""
+        from ...canvas.styles import LINE_STYLES
+
+        lengths = tuple(float(part) for part in str(text).split())
+        if 1 <= int(i) <= 29 and lengths:
+            LINE_STYLES[int(i)] = lengths
+
+    def GetLineStyleString(self, i: int = 1) -> str:
+        from ...canvas.styles import LINE_STYLES
+
+        return " ".join(f"{length:g}" for length in LINE_STYLES.get(int(i), ()))
+
     def cd(self) -> None:
         """Make this the current style, ``gStyle``."""
         _CURRENT[0] = self

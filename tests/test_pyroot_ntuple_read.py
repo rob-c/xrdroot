@@ -9,7 +9,6 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
-from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.ntuple.printing import json_text
 from xrdroot.pyroot.ntuple.reading import _held_as
 
@@ -127,8 +126,27 @@ def test_a_reader_prints_its_fields_in_roots_box_and_an_entry_in_json(capsys) ->
                         '  "x": 0.25', "}"]  # fmt: skip
     assert json_text({"x": 1e-07, "ok": False, "s": "c\\d"}) == (
         '{\n  "x": 1e-07,\n  "ok": false,\n  "s": "c\\\\d"\n}\n')  # fmt: skip
-    with pytest.raises(UnsupportedFeatureError, match="storage details"):
-        reader.PrintInfo(ROOT.ENTupleInfo.kStorageDetails)
+    stream = ROOT.std.ostringstream()
+    reader.PrintInfo(ROOT.ENTupleInfo.kSummary, stream)
+    assert stream.str().splitlines()[1] == out[1]
+
+
+def test_an_entry_in_json_has_roots_layout_for_records_in_and_out_of_collections() -> None:
+    """A record outside a collection takes a line per member, its brace under its name's
+    indent even when empty; inside one it is written on one line, as ROOT's single-line
+    printing of a collection's items does - and an entry of no fields is ``{}``."""
+    text = json_text({"r": {"a": 1, "in": {}}, "v": [{"b": 2.5, "c": [1]}]})
+    assert text == ('{\n  "r": {\n    "a": 1,\n    "in": {    }\n  },\n'
+                    '  "v": [{"b": 2.5, "c": [1]}]\n}\n')  # fmt: skip
+    assert json_text({}) == "{}\n"
+
+
+def test_an_entry_in_json_takes_the_streams_format_for_its_numbers() -> None:
+    """ROOT writes each number through the stream it shows the entry on, so a stream left
+    fixed at two places writes a double as ``-0.15``."""
+    stream = ROOT.std.ostringstream()
+    stream << ROOT.std.fixed << ROOT.std.setprecision(2)
+    assert json_text({"x": -0.1535}, stream) == '{\n  "x": -0.15\n}\n'
 
 
 def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:
@@ -153,6 +171,23 @@ def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:
         with reader:
             pass
     assert entry["n"] == 2  # an entry's values outlive the reader that filled them
+
+
+def test_a_reader_given_up_is_still_a_reader_of_its_class_name() -> None:
+    """The end of a ``with`` block makes the reader an object of a subclass that refuses
+    every public name - made once for the class - so an open reader pays nothing for the
+    refusal; the object is still a reader, under the reader's own name."""
+    _write()
+    readers = [ROOT.RNTupleReader.Open("events", "r.root") for _ in range(2)]
+    for reader in readers:
+        with reader:
+            pass
+    first, second = readers
+    assert type(first) is type(second) and type(first) is not ROOT.RNTupleReader
+    assert isinstance(first, ROOT.RNTupleReader) and type(first).__name__ == "RNTupleReader"
+    assert first._closed
+    with pytest.raises(RuntimeError, match="cannot access RNTupleReader after the `with`"):
+        first.GetNEntries()
 
 
 def test_an_entry_takes_and_gives_its_values_by_field_name() -> None:

@@ -64,10 +64,16 @@ class _Flags:
         self.hesse_failed = bool(getattr(found, "hesse_failed", False))
         self.has_covariance = bool(getattr(found, "has_covariance", False))
         #: A covariance is accurate when it is positive definite and Minuit did not have to
-        #: make it so, which is Minuit2's own meaning for the flag.
-        self.has_accurate_covar = bool(getattr(
-            found, "has_accurate_covar",
-            self.has_posdef_covar and not self.has_made_posdef_covar))
+        #: make it so, which is Minuit2's own meaning for the flag; a minimum the port found
+        #: says so itself, from how far its last metric moved.
+        given = getattr(found, "has_accurate_covar", None)
+        self.has_accurate_covar = bool(
+            self.has_posdef_covar and not self.has_made_posdef_covar if given is None else given)
+        #: Minuit2's ``HasValidCovariance()``, and whether the Hessian failed to invert - what
+        #: ``Minuit2Minimizer::Hesse`` reads its failure code from. iminuit has neither.
+        self.has_valid_covariance = bool(getattr(found, "has_valid_covariance",
+                                                 self.has_covariance))  # fmt: skip
+        self.invert_failed = bool(getattr(found, "invert_failed", False))
         #: ``nfcn`` is iminuit's name for the call count, which the minimum keeps as ncalls.
         self.nfcn = int(getattr(found, "nfcn", getattr(found, "ncalls", 0)))
         self.is_above_max_edm = bool(getattr(found, "is_above_max_edm", False))
@@ -123,7 +129,12 @@ class Minuit:
 
     @errordef.setter
     def errordef(self, value: float) -> None:
+        """A new error definition, which the minimum found already is told of, as iminuit
+        tells it: Minuit2 rescales that minimum's errors, and MINOS starts from them."""
         self._errordef = float(value)
+        minimum = getattr(self._found, "_src", None)
+        if minimum is not None:
+            minimum.SetErrorDef(self._errordef)
 
     @property
     def tol(self) -> float:
@@ -276,6 +287,11 @@ class Minuit:
         """``minos()``: MINOS's interval for every free parameter, for those it finds one."""
         if self._found is None:
             self.migrad()
+        if not self._fmin.is_valid:
+            # ``MnMinos`` walks from a minimum it can trust, and iminuit refuses to start one
+            # from any other - which is what ``RooMinimizer`` reads as MINOS giving nothing.
+            raise RuntimeError("MINOS needs a valid minimum, and this one is not: run MIGRAD "
+                               "to convergence first.")  # fmt: skip
         looking = [str(each) for each in names] or [
             name for name, fixed in zip(self._names, self._fixed, strict=True) if not fixed]
         made = core.MnMinos(self._fcn, self._found, core.MnStrategy(self._strategy),
@@ -295,7 +311,9 @@ class Minuit:
         """``mncontour(x, y, npoints)``: the contour round the minimum in two parameters."""
         if self._found is None:
             self.migrad()
-        made = core.MnContours(self._fcn, self._found.state, core.MnStrategy(self._strategy),
+        # The minimum itself, not its state: Minuit2's contour walks from the minimum's
+        # MINOS ends, which a bare state has none of.
+        made = core.MnContours(self._fcn, self._found, core.MnStrategy(self._strategy),
                                self._tol)  # fmt: skip
         _first, _second, points = made(int(x), int(y), int(npoints))
         return list(points)
@@ -309,7 +327,7 @@ class Minuit:
         if held is not None:
             self._values = [float(held.Value(name)) for name in self._names]
             self._errors = [float(held.Params()[at].error) for at in range(len(self._names))]
-        self._covariance = _covariance_of(state)
+        self._covariance = _scattered(_covariance_of(state), held, len(self._names))
         self._ncalls = int(getattr(found, "ncalls", self._ncalls))
 
 
@@ -319,7 +337,7 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
     Two shapes are met: :mod:`pyminuit2`'s ``Covariance()``, whose size is ``Nrow()``, and
     this package's own state, whose ``covariance`` answers ``nrow`` and ``cov[i, j]``.
     """
-    if state is None:
+    if not _has_covariance(state):
         return None
     held = state.Covariance() if hasattr(state, "Covariance") else getattr(
         state, "covariance", None)  # fmt: skip
@@ -329,6 +347,42 @@ def _covariance_of(state: Any) -> list[list[float]] | None:
     if not size:
         return None
     return [[float(held(row, column)) for column in range(size)] for row in range(size)]
+
+
+def _has_covariance(state: Any) -> bool:
+    """Whether there is a state, and it holds a valid covariance - iminuit has none where
+    Minuit2's state has none."""
+    return state is not None and bool(getattr(state, "HasCovariance", lambda: True)())
+
+
+def _scattered(covariance: list[list[float]] | None, held: Any,
+               npar: int) -> list[list[float]] | None:  # fmt: skip
+    """The free parameters' covariance spread over every parameter, as iminuit reports it.
+
+    Minuit2's ``MnUserCovariance`` holds only the parameters that float; iminuit's
+    ``covariance`` is one row and column per parameter, with zeros where one is fixed, and
+    RooFit picks its floating block out of that by the parameters' own indices.
+    """
+    if covariance is None or held is None or len(covariance) == npar:
+        return covariance
+    free = [at for at, each in enumerate(held.Params()) if _floats(each)]
+    made = [[0.0] * npar for _ in range(npar)]
+    for row, outer in enumerate(free):
+        made[outer] = _spread_row(covariance[row], free, npar)
+    return made
+
+
+def _spread_row(row: list[float], free: list[int], npar: int) -> list[float]:
+    """One free parameter's covariance row, at the free parameters' own places."""
+    made = [0.0] * npar
+    for column, inner in enumerate(free):
+        made[inner] = row[column]
+    return made
+
+
+def _floats(parameter: Any) -> bool:
+    """Whether Minuit moves the parameter: neither fixed nor a constant."""
+    return not (parameter.IsFixed() or parameter.IsConst())
 
 
 def migrad(fcn: Any, values: Any, **given: Any) -> Any:

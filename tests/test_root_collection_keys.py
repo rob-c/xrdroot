@@ -25,7 +25,6 @@ import pathlib
 import pytest
 
 import xrdroot.pyroot as ROOT
-from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.file import open_root
 from xrdroot.interp import Refused, whole_object
 
@@ -198,16 +197,26 @@ def test_a_string_item_is_read_one_at_a_time_and_a_count_past_the_bytes_is_refus
     assert _whole_run(one, 1, string, lambda buf: buf.take(buf.u8()).decode()) == ["ab"]
 
 
-def test_a_map_with_a_class_on_one_side_is_refused_by_name(tmp_path):
-    """A map's item is a key and then a value, each its own class's record, and this writer
-    builds neither: it names the collection rather than writing half of a pair."""
+def test_a_map_with_a_class_on_one_side_reads_back_as_the_class_it_holds(tmp_path):
+    """A map's item is a key and then its value, and a value that is a class is the record its
+    own class streams - so ``map<int,TNamed>`` is written and read back, each value the very
+    ``TNamed`` a key of its own would answer. This was refused by name before the record a
+    class-typed item holds could be written inside a container's key."""
     held = ROOT.std.map("int", "TNamed")()
     held[1] = ROOT.TNamed("one", "a name")
-    handle = ROOT.TFile(str(tmp_path / "byclass.root"), "RECREATE")
+    path = tmp_path / "byclass.root"
+    handle = ROOT.TFile(str(path), "RECREATE")
 
-    with pytest.raises(UnsupportedFeatureError, match="whose items are a key and a value"):
-        handle.WriteObject(held, "byclass")
+    assert handle.WriteObject(held, "byclass") == 1
     handle.Close()
+
+    with ROOT.TFile(str(path), "READ") as back:
+        (item,) = list(back.Get("byclass"))
+        assert (item.first, item.second.GetName(), item.second.GetTitle()) == (
+            1,
+            "one",
+            "a name",
+        )
 
 
 def test_a_vector_of_strings_is_a_count_and_then_each_length_and_its_characters(tmp_path):
@@ -238,17 +247,83 @@ def histogram_keys():
         yield root
 
 
-def test_a_map_of_histograms_reads_each_item_as_its_own_record(histogram_keys):
+def test_a_map_of_histograms_reads_each_item_as_the_histogram_it_holds(histogram_keys):
     """A container key whose items are a class ROOT streams itself - the shape
-    ``roottest/root/io/cpp11Containers`` writes, and the one ``W0-295``'s writer half is
-    for - is a count and then each item's key and the record its class streams, so the
-    reader already answers the histograms' member rows for every item."""
+    ``roottest/root/io/cpp11Containers`` writes - is a count and then each item's key and the
+    record its class streams, so the reader dresses each item by the same table a key of its
+    own is dressed by: the histogram comes back as the histogram, not as its member rows."""
     held = histogram_keys["m"]
     assert len(held) == 2
     one, two = held[1], held[2]
-    assert one["TH1"]["TNamed"]["fName"] == "h1"
-    assert one["TH1"]["TNamed"]["fTitle"] == "one"
-    assert two["TH1"]["TNamed"]["fName"] == "h2"
+    assert (one.name, one.title, tuple(one.values())) == (
+        "h1",
+        "one",
+        (3.0, 0.0),
+    )
+    assert (two.name, two.title) == ("h2", "two")
+
+
+def test_a_map_of_histograms_answers_pyroot_objects_through_get(histogram_keys):
+    """``TFile::Get`` of a container of histograms answers the pyroot objects a program reads -
+    the same ``TH1F`` its own key would answer, with its name, its bins and its contents -
+    which is what ``IsSame`` in the roottest that writes one compares against."""
+    from xrdroot.pyroot.core.files import TFile
+
+    with TFile(str(DATA / TH1F_FILE), "READ") as back:
+        found = back.Get("m")
+        item = next(iter(found))
+        assert type(item.second).__name__ == "TH1F"
+        assert (item.second.GetName(), item.second.GetNbinsX(), item.second.GetBinContent(1)) == (
+            "h1",
+            2,
+            3.0,
+        )
+
+
+def test_a_map_of_vectors_of_histograms_reads_each_nested_container(histogram_keys):
+    """A map whose value is a container of its own - ``map<int,vector<TH1F>>``, the shape the
+    roottest writes beside the plain map - reads each value as the container key it is: a
+    count and then each histogram's record. This was the reader's one refusal before an item
+    a container holds could be read as a container."""
+    held = histogram_keys["mv"]
+    ((key, values),) = list(held)
+    assert key == 7
+    assert [one.name for one in values] == ["h1", "h2"]
+
+
+def test_each_container_of_histograms_round_trips_through_pyroot(tmp_path):
+    """Every container shape the roottest writes - a map, a set, a map of vectors, a vector of
+    maps - is written as a key and read back as the same objects, each a pyroot ``TH1F`` with
+    its own name and the contents it was filled with."""
+    # a histogram in a container holds no directory, as the roottest has it
+    ROOT.TH1.AddDirectory(0)
+    path = tmp_path / "round.root"
+    handle = ROOT.TFile(str(path), "RECREATE")
+    histo_map = ROOT.std.map("int", "TH1F")()
+    histo_map[1] = ROOT.TH1F("h1", "one", 2, 0.0, 1.0)
+    histo_map[1].Fill(0.25, 3.0)
+    handle.WriteObject(histo_map, "m")
+    histo_set = ROOT.std.set("TH1F")()
+    histo_set.insert(ROOT.TH1F("h3", "three", 2, 0.0, 1.0))
+    handle.WriteObject(histo_set, "s")
+    vector_map = ROOT.std.map("int", "vector<TH1F>")()
+    run = ROOT.std.vector("TH1F")()
+    run.push_back(ROOT.TH1F("h4", "four", 2, 0.0, 1.0))
+    vector_map[2] = run
+    handle.WriteObject(vector_map, "mv")
+    map_vector = ROOT.std.vector("map<int,TH1F>")()
+    map_vector.push_back(histo_map)
+    handle.WriteObject(map_vector, "vm")
+    handle.Close()
+
+    with ROOT.TFile(str(path), "READ") as back:
+        (item,) = list(back.Get("m"))
+        assert (item.second.GetName(), item.second.GetBinContent(1)) == ("h1", 3.0)
+        assert [one.GetName() for one in back.Get("s")] == ["h3"]
+        ((key, values),) = [(k, list(v)) for k, v in back.Get("mv")]
+        assert (key, [one.GetName() for one in values]) == (2, ["h4"])
+        ((inner,),) = [list(one) for one in back.Get("vm")]
+        assert (inner.first, inner.second.GetName()) == (1, "h1")
 
 
 def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
@@ -276,3 +351,15 @@ def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
     assert len(written) == len(theirs) == 577
     differing = [place for place in range(577) if theirs[place] != written[place]]
     assert differing == [24, 27, 62, 93, 206, 319, 535, 537]
+
+
+def test_a_container_of_numbers_or_complexes_answers_get_unchanged():
+    """``TFile::Get`` of a container whose items are numbers, strings or complexes answers
+    the very container the reader made - no item of theirs needs an object - so the walk
+    that dresses a container of histograms' items into theirs leaves these alone."""
+    from xrdroot.pyroot.core.files import TFile
+
+    with TFile(str(DATA / FILE), "READ") as back:
+        assert list(back.Get("vi")) == [7]
+    with TFile(str(DATA / COMPLEX_FILE), "READ") as back:
+        assert [(one.real(), one.imag()) for one in back.Get("cd")] == [(1, 2), (3, 4)]

@@ -79,6 +79,18 @@ def test_a_translation_is_kept_and_found_again_until_the_macro_or_its_header_cha
     assert len(list(private_cache.glob("*.json"))) == 1
 
 
+def test_a_macro_named_relatively_is_translated_afresh_in_another_directory_for_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for place in ("one", "two"):
+        (tmp_path / place).mkdir()
+        write(tmp_path / place, "where.C", 'void where() { printf("%s\\n", __FILE__); }')
+        monkeypatch.chdir(tmp_path / place)
+        run("where.C", root=fake())
+    printed = capsys.readouterr().out.split()
+    assert printed == [str(tmp_path / "one" / "where.C"), str(tmp_path / "two" / "where.C")]
+
+
 def test_a_cache_that_cannot_be_written_or_read_is_simply_not_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

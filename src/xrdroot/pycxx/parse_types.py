@@ -45,6 +45,9 @@ from pycxx.parse_types import (
     TypeParser as TypeParser,
 )
 from pycxx.parse_types import (
+    _qualified_id as _qualified_id,
+)
+from pycxx.parse_types import (
     _typedef as _typedef,
 )
 from pycxx.parse_types import (

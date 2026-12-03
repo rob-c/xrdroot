@@ -18,6 +18,7 @@ from __future__ import annotations
 import atexit
 
 from . import hook
+from . import padfile as padfile  # teaches the writer what a pad is written as
 from .canvas import TCanvas
 from .colors import PALETTE_NUMBERS, TColor
 from .compare import compare_images

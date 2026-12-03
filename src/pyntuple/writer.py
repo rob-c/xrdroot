@@ -21,6 +21,9 @@ from pyrntuple.writer import (
     BITSETS as BITSETS,
 )
 from pyrntuple.writer import (
+    CARDINALITY as CARDINALITY,
+)
+from pyrntuple.writer import (
     CLUSTER_BYTES as CLUSTER_BYTES,
 )
 from pyrntuple.writer import (
@@ -174,6 +177,9 @@ from pyrntuple.writer import (
     _descend as _descend,
 )
 from pyrntuple.writer import (
+    _innermost as _innermost,
+)
+from pyrntuple.writer import (
     _is_row as _is_row,
 )
 from pyrntuple.writer import (
@@ -184,6 +190,9 @@ from pyrntuple.writer import (
 )
 from pyrntuple.writer import (
     _low_precision as _low_precision,
+)
+from pyrntuple.writer import (
+    _member_columns as _member_columns,
 )
 from pyrntuple.writer import (
     _members as _members,
@@ -232,6 +241,9 @@ from pyrntuple.writer import (
 )
 from pyrntuple.writer import (
     _require_in_range as _require_in_range,
+)
+from pyrntuple.writer import (
+    _require_projected as _require_projected,
 )
 from pyrntuple.writer import (
     _row_items as _row_items,
@@ -342,6 +354,7 @@ __all__ = [
     "use_compression",
     "write_description",
     "write_table",
+    "CARDINALITY",
 ]
 
 import sys as _sys

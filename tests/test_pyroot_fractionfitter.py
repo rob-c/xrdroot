@@ -14,8 +14,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("iminuit")
-
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.fit.fraction import FractionFit
 from xrdroot.fit.minuit import minuit_messages

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import struct
 
 import pytest
 
@@ -781,3 +782,136 @@ def test_an_object_the_file_kept_in_memory_is_the_one_written_and_not_a_second_r
     histogram.Write()
     expect((made.Get("h") is histogram, True), (made.Get("h").GetEntries(), 1.0))
     made.Close()
+
+
+def test_the_compression_factor_is_roots_scan_of_the_keys_on_file():
+    """``GetCompressionFactor`` walks the file's keys the way ROOT does - each key's
+    bytes against the object bytes it says it holds - so the answer for a file ROOT
+    wrote is the one ROOT's own oracle reports for it.  The pins below are ROOT
+    6.40.04's factors for the committed donors; a made-here file with nothing
+    squeezed answers at least 1, its keys being all of what it holds."""
+    for name, oracle in [
+        ("compressed-settings-6.40.root", 5.96281),
+        ("chain.1.root", 3.16342),
+    ]:
+        source = ROOT.TFile.Open(str(DATA / name))
+        assert abs(source.GetCompressionFactor() - oracle) < 5e-6, name
+        source.Close()
+    out = ROOT.TFile("plain.root", "RECREATE")
+    ROOT.TH1F("hpx", "px", 10, 0, 1).Write()
+    out.Close()
+    expect(
+        (bool(ROOT.TFile.Open("plain.root").GetCompressionFactor() >= 1.0), True),
+    )
+
+
+def test_the_compression_factor_scan_walks_roots_guard_states():
+    """ROOT's key scan stops at a truncated tail, at a zero-length record (a
+    corrupted file, ROOT says) and skips a negative gap record backwards;  a
+    key that claims no object bytes is charged its key overhead, the way ROOT
+    charges it.  Each state is made here by writing it into a file's own
+    bytes, so the walk's arithmetic is pinned as well as its guards."""
+    out = ROOT.TFile("guards.root", "RECREATE")
+    ROOT.TH1F("hpx", "px", 10, 0, 1).Write()
+    out.Close()
+    raw = bytearray(pathlib.Path("guards.root").read_bytes())
+    size = len(raw)
+    assert size > 218 and struct.unpack_from(">ii", raw, 4)[1] == 100
+    # A key claiming no object bytes is charged keylen for it.
+    raw[106:110] = struct.pack(">i", 0)
+    pathlib.Path("guards.root").write_bytes(raw)
+    expect(
+        (bool(out.GetCompressionFactor() > 1.0), True),
+    )
+    front = bytes(raw[:100])
+
+    # A zero-length record stops the walk, a negative gap record is skipped
+    # over, and a record that ends in the file's last hundred bytes is never
+    # reached at all.
+    def body(marker: bytes) -> bytes:
+        return front + marker + b"\0" * (size - 118)
+
+    pathlib.Path("guards.root").write_bytes(body(struct.pack(">iihh", 0, 0, 0, 0)))
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    pathlib.Path("guards.root").write_bytes(body(struct.pack(">iihh", -8, 0, 0, 0)))
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    pathlib.Path("guards.root").write_bytes(bytes(raw) + b"\0" * 19)
+    expect((bool(out.GetCompressionFactor() >= 1.0), True))
+    # A file that is no longer a ROOT file answers 1, and so does one
+    # that is no longer there at all.
+    pathlib.Path("guards.root").write_bytes(b"not a root file at all" * 10)
+    expect((out.GetCompressionFactor(), 1.0))
+    pathlib.Path("guards.root").unlink()
+    expect((out.GetCompressionFactor(), 1.0))
+
+
+def test_a_file_counts_the_bytes_it_writes_as_roots_does():
+    """ROOT 6.40.04's numbers for three 1000-bin histograms written raw: the header and the
+    file's own record as it is made, each key as it goes, and the header again at the close.
+    Until then the end is 37 bytes on, the part of the header ROOT does not write."""
+    out = ROOT.TFile("bw.root", "RECREATE", "bill benchmark with keys", 0)
+    seen = [(out.GetBytesWritten(), out.GetEND(), out.GetCompressionFactor())]
+    h = ROOT.TH1F("h", "h", 1000, -3, 3)
+    for i in range(3):
+        h.SetName(f"h{i}")
+        h.Write()
+        seen.append((out.GetBytesWritten(), out.GetEND(), out.GetCompressionFactor()))
+    out.Close()
+    assert seen == [(221, 258, 1.0), (4792, 4829, 1.0), (9363, 9400, 1.0), (13934, 13971, 1.0)]
+    assert (out.GetBytesWritten(), out.GetEND()) == (23705, 23619)
+    again = ROOT.TFile("bw.root")
+    assert (again.GetBytesWritten(), again.GetCompressionFactor()) == (0, 1.0)
+
+
+def test_a_file_is_called_by_the_name_it_was_opened_as_directories_and_all(tmp_path):
+    """ROOT 6.40.04 writes 175 bytes as it makes ``bw3.root``, and two more for each
+    character of a longer name: the name is in the file's key twice."""
+    out = ROOT.TFile(str(tmp_path / "named.root"), "RECREATE")
+    assert out.GetBytesWritten() == 175 + 2 * (len(str(tmp_path / "named.root")) - 8)
+    out.Close()
+    assert pathlib.Path(tmp_path / "named.root").read_bytes().count(str(tmp_path).encode()) == 4
+
+
+def test_a_files_compression_factor_is_roots_walk_over_its_records():
+    assert ROOT.TFile(str(DATA / "gauss-h1.root")).GetCompressionFactor() == pytest.approx(
+        2.4879117, rel=1e-7
+    )  # ROOT 6.40.04's, in single precision
+
+
+def test_a_compressed_file_being_written_says_how_much_it_saves():
+    made = ROOT.TFile("packed.root", "RECREATE")
+    h = ROOT.TH1F("h", "h", 1000, -3, 3)
+    h.FillRandom("gaus", 1000)
+    h.Write()
+    assert made.GetCompressionFactor() > 2
+    made.Close()
+
+
+def test_keys_are_found_by_name_as_they_are_written_renamed_and_dropped():
+    """A directory looks a key up by its name in an index it keeps up as keys are noted,
+    rather than a pass over every key; a key renamed is found by its new name, and a
+    list of keys replaced or emptied behind the directory's back is indexed afresh."""
+    out = ROOT.TFile("keys.root", "RECREATE")
+    for name in ("a", "b", "a"):
+        ROOT.TNamed(name, "title").Write()
+    newest, older = out.GetKey("a"), out.GetKey("a", 1)
+    expect(
+        ([key.GetName() for key in out.GetListOfKeys()], ["a", "a", "b"]),
+        (newest.GetCycle(), 2),
+        (older.GetCycle(), 1),
+    )
+    out.GetKey("b").SetName("c")
+    expect(
+        (out.GetKey("b") is None, True),
+        (out.GetKey("c").GetCycle(), 1),
+    )
+    out._keys = [key for key in out._keys if key is not newest]
+    expect((out.GetKey("a") is older, True))
+    out._keys.clear()
+    expect((out.GetKey("a") is None, True))
+    ROOT.TNamed("a", "title").Write()
+    expect((out.GetKey("a").GetCycle(), 1))
+    loose = files.TKey("loose", "", "TNamed")
+    loose.SetName("renamed")  # a key in no directory has no index to tell
+    expect((loose.GetName(), "renamed"))
+    out.Close()

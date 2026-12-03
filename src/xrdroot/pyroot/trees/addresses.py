@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import array
 import ctypes
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 
 from ...cppstd.buffers import CharBuffer
 from ...cppstd.objects import DTYPES as CPP_DTYPES
+from ..stl import is_map as _is_map
 from ..stl import is_set as _is_set
 from ..stl import is_vector as _is_vector
 from ..stl import string
@@ -145,6 +147,91 @@ def _pair_members(value_type: str) -> tuple[tuple[str, str], ...]:
     return (("first", codes[0]), ("second", codes[1]))
 
 
+def _complex_members(kind: Any) -> tuple[tuple[str, str], ...]:
+    """The two members a ``std::complex`` of the numbers ``kind`` names holds, or none.
+
+    A container of complexes is laid out like one of pairs - every ``_real``, then every
+    ``_imag`` - because that is how ROOT's streamer for ``std::complex`` writes one, and
+    the names are the ones its streamer information carries.
+    """
+    part = getattr(kind, "part", None)
+    if part is None:
+        return ()
+    code = np.dtype(part).char
+    return (("_real", code), ("_imag", code))
+
+
+#: The name of the one member a container of one class's objects is: the item itself, which
+#: no attribute of it names - so no name does, and the column writes each item whole.
+ITEM = ""
+
+
+def _object_members(value_type: str) -> tuple[tuple[str, str], ...]:
+    """The one member a vector of one class's objects is, or none: each item the class the
+    vector names, when that is a class this writer streams - a ``vector<TH1F>``, whose
+    items carry sizes of their own that no row of numbers holds."""
+    from ...winfo import INFOS
+
+    return ((ITEM, value_type),) if value_type in INFOS else ()
+
+
+def _nested_members(value_type: str) -> tuple[tuple[str, str], ...]:
+    """The one member a vector of containers is, or none: each item the container the vector
+    names - a ``vector<map<int,TH1F>>``, whose items carry sizes of their own that the record
+    of an object holds. Only a container whose items are pairs or objects of a class this
+    writer streams answers: a sequence of numbers is a run of values no record holds."""
+    from ...wcolumns import nested_members
+
+    return () if nested_members(value_type) is None else ((ITEM, value_type),)
+
+
+def _code_of(kind: Any, what: str) -> str:
+    """The :mod:`array` type one of a map's key or value is.
+
+    Every number a map holds arrives as a NumPy dtype - ROOT's typedefs too, ``Long64_t``
+    being ``int64`` by the time the map is made - so anything else is a class, which is no
+    number a map's branch holds, and is refused by name.
+    """
+    if isinstance(kind, np.dtype):
+        from .tree import PLATFORM
+
+        return str(PLATFORM.get(kind.char, kind.char))
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    raise TypeError(
+        f"{what} is {spelled or kind!r}, which is not one of the numbers a branch of a "
+        f"map holds its keys and values as"
+    )
+
+
+def _held_code(kind: Any, what: str) -> str:
+    """The code one member of a container's items is: a number's :mod:`array` code, or - for a
+    member that is a class the writer streams, or a container of its own - its own name,
+    which is what a container of objects holds that member as.
+
+    Anything else is refused in a sentence that names it: a class this writer carries no
+    layout for is not a member a branch lays out here.
+    """
+    from ...winfo import INFOS
+
+    try:
+        return _code_of(kind, what)
+    except TypeError:
+        pass
+    spelled = str(getattr(kind, "__cpp_name__", ""))
+    if spelled in INFOS:
+        return spelled
+    from ...cppstd.containers import is_container_class
+
+    if is_container_class(spelled):
+        # A container of its own: the entry its own whole branch would take is what the
+        # member holds, which is the shape the reader of a nested item reads it by.
+        return spelled
+    raise TypeError(
+        f"{what} is {spelled or kind!r}, which is neither one of the numbers a branch of a "
+        f"container holds its members as nor a class this writer carries a layout for"
+    )
+
+
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
@@ -155,8 +242,11 @@ class Vector(Address):
         self.vector = vector
         self.dtype = vector.dtype if vector.dtype != np.dtype(object) else None
         self.text = vector.value_type == "string"
-        #: The two members of a ``vector<pair<A,B>>``, or none for a container of numbers.
-        self.members = _pair_members(vector.value_type)
+        #: The two members of a ``vector<pair<A,B>>``, or of a ``vector<complex<T>>``; the one
+        #: member of a vector of one class's objects, its code the class's own name; or none.
+        self.members = _pair_members(vector.value_type) or _complex_members(
+            getattr(vector, "element", None)
+        ) or _object_members(vector.value_type) or _nested_members(vector.value_type)
 
     @property
     def type_name(self) -> str:
@@ -176,7 +266,14 @@ class Vector(Address):
 
 
 class Collection(Address):
-    """A ``std::set``: read as its elements in order, and made to hold the entry's."""
+    """A ``std::set`` - ordered, hashed or multi: read as its elements in order, and made to
+    hold the entry's.
+
+    ROOT writes a set member-wise exactly as it writes any other container of its element -
+    every element, one member at a time - so a branch of one carries the same rows of members
+    a vector of that element does: a set of a class's objects holds each element's own
+    record, which is what a reader of one expects, and never the container's printed form.
+    """
 
     room = None
     sized = True
@@ -184,7 +281,20 @@ class Collection(Address):
     def __init__(self, given: Any) -> None:
         self.given = given
         self.dtype = given.kind if isinstance(given.kind, np.dtype) else None
-        self.text = not isinstance(given.kind, np.dtype)
+        self.text = given.kind is string
+        #: The members of the element, the same ones a vector of it carries: a pair's two, a
+        #: complex's, a class's own one, a nested container's - or none, for plain numbers.
+        self.members = (
+            _pair_members(given.value_type)
+            or _complex_members(getattr(given, "element", None))
+            or _object_members(given.value_type)
+            or _nested_members(given.value_type)
+        )
+
+    @property
+    def type_name(self) -> str:
+        """What ``TLeafElement::GetTypeName`` says: the set's own class, spelled as C++ does."""
+        return str(self.given.__cpp_name__)
 
     def get(self, count: int | None = None) -> Any:
         return list(self.given)
@@ -193,6 +303,49 @@ class Collection(Address):
         self.given.clear()
         for one in value:
             self.given.insert(one)
+
+
+class Map(Address):
+    """A ``std::map``, hashed or multi: its pairs read as rows, and the entry's made its.
+
+    ROOT writes a map member-wise exactly as it writes a container of pairs - every key,
+    then every value - so a branch of one is the same run of rows, its leaf typed with the
+    map's own class name. The pairs are read as the pair objects the container iterates,
+    which is what a comparison against the map in memory compares.
+
+    A value that is a class - a map of ``TH1F`` - is a number's block never: the value's
+    block is the records the class streams, one per pair, the same whole shape whatever
+    the branch's split level, which is the freedom this writer's unsplit containers keep.
+    """
+
+    room = None
+    sized = True
+
+    def __init__(self, given: Any) -> None:
+        self.map = given
+        key, value = given.kinds
+        self.dtype = None
+        self.text = False
+        #: The key and the value, as the members of the pair each item is: the value may be a
+        #: class the writer streams, held as the records that class writes for itself.
+        self.members = (
+            ("first", _code_of(key, f"a key of {given.__cpp_name__}")),
+            ("second", _held_code(value, f"a value of {given.__cpp_name__}")),
+        )
+
+    @property
+    def type_name(self) -> str:
+        """What ``TLeafElement::GetTypeName`` says: the map's own class, spelled as C++ does."""
+        return str(self.map.__cpp_name__)
+
+    def get(self, count: int | None = None) -> Any:
+        return list(self.map)
+
+    def put(self, value: Any) -> None:
+        self.map.clear()
+        pairs = value.items() if isinstance(value, Mapping) else value
+        for one in pairs:
+            self.map.insert(one)
 
 
 class Text(Address):
@@ -286,6 +439,8 @@ def address_of(given: Any, what: str = "the branch") -> Address:
         return made
     if _is_vector(given):
         return Vector(given)
+    if _is_map(given):
+        return Map(given)
     if _is_set(given):
         return Collection(given)
     if isinstance(given, (string, bytearray)):
@@ -311,9 +466,14 @@ def _memory(given: Any, what: str) -> Address | None:
 
 
 def _held(given: Any) -> Address | None:
-    """What a cell holds: a vector it points at, or the value it is - if it is a cell."""
-    if _is_vector(getattr(given, "value", None)):
-        return Vector(given.value)  # &pointer to a vector: the vector it points at
+    """What a cell holds: a container it points at, or the value it is - if it is a cell."""
+    held = getattr(given, "value", None)
+    if _is_vector(held):
+        return Vector(held)  # &pointer to a vector: the vector it points at
+    if _is_map(held):
+        return Map(held)  # &map: the map it points at, read into item by item
+    if _is_set(held):
+        return Collection(held)  # &set: the set it points at
     return Value(given) if hasattr(given, "value") else None
 
 

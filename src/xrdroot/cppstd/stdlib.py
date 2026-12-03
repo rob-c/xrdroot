@@ -50,9 +50,6 @@ from pycppstd.stdlib import (
     FUNCTIONS as FUNCTIONS,
 )
 from pycppstd.stdlib import (
-    LARGE_MEAN as LARGE_MEAN,
-)
-from pycppstd.stdlib import (
     NUMPY_NAMES as NUMPY_NAMES,
 )
 from pycppstd.stdlib import (
@@ -275,9 +272,6 @@ from pycppstd.stdlib import (
     placeholders as placeholders,
 )
 from pycppstd.stdlib import (
-    poisson_distribution as poisson_distribution,
-)
-from pycppstd.stdlib import (
     rand as rand,
 )
 from pycppstd.stdlib import (
@@ -338,7 +332,6 @@ __all__ = [
     "COMPLEX_NAMES_SINE",
     "COMPLEX_PARTS",
     "FUNCTIONS",
-    "LARGE_MEAN",
     "NUMPY_NAMES",
     "RAND_MAX",
     "align_val_t",
@@ -378,7 +371,6 @@ __all__ = [
     "numeric_limits",
     "output_iterator_tag",
     "placeholders",
-    "poisson_distribution",
     "rand",
     "random_access_iterator",
     "random_access_iterator_tag",

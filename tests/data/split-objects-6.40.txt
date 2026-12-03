@@ -1,0 +1,109 @@
+======> EVENT:2
+ d               = (Deep*)0x600005478c80
+ fUniqueID       = 0
+ fBits           = 50331648
+ fStamp          = 102
+ fPocket.fUniqueID = 0
+ fPocket.fBits   = 50331648
+ fPocket.fSize   = 3
+ fPocket.fMarks  = 3
+ fPocket.fMarks.fUniqueID = 0, 0, 0
+ fPocket.fMarks.fBits = 33554432, 33554432, 50331648
+ fPocket.fMarks.fTag = 0, 1, 2
+ fPocket.fMarks.fN = 20, 21, 22
+ fPocket.fMarks.fT[3] = 2 , 3 , 4 
+, 3 , 4 , 5 
+, 4 , 5 , 6 
+
+ fPocket.fMarks.fLabel = m0, m1, m2
+ fName           = deep-2
+ fX              = 1
+ fS[2]           = 2 , -2 
+
+ fFirst.fUniqueID = 0
+ fFirst.fBits    = 50331648
+ fFirst.fTag     = 14
+ e               = (Deep*)0x600005478e00
+ fUniqueID       = 0
+ fBits           = 50331648
+ fStamp          = 1102
+ fPocket.fUniqueID = 0
+ fPocket.fBits   = 50331648
+ fPocket.fSize   = 3
+ fPocket.fMarks  = 3
+ fPocket.fMarks.fUniqueID = 0, 0, 0
+ fPocket.fMarks.fBits = 33554432, 33554432, 50331648
+ fPocket.fMarks.fTag = 0, 1, 2
+ fPocket.fMarks.fN = 1020, 1021, 1022
+ fPocket.fMarks.fT[3] = 2 , 3 , 4 
+, 3 , 4 , 5 
+, 4 , 5 , 6 
+
+ fPocket.fMarks.fLabel = m0, m1, m2
+ fName           = deep-1002
+ fX              = 1
+ fS[2]           = 2 , -2 
+
+ fFirst.fUniqueID = 0
+ fFirst.fBits    = 50331648
+ fFirst.fTag     = 1014
+******************************************************************************
+*Tree    :scene     : objects naming objects, split at 2                     *
+*Entries :        3 : Total =           11538 bytes  File  Size =          0 *
+*        :          : Tree compression factor =   1.00                       *
+******************************************************************************
+*Branch  :s                                                                  *
+*Entries :        3 : BranchElement (see below)                              *
+*............................................................................*
+*Br    0 :fUniqueID : UInt_t                                                 *
+*Entries :        3 : Total  Size=        687 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    1 :fBits     : UInt_t                                                 *
+*Entries :        3 : Total  Size=        679 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    2 :fOrigin   : TVector3                                               *
+*Entries :        3 : Total  Size=        799 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    3 :fN        : Int_t                                                  *
+*Entries :        3 : Total  Size=        645 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    4 :fStrokes  : Int_t fStrokes_                                        *
+*Entries :        3 : Total  Size=       4539 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    5 :fStrokes.fUniqueID : UInt_t fUniqueID[fStrokes_]                   *
+*Entries :        3 : Total  Size=        851 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    6 :fStrokes.fBits : UInt_t fBits[fStrokes_]                           *
+*Entries :        3 : Total  Size=        827 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    7 :fStrokes.fP : Float_t fP[fStrokes_]                                *
+*Entries :        3 : Total  Size=        809 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    8 :fStrokes.fSpots : TRefArray fSpots[fStrokes_]                      *
+*Entries :        3 : Total  Size=       1019 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    9 :fSpots    : Int_t fSpots_                                          *
+*Entries :        3 : Total  Size=       3590 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   10 :fSpots.fUniqueID : UInt_t fUniqueID[fSpots_]                       *
+*Entries :        3 : Total  Size=        859 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   11 :fSpots.fBits : UInt_t fBits[fSpots_]                               *
+*Entries :        3 : Total  Size=        859 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   12 :fSpots.fX : Float_t fX[fSpots_]                                    *
+*Entries :        3 : Total  Size=        817 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=       8000 bytes  Compression=   1.00     *
+*............................................................................*

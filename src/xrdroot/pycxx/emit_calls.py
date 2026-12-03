@@ -111,6 +111,9 @@ from pycxx.emit_calls import (
     _runtime_method as _runtime_method,
 )
 from pycxx.emit_calls import (
+    _takes_a_value as _takes_a_value,
+)
+from pycxx.emit_calls import (
     _tuple as _tuple,
 )
 from pycxx.emit_calls import (

@@ -17,6 +17,7 @@ for the rest, as ``dynamic_cast`` does.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 __all__ = ["TypedElement", "TRangeStaticCast", "TRangeDynCast", "RangeStaticCast",
@@ -48,6 +49,14 @@ class TypedElement:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._object, name)
+
+    def __copy__(self) -> Any:
+        """``auto v = *element``: a copy of the object itself, which is what C++ copies."""
+        return copy.copy(self._object)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        """A copy sharing nothing with the object, as a C++ copy of it shares nothing."""
+        return copy.deepcopy(self._object, memo)
 
     def __setattr__(self, name: str, value: Any) -> None:
         setattr(self._object, name, value)

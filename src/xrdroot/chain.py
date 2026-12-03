@@ -149,6 +149,19 @@ class Chain(Drawable):
             link.tree = link.file[self.tree_name]
         return link.tree
 
+    def classname(self, index: int) -> str:
+        """The class the tree in one file was written as: ``TTree``, ``TNtuple`` or another.
+
+        A copy of the chain is of that class, as ROOT's ``CloneTree`` of a chain clones
+        the tree of its first file.
+        """
+        self.tree(index)
+        found = self._links[index].file
+        assert found is not None  # opened by tree(), which reads the tree from it
+        folder, _, name = self.tree_name.rpartition("/")
+        where = found[folder] if folder else found
+        return str(where.key(name).classname)
+
     @property
     def counts(self) -> list[int]:
         """How many entries each file holds, which opens every file the first time."""

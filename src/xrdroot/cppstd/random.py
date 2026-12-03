@@ -14,10 +14,16 @@ from pycppstd.random import (
     DEFAULT_SEED as DEFAULT_SEED,
 )
 from pycppstd.random import (
+    FACTORIALS as FACTORIALS,
+)
+from pycppstd.random import (
     LOWER as LOWER,
 )
 from pycppstd.random import (
     MATRIX_A as MATRIX_A,
+)
+from pycppstd.random import (
+    POISSON_SERIES as POISSON_SERIES,
 )
 from pycppstd.random import (
     UPPER as UPPER,
@@ -29,19 +35,34 @@ from pycppstd.random import (
     N as N,
 )
 from pycppstd.random import (
+    _clamped as _clamped,
+)
+from pycppstd.random import (
+    _FloatUniform as _FloatUniform,
+)
+from pycppstd.random import (
     _tempered as _tempered,
 )
 from pycppstd.random import (
     canonical as canonical,
 )
 from pycppstd.random import (
+    canonical_float as canonical_float,
+)
+from pycppstd.random import (
     default_random_engine as default_random_engine,
+)
+from pycppstd.random import (
+    exponential_distribution as exponential_distribution,
 )
 from pycppstd.random import (
     mt19937 as mt19937,
 )
 from pycppstd.random import (
     normal_distribution as normal_distribution,
+)
+from pycppstd.random import (
+    poisson_distribution as poisson_distribution,
 )
 from pycppstd.random import (
     uniform_int_distribution as uniform_int_distribution,
@@ -63,6 +84,11 @@ __all__ = [
     "normal_distribution",
     "uniform_int_distribution",
     "uniform_real_distribution",
+    "FACTORIALS",
+    "POISSON_SERIES",
+    "canonical_float",
+    "exponential_distribution",
+    "poisson_distribution",
 ]
 
 

@@ -6,7 +6,8 @@ half the time nothing more is needed - a second settles most of the rest,
 and what is left goes to a loop over pairs of draws in the tails that runs
 until a pair is accepted. Every constant below is ROOT's, and every
 comparison is made in ROOT's order with ROOT's arithmetic, so a number here
-is the number ROOT gives and it uses up the draws ROOT's uses up.
+is the number ROOT gives and it uses up the draws ROOT's uses up. Each multiply-add
+ROOT's compiler fuses is fused here on the machines where it does (see :mod:`.contraction`).
 
 For a whole array, every draw is treated as a possible first draw: what the
 number starting there would be, and where the next one would start (see
@@ -27,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from . import chain, libm
+from .contraction import fmuladd
 
 __all__ = ["one", "standard"]
 
@@ -70,9 +72,9 @@ def every_start(draws: Any) -> tuple[Any, Any]:
 def _outright(draws: Any, at: Any, values: Any, links: Any) -> None:
     """The draws that decide a number alone: above ``kHm1``, or below ``kZm``."""
     high = draws > K_HM1
-    values[high] = K_HP * draws[high] - K_HP1
+    values[high] = fmuladd(K_HP, draws[high], -K_HP1)
     low = draws < K_ZM
-    rn = K_ZP * draws[low] - 1
+    rn = fmuladd(K_ZP, draws[low], -1.0)
     values[low] = np.where(rn > 0, 1 + rn, -1 + rn)
     links[high | low] = at[high | low] + 1
 
@@ -92,7 +94,7 @@ def _centre(y: Any, second: Any) -> tuple[Any, Any]:
     x = rn * rn
     first = (K_C1 - y) * (K_C3 + np.abs(z)) < K_C2
     then = (y + K_D1) * (K_D3 + x) < K_D2
-    third = K_HZMP - y < libm.exp(-(z * z + K_PHLN) / 2)
+    third = K_HZMP - y < libm.exp(-fmuladd(z, z, K_PHLN) / 2)
     fourth = y + K_HZM < libm.exp(-(x + K_PHLN) / 2)
     value = np.select([first, then, third, fourth], [z, rn, z, rn], np.nan)
     return value, first | then | third | fourth
@@ -116,12 +118,12 @@ def _tails(draws: Any) -> tuple[Any, Any]:
 def _tail_pairs(draws: Any) -> tuple[Any, Any]:
     """The tail loop's number for every pair of draws, and whether ROOT accepts it."""
     x, y = draws[:-1], K_YM * draws[1:]
-    right = K_X0 - K_S * x - y > 0
+    right = fmuladd(-K_S, x, K_X0) - y > 0
     x = np.where(right, x, 1 - x)
     y = np.where(right, y, K_YM - y)
     ratio = 2 + y / x
     rn = np.where(right, ratio, -ratio)
-    squeezed = (y - K_AS + x) * (K_CS + x) + K_BS < 0
+    squeezed = fmuladd(y - K_AS + x, K_CS + x, K_BS) < 0
     inside = (y < x + K_T) & (rn * rn < 4 * (K_B - libm.log(x)))
     return rn, squeezed | inside
 
@@ -130,9 +132,9 @@ def one(draw: Callable[[], float]) -> float:
     """One number of ``Gaus(0, 1)``, by ROOT's loop as ROOT writes it, drawing from ``draw()``."""
     y = draw()
     if y > K_HM1:
-        return K_HP * y - K_HP1
+        return fmuladd(K_HP, y, -K_HP1)
     if y < K_ZM:
-        rn = K_ZP * y - 1
+        rn = fmuladd(K_ZP, y, -1.0)
         return 1 + rn if rn > 0 else -1 + rn
     if y < K_HM:
         value = _centre_one(y, draw())
@@ -150,7 +152,7 @@ def _centre_one(y: float, second: float) -> float | None:
     x = rn * rn
     if (y + K_D1) * (K_D3 + x) < K_D2:
         return rn
-    if K_HZMP - y < math.exp(-(z * z + K_PHLN) / 2):
+    if K_HZMP - y < math.exp(-fmuladd(z, z, K_PHLN) / 2):
         return z
     if y + K_HZM < math.exp(-(x + K_PHLN) / 2):
         return rn
@@ -162,12 +164,12 @@ def _tail_one(draw: Callable[[], float]) -> float:
     while True:
         x = draw()
         y = K_YM * draw()
-        if K_X0 - K_S * x - y > 0:
+        if fmuladd(-K_S, x, K_X0) - y > 0:
             rn = 2 + y / x
         else:
             x, y = 1 - x, K_YM - y
             rn = -(2 + y / x)
-        if (y - K_AS + x) * (K_CS + x) + K_BS < 0:
+        if fmuladd(y - K_AS + x, K_CS + x, K_BS) < 0:
             return rn
         if y < x + K_T and rn * rn < 4 * (K_B - math.log(x)):
             return rn

@@ -6,7 +6,8 @@ declared), :class:`Cell` for variables whose address is taken, C's
 ``printf`` family and ``<cstdio>`` files, C++'s ``cout`` with its manipulators, ``<cmath>`` with
 C's edge cases, the string functions, and the helpers for the places C's
 arithmetic is not Python's: ``idiv`` and ``imod`` for integer division,
-``f32`` for a ``float`` store, ``u32`` and kin for wrapping. Each is
+``f32`` for a ``float`` store, ``u32`` and kin for wrapping, ``fmuladd`` for a
+multiply-add the machine's compiler would fuse. Each is
 documented in its module; this one only gathers them. A dialect's runtime
 gathers these and its library's own.
 """
@@ -23,6 +24,8 @@ from .chrono import *  # noqa: F403
 from .chrono import __all__ as _chrono
 from .cmath import *  # noqa: F403
 from .cmath import __all__ as _cmath
+from .contraction import *  # noqa: F403
+from .contraction import __all__ as _contraction
 from .cstdio import *  # noqa: F403
 from .cstdio import __all__ as _cstdio
 from .istreams import *  # noqa: F403
@@ -53,6 +56,7 @@ LIBRARY = [
     *_arith,
     *_cells,
     *_cmath,
+    *_contraction,
     *_objects,
     *_printf,
     *_cstdio,

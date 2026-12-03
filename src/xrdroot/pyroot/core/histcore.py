@@ -183,6 +183,10 @@ class Booked:
         }
         if auto:
             self.__dict__["_auto_axes"] = auto
+            if auto == {0} and self.DIM == 1:  # buffered, as ROOT's own axis of no range is
+                from .histgrowth import DEFAULT_BUFFER, growing
+
+                growing(self, DEFAULT_BUFFER[0])
         return [
             (spec[0], 0.0, float(spec[0])) if at in auto else spec for at, spec in enumerate(specs)
         ]
@@ -366,6 +370,10 @@ class Booked:
         before = sum(1 << at for at, axis in enumerate(axes) if axis.CanExtend())
         for at, axis in enumerate(axes):
             axis.SetCanExtend(bool(int(bits) & (1 << at)))
+        if int(bits) & 1:  # a fill past the x axis grows it from now on
+            from .histgrowth import growing
+
+            growing(self, 0)
         return before
 
     def CanExtendAllAxes(self) -> bool:

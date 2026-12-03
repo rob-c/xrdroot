@@ -4,7 +4,7 @@ kind: "discovery"
 summary: "A template overload whose pattern takes a parameter the argument cannot deduce (an ALLOCATOR never bound) is dropped, and the generic a==b wins where C++ partial ordering would take the container overload."
 tags: [c, overloads, translation, roottest]
 created: "2026-12-01T23:22:30.711Z"
-updated: "2026-12-01T23:22:30.711Z"
+updated: "2026-12-02T00:58:00.000Z"
 ---
 A function template whose parameter is `const std::vector<T,ALLOCATOR>&` is more
 specialised than one whose parameter is `const T&`, and C++ partial ordering picks it —
@@ -44,3 +44,10 @@ The failure message ("read from file and in memory are not identical") pointed a
 reader; the reader was right. `gVerboseComparison = true` printed nothing — the
 per-field prints live in the TH1F overload, which never ran. When a verbose flag
 prints nothing, suspect the overload, not the data.
+
+**Fixed in round 200.** `deduce_call` now settles a spare trailing parameter that no
+argument deduces — to the standard allocator of the container's first argument, as real
+C++ deduces from the vector's own second slot — and the runtime dispatcher's shape rank
+dropped the same spare bare parameter from a declared pattern (`vector<T,ALLOCATOR>`
+shaping `vector<pair<int,double>>`). With both layers carrying the rule, ROOT's
+`commonUtils.h` container overloads dispatch as C++ partial ordering has them.

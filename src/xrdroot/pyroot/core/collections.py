@@ -708,6 +708,9 @@ class TClonesArray(TObjArray):
         super().__init__(size)
         self._class = getattr(classname, "GetName", lambda: str(classname))()
         self._bypass = False
+        #: How many slots have ever held an object: ROOT keeps the memory of each when the
+        #: array is cleared, and builds the next object there.
+        self._made = 0
 
     def GetClass(self) -> Any:
         from .objects import TNamed
@@ -730,6 +733,15 @@ class TClonesArray(TObjArray):
         self._items = []
         self._by_name.clear()
         self._stamp += 1
+
+    def AddAt(self, obj: Any, index: int) -> None:
+        """``new (clones[i]) T(...)``: the object built in slot ``index`` - in the memory an
+        object there had before, when the slot ever held one, which ROOT does not count as the
+        heap's: such an object's ``fBits`` lack ``kIsOnHeap``, and ``TTree::Show`` says so."""
+        if index < self._made and isinstance(obj, TObject):
+            obj.__dict__["_placed"] = True
+        self._made = max(self._made, int(index) + 1)
+        super().AddAt(obj, index)
 
     def ConstructedAt(self, index: int) -> Any:
         """The object in slot ``index``, made with its class's default constructor if empty."""

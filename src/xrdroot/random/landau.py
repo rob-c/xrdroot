@@ -6,8 +6,9 @@ thousandth of probability, read with a straight line through the middle of
 the distribution and a parabola further out, and rational approximations in
 the two tails where the table would be too coarse. The table and the
 coefficients are ROOT's, figure for figure, and so are the order of every
-multiplication and the edges between the regions; every draw is answered at
-once, a region at a time.
+multiplication and the edges between the regions - and the multiply-adds ROOT's
+compiler fuses, fused where it fuses them (see :mod:`xrdroot.cppstd.contraction`); every draw is
+answered at once, a region at a time.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from ..cppstd.contraction import fmuladd
 from . import libm
 
 __all__ = ["quantile", "quantile_one"]
@@ -183,12 +185,12 @@ def quantile_one(z: float, xi: float) -> float:
     u -= i
     if 70 <= i < 800:
         below, here = float(TABLE[i - 1]), float(TABLE[i])
-        out = below + u * (here - below)
+        out = fmuladd(u, here - below, below)
     elif 7 <= i <= 980:
         f = TABLE
         below, here = float(f[i - 1]), float(f[i])
         bend = float(f[i + 1]) - here - below + float(f[i - 2])
-        out = below + u * (here - below - 0.25 * (1 - u) * bend)
+        out = fmuladd(u, fmuladd(-(0.25 * (1 - u)), bend, here - below), below)
     elif i < 7:
         out = _lower(z)
     else:
@@ -198,22 +200,22 @@ def quantile_one(z: float, xi: float) -> float:
 
 def _line(i: Any, u: Any) -> Any:
     """The middle of the table, read with a straight line."""
-    return TABLE[i - 1] + u * (TABLE[i] - TABLE[i - 1])
+    return fmuladd(u, TABLE[i] - TABLE[i - 1], TABLE[i - 1])
 
 
 def _parabola(i: Any, u: Any) -> Any:
     """Further out, where ROOT bends the line through the neighbouring entries."""
     f = TABLE
     bend = f[i + 1] - f[i] - f[i - 1] + f[i - 2]
-    return f[i - 1] + u * (f[i] - f[i - 1] - 0.25 * (1 - u) * bend)
+    return fmuladd(u, fmuladd(-(0.25 * (1 - u)), bend, f[i] - f[i - 1]), f[i - 1])
 
 
 def _lower(z: Any) -> Any:
     """The lowest seven thousandths, where the table gives way to a rational function of ``log``."""
     v = libm.log(z)
     u = 1 / v
-    top = 0.99858950 + (3.45213058e1 + 1.70854528e1 * u) * u
-    bottom = 1 + (3.41760202e1 + 4.01244582 * u) * u
+    top = fmuladd(fmuladd(1.70854528e1, u, 3.45213058e1), u, 0.99858950)
+    bottom = fmuladd(fmuladd(4.01244582, u, 3.41760202e1), u, 1.0)
     return (top / bottom) * (-libm.log(-0.91893853 - v) - 1)
 
 
@@ -221,10 +223,15 @@ def _upper(z: Any) -> Any:
     """The highest two percent, a rational function of ``1 - z`` with a finer one past 0.999."""
     u = 1 - z
     v = u * u
-    near = (1.00060006 + 2.63991156e2 * u + 4.37320068e3 * v) / (
-        (1 + 2.57368075e2 * u + 3.41448018e3 * v) * u
+    near = _quadratic(1.00060006, 2.63991156e2, 4.37320068e3, u, v) / (
+        _quadratic(1.0, 2.57368075e2, 3.41448018e3, u, v) * u
     )
-    far = (1.00001538 + 6.07514119e3 * u + 7.34266409e5 * v) / (
-        (1 + 6.06511919e3 * u + 6.94021044e5 * v) * u
+    far = _quadratic(1.00001538, 6.07514119e3, 7.34266409e5, u, v) / (
+        _quadratic(1.0, 6.06511919e3, 6.94021044e5, u, v) * u
     )
     return np.where(z <= 0.999, near, far)
+
+
+def _quadratic(a: float, b: float, c: float, u: Any, v: Any) -> Any:
+    """``a + b*u + c*v`` as ROOT's compiler builds it: each product fused into the sum before it."""
+    return fmuladd(c, v, fmuladd(b, u, a))

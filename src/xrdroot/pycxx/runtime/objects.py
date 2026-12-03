@@ -27,6 +27,9 @@ from pycxx.runtime.objects import (
     REAL as REAL,
 )
 from pycxx.runtime.objects import (
+    STATIC as STATIC,
+)
+from pycxx.runtime.objects import (
     UNGIVEN as UNGIVEN,
 )
 from pycxx.runtime.objects import (
@@ -105,6 +108,9 @@ from pycxx.runtime.objects import (
     equal_ranges as equal_ranges,
 )
 from pycxx.runtime.objects import (
+    exiting as exiting,
+)
+from pycxx.runtime.objects import (
     fill_n_at as fill_n_at,
 )
 from pycxx.runtime.objects import (
@@ -162,10 +168,16 @@ from pycxx.runtime.objects import (
     size_of as size_of,
 )
 from pycxx.runtime.objects import (
+    sizeof_value as sizeof_value,
+)
+from pycxx.runtime.objects import (
     sort_range as sort_range,
 )
 from pycxx.runtime.objects import (
     sorted_range as sorted_range,
+)
+from pycxx.runtime.objects import (
+    static_storage as static_storage,
 )
 from pycxx.runtime.objects import (
     text_into as text_into,
@@ -230,6 +242,10 @@ __all__ = [
     "throw",
     "uninstantiated",
     "value_copy",
+    "STATIC",
+    "exiting",
+    "sizeof_value",
+    "static_storage",
 ]
 
 import sys as _sys

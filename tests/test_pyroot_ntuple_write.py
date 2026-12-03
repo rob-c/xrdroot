@@ -113,12 +113,47 @@ def test_a_quantized_field_is_set_by_the_range_and_the_bits_in_either_order() ->
         field.SetQuantized(-1.0)
 
 
-def test_walking_a_fields_subfields_is_refused_by_name() -> None:
-    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy in ROOT, to
-    find the float under each member; nothing here walks one."""
-    field = ROOT.RField["float"]("pt")
-    with pytest.raises(xrdroot.UnsupportedFeatureError, match="walking the subfields"):
-        len(field)
+def test_walking_a_field_visits_every_subfield_depth_first_each_an_rfield_of_its_type() -> None:
+    """``for (auto &field : *fieldEvents)`` walks a class's whole hierarchy, depth first,
+    and ``dynamic_cast<RField<double> *>(&field)`` asks what type each field holds."""
+    event = ROOT.RFieldBase.Create("evt", "TLorentzVector").Unwrap()
+    walked = [field.GetQualifiedFieldName() for field in event]
+    assert walked == ["evt.fP", "evt.fP.fX", "evt.fP.fY", "evt.fP.fZ", "evt.fE"]
+    assert repr(event[1]) == "<RField 'evt.fP.fX' of double>"
+    assert event[1].GetFieldName() == "fX"
+    event[1].SetTruncated(16)
+    assert repr(event.kind().spec.members[0][1].members[0][1]).startswith("<LowPrecisionSpec")
+    tags = ROOT.RField["std::set<int>"]("tags")
+    assert [field.GetQualifiedFieldName() for field in tags] == ["tags._0"]
+    assert len(ROOT.RField["float"]("x")) == 0
+
+
+def test_a_field_is_an_rfield_of_the_type_it_holds_as_a_dynamic_cast_asks() -> None:
+    event = ROOT.RFieldBase.Create("evt", "TLorentzVector").Unwrap()
+    kinds = (ROOT.RField["double"], ROOT.RField, ROOT.RField["float"], ROOT.RField["flaot"])
+    assert [isinstance(event[1], kind) for kind in kinds] == [True, True, False, False]
+    assert [isinstance(event[0], kind) for kind in kinds] == [False, True, False, False]
+    assert not isinstance(3, ROOT.RField["int"])
+
+
+def test_a_vectors_items_found_by_a_walk_and_told_to_keep_fewer_bits_are_written_so() -> None:
+    """``ntpl018_low_precision_floats`` truncates the float under each vector member a walk
+    finds; the vector is then written with its leaves in a ``Real32Trunc`` column."""
+    pt = ROOT.RField["std::vector<float>"]("pt")
+    (items,) = list(pt)
+    assert items.GetQualifiedFieldName() == "pt._0"
+    assert items is pt[0]
+    items.SetTruncated(16)
+    assert pt.Clone("again")[0].kind() is items.kind()  # the items' type is the vector's own
+    model = ROOT.RNTupleModel.Create()
+    model.AddField(pt)
+    model.GetDefaultEntry()["pt"] = [1.2345, 2.5]
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "events", "w.root")
+    writer.Fill()
+    del writer
+    assert _read("w.root")["pt"] == [[1.234375, 2.5]]  # the top 16 bits of each float
+    with xrdroot.open_root("w.root") as f:
+        assert [column.bits for column in f["events"]._store.schema.columns] == [64, 16]
 
 
 def test_a_set_and_a_map_field_are_written_from_the_items_they_hold() -> None:
@@ -227,18 +262,36 @@ def test_a_file_open_for_reading_takes_no_rntuple() -> None:
         ROOT.RNTupleWriter.Append(ROOT.RNTupleModel.Create(), "events", reading)
 
 
-def test_the_options_say_how_the_file_is_compressed() -> None:
+def test_the_options_say_how_the_file_is_compressed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ROOT's default, 505, is zstd at level 5 - zlib where nothing here writes zstd - and
+    a setting of 0 stores the pages as they are."""
     options = ROOT.RNTupleWriteOptions()
+    monkeypatch.setattr(writing, "_packs_zstd", lambda: True)
+    assert options.file_options() == {"compression": "zstd", "level": 5}
+    monkeypatch.setattr(writing, "_packs_zstd", lambda: False)
     assert options.file_options() == {"compression": "zlib", "level": 5}
     options.SetCompression(0)
     assert options.GetCompression() == 0 and options.file_options()["compression"] is None
     options.SetCompression(1, 3)
     assert options.GetCompression() == 103
+    assert options.file_options() == {"compression": "zlib", "level": 3}
     options.SetApproxZippedClusterSize(1000)
     options.SetMaxUnzippedPageSize(64)
     options.SetUseBufferedWrite(False)
     options.SetEnablePageChecksums(True)
     assert (options.GetApproxZippedClusterSize(), options.GetMaxUnzippedPageSize()) == (1000, 64)
+
+
+def test_whether_zstd_can_be_written_is_whether_compressing_with_it_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(data: bytes, algorithm: str) -> bytes:
+        raise xrdroot.UnsupportedFeatureError("writing zstd needs the zstandard package")
+
+    monkeypatch.setattr(writing, "compress", lambda data, algorithm: b"")
+    assert writing._packs_zstd()
+    monkeypatch.setattr(writing, "compress", refused)
+    assert not writing._packs_zstd()
 
 
 def test_writers_still_open_when_the_program_ends_are_finished() -> None:
@@ -303,6 +356,105 @@ def test_a_context_that_stages_its_clusters_adds_them_when_it_commits() -> None:
     assert _read("s.root")["thread"] == [2, 1]
 
 
+#: A macro whose class field is filled through the object ``MakeField<T>`` hands out, as
+#: ``ntpl017_shared_reader`` sets ``ptrPoint->fX`` and ``ntpl005_introspection`` calls
+#: ``fldVector3->SetXYZ``: every kind of member a record can hold, one class inside another.
+RECORD_MACRO = """
+#include <bitset>
+#include <string>
+#include <vector>
+struct Inner {
+   int fN = 7;
+};
+class Hit {
+public:
+   float fX = 0;
+   std::string fName;
+   std::vector<int> fIds;
+   std::bitset<4> fBits;
+   Inner fIn;
+   void Set(float x) { fX = x; fIds.push_back(int(x)); }
+};
+void record_fill() {
+   auto model = ROOT::RNTupleModel::Create();
+   auto hit = model->MakeField<Hit>("hit");
+   auto writer = ROOT::RNTupleWriter::Recreate(std::move(model), "events", "hits.root");
+   for (int i = 1; i < 3; ++i) {
+      hit->Set(i + 0.5);
+      hit->fName = "h";
+      hit->fBits = std::bitset<4>(i);
+      hit->fIn.fN = 10 * i;
+      writer->Fill();
+   }
+}
+"""
+
+
+def test_a_class_field_is_filled_through_the_object_make_field_hands_out() -> None:
+    """``MakeField<T>`` hands out an object of the class - not its members' holders - so a
+    macro sets its members and calls its methods, and each fill writes what it holds then."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    hits = _read("hits.root")["hit"]
+    assert [hit["fX"] for hit in hits] == [1.5, 2.5]
+    assert [list(hit["fIds"]) for hit in hits] == [[1], [1, 2]]
+    assert [hit["fIn"]["fN"] for hit in hits] == [10, 20]
+    assert [hit["fName"] for hit in hits] == ["h", "h"]
+    assert [list(hit["fBits"]) for hit in hits] == [
+        [True, False, False, False], [False, True, False, False]
+    ]
+
+
+def test_a_class_field_is_read_back_into_the_object_a_model_holds() -> None:
+    """``LoadEntry`` sets each member of the object the reader's ``MakeField<T>`` handed out,
+    - a reader's own model of the file holds the class a macro declared too - and ``Show``
+    writes a record's members over a line each, as ROOT's JSON does."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    model = ROOT.RNTupleModel.Create()
+    hit = model.MakeField["Hit"]("hit")
+    reader = ROOT.RNTupleReader.Open(ROOT.std.move(model), "events", "hits.root")
+    reader.LoadEntry(1)
+    assert (hit.fX, list(hit.fIds), hit.fIn.fN) == (2.5, [1, 2], 20)
+    whole = ROOT.RNTupleReader.Open("events", "hits.root")
+    assert whole.GetModel().GetFieldNames() == ["hit"]
+    whole.LoadEntry(0)
+    assert whole.GetModel().GetDefaultEntry()["hit"].fName == "h"
+    stream = ROOT.std.ostringstream()
+    reader.Show(0, stream)
+    assert stream.str().startswith('{\n  "hit": {\n    "fX": 1.5,\n    "fName": "h",')
+    assert stream.str().endswith('    "fIn": {\n      "fN": 10\n    }\n  }\n}\n')
+
+
+def test_a_class_field_is_given_its_members_by_name_from_the_python_layer() -> None:
+    """``entry[name] = {...}`` sets the object's members, a class member's member by member."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(RECORD_MACRO, "record_fill.C")
+    model = ROOT.RNTupleModel.Create()
+    hit = model.MakeField["Hit"]("hit")
+    model.GetDefaultEntry()["hit"] = {"fX": 4.0, "fIn": {"fN": 3}}
+    assert (hit.fX, hit.fIn.fN, model.GetDefaultEntry()["hit"] is hit) == (4.0, 3, True)
+
+
+def test_a_committed_cluster_is_a_cluster_of_the_file() -> None:
+    """``CommitCluster`` every so many entries makes that many clusters, as ROOT's writer
+    does; filling on past a batch's worth hands entries on without ending one."""
+    model = ROOT.RNTupleModel.Create()
+    n = model.MakeField["int"]("n")
+    writer = ROOT.RNTupleWriter.Recreate(model, "events", "c.root")
+    for i in range(300):
+        if i % 100 == 0:
+            writer.CommitCluster()
+        n.value = i
+        writer.Fill()
+    writer.reset()
+    with xrdroot.open_root("c.root") as f:
+        assert f["events"].num_clusters == 3
+
+
 def test_a_snapshot_copies_a_vector_so_refilling_it_leaves_the_entry_be() -> None:
     vector = ROOT.std.vector["float"]([1.0])
     copied = writing._snapshot(vector)
@@ -360,3 +512,108 @@ def test_a_writer_recreates_a_model_from_a_list_of_make_pair_fields() -> None:
         entry["f"], entry["s"] = 42, "answer"
         held.Fill(entry)
     assert _read("pairs.root") == {"f": [42], "s": ["answer"]}
+
+
+#: A framework's filling, as ``ntpl014_framework`` does it: a bare model whose fields are the
+#: members' types, ``decltype(Event::member)``; tokens for them; values bound by address to an
+#: entry of raw pointers; and fills that say when the cluster is full, flushed by the caller.
+FRAMEWORK_MACRO = """
+#include <cstdint>
+#include <vector>
+struct Track {
+   float eta;
+   float pt;
+};
+struct ChargedTrack : public Track {
+   std::int8_t charge;
+};
+struct Event {
+   std::uint32_t id;
+   std::vector<ChargedTrack> muons;
+   std::vector<Track> photons;
+};
+void framework() {
+   auto model = ROOT::RNTupleModel::CreateBare();
+   model->MakeField<decltype(Event::id)>("id");
+   model->MakeField<decltype(Event::muons)>("muons");
+   model->MakeField<decltype(Event::photons)>("photons");
+   std::vector<ROOT::RFieldToken> tokens{model->GetToken("id"), model->GetToken("muons"),
+                                         model->GetToken("photons")};
+   auto file = TFile::Open("framework.root", "RECREATE");
+   ROOT::RNTupleWriteOptions options;
+   options.SetApproxZippedClusterSize(60);
+   auto writer = ROOT::RNTupleWriter::Append(std::move(model), "events", *file, options);
+   auto entry = writer->GetModel().CreateRawPtrWriteEntry();
+   Event event;
+   entry->BindRawPtr(tokens[0], &event.id);
+   entry->BindRawPtr(tokens[1], &event.muons);
+   entry->BindRawPtr(tokens[2], &event.photons);
+   int flushed = 0;
+   for (std::uint32_t i = 0; i < 4; ++i) {
+      event.id = i;
+      event.muons.resize(i);
+      for (auto &muon : event.muons) {
+         muon.eta = 0.5f * i;
+         muon.pt = 2.0f;
+         muon.charge = -1;
+      }
+      event.photons.resize(1);
+      event.photons[0].pt = 10.0f + i;
+      ROOT::RNTupleFillStatus status;
+      writer->FillNoFlush(*entry, status);
+      printf("%llu %zu %zu %d\\n", (unsigned long long)status.GetNEntries(),
+             status.GetUnzippedClusterSize(), status.GetLastEntrySize(),
+             (int)status.ShouldFlushCluster());
+      if (status.ShouldFlushCluster()) {
+         writer->FlushColumns();
+         writer->FlushCluster();
+         ++flushed;
+      }
+   }
+   writer.reset();
+   file->Close();
+   printf("%d\\n", flushed);
+}
+"""
+
+
+def test_a_framework_binds_values_by_token_and_flushes_when_the_fill_says_so(capsys) -> None:
+    """Each fill reads what the bound addresses hold then - a number a member holds, a
+    vector of a class with a base, whose base ROOT writes as a record of its own - and
+    says how large the cluster has grown, which the caller flushes when it is full."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(FRAMEWORK_MACRO, "framework.C")
+    # 4 (id) + 8 (muons' index) + 9 a muon + 8 (photons' index) + 8 a photon
+    assert capsys.readouterr().out == "1 28 28 0\n2 65 37 1\n1 46 46 0\n2 101 55 1\n2\n"
+    found = _read("framework.root")
+    assert found["id"] == [0, 1, 2, 3]
+    assert found["muons"][2] == [{"Track": {"eta": 1.0, "pt": 2.0}, "charge": -1}] * 2
+    assert [row[0]["pt"] for row in found["photons"]] == [10.0, 11.0, 12.0, 13.0]
+    model = ROOT.RNTupleModel.Create()
+    muons = model.MakeField["std::vector<ChargedTrack>"]("muons")
+    reader = ROOT.RNTupleReader.Open(ROOT.std.move(model), "events", "framework.root")
+    reader.LoadEntry(3)
+    assert [(muon.eta, muon.pt, muon.charge) for muon in muons] == [(1.5, 2.0, -1)] * 3
+    whole = ROOT.RNTupleReader.Open("events", "framework.root")
+    assert whole.GetModel().GetFieldNames() == ["id", "muons", "photons"]
+    whole.LoadEntry(1)
+    assert whole.GetModel().GetDefaultEntry()["photons"][0].pt == 11.0
+    model = ROOT.RNTupleModel.Create()
+    track = model.MakeField["ChargedTrack"]("track")
+    model.GetDefaultEntry()["track"] = {":_0": {"eta": 1.0, "pt": 2.0}, "charge": 1}
+    assert (track.eta, track.pt, track.charge) == (1.0, 2.0, 1)
+
+
+def test_a_fill_counts_the_bytes_each_kind_of_value_adds_to_its_columns() -> None:
+    """A string is its index and its characters, a vector its index and its items, a set
+    of strings its index and each item measured, a map's items each a key and a value, and
+    a record holding any of those its members' sum."""
+    from xrdroot.pyroot.ntuple.fields import field_type
+
+    assert writing._bytes("abc", field_type("std::string")) == 11
+    assert writing._bytes([1.0, 2.0], field_type("std::vector<float>")) == 16
+    assert writing._bytes(["ab", "c"], field_type("std::set<std::string>")) == 8 + 10 + 9
+    assert writing._bytes([("ab", 1)], field_type("std::map<std::string,int>")) == 8 + 10 + 4
+    assert writing._bytes({"fX": 1.0}, field_type("std::bitset<3>")) == 3
+    assert field_type("std::bitset<3>").width == 3

@@ -26,12 +26,36 @@ class _Index:
     def __init__(self, major: str, minor: str, keys: list[tuple[int, int]]) -> None:
         self.major = major
         self.minor = minor
+        #: Every entry's two values, by entry: what is written, sorted, with the tree.
+        self.keys = list(keys)
         self.entries: dict[tuple[int, int], int] = {}
         for entry, key in enumerate(keys):
             self.entries.setdefault(key, entry)
 
+    def record(self) -> Any:
+        """The ``TTreeIndex`` as a file keeps it: the entries in the order their major and
+        then minor values sort, each with its two values."""
+        from ...objects import IndexRecord
+
+        pairs = np.asarray(self.keys, dtype=np.int64).reshape(-1, 2)
+        order = np.lexsort((pairs[:, 1], pairs[:, 0]))
+        return IndexRecord(self.major, self.minor, pairs[order, 0], pairs[order, 1], order)
+
     def find(self, major: Any, minor: Any) -> int:
         return self.entries.get((int(major), int(minor)), -1)
+
+
+def index_of(tree: Any) -> _Index | None:
+    """The index a tree read from a file was written with - what ``BuildIndex`` made before
+    the tree was written - or ``None``."""
+    record = getattr(tree, "index", None)
+    if record is None:
+        return None
+    keys: list[tuple[int, int]] = [(0, 0)] * len(record.entries)
+    for major, minor, entry in zip(record.majors.tolist(), record.minors.tolist(),
+                                   record.entries.tolist(), strict=True):  # fmt: skip
+        keys[entry] = (major, minor)
+    return _Index(record.major, record.minor, keys)
 
 
 def _where(friend: Any) -> str:
@@ -92,6 +116,37 @@ class _Friends(_Reading):
             found = index.find(self._key(index.major, entry), self._key(index.minor, entry))
             if found >= 0:
                 friend._load(found, None)
+
+    def _matched(self, backing: Any, text: str) -> Any:
+        """``backing``, its friends with an index that ``text`` reads matched to it: only
+        the entries whose index values each such friend holds, each beside the friend's entry
+        of those values - as ROOT's draw passes over an entry its friend has no match for."""
+        indexed = self._indexed_read(backing, text)
+        if not indexed:
+            return backing
+        from .copying import subset
+
+        found = [self._entries_in(backing, friend._index) for _, friend in indexed]
+        rows = np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found]))
+        view = subset(backing, rows, self._name or "tree")
+        for (alias, friend), matched in zip(indexed, found, strict=True):
+            view.add_friend(subset(friend._backing(), matched[rows], alias), alias)
+        return view
+
+    def _indexed_read(self, backing: Any, text: str) -> list[tuple[str, Any]]:
+        """The friends with an index that ``text`` reads, which ``backing`` does not read
+        beside it entry for entry already."""
+        attached = getattr(backing, "friends", {})
+        return [(alias, friend) for alias, friend in self._friends
+                if friend._index is not None and f"{alias}." in text and alias not in attached]
+
+    @staticmethod
+    def _entries_in(backing: Any, index: _Index) -> np.ndarray[Any, Any]:
+        """The friend's entry for each of this tree's, by its index's two values; -1 where it
+        has none."""
+        read = backing.arrays([index.major, index.minor])
+        pairs = zip(_integers(read[index.major]), _integers(read[index.minor]), strict=True)
+        return np.asarray([index.find(major, minor) for major, minor in pairs], dtype=np.int64)
 
     def _key(self, name: str, entry: int) -> Any:
         """This tree's value of an index's name, for finding the friend's matching entry."""

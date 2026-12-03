@@ -236,6 +236,8 @@ class Dialect:
     counted_loop: Callable[[Emitter, Any, Any, str], bool] | None = None
     #: ``(emitter, range for statement)``: write a range ``for`` the library's way.
     range_loop: Callable[[Emitter, Any], bool] | None = None
+    #: ``(emitter, while statement)``: write a ``while`` loop the library's way.
+    while_loop: Callable[[Emitter, Any], bool] | None = None
 
     # -- running -----------------------------------------------------------------------
 

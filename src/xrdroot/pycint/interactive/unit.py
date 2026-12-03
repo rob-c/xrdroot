@@ -36,6 +36,7 @@ from ...cppstd.cells import Cell
 from ...pycxx.errors import CxxError as CintError
 from ...pycxx.errors import Refusal
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.objects import static_storage
 from ..declaring import translate_declaring
 from ..execute import session_dialect
 from .classify import Kind, kind
@@ -139,6 +140,7 @@ class Unit:
         #: bound - what ``.undo`` takes away.
         self.history: list[tuple[int, list[str]]] = []
         self.namespace: dict[str, Any] = {"__name__": "__cint__", "__file__": FILE}
+        static_storage(self.namespace)  # the session's globals, destroyed as it ends
         #: Each run's source map, by the file name its Python was compiled under.
         self.maps: dict[str, dict[int, tuple[str, int]]] = {}
         self.serial = 0

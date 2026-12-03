@@ -50,6 +50,10 @@ class Tolerance:
 REWRITES = [
     (re.compile(r"\x1b\[[0-9;]*[A-Za-z]"), ""),
     (re.compile(r"\b0x[0-9a-fA-F]+\b"), "0x<addr>"),
+    # An address a macro printed straight after its own text, ``"ctor X" << this``: no word
+    # boundary goes before it, so the rule above passes it by. Only a pointer's width of digits
+    # is one - eight and more - so a short hex number glued to a word stays compared.
+    (re.compile(r"(?<=[A-Za-z_])0x[0-9a-fA-F]{8,}\b"), "0x<addr>"),
     (re.compile(r"\b\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?\b"), "<date>"),
     (
         re.compile(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|"
@@ -59,6 +63,11 @@ REWRITES = [
     (re.compile(r"\b\d{1,2}:\d{2}:\d{2}\b"), "<time>"),
     # TStopwatch's times as the fitting tutorials print them: "RT=  0.902 s, Cpu=  0.460 s".
     (re.compile(r"\bRT= *\d+\.\d+ s, Cpu= *\d+\.\d+ s\b"), "RT=<time>, Cpu=<time>"),
+    # An RNTuple reader's metrics, "name|unit|description|value": the times its reads took
+    # and the bandwidths worked out from them, which ROOT's own two runs never share.
+    (re.compile(r"^(\S+\|(?:ns|MB/s)\|[^|]*\|)\S+$"), r"\1<time>"),
+    # A benchmark's speed, worked out from how long it took: "*  ROOTMARKS =3334.5   *".
+    (re.compile(r"\bROOTMARKS *= *\d+(\.\d+)?"), "ROOTMARKS = <speed>"),
     (re.compile(r"(/private)?/(var/folders|tmp)/\S*?tutorial-[^/\s]+"), "<workdir>"),
     # TTree::Print's compressed sizes: zlib builds (ROOT's ARM-tuned one among them) pack the
     # same bytes differently. The uncompressed "Total" beside them stays exact.

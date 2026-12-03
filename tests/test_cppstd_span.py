@@ -76,7 +76,8 @@ def test_a_char_pointer_of_a_character_is_its_text_and_of_an_object_the_object()
 
     held = Held()
     assert char_pointer(65) == "A"
-    assert char_pointer(None) == ""
+    # A null char* stays null: C's while-assign ends at one, and printf says glibc's (null).
+    assert char_pointer(None) is None
     assert char_pointer(held)[0:] is held  # an object's address, which indexes to the object
     assert char_pointer("text") == "text"
     assert char_pointer([1, 2]) == [1, 2]

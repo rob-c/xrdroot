@@ -22,6 +22,10 @@ from xrdroot.roofit.pdfs.prodpdf import RooProdPdf
 from xrdroot.roofit.rng import generator
 from xrdroot.roofit.variables import RooConstVar, RooRealVar
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 #: ROOT's first five Gaussian events.
 FIRST = [
     1.9978654352187961,

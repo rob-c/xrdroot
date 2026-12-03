@@ -78,6 +78,9 @@ from pycxx.instantiate import (
     _fixture as _fixture,
 )
 from pycxx.instantiate import (
+    _match_args as _match_args,
+)
+from pycxx.instantiate import (
     _match_dims as _match_dims,
 )
 from pycxx.instantiate import (
@@ -90,7 +93,13 @@ from pycxx.instantiate import (
     _mentions as _mentions,
 )
 from pycxx.instantiate import (
+    _named_there as _named_there,
+)
+from pycxx.instantiate import (
     _named_value as _named_value,
+)
+from pycxx.instantiate import (
+    _names_it as _names_it,
 )
 from pycxx.instantiate import (
     _number as _number,
@@ -108,6 +117,9 @@ from pycxx.instantiate import (
     _partial as _partial,
 )
 from pycxx.instantiate import (
+    _pattern_text as _pattern_text,
+)
+from pycxx.instantiate import (
     _renamed as _renamed,
 )
 from pycxx.instantiate import (
@@ -120,10 +132,19 @@ from pycxx.instantiate import (
     _settle as _settle,
 )
 from pycxx.instantiate import (
+    _spare_name as _spare_name,
+)
+from pycxx.instantiate import (
     _specificity as _specificity,
 )
 from pycxx.instantiate import (
     _test_name as _test_name,
+)
+from pycxx.instantiate import (
+    _vacuous_parameters as _vacuous_parameters,
+)
+from pycxx.instantiate import (
+    _vacuous_tail as _vacuous_tail,
 )
 from pycxx.instantiate import (
     _walk as _walk,

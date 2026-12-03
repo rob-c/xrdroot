@@ -15,6 +15,9 @@ from pycxx.emit_classes import (
     DUNDERS as DUNDERS,
 )
 from pycxx.emit_classes import (
+    SHARING as SHARING,
+)
+from pycxx.emit_classes import (
     UNSIGNED_64 as UNSIGNED_64,
 )
 from pycxx.emit_classes import (
@@ -105,6 +108,9 @@ from pycxx.emit_classes import (
     _methods_layout as _methods_layout,
 )
 from pycxx.emit_classes import (
+    _shared_members as _shared_members,
+)
+from pycxx.emit_classes import (
     _spelled as _spelled,
 )
 from pycxx.emit_classes import (
@@ -147,6 +153,7 @@ __all__ = [
     "member_name",
     "member_offsets",
     "python_name",
+    "SHARING",
 ]
 
 import sys as _sys

@@ -32,8 +32,8 @@ from __future__ import annotations
 import array
 import heapq
 import struct
-from collections.abc import Iterable, Iterator, Mapping
-from typing import TYPE_CHECKING, Any, Optional
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import numpy as np
 
@@ -41,13 +41,13 @@ from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
 from .objects import LEAF_TYPES
 from .tree import Jagged
-from .wmeasure import Measuring, version
+from .wmeasure import Measuring, basket_slots, version
 from .writer import BASKET_BYTES, BITS, WBuffer, _checked
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .writer import WritableDirectory
 
-__all__ = ["WritableTree", "BASKET_BYTES", "FixedText"]
+__all__ = ["WritableTree", "BASKET_BYTES", "FixedText", "Filling"]
 
 #: The record versions written here, which are the ones :mod:`.winfo`
 #: describes: what the file says about its classes is what its records are.
@@ -56,6 +56,8 @@ TREE_VERSION = 19
 #: the tree's own - a ``TNtuple`` is a tree followed by how many variables it has.
 TREE_KINDS = {"TTree": None, "TNtuple": 2, "TNtupleD": 1}
 BRANCH_VERSION = 12
+#: ``TTreeIndex``'s version: the one that keeps the minor values beside the major.
+TREE_INDEX_VERSION = 2
 LEAF_VERSION = 2
 SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
@@ -126,6 +128,22 @@ Packed = tuple[bytes, Optional["np.ndarray[Any, Any]"]]
 #: A column's feed waiting to send its next basket: the entry that fills it, the column's
 #: place among the branches, and the feed.
 Waiting = tuple[int, int, Iterator[int]]
+
+
+class Filling(NamedTuple):
+    """A tree being filled, as ``TTree::Print`` counts it: see :meth:`WritableTree.filling`."""
+
+    #: The tree streamed whole, as ``TTree::Print`` streams it, with the baskets still filling -
+    #: and the key of the tree ``TTree::AutoSave`` wrote, when it has.
+    record: int
+    #: How long the key of a basket of the named branch is.
+    basket_key: Callable[[str], int]
+    #: Every column, as it stands, by its branch's name.
+    columns: dict[str, Any]
+    #: Each branch of objects at the top of the tree, by name.
+    tops: dict[str, Any]
+    #: The class the tree is: a ``TNtuple``'s branches are titled otherwise.
+    classname: str
 
 
 def _require_branch_name(name: Any) -> None:
@@ -590,14 +608,19 @@ class _Record(_Column):
     TMVA's multiclass outputs are written.
     """
 
-    __slots__ = ("leaves",)
+    __slots__ = ("leaves", "given")
 
     def __init__(self, name: str, typecode: str, leaves: tuple[str, ...], basket_size: int) -> None:
         super().__init__(name, typecode, len(leaves), basket_size)
         self.leaves = leaves
+        #: The leaf list the branch was declared with, which ROOT keeps as its title as it
+        #: was written - ``a/I:b:c``, the type said once - when there is one.
+        self.given: str | None = None
 
     @property
     def title(self) -> str:
+        if self.given is not None:
+            return self.given
         return ":".join(f"{leaf}/{self.letter}" for leaf in self.leaves)
 
 
@@ -721,8 +744,11 @@ class _Text(_Variable):
 
     __slots__ = ("widest", "width")
 
-    def __init__(self, name: str, basket_size: int, width: int = 0) -> None:
+    def __init__(
+        self, name: str, basket_size: int, width: int = 0, part: tuple[str, str] | None = None
+    ) -> None:
         super().__init__(name, "B", basket_size)
+        self.part = part
         #: The longest string kept so far, in bytes; none yet is -1.
         self.widest = -1
         #: How many characters one entry has room for, when the macro said.
@@ -739,7 +765,10 @@ class _Text(_Variable):
 
     @property
     def leaf_title(self) -> str:
-        """The leaf title: the name, and the ``char[n]``'s size when the macro said one."""
+        """The leaf title: the leaf list's own, when one named the leaf - else the name, and the
+        ``char[n]``'s size when the macro said one."""
+        if self.part is not None:
+            return self.part[1]
         return self.name if self.width <= 1 else f"{self.name}[{self.width}]"
 
     def limits(self) -> bytes:
@@ -854,6 +883,27 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
+def _tree_index(buf: WBuffer, index: Any) -> None:
+    """``fTreeIndex``: none, or the ``TTreeIndex`` as its own ``Streamer`` writes it - its
+    ``TVirtualIndex`` base, the two names, how many entries, and three arrays of that many:
+    the major values, the minor ones and the entries, in the order the values sort."""
+    if index is None:
+        buf.u32(0)
+        return
+    at = buf.tag("TTreeIndex")
+    record = buf.start(TREE_INDEX_VERSION)
+    base = buf.start(1)
+    buf.named("", "")
+    buf.end(base)
+    buf.string(index.major)
+    buf.string(index.minor)
+    buf.i64(len(index.entries))
+    for values in (index.majors, index.minors, index.entries):
+        buf.raw(np.asarray(values, dtype=">i8").tobytes())
+    buf.end(record)
+    buf.end(at)
+
+
 def _attributes(buf: WBuffer) -> None:
     """The line, fill and marker bases a tree carries, at ROOT's defaults."""
     index = buf.start(ATTRIBUTE_VERSION)
@@ -954,7 +1004,7 @@ def _branch(
     buf.end(leaves)
     slots = 0 if isinstance(buf, Measuring) and not buf.held else written + 1
     baskets = _objarray(buf, slots)  # fBaskets: all on file, none in here
-    buf.raw(bytes(4 * slots))
+    basket_slots(buf, column, slots)
     buf.end(baskets)
     _table(buf, column.sizes, width, "i")  # fBasketBytes
     _table(buf, column.starts, width, "q")  # fBasketEntry
@@ -1009,9 +1059,9 @@ def _declared(
     written again with the same one.
     """
     if spec is str:
-        return _Text(name, basket_size)
+        return _Text(name, basket_size, part=part)
     if isinstance(spec, FixedText):
-        return _Text(name, basket_size, spec.width)
+        return _Text(name, basket_size, spec.width, part)
     typecode, length = _typecode(name, spec)
     if isinstance(length, int):
         return _Column(name, typecode, length, basket_size, part)
@@ -1108,9 +1158,26 @@ class WritableTree:
         self._entries = 0
         #: Where each cluster :meth:`flush` closed ends: one past its last entry.
         self._clusters: list[int] = []
+        #: ``fAutoFlush``: how many entries make a cluster when positive, else the compressed
+        #: bytes that would - ROOT's own default until something sets it.
+        self.auto_flush = AUTO_FLUSH
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
+        #: The compressed bytes whose passing ``TTree::Fill`` first flushes at - its default
+        #: ``fAutoFlush``, negated - when that is watched for; 0 when it is not. ``crossed``
+        #: is how many entries the tree held when its baskets first passed them.
+        self.watched = 0
+        self.crossed: int | None = None
+        #: Whether ``TTree::AutoSave`` has written the tree into its directory while it was
+        #: being filled, which leaves a key ``TTree::Print`` counts.
+        self.autosaved = False
+        #: What the keys of the tree's baskets are titled with: the tree's name, unless it was
+        #: renamed after its branches were made - ROOT's baskets keep the name they were made
+        #: under, and a branch reuses its basket once it is written.
+        self.basket_tree = name
+        #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
+        self.index: Any = None
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1220,6 +1287,18 @@ class WritableTree:
         """
         self._branch(column).compress = int(codes)
 
+    def title_leaves(self, column: str, title: str) -> None:
+        """Title a branch of several leaves by the leaf list it was declared with, as ROOT
+        keeps it - ``Branch("s", &s, "a/I:b:c")`` is titled ``a/I:b:c``, not each leaf's
+        type spelled out."""
+        found = self._branch(column)
+        if not isinstance(found, _Record):
+            raise ValueError(
+                f"{column!r} of {self.name!r} is not a branch of several leaves, so there is "
+                f"no leaf list to title it by"
+            )
+        found.given = str(title)
+
     def fill(self, **values: Any) -> None:
         """Add one entry, with a value for every column.
 
@@ -1323,8 +1402,9 @@ class WritableTree:
             column.keep(chunk, None)
             at += len(chunk)
             if column.pending >= per:
-                yield at // column.size  # the entry that fills the basket, before it goes
-                self._flush(column)
+                filled = at // column.size  # the entry that fills the basket, before it goes
+                yield filled
+                self._flush(column, self._entries + filled)
 
     def _feed_rows(
         self, column: _Column, raw: bytes, sizes: np.ndarray[Any, Any]
@@ -1352,11 +1432,40 @@ class WritableTree:
             done = stop
             if len(over):
                 yield done
-                self._flush(column)
+                self._flush(column, self._entries + done)
 
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
-        return self._file._key_length("TBasket", column.name, self.name, extra=19, wide=True)
+        return self._basket_key(column.name)
+
+    def _basket_key(self, branch: str) -> int:
+        """How long the key of a basket of the branch ``branch`` is."""
+        return self._file._key_length("TBasket", branch, self.basket_tree, extra=19, wide=True)
+
+    def filling(self) -> Filling:
+        """What ROOT holds of this tree while it is still being filled: what ``TTree::Print``
+        and ``TBranch::GetTotalSize`` count before it is written.
+
+        ROOT sends a basket out as soon as it is full, so only each branch's last one is
+        in memory, and that one is streamed with its branch. This tree, fed the entries
+        but not yet finished, is in the same state: its columns' baskets on file are the
+        ones ROOT's would be, and their entries not yet sent out are the ones ROOT holds.
+        """
+        key = self._basket_key
+        record = len(self._streamed(Measuring(held=True, basket_key=key), 0))
+        if self.autosaved:  # TTree::AutoSave left the tree's key in its directory
+            record += self._file._key_length(self.classname, self.name, self.title)
+        columns = {column.name: column for column in self._branches}
+        tops = {top.name: top for top in self._tops if not isinstance(top, _Column)}
+        return Filling(record, key, columns, tops, self.classname)
+
+    def zipped(self) -> int:
+        """``TTree::GetZipBytes``: what the tree's baskets on file take, compressed."""
+        return sum(column.zip_bytes for column in self._branches)
+
+    def tot_bytes(self) -> int:
+        """``TTree::GetTotBytes``: what the tree's baskets on file take, unpacked."""
+        return sum(column.tot_bytes for column in self._branches)
 
     def _require_open(self) -> None:
         if self._file.closed:
@@ -1374,15 +1483,23 @@ class WritableTree:
             f"are {', '.join(self._columns)}, and every entry needs all of them"
         )
 
-    def _flush(self, column: _Column) -> None:
+    def _flush(self, column: _Column, filled: int | None = None) -> None:
         """Write what one column has gathered as a basket of its own.
 
         A column whose entries differ in size carries a table of where each
         begins behind them, which ``fLast`` - where the entries end - is how a
-        reader finds.
+        reader finds. ``filled`` is how many entries the tree holds once the
+        entry that filled the basket is in, for a basket that went out full.
         """
         if not column.pending:
             return
+        self._send(column)
+        if filled is not None and self.watched and self.crossed is None:
+            if self.zipped() > self.watched:
+                self.crossed = filled
+
+    def _send(self, column: _Column) -> None:
+        """The basket ``column`` has gathered, on file."""
         payload = bytes(column.buffer)
         keylen = self._basket_keylen(column)
         table = column.table(keylen)
@@ -1398,7 +1515,7 @@ class WritableTree:
         seek, nbytes = self._file._put(
             "TBasket",
             column.name,
-            self.name,
+            self.basket_tree,
             payload + table,
             0,
             listed=False,
@@ -1412,6 +1529,35 @@ class WritableTree:
         column.tot_bytes += keylen + len(payload) + len(table)
         column.zip_bytes += nbytes
         column.emptied()
+
+    def optimise_baskets(self, auto_flush: int) -> None:
+        """``TTree::OptimizeBaskets``, as ``TTree::Fill`` calls it at the first autoflush: each
+        branch's basket size made what its share of the tree's bytes so far asks for.
+
+        ``auto_flush`` is the tree's ``fAutoFlush`` when it is called - set by the macro, or
+        still ROOT's default - which says how many entries a cluster of baskets will hold. It
+        is called once baskets are on file, so the tree's bytes are never none.
+        A branch holding others keeps its size; the rest are sized by :func:`_optimised`, and
+        ``TBranch::SetBasketSize`` keeps each above a hundred bytes and its name.
+        """
+        rows = self._leaf_rows()
+        sizes = _optimised(rows, self.tot_bytes(), self._entries, auto_flush)
+        for (holder, _nested), size in zip(rows, sizes, strict=True):
+            if size is not None:
+                floor = 100 + len(holder.name) + holder.entry_offset_len
+                holder.basket_size = max(size, floor)
+
+    def _leaf_rows(self) -> list[tuple[Any, bool]]:
+        """Every leaf of the tree as ``TTree::OptimizeBaskets`` walks them: the baskets of the
+        branch it is a leaf of, and whether that branch holds others."""
+        objects = [top for top in self._tops if not isinstance(top, _Column)]
+        rows = [row for top in objects for row in _object_rows(top)]
+        theirs = {id(holder) for holder, _nested in rows}
+        for column in self._branches:
+            if id(column) not in theirs:
+                leaves = len(column.leaves) if isinstance(column, _Record) else 1
+                rows += [(column, False)] * leaves
+        return rows
 
     def _branch(self, name: str) -> _Column:
         """The branch of this name - a column or a counter - as it is being written."""
@@ -1520,9 +1666,9 @@ class WritableTree:
         buf.i64(MAX_ENTRIES)  # fMaxEntryLoop
         buf.i64(0)  # fMaxVirtualSize
         buf.i64(AUTO_SAVE)
-        buf.i64(AUTO_FLUSH)
+        buf.i64(self.auto_flush)
         buf.i64(ESTIMATE)
-        _cluster_arrays(buf, ranges, [end - start for start, end in _pairs(self._clusters)])
+        _cluster_arrays(buf, ranges, self._cluster_sizes())
         if isinstance(buf, Measuring):
             buf.features()
         # The tree owns its branches - TCollection's kIsOwner, which ROOT's array carries.
@@ -1536,16 +1682,30 @@ class WritableTree:
         buf.u32(0)  # fAliases: none
         buf.i32(0)  # fIndexValues: an empty TArrayD
         buf.i32(0)  # fIndex: an empty TArrayI
-        buf.u32(0)  # fTreeIndex: none
+        _tree_index(buf, self.index)
         buf.u32(0)  # fFriends: none
         buf.u32(0)  # fUserInfo: none
         buf.u32(0)  # fBranchRef: none
         buf.end(index)
 
+    def set_index(self, index: Any) -> None:
+        """Write ``index`` - an :class:`~.objects.IndexRecord` - with the tree, as ROOT writes
+        the ``TTreeIndex`` ``BuildIndex`` made; its base is described in the file, as ROOT
+        describes it, and the index itself, streamed by hand, is not."""
+        self.index = index
+        self._file._file._used["TVirtualIndex"] = None
+
     def _cluster_ranges(self) -> list[int]:
         """``fClusterRangeEnd``: the last entry of each cluster :meth:`flush` closed - none when
         it was never called, which leaves the clusters to ``fAutoFlush``."""
         return [end - 1 for end in self._clusters]
+
+    def _cluster_sizes(self) -> list[int]:
+        """``fClusterSize``: what ``TTree::MarkEventCluster`` records for each range - the
+        autoflush's entries when they are set, else the entries the range itself holds."""
+        if self.auto_flush > 0:
+            return [self.auto_flush] * len(self._clusters)
+        return [end - start for start, end in _pairs(self._clusters)]
 
     def _write_branches(self, buf: WBuffer, origin: int) -> list[int]:
         """Every branch in order; what the tree's list of leaves holds for each leaf comes back.
@@ -1580,6 +1740,64 @@ class WritableTree:
             buf, column, self._entries, codes, count, titles_type=self.classname == "TTree"
         )
         return [origin + place + MAP_OFFSET for place in places[column.name]]
+
+
+def _object_rows(branch: Any) -> list[tuple[Any, bool]]:
+    """A branch of objects' leaves and those of the branches under it, as
+    :meth:`WritableTree._leaf_rows` lists them."""
+    rows = [(branch.baskets, bool(branch.children))] * len(branch.own)
+    for child in branch.children:
+        rows += _object_rows(child)
+    return rows
+
+
+#: ``TTree::OptimizeBaskets``'s bounds: the least and most a basket starts out allowed, the
+#: least it can ever be, the most its memory factor scales by, and the size a basket past ten
+#: million bytes falls back to. ROOT's hard upper limit of a gigabyte is never reached: the
+#: bounds scale by a hundred at the most.
+BASKET_MIN, BASKET_MAX, HARD_MIN, MOST_FACTOR, TOO_BIG = 512, 256_000, 8, 100.0, 10_000_000
+
+
+def _optimised(
+    rows: list[tuple[Any, bool]], tree_size: int, entries: int, auto_flush: int
+) -> list[int | None]:
+    """The basket size ``TTree::OptimizeBaskets`` gives the branch of each leaf - ``None`` for a
+    branch holding others - in its two passes: the first sizes each branch by its share of
+    the tree's bytes, and scales the bounds to the memory the tree has; the second sizes
+    them again within those, with room for a cluster's table of entries, rounded up to a
+    whole 512 bytes. ROOT's own arithmetic, unsigned truncations and all."""
+    average = tree_size / len(rows)
+
+    def sized(bounds: tuple[int, int, float], second: bool) -> list[int | None]:
+        return [None if nested else _sized(holder, average, entries, auto_flush, bounds, second)
+                for holder, nested in rows]  # fmt: skip
+
+    first = sized((BASKET_MIN, BASKET_MAX, 1.0), False)
+    used = sum(size for size in first if size is not None)
+    factor = min(tree_size / used, MOST_FACTOR) if used else MOST_FACTOR
+    bounds = (max(int(BASKET_MIN * factor), HARD_MIN), int(BASKET_MAX * factor), factor)
+    return sized(bounds, True)
+
+
+def _sized(
+    holder: Any,
+    average: float,
+    entries: int,
+    auto_flush: int,
+    bounds: tuple[int, int, float],
+    second: bool,
+) -> int:
+    """One branch's basket size in one pass of :func:`_optimised`."""
+    low, high, factor = bounds
+    total = holder.tot_bytes
+    one = 1 + int(total / entries)  # one entry's bytes: no basket is made smaller
+    size = int(min(holder.basket_size * (total / average) * factor, high))
+    if second:
+        if holder.entry_offset_len:  # room for the cluster's table of where entries begin
+            size += (auto_flush if auto_flush > 0 else entries) * 4 * 2
+        size = size - size % 512 + 512
+    size = max(size, one, low)
+    return high if size > TOO_BIG else size
 
 
 def _interleaved(feeds: list[Iterator[int]]) -> None:

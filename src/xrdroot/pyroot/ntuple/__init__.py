@@ -9,8 +9,18 @@ view, and printed as ROOT prints them.
 
 from __future__ import annotations
 
+from typing import Any
+
+from .attributes import (
+    RNTupleAttrPendingRange,
+    RNTupleAttrRange,
+    RNTupleAttrSetDescriptor,
+    RNTupleAttrSetReader,
+    RNTupleAttrSetWriter,
+)
 from .fields import RFieldPtr
-from .model import REntry, RField, RFieldBase, RNTupleModel, RResult
+from .importer import RNTupleImporter
+from .model import REntry, RField, RFieldBase, RFieldToken, RNTupleModel, RResult
 from .processor import RNTupleOpenSpec, RNTupleProcessor
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView
 from .views import (
@@ -19,7 +29,13 @@ from .views import (
     RNTupleReadOptions,
     kInvalidDescriptorId,
 )
-from .writing import RNTupleFillContext, RNTupleParallelWriter, RNTupleWriteOptions, RNTupleWriter
+from .writing import (
+    RNTupleFillContext,
+    RNTupleFillStatus,
+    RNTupleParallelWriter,
+    RNTupleWriteOptions,
+    RNTupleWriter,
+)
 
 __all__ = [
     "RNTupleModel",
@@ -28,10 +44,12 @@ __all__ = [
     "RFieldBase",
     "RResult",
     "RFieldPtr",
+    "RFieldToken",
     "RNTupleWriter",
     "RNTupleWriteOptions",
     "RNTupleParallelWriter",
     "RNTupleFillContext",
+    "RNTupleFillStatus",
     "RNTupleReader",
     "RNTupleView",
     "RNTupleDescriptor",
@@ -45,6 +63,18 @@ __all__ = [
     "NTupleSize_t",
     "kInvalidNTupleIndex",
 ]
+
+#: What of the above ROOT 6.40 still keeps under ``ROOT::Experimental``.
+EXPERIMENTAL: dict[str, Any] = {
+    "RNTupleProcessor": RNTupleProcessor,
+    "RNTupleOpenSpec": RNTupleOpenSpec,
+    "RNTupleAttrPendingRange": RNTupleAttrPendingRange,
+    "RNTupleAttrRange": RNTupleAttrRange,
+    "RNTupleAttrSetDescriptor": RNTupleAttrSetDescriptor,
+    "RNTupleAttrSetReader": RNTupleAttrSetReader,
+    "RNTupleAttrSetWriter": RNTupleAttrSetWriter,
+    "RNTupleImporter": RNTupleImporter,
+}
 
 #: ``ROOT::NTupleSize_t``: an entry's number, which is a Python ``int``.
 NTupleSize_t = int

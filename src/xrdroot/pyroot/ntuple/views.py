@@ -55,7 +55,7 @@ class _RangeIterator:
         self._at = int(at)
 
     def __iadd__(self, step: int) -> _RangeIterator:
-        self._at += int(step)
+        self._at += step if type(step) is int else int(step)
         return self
 
     def __index__(self) -> int:
@@ -67,7 +67,8 @@ class _RangeIterator:
         return isinstance(other, _RangeIterator) and other._at == self._at
 
     def __ne__(self, other: object) -> bool:
-        return not self == other
+        # asked once per item a range-for visits: said outright, not through ``==``
+        return not (isinstance(other, _RangeIterator) and other._at == self._at)
 
     __hash__ = None  # type: ignore[assignment]
 

@@ -33,7 +33,8 @@ def test_a_field_type_is_kept_by_the_name_roots_files_use(cxx, kept, spec) -> No
     assert (found.cxx, found.spec) == (kept, spec)
 
 
-@pytest.mark.parametrize("cxx", ["TVector3*", "std::vector<std::string>", "auto", "foo<int>"])
+@pytest.mark.parametrize("cxx", ["TVector3*", "std::vector<std::string>", "auto", "foo<int>",
+                                 "ROOT::RVec<TVector3>", "std::vector<flaot>"])
 def test_a_field_of_a_record_or_a_nested_collection_is_refused(cxx) -> None:
     with pytest.raises(UnsupportedFeatureError, match="RNTuple field of type"):
         field_type(cxx)
@@ -74,8 +75,25 @@ def test_a_record_is_held_as_the_object_its_class_default_constructs(
 
     monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
     held = field_type("TLorentzVector").holder()
+    assert isinstance(held, Event) and held.fE == 4.0
+    assert (held.fP.fX, held.fP.fZ) == (1.0, 3.0)
+
+
+def test_a_record_whose_object_lacks_a_member_is_held_as_its_members_holders(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object that does not keep every member the dictionary lists as an attribute of that
+    name cannot be what a fill reads, so the holder is a ``dict`` of the members' holders,
+    each starting from what the object has of it, or else the member's zero."""
+
+    class Event:
+        def __init__(self) -> None:
+            self.fE = 4.0
+
+    monkeypatch.setattr(fields, "_default_object", lambda cxx: Event())
+    held = field_type("TLorentzVector").holder()
     assert held["fE"].value == 4.0
-    assert (held["fP"]["fX"].value, held["fP"]["fZ"].value) == (1.0, 3.0)
+    assert (held["fP"]["fX"].value, held["fP"]["fZ"].value) == (0.0, 0.0)
 
 
 def test_a_default_object_is_the_class_a_dictionary_declares_or_there_is_none() -> None:
@@ -337,3 +355,51 @@ def test_a_record_whose_dictionary_the_kit_cannot_read_has_no_members(monkeypatc
 def test_a_record_that_holds_itself_is_refused() -> None:
     with pytest.raises(UnsupportedFeatureError, match="holds a Node of itself"):
         field_type("Node", frozenset({"Node"}))
+
+
+def test_a_token_names_a_field_in_its_models_schema_and_its_clones() -> None:
+    """``GetToken(name)`` gives the field's place and the model's schema: an entry of the
+    model or of a clone - as a writer's copy is - takes it, and one of another model refuses
+    it, as ROOT does."""
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["int"]("a")
+    pt = model.MakeField["float"]("pt")
+    token = model.GetToken("pt")
+    assert token == ROOT.RFieldToken(1, token.schema) and token != "pt"
+    assert hash(token) == hash(ROOT.RFieldToken(1, token.schema)) and "RFieldToken 1" in repr(token)
+    assert model.GetDefaultEntry().GetPtr(token) is pt
+    assert model.GetDefaultEntry().GetToken("pt") == token
+    clone = model.Clone()
+    assert clone.GetToken("pt") == token and clone.GetDefaultEntry().GetToken("pt") == token
+    assert clone.CreateEntry().GetPtr(token).value == 0.0
+    with pytest.raises(KeyError, match="invalid field name: x"):
+        model.GetToken("x")
+    other = ROOT.RNTupleModel.Create()
+    other.MakeField["float"]("pt")
+    with pytest.raises(RuntimeError, match="invalid token for this entry"):
+        other.CreateEntry().GetPtr(token)
+
+
+def test_a_raw_pointer_entry_is_read_through_what_it_is_bound_to() -> None:
+    """``BindRawPtr`` keeps the address a framework hands it - a cell, an element or a member
+    of an object - and the fill reads what is there then."""
+    from xrdroot.cppstd.cells import AttrRef, Cell, ItemRef
+    from xrdroot.pyroot.ntuple.writing import _snapshot
+
+    model = ROOT.RNTupleModel.CreateBare()
+    for name in ("a", "b", "c"):
+        model.MakeField["std::uint32_t"](name)
+    entry = model.CreateRawPtrWriteEntry()
+
+    class Holder:
+        n = 5
+
+    cell, items = Cell(3), [7, 8]
+    entry.BindRawPtr(model.GetToken("a"), cell)
+    entry.BindRawPtr("b", ItemRef(items, 1))
+    entry.BindRawPtr(model.GetToken("c"), AttrRef(Holder(), "n"))
+    cell.value = 4
+    kind = field_type("std::uint32_t")
+    assert [int(_snapshot(held, kind)) for held in entry.values().values()] == [4, 8, 5]
+    with pytest.raises(KeyError, match="invalid field name"):
+        entry.BindRawPtr("d", cell)

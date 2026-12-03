@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import keyword
 from collections.abc import Callable as Callable
+from dataclasses import replace as replace
 from typing import Any as Any
 
 from .base import Out as Out
@@ -19,6 +20,7 @@ from .base import P as P
 from .base import taken as taken
 from .ctype import CType as CType
 from .dialect import active as active
+from .errors import Where as Where
 from .infer import Inference as Inference
 from .limits import is_limit as is_limit
 from .limits import limit_text as limit_text
@@ -457,7 +459,19 @@ class NameEmitter(Inference):
     def spelled(self, ctype: CType) -> str:
         """``ctype`` as a library's template is given it: instances of the program's templates
         by their C++ names."""
-        return type_text(ctype, self.program.templates.spellings)
+        return type_text(self.worked_out(ctype), self.program.templates.spellings)
+
+    def worked_out(self, ctype: CType) -> CType:
+        """``ctype`` with every ``decltype(m)`` in it, at any depth, the type ``m`` was declared
+        with - ``MakeField<decltype(Event::id)>`` is given the member's type, not a word to
+        guess from. One naming nothing the macro declares is ``auto``, as before."""
+        if ctype.name == "decltype" and ctype.args:
+            found = self.typeof(Name(Where("<decltype>", 0), str(ctype.args[0]).split("::")))
+            return found if found is not None else CType("auto")
+        if not ctype.args:
+            return ctype
+        args = [self.worked_out(arg) if isinstance(arg, CType) else arg for arg in ctype.args]
+        return replace(ctype, args=args)
 
     def targs(self, targs: list[Any] | None) -> str:
         """``<double, 3>`` as the subscript ``['double', 3]`` a library's template takes."""

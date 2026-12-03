@@ -46,6 +46,9 @@ from .fields import Refused as Refused
 from .fields import build as build
 from .fields import join as join
 from .schema import (
+    ATTRIBUTE_SCHEMA as ATTRIBUTE_SCHEMA,
+)
+from .schema import (
     DEFERRED as DEFERRED,
 )
 from .schema import (
@@ -310,12 +313,17 @@ class RNTuple:
     @classmethod
     def from_key(cls, key: KeyLike, source: SourceLike) -> RNTuple:
         """The RNTuple a ``ROOT::RNTuple`` key anchors: its header and footer read."""
-        anchor = Anchor.parse(key.payload(source), key.name)
+        return cls._anchored(key.name, key.payload(source), source)
+
+    @classmethod
+    def _anchored(cls, name: str, payload: bytes, source: SourceLike) -> RNTuple:
+        """The RNTuple an anchor's payload points at: its header and footer read."""
+        anchor = Anchor.parse(payload, name)
         header = read_block(source, anchor.header, anchor.max_key)
         schema = read_header(open_envelope(header, HEADER))
         footer = read_block(source, anchor.footer, anchor.max_key)
         groups = read_footer(open_envelope(footer, FOOTER), schema)
-        return cls(key.name, Store(source, schema, anchor, groups))
+        return cls(name, Store(source, schema, anchor, groups))
 
     def __repr__(self) -> str:
         return (
@@ -402,6 +410,30 @@ class RNTuple:
     @property
     def num_clusters(self) -> int:
         return sum(group.clusters for group in self._store.groups)
+
+    @property
+    def attribute_sets(self) -> list[str]:
+        """The names of the attribute sets linked to this RNTuple, in the footer's order."""
+        return [linked.name for linked in self._store.schema.attributes]
+
+    def attribute_set(self, name: str) -> RNTuple:
+        """The attribute set called ``name``: an RNTuple of its own, with an entry per range
+        of this one's entries - ``_rangeStart``, ``_rangeLen`` and the record ``_userData``
+        of the values the range was given."""
+        found = [linked for linked in self._store.schema.attributes if linked.name == name]
+        if not found:
+            raise KeyError(f"{name!r} is not an attribute set of {self.name!r}; there is "
+                           f"{', '.join(self.attribute_sets) or 'none'}")  # fmt: skip
+        linked = found[0]
+        if linked.version[0] != ATTRIBUTE_SCHEMA[0]:
+            raise errors.UnsupportedFeatureError(
+                f"the attribute set {name!r} of {self.name!r} is of schema version "
+                f"{linked.version[0]}.{linked.version[1]}; this reads version "
+                f"{ATTRIBUTE_SCHEMA[0]}, whose meaning is the only one known"
+            )
+        source = self._store.source
+        payload = source.read(linked.anchor.offset, linked.anchor.size)
+        return RNTuple._anchored(name, payload, source)
 
     def keys(self) -> list[str]:
         """Every top-level field, readable here or not."""
