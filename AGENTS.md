@@ -50,33 +50,36 @@ boundaries. Keep those boundaries clean (see "Components").
 | Random numbers | `pyrandom/` (its own project: generators, distributions, `libm`) | `src/xrdroot/random/` — `TRandom*`, `gRandom`, `Rndm`/`Rannor`/`PoissonD` |
 | Quadrature, roots, 1-D minima | `pyquaf/` (its own project: QAGS, Gauss-Kronrod, Brent) | `src/xrdroot/numerics/` — `BrentMinimizer1D`, and ROOT's stderr lines |
 | Expressions over columns | `pyformula/` (its own project: lexer, parser, binder, evaluator, `Jagged`) | `src/xrdroot/formula/` — `TMath::`, ROOT's typedefs, `select`, `objects` |
+| C++ standard library in Python | `pycppstd/` (its own project: containers, strings, streams, `printf`, chrono, filesystem, typenames) | `src/xrdroot/cppstd/` — `std.`, and `pyroot/stl.py`, `pyroot/stdlib.py` |
+| C++ → Python translator (no library past the standard) | `pycxx/` (its own project: lexer to emitter, `runtime/` that translated code calls, `runtime/gtest/`) | `src/xrdroot/pycxx/` — the wrappers `pycint` fills in through `dialect.py` |
+| Statistical tails and special functions | `pymaths/` (its own project: chi-square/Kolmogorov tails, elliptic integrals, zeta, `Ei`, Lambert W, Beta, and `ROOT::Math`'s free functions) | `src/xrdroot/stats.py`, `mathsmore.py`, `function/{rootmath,bessel,legendres,shapes,distributions,densities}.py`, and `efficiency.py`'s two Beta functions |
+| Spectra (TSpectrum) | `pyspectrum/` (its own project: Morhac's backgrounds, Markov, Gold and Lucy, search, fits, transforms) | `src/xrdroot/spectrum/` — and `pyroot/spectra` |
+| Geometry (TGeo) | `pygeom/` (its own project: matrices, shapes, meshes, GDML, projection, scene) | `src/xrdroot/geom/` — and `pyroot/geom` |
+| RNTuple (read and written) | `pyrntuple/` (its own project: the reader, the writer, `Jagged` as tree I/O keeps it) | `src/xrdroot/rntuple/` and `src/pyntuple/` — and `pyroot/ntuple` |
 | File I/O, trees, streamers | `src/xrdroot/{file,tree,streamers,writer,wtree,wbranch,…}.py` | `pyroot/trees`, `pyroot/core` |
-| C++ → Python translator (no ROOT) | `src/xrdroot/pycxx/` (`runtime/` is what translated code calls; `dialect.py` is the interface a library's dialect fills in) | — |
 | ROOT's dialect, `.x`/`.L`/`ProcessLine`, the CINT prompt | — | `src/xrdroot/pycint/` (`xrdroot.cint` is its compatibility shim) |
-| C++ standard library in Python | `src/xrdroot/cppstd/` | `pyroot/stl.py`, `pyroot/stdlib.py` |
 | Histograms, graphs, functions | `hist.py`, `graph*.py`, `function/`, `formula/` | `pyroot/core`, `pyroot/graphics` |
 | Fitting | `fit/` | `pyroot/core` |
 | Canvas renderer (ROOT's pixels) | `canvas/` (rasteriser, fonts, TLatex layout) | `pyroot/graphics` |
 | Plotting with matplotlib/plotly/bokeh | `plot/` | the draw hook in `pyroot/core` |
 | RooFit / RooStats / HistFactory | `roofit/`, `roostats/`, `histfactory/` | `pyroot/roofit`, `pyroot/roostats` |
 | RDataFrame | `rdf/` | `pyroot/rdf` |
-| RNTuple | `rntuple/` | `pyroot/ntuple` |
-| TMVA | `tmva/` | `pyroot/tmva.py` |
-| Spectra (TSpectrum) | `spectrum/` | `pyroot/spectra` |
-| Geometry (TGeo) | `geom/` | `pyroot/geom` |
+| TMVA | `tmva/` | `pyroot/tmva.py |
 | ROOT 7 (RHist, RCanvas) | — | `pyroot/histv7`, `pyroot/rcanvas` |
 | Linear algebra | — | `pyroot/linalg` |
 | Test harnesses (dev only) | `tools/rootsuite/` (all five kinds), `tools/tutorials/` (oracle comparison), `tools/cint_survey.py` | — |
 
-Three engines are already out: `pyrandom`, `pyquaf` and `pyformula` are top-level
-projects with their own `pyproject.toml`, `README.md`, `src/` and `tests/`, and the
-modules of the same name in `src/xrdroot/` are wrappers that put ROOT's face back
-on them. They import nothing of xrdroot and name no ROOT class; what ROOT's dialect
-needs is installed through six documented seams (the refusal type, the error
-class, `functions.register`, `functions.LOOKUP`, `jagged.convert_with`, and the
-`Whole` protocol). Adding to one of those areas means changing the project, not
-its wrapper. `pip install -e .` installs all four source trees, and the pytest
-`pythonpath` names the three engine trees, so a fresh clone needs no extra step.
+Nine engines are out: `pyrandom`, `pyquaf`, `pyformula`, `pycppstd`, `pycxx`,
+`pymaths`, `pyspectrum`, `pygeom` and `pyrntuple` are top-level projects with
+their own `pyproject.toml`, `README.md`, `src/` and `tests/`, and the modules
+of the same name in `src/xrdroot/` (and `src/pyntuple/`) are wrappers that put
+ROOT's face back on them. They import nothing of xrdroot and name no ROOT
+class; what a ROOT-facing layer needs is installed through documented seams
+(refusal types, `functions.register`, `jagged.convert_with`, the `Whole`
+protocol, and the writer's `use_compression` and streamer-info registration).
+Adding to one of those areas means changing the project, not its wrapper.
+`pip install -e .` installs all the source trees, and the pytest `pythonpath`
+names the engine trees, so a fresh clone needs no extra step.
 
 New PyROOT modules must be added to `SUBMODULES` in
 `src/xrdroot/pyroot/__init__.py`. Follow how existing areas split an engine

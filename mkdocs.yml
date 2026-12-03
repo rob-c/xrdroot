@@ -67,6 +67,7 @@ nav:
       - "A container written as a file's key is its length and then its items": gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md
       - "A deselected gate test hides whatever it would have caught": instructions/a-deselected-gate-test-hides-whatever-it-would-have-caught.md
       - "The error definition travels with the FCN, not with the minimiser": discoveries/the-error-definition-travels-with-the-fcn-not-with-the-minimiser.md
+      - "A char literal becomes ord, so a string joined to it needs chr": discoveries/a-char-literal-becomes-ord-so-a-string-joined-to-it-needs-chr.md
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
       - "Minuit2's expression templates evaluate their arms back to front": discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md
       - "Minuit2's warnings travel one level, and the relay reads them off standard output": discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md
