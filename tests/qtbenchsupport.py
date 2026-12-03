@@ -8,6 +8,7 @@ the developer's own), and the promise that no window is left open for the next t
 
 from __future__ import annotations
 
+import gc
 import os
 import time
 from pathlib import Path
@@ -66,6 +67,16 @@ def opened(settings: Any, paths: Any = (), tree: str | None = None,
     return qtbench.open_window(paths=list(paths), tree=tree, session=session, settings=settings)
 
 
+def shut(workbench: Any) -> None:
+    """Close every file a workbench has open, so that no file is left for the next test.
+
+    Closing the current file alone is not enough once a test has opened a second: the first is
+    still open, and the garbage collector's closing of it arrives as a warning in the next test.
+    """
+    for opened in list(workbench.explorer.roots()):
+        workbench.close_file(opened.key)
+
+
 def close_windows() -> None:
     """Close every window the process has open, and let go of the files they had, so the next
     test starts with no window and with nothing open."""
@@ -74,6 +85,7 @@ def close_windows() -> None:
         made.workbench.close_file()
     qt.OPEN.clear()
     pump(1)
+    gc.collect()  # a reader a closed window held is closed here, not in the next test
 
 
 def click(widget: Any, where: Any, button: Any = None) -> None:
@@ -104,37 +116,30 @@ def frame_middle(plot: Any, low: float, high: float) -> tuple[Any, Any]:
             QPoint(round(xs.to_pixel(high)), round(middle)))
 
 
-def index_of(model: Any, key: str, parent: Any = None) -> Any:
-    """The row standing for ``key``, opening levels on the way down until it is found.
+def row_of(window: Any, key: str) -> Any:
+    """The Branches row standing for ``key``, or ``None`` when the column is not showing it."""
+    from xrdroot.gui.qtbench.branches import ITEM_ROLE
 
-    A Files model is lazy, so the row may not exist yet: every level on the way is fetched the
-    way expanding it would fetch it, which is what makes finding a branch a test of the laziness.
-    """
-    for row in range(model.rowCount(parent)):
-        index = model.index(row, 0, parent)
-        item = model.item_at(index)
-        if item is not None and item.key == key:
-            return index
-        if item is not None and item.expandable:
-            if model.canFetchMore(index):
-                model.fetchMore(index)
-            found = index_of(model, key, index)
-            if found is not None:
-                return found
+    held = window.branches.list
+    for at in range(held.count()):
+        item = held.item(at)
+        found = item.data(ITEM_ROLE)
+        if found is not None and found.key == key:
+            return item
     return None
 
 
 def click_a_branch(window: Any, key: str) -> Any:
-    """Click the Files row for ``key``: the tree is opened down to it and scrolled into view.
+    """Click the Branches row for ``key``, as a reader does: scrolled to, then clicked.
 
-    A Files row only has a place on the screen once the levels above it are expanded, so the
-    tree is expanded as a reader would expand it and the row is scrolled to before it is clicked.
+    A row only has a place on the screen once its column has laid it out, so the row is scrolled
+    into view before it is clicked and the click lands where the painted row is.
     """
-    view = window.files.view
-    view.expandAll()
-    index = index_of(window.files.model, key)
-    assert index is not None, f"{key} is not in the Files panel"
-    view.scrollTo(index)
+    view = window.branches.list
+    item = row_of(window, key)
+    assert item is not None, f"{key} is not in the Branches column"
+    index = view.indexFromItem(item)
+    view.scrollToItem(item)
     pump()
     click(view.viewport(), view.visualRect(index).center())
     return index

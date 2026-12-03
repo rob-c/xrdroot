@@ -1,16 +1,15 @@
-"""``BenchWindow``: the workbench's window - menus, docks, a toolbar and a status bar.
+"""``BenchWindow``: the workbench's one window - a header, three columns, a drawer, a footer.
 
-The behaviour is the workbench's (:mod:`xrdroot.gui.bench.workbench`) and the picture's is the
-plot's (:mod:`xrdroot.gui.qtbench.plot`); this module is the frame around them, and nothing else.
-It builds the five menus, the toolbar, the four docks and the status bar; it owns the settings
-the window is remembered by - where it was left, and which files were opened in it; it takes a
-dropped ``.root`` file and a ``--tree`` from the command line; and it is the window's **one**
-listener on the workbench: the workbench names a topic, the same topic always redraws the same
-panel, and no panel ever calls another.
+The note's second design is a quiet native window with nothing that can be torn off: the file and
+the tree and the Draw box in a 48-pixel header, a Branches column, the pad with its axis wells and
+its gallery of ways of drawing, an inspector of cut cards and studies, a drawer with the macro in
+it, and a footer that says what passes. There are no docks - a column is hidden from the View menu
+and never floats - because a panel that can be lost is a panel a newcomer loses.
 
-The dock layout is the note's: files on the left, the plot in the middle, the selection and the
-studies on the right, the rows and the macro below - which is the order somebody works in, from
-"what is in this file" through "what does the selection keep" to "what does the macro say".
+This module is the frame and nothing else: every gesture is one workbench call, the workbench
+names what changed (:data:`~xrdroot.gui.bench.workbench.Topic`), and the topic decides which panel
+is redrawn. It owns the settings the window is remembered by - where it was left, and the files
+opened in it - and the dialogs a menu entry opens.
 """
 
 from __future__ import annotations
@@ -20,16 +19,21 @@ from collections.abc import Iterable, Sequence
 from typing import Any, ClassVar
 
 from ..bench import _demo
-from ..bench.workbench import Workbench
+from ..bench.workbench import Topic, Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
-from .bottom import BottomDock
-from .files import FilesDock
-from .plotpane import PlotPane
-from .selection import SelectionDock
-from .study import StudyDock
+from ..workbench import numeric
+from .branches import Branches
+from .drawer import DRAWER_HEIGHT, TABS, Drawer
+from .gallery import Gallery
+from .header import HEADER_HEIGHT, Header
+from .inspector import Inspector
+from .padpane import PadPane
+from .style import apply as apply_style
+from .welcome import Welcome
 
-__all__ = ["APPLICATION", "BenchWindow", "ORGANISATION", "RECENT_LIMIT", "open_window"]
+__all__ = ["APPLICATION", "BenchWindow", "FOOTER_HEIGHT", "ORGANISATION", "RECENT_LIMIT",
+           "TAB_KEYS", "open_window"]  # fmt: skip
 
 #: The settings the window is remembered under - the same pair ``TBrowser``'s window would use if
 #: it kept any, so that a user has one place where a window's habits live.
@@ -38,15 +42,21 @@ ORGANISATION, APPLICATION = "xrdroot", "workbench"
 #: What is kept between sessions: where the window was, and the files opened in it.
 GEOMETRY, RECENT = "geometry", "recent"
 
-#: How many recent files the File menu and the welcome page offer. A list long enough to hold
-#: every file of a session is a list nobody reads; this is a week's worth of one analysis.
+#: How many recent files the welcome page and the File menu offer.
 RECENT_LIMIT = 8
 
-#: The size a first window opens at, and the size below which the four docks leave no plot.
-FIRST_SIZE, MINIMUM_SIZE = (1240, 800), (760, 520)
+#: The size the window opens at - the note's own - and the size below which the pad is a slit.
+FIRST_SIZE, MINIMUM_SIZE = (1480, 920), (1020, 640)
+
+#: The footer's height, in pixels, and what the drawer's four tabs are pressed with.
+FOOTER_HEIGHT = 28
+TAB_KEYS = {"1": TABS[0], "2": TABS[1], "3": TABS[2], "4": TABS[3]}
 
 #: What the File menu's Recent submenu says before anything has been opened there.
 NO_RECENT = "no file opened yet"
+
+#: What the footer says before a tree is current.
+NO_FILE = "no file is open yet · open a ROOT file, or the demo file"
 
 #: What a drop of something that is not a file is answered with: a refusal, in a sentence, in
 #: Messages, because a window that silently ignores a drop looks broken.
@@ -55,13 +65,13 @@ DROPPED = (
     ".root file, or use File → Open…"
 )
 
-#: What *Getting started* says: the same three lines the welcome page carries, plus the two
-#: commands that bring a newcomer here and take the macro away again.
+#: What *Getting started* says: the three gestures the welcome page carries, and the two commands
+#: that bring a newcomer here and take the macro away again.
 GETTING_STARTED = (
     "Open a ROOT file with File → Open…, or the demo file, which needs no data of one's own.\n\n"
-    "1. Click a branch in Files to draw it.\n"
-    "2. Drag across the plot, then cut to the range or fit a peak in it.\n"
-    "3. Read the ROOT macro in the tab below: every gesture has already been written there.\n\n"
+    "1. Click a branch in Branches to draw it; Shift-click it for the next axis.\n"
+    "2. Drag across the pad to cut the range or fit a peak in it.\n"
+    "3. Read the ROOT macro in the drawer below: every gesture has already been written there.\n\n"
     "Export the macro with File → Export macro…, and run it with ROOT:\n"
     "    root -l -b -q analysis.C\n\n"
     "xrdroot view data.root opens this window on a file; xrdroot view --web data.root serves "
@@ -82,34 +92,38 @@ SESSION_FILTER = "sessions (*.json);;All files (*)"
 MACRO_FILTER = "ROOT macros (*.C *.cxx);;All files (*)"
 PASS_FILTER = "ROOT files (*.root);;All files (*)"
 
+#: What the URL box asks for, and what a URL with no scheme is refused with.
+URL_TITLE = "Open a ROOT file behind a URL"
+URL_PROMPT = "root:// for an XRootD door, https:// for a web server"
+URL_SCHEMES = ("root://", "https://", "http://")
+
 
 class BenchWindow:
-    """The workbench's window: the docks, the menus, the toolbar, the status bar, and the keys."""
+    """The workbench's window: the shell's panels, the menus, the footer, and the keys."""
 
     def __init__(self, workbench: Workbench | None = None, settings: Any = None) -> None:
         qtapp.application()
         self._core, self._gui, self._widgets = qt_modules()
+        apply_style(self._widgets.QApplication.instance())
         self.workbench = Workbench() if workbench is None else workbench
         self.settings = self._settings() if settings is None else settings
         self.window = self._widgets.QMainWindow()
         self.window.setWindowTitle("xrdroot · the workbench")
         self.window.resize(*FIRST_SIZE)
         self.window.setMinimumSize(*MINIMUM_SIZE)
-        #: Every action by its label, so that a key, the toolbar and a test all press one thing.
+        #: Every action by its label, so that a key, a menu entry and a test all press one thing.
         self.actions: dict[str, Any] = {}
-        #: The docks by name, which is what the View menu's checkboxes switch.
-        self.docks: dict[str, Any] = {}
-        #: The keys no menu entry carries, by their sequence.
+        #: What can be hidden from the View menu, by the name the note gives it.
+        self.panels: dict[str, Any] = {}
+        #: The keys, by their sequence: the menu's own and the ones only the keyboard carries.
         self.keys: dict[str, Any] = {}
         #: The box a Help menu entry opened, kept so that Qt does not take it away mid-read.
         self.boxes: list[Any] = []
         #: The recent files, newest first: the File menu's submenu reads the same list.
         self.recent: list[str] = []
         self._panels()
-        self._docks()
+        self._laid_out()
         self._menus()
-        self._toolbar()
-        self._status()
         self._keys()
         self.window.setAcceptDrops(True)
         self._filter = qtapp.event_filter(self.window, self._event)
@@ -117,46 +131,107 @@ class BenchWindow:
         self._restored()
         self.recent = self._read_recent()
         self._fill_recent()
-        self.plot_pane.show_recent(self.recent)
+        self.welcome.show_recent(self.recent)
         self._drawn()
 
     # -- what the window is made of --------------------------------------------------------
 
     def _panels(self) -> None:
-        """The four panels, wired to each other only where a gesture crosses two of them."""
-        self.plot_pane = PlotPane(self.workbench)
-        self.files = FilesDock(self.workbench)
-        self.selection = SelectionDock(self.workbench, self.plot_pane.display)
-        self.study = StudyDock(self.workbench)
-        self.bottom = BottomDock(self.workbench)
-        self.plot_pane.on_open.append(self.open_dialog)
-        self.plot_pane.on_demo.append(self.open_demo)
-        self.plot_pane.on_path.append(self._one_path)
-        self.plot_pane.on_fit.append(self.study.fit_here)
-        self.plot_pane.on_sideband.append(self.study.sideband_here)
+        """The six panels, wired to each other only where a gesture crosses two of them."""
+        self.header = Header(self.workbench)
+        self.branches = Branches(self.workbench)
+        self.padpane = PadPane(self.workbench)
+        self.gallery = Gallery(self.workbench)
+        self.inspector = Inspector(self.workbench, self.padpane.display)
+        self.drawer = Drawer(self.workbench)
+        self.welcome = Welcome()
+        self.header.on_undo.append(self.workbench.undo)
+        self.header.on_redo.append(self.workbench.redo)
+        self.header.on_save_pass.append(self.save_pass_dialog)
+        self.header.on_export.append(self.export_macro_dialog)
+        self.branches.on_pick.append(self._picked)
+        self.padpane.on_fit.append(self.inspector.study.fit_here)
+        self.padpane.on_sideband.append(self.inspector.study.sideband_here)
+        self.welcome.on_open.append(self.open_dialog)
+        self.welcome.on_url.append(self.open_url_dialog)
+        self.welcome.on_demo.append(self.open_demo)
+        self.welcome.on_path.append(self._one_path)
 
-    def _docks(self) -> None:
-        """Files left, the plot centre, Selection over Study right, and the rest below."""
-        area = self._core.Qt.DockWidgetArea
-        left = self._dock("Files", self.files)
-        right = self._dock("Selection", self.selection)
-        study = self._dock("Study", self.study)
-        below = self._dock("Rows · macro · steps · messages", self.bottom)
-        self.window.addDockWidget(area.LeftDockWidgetArea, left)
-        self.window.addDockWidget(area.RightDockWidgetArea, right)
-        self.window.splitDockWidget(right, study, self._core.Qt.Orientation.Vertical)
-        self.window.addDockWidget(area.BottomDockWidgetArea, below)
-        self.window.setCentralWidget(self.plot_pane)
-        left.setMinimumWidth(220)
-        right.setMinimumWidth(300)
-        below.setMinimumHeight(160)
+    def _picked(self, item: Any, shift: bool) -> None:
+        """A branch in Branches was clicked: it fills X, or with Shift the next free well."""
+        if shift:
+            self.padpane.add_axis(item.name)
+        else:
+            self.padpane.choose_x(item.name)
 
-    def _dock(self, name: str, panel: Any) -> Any:
-        """One dock holding one panel, named so that the View menu has something to say."""
-        made = self._widgets.QDockWidget(name, self.window)
-        made.setObjectName(f"bench-{name.split(' ')[0].lower()}")
-        made.setWidget(panel)
-        self.docks[name] = made
+    def _laid_out(self) -> None:
+        """The header, the three columns over the drawer, and the footer: nothing floatable."""
+        centre = self._centre()
+        self.columns = self._widgets.QSplitter(self._core.Qt.Orientation.Horizontal)
+        self.columns.setObjectName("columns")
+        self.columns.addWidget(self.branches)
+        self.columns.addWidget(centre)
+        self.columns.addWidget(self.inspector)
+        self.columns.setStretchFactor(1, 1)
+        self.columns.setChildrenCollapsible(True)
+        self.body = self._widgets.QSplitter(self._core.Qt.Orientation.Vertical)
+        self.body.setObjectName("body")
+        self.body.addWidget(self.columns)
+        self.body.addWidget(self.drawer)
+        self.body.setStretchFactor(0, 1)
+        self.body.setSizes([FIRST_SIZE[1] - HEADER_HEIGHT - FOOTER_HEIGHT - DRAWER_HEIGHT,
+                            DRAWER_HEIGHT])  # fmt: skip
+        root = self._widgets.QWidget()
+        root.setObjectName("bench")
+        down = self._widgets.QVBoxLayout(root)
+        down.setContentsMargins(0, 0, 0, 0)
+        down.setSpacing(0)
+        down.addWidget(self.header)
+        down.addWidget(self.body, 1)
+        down.addWidget(self._footer())
+        self.window.setCentralWidget(root)
+        #: Which columns the reader wants to see, which is not the same as which are shown: the
+        #: welcome page hides them all and gives them back when a tree is opened.
+        self._wanted: dict[str, bool] = {}
+        for name, panel in (("Branches", self.branches), ("Inspector", self.inspector),
+                            ("Drawer", self.drawer)):  # fmt: skip
+            self.panels[name] = panel
+            self._wanted[name] = True
+
+    def _centre(self) -> Any:
+        """The welcome page or the pad, and the gallery under the pad."""
+        self.stack = self._widgets.QStackedWidget()
+        self.stack.setObjectName("centre")
+        self.stack.addWidget(self.welcome)
+        self.stack.addWidget(self.padpane)
+        made = self._widgets.QWidget()
+        made.setObjectName("centre")
+        down = self._widgets.QVBoxLayout(made)
+        down.setContentsMargins(0, 0, 0, 0)
+        down.setSpacing(0)
+        down.addWidget(self.stack, 1)
+        down.addWidget(self.gallery)
+        return made
+
+    def _footer(self) -> Any:
+        """The one line under everything, and a thin bar of the share that passes."""
+        made = self._widgets.QWidget()
+        made.setObjectName("footer")
+        made.setFixedHeight(FOOTER_HEIGHT)
+        across = self._widgets.QHBoxLayout(made)
+        across.setContentsMargins(10, 0, 10, 0)
+        across.setSpacing(10)
+        self.status_label = self._widgets.QLabel()
+        self.status_label.setObjectName("status")
+        self.status_label.setAccessibleName("What is open and what passes")
+        self.pass_bar = self._widgets.QProgressBar()
+        self.pass_bar.setRange(0, 1000)
+        self.pass_bar.setTextVisible(False)
+        self.pass_bar.setFixedWidth(160)
+        self.pass_bar.setAccessibleName("The share of the entries that pass")
+        self.pass_bar.setToolTip("the share of the tree the kept cuts pass, drawn to scale")
+        across.addWidget(self.status_label, 1)
+        across.addWidget(self.pass_bar)
         return made
 
     def _menus(self) -> None:
@@ -175,6 +250,7 @@ class BenchWindow:
     def _file_menu(self, menu: Any) -> None:
         """Open, the demo, what was opened before, the session, the macro and the pass."""
         self._action(menu, "Open…", self.open_dialog, "Ctrl+O")
+        self._action(menu, "Open a URL…", self.open_url_dialog)
         self._action(menu, "Open the demo file", self.open_demo)
         self.recent_menu = menu.addMenu("Recent")
         self._action(menu, "Open session…", self.open_session_dialog)
@@ -192,52 +268,52 @@ class BenchWindow:
         self._action(menu, "Copy picture", self.copy_picture)
 
     def _view_menu(self, menu: Any) -> None:
-        """One checkbox per dock, and the vertical axis's scale."""
-        for dock in self.docks.values():
-            menu.addAction(dock.toggleViewAction())
+        """One checkbox per column, the pad's four switches, and the two boxes a key focuses."""
+        for name in self.panels:
+            added = menu.addAction(name)
+            added.setCheckable(True)
+            added.setChecked(True)
+            added.toggled.connect(lambda on, one=name: self._column(one, bool(on)))
+            self.actions[name] = added
         menu.addSeparator()
-        self._action(menu, "Log y", self.workbench.set_log_y, checkable=True)
+        self._action(menu, "Focus the branch filter", self.focus_filter, "Ctrl+F")
+        self._action(menu, "Focus the Draw box", self.header.focus_draw, "Ctrl+L")
+        menu.addSeparator()
+        for name, label in (("log_y", "Log y"), ("grid", "Grid"), ("stats", "Stats"),
+                            ("before", "Before cuts")):  # fmt: skip
+            self._toggling(menu, label, self.padpane.switches[name])
+
+    def _toggling(self, menu: Any, label: str, box: Any) -> None:
+        """A menu entry that is the pad's own switch, so that the two are one state."""
+        added = menu.addAction(label)
+        added.setCheckable(True)
+        added.setChecked(box.isChecked())
+        added.toggled.connect(box.setChecked)
+        box.toggled.connect(added.setChecked)
+        self.actions[label] = added
 
     def _study_menu(self, menu: Any) -> None:
         """The four studies, at the keyboard, with the panel's own choices behind them."""
-        self._action(menu, "Fit", self.study.fit_here, "Ctrl+F")
-        self._action(menu, "Side band", self.study.sideband_here)
-        self._action(menu, "Subtract", self.study.subtract_here)
-        self._action(menu, "Compare", self.study.compare_here)
+        self._action(menu, "Fit", self.inspector.study.fit_here)
+        self._action(menu, "Side band", self.inspector.study.sideband_here)
+        self._action(menu, "Subtract", self.inspector.study.subtract_here)
+        self._action(menu, "Compare", self.inspector.study.compare_here)
 
-    def _action(self, menu: Any, label: str, slot: Any, shortcut: str = "",
-                checkable: bool = False) -> Any:  # fmt: skip
-        """One menu entry, kept by its label; a checkable one is told yes or no, the rest no."""
+    def _action(self, menu: Any, label: str, slot: Any, shortcut: str = "") -> Any:
+        """One menu entry, kept by its label; a shortcut on it is kept as a key as well."""
         action = menu.addAction(label)
         if shortcut:
             action.setShortcut(self._gui.QKeySequence(shortcut))
             action.setShortcutContext(self._core.Qt.ShortcutContext.WindowShortcut)
-        if checkable:
-            action.setCheckable(True)
-            action.toggled.connect(slot)
-        else:
-            action.triggered.connect(lambda *_: slot())
+            self.keys[shortcut] = action
+        action.triggered.connect(lambda *_: slot())
         self.actions[label] = action
         return action
 
-    def _toolbar(self) -> None:
-        """The six things a session presses most, as the menu actions themselves."""
-        self.toolbar = self.window.addToolBar("Workbench")
-        self.toolbar.setObjectName("bench-toolbar")
-        self.toolbar.setMovable(False)
-        for label in ("Open…", "Open the demo file", "Undo", "Redo", "Export macro…",
-                      "Save pass…"):  # fmt: skip
-            self.toolbar.addAction(self.actions[label])
-
-    def _status(self) -> None:
-        """The one line under everything: which file, which tree, how many pass, which cut."""
-        self.status_label = self._widgets.QLabel()
-        self.status_label.setContentsMargins(6, 0, 6, 0)
-        self.window.statusBar().addWidget(self.status_label, 1)
-
     def _keys(self) -> None:
-        """The two keys no menu carries: the cut box, and letting the selection go."""
-        self._bound("Ctrl+L", self.selection.focus_cut)
+        """The keys no menu carries: the drawer's four tabs, and letting a selection go."""
+        for sequence, which in TAB_KEYS.items():
+            self._bound(sequence, lambda one=which: self.drawer.show_tab(one))
         self._bound("Esc", self.workbench.clear_selection)
 
     def _bound(self, sequence: str, slot: Any) -> None:
@@ -266,7 +342,7 @@ class BenchWindow:
         "history": "_refresh_history",
     }
 
-    def refresh(self, topic: str) -> None:
+    def refresh(self, topic: Topic) -> None:
         """Redraw the one panel ``topic`` names: the window's only place a topic is read."""
         getattr(self, self._REFRESH[str(topic)])()
 
@@ -276,50 +352,108 @@ class BenchWindow:
             getattr(self, method)()
 
     def _refresh_files(self) -> None:
-        """The Files tree, and the recent files the welcome page offers beside it."""
-        self.files.refresh()
+        """The Branches column, the recent files, and which face the centre shows."""
+        self.branches.refresh()
         self._fill_recent()
+        self.welcome.show_recent(self.recent)
+        self._faced()
+
+    def _faced(self) -> None:
+        """The welcome page until a tree is current, and the pad with its gallery after.
+
+        The welcome page is the centre alone: the note gives it the two side columns hidden, and
+        the drawer too, because an empty Branches column, an empty inspector and an empty macro
+        around a page that says "open a file" are three panels a newcomer has to rule out.
+        """
+        open_now = self.workbench.current is not None
+        self.stack.setCurrentIndex(1 if open_now else 0)
+        for name in self.panels:
+            self._column(name, open_now and self._wanted[name], remember=False)
+        self.gallery.refresh()
 
     def _refresh_plot(self) -> None:
-        """The plot, and the branch menus of the studies that read the same tree."""
-        self.plot_pane.refresh()
-        self.study.refresh()
+        """The pad, the gallery of ways of drawing it, and the studies over it."""
+        self.padpane.refresh()
+        self.gallery.refresh(self.padpane.plot.data)
+        self.inspector.study.refresh()
         self.actions["Log y"].setChecked(self.workbench.log_y)
 
     def _refresh_cuts(self) -> None:
-        """The cut list and its flow."""
-        self.selection.refresh()
+        """The cards of the kept cuts."""
+        self.inspector.refresh()
 
     def _refresh_study(self) -> None:
         """The study panel's table, message and tiles."""
-        self.study.refresh()
+        self.inspector.studies()
 
     def _refresh_rows(self) -> None:
         """The entries that pass."""
-        self.bottom.refresh("rows")
+        self.drawer.refresh("rows")
 
     def _refresh_macro(self) -> None:
         """The macro, which a recorded gesture has just rewritten."""
-        self.bottom.refresh("macro")
+        self.drawer.refresh("macro")
 
     def _refresh_steps(self) -> None:
         """What has been recorded."""
-        self.bottom.refresh("steps")
+        self.drawer.refresh("steps")
 
     def _refresh_messages(self) -> None:
-        """Every refusal and every file written."""
-        self.bottom.refresh("messages")
+        """Every refusal and every file written, with the drawer opened on them."""
+        self.drawer.refresh("messages")
+        if self.workbench.messages:
+            self.drawer.show_tab(TABS[3])
 
     def _refresh_status(self) -> None:
-        """The status bar's one line."""
+        """The footer's sentence and its bar of the share that passes.
+
+        With no tree current the footer says so itself rather than asking the workbench: the
+        workbench's own status counts the passing entries, and counting them with no tree is a
+        refusal it would write into Messages - a window opened on its welcome page must not have
+        one message in it already.
+        """
+        if self.workbench.viewer is None:
+            self.status_label.setText(NO_FILE)
+            self.pass_bar.setVisible(False)
+            return
         self.status_label.setText(self.workbench.status())
+        check = self.workbench.check()
+        self.pass_bar.setValue(round(max(min(check.fraction, 1.0), 0.0) * 1000))
+        self.pass_bar.setVisible(True)
 
     def _refresh_history(self) -> None:
-        """Whether undo and redo are worth pressing, which the toolbar shows greyed out."""
+        """Whether undo and redo are worth pressing: the header's buttons and the menu's two
+        entries are the same state, so a dead entry explains itself by being grey."""
+        self.header.refresh()
         self.actions["Undo"].setEnabled(self.workbench.can_undo)
         self.actions["Redo"].setEnabled(self.workbench.can_redo)
 
+    def _column(self, name: str, shown: bool, remember: bool = True) -> None:
+        """A column is hidden or shown, and never closed: the View menu and the welcome page are
+        the same one state, so a column's checkbox always says whether it is on the screen.
+
+        ``remember`` is the View menu's click, which is the reader's wish and outlives the
+        welcome page; the welcome page's own hiding is not a wish and does not.
+        """
+        if remember:
+            self._wanted[name] = bool(shown)
+        self.panels[name].setVisible(bool(shown))
+        action = self.actions.get(name)
+        if action is not None and action.isChecked() != bool(shown):
+            action.blockSignals(True)
+            action.setChecked(bool(shown))
+            action.blockSignals(False)
+
+    def focus_filter(self) -> None:
+        """Ctrl+F: the keyboard goes to the branch filter, and what is there is selected."""
+        self.branches.filter.setFocus(self._core.Qt.FocusReason.ShortcutFocusReason)
+        self.branches.filter.selectAll()
+
     # -- files ----------------------------------------------------------------------------
+
+    def _reading(self, what: str) -> None:
+        """Say in the footer what is being read, because a read that shows nothing looks dead."""
+        self.status_label.setText(f"reading {what}…" if what else "reading…")
 
     def open_dialog(self) -> list[str]:
         """File → Open: ask for one or more ROOT files and open every one of them."""
@@ -328,19 +462,36 @@ class BenchWindow:
         self.open_paths(chosen)
         return [str(one) for one in chosen]
 
+    def open_url_dialog(self) -> str | None:
+        """File → Open a URL: a ROOT file behind an XRootD door or a web server, opened."""
+        asked, taken = self._widgets.QInputDialog.getText(
+            self.window, URL_TITLE, URL_PROMPT)
+        url = str(asked).strip()
+        if not taken or not url:
+            return None
+        if not url.startswith(URL_SCHEMES):
+            self.workbench.say(
+                f"{url!r} does not say how to reach it · begin the URL with root:// for an "
+                "XRootD door or https:// for a web server, or open a file on this machine")
+            return None
+        self.open_paths([url])
+        return url
+
     def open_paths(self, paths: Iterable[Any], tree: str | None = None) -> None:
         """Open each file, make the named tree current, and remember the file was opened.
 
         A file's only tree becomes current by itself, which is what makes
-        ``xrdroot view demo.root`` one gesture; a file of several trees is left for the Files
-        panel to choose from, since guessing which one was meant is how a session starts wrong.
+        ``xrdroot view demo.root`` one gesture; a file of several trees is left for the Branches
+        column to choose from, since guessing which one was meant is how a session starts wrong.
         """
-        with qtapp.busy():
-            for path in paths:
+        for path in paths:
+            self._reading(pathlib.Path(str(path)).name)
+            with qtapp.busy():
                 item = self.workbench.open(path)
-                if item is not None:
-                    self._remember(path)
-                    self._chosen(item, tree)
+            if item is not None:
+                self._remember(path)
+                self._chosen(item, tree)
+        self._refresh_status()
 
     def _chosen(self, item: Any, tree: str | None) -> None:
         """The tree the command line named, if it named one."""
@@ -348,17 +499,30 @@ class BenchWindow:
             self.workbench.activate(f"{item.key}:{tree}")
 
     def _one_path(self, path: str) -> None:
-        """A recent file's link was clicked in the welcome page."""
+        """A recent file was clicked in the welcome page."""
         self.open_paths([path])
 
     def open_demo(self) -> str | None:
-        """File → Open the demo file: written beside the working directory, then opened."""
+        """Open the demo file: written beside the working directory, opened, and drawn."""
         folder = pathlib.Path.cwd()
+        self._reading(_demo.DEMO_FILE)
         with qtapp.busy():
             item = self.workbench.open_demo(folder)
         if item is None:
+            self._refresh_status()
             return None
-        return self._remember(folder / _demo.DEMO_FILE)
+        remembered = self._remember(folder / _demo.DEMO_FILE)
+        self._draw_first()
+        return remembered
+
+    def _draw_first(self) -> None:
+        """Draw the first branch of the tree just opened, so that "Open the demo file" shows a
+        picture and not only a list of branches."""
+        viewer = self.workbench.viewer
+        names = [] if viewer is None else numeric(viewer)
+        if names and not self.workbench.expression:
+            with qtapp.busy():
+                self.workbench.show(names[0])
 
     def close_file(self) -> str | None:
         """File → Close file: the current file, with everything that was done on it."""
@@ -370,7 +534,7 @@ class BenchWindow:
         self.recent = [text, *[one for one in self.recent if one != text]][:RECENT_LIMIT]
         self.settings.setValue(RECENT, self.recent)
         self._fill_recent()
-        self.plot_pane.show_recent(self.recent)
+        self.welcome.show_recent(self.recent)
         return text
 
     def _read_recent(self) -> list[str]:
@@ -428,8 +592,8 @@ class BenchWindow:
         return None if written is None else str(written)
 
     def copy_picture(self) -> None:
-        """Edit → Copy picture: what is on the plot, on the clipboard, as the picture it is."""
-        self._widgets.QApplication.clipboard().setPixmap(self.plot_pane.picture())
+        """Edit → Copy picture: what is on the pad, on the clipboard, as the picture it is."""
+        self._widgets.QApplication.clipboard().setPixmap(self.padpane.picture())
 
     # -- what a newcomer is told -----------------------------------------------------------
 
@@ -442,8 +606,7 @@ class BenchWindow:
         return self._showed("About the workbench", ABOUT)
 
     def _showed(self, title: str, text: str) -> Any:
-        """A box of prose that does not hold the window until it is answered: a newcomer reads
-        the instructions beside the thing they are instructions for."""
+        """A box of prose that does not hold the window until it is answered."""
         box = self._widgets.QMessageBox(self.window)
         box.setWindowTitle(title)
         box.setText(text)

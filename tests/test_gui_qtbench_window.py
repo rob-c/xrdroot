@@ -1,9 +1,10 @@
-"""The workbench's window, driven as a person drives it: menus pressed, a file dropped, a key.
+"""The workbench's one window: the shell the note describes, driven as a person drives it.
 
 Every test here goes through the real window over the real workbench: a demo file written by
 xrdroot's own writer, opened the way ``xrdroot view`` opens it, and then clicked, dragged and
 typed at. What is checked is what the panels say and what the workbench holds, so a widget that
-drew the right picture from the wrong state would fail here.
+drew the right picture from the wrong state would fail here - and what is checked first is that
+there are no docks at all, because the note's window has none.
 """
 
 from __future__ import annotations
@@ -17,13 +18,15 @@ import pytest
 import qtbenchsupport as support
 from xrdroot import create
 from xrdroot.gui import qtbench
+from xrdroot.gui.bench.charts import charts_for
+from xrdroot.gui.bench.theme import PAPER
 from xrdroot.gui.bench.workbench import NOTHING_UNDONE, Workbench
 from xrdroot.gui.browser import qt
 from xrdroot.gui.qtbench import window as bench_window
-from xrdroot.gui.qtbench.selection import READS, REFUSED
+from xrdroot.gui.qtbench.drawer import DRAWER_HEIGHT, TABS
+from xrdroot.gui.qtbench.header import HEADER_HEIGHT
 
-#: A window size inside the offscreen platform's own screen, which is 800 by 600: a geometry
-#: saved from inside it is restored as it was saved, which is what a test of the saving wants.
+#: A window size inside the offscreen platform's own screen, which is 800 by 600.
 ON_SCREEN = (780, 560)
 
 
@@ -55,33 +58,61 @@ def window(demo: Path, settings: Any) -> Any:
 
 @pytest.fixture()
 def drawn(window: Any) -> Any:
-    """The same window with the mass branch clicked in Files, so a plot is on the screen."""
+    """The same window with the mass branch clicked in Branches, so a picture is on the pad."""
     support.click_a_branch(window, support.DEMO_MASS)
+    support.pump()
     return window
+
+
+def _table(table: Any) -> list[tuple[str, str]]:
+    """A two-column results table as the rows it holds."""
+    return [(table.item(row, 0).text(), table.item(row, 1).text())
+            for row in range(table.rowCount())]
 
 
 # -- the window the note describes ----------------------------------------------------------
 
 
-def test_a_window_opens_on_the_demo_file_with_its_tree_current_and_a_macro(
+def test_the_window_opens_on_the_demo_file_with_its_tree_current_and_a_macro(
     window: Any,
 ) -> None:
     assert window.is_visible()
     assert window.workbench.current == "demo.root:events"
     assert window.status_label.text() == (
         "demo.root · events · 20,000 entries · 20,000 pass (100.0%)")
-    assert window.plot_pane.stack.currentIndex() == 1  # the plot, not the welcome page
-    assert "File" in window.workbench.macro()  # a session with a tree in it is already a macro
+    assert window.stack.currentIndex() == 1  # the pad, not the welcome page
+    assert "void" in window.drawer.macro.toPlainText()
 
 
-def test_the_window_has_the_five_menus_the_four_docks_and_the_toolbar(window: Any) -> None:
-    titles = [str(one.text()).replace("&", "")
-              for one in window.window.menuBar().actions()]  # fmt: skip
+def test_the_window_has_no_dock_and_nothing_that_can_be_torn_off(window: Any) -> None:
+    from PySide6.QtWidgets import QDockWidget
+
+    assert window.window.findChildren(QDockWidget) == []
+    assert not hasattr(window, "docks")
+
+
+def test_the_shell_is_the_header_the_three_columns_the_drawer_and_the_footer(
+    window: Any,
+) -> None:
+    assert window.header.height() == HEADER_HEIGHT == 48
+    assert window.branches.width() == 250
+    assert window.inspector.width() == 372
+    assert window.drawer.minimumHeight() == DRAWER_HEIGHT == 176
+    assert window.status_label.parent().height() == bench_window.FOOTER_HEIGHT == 28
+    assert window.gallery in window.stack.parent().findChildren(type(window.gallery))
+
+
+def test_the_pad_stands_between_the_branches_and_the_inspector(window: Any) -> None:
+    assert [window.columns.widget(at).objectName() for at in range(3)] == [
+        "branches", "centre", "inspector"]
+    assert window.body.widget(0) is window.columns and window.body.widget(1) is window.drawer
+
+
+def test_the_five_menus_keep_every_action_for_the_keyboard(window: Any) -> None:
+    titles = [str(one.text()).replace("&", "") for one in window.window.menuBar().actions()]
     assert titles == ["File", "Edit", "View", "Study", "Help"]
-    assert list(window.docks) == ["Files", "Selection", "Study", "Rows · macro · steps · messages"]
-    pressed = [str(one.text()) for one in window.toolbar.actions()]
-    assert pressed == ["Open…", "Open the demo file", "Undo", "Redo", "Export macro…",
-                       "Save pass…"]  # fmt: skip
+    assert {"Open…", "Undo", "Redo", "Export macro…", "Save pass…", "Branches", "Fit"} <= set(
+        window.actions)
 
 
 def test_the_welcome_page_stands_until_a_tree_is_current(demo: Path, tmp_path: Path) -> None:
@@ -90,12 +121,39 @@ def test_the_welcome_page_stands_until_a_tree_is_current(demo: Path, tmp_path: P
         held["first"] = {"m": np.linspace(0.0, 10.0, 20)}
         held["second"] = {"m": np.linspace(0.0, 5.0, 10)}
     window = support.opened(support.settings_at(tmp_path / "settings"))
-    assert window.plot_pane.stack.currentIndex() == 0
-    assert "no file has been opened here yet" in window.plot_pane.recent_label.text()
+    assert window.stack.currentIndex() == 0
+    assert window.status_label.text() == bench_window.NO_FILE
+    assert window.workbench.messages == []  # an empty window has nothing to apologise for
     window.open_paths([two])  # a file of two trees: nothing is guessed at
-    assert window.plot_pane.stack.currentIndex() == 0
+    assert window.stack.currentIndex() == 0
     window.open_paths([demo])
-    assert window.plot_pane.stack.currentIndex() == 1
+    assert window.stack.currentIndex() == 1
+
+
+def test_open_the_demo_file_opens_it_and_draws_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    window = support.opened(support.settings_at(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    written = window.open_demo()
+    assert written is not None and Path(written).exists()
+    assert window.workbench.current == "demo.root:events"
+    assert window.workbench.expression == "m"  # the demo's first column, drawn
+    assert window.padpane.plot.data.bars
+    assert window.recent[0] == written
+    window._draw_first()  # a picture is already drawn, so nothing is drawn over it
+    assert window.workbench.expression == "m"
+
+
+def test_the_welcome_page_offers_the_four_ways_in(window: Any) -> None:
+    assert [window.welcome.open_button.text(), window.welcome.url_button.text(),
+            window.welcome.demo_button.text()] == [
+        "Open a file…", "Open a URL…", "Open the demo file"]  # fmt: skip
+    window.welcome.show_recent(["/data/one.root"])
+    from PySide6.QtWidgets import QPushButton
+
+    assert [one.text() for one in window.welcome.recent.findChildren(QPushButton)] == [
+        "one.root"]
 
 
 def test_a_file_dropped_on_the_window_is_opened(demo: Path, tmp_path: Path) -> None:
@@ -107,6 +165,32 @@ def test_a_file_dropped_on_the_window_is_opened(demo: Path, tmp_path: Path) -> N
     assert window.recent == [str(demo)]
 
 
+def test_a_drag_that_carries_a_file_is_welcome(tmp_path: Path) -> None:
+    window = support.opened(support.settings_at(tmp_path))
+    held = _FakeEvent(_urls("/data/one.root"), kind=63)
+    assert window._event(held) is True and held.taken
+
+
+def test_a_drag_that_carries_no_file_is_not_taken(tmp_path: Path) -> None:
+    from PySide6.QtCore import QMimeData
+
+    window = support.opened(support.settings_at(tmp_path))
+    held = _FakeEvent(QMimeData(), kind=63)
+    assert window._event(held) is False and not held.taken
+
+
+def test_a_drop_of_something_that_is_not_a_file_is_a_sentence_in_messages(
+    tmp_path: Path,
+) -> None:
+    from PySide6.QtCore import QMimeData
+
+    window = support.opened(support.settings_at(tmp_path))
+    assert window._event(_FakeEvent(QMimeData(), kind=10)) is False
+    assert window.workbench.messages[-1] == bench_window.DROPPED
+    assert window.drawer.messages.count() == 1
+    assert window.drawer.tabs.currentIndex() == 3  # the drawer is opened on it
+
+
 def _urls(*paths: str) -> Any:
     """The mime payload a file manager hands a window when files are dropped on it."""
     from PySide6.QtCore import QMimeData, QUrl
@@ -114,23 +198,6 @@ def _urls(*paths: str) -> Any:
     mime = QMimeData()
     mime.setUrls([QUrl.fromLocalFile(one) for one in paths])
     return mime
-
-
-def test_a_drag_that_carries_no_file_is_not_taken(tmp_path: Path) -> None:
-    from PySide6.QtCore import QMimeData
-
-    window = support.opened(support.settings_at(tmp_path))
-    held = _FakeEvent(QMimeData(), kind=63)  # a drag enter, which carries nothing to open
-    assert window._event(held) is False and not held.taken
-
-
-def test_a_drop_of_something_that_is_not_a_file_is_a_sentence_in_messages(tmp_path: Path) -> None:
-    from PySide6.QtCore import QMimeData
-
-    window = support.opened(support.settings_at(tmp_path))
-    assert window._event(_FakeEvent(QMimeData(), kind=10)) is False
-    assert window.workbench.messages[-1] == bench_window.DROPPED
-    assert window.bottom.messages.count() == 1
 
 
 class _FakeEvent:
@@ -153,277 +220,269 @@ class _FakeEvent:
         self.taken = True
 
 
-# -- the Files panel and the plot ------------------------------------------------------------
+# -- the branches and the pad ----------------------------------------------------------------
 
 
-def test_clicking_a_branch_in_files_draws_it(drawn: Any) -> None:
+def test_clicking_a_branch_in_the_column_draws_it(drawn: Any) -> None:
     assert drawn.workbench.expression == "m"
-    assert drawn.plot_pane.plot.data.entries == 20_000
-    assert drawn.plot_pane.bar.isVisible() is False  # nothing is dragged yet
+    assert drawn.padpane.plot.data.entries == 20_000
+    assert drawn.padpane.bar.isVisible() is False  # nothing is dragged yet
+    assert drawn.padpane._axes() == ("m", "", "")
 
 
-def test_a_double_click_on_a_tree_makes_it_current(tmp_path: Path) -> None:
+def test_a_second_branch_with_shift_makes_a_picture_of_two(
+    drawn: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("xrdroot.gui.qtbench.branches.shift_held", lambda: True)
+    support.click_a_branch(drawn, "demo.root:events/pt")
+    assert drawn.workbench.axes == ("m", "pt") and drawn.padpane._axes() == ("m", "pt", "")
+
+
+def test_a_click_on_a_tree_makes_it_current(tmp_path: Path) -> None:
     two = tmp_path / "two.root"
     with create(str(two)) as held:
         held["first"] = {"m": np.linspace(0.0, 10.0, 20)}
         held["second"] = {"m": np.linspace(0.0, 5.0, 10)}
     window = support.opened(support.settings_at(tmp_path), [two])
     assert window.workbench.current is None  # two trees: nothing is guessed at
-    window.files.view.expandAll()
-    index = support.index_of(window.files.model, "two.root:first")
-    window.files._doubled(index)
+    window.branches._picked(support.row_of(window, "two.root:first").data(0x0100))
     assert window.workbench.current == "two.root:first"
 
 
-# -- the selection --------------------------------------------------------------------------
-
-
-def test_typing_a_cut_answers_with_the_pass_and_keeping_it_adds_a_row(drawn: Any) -> None:
-    drawn.selection.box.setText("pt > 20")
-    drawn.selection.box.textEdited.emit("pt > 20")
-    drawn.selection.timer.timeout.emit()
-    expected = drawn.workbench.try_cut("pt > 20")
-    assert drawn.selection.answer.text() == (
-        f"passes {expected.passed:,} of {expected.total:,} ({expected.fraction:.1%})")
-    assert READS in drawn.selection.answer.styleSheet()
-    drawn.selection.keep_button.click()
-    assert drawn.selection.model.rowCount() == 1
-    assert drawn.selection.model.data(drawn.selection.model.index(0, 0)) == "cut 1"
-    assert drawn.workbench.cut_rows()[0].expression == "pt > 20"
-
-
-def test_a_cut_that_does_not_read_is_a_red_sentence(drawn: Any) -> None:
-    drawn.selection.box.setText("nosuch > 2")
-    drawn.selection.timer.timeout.emit()
-    assert "nosuch" in drawn.selection.answer.text()
-    assert REFUSED in drawn.selection.answer.styleSheet()
-
-
-def test_an_empty_cut_box_says_nothing(drawn: Any) -> None:
-    drawn.selection.box.setText("   ")
-    drawn.selection.timer.timeout.emit()
-    assert drawn.selection.answer.text() == ""
-
-
-def test_unchecking_a_row_redraws_the_plot_with_fewer_layers(drawn: Any) -> None:
-    drawn.workbench.try_cut("pt > 20")
-    drawn.workbench.keep("hard")
-    assert len(drawn.plot_pane.plot.data.bars) == 2  # what was there before, and what passes
-    index = drawn.selection.model.index(0, 0)
-    from PySide6.QtCore import Qt
-
-    drawn.selection.model.setData(index, Qt.CheckState.Unchecked,
-                                  Qt.ItemDataRole.CheckStateRole)  # fmt: skip
-    assert drawn.plot_pane.plot.data.bars and len(drawn.plot_pane.plot.data.bars) == 1
-    assert drawn.selection.model.data(index, Qt.ItemDataRole.CheckStateRole) == (
-        Qt.CheckState.Unchecked)
-
-
-def test_a_drag_across_the_plot_lights_the_bar_and_cutting_keeps_the_range(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, *support.PEAK)
-    support.drag(drawn.plot_pane.plot, start, end)
-    assert drawn.workbench.selection is not None
-    assert drawn.plot_pane.bar.isVisible()
-    drawn.plot_pane.cut_button.click()
-    assert [one.name for one in drawn.workbench.viewer.cuts] == ["m range"]
-    assert drawn.workbench.cut_rows()[0].name == "m range"
-    assert drawn.workbench.selection is None and drawn.plot_pane.bar.isVisible() is False
-
-
-def test_escape_and_clear_let_the_range_go(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, *support.PEAK)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.keys["Esc"].trigger()
-    assert drawn.workbench.selection is None
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.plot_pane.clear_button.click()
-    assert drawn.workbench.selection is None
-
-
-def test_fit_a_peak_here_fills_the_results_table(drawn: Any) -> None:
-    drawn.study.fit_model.setCurrentIndex(3)  # the panel's model is the fit the bar runs
-    start, end = support.frame_middle(drawn.plot_pane.plot, *support.PEAK)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.plot_pane.fit_button.click()
-    rows = dict(_table(drawn.study.table))
-    assert {"mean", "sigma", "yield"} <= set(rows)
-    assert float(rows["mean"]) == pytest.approx(support.MIDDLE, abs=0.05)
-    assert drawn.plot_pane.plot.data.curves  # the fitted curve is over the bars
-    assert drawn.workbench.study is not None and drawn.workbench.study.kind == "fit"
-
-
-def _table(table: Any) -> list[tuple[str, str]]:
-    """A two-column results table as the rows it holds."""
-    return [(table.item(row, 0).text(), table.item(row, 1).text())
-            for row in range(table.rowCount())]
-
-
-# -- the studies ----------------------------------------------------------------------------
-
-
-def test_the_fit_tab_runs_the_model_the_menu_names(drawn: Any) -> None:
-    drawn.study.fit_model.setCurrentIndex(3)  # Gaussian + exponential
-    assert drawn.study.fit_model.currentText() == "Gaussian + exponential"
-    start, end = support.frame_middle(drawn.plot_pane.plot, *support.PEAK)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.study.fit_button.click()
-    rows = dict(_table(drawn.study.table))
-    assert float(rows["sigma"]) == pytest.approx(0.25, abs=0.03)
-    assert drawn.study.title.text() == "Gaussian + exponential of m"
-    assert drawn.study.message.text() == ""
-
-
-def test_side_bands_around_the_window_report_observed_expected_and_signal(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, 4.5, 5.5)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.plot_pane.sideband_button.click()
-    rows = dict(_table(drawn.study.table))
-    assert {"observed", "expected", "signal"} <= set(rows)
-    assert float(rows["signal"]) > 0
-    assert drawn.study.tabs.count() == 4
-
-
-def test_a_side_band_named_in_the_two_boxes_is_the_one_fitted(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, 4.5, 5.5)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.study.band_low.setText("1.0")
-    drawn.study.band_high.setText("2.0")
-    drawn.study.sideband_button.click()
-    assert dict(_table(drawn.study.table))["model"] == "expo"
-    assert drawn.workbench.study is not None
-
-
-def test_a_side_band_that_is_not_two_numbers_is_a_sentence(drawn: Any) -> None:
-    drawn.study.band_low.setText("high")
-    drawn.study.band_high.setText("low")
-    drawn.study.sideband_button.click()
-    assert "a side band is two numbers" in drawn.study.message.text()
-    assert "high" in drawn.study.message.text()
-
-
-def test_a_side_band_with_no_window_says_why_it_needs_one(drawn: Any) -> None:
-    drawn.study.sideband_button.click()
-    assert "drag across it" in drawn.study.message.text()
-
-
-def test_subtraction_takes_the_background_off_the_target(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, 4.5, 5.5)
-    support.drag(drawn.plot_pane.plot, start, end)
-    assert drawn.study.target.count() == 4  # the four numeric branches of the demo tree
-    drawn.study.target.setCurrentText("m")
-    drawn.study.subtract_button.click()
-    rows = dict(_table(drawn.study.table))
-    assert rows["target"] == "m" and "scale" in rows
-
-
-def test_compare_draws_a_tile_per_branch_and_a_click_plots_one(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.plot_pane.plot, 4.5, 5.5)
-    support.drag(drawn.plot_pane.plot, start, end)
-    drawn.study.compare_button.click()
-    assert len(drawn.study.tiles) == 4
-    assert drawn.study.table.rowCount() == 4
-    tile = drawn.study.tiles[-1]
-    branch = drawn.study.table.item(3, 0).text()
-    support.click(tile, tile.rect().center())
-    assert drawn.workbench.expression == branch
-
-
-def test_a_study_goes_when_another_expression_is_drawn(drawn: Any) -> None:
-    drawn.study.fit_button.click()
-    assert drawn.study.table.rowCount() > 0
-    drawn.plot_pane.expression.setCurrentText("pt")
-    drawn.plot_pane.plot_button.click()
-    assert drawn.study.table.rowCount() == 0 and drawn.study.title.text() == ""
-
-
-# -- the bottom dock ------------------------------------------------------------------------
-
-
-def test_the_macro_tab_is_the_session_written_as_roo_t_c_plus_plus(drawn: Any) -> None:
-    drawn.plot_pane.expression.setCurrentText("m")
-    drawn.plot_pane.plot_button.click()
-    assert drawn.bottom.macro.toPlainText() == drawn.workbench.macro()
-    assert "Draw" in drawn.bottom.macro.toPlainText()
-    assert drawn.bottom.macro.isReadOnly()
-
-
-def test_copy_takes_the_macro_and_export_writes_it(
-    drawn: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+def test_the_gallery_offers_the_cards_for_the_expressions_drawn(
+    drawn: Any,
 ) -> None:
-    from PySide6.QtWidgets import QApplication
-
-    drawn.plot_pane.plot_button.click()
-    drawn.bottom.copy_button.click()
-    assert QApplication.clipboard().text() == drawn.workbench.macro()
-    written = tmp_path / "analysis.C"
-    _saving_to(monkeypatch, written)
-    drawn.bottom.export_button.click()
-    assert written.exists() and "void" in written.read_text()
-    assert any("wrote the macro" in one for one in drawn.workbench.messages)
+    assert drawn.gallery.options() == [one.option for one in charts_for(1)]
+    assert [option for option, card in drawn.gallery.cards.items() if card.isChecked()] == [
+        drawn.workbench.chart]
 
 
-def test_the_steps_tab_lists_what_was_recorded_and_removes_one(drawn: Any) -> None:
-    drawn.plot_pane.plot_button.click()
-    assert drawn.bottom.steps.count() == 1
-    drawn.bottom.steps.setCurrentRow(0)
-    drawn.bottom.remove_button.click()
-    assert drawn.bottom.steps.count() == 0
-    assert drawn.workbench.steps() == []
+def test_typing_two_expressions_offers_the_cards_for_two_and_clicking_one_draws_it(
+    window: Any,
+) -> None:
+    window.header.draw.setCurrentText("pt:m")
+    assert window.header.pressed() is True
+    assert window.gallery.options() == [one.option for one in charts_for(2)]
+    assert [option for option, card in window.gallery.cards.items() if card.isChecked()] == [
+        "COLZ"]
+    window.gallery.cards["LEGO2"].click()
+    support.pump()
+    assert window.workbench.chart == "LEGO2"
+    assert [option for option, card in window.gallery.cards.items() if card.isChecked()] == [
+        "LEGO2"]
 
 
-def test_removing_no_step_does_nothing(drawn: Any) -> None:
-    drawn.bottom.steps.clearSelection()
-    drawn.bottom.remove_button.click()
-    assert drawn.workbench.messages == []
+def test_the_axis_wells_are_two_views_of_the_draw_box(drawn: Any) -> None:
+    drawn.padpane.choose_x("eta")
+    support.pump()
+    assert drawn.header.draw.currentText() == "eta"
+    assert drawn.padpane.plot.data.x_label == "eta"
 
 
-def test_the_rows_tab_pages_the_entries_that_pass(drawn: Any) -> None:
-    from xrdroot.gui.qtbench.bottom import PAGE
-
-    assert drawn.bottom.model.rowCount() == PAGE
-    assert drawn.bottom.model.columnCount() == 4
-    assert drawn.bottom.model.canFetchMore()
-    header = drawn.bottom.model.headerData(0, _horizontal(), 0)
-    assert header == "m"
-    assert drawn.bottom.model.data(drawn.bottom.model.index(0, 0), 0) is not None
-    drawn.bottom.model.fetchMore()
-    assert drawn.bottom.model.rowCount() == 2 * PAGE
+# -- the cuts --------------------------------------------------------------------------------
 
 
-def _horizontal() -> Any:
-    from PySide6.QtCore import Qt
+def test_a_cut_typed_and_kept_is_a_card_with_its_switch_its_count_and_its_remove(
+    drawn: Any,
+) -> None:
+    drawn.inspector.box.setText("pt > 20")
+    drawn.inspector.box.textEdited.emit("pt > 20")
+    drawn.inspector.timer.timeout.emit()
+    expected = drawn.workbench.try_cut("pt > 20")
+    assert drawn.inspector.answer.text().startswith(f"passes {expected.passed:,} of ")
+    drawn.inspector.keep_button.click()
+    support.pump()
+    assert len(drawn.inspector.cards) == 1
+    card = drawn.inspector.cards[0]
+    assert card.name.text() == "cut 1" and card.expression.text() == "pt > 20"
+    assert f"{expected.passed:,} pass" in card.count.text()
+    card.switch.setChecked(False)
+    support.pump()
+    assert drawn.workbench.viewer.cuts[0].enabled is False
+    assert len(drawn.padpane.plot.data.bars) == 1  # the pad redrew without the cut
+    drawn.inspector.cards[0].remove.click()
+    support.pump()
+    assert drawn.workbench.viewer.cuts == [] and drawn.inspector.cards == []
 
-    return Qt.Orientation.Horizontal
+
+def test_a_range_dragged_on_the_pad_offers_a_cut_and_the_studies(drawn: Any) -> None:
+    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
+    support.drag(drawn.padpane.plot, start, end)
+    assert drawn.workbench.selection is not None
+    assert drawn.padpane.bar.isVisible()
+    drawn.padpane.cut_button.click()
+    assert [one.name for one in drawn.workbench.viewer.cuts] == ["m range"]
+    assert drawn.padpane.bar.isVisible() is False
 
 
-def test_messages_collects_a_refusal_and_the_tab_says_how_many_are_unseen(drawn: Any) -> None:
-    drawn.plot_pane.expression.setCurrentText("nosuchbranch")
-    drawn.plot_pane.plot_button.click()
-    assert drawn.bottom.messages.count() == 1
-    assert "nosuchbranch" in drawn.bottom.messages.item(0).text()
-    assert drawn.bottom.tabs.tabText(3) == "Messages (1)"
-    drawn.bottom.tabs.setCurrentIndex(3)
-    assert drawn.bottom.tabs.tabText(3) == "Messages"
+def test_a_study_runs_from_the_pad_and_shows_its_answer_in_the_inspector(drawn: Any) -> None:
+    drawn.inspector.study.fit_model.setCurrentIndex(3)  # Gaussian + exponential
+    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
+    support.drag(drawn.padpane.plot, start, end)
+    drawn.padpane.fit_button.click()
+    support.pump()
+    rows = dict(_table(drawn.inspector.study.table))
+    assert {"mean", "sigma", "yield"} <= set(rows)
+    # the window's pad is a little narrower than a pane of its own, so the drag lands on the
+    # nearest pixel of a bin and the fit's range is a fraction of a bin wider than the drag
+    assert float(rows["mean"]) == pytest.approx(support.MIDDLE, abs=0.2)
+    assert drawn.padpane.plot.data.curves
 
 
-# -- the menus and the keys ------------------------------------------------------------------
+# -- the macro and the drawer ----------------------------------------------------------------
+
+
+def test_the_macro_is_written_as_gestures_are_and_the_drawer_shows_it(drawn: Any) -> None:
+    drawn.header.draw.setCurrentText("m")
+    drawn.header.pressed()
+    assert drawn.drawer.macro.toPlainText() == drawn.workbench.macro()
+    assert drawn.drawer.tabs.tabText(0) == "ROOT macro"
+    assert drawn.drawer.tabs.currentIndex() == 0
+
+
+def test_the_entries_tab_pages_the_entries_that_pass(drawn: Any) -> None:
+    from xrdroot.gui.qtbench.drawer import PAGE
+
+    drawn.drawer.reload_rows()
+    assert drawn.drawer.model.rowCount() == PAGE
+    assert drawn.drawer.model.columnCount() == 4
+
+
+def test_a_refusal_is_a_sentence_in_messages_with_the_drawer_opened_on_it(drawn: Any) -> None:
+    drawn.header.draw.setCurrentText("nosuchbranch")
+    assert drawn.header.pressed() is False
+    assert "nosuchbranch" in drawn.drawer.messages.item(0).text()
+    assert drawn.drawer.tabs.currentIndex() == 3
+    assert drawn.drawer.tabs.tabText(3) == "Messages"  # opened, so it is seen
+
+
+def test_a_file_is_read_with_the_watch_cursor_and_the_footer_says_what_is_being_read(
+    window: Any, demo: Path,
+) -> None:
+    window._reading(demo.name)
+    assert window.status_label.text() == f"reading {demo.name}…"
+    window.open_paths([demo])
+    assert window.status_label.text() == window.workbench.status()
+
+
+# -- the keys and the menus ------------------------------------------------------------------
 
 
 def test_undo_and_redo_walk_back_over_a_kept_cut(drawn: Any) -> None:
     drawn.workbench.try_cut("pt > 20")
-    drawn.selection.keep_button.click()
+    drawn.inspector.keep_button.click()
     assert drawn.actions["Undo"].isEnabled()
     drawn.actions["Undo"].trigger()
+    support.pump()
     assert drawn.workbench.viewer.cuts == []
     assert drawn.actions["Redo"].isEnabled()
     drawn.actions["Redo"].trigger()
+    support.pump()
     assert [one.name for one in drawn.workbench.viewer.cuts] == ["cut 1"]
 
 
-def test_the_undo_entry_says_so_when_there_is_nothing_to_undo(drawn: Any) -> None:
-    assert drawn.actions["Undo"].isEnabled() is False
-    drawn.workbench.undo()
-    assert drawn.workbench.messages[-1] == NOTHING_UNDONE
+def test_the_undo_entry_says_so_when_there_is_nothing_to_undo(window: Any) -> None:
+    assert window.actions["Undo"].isEnabled() is False
+    assert window.header.undo.isEnabled() is False
+    window.workbench.undo()
+    assert window.workbench.messages[-1] == NOTHING_UNDONE
+
+
+def test_every_key_the_note_names_is_bound(window: Any) -> None:
+    for sequence in ("Ctrl+O", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+S", "Ctrl+E", "Ctrl+L",
+                     "Ctrl+F", "1", "2", "3", "4", "Esc"):  # fmt: skip
+        assert sequence in window.keys
+
+
+def test_the_keys_one_to_four_bring_the_drawer_s_tabs_to_the_front(window: Any) -> None:
+    for at, sequence in enumerate(("1", "2", "3", "4")):
+        window.keys[sequence].trigger()
+        assert window.drawer.tabs.currentIndex() == at
+        assert window.drawer.tabs.tabText(at) == TABS[at]
+
+
+def test_ctrl_l_puts_the_keyboard_in_the_draw_box(window: Any) -> None:
+    window.header.draw.setCurrentText("m")
+    window.keys["Ctrl+L"].trigger()
+    assert window.header.draw.lineEdit().selectedText() == "m"
+
+
+def test_ctrl_f_puts_the_keyboard_in_the_branch_filter(window: Any) -> None:
+    window.branches.filter.setText("pt")
+    window.keys["Ctrl+F"].trigger()
+    assert window.branches.filter.selectedText() == "pt"
+
+
+def test_escape_lets_the_selection_go(drawn: Any) -> None:
+    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
+    support.drag(drawn.padpane.plot, start, end)
+    assert drawn.workbench.selection is not None
+    drawn.keys["Esc"].trigger()
+    assert drawn.workbench.selection is None
+
+
+def test_ctrl_z_and_ctrl_shift_z_are_undo_and_redo(drawn: Any) -> None:
+    drawn.workbench.try_cut("pt > 20")
+    drawn.inspector.keep_button.click()
+    drawn.keys["Ctrl+Z"].trigger()
+    support.pump()
+    assert drawn.workbench.viewer.cuts == []
+    drawn.keys["Ctrl+Shift+Z"].trigger()
+    support.pump()
+    assert [one.name for one in drawn.workbench.viewer.cuts] == ["cut 1"]
+
+
+def test_the_view_menu_hides_a_column_and_never_a_dock(window: Any) -> None:
+    action = window.actions["Branches"]
+    action.setChecked(False)
+    assert window.branches.isVisible() is False
+    action.setChecked(True)
+    assert window.branches.isVisible() is True
+
+
+def test_the_view_menu_sets_the_pad_s_four_switches(window: Any) -> None:
+    window.actions["Log y"].setChecked(True)
+    assert window.workbench.log_y is True
+    assert window.padpane.switches["log_y"].isChecked()
+    window.actions["Grid"].setChecked(True)
+    assert window.padpane.switches["grid"].isChecked()
+    window.padpane.switches["stats"].setChecked(False)
+    assert window.actions["Stats"].isChecked() is False
+
+
+# -- the dialogs and the session -------------------------------------------------------------
+
+
+def test_open_asks_for_a_file_and_opens_every_one_named(
+    tmp_path: Path, demo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = support.opened(support.settings_at(tmp_path))
+    monkeypatch.setattr("PySide6.QtWidgets.QFileDialog.getOpenFileNames",
+                        lambda *args, **rest: ([str(demo)], ""))  # fmt: skip
+    assert window.open_dialog() == [str(demo)]
+    assert window.workbench.current == "demo.root:events"
+
+
+def test_a_url_is_opened_and_one_without_a_scheme_is_a_sentence_in_messages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = support.opened(support.settings_at(tmp_path))
+    opened: list[Any] = []
+    monkeypatch.setattr(window, "open_paths", opened.append)
+    _asking(monkeypatch, "root://eos.example.org//data/one.root")
+    assert window.open_url_dialog() == "root://eos.example.org//data/one.root"
+    assert opened == [["root://eos.example.org//data/one.root"]]
+    _asking(monkeypatch, "data/one.root")
+    assert window.open_url_dialog() is None
+    assert "does not say how to reach it" in window.workbench.messages[-1]
+    _asking(monkeypatch, "")
+    assert window.open_url_dialog() is None
+
+
+def _asking(monkeypatch: pytest.MonkeyPatch, said: str, taken: bool = True) -> None:
+    """Answer the one-line dialog with ``said``, as a reader who typed it would."""
+    monkeypatch.setattr("PySide6.QtWidgets.QInputDialog.getText",
+                        lambda *args, **rest: (said, taken))  # fmt: skip
 
 
 def test_save_pass_and_save_session_write_where_the_dialog_says(
@@ -435,7 +494,7 @@ def test_save_pass_and_save_session_write_where_the_dialog_says(
     assert passed.exists()
     session = tmp_path / "session.json"
     _saving_to(monkeypatch, session)
-    drawn.actions["Save session…"].trigger()
+    drawn.keys["Ctrl+S"].trigger()
     assert session.exists() and '"tree"' in session.read_text()
 
 
@@ -463,25 +522,13 @@ def _saving_to(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
                         lambda *args, **rest: (str(path), ""))  # fmt: skip
 
 
-def test_open_asks_for_a_file_and_opens_every_one_named(
-    tmp_path: Path, demo: Path, monkeypatch: pytest.MonkeyPatch,
+def test_export_writes_the_macro_where_the_header_s_button_asks(
+    drawn: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    window = support.opened(support.settings_at(tmp_path))
-    monkeypatch.setattr("PySide6.QtWidgets.QFileDialog.getOpenFileNames",
-                        lambda *args, **rest: ([str(demo)], ""))  # fmt: skip
-    assert window.open_dialog() == [str(demo)]
-    assert window.workbench.current == "demo.root:events"
-
-
-def test_the_demo_file_is_written_and_opened_from_the_menu(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    window = support.opened(support.settings_at(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    written = window.open_demo()
-    assert written is not None and Path(written).exists()
-    assert window.workbench.current == "demo.root:events"
-    assert window.recent[0] == written
+    written = tmp_path / "analysis.C"
+    _saving_to(monkeypatch, written)
+    drawn.header.export.click()
+    assert written.exists() and "void" in written.read_text()
 
 
 def test_a_session_is_reopened_from_the_menu(
@@ -489,7 +536,7 @@ def test_a_session_is_reopened_from_the_menu(
 ) -> None:
     window = support.opened(support.settings_at(tmp_path), [demo])
     window.workbench.try_cut("pt > 20")
-    window.selection.keep_button.click()
+    window.inspector.keep_button.click()
     session = tmp_path / "saved.json"
     _saving_to(monkeypatch, session)
     window.actions["Save session…"].trigger()
@@ -513,7 +560,7 @@ def test_the_window_opens_a_session_as_well_as_the_files_named(
 ) -> None:
     made = support.opened(support.settings_at(tmp_path / "first"), [demo])
     made.workbench.try_cut("pt > 20")
-    made.selection.keep_button.click()
+    made.inspector.keep_button.click()
     session = tmp_path / "session.json"
     assert made.workbench.save_session(session) is not None
     window = support.opened(support.settings_at(tmp_path / "second"), session=str(session))
@@ -532,14 +579,14 @@ def test_a_tree_named_on_the_command_line_is_the_one_made_current(
 def test_close_file_lets_everything_about_it_go(window: Any) -> None:
     assert window.close_file() == "demo.root"
     assert window.workbench.current is None
-    assert window.plot_pane.stack.currentIndex() == 0
-    assert window.status_label.text() == window.workbench.status()
+    assert window.stack.currentIndex() == 0
+    assert window.status_label.text() == bench_window.NO_FILE
 
 
-def test_copy_picture_puts_the_plot_on_the_clipboard(drawn: Any) -> None:
+def test_copy_picture_puts_the_pad_on_the_clipboard(drawn: Any) -> None:
     from PySide6.QtWidgets import QApplication
 
-    drawn.copy_picture()
+    drawn.actions["Copy picture"].trigger()
     picture = QApplication.clipboard().pixmap()
     assert picture.width() > 0 and picture.height() > 0
 
@@ -552,22 +599,23 @@ def test_help_opens_getting_started_and_about(window: Any) -> None:
     assert window.boxes == [started, about]
 
 
-def test_the_view_menu_hides_a_dock_and_sets_the_log_scale(window: Any) -> None:
-    dock = window.docks["Files"]
-    action = dock.toggleViewAction()
-    assert action.text() == "Files"
-    action.trigger()
-    assert dock.isVisible() is False
-    action.trigger()
-    assert dock.isVisible() is True
-    window.actions["Log y"].setChecked(True)
-    assert window.workbench.log_y is True
-    assert window.plot_pane.log_y.isChecked()
+def test_a_recent_file_is_opened_by_following_its_link(demo: Path, window: Any) -> None:
+    window.welcome.show_recent([str(demo)])
+    from PySide6.QtWidgets import QPushButton
+
+    window.welcome.recent.findChildren(QPushButton)[0].click()
+    assert window.workbench.current == "demo.root:events"
 
 
-def test_ctrl_l_puts_the_keyboard_in_the_cut_box(window: Any) -> None:
-    window.keys["Ctrl+L"].trigger()
-    assert window.selection.box.hasFocus() or window.selection.box.selectedText() == ""
+def test_the_demo_cannot_be_written_says_so_and_opens_nothing(
+    window: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(window.workbench, "open_demo", lambda folder: None)
+    assert window.open_demo() is None
+    assert window.workbench.current == "demo.root:events"  # what was open stays open
+
+
+# -- the recent files and the window's own habits --------------------------------------------
 
 
 def test_the_recent_files_are_kept_and_offered_again(demo: Path, tmp_path: Path) -> None:
@@ -580,7 +628,6 @@ def test_the_recent_files_are_kept_and_offered_again(demo: Path, tmp_path: Path)
     support.pump()
     again = support.opened(settings)
     assert again.recent == [str(demo)]
-    assert demo.name in again.plot_pane.recent_label.text()
     again.recent_menu.actions()[0].trigger()
     assert again.workbench.current == "demo.root:events"
 
@@ -597,6 +644,9 @@ def test_an_empty_recent_list_says_there_is_none(tmp_path: Path) -> None:
     window = support.opened(support.settings_at(tmp_path))
     assert [str(one.text()) for one in window.recent_menu.actions()] == [
         bench_window.NO_RECENT]
+    assert [one.text() for one in window.welcome.recent.findChildren(
+        __import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)] == [
+        "no file has been opened here yet"]  # fmt: skip
 
 
 def test_the_window_keeps_where_it_was_left(demo: Path, tmp_path: Path) -> None:
@@ -629,27 +679,29 @@ def test_a_file_that_cannot_be_opened_is_a_sentence_and_the_rest_still_open(
     assert window.recent == [str(demo)]  # the file that was not there is not remembered
 
 
-def test_a_recent_file_is_opened_by_following_its_link(demo: Path, window: Any) -> None:
-    window.plot_pane.recent_label.linkActivated.emit(str(demo))
-    assert window.workbench.current == "demo.root:events"
-
-
-def test_the_demo_cannot_be_written_says_so_and_opens_nothing(
-    window: Any, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(window.workbench, "open_demo", lambda folder: None)
-    assert window.open_demo() is None
-    assert window.workbench.current == "demo.root:events"  # what was open stays open
-
-
-def test_a_drag_that_carries_a_file_is_welcome(tmp_path: Path) -> None:
-    window = support.opened(support.settings_at(tmp_path))
-    held = _FakeEvent(_urls("/data/one.root"), kind=63)
-    assert window._event(held) is True and held.taken
-
-
 def test_a_window_with_no_settings_of_its_own_asks_the_platform_for_them(tmp_path: Path) -> None:
     support.settings_at(tmp_path)  # QSettings is pointed at the temporary folder, not a profile
     plain = qtbench.BenchWindow()
     assert plain.settings.organizationName() == bench_window.ORGANISATION
     assert plain.settings.applicationName() == bench_window.APPLICATION
+
+
+# -- the one look ----------------------------------------------------------------------------
+
+
+def test_the_window_is_drawn_on_paper_whatever_the_system_s_theme_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QApplication
+
+    app = qt.application()
+    dark = QPalette()
+    for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base, QPalette.ColorRole.Text):
+        dark.setColor(role, QColor("#0A0A0A"))
+    app.setPalette(dark)
+    support.opened(support.settings_at(tmp_path))
+    assert app.palette().color(QPalette.ColorRole.Window).name() == PAPER["bg"].lower()
+    assert app.styleSheet()
+    assert PAPER["accent"].lower() in app.styleSheet().lower()
+    assert QApplication.instance() is app

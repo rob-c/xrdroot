@@ -18,12 +18,12 @@ from typing import Any
 
 from ..bench.models import BACKGROUNDS, MODELS
 from ..bench.plotdata import PlotData
+from ..bench.theme import PAPER
 from ..bench.workbench import StudyResult, Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
 from ..workbench import numeric
 from .plot import PlotWidget
-from .selection import REFUSED
 
 __all__ = ["COLUMNS", "ROWS", "TILE", "StudyDock"]
 
@@ -222,7 +222,7 @@ def _dock_class() -> Any:
             """One study's answer in the table, the message under it, and its tiles."""
             self.title.setText(result.title)
             self.message.setText(result.message)
-            self.message.setStyleSheet(f"color: {REFUSED}" if result.message else "")
+            self.message.setStyleSheet(f"color: {PAPER['fit']}" if result.message else "")
             self._rows(result.rows)
             self._tiles(result)
             return result

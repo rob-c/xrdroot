@@ -2469,9 +2469,11 @@ start so the exported macro fits from the same place.
 
 ### Start here: the workbench
 
-If you have never used ROOT, start with the window rather than with a script. Nothing has to
-be typed before the first picture, the mouse makes the first cut, and everything you do is
-already a ROOT macro to take away.
+If you have never used ROOT, start with the window rather than with a script. It is one window on
+white paper, with nothing to type before the first picture and nothing that can be torn off: a
+header, a Branches column, the pad with its gallery of ways of drawing, an inspector of cuts, a
+drawer with the ROOT macro in it, and a footer. Everything you do is already a ROOT macro to take
+away.
 
 ```bash
 xrdroot view                          # the window, on its welcome page
@@ -2480,32 +2482,54 @@ xrdroot view data.root --tree events  # one named tree; several files open at on
 xrdroot view --session study.json     # a session saved from an earlier one, reopened
 ```
 
-- **Open something.** *File → Open…* takes a `.root` file, or a file dropped on the window is
+- **Open something.** *File → Open…* takes a `.root` file, *File → Open a URL…* takes one behind
+  an XRootD door (`root://`) or a web server (`https://`), and a file dropped on the window is
   opened the same way. With nothing of your own to hand, press *Open the demo file*: it writes a
   small tree — a peak at 5 on a falling background, with `pt`, `eta` and `nj` beside it — beside
-  the working directory and opens it. The files opened last time are links on the welcome page
-  and entries under *File → Recent*.
-- **Click a branch.** The Files panel on the left lists what is in the file; clicking a branch
-  draws it in the middle with automatic binning. Clicking a histogram or a graph shows it as the
-  file stores it, and double-clicking a tree makes it the tree everything else reads.
-- **Drag across the plot.** A dragged range shades the plot and lights the bar under it:
-  *Cut to this range*, *Fit a peak here*, *Side bands around it*, *Zoom*, *Clear*. *Cut to this
-  range* keeps `4 <= m && m < 6.5` as a cut in the Selection panel; *Fit a peak here* fits the
-  model the Study panel's menu names over exactly that range. Escape lets the range go.
-- **Type a cut.** The Selection panel's *Try a cut* box is counted as you type — `passes 4,927
-  of 20,000 (24.6%)`, or the formula's own refusal in red — and *Keep* adds it to the flow with
-  a bar of what it kept. Untick a row and the plot and every bar below it redraw; drag a row to
-  reorder the flow; the row's menu edits, renames, removes, and shows the plot with all the
-  *other* cuts kept.
-- **Study it.** The Study panel has four tabs: *Fit* (a peak on a background, in plain words,
-  with ROOT's formula as the tooltip), *Side band* (the background read off the bins outside the
-  window), *Subtract* (another branch's side bands taken off this one) and *Compare* (every
-  numeric branch before and after the selection, most sculpted first, one click from the plot).
-- **Watch the macro write itself.** The bottom dock's *ROOT macro* tab is the session as a `.C`
-  file, rewritten after every recorded gesture; *Rows* is the entries that pass, a page at a
-  time, *Steps* is what has been recorded and can be removed, and *Messages* is every refusal
-  and every file written. Only presses record: *Plot*, *Fit*, *Side band*, *Subtract*,
-  *Save pass*. What is only looked at records nothing.
+  the working directory, opens it and draws its first column. The files opened last time are links
+  on the welcome page and entries under *File → Recent*.
+- **Click a branch.** The Branches column lists the open files, each file's tree and the current
+  tree's branches, one row each: the name, its type in small monospaced grey beneath it, and a
+  sparkline of the branch's own distribution, drawn one row per turn of the event loop so that a
+  tree of five hundred branches opens at once. A click fills the X well and draws it; a
+  Shift-click fills the next empty well, so two clicks make a picture of one against the other and
+  three make a cloud in space. A branch dragged out of the column and let go on a well fills that
+  well. The filter narrows the column as it is typed.
+- **Say what to draw.** The Draw box in the header is `TTree::Draw`'s own argument —
+  `mass`, `time:mass`, `sqrt(a*a+b²)` — completed from the tree's branches and `TMath::`, and
+  Return draws it. It and the X, Y and Z wells are two views of one expression, `z:y:x`, so a
+  branch in a well and a branch typed in the header are the same thing drawn twice. *Log y*,
+  *Grid*, *Stats* and *Before cuts* are beside the wells; *Before cuts* draws the distribution
+  before the cuts behind the one they kept, scaled to the same area, so that two shapes compare.
+- **Choose a way of drawing.** The gallery under the pad offers every way the current expressions
+  can be drawn — *Histogram* `HIST` and *Points* `E1` for one expression, *Heat map* `COLZ`,
+  *Scatter* `SCAT`, *Boxes* `BOX`, *Contours* `CONT`, *Lego* `LEGO2`, *Surface* `SURF1` and
+  *Profile* `PROF` for two, *3-D scatter* `P` and *3-D colour* `PCOL` for three — each a small
+  picture of *this* data drawn that way, and the chosen one outlined in blue. A card's tooltip is
+  the line of ROOT that draws it, and choosing one is a gesture like a cut: it is undone and redone
+  and the macro carries it.
+- **Drag across the pad.** A dragged range shades the picture and lights the line under it:
+  *Cut to this range*, *Fit a peak here*, *Side bands around it*, *Zoom*, *Clear*. On a flat
+  picture of two expressions a dragged rectangle offers *Keep only this* — one cut of both
+  conditions, written out in the line as `4 <= m && m < 6.5 && 20 <= pt && pt < 80` — and *Zoom*.
+  Escape lets the selection go.
+- **Type a cut.** The inspector's *Try a cut* box is counted as you type — `passes 3,632 of
+  20,000 (18.2%) · Return keeps it`, or the formula's own refusal in red — and *Keep* adds it under
+  a name as a card: its switch, its expression, a bar of what it keeps of what reaches it, and the
+  count in words. Untick the switch and the pad and every card below it redraw; drag a card to
+  reorder the flow; a right click edits, renames, removes, and shows the plot with all the *other*
+  cuts kept.
+- **Study it.** Under the cards is the Study panel, with four tabs: *Fit* (a peak on a background,
+  in plain words, with ROOT's formula as the tooltip), *Side band* (the background read off the
+  bins outside the window), *Subtract* (another branch's side bands taken off this one) and
+  *Compare* (every numeric branch before and after the selection, most sculpted first, one click
+  from the pad).
+- **Watch the macro write itself.** The drawer under the pad has four tabs: *ROOT macro* first and
+  shown by default, the session as a `.C` file rewritten after every recorded gesture; *Entries*,
+  the entries that pass, a page at a time; *Steps*, what has been recorded and can be removed; and
+  *Messages*, every refusal and every file written, with a count while any is unseen. Only
+  gestures record — a Draw, a cut, a fit, a way of drawing, a save. What is only looked at records
+  nothing.
 - **Take it away.** *File → Export macro…* writes that text, and real ROOT runs it unchanged:
 
 ```bash
@@ -2513,14 +2537,19 @@ root -l -b -q analysis.C                            # the session's own file and
 root -l -b -q 'analysis.C("next.root", "events")'  # the same selection on the next sample
 ```
 
-*File → Save pass…* writes the entries the selection keeps as a tree of their own, and *File →
-Save session…* writes the JSON that `xrdroot view --session` reopens. *Edit → Undo* (Ctrl+Z)
-walks back over every gesture, and the window is remembered where you left it, with the files
-you had open.
+*File → Save pass…* writes the entries the cuts keep as a tree of their own, and *File → Save
+session…* writes the JSON that `xrdroot view --session` reopens. *Edit → Undo* (Ctrl+Z) walks back
+over every gesture, and the window is remembered where you left it, with the files you had open.
+A column is hidden from the *View* menu and never closed, so nothing in this window can be lost.
 
-The keys are the four a hand expects: Ctrl+O opens a file, Ctrl+E exports the macro, Ctrl+S
-saves the session, Ctrl+Z and Ctrl+Shift+Z undo and redo; Ctrl+L puts the keyboard in the cut
-box, Ctrl+F fits a peak, and Escape clears the selection.
+The keys: Ctrl+O opens a file, Ctrl+E exports the macro, Ctrl+S saves the session, Ctrl+Z and
+Ctrl+Shift+Z undo and redo, Ctrl+L puts the keyboard in the Draw box, Ctrl+F in the branch filter,
+1 to 4 bring the drawer's four tabs to the front, and Escape clears the selection. Every control
+has a tooltip that says what it does, and ROOT's own line for it where there is one.
+
+The window has one theme, drawn by Qt's Fusion style over the note's table of colours, so it is
+the same on every system and a dark desktop theme does not leak into it: white paper for the pad,
+one blue for the chosen thing, and ROOT's own kBird for anything coloured by a value.
 
 On a machine with no display the window cannot open, and the command says so and points at
 `--web`, which serves the same workbench as a page in a browser instead:

@@ -1,11 +1,13 @@
-"""The bottom dock: the rows that pass, the ROOT macro, the steps recorded, and the messages.
+"""The drawer: the ROOT macro first, then the entries, the steps recorded and the messages.
 
-Four tabs, and each one is a different answer to "what am I looking at". *Rows* is the data
+Four tabs in one drawer 176 pixels tall, and each one is a different answer to "what am I looking
+at". *ROOT macro* comes first because it is the point of the window: the session as a ``.C`` file
+that ROOT runs unchanged, rewritten after every recorded gesture, so that a reader watches ROOT
+being written and can copy it the moment it says something worth keeping. *Entries* is the data
 behind the picture, a page at a time so that a million passing entries cost a thousand rows of
-work rather than a million. *ROOT macro* is the session as a ``.C`` file, rewritten after every
-recorded gesture: the reader watches ROOT being written and can copy it whenever it says
-something worth keeping. *Steps* is what has been recorded, each one removable so that a gesture
-tried and regretted leaves the macro alone. *Messages* is every refusal and every file written.
+work rather than a million - and it reads only the rows it shows. *Steps* is what has been
+recorded, each one removable so that a gesture tried and regretted leaves the macro alone.
+*Messages* is every refusal and every file written, with a count in its title while any is unseen.
 
 The macro is highlighted rather than parsed: colours on the four things a macro is made of -
 keywords, strings, comments and numbers - are enough to read C++ by, and a small
@@ -21,14 +23,17 @@ from ..bench.workbench import RowsPage, Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
 
-__all__ = ["BottomDock", "MacroHighlighter", "RowsModel", "PAGE"]
+__all__ = ["DRAWER_HEIGHT", "Drawer", "MacroHighlighter", "PAGE", "RowsModel", "TABS", "UNSEEN"]
 
 #: How many rows one page of the table holds: a screenful and a half, so that scrolling asks for
 #: the next page before the reader reaches the end of this one.
 PAGE = 100
 
+#: The height the note gives the drawer, in pixels: a tab bar and eight lines of macro.
+DRAWER_HEIGHT = 176
+
 #: The tab titles, in the order the window shows them.
-TABS = ("Rows", "ROOT macro", "Steps", "Messages")
+TABS = ("ROOT macro", "Entries", "Steps", "Messages")
 
 #: What a message's tab says while there are messages nobody has looked at.
 UNSEEN = "{name} ({count})"
@@ -50,7 +55,7 @@ COMMENT_INK, STRING_INK, KEYWORD_INK, NUMBER_INK = "#2f7d32", "#a4362b", "#1f4fa
 
 
 def _highlighter_class() -> Any:
-    """The macro tab's highlighter, built the first time a dock is made."""
+    """The macro tab's highlighter, built the first time a drawer is made."""
     _core, gui, _widgets = qt_modules()
 
     class MacroHighlighter(gui.QSyntaxHighlighter):  # type: ignore[misc, name-defined]
@@ -84,7 +89,7 @@ def _highlighter_class() -> Any:
 
 
 def _rows_class() -> Any:
-    """The lazy table over the entries that pass, built the first time a dock is made."""
+    """The lazy table over the entries that pass, built the first time a drawer is made."""
     core, _gui, _widgets = qt_modules()
 
     class RowsModel(core.QAbstractTableModel):  # type: ignore[misc, name-defined]
@@ -163,23 +168,27 @@ def _rows_class() -> Any:
     return RowsModel
 
 
-def _dock_class() -> Any:
-    """The dock's ``QWidget``, built the first time a window is made."""
+def _drawer_class() -> Any:
+    """The drawer's ``QWidget``, built the first time a window is made."""
     core, _gui, widgets = qt_modules()
 
-    class BottomDock(widgets.QWidget):  # type: ignore[misc, name-defined]
-        """The four tabs under the plot: rows, the macro, the steps and the messages."""
+    class Drawer(widgets.QWidget):  # type: ignore[misc, name-defined]
+        """The four tabs under the pad: the macro, the entries, the steps and the messages."""
 
         def __init__(self, workbench: Workbench) -> None:
             super().__init__()
+            self.setObjectName("drawer")
+            self.setMinimumHeight(DRAWER_HEIGHT)
             self.workbench = workbench
             self._core = core
             self._seen = 0
             self.model = RowsModel(workbench)
             self.tabs = widgets.QTabWidget()
+            self.tabs.setAccessibleName("The macro, the entries, the steps and the messages")
+            self.macro_page = self._macro_tab(widgets)
             self.rows = self._rows_tab(widgets)
-            self.tabs.addTab(self.rows, TABS[0])
-            self.tabs.addTab(self._macro_tab(widgets), TABS[1])
+            self.tabs.addTab(self.macro_page, TABS[0])
+            self.tabs.addTab(self.rows, TABS[1])
             self.tabs.addTab(self._steps_tab(widgets), TABS[2])
             self.tabs.addTab(self._messages_tab(widgets), TABS[3])
             down = widgets.QVBoxLayout(self)
@@ -191,6 +200,8 @@ def _dock_class() -> Any:
             """The entries that pass, a table that reads its next page when it is scrolled to."""
             page = widgets.QTableView()
             page.setModel(self.model)
+            page.setAccessibleName("The entries that pass")
+            page.setToolTip("the rows of the tree the kept cuts pass, read a page at a time")
             page.setAlternatingRowColors(True)
             page.setEditTriggers(widgets.QAbstractItemView.EditTrigger.NoEditTriggers)
             page.horizontalHeader().setStretchLastSection(True)
@@ -199,15 +210,23 @@ def _dock_class() -> Any:
         def _macro_tab(self, widgets: Any) -> Any:
             """The session as ROOT C++, read-only, with *Copy* and *Export…* beside it."""
             page = widgets.QWidget()
+            self.macro_page = page
             down = widgets.QVBoxLayout(page)
+            down.setContentsMargins(4, 4, 4, 4)
             across = widgets.QHBoxLayout()
             self.macro = widgets.QPlainTextEdit()
+            self.macro.setAccessibleName("The ROOT macro")
+            self.macro.setToolTip("this session as a ROOT macro that replays every gesture")
             self.macro.setReadOnly(True)
             self.macro.setLineWrapMode(widgets.QPlainTextEdit.LineWrapMode.NoWrap)
             self.macro.setFont(self._fixed(widgets))
             self.highlighter = MacroHighlighter(self.macro.document())
             self.copy_button = widgets.QPushButton("Copy")
+            self.copy_button.setAccessibleName("Copy the macro")
+            self.copy_button.setToolTip("put the whole macro on the clipboard")
             self.export_button = widgets.QPushButton("Export…")
+            self.export_button.setAccessibleName("Export the macro")
+            self.export_button.setToolTip("write the macro where it is asked for (Ctrl+E)")
             across.addWidget(self.copy_button)
             across.addWidget(self.export_button)
             across.addStretch(1)
@@ -228,20 +247,34 @@ def _dock_class() -> Any:
             """What has been recorded, and a button that forgets the one in front."""
             page = widgets.QWidget()
             down = widgets.QVBoxLayout(page)
+            across = widgets.QHBoxLayout()
             self.steps = widgets.QListWidget()
+            self.steps.setAccessibleName("The steps recorded")
+            self.steps.setToolTip("every gesture the macro replays, in the order it was made")
             self.remove_button = widgets.QPushButton("Remove")
-            down.addWidget(self.steps, 1)
-            down.addWidget(self.remove_button)
+            self.remove_button.setAccessibleName("Remove the step")
+            self.remove_button.setToolTip("forget the step in front, so the macro stops replaying "
+                                          "it")
+            across.addWidget(self.steps, 1)
+            down.addLayout(across)
+            down.addWidget(self.remove_button, 0, core.Qt.AlignmentFlag.AlignLeft)
             self.remove_button.clicked.connect(self._step_removed)
             return page
 
         def _messages_tab(self, widgets: Any) -> Any:
-            """Every refusal and every file written, newest last, as the dock's own list."""
+            """Every refusal and every file written, newest last, as the drawer's own list."""
             page = widgets.QWidget()
             down = widgets.QVBoxLayout(page)
+            down.setContentsMargins(4, 4, 4, 4)
             self.messages = widgets.QListWidget()
+            self.messages.setAccessibleName("The messages")
+            self.messages.setToolTip("every refusal and every file written, newest last")
             down.addWidget(self.messages, 1)
             return page
+
+        def show_tab(self, which: str) -> None:
+            """Bring one of the four to the front by its name: what the keys 1 to 4 press."""
+            self.tabs.setCurrentIndex(TABS.index(which))
 
         # -- what a gesture does ----------------------------------------------------------
 
@@ -252,9 +285,11 @@ def _dock_class() -> Any:
         def _exporting(self) -> None:
             """*Export…*: write the macro where the reader says, and Messages says where."""
             chosen, _taken = qt_modules()[2].QFileDialog.getSaveFileName(
-                self, "Export the ROOT macro", "analysis.C", "ROOT macro (*.C *.cxx)")
+                self, "Export the ROOT macro", "analysis.C", "ROOT macros (*.C *.cxx);;"
+                "All files (*)")
             if chosen:
-                self.workbench.export_macro(chosen)
+                with qtapp.busy():
+                    self.workbench.export_macro(chosen)
 
         def _step_removed(self) -> None:
             """*Remove*: the step in front is forgotten, and the macro no longer replays it."""
@@ -271,9 +306,9 @@ def _dock_class() -> Any:
         # -- what the workbench says changed ------------------------------------------------
 
         def refresh(self, topic: str) -> None:
-            """Redraw the one tab the topic names, since the dock's four read four things.
+            """Redraw the one tab the topic names, since the drawer's four read four things.
 
-            A topic with no tab of its own is not this dock's to draw - the plot changing says
+            A topic with no tab of its own is not this drawer's to draw - the plot changing says
             nothing about the macro - so it is passed over rather than counted as a mistake.
             """
             redraw = self._REDREW.get(str(topic))
@@ -315,12 +350,12 @@ def _dock_class() -> Any:
             "messages": reload_messages,
         }  # fmt: skip
 
-    return BottomDock
+    return Drawer
 
 
 _HIGHLIGHTER: list[Any] = []
 _MODEL: list[Any] = []
-_DOCK: list[Any] = []
+_DRAWER: list[Any] = []
 
 
 def MacroHighlighter(document: Any) -> Any:
@@ -337,8 +372,8 @@ def RowsModel(workbench: Workbench) -> Any:
     return _MODEL[0](workbench)
 
 
-def BottomDock(workbench: Workbench) -> Any:
-    """The bottom dock over one workbench, its class built on the first call."""
-    if not _DOCK:
-        _DOCK.append(_dock_class())
-    return _DOCK[0](workbench)
+def Drawer(workbench: Workbench) -> Any:
+    """The drawer over one workbench, its class built on the first call."""
+    if not _DRAWER:
+        _DRAWER.append(_drawer_class())
+    return _DRAWER[0](workbench)
