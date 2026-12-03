@@ -35,6 +35,11 @@ _Gradient = tuple[list[float], list[float], list[float]]
 #: ...and ``Eps2 = 2 * sqrt(Eps)``, the step sizes' own floor.
 EPS2 = 2.0 * math.sqrt(EPS)
 
+#: How many elements the compiled library's vectorised reductions take at a time: two lanes
+#: interleaved four deep. Over those blocks a strict reduction rounds each product before it
+#: adds it in order; only the scalar tail past them fuses its multiply-adds.
+VECTOR_BLOCK = 8
+
 
 def _strategy(level: int) -> dict[str, float]:
     """``MnStrategy``'s three tables, as the builder and the Hessian read them."""
@@ -488,9 +493,15 @@ def _abs_triangle(matrix: Any) -> float:
     Minuit2's own helper sums ``std::abs`` over the ``n(n+1)/2`` elements a symmetric
     matrix keeps, which is why a ``Dcovar`` is never negative however much of the
     metric an update replaces - and a descent whose update cancelled half its metric
-    keeps iterating instead of reading a negative share as a stop.
+    keeps iterating instead of reading a negative share as a stop. The sum runs in the order
+    the packed storage keeps them, column by column down to the diagonal, one at a time.
     """
-    return float(np.triu(np.abs(np.asarray(matrix, dtype=float))).sum())
+    rows = np.asarray(matrix, dtype=float).tolist()
+    total = 0.0
+    for column in range(len(rows)):
+        for row in range(column + 1):
+            total += abs(rows[row][column])
+    return total
 
 
 def _listed(matrix: Any) -> list[list[float]]:
@@ -957,19 +968,57 @@ def _diagonal_of(values: list[float]) -> list[list[float]]:
 def _inverse(matrix: list[list[float]]) -> list[list[float]] | None:
     """``Invert``: the inverse, or nothing for a matrix it cannot turn.
 
-    Minuit2's own refusals come first: a one-by-one matrix inverts only if its entry is
-    above zero - so a curvature that came out NaN, from a function that is NaN all round,
-    is a failed inversion and HESSE's code 2 - and ``mnvert`` refuses a larger one with a
-    diagonal entry below zero before it scales by the diagonal's square roots.
+    A one-by-one matrix inverts only if its entry is above zero - so a curvature that came
+    out NaN, from a function that is NaN all round, is a failed inversion and HESSE's code
+    2 - and a larger one goes to ``mnvert``, step for step: scaled to a unit diagonal, swept
+    a pivot at a time with no pivoting, and scaled back, each ``+=`` of a product one
+    multiply-add fused where the library's is. A diagonal below zero, or a pivot of zero,
+    is ``mnvert``'s refusal.
     """
     if len(matrix) == 1:
         return [[1.0 / matrix[0][0]]] if matrix[0][0] > 0.0 else None
     if any(matrix[i][i] < 0.0 for i in range(len(matrix))):
         return None
-    try:
-        return _listed(np.linalg.inv(np.asarray(matrix, dtype=float)))
-    except np.linalg.LinAlgError:
-        return None
+    # A zero diagonal scales by C's infinity, as the library's does, and the sweep goes on in NaN.
+    diagonal = [matrix[i][i] for i in range(len(matrix))]
+    scale = [1.0 / math.sqrt(value) if value else math.inf for value in diagonal]
+    upper = _scaled_upper(matrix, scale)
+    for pivot in range(len(matrix)):
+        if upper[pivot][pivot] == 0.0:
+            return None
+        _sweep(upper, pivot)
+    return _mirrored(_scaled_upper(upper, scale))
+
+
+def _scaled_upper(matrix: list[list[float]], scale: list[float]) -> list[list[float]]:
+    """``a(i, j) *= s(i) * s(j)`` over the upper triangle, the lower left at zero."""
+    size = len(matrix)
+    upper = [[0.0] * size for _ in range(size)]
+    for i in range(size):
+        for j in range(i, size):
+            upper[i][j] = matrix[i][j] * (scale[i] * scale[j])
+    return upper
+
+
+def _mirrored(upper: list[list[float]]) -> list[list[float]]:
+    """The full symmetric matrix an upper triangle stands for."""
+    size = len(upper)
+    return [[upper[min(i, j)][max(i, j)] for j in range(size)] for i in range(size)]
+
+
+def _sweep(upper: list[list[float]], k: int) -> None:
+    """One pivot of ``mnvert``'s sweep, on the upper triangle it keeps."""
+    size = len(upper)
+    q, pp = [0.0] * size, [0.0] * size
+    q[k], pp[k], upper[k][k] = 1.0 / upper[k][k], 1.0, 0.0
+    for j in range(k):
+        pp[j], q[j], upper[j][k] = upper[j][k], upper[j][k] * q[k], 0.0
+    for j in range(k + 1, size):
+        pp[j], q[j], upper[k][j] = upper[k][j], -upper[k][j] * q[k], 0.0
+    for j in range(size):
+        row = upper[j]
+        for column in range(j, size):
+            row[column] = fmuladd(pp[j], q[column], row[column])
 
 
 def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[float]:  # fmt: skip
@@ -977,18 +1026,20 @@ def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[fl
 
     The packed walk is column by column over the upper triangle: the off-diagonal shares
     fold into each output as they come, the diagonal's share and the column's folded
-    ``temp2`` land last, and every multiply-then-add is one fused rounding - a row-major
-    plain sum is a different rounding at every element.
+    ``temp2`` land last, and every multiply-then-add is one fused rounding - but for
+    ``temp2``'s running sum over the whole blocks of eight the compiled loop vectorises,
+    which rounds each product before adding it in order, as :func:`_dot` does.
     """
     size = len(vec)
     out = [0.0] * size
     for column in range(size):
         head = alpha * vec[column]
         tail = 0.0
+        whole = column - column % VECTOR_BLOCK
         for row in range(column):
             above = metric[row][column]
             out[row] = fmuladd(head, above, out[row])
-            tail = fmuladd(above, vec[row], tail)
+            tail = tail + above * vec[row] if row < whole else fmuladd(above, vec[row], tail)
         out[column] = fmuladd(alpha, tail, fmuladd(head, metric[column][column], out[column]))
     return out
 
@@ -1013,10 +1064,16 @@ def _newton(state: _State) -> list[float]:
 
 
 def _dot(left: list[float], right: list[float]) -> float:
-    """``inner_product``: the running scalar, each share one fused multiply-add."""
+    """``inner_product``: ``std::inner_product``'s running scalar, as the library computes it.
+
+    The compiled loop is vectorised eight elements at a time: within those blocks each product
+    is rounded and then added in order - a strict reduction keeps the order but not the fusion
+    - and only the tail past the last whole block is one fused multiply-add per element.
+    """
     total = 0.0
-    for one, other in zip(left, right, strict=True):
-        total = fmuladd(one, other, total)
+    whole = len(left) - len(left) % VECTOR_BLOCK
+    for at, (one, other) in enumerate(zip(left, right, strict=True)):
+        total = total + one * other if at < whole else fmuladd(one, other, total)
     return total
 
 
