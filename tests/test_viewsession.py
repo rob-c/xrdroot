@@ -24,6 +24,7 @@ from xrdroot.viewsession import (
     SidebandStep,
     SplineStep,
     SubtractStep,
+    SurfaceStep,
     join,
 )
 
@@ -47,6 +48,11 @@ def _steps() -> list[Any]:
         SubtractStep(target="p", expression="m", cut="n > 1", bins=50, low=2.0, high=8.0,
                      target_bins=40, target_low=0.0, target_high=20.0, window=(4.5, 5.5),
                      sidebands=None, model="expo", scale=0.25),
+        SurfaceStep(expression="pt:m", cut="", xbins=40, xlow=0.0, xhigh=10.0, ybins=44,
+                    ylow=0.5, yhigh=5.5, model="xygaus(0)+[5]+[6]*x+[7]*y", option="B",
+                    fit_box=(0.0, 10.0, 0.5, 5.5), parameters=(1.0,) * 8, errors=(0.1,) * 8,
+                    chi2=90.0, ndf=1373, initial=(2.0,) * 8, limits=(None,) * 8,
+                    entries=17998.9, entries_error=167.892),
         SaveStep(path="pass.root", cut="n > 1", columns=("p", "n"), failed=True),
     ]
 
@@ -105,12 +111,14 @@ def test_the_written_session_tags_each_step_with_its_kind():
     assert held["file"] == "/data/events.root" and held["tree"] == "t"
     assert [one["name"] for one in held["cuts"]] == ["tight", "off"]
     assert [one["kind"] for one in held["steps"]] == [
-        "plot", "peak", "spline", "sideband", "subtract", "save"
+        "plot", "peak", "spline", "sideband", "subtract", "surface", "save"
     ]
 
 
 def test_regions_come_back_as_pairs_and_runs_of_numbers_as_tuples():
-    plot, peak, _spline, side, subtract, save = Session.from_json(_session().to_json()).steps
+    plot, peak, _spline, side, subtract, _surface, save = Session.from_json(
+        _session().to_json()
+    ).steps
     assert isinstance(plot.low, float) and isinstance(plot.bins, int)
     assert peak.fit_range == (4.0, 6.0) and isinstance(peak.fit_range, tuple)
     assert peak.parameters == (1.5, 5.0, 0.3) and isinstance(peak.parameters, tuple)
@@ -118,6 +126,16 @@ def test_regions_come_back_as_pairs_and_runs_of_numbers_as_tuples():
     assert all(isinstance(band, tuple) for band in side.sidebands)
     assert subtract.sidebands is None and subtract.window == (4.5, 5.5)
     assert save.columns == ("p", "n") and save.failed is True
+
+
+def test_a_surface_step_comes_back_with_its_box_and_its_seed():
+    """A two-variable fit's box is four numbers and its seed is a run of them, as a tuple."""
+    steps = Session.from_json(_session().to_json()).steps
+    surface = steps[5]
+    assert isinstance(surface, SurfaceStep)
+    assert surface.fit_box == (0.0, 10.0, 0.5, 5.5) and isinstance(surface.fit_box, tuple)
+    assert surface.parameters == (1.0,) * 8 and isinstance(surface.parameters, tuple)
+    assert surface.limits == (None,) * 8
 
 
 def test_a_spline_step_comes_back_with_its_knots_and_its_covariance():
@@ -140,10 +158,12 @@ def test_a_step_that_named_no_region_comes_back_saying_so():
     assert back.steps[1].columns is None and back.steps[1].failed is False
 
 
-def test_the_step_kinds_are_the_six_steps_a_session_can_hold():
-    assert sorted(STEPS) == ["peak", "plot", "save", "sideband", "spline", "subtract"]
+def test_the_step_kinds_are_the_seven_steps_a_session_can_hold():
+    assert sorted(STEPS) == [
+        "peak", "plot", "save", "sideband", "spline", "subtract", "surface",
+    ]  # fmt: skip
     assert STEPS["plot"] is PlotStep and STEPS["save"] is SaveStep
-    assert STEPS["spline"] is SplineStep
+    assert STEPS["spline"] is SplineStep and STEPS["surface"] is SurfaceStep
 
 
 def test_a_step_kind_this_version_does_not_know_is_refused():

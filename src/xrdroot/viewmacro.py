@@ -27,6 +27,7 @@ from .viewsession import (
     SidebandStep,
     SplineStep,
     SubtractStep,
+    SurfaceStep,
 )
 
 __all__ = ["macro_text", "write_macro"]
@@ -416,7 +417,7 @@ def _range_note(step: PeakStep) -> list[str]:
     ]
 
 
-def _limit_lines(step: PeakStep, named: str) -> list[str]:
+def _limit_lines(step: PeakStep | SurfaceStep, named: str) -> list[str]:
     """``SetParLimits`` for every parameter the workbench kept inside a bound."""
     if step.limits is None:
         return []
@@ -584,6 +585,74 @@ def _fit_line(name: str, target: str, option: str, span: Region | None) -> str:
         f"    {name}->Fit({target}, {_literal(option)}, \"\", "
         f"{_number(span[0])}, {_number(span[1])});"
     )
+
+
+def _surface(step: SurfaceStep, index: int) -> list[str]:
+    """A two-variable fit: the ``TH2`` the gesture booked, then ROOT's ``TF2`` fitted to it.
+
+    The shape of the lines is the note's own - ``TF2 *f = new TF2("f", "bigaus", xlow, xhigh,
+    ylow, yhigh); h->Fit(f, "B");`` - with the seeds and the bounds written out first. They have
+    to be: ``TH2::Fit`` initialises a two-variable shape with ``HFitImpl::Init2DGaus``, which
+    multiplies the height along x by the height along y and reads the spread along x from steps
+    that are all nought, and a fit begun there finds another minimum or none. ``B`` is ROOT's own
+    "keep the parameters and limits the function already has", so the replay starts where the
+    workbench started.
+
+    The fit is made over the box the step recorded: the picture's own, because every cell shown is
+    fitted, and the ends are written out so that a replay on another file books the same cells.
+    ``TH2`` inherits ``TH1::Fit`` and a ``TH1`` knows one axis - its two ends of ``x``, and none of
+    ``y`` - so the box reaches ROOT by ``R`` and by the range the ``TF2`` is built over.
+    """
+    name = _named("h", index, step.expression)
+    option = " ".join(dict.fromkeys([*step.option.split(), "R", "Q"]))
+    function = f"f{index}"
+    found = ", ".join(
+        f"p{at} = {value:.6g} +- {error:.6g}"
+        for at, (value, error) in enumerate(zip(step.parameters, step.errors, strict=True))
+    )
+    return [
+        f"    TString s{index} = {_literal(step.cut)};",
+        f"    // step {index}: {step.expression} fitted with {step.model}; the viewer found "
+        f"{found}, chi2/ndf = {step.chi2:.6g} / {step.ndf}, and {step.entries:.6g} +- "
+        f"{step.entries_error:.6g} entries under the peak",
+        _two_axis_draw(step, index, name),
+        f"    TH2 *{name} = (TH2 *)gDirectory->Get({_literal(name)});",
+        f"    TF2 *{function} = new TF2({_literal(function)}, {_literal(step.model)}, "
+        f"{_number(_box(step)[0])}, {_number(_box(step)[1])}, {_number(_box(step)[2])}, "
+        f"{_number(_box(step)[3])});",
+        *(f"    {function}->SetParameter({at}, {_number(value)});"
+          for at, value in enumerate(step.initial or ())),
+        *_limit_lines(step, function),
+        f"    {name}->Fit({function}, {_literal(option)});",
+        #: Ten figures and not the six a one-variable fit is printed to: a two-variable fit's
+        #: plane slopes are small numbers - a hundredth of an entry per unit of x - and six
+        #: figures of one would hide whether the replay found the same answer to a part in 10^6.
+        *(f'    printf("peak %s p%d = %.10g +- %.10g\\n", {_literal(step.model)}, {at}, '
+          f"{function}->GetParameter({at}), {function}->GetParError({at}));"
+          for at in range(len(step.parameters))),
+        f'    printf("peak %s chi2/ndf = %.6g / %d\\n", {_literal(step.model)}, '
+        f"{function}->GetChisquare(), {function}->GetNDF());",
+        f"    {name}->Write();",
+    ]
+
+
+def _box(step: SurfaceStep) -> tuple[float, float, float, float]:
+    """The box a two-variable step was fitted over, or the whole picture when none was recorded."""
+    return step.fit_box or (step.xlow, step.xhigh, step.ylow, step.yhigh)
+
+
+def _two_axis_draw(step: SurfaceStep, index: int, name: str) -> str:
+    """``TTree::Draw`` of two expressions into a ``TH2``, at the binning the picture had.
+
+    Both axes' counts and ends are written out, because a replay that let ROOT choose its own
+    binning would fit other cells than the ones on the screen - and ``goff`` so that the hundreds
+    of pictures a study books are not drawn for nobody to see.
+    """
+    spec = (
+        f"{step.expression}>>{name}({int(step.xbins)},{_number(step.xlow)},{_number(step.xhigh)},"
+        f"{int(step.ybins)},{_number(step.ylow)},{_number(step.yhigh)})"
+    )
+    return f'    t->Draw({_literal(spec)}, s{index}.Data(), "goff");'
 
 
 def _peak(step: PeakStep, index: int) -> list[str]:
@@ -957,6 +1026,8 @@ def _steps(session: Session) -> list[str]:
             lines += _peak(step, index)
         elif isinstance(step, SplineStep):
             lines += _spline(step, index)
+        elif isinstance(step, SurfaceStep):
+            lines += _surface(step, index)
         elif isinstance(step, SidebandStep):
             lines += _sideband(step, index)
         elif isinstance(step, SubtractStep):

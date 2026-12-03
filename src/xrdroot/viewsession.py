@@ -29,6 +29,7 @@ __all__ = [
     "SplineStep",
     "Step",
     "SubtractStep",
+    "SurfaceStep",
     "join",
 ]
 
@@ -174,6 +175,48 @@ class SplineStep:
 
 
 @dataclass(frozen=True)
+class SurfaceStep:
+    """A function of two variables fitted to the cells of a flat picture: ROOT's ``TF2`` on a
+    ``TH2``.
+
+    It is a step of its own and not a :class:`PeakStep` because a picture of two expressions is
+    binned twice: the histogram the macro books is a ``TH2`` with a count and a range on each
+    axis, and the box the fit was made over has four ends where a peak's has two. The model, the
+    seed and the bounds are exactly as a peak's are - a fit's answer depends on all three, and
+    ROOT's own initialisation of a two-variable shape is ``Init2DGaus``, which is the start this
+    step exists to replace - and ``option`` is ``B``, keep the parameters you were given.
+    """
+
+    kind: ClassVar[str] = "surface"
+    expression: str
+    cut: str
+    xbins: int
+    xlow: float
+    xhigh: float
+    ybins: int
+    ylow: float
+    yhigh: float
+    model: str
+    option: str
+    #: The box the fit was made over, ``(x low, x high, y low, y high)``: the picture's own, since
+    #: every cell shown is fitted, so that the ``TH2`` the macro books holds the cells that were
+    #: fitted and the ``TF2`` it hands ROOT is booked over the same four ends.
+    fit_box: tuple[float, float, float, float] | None
+    parameters: tuple[float, ...]
+    errors: tuple[float, ...]
+    chi2: float
+    ndf: int
+    #: Where the minimiser started and the bounds it kept each parameter in: ROOT replays the fit
+    #: that is on the screen only if it starts where this one started and is held where it was
+    #: held.
+    initial: tuple[float, ...] | None = None
+    limits: tuple[tuple[float, float] | None, ...] | None = None
+    #: The entries the peak is made of, and the error the covariance puts on them.
+    entries: float = 0.0
+    entries_error: float = 0.0
+
+
+@dataclass(frozen=True)
 class SidebandStep:
     """A side-band study of ``expression``: ``model`` fitted to the side bins, read off
     over ``window``; ``sidebands`` ``None`` means everything outside the window."""
@@ -227,11 +270,16 @@ class SaveStep:
 
 
 #: Any one recorded step.
-Step = PlotStep | PeakStep | SplineStep | SidebandStep | SubtractStep | SaveStep
+Step = (
+    PlotStep | PeakStep | SplineStep | SurfaceStep | SidebandStep | SubtractStep | SaveStep
+)
 
 #: Every step type by its ``kind``, for reading a session back.
 STEPS: dict[str, type] = {
-    one.kind: one for one in (PlotStep, PeakStep, SplineStep, SidebandStep, SubtractStep, SaveStep)
+    one.kind: one
+    for one in (
+        PlotStep, PeakStep, SplineStep, SurfaceStep, SidebandStep, SubtractStep, SaveStep
+    )
 }
 
 
@@ -303,8 +351,8 @@ def _step(held: dict[str, Any]) -> Step:
     if kind not in STEPS:
         raise UnsupportedFeatureError(
             f"the session holds a {kind!r} step, and this xrdroot reads plot, peak, spline, "
-            "sideband, subtract and save steps; the session was written by a version with a study "
-            "this one does not know, so it cannot be replayed faithfully"
+            "surface, sideband, subtract and save steps; the session was written by a version "
+            "with a study this one does not know, so it cannot be replayed faithfully"
         )
     step_type = STEPS[kind]
     declared = get_type_hints(step_type)

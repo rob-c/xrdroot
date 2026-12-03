@@ -251,6 +251,22 @@ def _unwrapped(text: str) -> str:
     return trimmed_text
 
 
+
+def _surface_line(step: Any) -> str:
+    """A two-variable fit in the Steps tab: the function, and the box it was fitted over.
+
+    The box is written out because a fit of two axes is a fit of a rectangle inside the picture,
+    and "fitted to pt:m" alone would not say which part of it - a reader who compares two fits of
+    the same picture is comparing two boxes.
+    """
+    box = step.fit_box
+    if box is None:
+        return f"fit {step.model} to {step.expression}"
+    ends = " and ".join(f"{trimmed(one[0])} to {trimmed(one[1])}"
+                        for one in (box[:2], box[2:]))  # fmt: skip
+    return f"fit {step.model} to {step.expression} over {ends}"
+
+
 #: How each kind of recorded step reads in the Steps tab, in the words its button carries, so
 #: that what the tab lists and what the macro replays are read as the same act.
 _LINES: dict[str, Callable[[Any], str]] = {
@@ -264,7 +280,9 @@ _LINES: dict[str, Callable[[Any], str]] = {
     "spline": lambda step: (
         f"fit a {step.shape} spline of {len(step.knots)} knots to {step.expression}"
     ),
+    "surface": _surface_line,
 }
+
 
 
 def step_line(step: Any) -> str:

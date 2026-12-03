@@ -2575,12 +2575,28 @@ xrdroot view --session study.json     # a session saved from an earlier one, reo
   trusted is greyed with *does not fit* and its one plain reason as the tooltip, and shows no
   numbers at all when it is kept — a fit made over two side bands adds the sentence the study is
   for: `Between 5318 and 5424: observed 36,246 · background 7,986 ± 59 · signal 28,340 ± 200`.
-  The card's *Remove* takes the kept fit off the pad and out of the macro.
+  The card's *Remove* takes the kept fit off the pad and out of the macro. On a flat picture of two
+  expressions the same panel holds ROOT's `TF2` functions instead — `xygaus`, `bigaus` (a tilted
+  Gaussian, which has a correlation), `xylandau`, a plane, a paraboloid, a 2-D exponential and each
+  peak standing on a plane — plus any formula of `TF2`'s typed into the box, each fitted to every
+  cell shown (to the cells inside the marked shapes when there are shapes) from the workbench's own
+  seed and with ROOT's `B`, and each with its `χ²/ndf`. A kept one draws its contours on the pad at
+  the heights that hold one, two and three sigma of a Gaussian, or at five even heights for a
+  function that is not a peak; its pulls are a second small heat map of (data − fit)/error under the
+  picture, its figures join the statistics box, and its card lists every parameter with its error
+  under ROOT's own name — `Constant`, `Mean x`, `Sigma x`, `Mean y`, `Sigma y`, and `Rho` for a
+  tilted Gaussian — beside the entries under the peak with the error the covariance puts on them. What
+  the picture's margins project is drawn with the fit's own projection over it in red, which is where
+  a two-variable fit that is wrong in shape shows first.
 - **Click the data.** A click on a bar — not a drag — opens a short menu at the pointer: *A Gaussian
   peak here*, *A Landau peak here*, *A Crystal Ball peak here*, *A Breit-Wigner peak here*, each
   fitted in a window found from the click (the tallest bin near it, its full width at half
   maximum, and 2.6 of those either side); the whole-distribution shapes; and *Mark this peak as a
-  region*, which marks the same window so that the peak can be studied as a region.
+  region*, which marks the same window so that the peak can be studied as a region. On a flat
+  picture the same click offers *A 2-D Gaussian peak here* and *A tilted one here*: the window is
+  read from the cells about the click — climbed to the cell the peak's top is in, then its full
+  width at half maximum on each axis and 2.6 of those either side — and the fit inside it is the
+  peak on a plane, so the window's own background is described rather than the peak's flanks.
 - **Type a cut.** The inspector's *Try a cut* box is counted as you type — `passes 3,632 of
   20,000 (18.2%) · Return keeps it`, or the formula's own refusal in red — and *Keep* adds it under
   a name as a card: its switch, its expression, a bar of what it keeps of what reaches it, and the

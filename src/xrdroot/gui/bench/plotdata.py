@@ -207,6 +207,11 @@ class PlotData:
     #: the frame, then those to its right, each the whole (``data``) and the part inside the
     #: regions (``regions``). ``None`` when there is nothing to project.
     margins: tuple[tuple[Bars, ...], tuple[Bars, ...]] | None = None
+    #: The kept two-variable fit's own projections over those strips, one `Curve` an axis in the
+    #: strips' order - x first - drawn in red over the bars of the same strip. A fit that is wrong
+    #: in shape shows here before anywhere else: a ridge it misses is a red line beside the bars
+    #: it should lie on. Empty without a kept fit, and on one axis, whose margins have none.
+    margin_fits: tuple[Curve, ...] = ()
 
     @property
     def empty(self) -> bool:

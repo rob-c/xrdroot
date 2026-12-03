@@ -23,10 +23,18 @@ from ...errors import ROOTError, UnsupportedFeatureError
 from ...formula.functions import TMATH
 from ...treeview import TTreeViewer
 from ...viewmacro import macro_text
-from ...viewsession import MarkedRegion, MarkedShape, PeakStep, Session, SplineStep, join
+from ...viewsession import (
+    MarkedRegion,
+    MarkedShape,
+    PeakStep,
+    Session,
+    SplineStep,
+    SurfaceStep,
+    join,
+)
 from ..studies import MAX_PANELS
 from ..workbench import numeric
-from . import _fits, _regions, _shapes, _splines, functions
+from . import _fits, _regions, _shapes, _splines, _surfaces, functions
 from ._columns import Columns, Kept
 from ._demo import write_demo
 from ._expressions import axes_of, spelling
@@ -67,7 +75,18 @@ from ._values import (
 from .charts import SAMPLE, bins_of, charts_for, default_chart
 from .explorer import Explorer, Item
 from .models import BACKGROUNDS, MODELS
-from .plotdata import Band, Bars, ChartKind, Curve, PlotData, Points, Pulls, Shape
+from .plotdata import (
+    Band,
+    Bars,
+    Cells,
+    ChartKind,
+    Curve,
+    PlotData,
+    Points,
+    Pulls,
+    Shape,
+    Surface,
+)
 
 #: What a listener is told changed. A face redraws the panel of that name: the Files tree,
 #: the plot, the cut list, the study panel, the rows, the macro text, the steps, the messages,
@@ -97,6 +116,21 @@ NOTHING_TO_KEEP = (
 #: What undo and redo say with nothing to do, so that a dead toolbar button explains itself.
 NOTHING_UNDONE = "there is nothing to undo · every gesture already undone is in the redo stack"
 NOTHING_REDONE = "there is nothing to redo · press undo first, and what it undid can be redone"
+
+#: What the tiles say of a picture of three expressions: a function of two variables is fitted to
+#: two axes, and three expressions are a cloud in space rather than a picture.
+NO_SURFACE_3D = (
+    "a picture of three expressions has no two axes for a function of two variables to be fitted "
+    "to · plot two of them as a heat map, or choose the pair to fit"
+)
+
+#: What a click on a flat picture says when it brought only one coordinate: a menu opened at a
+#: point in a heat map knows both, and a fit of a window found from one of them would be a fit of
+#: the whole picture wearing the window's name.
+NO_SECOND_AXIS = (
+    "a click on a picture of two expressions says where it landed on both of them, and only one "
+    "number came with it · give the y of the click as well, or fit the whole picture with *Fit*"
+)
 
 #: What a comparison says when the tree has no column a distribution can be made of.
 NO_NUMERIC = (
@@ -349,6 +383,41 @@ def _headlined(tried: _fits.Attempt,
                  for one in (*keys, ENTRIES) if one in summary)  # fmt: skip
 
 
+def _surface_boxed(tried: _surfaces.Tile) -> tuple[tuple[str, str], ...]:
+    """The statistics box's rows for a two-variable fit: its parameters, and the fit's quality.
+
+    The box is ROOT's own - ``gStyle->SetOptFit`` puts the fit's numbers there, which for a
+    two-variable fit is the Gaussian's five and the plane's three - and the card under the tiles
+    is the same numbers each beside the error the fit put on it, which is what two studies are
+    compared by. The figures of merit are read off :func:`_surfaces.summary` exactly as the card
+    reads them, so that a reader comparing the box with the card is comparing one number with
+    itself: ``chi2/ndf`` is the chi-square over the degrees of freedom on both, as it is on one
+    axis, and the two numbers it is made of are the fit's own elsewhere.
+    """
+    figures = _surfaces.summary(tried)
+    return tuple([(one.name, number(one.value)) for one in tried.parameters]
+                 + [(name, number(figures[name]))
+                    for name in ("chi2/ndf", "prob") if name in figures])  # fmt: skip
+
+
+def _kept_drawings(tried: _surfaces.Tile) -> tuple[Surface, Pulls]:
+    """The contours and the pull map a kept fit leaves, as the picture of its cells carries them.
+
+    ``pulls`` is where a picture's residuals live - on one axis, the strip under the pad - and a
+    two-variable fit's are the same thing one dimension further out: ``value`` is a cell per
+    column and per row and ``x`` is the columns' centres, so a face that draws a strip of one
+    number per bin draws this one over the picture. A cell the fit was not made to is ``nan``,
+    which is how a face leaves it out rather than drawing a pull of nothing.
+    """
+    surface, found = tried.surface, tried.pulls
+    assert surface is not None and found is not None  # an answer with numbers is drawn from
+    return (
+        replace(surface, preview=False),
+        Pulls(x=(found.x_edges[:-1] + found.x_edges[1:]) / 2, value=found.values,
+              fitted=np.isfinite(found.values)),
+    )  # fmt: skip
+
+
 def model_of(model: str) -> str:
     """The ROOT formula a menu's plain words stand for, or the text itself when it is one.
 
@@ -413,6 +482,12 @@ class StudyResult:
     plot: PlotData | None = None
     panels: tuple[PlotData, ...] = ()
     message: str = ""
+    #: The two-variable fit a kept fit is, when it is one: the contours, the pull map and the
+    #: figures that are drawn over the cells of the picture itself. ``None`` for every study of
+    #: one axis, whose curve and whose pulls have a study plot of their own. A fit of two axes
+    #: keeps nothing of the kind: its picture is the picture, and a second pad of the same cells
+    #: would be the same cells twice.
+    surface_fit: _surfaces.Tile | None = None
     #: A fit's answer as named numbers and not as text - every parameter under ROOT's own name
     #: for it, ``p0`` first and a sum numbered as ROOT numbers it, then the figures of merit,
     #: then a peak's area in the note's own words, "Entries in the peak" - for a caller that
@@ -825,24 +900,38 @@ class Workbench:
 
         A flat one of them takes regions like a distribution does, and its margins are the two
         projections those regions are read against: the whole above and the part inside filled.
+        A kept two-variable fit is drawn here rather than on a pad of its own - its contours over
+        the cells, its pulls as a map of cells, its figures in the statistics box, its own
+        projections in red over the data's in the margins - because the cells it describes are the
+        cells this picture already shows; and with a fit on it and no region marked the picture
+        has margins anyway, because the fit is what a reader is comparing them with.
         """
         across, up = self.axes[0], self.axes[1]
         drawn = self._draw(self._expression, bins=self._booked(bins_of(chart) * scale))
         cells = cells_of(drawn)
+        kept = self._surface_kept()
+        surface, pulls = (None, None) if kept is None else _kept_drawings(kept)
+        margins = self._measured((cells.x_edges, cells.y_edges))
+        if kept is not None and margins is None:
+            margins = _surfaces.projected(cells, self.axes[:2])
         return PlotData(
             title=self._expression,
             x_label=across,
             y_label=up,
             z_label="entries",
             cells=cells,
+            surface=surface,
+            pulls=pulls,
             log_y=self._log_y,
             entries=int(drawn.selected),
-            stats=self._stats(),
+            notes=() if kept is None or not kept.poor else ((POOR, ""),),
+            stats=self._stats() + (() if kept is None else _surface_boxed(kept)),
             cut=self._live_cut(),
             chart=chart,
             bands=self._region_bands(),
             shapes=self._painted_shapes(),
-            margins=self._measured((cells.x_edges, cells.y_edges)),
+            margins=margins,
+            margin_fits=() if kept is None else _surfaces.projections(kept, cells),
         )
 
     def _profile_picture(self, chart: ChartKind, scale: float) -> PlotData:
@@ -966,6 +1055,18 @@ class Workbench:
             return _Over()
         shown = self._study.plot
         return _Over(shown.curves, shown.bands, shown.notes, shown.pulls)
+
+    def _surface_kept(self) -> _surfaces.Tile | None:
+        """The two-variable fit last kept on this picture, or ``None`` when there is none.
+
+        A fit of two axes has no study plot to travel in: the picture of the cells *is* the pad it
+        is drawn on, so what it leaves - its contours, its pull map, its figures - is read off the
+        study here and laid over this expression's own cells, and not drawn at all once another
+        expression is the one on the pad.
+        """
+        if self._study is None or self._overlaid != self._expression:
+            return None
+        return self._study.surface_fit
 
     def _region_bands(self) -> tuple[Band, ...]:
         """The regions marked on this picture's expressions, as the bands a face shades.
@@ -2390,7 +2491,7 @@ class Workbench:
     # -- studies ---------------------------------------------------------------------------
 
     def explore(self, stand: str = functions.DEFAULT_STAND,
-                also: str = "") -> tuple[_fits.Attempt, ...]:  # fmt: skip
+                also: str = "") -> tuple[_fits.Attempt | _surfaces.Tile, ...]:  # fmt: skip
         """Every function of the explorer's table fitted to the bins inside the regions, or to
         what is shown when there are none: the tiles' answers, cheapest first.
 
@@ -2400,14 +2501,29 @@ class Workbench:
         function that cannot be trusted answers with its reason and no numbers, and the order is
         by how many parameters it has, so the cheap tiles arrive first however slow the rest are.
 
-        ``stand`` is what a peak is offered standing on, which is the panel's own *A peak stands
-        on* menu: on a background that falls like an exponential a line cannot describe it, and
-        the tiles then say so until the reader chooses the shape the background is. ``also`` is a
-        formula a reader typed into the box instead of choosing a tile - ``[0]*exp(-x/[1])`` -
-        which is one more tile of its own, after the table's because it is not the table's.
+        A picture of two expressions answers with the two-variable tiles instead - the same idea,
+        fitted to the cells - and a picture of three has no two axes for a function of two
+        variables and says so in a sentence, which is its one tile. ``stand`` is what a peak is
+        offered standing on, which is the panel's own *A peak stands on* menu: on a background
+        that falls like an exponential a line cannot describe it, and the tiles then say so until
+        the reader chooses the shape the background is. ``also`` is a formula a reader typed into
+        the box instead of choosing a tile - ``[0]*exp(-x/[1])``, or a ``TF2``'s own for a flat
+        picture - which is one more tile of its own, after the table's because it is not the
+        table's.
         """
+        if self.viewer is None:
+            return ()
+        if len(self.axes) > 2:
+            return (_surfaces.unfitted(NO_SURFACE_3D),)
+        if len(self.axes) == 2:
+            return self._surface_tiles(stand, also)
+        return self._one_axis_tiles(stand, also)
+
+    def _one_axis_tiles(self, stand: str,
+                        also: str) -> tuple[_fits.Attempt, ...]:  # fmt: skip
+        """The one-variable tiles: the table fitted to the bins, and the spline last."""
         drawn = self._fit_bars()
-        if drawn is None:
+        if drawn is None:  # a tree is current and no column is drawn yet
             return ()
         edges, values, occupied = drawn
         spans = _regions.fitted(self.regions) or None
@@ -2424,6 +2540,46 @@ class Workbench:
                 self._expression, edges, values, (edges[0], edges[-1]), spans,
                 str(also).strip(), occupied))  # fmt: skip
         return tuple(found)
+
+    def _surface_tiles(self, stand: str, also: str) -> tuple[_surfaces.Tile, ...]:
+        """The two-variable tiles: every function of the plane's table fitted to the cells.
+
+        The cells are the picture's own - the same binning a face is painting - and the fits are
+        made to the cells inside the marked shapes when there are any, which is the two-axis
+        counterpart of fitting inside one-axis regions. They are ordered by how many parameters
+        they carry, so that a plane arrives before a tilted Gaussian whether or not the machine is
+        loaded.
+        """
+        try:
+            models = _surfaces.offered(stand)
+        except ValueError as why:
+            return (_surfaces.unfitted(str(why)),)
+        drawn = self._surface_draw()
+        cells = cells_of(drawn)
+        box = self._surface_box(cells)
+        marked = self.shapes
+        found = [
+            _surfaces.attempt(self._expression, cells, box, marked, model)
+            for shape, model in sorted(models, key=lambda one: _surfaces.size(*one))
+        ]
+        if str(also).strip():
+            found.append(_surfaces.attempt(self._expression, cells, box, marked,
+                                           str(also).strip()))  # fmt: skip
+        return tuple(found)
+
+    def _surface_draw(self) -> Any:
+        """The picture's own cells, drawn at the binning the chart is painted with."""
+        return self._draw(self._expression, bins=self._booked(bins_of(self._chosen_chart())))
+
+    def _surface_box(self, cells: Cells) -> _surfaces.Box:
+        """The box the cells cover, which is the box every two-variable fit is made over.
+
+        All of it, and not the run each axis holds anything in: a flat picture's cells are what is
+        shown, and a box cut back to the occupied ones pins a peak's centre against the edge of it
+        as soon as the peak stands near that edge.
+        """
+        across, up = cells.x_edges, cells.y_edges
+        return ((float(across[0]), float(across[-1])), (float(up[0]), float(up[-1])))
 
     def _spline_tile(self, edges: Any, values: Any,
                      occupied: tuple[float, float] | None) -> _fits.Attempt:  # fmt: skip
@@ -2554,10 +2710,95 @@ class Workbench:
 
     def fit(self, model: str) -> StudyResult:
         """*Fit*: ``model`` is a menu label or a ROOT formula; the range is the selection, else
-        the axis. Recorded."""
+        the axis. Recorded. A flat picture of two expressions fits a ``TF2`` to its cells."""
+        if self._two_axes:
+            return self._studied(lambda: self._fitted_surface(model, label=str(model)))
         return self._studied(lambda: self._fitted(model, self._fit_span(), label=str(model)))
 
-    def fit_at(self, x: float, model: str = "gaus") -> StudyResult:
+    @property
+    def _two_axes(self) -> bool:
+        """Whether what is drawn is a flat picture of two expressions, whose cells a ``TF2``
+        describes.
+
+        A picture of three is a cloud in space and a profile is a mean per bin across: what is
+        fitted on two axes is the cells of a heat map, of boxes, of contours, of a lego, of a
+        surface or of a scatter, and a ``TF2`` describes the first five of those alike.
+        """
+        return self.viewer is not None and len(self.axes) == 2
+
+    def _fitted_surface(self, model: str, record: bool = True, label: str | None = None,
+                        bins: Any = None) -> StudyResult:  # fmt: skip
+        """One function of two variables fitted to the cells, and kept.
+
+        A fit that cannot be trusted is a refusal with its reason and no numbers anywhere; a fit
+        that can is the surface's contours on the picture at the heights one, two and three sigma
+        of a Gaussian hold, the pulls of what it leaves over as a map of cells, its figures in the
+        statistics box, and a card that lists every parameter with its error under the shape's own
+        name, the entries under the peak, and for a tilted Gaussian the correlation it found.
+        ``bins`` re-draws the expression inside a clicked window, as a clicked peak's is re-drawn
+        on one axis: a picture binned to show the whole plane holds four cells of a peak a
+        three-hundredth of it wide, and no fit of a peak is made in four cells.
+        """
+        text = _surfaces.model_of(model)
+        drawn, tried = self._attempted_surface(text, bins)
+        if not tried.ok:
+            raise UnsupportedFeatureError(
+                f"{tried.name} does not fit {self._expression} here · {tried.reason}"
+            )
+        if record:
+            self._record_surface(tried, drawn)
+        self._last_fit = (text, (0.0, 0.0), bins)
+        return self._kept_surface(tried, drawn, label)
+
+    def _attempted_surface(self, text: str, bins: Any = None) -> tuple[Any, _surfaces.Tile]:
+        """One try at a two-variable fit: the histogram it was made on, and what came of it.
+
+        ``bins`` is a clicked window's own binning, x first, and a fit made at it is a fit of the
+        entries inside that window - marked shapes still apply, as they do to a clicked peak on one
+        axis, because a region a reader drew round a peak is a region of the same picture.
+        """
+        drawn = self._surface_draw() if bins is None else self._draw(self._expression, bins=bins)
+        cells = cells_of(drawn)
+        return drawn, _surfaces.attempt(self._expression, cells, self._surface_box(cells),
+                                        self.shapes, text)  # fmt: skip
+
+    def _kept_surface(self, tried: _surfaces.Tile, drawn: Any,
+                      label: str | None) -> StudyResult:  # fmt: skip
+        """The kept two-variable fit as the panel shows it: its card, and what the pad draws.
+
+        There is no study plot: the pad is already the picture of the cells this fit describes, so
+        the contours, the pull map and the figures go on to that picture (:meth:`_cells_picture`)
+        and the panel is left with the rows a reader compares two studies by.
+        """
+        found = _surfaces.summary(tried)
+        return StudyResult(
+            kind="fit", title=f"{label or tried.name} of {self._expression}",
+            rows=_surfaces.card(tried), summary=tuple(found.items()), surface_fit=tried,
+        )  # fmt: skip
+
+    def _record_surface(self, tried: _surfaces.Tile, drawn: Any) -> None:
+        """The kept two-variable fit as the step the macro replays: what, where, and from where.
+
+        The seed and the bounds are recorded because a fit's answer depends on both - ROOT's own
+        initialisation of the same ``TF2`` is ``Init2DGaus``, which finds another minimum or
+        none - and the box is the one the fit was really made over, so that the ``TH2`` the macro
+        books and the cells on the pad are the same cells.
+        """
+        across, up = drawn.axes[0], drawn.axes[1]
+        self.viewer.session.steps.append(
+            SurfaceStep(
+                expression=self._expression, cut=self.viewer.cut,
+                xbins=int(across.nbins), xlow=float(across.low), xhigh=float(across.high),
+                ybins=int(up.nbins), ylow=float(up.low), yhigh=float(up.high),
+                model=tried.formula, option="B", fit_box=tried.box,
+                parameters=tuple(one.value for one in tried.parameters),
+                errors=tuple(one.error for one in tried.parameters),
+                chi2=tried.chi2, ndf=tried.ndf, initial=tried.started, limits=tried.limits,
+                entries=tried.entries, entries_error=tried.entries_error,
+            )
+        )  # fmt: skip
+
+    def fit_at(self, x: float, model: str = "gaus", y: float | None = None) -> StudyResult:
         """*A Gaussian peak here*: the same fit, in the window a click on the data describes.
 
         The window is found from the bins and not from the click: the peak's own full width at
@@ -2567,8 +2808,32 @@ class Workbench:
         window found on a picture binned three units to the bin holds four bins and no fit of a
         peak can be made in four bins: the click asks a question about sixteen units, and it is
         answered about those sixteen and not about the picture's own grid.
+
+        A click on a flat picture says where it landed on *both* axes, so ``y`` is the second of
+        them and the window is the two-variable one :func:`._surfaces.click_window` reads from the
+        cells about the point - the note's "A 2-D Gaussian peak here" and "A tilted one here"
+        are this call with the names :data:`._surfaces.HERE` carries.
         """
-        return self._studied(lambda: self._clicked_fit(x, model))
+        return self._studied(
+            (lambda: self._clicked_surface(x, y, model)) if self._two_axes
+            else (lambda: self._clicked_fit(x, model))
+        )  # fmt: skip
+
+    def _clicked_surface(self, x: Any, y: Any, model: str) -> StudyResult:
+        """The clicked two-variable peak: its window read from the cells, then fitted inside it.
+
+        The window is read from the picture's own cells and the fit is made on the same expression
+        drawn again inside that window, as a clicked peak's fit is drawn again on one axis - so
+        that the cells are fine enough to resolve the peak and the box is the window and not the
+        picture. The formula is the shape standing on the plane (see :func:`._surfaces.clicked`),
+        and the step records the window's own binning, which is what the macro replays.
+        """
+        if y is None:
+            raise UnsupportedFeatureError(NO_SECOND_AXIS)
+        cells = cells_of(self._surface_draw())
+        box = _surfaces.click_window(cells, float(x), float(y))
+        bins = tuple((CLICK_BINS, low, high) for low, high in box)
+        return self._fitted_surface(_surfaces.clicked(model), label=str(model), bins=bins)
 
     def _clicked_fit(self, x: Any, model: str) -> StudyResult:
         """The clicked peak's fit, in a binning fine enough to see the peak in.
@@ -2867,7 +3132,11 @@ class Workbench:
             return
         model, span, bins = self._last_fit
         try:
-            result = self._fitted(model, span, record=False, bins=bins, label=model)
+            result = (
+                self._fitted_surface(model, record=False, label=model, bins=bins)
+                if self._two_axes
+                else self._fitted(model, span, record=False, bins=bins, label=model)
+            )
         except _MISTAKES:
             self._study = StudyResult(kind="none")
             self._overlaid = self._expression
