@@ -174,3 +174,39 @@ def test_a_bare_state_has_the_covariance_ellipse() -> None:
                                                                                  [0.0, 0.0]]))
     points = pyminuit2.MnContours(lambda values: 0.0, flat)("a", "b", 4)
     assert [round(b, 12) for _, b in points] == [2.0] * 4
+
+
+def test_a_value_set_past_a_limit_is_set_on_the_limit() -> None:
+    """``MinuitParameter::SetValue`` puts a value beyond either limit on that limit."""
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("f", 0.5, 0.1)
+    parameters.SetLimits("f", 0.0, 1.0)
+    parameters.SetValue("f", 1.2207)
+    assert parameters.Value("f") == 1.0
+    parameters.SetValue("f", -0.3)
+    assert parameters.Value("f") == 0.0
+    parameters.SetValue("f", 0.25)
+    assert parameters.Value("f") == 0.25
+
+
+def test_a_contour_walk_stepping_back_past_a_limit_is_evaluated_on_the_limit() -> None:
+    """rf601's contour of ``frac``: a probe whose middle is far outside the contour steps
+    back half a unit along a direction that leaves ``a``'s range at its top. Minuit2 holds
+    the value on the limit, so the function - RooFit's, which refuses ``frac = 1.22`` - is
+    never asked about a point outside the range."""
+    seen: list[float] = []
+
+    class Strict(_Bowl):
+        def __call__(self, values: Any) -> float:
+            seen.append(float(values[0]))
+            return super().__call__(values)
+
+    fcn = Strict()
+    minimum = _minimum(fcn, {"a": (0.0, 1.3)})
+    start = pyminuit2._walked_copy(minimum.UserParameters())
+    start.Fix("a")
+    start.Fix("b")
+    cross = pyminuit2._Cross(fcn, ["a", "b"], 1, minimum.FVal())
+    seen.clear()
+    cross.run(start, None, [1.25, 3.0], [-1.0, -1.0])
+    assert seen and max(seen) == 1.3

@@ -230,8 +230,19 @@ class MnUserParameters:
         self._named(name).fixed = False
 
     def SetValue(self, name: Any, value: float) -> None:
-        """``SetValue(name, x)``: a parameter's value."""
-        self._named(name).value = float(value)
+        """``SetValue(name, x)``: a parameter's value, held inside its limits.
+
+        ``MinuitParameter::SetValue`` puts a value past a limit on the limit, so a probe
+        a contour or MINOS walk sends beyond one - a backward step along a direction
+        that leaves the range the other way - is evaluated there, never outside it.
+        """
+        parameter = self._named(name)
+        value = float(value)
+        if parameter.lower is not None and value < parameter.lower:
+            value = parameter.lower
+        elif parameter.upper is not None and value > parameter.upper:
+            value = parameter.upper
+        parameter.value = value
 
     def SetError(self, name: Any, error: float) -> None:
         """``SetError(name, e)``: a parameter's error."""
