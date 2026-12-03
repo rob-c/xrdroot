@@ -61,6 +61,10 @@ def _container_of(spelled: Any, value: Any) -> Any:
         return None  # a class a reader names, or a name no one declared: no container's
     if isinstance(value, list):
         return items_dressed(name, found(value))
+    if hasattr(type(value), "__cpp_name__"):
+        # A container the branch dressed the value as - a vector the leaf said it was -
+        # which the declared type may name another: rebuilt from its items either way.
+        return items_dressed(name, found(value))
     made = _mapped_of(found, value)
     return None if made is None else items_dressed(name, made)
 
@@ -271,7 +275,10 @@ class _Read:
         value = python_value(self._value(), self._leaf)
         if self._branch is None:
             return value
-        if isinstance(value, (Mapping, list)):
+        if isinstance(value, (Mapping, list)) or hasattr(type(value), "__cpp_name__"):
+            # A container of any kind - the rows a whole branch gave, the members a split
+            # one did, or the very container the leaf dressed the value as - is asked what
+            # the reader was declared for before it is handed over.
             made = self._made(value)
             return value if made is None else made
         return value
@@ -285,13 +292,20 @@ class _Read:
         so a reader declared ``TTreeReaderValue<ClassC>`` must hand out a ``ClassC``.
         The branch's own ``fClassName`` is the answer only when the declared type names
         no class of this session, which a numeric reader's ``T`` never does.
+
+        A container is the container the reader was declared for, before the branch's
+        own class is asked: ROOT types its reader's ``Get`` by the template argument, so a
+        ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even though
+        this writer's branch records spell every sequence's leaf the vector way.
         """
         spelled = self._type if isinstance(self._type, str) else ""
         made = made_from(spelled, value) if spelled else None
         if made is None:
+            made = _container_of(self._type, value)
+        if made is None:
             made = made_from(self._branch.classname, value)
         if made is None:
-            made = _container_of(self._type, value) or _container_of(self._branch.classname, value)
+            made = _container_of(self._branch.classname, value)
         return made
 
     def _buffer(self) -> ReaderBuffer | None:

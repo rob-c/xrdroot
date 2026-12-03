@@ -762,9 +762,18 @@ def _nested(obj: Any) -> str | None:
     collection of collections is one - ROOT splits a ``vector`` of a class of its own,
     such as ``std::pair``, into a branch per member, which this writer refuses for want
     of a count no writer here makes.
+
+    A collection of containers whose items are classes - a ``vector`` of a
+    ``vector<TH1F>``, of maps - is the rows the leaf branch lays out instead, so it is
+    not claimed here: only a collection of containers of values, which no row holds,
+    is this kind's.
     """
+    from ...wcolumns import nested_members
+
     kind = str(getattr(obj, "value_type", ""))
-    return vector_of(kind) if hasattr(obj, "push_back") and kind.startswith("vector<") else None
+    if not hasattr(obj, "push_back") or not kind.startswith("vector<"):
+        return None
+    return vector_of(kind) if nested_members(kind) is None else None
 
 
 class Nested(_Whole):

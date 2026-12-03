@@ -95,3 +95,20 @@ def test_a_pairs_column_packs_the_records_a_held_member_holds():
     one = RecordsColumn("v", 32000).pack([made])  # a sequence of one class: count and records
     assert struct.unpack(">IHI", one[:10]) == ((len(one) - 4) | 0x40000000, 10, 1)
     assert one[10:] == xrdroot.writer.object_payload(made)[1]
+
+
+def test_the_members_a_nested_containers_own_entry_is_laid_out_by() -> None:
+    """The spelling a branch's address names is read before a single entry exists: a map's
+    pair of members, a sequence's one class or container - and the shapes no record holds
+    answer none, which the caller refuses in words rather than writing."""
+    from xrdroot.wcolumns import nested_members
+
+    assert nested_members("map<int,TH1F>") == (("first", "i"), ("second", "TH1F"))
+    assert nested_members("vector<TH1F>") == (("", "TH1F"),)
+    # A part with brackets of its own splits around them: the item a sequence of maps holds.
+    assert nested_members("vector<map<int,TH1F>>") == (("", "map<int,TH1F>"),)
+    # No record holds these: a sequence of numbers, a string, an array whose second
+    # argument is a size - the shapes the column build refuses by name.
+    assert nested_members("vector<int>") is None
+    assert nested_members("vector<string>") is None
+    assert nested_members("array<int,3>") is None

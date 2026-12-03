@@ -50,13 +50,15 @@ TYPES: dict[str, tuple[int, str, int]] = {
 
 
 class Member(NamedTuple):
-    """One data member: its name, streamer type and type name, title and size."""
+    """One data member: its name, streamer type and type name, title, size - and the words
+    a ``TStreamerSTL``'s own record carries, which no other member has."""
 
     name: str
     stype: int
     typename: str
     title: str
     size: int
+    extras: tuple[object, ...] = ()
 
 
 class Base(NamedTuple):
@@ -92,10 +94,10 @@ class Layout(NamedTuple):
              (b.version,))
             for b in self.bases
         )  # fmt: skip
-        kinds = {OBJECT: "TStreamerObject"}
+        kinds = {OBJECT: "TStreamerObject", STL: "TStreamerSTL"}
         return bases + tuple(
             (kinds.get(m.stype, "TStreamerBasicType"), m.name, m.title, m.stype, m.size, 0, 0,
-             (0,) * 5, m.typename, ())
+             (0,) * 5, m.typename, m.extras)
             for m in self.members
         )  # fmt: skip
 
@@ -149,6 +151,9 @@ def harvested(name: str) -> Layout | None:
 #: ``kObject``: a member that is a whole object of its own instead of a number, and how many
 #: bytes each class of such a member takes in memory - ``sizeof(TRef)``, as ROOT writes it.
 OBJECT = 61
+#: The streamer type of a standard container member: ``kSTL``, as ROOT 6.40's own streamer
+#: information spells it.
+STL = 300
 OBJECT_TYPES: dict[str, int] = {"TRef": 24}
 
 

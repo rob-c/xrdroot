@@ -38,7 +38,7 @@ from typing import Any, NamedTuple
 
 from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
-from .wclasses import OBJECT, Layout, Member, _mixed, harvested
+from .wclasses import OBJECT, STL, Layout, Member, _mixed, harvested
 from .wcolumns import (
     CountColumn,
     MemberColumn,
@@ -49,6 +49,7 @@ from .wcolumns import (
     StringRows,
     VectorColumn,
     _numbered,
+    nested_members,
 )
 from .winfo import INFOS
 from .wmeasure import Measuring, basket_slots, version
@@ -506,18 +507,23 @@ class Pairs(Spec):
 
     def build(self, name: str, basket_size: int) -> Branch:
         spelled = self.classname or _pairs_spelled(self.members)
-        column = _column_of(name, self.members, self._size(basket_size))
+        column = _column_of(name, self.members, self._size(basket_size), spelled)
         info = _collection_info(spelled, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 
     def classes(self) -> tuple[str, ...]:
         """The classes the file has to describe for this branch to be read: the ones the
-        records of its held members' objects reach, beside the branch's own."""
+        records of its held members' objects reach, beside the branch's own.
+
+        A held member that is a container reaches the classes its own items do - a map of a
+        ``vector<TH1F>`` reaches the histograms the vector holds - which is the same chain
+        its own branch would name.
+        """
         chain: list[str] = []
         for _member, code in self.members:
             if not _numbered(code):
-                chain += [name for name in _held(code) if name not in chain]
+                chain += [name for name in _reached(code) if name not in chain]
         return (*super().classes(), *chain)
 
     def declared(self) -> tuple[Any, ...]:
@@ -527,22 +533,29 @@ class Pairs(Spec):
         # count it cannot say the length of, which is what the 6.40 oracle does with a
         # branch of pairs it was given no description for. A container of one class's
         # objects has no pair to describe: the class is ROOT's own, which ``classes`` names.
+        # A container whose items are containers describes the pair a nested map's own
+        # member-wise head carries, and nothing for a nested sequence, whose plain head
+        # carries no checksum at all.
         if len(self.members) == 1:
-            return ()
-        return (element_of(self.members),)
+            inner = nested_members(self.members[0][1])
+            if inner is None or len(inner) == 1:
+                return ()
+            return (element_of(inner, self.members[0][1]),)
+        return (element_of(self.members, self.classname),)
 
 
 def _column_of(
-    name: str, members: tuple[tuple[str, str], ...], basket_size: int
+    name: str, members: tuple[tuple[str, str], ...], basket_size: int, spelled: str = ""
 ) -> PairsColumn | RecordsColumn:
     """The column a container of these members is: the member-wise rows of a pair of them,
-    or - when the one member is a class - each item the record that class streams."""
+    or - when the one member is a class, or a container of its own - each item the record
+    that class streams, or the entry its own whole branch would take."""
     if len(members) == 1:
-        return RecordsColumn(name, basket_size)
-    return PairsColumn(name, members, basket_size, element_of(members).checksum)
+        return RecordsColumn(name, basket_size, members[0][1])
+    return PairsColumn(name, members, basket_size, element_of(members, spelled).checksum)
 
 
-def element_of(members: tuple[tuple[str, str], ...]) -> Layout:
+def element_of(members: tuple[tuple[str, str], ...], spelled: str = "") -> Layout:
     """The class a container of these members holds an item of - a ``std::pair`` of the two,
     or the ``std::complex`` its ``_real`` and ``_imag`` are - as a file has to describe it.
 
@@ -552,22 +565,76 @@ def element_of(members: tuple[tuple[str, str], ...]) -> Layout:
     checksum is also what the member-wise head a whole container writes in front of its
     rows carries, as ``TBufferFile::WriteVersionMemberWise`` writes it for a class that
     has no class version of its own.
+
+    ``spelled`` is the container's own C++ spelling, and the pair is named by its own
+    text when it names a map - ``pair<long,TH1F>`` for a ``map<long,TH1F>`` - because that
+    is the name the reader derives from the same spelling; the members' canonical spellings
+    otherwise, which are the names a pair a leaf list spells is looked up by.
     """
     from .wclasses import checksum
 
     first, second = members[0][0], members[1][0]
     kinds = (_streamer_kind(members[0][1]), _streamer_kind(members[1][1]))
     if (first, second) == ("first", "second"):
-        name = f"pair<{kinds[0][1]},{kinds[1][1]}>"
+        name = _pair_name(spelled) or f"pair<{kinds[0][1]},{kinds[1][1]}>"
     else:
         assert (first, second) == ("_real", "_imag"), members
         name = f"complex<{kinds[0][1]}>"
     rows = tuple(
-        Member(member, kind[0], kind[1], "", kind[2])
+        Member(member, kind[0], kind[1], "", kind[2], _stl_extras(kind[1]))
         for member, kind in zip((first, second), kinds, strict=True)
     )  # fmt: skip
     made = Layout(name, 1, 0, rows)
     return Layout(name, 1, checksum(name, made.elements()), rows)
+
+
+def _pair_name(spelled: str) -> str:
+    """The pair a map's items are, named by the map's own spelling of them - or nothing
+    for a spelling that is no map, whose pair the members' own spellings name."""
+    head, angle, rest = spelled.replace("std::", "").strip().partition("<")
+    if not angle or not rest.endswith(">"):
+        return ""
+    if head not in ("map", "multimap", "unordered_map", "unordered_multimap"):
+        return ""
+    return f"pair<{rest[:-1]}>"
+
+
+def _stl_extras(spelled: str) -> tuple[int, ...]:
+    """The two words a ``TStreamerSTL`` element's record carries: the container's kind and
+    its content's type, as ROOT's ``ESTLType`` and ``EDataType`` number them.
+
+    A number's content is the streamer type it reads as, a class is the object it is held
+    by value as, and a container of its own is the STL type again. Nothing reads these back
+    but the record that carries them, so the one rule is that they are the words the same
+    spelling always gives.
+    """
+    from .cppstd.containers import is_container_class
+    from .wcolumns import nested_members
+    from .wdeclared import STL_KINDS
+
+    if not is_container_class(spelled):
+        return ()
+    head, _angle, _rest = spelled.replace("std::", "").strip().partition("<")
+    inner = nested_members(spelled) or ()
+    code = inner[-1][1] if inner else ""
+    content = STL if is_container_class(code) else OBJECT
+    return (STL_KINDS.get(head, STL), content)
+
+
+def _reached(code: str) -> list[str]:
+    """The classes a held member's values reach: the class's own chain - or, for a member
+    that is a container, the ones its own items reach, which is the chain its own branch
+    would name. A spelling that is neither is the caller's to refuse."""
+    from .cppstd.containers import is_container_class
+
+    if not is_container_class(code):
+        return _held(code)
+    inner = nested_members(code) or ()
+    found: list[str] = []
+    for _name, one in inner:
+        if not _numbered(one):
+            found += [name for name in _reached(one) if name not in found]
+    return found
 
 
 def _streamer_kind(code: str) -> tuple[int, str, int]:
@@ -581,10 +648,16 @@ def _streamer_kind(code: str) -> tuple[int, str, int]:
     (:data:`~xrdroot.pyroot.trees.tree.PLATFORM`); where a code still spells more than one
     streamer type - ``q`` is ``long`` and ``Long64_t`` alike - the last of them wins, which
     is the ``Long64_t``.
+
+    A code that names a container is a ``TStreamerSTL`` of it, which is the element ROOT's
+    own pair dictionary gives a member that is one.
     """
+    from .cppstd.containers import is_container_class
     from .interp import BASIC
     from .wclasses import TYPES
 
+    if is_container_class(code):
+        return (STL, code, 24)
     code = {"l": "q", "L": "Q"}.get(code, code)
     found = None
     for spelled, entry in TYPES.items():

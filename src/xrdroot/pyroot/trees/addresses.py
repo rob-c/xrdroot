@@ -175,6 +175,16 @@ def _object_members(value_type: str) -> tuple[tuple[str, str], ...]:
     return ((ITEM, value_type),) if value_type in INFOS else ()
 
 
+def _nested_members(value_type: str) -> tuple[tuple[str, str], ...]:
+    """The one member a vector of containers is, or none: each item the container the vector
+    names - a ``vector<map<int,TH1F>>``, whose items carry sizes of their own that the record
+    of an object holds. Only a container whose items are pairs or objects of a class this
+    writer streams answers: a sequence of numbers is a run of values no record holds."""
+    from ...wcolumns import nested_members
+
+    return () if nested_members(value_type) is None else ((ITEM, value_type),)
+
+
 def _code_of(kind: Any, what: str) -> str:
     """The :mod:`array` type one of a map's key or value is.
 
@@ -195,11 +205,11 @@ def _code_of(kind: Any, what: str) -> str:
 
 def _held_code(kind: Any, what: str) -> str:
     """The code one member of a container's items is: a number's :mod:`array` code, or - for a
-    member that is a class the writer streams - the class's own name, which is what a
-    container of objects holds that member as.
+    member that is a class the writer streams, or a container of its own - its own name,
+    which is what a container of objects holds that member as.
 
-    Anything else is refused in a sentence that names it: a nested container, or a class
-    this writer carries no layout for, is not a member a branch lays out here.
+    Anything else is refused in a sentence that names it: a class this writer carries no
+    layout for is not a member a branch lays out here.
     """
     from ...winfo import INFOS
 
@@ -209,6 +219,12 @@ def _held_code(kind: Any, what: str) -> str:
         pass
     spelled = str(getattr(kind, "__cpp_name__", ""))
     if spelled in INFOS:
+        return spelled
+    from ...cppstd.containers import is_container_class
+
+    if is_container_class(spelled):
+        # A container of its own: the entry its own whole branch would take is what the
+        # member holds, which is the shape the reader of a nested item reads it by.
         return spelled
     raise TypeError(
         f"{what} is {spelled or kind!r}, which is neither one of the numbers a branch of a "
@@ -230,7 +246,7 @@ class Vector(Address):
         #: member of a vector of one class's objects, its code the class's own name; or none.
         self.members = _pair_members(vector.value_type) or _complex_members(
             getattr(vector, "element", None)
-        ) or _object_members(vector.value_type)
+        ) or _object_members(vector.value_type) or _nested_members(vector.value_type)
 
     @property
     def type_name(self) -> str:

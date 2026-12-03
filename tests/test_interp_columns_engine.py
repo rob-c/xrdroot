@@ -78,9 +78,13 @@ def test_a_container_of_a_class_of_no_objects_reads_no_bytes_at_all() -> None:
 
 
 def test_a_container_of_a_class_the_file_cannot_describe_is_refused_by_name() -> None:
-    """Half-reading a container would put wrong values in every row, so it is a full sentence."""
-    member = Member("items", "", 0, "std::vector<TNamed>", 1)
-    fill = interp._column("items", member, None, _Source(), ())
+    """Half-reading a container would put wrong values in every row, so it is a full sentence.
+
+    A member that is a container of a class is routed to the field-by-field step only when
+    the file describes the class member by member; this kit's own branch of one writes each
+    value whole, so the refusing step is the one a nesting reaches, built the same way.
+    """
+    fill = interp._container_column("items", "TNamed", _Source(), ())
     with pytest.raises(UnsupportedFeatureError, match="a container of TNamed inside a container"):
         fill(Buffer(b""), [{"items": None}])
 

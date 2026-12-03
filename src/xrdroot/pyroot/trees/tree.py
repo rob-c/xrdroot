@@ -240,13 +240,24 @@ class TTree(_Player):
     def _branch_from(
         self, name: str, address: Any, leaflist: Any, splitlevel: int, bufsize: int
     ) -> TBranch:
-        """The branch a name and an address make: an object's own, or a leaf list's columns."""
+        """The branch a name and an address make: an object's own, or a leaf list's columns.
+
+        A branch whose layout the tree cannot make is refused whole: the slots it began to
+        add go with it, or the tree would carry a column every later read re-refuses, and
+        no good branch could be added after it.
+        """
         store = self._writable("Branch")
-        made = object_slot(name, address, splitlevel, bufsize) if leaflist is None else None
-        if made is not None:
-            store.add(made)
-            return self._added(name)
-        return self._leaf_branch(store, name, address, leaflist, splitlevel, bufsize)
+        before = set(store.slots)
+        try:
+            made = object_slot(name, address, splitlevel, bufsize) if leaflist is None else None
+            if made is not None:
+                store.add(made)
+                return self._added(name)
+            return self._leaf_branch(store, name, address, leaflist, splitlevel, bufsize)
+        except BaseException:
+            for added in set(store.slots) - before:
+                del store.slots[added]
+            raise
 
     def _leaf_branch(
         self, store: Any, name: str, address: Any, leaflist: Any, splitlevel: int, bufsize: int

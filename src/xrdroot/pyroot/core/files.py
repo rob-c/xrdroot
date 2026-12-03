@@ -775,7 +775,8 @@ def _dressed_half(half: Any, kind: Any) -> Any:
     """One side of an item: a nested container dressed through its own items, a class read as
     its members made the object the layer knows - a ``TNamed`` inside a map, as a key of its
     own comes back - and anything else the pyroot object the engine's object stands for: a
-    histogram inside a map comes back the same ``TH1F`` its own key would answer."""
+    histogram inside a map comes back the same ``TH1F`` its own key would answer.
+    """
     spelled = str(getattr(kind, "__cpp_name__", "")) or str(
         getattr(type(half), "__cpp_name__", "")
     )

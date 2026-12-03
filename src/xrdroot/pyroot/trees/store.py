@@ -20,6 +20,7 @@ the leaf-list way) or text (``/C`` or a ``std::string``).
 
 from __future__ import annotations
 
+import copy
 import io
 import math
 from collections.abc import Mapping
@@ -145,7 +146,14 @@ class Slot:
         return self.address.get(count)
 
     def keep(self, value: Any) -> None:
-        self.pending.append(value)
+        """What one entry keeps, as ``TTree::Fill`` takes it: its snapshot.
+
+        A container column's rows are the very objects the address holds, which the next
+        entry's refills may change - cleared out, or objects inside it filled again -
+        before this entry is written, so the fill copies them; everything else is read as
+        something nothing can change, a number, a string, an array the address copied.
+        """
+        self.pending.append(_at_fill(value, self.kind))
 
     def takes(self, value: Any) -> int:
         """How many bytes of a basket one entry of this leaf takes."""
@@ -203,6 +211,14 @@ class Slot:
         if self.kind == COUNTED:
             return (self.code, self.counter)
         return (self.code, self.size) if self.kind == FIXED else self.code
+
+
+def _at_fill(value: Any, kind: str) -> Any:
+    """The value as the entry takes it: a container's rows are copied deeply, for its
+    items may be objects that change, a histogram filled again."""
+    if kind != ROWS:
+        return value
+    return [copy.deepcopy(one) for one in value]
 
 
 def _kind(code: str, address: Address, size: int, counter: str | None) -> str:
@@ -505,10 +521,11 @@ def _raw_bytes(columns: Mapping[str, Any]) -> float:
 
 def _itemsize(code: str) -> int:
     """The bytes one value of a leaf of the type ``code`` takes, or zero for a leaf that is
-    not a number of that size - text, which is measured as it comes."""
+    not a number of that size - text, a class, or a container, all of which are measured
+    as they come."""
     try:
         return int(np.dtype(code).itemsize)
-    except TypeError:
+    except (TypeError, ValueError):
         return 0
 
 

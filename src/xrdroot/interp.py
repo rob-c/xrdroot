@@ -1247,7 +1247,11 @@ def _column(
     if isinstance(node, Mapping):
         return _map_column(label, node)
     held = _class_held(member.typename) if node is None else None
-    if held is not None and not held[1]:
+    if held is not None and not held[1] and _columns(held[0], source, seen) is not None:
+        # A container of a class the file describes member by member, one record for every
+        # object's. One whose class streams itself - a ``vector<TH1F>`` a map's value is -
+        # has no columns to read that way, and each object's member is the whole container
+        # its own branch would hold, which is the step below reads.
         return _container_column(label, held[0], source, seen)
     fill = _each_row(label, step)
     return fill if fold is None else _folded(fill, label, fold)
@@ -1872,7 +1876,10 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     if node is not None:
         return _parsed_step(member, node, named)
     if held is None:
-        return _pointer_map(named, source, seen) or _pair_map(named, source, seen)
+        mapped = _pointer_map(named, source, seen) or _pair_map(named, source, seen)
+        if mapped is not None:
+            return mapped
+        return _nested_containers(named, source, seen)
     name, _pointed = held
     # A class the file describes can also be written field by field; one that streams
     # itself, such as a TArrayD or a TH1F, only ever comes whole - one record per item,
@@ -2262,13 +2269,17 @@ def _whole_container(name: str, source: Source) -> Column | None:
     describes - where a map of numbers is not: that is a type its name spells,
     which the column the leaf's type builds reads without a description.
 
-    ``None`` for a name that is no container of one class, which is what says
-    the entry is an object of a class after all, and for one whose items this
+    ``None`` for a name that is no container of one class, which is what says the
+    entry is an object of a class after all, and for one whose items this
     reader cannot read - a class the file does not describe, or an array of
-    pointers to containers - which the caller refuses by name.
+    pointers to containers - which the caller refuses by name. A container
+    whose items are containers is one of these: its own count, then each
+    item the entry its own whole branch would take, is what the writer of a
+    branch of one lays out.
     """
     if _class_held(name) is None and (parse(name) is not None or not _pair_mapped(name)):
-        return None
+        if _inside_container(name) is None:
+            return None
     try:
         step = _container_step(Member("", "", STL, name, 0), source, ())
     except _Unreadable:
@@ -2276,6 +2287,40 @@ def _whole_container(name: str, source: Source) -> Column | None:
     # A container of one class is one of the shapes `_container_step` lays out - it answers
     # `None` only for a member that is no container at all, which this name has just said it is.
     return Values("list", lambda buf: cast(Step, step)(buf, {}))
+
+
+def _nested_containers(named: str, source: Source, seen: tuple[str, ...]) -> Step | None:
+    """A container whose items are containers: one count of its own, then each item the
+    entry its own whole branch would take - the same shape whatever the branch's split
+    level, which is the freedom this writer's unsplit containers keep, and what makes a
+    nesting of any depth one rule: the item's own read is this very walk one level in.
+
+    ``None`` for a name whose content is no container, which the caller refuses as the
+    member it could not read.
+    """
+    inside = _inside_container(named)
+    if inside is None:
+        return None
+    # `_container_step` answers no step only for a member that is no container, and
+    # `_inside_container` has just said this one is - a nesting of any depth one rule.
+    inner = cast(Step, _container_step(Member("", "", STL, inside, 0), source, seen))
+    return _plainly(_objects(lambda buf: inner(buf, {})))
+
+
+def _inside_container(typename: str) -> str | None:
+    """The spelling of what a container holds, when that is a container of its own.
+
+    ``vector<map<int,TH1F>>`` holds maps, whose own entries this reader lays out by the
+    same walk as a branch of one; a ``vector<TH1F>`` holds a class, which is the arm before
+    this one, and a map of a container goes by its pairs. ``None`` for anything else.
+    """
+    from .cppstd.containers import is_container_class
+
+    head, angle, rest = typename.replace("std::", "").strip().partition("<")
+    if not angle or not rest.endswith(">") or head not in SEQUENCES:
+        return None
+    inside = rest[:-1].strip()
+    return inside if "<" in inside and is_container_class(inside) else None
 
 
 def _pair_mapped(name: str) -> bool:

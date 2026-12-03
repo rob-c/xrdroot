@@ -257,20 +257,109 @@ def test_a_map_of_histograms_round_trips_through_its_branch(tmp_path):
             assert first.GetBinContent(50) == made.GetBinContent(50)
 
 
-def test_a_map_value_with_no_layout_the_writer_carries_refuses_in_words(tmp_path):
-    """The arm behind the round trip: a value that is neither a number nor a class the
-    writer streams - a nested container - is refused in a sentence that names it, and a map
-    keyed by one is too, the key having no object arm to take."""
+def test_a_fill_snapshots_its_objects_before_the_next_fills_change_them(tmp_path):
+    """``TTree::Fill`` takes what the address holds as the entry is filled, and a macro
+    refills the same objects for the next entry: a histogram filled again between two
+    fills must not reach back into the entry before it, whose snapshot was already
+    taken - the entries read back tell the two apart, as the comparisons in ROOT's own
+    ``cpp11Containers`` tests read them."""
     import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 
-    with ROOT.TFile.Open(str(tmp_path / "nested.root"), "RECREATE"):
+    path = tmp_path / "snapshot.root"
+    ROOT.TH1.AddDirectory(False)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "snapshots")
+        held = class_for("list<TH1F>")()
+        held.push_back(ROOT.TH1F("h", "ht", 10, -2.0, 2.0))
+        tree.Branch("held", held, 16000, 0)
+        for _round in range(2):
+            held.front().Fill(0.5)  # the same object, filled again between the fills
+            tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[class_for("list<TH1F>")](reader, "held")
+        entries = []
+        while reader.Next():
+            entries.append(value.__deref__().front().GetEntries())
+        assert entries == [1.0, 2.0]
+
+
+def test_a_reader_of_a_sequence_hands_back_the_container_it_was_declared_for(tmp_path):
+    """ROOT types its reader's ``Get`` by the template argument, so a
+    ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even though this
+    writer's branch records spell a sequence's leaf the vector way: the declared type is
+    asked before the branch's own class, which an overload set picking by C++ type -
+    ROOT's own ``IsSame`` - needs to find the list it was called with."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "sequence.root"
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "sequences")
+        held = class_for("list<double>")()
+        held.push_back(1.5)
+        tree.Branch("held", held, 16000, 99)
+        tree.Branch("whole", held, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        both = [
+            (name, ROOT.TTreeReaderValue[class_for("list<double>")](reader, name))
+            for name in ("held", "whole")
+        ]
+        assert reader.Next()
+        for _name, value in both:
+            back = value.__deref__()
+            assert type(back).__cpp_name__ == "list<double>"
+            assert list(back) == [1.5]
+        vector = ROOT.TTreeReaderValue[class_for("vector<double>")](reader, "whole")
+        assert vector.__deref__().__cpp_name__ == "vector<double>"
+
+
+def test_a_map_holding_a_container_of_classes_round_trips_and_numbers_refuse(tmp_path):
+    """The value a map holds may be a container of its own - written as the entry its own
+    whole branch would take, and read back as the container with its histograms - while a
+    container of numbers held the same way has no members of its own to lay out and is
+    refused in words, and a ROOT class as a key is too."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "nested.root"
+    ROOT.TH1.AddDirectory(False)
+    made = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    made.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
         tree = ROOT.TTree("t", "nested")
-        with pytest.raises(TypeError, match="a value of map<int,vector<int>> is "
-                                           "'vector<int>', which is neither"):
-            tree.Branch("m", class_for("map<int,vector<int>>")({1: [1]}), 16000, 0)
+        m = class_for("map<int,vector<TH1F>>")()
+        one = class_for("vector<TH1F>")()
+        one.push_back(made)
+        m[1] = one
+        tree.Branch("m", m, 16000, 0)
+        tree.Fill()
+        tree.Write()
+        numbers = ROOT.TTree("numbers", "a tree whose branches cannot be written")
+        with pytest.raises(UnsupportedFeatureError, match="a container of numbers - "
+                                                          "vector<int> - held by the items"):
+            numbers.Branch("m", class_for("map<int,vector<int>>")(), 16000, 0)
         with pytest.raises(TypeError, match="a key of map<TH1F,int> is 'TH1F', which is not"):
-            tree.Branch("k", class_for("map<TH1F,int>")(), 16000, 0)
+            numbers.Branch("k", class_for("map<TH1F,int>")(), 16000, 0)
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[class_for("map<int,vector<TH1F>>")](reader, "m")
+        assert reader.Next()
+        back = value.__deref__()
+        assert list(back.keys()) == [1]
+        first = list(back.at(1))
+        assert (first[0].GetName(), first[0].GetNbinsX(), first[0].GetEntries()) == (
+            "h1", 100, 50.0,
+        )  # fmt: skip
+        assert first[0].GetBinContent(50) == made.GetBinContent(50)
 
 
 def test_a_map_whose_key_is_a_root_typedef_class_writes_and_reads_back(tmp_path):
@@ -418,17 +507,43 @@ def test_a_vector_of_histograms_round_trips_through_its_branch(tmp_path):
             assert back[0].GetBinContent(50) == made.GetBinContent(50)
 
 
-def test_a_nested_container_of_objects_refuses_in_words(tmp_path):
-    """One level of counting is all a branch here lays out: a container whose items are
-    containers - the next shape this family wants - is refused by name."""
+def test_a_nested_container_of_objects_round_trips_through_its_branch(tmp_path):
+    """A container whose items are containers - a vector of maps of histograms - writes
+    each item the entry its own whole branch would take, and reads the maps back with
+    their histograms, both split levels taking the same whole shape."""
     import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 
-    with ROOT.TFile.Open(str(tmp_path / "deep.root"), "RECREATE"):
+    path = tmp_path / "deep.root"
+    ROOT.TH1.AddDirectory(False)
+    made = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    made.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
         tree = ROOT.TTree("t", "deep")
-        with pytest.raises(UnsupportedFeatureError, match="holds a std::vector of "
-                                                         "map<int,TH1F>, whose elements"):
-            tree.Branch("vm", class_for("vector<map<int,TH1F>>")(), 16000, 0)
+        held = class_for("vector<map<int,TH1F>>")()
+        one = class_for("map<int,TH1F>")()
+        one[1] = made
+        held.push_back(one)
+        tree.Branch("vm", held, 16000, 0)
+        tree.Branch("vm_split", held, 16000, 99)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        values = [
+            (name, ROOT.TTreeReaderValue[class_for("vector<map<int,TH1F>>")](reader, name))
+            for name in ("vm", "vm_split")
+        ]
+        assert reader.Next()
+        for _name, value in values:
+            back = list(value.__deref__())
+            assert len(back) == 1
+            first = back[0].at(1)
+            assert (first.GetName(), first.GetNbinsX(), first.GetEntries()) == (
+                "h1", 100, 50.0,
+            )  # fmt: skip
+            assert first.GetBinContent(50) == made.GetBinContent(50)
 
 
 def test_a_pairs_spec_with_no_container_of_its_own_spells_the_vector():
@@ -512,3 +627,72 @@ def test_rows_of_different_lengths_are_not_a_containers_items():
     found = class_for("map<int,double>")
     ragged = [np.array([1, 2]), np.array([1.5])]
     assert _zipped_rows(found, ("first", "second"), ragged) is None
+
+
+def test_a_map_held_by_the_items_of_a_container_refuses_as_its_reader_does(tmp_path):
+    """A map below the top of another container is the one shape this kit's reader has no
+    rule for - it reads a map at the top of a branch or as a sequence's item - so the
+    writer refuses one in the same words rather than writing a file nothing reads back."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    with ROOT.TFile.Open(str(tmp_path / "refused.root"), "RECREATE"):
+        nested = class_for("map<int,map<int,double>>")()
+        nested[1] = class_for("map<int,double>")({5: 5.5})
+        tree = ROOT.TTree("t", "refused")
+        with pytest.raises(UnsupportedFeatureError, match="a map - map<int,double> - held by "
+                                                          "the items of a branch here is a shape"):
+            tree.Branch("nested", nested, 16000, 0)
+        deep = class_for("map<int,vector<vector<int>>>")()
+        with pytest.raises(UnsupportedFeatureError, match="a container of numbers - "
+                                                          "vector<int> - held by the items"):
+            tree.Branch("deep", deep, 16000, 0)  # the gate recurses: an item of an item
+        # The refused branches leave nothing behind: a good branch still can be added,
+        # where a slot left in the tree would re-refuse at every later read.
+        held = class_for("vector<TH1F>")()
+        held.push_back(ROOT.TH1F("h", "ht", 10, -2.0, 2.0))
+        assert tree.Branch("held", held, 16000, 0) is not None
+
+
+def test_a_map_of_a_sequence_of_sequences_round_trips_through_its_branch(tmp_path):
+    """The nesting is one rule at any depth: a map whose value is a sequence of sequences
+    writes each item the entry its own whole branch would take, and reads the histograms
+    back at the bottom."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    path = tmp_path / "deepmaps.root"
+    ROOT.TH1.AddDirectory(False)
+    made = ROOT.TH1F("h1", "ht", 100, -2.0, 2.0)
+    made.FillRandom("gaus", 50)
+    with ROOT.TFile.Open(str(path), "RECREATE"):
+        tree = ROOT.TTree("t", "deep maps")
+        m = class_for("map<int,vector<vector<TH1F>>>")()
+        one = class_for("vector<TH1F>")()
+        one.push_back(made)
+        rows = class_for("vector<vector<TH1F>>")()
+        rows.push_back(one)
+        m[1] = rows
+        tree.Branch("m", m, 16000, 0)
+        tree.Fill()
+        tree.Write()
+
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[class_for("map<int,vector<vector<TH1F>>>")](reader, "m")
+        assert reader.Next()
+        back = value.__deref__()
+        deep = list(next(iter(back.at(1))))
+        assert (deep[0].GetName(), deep[0].GetNbinsX(), deep[0].GetEntries()) == (
+            "h1", 100, 50.0,
+        )  # fmt: skip
+        assert deep[0].GetBinContent(50) == made.GetBinContent(50)
+
+
+def test_a_value_neither_number_class_nor_container_refuses_in_words() -> None:
+    """The arm behind the pair's members: a value spelled by a name that is none of the
+    three things a branch holds its members as is refused in a sentence that names it."""
+    from xrdroot.pyroot.trees.addresses import _held_code
+
+    with pytest.raises(TypeError, match="a value of map<int,bogus> is 'bogus', which is neither"):
+        _held_code("bogus", "a value of map<int,bogus>")
