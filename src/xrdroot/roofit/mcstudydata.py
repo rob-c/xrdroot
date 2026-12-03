@@ -28,7 +28,16 @@ def _variables(study: Any, pulled: list[Any]) -> list[Any]:
     variables = [
         RooRealVar(p.GetName(), p.GetTitle(), p.getMin(), p.getMax()) for p in study.fit_params
     ]
+    constrained = bool(getattr(study, "constraint_terms", None))
     for par in study.fit_params:
+        if constrained:
+            # A study that draws a parameter from its constraint per toy keeps what it drew,
+            # for EVERY parameter, as "<name>_gen" - ROOT renames its genParData's columns and
+            # merges them in, and calcPulls measures each pull against one. Without a
+            # constraint there are no such columns at all.
+            variables.append(
+                RooRealVar(f"{par.GetName()}_gen", f"{par.GetTitle()} Generated", -1e30, 1e30)
+            )
         variables.append(RooRealVar(f"{par.GetName()}err", f"{par.GetTitle()} Error", -1e30, 1e30))
         if par in pulled:
             variables.append(
@@ -62,7 +71,21 @@ def _columns(study: Any, variables: list[Any], pulled: list[Any]) -> dict[str, l
             columns[f"{name}pull"].append(
                 _pull(row[name], row[f"{name}err"], generated.get(name, 0.0))
             )
+    _fill_generated(columns, len(study.rows), generated)
     return columns
+
+
+def _fill_generated(
+    columns: dict[str, list[float]], count: int, generated: dict[str, float]
+) -> None:
+    """A parameter no constraint draws keeps the value it was generated with.
+
+    Its ``<name>_gen`` column is then that value for every row - ROOT keeps the column for
+    every parameter once a study has per-experiment generated parameters at all.
+    """
+    for name, values in columns.items():
+        if name.endswith("_gen") and len(values) < count:
+            values.extend([generated.get(name[:-4], 0.0)] * (count - len(values)))
 
 
 def parameter_data(study: Any) -> Any:

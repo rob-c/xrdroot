@@ -35,6 +35,10 @@ class RooMCStudy:
         self.fit_options = _fit_options(options)
         self.gen_params = list(model.getParameters(self.observables))
         self.gen_init = [(p, p.getVal()) for p in self.gen_params]
+        self.constraint_terms = _constraint_terms(model, self.observables, options)
+        #: What the constraint drew for each constrained parameter in the current sample,
+        #: which the study keeps as that sample's ``<name>_gen`` column.
+        self.generated: dict[str, float] = {}
         self.fit_params = list(self.fit_model.getParameters(self.observables))
         self.fit_init = [p.clone(p.GetName()) for p in self.fit_params]
         self._generator = None if self.binned else _generator(model, self.observables)
@@ -140,6 +144,7 @@ class RooMCStudy:
         """One sample: the generator's parameters reset, a Poisson number of events if extended."""
         for par, value in self.gen_init:
             par.setVal(value)
+        self.generated = self._constrained_values()
         count = events
         if self.extended:
             expected = self.gen_model.expected(frozenset(o.GetName() for o in self.observables))
@@ -148,6 +153,24 @@ class RooMCStudy:
             return self.gen_model.generateBinned(self.observables, count)
         assert self._generator is not None  # made for every unbinned study
         return self._generator.sample(count, f"{self.gen_model.GetName()}Data")
+
+    def _constrained_values(self) -> dict[str, float]:
+        """``Constrain(f)``: each named parameter drawn from its constraint before the sample.
+
+        ROOT's study samples a constrained parameter once per toy - the tutorial's comment
+        says so - so the parameters differ from toy to toy, and the value drawn is what the
+        fit's pull is measured against and what ``fitParDataSet`` keeps as ``<name>_gen``.
+        A parameter with no constraint factor in the model keeps the value it started with.
+        """
+        from .collections import RooArgSet
+
+        drawn: dict[str, float] = {}
+        for name, (parameter, term) in self.constraint_terms.items():
+            sample = term.generate(RooArgSet(parameter), 1)
+            if sample.numEntries():
+                parameter.setVal(float(sample.get(0).getRealValue(name)))
+            drawn[name] = float(parameter.getVal())
+        return drawn
 
     def _fit_sample(self, sample: Any) -> None:
         """``fitSample``: the fit parameters reset to their start, the fit, and its row if good."""
@@ -167,6 +190,9 @@ class RooMCStudy:
         if result.status() == 0:
             row = {p.GetName(): p.getVal() for p in self.fit_params}
             row.update({f"{p.GetName()}err": p.getError() for p in self.fit_params})
+            row.update(
+                {f"{name}_gen": value for name, value in self.generated.items()}
+            )
             row.update({"NLL": result.minNll(), "ngen": sample.sumEntries()})
             self.rows.append(row)
             self._tell_modules("processAfterFit", result.status() == 0)
@@ -226,6 +252,29 @@ class RooMCStudy:
         from .mcstudydata import plot_column
 
         return plot_column(self, "NLL", args, kwargs, symmetric=False)
+
+
+def _constraint_terms(model: Any, observables: list[Any], options: Any) -> dict[str, Any]:
+    """Each ``Constrain``-named parameter and the model factor that constrains it.
+
+    The factor is the one the product's ``constraint_terms`` calls a constraint - a factor
+    of none of the observables but of the parameters - that depends on this parameter; a
+    parameter the model does not constrain at all is left out, so it simply keeps its value.
+    """
+    wanted = [one for arg in options.args("Constrain") for one in as_list(arg)]
+    if not wanted:
+        return {}
+    names = frozenset(one.GetName() for one in observables)
+    terms = getattr(model, "constraint_terms", None)
+    found = terms(names, wanted, False) if terms is not None else []
+    paired: dict[str, Any] = {}
+    for parameter in wanted:
+        mine = parameter.GetName()
+        for term in found:
+            if mine in term.dependents():
+                paired[mine] = (parameter, term)
+                break
+    return paired
 
 
 def _fit_options(options: Any) -> list[RooCmdArg]:

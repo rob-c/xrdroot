@@ -105,3 +105,40 @@ def test_an_empty_bin_constrains_nothing(histogram):
     x.setVal(0.5)
     finite = constraint.getVal()
     assert 0.0 < finite < 1.0
+
+
+def test_the_constraint_observes_nothing_so_its_normalisation_is_one(histogram):
+    """``RooHistConstraint`` is a product of Poisson probabilities in the bins' NOMINAL counts -
+    numbers, not variables - so, like ROOT's, it is constructed with no observable and its
+    normalisation integral integrates over nothing. Normalising over the gammas instead asks
+    for a 25-dimensional integral in rf709_BarlowBeeston.C, which no integrator can do.
+    """
+    x, data = histogram
+    function = ROOT.RooParamHistFunc("p", "p", data, x)
+    constraint = ROOT.RooHistConstraint("hc", "hc", function)
+    x.setVal(0.5)
+    assert constraint.selfNormalized() is True
+    assert constraint.value({}, ["p_gamma_bin_0"]) == constraint.compute({})
+    # The value moves with its gammas - it is still a function of them, just not a density
+    # OF them - and asking for one anyway leaves it the product, not a ratio to an integral.
+    before = constraint.compute({})
+    function.binParameters()[0].setVal(2.0)
+    assert constraint.compute({}) != before
+    assert constraint.value({}, ["p_gamma_bin_0"]) == constraint.compute({})
+
+
+def test_a_param_hist_func_is_binned_and_says_where_its_bins_are(histogram):
+    """Its value is the bin's own content, so its integral is a SUM of bins - ROOT's
+    ``RooNumIntFactory`` asks ``isBinnedDistribution`` and picks ``RooBinIntegrator``.
+    Integrating it numerically instead converges on nothing: rf709_BarlowBeeston.C asked
+    for 1856 Romberg integrals of one and every one of them warned."""
+    x, data = histogram
+    function = ROOT.RooParamHistFunc("p", "p", data, x)
+    assert function.isBinnedDistribution() is True
+    assert function.isBinnedDistribution(["x"]) is True
+    assert function.isBinnedDistribution(["y"]) is False
+    assert function.bin_boundaries("x") == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert function.bin_boundaries("y") is None
+    # the integral over a range is the gammas' content times the widths, summed by bins
+    x.setVal(1.0)
+    assert abs(function.integrate(["x"], {}) - 100.0) < 1e-9

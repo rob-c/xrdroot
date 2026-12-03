@@ -77,6 +77,26 @@ class RooParamHistFunc(RooAbsReal):
 
     # --- its value ------------------------------------------------------------
 
+    def isBinnedDistribution(self, obs: Any = None) -> bool:
+        """Yes: the value is the bin's own content, so its integral is the sum of the bins.
+
+        ``RooNumIntFactory`` asks this before choosing an integrator, and ROOT sums a binned
+        function bin by bin (``RooBinIntegrator``). Integrating a step function numerically
+        instead converges on nothing: rf709_BarlowBeeston.C asked for 1856 Romberg integrals
+        of ``p_ph_sig2`` and each one warned that it had not converged.
+        """
+        mine = frozenset(one.GetName() for one in self._x)
+        return True if obs is None else frozenset(obs) <= mine
+
+    def bin_boundaries(self, name: str) -> Any:
+        """The histogram's own edges in ``name``, which are where the step function changes."""
+        for one in self._x:
+            if one.GetName() != name:
+                continue
+            edges = getattr(one, "getBinning", None)
+            return None if edges is None else [float(e) for e in edges().array()]
+        return None
+
     def compute(self, ctx: Context) -> Any:
         """The bin's content times its gamma, for every point asked about."""
         columns = {one.GetName(): np.atleast_1d(one.compute(ctx)) for one in self._x}
@@ -127,6 +147,19 @@ class RooHistConstraint(RooAbsPdf):
         self._gamma_proxies = [
             self._proxy(f"gamma{index}", gamma) for index, (gamma, _) in enumerate(self._terms)
         ]
+
+    def selfNormalized(self) -> bool:
+        """Yes: the constraint observes NO variable of its own, so its normalisation is 1.
+
+        Every other constraint pdf is a density of the parameter it is named for - a Gaussian
+        on ``m`` observes ``m`` - and is normalised over it. This one is a product of Poisson
+        probabilities in the bins' NOMINAL counts, which are numbers, not variables: ROOT's
+        ``RooHistConstraint`` is constructed with no observable, so its normalisation integral
+        integrates over nothing and ``getVal()`` is the product itself. Integrating over the
+        gammas instead - the parameters it constrains, not observes - is a 25-dimensional
+        integral in rf709_BarlowBeeston.C, which no integrator can do and ROOT never asks for.
+        """
+        return True
 
     def binParameters(self) -> Any:
         """The gamma parameters it constrains, in the order taken from the functions."""

@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
 import pytest
 
+import xrdroot.pyroot as ROOT
 from refmachine import FIT_REL, ROOTS_MACHINE, roots
 from xrdroot.roofit.cmdargs import RooCmdArg
 from xrdroot.roofit.mcstudy import RooMCStudy
@@ -383,3 +385,37 @@ def test_a_fit_that_fails_keeps_its_result_but_gives_no_row() -> None:
     (result,) = study.results
     assert (result.statusCodeHistory(0), result.status() != 0) == (-1, True)
     assert study.fitParDataSet().numEntries() == 0
+
+
+def test_a_constrained_parameter_is_drawn_from_its_constraint_each_toy() -> None:
+    """``Constrain(f)``: ROOT samples f from the constraint before each toy and keeps what it
+    drew as ``<name>_gen``, which the pull is measured against and which
+    rf804_mcstudy_constr.C plots with ``createHistogram("f_gen", AutoBinning(40))``. Without a
+    constraint the columns are not there at all - ROOT merges its genParData in only then."""
+    x = ROOT.RooRealVar("x", "x", 0.0, 10.0)
+    x.setBins(25)
+    f = ROOT.RooRealVar("f", "f", 0.4, 0.0, 1.0)
+    signal = ROOT.RooGaussian("g", "g", x, ROOT.RooRealVar("m", "m", 5.0, 0.0, 10.0),
+                              ROOT.RooRealVar("s", "s", 1.0, 0.1, 5.0))  # fmt: skip
+    flat = ROOT.RooPolynomial("p", "p", x)
+    added = ROOT.RooAddPdf("sum", "sum", ROOT.RooArgSet(signal, flat), f)
+    constraint = ROOT.RooGaussian("fconstraint", "fconstraint", f, 0.7, 0.1)
+    model = ROOT.RooProdPdf("sumc", "sum with constraint", ROOT.RooArgSet(added, constraint))
+    study = ROOT.RooMCStudy(
+        model, x, ROOT.RooFit.Constrain(f), ROOT.RooFit.Silence(), ROOT.RooFit.Binned(),
+        ROOT.RooFit.FitOptions(ROOT.RooFit.PrintLevel(-1)),
+    )  # fmt: skip
+    assert list(study.constraint_terms) == ["f"]
+    study.generateAndFit(6, 200)
+    drawn = study.fitParDataSet().column("f_gen")
+    assert len(drawn) == len(study.rows) > 0
+    assert all(0.0 <= value <= 1.0 for value in drawn)
+    assert len(set(np.round(drawn, 6))) > 1  # a new draw per toy, not one snapshot
+    histogram = study.fitParDataSet().createHistogram("f_gen", ROOT.RooFit.AutoBinning(40))
+    assert histogram.GetNbinsX() == 40
+    # AutoBinning's range is the DRAWN values' extent with the 10% margin, not the
+    # variable's -1e30..1e30.
+    low, high = drawn.min(), drawn.max()
+    pad = 0.1 * (high - low)
+    assert abs(histogram.GetXaxis().GetXmin() - (low - pad)) < 1e-9
+    assert abs(histogram.GetXaxis().GetXmax() - (high + pad)) < 1e-9

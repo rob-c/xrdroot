@@ -135,11 +135,39 @@ def data_histogram(data: Any, first: Any, args: tuple[Any, ...], kwargs: dict[st
     name, first, args = _named_first(first, args)
     axes = _axes(first, tuple(a for a in args if not isinstance(a, str)), kwargs, data.variable)
     options = commands([a for a in args if isinstance(a, RooCmdArg)], kwargs)
-    made = _book(name or data.GetName(), axes)
     keep = data.mask(options.get("Cut"), options.get("CutRange"))
+    axes = [
+        _auto_binned(var, command, data.column(var.GetName())[keep]) for var, command in axes
+    ]
+    made = _book(name or data.GetName(), axes)
     columns = [data.column(var.GetName())[keep] for var, _ in axes]
     made.fill(*columns, weight=data.weights()[keep])
     return WRAP[0](made)
+
+
+def _auto_binned(var: Any, command: Any, values: Any) -> tuple[Any, Any]:
+    """``AutoBinning(nbins, margin)``: the data's own extent, widened by the margin.
+
+    ROOT's documentation has it "automatically calculate range with given added fractional
+    margin, set binning to nbins", and the extent is the EVENTS' - not the variable's, which
+    is often far wider: rf804_mcstudy_constr.C asks for ``createHistogram("f_gen",
+    AutoBinning(40))`` of a column whose variable was declared over all real numbers.
+    ``AutoSymBinning`` takes the same margin about the middle of the extent.
+    """
+    if command is None or command.GetName() not in ("AutoBinning", "AutoSymBinning"):
+        return var, command
+    if not len(values):
+        return var, command
+    low, high = float(np.min(values)), float(np.max(values))
+    margin = float(command.value(1, 0.1))
+    if command.GetName() == "AutoSymBinning":
+        middle = 0.5 * (low + high)
+        half = max(high - middle, middle - low) * (1 + margin)
+        low, high = middle - half, middle + half
+    else:
+        pad = margin * (high - low) if high > low else max(abs(high) * margin, margin)
+        low, high = low - pad, high + pad
+    return var, RooCmdArg("Binning", int(command.value(0, 100)), low, high)
 
 
 def _by_names(func: Any, names: str, counts: tuple[Any, ...]) -> tuple[str, Any, tuple[Any, ...]]:
