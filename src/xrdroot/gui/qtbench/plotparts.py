@@ -34,16 +34,16 @@ __all__ = ["ELLIPSIS", "ONE_D", "PALETTE_STOPS", "THUMB_MARK", "TURNED", "Box",
            "LabelPlace", "Look", "Pads", "RegionLabel", "Tools", "bin_sentence", "blend",
            "cell_ends", "face_font", "fitted_title", "frame_box", "frame_for",
            "label_places", "label_rows", "merge_regions", "morphable", "mount",
-           "named_regions",
+           "named_regions", "named_stripes",
            "pads_for", "paint_bands", "paint_bar", "paint_box_selection", "paint_chart",
            "paint_frame", "paint_grid", "paint_hint", "paint_margins", "paint_marker",
            "paint_message", "paint_note", "paint_palette", "paint_paper", "paint_pulls",
            "paint_region_edges", "paint_region_fills", "paint_region_labels", "paint_stats",
-           "paint_titles", "paint_x_axis", "paint_y_axis", "pen_of", "region_bands",
-           "region_labels", "regions_of", "scales_for", "short", "stats_anchor",
-           "stats_rows", "stroke", "text_at", "tick_marks", "tick_values", "tint",
-           "tint_of_kbird", "tools", "x_axis_bottom", "x_range", "y_range",
-           "y_regions"]  # fmt: skip
+           "paint_stripe_labels", "paint_titles", "paint_x_axis", "paint_y_axis", "pen_of",
+           "region_bands", "region_labels", "regions_of", "scales_for", "short",
+           "stats_anchor", "stats_rows", "stripe_labels", "stroke", "text_at", "tick_marks",
+           "tick_values", "tint", "tint_of_kbird", "tools", "x_axis_bottom", "x_range",
+           "y_range", "y_regions"]  # fmt: skip
 
 #: The room the frame leaves around itself: the y tick labels and the y axis title on the left,
 #: the title above, the x tick labels and the x axis title below, and a small margin right. The
@@ -103,6 +103,10 @@ TITLE_GAP, AXIS_NAME_GAP, YNAME_GAP = 20.0, 24.0, 52.0
 STATS_WIDTH, STATS_WIDE, STATS_ROW, STATS_HEADING = 156.0, 216.0, 16.0, 22.0
 STATS_INSET, STATS_SHADOW, SHADOW_ALPHA = 8.0, 3.0, 0.59
 
+#: The air either side of the pad's hint line - the sentence along its bottom edge saying what the
+#: mouse does - and so the room that line has before it has to give way in its middle.
+HINT_INSET = 10.0
+
 #: ROOT's pale yellow, which a note about the bin under the mouse is written on.
 NOTE_FILL = "#FFFFE1"
 NOTE_HEIGHT, NOTE_INSET = 20.0, 14.0
@@ -124,6 +128,10 @@ REGION_PAD, LEAST_LABEL = REGION_CLOSE + 12.0, 58.0
 #: The air between a label and the pad's own edge, and how far above the frame the labels of a
 #: second row stand: one label's height and the air that keeps it off the row below.
 LABEL_INSET = 2.0
+
+#: How far inside the frame a stripe's label stands, and the air that keeps two of them, marked on
+#: neighbouring stripes, from being written over each other.
+STRIPE_INSET, STRIPE_GAP = 6.0, 2.0
 
 #: The most rows a run of labels is given when the caller does not say how much paper it has:
 #: the note's own two, which stand inside any widget tall enough to hold a frame and a title.
@@ -558,10 +566,27 @@ def named_regions(plot: PlotData) -> tuple[tuple[float, float, str], ...]:
     it is written before the ends in the region's label and is what the window's cut list calls
     the condition. Two regions dragged into one keep the first name, because they are now one.
     """
+    return _named([(float(band.low), float(band.high), band.label) for band in plot.bands
+                   if band.style == "region" and band.axis == "x"])  # fmt: skip
+
+
+def named_stripes(plot: PlotData) -> tuple[tuple[float, float, str], ...]:
+    """The regions marked *up* the plot, sorted and joined, each with the name it was given.
+
+    A stripe is a region like any other: it writes a cut, its label carries its name and its two
+    ends, and the cross on that label takes it off. It is kept apart from the regions across the
+    picture only because the two are drawn in different places - a band across is a vertical
+    strip of the frame and a stripe is a horizontal one - so each is labelled, chosen and dragged
+    on its own axis.
+    """
+    return _named([(float(band.low), float(band.high), band.label) for band in plot.bands
+                   if band.style == "region" and band.axis == "y"])  # fmt: skip
+
+
+def _named(spans: Sequence[tuple[float, float, str]]) -> tuple[tuple[float, float, str], ...]:
+    """These ranges the right way round, sorted and joined, under the first name that made one."""
     merged: list[tuple[float, float, str]] = []
-    spans = [(min(float(b.low), float(b.high)), max(float(b.low), float(b.high)), b.label)
-             for b in plot.bands if b.style == "region" and b.axis == "x"]  # fmt: skip
-    for low, high, name in sorted(spans):
+    for low, high, name in sorted((min(a, b), max(a, b), name) for a, b, name in spans):
         if merged and low <= merged[-1][1]:
             was = merged[-1]
             merged[-1] = (was[0], max(was[1], high), was[2] or name)
@@ -576,8 +601,7 @@ def y_regions(plot: PlotData) -> tuple[tuple[float, float], ...]:
     A region belongs to its expression and not to the picture it was dragged on, so a band
     marked on ``mass`` is a stripe when ``mass`` is the expression drawn up the page.
     """
-    return merge_regions([(band.low, band.high) for band in plot.bands
-                          if band.style == "region" and band.axis == "y"])  # fmt: skip
+    return tuple((low, high) for low, high, _name in named_stripes(plot))
 
 
 class RegionLabel(NamedTuple):
@@ -839,6 +863,52 @@ def region_labels(plot: PlotData, box: Box, width: float | None = None,
                  for spot in region_places(plot, box, width, rows))  # fmt: skip
 
 
+def stripe_labels(plot: PlotData, box: Box) -> tuple[RegionLabel, ...]:
+    """The label each stripe gets: inside the frame at its left end, level with its band.
+
+    A stripe is a band of the axis up the page, so it runs from one side of the frame to the
+    other and there is no room over it that is not another stripe's. Its label therefore stands
+    in its own band, at the left where the eye meets the shading, written on paper so that it
+    reads over a heat map's colour - the same label a band across carries, moved to where its
+    region is. The frame holds as many as stand clear of each other; a pad too small for the
+    rest leaves them to the region line, which counts and removes every region whichever of
+    these labels stands for it.
+    """
+    ys = scales_for(plot, box)[1]
+    named = named_stripes(plot)
+    texts, widths = _measured(tuple(label_text(name, low, high) for low, high, name in named),
+                             None)  # fmt: skip
+    tops = _stripe_tops([(ys.to_pixel(low), ys.to_pixel(high)) for low, high, _name in named], box)
+    room = max(box.width() - 2.0 * STRIPE_INSET, LEAST_LABEL)
+    return tuple(RegionLabel(at, named[at][0], named[at][1], box.left + STRIPE_INSET, top,
+                             min(widths[at], room), REGION_LABEL_HEIGHT, named[at][2], texts[at])
+                 for at, top in sorted(tops))  # fmt: skip
+
+
+def _stripe_tops(spans: Sequence[tuple[float, float]],
+                 box: Box) -> list[tuple[int, float]]:  # fmt: skip
+    """Where each stripe's label stands: level with its band, and clear of the one above it.
+
+    The two edges of a stripe are pixels, high on the paper first, and its label asks for the
+    middle of the band it names. Two stripes marked close together ask for nearly the same
+    place, and a label written over another names neither of them: so the labels are placed
+    from the top of the frame down, each as near its own middle as it can stand and moved down
+    until it clears the one before it. A label with no room left inside the frame is left out
+    rather than written over another or off the paper. What comes back is each label's place
+    with the region it names, which the caller sorts back into the plot's own order.
+    """
+    highest = box.top + STRIPE_GAP
+    lowest = box.bottom - REGION_LABEL_HEIGHT - STRIPE_GAP
+    floor, placed = highest, []
+    for at, (top, bottom) in sorted(enumerate(spans), key=lambda one: one[1][0]):
+        stand = min(max((top + bottom) / 2.0 - REGION_LABEL_HEIGHT / 2.0, floor), lowest)
+        if stand < floor:
+            continue
+        placed.append((at, stand))
+        floor = stand + REGION_LABEL_HEIGHT + STRIPE_GAP
+    return placed
+
+
 # -- what the plot says about the spot under the mouse --------------------------------------
 
 
@@ -1047,6 +1117,14 @@ def paint_region_labels(painter: Any, plot: PlotData, box: Box, width: float | N
     qt = tools()
     mount(painter, REGION_PIXELS)
     for label in region_labels(plot, box, width, rows):
+        _region_label(painter, label, qt)
+
+
+def paint_stripe_labels(painter: Any, plot: PlotData, box: Box) -> None:
+    """Each stripe's label, in its band at the left of the frame, and the cross that ends it."""
+    qt = tools()
+    mount(painter, REGION_PIXELS)
+    for label in stripe_labels(plot, box):
         _region_label(painter, label, qt)
 
 
@@ -1486,13 +1564,21 @@ def _right_at(painter: Any, right: float, top: float, text: str) -> None:
 
 
 def paint_hint(painter: Any, text: str, look: Look) -> None:
-    """The line of grey along the pad's bottom edge that says what the mouse does here."""
+    """The line of grey along the pad's bottom edge that says what the mouse does here.
+
+    A pad narrower than the sentence is shortened in its middle rather than cut off at its right
+    edge: what is cut there is the end of the last gesture, which is the one a reader watching a
+    small window never learns. Both ends stay, so the line says what the mouse does and then
+    trails off.
+    """
     qt = tools()
     mount(painter, HINT_PIXELS)
     painter.setPen(stroke("faint"))
+    room = look.width - 2.0 * HINT_INSET
     text_at(painter, qt.core.QRectF(10.0, look.height - 6.0 - LABEL_HEIGHT,
-                                    look.width - 20.0, LABEL_HEIGHT),
-            qt.core.Qt.AlignmentFlag.AlignLeft, text)  # fmt: skip
+                                    room, LABEL_HEIGHT),
+            qt.core.Qt.AlignmentFlag.AlignLeft,
+            fitted_title(text, room, HINT_PIXELS))  # fmt: skip
 
 
 # -- the statistics box, the palette axis and the note -------------------------------------

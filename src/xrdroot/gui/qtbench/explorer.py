@@ -42,12 +42,42 @@ from ..workbench import numeric
 from .plot import PlotWidget, thumbnail
 
 __all__ = ["CARD_HINT", "CARD_ROWS", "COLUMNS", "Comparison", "DEBOUNCE", "Explorer", "HERE",
-           "KINDS", "KNOTS", "KNOT_DEBOUNCE", "KNOT_ROWS", "MARKED", "NO_TARGET", "NO_TILES",
-           "NO_WINDOW", "TILE", "name_of", "score_of", "tipped"]  # fmt: skip
+           "KINDS", "KNOTS", "KNOT_DEBOUNCE", "KNOT_ROWS", "LABEL_PIXELS", "MARKED",
+           "SIX_ROWS",
+           "NARROW_COLUMNS", "NO_TARGET", "NO_TILES", "NO_WINDOW", "THUMB", "TILE",
+           "name_of", "said_of", "score_of", "tipped"]  # fmt: skip
 
-#: The size of a tile's picture - the note's own - and how many tiles stand in a row.
+#: The size of a tile's picture as it is rendered, and how tall it is drawn: a tile is four
+#: across the column the inspector opens at and three once it is dragged narrower, so the picture
+#: is as wide as the tile it stands over and its two lines of text are as wide as the tile too.
 TILE = (96, 44)
-COLUMNS = 3
+THUMB = 30
+
+#: How many tiles stand in a row, and the column width at which one more fits: the inspector opens
+#: at 372, which is four across, and every width below it is three.
+COLUMNS, NARROW_COLUMNS = 4, 3
+FOUR_ACROSS = 330
+
+#: How wide a tile is given whatever is left, and how much room the gaps between them take.
+LEAST_TILE, GAP = 44, 4
+
+#: The size a tile's two lines of text are drawn at: the name and the chi-square are one line
+#: each and must not wrap, so they are small enough that ``Crystal Ball`` and ``487 / 81`` fit.
+LABEL_PIXELS = 11
+
+#: The least height the grid of tiles is given: the top of one row of them, so that a short window
+#: scrolls the tiles rather than squeezing the card under them off the panel. A sliver of a
+#: thumbnail is a picture a reader can scroll; a card cut in half is a number they cannot read.
+TILE_MINIMUM = 40
+
+#: How many figures a card always shows whichever column it stands in: a peak's mean, its sigma,
+#: its area, its chi-square and the degrees of freedom it was made over, and one more for a smooth
+#: function's slope. Six is what the note asks a card to show without scrolling, so a panel with no
+#: room for them scrolls the tiles and never the figures above the sixth row.
+SIX_ROWS = 200
+
+#: The space the panel's own parts take between them: between its row, the grid and the card.
+LAYOUT_SPACING = 8
 
 #: How long the explorer waits after the plot changes before fitting everything again: a burst
 #: of workbench calls is one refit, and a drag that ends is one more.
@@ -113,12 +143,30 @@ def score_of(attempt: Any) -> str:
     and the reason is its tooltip - a reader who is shown a chi-square is entitled to trust it.
     A spline with a knot on every bin has no degrees of freedom left and so no ratio to show: it
     says that its line goes through the points, which is what such a curve is.
+
+    The number is written ``487 / 81`` and not ``chi2/ndf 487 / 81`` because a tile is four to a
+    column of 372 pixels and a line that does not fit is a line that wraps: what the two numbers
+    are is the tile's own tooltip, and the card under the tiles says it in words.
     """
     if not attempt.ok:
         return "does not fit"
     if attempt.through:
         return THROUGH
-    return f"\u03c7\u00b2/ndf {attempt.chi2:,.0f} / {attempt.ndf}"
+    return f"{attempt.chi2:,.0f} / {attempt.ndf}"
+
+
+def said_of(attempt: Any) -> str:
+    """What a tile's second line means, spelled out: the one place the words ``chi2/ndf`` live.
+
+    A reader looking at a tile reads a ratio and a count of degrees of freedom; a reader who
+    wants to know what they are of asks the tile, and a screen reader says it instead of the
+    number alone. The card under the tiles names the same ratio in full.
+    """
+    if not attempt.ok:
+        return str(attempt.reason)
+    if attempt.through:
+        return "the spline passes through every point, so there is no chi-square per ndf"
+    return f"chi2 / ndf {attempt.chi2:,.1f} / {attempt.ndf}"
 
 
 def tipped(attempt: Any) -> str:
@@ -131,12 +179,31 @@ def _poor(result: StudyResult) -> bool:
     return dict(result.summary).get("chi2/ndf", 0.0) > 3.0
 
 
+def _elided(text: str, width: int, font: Any) -> str:
+    """``text`` as much of it as ``width`` pixels of ``font`` hold, with an ellipsis if not all.
+
+    A tile's two lines are one line each, so what will not fit is cut and marked as cut: a name
+    folded onto a second line puts one tile's number where the next tile's name should be, and a
+    grid of those cannot be read down a column.
+    """
+    core, gui, _widgets = qt_modules()
+    return str(gui.QFontMetrics(font).elidedText(
+        str(text), core.Qt.TextElideMode.ElideRight, max(int(width) - 4, LEAST_TILE)))  # fmt: skip
+
+
 def _tile_class() -> Any:
     """One tile's ``QWidget``, built the first time an explorer is made."""
     core, _gui, widgets = qt_modules()
 
     class Tile(widgets.QWidget):  # type: ignore[misc, name-defined]
-        """One function fitted: its picture, its name and its chi-square per degree of freedom."""
+        """One function fitted: its picture, its name and its chi-square per degree of freedom.
+
+        The three are one line each and none of them wraps: a tile is a column of the grid the
+        reader scans for the best description of the bins, and a name folded onto two lines puts
+        one tile's number at the height of the next one's name. Text too wide for the tile is
+        elided rather than wrapped, because ``Crystal Ba\u2026`` says which function it is and a
+        wrapped one says nothing until the eye has found the second line.
+        """
 
         def __init__(self, owner: Any, attempt: Any, best: bool) -> None:
             super().__init__()
@@ -144,9 +211,15 @@ def _tile_class() -> Any:
             self.setAttribute(core.Qt.WidgetAttribute.WA_StyledBackground, True)
             self.owner = owner
             self.attempt = attempt
+            #: What the two lines say in full, kept so that a tile given a new width says as much
+            #: of them as fits instead of eliding what was elided once already.
+            self.said = name_of(attempt, best)
+            self.scored = score_of(attempt)
             self.picture = self._picture(widgets, owner, attempt)
-            self.name = self._line(widgets, "crumb", name_of(attempt, best))
-            self.fit = self._line(widgets, "dim", score_of(attempt))
+            self.name = self._line(widgets, "crumb", self.said)
+            self.fit = self._line(widgets, "dim", self.scored)
+            self.fit.setAccessibleName(said_of(attempt))
+            self.fit.setToolTip(said_of(attempt))
             down = widgets.QVBoxLayout(self)
             down.setContentsMargins(2, 2, 2, 3)
             down.setSpacing(1)
@@ -155,20 +228,42 @@ def _tile_class() -> Any:
             self.setToolTip(tipped(attempt))
             self.setCursor(core.Qt.CursorShape.PointingHandCursor)
             self.setEnabled(bool(attempt.ok))  # a refused fit is greyed, and says why above
+            #: A tile is as tall as its three lines and no taller. The grid of them is given the
+            #: whole column's height until a fit is kept, and a row stretched to fill it puts one
+            #: tile's name at the height of the next one's ratio - a column of numbers no eye can
+            #: read down. The slack belongs under the last row, where it says the list has ended.
+            self.setSizePolicy(widgets.QSizePolicy.Policy.Fixed,
+                               widgets.QSizePolicy.Policy.Fixed)  # fmt: skip
 
         def _picture(self, widgets: Any, owner: Any, attempt: Any) -> Any:
-            """The thumbnail of the bars with this function's own fit over them."""
+            """The thumbnail of the bars with this function's own fit over them.
+
+            Rendered once at the tile's largest size and scaled down by the label: a column
+            dragged narrower re-lays every tile, and painting nine thumbnails per pixel of a
+            splitter drag is what makes a window feel dead.
+            """
             made = widgets.QLabel()
             made.setPixmap(owner.painted(attempt))
             made.setFixedSize(*TILE)
+            made.setScaledContents(True)
             return made
 
         def _line(self, widgets: Any, kind: str, text: str) -> Any:
-            """One line under the picture: the name, or the number."""
+            """One line under the picture: the name, or the number, and never a wrapped one."""
             made = widgets.QLabel(text)
             made.setObjectName(kind)
-            made.setWordWrap(True)
+            made.setWordWrap(False)
+            face = made.font()
+            face.setPixelSize(LABEL_PIXELS)
+            made.setFont(face)
             return made
+
+        def sized(self, width: int) -> None:
+            """Give the tile the width its column has, and elide what no longer fits of it."""
+            self.setFixedWidth(int(width))
+            self.picture.setFixedSize(int(width), THUMB)
+            self.name.setText(_elided(self.said, int(width), self.name.font()))
+            self.fit.setText(_elided(self.scored, int(width), self.fit.font()))
 
         def mousePressEvent(self, event: Any) -> None:
             """A click keeps this fit - a refused one keeps nothing and says why."""
@@ -215,6 +310,10 @@ def _explorer_class() -> Any:
             self.on_compare: list[Callable[[StudyResult], Any]] = []
             self._attempts: tuple[Any, ...] = ()
             self._best: Any = None
+            #: The study whose answer the card is showing, kept so that a card measured at one
+            #: width can be measured again at another: a row is as tall as the text that wraps
+            #: in it, so a narrower column makes every row taller and its card taller with them.
+            self._result: StudyResult | None = None
             self._pending: list[Any] = []
             #: The smooth function fitted last, which is the background *Fit the background in
             #: them* fits over the regions: an exponential until a reader has kept another.
@@ -222,9 +321,9 @@ def _explorer_class() -> Any:
             #: The two order switches of a spline, by the word each is chosen by.
             self.orders: dict[str, Any] = {}
             self.stand = self._stands(widgets)
-            self.grid, self.area = self._grid(widgets)
+            self.grid, self.area, self.tiles_scroll = self._grid(widgets)
             self.knots_row, self.slider, self.count = self._knots(widgets)
-            self.card, self.card_parts = self._card(widgets)
+            self.card, self.card_parts, self.card_down = self._card(widgets)
             self.timer = self._timer(core, DEBOUNCE, self._fitted)
             self.painter = self._timer(core, 0, self._one)
             self.knot_timer = self._timer(core, KNOT_DEBOUNCE, self._knot_fitted)
@@ -248,14 +347,27 @@ def _explorer_class() -> Any:
             made.setCurrentText(functions.DEFAULT_STAND)
             return made
 
-        def _grid(self, widgets: Any) -> tuple[Any, Any]:
-            """The three-across grid the tiles stand in, inside a widget a layout can carry."""
+        def _grid(self, widgets: Any) -> tuple[Any, Any, Any]:
+            """The grid the tiles stand in, the widget it fills, and the area that scrolls it.
+
+            The tiles scroll and the card does not: a kept fit's figures are why the reader is in
+            this panel at all, so the grid gives up its height when the window is short and the
+            card keeps its own - a card squeezed to one visible row is a fit whose mean has to be
+            scrolled for.
+            """
             area = widgets.QWidget()
             area.setObjectName("tiles")
             made = widgets.QGridLayout(area)
             made.setContentsMargins(0, 0, 0, 0)
-            made.setSpacing(4)
-            return made, area
+            made.setSpacing(GAP)
+            held = widgets.QScrollArea()
+            held.setObjectName("tilescroll")
+            held.setWidgetResizable(True)
+            held.setFrameShape(widgets.QFrame.Shape.NoFrame)
+            held.setHorizontalScrollBarPolicy(core.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            held.setWidget(area)
+            held.setMinimumHeight(TILE_MINIMUM)
+            return made, area, held
 
         def _knots(self, widgets: Any) -> tuple[Any, Any, Any]:
             """The row a kept spline is steered from: how many knots, or Auto, and which order.
@@ -334,7 +446,7 @@ def _explorer_class() -> Any:
             self.orders[kind] = made
             return made
 
-        def _card(self, widgets: Any) -> tuple[Any, dict[str, Any]]:
+        def _card(self, widgets: Any) -> tuple[Any, dict[str, Any], Any]:
             """The card a kept study is read from: its title, its rows, its sentence, Remove."""
             card = widgets.QWidget()
             card.setObjectName("card")
@@ -351,8 +463,8 @@ def _explorer_class() -> Any:
             parts["knots"].setVisible(False)
             parts["remove"] = self._remove(widgets)
             down = widgets.QVBoxLayout(card)
-            down.setContentsMargins(8, 6, 8, 6)
-            down.setSpacing(4)
+            down.setContentsMargins(8, 4, 8, 4)
+            down.setSpacing(3)
             across = widgets.QHBoxLayout()
             across.addWidget(parts["title"], 1)
             across.addWidget(parts["remove"])
@@ -361,7 +473,7 @@ def _explorer_class() -> Any:
             down.addWidget(parts["knots"])
             down.addWidget(parts["message"])
             down.addWidget(parts["hint"])
-            return card, parts
+            return card, parts, down
 
         def _line(self, widgets: Any, kind: str, text: str = "") -> Any:
             """One line of text in the card, in the face that suits what it says."""
@@ -404,10 +516,15 @@ def _explorer_class() -> Any:
             return made
 
         def _lay_out(self, widgets: Any) -> None:
-            """A peak stands on …, then the tiles, the knots of a spline, then the card."""
+            """A peak stands on …, then the tiles, the knots of a spline, then the card.
+
+            The tiles take whatever height is left over and the card keeps its own, because the
+            card is what the reader kept the fit for: a grid of nine thumbnails pushed against a
+            card squeezed to one row is a panel that hides the number it exists to show.
+            """
             down = widgets.QVBoxLayout(self)
             down.setContentsMargins(0, 0, 0, 0)
-            down.setSpacing(6)
+            down.setSpacing(4)
             across = widgets.QHBoxLayout()
             label = widgets.QLabel("A peak stands on")
             label.setObjectName("dim")
@@ -415,10 +532,57 @@ def _explorer_class() -> Any:
             across.addWidget(label)
             across.addWidget(self.stand, 1)
             down.addLayout(across)
-            down.addWidget(self.area)
+            down.addWidget(self.tiles_scroll, 1)
             down.addWidget(self.knots_row)
             down.addWidget(self.card)
             self.card.setVisible(False)
+
+        def _columns(self) -> int:
+            """How many tiles stand in a row: four across the column's own width, else three."""
+            return COLUMNS if self.width() >= FOUR_ACROSS else NARROW_COLUMNS
+
+        def _tile_width(self) -> int:
+            """How wide one tile is: what the column leaves, shared out over the row."""
+            held = int(self.tiles_scroll.viewport().width())
+            width = held if held > 0 else int(self.width())
+            return max((width - GAP * (self._columns() - 1)) // self._columns(), LEAST_TILE)
+
+        def resizeEvent(self, event: Any) -> None:
+            """A column dragged wider or narrower: the tiles are shared out, the card measured."""
+            super().resizeEvent(event)
+            self._relaid()
+            self._remeasured()
+
+        def _remeasured(self) -> None:
+            """Measure the card's figures again at the width the column has now.
+
+            A row of a table is as tall as the text that wraps inside it, so a narrower column
+            makes every row taller: a card whose height was worked out at the old width is a card
+            with rows hidden below it that nothing says are there.
+            """
+            if self._result is not None and self._result.rows:
+                self._rowed(self._result)
+                self._heightened()
+
+        def _relaid(self) -> None:
+            """Give every tile the width the column now has, and its place in the row of them."""
+            width = self._tile_width()
+            for at, tile in enumerate(self.tiles):
+                tile.sized(width)
+                self._placed(tile, at)
+
+        def _placed(self, tile: Any, at: int) -> None:
+            """Put one tile in the grid at ``at``, with the column's slack under the last row.
+
+            A grid whose rows are all filled stretches every one of them when it is given more
+            height than its tiles need, which is what the column has while no fit is kept: a
+            stretch on the row *after* the last one takes that height instead, and the tiles stay
+            the compact things four of which a reader can compare at a glance.
+            """
+            row = at // self._columns()
+            self.grid.addWidget(tile, row, at % self._columns())
+            self.grid.setRowStretch(row, 0)
+            self.grid.setRowStretch(row + 1, 1)
 
         # -- fitting everything, one tile per turn of the loop ------------------------------
 
@@ -441,8 +605,14 @@ def _explorer_class() -> Any:
 
             The tiles the last set left are taken away first: a second fit queued while the
             first was being made would otherwise leave two tiles standing for one function.
+
+            A picture of two expressions has no tiles here: every function in this table is a
+            function of one variable, and a fit of one to ``time:mass`` is not a picture of
+            anything - it is the *Fit the background in them* of another phase of the note.
             """
             self.cleared()
+            if len(self.workbench.axes) > 1:
+                return  # a function of two variables fitted to a picture of two: not these tiles
             with qtapp.busy():
                 self._attempts = tuple(self.workbench.explore(self.stand.currentText()))
             self._best = self._the_best()
@@ -473,8 +643,9 @@ def _explorer_class() -> Any:
         def _added(self, tile: Any) -> None:
             """Put one tile in the grid, at the foot of what is already there."""
             at = len(self.tiles)
-            self.grid.addWidget(tile, at // COLUMNS, at % COLUMNS)
             self.tiles.append(tile)
+            tile.sized(self._tile_width())
+            self._placed(tile, at)
 
         def cleared(self) -> None:
             """Take every tile away: they belong to the picture they were fitted to."""
@@ -727,6 +898,7 @@ def _explorer_class() -> Any:
                 self.card.setVisible(False)
                 self.card_parts["hint"].setVisible(True)
                 self.card_parts["rows"].setVisible(False)
+                self.card.setMinimumHeight(0)
                 return
             self.shown(result)
 
@@ -746,8 +918,43 @@ def _explorer_class() -> Any:
             parts["hint"].setVisible(not result.rows and not result.message)
             parts["remove"].setVisible(result.kind == "fit" and bool(result.rows))
             parts["rows"].setVisible(bool(result.rows))
+            self._result = result
             self._rowed(result)
+            self._heightened()
+            self._core.QTimer.singleShot(0, self._remeasured)
             return result
+
+        def _heightened(self) -> None:
+            """Keep the card at least as tall as the six figures a reader kept the fit to read.
+
+            A card inside a layout that has run out of room is a card squeezed to one visible row,
+            and the reader who kept a fit to read its mean scrolls for the number they already
+            asked for. So the card is promised the height of six figures and of its own title: the
+            rest of its figures follow when the column has the room, and the grid of tiles above
+            it - which scrolls, and is a picture of what the card is for - takes what is left.
+            """
+            table = self.card_parts["rows"]
+            six = table.horizontalHeader().height() + SIX_ROWS * table.sizeHintForRow(0)
+            least = self.card_down.sizeHint().height() - int(table.height()) + min(
+                int(table.height()), int(six))  # fmt: skip
+            self.card.setMinimumHeight(int(least))
+
+        def _figures_room(self) -> int:
+            """The height the card's figures may take and still stand in the panel whole.
+
+            The card is the reason the reader is in this panel, so what gives way is the grid of
+            tiles: the room left is what the panel has, less its own row, one row of tiles, the
+            card's title and margins, and the knots of a spline when there are any. Never fewer
+            than six rows, because those are the figures a fit was kept to read and the table
+            under them scrolls when there are more.
+            """
+            table = self.card_parts["rows"]
+            chrome = int(self.card_down.sizeHint().height()) - int(table.height())
+            others = (int(self.stand.sizeHint().height()) + TILE_MINIMUM + chrome
+                      + LAYOUT_SPACING)  # fmt: skip
+            if self.knots_row.isVisible():
+                others += KNOT_ROWS
+            return max(min(CARD_ROWS, int(self.height()) - others), SIX_ROWS)
 
         def _rowed(self, result: StudyResult) -> None:
             """The two columns of the card: what the number is, and the number.
@@ -759,7 +966,8 @@ def _explorer_class() -> Any:
             reader decides by is still there when they have scrolled to the fortieth knot.
             """
             figures, knots = self._split(result)
-            self._filled_rows(self.card_parts["rows"], figures, _poor(result), CARD_ROWS)
+            self._filled_rows(self.card_parts["rows"], figures, _poor(result),
+                              self._figures_room())  # fmt: skip
             self._filled_rows(self.card_parts["knots"], knots, False, KNOT_ROWS)
             self.card_parts["knots"].setVisible(bool(knots))
 
@@ -793,7 +1001,10 @@ def _explorer_class() -> Any:
                     table.item(at, 1).setForeground(qt_modules()[1].QColor(PAPER["region"]))
                     table.item(at, 1).setToolTip(POOR)
             table.resizeRowsToContents()
-            table.setMaximumHeight(_table_height(table, len(rows), cap))
+            #: A fixed height, and not only a maximum: a ``QTableWidget``'s own size hint is a
+            #: size it was given once and not the height of the rows in it, so a layout left to
+            #: ask would give the card a table four rows shorter than the one measured here.
+            table.setFixedHeight(_table_height(table, len(rows), cap))  # fmt: skip
 
     return Explorer
 

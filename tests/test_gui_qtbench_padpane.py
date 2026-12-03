@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
 import qtbenchsupport as support
@@ -280,16 +280,28 @@ def test_escape_in_the_pad_takes_every_region_off(pane: Any, workbench: Workbenc
     assert workbench.regions == () and pane.regionline.isVisible() is False
 
 
-def test_a_region_belongs_to_its_expression_and_not_to_the_picture(
+def test_a_region_belongs_to_its_expression_and_follows_to_another_picture(
     pane: Any, workbench: Workbench,
 ) -> None:
+    """A band of ``m`` is a band of ``m`` whatever else is drawn, and the line says which.
+
+    This is the guarantee ``test_a_region_belongs_to_its_expression_and_not_to_the_picture``
+    held while a region on no axis was only an idea: the band is not a band of ``pt``, and the
+    picture of ``pt`` draws its entries over itself in amber - so the line stays, counts them,
+    and names the column they were marked on.
+    """
     pane.choose_x("m")
     _region(pane)
     pane.choose_x("pt")
-    assert workbench.regions == () and pane.regionline.isVisible() is False
+    assert workbench.regions == ()  # nothing is a region of ``pt``
+    assert pane.regionline.isVisible() is True
+    assert pane.regionline.count.text().startswith("1 region on m · ")
+    assert pane.regionline.cut.text() == workbench.region_cut  # and the line says the same
+    assert "m" in workbench.region_cut  # a cut of the column the regions were marked on
     pane.choose_x("m")
     assert [one.name for one in workbench.regions] == ["band 1"]  # still there, and drawn
     assert pane.regionline.isVisible()
+    assert pane.regionline.count.text().startswith("1 region · ")
 
 
 def test_a_drag_reads_its_count_and_its_cut_before_the_button_is_let_go(
@@ -380,8 +392,12 @@ def test_a_rectangle_on_two_expressions_is_the_box_selection(
     pane.choose_x("m")
     pane.add_axis("pt")
     support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
-    assert workbench.box_selection is not None
-    assert workbench.box_selection.across[0] == pytest.approx(4.0, abs=0.1)
+    box = workbench.box_selection
+    assert box is not None
+    assert box.across[0] == pytest.approx(4.0, abs=0.1)
+    assert box.across[1] == pytest.approx(6.0, abs=0.1)  # both ends of the axis across
+    assert box.up[0] == pytest.approx(10.0, abs=0.2)  # and both ends of the one up the page
+    assert box.up[1] == pytest.approx(30.0, abs=0.2)
 
 
 def test_a_rectangle_the_pad_no_longer_has_is_not_a_selection(
@@ -390,6 +406,218 @@ def test_a_rectangle_the_pad_no_longer_has_is_not_a_selection(
     pane.choose_x("m")
     pane._boxed(None)  # what a redraw in the middle of a drag leaves of a rectangle
     assert workbench.box_selection is None
+
+
+# -- shapes on two axes, and the margins that answer them ------------------------------------
+
+
+def _flat(pane: Any) -> None:
+    """A picture of ``pt`` against ``m``: two expressions, and nothing marked on it."""
+    pane.choose_x("m")
+    pane.add_axis("pt")
+    support.pump()
+
+
+def _alt_drag(plot: Any, start: Any, end: Any) -> None:
+    """A drag with Alt held: the ellipse inside the box the same drag would mark."""
+    modifiers = Qt.KeyboardModifier.AltModifier
+    QTest.mousePress(plot, Qt.MouseButton.LeftButton, modifiers, start)
+    QTest.mouseMove(plot, QPoint((start.x() + end.x()) // 2, (start.y() + end.y()) // 2))
+    QTest.mouseMove(plot, end)
+    QTest.mouseRelease(plot, Qt.MouseButton.LeftButton, modifiers, end)
+    support.pump(2)
+
+
+def _shift_click(plot: Any, where: Any) -> None:
+    """A click with Shift held: a corner of the polygon being marked."""
+    QTest.mouseClick(plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, where)
+    support.pump(2)
+
+
+def _shift_double_click(plot: Any, where: Any) -> None:
+    """A double click with Shift held: the polygon is closed on the corners marked so far."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    _shift_click(plot, where)
+    spot = QPointF(where)
+    event = QMouseEvent(QEvent.Type.MouseButtonDblClick, spot, spot,
+                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.ShiftModifier)  # fmt: skip
+    qt.application().sendEvent(plot, event)
+    support.pump(2)
+
+
+def test_a_drag_on_two_expressions_marks_one_rectangle_region_and_one_undo_step(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """The pad reports the rectangle as a box and as a shape: one of the two is wired."""
+    _flat(pane)
+    steps = len(workbench.viewer.session.steps)
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    assert [(one.name, one.kind) for one in workbench.shapes] == [("shape 1", "rectangle")]
+    marked = workbench.shapes[0]
+    assert tuple(marked.x) == (pytest.approx(4.0, abs=0.1), pytest.approx(6.0, abs=0.1))
+    assert tuple(marked.y) == (pytest.approx(10.0, abs=0.2), pytest.approx(30.0, abs=0.2))
+    assert workbench.box_selection is not None  # the rectangle is also the picture's selection
+    workbench.undo()
+    assert workbench.shapes == ()  # one drag, one entry on the undo stack
+    assert len(workbench.viewer.session.steps) == steps
+    workbench.redo()
+    assert len(workbench.shapes) == 1
+
+
+def test_an_alt_drag_marks_the_ellipse_inside_the_box(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    _flat(pane)
+    _alt_drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    assert [(one.name, one.kind) for one in workbench.shapes] == [("shape 1", "ellipse")]
+    assert "pow(" in workbench.region_cut
+    workbench.undo()
+    assert workbench.shapes == ()
+
+
+def test_shift_clicks_and_a_double_click_mark_one_polygon(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    _flat(pane)
+    for across, up in ((4.0, 10.0), (6.0, 10.0)):
+        _shift_click(pane.plot, _corner(pane, across, up))
+    _shift_double_click(pane.plot, _corner(pane, 5.0, 30.0))  # the third corner, and the close
+    assert [(one.name, one.kind) for one in workbench.shapes] == [("cutg1", "polygon")]
+    assert len(workbench.shapes[0].x) == 3
+    assert workbench.region_cut == "(cutg1)"
+    workbench.undo()
+    assert workbench.shapes == ()
+
+
+def test_a_drag_along_a_scale_marks_a_band_of_that_axis(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """The scale under the frame is the x column's; the one beside it is the y column's."""
+    _flat(pane)
+    box = _pads(pane.plot).frame
+    below = QPoint(round(box.left + box.width() * 0.3), round(box.bottom + 12))
+    along = QPoint(round(box.left + box.width() * 0.6), round(box.bottom + 12))
+    support.drag(pane.plot, below, along)
+    assert [one.name for one in workbench.bands_across] == ["band 1"]
+    beside = QPoint(round(box.left - 12), round(box.top + box.height() * 0.3))
+    further = QPoint(round(box.left - 12), round(box.top + box.height() * 0.6))
+    support.drag(pane.plot, beside, further)
+    assert [one.name for one in workbench.bands_up] == ["band 2"]
+    assert workbench.shapes == ()  # a band beside the frame is a region, not a shape
+    assert "pt" in workbench.region_cut and "m" in workbench.region_cut
+
+
+def _pads(plot: Any) -> Any:
+    """The frame and the strips around it, as the pad tells them apart."""
+    from xrdroot.gui.qtbench.plotparts import pads_for
+
+    return pads_for(plot.data, plot._look(plot.width(), plot.height()))
+
+
+def test_the_region_line_follows_a_shape_as_it_is_dragged(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """A corner under the mouse moves the count and the cut, and nothing is marked meanwhile."""
+    _flat(pane)
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    before = (pane.regionline.count.text(), pane.regionline.cut.text())
+    assert before[1] == workbench.region_cut
+    steps = len(workbench.viewer.session.steps)
+    start = _corner(pane, 5.0, 20.0)  # inside the rectangle: this drag carries the whole of it
+    QTest.mousePress(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start)
+    reads: list[tuple[str, str]] = []
+    for across in (6.0, 7.0, 8.0):
+        QTest.mouseMove(pane.plot, _corner(pane, across, 20.0))
+        reads.append((pane.regionline.count.text(), pane.regionline.cut.text()))
+    assert len(set(reads)) == len(reads)  # three movements, three readings
+    assert reads[-1][1] != before[1]  # the cut moved with the hand
+    assert workbench.shapes[0].x[0] == pytest.approx(4.0, abs=0.05)  # not marked while it is down
+    QTest.mouseRelease(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       _corner(pane, 8.0, 20.0))  # fmt: skip
+    support.pump(2)
+    assert workbench.shapes[0].x[0] > 5.0  # and moved when it came up
+    assert len(workbench.viewer.session.steps) == steps
+
+
+def test_a_click_on_a_margin_draws_the_expression_it_projects(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    _flat(pane)
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    strip = _pads(pane.plot).top
+    assert strip is not None  # a picture with regions has a margin above the frame
+    support.click(pane.plot, QPoint(round(strip.left + 6), round(strip.top + strip.height() / 2)))
+    assert workbench.expression == "m"  # the projection above the frame is the mass's
+    assert workbench.marks().count == 1  # and the region came with it, drawn in amber
+    assert "pt" in workbench.region_cut  # a cut of the two columns the shape was marked on
+
+
+def test_a_margin_click_on_a_picture_of_one_expressions_draws_nothing_new(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """A distribution has no up-the-page margin, so a click where one would be is nothing."""
+    pane.choose_x("m")
+    support.pump()
+    pane._margined("y")  # what a click on the strip beside a one-axis picture would ask for
+    assert workbench.expression == "m"
+
+
+def test_the_margins_are_the_pane_s_own_switch(pane: Any, workbench: Workbench) -> None:
+    """*Margins* in the View menu takes them away; the workbench still projects them."""
+    _flat(pane)
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    assert pane.plot.data.margins is not None
+    pane.set_margins(False)
+    assert pane.margins is False and pane.plot.data.margins is None
+    pane.set_margins(True)
+    assert pane.plot.data.margins is not None
+
+
+def test_the_margins_follow_a_shape_as_it_is_dragged(pane: Any, workbench: Workbench) -> None:
+    """The filled part of each strip is the entries inside the shape *under the hand*.
+
+    The strips beside the picture are the workbench's committed projection when the hand goes
+    down, so a drag that did not answer them would leave them filled where the shape used to be.
+    What is painted meanwhile is that same picture carrying the margins the drag would leave - so
+    the frame does not move under the hand that is dragging, and nothing is marked before the
+    button comes up.
+    """
+    _flat(pane)
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
+    marked, frame = pane.plot.data.margins, pane.plot.data
+    assert marked is not None
+    filled = int(marked[0][1].values.sum())
+    asked: list[Any] = []
+
+    def recorded(regions: Any = None, shapes: Any = None) -> Any:
+        """The workbench's own projection, kept as it is handed over."""
+        would = project(regions=regions, shapes=shapes)
+        asked.append(would)
+        return would
+
+    project = workbench.projections
+    workbench.projections = recorded  # type: ignore[method-assign]
+    QTest.mousePress(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     _corner(pane, 5.0, 20.0))  # fmt: skip
+    QTest.mouseMove(pane.plot, _corner(pane, 9.0, 20.0))  # the rectangle carried to the right
+    support.pump(2)
+    workbench.projections = project  # type: ignore[method-assign]
+    painted = pane.plot.painted().margins
+    assert painted is not None and asked  # a movement of the mouse asked the workbench
+    assert painted[0] is asked[-1][0]  # and the strips painted are the ones it answered
+    assert int(painted[0][1].values.sum()) != filled  # they moved with the shape
+    assert pane.plot.data is frame  # and the picture it was given is the one it paints over
+    assert workbench.shapes[0].x[0] == pytest.approx(4.0, abs=0.05)  # nothing marked meanwhile
+    QTest.mouseRelease(pane.plot, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       _corner(pane, 9.0, 20.0))  # fmt: skip
+    support.pump(2)
+    released = pane.plot.data.margins
+    assert released is not None  # the release's own picture carries its own strips
+    assert int(released[0][1].values.sum()) != filled
+    assert workbench.shapes[0].x[0] > 5.0  # and the shape is where the hand left it
 
 
 def _corner(pane: Any, across: float, up: float) -> Any:

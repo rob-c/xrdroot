@@ -33,14 +33,18 @@ from xrdroot.gui.qtbench.explorer import (
     KINDS,
     KNOT_DEBOUNCE,
     KNOT_ROWS,
+    LABEL_PIXELS,
     MARKED,
+    NARROW_COLUMNS,
     NO_TARGET,
     NO_TILES,
     NO_WINDOW,
+    THUMB,
     TILE,
     Comparison,
     Explorer,
     name_of,
+    said_of,
     score_of,
     tipped,
 )
@@ -163,10 +167,13 @@ def above(plot: Any) -> Any:
 
 
 def test_a_tile_is_a_name_a_chi_square_and_a_picture_of_the_data() -> None:
+    """Three lines and no more: the name, the ratio, and what the ratio is of in the tooltip."""
     made = next(one for one in _attempts() if one.ok)
-    assert score_of(made) == f"\u03c7\u00b2/ndf {made.chi2:,.0f} / {made.ndf}"
+    assert score_of(made) == f"{made.chi2:,.0f} / {made.ndf}"
     assert name_of(made, True) == f"\u2605 {made.name}"
     assert name_of(made, False) == made.name
+    assert said_of(made) == f"chi2 / ndf {made.chi2:,.1f} / {made.ndf}"
+    assert said_of(replace(made, ok=False)) == replace(made, ok=False).reason
 
 
 def test_a_refused_fit_says_it_does_not_fit_and_shows_no_numbers() -> None:
@@ -206,7 +213,10 @@ def test_there_is_a_tile_for_every_function_the_workbench_fits(explorer: Any) ->
     assert [one.attempt.name for one in tiles] == [one.name for one in explorer.attempts()]
     for tile in tiles:
         assert not tile.picture.pixmap().isNull()
-        assert (tile.picture.width(), tile.picture.height()) == TILE
+        #: A tile is as wide as its column and the picture as wide as the tile: four of them fit
+        #: the inspector's own width, and a thumbnail wider than its tile overlaps its neighbour.
+        assert tile.picture.width() == tile.width()
+        assert (tile.picture.height(), tile.width()) == (THUMB, TILE[0] * 0 + tile.width())
 
 
 def test_the_best_tile_carries_a_star_and_only_the_best_one(explorer: Any) -> None:
@@ -247,12 +257,18 @@ def test_a_burst_of_changes_is_one_refit(explorer: Any, workbench: Workbench) ->
     assert len(explorer.attempts()) == TILES
 
 
-def test_every_tile_stands_in_a_row_of_three(explorer: Any) -> None:
+def test_every_tile_stands_in_a_row_of_four_at_the_column_s_own_width(explorer: Any) -> None:
+    """Four across at 372 pixels, and three once the column is dragged narrower than that."""
     filled(explorer)
-    assert COLUMNS == 3
+    assert (COLUMNS, NARROW_COLUMNS) == (4, 3)
     held = [explorer.grid.getItemPosition(explorer.grid.indexOf(one))[:2]
             for one in explorer.tiles]  # fmt: skip
-    assert held[:4] == [(0, 0), (0, 1), (0, 2), (1, 0)]
+    assert held[:5] == [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0)]
+    explorer.resize(300, 700)
+    support.pump()
+    assert [explorer.grid.getItemPosition(explorer.grid.indexOf(one))[:2]
+            for one in explorer.tiles][:4] == [(0, 0), (0, 1), (0, 2), (1, 0)]  # fmt: skip
+    assert all(one.width() > 80 for one in explorer.tiles)  # and the tiles grew to fill the row
 
 
 def test_a_turn_with_nothing_left_to_make_makes_nothing(explorer: Any) -> None:
@@ -295,6 +311,71 @@ def test_hovering_a_refused_tile_draws_nothing(explorer: Any, shown: list[Any]) 
     count = len(shown)
     refused.enterEvent(None)
     assert len(shown) == count
+
+
+def test_a_tile_s_two_lines_are_one_line_each_and_are_cut_when_they_do_not_fit(
+    explorer: Any,
+) -> None:  # fmt: skip
+    """A wrapped name puts one tile's number where the next tile's name should be."""
+    tiles = filled(explorer)
+    for tile in tiles:
+        assert tile.name.wordWrap() is False and tile.fit.wordWrap() is False
+        assert tile.name.font().pixelSize() == LABEL_PIXELS
+    wide = max(tiles, key=lambda one: len(one.said))
+    wide.sized(48)  # a tile squeezed to nothing says as much of its name as fits, and not less
+    assert wide.name.text() != wide.said
+    assert wide.name.text().endswith("\u2026")
+    wide.sized(200)  # and a tile with the room says all of it again
+    assert wide.name.text() == wide.said and wide.fit.text() == wide.scored
+    assert wide.picture.width() == 200
+
+
+def test_the_tiles_scroll_inside_their_own_height_and_the_knots_stand_under_them(
+    explorer: Any,
+) -> None:  # fmt: skip
+    """The grid gives up its height first, and the card under it keeps its own.
+
+    A column of forty tiles is a column a reader scrolls; the card of the fit they kept is not,
+    because the figures on it are what they kept the fit to read.
+    """
+    filled(explorer)
+    down = explorer.layout()
+    order = [down.itemAt(at).widget() for at in range(down.count())]
+    assert order.index(explorer.tiles_scroll) < order.index(explorer.knots_row) < \
+        order.index(explorer.card)
+    assert explorer.tiles_scroll.minimumHeight() > 0
+    assert explorer.grid.parent() is explorer.area
+    assert explorer.tiles_scroll.widget() is explorer.area
+
+
+def test_a_tile_is_never_made_taller_than_the_lines_it_holds(explorer: Any) -> None:
+    """Four across in a column with room to spare, and every tile still a compact one.
+
+    Until a fit is kept the grid of tiles is given the whole column, and a grid whose rows are all
+    full stretches them to fill it: one tile's name then stands at the height of the next one's
+    ratio and the column is one no reader can compare down. The slack is the last row's, so the
+    tiles keep the height their picture and their two lines ask for.
+    """
+    filled(explorer)
+    explorer.resize(372, 900)  # the column's own width, and height to spare under nine tiles
+    support.pump(2)
+    for tile in explorer.tiles:
+        assert tile.height() == tile.sizeHint().height()
+    rows = max(explorer.grid.getItemPosition(explorer.grid.indexOf(one))[0]
+               for one in explorer.tiles)  # fmt: skip
+    assert explorer.grid.rowStretch(rows + 1) == 1  # the room is under the list, not in it
+    assert explorer.grid.rowStretch(rows) == 0
+
+
+def test_the_card_is_as_tall_as_the_rows_it_holds(explorer: Any, workbench: Workbench) -> None:
+    """A kept fit's mean is not something a reader should have to scroll to."""
+    filled(explorer)
+    support.click(_tile_for(explorer, "expo"), _tile_for(explorer, "expo").rect().center())
+    rows = explorer.card_parts["rows"]
+    assert rows.rowCount() >= 6
+    shown = sum(rows.rowHeight(at) for at in range(6)) + rows.horizontalHeader().height()
+    assert rows.maximumHeight() >= shown  # six rows, and the header above them
+    assert explorer.card.minimumHeight() >= explorer.card.layout().sizeHint().height()
 
 
 def test_a_click_keeps_that_fit_and_the_card_lists_every_row_of_it(

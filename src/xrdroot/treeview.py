@@ -662,7 +662,11 @@ class TTreeViewer:
             columns = columns.split(":")
         begin = max(int(start), 0)
         end = self.entries if stop is None else min(int(stop), self.entries)
-        return dict(self.tree.arrays(columns, begin, end, cut=self.cut or None))
+        #: The names this picture's polygons are written by, and only when there are any: a
+        #: viewer that has none must not hand an empty mapping on, because the tree under it may
+        #: be one that supplies its own - a ``TTreeViewer`` over a ROOT session's ``TCutG``s.
+        aliases = {"aliases": self.polygons} if self.polygons else {}
+        return dict(self.tree.arrays(columns, begin, end, cut=self.cut or None, **aliases))
 
     def rows_at(self, numbers: Any, columns: Any = None) -> dict[str, Any]:
         """The rows of the entries ``numbers`` names, one value per entry per column.

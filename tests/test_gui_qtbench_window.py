@@ -9,6 +9,7 @@ there are no docks at all, because the note's window has none.
 
 from __future__ import annotations
 
+import gc
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,7 @@ import pytest
 
 import qtbenchsupport as support
 from xrdroot import create
+from xrdroot.file import OPENED
 from xrdroot.gui import qtbench
 from xrdroot.gui.bench import functions
 from xrdroot.gui.bench.charts import charts_for
@@ -378,6 +380,82 @@ def test_a_tile_clicked_keeps_that_fit_and_the_card_says_what_it_found(drawn: An
     assert drawn.padpane.plot.data.pulls is not None  # and its pulls under it
 
 
+#: The two window sizes the note names for the Fit panel: the one the window opens at, and the
+#: smaller of the two a reader's laptop screen is likely to give it.
+CARD_SIZES = ((1480, 920), (1280, 760))
+
+#: How many of a card's figures a reader must be able to read without scrolling: a peak's mean,
+#: its sigma, its area, its chi-square and the degrees of freedom it was made over, and a sixth
+#: for whatever the fit was made of.
+SIX_ROWS = 6
+
+
+@pytest.mark.parametrize("size", CARD_SIZES)
+def test_a_kept_fit_s_card_stands_whole_in_the_column_at_either_size(
+    size: tuple[int, int], demo: Path, settings: Any,
+) -> None:  # fmt: skip
+    """Ten tiles and a kept Gaussian: the card's title, *Remove* and six rows, no scrolling.
+
+    This is the whole of what the Fit panel is for - a reader keeps a fit to read its mean - and
+    a column in which the card is squeezed to one row is a column that hides the number they
+    asked for. So the grid of tiles is what scrolls and the card is what stands.
+    """
+    window = _side_banded(demo, settings, size)
+    card, rows = _kept_expo(window)
+    parts = window.inspector.explorer.card_parts
+    assert window.workbench.study is not None  # the fit was kept, so the card is a kept fit's
+    assert card.isVisible() and parts["title"].isVisible() and parts["title"].text()
+    assert parts["remove"].isVisible()  # and a kept fit is the one study that offers it
+    top, bottom = _card_inside(window, card)
+    assert 0 <= top < bottom <= window.inspector.height()
+    assert rows.rowCount() >= SIX_ROWS  # a card with the figures a side-band study is read for
+    read = sum(rows.rowHeight(at) for at in range(SIX_ROWS))  # fmt: skip
+    assert rows.viewport().height() >= read  # and six of them, before anything scrolls
+    assert window.inspector.scroll.height() <= window.inspector.inner.sizeHint().height()
+
+
+def _side_banded(demo: Path, settings: Any, size: tuple[int, int]) -> Any:
+    """A window of this size over the demo, its mass drawn, and two side bands marked on it."""
+    window = support.opened(settings, [demo])
+    window.window.resize(*size)
+    support.pump(6)
+    support.click_a_branch(window, support.DEMO_MASS)
+    support.pump(2)
+    _drag(window, 4.0, 4.4)  # two side bands, so the kept card carries the gap between them
+    _drag(window, 5.6, 6.0)
+    support.pump(6)  # what the drags asked for has been drawn, so the tiles are not cut off
+    return window
+
+
+def _kept_expo(window: Any) -> tuple[Any, Any]:
+    """The exponential tile clicked, and the card and the table of figures it leaves."""
+    explorer = _fitted(window)
+    assert len(explorer.tiles) >= 9  # the wall of tiles the note complains about, and then some
+    best = next(one for one in explorer.tiles if one.attempt.formula == "expo")
+    support.click(best, above(best))
+    support.pump(4)
+    return explorer.card, explorer.card_parts["rows"]
+
+
+def _card_inside(window: Any, card: Any) -> tuple[int, int]:
+    """The card's top and bottom in the column's own coordinates: what is on the screen."""
+    return (card.mapTo(window.inspector, card.rect().topLeft()).y(),
+            card.mapTo(window.inspector, card.rect().bottomLeft()).y())  # fmt: skip
+
+
+def test_the_tiles_are_four_across_and_three_once_the_column_is_dragged_narrower(
+    drawn: Any,
+) -> None:
+    """A tile is compact so that one more stands in the row: four at 372 and three below it."""
+    explorer = _fitted(drawn)
+    assert drawn.inspector.width() == bench_window.FIRST_COLUMNS[1] == 372
+    assert explorer._columns() == 4
+    assert explorer.tiles[0].width() < 100  # a thumbnail, a name and a number, and no more
+    drawn.inspector.resize(300, drawn.inspector.height())
+    support.pump(4)
+    assert explorer._columns() == 3
+
+
 def test_a_refused_fit_shows_its_sentence_and_no_numbers(drawn: Any) -> None:
     explorer = _fitted(drawn)
     refused = next(one for one in explorer.tiles if not one.attempt.ok)
@@ -614,6 +692,44 @@ def test_the_view_menu_sets_the_pad_s_four_switches(window: Any) -> None:
     assert window.actions["Stats"].isChecked() is False
 
 
+def test_the_view_menu_turns_the_margins_of_a_flat_picture_off_and_on(drawn: Any) -> None:
+    """The margins are the projections a drag is read against, and the menu is how they go."""
+    action = drawn.actions["Margins"]
+    assert action.isCheckable() and action.isChecked()
+    assert drawn.padpane.margins is True
+    action.setChecked(False)
+    assert drawn.padpane.margins is False
+    assert drawn.padpane.plot.data.margins is None
+    action.setChecked(True)
+    assert drawn.padpane.margins is True
+
+
+def test_escape_takes_the_shapes_off_a_picture_of_two_expressions(drawn: Any) -> None:
+    """A shape is a region: one Escape is one step of the history and takes them all."""
+    drawn.padpane.add_axis("pt")
+    support.pump(2)
+    corners = (_corner(drawn, 4.0, 10.0), _corner(drawn, 6.0, 30.0))
+    support.drag(drawn.padpane.plot, *corners)
+    assert len(drawn.workbench.shapes) == 1
+    drawn.keys["Esc"].trigger()
+    support.pump(2)
+    assert drawn.workbench.shapes == ()
+    drawn.workbench.undo()
+    assert len(drawn.workbench.shapes) == 1  # and one undo brings the whole picture back
+
+
+def _corner(window: Any, across: float, up: float) -> Any:
+    """The point on the pad where two data values meet, for a drag between two expressions."""
+    from PySide6.QtCore import QPoint
+
+    from xrdroot.gui.qtbench.plot import frame_box, scales_for
+
+    plot = window.padpane.plot
+    box = frame_box(plot.data, plot.width(), plot.height())
+    xs, ys = scales_for(plot.data, box)
+    return QPoint(round(xs.to_pixel(across)), round(ys.to_pixel(up)))
+
+
 # -- the dialogs and the session -------------------------------------------------------------
 
 
@@ -811,6 +927,38 @@ def test_the_recent_files_are_kept_and_offered_again(demo: Path, tmp_path: Path)
     assert again.recent == [str(demo)]
     again.recent_menu.actions()[0].trigger()
     assert again.workbench.current == "demo.root:events"
+
+
+def test_a_closed_window_has_closed_every_file_it_opened_without_the_collector(
+    demo: Path, tmp_path: Path, settings: Any,
+) -> None:
+    """A window's files are the window's to close, and it closes them all as it goes.
+
+    A reader who opened two files to compare them has both of them open at once, and a window
+    that closed only the current one left the other's handle to a finaliser - which reported it
+    as an unclosed file in whichever test the collection happened to answer in. So the collector
+    is switched off for the whole of this: nothing here can be closed as a side effect of it, and
+    the readers are followed through ``OPENED`` - held strongly here, so that being forgotten
+    cannot close one either - to the file each one is over.
+    """
+    second = tmp_path / "second.root"
+    with create(str(second)) as written:
+        written["t"] = {"a": np.array([1.0, 2.0])}
+    before = set(OPENED)
+    window = support.opened(settings, [demo, second])
+    support.pump()
+    assert len(window.workbench.explorer.roots()) == 2
+    readers = [one for key, one in OPENED.items() if key not in before]
+    assert len(readers) == 2 and not any(one.closed for one in readers)
+    collecting = gc.isenabled()
+    gc.disable()
+    try:
+        window.close()
+        support.pump()
+        assert [one.closed for one in readers] == [True, True]
+    finally:
+        if collecting:
+            gc.enable()
 
 
 def test_a_recent_list_kept_as_one_string_is_read_back_as_one_file(

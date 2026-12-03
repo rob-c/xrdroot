@@ -42,7 +42,13 @@ from xrdroot.gui.bench.plotdata import (
 from xrdroot.gui.bench.theme import PAPER, kbird
 from xrdroot.gui.browser import qt
 from xrdroot.gui.qtbench import plot1d, plot2d, plot3d, plotparts, plotshapes
-from xrdroot.gui.qtbench.plot import PlotWidget, frame_box, scales_for, thumbnail
+from xrdroot.gui.qtbench.plot import (
+    PlotWidget,
+    frame_box,
+    hint_for,
+    scales_for,
+    thumbnail,  # fmt: skip
+)
 
 #: The bins every one-dimensional picture here is built on: ten of them, one unit wide.
 EDGES = np.arange(11, dtype=float)
@@ -939,6 +945,66 @@ def test_a_region_of_y_is_a_stripe_across_the_whole_width_of_the_picture() -> No
                for x in range(int(frame_box(plot, *SIZE).left) + 2,
                               int(frame_box(plot, *SIZE).right) - 2)
                for offset in (-1, 0, 1))  # fmt: skip
+
+
+def test_a_stripe_is_labelled_inside_its_own_band_with_the_cross_that_ends_it() -> None:
+    """A band up the page is a region like a band across, so it carries a name, ends and a cross.
+
+    Its two numbers are ends of the column up the page, so the label stands where the eye meets
+    the stripe - in the band itself, at the left of the frame - rather than above the frame,
+    where a name would say nothing about which of two stripes it belongs to.
+    """
+    flat = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    plot = replace(flat, bands=(Band(1.0, 2.0, "region", "side band", "y"),))
+    pads = padded(plot)
+    _xs, ys = scales_for(plot, pads.frame)
+    label = plotparts.stripe_labels(plot, pads.frame)[0]
+    assert (label.low, label.high, label.name) == (1.0, 2.0, "side band")
+    assert label.text == "side band  1 \u2013 2"
+    assert label.left >= pads.frame.left and label.right <= pads.frame.right
+    middle = (ys.to_pixel(1.0) + ys.to_pixel(2.0)) / 2.0
+    assert label.top + label.height / 2.0 == pytest.approx(middle, abs=1.0)
+    image = picture(plot)
+    assert inked_in(image, label.left, label.right, label.top, label.top + label.height)
+    assert inked_in(image, label.right - plotparts.REGION_CLOSE, label.right,
+                    label.top, label.top + label.height)  # fmt: skip
+
+
+def test_two_stripes_marked_close_together_are_labelled_one_clear_of_the_other() -> None:
+    """Two thin stripes ask for the same row of paper, and two labels on it name neither."""
+    flat = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    plot = replace(flat, bands=(Band(1.0, 1.1, "region", "one", "y"),
+                               Band(1.15, 1.25, "region", "two", "y")))  # fmt: skip
+    pads = padded(plot)
+    labels = plotparts.stripe_labels(plot, pads.frame)
+    assert len(labels) == 2
+    upper, lower = sorted(one.top for one in labels)
+    assert lower - upper >= plotparts.REGION_LABEL_HEIGHT
+    assert max(one.top + one.height for one in labels) <= pads.frame.bottom
+
+
+def test_a_stripe_with_no_room_left_in_the_frame_is_left_to_the_region_line() -> None:
+    """A frame too short to hold one label writes none: a label over the frame is off the pad."""
+    flat = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    plot = replace(flat, bands=(Band(1.0, 2.0, "region", "one", "y"),))
+    roomy = plotparts.Box(0.0, 0.0, 300.0, 100.0)
+    assert len(plotparts.stripe_labels(plot, roomy)) == 1
+    short = plotparts.Box(0.0, 0.0, 300.0, plotparts.REGION_LABEL_HEIGHT)
+    assert plotparts.stripe_labels(plot, short) == ()
+
+
+def test_the_pads_hint_line_is_shortened_in_its_middle_and_never_cut_at_its_end() -> None:
+    """The line along the pad's bottom edge is the only place the gestures are written down."""
+    flat = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    narrow = hint_for(flat, plotparts.Look(width=float(SIZE[0]), height=float(SIZE[1])))
+    room = SIZE[0] - 2.0 * plotparts.HINT_INSET
+    written = plotparts.fitted_title(narrow, room, plotparts.HINT_PIXELS)
+    metrics = QFontMetricsF(plotparts.face_font(plotparts.HINT_PIXELS))
+    assert metrics.horizontalAdvance(written) <= room
+    assert written.startswith("drag") and written.endswith("axis")
+    assert plotparts.ELLIPSIS in written
+    wide = hint_for(flat, plotparts.Look(width=1200.0, height=float(SIZE[1])))
+    assert wide == narrow and plotparts.ELLIPSIS not in wide
 
 
 # -- what a fit leaves over ------------------------------------------------------------------

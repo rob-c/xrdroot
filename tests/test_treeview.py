@@ -75,6 +75,22 @@ def test_a_page_is_the_window_the_cut_applied(tree):
     assert one["x"] == pytest.approx(7.0) and one["n"] == 7 and one["ok"] is np.False_
 
 
+def test_a_page_reads_a_cut_that_names_a_polygon(tree):
+    """A ``TCutG``'s name is a boolean wherever a selection is read, and a page is a selection.
+
+    The grid of entries is read through :meth:`TTreeViewer.page`, so a kept cut naming a polygon
+    has to reach the engine with the corner test the name stands for - the same names
+    :meth:`TTreeViewer.values` and ``TTreeViewer.plot`` already pass, or the Entries tab of a
+    window with a polygon region could not be counted at all.
+    """
+    viewer = TTreeViewer(tree)
+    viewer.polygons = {"cutg1": "x >= 2 && x < 5 && y > -5 && y <= 0"}
+    viewer.cut = "cutg1"
+    page = viewer.page(0, None, ["x", "y"])
+    assert list(page["x"]) == [2.0, 3.0, 4.0]
+    assert list(page["y"]) == [-2.0, -3.0, -4.0]
+
+
 def test_a_column_string_is_roots_spelling_of_a_list(tree):
     page = TTreeViewer(tree).page(0, 3, "x:y")
     assert list(page["x"]) == [0.0, 1.0, 2.0] and list(page["y"]) == [0.0, -1.0, -2.0]

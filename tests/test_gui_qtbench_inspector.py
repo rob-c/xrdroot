@@ -145,6 +145,29 @@ def test_ctrl_l_puts_the_keyboard_in_the_cut_box(inspector: Any) -> None:
 # -- the cards -------------------------------------------------------------------------------
 
 
+def test_the_height_of_the_cuts_is_the_height_of_the_card_it_now_holds(
+    inspector: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """A card is in the panel's height the moment it is made, and not one layout pass later.
+
+    The card is made when the cut is kept, and the panel's height is fixed from the page's size
+    hint in the same breath - a page whose new card nobody has shown yet reports a hint without
+    it, so the panel used to keep the height it had *before* the card and draw the card cut in
+    half by the Fit heading under it. A reader who has kept a cut could not read what it says.
+    """
+    assert len(inspector.cards) == 0
+    assert inspector.scroll.height() == min(inspector.inner.sizeHint().height(),
+                                           inspector._cuts_cap())  # fmt: skip
+    empty = inspector.scroll.height()
+    _kept(workbench, "pt > 20")
+    assert len(inspector.cards) == 1
+    assert inspector.scroll.height() > empty  # the room the card needs is taken for it
+    assert inspector.scroll.height() == min(inspector.inner.sizeHint().height(),
+                                           inspector._cuts_cap())  # fmt: skip
+    card = inspector.cards[0]
+    assert card.geometry().bottom() <= inspector.scroll.viewport().height()  # so it stands whole
+
+
 def test_a_card_is_a_switch_a_name_an_expression_a_count_and_a_remove(
     inspector: Any, workbench: Workbench,
 ) -> None:

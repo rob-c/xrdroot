@@ -312,6 +312,24 @@ class BenchWindow:
         for name, label in (("log_y", "Log y"), ("grid", "Grid"), ("stats", "Stats"),
                             ("before", "Before cuts")):  # fmt: skip
             self._toggling(menu, label, self.padpane.switches[name])
+        self._margins(menu)
+
+    def _margins(self, menu: Any) -> None:
+        """*Margins*: whether a flat picture draws the projections its regions are read against.
+
+        The strip over the pad carries the four switches the note gives it, so the margins are
+        not a fifth: they are drawn while there are regions to project into them, and this entry
+        is the one place that takes them away - a heat map given the whole pad is what a reader
+        comparing two colours asked for.
+        """
+        added = menu.addAction("Margins")
+        added.setCheckable(True)
+        added.setChecked(self.padpane.margins)
+        added.setToolTip("draw the projection of everything a flat picture shows above it and "
+                         "beside it, with the part inside the regions filled · a click on one "
+                         "draws the expression it projects")
+        added.toggled.connect(lambda on: self.padpane.set_margins(bool(on)))
+        self.actions["Margins"] = added
 
     def _toggling(self, menu: Any, label: str, box: Any) -> None:
         """A menu entry that is the pad's own switch, so that the two are one state."""
@@ -356,9 +374,10 @@ class BenchWindow:
         """Escape removes every region marked on the plot, and lets a selection go with them.
 
         The pad does the same on its own key press: a region is a gesture of the plot, and the
-        key that takes it back has to work whichever of the two has the keyboard.
+        key that takes it back has to work whichever of the two has the keyboard. A shape marked
+        on a picture of two expressions is a region too, and goes the same way.
         """
-        if self.workbench.regions:
+        if self.workbench.regions or self.workbench.shapes:
             self.workbench.clear_regions()
             return
         self.workbench.clear_selection()
@@ -766,10 +785,30 @@ class BenchWindow:
         return True
 
     def _closing(self) -> None:
-        """Keep where the window was left, and stop serving it: the loop ends with the last."""
+        """Keep where the window was left, shut its files, and stop serving it: the loop ends
+        with the last."""
         self.settings.setValue(GEOMETRY, self.window.saveGeometry())
         self.settings.setValue(COLUMNS, [self.branches.width(), self.inspector.width()])
+        self.shut()
         qtapp.closed(self)
+
+    def shut(self) -> None:
+        """Close every file this window opened, and stop listening to its workbench.
+
+        A file is the window's while the window is open and nobody's once it has closed: closing
+        the current one alone leaves every other handle to a finaliser that runs in whichever
+        test or process the collector happens to answer in, and what the finaliser reports is a
+        ``ResourceWarning`` about a file the window itself was still holding. So every file the
+        workbench has goes, not only the current one, and what referred to each of them goes with
+        it. The listener that made the window and the workbench refer to each other is taken off
+        as well - the panels hold the workbench and the workbench holds this window's ``refresh``
+        - so that a dropped window is plain unreachable data rather than a cycle the collector
+        has to break before a file can be shut. Closing twice is closing once: the files of a
+        window already shut are no files at all.
+        """
+        listeners = self.workbench.listeners
+        self.workbench.listeners = [one for one in listeners if one != self.refresh]
+        self.workbench.close_files()
 
 
 def open_window(paths: Sequence[Any] = (), tree: str | None = None,

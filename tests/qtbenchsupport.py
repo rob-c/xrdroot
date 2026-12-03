@@ -8,8 +8,8 @@ the developer's own), and the promise that no window is left open for the next t
 
 from __future__ import annotations
 
-import gc
 import os
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -19,7 +19,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 
 from xrdroot.gui import qtbench
@@ -78,14 +78,44 @@ def shut(workbench: Any) -> None:
 
 
 def close_windows() -> None:
-    """Close every window the process has open, and let go of the files they had, so the next
-    test starts with no window and with nothing open."""
+    """Close every window the process has open, so the next test starts with no window.
+
+    A window closes every one of its own files as it closes - see ``BenchWindow.shut`` - and
+    nothing here reaches for the collector to finish the job: a collection in a teardown closes
+    a file a test forgot and reports it as an unraisable exception in whichever test happens to
+    be running, which hides a leak behind a warning instead of finding it.
+    """
     for made in list(qt.OPEN):
         made.close()
-        made.workbench.close_file()
     qt.OPEN.clear()
     pump(1)
-    gc.collect()  # a reader a closed window held is closed here, not in the next test
+    gone()
+
+
+def gone() -> None:
+    """Destroy every panel the tests built, while the application is still there to do it.
+
+    ``close()`` alone hides a widget; the object lives on, and pytest keeps the fixture's
+    reference until the session ends. PySide then destroys whatever is left at interpreter
+    shutdown, after the ``QApplication`` has gone, and in an order nothing controls: a layout
+    that is deleted before the widget it holds reaches a child that is no longer there. That is
+    the ``QObject: shared QObject was deleted directly`` warning on the way past and a
+    segmentation fault at exit on this Python and this PySide - and it is a real defect in the
+    tests rather than a message to be silenced, because a panel the tests have finished with is
+    a panel to destroy.
+
+    Only the tops are closed: a widget with a parent goes when its parent goes, and reaching for
+    one of those after its parent has been deleted is the very fault this is here to avoid.
+    """
+    widgets = sys.modules.get("PySide6.QtWidgets")
+    running = None if widgets is None else widgets.QApplication.instance()
+    if running is None:
+        return
+    for one in running.allWidgets():
+        if one.parent() is None:
+            one.deleteLater()
+    running.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    pump(1)
 
 
 def click(widget: Any, where: Any, button: Any = None) -> None:

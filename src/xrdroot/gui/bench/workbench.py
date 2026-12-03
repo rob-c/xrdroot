@@ -492,6 +492,27 @@ class CutCheck:
 
 
 @dataclass(frozen=True)
+class Marks:
+    """What the regions marked on a picture come to, in the things a face reads out.
+
+    ``count`` is how many regions the picture answers for - the bands of every marked column and
+    the shapes drawn on it or carried over - ``entries`` the exact number of entries their cut
+    passes, and ``cut`` the line of ROOT they stand for. Those three are one reading and not
+    three, because a line under a pad that said two regions over a count of one would be a line no
+    reader could trust: they are computed together, from the values the picture has already read.
+
+    ``declared`` names the polygons among them, because a polygon's term is a name and a line of
+    ROOT that says ``cutg1`` means nothing until something has declared the ``TCutG`` of that name -
+    which the macro this window writes does, and the line has to be able to say so.
+    """
+
+    count: int
+    entries: int
+    cut: str
+    declared: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class CutRow:
     """One kept cut as the list shows it: the cut flow in place.
 
@@ -740,6 +761,27 @@ class Workbench:
         self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
         return file_key
 
+    def close_files(self) -> tuple[str, ...]:
+        """Close every file this workbench has open: what a window closing leaves behind.
+
+        A window is not one file. A reader who opened two of them to compare them has both
+        listed, both read and both held - a reader over the file, the viewers over its trees and
+        the values kept for them - and closing only the current one leaves the other's handle
+        open for as long as the window object lives. A handle nobody closes is closed by the
+        garbage collector's finaliser instead: a ``ResourceWarning`` in whatever was running when
+        the collection answered, and on a file held in a cycle, no close at all until that cycle
+        is collected. So every file is shut by name here, and what referred to it is let go of
+        with it, so that a closed workbench holds no file and nothing in it can read one. The
+        keys closed, in the order they were opened.
+        """
+        closed = tuple(root.key.partition(":")[0] for root in self.explorer.roots())
+        for key in closed:
+            self.explorer.close(key)
+            self._forget_file(key)
+        if closed:
+            self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
+        return closed
+
     def _forget_file(self, file_key: str) -> None:
         """Drop what was held for one closed file: its values, viewers, plot and history."""
         for held in [one for one in self._viewers if one.partition(":")[0] == file_key]:
@@ -967,7 +1009,7 @@ class Workbench:
         cells = cells_of(drawn)
         kept = self._surface_kept()
         surface, pulls = (None, None) if kept is None else _kept_drawings(kept)
-        margins = self._measured((cells.x_edges, cells.y_edges))
+        margins = self._measured(self._grid_of(chart, scale))
         if kept is not None and margins is None:
             margins = _surfaces.projected(cells, self.axes[:2])
         return PlotData(
@@ -992,7 +1034,12 @@ class Workbench:
 
     def _profile_picture(self, chart: ChartKind, scale: float) -> PlotData:
         """The mean of the vertical expression in bins of the horizontal one, with the error on
-        each mean - ROOT's own PROFILE, and the bins too empty to have a mean left out."""
+        each mean - ROOT's own PROFILE, and the bins too empty to have a mean left out.
+
+        A profile is a flat picture of two expressions like any other, so a region marked on it is
+        a region and the strips beside it are the entries' own projection - the means are what the
+        picture draws, but what a region holds is entries.
+        """
         across, up = self.axes[0], self.axes[1]
         low, high = self._ranges()[0]
         count = self._bins or max(round(bins_of(chart) * scale), 2)
@@ -1009,6 +1056,7 @@ class Workbench:
             chart=chart,
             bands=self._region_bands(),
             shapes=self._painted_shapes(),
+            margins=self._measured(self._grid_of(chart, scale)),
         )
 
     def _points_picture(self, chart: ChartKind, scale: float) -> PlotData:
@@ -1041,7 +1089,7 @@ class Workbench:
             chart=chart,
             bands=self._region_bands(),
             shapes=self._painted_shapes(),
-            margins=self._measured(self._even(max(round(bins_of(chart) * scale), 2))),
+            margins=self._measured(self._grid_of(chart, scale)),
         )
 
     def _stats(self) -> tuple[tuple[str, str], ...]:
@@ -1160,21 +1208,71 @@ class Workbench:
         axes = self.axes[:2]
         return tuple((one, marked) for one, marked in self._live_pairs() if one not in axes)
 
-    def _measured(self, edges: Sequence[Any]) -> tuple[tuple[Bars, ...], tuple[Bars, ...]] | None:
+    def _measured(self, edges: Sequence[Any], regions: Sequence[MarkedRegion] | None = None,
+                  shapes: Sequence[MarkedShape] | None = None,
+                  ) -> tuple[tuple[Bars, ...], tuple[Bars, ...]] | None:  # fmt: skip
         """The projections of a flat picture's margins, or none when there is nothing to project.
 
         The binning is the picture's own - a bin of a strip is a column of the heat map - so that
         a shape dragged over the picture moves the filled part of the projection and not the grid
         it is counted on. Both parts are cut from the arrays the picture has read, and over the
         same regions the region line counts, so that a strip and the number beside it agree.
+
+        ``regions`` and ``shapes`` are the set a drag in flight *would* leave, exactly as they are
+        for :meth:`marks`: a strip that went on drawing the last marked rectangle under a shape
+        the hand has already carried away would be a picture of two different moments.
         """
-        pairs, shapes = self._probes()
-        if not pairs and not shapes:
+        pairs = self._live_pairs() if regions is None else self._standing_in(regions)
+        held = ((*self.shapes, *self._carried()) if shapes is None
+                else (*shapes, *self._carried()))  # fmt: skip
+        if not pairs and not held:
             return None
-        held = self._read(_shapes.needed(self.axes, pairs, shapes), shapes)
+        kept = self._read(_shapes.needed(self.axes, pairs, held), held)
         ends = [(float(np.min(one)), float(np.max(one))) for one in edges]
-        return _shapes.margins(held, self.axes, pairs, shapes, ends,
+        return _shapes.margins(kept, self.axes, pairs, held, ends,
                                [len(one) - 1 for one in edges])  # fmt: skip
+
+    def projections(self, regions: Sequence[MarkedRegion] | None = None,
+                    shapes: Sequence[MarkedShape] | None = None,
+                    ) -> tuple[tuple[Bars, ...], tuple[Bars, ...]] | None:  # fmt: skip
+        """The margins a drag in flight would leave, on the grid the picture is already drawn on.
+
+        This is :meth:`marks`' promise made of the two strips instead of the line: the part of the
+        projection that is filled is the entries inside the regions *as the hand has them now*, so
+        a rectangle dragged across a heat map carries its own shadow in the strips with it. It is
+        a reading and not a gesture - nothing is marked, recorded or replayed - and it costs no
+        pass over the file, because the values a shape is counted from are the ones the picture's
+        own pass kept. The grid is the picture's, so the strip's bins stay the columns of the heat
+        map and only the filled part moves.
+        """
+        return self._measured(self._grid_of(self._drawn_chart_kind(), 1.0), regions, shapes)
+
+    def _drawn_chart_kind(self) -> ChartKind:
+        """ROOT's draw option of the picture on the pad: what the margins are counted on.
+
+        A study draws its own picture over the plot, and the pad marks that one as surely as it
+        marks a picture of the plot's own - so the way of drawing is read from what is shown and
+        not from what the chart gallery last chose, which is what keeps the strips' bins on the
+        columns of the picture they stand beside.
+        """
+        return self._chosen_chart() if self._shown is None else self._shown.chart
+
+    def _grid_of(self, chart: ChartKind, scale: float) -> tuple[np.ndarray[Any, Any], ...]:
+        """The even edges each of a flat picture's two axes is projected onto, x first.
+
+        A heat map's strip is counted on the picture's own binning, one bin per column, and a
+        scatter's - which bins nothing itself - on the ranges its frame is drawn between at the
+        count of bins its chart asks for, which is the grid a heat map of the same entries would
+        have had. Written once so that the strips of a picture and the strips of a drag over it
+        are counted on one grid and cannot disagree about where a bin begins.
+        """
+        if chart in SAMPLE:
+            return self._even(max(round(bins_of(chart) * scale), 2))
+        grid = tuple(
+            np.linspace(float(low), float(high), int(count) + 1)
+            for count, low, high in self._booked(bins_of(chart) * scale)
+        )
+        return grid[0], grid[1]
 
     def _even(self, count: int) -> tuple[np.ndarray[Any, Any], ...]:
         """Evenly spaced bin edges across each axis, for a picture that bins nothing of its own.
@@ -1374,7 +1472,17 @@ class Workbench:
         return tuple(ends)
 
     def _range_of(self, expression: str) -> tuple[float, float]:
-        """One expression's own ends, read once per tree: a paint must not read the tree."""
+        """One expression's own ends, read once per tree: a paint must not read the tree.
+
+        The ends are asked for on every movement of a shape - the strip a drag leaves is counted
+        on the same grid the picture is drawn on, and the grid is the edges these ends make - so
+        the answer kept when the picture was drawn is given before anything is read. A tree this
+        picture has never been drawn from has no kept answer, and reading it then is the pass
+        that makes the picture possible rather than a pass a gesture repeats.
+        """
+        kept = self._spans.get((str(self._current), str(expression)))
+        if kept is not None:
+            return kept
         held = self._keep.column(self.viewer, str(expression))
         if held is not None and not held.loops and held.rows > 0:
             if held.rows >= int(self.viewer.entries):
@@ -1383,11 +1491,15 @@ class Workbench:
         return self._ends(expression, read(self.viewer, [expression], cut="")[expression])
 
     def _ends(self, expression: str, values: np.ndarray[Any, Any]) -> tuple[float, float]:
-        """One expression's ends, worked out once per tree and then kept."""
-        key = (str(self._current), expression)
-        if key not in self._spans:
-            self._spans[key] = robust(values)
-        return self._spans[key]
+        """One expression's ends, worked out once per tree and then kept for every later ask.
+
+        :meth:`_range_of` answers from here without touching the tree, which is what lets a shape
+        dragged across the picture be counted on the picture's own grid at every movement: the
+        ends are worked out on the pass that draws, and no movement of the hand is a pass.
+        """
+        ends = robust(values)
+        self._spans[(str(self._current), expression)] = ends
+        return ends
 
     def _booked(self, count: float) -> tuple[tuple[int, float, float], ...]:
         """A picture of two expressions' binning, x first: the chart's own count unless the
@@ -2237,6 +2349,45 @@ class Workbench:
         """
         return _regions.Cut(_shapes.region_cut(*self._probes()))
 
+    def marks(self, regions: Sequence[MarkedRegion] | None = None,
+              shapes: Sequence[MarkedShape] | None = None) -> Marks:  # fmt: skip
+        """What the regions marked on this picture come to: how many, what they hold, their cut.
+
+        One reading of one state, because the line under the pad says all three at once and a
+        count taken from one set of regions beside a cut written from another is a line nothing
+        can be checked against. The values come from what the picture has already read - a
+        region's count is two binary searches into a sorted column, a shape's a comparison over
+        arrays in memory - so this costs no pass over the file and can be asked on every movement
+        of the mouse.
+
+        ``regions`` and ``shapes`` are the set a drag in flight *would* leave, so that the line
+        follows the hand without marking, recording or replaying anything: ``regions`` stand in
+        for the bands of the axis across, and ``shapes`` for this picture's own. Everything else
+        - the regions marked up the page, those of an expression on no axis, the shapes marked on
+        another picture - counts as it is, because a drag changes one thing and not the rest.
+        """
+        pairs = self._live_pairs() if regions is None else self._standing_in(regions)
+        held = ((*self.shapes, *self._carried()) if shapes is None
+                else (*shapes, *self._carried()))  # fmt: skip
+        return Marks(len(pairs) + len(held), self._entries(pairs, held),
+                     _shapes.region_cut(pairs, held),
+                     tuple(one.name for one in held if one.kind == _shapes.POLYGON))  # fmt: skip
+
+    def _standing_in(self, regions: Sequence[MarkedRegion]) -> tuple[tuple[str, MarkedRegion], ...]:
+        """The regions this picture answers for, with ``regions`` the bands of the axis across.
+
+        A band being dragged is not marked until the button is let go, so the set the drag would
+        leave is built on a copy of the session's own: the axis across takes the dragged bands and
+        every other expression keeps the ones it has. This is the one substitution
+        :meth:`marks` needs, written once, so that the count and the cut a drag shows are read
+        from one set of bands and cannot disagree.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression:
+            return ()
+        marked = {**viewer.session.regions, self._band_key: tuple(regions)}
+        return _shapes.pairs_of(self.axes, marked)
+
     def region_entries(self) -> int:
         """The entries the marked regions pass: the cut's own count, and never the bars' sum.
 
@@ -2248,7 +2399,7 @@ class Workbench:
         puts a bin's entries on one side of an edge that falls inside it. A shape marked on
         another pair of expressions is counted from its own two columns, read in the same pass.
         """
-        return self._entries(*self._probes())
+        return self.marks().entries
 
     def entries_in(self, regions: Sequence[MarkedRegion]) -> int:
         """The count :meth:`region_entries` would give were ``regions`` the axis's own, unmarked.
@@ -2261,11 +2412,59 @@ class Workbench:
         stand in for the ones marked on the axis across; every other expression's regions and
         every shape count as they are.
         """
+        return self.marks(regions=regions).entries
+
+    @property
+    def bands_across(self) -> tuple[MarkedRegion, ...]:
+        """The regions marked on the axis across: what a drag under the frame marks.
+
+        A picture of two expressions is marked by dragging along either scale, and which scale a
+        region came from is the only thing that says what its ends are ends *of*: a region across
+        is a window of the expression on the x axis, and one up the page is a window of the other.
+        The region line offers *Keep what lies between* and *Fit the background in them* only for
+        two of the first, because a gap between two windows of one column is the side-band study
+        and a gap between a window of ``mass`` and one of ``time`` is nothing at all.
+        """
+        return self._on_axis(0)
+
+    @property
+    def bands_up(self) -> tuple[MarkedRegion, ...]:
+        """The regions marked on the axis up the page: what a drag beside the frame marks."""
+        return self._on_axis(1)
+
+    @property
+    def bands_elsewhere(self) -> tuple[MarkedRegion, ...]:
+        """The regions of an expression on no axis: the ones this picture draws over itself.
+
+        They are still regions of one column, so two of them are still side bands - of a
+        distribution this picture shows over the top of them - which is what makes the same two
+        windows a background study before and after another expression is drawn.
+        """
+        return tuple(marked for _one, marked in self._elsewhere())
+
+    def _on_axis(self, at: int) -> tuple[MarkedRegion, ...]:
+        """The regions marked on one of the picture's two axes, across first."""
         viewer = self.viewer
         if viewer is None or not self._expression:
-            return 0
-        marked = {**viewer.session.regions, self._band_key: tuple(regions)}
-        return self._entries(_shapes.pairs_of(self.axes, marked), self._probes()[1])
+            return ()
+        return _shapes.bands_of(self.axes[at:at + 1], viewer.session.regions)  # fmt: skip
+
+    @property
+    def marked_elsewhere(self) -> tuple[str, ...]:
+        """The expressions whose regions this picture draws over itself, in amber.
+
+        A region belongs to its expression and not to the picture it was dragged on, so the ones
+        of a column no axis shows are drawn over the picture as a second histogram - the side-band
+        study of any branch without a study. The region line names the column they were marked on
+        when it is one of these, because ``2 regions · 18,226 entries in them`` under a picture of
+        the lifetime does not say what two regions they are.
+        """
+        return tuple(dict.fromkeys(one for one, _marked in self._elsewhere()))
+
+    @property
+    def overlay_scale(self) -> str:
+        """How the amber overlay is scaled: ``entries`` as they are, or ``area`` to the whole."""
+        return self._overlay_scale
 
     def _entries(self, pairs: Sequence[tuple[str, MarkedRegion]],
                  shapes: Sequence[MarkedShape]) -> int:  # fmt: skip

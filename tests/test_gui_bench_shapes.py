@@ -22,7 +22,7 @@ import pytest
 
 from xrdroot import create
 from xrdroot.gui.bench import _shapes
-from xrdroot.gui.bench.workbench import NO_EXPRESSION, NO_FILE, Box, Workbench
+from xrdroot.gui.bench.workbench import NO_EXPRESSION, NO_FILE, Box, Marks, Workbench
 from xrdroot.pyroot.graphics.cutg import is_inside
 from xrdroot.viewsession import MarkedRegion, MarkedShape, Session
 
@@ -748,6 +748,59 @@ def test_a_heat_map_with_regions_has_the_two_projections_in_its_margins(flat: Wo
     assert [one.style for one in right] == ["data", "regions"]
 
 
+def test_a_strip_s_bins_are_counted_the_way_numpy_counts_them(flat: Workbench) -> None:
+    """The fast count is ``np.histogram``'s own answer, edges, ends and empty axis alike.
+
+    A strip is re-counted on every movement of a shape being dragged, so it is counted with the
+    bins asked for as a count between two ends - which is numpy's arithmetic path and not its
+    sorting one. That is only allowed to be faster, never different: here it is compared with
+    ``np.histogram`` itself on values that sit on the edges, outside them, and on a picture whose
+    axis spans nothing.
+    """
+    values = np.array([0.0, 0.5, 1.0, 2.0, 3.0, 4.0, -1.0, np.nan, np.inf])
+    evenly = np.linspace(0.0, 4.0, 5)
+    assert np.array_equal(_shapes.counts_in(values, evenly),
+                          np.histogram(values, bins=evenly)[0].astype(float))  # fmt: skip
+    nothing = np.linspace(3.0, 3.0, 9)  # an axis of no width: the bins are the edges themselves
+    two = np.array([3.0, 3.0])
+    assert np.array_equal(_shapes.counts_in(two, nothing),
+                          np.histogram(two, bins=nothing)[0].astype(float))  # fmt: skip
+
+
+def test_a_profile_is_a_flat_picture_and_has_the_same_two_strips(flat: Workbench) -> None:
+    """The means are what a profile draws; a strip beside it is the entries it drew them from."""
+    flat.set_chart("PROF")
+    assert flat.plot_data.margins is None  # nothing marked, nothing to project
+    flat.add_shape("rectangle", BOX[0], BOX[1])
+    margins = flat.plot_data.margins
+    assert margins is not None
+    assert int(margins[0][1].values.sum()) == int(margins[1][1].values.sum()) == BOXED
+    assert int(margins[0][0].values.sum()) == ACROSS.size
+
+
+def test_the_margins_follow_a_shape_that_is_not_marked_yet(flat: Workbench) -> None:
+    """A strip is the entries inside the regions *as the hand has them*, and it reads nothing.
+
+    A shape is not marked until the button is let go, so the picture's own margins are still the
+    ones it had when the hand went down: a strip drawn from them would stand still while the
+    shape it stands for travelled across the frame. ``projections`` is the same two strips over
+    the set the drag *would* leave, from the values the picture has already read - so a movement
+    of the mouse costs no pass over the file and marks nothing meanwhile.
+    """
+    flat.add_shape("rectangle", BOX[0], BOX[1])
+    marked = flat.plot_data.margins
+    assert marked is not None and int(marked[0][1].values.sum()) == BOXED
+    wider = _shapes.moved(flat.shapes, "shape 1", (0.5, 3.5), (0.5, 3.5))
+    reads = _counting(flat)
+    would = flat.projections(shapes=wider)
+    assert would is not None
+    assert int(would[0][1].values.sum()) == ROUNDED  # the wider box holds two entries more
+    assert np.array_equal(would[0][0].edges, marked[0][0].edges)  # on the picture's own grid
+    assert reads == []  # and not one pass over the file to answer it
+    assert [one.name for one in flat.shapes] == ["shape 1"]  # nothing marked while it is down
+    assert tuple(flat.shapes[0].x) == BOX[0]
+
+
 def test_a_scatter_projects_onto_the_ranges_its_frame_is_drawn_between(flat: Workbench) -> None:
     """A scatter has no binning of its own, so its margins are counted on the frame's grid."""
     flat.set_chart("SCAT")
@@ -793,6 +846,70 @@ def test_the_amber_overlay_can_be_scaled_to_the_area_of_the_whole(flat: Workbenc
     flat.set_overlay_scale("nonsense")
     assert "is not a way of scaling an overlay" in flat.messages[-1]
     assert int(flat.plot_data.bars[-1].values.sum()) == ACROSS.size  # what it was is unchanged
+
+
+def test_the_line_s_count_cut_and_entries_are_one_reading_of_one_state(flat: Workbench) -> None:
+    """``marks()`` is what the line reads: how many regions, what they hold, and their cut."""
+    assert flat.marks().count == 0 and flat.marks().cut == ""
+    flat.add_band("x", 1.0, 3.0)
+    flat.add_shape("rectangle", (1.0, 2.0), (1.0, 3.0))
+    marks = flat.marks()
+    assert marks.count == 2  # a band of the mass and a shape of the two columns
+    assert marks.entries == flat.region_entries()
+    assert marks.cut == flat.region_cut
+    assert flat.overlay_scale == "entries"
+
+
+def test_a_polygon_in_the_cut_is_a_name_the_macro_has_to_declare(flat: Workbench) -> None:
+    """``(cutg1)`` is a name, so the reading says which of its terms stand for a ``TCutG``."""
+    flat.add_band("x", 1.0, 3.0)
+    assert flat.marks().declared == ()  # a band is a formula: nothing to declare
+    flat.add_shape("polygon", SQUARE_X, SQUARE_Y)
+    assert flat.marks().declared == ("cutg1",)
+    assert "cutg1" in flat.marks().cut
+
+
+def test_the_regions_of_an_expression_no_axis_shows_are_named_on_the_line(flat: Workbench) -> None:
+    """A reader looking at ``x`` is told that the two regions are two windows of ``y``."""
+    assert flat.marked_elsewhere == ()
+    flat.add_band("y", 1.0, 3.0)
+    flat.add_band("y", 4.0, 5.0)
+    assert flat.marked_elsewhere == ()
+    flat.show("x")
+    assert flat.marked_elsewhere == ("y",)
+    assert flat.marks().count == 2
+
+
+def test_the_bands_of_an_expression_no_axis_shows_are_counted_apart(flat: Workbench) -> None:
+    """Two windows of ``y`` are two side bands of ``y``, drawn over a picture of ``x``."""
+    flat.show("y:x")  # a band of ``y`` is marked on a picture that has a ``y`` axis
+    flat.add_band("y", 1.0, 2.0)
+    flat.add_band("y", 3.0, 4.0)
+    assert [one.low for one in flat.bands_up] == [1.0, 3.0]
+    flat.add_band("x", 5.0, 6.0)
+    flat.show("x")  # and drawn over a picture of ``x`` alone they are windows of a column that
+    assert flat.bands_up == ()  # is on no axis of it
+    assert [one.low for one in flat.bands_elsewhere] == [1.0, 3.0]
+    assert [one.low for one in flat.bands_across] == [5.0]
+
+
+def test_the_windows_of_each_axis_are_read_apart(flat: Workbench) -> None:
+    """Which scale a band was dragged along says which column its ends are ends of."""
+    flat.show("y:x")
+    flat.add_band("x", 1.0, 2.0)
+    flat.add_band("y", 3.0, 4.0)
+    assert [one.name for one in flat.bands_across] == ["band 1"]
+    assert [one.name for one in flat.bands_up] == ["band 2"]
+    assert [one.low for one in flat.bands_up] == [3.0]
+
+
+def test_a_reading_with_no_picture_at_all_is_an_empty_one(plane: pathlib.Path) -> None:
+    """Nothing drawn is nothing counted, and no refusal: the line is simply not there."""
+    empty = Workbench()
+    empty.open(plane)
+    assert empty.marks() == Marks(0, 0, "")
+    assert empty.bands_across == () and empty.bands_up == ()
+    assert empty.marked_elsewhere == ()
 
 
 def test_a_polygon_s_cut_reads_back_through_the_viewer_that_holds_its_name(flat: Workbench) -> None:

@@ -1052,6 +1052,109 @@ def test_a_drag_along_the_scale_left_of_the_frame_marks_a_band_of_y() -> None:
     assert told[-1] == ()  # no region across the plot, because this one is up it
 
 
+def striped(*spans: tuple[float, float, str]) -> PlotData:
+    """A heat map with bands up its own axis, each under the name the workbench gave it."""
+    return replace(heat_map(), bands=tuple(Band(low, high, "region", name, "y")
+                                          for low, high, name in spans))  # fmt: skip
+
+
+def keeping_bands(made: Any) -> list[tuple[Band, ...]]:
+    """Wire a plot the way the workbench does for bands: every report comes back as its own."""
+    told: list[tuple[Band, ...]] = []
+
+    def answer(bands: tuple[Band, ...]) -> None:
+        told.append(bands)
+        made.set_data(replace(made.data, bands=bands))
+
+    made.on_bands.append(answer)
+    return told
+
+
+def test_a_drag_on_a_stripes_edge_moves_that_band_and_marks_no_second_one() -> None:
+    """A stripe's two ends are ends of the axis up the page, and each of them drags."""
+    made = widget(striped((1.0, 2.0, "side band")))
+    told = keeping_bands(made)
+    box = made._frame()
+    drag_between(made, (box.left + 40.0, at_row(made.data, 2.0)),
+                 (box.left + 40.0, at_row(made.data, 3.0)))  # fmt: skip
+    assert len(told[-1]) == 1  # the one band moved, and no second one beside it
+    assert (told[-1][0].low, told[-1][0].high) == (pytest.approx(1.0, abs=0.05),
+                                                   pytest.approx(3.0, abs=0.05))  # fmt: skip
+    assert told[-1][0].axis == "y" and told[-1][0].label == "side band"
+
+
+def test_the_cross_on_a_stripes_label_takes_that_band_off_and_keeps_the_other() -> None:
+    made = widget(striped((1.0, 1.2, "low"), (2.0, 2.4, "high")))
+    told = keeping_bands(made)
+    label = plotparts.stripe_labels(made.data, made._frame())[1]
+    click(made, label.right - 4.0, label.top + 8.0)
+    assert [(one.low, one.high, one.label) for one in told[-1]] == [(1.0, 1.2, "low")]
+
+
+def test_a_double_click_on_a_stripes_label_edits_its_name_and_its_ends() -> None:
+    made = widget(striped((1.0, 2.0, "band 1")))
+    told = keeping_bands(made)
+    label = plotparts.stripe_labels(made.data, made._frame())[0]
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    assert made._editor.text() == "band 1  1 \u2013 2"
+    made._editor.setText("upper side  2 2.5")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert [(one.label, one.low, one.high) for one in told[-1]] == [("upper side", 2.0, 2.5)]
+    assert told[-1][0].axis == "y"
+
+
+def test_a_stripes_numbers_that_do_not_parse_leave_the_band_as_it_was() -> None:
+    """A stripe's label is only an editor over the band: text it cannot read changes nothing."""
+    made = widget(striped((1.0, 2.0, "band 1")))
+    told = keeping_bands(made)
+    label = plotparts.stripe_labels(made.data, made._frame())[0]
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    made._editor.setText("nowhere near two numbers")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert told == []  # nothing was reported, so nothing was moved
+    assert made._editor is None
+    assert [(one.low, one.high, one.label, one.axis) for one in made.data.bands] == [
+        (1.0, 2.0, "band 1", "y")]  # fmt: skip
+
+
+def test_a_double_click_between_two_stripes_labels_asks_for_the_whole_plot_again() -> None:
+    """Neither stripe is named by a click that misses both labels, so the picture is reset."""
+    made = widget(striped((0.2, 0.6, "low"), (2.2, 2.6, "high")))
+    keeping_bands(made)
+    resets: list[int] = []
+    made.on_reset.append(lambda: resets.append(1))
+    box = made._frame()
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(box.right - 20.0), int(box.bottom - 10.0)))  # fmt: skip
+    assert made._editor is None and resets == [1]
+
+
+def test_a_click_inside_a_stripe_chooses_it_and_backspace_takes_it_off() -> None:
+    made = widget(striped((1.0, 2.0, "low")))
+    told = keeping_bands(made)
+    box = made._frame()
+    click(made, box.left + 40.0, at_row(made.data, 1.5))
+    assert made.chosen_stripe == 0
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Backspace)
+    assert told[-1] == ()
+
+
+def test_the_cursor_over_a_stripes_edge_and_its_label_says_what_the_mouse_does() -> None:
+    made = widget(striped((1.0, 2.0, "low")))
+    keeping_bands(made)
+    box = made._frame()
+    label = plotparts.stripe_labels(made.data, made._frame())[0]
+    moved(made, box.left + 40.0, at_row(made.data, 2.0))
+    assert made.cursor().shape() == Qt.CursorShape.SizeVerCursor  # its edge, up and down
+    moved(made, label.right - 4.0, label.top + 8.0)
+    assert made.cursor().shape() == Qt.CursorShape.PointingHandCursor  # its cross
+    moved(made, label.left + 12.0, label.top + 8.0)
+    assert made.cursor().shape() == Qt.CursorShape.PointingHandCursor  # its label
+
+
 def test_a_click_on_a_scale_is_still_a_click_and_marks_nothing() -> None:
     made = widget(heat_map())
     told = keeping(made)

@@ -23,6 +23,19 @@ the selection: the cut a reader then keeps is a line a person can read - ``5299.
 ``5299.960212201591 <= mass`` - and the picture a part in a million wider is the same picture.
 Drawing another expression lets the range go, because a range belongs to the expression it was
 dragged on and a band drawn over another branch says nothing about it.
+
+A picture of two expressions is marked by the same mouse, and the shapes it marks arrive here the
+same way: a rectangle through the pad's box - which is the workbench's own verb for one, because
+a rectangle is also what the picture's bar acts on - and an ellipse, a polygon, a dragged shape
+and a pressed cross through the whole set of shapes the pad reports. The pad reports a rectangle
+on both lists, so only the box is wired for it: two reports of one drag must be one region and
+one entry on the undo stack.
+
+The margins above and beside a flat picture are the workbench's own projections, drawn when there
+are regions to project; *Margins* in the View menu is the switch that takes them away again, and a
+click on one draws the expression it projects, with the regions carried over. While a region is
+dragged the part inside it follows the hand, from the same reading the line beneath the pad makes:
+a strip still filled where the shape was a moment ago is a picture of two different moments.
 """
 
 from __future__ import annotations
@@ -35,7 +48,7 @@ from ..browser import qt as qtapp
 from ..window import qt_modules
 from .branches import BRANCH_MIME
 from .plot import PlotWidget
-from .regionline import RegionLine, follow, wanted
+from .regionline import RegionLine, follow, follow_shapes, rounded, wanted, wanted_shapes
 
 __all__ = ["NONE", "PadPane", "SWITCHES", "WELLS"]
 
@@ -126,10 +139,15 @@ def _pane_class() -> Any:
             self.wells: dict[str, Any] = {}
             self.clears: dict[str, Any] = {}
             self.switches: dict[str, Any] = {}
+            #: Whether a flat picture's margins are drawn: on while there are regions to project
+            #: into them, and the View menu's *Margins* is the switch that takes them away.
+            self.margins = True
             self.plot = PlotWidget()
             self.plot.setAccessibleName("The pad")
-            self.plot.setToolTip("drag across the picture to mark a region · click the data to "
-                                 "fit a peak there · double click to show everything again")
+            self.plot.setToolTip("drag across the picture to mark a region · on a picture of two "
+                                 "expressions a drag is a rectangle, Alt-drag an ellipse and "
+                                 "Shift-clicks a polygon · click the data to fit a peak there · "
+                                 "double click to show everything again")
             self.regionline = RegionLine(workbench)
             self._wells(widgets)
             self._switched(widgets)
@@ -201,7 +219,10 @@ def _pane_class() -> Any:
             self.switches["before"].toggled.connect(self._repainted)
             self.plot.on_bands.append(self._banded)
             self.plot.on_bands_dragged.append(self._dragging)
+            self.plot.on_shapes.append(self._shaped)
+            self.plot.on_shapes_dragged.append(self._shaping)
             self.plot.on_box.append(self._boxed)
+            self.plot.on_margin.append(self._margined)
             self.plot.on_escape.append(self.workbench.clear_regions)
             self.plot.on_data_click.append(self._clicked)
             self.plot.on_reset.append(self.shown_again)
@@ -214,23 +235,78 @@ def _pane_class() -> Any:
             with qtapp.busy():
                 follow(self.workbench, bands)
 
+        def _shaped(self, shapes: Any) -> None:
+            """The shapes the pad reports, made the workbench's: an ellipse, a corner, a cross."""
+            with qtapp.busy():
+                follow_shapes(self.workbench, shapes)
+
         def _dragging(self, bands: Any) -> None:
-            """A gesture in flight: the line reads what it would hold if the button were let go.
+            """A band's gesture in flight: the line reads what it would hold if let go.
 
             Nothing is marked, recorded or replayed here - the count is the exact one, looked up
             in the values the picture has already read, and the cut is the string the same ends
             write - so that the region line follows an edge at the speed of the mouse, says the
             number the release will leave, and the macro still records the drag once, when it
-            ends.
+            ends. The margins follow the same reading, because a band of a flat picture's scale
+            is a window the strips beside it are projected under.
             """
-            regions = wanted(self.workbench, bands)
-            self.regionline.preview(regions, self.workbench.entries_in(regions))
+            would = wanted(self.workbench, bands)
+            self.regionline.preview(would)
+            self._answered(regions=would)
+
+        def _shaping(self, shapes: Any) -> None:
+            """A shape's gesture in flight: the same reading, over the shapes it would leave."""
+            would = wanted_shapes(self.workbench, shapes)
+            self.regionline.preview_shapes(would)
+            self._answered(shapes=would)
+
+        def _answered(self, regions: Any = None, shapes: Any = None) -> None:
+            """The margins answer the hand while a region is dragged over a flat picture.
+
+            The filled part of each strip is the entries inside the regions *as they are now*, so
+            a rectangle carried across a heat map carries its own shadow with it instead of
+            leaving the strip drawn from where it was a moment ago. Only while the picture has
+            strips already: a first region's own drag would otherwise call the two strips into
+            being under the hand, and the frame they stand outside would jump away from the shape
+            being dragged in the same movement - so the strips arrive with the release, which is
+            the picture the workbench draws then.
+            """
+            if self.plot.data.margins is None:
+                return
+            self.plot.set_margins_in_flight(self.workbench.projections(regions=regions,
+                                                                      shapes=shapes))  # fmt: skip
 
         def _boxed(self, *ends: Any) -> None:
             """The pad's rectangle, when it has one to report: a picture redrawn during the
-            same gesture has none, and a rectangle that is not there is not a selection."""
+            same gesture has none, and a rectangle that is not there is not a selection.
+
+            The pad hands over a rectangle as ``_rect`` makes one - across, then up, each low
+            before high, because that is the order a painter reads - while the workbench's own
+            verb takes both ends of one axis and then both of the other. Handing the four numbers
+            across unsorted was a rectangle with its two axes shuffled, which is why the
+            rectangle a reader dragged appeared to be somewhere nobody had dragged. The ends are
+            rounded to six figures first, as a dragged band's are: the cut a reader keeps reads
+            ``5249.85 <= mass``, and the shape the pad then draws is the one it reported, so no
+            second call is needed to round it after it has been marked.
+            """
             if len(ends) == 4:
-                self.workbench.select_box(*ends)
+                across = rounded((float(ends[0]), float(ends[2])))
+                up = rounded((float(ends[1]), float(ends[3])))
+                self.workbench.select_box(across[0], across[1], up[0], up[1])
+
+        def _margined(self, axis: str) -> None:
+            """A click on a margin: the expression it projects, drawn alone, with the regions.
+
+            The regions come with it and are drawn in amber, which is the side-band study of any
+            other branch without a study - so they are *not* let go the way a range is when
+            another expression is drawn, and the rectangle a drag marked stays the region it is.
+            """
+            axes = self.workbench.axes
+            named = axes[0] if axis == "x" else (axes[1] if len(axes) > 1 else "")
+            if not named:
+                return
+            with qtapp.busy():
+                self.workbench.show(named, record=True)
 
         def _clicked(self, x: float, where: Any) -> None:
             """A click on the data: the menu of what can be fitted there belongs to the explorer."""
@@ -346,12 +422,27 @@ def _pane_class() -> Any:
             self.switches["log_y"].setChecked(bool(self.workbench.log_y))
             self.switches["log_y"].blockSignals(False)
 
+        def set_margins(self, on: bool) -> None:
+            """Show or hide the margins of a flat picture: the View menu's own switch.
+
+            A margin is the projection of everything the picture shows, with the part inside the
+            regions filled: it is answerable to the drag while there are shapes, and it is also
+            room the picture does not have when a reader wants the heat map as large as it goes.
+            So it is drawn by default and this one switch takes it away, which is the menu entry
+            and not a fifth switch over the pad - the note gives the strip four.
+            """
+            self.margins = bool(on)
+            self._repainted()
+
         def shown(self) -> Any:
             """What the pad paints: the workbench's picture, without what a switch takes away."""
             data = self.workbench.plot_data
-            if self.switches["before"].isChecked():
-                return data
-            return replace(data, bars=tuple(one for one in data.bars if one.style != "before"))
+            if not self.switches["before"].isChecked():
+                data = replace(data, bars=tuple(one for one in data.bars
+                                                if one.style != "before"))  # fmt: skip
+            if not self.margins:
+                data = replace(data, margins=None)
+            return data
 
         def display(self, data: Any) -> None:
             """Show a plot the workbench handed over without booking it - *N-1*, a preview, and

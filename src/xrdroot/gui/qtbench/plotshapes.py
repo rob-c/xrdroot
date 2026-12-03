@@ -41,8 +41,8 @@ from .plotparts import (
     tools,
 )
 
-__all__ = ["ShapeHit", "ShapeLabel", "bounds", "hit", "label_text", "moved", "outline", "paint",
-           "parse_shape", "pixels_of", "shape_labels"]  # fmt: skip
+__all__ = ["ShapeHit", "ShapeLabel", "bounds", "hit", "label_text", "moved", "outline",
+           "paint", "parse_shape", "parse_shape_named", "pixels_of", "shape_labels"]  # fmt: skip
 
 #: How near a corner or a side the mouse has to be to take hold of it, in pixels: a corner is
 #: the smaller target and is asked for first, so a rectangle smaller than both is still movable.
@@ -309,13 +309,34 @@ def label_text(shape: Shape) -> str:
 
 def parse_shape(text: str) -> tuple[tuple[float, float], tuple[float, float]] | None:
     """The two ranges a shape's label names - across, then up - or ``None`` where it names none."""
+    named = parse_shape_named(text)
+    return None if named is None else (named[1], named[2])
+
+
+def parse_shape_named(
+    text: str,
+) -> tuple[str, tuple[float, float], tuple[float, float]] | None:
+    """The name and the two ranges a shape's label names, or ``None`` where it names no ranges.
+
+    A label is ``shape 1  4 \u2013 6, 10 \u2013 30``: the name is whatever stands before the last
+    two numbers of each half, exactly as a region's label is read, so that a reader can rename
+    a shape and move its edges in the one place the shape's own numbers are. The name comes
+    back empty when the text is numbers alone, which is a label edited for its ends only.
+    """
     halves = text.split(",")
     if len(halves) != 2:
         return None
-    across, along = _range_of(halves[0]), _range_of(halves[1])
+    across = _range_of(halves[0])
+    along = _range_of(halves[1])
     if across is None or along is None:
         return None
-    return across, along
+    return _name_of(halves[0]), across, along
+
+
+def _name_of(part: str) -> str:
+    """What a label's first half says before its last two numbers: the shape's name, or none."""
+    parts = [token for token in SEPARATORS.split(part.strip()) if token]
+    return " ".join(parts[:-2]).strip()
 
 
 def _range_of(part: str) -> tuple[float, float] | None:

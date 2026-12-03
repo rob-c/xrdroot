@@ -25,8 +25,8 @@ from ..browser import qt as qtapp
 from ..window import qt_modules
 from .explorer import Explorer
 
-__all__ = ["CUT_HINT", "CUT_PLACEHOLDER", "DEBOUNCE", "INSPECTOR_WIDTH", "Inspector", "MIME",
-           "START_DISTANCE", "cursor_text"]  # fmt: skip
+__all__ = ["CUT_HINT", "CUT_PLACEHOLDER", "CUTS_LEAST", "CUTS_SHARE", "CUTS_SLACK", "DEBOUNCE",
+           "INSPECTOR_WIDTH", "Inspector", "MIME", "START_DISTANCE", "cursor_text"]  # fmt: skip
 
 #: How long the cut box waits after a keystroke before counting: long enough that a typed word is
 #: one count, short enough that the panel answers while the reader is still watching it.
@@ -55,6 +55,11 @@ CARD_MARGIN = 6
 #: The width the note gives the inspector when it opens, and how narrow it may be dragged: a
 #: card, its two margins and a scroll bar; and beside that, a cut's expression still readable.
 INSPECTOR_WIDTH, NARROW = 372, 300
+
+#: The share of the column the cut cards may take before they scroll, the least they are given,
+#: and the pixels left over so that the Fit panel is never squeezed to the last one it needs: a
+#: reader with ten cuts still keeps the Fit panel and the card of the fit they kept.
+CUTS_SHARE, CUTS_LEAST, CUTS_SLACK = 0.45, 110, 12
 
 
 def cursor_text(parent: Any, title: str, value: str) -> tuple[str, bool]:
@@ -269,7 +274,11 @@ def _inspector_class() -> Any:
             self.scroll = self._scrolled(widgets)
             outer = widgets.QVBoxLayout(self)
             outer.setContentsMargins(0, 0, 0, 0)
+            outer.setSpacing(0)
             outer.addWidget(self.scroll)
+            self.fit_heading = self._section(widgets, "Fit")
+            outer.addWidget(self.fit_heading)
+            outer.addWidget(self.explorer, 1)
             self._connect()
 
         def _cut_box(self, widgets: Any) -> Any:
@@ -311,17 +320,56 @@ def _inspector_class() -> Any:
             return made
 
         def _scrolled(self, widgets: Any) -> Any:
-            """The column that scrolls: the cuts, then the studies, as one page - because a flow of
-            ten cuts and a panel of studies is taller than any column a screen has."""
+            """The cuts' own page, which scrolls when there are more cards than the column holds.
+
+            It is given the height its content needs, up to a share of the column, and the Fit
+            panel below it takes the rest: a flow of ten cuts is what scrolls, and the card of the
+            fit a reader has just kept is what must not.
+            """
             made = widgets.QScrollArea()
             made.setWidgetResizable(True)
             made.setFrameShape(widgets.QFrame.Shape.NoFrame)
             made.setHorizontalScrollBarPolicy(core.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             made.setWidget(self.inner)
+            made.setMinimumHeight(CUTS_LEAST)
             return made
 
+        def _heightened(self) -> None:
+            """Give the cuts the height their content needs, and the Fit panel what is left.
+
+            A scroll area's own size hint is not the height of the page inside it, so the height
+            is fixed rather than merely capped: a maximum leaves the layout free to give the cuts
+            the 130 pixels a scroll area asks for, and a card of a kept cut then draws past the
+            bottom of that and over the Fit panel's own heading. *Six rows of figures and the card
+            they are on* is what the panel promises below, and it is the explorer's figures that
+            make room for themselves - the cuts scroll when there are more of them than fit.
+            """
+            self.scroll.setFixedHeight(min(self.inner.sizeHint().height(), self._cuts_cap()))
+
+        def _cuts_cap(self) -> int:
+            """The most of the column the cut cards may take before they scroll instead.
+
+            What the Fit panel below needs is not a number to guess at: it is the least its own
+            parts add up to - a row, one row of tiles and a card of six figures - so the cuts are
+            given what their content asks for and never more than the column has left over. A
+            reader with nine cuts scrolls them; a reader with one keeps their fit's card whole.
+            """
+            spare = (int(self.height()) - int(self.explorer.minimumSizeHint().height())
+                     - int(self.fit_heading.height()) - CUTS_SLACK)  # fmt: skip
+            return max(min(int(self.height() * CUTS_SHARE), spare), CUTS_LEAST)  # fmt: skip
+
+        def resizeEvent(self, event: Any) -> None:
+            """A taller or shorter column: the cuts are given their height again."""
+            super().resizeEvent(event)
+            self._heightened()
+
         def _lay_out(self, widgets: Any) -> None:
-            """The cuts, their answer and their cards, then the explorer, all in one column."""
+            """The cuts, their answer and their cards: the page above the Fit panel.
+
+            The cuts are a page of their own and not the top of one tall page: ten cards over the
+            explorer make a column in which a kept fit's card is below the fold, and the reader
+            who kept the fit to read its mean has to scroll for what they already asked for.
+            """
             down = widgets.QVBoxLayout(self.inner)
             down.setContentsMargins(10, 10, 10, 6)
             down.setSpacing(6)
@@ -333,9 +381,7 @@ def _inspector_class() -> Any:
             down.addWidget(self.answer)
             down.addWidget(self.hint)
             down.addWidget(self.area)
-            down.addSpacing(6)
-            down.addWidget(self._section(widgets, "Fit"))
-            down.addWidget(self.explorer, 1)
+            down.addStretch(1)
 
         def _connect(self) -> None:
             """Every gesture here: the debounce, *Keep*, the return in the box."""
@@ -399,8 +445,14 @@ def _inspector_class() -> Any:
 
         def explored(self) -> None:
             """Fit every function again and put the kept study's card back: what the plot
-            changed - a cut switched off, a region dragged - is a change to what is fitted."""
+            changed - a cut switched off, a region dragged - is a change to what is fitted.
+
+            The cuts are measured again afterwards, because the card a kept fit is read from is
+            part of what the Fit panel needs: a card taller than the six figures promised is a
+            card the panel has taken room for, and the cuts give that room back.
+            """
             self.explorer.refresh()
+            self._heightened()
 
         def _cleared(self) -> None:
             """Take the old cards away: a flow that is only ever added to grows without end."""
@@ -411,9 +463,16 @@ def _inspector_class() -> Any:
             self.cards = []
 
         def _added(self, card: Any) -> None:
-            """One card, at the foot of the flow, before the stretch that holds it up."""
+            """One card, at the foot of the flow, before the stretch that holds it up.
+
+            Shown as it is added, because the height the panel is given is fixed from the page's
+            size hint in the same breath: a card made a moment ago is not in that hint until
+            something has shown it, so the panel would take the height it had *before* the card
+            and draw the card cut in half by the Fit heading under it.
+            """
             self.area.down.insertWidget(self.area.down.count() - 1, card)
             self.cards.append(card)
+            card.show()
 
         def menu_for(self, name: str) -> Any:
             """The menu a card offers, built without showing it so that a test can press it."""

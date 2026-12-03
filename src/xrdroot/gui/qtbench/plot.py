@@ -20,7 +20,8 @@ one nobody dares change.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
@@ -44,6 +45,7 @@ from .plotparts import (
     merge_regions,
     morphable,
     named_regions,
+    named_stripes,
     pads_for,
     paint_bands,
     paint_box_selection,
@@ -61,12 +63,14 @@ from .plotparts import (
     paint_region_fills,
     paint_region_labels,
     paint_stats,
+    paint_stripe_labels,
     paint_titles,
     paint_x_axis,
     paint_y_axis,  # fmt: skip
     region_labels,
     regions_of,
     scales_for,
+    stripe_labels,
     tools,
     x_range,
     y_regions,
@@ -89,10 +93,13 @@ CLICK_PIXELS, EDGE_PIXELS, DATA_PIXELS = 3.0, 5.0, 6.0
 MORPH_MS = 240
 
 #: What the pad's grey line says the mouse does, by the kind of picture under it.
+#: What the pad's grey line says the mouse does, by the kind of picture under it. The flat
+#: picture's line is the longest of the three, and is written to be read whole at the width a pane
+#: has: a gesture the line does not finish is one the reader has to find by trying it.
 HINTS = {
     "one": "drag to mark a region (as many as you like)  ·  click the data to fit it",
-    "two": ("drag for a rectangle  ·  Alt-drag for an ellipse  ·  Shift-click a "
-            "polygon and double-click to close it  ·  double-click shows it all again"),
+    "two": ("drag for a rectangle  ·  Alt-drag for an ellipse  ·  Shift-click a polygon, "
+            "double-click to close it  ·  drag a scale for a band of that axis"),
     "turned": "drag to turn  ·  θ {theta:.0f}°  φ {phi:.0f}°  ·  double-click to reset",
 }
 
@@ -241,6 +248,7 @@ def _paint_over(painter: Any, plot: PlotData, pads: Pads, look: Look,
             paint_palette(painter, plot, box)
         paint_region_edges(painter, plot, box, look)
         paint_region_labels(painter, plot, box, look.width, rows)
+        paint_stripe_labels(painter, plot, box)
     paint_titles(painter, plot, pads)
     paint_pulls(painter, plot, pads)
     if look.stats:
@@ -317,6 +325,9 @@ def _plot_class() -> Any:
             self.on_bands_dragged: list[Callable[[tuple[Band, ...]], None]] = []
             #: The whole new set of shapes marked on a picture of two expressions, after a drag.
             self.on_shapes: list[Callable[[tuple[Shape, ...]], None]] = []
+            #: The shapes as a gesture in flight would leave them, reported as the mouse moves:
+            #: what the region line reads while a shape is dragged, and never a gesture of its own.
+            self.on_shapes_dragged: list[Callable[[tuple[Shape, ...]], None]] = []
             #: A click on one of the margin strips: "x" for the strip above the frame, else "y".
             self.on_margin: list[Callable[[str], None]] = []
             #: A click on the data: the value under it and where to open a menu.
@@ -339,6 +350,8 @@ def _plot_class() -> Any:
             self._to: tuple[float, float] | None = None
             self._gesture = ""
             self._on_region: int | None = None
+            #: Which stripe a press landed inside: the region up the page a click chooses.
+            self._on_stripe: int | None = None
             #: What a press on a shape took hold of, and which shape: set for the one gesture
             #: that carries a shape, so that the drag of a corner knows its corner.
             self._shape_take: tuple[int, Any] | None = None
@@ -346,6 +359,8 @@ def _plot_class() -> Any:
             self._polygon: tuple[tuple[float, float], ...] = ()
             self._edge_region = 0
             self._edge_end = 0
+            #: Which stripe up the page is having one of its two edges dragged.
+            self._edge_stripe = 0
             self._chosen: int | None = None
             self._chosen_stripe: int | None = None
             self._chosen_shape: int | None = None
@@ -361,6 +376,11 @@ def _plot_class() -> Any:
             self._grid = False
             self._stats = True
             self._editor: Any = None
+            #: The margins a gesture in flight would leave, painted in place of the picture's own
+            #: until the next one arrives: a shape's shadow in the strips follows the hand, and
+            #: nothing else about the picture changes, which is why this is the margins alone and
+            #: not a picture of its own.
+            self._margins_in_flight: Any = None
             #: What the label editor's text becomes, set whenever an editor is opened: a
             #: region's ends or a shape's two ranges, whichever label the reader is editing.
             self._keeping: Callable[[str], None] = lambda _text: None
@@ -413,12 +433,34 @@ def _plot_class() -> Any:
             self._chosen = _still_chosen(self._chosen, regions_of(plot))
             self._chosen_stripe = _still_chosen(self._chosen_stripe, y_regions(plot))
             self._chosen_shape = _still_chosen(self._chosen_shape, plot.shapes)
+            self._margins_in_flight = None  # a new picture brings its own projections
             if self._old is None:
                 self._morph = 1.0
             else:
                 self._morph = 0.0
                 self._animation.start()
             self.update()
+
+        def set_margins_in_flight(self, margins: Any) -> None:
+            """Paint these margins until the next picture arrives: what a drag would leave.
+
+            A shape or a band is not marked until the button is let go, so the strips beside the
+            picture cannot be the workbench's own committed projection while the hand is still
+            down - the filled part would stand still while the shape it stands for travelled
+            across the frame. The pane hands over the projection of the set the drag *would*
+            leave, and the next picture - the one the release draws - puts the margins back.
+            """
+            self._margins_in_flight = margins
+            self.update()
+
+        def painted(self) -> PlotData:
+            """What the next frame paints: the picture, a morph part way, the hand's own margins.
+
+            A picture is asked for what it *shows* and not for what it was given, because the two
+            differ while a gesture is down - and a reader comparing the strips beside a shape
+            with the shape is asking the first question.
+            """
+            return self._shown()
 
         def set_animated(self, animated: bool) -> None:
             """Whether a picture whose binning is unchanged morphs into the new one."""
@@ -437,10 +479,15 @@ def _plot_class() -> Any:
             self.update()
 
         def _shown(self) -> PlotData:
-            """What is painted: a morph in flight is the old picture part way to the new one."""
+            """What is painted: a morph in flight is the old picture part way to the new one, and
+            a gesture in flight has the margins the hand would leave."""
             if self._old is None or self._morph >= 1.0:
-                return self._data
-            return blend(self._old, self._data, self._morph)
+                shown = self._data
+            else:
+                shown = blend(self._old, self._data, self._morph)
+            if self._margins_in_flight is None:
+                return shown
+            return replace(shown, margins=self._margins_in_flight)
 
         def _look(self, width: float, height: float, mini: bool = False) -> Look:
             """Everything the painters need besides the data."""
@@ -572,6 +619,9 @@ def _plot_class() -> Any:
             if hit.kind == "close":
                 self._announce(self._regions_without(hit.place))
                 return True
+            if hit.kind == "stripe-close":
+                self._announce(self._stripes_without(hit.place))
+                return True
             if hit.kind == "shape-close":
                 shapes = list(self._data.shapes)
                 self._announce_shapes(shapes[:hit.place] + shapes[hit.place + 1:], None)
@@ -580,15 +630,20 @@ def _plot_class() -> Any:
                 for told in self.on_margin:
                     told(SCALES[hit.place])
                 return True
-            if hit.kind in ("label", "shape-label"):
+            if hit.kind in ("label", "shape-label", "stripe-label"):
                 self._choose(hit)
                 return True
             return False
 
         def _choose(self, hit: Hit) -> None:
-            """Choose the region or the shape a press landed on, and leave the rest unchosen."""
+            """Choose the region or the shape a press landed on, and leave the rest unchosen.
+
+            A region has two faces - a band across the picture and a stripe up it - and each of
+            them is chosen on its own axis, because a reader who presses a stripe's label means
+            that stripe and not the band of the other scale drawn across it.
+            """
             self._chosen = hit.place if hit.kind == "label" else None
-            self._chosen_stripe = None
+            self._chosen_stripe = hit.place if hit.kind == "stripe-label" else None
             self._chosen_shape = hit.place if hit.kind == "shape-label" else None
             self.update()
 
@@ -610,11 +665,13 @@ def _plot_class() -> Any:
             self._from = self._to = spot
             self._gesture = self._gesture_for(hit, alt)
             self._on_region = hit.place if hit.kind == "inside" else None
+            self._on_stripe = hit.place if hit.kind == "stripe-inside" else None
             self._shape_take = None
             if self._gesture == "shape":
                 took = plotshapes.ShapeHit(hit.place, SHAPE_PARTS[hit.kind], hit.part)
                 self._shape_take = (hit.place, took)
             self._edge_region, self._edge_end = hit.place, hit.part
+            self._edge_stripe = hit.place
             self._turned_from = self._view
             self.update()
 
@@ -624,6 +681,8 @@ def _plot_class() -> Any:
                 return "turn"
             if hit.kind.startswith("shape-"):
                 return "shape"
+            if hit.kind.startswith("stripe-"):
+                return "stripe-edge" if hit.kind == "stripe-edge" else "stripe"
             if self._data.chart not in ONE_D:
                 return "ellipse" if alt else "rectangle"
             return "edge" if hit.kind == "edge" else "region"
@@ -668,27 +727,62 @@ def _plot_class() -> Any:
             self._read(spot)
 
         def _moving(self, spot: tuple[float, float]) -> None:
-            """Turn the picture, stretch a region, carry a shape, mark a band, draw a rectangle."""
+            """Carry on whichever gesture is in flight, and paint what it has made so far."""
             start = self._from or spot
             if self._gesture == "turn":
-                self._view = self._turned_from.turned(spot[0] - start[0], spot[1] - start[1])
-                self.update()
+                self._turned_by(start, spot)
                 return
             self._to = spot
+            self._carried(start, spot)
+            self._would_be()
+            self.update()
+
+        def _turned_by(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
+            """Turn the view by how far the hand has gone since the turn began."""
+            self._view = self._turned_from.turned(spot[0] - start[0], spot[1] - start[1])
+            self.update()
+
+        def _carried(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
+            """Carry the shape, stretch the region, or mark out the rectangle the drag means.
+
+            Which of the three it is was decided when the press was read, and this is where
+            that decision shows: a shape follows the hand by the part it took hold of, a region
+            stretches to the hand, and the frame draws the box a drag across it marks.
+            """
             if self._shape_take is not None:
                 self._shape_moved(start, spot)
-            elif self._gesture == "edge":
+            elif self._stretching():
+                self._stretched(start, spot)
+            elif self._far(start, spot):
+                self._rectangle = self._rect(start, spot)
+
+        def _stretching(self) -> bool:
+            """Whether the drag has hold of a region - of an edge, or of the band it is on."""
+            return (self._gesture in ("edge", "stripe-edge", "region")
+                    or self._gesture.startswith("band-"))  # fmt: skip
+
+        def _stretched(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
+            """The two ends the dragged region now runs between, as far as the hand has gone.
+
+            A region across stretches to the hand's place across the frame and one up the page
+            to its place up it, so the axis the band is of is set as well as its ends; a band
+            marked by hand is marked again from where the drag began. What is left when it is
+            none of those is the region a drag across the frame marks, which asks nothing of
+            an edge.
+            """
+            if self._gesture == "edge":
+                self._dragging_axis = "x"
                 self._dragging = self._edge_span(spot[0])
+            elif self._gesture == "stripe-edge":
+                self._dragging_axis = "y"
+                self._dragging = self._stripe_edge_span(spot[1])
             elif self._gesture.startswith("band-"):
                 which = self._dragging_axis
                 self._dragging = (self._scale_span(start, spot, which)
                                   if self._apart(start, spot) else None)  # fmt: skip
-            elif self._gesture == "region":
-                self._dragging = self._span(start[0], spot[0]) if self._far(start, spot) else None
-            elif self._far(start, spot):
-                self._rectangle = self._rect(start, spot)
-            self._would_be()
-            self.update()
+            else:
+                far = self._far(start, spot)
+                self._dragging = self._span(start[0], spot[0]) if far else None
 
         def _shape_moved(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
             """Carry the part of a shape the mouse took hold of, so that it follows the hand."""
@@ -707,8 +801,11 @@ def _plot_class() -> Any:
             hit = self._hit(spot)
             self._hover = spot if hit.kind != "" else None
             cursors = {"edge": qt.core.Qt.CursorShape.SizeHorCursor,
+                       "stripe-edge": qt.core.Qt.CursorShape.SizeVerCursor,
                        "close": qt.core.Qt.CursorShape.PointingHandCursor,
                        "label": qt.core.Qt.CursorShape.PointingHandCursor,
+                       "stripe-close": qt.core.Qt.CursorShape.PointingHandCursor,
+                       "stripe-label": qt.core.Qt.CursorShape.PointingHandCursor,
                        "shape-close": qt.core.Qt.CursorShape.PointingHandCursor,
                        "shape-label": qt.core.Qt.CursorShape.PointingHandCursor,
                        "shape-corner": qt.core.Qt.CursorShape.SizeFDiagCursor,
@@ -767,6 +864,8 @@ def _plot_class() -> Any:
                 self._shape_ended(spot, where)
             elif gesture == "edge":
                 self._resized(spot[0])
+            elif gesture == "stripe-edge":
+                self._resized_stripe(spot[1])
             elif gesture.startswith("band-"):
                 self._band_ended(gesture, start, spot, where)
             elif not self._far(start, spot):
@@ -797,43 +896,67 @@ def _plot_class() -> Any:
         def _resized(self, x: float) -> None:
             """A region's edge moved to where the button let go, and the whole set is reported."""
             span = self._edge_span(x)
-            self._announce([*self._edge_bands(*span), *self._stripe_bands()], span)
+            self._announce(self._edge_bands(*span), span)
+
+        def _resized_stripe(self, y: float) -> None:
+            """A stripe's edge moved to where the button let go: the whole set of regions is
+            reported, because a moved edge may have grown the stripe into the one beside it."""
+            span = self._stripe_edge_span(y)
+            self._announce(self._stripe_edge_bands(*span), span)
+
+        def _across_bands(self) -> list[Band]:
+            """Every region across the plot, as bands carrying the names they were given."""
+            return [Band(low, high, "region", name)
+                    for low, high, name in named_regions(self._data)]  # fmt: skip
 
         def _edge_bands(self, low: float, high: float) -> list[Band]:
-            """Every region across the plot, with the one whose edge is held at ``low``/``high``.
+            """Every region the plot carries, with the one across whose edge is held at these ends.
 
             The same set is read twice in one drag: as it stands while the mouse moves - which
             the region line shows - and as the gesture it becomes when the button is let go.
             """
-            spans = list(regions_of(self._data))
-            names = [name for _low, _high, name in named_regions(self._data)]
-            across = [Band(low_band, high_band, "region", name)
-                      for (low_band, high_band), name in zip(spans, names, strict=False)]
+            across = self._across_bands()
             across[self._edge_region] = Band(min(low, high), max(low, high), "region",
-                                             names[self._edge_region])  # fmt: skip
-            return across
+                                            across[self._edge_region].label)  # fmt: skip
+            return [*across, *self._stripe_bands()]
+
+        def _stripe_edge_bands(self, low: float, high: float) -> list[Band]:
+            """Every region the plot carries, with the stripe whose edge is held at these ends."""
+            stripes = self._stripe_bands()
+            stripes[self._edge_stripe] = Band(min(low, high), max(low, high), "region",
+                                             stripes[self._edge_stripe].label, "y")  # fmt: skip
+            return [*self._across_bands(), *stripes]
 
         def _would_be(self) -> None:
             """Tell whoever listens what the regions would be if the button were let go now.
 
             A gesture is reported once, when it ends, because a drag is one step of the macro
-            and one entry on the undo stack. But the reader watching an edge move is watching
-            the numbers it stands for, so the whole set a drag in flight would leave is
+            and one entry on the undo stack. But the reader watching an edge or a corner move is
+            watching the numbers it stands for, so the whole set a drag in flight would leave is
             reported on every movement of the mouse as well - and it is only *reported*: nothing
-            is marked, recorded or replayed until the button is released.
+            is marked, recorded or replayed until the button is released. A shape and a band are
+            reported through their own lists, because a shape's report is a whole set of shapes
+            and a band's a whole set of bands.
             """
+            if self._shape_drag is not None:
+                index, dragged = self._shape_drag
+                shapes = list(self._data.shapes)
+                shapes[index] = dragged
+                for heard_shape in self.on_shapes_dragged:
+                    heard_shape(tuple(shapes))
+                return
             bands = self._maybe_bands()
             if bands is None:
                 return
-            for told in self.on_bands_dragged:
-                told(tuple(bands))
+            for heard_band in self.on_bands_dragged:
+                heard_band(tuple(bands))
 
         def _maybe_bands(self) -> list[Band] | None:
             """The set of bands the drag in flight would leave, or none where it leaves none.
 
-            Only a drag that shapes a range sets what is being dragged, so the three gestures
+            Only a drag that shapes a range sets what is being dragged, so the four gestures
             below are all of them: a new region across the picture, an edge of one that is
-            being held, and a band dragged along a scale.
+            being held, a band dragged along a scale, and the same on a stripe up the page.
             """
             if self._dragging is None:
                 return None
@@ -843,7 +966,9 @@ def _plot_class() -> Any:
             if self._gesture.startswith("band-"):
                 axis: Literal["x", "y"] = "x" if self._gesture == "band-x" else "y"
                 return [*self._region_bands(), Band(low, high, "region", "", axis)]
-            return [*self._edge_bands(low, high), *self._stripe_bands()]
+            if self._gesture == "stripe-edge":
+                return self._stripe_edge_bands(low, high)
+            return self._edge_bands(low, high)
 
         def _regioned(self, start: tuple[float, float], spot: tuple[float, float]) -> None:
             """A drag across the frame marks a region, and the window hears both forms of it."""
@@ -888,9 +1013,9 @@ def _plot_class() -> Any:
 
         def _clicked(self, spot: tuple[float, float], where: Any) -> None:
             """A press and release in one place: choose a region or shape, read, or click."""
-            if self._on_region is not None or self._shape_take is not None:
+            if (self._on_region, self._on_stripe, self._shape_take) != (None, None, None):
                 self._chosen = self._on_region
-                self._chosen_stripe = None
+                self._chosen_stripe = self._on_stripe
                 self._chosen_shape = self._shape_take[0] if self._shape_take else None
                 self.update()
                 return
@@ -927,17 +1052,35 @@ def _plot_class() -> Any:
             spot = (event.position().x(), event.position().y())
             if self._shifted(event) and self._polygon:
                 self._closed_polygon()
-                return
+            elif not self._edited(spot):
+                self._back_to_the_start()
+
+        def _edited(self, spot: tuple[float, float]) -> bool:
+            """Open the editor of whatever label is under the point, and say whether one was.
+
+            A region's label, a shape's and a stripe's each edit their own kind of thing, so each
+            is asked in turn and the first that answers opens an editor. A polygon's label is
+            passed over: a polygon's numbers are the corners it was clicked at, not the two ranges
+            a label carries between them.
+            """
             label = self._label_at(spot)
             if label is not None:
-                self._edit(label.text, (label.left, label.top, label.width, label.height),
-                           self._kept_region(label.region))  # fmt: skip
-                return
+                return self._opened_on(label, self._kept_region(label.region))
             shape = self._shape_label_at(spot)
             if shape is not None and self._data.shapes[shape.shape].kind != "polygon":
-                self._edit(shape.text, (shape.left, shape.top, shape.width, shape.height),
-                           self._kept_shape(shape.shape))  # fmt: skip
-                return
+                return self._opened_on(shape, self._kept_shape(shape.shape))
+            stripe = self._stripe_label_at(spot)
+            if stripe is not None:
+                return self._opened_on(stripe, self._kept_stripe(stripe.region))
+            return False
+
+        def _opened_on(self, label: Any, keep: Callable[[str], None]) -> bool:
+            """Open a label's editor over the label itself, saying so that no other is asked."""
+            self._edit(label.text, (label.left, label.top, label.width, label.height), keep)
+            return True
+
+        def _back_to_the_start(self) -> None:
+            """Back to the view the picture opened with, and tell whoever is listening."""
             self._view = DEFAULT
             for reset in self.on_reset:
                 reset()
@@ -947,6 +1090,19 @@ def _plot_class() -> Any:
             """The region label a point is on, or ``None``."""
             for label in region_labels(self._data, self._frame(), self.width(),
                                        self._label_rows()):  # fmt: skip
+                if label.contains(*spot):
+                    return label
+            return None
+
+        def _stripe_label_at(self, spot: tuple[float, float]) -> Any:
+            """The label of a stripe a point is on, or ``None``.
+
+            A stripe's label stands inside the frame rather than above it, so it is asked for
+            separately from the labels of the bands across: what a double click opens is the
+            editor of the stripe it names, and its two ends are the ends of the column up the
+            page.
+            """
+            for label in stripe_labels(self._data, self._frame()):
                 if label.contains(*spot):
                     return label
             return None
@@ -1005,7 +1161,13 @@ def _plot_class() -> Any:
             self._announce([*across, *along])
 
         def _escaped(self) -> None:
-            """Drop a drag in flight, clear every region and shape, and tell the window."""
+            """Drop a drag in flight, clear every region and shape, and tell the window.
+
+            The window hears first and the pad second: *clear them all* is one gesture of the
+            workbench and one entry on the undo stack, so it is taken before the reports - a
+            report per region would be a step per region, and Escape would have to be pressed
+            as many times as there are regions to get back where the reader was.
+            """
             self._from = self._to = None
             self._dragging = None
             self._gesture = ""
@@ -1013,12 +1175,12 @@ def _plot_class() -> Any:
             self._chosen = None
             self._chosen_stripe = None
             self._chosen_shape = None
+            for escaped in self.on_escape:
+                escaped()
             if regions_of(self._data) or y_regions(self._data):
                 self._announce([])
             if self._data.shapes:
                 self._announce_shapes([], None)
-            for escaped in self.on_escape:
-                escaped()
             self.update()
 
         # -- the label's editor ----------------------------------------------------------
@@ -1059,6 +1221,10 @@ def _plot_class() -> Any:
             """What a shape's label makes of the text typed into it: its two ranges."""
             return lambda text: self._applied_shape(index, text)
 
+        def _kept_stripe(self, index: int) -> Callable[[str], None]:
+            """What a stripe's label makes of the text typed into it: its name and its two ends."""
+            return lambda text: self._applied_stripe(index, text)
+
         def _applied_region(self, index: int, text: str) -> None:
             """A region's ends, and its name, as a reader typed them into its label."""
             named = parse_region_named(text)
@@ -1070,19 +1236,42 @@ def _plot_class() -> Any:
             self._announce([*across, *self._stripe_bands()], (low, high))
 
         def _applied_shape(self, index: int, text: str) -> None:
-            """A shape's two ranges, as a reader typed them into its label."""
-            ends = plotshapes.parse_shape(text)
-            if ends is None:
+            """A shape's two ranges, and its name, as a reader typed them into its label."""
+            named = plotshapes.parse_shape_named(text)
+            if named is None:
                 return
-            (low_x, high_x), (low_y, high_y) = ends
+            name, (low_x, high_x), (low_y, high_y) = named
             shapes = list(self._data.shapes)
             shapes[index] = Shape(shapes[index].kind, np.array([low_x, high_x]),
-                                  np.array([low_y, high_y]), shapes[index].label)  # fmt: skip
+                                  np.array([low_y, high_y]),
+                                  name or shapes[index].label)  # fmt: skip
             self._announce_shapes(shapes, index)
 
+        def _applied_stripe(self, index: int, text: str) -> None:
+            """A stripe's name and its two ends, as a reader typed them into its label.
+
+            A stripe's numbers are ends of the expression up the page, so the band that comes out
+            of the edit is a band of the y axis: the same text on a band across would move a range
+            of the other scale, which is not what the label a reader is looking at stands for.
+            """
+            named = parse_region_named(text)
+            if named is None:
+                return
+            name, low, high = named
+            stripes = self._stripe_bands()
+            stripes[index] = Band(low, high, "region", name or stripes[index].label, "y")
+            self._announce([*self._across_bands(), *stripes], (low, high))
+
         def _closed(self) -> None:
-            """Take the editor away, whether its text was kept or abandoned."""
+            """Take the editor away, whether its text was kept or abandoned.
+
+            Hidden before it is asked to go: ``deleteLater`` is answered at the next turn of the
+            event loop, and a line edit still visible until then is a second copy of the label
+            painted over the picture - not in a window whose loop turns at once, but in a picture
+            grabbed by a test or by *Copy picture* between the two.
+            """
             editor, self._editor = self._editor, None
+            editor.hide()
             editor.deleteLater()
             self.setFocus()
 
@@ -1093,8 +1282,14 @@ def _plot_class() -> Any:
             return [band for band in self._data.bands if band.style == "region"]
 
         def _stripe_bands(self) -> list[Band]:
-            """The regions marked up the plot, which are drawn as stripes across it."""
-            return [band for band in self._region_bands() if band.axis == "y"]
+            """The regions marked up the plot, which are drawn as stripes across it.
+
+            Each carries the name the workbench gave it, because that name is what its label says,
+            what a double click renames and what the cross on that label removes: a stripe drawn
+            without its name could be seen and not touched.
+            """
+            return [Band(low, high, "region", name, "y")
+                    for low, high, name in named_stripes(self._data)]  # fmt: skip
 
         def _regions_without(self, index: int) -> list[Band]:
             """Every region the plot carries, less the index-th one across it - names and all."""
@@ -1102,6 +1297,13 @@ def _plot_class() -> Any:
             del named[index]
             across = [Band(low, high, "region", name) for low, high, name in named]
             return [*across, *self._stripe_bands()]
+
+        def _stripes_without(self, index: int) -> list[Band]:
+            """Every region the plot carries, less the index-th one up it - names and all."""
+            stripes = list(named_stripes(self._data))
+            del stripes[index]
+            return [*self._across_bands(),
+                    *(Band(low, high, "region", name, "y") for low, high, name in stripes)]
 
         def _announce(self, bands: list[Band],
                       focus: tuple[float, float] | None = None) -> None:  # fmt: skip
@@ -1145,6 +1347,20 @@ def _plot_class() -> Any:
             spans = list(regions_of(self._data))
             low, high = spans[self._edge_region]
             value = self._value(x)
+            return (min(value, high), max(value, high)) if self._edge_end == 0 else (
+                min(value, low), max(value, low))  # fmt: skip
+
+        def _stripe_edge_span(self, y: float) -> tuple[float, float]:
+            """One stripe with the edge being dragged moved to where the mouse is.
+
+            The same drag as an edge of a band across, measured on the other scale: ``y`` is the
+            pixel the hand is on, and the value it stands for is held inside the frame before it
+            becomes an end, so a stripe dragged past the top of the picture stops at it.
+            """
+            box = self._frame()
+            _xs, ys = scales_for(self._data, box)
+            low, high = list(y_regions(self._data))[self._edge_stripe]
+            value = ys.to_data(min(max(y, box.top), box.bottom))
             return (min(value, high), max(value, high)) if self._edge_end == 0 else (
                 min(value, low), max(value, low))  # fmt: skip
 
@@ -1195,29 +1411,62 @@ def _chosen_again(spans: tuple[tuple[float, float], ...],
 
 def _on_labels(plot: PlotData, box: Box, spot: tuple[float, float],
                width: float | None = None, rows: int | None = None) -> Hit | None:  # fmt: skip
-    """Which label or cross a point is on: the regions' labels first, then the shapes'."""
-    for label in region_labels(plot, box, width, rows):
+    """Which label or cross a point is on: the bands' labels, the stripes', then the shapes'."""
+    return (_label_hit(region_labels(plot, box, width, rows), spot, "close", "label")
+            or _label_hit(stripe_labels(plot, box), spot, "stripe-close", "stripe-label")
+            or _label_hit(plotshapes.shape_labels(plot, box), spot,
+                          "shape-close", "shape-label"))  # fmt: skip
+
+
+def _label_hit(labels: Sequence[Any], spot: tuple[float, float],
+               closing: str, naming: str) -> Hit | None:  # fmt: skip
+    """The first of one family of labels a point is on, as its cross or as its name.
+
+    A family is one kind of label on the picture - the bands' above the frame, the stripes'
+    inside it, the shapes' - and a label is two things to the mouse: the cross that removes what
+    it names, and the name that chooses it and opens its editor. The cross is asked first because
+    it stands at the label's end, and a click there is meant for it rather than for the name. What
+    a hit carries is the label's own number, the first thing a label of any family holds: which
+    region, stripe or shape it stands for.
+    """
+    for label in labels:
         if label.closing(*spot):
-            return Hit("close", label.region, 0)
+            return Hit(closing, label[0], 0)
         if label.contains(*spot):
-            return Hit("label", label.region, 0)
-    for named in plotshapes.shape_labels(plot, box):
-        if named.closing(*spot):
-            return Hit("shape-close", named.shape, 0)
-        if named.contains(*spot):
-            return Hit("shape-label", named.shape, 0)
+            return Hit(naming, label[0], 0)
     return None
 
 def _on_regions(plot: PlotData, box: Box, spot: tuple[float, float]) -> Hit:
-    """Which region across the plot a point is on: its edge - and which end - or its body."""
-    xs, _ys = scales_for(plot, box)
-    for index, (low, high) in enumerate(regions_of(plot)):
-        if any(abs(spot[0] - xs.to_pixel(value)) <= EDGE_PIXELS for value in (low, high)):
-            return Hit("edge", index, int(
-                abs(spot[0] - xs.to_pixel(high)) <= EDGE_PIXELS))  # fmt: skip
-        if xs.to_pixel(low) < spot[0] < xs.to_pixel(high):
-            return Hit("inside", index, 0)
-    return Hit("frame", 0, 0)
+    """Which region a point is on: its edge - and which end - or its body, across then up.
+
+    A band across the picture and a stripe up it are one region seen from two directions, so the
+    point is asked about both: on one of a region's two edges it takes hold of that edge, between
+    them it is on the region's body and choosing it, and across is asked first because a band
+    across covers a stripe wherever the two overlap.
+    """
+    xs, ys = scales_for(plot, box)
+    return (_region_on("x", regions_of(plot), xs, spot)
+            or _region_on("y", y_regions(plot), ys, spot)
+            or Hit("frame", 0, 0))  # fmt: skip
+
+
+def _region_on(axis: str, spans: Sequence[tuple[float, float]], scale: Any,
+               spot: tuple[float, float]) -> Hit | None:  # fmt: skip
+    """The region of one axis a point is on, or ``None`` where it is on none of them.
+
+    The axis says which of the point's two numbers is measured - across the frame or up it - and
+    the scale it is measured against says which way round a region's box runs on the paper, so
+    that a stripe's high end is the one above its low end and its body is still the part between.
+    """
+    at = 0 if axis == "x" else 1
+    for index, (low, high) in enumerate(spans):
+        near = (scale.to_pixel(low), scale.to_pixel(high))
+        if any(abs(spot[at] - one) <= EDGE_PIXELS for one in near):
+            return Hit("edge" if axis == "x" else "stripe-edge", index,
+                       int(abs(spot[at] - near[1]) <= EDGE_PIXELS))  # fmt: skip
+        if min(near) < spot[at] < max(near):
+            return Hit("inside" if axis == "x" else "stripe-inside", index, 0)
+    return None
 
 
 def _margin_at(pads: Pads, spot: tuple[float, float]) -> int | None:
