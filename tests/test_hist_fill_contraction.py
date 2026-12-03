@@ -74,3 +74,17 @@ def test_a_profiles_sums_of_squares_are_the_compiled_loops(monkeypatch, fuses):
     assert _moments(one) == _moments(many)
     assert one._value_squares().tolist() == many._value_squares().tolist()
     assert _moments(one)["fTsumwy2"] == _loop(0.0, W * Y, Y)
+
+
+@pytest.mark.parametrize("fuses", [True, False])
+def test_the_spread_is_the_mean_square_less_the_squared_mean_in_one_multiply_add(
+    monkeypatch, fuses
+):
+    """``GetStdDev``: ``stats[3]/stats[0] - x*x``, fused where ROOT's compiler fuses it."""
+    monkeypatch.setattr(contraction, "CONTRACTS", fuses)
+    filled = Histogram.book("h", (100, -4.0, 4.0))
+    filled.fill(X)
+    sums = _moments(filled)
+    mean = sums["fTsumwx"] / sums["fTsumw"]
+    expected = contraction.fmuladd(-mean, mean, sums["fTsumwx2"] / sums["fTsumw"])
+    assert filled.std() == np.sqrt(abs(expected))
