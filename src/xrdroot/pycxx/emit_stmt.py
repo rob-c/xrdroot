@@ -252,7 +252,7 @@ class StmtEmitter(CallEmitter):
         ``op=`` where no C conversion is to be made, else the value stored anew."""
         if expr.op == "+=" and self._walks(expr.target):
             return f"{lhs} = {lhs}[{self.value(expr.value)}:]"
-        if expr.op != "=" and self._in_place(expr):
+        if expr.op != "=" and self._in_place(expr) and not self._fused(expr):
             return f"{lhs} {expr.op} {self._operand(expr)}"
         return f"{lhs} = {self.assigned_value(expr)}"
 
@@ -329,6 +329,13 @@ class StmtEmitter(CallEmitter):
         if found is not None and found.is_class and not found.is_pointer:
             return "assigning through an object that is a value, not a place"
         return None
+
+    def _fused(self, expr: Assign) -> bool:
+        """Is ``x += a * b`` one fused multiply-add, which clang makes of it as of ``x + a * b``?"""
+        if expr.op not in ("+=", "-="):
+            return False
+        operation = Binary(expr.where, expr.op[:-1], expr.target, expr.value)
+        return self.contraction(operation) is not None
 
     def _in_place(self, expr: Assign) -> bool:
         """Can ``x op= v`` be written as Python's own ``op=`` - no C conversion to make?"""
