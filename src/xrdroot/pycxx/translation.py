@@ -1,68 +1,70 @@
 """One program, from C++ text to Python text: preprocess, parse, look over, emit.
 
-:func:`translation` is the pipeline, and a :class:`Translation` what comes
-out of it - the Python, the map from its lines back to the C++ ones, the
-name of the function that runs the program, and the local headers it read.
-The whole pipeline runs in one :class:`~.dialect.Dialect`: the one given, or
-the one active - plain C++ unless :func:`~.dialect.using` said otherwise.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from pathlib import Path
-from typing import Any
+from importlib import import_module as _import_module
 
-from .dialect import Dialect, active, using
-from .emit_module import Translator
-from .parse_decl import parse
-from .preprocessor import preprocess
-from .program import Program
+_engine = _import_module("pycxx.translation")
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    Dialect as Dialect,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    Path as Path,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    Program as Program,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    Translation as Translation,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    Translator as Translator,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    active as active,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    dataclass as dataclass,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    field as field,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    parse as parse,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    preprocess as preprocess,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    translation as translation,
+)
+from pycxx.translation import (  # noqa: E402 - after the engine is bound
+    using as using,
+)
 
-__all__ = ["Translation", "translation"]
+__all__ = [
+    "Dialect",
+    "Path",
+    "Program",
+    "Translation",
+    "Translator",
+    "active",
+    "dataclass",
+    "field",
+    "parse",
+    "preprocess",
+    "translation",
+    "using",
+]
 
+import sys as _sys  # noqa: E402 - after the engine is bound
 
-@dataclass
-class Translation:
-    """A translated program: its Python, and what is needed to run it and report against it."""
-
-    python: str
-    file: str
-    source_map: dict[int, tuple[str, int]] = field(default_factory=dict)
-    entry: str | None = None
-    included: list[str] = field(default_factory=list)
-    #: Whether the program is an unnamed block, ``{ ... }``, which takes no arguments.
-    unnamed: bool = False
-    #: The entry's return type as the dialect spells it, or None when it prints none.
-    returns: str | None = None
-    #: What the dialect's ``parsed`` hook made of the unit - plain JSON, kept beside the
-    #: translation so that a run from the cache tells the host what parsing would have.
-    notes: Any = None
-
-
-def translation(
-    source: str,
-    file: str = "<macro>",
-    directories: list[Path] | None = None,
-    dialect: Dialect | None = None,
-) -> Translation:
-    """``source`` - the text of the program ``file`` - translated into Python in ``dialect``,
-    or else in the dialect active now."""
-    with using(dialect or active()):
-        tokens, included = preprocess(source, file, directories)
-        unit = parse(tokens)
-        notes = active().parsed(unit)
-        program = Program(unit)
-        stem = Path(file).stem if file != "<macro>" else "macro"
-        translator = Translator(program, file, stem)
-        out = translator.translate()
-    return Translation(
-        out.text(),
-        file,
-        out.source_map(),
-        translator.entry,
-        [str(path) for path in included],
-        unit.unnamed is not None,
-        translator.entry_returns,
-        notes,
-    )
+_sys.modules[__name__] = _engine

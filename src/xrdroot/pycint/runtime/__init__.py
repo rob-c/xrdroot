@@ -15,10 +15,12 @@ from __future__ import annotations
 
 from typing import Any
 
+# The two stars both carry `delete`: the standard's returns None, the adapter's - ROOT's -
+# returns bool, and the adapter's star, coming second, wins the name, as ROOT means.
 from ...pycxx.runtime import *  # noqa: F403
 from ...pycxx.runtime import LIBRARY as _LIBRARY
 from . import diags as _diags  # noqa: F401  - ROOT's unit tests' GoogleTest, readied
-from .adapters import *  # noqa: F403
+from .adapters import *  # type: ignore[assignment]  # noqa: F403
 from .adapters import __all__ as _adapters
 from .root import ROOT, RootProxy
 from .spinning import atomic  # over the runtime's: a spin on one must share the GIL

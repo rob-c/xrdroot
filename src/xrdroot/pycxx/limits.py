@@ -1,50 +1,48 @@
 """``std::numeric_limits<T>``'s members, written as the constants they are.
 
-Every member of ``numeric_limits`` of an arithmetic type is known when the
-program is translated, so the translation writes the number - bit for bit
-the one C++ gives on LP64, from :mod:`xrdroot.cppstd.stdlib` - rather than
-a call: ``numeric_limits<float>::epsilon()`` is ``1.1920928955078125e-07``.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import math
-from typing import Any
-
-from xrdroot.cppstd.stdlib import FUNCTIONS, limit
-
-from .ctype import CType
-
-__all__ = ["FUNCTIONS", "limit_text", "limit_type", "is_limit"]
-
-#: The members of ``numeric_limits`` that are ``bool`` constants; the other constants are ``int``.
-FLAGS = frozenset(
-    """is_signed is_integer is_exact has_infinity has_quiet_NaN has_signaling_NaN is_iec559
-    is_modulo is_specialized is_bounded""".split()
+from pycxx import limits as _engine
+from pycxx.limits import (
+    FLAGS as FLAGS,
+)
+from pycxx.limits import (
+    FUNCTIONS as FUNCTIONS,
+)
+from pycxx.limits import (
+    CType as CType,
+)
+from pycxx.limits import (
+    is_limit as is_limit,
+)
+from pycxx.limits import (
+    limit as limit,
+)
+from pycxx.limits import (
+    limit_text as limit_text,
+)
+from pycxx.limits import (
+    limit_type as limit_type,
 )
 
+__all__ = [
+    "CType",
+    "FLAGS",
+    "FUNCTIONS",
+    "is_limit",
+    "limit",
+    "limit_text",
+    "limit_type",
+]
 
-def is_limit(parts: list[str], targs: list[Any] | None) -> bool:
-    """Is ``parts`` a member of ``std::numeric_limits<T>`` - ``numeric_limits<int>::max``?"""
-    return len(parts) >= 2 and parts[-2] == "numeric_limits" and bool(targs)
+import sys as _sys
 
-
-def limit_text(kind: Any, member: str) -> str | None:
-    """The Python constant ``numeric_limits<kind>::member`` is, or ``None`` when ``kind`` is no
-    arithmetic type this knows, or ``member`` no member of it."""
-    if not isinstance(kind, CType) or kind.pointer or kind.dims:
-        return None
-    value = limit(kind.name, member)
-    if value is None:
-        return None
-    if isinstance(value, float) and not math.isfinite(value):
-        return f"float({str(value)!r})"
-    return repr(value)
-
-
-def limit_type(kind: Any, member: str) -> CType | None:
-    """The C++ type of ``numeric_limits<kind>::member``: ``kind`` for a function, ``bool`` for
-    a flag, ``int`` for the other constants."""
-    if member in FUNCTIONS:
-        return kind.value() if isinstance(kind, CType) else None
-    return CType("bool" if member in FLAGS else "int")
+_sys.modules[__name__] = _engine

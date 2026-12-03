@@ -1,27 +1,32 @@
-"""Standard chrono literals keep the existing timedelta units and rounding."""
+"""Standard chrono literals keep the existing timedelta units and rounding.
+
+The implementation is the pycppstd project, which knows nothing of ROOT.
+
+Each name is read off the engine's module of the same name and assigned here, so a
+re-export is exact - the object a caller here had is the object the engine has, private
+helpers included - and a type checker sees a definition rather than an unchecked import.
+"""
 
 from __future__ import annotations
 
-import datetime
-from typing import Any
+from pycppstd import units as _engine
+from pycppstd.units import (
+    DURATIONS as DURATIONS,
+)
+from pycppstd.units import (
+    duration_literal as duration_literal,
+)
 
-__all__ = ["duration_literal", "DURATIONS"]
-
-#: ``std::chrono``'s suffixes, as the :class:`datetime.timedelta` keyword each counts in.
-DURATIONS = {
-    "ns": ("microseconds", 1e-3),
-    "us": ("microseconds", 1.0),
-    "ms": ("milliseconds", 1.0),
-    "s": ("seconds", 1.0),
-    "min": ("minutes", 1.0),
-    "h": ("hours", 1.0),
-}
+__all__ = [
+    "DURATIONS",
+    "duration_literal",
+]
 
 
-def duration_literal(suffix: str, value: Any) -> datetime.timedelta | None:
-    """Return a standard duration, leaving unknown literal suffixes to the caller."""
-    duration = DURATIONS.get(suffix)
-    if duration is not None:
-        unit, scale = duration
-        return datetime.timedelta(**{unit: value * scale})
-    return None
+# This module *is* the engine's, from the first import onwards: the host's callers reach the
+# same module object, so a table monkeypatched through either name is seen by both, and a
+# function's ``__globals__`` are one dict. The names above are the surface a type checker
+# reads; the alias is what a caller gets.
+import sys as _sys
+
+_sys.modules[__name__] = _engine

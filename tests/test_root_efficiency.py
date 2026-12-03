@@ -173,9 +173,12 @@ def test_a_beta_of_no_shape_is_refused():
 
 
 def test_a_continued_fraction_that_never_settles_says_so(monkeypatch):
-    import xrdroot.efficiency as efficiency
+    """The knob is the engine's now: ``pymaths.beta`` owns the Beta functions the
+    efficiency class and the distributions both re-export, so the setting is made on
+    the module whose globals the fraction reads - and is shared by both consumers."""
+    import pymaths.beta as beta
 
-    monkeypatch.setattr(efficiency, "_TERMS", 2)
+    monkeypatch.setattr(beta, "_TERMS", 2)
     with pytest.raises(ArithmeticError, match="did not converge"):
         regularized_beta(0.3, 200.0, 300.0)
 

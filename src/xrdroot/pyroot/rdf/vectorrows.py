@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import inspect
+import sys
 import types
 from collections.abc import Sequence
 from itertools import pairwise
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -14,10 +14,10 @@ from ...tree import Jagged
 from .. import stl
 from . import rvec
 
-#: Native implementation functions live within this installed package.
-#: The repository's own packages - xrdroot's and its extracted engines' - whose code this
-#: trusts not to enter a user callback: a monkeypatch from anywhere else fails the guard.
-_PACKAGE = str(Path(__file__).parents[3]) + '/'
+#: The guard a native implementation function passes: the file it was defined in is
+#: the file of the module it names - xrdroot's own or an extracted engine's, wherever
+#: that package is installed. A monkeypatch, even one wrapped to carry the original's
+#: names, keeps its own file and fails; a test's file is its own, and fails too.
 #: The normal sequence iterator calls Jagged's checked integer indexing.
 _ITERATOR = inspect.getattr_static(Sequence, '__iter__')
 #: Generated numeric vectors contain metadata and inherit their behavior.
@@ -29,9 +29,10 @@ _VECTOR_COPY_FIELDS = _VECTOR_FIELDS | {'__slotnames__'}
 def _function(value: Any, module: str, name: str) -> bool:
     if type(value) is not types.FunctionType:
         return False
+    loaded = sys.modules.get(module)
     return (type(value.__module__) is str and type(value.__qualname__) is str
             and (value.__module__, value.__qualname__) == (module, name)
-            and value.__code__.co_filename.startswith(_PACKAGE))
+            and loaded is not None and value.__code__.co_filename == loaded.__file__)
 
 
 def _method(kind: type[Any], name: str, module: str, owner: str) -> bool:
@@ -53,7 +54,7 @@ def _slot(kind: type[Any], name: str) -> bool:
 def _jagged(column: Any) -> bool:
     if type(column) is not Jagged or not _access(Jagged):
         return False
-    methods = all(_method(Jagged, name, 'pyntuple.jagged', 'Jagged')
+    methods = all(_method(Jagged, name, 'pyrntuple.jagged', 'Jagged')
                   for name in ('__getitem__', '__len__'))
     return (methods and _slot(Jagged, 'content') and _slot(Jagged, 'offsets')
             and inspect.getattr_static(Jagged, '__iter__') is _ITERATOR)
@@ -79,9 +80,9 @@ def _keys(cache: Any) -> bool:
 
 
 def _namespace() -> bool:
-    functions = ((vars(stl).get('cpp_name'), 'xrdroot.cppstd.containers', 'cpp_name'),
-                 (vars(stl).get('element_type'), 'xrdroot.cppstd.containers', 'element_type'),
-                 (vars(stl).get('_numeric_dtype'), 'xrdroot.cppstd.containers', '_numeric_dtype'))
+    functions = ((vars(stl).get('cpp_name'), 'pycppstd.containers', 'cpp_name'),
+                 (vars(stl).get('element_type'), 'pycppstd.containers', 'element_type'),
+                 (vars(stl).get('_numeric_dtype'), 'pycppstd.containers', '_numeric_dtype'))
     return (all(_function(value, module, name) for value, module, name in functions)
             and _mapping(vars(stl).get('CPP_NAMES'), str)
             and _mapping(vars(stl).get('_DTYPE_NAMES'), int))
@@ -121,7 +122,7 @@ def _template_state(state: dict[str, Any]) -> bool:
 
 
 def _template_methods(state: dict[str, Any]) -> bool:
-    methods = all(_method(stl._Template, name, 'xrdroot.cppstd.containers', '_Template')
+    methods = all(_method(stl._Template, name, 'pycppstd.containers', '_Template')
                   for name in ('__getitem__', '_general'))
     return (methods and _template_base()
             and _function(state.get('_build'), 'xrdroot.pyroot.rdf.rvec', '_rvec_class'))
@@ -152,7 +153,7 @@ def _vector(kind: Any) -> bool:
     bases = (rvec._RVec, np.lib.mixins.NDArrayOperatorsMixin, stl._Vector, stl._Container, object)
     if kind.__mro__[1:] != bases or not _vector_fields(kind):
         return False
-    methods = all(_method(kind, name, 'xrdroot.cppstd.containers', '_Vector')
+    methods = all(_method(kind, name, 'pycppstd.containers', '_Vector')
                   for name in ('__init__', '_construct', 'assign'))
     return (methods and _access(kind) and _slot(stl._Vector, '_data')
             and _slot(stl._Vector, '_size')

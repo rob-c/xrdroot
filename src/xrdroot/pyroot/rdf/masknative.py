@@ -34,15 +34,15 @@ def _conversion() -> bool:
     conversion the fast path must not go round.
     """
     held = inspect.getattr_static(rvec._RVec, '__array_interface__', None)
-    return type(held) is property and _function(held.fget, 'xrdroot.cppstd.containers',
+    return type(held) is property and _function(held.fget, 'pycppstd.containers',
                                                 '_Vector.__array_interface__')
 
 
 def accepts(columns: tuple[Any, ...], maker: Any) -> bool:
     methods = ((rvec._RVec, '__getitem__', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
-               (rvec._RVec, 'data', 'xrdroot.cppstd.containers', '_Vector'),
-               (rvec._RVec, '__len__', 'xrdroot.cppstd.containers', '_Vector'),
-               (Jagged, '__init__', 'pyntuple.jagged', 'Jagged'))
+               (rvec._RVec, 'data', 'pycppstd.containers', '_Vector'),
+               (rvec._RVec, '__len__', 'pycppstd.containers', '_Vector'),
+               (Jagged, '__init__', 'pyrntuple.jagged', 'Jagged'))
     return (vars(stl).get('np') is np and vars(rvec).get('np') is np and _mask_kernel()
             and inspect.getattr_static(Jagged, '__new__') is object.__new__ and _conversion()
             and all(_method(*method) for method in methods)
@@ -94,7 +94,7 @@ def callee(original: Any, name: str, rooted: bool) -> Any:
 def _root_ready(root: Any) -> bool:
     """Is ``root`` the translator's host with its own lookup - none of it replaced - so that
     what it would find can be read from its state?"""
-    from ...pycxx.runtime.namespace import HostNamespace
+    from pycxx.runtime.namespace import HostNamespace
     kind = type(root)
     if not isinstance(root, HostNamespace) or not _dictionary(HostNamespace):
         return False
@@ -103,7 +103,7 @@ def _root_ready(root: Any) -> bool:
     methods = ('__getattr__', 'namespace', '_used')
     return (access and type(descriptor) is types.GetSetDescriptorType
             and descriptor.__objclass__ is HostNamespace
-            and all(_method(kind, name, 'xrdroot.pycxx.runtime.namespace', 'HostNamespace')
+            and all(_method(kind, name, 'pycxx.runtime.namespace', 'HostNamespace')
                     for name in methods)
             and inspect.getattr_static(kind, '_bound', None) is None
             and inspect.getattr_static(kind, '_resolved', None) is None)

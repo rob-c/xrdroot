@@ -1,101 +1,49 @@
 """``TGeoCompositeShape``'s Boolean expressions: ``"(A:t1+B:t2)-C"`` read into a tree.
 
-A composite shape names other shapes, each optionally placed by a named
-matrix after a colon, joined by ``+`` (union), ``-`` (subtraction) and
-``*`` (intersection), with parentheses. Intersection binds tighter than the
-other two, which read left to right. Painted in a pad, a composite is its
-components each painted where its matrix puts it, as
-``TGeoBoolNode::Paint`` does; its box is the union of theirs, the left's
-for a subtraction, and their overlap for an intersection.
+The implementation is the pygeom project - the geometry arithmetic of solids, placements, meshes,
+scenes and views over NumPy, which knows nothing of ROOT; this module re-exports it name by name
+and then aliases itself to it, so a caller here and a caller there share one module object and one
+set of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import re
-from typing import Any
+from pygeom import composite as _engine
+from pygeom.composite import (
+    _NAME as _NAME,
+)
+from pygeom.composite import (
+    _TOKEN as _TOKEN,
+)
+from pygeom.composite import (
+    Leaf as Leaf,
+)
+from pygeom.composite import (
+    Node as Node,
+)
+from pygeom.composite import (
+    _Reader as _Reader,
+)
+from pygeom.composite import (
+    _tokens as _tokens,
+)
+from pygeom.composite import (
+    leaves as leaves,
+)
+from pygeom.composite import (
+    parse as parse,
+)
 
-__all__ = ["parse", "leaves", "Leaf", "Node"]
+__all__ = [
+    "Leaf",
+    "Node",
+    "leaves",
+    "parse",
+]
 
-#: A shape's name, or a matrix's, as ``TGeoCompositeShape`` reads one.
-_NAME = r"[A-Za-z_][\w.]*"
-_TOKEN = re.compile(rf"\s*(?:(?P<leaf>{_NAME}(?::{_NAME})?)|(?P<op>[-+*()]))")
+import sys as _sys
 
-
-class Leaf(tuple):  # type: ignore[type-arg]
-    """A component: the shape's name and its matrix's (empty for none)."""
-
-    __slots__ = ()
-
-    def __new__(cls, shape: str, matrix: str = "") -> Leaf:
-        return super().__new__(cls, (shape, matrix))
-
-
-#: An operation: its operator, and the trees on each side of it.
-Node = tuple[str, Any, Any]
-Tree = Leaf | Node
-
-
-def _tokens(expression: str) -> list[str]:
-    found, at, text = [], 0, expression.strip()
-    while at < len(text):
-        match = _TOKEN.match(text, at)
-        if match is None:
-            raise ValueError(f"the composite shape expression {expression!r} cannot be read "
-                             f"at {text[at:]!r}")  # fmt: skip
-        found.append(match.group("leaf") or match.group("op"))
-        at = match.end()
-    return found
-
-
-class _Reader:
-    def __init__(self, expression: str) -> None:
-        self.tokens = _tokens(expression)
-        self.expression = expression
-
-    def _next(self) -> str:
-        if not self.tokens:
-            raise ValueError(f"the composite shape expression {self.expression!r} ends too soon")
-        return self.tokens.pop(0)
-
-    def term(self) -> Tree:
-        token = self._next()
-        if token == "(":
-            inside = self.sum()
-            if self._next() != ")":
-                raise ValueError(f"the composite shape expression {self.expression!r} "
-                                 f"has an unclosed parenthesis")  # fmt: skip
-            return inside
-        if token in "+-*)":
-            raise ValueError(f"the composite shape expression {self.expression!r} has "
-                             f"{token!r} where a shape should be")  # fmt: skip
-        return Leaf(*token.split(":", 1))
-
-    def product(self) -> Tree:
-        tree = self.term()
-        while self.tokens and self.tokens[0] == "*":
-            self.tokens.pop(0)
-            tree = ("*", tree, self.term())
-        return tree
-
-    def sum(self) -> Tree:
-        tree = self.product()
-        while self.tokens and self.tokens[0] in "+-":
-            tree = (self.tokens.pop(0), tree, self.product())
-        return tree
-
-
-def parse(expression: str) -> Tree:
-    """The expression as a tree of :class:`Leaf` components and ``(op, left, right)``."""
-    reader = _Reader(expression)
-    tree = reader.sum()
-    if reader.tokens:
-        raise ValueError(f"the composite shape expression {expression!r} has "
-                         f"{reader.tokens[0]!r} left over")  # fmt: skip
-    return tree
-
-
-def leaves(tree: Tree) -> list[Leaf]:
-    """Every component, left to right: what painting the composite paints."""
-    if isinstance(tree, Leaf):
-        return [tree]
-    return leaves(tree[1]) + leaves(tree[2])
+_sys.modules[__name__] = _engine

@@ -214,25 +214,28 @@ def test_scalar_beta_import_order_keeps_shared_functions_and_mutable_terms(modul
         efficiency = importlib.import_module("xrdroot.efficiency")
         function = importlib.import_module("xrdroot.function")
         distributions = importlib.import_module("xrdroot.function.distributions")
+        engine = importlib.import_module("pymaths.beta")
         assert function.Function.__module__ == "xrdroot.function.function"
         assert distributions.regularized_beta is efficiency.regularized_beta
         assert distributions.beta_quantile is efficiency.beta_quantile
-        assert efficiency.regularized_beta.__globals__ is vars(efficiency)
-        assert efficiency.beta_quantile.__globals__ is vars(efficiency)
+        # The Beta functions moved to the pymaths project; the module whose globals
+        # they read - and whose terms a caller may set - is the engine's.
+        assert efficiency.regularized_beta.__globals__ is vars(engine)
+        assert efficiency.beta_quantile.__globals__ is vars(engine)
         # Symmetry is stable; log/exp rounding can differ across platform libm versions.
         assert abs(distributions.regularized_beta(0.5, 2.0, 2.0) - 0.5) < 1e-14
-        original = efficiency._TERMS
+        original = engine._TERMS
         try:
-            efficiency._TERMS = 2
+            engine._TERMS = 2
             try:
                 distributions.regularized_beta(0.3, 200.0, 300.0)
             except ArithmeticError as error:
                 assert "did not converge" in str(error)
             else:
-                raise AssertionError("The shared efficiency._TERMS setting was ignored.")
+                raise AssertionError("The shared pymaths.beta _TERMS setting was ignored.")
         finally:
-            efficiency._TERMS = original
-        assert efficiency._TERMS == original
+            engine._TERMS = original
+        assert engine._TERMS == original
         """.replace("FIRST_MODULE", repr(module)),
         tmp_path,
     )

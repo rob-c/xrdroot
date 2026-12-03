@@ -1,68 +1,59 @@
 """What ``typeid`` needs of a type: its full C++ spelling, and whether it is polymorphic.
 
-``typeid(e)`` names the dynamic type of ``e`` only when ``e`` is an object
-of a polymorphic class - one with a virtual function - and does not even
-evaluate ``e`` otherwise: ``typeid(*p)`` of a null ``A*`` is ``A`` when
-``A`` has no virtual function. So the translator decides which, from the
-program's classes; a library's classes, which it does not see, are taken
-to be polymorphic. The type is spelled with the namespaces the macro declared it
-in, which the mangled name the runtime makes of it includes.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from pycxx import typeids as _engine
+from pycxx.typeids import (
+    ClassDecl as ClassDecl,
+)
+from pycxx.typeids import (
+    ClassInfo as ClassInfo,
+)
+from pycxx.typeids import (
+    CType as CType,
+)
+from pycxx.typeids import (
+    EnumDecl as EnumDecl,
+)
+from pycxx.typeids import (
+    Namespace as Namespace,
+)
+from pycxx.typeids import (
+    Stmt as Stmt,
+)
+from pycxx.typeids import (
+    _argument as _argument,
+)
+from pycxx.typeids import (
+    polymorphic as polymorphic,
+)
+from pycxx.typeids import (
+    qualified_names as qualified_names,
+)
+from pycxx.typeids import (
+    spelled as spelled,
+)
 
-from .ctype import CType
-from .nodes import ClassDecl, EnumDecl, Namespace, Stmt
-from .program import ClassInfo
+__all__ = [
+    "CType",
+    "ClassDecl",
+    "ClassInfo",
+    "EnumDecl",
+    "Namespace",
+    "Stmt",
+    "polymorphic",
+    "qualified_names",
+    "spelled",
+]
 
-__all__ = ["qualified_names", "spelled", "polymorphic"]
+import sys as _sys
 
-
-def qualified_names(decls: list[Stmt], prefix: str = "") -> dict[str, str]:
-    """Each of the macro's classes and enumerations, by its name, as its namespaces and outer
-    classes qualify it - which is the name a ``typeid`` of one spells, and the name the
-    interpreter keeps it under."""
-    found: dict[str, str] = {}
-    for decl in decls:
-        if isinstance(decl, Namespace):
-            inner = f"{prefix}{decl.name}::" if decl.name else prefix
-            found.update(qualified_names(decl.body, inner))
-        elif isinstance(decl, EnumDecl) and decl.name:
-            found[decl.name] = prefix + decl.name
-        elif isinstance(decl, ClassDecl):
-            found[decl.name] = prefix + decl.name
-            found.update(qualified_names(decl.members, f"{prefix}{decl.name}::"))
-    return found
-
-
-def spelled(ctype: CType, qualified: dict[str, str]) -> str | None:
-    """``ctype`` as C++ spells it in full - ``const ns::A*``, ``int[3]`` - or ``None`` if one
-    of its array sizes is not a number the translator knows."""
-    if not all(isinstance(dim, int) for dim in ctype.dims):
-        return None
-    name = ctype.enum or ctype.name
-    text = qualified.get(name, name)
-    if ctype.args:
-        text += "<" + ", ".join(_argument(arg, qualified) for arg in ctype.args) + ">"
-    const = "const " if ctype.const else ""
-    return const + text + "*" * ctype.pointer + "".join(f"[{dim}]" for dim in ctype.dims)
-
-
-def _argument(arg: Any, qualified: dict[str, str]) -> str:
-    """A template argument: a type spelled, or a value as written."""
-    if isinstance(arg, CType):
-        return spelled(arg, qualified) or arg.name
-    return str(getattr(arg, "value", arg))
-
-
-def polymorphic(name: str, classes: dict[str, ClassInfo]) -> bool:
-    """Has the class ``name`` a virtual function - its own, or a base's? A library's class, which
-    the translator does not see, is taken to have one."""
-    info = classes.get(name.split("::")[-1])
-    if info is None:
-        return True
-    if any(func.virtual for funcs in info.methods.values() for func in funcs):
-        return True
-    return any(polymorphic(base.ctype.name, classes) for base in info.decl.bases)
+_sys.modules[__name__] = _engine
