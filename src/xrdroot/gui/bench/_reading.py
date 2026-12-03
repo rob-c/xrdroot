@@ -8,12 +8,13 @@ the first slice - the thumbnails and the sparklines are drawn from it and never 
 a shape that is right at two hundred thousand entries does not need ten million to be worth
 looking at.
 
-The same reading is what the ordinary gestures run to the end: ``show``, ``plot_axes`` and the
-plot button drive :meth:`Reading.run`, so nothing that existed before this module behaves any
-differently - a blocking call is a reading nobody watches. What the chunking buys is the hook the
-window's worker thread drives: a face reads a chunk, paints, and asks the reader whether it may
-carry on; a gesture that made the read pointless calls :meth:`Reading.cancel`, and what had been
-read is still kept and still resumable, because cancelling a reading is not undoing one.
+A read is also where a column's memory is decided, and the decision is made once: the tree says
+how many entries it has before the first chunk arrives, so the buffer the whole column goes into
+is allocated then - one array of the width the file stored, one offset table above it for a
+collection - and every chunk after it is written into the place it belongs. What a chunk costs is
+a chunk, and what the column costs is the column; concatenating the whole of it again per chunk
+is a copy of the tree for every two hundred thousand entries, which on a file of seventy-two
+million is three hundred full copies and every one of them a gigabyte the reader never asked for.
 
 What is safe from another thread, and what is not: a :class:`Reading` belongs to the thread that
 drives it, and so does everything it writes into - the workbench's held values and masks, its
@@ -27,11 +28,15 @@ whole workbench to one thread at a time. That is the rule the window's worker wi
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
 from ...errors import UnsupportedFeatureError
+from ...jagged import Jagged
 from ._format import count
-from ._kept import SLICE, Held
+from ._kept import SLICE, Column, Held
 
 __all__ = ["Reading"]
 
@@ -57,6 +62,8 @@ class Reading:
         self._rows = self._resume()
         self._done = not self.expressions or self._rows >= self._total
         self._cancelled = False
+        #: One buffer per expression, allocated from the first chunk and filled by the rest.
+        self._stores: dict[str, _Store] = {}
 
     def _resume(self) -> int:
         """Where to start: the first entry no kept column of this reading has reached."""
@@ -145,19 +152,52 @@ class Reading:
         return not self._done
 
     def _advance(self, stop: int) -> None:
-        """Read the entries up to ``stop`` and keep them.
+        """Read the entries up to ``stop`` into the buffers the column was given, and keep them.
 
-        A reading whose values the budget will not hold stops where it is: reading a tree that
-        nothing will remember is the pass the kept path exists to avoid, so the gesture that
-        wanted the picture reads it the engine's way instead.
+        A reading whose values the budget will not hold stops before it has read a chunk it would
+        have to throw away: reading a tree that nothing will remember is the pass the kept path
+        exists to avoid, so the gesture that wanted the picture reads it the engine's way instead -
+        a batch at a time, which is bounded by the batch and not by the tree.
         """
         read = self._viewer.chunk(self.expressions, self._rows, stop)
+        if not self._stores and not self._buffered(read, stop - self._rows):
+            self._cancelled = True
+            return
         for text, found in read.items():
-            self._held.remember(self._viewer, text, found, stop)
+            store = self._stores[text]
+            store.add(found)
+            self._held.keep(self._viewer, text, store.column())
         self._rows = stop
         self._done = self._rows >= self._total
         if not self._kept():
             self._cancelled = True
+
+    def _buffered(self, read: dict[str, Any], rows: int) -> bool:
+        """Give every expression a buffer for the whole read, or answer that the budget cannot.
+
+        The tree's entry count is known before the first chunk, so what the columns will cost is
+        known from the first chunk's own width: a column that is not going to fit is not half-read
+        and then let go, it is never started.
+        """
+        stores = {text: self._carried(text, found, rows) for text, found in read.items()}
+        if sum(one.nbytes for one in stores.values()) > self._held.budget:
+            return False
+        self._stores = stores
+        return True
+
+    def _carried(self, text: str, found: Any, rows: int) -> _Store:
+        """The buffer for one expression, with what a cancelled reading already read in it.
+
+        A reading begun again starts where the values kept stop, so the buffer it is given holds
+        them from the first entry: what was read is copied into its place once, and not read again.
+        An expression held *further* than that is carried only up to where this reading starts, so
+        that what the next chunk writes is the entries it is a chunk of.
+        """
+        store = _Store.of(found, rows, self._total)
+        held = self._held.column(self._viewer, text)
+        if held is not None and self._rows and not store.rows:
+            store.carry(held, min(held.rows, self._rows))
+        return store
 
     def _kept(self) -> bool:
         """Whether any of what this reading read is held, and so whether reading on is worth it."""
@@ -172,3 +212,88 @@ class Reading:
         while self.step():
             continue
         return self.entries_read
+
+
+@dataclass
+class _Store:
+    """One expression's values over the whole tree, in one buffer filled a chunk at a time.
+
+    ``content`` is allocated for every entry the tree holds - or, for a collection whose number of
+    values is not known until it is read, for what the first chunk says the whole of it will be -
+    and ``offsets`` for one more than the entries there are, because the entries do not change
+    however many values they hold. Filling a chunk into its place is a write; rebuilding the
+    column per chunk is a copy of the tree.
+    """
+
+    content: np.ndarray[Any, Any]
+    offsets: np.ndarray[Any, Any] | None
+    elements: int = 0
+    rows: int = 0
+
+    @classmethod
+    def of(cls, values: Any, rows: int, total: int) -> _Store:
+        """The buffer ``values`` - the first chunk of the read - says the whole column wants."""
+        if isinstance(values, Jagged):
+            content = np.asarray(values.content)
+            share = content.size / rows if rows else 0.0
+            #: A collection's values per entry are not known before the first chunk is read, so the
+            #: room made for them is what that chunk found, with a little over for a tree whose
+            #: entries are not all alike. A short guess grows by half, once, rather than per chunk.
+            room = max(int(share * total * 1.05) + 1, content.size)
+            return cls(np.empty(room, dtype=content.dtype),
+                       np.zeros(int(total) + 1, dtype=np.int64))  # fmt: skip
+        content = np.asarray(values)
+        return cls(np.empty((int(total), *content.shape[1:]), dtype=content.dtype), None)
+
+    def add(self, values: Any) -> None:
+        """Write one chunk into its place, which is where the last chunk stopped."""
+        if self.offsets is not None:
+            self._rows_in(values)
+        else:
+            chunk = np.asarray(values)
+            self.content[self.rows : self.rows + len(chunk)] = chunk
+            self.rows += len(chunk)
+            self.elements = self.rows
+
+    def carry(self, held: Column, rows: int) -> None:
+        """Write the first ``rows`` entries of a column already read into this buffer."""
+        if held.offsets is None:
+            self.content[:rows] = held.content[:rows]
+            self.rows = self.elements = rows
+            return
+        assert self.offsets is not None
+        assert held.offsets is not None
+        elements = int(held.offsets[rows])
+        self._room(elements)
+        self.content[:elements] = held.content[:elements]
+        self.offsets[: rows + 1] = held.offsets[: rows + 1]
+        self.elements, self.rows = elements, rows
+
+    def _rows_in(self, values: Any) -> None:
+        """A chunk of a collection: its values, and the offsets saying where each entry's run is."""
+        content = np.asarray(values.content)
+        offsets = np.asarray(values.offsets, dtype=np.int64)
+        self._room(self.elements + content.size)
+        assert self.offsets is not None
+        self.content[self.elements : self.elements + content.size] = content
+        self.offsets[self.rows : self.rows + offsets.size] = offsets - offsets[0] + self.elements
+        self.elements += content.size
+        self.rows += offsets.size - 1
+
+    def _room(self, need: int) -> None:
+        """Make room for ``need`` values, keeping what is there: a short guess grows by half."""
+        if need <= self.content.size:
+            return
+        bigger = np.empty(max(need, int(self.content.size * 1.5) + 1), dtype=self.content.dtype)
+        bigger[: self.elements] = self.content[: self.elements]
+        self.content = bigger
+
+    def column(self) -> Column:
+        """What has been filled so far, as a window onto the one buffer."""
+        offsets = None if self.offsets is None else self.offsets[: self.rows + 1]
+        return Column(self.content[: self.elements], offsets, self.rows)
+
+    @property
+    def nbytes(self) -> int:
+        """What this store costs: the buffers it was given, which is what the budget pays for."""
+        return int(self.content.nbytes) + (0 if self.offsets is None else int(self.offsets.nbytes))

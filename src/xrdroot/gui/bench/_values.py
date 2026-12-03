@@ -56,10 +56,15 @@ SPARKLINE_ENTRIES = 20_000
 
 #: The names the statistics box gives each axis, in the order the axes are shown.
 AXIS_NAMES = ("x", "y", "z")
-
 #: What an axis with nothing in it says where its mean would be: the same mark a table's empty
 #: cell carries, because a mean of no entries is not a number.
 NOTHING = cell(None)
+
+#: How many values one sum of the statistics box takes at a time. A moment is a sum over the whole
+#: column, and the box is asked for on every paint: taking it a million values at a time is eight
+#: megabytes of doubles whatever the tree's length, and one wide array fewer than asking ``np.std``
+#: for it, which would widen the column first.
+MOMENT = 1 << 20
 
 
 def read(
@@ -142,13 +147,42 @@ def _axis(label: str, at: int) -> str:
 
 
 def _mean(values: np.ndarray[Any, Any]) -> str:
-    """One axis's mean, or the mark an empty axis carries."""
-    return NOTHING if values.size == 0 else number(float(np.mean(values)))
+    """One axis's mean, or the mark an empty axis carries.
+
+    Summed in doubles whatever the column is kept as: a ``float32`` branch is stored four bytes an
+    entry and ROOT fills its histogram in doubles, so the two agree only if the sum is taken in
+    the width the sum is reported in. ``np.mean`` with a wider dtype accumulates without copying
+    the column, which is why the sum and not the column is what is widened.
+    """
+    return NOTHING if values.size == 0 else number(_doubled_mean(values))
 
 
 def _deviation(values: np.ndarray[Any, Any]) -> str:
-    """One axis's deviation, or the mark an empty axis carries."""
-    return NOTHING if values.size == 0 else number(float(np.std(values)))
+    """One axis's deviation, or the mark an empty axis carries: ROOT's population deviation.
+
+    Summed in doubles a slice at a time. ``np.std(column, dtype=float64)`` would be the same
+    number and one array the size of the tree: it takes every value's distance from the mean in
+    doubles before squaring it, which for seventy-two million ``float32`` entries is eight bytes
+    each of a column the file wrote four. A million values at a time is eight megabytes, and the
+    deviation is the sum of what each slice holds.
+    """
+    if values.size == 0:
+        return NOTHING
+    mean = _doubled_mean(values)
+    total = sum(_squares_of(values, mean, low) for low in range(0, values.size, MOMENT))
+    return number(float(np.sqrt(total / values.size)))
+
+
+def _doubled_mean(values: np.ndarray[Any, Any]) -> float:
+    """The mean of a column, summed in doubles however narrow the values were stored."""
+    return float(np.mean(values, dtype=np.float64))
+
+
+def _squares_of(values: np.ndarray[Any, Any], mean: float, low: int) -> float:
+    """The squared distances from ``mean`` of the values from ``low`` up to the next slice."""
+    part = np.array(values[low : low + MOMENT], dtype=np.float64)
+    part -= mean
+    return float(np.sum(part * part))
 
 
 def sparkline_counts(values: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:

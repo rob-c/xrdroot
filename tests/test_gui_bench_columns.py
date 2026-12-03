@@ -9,6 +9,7 @@ went - a second read nobody meant to make, or a stale answer kept after the cut 
 
 from __future__ import annotations
 
+import tracemalloc
 from typing import Any
 
 import numpy as np
@@ -108,6 +109,64 @@ def test_a_range_counts_the_entries_it_passes_and_no_others() -> None:
     assert in_ranges(np.array([]), [(0.0, 1.0)]) == 0
     # An entry that is not a number is in no range, and has no place in the order to be found.
     assert in_ranges(Kept(("m",), {"m": np.array([np.nan, 1.0])}).sorted("m"), [(0.0, 2.0)]) == 1
+
+
+def counts_of(values: np.ndarray[Any, Any], ranges: list[tuple[float, float]]) -> int:
+    """What a cut of the ranges keeps, counted the slow and certain way: entry by entry.
+
+    The comparison is made in doubles, which is the width a formula over these values is evaluated
+    in - a ``float32`` column compared with a ``float32`` end would move an entry that the cut
+    itself keeps, which is the difference this test is here to see.
+    """
+    wide = values.astype(np.float64)
+    passing = np.zeros(wide.shape, dtype=bool)
+    for low, high in ranges:
+        passing |= (wide >= low) & (wide < high)
+    return int(np.count_nonzero(passing))
+
+
+def test_a_range_of_a_float32_column_is_the_range_a_double_comparison_makes() -> None:
+    """A column kept at the width the file wrote it costs no widening, and counts the same.
+
+    The ends of a range are doubles and the values are ``float32``, so an end falls between two
+    values the column can hold more often than not: rounding it the wrong way moves an entry in or
+    out of the count. Every range here is checked against the entry-by-entry comparison a cut of
+    the same two ends makes, at ends that are and are not values of the column.
+    """
+    values = np.array([0.1, 0.2, 0.3, 1.0, 1.5, 2.0], dtype=np.float32)
+    ordered = np.sort(values)
+    between = (float(values[1]) + float(values[2])) / 2  # an end no float32 holds
+    for ranges in ([(0.0, 1.0)], [(between, 1.6)], [(0.1, 0.2)], [(0.2, 0.3)], [(1.5, 2.1)],
+                   [(float(values[2]), float(values[2]) + 1e-9)]):  # fmt: skip
+        assert in_ranges(ordered, ranges) == counts_of(values, ranges), ranges
+
+
+def test_a_range_of_an_integer_column_or_a_column_of_bools_is_counted_as_a_cut_counts() -> None:
+    """A column of whole numbers is searched for the first whole number that reaches the end."""
+    whole = np.array([1, 2, 3, 4, 5], dtype=np.int32)
+    assert in_ranges(whole, [(2.5, 4.5)]) == counts_of(whole, [(2.5, 4.5)])
+    assert in_ranges(whole, [(0.5, 1.5)]) == 1 and in_ranges(whole, [(1, 3)]) == 2
+    flags = np.array([False, False, True, True])
+    assert in_ranges(flags, [(0.5, 2.0)]) == 2 and in_ranges(flags, [(0.0, 0.5)]) == 2
+
+
+def test_a_range_count_of_a_narrow_column_allocates_nothing_of_its_size() -> None:
+    """Two searches over four million ``float32`` values allocate a few kilobytes between them.
+
+    Searching a ``float32`` column for a double widens the whole column to doubles first, which on
+    the seventy million entry trees this window is for is two arrays of half a gigabyte for a count
+    that is one number - and a region's count is asked on every movement of a drag.
+    """
+    ordered = np.sort(np.linspace(0.0, 100.0, 4_000_000).astype(np.float32))
+    ranges = [(10.0, 20.0), (30.5, 40.25)]
+    expected = counts_of(ordered, ranges)  # the slow way, and before anything is traced
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    before = tracemalloc.get_traced_memory()[0]
+    assert in_ranges(ordered, ranges) == expected
+    peak = tracemalloc.get_traced_memory()[1] - before
+    tracemalloc.stop()
+    assert peak < 64_000, f"a range count of a float32 column allocated {peak / 1e6:.2f} MB"
 
 
 # -- the cells a polygon is asked about -------------------------------------------------------

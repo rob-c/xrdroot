@@ -276,6 +276,11 @@ def inline_basket_bytes(
     return head + struct.pack(">ii", 0, 0) + tail + body + bytes(BASKET_KEYLEN) + payload
 
 
+def without_displacements(places: tuple[int, ...]) -> list[int]:
+    """The offsets a basket keeps when their top byte is a displacement rather than a place."""
+    return [at & 0xFFFFFF for at in places]
+
+
 def source_over(data: bytes, name: str = "crafted") -> Source:
     return Source(io.BytesIO(data), name, owned=True)
 
@@ -1520,24 +1525,32 @@ def test_a_basket_written_into_its_branch_holds_its_entries_where_it_stands():
     """
     places = (BASKET_KEYLEN, BASKET_KEYLEN + 2)
     plain = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=11, offsets=places)))
-    assert (plain.data, plain.offsets) == (b"0123", list(places))
+    assert plain.data == b"0123"
+    # the places, in the order the file wrote them, and as wide as it wrote them
+    assert (plain.offsets.tolist(), plain.offsets.dtype.name) == (list(places), "int32")
     assert (plain.start_of(1, 0), plain.end_of(1)) == (2, 4)
 
-    high = tuple(0x7F000000 | at for at in places)  # a top byte that is a displacement
+    dropped = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=91, nevsize=-2)))
+    assert (dropped.offsets.tolist(), dropped.nevsize, dropped.start_of(1, 0)) == ([], 2, 2)
+    empty = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=11, nevbuf=0)))
+    assert (empty.offsets.tolist(), empty.data) == ([], b"0123")
+    oldest = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=1, offsets=places, version=1)))
+    assert oldest.data == b"0123"
+
+
+def test_a_basket_whose_offsets_carry_a_displacement_keeps_them_as_the_file_wrote_them():
+    """A flag from 20 to 40 writes each place with its top byte a displacement, not a place.
+
+    The place is then the low three bytes, and a flag past 40 keeps the table as it stands
+    because the displacements that follow are a tree of objects rather than these entries.
+    """
+    high = tuple(0x7F000000 | at for at in (BASKET_KEYLEN, BASKET_KEYLEN + 2))
     displaced = Basket.inline(
         Buffer(inline_basket_bytes(b"0123", flag=51, offsets=high, displaced=True))
     )
-    assert displaced.offsets == list(high)  # a flag past 40 keeps them as they are
-    assert Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=31, offsets=high))).offsets == [
-        at & 0xFFFFFF for at in high
-    ]
-
-    dropped = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=91, nevsize=-2)))
-    assert (dropped.offsets, dropped.nevsize, dropped.start_of(1, 0)) == ([], 2, 2)
-    empty = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=11, nevbuf=0)))
-    assert (empty.offsets, empty.data) == ([], b"0123")
-    oldest = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=1, offsets=places, version=1)))
-    assert oldest.data == b"0123"
+    assert displaced.offsets.tolist() == list(high)
+    shortened = Basket.inline(Buffer(inline_basket_bytes(b"0123", flag=31, offsets=high)))
+    assert shortened.offsets.tolist() == without_displacements(high)
 
 
 def test_a_basket_that_kept_no_bytes_leaves_the_branch_to_read_them():

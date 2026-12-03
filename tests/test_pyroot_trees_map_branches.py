@@ -114,7 +114,7 @@ def test_a_written_map_branch_is_roots_own_bytes(tmp_path):
 
     def basket_of(tree, name):
         held = tree.branches[name].basket(0)
-        return bytes(held.data), held.offsets
+        return bytes(held.data), [int(at) for at in held.offsets]
 
     with open_root(str(DATA / FILE)) as root:
         wanted = {name: basket_of(root["t"], name) for name in ("m", "m_split", "vp", "fld")}

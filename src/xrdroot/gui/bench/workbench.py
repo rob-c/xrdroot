@@ -77,6 +77,7 @@ from ._picture import (
 )
 from ._reading import Reading
 from ._values import (
+    AXIS_NAMES,
     SPARKLINE_ENTRIES,
     read,
     robust,
@@ -487,6 +488,28 @@ def _tile_called(model: str) -> str:
     """
     terms = functions.terms_of(model)
     return terms[0][0].plain if terms else str(model)
+
+
+def _drawn_box(drawn: Any, axes: int) -> tuple[tuple[str, str], ...]:
+    """A picture's statistics box read off the histogram the draw filled, and nothing read again.
+
+    ``GetEntries``, ``GetMean`` and ``GetStdDev`` are where ROOT's own box reads, and the draw has
+    already been over every entry: this costs nothing, where reading the columns back costs a copy
+    of the tree on a picture whose values the budget would not hold. The rows are named as
+    :func:`~._values.stats_rows` names them - ``Mean`` for the one axis of a distribution, and
+    ``Mean x``, ``Mean y`` for a picture of two.
+    """
+    rows = [("Entries", count(int(drawn.entries)))]
+    for at in range(axes):
+        rows.append((_axis("Mean", at, axes), number(drawn.mean(at))))
+    for at in range(axes):
+        rows.append((_axis("Std Dev", at, axes), number(drawn.std(at))))
+    return tuple(rows)
+
+
+def _axis(label: str, at: int, axes: int) -> str:
+    """One box row's name: the axis is named only when there is more than one of them."""
+    return f"{label} {AXIS_NAMES[at]}" if axes > 1 else label
 
 
 def _kept_drawings(tried: _surfaces.Tile) -> tuple[Surface, Pulls]:
@@ -1087,7 +1110,7 @@ class Workbench:
             log_y=self._log_y,
             entries=int(drawn.selected),
             notes=over.notes,
-            stats=self._stats(),
+            stats=self._stats(drawn),
             cut=self._live_cut(),
             chart=chart,
             pulls=over.pulls,
@@ -1200,16 +1223,28 @@ class Workbench:
             margins=self._measured(self._grid_of(chart, scale)),
         )
 
-    def _stats(self) -> tuple[tuple[str, str], ...]:
+    def _stats(self, drawn: Any = None) -> tuple[tuple[str, str], ...]:
         """The statistics box: ROOT's own rows, over the entries the selection keeps.
 
         While a reading is still coming in the first row says how many entries of how many the
         picture was made of - ``Entries 1,200,000 of 9,796,409`` - because a box that said only
         the first number would be a box about a tree that does not exist yet. The last chunk read
         makes the two the same and the row says the count alone, as it always has.
+
+        A picture whose values the budget would not hold answers the box from the histogram the
+        draw filled - ``GetEntries``, ``GetMean``, ``GetStdDev``, which is where ROOT's own box
+        reads - rather than from a second pass over a column that was too big to keep: the draw
+        has already been over every entry, and reading them again is the cost the box would add
+        to a plot that is not kept.
         """
         names = self.axes
-        rows = stats_rows(names, self._columns(names))
+        held = self._keep.values(self.viewer, names, self._live_cut())
+        if held is not None:
+            rows = stats_rows(names, held)
+        elif drawn is not None and hasattr(drawn, "mean"):
+            rows = _drawn_box(drawn, len(names))
+        else:
+            rows = stats_rows(names, self._columns(names))
         left = self._remaining(names)
         if left is None:
             return rows
@@ -3953,7 +3988,7 @@ class Workbench:
         if found is None:
             return self._paged(viewer, columns, begin, stop)
         passing, mask = found
-        numbers = mask.numbers()[begin:min(stop, passing)]
+        numbers = mask.numbers(min(stop, passing))[begin:min(stop, passing)]
         return self._page(columns, viewer.rows_at(numbers, list(columns)), begin, passing)
 
     def _rows_mask(self, viewer: Any) -> tuple[int, Mask] | None:

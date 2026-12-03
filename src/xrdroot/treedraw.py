@@ -497,7 +497,14 @@ class Filling:
         )
 
     def _booked(self) -> None:
-        """``TakeEstimate``: the axes from what was held back, which is then filled."""
+        """``TakeEstimate``: the axes from what was held back, filled a batch at a time.
+
+        What is held back is the first ``GetEstimate()`` entries - a million, which is what ROOT
+        works an axis out from - and filling them is what costs: one array of a million doubles
+        going into ``TH1::Fill`` is ninety megabytes of temporaries for one axis, and the axis is
+        the same whichever number of entries it is handed at once. So they are filled the way a
+        read hands them over, a :data:`STEP` at a time, and this costs a batch of them.
+        """
         held = (
             [np.concatenate(column) for column in zip(*self.held, strict=False)]
             if self.held
@@ -513,8 +520,12 @@ class Filling:
             _label(self.histogram.axes[at], labels)
         self.extendable = not self.labels  # ROOT deflates a labelled axis and stops extending it
         self.held = []
-        if held:
-            self._fill(held[:-1], held[-1])
+        self._poured(held)
+
+    def _poured(self, held: list[Any]) -> None:
+        """Fill what was held back, a :data:`STEP` of entries at a time, as a read hands them."""
+        for low in range(0, len(held[-1]) if held else 0, STEP):
+            self._fill([one[low : low + STEP] for one in held[:-1]], held[-1][low : low + STEP])
 
     def finish(self) -> Histogram:
         if self.histogram is None:

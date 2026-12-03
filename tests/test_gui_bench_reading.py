@@ -396,9 +396,10 @@ def test_the_budget_is_a_property_of_the_workbench(bench: Workbench) -> None:
     with counting(bench.viewer) as reads:
         bench.show("m")  # nothing fits now, so the engine draws it from the tree
         assert bench._keep.bytes == 0
-    assert [one[0] for one in reads.made] == ["chunk", "values"]
-    # One chunk, and the reading gives up on it; then the engine draws the picture and the
-    # statistics box reads the column the way it always did, because nothing is kept to answer from.
+    assert [one[0] for one in reads.made] == ["chunk"]
+    # One chunk, and the reading gives up on it; then the engine draws the picture, and the box
+    # is the histogram's own moments - GetEntries, GetMean, GetStdDev - rather than a second read
+    # of a column the budget will not hold, which is where ROOT's box reads them too.
 
 
 def test_a_session_that_can_keep_nothing_answers_every_question_the_old_way(
@@ -418,3 +419,74 @@ def test_a_session_that_can_keep_nothing_answers_every_question_the_old_way(
     assert bench.n_minus_one("hard").entries == 20_000
     page = bench.rows(0, 5)
     assert page.passing == 3_632 and len(page.rows) == 5
+
+
+def test_a_jagged_read_cancelled_half_way_is_carried_into_the_next_one(tmp_path: Path) -> None:
+    """What a collection's reading already read goes into the next buffer, offsets and all."""
+    path = tmp_path / "carried.root"
+    with create(str(path)) as held:
+        held["t"] = {"x": np.arange(2_000.0),
+                     "v": [np.arange(one % 4, dtype=float) for one in range(2_000)]}  # fmt: skip
+    bench = Workbench()
+    bench.open(path)
+    bench.activate("carried.root:t/x")
+    first = bench.reading(expressions=["x", "v"], chunk=500)
+    first.step()
+    first.cancel()
+    carried = bench._keep.column(bench.viewer, "v")
+    assert carried is not None and carried.rows == 500 and carried.loops
+    again = bench.reading(expressions=["x", "v"], chunk=500)
+    assert again.entries_read == 500  # the next reading begins where the first stopped
+    with counting(bench.viewer) as reads:
+        again.run()
+    assert reads.made[0][1][1:] == (500, 1_000)  # and reads only what is not already kept
+    whole = bench._keep.column(bench.viewer, "v")
+    assert whole is not None and whole.rows == 2_000
+    assert int(whole.offsets[-1]) == sum(one % 4 for one in range(2_000))
+    assert np.array_equal(whole.content[int(whole.offsets[500]) : int(whole.offsets[1_000])],
+                          carried.content)  # fmt: skip
+
+
+def test_a_collection_that_grows_past_the_budget_stops_being_read(tmp_path: Path) -> None:
+    """A tree whose entries are not all alike: the buffer grows, outgrows the budget, and is let go.
+
+    The room a collection's buffer is given comes from the first chunk's own width, so a branch
+    whose rows grow longer than that room makes it grow again - and once the grown buffer is over
+    the budget there is nothing worth reading on for, and the picture is the engine's. Nothing is
+    kept, and nothing is answered wrong.
+    """
+    path = tmp_path / "ramp.root"
+    with create(str(path)) as held:
+        held["t"] = {"x": np.arange(2_000.0),
+                     "v": [np.arange(one, dtype=float) for one in range(2_000)]}  # fmt: skip
+    bench = Workbench()
+    bench.budget = 8 << 20  # the first chunk's estimate fits; the whole of it does not
+    bench.open(path)
+    bench.activate("ramp.root:t/x")
+    shown = bench.show("v")
+    assert bench._keep.column(bench.viewer, "v") is None
+    assert shown.entries == sum(range(2_000)) and shown.bars
+
+
+def test_a_collection_whose_buffer_outgrows_the_budget_stops_the_reading(tmp_path: Path) -> None:
+    """A buffer that grows past the budget is let go of, and the reading stops where it stands.
+
+    The room a collection's buffer is given comes from the first chunk, and a branch whose rows
+    grow longer than that rooms it out again - half as much again each time. Once the grown buffer
+    is over the budget there is nothing worth reading on for: the reading cancels itself rather
+    than filling a buffer the session has already said it will not hold.
+    """
+    path = tmp_path / "outgrown.root"
+    with create(str(path)) as held:
+        held["t"] = {"x": np.arange(2_000.0),
+                     "v": [np.arange(one, dtype=float) for one in range(2_000)]}  # fmt: skip
+    bench = Workbench()
+    bench.budget = 2 << 20  # the first hundred entries' estimate fits; the whole of it does not
+    bench.open(path)
+    bench.activate("outgrown.root:t/x")
+    reading = bench.reading(expressions=["v"], chunk=100)
+    assert reading.step()  # the first chunk fits the budget and is kept
+    assert bench._keep.column(bench.viewer, "v") is not None
+    reading.run()
+    assert reading.cancelled and not reading.done
+    assert bench._keep.column(bench.viewer, "v") is None

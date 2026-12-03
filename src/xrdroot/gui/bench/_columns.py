@@ -166,14 +166,16 @@ class Kept:
     def sorted(self, expression: str) -> np.ndarray[Any, Any]:
         """One expression's values in order, which is what a range's count is answered from.
 
-        An entry that is not a number is left out of the copy: it lies in no range of any cut -
-        ``low <= x`` is false of it - and it has no place in an order, so a binary search over an
-        array holding one would answer anywhere at all.
+        An entry that is not a number is left where an order puts it - past the last number an
+        array holds - and never reaches a range's two binary searches, because ``low <= x`` is
+        false of it and no end of a range is one. Sorting the values as they are is therefore the
+        same count as filtering them out first, for one array instead of three: the mask of what
+        is not a number, the copy those entries leave, and the sort of that copy are six million
+        entries of a ten million entry tree that a drag across the picture never needed.
         """
         name = str(expression)
         if name not in self.ordered:
-            values = self.column(name)
-            self.ordered[name] = np.sort(values[~np.isnan(values)])
+            self.ordered[name] = np.sort(self.column(name))
         return self.ordered[name]
 
 
@@ -248,10 +250,33 @@ def in_ranges(ordered: np.ndarray[Any, Any], ranges: Sequence[tuple[float, float
     is the rule ``GetEntries`` of that cut follows. The ranges are a picture's regions, which
     never overlap - one dragged over another joins it instead of making a second - so an entry is
     counted once; two ranges that did overlap would count it twice, and a union is not that sum.
+
+    A range's ends are doubles and a column may be kept at the width the file wrote it in, so an
+    end is first taken to the smallest value of the column's own width that is not below it, and
+    the search is for that: searching for a double in a ``float32`` column makes NumPy widen the
+    whole column to doubles first, which is two copies of a seventy million entry column for a
+    count that is one number.
     """
     total = 0
     for low, high in ranges:
-        above = int(np.searchsorted(ordered, float(low), side="left"))
-        below = int(np.searchsorted(ordered, float(high), side="left"))
+        above = int(np.searchsorted(ordered, _at_least(ordered, float(low)), side="left"))
+        below = int(np.searchsorted(ordered, _at_least(ordered, float(high)), side="left"))
         total += max(below - above, 0)
     return total
+
+
+def _at_least(ordered: np.ndarray[Any, Any], value: float) -> Any:
+    """The smallest value of the column's own width that is not below ``value``.
+
+    A range is closed at its bottom and half-open at its top, and either end is answered by the
+    first entry that reaches it - so the value to search for is the end rounded *up* to something
+    the column holds, and the nearest value the column holds is one step short exactly when it
+    came out below the end. A column of whole numbers is left to the search's own widening: those
+    columns are a few megabytes where a column of values is hundreds, and an integer's neighbour is
+    one more rather than a step.
+    """
+    dtype = ordered.dtype
+    if dtype.kind != "f":
+        return value
+    nearest = dtype.type(value)
+    return nearest if float(nearest) >= value else np.nextafter(nearest, dtype.type(np.inf))

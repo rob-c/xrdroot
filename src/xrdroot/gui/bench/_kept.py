@@ -70,6 +70,15 @@ BUDGET = 1 << 30
 #: and two hundred thousand entries fill a hundred bins well enough to see a peak arrive.
 SLICE = 200_000
 
+#: How many entries one call of the engine's own ``Fill`` is given. A whole column is one array
+#: per axis going in and nine more coming out of ``TH1::Fill`` - ninety bytes an entry - so a
+#: picture is filled a slice at a time and what it costs is the slice's, whatever the tree's length.
+FEED = 1 << 18
+
+#: How many entries of a mask are read at once when a page of rows asks which ones pass: a
+#: window of the mask is a hundred kilobytes, and the alternative is an index of every entry.
+WINDOW = 1 << 17
+
 #: The declared types of the branches whose values are numbers: the ones a kept column can hold
 #: and hand back to a formula exactly as the tree read them.
 NUMBERS = ("float", "int", "uint", "bool")
@@ -96,11 +105,18 @@ class Column:
 
     @classmethod
     def of(cls, values: Any, rows: int) -> Column:
-        """One chunk of a read as a column: an array of values, or the rows of a collection."""
+        """One chunk of a read as a column: an array of values, or the rows of a collection.
+
+        The values are kept at the width the tree stored them in - four bytes for a ``float32``
+        branch, one for a ``bool`` - because that is what a column of ten million entries costs
+        and what the budget is spent on. Widening a ``float32`` on arrival is eight bytes an entry
+        for a number the file wrote in four; where an answer needs doubles, the sum over them is
+        taken in doubles rather than the values being kept as ones.
+        """
         if isinstance(values, Jagged):
             offsets = np.asarray(values.offsets, dtype=np.int64)
-            return cls(np.asarray(values.content, dtype=float), offsets - offsets[0], int(rows))
-        return cls(np.asarray(values, dtype=float), None, int(rows))
+            return cls(_stored(values.content), offsets - offsets[0], int(rows))
+        return cls(_stored(values), None, int(rows))
 
     @property
     def loops(self) -> bool:
@@ -109,9 +125,14 @@ class Column:
 
     @property
     def nbytes(self) -> int:
-        """How much memory this column takes, which is what the budget is spent on."""
-        offsets = 0 if self.offsets is None else int(self.offsets.nbytes)
-        return int(self.content.nbytes) + offsets
+        """How much memory this column takes, which is what the budget is spent on.
+
+        A column read a chunk at a time is a window onto the buffer the whole read was given, so
+        what it costs is the buffer's size and not the part of it filled so far: the budget is a
+        promise about what the session holds, and the session holds the buffer.
+        """
+        offsets = 0 if self.offsets is None else _allocated(self.offsets)
+        return _allocated(self.content) + offsets
 
     def lengths(self) -> np.ndarray[Any, Any]:
         """How many values each entry contributes: one for a column of one number per entry."""
@@ -132,10 +153,41 @@ class Column:
         """
         if passing is None:
             return self.content
-        kept = np.asarray(passing, dtype=bool)
+        return self.slice(0, self.rows, passing)
+
+    def slice(self, low: int, high: int, passing: Any = None) -> np.ndarray[Any, Any]:
+        """Entries ``low`` up to ``high`` as the fills take them, under a mask over the entries.
+
+        A picture is binned a slice at a time, so the values a cut keeps are copied a slice at a
+        time as well: the mask repeated over a collection's elements is one array per entry and
+        the values another, and neither of them needs to be the whole column's length.
+        """
         if self.offsets is None:
-            return self.content[kept]
-        return self.content[np.repeat(kept, self.lengths())]
+            part = self.content[low:high]
+            return part if passing is None else part[_kept_of(passing, low, high)]
+        part = self.content[int(self.offsets[low]) : int(self.offsets[high])]
+        if passing is None:
+            return part
+        runs = np.diff(self.offsets[low : high + 1])
+        return part[np.repeat(_kept_of(passing, low, high), runs)]
+
+    def count(self, passing: Any = None) -> int:
+        """How many fills these values make: one per entry, or one per element of a collection.
+
+        A picture of two expressions pairs their fills, which is why the number the two have to
+        agree on is this one and not the entries they were read for. With no cut the answer is
+        where the last entry's run ends, which is two numbers of the offset table and not a
+        difference over all of it: a difference of a column of seventy million entries is half a
+        gigabyte of ``int64`` for a count that is one number, and a picture asks for it.
+        """
+        if self.offsets is None:
+            if passing is None:
+                return self.rows
+            return int(np.count_nonzero(_kept_of(passing, 0, self.rows)))
+        if passing is None:
+            return int(self.offsets[self.rows]) - int(self.offsets[0])
+        runs = np.diff(self.offsets[: self.rows + 1])
+        return int(runs[_kept_of(passing, 0, self.rows)].sum())
 
     def grown(self, values: Any) -> Column:
         """This column with the next chunk of a read added to it, offsets shifted into place."""
@@ -197,9 +249,23 @@ class Mask:
         """How much memory this mask takes, which is what the budget is spent on."""
         return int(self.passing.nbytes)
 
-    def numbers(self) -> np.ndarray[Any, Any]:
-        """The entry numbers that pass, in order: the rows a page of the table shows."""
-        return np.flatnonzero(self.passing)
+    def numbers(self, upto: int) -> np.ndarray[Any, Any]:
+        """The first ``upto`` entry numbers that pass, in order: the rows a page of the table shows.
+
+        Stopping at ``upto`` is what a page wants: the numbers of every passing entry of a tree of
+        seventy million is a list of eight-byte integers the page will never show, and a page of a
+        hundred reads a hundred of them - a window of the mask at a time, so that no array here is
+        the size of the tree.
+        """
+        found: list[np.ndarray[Any, Any]] = []
+        got, at = 0, 0
+        while got < upto and at < self.passing.size:
+            here = np.flatnonzero(self.passing[at : at + WINDOW])
+            if here.size:
+                found.append(here + at)
+                got += int(here.size)
+            at += WINDOW
+        return np.concatenate(found)[:upto] if found else np.zeros(0, dtype=np.int64)
 
 
 class Held:
@@ -434,6 +500,23 @@ class Held:
             self._spent -= self._held.popitem(last=False)[1].nbytes
 
 
+def _stored(values: Any) -> np.ndarray[Any, Any]:
+    """One chunk's values as an array of the width the tree stored them in, without widening."""
+    return np.asarray(values)
+
+
+def _allocated(array: np.ndarray[Any, Any]) -> int:
+    """The bytes an array's own buffer takes: a window onto a bigger one costs the whole of it."""
+    while isinstance(getattr(array, "base", None), np.ndarray):
+        array = array.base
+    return int(array.nbytes)
+
+
+def _kept_of(passing: Any, low: int, high: int) -> np.ndarray[Any, Any]:
+    """The part of a mask over the entries that covers ``low`` up to ``high``, as booleans."""
+    return np.asarray(passing[low:high], dtype=bool)
+
+
 def _answer(valid: np.ndarray[Any, Any], numbers: np.ndarray[Any, Any]) -> Mask:
     """A cut's values as the mask they stand for: where it is true, and whether it weighs.
 
@@ -469,8 +552,8 @@ def histogram(viewer: Any, expression: str, held: Held, passing: Mask, bins: Any
     The booking, the binning and the filling are the engine's own - the same plan read out of the
     same strings, the same axis found from the first ``GetEstimate()`` entries, the same
     ``TH1::Fill`` per entry - so a picture made here is bin for bin the one ``Draw`` makes of the
-    same selection. What differs is only where the values came from, which is why the two can be
-    held against each other and have to agree.
+    same selection. What differs is only where the values came from and how much of them arrives
+    at once, which is why the two can be held against each other and have to agree.
     """
     found = _planned(viewer, expression, held, passing, option, selection)
     if found is None:
@@ -480,15 +563,32 @@ def histogram(viewer: Any, expression: str, held: Held, passing: Mask, bins: Any
     axes = axes_for(target, bins, chosen.kind, binned)
     filler = Filling(_booked(chosen, axes), axes, _integers(viewer, held, chosen, binned),
                      ESTIMATE, None)  # fmt: skip
-    filler.feed(columns, np.ones(len(columns[0]), dtype=np.float64))
+    fills = _fed(filler, columns, None if passing.everything else passing.passing)
     filled = cast("DrawnHistogram | DrawnProfile", filler.finish())
-    filled.selected = len(columns[0])  # ``TTree::Draw``'s return value: the fills it made
+    filled.selected = fills  # ``TTree::Draw``'s return value: the fills it made
     return filled
 
 
+def _fed(filler: Filling, columns: Sequence[Column], keep: Any) -> int:
+    """Fill the engine's booking a slice of entries at a time: how many fills were made.
+
+    One array of ten million doubles at once is ten arrays inside ``TH1::Fill`` - the bins of each
+    axis, the global cell, the weights kept, the coordinates placed - and every one of them is the
+    size of the tree. Sliced, each of them is the size of the slice, so the memory a picture costs
+    is the slice's and not the tree's, and the fills are made in the same order as they ever were.
+    """
+    rows = columns[0].rows
+    made = 0
+    for low in range(0, rows, FEED):
+        part = [one.slice(low, min(low + FEED, rows), keep) for one in columns]
+        made += len(part[0])
+        filler.feed(part, np.ones(len(part[0]), dtype=np.float64))
+    return made
+
+
 def _planned(viewer: Any, expression: str, held: Held, passing: Mask, option: str,
-             selection: str) -> tuple[Any, Any, list[Any]] | None:  # fmt: skip
-    """The plan and the fills a kept picture is made of, or nothing when the engine's is the one."""
+             selection: str) -> tuple[Any, Any, list[Column]] | None:  # fmt: skip
+    """The plan and the values a kept picture is made of; nothing when the engine's is the one."""
     if not keepable(viewer, expression, held):
         return None
     chosen, target = plan(str(expression), str(selection), str(option), None, None, None)
@@ -500,7 +600,8 @@ def _planned(viewer: Any, expression: str, held: Held, passing: Mask, option: st
     return None if columns is None else (chosen, target, columns)
 
 
-def _fills_of(viewer: Any, held: Held, chosen: Any, passing: Mask) -> list[Any] | None:
+def _fills_of(viewer: Any, held: Held, chosen: Any,
+              passing: Mask) -> list[Column] | None:  # fmt: skip
     """Each part's values as the fills take them; nothing when they are not held or do not pair."""
     found = _parts_of(viewer, held, chosen)
     if found is None:
@@ -508,8 +609,7 @@ def _fills_of(viewer: Any, held: Held, chosen: Any, passing: Mask) -> list[Any] 
     if not _reaches(found, passing):
         return None  # a column read further than the mask reaches: not one selection of entries
     keep = None if passing.everything else passing.passing
-    columns = [one.take(keep) for one in found]
-    return columns if _paired(columns) else None
+    return found if _paired(found, keep) else None
 
 
 def _parts_of(viewer: Any, held: Held, chosen: Any) -> list[Column] | None:
@@ -523,9 +623,9 @@ def _reaches(found: list[Column], passing: Mask) -> bool:
     return passing.everything or not any(one.rows != passing.rows for one in found)
 
 
-def _paired(columns: list[Any]) -> bool:
+def _paired(columns: Sequence[Column], keep: Any) -> bool:
     """Whether the fills are all of one length: two collections of two lengths pair their way."""
-    return len({len(one) for one in columns}) == 1
+    return len({one.count(keep) for one in columns}) == 1
 
 
 def _shaped(branches: Sequence[str], held: Sequence[Column | None]) -> dict[str, Any]:
@@ -537,7 +637,6 @@ def _shaped(branches: Sequence[str], held: Sequence[Column | None]) -> dict[str,
 def _integers(viewer: Any, held: Held, chosen: Any, binned: int) -> list[bool]:
     """Which binned parts are integer expressions, which is what books ROOT's integer bins."""
     return [is_integer(held.formula(viewer, one), viewer.tree) for one in chosen.parts[:binned]]
-
 
 def _booked(chosen: Any, axes: Any) -> Callable[[Any], Histogram]:
     """How the kept fills are booked: ROOT's own members for the histogram or the profile."""

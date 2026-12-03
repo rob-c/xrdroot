@@ -47,6 +47,12 @@ WINDOW = 4 * AHEAD
 #: asks for a tree's entries once per expression, at most this many at a time.
 REMEMBERED = 100_000
 
+#: The decoded size of a basket that is small enough to keep however little of it was read. A
+#: basket of a hundred thousand entries decodes to megabytes and a page of rows asks for a
+#: hundred of them, so a branch that keeps what such a read used is the whole tree's first basket
+#: held for a page nobody scrolled; a basket of a few hundred kilobytes costs little either way.
+SMALL_BASKET = 1 << 18
+
 
 def _ahead_run(
     seeks: Sequence[int], sizes: Sequence[int], index: int, count: int, span: int
@@ -93,13 +99,18 @@ class Basket:
         nevbuf: int,
         last: int,
         data: bytes,
-        offsets: list[int],
+        offsets: np.ndarray[Any, Any],
     ) -> None:
         self.keylen = keylen
         self.nevsize = nevsize
         self.nevbuf = nevbuf
         self.last = last
         self.data = data
+        #: Where each entry's run begins in the payload, as one table of ``int32`` - the width the
+        #: file wrote it in - and empty when the entries are all the same length. An array and not
+        #: a list of ints: a basket of ninety thousand entries is ninety thousand Python objects as
+        #: a list, three megabytes for a table the file wrote in four bytes each, and a tree keeps
+        #: one basket per branch for the rest of the session.
         self.offsets = offsets
 
     @classmethod
@@ -124,11 +135,11 @@ class Basket:
 
         payload = raw[key.keylen :]
         data = decompress(payload, key.objlen) if key.compressed else payload
-        offsets: list[int] = []
+        offsets = np.zeros(0, dtype=np.int32)
         if has_offsets:
             at = Buffer(data, key.keylen)
             at.pos = last
-            offsets = at.i32s(at.i32())
+            offsets = at.run(at.i32(), "int32")
         return cls(key.keylen, nevsize, nevbuf, last, data, offsets)
 
     @classmethod
@@ -153,12 +164,13 @@ class Basket:
         if flag != 1 and flag <= 10:
             return None
         size = last if version > 1 else buf.i32()
-        return cls(key.keylen, nevsize, nevbuf, last, buf.take(size)[key.keylen :], offsets)
+        payload = buf.take(size)
+        return cls(key.keylen, nevsize, nevbuf, last, payload[key.keylen :], offsets)
 
     def start_of(self, entry: int, offset: int) -> int:
         """Where a leaf's bytes for one entry begin, in the payload."""
-        if self.offsets:
-            return self.offsets[entry] - self.keylen + offset
+        if len(self.offsets):
+            return int(self.offsets[entry]) - self.keylen + offset
         return entry * self.nevsize + offset
 
     def end_of(self, entry: int) -> int:
@@ -168,26 +180,45 @@ class Basket:
 
     def starts(self, low: int, high: int, offset: int) -> np.ndarray[Any, Any]:
         """:meth:`start_of` for every entry from ``low`` up to ``high``, at once."""
-        if self.offsets:
+        if len(self.offsets):
             return np.asarray(self.offsets[low:high], dtype=np.int64) - self.keylen + offset
         return np.arange(low, high, dtype=np.int64) * self.nevsize + offset
 
     def ends(self, low: int, high: int) -> np.ndarray[Any, Any]:
         """:meth:`end_of` for every entry from ``low`` up to ``high``, at once."""
-        table = np.asarray([*self.offsets[: self.nevbuf], self.last], dtype=np.int64)
-        return table[low + 1 : high + 1] - self.keylen
+        table = np.append(np.asarray(self.offsets[: self.nevbuf], dtype=np.int32), self.last)
+        return table[low + 1 : high + 1].astype(np.int64) - self.keylen
 
 
-def _inline_offsets(buf: Buffer, flag: int, entries: int) -> tuple[int, list[int]]:
+def _held_on(basket: Basket, taken: int) -> bool:
+    """Whether a basket is worth keeping after a read took ``taken`` of its entries.
+
+    A page of rows is a hundred entries of a basket that may hold a hundred thousand, and what it
+    takes out of the megabytes the basket decoded to is a few bytes each: keeping one of those per
+    branch is a page of rows costing the whole tree's first basket, every variable-length branch
+    of it. A basket read nearly whole is the one the next step asks the rest of, and a small one
+    is worth little either way.
+    """
+    return taken * 4 >= basket.nevbuf or len(basket.data) <= SMALL_BASKET
+
+
+def _inline_offsets(buf: Buffer, flag: int, entries: int) -> tuple[int, np.ndarray[Any, Any]]:
+    """Where each entry's run begins inside a basket held in the branch, as one table of offsets.
+
+    An array and not a list of ints: a basket of ninety thousand entries is ninety thousand
+    Python objects when it is a list - three megabytes for a table of numbers the file wrote in
+    four bytes each - and a tree keeps one such basket per branch for the rest of the session.
+    """
+    empty = np.zeros(0, dtype=np.int32)
     if flag >= 80:
-        return flag - 80, []  # offsets dropped; derive them from entry size
+        return flag - 80, empty  # offsets dropped; derive them from entry size
     if flag % 10 != 1 or not entries:
-        return flag, []
-    offsets = buf.i32s(buf.i32())
+        return flag, empty
+    offsets = buf.run(buf.i32(), "int32")
     if 20 < flag < 40:  # the top byte is a displacement, not a place
-        offsets = [at & 0xFFFFFF for at in offsets]
+        offsets = offsets & 0xFFFFFF
     if flag > 40:
-        buf.i32s(buf.i32())  # displacements into a tree of objects
+        buf.run(buf.i32(), "int32")  # displacements into a tree of objects
     return flag, offsets
 
 
@@ -202,7 +233,7 @@ class Branch:
     """
 
     __slots__ = ("name", "record", "leaf", "column", "_source", "_cached", "_ahead",
-                 "_whole")  # fmt: skip
+                 "_whole", "_share")  # fmt: skip
 
     def __init__(
         self,
@@ -223,6 +254,8 @@ class Branch:
         self._ahead: dict[int, Basket] = {}
         #: The whole objects of the last range read for a formula: its ends, and its objects.
         self._whole: tuple[int, int, list[Any]] | None = None
+        #: How many entries of the basket being read this read wants, set by :meth:`_spans`.
+        self._share = 0
 
     def __repr__(self) -> str:
         return f"<Branch {self.name!r} of {self.typename or self.leaf.classname}>"
@@ -279,16 +312,27 @@ class Branch:
         return _bounds(self.num_entries, entry_start, entry_stop)
 
     def _spans(self, start: int, stop: int) -> Iterator[tuple[int, int, int]]:
-        """Which baskets hold ``[start, stop)``, and the part of each to take."""
+        """Which baskets hold ``[start, stop)``, and the part of each to take.
+
+        Each span leaves in :attr:`_share` how many of the basket's entries this read wants, which
+        is what :meth:`basket` decides whether the decoded basket is worth keeping by.
+        """
         bounds = self.record.basket_entry
         for index in range(self.num_baskets):
             low, high = bounds[index], bounds[index + 1]
             if high <= start or low >= stop:
                 continue
+            self._share = min(stop, high) - max(start, low)
             yield index, max(start, low) - low, min(stop, high) - low
 
     def basket(self, index: int) -> Basket:
-        """Read one basket, remembering the last so a small step is not a reread."""
+        """Read one basket, remembering the last so a small step is not a reread.
+
+        What is remembered is decided by :func:`_held_on` from the part of the basket the read
+        asked for - :attr:`_share`, which :meth:`_spans` left there - because a basket of a
+        hundred thousand entries decoded for a page of a hundred rows is a page of rows costing
+        the tree's whole first basket.
+        """
         held = self.record.baskets[index] if index < len(self.record.baskets) else None
         if held is not None:
             return held  # already here, and never on its own
@@ -297,7 +341,7 @@ class Branch:
         basket = self._ahead.get(index)
         if basket is None:
             basket = self._read_ahead(index)
-        self._cached = (index, basket)
+        self._cached = (index, basket) if _held_on(basket, self._share) else None
         return basket
 
     def _read_ahead(self, index: int) -> Basket:
@@ -385,7 +429,7 @@ class Branch:
         pieces = []
         for index, low, high in self._spans(start, stop):
             basket = self.basket(index)
-            if not basket.offsets and offset == 0 and basket.nevsize == size:
+            if not len(basket.offsets) and offset == 0 and basket.nevsize == size:
                 pieces.append(basket.data[low * size : high * size])  # the whole run at once
             else:
                 starts = basket.starts(low, high, offset)

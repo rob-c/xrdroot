@@ -95,7 +95,7 @@ def test_every_basket_holds_the_bytes_root_wrote(written: Any, tree: str) -> Non
             for at in range(branch.num_baskets):
                 theirs, made = branch.basket(at), mine.basket(at)
                 assert made.data[made.keylen :] == theirs.data[theirs.keylen :], (name, at)
-                assert made.offsets == theirs.offsets, (name, at)
+                assert made.offsets.tolist() == theirs.offsets.tolist(), (name, at)
                 compared += 1
     assert compared >= 13  # a basket for every branch holding entries
 

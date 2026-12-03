@@ -23,6 +23,7 @@ from xrdroot.gui.bench._demo import write_demo
 from xrdroot.gui.bench._kept import (
     BUDGET,
     SLICE,
+    WINDOW,
     Column,
     Held,
     Mask,
@@ -205,14 +206,58 @@ def test_a_column_of_one_number_per_entry_is_a_value_an_entry_and_no_offsets() -
     assert np.array_equal(column.lengths(), np.ones(3, dtype=np.int64))
 
 
-def test_a_column_of_a_collection_carries_its_offsets_and_its_byte_size() -> None:
-    """The kept form of a collection is one flat array and where each entry's run begins."""
+def test_a_column_of_a_collection_keeps_the_width_the_tree_stored_it_in() -> None:
+    """The kept form of a collection is one flat array and where each entry's run begins.
+
+    The values are five ``float32`` values and the offsets are four 64-bit numbers: what the file
+    wrote four bytes each and what addresses them eight, which is what a column of a collection
+    costs however wide a sum over it is taken.
+    """
     column = Column.of(Jagged(np.arange(5.0, dtype=np.float32), np.array([0, 2, 2, 5])), 3)
     assert column.loops and column.rows == 3
     assert column.lengths().tolist() == [2, 0, 3]
-    assert column.nbytes == 5 * 8 + 4 * 8
+    assert column.content.dtype == np.float32
+    assert column.nbytes == 5 * 4 + 4 * 8
     assert isinstance(column.shaped(), Jagged)
     assert np.array_equal(column.take(np.array([True, False, True])), [0.0, 1.0, 2.0, 3.0, 4.0])
+
+
+def test_a_column_costs_the_width_of_the_branch_and_not_the_width_of_a_sum() -> None:
+    """One entry of a ``float32`` branch is four bytes kept and one of a ``bool`` branch one."""
+    narrow = Column.of(np.zeros(1_000_000, dtype=np.float32), 1_000_000)
+    wide = Column.of(np.zeros(1_000_000, dtype=np.float64), 1_000_000)
+    flags = Column.of(np.zeros(1_000_000, dtype=bool), 1_000_000)
+    assert narrow.nbytes == 4_000_000
+    assert wide.nbytes == 8_000_000
+    assert flags.nbytes == 1_000_000
+
+
+def test_a_collection_is_taken_and_counted_a_slice_of_entries_at_a_time() -> None:
+    """A picture binned in slices takes each slice's entries' elements, and counts them the same.
+
+    The mask a cut keeps is over entries, so an entry that passes carries its answer to every one
+    of its elements - a slice at a time, which is what keeps a collection's picture from being a
+    copy of the whole of it.
+    """
+    column = Column.of(Jagged(np.arange(6.0, dtype=np.float32), np.array([0, 2, 2, 5, 6])), 4)
+    keep = np.array([True, False, True, True])
+    assert np.array_equal(column.slice(1, 3, keep), [2.0, 3.0, 4.0])  # entry 1 dropped
+    assert np.array_equal(column.slice(1, 3), [2.0, 3.0, 4.0])
+    assert column.count() == 6
+    assert column.count(np.array([True, False, False, False])) == 2  # the entry of two, no other
+    assert np.array_equal(column.take(keep), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+
+
+def test_a_page_of_rows_finds_its_numbers_a_window_of_the_mask_at_a_time() -> None:
+    """The numbers a page shows are found by windows of the mask, and never all of them at once."""
+    passing = np.zeros(3 * WINDOW, dtype=bool)  # nothing passes in the first window at all
+    passing[WINDOW + 2] = True
+    passing[2 * WINDOW + 7] = True
+    mask = Mask(passing)
+    assert mask.count == 2 and mask.rows == 3 * WINDOW
+    assert mask.numbers(1).tolist() == [WINDOW + 2]
+    assert mask.numbers(2).tolist() == [WINDOW + 2, 2 * WINDOW + 7]
+    assert mask.numbers(5).tolist() == [WINDOW + 2, 2 * WINDOW + 7]  # no more to find
 
 
 def test_a_chunk_added_to_a_column_is_the_column_one_read_would_have_given() -> None:
@@ -325,6 +370,9 @@ def test_a_chunk_already_held_is_not_read_into_the_column_twice(demo: TTreeViewe
     assert held.remember(demo, "m", np.arange(3.0), 3) is not None
     again = held.remember(demo, "m", np.arange(3.0), 3)
     assert again is not None and again.rows == 3 and np.array_equal(again.content, [0.0, 1.0, 2.0])
+    longer = held.remember(demo, "m", np.arange(3.0, 6.0), 6)
+    assert longer is not None and longer.rows == 6
+    assert np.array_equal(longer.content, np.arange(6.0))
 
 
 def test_a_cut_that_answers_per_element_is_not_a_mask_over_the_entries(
