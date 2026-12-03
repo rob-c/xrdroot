@@ -68,17 +68,35 @@ class _Shape:
         self.xmax = knots[-1].x
 
 
-def _equidistant(xmin: float, xmax: float, ys: Any, n: int) -> _Shape:
+#: What a spline's ordinates are: an array of values, or a ``TF1`` they are read from.
+_Ys = Any
+
+
+def _ordinates(xs: np.ndarray, ys: _Ys, n: int) -> list[float]:
+    """The ``n`` ordinates at ``xs``: ``ys`` itself, or a function's value at each abscissa.
+
+    ROOT's ``TSpline3`` and ``TSpline5`` have a constructor whose fourth argument is a ``TF1 *``
+    rather than an array - ``new TSpline5(name, xx, f, nnp, "b1e1b2e2", ...)`` in
+    splines_test.C fits a function and then splines it - and the spline takes the function's
+    value at every knot, which is what ``Eval`` gives.
+    """
+    if hasattr(ys, "Eval"):
+        return [float(ys.Eval(float(x))) for x in xs[:n]]
+    return [float(y) for y in list(ys)[:n]]
+
+
+def _equidistant(xmin: float, xmax: float, ys: _Ys, n: int) -> _Shape:
     """``n`` knots spread evenly over ``xmin .. xmax``, carrying the values ``ys``."""
     delta = (xmax - xmin) / (n - 1)
-    knots = [_Knot(xmin + i * delta, float(y)) for i, y in enumerate(list(ys)[:n])]
+    at = np.array([xmin + i * delta for i in range(n)])
+    knots = [_Knot(float(x), y) for x, y in zip(at, _ordinates(at, ys, n), strict=False)]
     return _Shape(knots, delta, _STEP)
 
 
-def _irregular(xs: Any, ys: Any, n: int) -> _Shape:
+def _irregular(xs: Any, ys: _Ys, n: int) -> _Shape:
     """``n`` knots at the abscissas ``xs``, in increasing order, carrying the values ``ys``."""
-    given = np.asarray(xs).ravel()[:n]
-    knots = [_Knot(float(x), float(y)) for x, y in zip(given, list(ys)[:n], strict=False)]
+    given = np.asarray(xs, dtype=float).ravel()[:n]
+    knots = [_Knot(float(x), y) for x, y in zip(given, _ordinates(given, ys, n), strict=False)]
     return _Shape(knots, -1.0, _NO_STEP)
 
 

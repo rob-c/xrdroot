@@ -25,6 +25,19 @@ def quadratic() -> ROOT.TSpline5:
     return ROOT.TSpline5("splinePrecisionTest", 0, 1, YS, SAMPLES)
 
 
+def test_a_splines_ordinates_may_be_a_functions_values_at_its_knots() -> None:
+    """ROOT's constructor whose fourth argument is a ``TF1 *`` rather than an array: the spline
+    takes the function's value at each knot, as ``new TSpline5(name, xx, f, nnp, "b1e1b2e2", ...)``
+    does in splines_test.C. The two forms must agree, knot for knot."""
+    function = ROOT.TF1("f", "sqrt(2)*x*x", 0, 1)
+    from_a_function = ROOT.TSpline5("fromFunction", np.array(XS), function, SAMPLES)
+    from_values = ROOT.TSpline5("fromValues", np.array(XS), np.array(YS), SAMPLES)
+    expect = [(from_a_function.Eval(x), from_values.Eval(x)) for x in (0.05, 0.5, 0.95)]
+    assert all(abs(a - b) < TOLERANCE for a, b in expect)
+    evenly = ROOT.TSpline5("evenly", 0.0, 1.0, function, SAMPLES)
+    assert abs(evenly.Eval(0.5) - math.sqrt(2.0) * 0.25) < TOLERANCE
+
+
 def coefficients(spline: ROOT.TSpline5, i: int) -> list[float]:
     """``GetCoeff`` of knot ``i``, into seven cells as C++ passes them."""
     cells = [np.zeros(1) for _ in range(7)]
