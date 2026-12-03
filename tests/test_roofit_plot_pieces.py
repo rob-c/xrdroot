@@ -141,7 +141,10 @@ def test_the_fit_result_the_frame_and_the_dataset_each_hand_themselves_to_the_cu
     assert frame.Write("the_frame") == 12
     assert data.Write() == 12
     assert [name for _, name in written] == [result.GetName(), "the_frame", "d"]
-    assert [one for one, _ in written] == [result, frame, data]
+    # A result and a frame hand themselves over; a dataset hands its COLUMNS, because RooFit's
+    # own streamer is not this kit's and the data are what can survive a round trip.
+    assert [one for one, _ in written][:2] == [result, frame]
+    assert written[2][0] == data.columns()
 
 
 def test_a_directory_that_cannot_write_leaves_write_answering_zero(monkeypatch: Any) -> None:
