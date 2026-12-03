@@ -514,6 +514,9 @@ class TRandom:
 
     def integer(self, imax: Any, n: Count = None) -> Any:
         """``Integer(imax)``: a whole number in [0, imax[, as ``UInt_t(imax * Rndm())``."""
+        if n is None and type(imax) is int:
+            # one number, drawn one at a time: a loop of a million calls makes no arrays
+            return int((imax % UINT) * self._next())
         count, shape = _count(n, imax)
         top = np.asarray(imax, dtype=np.int64) % UINT
         return _shaped((top * _like(self._take(count), shape)).astype(np.int64), shape)

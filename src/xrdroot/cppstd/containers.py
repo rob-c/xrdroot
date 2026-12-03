@@ -788,9 +788,12 @@ class _Vector(_Container):
             self._data = grown
 
     def push_back(self, value: Any) -> None:
-        self._room(self._size + 1)
-        self._data[self._size] = self._stored(value)
-        self._size += 1
+        # a fill loop pushes millions of these: the room is only made when it runs out
+        size = self._size
+        if size >= len(self._data):
+            self._room(size + 1)
+        self._data[size] = self._stored(value) if self.chars else value
+        self._size = size + 1
 
     def __iadd__(self, values: Any) -> Any:
         """``v += values``: PyROOT's ``insert`` of each of them at the end - an ``RVec`` adds

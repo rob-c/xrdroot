@@ -173,6 +173,23 @@ def test_a_reader_is_a_context_manager_that_lets_its_file_go() -> None:
     assert entry["n"] == 2  # an entry's values outlive the reader that filled them
 
 
+def test_a_reader_given_up_is_still_a_reader_of_its_class_name() -> None:
+    """The end of a ``with`` block makes the reader an object of a subclass that refuses
+    every public name - made once for the class - so an open reader pays nothing for the
+    refusal; the object is still a reader, under the reader's own name."""
+    _write()
+    readers = [ROOT.RNTupleReader.Open("events", "r.root") for _ in range(2)]
+    for reader in readers:
+        with reader:
+            pass
+    first, second = readers
+    assert type(first) is type(second) and type(first) is not ROOT.RNTupleReader
+    assert isinstance(first, ROOT.RNTupleReader) and type(first).__name__ == "RNTupleReader"
+    assert first._closed
+    with pytest.raises(RuntimeError, match="cannot access RNTupleReader after the `with`"):
+        first.GetNEntries()
+
+
 def test_an_entry_takes_and_gives_its_values_by_field_name() -> None:
     """``entry["f"] = v`` is PyROOT's pythonization of ``GetPtr<T>(name)``, typed as the
     field is: a string field takes a ``str``, a number field a number."""

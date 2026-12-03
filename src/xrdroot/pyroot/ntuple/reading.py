@@ -304,8 +304,15 @@ class RNTupleReader(Guarded):
 
     def column(self, name: str) -> Any:
         """A field's values, every entry's, as a view or a loaded entry reads them - counted
-        by the reader's metrics, once they are on."""
-        return self._metrics.reading(name, lambda: self._read(name))
+        by the reader's metrics, once they are on.
+
+        A view asks for its column once per item it hands out, so the column already
+        read, with nothing left for the metrics to count, is answered first and alone.
+        """
+        found = self._columns.get(name)
+        if found is None or self._metrics.counts(name):
+            return self._metrics.reading(name, lambda: self._read(name))
+        return found
 
     def _read(self, name: str) -> Any:
         """A field's values, every entry's, read the first time they are asked for."""
@@ -413,6 +420,8 @@ class RNTupleView:
     def __init__(self, reader: RNTupleReader, name: str, kind: Any = None) -> None:
         self._reader, self._name = reader, name
         self._kind = _held_as(reader, name, kind)
+        #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
+        self._plain = _plain_type(self._kind)
 
     def __class_getitem__(cls, kind: Any) -> Any:
         """``RNTupleView<T>(view)``: a view of the same values - the view itself."""
@@ -420,6 +429,8 @@ class RNTupleView:
 
     def __call__(self, index: Any) -> Any:
         found = self._reader.column(self._name)[int(index)]
+        if type(found) is self._plain:  # a number the file keeps as the view's type
+            return found.item()
         if self._kind is not None:
             found = self._kind.value(found)
         return found.item() if isinstance(found, np.generic) else found
@@ -431,3 +442,11 @@ class RNTupleView:
 
 def _same_view(view: RNTupleView) -> RNTupleView:
     return view
+
+
+def _plain_type(kind: FieldType | None) -> Any:
+    """The NumPy type of a plain number field's values - what :meth:`FieldType.value` would
+    hand back unchanged, but for ``item()`` - or ``None`` for every other kind."""
+    if kind is None or kind.dtype is None or kind.vector or kind.bits:
+        return None
+    return None if kind.record or kind.collection else kind.dtype.type

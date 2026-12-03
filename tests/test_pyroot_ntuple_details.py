@@ -209,3 +209,17 @@ def test_an_active_entry_token_keeps_the_entry_it_is_told() -> None:
     assert token.GetEntryNumber() == 1
     token.Reset()
     assert token.GetEntryNumber() == ROOT.kInvalidNTupleIndex
+
+
+def test_a_field_a_view_read_before_the_metrics_were_on_is_counted_once_they_are() -> None:
+    """A view answers from the column the reader keeps once it is read - but a field read
+    before the metrics were enabled is still counted the first time it is read after."""
+    _write()
+    reader = ROOT.RNTupleReader.Open("events", "d.root")
+    view = reader.GetView["int"]("n")
+    assert view(1) == 2
+    counter = reader.GetMetrics().GetCounter("RNTupleReader.RPageSourceFile.nPageRead")
+    assert counter.GetValueAsInt() == 0
+    reader.EnableMetrics()
+    assert [view(0), view(1)] == [1, 2]
+    assert counter.GetValueAsInt() == 1

@@ -169,10 +169,15 @@ class ReaderMetrics:
         )  # fmt: skip
         return [RNTuplePerfCounter(*spec) for spec in worked]
 
+    def counts(self, name: str) -> bool:
+        """Whether reading the field ``name`` now would be counted: the counters are on and
+        have not yet counted it."""
+        return self.metrics.IsEnabled() and name not in self._counted
+
     def reading(self, name: str, read: Callable[[], Any]) -> Any:
         """``read()``'s result, the field ``name``'s pages counted the first time it is read
         while the counters are on, with the time the reading took."""
-        if not self.metrics.IsEnabled() or name in self._counted:
+        if not self.counts(name):
             return read()
         self._counted.add(name)
         wall, cpu = time.perf_counter_ns(), time.process_time_ns()

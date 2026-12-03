@@ -28,12 +28,6 @@ class Guarded:
     _in_context = False
     _closed = False
 
-    def __getattribute__(self, name: str) -> Any:
-        if not name.startswith("_") and object.__getattribute__(self, "_closed"):
-            known = object.__getattribute__(self, "CONTEXT_NAME")
-            raise RuntimeError(f"cannot access {known} after the `with` statement is exited")
-        return object.__getattribute__(self, name)
-
     def __enter__(self) -> Any:
         known = type(self).CONTEXT_NAME
         if self._closed:
@@ -47,7 +41,38 @@ class Guarded:
         self._close()
         self._in_context = False
         self._closed = True
+        self.__class__ = _refusing(type(self))
         return False
 
     def _close(self) -> None:
         """What the end of the ``with`` block does to the object: ROOT's lets its pointer go."""
+
+
+#: Each class's refusing subclass, made the first time an object of the class is given up.
+_REFUSING: dict[type[Guarded], type[Guarded]] = {}
+
+
+def _refusing(kind: type[Guarded]) -> type[Guarded]:
+    """``kind`` as an object is once its ``with`` block is over: every public name refused.
+
+    The refusal lives on a subclass the object becomes at the end of the block rather
+    than on :class:`Guarded` itself, so that an open reader pays nothing for it - a
+    loop that reads a vector an item at a time asks the reader for its column millions
+    of times, and a ``__getattribute__`` of Python's own on every one of those lookups
+    was most of what the loop cost.
+    """
+    found = _REFUSING.get(kind)
+    if found is None:
+        found = _REFUSING[kind] = type(kind.__name__, (kind,), {
+            "__getattribute__": _refused,
+            "__module__": kind.__module__,
+            "__qualname__": kind.__qualname__,
+        })  # fmt: skip
+    return found
+
+
+def _refused(self: Guarded, name: str) -> Any:
+    if not name.startswith("_"):
+        known = object.__getattribute__(self, "CONTEXT_NAME")
+        raise RuntimeError(f"cannot access {known} after the `with` statement is exited")
+    return object.__getattribute__(self, name)
