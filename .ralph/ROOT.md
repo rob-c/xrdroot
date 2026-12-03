@@ -8829,3 +8829,101 @@ holds; `TH1::AddDirectory(0)` first, as ROOT's own tests do).
 
 **Next**: W0-271's nested containers (the item payload is the inner container's key shape)
 and arm (b)'s declared-class containers; then W0-309, W0-296..303, W0-261.
+
+## Round 203 — the nested containers: both cpp11Containers walls become PASSes, and the fill's snapshot plus the reader's declared container land under them
+
+**Target**: `W0-271`'s (a-nested) arm — `vector<map<int,TH1F>>` at `execUnorderedMap.C:80`,
+`vector<list<TH1F>>` at `execForwardList.C:93`, then `map<int,vector<TH1F>>` — with two
+further bugs the walls' own output measured on the way.
+
+**What landed** (commits `0a545cde` fix, `8aec5b1b` feat, `275dcb21` docs):
+- **The nested containers write and read.** `wcolumns.nested_members` reads a container
+  spelling's own members out before a single entry exists — `map<K,V>` a `first` and a
+  `second`, a sequence of one class the one `ITEM` member; a sequence of numbers has no
+  members of its own and is refused in a sentence at column build
+  (`wcolumns._require_laid_out`) rather than falling to `record_bytes` on a container it
+  would crash on. `held_bytes` writes a held container member as the entry its own whole
+  branch would take, recursively. `wbranch.element_of` names the pair a nested map's
+  items are from the container's own text (`_pair_name` — `map<long,TH1F>`'s branch had
+  been unreadable for the pair spelling), and the pair layout's member record carries
+  the `TStreamerSTL` words (`_stl_extras`, `wclasses.STL = 300`). The read walks a
+  sequence of containers back (`interp._nested_containers` / `_inside_container`,
+  `_whole_container` admitting them, `files._dressed_half` dressing a branch-read one),
+  and all four shapes — `vector<map<int,TH1F>>`, `map<int,vector<TH1F>>`,
+  `forward_list<forward_list<TH1F>>`, `vector<list<TH1F>>` — round-trip through
+  `TTreeReaderValue` at both split levels, bin contents matching.
+- **`TTree::Fill` snapshots its rows.** The round's own probe found every written entry
+  holding the *final* state of a container refilled between fills (read-back event 0
+  answered `entries=20` where the fill-time state was 10), because `store.Slot.keep`
+  kept the live objects and the bytes were packed at seal time. A `ROWS` column's items
+  are deep-copied at the fill (`store._at_fill`) — the same copy the reading side's
+  `containers._held` makes, with the same `TH1::AddDirectory(0)` rule — which is what
+  lets ROOT's own accumulate-and-compare loops (the `cpp11Containers` checks) match.
+- **A `TTreeReaderValue` hands back the container it was declared for.** The written
+  branch records spell every sequence's leaf the `vector` way (the recorded freedom), so
+  a `TTreeReaderValue<std::list<double>>` answered `vector<double>` and ROOT's own
+  `IsSame` overloads fell through to the generic template — two ERROR lines per event on
+  stdout, a DIFF against the `.ref`. `reader._made` now asks the declared type before
+  the branch's classname (ROOT types the reader's `Get` by its template argument),
+  `_container_of` accepts a value the branch already dressed as a container, and
+  `_object_value` consults `_made` of such values too.
+- **`std::forward_list` sat outside the parser's tables.**
+  `check<std::forward_list>("forward_list")` — a template-template call whose head
+  carries `typename V=allocator<T>` — was emitted as a *comparison*
+  (`(check < ROOT.std.forward_list) > 'forward_list'`), because `pycxx.cursor`'s
+  `STD_TYPES` and `KNOWN_TEMPLATES` carried `list` and `deque` but not `forward_list`
+  (nor `unordered_multimap`/`unordered_multiset`). All three are in both now.
+
+**Measured**: `io/cpp11Containers` whole goes **3 PASS / 0 FAIL / 4 UNSUPPORTED →
+5 PASS / 1 FAIL / 1 UNSUPPORTED** of 7 — `forwardList` and `unorderedMap` **PASS**
+(their ColumnWise compares run clean: no ERROR, no differ), and `unorderedSet` walks
+past its `check<std::list>` block to a **new measured wall**:
+`execUnorderedSet.C:45: TypeError: unhashable type: 'vector<TH1F>'` — the kit's unordered
+containers need a hash for a class-valued vector's items.
+
+**Blast radius**: `roottest/root/io/*` whole at the tip (770 tests, `--jobs 3`, 25 min)
+is **522 PASS / 131 FAIL / 36 DIFF / 81 UNSUPPORTED / 0 TIMEOUT**, and at this round's
+true base `fc3c1bf9` (770 tests, `--jobs 3`, 33 min) **520 PASS / 130 FAIL / 36 DIFF /
+84 UNSUPPORTED / 0 TIMEOUT** — the set-diff moves exactly **three rows and loses no
+PASS**: the two feature PASSes and `unorderedSet`'s new wall. The wrong baseline was
+measured first: against round 202's *pre-rebase* io run the diff moved 26 rows and 14
+looked like losses — the whole `io/tree` TRef chain — which at the true base is
+**identical on both sides** (`io/tree`: 5 PASS / 13 FAIL / 2 UNSUPPORTED of 20, 0 rows
+moved; a fresh-dir chain `first` → `create-r` → `test-r` passes at the tip). Those 14
+are the rebase lineage's own: the other session's commits flipped the `N.fUniqueID`
+leaf's `fIsUnsigned` to the honest 1 for a `UInt_t`, a one-byte difference in every
+`tref_test_pid.root` — round 202's pre-rebase run predates it, this round's base does
+not. **The tree kind** whole at the tip (`roottest/root/tree/*`, 296 rows): three rows
+moved against round 202's run — two DIFF→FAIL, non-PASS either side, and one PASS lost,
+`evolution/split/missingsplit`, **which fails alone at the true base `fc3c1bf9` too** —
+the rebase lineage's, like the fourteen io/tree rows. `meta/evolution` whole at the tip: **20 / 7 / 8 / 2** of 37 — round 202's figures.
+
+**Tests**: the map-branches file grows the fill-snapshot and the declared-sequence
+reader tests (25 now), and the two nested refusal pins are rewritten as the round-trip
+tests they now are (`map<int,vector<TH1F>>` round-trips; `map<int,vector<int>>` is
+refused in the new sentence at column build); `tests/test_cint_templates.py` grows the
+defaulted-head template-template call; `cintfake`'s `std` grows the sequences a
+translated program names in a call's arguments. 2 827 pass in the touched families.
+
+**The gate's own findings, closed with it**: a map below the top of another
+container wrote but never read back — the writer refuses it now in the reader's own words,
+the gate recursing through a sequence's items (`map<int,vector<vector<int>>>` refuses at
+the Branch); a refused branch left its slot in the tree, poisoning every later read —
+`_branch_from` takes the slots back on failure; and the dead arms the coverage named went
+(`files._dressed_half`'s list-rebuild, `_reached`'s and `_nested_column`'s None arms,
+`_stl_extras`' number content). A `vector<vector<int>>` — a sequence of number sequences —
+is still claimed by the `Nested` object path and unmeasured; it is priced in the queue.
+
+**Docs**: `docs/gotchas/a-fill-snapshots-its-rows-at-the-fill-a-refilled.md` and
+`docs/instructions/a-tree-reader-value-hands-back-the-container-it-was.md`, both in nav.
+
+**Gates**: ruff clean; mypy 1174 files; maintainability green once `nested_members` was
+split (`_members_laid_out`); components 1174 modules / 14 054 imports / 0 undeclared;
+`mkdocs --strict`; the two-command coverage gate: part 1 **1 failed / 16 582 passed** — the glviewer
+`SavePicture` flake, which fails identically alone at the round's own base — and part 2
+44 passed, `coverage report` **`TOTAL 144305 0 35798 0 100%`**, every statement and branch
+covered.
+
+**Next**: `W0-271`'s hashed containers (`execUnorderedSet.C:45`) and arm (b)'s
+declared-class containers (`01/test1.cxx:125`); `W0-310` (the branch records' vector
+spelling, ten `startswith("vector<")` gates measured); then W0-309, W0-296..303, W0-261.
