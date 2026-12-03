@@ -181,3 +181,24 @@ def test_a_shape_the_reader_does_not_know_carries_no_parameters(tmp_path: Path) 
                             '<box name="box1" lunit="cm" x="2" y="4" z="6"/>\n'
                             '  <trapezoid name="odd" lunit="cm" z="1"/>')
     assert gdml.read(written(tmp_path, text)).solids["odd"].params == ()
+
+
+def test_the_optical_surfaces_of_a_structure_are_not_volumes(tmp_path: Path) -> None:
+    """``<structure>`` holds ``<skinsurface>``, ``<bordersurface>`` and ``<surfacesurface>``
+    beside its ``<volume>``s; they describe how light crosses a boundary and have no
+    ``<solidref>`` to give, so reading every child as a volume refused
+    visualisation/geom/gdml/testoptical.C's file with "a <physvol> has no <solidref>"."""
+    text = DOCUMENT.replace(
+        "</structure>",
+        '  <skinsurface name="skinsrf1" surfaceproperty="surf1">\n'
+        '   <volumeref ref="inner"/>\n'
+        "  </skinsurface>\n"
+        '  <bordersurface name="bordersrf1" surfaceproperty="surf2">\n'
+        '   <physvolref ref="pv1"/>\n'
+        "  </bordersurface>\n"
+        " </structure>",
+    )
+    geometry = gdml.read(written(tmp_path, text))
+    assert sorted(geometry.volumes) == ["inner", "world"]
+    counts = geometry.counts()
+    assert (counts.nodes, counts.volumes, counts.max_level) == (4, 2, 1)

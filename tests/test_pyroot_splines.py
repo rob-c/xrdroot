@@ -215,3 +215,58 @@ def test_the_macro_saveas_writes_is_the_spline_when_the_interpreter_runs_it(
     spline = ROOT.gInterpreter.ProcessLine(code)
     for x, y in zip(XS, YS, strict=True):
         assert spline(x) == pytest.approx(y, abs=TOLERANCE)
+
+
+def test_a_cubic_spline_is_unique_so_its_numbers_are_roots(  ) -> None:
+    """``TSpline3`` with two clamped ends: a cubic agreeing with its neighbours in value and
+    first two derivatives is UNIQUE, so these are ROOT's own numbers (measured under the
+    6.40.04 oracle for the same knots) and not merely a good fit: the spline reproduces the
+    quadratic it was given exactly, and the ends keep the derivatives it was handed."""
+    quadratic = np.array([0.0, 1.0, 2.0])
+    cubic = ROOT.TSpline3("q", quadratic, quadratic**2, 3, "b1e1", 0.0, 4.0)
+    assert abs(cubic.Eval(0.5) - 0.25) < TOLERANCE
+    assert abs(cubic.Eval(1.5) - 2.25) < TOLERANCE
+    assert (cubic.Derivative(0.0), cubic.Derivative(2.0)) == (0.0, 4.0)
+    assert (cubic.GetNp(), cubic.GetXmin(), cubic.GetXmax()) == (3, 0.0, 2.0)
+    # splines_test.C's own function and knots, and what the oracle printed for them.
+    function = ROOT.TF1("f", "sqrt(2)*x*x", 0, 1)
+    for knots in range(2, 7):
+        xs = np.array([i / (knots - 1.0) for i in range(knots)])
+        spine = ROOT.TSpline3(
+            "s", xs, np.sqrt(2.0) * xs**2, knots,
+            "b1e1", function.Derivative(0), function.Derivative(1),
+        )  # fmt: skip
+        assert abs(spine.Eval(0.3) - 0.127279221) < TOLERANCE
+        assert abs(spine.Eval(0.7) - 0.692964646) < TOLERANCE
+        assert abs(spine.Derivative(0.3) - 0.848528137) < TOLERANCE
+
+
+def test_a_cubic_spline_with_no_end_condition_is_natural() -> None:
+    """ROOT's default: no curvature at either end, which is not the same spline."""
+    xs = np.array([0.0, 1.0, 2.0, 3.0])
+    natural = ROOT.TSpline3("natural", xs, xs**2, 4)
+    clamped = ROOT.TSpline3("clamped", xs, xs**2, 4, "b1e1", 0.0, 6.0)
+    # Both pass through the knots; they differ BETWEEN them, and only the clamped one keeps
+    # the derivative the ends were handed.
+    assert abs(natural.Eval(float(xs[1])) - 1.0) < TOLERANCE  # through every knot
+    assert abs(natural.Eval(float(xs[2])) - 4.0) < TOLERANCE
+    assert abs(clamped.Derivative(0.0) - 0.0) < 1e-12
+    assert natural.Derivative(0.0) != clamped.Derivative(0.0)
+
+
+def test_a_cubic_spline_draws_in_its_own_look_on_the_current_pad() -> None:
+    """``TSpline::Draw`` hands its points to a graph: the spline is a ``TNamed`` and a
+    ``TAtt*``, and splines_test.C sets a colour and a width on each before drawing it."""
+    canvas = ROOT.TCanvas("c", "c", 200, 150)
+    function = ROOT.TF1("f", "sqrt(2)*x*x", 0, 1)
+    for maker in (ROOT.TSpline3, ROOT.TSpline5):
+        spline = maker("s", np.array([0.0, 0.5, 1.0]), np.array([0.0, 0.35, 1.41]), 3)
+        spline.SetLineColor(ROOT.kRed)
+        spline.SetLineWidth(3)
+        spline.SetMarkerColor(ROOT.kMagenta)
+        spline.SetMarkerStyle(20)
+        spline.SetMarkerSize(1.5)
+        spline.Draw("lcsame")
+        assert (spline.GetLineColor(), spline.GetLineWidth()) == (ROOT.kRed, 3)
+    canvas.Close()
+    assert function.GetName() == "f"

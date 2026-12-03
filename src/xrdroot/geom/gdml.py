@@ -318,6 +318,11 @@ def _at(physvol: ET.Element, table: dict[str, tuple[float, float, float]], tag: 
 
 def _volumes(geometry: Geometry, section: ET.Element) -> None:
     for volume in section:
+        if _tag(volume) != "volume":
+            # <structure> also holds the optical surfaces - <skinsurface>, <bordersurface>,
+            # <surfacesurface> - which describe how light crosses a boundary and are no
+            # volumes at all: they have no solidref to give.
+            continue
         name = volume.get("name", "")
         geometry.volumes[name] = Volume(
             name=name, solid=_named(volume, "solidref"),

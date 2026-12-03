@@ -16,9 +16,11 @@ from typing import Any
 
 import numpy as np
 
+from ...errors import UnsupportedFeatureError
+from .objects import TAttFill, TAttLine, TAttMarker
 from .refs import store
 
-__all__ = ["TSpline5"]
+__all__ = ["TSpline3", "TSpline5"]
 
 #: The knots are equidistant, so ``FindX`` finds an interval by dividing: ``fKstep``.
 _STEP = True
@@ -28,6 +30,60 @@ _NO_STEP = False
 _NPX = 100
 #: ``SaveAs`` folds a coefficient array five values to a line, under the opening brace.
 _FOLD = "\n" + " " * 23
+
+
+class _SplineLook(TAttLine, TAttFill, TAttMarker):
+    """What a spline draws with, and how: ROOT's ``TSpline`` is a ``TNamed`` and a ``TAtt*``.
+
+    A spline paints itself as a curve - ``TSpline::Draw`` hands its ``fNpx`` points to a
+    ``TGraph`` and lets that draw - so the colours, widths and markers set on the spline are
+    the ones the curve comes out with, which is what ``splines_test.C`` draws five times.
+    """
+
+    #: ``TSpline``'s title, which the spline class itself sets.
+    _title: str
+
+    # The attribute mixins install these; naming them here is what a type checker sees.
+    GetLineColor: Any
+    GetLineWidth: Any
+    GetLineStyle: Any
+    GetMarkerColor: Any
+    GetMarkerStyle: Any
+    GetMarkerSize: Any
+
+    def GetXmin(self) -> float:
+        raise NotImplementedError
+
+    def GetXmax(self) -> float:
+        raise NotImplementedError
+
+    def GetNpx(self) -> int:
+        raise NotImplementedError
+
+    def Eval(self, x: Any) -> Any:
+        raise NotImplementedError
+
+    def _curve(self) -> Any:
+        """The ``TGraph`` of this spline's points, carrying this spline's own look."""
+        from .graphs import TGraph
+
+        at = np.linspace(self.GetXmin(), self.GetXmax(), self.GetNpx())
+        curve: Any = TGraph(len(at), at, np.array([self.Eval(float(x)) for x in at], dtype=float))
+        curve.SetName(self._title or "spline")
+        curve.SetTitle(self._title)
+        curve.SetLineColor(self.GetLineColor())
+        curve.SetLineWidth(self.GetLineWidth())
+        curve.SetLineStyle(self.GetLineStyle())
+        curve.SetMarkerColor(self.GetMarkerColor())
+        curve.SetMarkerStyle(self.GetMarkerStyle())
+        curve.SetMarkerSize(self.GetMarkerSize())
+        return curve
+
+    def Draw(self, option: str = "") -> None:
+        """``Draw``: the curve's points, on the current pad, in this spline's own look."""
+        from .hooks import draw_hook
+
+        draw_hook(self._curve(), str(option))
 
 
 class _Knot:
@@ -257,7 +313,7 @@ _TAIL = (
 )
 
 
-class TSpline5:
+class TSpline5(_SplineLook):
     """ROOT's quintic spline: ``Eval``, ``Derivative``, ``GetCoeff`` and ``SaveAs``."""
 
     def __init__(self, title: str = "", *given: Any) -> None:
@@ -496,3 +552,166 @@ class TSpline5:
         knots[last].e = knots[last].d = 0.0
         knots[last].c = knots[last - 1].c + t * 10
         knots[last].b += (knots[last].c - t) * q
+
+
+class TSpline3(_SplineLook):
+    """ROOT's cubic spline: ``Eval`` and ``Derivative`` over ``TSpline3``'s own knots.
+
+    A cubic that agrees with its neighbours in value, first and second derivative is UNIQUE
+    once two end conditions are fixed, so the coefficients here are ROOT's own: ``b1``/``e1``
+    fix the first derivative at the two ends (``splines_test.C`` passes the function's),
+    ``b2``/``e2`` the second, and with neither the spline is natural - both ends' second
+    derivative zero, which is ROOT's default too.
+    """
+
+    def __init__(self, title: str = "", *given: Any) -> None:
+        """``TSpline3(title, x, y, n, opt, b1, e1)``, or the ``TF1 *`` form, as ``TSpline5``."""
+        self._title = str(title)
+        self._npx = _NPX
+        if len(given) < 3:
+            raise UnsupportedFeatureError(
+                "TSpline3 needs its knots: give TSpline3(title, x, y, n), or the same with a "
+                "TF1 where the values go"
+            )
+        xs = np.asarray(given[0], dtype=float).ravel()[: int(given[2])]
+        ys = np.array(_ordinates(xs, given[1], len(xs)), dtype=float)
+        option = given[3] if len(given) > 3 else None
+        ends = [float(value) for value in given[4:6]]
+        self._xs, self._ys = xs, ys
+        self._second = self._solve(option, ends)
+        self._first = self._slopes()
+
+    def _solve(self, option: Any, ends: Sequence[float]) -> np.ndarray[Any, Any]:
+        """The second derivatives at the knots, from the tridiagonal system the ends fix."""
+        xs, ys = self._xs, self._ys
+        count = len(xs)
+        widths = np.diff(xs)
+        slopes = np.diff(ys) / widths
+        matrix = np.zeros((count, count))
+        right = np.zeros(count)
+        rows = range(1, count - 1)
+        for i in rows:
+            matrix[i, i - 1] = widths[i - 1]
+            matrix[i, i] = 2.0 * (widths[i - 1] + widths[i])
+            matrix[i, i + 1] = widths[i]
+            right[i] = 6.0 * (slopes[i] - slopes[i - 1])
+        text = str(option or "")
+        if "b1" in text or "b2" in text:
+            self._end_row(
+                matrix, right, 0, widths[0], ends[0], slopes[0], "b1" in text, at_start=True
+            )
+            self._end_row(
+                matrix,
+                right,
+                count - 1,
+                widths[-1],
+                ends[1],
+                slopes[-1],
+                "b1" in text,
+                at_start=False,
+            )
+        else:  # natural: no curvature at either end
+            matrix[0, 0] = matrix[count - 1, count - 1] = 1.0
+        return np.linalg.solve(matrix, right)
+
+    @staticmethod
+    def _end_row(
+        matrix: Any,
+        right: Any,
+        row: int,
+        width: float,
+        value: float,
+        slope: float,
+        first: bool,
+        at_start: bool,
+    ) -> None:
+        """One end of the system: the first derivative given, or the second, which is ``value``.
+
+        A clamped end says how far the given first derivative is from the interval's own
+        slope, and the sign of that difference turns round at the far end - the spline runs
+        on past the last knot rather than back before the first.
+        """
+        matrix[row, row] = 2.0 if first else 1.0
+        neighbour = 1 if at_start else row - 1
+        matrix[row, neighbour] = 1.0 if first else 0.0
+        if not first:
+            right[row] = float(value)
+        else:
+            right[row] = 6.0 * ((slope - value) if at_start else (value - slope)) / width
+
+    def _slopes(self) -> np.ndarray[Any, Any]:
+        """Each knot's first derivative, which the second derivative's polynomial gives."""
+        xs, ys, second = self._xs, self._ys, self._second
+        found = np.zeros(len(xs))
+        for i in range(len(xs) - 1):
+            width = xs[i + 1] - xs[i]
+            found[i] = (ys[i + 1] - ys[i]) / width - width * (2.0 * second[i] + second[i + 1]) / 6.0
+        found[-1] = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2]) + (xs[-1] - xs[-2]) * (
+            2.0 * second[-1] + second[-2]
+        ) / 6.0
+        return found
+
+    def GetNp(self) -> int:
+        """How many knots the spline has."""
+        return len(self._xs)
+
+    def GetXmin(self) -> float:
+        return float(self._xs[0])
+
+    def GetXmax(self) -> float:
+        return float(self._xs[-1])
+
+    def GetNpx(self) -> int:
+        return self._npx
+
+    def SetNpx(self, n: int) -> None:
+        self._npx = int(n)
+
+    def Eval(self, x: Any) -> Any:
+        """The spline's value at ``x``, or the nearest knot's outside the knots."""
+        points = np.atleast_1d(np.asarray(x, dtype=float))
+        found = np.array([self._at(float(one)) for one in points])
+        return found[0] if np.ndim(x) == 0 else found
+
+    def _at(self, x: float) -> float:
+        """The interval ``x`` falls in, and the polynomial that starts there."""
+        xs = self._xs
+        i = int(np.clip(np.searchsorted(xs, x, side="right") - 1, 0, len(xs) - 2))
+        return self._polynomial(i, x)
+
+    def _polynomial(self, i: int, x: float) -> float:
+        """The cubic on interval ``i`` at ``x``, from the two ends' values and curvatures."""
+        xs, ys, second = self._xs, self._ys, self._second
+        width = xs[i + 1] - xs[i]
+        first = self._curved(second[i], x, xs[i + 1], width)
+        last = self._curved(second[i + 1], x, xs[i], -width)
+        return float(
+            first
+            + last
+            + (ys[i] - second[i] * width * width / 6.0) * (xs[i + 1] - x) / width
+            + (ys[i + 1] - second[i + 1] * width * width / 6.0) * (x - xs[i]) / width
+        )
+
+    @staticmethod
+    def _curved(second: float, x: float, end: float, width: float) -> float:
+        """One end's share of the cubic: its curvature times the distance to the other end."""
+        return second * (end - x) ** 3 / (6.0 * width)
+
+    def Derivative(self, x: Any) -> Any:
+        """The spline's first derivative at ``x``."""
+        points = np.atleast_1d(np.asarray(x, dtype=float))
+        found = np.array([self._slope_at(float(one)) for one in points])
+        return found[0] if np.ndim(x) == 0 else found
+
+    def _slope_at(self, x: float) -> float:
+        xs, ys, second = self._xs, self._ys, self._second
+        i = int(np.clip(np.searchsorted(xs, x, side="right") - 1, 0, len(xs) - 2))
+        width = xs[i + 1] - xs[i]
+        return float(
+            (ys[i + 1] - ys[i]) / width
+            - (3.0 * second[i] * (xs[i + 1] - x) ** 2) / (6.0 * width)
+            + (3.0 * second[i + 1] * (x - xs[i]) ** 2) / (6.0 * width)
+        )
+
+    def __repr__(self) -> str:
+        return f"<TSpline3 {self._title!r} of {self.GetNp()} knots>"
