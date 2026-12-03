@@ -108,6 +108,12 @@ class TKey(TNamed):
     def GetClassName(self) -> str:
         return self._classname
 
+    def SetName(self, name: Any) -> None:
+        """``SetName``: the key is found by its new name in its directory from now on."""
+        super().SetName(name)
+        if isinstance(self._directory, TDirectoryFile):
+            self._directory._index = None
+
     def GetCycle(self) -> int:
         return self._cycle
 
@@ -226,6 +232,8 @@ class TDirectoryFile(TDirectory):
     ) -> None:
         super().__init__(name, title, mother=mother)
         self._keys: list[TKey] = []
+        #: The keys by name - see :meth:`_named` - with the list they index and its length.
+        self._index: tuple[list[TKey], int, dict[str, list[TKey]]] | None = None
         self._subdirs: dict[str, TDirectoryFile] = {}
         self._read: dict[str, Any] = {}
         self._writer: Any = None
@@ -281,8 +289,9 @@ class TDirectoryFile(TDirectory):
     def _keys_from(self, reader: Any) -> None:
         if reader is None:
             return
-        names = list(dict.fromkeys(key.name for key in reader.all_keys()))
-        found = sorted(reader.all_keys(), key=lambda key: (names.index(key.name), -key.cycle))
+        names = {name: at for at, name in enumerate(dict.fromkeys(
+            key.name for key in reader.all_keys()))}  # fmt: skip
+        found = sorted(reader.all_keys(), key=lambda key: (names[key.name], -key.cycle))
         for key in found:
             classname = "TDirectoryFile" if key.classname == "TDirectory" else key.classname
             self._keys.append(TKey(key.name, key.title, classname, key.cycle, self, key))
@@ -350,7 +359,7 @@ class TDirectoryFile(TDirectory):
 
     def GetKey(self, name: Any, cycle: int = 9999) -> Any:
         """``GetKey``: the key of ``name`` - its newest cycle, or ``cycle`` if given."""
-        found = [key for key in self._keys if key.GetName() == str(name)]
+        found = self._named(str(name))
         chosen = [key for key in found if key.GetCycle() == cycle] or found
         return max(chosen, key=lambda key: key.GetCycle()) if chosen else None
 
@@ -504,12 +513,32 @@ class TDirectoryFile(TDirectory):
 
     def _note_key(self, name: str, title: str, classname: str) -> TKey:
         """A key for a record just written: the next cycle, listed before the older ones."""
-        older = [key for key in self._keys if key.GetName() == name]
+        older = self._named(name)
         cycle = max((key.GetCycle() for key in older), default=0) + 1
         made = TKey(name, title, classname, cycle, self)
         at = self._keys.index(older[0]) if older else len(self._keys)
         self._keys.insert(at, made)
+        assert self._index is not None  # made by _named, just now
+        index = self._index[2]
+        index.setdefault(name, []).insert(0, made)
+        self._index = (self._keys, len(self._keys), index)
         return made
+
+    def _named(self, name: str) -> list[TKey]:
+        """Every key of ``name`` here, in the order of the list of keys.
+
+        A file of ten thousand histograms is written and read a name at a time, and a
+        pass over every key for each name made that take a time growing with the square
+        of the keys. The index is kept up as keys are noted here, and made again when
+        the list was replaced or changed length behind this directory's back.
+        """
+        index = self._index
+        if index is None or index[0] is not self._keys or index[1] != len(self._keys):
+            made: dict[str, list[TKey]] = {}
+            for key in self._keys:
+                made.setdefault(key.GetName(), []).append(key)
+            index = self._index = (self._keys, len(self._keys), made)
+        return index[2].get(name, [])
 
     def Write(self, name: Any = None, option: int = 0, bufsize: int = 0) -> int:
         """``Write``: every object in memory here written, and every directory below its own.

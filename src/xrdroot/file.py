@@ -81,6 +81,7 @@ class Source:
         "info",
         "companions",
         "_streamers",
+        "_wholes",
         "_pid",
         "_reopen",
         "_inherited",
@@ -103,6 +104,8 @@ class Source:
         #: friends are in - which close when it does.
         self.companions: list[Any] = []
         self._streamers: dict[str, Any] | None = None
+        #: How an object of each class standing alone in a key reads, worked out once.
+        self._wholes: dict[str, Any] = {}
         self._pid = os.getpid()
         self._reopen = reopen
         self._inherited: IO[bytes] | None = None
@@ -132,6 +135,20 @@ class Source:
 
             self._streamers = read_streamers(self)
         return self._streamers
+
+    def whole(self, classname: str) -> Any:
+        """How an object of ``classname`` standing alone in a key reads: worked out from the
+        file's description of the class once, and kept with that description.
+
+        Working the plan out costs several times what reading one object by it does, and
+        a file of ten thousand histograms asks for the same plan ten thousand times.
+        """
+        found = self._wholes.get(classname)
+        if found is None:
+            from .interp import whole_object
+
+            found = self._wholes[classname] = whole_object(classname, self)
+        return found
 
     def _adopt(self) -> None:
         """Open the file again, because this process is not the one that did.
@@ -303,12 +320,14 @@ class Directory:
     for ``"events;1"`` outright.
     """
 
-    __slots__ = ("_source", "_keys", "path")
+    __slots__ = ("_source", "_keys", "path", "_index")
 
     def __init__(self, source: Source, keys: list[Key], path: str = "") -> None:
         self._source = source
         self._keys = keys
         self.path = path
+        #: The keys by name - see :meth:`_named` - with the list they index and its length.
+        self._index: tuple[list[Key], int, dict[str, list[Key]]] | None = None
 
     def __repr__(self) -> str:
         return f"<Directory {self.path or '/'} with {len(self._keys)} keys>"
@@ -322,9 +341,7 @@ class Directory:
     def _key(self, name: str) -> Key:
         wanted, _, cycle = name.partition(";")
         found = None
-        for key in self._keys:
-            if key.name != wanted:
-                continue
+        for key in self._named(wanted):
             if cycle:
                 if str(key.cycle) == cycle:
                     return key
@@ -333,6 +350,21 @@ class Directory:
         if found is None:
             raise KeyError(f"{name!r} is not in {self.path or '/'}; there is {', '.join(self)}")
         return found
+
+    def _named(self, name: str) -> list[Key]:
+        """Every key of ``name``, in the order written.
+
+        A file of ten thousand histograms read a name at a time took a pass over all of
+        its keys for each, a time growing with the square of the keys. The index is made
+        again whenever the list was replaced or grew - an update appends to it.
+        """
+        index = self._index
+        if index is None or index[0] is not self._keys or index[1] != len(self._keys):
+            made: dict[str, list[Key]] = {}
+            for key in self._keys:
+                made.setdefault(key.name, []).append(key)
+            index = self._index = (self._keys, len(self._keys), made)
+        return index[2].get(name, [])
 
     def key(self, name: str) -> Key:
         """The key ``name`` is read through - the newest cycle, or ``"name;2"``'s.
@@ -399,9 +431,9 @@ class Directory:
             return require("io.workspace", "RooWorkspace")(
                 key.buffer(self._source), self._source.streamers()
             )
-        from .interp import Refused, whole_object
+        from .interp import Refused
 
-        column = whole_object(key.classname, self._source)
+        column = self._source.whole(key.classname)
         if isinstance(column, Refused):
             raise UnsupportedFeatureError(
                 f"{key.name!r} is a {key.classname}, and this reader will not guess at "

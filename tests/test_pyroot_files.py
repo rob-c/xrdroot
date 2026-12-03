@@ -885,3 +885,33 @@ def test_a_compressed_file_being_written_says_how_much_it_saves():
     h.Write()
     assert made.GetCompressionFactor() > 2
     made.Close()
+
+
+def test_keys_are_found_by_name_as_they_are_written_renamed_and_dropped():
+    """A directory looks a key up by its name in an index it keeps up as keys are noted,
+    rather than a pass over every key; a key renamed is found by its new name, and a
+    list of keys replaced or emptied behind the directory's back is indexed afresh."""
+    out = ROOT.TFile("keys.root", "RECREATE")
+    for name in ("a", "b", "a"):
+        ROOT.TNamed(name, "title").Write()
+    newest, older = out.GetKey("a"), out.GetKey("a", 1)
+    expect(
+        ([key.GetName() for key in out.GetListOfKeys()], ["a", "a", "b"]),
+        (newest.GetCycle(), 2),
+        (older.GetCycle(), 1),
+    )
+    out.GetKey("b").SetName("c")
+    expect(
+        (out.GetKey("b") is None, True),
+        (out.GetKey("c").GetCycle(), 1),
+    )
+    out._keys = [key for key in out._keys if key is not newest]
+    expect((out.GetKey("a") is older, True))
+    out._keys.clear()
+    expect((out.GetKey("a") is None, True))
+    ROOT.TNamed("a", "title").Write()
+    expect((out.GetKey("a").GetCycle(), 1))
+    loose = files.TKey("loose", "", "TNamed")
+    loose.SetName("renamed")  # a key in no directory has no index to tell
+    expect((loose.GetName(), "renamed"))
+    out.Close()
