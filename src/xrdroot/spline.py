@@ -108,6 +108,14 @@ Polynomial = CubicKnot | QuinticKnot
 _KNOTS: dict[int, type[CubicKnot] | type[QuinticKnot]] = {CUBIC: CubicKnot, QUINTIC: QuinticKnot}
 
 
+#: What a spline says when it is given fewer than two knots: it is one polynomial per pair of
+#: them, so one knot is a curve that cannot bend anywhere.
+_TOO_FEW = (
+    "A spline is a polynomial between each pair of knots, so it needs at least two of them and "
+    "{0} were given: give two or more, which is one interval."
+)
+
+
 def evenly_spread(xmin: float, xmax: float, count: int) -> tuple[list[float], float]:
     """``count`` knots spread over ``xmin .. xmax``, and the ``fDelta`` between them.
 
@@ -154,10 +162,7 @@ class Spline:
         knots: list[Polynomial] = [_KNOTS[order](float(x), float(y))
                                    for x, y in zip(xs, ys, strict=False)]
         if len(knots) < 2:
-            raise ValueError(
-                f"A spline is a polynomial between each pair of knots, so it needs at least two "
-                f"of them and {len(knots)} were given: give two or more, which is one interval."
-            )
+            raise ValueError(_TOO_FEW.format(len(knots)))
         self.knots = knots
         self.xmin = self.knots[0].x
         self.xmax = self.knots[-1].x
@@ -767,14 +772,98 @@ def design_matrix(centres: Any, knots: Any, kind: int = CUBIC) -> np.ndarray[Any
     columns summed in the same proportion - which is why one least-squares solve is exact and no
     minimiser is needed. Each column is a spline of this module's own making, so what is fitted
     is ROOT's spline: its knots, its search and its end conditions.
+
+    The columns are built by one run of ROOT's coefficient arithmetic rather than one run each,
+    and then read at every bin in one NumPy pass, because the search for how many knots a spline
+    wants builds a matrix like this one per count it tries: forty-odd of them on a hundred bins,
+    where a matrix built a column at a time puts a hundred thousand steps of Python between a
+    reader clicking a branch and the tile appearing.
     """
     at = np.asarray(knots, float).ravel()
-    matrix = np.empty((len(np.asarray(centres, float).ravel()), len(at)))
-    for column in range(len(at)):
-        heights = np.zeros(len(at))
-        heights[column] = 1.0
-        matrix[:, column] = Spline(kind, at, heights).values(centres)
-    return matrix
+    points = np.asarray(centres, float).ravel()
+    return _sampled(points, at, _unit_table(at, kind), kind)
+
+
+#: The coefficients ``GetCoeff`` hands out past the abscissa, in its own order: the value at the
+#: knot, then the derivatives each divided by its factorial, as many as the order has them.
+_COEFFICIENTS = ("y", "b", "c", "d", "e", "f")
+
+
+def _stacked(xs: np.ndarray[Any, Any], kind: int) -> Spline:
+    """ROOT's spline built through *every* unit height at once, as one table of coefficients.
+
+    ``BuildCoeff`` is a formula per knot and none of its steps mixes one height with another, so
+    the same formulae run on a column of heights answer for every column at once - with the same
+    digits, because each step is the same arithmetic on the same two numbers. With the identity
+    for the heights, knot ``at`` of the answer holds ``count`` coefficients, one per column, and
+    column ``j``'s are those of the spline through the unit height at knot ``j``.
+
+    The answer is a :class:`Spline` for the sake of its arithmetic alone: it is never evaluated
+    as one, which would answer with an array, and it carries no end conditions because a fit has
+    none to give - the matrix is ROOT's default spline, not-a-knot at a cubic's ends.
+    """
+    count = len(xs)
+    if count < 2:
+        raise ValueError(_TOO_FEW.format(count))
+    # Row j of the identity is the unit height at knot j, so a column of the answer is one column
+    # of the fit's matrix and the whole table is every column at once.
+    unit = np.eye(count)
+    spline = Spline.__new__(Spline)
+    spline.order, spline.kstep, spline.delta = kind, False, -1.0
+    knots: list[Polynomial] = [_KNOTS[kind]() for _ in range(count)]
+    for at, knot in enumerate(knots):
+        knot.x = float(xs[at])
+        knot.y = unit[at]
+    spline.knots = knots
+    spline.xmin, spline.xmax = spline.knots[0].x, spline.knots[-1].x
+    spline._beg = spline._end = 0
+    spline._valbeg = spline._valend = 0.0
+    spline.np = count
+    _coefficients(spline)
+    return spline
+
+
+def _unit_table(xs: np.ndarray[Any, Any], kind: int) -> np.ndarray[Any, Any]:
+    """The coefficients each knot's unit height produces: ``table[knot, height]``.
+
+    ROOT builds a spline's coefficients by solving one linear system, so the coefficients of the
+    spline through any heights are those of the unit splines summed in the same proportion - and
+    the unit splines are one build, which is all the per-column work there is left. Sampling
+    *that* table with NumPy instead of asking each spline for its values one bin at a time is what
+    keeps the search for a knot count to a few tens of milliseconds rather than a second.
+    """
+    count = len(xs)
+    kept = 7 if kind == QUINTIC else 5
+    built = _stacked(xs, kind)
+    table = np.empty((count, count, kept - 1))
+    for at, knot in enumerate(built.knots):
+        for which, name in enumerate(_COEFFICIENTS[: kept - 1]):
+            table[at, :, which] = getattr(knot, name)
+    return table
+
+
+def _sampled(points: np.ndarray[Any, Any], xs: np.ndarray[Any, Any],
+             table: np.ndarray[Any, Any], kind: int) -> np.ndarray[Any, Any]:  # fmt: skip
+    """``table`` taken to ``points``: the polynomial each point falls in, by Horner's rule.
+
+    The knot a point belongs to is found as ROOT finds it - the last knot the point lies past, a
+    cubic answering from the interval before the last - so what is sampled is ROOT's spline and
+    not an approximation of it.
+    """
+    at = np.clip(np.searchsorted(xs, points, side="left") - 1, 0, len(xs) - 1)
+    # A point past the last knot is answered by that knot's own polynomial, and which polynomial
+    # that is decides the last digits: a quintic's is the last knot's, while a cubic answers from
+    # the interval before it - ROOT's bug 71651, which ``Spline._polynomial`` already keeps.
+    if kind == CUBIC:
+        at = np.minimum(at, len(xs) - 2)
+    else:
+        at = np.where(points >= xs[-1], len(xs) - 1, at)
+    positioned = points - xs[at]
+    coefficients = table[at]
+    total = coefficients[..., -1]
+    for power in range(coefficients.shape[-1] - 2, -1, -1):
+        total = coefficients[..., power] + positioned[:, None] * total
+    return np.asarray(total, dtype=float)
 
 
 def fit_spline(centres: Any, contents: Any, errors: Any, knots: Any,
@@ -783,10 +872,12 @@ def fit_spline(centres: Any, contents: Any, errors: Any, knots: Any,
 
     ``centres`` are the bins' x, ``contents`` and ``errors`` their heights and their bars, and a
     bin counts as much as its error says. One weighted linear least-squares solve answers the
-    heights and their covariance together, because the spline is linear in the heights; the
-    covariance is the same solve's pseudo-inverse squared, which is the inverse of
-    ``A`` transpose ``W A``. A knot per bin is the spline through every point, an empty ndf and no
-    error; more knots than bins is refused, since there is no bin left to place one on.
+    heights and their covariance together, because the spline is linear in the heights: the solve
+    is the QR factorisation of the weighted design, the heights come from that factor by
+    substitution, and the covariance is its inverse times its transpose - which is the inverse of
+    ``A`` transpose ``W`` squared ``A``, from the same numbers. A knot per bin is the spline
+    through every point, an empty ndf and no error; more knots than bins is refused, since there
+    is no bin left to place one on.
     """
     x = np.asarray(centres, float).ravel()
     y = np.asarray(contents, float).ravel()
@@ -795,11 +886,73 @@ def fit_spline(centres: Any, contents: Any, errors: Any, knots: Any,
     _checked(x, y, sigma, at)
     weight = 1.0 / sigma
     design = design_matrix(x, at, kind)
-    solver = np.linalg.pinv(design * weight[:, None])
-    heights = solver @ (y * weight)
+    heights, covariance = _factorised(design * weight[:, None], y * weight)
     residual = (y - design @ heights) * weight
-    return SplineFit(heights=heights, covariance=solver @ solver.T,
-                     chi2=float(np.sum(residual**2)), ndf=len(x) - len(at))  # fmt: skip
+    return SplineFit(heights=heights, covariance=covariance,
+                     chi2=float(residual @ residual), ndf=len(x) - len(at))  # fmt: skip
+
+
+#: How small a diagonal entry of a triangular factor counts as nought, relative to the largest:
+#: far above the rounding of a design of any size a fit is made of, and far below the conditioning
+#: a fit survives, so a design that is in any doubt is answered by the pseudo-inverse.
+_SINGULAR = 1e-12
+
+
+def _factorised(weighted: np.ndarray[Any, Any], rhs: np.ndarray[Any, Any],
+                ) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:  # fmt: skip
+    """The heights and their covariance, from one factorisation of the weighted design.
+
+    ``weighted`` is the design with each bin's row divided by its own error, so this is the
+    ordinary least-squares problem of the bins' weights; one factor of that matrix answers both
+    questions. The covariance is the factor's inverse times its transpose, which is the inverse
+    of ``A`` transpose ``W`` squared ``A``, and the heights are that same covariance against the
+    weighted design's transpose - the two numbers a fit reports, from one set of numbers, so a
+    height and the error on it can never disagree about the design they came from.
+
+    The factor is the QR one and not a Cholesky factor of the normal matrix, which is the same
+    arithmetic with a squaring in it: ``R`` transpose ``R`` is the normal matrix, so QR takes the
+    square root of the conditioning and never forms the product at all. It is also the cheaper
+    factorisation by far on a busy machine, where a Cholesky of an eighty-six-knot normal matrix
+    can cost a hundred milliseconds against a fifth of one - and this fit is asked for forty
+    times over while the knot count a tile starts at is searched for.
+
+    A design is not always of full rank - a knot whose column is nothing but noughts, two knots no
+    bin can tell apart - and a matrix without full rank has no factor to invert. That case is
+    answered the way it always was, by the pseudo-inverse, which is the minimum-norm answer: the
+    heights that are no larger than they have to be, and a covariance that is the pseudo-inverse
+    squared.
+    """
+    factor = np.linalg.qr(weighted, mode="r")
+    diagonal = np.abs(np.diag(factor))
+    if diagonal.min() <= _SINGULAR * diagonal.max():
+        solver = np.linalg.pinv(weighted)
+        return solver @ rhs, solver @ solver.T
+    inverse = _inverted(factor)
+    # The inverse times its transpose, as one sum of products rather than a matrix multiplication:
+    # BLAS spreads a product this small over every thread the machine has and spends longer
+    # arranging that than doing it, while the sum of products is one pass over the same numbers.
+    covariance = np.einsum("ik,jk->ij", inverse, inverse)
+    return covariance @ (weighted.T @ rhs), covariance
+
+
+def _inverted(factor: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """The inverse of an upper-triangular factor, one row at a time from the bottom.
+
+    Written out rather than handed to ``np.linalg.solve``, which would ask LAPACK for the general
+    factorisation of a matrix that is already triangular: each row is one matrix-vector product
+    against the rows already solved, and a fit's covariance is the inverse times its transpose,
+    so this is the only substitution the solve needs.
+    """
+    size = factor.shape[0]
+    inverse = np.zeros((size, size), dtype=float)
+    for row in range(size - 1, -1, -1):
+        # The row of the answer solves the factor against one unit vector, and every entry before
+        # the diagonal is nought, so only the rows below this one are needed - already solved.
+        unit = np.zeros(size - row)
+        unit[0] = 1.0
+        settled = factor[row, row+1:] @ inverse[row+1:, row:]
+        inverse[row, row:] = (unit - settled) / factor[row, row]
+    return inverse
 
 
 def _checked(x: Any, y: Any, sigma: Any, at: Any) -> None:

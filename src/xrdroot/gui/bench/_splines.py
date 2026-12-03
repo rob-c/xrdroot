@@ -13,16 +13,25 @@ Two things here are not about fitting at all, and both exist for the sake of the
 many knots a spline should have is a question about the bins, and the answer is "the fewest that
 describe them": the smallest count, from three upward, whose fit has a chi-square probability
 above one per cent. Finding that answer means trying 3, 4, 5 … and stopping, which on a hundred
-bins is forty-odd solves - so the design matrix is built once per count and sampled in one
-NumPy pass rather than column by column, and the fit for each count is solved with
-``lstsq``. The answer itself is then fitted again by :func:`~xrdroot.spline.fit_spline`, which
-is the one place the heights and their covariance come from.
+bins is forty-odd solves - so each one costs what one solve costs and no more: the design matrix
+is built by :func:`~xrdroot.spline.design_matrix`, which runs ROOT's coefficient arithmetic once
+for every column and samples all of them in one NumPy pass, and the solve is
+:func:`~xrdroot.spline.fit_spline`'s, which is a Cholesky factorisation of the weighted design
+rather than a pseudo-inverse. The answer itself is then fitted again - the search's last count and
+the tile's own fit are the same number, so the count the reader starts at is the count whose *fit*
+passes the threshold.
 
 The third thing here is the side-band estimate. A spline fitted to the bins inside two regions
 predicts across the gap between them like any other smooth function, and the error on that
 prediction is exact rather than numerical: the integral over the gap is linear in the knot
 heights, so its gradient is the integral of each knot's unit spline, and the variance is that
 gradient contracted with the covariance.
+
+The fourth is where a spline is *drawn*. It is drawn between its outermost knots and nowhere
+else, because past them it is not a fit but a cubic carried on: a spline fitted to two side bands
+reads -15,070 counts at the edge of the axis, and the pull panel's own scale is set by those
+points, so that every real pull looks like nought. Between the regions it is still drawn across
+the gap, which is the prediction the side bands are for.
 """
 
 from __future__ import annotations
@@ -33,7 +42,7 @@ from typing import Any
 
 import numpy as np
 
-from ...spline import CUBIC, QUINTIC, Spline, fit_spline, knot_positions
+from ...spline import CUBIC, QUINTIC, Spline, design_matrix, fit_spline, knot_positions
 from ...stats import prob
 from . import _fits, functions
 from ._format import THROUGH, fit_rows, with_error
@@ -49,10 +58,12 @@ __all__ = [
     "SplineCurve",
     "boxed",
     "counted",
+    "drawn_span",
     "found",
     "is_spline",
     "kind_of",
     "order_of",
+    "pulled",
     "attempt",
 ]
 
@@ -126,18 +137,27 @@ class SplineCurve:
     is what turns the covariance into the error on a background.
     """
 
-    __slots__ = ("heights", "order", "xs", "_table")
+    __slots__ = ("heights", "order", "xs")
 
     def __init__(self, order: int, xs: Any, heights: Any) -> None:
         self.order = order
         self.xs = np.asarray(xs, dtype=float)
         self.heights = np.asarray(heights, dtype=float)
-        self._table: np.ndarray[Any, Any] | None = None
 
     @property
     def knots(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         """Where the spline was free to bend, and how high it is there: what a face circles."""
         return (self.xs, self.heights)
+
+    @property
+    def span(self) -> tuple[float, float]:
+        """The stretch of axis the spline covers: its first knot to its last, and nothing else.
+
+        Outside its own knots a spline is not a fit but the end polynomial carried on, and a
+        cubic carried on leaves the plot: a reader's pulls there are not residuals, and a
+        side-band spline's own prediction at the edge of the axis is no prediction at all.
+        """
+        return (float(self.xs[0]), float(self.xs[-1]))
 
     def __call__(self, x: Any) -> np.ndarray[Any, Any]:
         """Its value at every ``x``, by the arithmetic of the spline itself."""
@@ -183,64 +203,27 @@ class SplineCurve:
         return np.concatenate(points), np.concatenate(mass)
 
     def _sampled(self, points: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-        """The value each knot's unit height gives at ``points``, as one row per point."""
-        if self._table is None:
-            self._table = _table(self.xs, self.order)
-        return _sampled(points, self.xs, self._table, self.order)
+        """The value each knot's unit height gives at ``points``, as one row per point.
+
+        Which is the fit's own design matrix read at other points: a spline is linear in its
+        knot heights, so integrating it and reading it are the same matrix against the heights.
+        """
+        return design_matrix(points, self.xs, self.order)
 
 
-# -- the fit's matrix, and what it costs ------------------------------------------------------
-
-
-def _table(xs: np.ndarray[Any, Any], order: int) -> np.ndarray[Any, Any]:
-    """The coefficients each knot's unit height produces: ``table[knot, height]``.
-
-    ROOT builds a spline's coefficients by solving one linear system, so the coefficients of the
-    spline through any heights are those of the unit splines summed in the same proportion - and
-    the unit splines are one build each, which is the only per-column work left. Sampling *that*
-    table with NumPy instead of asking each spline for its values one bin at a time is what keeps
-    the search for a knot count to a tenth of a second rather than a minute.
-    """
-    count = len(xs)
-    kept = 7 if order == QUINTIC else 5
-    table = np.empty((count, count, kept - 1))
-    for column in range(count):
-        heights = np.zeros(count)
-        heights[column] = 1.0
-        built = Spline(order, xs, heights)
-        for at, knot in enumerate(built.knots):
-            table[at, column] = knot.coefficients()[1:kept]
-    return table
-
-
-def _sampled(points: np.ndarray[Any, Any], xs: np.ndarray[Any, Any],
-             table: np.ndarray[Any, Any], order: int) -> np.ndarray[Any, Any]:  # fmt: skip
-    """``table`` taken to ``points``: the polynomial each point falls in, by Horner's rule.
-
-    The knot a point belongs to is found as ROOT finds it - the last knot the point lies past, a
-    cubic answering from the interval before the last - so what is sampled is ROOT's spline and
-    not an approximation of it.
-    """
-    at = np.clip(np.searchsorted(xs, points, side="left") - 1, 0, len(xs) - 1)
-    if order == CUBIC:
-        at = np.minimum(at, len(xs) - 2)
-    positioned = points - xs[at]
-    coefficients = table[at]
-    total = coefficients[..., -1]
-    for power in range(coefficients.shape[-1] - 2, -1, -1):
-        total = coefficients[..., power] + positioned[:, None] * total
-    return np.asarray(total, dtype=float)
+# -- the search for a knot count ---------------------------------------------------------------
 
 
 def _chi2(centres: np.ndarray[Any, Any], counts: np.ndarray[Any, Any],
           errors: np.ndarray[Any, Any], xs: np.ndarray[Any, Any],
           order: int) -> tuple[float, int]:  # fmt: skip
-    """The chi-square of the best spline through ``xs``, and the degrees of freedom it leaves."""
-    design = _sampled(centres, xs, _table(xs, order), order)
-    weight = 1.0 / errors
-    heights = np.linalg.lstsq(design * weight[:, None], counts * weight, rcond=None)[0]
-    residual = (counts - design @ heights) * weight
-    return float(residual @ residual), len(centres) - len(xs)
+    """The chi-square of the best spline through ``xs``, and the degrees of freedom it leaves.
+
+    It is the fit the tile itself would make, and not a cheaper guess at one: a count found by a
+    second-hand sum would be a count whose fit might not have been the one that passed.
+    """
+    fitted = fit_spline(centres, counts, errors, xs, order)
+    return fitted.chi2, fitted.ndf
 
 
 def found(centres: Any, counts: Any, errors: Any, order: int = CUBIC,
@@ -379,7 +362,7 @@ def _solved(centres: np.ndarray[Any, Any], counts: np.ndarray[Any, Any],
         name=functions.SPLINE.plain, formula=CLASSES[order], ok=True,
         chi2=float(fitted.chi2), ndf=int(fitted.ndf), prob=prob(fitted.chi2, fitted.ndf),
         parameters=_heights(knots, fitted.heights, fitted.covariance),
-        function=curve, curve=_drawn(curve, span, order, regions), fitted=kept,
+        function=curve, curve=_drawn(curve, order, regions), fitted=kept,
         covariance=np.asarray(fitted.covariance, dtype=float), spline=True, width=width,
         span=span, gradient=curve.gradient,
     )  # fmt: skip
@@ -399,11 +382,47 @@ def _heights(knots: np.ndarray[Any, Any], heights: np.ndarray[Any, Any],
     )
 
 
-def _drawn(curve: SplineCurve, span: tuple[float, float], order: int,
+def _drawn(curve: SplineCurve, order: int,
            regions: tuple[tuple[float, float], ...] | None) -> Curve:  # fmt: skip
-    """The preview a tile is drawn from: the curve, with the knots a face circles on it."""
-    made = curve_of(curve, span, CLASSES[order], regions or (), preview=True)
+    """The preview a tile is drawn from: the curve, with the knots a face circles on it.
+
+    The preview is drawn over the knots and no further, as the kept curve is (:func:`drawn_span`),
+    so that what a reader is shown while comparing the tiles is the picture keeping it gives them.
+    """
+    made = curve_of(curve, curve.span, CLASSES[order], regions or (), preview=True)
     return replace(made, knots=curve.knots)
+
+
+def drawn_span(tried: _fits.Attempt, span: tuple[float, float]) -> tuple[float, float]:
+    """The stretch of the axis a tile's curve covers: a spline's own knots, a formula's range.
+
+    A spline is a fit between its outermost knots and an extrapolation outside them, and the two
+    are not the same picture: ROOT draws a ``TSpline3`` between its knots too. Between two regions
+    the curve still covers the gap, since that is the prediction the side bands exist to make.
+    """
+    spline = _fitted(tried)
+    return span if spline is None else spline.span
+
+
+def pulled(tried: _fits.Attempt, centres: Any) -> np.ndarray[Any, Any]:
+    """Which of ``centres`` a tile's pulls are drawn for: a spline's only those inside its knots.
+
+    A pull is (data - fit) / error, and outside the outermost knot the fit is not a fit: on a
+    spline that is one cubic carried on past the last place it was free to bend, which on the
+    mass plot produces pulls in the thousands and sets the pull panel's scale so that every real
+    pull reads as nought. Those bins are not drawn at all rather than drawn as a failure.
+    """
+    x = np.asarray(centres, dtype=float).ravel()
+    spline = _fitted(tried)
+    if spline is None:
+        return np.ones(len(x), dtype=bool)
+    low, high = spline.span
+    return (x >= low) & (x <= high)
+
+
+def _fitted(tried: _fits.Attempt) -> SplineCurve | None:
+    """A spline's own curve, or ``None`` where the tile is a formula of some kind."""
+    return tried.function if isinstance(tried.function, SplineCurve) else None
 
 
 # -- what the result card and the statistics box read ------------------------------------------

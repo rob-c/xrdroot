@@ -308,9 +308,11 @@ def _curved(tried: _fits.Attempt, span: tuple[float, float],
 
     A face draws the knots of a spline as ROOT's ``P`` option draws them - small open circles -
     so that a reader sees how many places the curve was free to bend and where they stand, which
-    is what says whether the line through their bins is the gentle one they meant.
+    is what says whether the line through their bins is the gentle one they meant. The stretch of
+    axis the curve covers is the tile's own answer (:func:`~. _splines.drawn_span`): a spline's
+    outermost knots, and a formula's range.
     """
-    made = curve_of(tried.function, span, tried.formula, spans)
+    made = curve_of(tried.function, _splines.drawn_span(tried, span), tried.formula, spans)
     knots = None if tried.curve is None else tried.curve.knots
     return made if knots is None else replace(made, knots=knots)
 
@@ -2480,14 +2482,17 @@ class Workbench:
             notes += ((POOR, ""),)
         centres = (np.asarray(drawn.edges(), dtype=float)[:-1]
                    + np.asarray(drawn.edges(), dtype=float)[1:]) / 2  # fmt: skip
+        values = np.asarray(drawn.values(), dtype=float)
+        drawn_bins = _splines.pulled(tried, centres)
         fitted = tried.fitted if tried.fitted is not None else centres > 0
         return PlotData(
             title=self._expression, x_label=self._expression,
             bars=self._bars_of(drawn),
             curves=(_curved(tried, span, spans),),
             bands=self._selection_band() + self._region_bands(),
-            pulls=pulls_of(centres, np.asarray(drawn.values(), dtype=float),
-                           tried.function, fitted),
+            pulls=pulls_of(
+                centres[drawn_bins], values[drawn_bins], tried.function, fitted[drawn_bins]
+            ),
             log_y=self._log_y, entries=int(drawn.selected), notes=notes,
             stats=self._stats() + _fit_boxed(tried, summary),
             cut=self._live_cut(), chart=self._chosen_chart(),

@@ -51,33 +51,41 @@ def test_an_order_root_does_not_have_is_a_sentence_naming_the_two_it_does() -> N
         _splines.order_of("biquadratic")
 
 
-def test_the_fit_s_matrix_is_root_s_own_design_sampled_all_at_once() -> None:
-    """The table is a speed and not an approximation: it is ``design_matrix``'s own numbers.
+def _column_by_column(centres: np.ndarray, knots: np.ndarray, order: int) -> np.ndarray:
+    """The fit's matrix the long way round: one spline per column, sampled bin by bin."""
+    matrix = np.empty((len(centres), len(knots)))
+    for column in range(len(knots)):
+        heights = np.zeros(len(knots))
+        heights[column] = 1.0
+        matrix[:, column] = Spline(order, knots, heights).values(centres)
+    return matrix
 
-    ROOT's matrix is built one column at a time and sampled with a loop over the bins, which is
-    what a search of forty linear solves cannot afford. The table of unit heights gives the same
-    matrix in one NumPy pass, and this holds the two to each other for both of ROOT's orders.
+
+def test_the_fit_s_matrix_is_root_s_own_design_sampled_all_at_once() -> None:
+    """The one pass is a speed and not an approximation: it is ROOT's spline to the last digit.
+
+    A spline is linear in its knot heights, so the matrix is the coefficients of the *unit*
+    splines, and ``design_matrix`` builds every unit spline in one run of ROOT's own coefficient
+    arithmetic and then reads all of them at once. This holds that pass to the spline class built
+    one column at a time, for both of ROOT's orders, and demands the same digits: a fit whose
+    matrix were merely nearly the same would answer heights that are nearly the ones ROOT draws.
     """
     edges, _values = _bins()
     centres = _centres(edges)
-    knots = knot_positions(centres, 7)
-    cubic = _splines._sampled(centres, knots, _splines._table(knots, CUBIC), CUBIC)
-    assert np.array_equal(cubic, design_matrix(centres, knots, CUBIC))  # digit for digit
     for order in (CUBIC, QUINTIC):
         knots = knot_positions(centres, 7)
-        theirs = design_matrix(centres, knots, order)
-        ours = _splines._sampled(centres, knots, _splines._table(knots, order), order)
-        assert ours.shape == theirs.shape == (len(centres), 7)
-        assert np.allclose(ours, theirs, rtol=0.0, atol=1e-15)
+        assert np.array_equal(design_matrix(centres, knots, order),
+                              _column_by_column(centres, knots, order))  # digit for digit
 
 
 def test_a_knot_set_narrower_than_the_bins_leaves_the_ends_to_the_end_polynomial() -> None:
-    """Outside its knots a spline extrapolates, which is what a drawn curve covers too."""
+    """Outside its knots a spline extrapolates, which the fit's matrix has to answer too."""
     edges, _values = _bins()
     centres = _centres(edges)
     knots = knot_positions(centres, 5)
-    ours = _splines._sampled(centres, knots, _splines._table(knots, CUBIC), CUBIC)
-    assert np.array_equal(ours, design_matrix(centres, knots, CUBIC))
+    ours = design_matrix(centres, knots, CUBIC)
+    assert np.array_equal(ours, _column_by_column(centres, knots, CUBIC))
+    assert not np.allclose(ours[:, 0], 0.0)  # the first bin lies before the first knot
 
 
 def test_the_knots_stand_only_inside_the_regions_when_there_are_regions() -> None:
@@ -209,6 +217,46 @@ def test_a_spline_s_integral_is_the_gradient_times_its_heights() -> None:
                                                       rel=1e-9)  # fmt: skip
     assert curve.integral(15.5, 4.5) < 0.0  # a range backwards is an integral backwards
     assert float(curve.gradient(15.5, 4.5) @ heights) < 0.0
+
+
+def test_a_spline_is_drawn_between_its_outermost_knots_and_nowhere_else() -> None:
+    """Past its last knot a spline is a cubic carried on, which is not a fit and not a picture.
+
+    The axis a picture is drawn on is wider than the knots - it is rounded out by the automatic
+    binning, and over regions the knots stand inside them - so a preview sampled across the axis
+    is an extrapolation at both ends. Between two regions the curve still crosses the gap, because
+    there it is the prediction the side bands exist to make.
+    """
+    edges, values = _bins()
+    tried = _splines.attempt("m", edges, values, (edges[0], edges[-1]),
+                             ((4.0, 6.0), (12.0, 16.0)), 6)  # fmt: skip
+    assert tried.ok and tried.curve is not None and tried.curve.knots is not None
+    xs, _heights = tried.curve.knots
+    assert tried.curve.x[0] == xs[0] and tried.curve.x[-1] == xs[-1]
+    assert xs[0] > 4.0 and xs[-1] < 16.0  # the outermost knots stand inside the regions
+    assert _splines.drawn_span(tried, (float(edges[0]), float(edges[-1]))) == (xs[0], xs[-1])
+    assert [one for one in tried.curve.x if 6.0 < one < 12.0]  # still across the gap
+
+
+def test_a_spline_s_pulls_stop_at_its_outermost_knots() -> None:
+    """A pull outside the knots is not a residual but an extrapolation, so none is drawn there.
+
+    A bin before the first knot or past the last is left out of the strip rather than drawn as a
+    failure: on the mass plot those few points reach into the thousands and set the strip's scale,
+    so that every pull that is a pull reads as nought.
+    """
+    edges, values = _bins()
+    values = np.array(values, dtype=float)
+    values[0] = values[-1] = 0.0  # the ends are empty, so no knot stands on them
+    centres = _centres(edges)
+    tried = _splines.attempt("m", edges, values, (float(edges[0]), float(edges[-1])), None, 5)
+    assert tried.ok and tried.curve is not None and tried.curve.knots is not None
+    low, high = tried.curve.knots[0][[0, -1]]
+    drawn = _splines.pulled(tried, centres)
+    assert not drawn[0] and not drawn[-1] and low > centres[0] and high < centres[-1]
+    assert int(drawn.sum()) == int(((centres >= low) & (centres <= high)).sum())
+    formula = _fits.attempt("m", edges, values, (0.0, 20.0), None, "pol1", (0.0, 20.0))
+    assert _splines.pulled(formula, centres).all()  # a formula is drawn where it was fitted
 
 
 def test_the_curve_answers_at_points_and_hands_back_the_knots_it_was_built_through() -> None:

@@ -2144,6 +2144,29 @@ def test_a_kept_spline_is_drawn_with_its_knots_over_the_bins_it_was_fitted_to(
     assert ("Knots", str(drawn.spline_knots)) in kept.plot.stats
 
 
+def test_a_kept_spline_is_drawn_between_its_own_knots_and_so_are_its_pulls(
+    drawn: Workbench,
+) -> None:
+    """The kept curve and the pull strip both stop at the outermost knot, and go no further.
+
+    The axis runs from nought to twenty and the knots stand on the bins, so the two ends of the
+    picture's range are exactly where a spline stops being a fit: a cubic carried on past the last
+    knot leaves the pad, and - drawn as pulls - would set the strip's scale to its own excursion
+    and make every pull that is a pull look like nought.
+    """
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    kept = drawn.fit("Spline")
+    assert kept.plot is not None and kept.plot.pulls is not None
+    curve = kept.plot.curves[0]
+    assert curve.knots is not None
+    xs, _heights = curve.knots
+    assert (curve.x[0], curve.x[-1]) == (xs[0], xs[-1])
+    assert xs[0] > 0.0 and xs[-1] < 20.0  # the axis is wider than the knots either side
+    pulls = kept.plot.pulls
+    assert (pulls.x[0], pulls.x[-1]) == (xs[0], xs[-1])
+    assert len(pulls.x) == len(pulls.value) == len(pulls.fitted)
+
+
 def test_a_spline_over_two_regions_keeps_its_knots_in_them_and_predicts_the_gap(
     drawn: Workbench,
 ) -> None:
@@ -2163,6 +2186,8 @@ def test_a_spline_over_two_regions_keeps_its_knots_in_them_and_predicts_the_gap(
     assert ((xs >= 3.5) & (xs <= 4.5)).any() and ((xs >= 5.5) & (xs <= 6.5)).any()
     assert not [one for one in xs if 4.5 < one < 5.5]
     assert curve.ranges == ((3.5, 4.5), (5.5, 6.5))
+    assert (curve.x[0], curve.x[-1]) == (xs[0], xs[-1])  # drawn between the knots and no further
+    assert ((curve.x > 4.5) & (curve.x < 5.5)).any()  # and across the gap, where it is a prediction
     estimate = dict(kept.rows)["Between 4.5 and 5.5"]
     assert estimate.startswith("observed ") and "background " in estimate
     background, error = _estimate_numbers(estimate)

@@ -405,6 +405,32 @@ def test_the_covariance_is_the_inverse_of_the_normal_matrix() -> None:
     assert fit.chi2 == pytest.approx(float(residual @ residual), rel=1e-12)
 
 
+def test_a_full_rank_design_is_never_solved_by_a_pseudo_inverse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pseudo-inverse answers this fit exactly and costs a second, so no ordinary one uses it.
+
+    A pseudo-inverse is a singular value decomposition and it answers both the heights and their
+    covariance - but on eighty-six knots it takes about a second where a factorisation of the
+    same design takes about a millisecond, and the search for a tile's knot count makes that fit
+    forty times over. It is kept for the designs that have no factor of their own, where it is
+    the minimum-norm answer; an ordinary design must not reach for it.
+    """
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a full-rank design was solved by the pseudo-inverse")
+
+    centres = np.linspace(0.5, 85.5, 86)
+    contents = np.round(1000.0 * np.exp(-centres / 30.0))
+    errors = np.sqrt(contents)
+    knots = knot_positions(centres, 45)
+    monkeypatch.setattr(np.linalg, "pinv", refused)
+    fit = fit_spline(centres, contents, errors, knots)
+    design = design_matrix(centres, knots) / errors[:, None]
+    least = np.linalg.lstsq(design, contents / errors, rcond=None)[0]
+    assert fit.heights == pytest.approx(least, rel=1e-10)
+    assert fit.ndf == 86 - 45
+
+
 def test_the_design_matrix_is_the_spline_s_own_value_at_every_bin() -> None:
     """A spline is linear in its knots' heights, so the matrix is that spline's columns."""
     centres = np.linspace(0.5, 9.5, 10)
@@ -414,6 +440,35 @@ def test_the_design_matrix_is_the_spline_s_own_value_at_every_bin() -> None:
         design = design_matrix(centres, knots, kind)
         assert design @ heights == pytest.approx(Spline(kind, knots, heights).values(centres),
                                                 rel=1e-12, abs=1e-12)
+
+
+def test_the_fit_s_matrix_needs_two_knots_because_a_spline_does() -> None:
+    """One knot is no interval, so the matrix built from it would be one column of nothing."""
+    with pytest.raises(ValueError, match="at least two"):
+        design_matrix(np.linspace(0.5, 4.5, 5), [2.5])
+
+
+def test_a_design_with_a_column_of_noughts_is_answered_by_the_minimum_norm_fit() -> None:
+    """A knot no bin reads is no knot at all, and the answer is the smallest one there is.
+
+    Two knots make a quintic a step - ROOT's ``BuildCoeff`` leaves every coefficient nought when
+    there are no intervals - so every bin between them reads the first knot's height and the
+    second knot's column of the fit's matrix is nought from top to bottom. That design has no
+    Cholesky factor, and the fit must still answer what it always answered with: the
+    pseudo-inverse's minimum-norm heights, which put nought on the knot that measures nothing
+    rather than a number the bins cannot support.
+    """
+    centres = np.linspace(1.0, 9.0, 8)
+    knots = [0.0, 10.0]
+    contents = 2.0 + centres
+    errors = np.full(8, 0.1)
+    design = design_matrix(centres, knots, QUINTIC)
+    assert np.array_equal(design[:, 1], np.zeros(8))  # the knot no bin lies at or past
+    solver = np.linalg.pinv(design / errors[:, None])
+    fit = fit_spline(centres, contents, errors, knots, QUINTIC)
+    assert fit.heights == pytest.approx(solver @ (contents / errors), rel=1e-12)
+    assert fit.covariance == pytest.approx(solver @ solver.T, rel=1e-12)
+    assert fit.heights[1] == pytest.approx(0.0, abs=1e-12)
 
 
 def test_a_quintic_spline_is_fitted_by_the_same_solve() -> None:
