@@ -68,6 +68,7 @@ nav:
       - "A char literal becomes ord, so a string joined to it needs chr": discoveries/a-char-literal-becomes-ord-so-a-string-joined-to-it-needs-chr.md
       - "A columns that is a method is not a table": gotchas/a-columns-that-is-a-method-is-not-a-table.md
       - "A constraint with no observable has normalisation one": discoveries/a-constraint-with-no-observable-has-normalisation-one.md
+      - "A GDML structure holds surfaces as well as volumes": gotchas/a-gdml-structure-holds-surfaces-as-well-as-volumes.md
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
       - "Minuit2's expression templates evaluate their arms back to front": discoveries/minuit2s-expression-templates-evaluate-their-arms-back-to-front.md
       - "Minuit2's warnings travel one level, and the relay reads them off standard output": discoveries/minuit2s-warnings-travel-one-level-and-the-relay-reads.md
