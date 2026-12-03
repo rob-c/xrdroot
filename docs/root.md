@@ -759,7 +759,12 @@ differentiated as `TF1::GradientPar` does it — two central differences of
 steps `h` and `h/2`, combined, with `h` a hundredth of the parameter's error
 — and only those. Integrals of `gaus`, `expo`, `landau` and `polN`
 are ROOT's closed forms, and of anything else adaptive 21-point Gauss-Kronrod
-to `TF1::Integral`'s tolerance of `1e-12`; extrema and `x_at` are
+to `TF1::Integral`'s tolerance of `1e-12`; over two or three variables each
+axis is integrated the same way, the last one innermost, which is what ROOT's
+`AdaptiveIntegratorMultiDim` does and what a peak narrower than the range
+asked for needs: a `TF2`'s `Integral(-40, 40, -40, 40)` of a Gaussian of sigma
+one has to divide until it finds the peak, where a fixed product rule of 48
+nodes a side returns 821 of the 1,000 under it. Extrema and `x_at` are
 `BrentMinimizer1D`'s scan of `fNpx` points and Brent's search inside the
 bracket; the derivative is `RichardsonDerivator`'s, with a step of a
 thousandth of the range. A normalised function is divided by its integral,
@@ -955,7 +960,42 @@ added in order.
 and RMS and a height halfway between the largest value and a Gaussian's of
 that area — and its width is bounded to `[0, 10 RMS]`, which stays on the
 fitted function, as in ROOT; an `expo` at the line through the logarithms of
-its two ends; an `xygaus` or `bigaus` at both. Every parameter is then set
+its two ends. An `xygaus`, `bigaus` or `xylandau` starts where ROOT 6.40's
+`Init2DGaus` starts it, number for number: the points' mean and RMS along each
+axis, the bound `[0, 10 RMS]` on each width — which stays on the function, as in
+ROOT — and a height that is the *product* of two one-variable heights, which is a
+height squared, and along x nought besides, because the points of a `TH2` come
+row by row and the finest step from one point's x to the next is nought. On
+40,000 entries that is a start of millions of counts, and it fails as ROOT's
+fails: a likelihood fit of any of the three walks away from the minimum to a
+constant of minus twenty-five million and reports no covariance at all, and three
+of ROOT's nine chi-square fits of them wander too. `TH2::Fit` keeps that start,
+because ROOT's own output has to replay. A fit that is meant to converge is begun
+from `xrdroot.fit.guesses.peak_seed_2d`, which takes ROOT's means and spreads,
+the width along each axis as the finest step that is not nought — a cell's width
+— and a height of one peak, the average of the tallest cell with the height a
+Gaussian of the points' area and widths has, `wx*wy*N/(2 pi sigma_x sigma_y)`; it
+builds no object, and the caller sets its six numbers on the function and fits
+with `B`, which tells the fit to keep the start it was given.
+
+```python
+from xrdroot.fit.guesses import peak_seed_2d
+
+seed = peak_seed_2d(x, y, counts)  # the fit's own points, as arrays
+f = ROOT.TF2("f", "bigaus", xlow, xhigh, ylow, yhigh)
+f.SetParameters(*(seed[at] for at in ("constant", "mean_x", "sigma_x", "mean_y", "sigma_y", "rho")))
+h.Fit(f, "QSLB")  # B: these parameters, not ROOT's guesses
+```
+
+`tests/data/two-variable-fits.json`, written by `tests/data/two_variable_fits.C`,
+holds ROOT's own start for all eighteen cases, ROOT's fit from it and ROOT's fit
+from the peak seed with `B`; `tests/test_fit_two_variables.py` holds this engine
+to all three — the same seed to a part in 10^12, no valid fit where ROOT has
+none, and every number of the fit from the peak seed. The same file holds ROOT's
+`TF2::Integral` on a peak a hundred times narrower than its box, a tilted peak
+and a polynomial, which the integral below is held to.
+
+Every parameter is then set
 up from the function: fixed where `FixParameter` marked it, bounded where it
 has limits, and its first step its error if it has one, a tenth of its range
 if bounded, 30% of its value otherwise. MIGRAD runs once, with ROOT's

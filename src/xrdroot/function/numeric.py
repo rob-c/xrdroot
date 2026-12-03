@@ -27,8 +27,8 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["arithmetic_quiet", "derivative", "integrate", "minimise", "quiet_arithmetic",
-           "richardson", "richardson2", "richardson3"]
+__all__ = ["arithmetic_quiet", "derivative", "integrate", "integrate_box", "minimise",
+           "quiet_arithmetic", "richardson", "richardson2", "richardson3"]  # fmt: skip
 
 #: Whether a minimisation has already set the ambient error state: the per-call
 #: ``errstate`` guards below then cost a null context instead of three NumPy calls.
@@ -200,6 +200,39 @@ def integrate(
     if math.isinf(low) or math.isinf(high):
         return _finite(_mapped(f, low, high), 0.0, 1.0, epsabs, epsrel)
     return _finite(f, low, high, epsabs, epsrel)
+
+
+def integrate_box(
+    f: Callable[..., Any], limits: Any, epsabs: float = 1e-12, epsrel: float = 1e-12
+) -> float:
+    """``TF2::Integral``: the integral of ``f`` over the box ``limits`` names.
+
+    ``limits`` are the ``(low, high)`` of each axis in turn - ``TF2::Integral``'s
+    ``(xmin, xmax, ymin, ymax)``, ``TF3``'s six - and each axis is integrated with
+    :func:`integrate`, the last axis innermost. Adaptive bisection is what makes
+    this differ from a product rule of a few nodes over the whole box: forty
+    sigmas of a Gaussian under a 48-node rule lose a fifth of the integral,
+    whereas ROOT's own multi-dimensional integrator, which this stands in for,
+    subdivides until the value stops moving.
+    """
+    pairs = [(float(limits[at]), float(limits[at + 1])) for at in range(0, len(limits), 2)]
+
+    def nest(axis: int, outer: tuple[float, ...]) -> Any:
+        """``f`` over every axis from ``axis`` on, with ``outer`` already at a point."""
+        low, high = pairs[axis]
+        if axis == len(pairs) - 1:
+            return integrate(lambda point: f(*outer, point), low, high, epsabs, epsrel)
+        return integrate(
+            lambda points: np.array(
+                [nest(axis + 1, (*outer, float(point))) for point in np.atleast_1d(points)]
+            ),
+            low,
+            high,
+            epsabs,
+            epsrel,
+        )
+
+    return float(nest(0, ()))
 
 
 def _scan(f: Vectorised, low: float, high: float, npx: int) -> tuple[float, float, float]:

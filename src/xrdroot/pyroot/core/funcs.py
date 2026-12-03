@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from ...function import Function
+from ...function import Function, numeric
 from ...function.members import UNSET
 from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
@@ -571,11 +571,18 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     # -- numbers from it --------------------------------------------------------------------
 
     def Integral(self, a: float, b: float, *rest: float) -> float:
-        """``Integral(a, b[, epsrel])``; a ``TF2`` takes ``(ax, bx, ay, by)``, a ``TF3`` six."""
+        """``Integral(a, b[, epsrel])``; a ``TF2`` takes ``(ax, bx, ay, by)``, a ``TF3`` six.
+
+        Over two or three variables each axis is integrated adaptively, as ROOT's
+        ``AdaptiveIntegratorMultiDim`` integrates it, rather than by one product rule
+        over the whole box: a peak much narrower than the range asked for - which is
+        what a fitted two-variable Gaussian is - would lose most of its integral to a
+        fixed grid of nodes.
+        """
         if self.GetNdim() == 1:
             return float(self._xrd.integral(float(a), float(b), *(rest[:1] or (1e-12,))))
         limits = [float(a), float(b), *(float(value) for value in rest[: 2 * self.GetNdim() - 2])]
-        return _gauss_legendre(self._xrd, limits)
+        return numeric.integrate_box(self._xrd, limits)
 
     def IntegralError(
         self, a: float, b: float, params: Any = None, covmat: Any = None, epsilon: float = 1e-2
