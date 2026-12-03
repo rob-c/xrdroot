@@ -116,6 +116,22 @@ def frame_middle(plot: Any, low: float, high: float) -> tuple[Any, Any]:
             QPoint(round(xs.to_pixel(high)), round(middle)))
 
 
+def on_the_data(plot: Any, value: float) -> Any:
+    """The point on the bar at ``value``: a click there is a click on the data.
+
+    A click above the bars is a plain click, so a test that means the data has to land on the bar
+    itself - which is the top of the bin's own bar, the pixel the pad picks a bin by.
+    """
+    from xrdroot.gui.qtbench.plot import frame_box, scales_for
+
+    box = frame_box(plot.data, plot.width(), plot.height())
+    xs, ys = scales_for(plot.data, box)
+    bars = next(one for one in reversed(plot.data.bars) if one.style == "data")
+    at = min(max(int(bars.edges.searchsorted(value, side="right")) - 1, 0),
+             len(bars.values) - 1)  # fmt: skip
+    return QPoint(round(xs.to_pixel(value)), round(ys.to_pixel(float(bars.values[at]))))
+
+
 def row_of(window: Any, key: str) -> Any:
     """The Branches row standing for ``key``, or ``None`` when the column is not showing it."""
     from xrdroot.gui.qtbench.branches import ITEM_ROLE

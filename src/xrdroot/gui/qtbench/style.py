@@ -91,7 +91,10 @@ QToolButton#remove { background: transparent; border: none; color: $mute; paddin
     font-size: 14px; }
 QToolButton#remove:hover { color: $fit; }
 #card { background: $card; border: 1px solid $line; border-radius: 4px; }
-#bar { background: $warning; border: 1px solid $region; border-radius: 4px; }
+#regionline { background: $warning; border: 1px solid $region; border-radius: 4px; }
+#tile { background: $card; border: 1px solid $line; border-radius: 4px; }
+#tile:disabled { background: $panel; }
+#comparison { background: $panel; border-top: 1px solid $line; }
 #welcome { background: $panel; }
 #sections { background: $panel; }
 QListWidget, QListView, QTreeView, QTableWidget, QPlainTextEdit {

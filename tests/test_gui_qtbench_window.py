@@ -18,6 +18,7 @@ import pytest
 import qtbenchsupport as support
 from xrdroot import create
 from xrdroot.gui import qtbench
+from xrdroot.gui.bench import functions
 from xrdroot.gui.bench.charts import charts_for
 from xrdroot.gui.bench.theme import PAPER
 from xrdroot.gui.bench.workbench import NOTHING_UNDONE, Workbench
@@ -95,8 +96,7 @@ def test_the_shell_is_the_header_the_three_columns_the_drawer_and_the_footer(
     window: Any,
 ) -> None:
     assert window.header.height() == HEADER_HEIGHT == 48
-    assert window.branches.width() == 250
-    assert window.inspector.width() == 372
+    assert (window.branches.width(), window.inspector.width()) == bench_window.FIRST_COLUMNS
     assert window.drawer.minimumHeight() == DRAWER_HEIGHT == 176
     assert window.status_label.parent().height() == bench_window.FOOTER_HEIGHT == 28
     assert window.gallery in window.stack.parent().findChildren(type(window.gallery))
@@ -226,7 +226,7 @@ class _FakeEvent:
 def test_clicking_a_branch_in_the_column_draws_it(drawn: Any) -> None:
     assert drawn.workbench.expression == "m"
     assert drawn.padpane.plot.data.entries == 20_000
-    assert drawn.padpane.bar.isVisible() is False  # nothing is dragged yet
+    assert drawn.padpane.regionline.isVisible() is False  # nothing is dragged yet
     assert drawn.padpane._axes() == ("m", "", "")
 
 
@@ -305,31 +305,146 @@ def test_a_cut_typed_and_kept_is_a_card_with_its_switch_its_count_and_its_remove
     assert drawn.workbench.viewer.cuts == [] and drawn.inspector.cards == []
 
 
-def test_a_range_dragged_on_the_pad_offers_a_cut_and_the_studies(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
+def _drag(drawn: Any, low: float, high: float) -> None:
+    """Drag across the pad from one value to another, as a hand marks a band."""
+    start, end = support.frame_middle(drawn.padpane.plot, low, high)
     support.drag(drawn.padpane.plot, start, end)
-    assert drawn.workbench.selection is not None
-    assert drawn.padpane.bar.isVisible()
-    drawn.padpane.cut_button.click()
-    assert [one.name for one in drawn.workbench.viewer.cuts] == ["m range"]
-    assert drawn.padpane.bar.isVisible() is False
 
 
-def test_a_study_runs_from_the_pad_and_shows_its_answer_in_the_inspector(drawn: Any) -> None:
-    drawn.inspector.study.fit_model.setCurrentIndex(3)  # Gaussian + exponential
-    # A window 1.2 units across holds two and a half widths of a peak 0.25 wide, and no fit can
-    # measure a width from that much of a peak; this one is wide enough to determine it.
-    start, end = support.frame_middle(drawn.padpane.plot, 3.0, 8.0)
-    support.drag(drawn.padpane.plot, start, end)
-    drawn.padpane.fit_button.click()
+def test_two_drags_mark_two_regions_and_the_line_says_what_they_hold(
+    drawn: Any,
+) -> None:
+    _drag(drawn, 4.0, 4.4)
+    _drag(drawn, 5.6, 6.0)
+    assert [one.name for one in drawn.workbench.regions] == ["band 1", "band 2"]
+    line = drawn.padpane.regionline
+    assert line.isVisible()
+    assert line.count.text() == f"2 regions · {drawn.workbench.region_entries():,} entries in them"
+    assert line.cut.text() == drawn.workbench.region_cut
+    assert line.cut.text().count("||") == 1 and line.cut.text().count("m <") == 2
+
+
+def test_a_region_kept_from_the_line_is_a_card_and_a_step_of_the_macro(drawn: Any) -> None:
+    _drag(drawn, 4.0, 4.4)
+    _drag(drawn, 5.6, 6.0)
+    drawn.padpane.regionline.buttons["only"].click()
     support.pump()
-    rows = dict(_table(drawn.inspector.study.table))
-    assert {"mean", "sigma", "Entries in the peak"} <= set(rows)
-    assert " ± " in rows["sigma"]  # a fitted parameter is listed beside the error on it
-    # the window's pad is a little narrower than a pane of its own, so the drag lands on the
-    # nearest pixel of a bin and the fit's range is a fraction of a bin wider than the drag
-    assert float(rows["mean"].split(" ± ")[0]) == pytest.approx(support.MIDDLE, abs=0.2)
-    assert drawn.padpane.plot.data.curves
+    cut = drawn.workbench.region_cut
+    assert [one.name for one in drawn.workbench.viewer.cuts] == ["m regions"]
+    assert [card.expression.text() for card in drawn.inspector.cards] == [cut]
+    assert cut in drawn.drawer.macro.toPlainText()
+
+
+def _fitted(window: Any) -> Any:
+    """Let the explorer fit everything and make every tile, as turns of the event loop would."""
+    explorer = window.inspector.explorer
+    support.pump(2)
+    explorer.timer.timeout.emit()
+    while explorer.pending():
+        explorer.painter.timeout.emit()
+    return explorer
+
+
+#: A tile for every formula, and one for the spline that stands beside them.
+TILES = len(functions.FUNCTIONS) + len((functions.SPLINE,))
+
+
+def above(tile: Any) -> Any:
+    """A point on a tile: a click there keeps that tile's fit, as a reader's click does."""
+    return tile.rect().center()
+
+
+def test_the_explorer_has_a_tile_for_every_function_fitted(drawn: Any) -> None:
+    explorer = _fitted(drawn)
+    assert len(explorer.tiles) == TILES
+    assert [tile.attempt.formula for tile in explorer.tiles] == [
+        one.formula for one in explorer.attempts()]
+    assert all(tile.fit.text() for tile in explorer.tiles)
+
+
+def test_a_tile_clicked_keeps_that_fit_and_the_card_says_what_it_found(drawn: Any) -> None:
+    explorer = _fitted(drawn)
+    tile = next(one for one in explorer.tiles if one.attempt.formula == "expo")
+    support.click(tile, above(tile))
+    support.pump(2)
+    assert drawn.workbench.study is not None
+    assert _table(explorer.card_parts["rows"]) == list(drawn.workbench.study.rows)
+    assert explorer.card_parts["title"].text() == drawn.workbench.study.title
+    assert drawn.padpane.plot.data.curves  # the curve is drawn on the pad
+    assert drawn.padpane.plot.data.pulls is not None  # and its pulls under it
+
+
+def test_a_refused_fit_shows_its_sentence_and_no_numbers(drawn: Any) -> None:
+    explorer = _fitted(drawn)
+    refused = next(one for one in explorer.tiles if not one.attempt.ok)
+    assert refused.isEnabled() is False and refused.fit.text() == "does not fit"
+    assert refused.toolTip() == refused.attempt.reason
+    explorer.kept(refused.attempt)
+    assert explorer.card_parts["message"].text() == refused.attempt.reason
+    assert explorer.card_parts["rows"].rowCount() == 0
+    assert drawn.workbench.study is None  # a refused fit is never given to the macro
+
+
+def test_a_fit_over_two_regions_says_what_the_gap_between_them_holds(drawn: Any) -> None:
+    _drag(drawn, 4.0, 4.4)
+    _drag(drawn, 5.6, 6.0)
+    explorer = _fitted(drawn)
+    tile = next(one for one in explorer.tiles if one.attempt.formula == "expo")
+    support.click(tile, above(tile))
+    support.pump(2)
+    rows = dict(_table(explorer.card_parts["rows"]))
+    between = [name for name in rows if name.startswith("Between")]
+    assert between and "observed" in rows[between[0]] and "signal" in rows[between[0]]
+
+
+def test_a_click_on_the_data_opens_the_menu_and_a_peak_is_fitted_where_it_landed(
+    drawn: Any,
+) -> None:
+    support.pump(2)
+    support.click(drawn.padpane.plot, support.on_the_data(drawn.padpane.plot, support.MIDDLE))
+    menu = drawn.inspector.explorer.menu
+    assert menu is not None
+    labels = [str(one.text()) for one in menu.actions() if str(one.text())]
+    assert "A Gaussian peak here" in labels and "Mark this peak as a region" in labels
+    next(one for one in menu.actions() if str(one.text()) == "A Gaussian peak here").trigger()
+    support.pump(2)
+    rows = dict(_table(drawn.inspector.explorer.card_parts["rows"]))
+    assert float(rows["mean"].split(" \u00b1 ")[0]) == pytest.approx(support.MIDDLE, abs=0.25)
+
+
+def test_the_menu_s_other_answer_marks_the_clicked_peak_as_a_region(drawn: Any) -> None:
+    support.pump(2)
+    support.click(drawn.padpane.plot, support.on_the_data(drawn.padpane.plot, support.MIDDLE))
+    menu = drawn.inspector.explorer.menu
+    next(one for one in menu.actions()
+         if str(one.text()) == "Mark this peak as a region").trigger()  # fmt: skip
+    support.pump(2)
+    assert [one.name for one in drawn.workbench.regions] == ["peak"]
+    assert drawn.padpane.regionline.isVisible()
+
+
+def test_subtract_and_compare_are_in_the_study_menu_and_report_where_a_fit_does(
+    drawn: Any,
+) -> None:
+    _drag(drawn, 4.0, 4.4)
+    _drag(drawn, 5.6, 6.0)
+    drawn.inspector.explorer.targets_menu().actions()[1].trigger()  # the pt branch
+    support.pump(2)
+    assert dict(_table(drawn.inspector.explorer.card_parts["rows"]))["target"] == "pt"
+
+
+def test_compare_s_grid_takes_the_drawer_s_place_and_close_gives_it_back(drawn: Any) -> None:
+    drawn.workbench.select(4.0, 5.0)
+    drawn.actions["Compare"].trigger()
+    support.pump(2)
+    assert drawn.drawer.isVisible() is False and drawn.comparison.isVisible()
+    assert len(drawn.comparison.tiles) == len(drawn.workbench.study.panels)
+    assert _table(drawn.inspector.explorer.card_parts["rows"]) == list(
+        drawn.workbench.study.rows)
+    drawn.comparison.close_button.click()
+    support.pump(2)
+    assert drawn.drawer.isVisible() and drawn.comparison.isVisible() is False
+
 
 
 # -- the macro and the drawer ----------------------------------------------------------------
@@ -416,10 +531,17 @@ def test_ctrl_f_puts_the_keyboard_in_the_branch_filter(window: Any) -> None:
     assert window.branches.filter.selectedText() == "pt"
 
 
-def test_escape_lets_the_selection_go(drawn: Any) -> None:
-    start, end = support.frame_middle(drawn.padpane.plot, *support.PEAK)
-    support.drag(drawn.padpane.plot, start, end)
-    assert drawn.workbench.selection is not None
+def test_escape_takes_every_region_off_the_plot(drawn: Any) -> None:
+    _drag(drawn, *support.PEAK)
+    assert drawn.workbench.regions
+    drawn.keys["Esc"].trigger()
+    support.pump()
+    assert drawn.workbench.regions == ()
+    assert drawn.padpane.regionline.isVisible() is False
+
+
+def test_escape_with_no_region_lets_the_selection_go(drawn: Any) -> None:
+    drawn.workbench.select(4.0, 5.0)
     drawn.keys["Esc"].trigger()
     assert drawn.workbench.selection is None
 
@@ -433,6 +555,41 @@ def test_ctrl_z_and_ctrl_shift_z_are_undo_and_redo(drawn: Any) -> None:
     drawn.keys["Ctrl+Shift+Z"].trigger()
     support.pump()
     assert [one.name for one in drawn.workbench.viewer.cuts] == ["cut 1"]
+
+
+def test_the_two_side_columns_are_dragged_wider_and_the_widths_kept(
+    demo: Path, tmp_path: Path,
+) -> None:
+    from PySide6.QtWidgets import QDockWidget
+
+    settings = support.settings_at(tmp_path)
+    window = support.opened(settings, [demo])
+    support.pump()
+    assert window.window.findChildren(QDockWidget) == []
+    assert [window.branches.minimumWidth(), window.inspector.minimumWidth()] == list(
+        bench_window.LEAST_COLUMN) == [180, 300]
+    total = window.columns.width()
+    window.columns.setSizes([320, total - 320 - 420, 420])  # what dragging each handle does
+    support.pump()
+    widened = (window.branches.width(), window.inspector.width())
+    assert widened[0] > bench_window.FIRST_COLUMNS[0]
+    assert widened[1] > bench_window.FIRST_COLUMNS[1]
+    window.close()
+    support.pump()
+    assert settings.value(bench_window.COLUMNS) == list(widened)
+    settings.remove(bench_window.GEOMETRY)  # the widths are what is being remembered here
+    again = support.opened(settings, [demo])
+    support.pump()
+    assert (again.branches.width(), again.inspector.width()) == widened
+
+
+def test_a_column_dragged_shut_is_no_narrower_than_its_words(
+    window: Any,
+) -> None:
+    total = window.columns.width()
+    window.columns.setSizes([40, total - 400, 40])
+    support.pump()
+    assert (window.branches.width(), window.inspector.width()) == (180, 300)
 
 
 def test_the_view_menu_hides_a_column_and_never_a_dock(window: Any) -> None:
@@ -708,3 +865,45 @@ def test_the_window_is_drawn_on_paper_whatever_the_system_s_theme_is(
     assert app.styleSheet()
     assert PAPER["accent"].lower() in app.styleSheet().lower()
     assert QApplication.instance() is app
+
+
+def test_the_column_widths_are_read_back_however_the_settings_kept_them(
+    demo: Path, tmp_path: Path,
+) -> None:
+    settings = support.settings_at(tmp_path)
+    settings.setValue(bench_window.COLUMNS, "330, 400")  # one string, as some backends keep it
+    window = qtbench.BenchWindow(settings=settings)
+    assert window._column_widths() == (330, 400)
+    settings.setValue(bench_window.COLUMNS, ["wide", "wider"])  # and whatever else it may be
+    assert window._column_widths() == bench_window.FIRST_COLUMNS
+    settings.setValue(bench_window.COLUMNS, ["10"])  # too narrow, and one number is not two
+    assert window._column_widths() == bench_window.FIRST_COLUMNS
+
+
+def test_undo_and_redo_walk_over_a_marked_region(drawn: Any) -> None:
+    _drag(drawn, 4.0, 4.4)
+    assert [one.name for one in drawn.workbench.regions] == ["band 1"]
+    drawn.keys["Ctrl+Z"].trigger()
+    support.pump()
+    assert drawn.workbench.regions == ()
+    assert drawn.padpane.regionline.isVisible() is False
+    drawn.keys["Ctrl+Shift+Z"].trigger()
+    support.pump()
+    assert [one.name for one in drawn.workbench.regions] == ["band 1"]
+    assert drawn.padpane.regionline.isVisible()
+
+
+def test_undo_walks_back_over_a_kept_fit_and_the_macro_rewrites_itself(drawn: Any) -> None:
+    explorer = _fitted(drawn)
+    before = drawn.drawer.macro.toPlainText()
+    tile = next(one for one in explorer.tiles if one.attempt.formula == "expo")
+    support.click(tile, above(tile))
+    support.pump(2)
+    assert drawn.workbench.study is not None
+    assert len(drawn.workbench.steps()) == 2  # the column drawn, then the fit kept
+    assert drawn.drawer.macro.toPlainText() != before  # the macro has rewritten itself
+    drawn.keys["Ctrl+Z"].trigger()
+    support.pump(2)
+    assert drawn.workbench.study is None
+    assert len(drawn.workbench.steps()) == 1
+    assert drawn.drawer.macro.toPlainText() == before

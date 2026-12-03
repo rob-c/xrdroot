@@ -2513,9 +2513,9 @@ start so the exported macro fits from the same place.
 
 If you have never used ROOT, start with the window rather than with a script. It is one window on
 white paper, with nothing to type before the first picture and nothing that can be torn off: a
-header, a Branches column, the pad with its gallery of ways of drawing, an inspector of cuts, a
-drawer with the ROOT macro in it, and a footer. Everything you do is already a ROOT macro to take
-away.
+header, a Branches column, the pad with its region line and its gallery of ways of drawing, an
+inspector of cuts and of the fits already made, a drawer with the ROOT macro in it, and a footer.
+Everything you do is already a ROOT macro to take away.
 
 ```bash
 xrdroot view                          # the window, on its welcome page
@@ -2550,22 +2550,49 @@ xrdroot view --session study.json     # a session saved from an earlier one, reo
   picture of *this* data drawn that way, and the chosen one outlined in blue. A card's tooltip is
   the line of ROOT that draws it, and choosing one is a gesture like a cut: it is undone and redone
   and the macro carries it.
-- **Drag across the pad.** A dragged range shades the picture and lights the line under it:
-  *Cut to this range*, *Fit a peak here*, *Side bands around it*, *Zoom*, *Clear*. On a flat
-  picture of two expressions a dragged rectangle offers *Keep only this* — one cut of both
-  conditions, written out in the line as `4 <= m && m < 6.5 && 20 <= pt && pt < 80` — and *Zoom*.
-  Escape lets the selection go.
+- **Drag across the pad to mark a region.** A drag shades a band, labels it above the frame with
+  its ends and a × that removes it, and the line under the pad says what the regions hold and
+  offers, once, what all of them are for: *Keep only these* · *Cut these out* · *Keep what lies
+  between* (two or more) · *Fit the background in them* · *Zoom* (one) · *Clear*. Under the
+  buttons stands **the cut the regions write**, in monospace and character for character the line
+  a macro runs — `(5203 <= mass && mass < 5318) || (5424 <= mass && mass < 5551)` — and the count
+  beside it follows the edges as they move. There is no limit and no mode: another drag marks
+  another band, an edge dragged moves one, a double click on a label renames it, Backspace
+  removes the chosen one and Escape removes them all. Two side bands round a peak are the
+  side-band study; there is no tab for it because it is two drags and a function. Regions belong
+  to their expression, so they are still there when another column has been drawn and `mass`
+  comes back. On a flat picture of two expressions a dragged rectangle is the box selection, one
+  cut of both conditions written out in the line as `4 <= m && m < 6.5 && 20 <= pt && pt < 80`.
+- **Look at the fits instead of choosing one.** Under the cut cards is the function explorer: every
+  function of ROOT's Fit panel — Gaussian `gaus`, Landau `landau`, Crystal Ball `crystalball`,
+  Breit-Wigner `breitwigner`, Exponential `expo`, Constant `pol0`, Line `pol1`, Parabola `pol2`,
+  Cubic `pol3` — is **already fitted** to the bins inside the regions (or to what is shown), and
+  each is a tile: a 96×44 picture of this data with that fit over it, its plain name and its
+  `χ²/ndf`, with the best of them starred. *A peak stands on* chooses the background beneath a
+  peak — nothing, a line, an exponential, a parabola. Hovering a tile lays its curve dashed over
+  the pad; clicking keeps it, which draws the curve solid, the pulls underneath and a card under
+  the tiles with every number the fit found and the error on it. A function that cannot be
+  trusted is greyed with *does not fit* and its one plain reason as the tooltip, and shows no
+  numbers at all when it is kept — a fit made over two side bands adds the sentence the study is
+  for: `Between 5318 and 5424: observed 36,246 · background 7,986 ± 59 · signal 28,340 ± 200`.
+  The card's *Remove* takes the kept fit off the pad and out of the macro.
+- **Click the data.** A click on a bar — not a drag — opens a short menu at the pointer: *A Gaussian
+  peak here*, *A Landau peak here*, *A Crystal Ball peak here*, *A Breit-Wigner peak here*, each
+  fitted in a window found from the click (the tallest bin near it, its full width at half
+  maximum, and 2.6 of those either side); the whole-distribution shapes; and *Mark this peak as a
+  region*, which marks the same window so that the peak can be studied as a region.
 - **Type a cut.** The inspector's *Try a cut* box is counted as you type — `passes 3,632 of
   20,000 (18.2%) · Return keeps it`, or the formula's own refusal in red — and *Keep* adds it under
   a name as a card: its switch, its expression, a bar of what it keeps of what reaches it, and the
   count in words. Untick the switch and the pad and every card below it redraw; drag a card to
   reorder the flow; a right click edits, renames, removes, and shows the plot with all the *other*
   cuts kept.
-- **Study it.** Under the cards is the Study panel, with four tabs: *Fit* (a peak on a background,
-  in plain words, with ROOT's formula as the tooltip), *Side band* (the background read off the
-  bins outside the window), *Subtract* (another branch's side bands taken off this one) and
-  *Compare* (every numeric branch before and after the selection, most sculpted first, one click
-  from the pad).
+- **Study it from the menu, when the pad is not enough.** *Study → Fit* keeps the best of the
+  tiles, *Side band* reads the background off the bins outside the window the regions hold,
+  *Subtract* takes another branch's side bands off this one's window, and *Compare* draws every
+  numeric branch before and after the selection, most sculpted first, as a grid of small pictures
+  that takes the drawer's place — each one click from being the pad. All four report where a
+  fit's numbers are reported: in the card under the tiles.
 - **Watch the macro write itself.** The drawer under the pad has four tabs: *ROOT macro* first and
   shown by default, the session as a `.C` file rewritten after every recorded gesture; *Entries*,
   the entries that pass, a page at a time; *Steps*, what has been recorded and can be removed; and
@@ -2581,13 +2608,16 @@ root -l -b -q 'analysis.C("next.root", "events")'  # the same selection on the n
 
 *File → Save pass…* writes the entries the cuts keep as a tree of their own, and *File → Save
 session…* writes the JSON that `xrdroot view --session` reopens. *Edit → Undo* (Ctrl+Z) walks back
-over every gesture, and the window is remembered where you left it, with the files you had open.
+over every gesture — a marked region, a moved edge, a removed one and a kept fit are gestures like
+a cut — and the window is remembered where you left it, with the files you had open and how wide
+you dragged the two side columns (250 and 372 to begin with, and never narrower than 180 and 300).
 A column is hidden from the *View* menu and never closed, so nothing in this window can be lost.
 
 The keys: Ctrl+O opens a file, Ctrl+E exports the macro, Ctrl+S saves the session, Ctrl+Z and
 Ctrl+Shift+Z undo and redo, Ctrl+L puts the keyboard in the Draw box, Ctrl+F in the branch filter,
-1 to 4 bring the drawer's four tabs to the front, and Escape clears the selection. Every control
-has a tooltip that says what it does, and ROOT's own line for it where there is one.
+1 to 4 bring the drawer's four tabs to the front, and Escape removes every region marked on the
+plot. Every control has a tooltip that says what it does, and ROOT's own line for it where there
+is one.
 
 The window has one theme, drawn by Qt's Fusion style over the note's table of colours, so it is
 the same on every system and a dark desktop theme does not leak into it: white paper for the pad,

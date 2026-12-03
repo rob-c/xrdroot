@@ -23,10 +23,13 @@ from ..bench.workbench import Topic, Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
 from ..workbench import numeric
+from .branches import NARROW as BRANCHES_NARROW
 from .branches import Branches
 from .drawer import DRAWER_HEIGHT, TABS, Drawer
+from .explorer import Comparison
 from .gallery import Gallery
 from .header import HEADER_HEIGHT, Header
+from .inspector import NARROW as INSPECTOR_NARROW
 from .inspector import Inspector
 from .padpane import PadPane
 from .style import apply as apply_style
@@ -39,8 +42,15 @@ __all__ = ["APPLICATION", "BenchWindow", "FOOTER_HEIGHT", "ORGANISATION", "RECEN
 #: it kept any, so that a user has one place where a window's habits live.
 ORGANISATION, APPLICATION = "xrdroot", "workbench"
 
-#: What is kept between sessions: where the window was, and the files opened in it.
-GEOMETRY, RECENT = "geometry", "recent"
+#: What is kept between sessions: where the window was, the files opened in it, and how wide the
+#: two side columns were dragged - a reader who studies a column and a pad for an afternoon
+#: should not have to widen them again the next morning.
+GEOMETRY, RECENT, COLUMNS = "geometry", "recent", "columns"
+
+#: The widths the two side columns open at, and the least each may be dragged to: the note's own
+#: numbers, and what a name, its type and a sparkline need before the column stops saying anything.
+FIRST_COLUMNS = (250, 372)
+LEAST_COLUMN = (BRANCHES_NARROW, INSPECTOR_NARROW)
 
 #: How many recent files the welcome page and the File menu offer.
 RECENT_LIMIT = 8
@@ -51,6 +61,10 @@ FIRST_SIZE, MINIMUM_SIZE = (1480, 920), (1020, 640)
 #: The footer's height, in pixels, and what the drawer's four tabs are pressed with.
 FOOTER_HEIGHT = 28
 TAB_KEYS = {"1": TABS[0], "2": TABS[1], "3": TABS[2], "4": TABS[3]}
+
+#: The height *Compare*'s grid takes where the drawer was: two rows of small pictures, and the
+#: body's splitter leaves a reader to drag it taller.
+COMPARISON_HEIGHT = 420
 
 #: What the File menu's Recent submenu says before anything has been opened there.
 NO_RECENT = "no file opened yet"
@@ -121,6 +135,12 @@ class BenchWindow:
         self.boxes: list[Any] = []
         #: The recent files, newest first: the File menu's submenu reads the same list.
         self.recent: list[str] = []
+        #: The widths the two side columns are given when the window is shown: the reader's
+        #: own, remembered with the window's place, or the note's two numbers.
+        self._widths: tuple[int, int] = FIRST_COLUMNS
+        #: Whether the columns have been given those widths yet: they are given once, and a
+        #: reader's drag afterwards is not undone by the next file that is opened.
+        self._sized = False
         self._panels()
         self._laid_out()
         self._menus()
@@ -142,7 +162,8 @@ class BenchWindow:
         self.branches = Branches(self.workbench)
         self.padpane = PadPane(self.workbench)
         self.gallery = Gallery(self.workbench)
-        self.inspector = Inspector(self.workbench, self.padpane.display)
+        self.inspector = Inspector(self.workbench, self.padpane.display, self.padpane.shown)
+        self.comparison = Comparison(self.workbench)
         self.drawer = Drawer(self.workbench)
         self.welcome = Welcome()
         self.header.on_undo.append(self.workbench.undo)
@@ -150,8 +171,10 @@ class BenchWindow:
         self.header.on_save_pass.append(self.save_pass_dialog)
         self.header.on_export.append(self.export_macro_dialog)
         self.branches.on_pick.append(self._picked)
-        self.padpane.on_fit.append(self.inspector.study.fit_here)
-        self.padpane.on_sideband.append(self.inspector.study.sideband_here)
+        self.padpane.on_data_click.append(self.inspector.explorer.clicked)
+        self.padpane.regionline.on_fit.append(self.inspector.explorer.fit_in_regions)
+        self.inspector.explorer.on_compare.append(self._compared)
+        self.comparison.on_close.append(self._compared_closed)
         self.welcome.on_open.append(self.open_dialog)
         self.welcome.on_url.append(self.open_url_dialog)
         self.welcome.on_demo.append(self.open_demo)
@@ -174,13 +197,20 @@ class BenchWindow:
         self.columns.addWidget(self.inspector)
         self.columns.setStretchFactor(1, 1)
         self.columns.setChildrenCollapsible(True)
+        #: The widths below which a side column stops saying anything: a splitter drags, a fixed
+        #: width does not, so the note's two numbers are a minimum here and an opening size
+        #: above - and they are remembered with the window.
+        for at, least in enumerate(LEAST_COLUMN):
+            self.columns.widget(at * 2).setMinimumWidth(least)
         self.body = self._widgets.QSplitter(self._core.Qt.Orientation.Vertical)
         self.body.setObjectName("body")
         self.body.addWidget(self.columns)
         self.body.addWidget(self.drawer)
+        self.body.addWidget(self.comparison)
         self.body.setStretchFactor(0, 1)
         self.body.setSizes([FIRST_SIZE[1] - HEADER_HEIGHT - FOOTER_HEIGHT - DRAWER_HEIGHT,
-                            DRAWER_HEIGHT])  # fmt: skip
+                            DRAWER_HEIGHT, 0])  # fmt: skip
+        self.comparison.setVisible(False)
         root = self._widgets.QWidget()
         root.setObjectName("bench")
         down = self._widgets.QVBoxLayout(root)
@@ -293,11 +323,17 @@ class BenchWindow:
         self.actions[label] = added
 
     def _study_menu(self, menu: Any) -> None:
-        """The four studies, at the keyboard, with the panel's own choices behind them."""
-        self._action(menu, "Fit", self.inspector.study.fit_here)
-        self._action(menu, "Side band", self.inspector.study.sideband_here)
-        self._action(menu, "Subtract", self.inspector.study.subtract_here)
-        self._action(menu, "Compare", self.inspector.study.compare_here)
+        """The four studies, at the keyboard, with the explorer's own choices behind them.
+
+        *Fit* keeps the best of the tiles, *Side band* reads the background off the bins outside
+        the window the regions hold, *Subtract* takes another branch's side bands off this one,
+        and *Compare* draws every numeric branch before and after the selection - whose grid
+        takes the drawer's place, because a wall of small pictures is not a table.
+        """
+        self._action(menu, "Fit", self.inspector.explorer.fit_best)
+        self._action(menu, "Side band", self.inspector.explorer.sideband_here)
+        self._action(menu, "Subtract", self.inspector.explorer.ask_subtract)
+        self._action(menu, "Compare", self.inspector.explorer.compare_here)
 
     def _action(self, menu: Any, label: str, slot: Any, shortcut: str = "") -> Any:
         """One menu entry, kept by its label; a shortcut on it is kept as a key as well."""
@@ -311,10 +347,21 @@ class BenchWindow:
         return action
 
     def _keys(self) -> None:
-        """The keys no menu carries: the drawer's four tabs, and letting a selection go."""
+        """The keys no menu carries: the drawer's four tabs, and letting the regions go."""
         for sequence, which in TAB_KEYS.items():
             self._bound(sequence, lambda one=which: self.drawer.show_tab(one))
-        self._bound("Esc", self.workbench.clear_selection)
+        self._bound("Esc", self._escape)
+
+    def _escape(self) -> None:
+        """Escape removes every region marked on the plot, and lets a selection go with them.
+
+        The pad does the same on its own key press: a region is a gesture of the plot, and the
+        key that takes it back has to work whichever of the two has the keyboard.
+        """
+        if self.workbench.regions:
+            self.workbench.clear_regions()
+            return
+        self.workbench.clear_selection()
 
     def _bound(self, sequence: str, slot: Any) -> None:
         """One key press, made an action so that it is pressed the way a menu entry is."""
@@ -369,13 +416,14 @@ class BenchWindow:
         self.stack.setCurrentIndex(1 if open_now else 0)
         for name in self.panels:
             self._column(name, open_now and self._wanted[name], remember=False)
+        self._columned()
         self.gallery.refresh()
 
     def _refresh_plot(self) -> None:
-        """The pad, the gallery of ways of drawing it, and the studies over it."""
+        """The pad, the gallery of ways of drawing it, and the explorer over it."""
         self.padpane.refresh()
         self.gallery.refresh(self.padpane.plot.data)
-        self.inspector.study.refresh()
+        self.inspector.explored()
         self.actions["Log y"].setChecked(self.workbench.log_y)
 
     def _refresh_cuts(self) -> None:
@@ -383,8 +431,21 @@ class BenchWindow:
         self.inspector.refresh()
 
     def _refresh_study(self) -> None:
-        """The study panel's table, message and tiles."""
-        self.inspector.studies()
+        """The explorer's tiles, its card and the sentence under them."""
+        self.inspector.explored()
+
+    def _compared(self, result: Any) -> None:
+        """*Compare*'s grid, in the drawer's place: a wall of small pictures is not a table."""
+        self.comparison.show_result(result)
+        self.drawer.setVisible(False)
+        self.comparison.setVisible(True)
+        sizes = self.body.sizes()
+        self.body.setSizes([sizes[0], sizes[1] + sizes[2], COMPARISON_HEIGHT])
+
+    def _compared_closed(self) -> None:
+        """The comparison's *Close*: the grid goes, and the drawer comes back if it was wanted."""
+        self.comparison.setVisible(False)
+        self._column("Drawer", self._wanted.get("Drawer", True))
 
     def _refresh_rows(self) -> None:
         """The entries that pass."""
@@ -621,14 +682,49 @@ class BenchWindow:
         return self._core.QSettings(ORGANISATION, APPLICATION)
 
     def _restored(self) -> None:
-        """Put the window back where it was left, if it was left anywhere."""
+        """Put the window back where it was left, if it was left anywhere - columns and all."""
         held = self.settings.value(GEOMETRY, None)
         if held is not None:
             self.window.restoreGeometry(held)
+        self._widths = self._column_widths()
+
+    def _columned(self) -> None:
+        """Give the two side columns the widths they were left at, or the note's own.
+
+        A splitter has no sizes until it has a size, and no column has one while the welcome page
+        is up: set before either, every column collapses to nothing. So the widths are asked for
+        at the first moment there is a window with both columns on the screen - and once only,
+        because a reader who drags a column wider means it and the next file opened must not put
+        it back.
+        """
+        sides = ("Branches", "Inspector")
+        total = self.columns.width()
+        if self._sized or total <= 0 or not all(self.panels[one].isVisible() for one in sides):
+            return
+        first, second = self._widths
+        self.columns.setSizes([first, max(total - first - second, 320), second])
+        self._sized = True
+
+    def _column_widths(self) -> tuple[int, int]:
+        """How wide the two side columns were dragged, or the widths the note opens them at.
+
+        A settings backend may hand back the two numbers as strings, as a single string, or as
+        nothing at all - a window opened for the first time - so what comes back is read as two
+        numbers when it is two and replaced by the note's own when it is not.
+        """
+        held = self.settings.value(COLUMNS, FIRST_COLUMNS)
+        if isinstance(held, str):
+            held = held.split(",")
+        try:
+            first, second = (int(one) for one in list(held)[:2])
+        except (TypeError, ValueError):
+            return FIRST_COLUMNS
+        return max(first, LEAST_COLUMN[0]), max(second, LEAST_COLUMN[1])
 
     def show(self) -> BenchWindow:
         """Map the window, and let the event loop serve it until it is closed."""
         self.window.show()
+        self._columned()
         self.window.raise_()
         qtapp.opened(self)
         return self
@@ -672,6 +768,7 @@ class BenchWindow:
     def _closing(self) -> None:
         """Keep where the window was left, and stop serving it: the loop ends with the last."""
         self.settings.setValue(GEOMETRY, self.window.saveGeometry())
+        self.settings.setValue(COLUMNS, [self.branches.width(), self.inspector.width()])
         qtapp.closed(self)
 
 

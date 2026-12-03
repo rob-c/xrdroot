@@ -66,7 +66,7 @@ def shown(workbench: Workbench) -> list[Any]:
 @pytest.fixture()
 def inspector(workbench: Workbench, shown: list[Any]) -> Any:
     """The inspector over that workbench, redrawing whenever the workbench says so."""
-    made = Inspector(workbench, shown.append)
+    made = Inspector(workbench, shown.append, lambda: workbench.plot_data)
     workbench.listeners.append(lambda topic: made.refresh() if topic == "cuts" else None)
     made.resize(INSPECTOR_WIDTH, 900)
     made.show()
@@ -391,30 +391,38 @@ def _drop(payload: bytes, kind: str = MIME) -> Any:
     return _Event()
 
 
-# -- the studies under the cards --------------------------------------------------------------
+# -- the explorer under the cards -------------------------------------------------------------
 
 
-def test_an_empty_study_panel_shows_no_table(inspector: Any) -> None:
-    assert inspector.study.table.rowCount() == 0
-    assert inspector.study.table.isVisible() is False
+def test_an_explorer_with_nothing_fitted_shows_no_card(inspector: Any) -> None:
+    assert inspector.explorer.card.isVisible() is False
 
 
-def test_a_study_that_has_run_shows_its_table(inspector: Any) -> None:
-    inspector.study.fit_model.setCurrentIndex(3)  # a model the demo's own bins can carry
-    inspector.study.fit_here()
-    inspector.studies()
-    assert inspector.study.table.rowCount() > 0 and inspector.study.table.isVisible()
-
-
-def test_the_inspector_refreshes_the_studies_when_the_workbench_says_so(
+def test_a_fit_kept_from_a_tile_shows_its_row_in_the_card(
     inspector: Any, workbench: Workbench,
-) -> None:
-    inspector.study.fit_model.setCurrentIndex(3)  # a model the demo's own bins can carry
-    inspector.study.fit_here()
-    assert inspector.study.table.rowCount() > 0
-    workbench.show("pt")
-    inspector.studies()  # the workbench let the study go when another expression was drawn
-    assert inspector.study.table.rowCount() == 0
+) -> None:  # fmt: skip
+    inspector.explored()
+    inspector.explorer.timer.timeout.emit()
+    while inspector.explorer.pending():
+        inspector.explorer.painter.timeout.emit()
+    tile = next(one for one in inspector.explorer.tiles if one.attempt.ok)
+    inspector.explorer.kept(tile.attempt)
+    inspector.explored()
+    assert inspector.explorer.card_parts["rows"].rowCount() > 0
+    assert inspector.explorer.card.isVisible()
+
+
+def test_the_inspector_fits_again_when_the_workbench_says_the_plot_moved(
+    inspector: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    inspector.explored()
+    inspector.explorer.timer.timeout.emit()
+    assert inspector.explorer.attempts()
+    workbench.show("pt")  # another expression is another picture, and another set of fits
+    inspector.explored()
+    assert inspector.explorer.timer.isActive()  # a refit is queued, and no tile is kept
+    inspector.explorer.timer.timeout.emit()
+    assert inspector.explorer.attempts()
 
 
 def test_keep_with_an_empty_box_keeps_nothing(inspector: Any, workbench: Workbench) -> None:

@@ -24,12 +24,13 @@ from ..bench.theme import PAPER
 from ..bench.workbench import Workbench
 from ..window import qt_modules
 
-__all__ = ["BRANCHES_WIDTH", "BRANCH_MIME", "FILTER_PLACEHOLDER", "HINT", "ROW_HEIGHT",
-           "Branches", "paint_spark"]  # fmt: skip
+__all__ = ["BRANCHES_WIDTH", "BRANCH_MIME", "FILTER_PLACEHOLDER", "HINT", "NARROW",
+           "ROW_HEIGHT", "Branches", "paint_spark"]  # fmt: skip
 
-#: The width the note gives the column, and the height one row is given: a name, a type and a
-#: sparkline in a line that a hand can hit without aiming, and a shorter line for a heading.
-BRANCHES_WIDTH, ROW_HEIGHT, SECTION_HEIGHT = 250, 40, 38
+#: The width the note gives the column when it opens - the number the splitter is given - and
+#: how narrow it may be dragged, which is a name, its type and a sparkline still side by side. A
+#: column is the reader's to widen, so it is a minimum and not a fixed width.
+BRANCHES_WIDTH, NARROW, ROW_HEIGHT, SECTION_HEIGHT = 250, 180, 40, 38
 
 #: The room the sparkline takes at a row's right-hand end, and the margin around it.
 SPARK_WIDTH, SPARK_HEIGHT, SPARK_PAD = 58, 20, 8
@@ -187,7 +188,7 @@ def _column_class() -> Any:
         def __init__(self, workbench: Workbench) -> None:
             super().__init__()
             self.setObjectName("branches")
-            self.setFixedWidth(BRANCHES_WIDTH)
+            self.setMinimumWidth(NARROW)
             self.workbench = workbench
             self._core = _core
             #: What a click on a branch means, which is the window's business: the axes are the

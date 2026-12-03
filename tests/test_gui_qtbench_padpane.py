@@ -1,10 +1,10 @@
-"""The pad pane: the three wells, the four switches, and the line a dragged range or box lights.
+"""The pad pane: the three wells, the four switches, and the region line under the pad.
 
 The pane holds no state of its own beyond what a switch is set to, so the tests check both halves
 of that: that a gesture is one workbench call, and that a redraw puts the workbench's own answer
 back into the wells and the switches - which is what makes an undo visible rather than merely
-effective. Every guarantee the first window's plot pane made is kept here, with the two-axis
-rectangle added beside the one-axis range.
+effective. Every guarantee the first window's plot pane made is kept here, with a drag that marks
+a region where it used to drag a range, and the two-axis rectangle beside it.
 """
 
 from __future__ import annotations
@@ -220,73 +220,100 @@ def test_before_cuts_takes_the_before_histogram_off_the_pad(
     assert [bars.style for bars in pane.plot.data.bars] == ["before", "data"]
 
 
-# -- the line a drag lights ------------------------------------------------------------------
+# -- a drag marks a region -------------------------------------------------------------------
 
 
-def _range(pane: Any, low: float = 4.5, high: float = 5.5) -> None:
-    """Drag a range across the pad, as a hand does."""
+def _region(pane: Any, low: float = 4.5, high: float = 5.5) -> None:
+    """Drag across the pad, as a hand marks a region: there is no mode to be in first."""
     start, end = support.frame_middle(pane.plot, low, high)
     support.drag(pane.plot, start, end)
 
 
-def test_the_line_is_shown_only_while_there_is_a_selection(pane: Any) -> None:
+def test_a_drag_across_the_pad_marks_a_region_on_the_expression(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
     pane.choose_x("m")
-    assert pane.bar.isVisible() is False
-    _range(pane)
-    assert pane.bar.isVisible() and pane.cut_label.text().startswith("4.5") is False
-    assert "m" in pane.cut_label.text() and "<=" in pane.cut_label.text()
+    _region(pane)
+    assert [one.name for one in workbench.regions] == ["band 1"]
+    assert workbench.regions[0].low == pytest.approx(4.5, abs=0.05)
+    assert workbench.selection is None  # a drag is a region, and no longer a range
 
 
-def test_a_range_offers_the_five_things_a_range_is_for(pane: Any, workbench: Workbench) -> None:
+def test_a_second_drag_marks_a_second_and_the_line_says_what_both_hold(
+    pane: Any, workbench: Workbench,
+) -> None:  # fmt: skip
     pane.choose_x("m")
-    _range(pane)
-    assert [button.isVisible() for button in (pane.cut_button, pane.fit_button,
-                                              pane.sideband_button, pane.zoom_button,
-                                              pane.clear_button)] == [True] * 5  # fmt: skip
-    assert pane.keep_button.isVisible() is False
-    pane.cut_button.click()
-    assert [one.name for one in workbench.viewer.cuts] == ["m range"]
-    assert pane.bar.isVisible() is False
+    _region(pane, 4.0, 4.4)
+    _region(pane, 5.6, 6.0)
+    assert len(workbench.regions) == 2
+    assert pane.regionline.isVisible()
+    assert pane.regionline.count.text().startswith("2 regions · ")
+    assert pane.regionline.cut.text() == workbench.region_cut
+    assert "m" in pane.regionline.cut.text() and "||" in pane.regionline.cut.text()
 
 
-def test_a_dragged_range_can_be_zoomed_and_let_go(pane: Any, workbench: Workbench) -> None:
+def test_the_region_line_stands_under_the_pad(pane: Any) -> None:
+    down = pane.layout()
+    assert down.itemAt(down.count() - 1).widget() is pane.regionline
+    assert pane.regionline.parent() is pane
+
+
+def test_the_line_s_four_buttons_are_the_workbench_s_own_gestures(
+    pane: Any, workbench: Workbench,
+) -> None:
     pane.choose_x("m")
-    _range(pane)
-    pane.zoom_button.click()
-    assert workbench.binning[1:] == (workbench.binning[1], workbench.binning[2])
-    assert workbench.selection is None
-    _range(pane)
-    pane.clear_button.click()
-    assert workbench.selection is None
-    pane.plot.on_escape[0]()  # Escape in the pad is the same gesture
-    assert workbench.selection is None
+    _region(pane, 4.0, 4.4)
+    _region(pane, 5.6, 6.0)
+    pane.regionline.buttons["only"].click()
+    assert [one.name for one in workbench.viewer.cuts] == ["m regions"]
+    pane.regionline.buttons["clear"].click()
+    assert workbench.regions == ()
 
 
-def test_fit_and_side_bands_are_what_the_study_panel_means(pane: Any) -> None:
+def test_escape_in_the_pad_takes_every_region_off(pane: Any, workbench: Workbench) -> None:
+    pane.choose_x("m")
+    _region(pane)
+    assert workbench.regions
+    pane.plot.on_escape[0]()  # what Escape in the pad calls
+    assert workbench.regions == () and pane.regionline.isVisible() is False
+
+
+def test_a_region_belongs_to_its_expression_and_not_to_the_picture(
+    pane: Any, workbench: Workbench,
+) -> None:
+    pane.choose_x("m")
+    _region(pane)
+    pane.choose_x("pt")
+    assert workbench.regions == () and pane.regionline.isVisible() is False
+    pane.choose_x("m")
+    assert [one.name for one in workbench.regions] == ["band 1"]  # still there, and drawn
+    assert pane.regionline.isVisible()
+
+
+def test_a_click_on_the_data_is_the_explorer_s_menu(pane: Any, workbench: Workbench) -> None:
+    told: list[tuple[float, Any]] = []
+    pane.on_data_click.append(lambda x, where: told.append((x, where)))
+    pane.choose_x("m")
+    support.pump()
+    support.click(pane.plot, support.on_the_data(pane.plot, 5.0))
+    assert len(told) == 1 and told[0][0] == pytest.approx(5.0, abs=0.2)
+
+
+def test_the_background_fit_on_the_line_is_the_explorer_s_gesture(pane: Any) -> None:
     asked: list[str] = []
-    pane.on_fit.append(lambda: asked.append("fit"))
-    pane.on_sideband.append(lambda: asked.append("bands"))
-    pane.choose_x("m")
-    _range(pane)
-    pane.fit_button.click()
-    pane.sideband_button.click()
-    assert asked == ["fit", "bands"]
+    pane.regionline.on_fit.append(lambda: asked.append("fitted"))
+    pane.regionline.buttons["background"].click()
+    assert asked == ["fitted"]
 
 
-def test_a_rectangle_on_two_expressions_offers_keep_only_this_and_zoom(
+def test_a_rectangle_on_two_expressions_is_the_box_selection(
     pane: Any, workbench: Workbench,
 ) -> None:
     pane.choose_x("m")
     pane.add_axis("pt")
-    box = (4.0, 6.0, 10.0, 30.0)
-    support.drag(pane.plot, _corner(pane, box[0], box[2]), _corner(pane, box[1], box[3]))
+    support.drag(pane.plot, _corner(pane, 4.0, 10.0), _corner(pane, 6.0, 30.0))
     assert workbench.box_selection is not None
-    assert [button.isVisible() for button in (pane.keep_button, pane.zoom_button,
-                                              pane.clear_button)] == [True] * 3  # fmt: skip
-    assert pane.cut_button.isVisible() is False
-    assert "&&" in pane.cut_label.text()
-    pane.keep_button.click()
-    assert [one.name for one in workbench.viewer.cuts] == ["m and pt box"]
+    assert workbench.box_selection.across[0] == pytest.approx(4.0, abs=0.1)
 
 
 def test_a_rectangle_the_pad_no_longer_has_is_not_a_selection(
@@ -308,33 +335,22 @@ def _corner(pane: Any, across: float, up: float) -> Any:
     return QPoint(round(xs.to_pixel(across)), round(ys.to_pixel(up)))
 
 
-def test_drawing_another_expression_lets_the_range_go(pane: Any, workbench: Workbench) -> None:
-    pane.choose_x("m")
-    _range(pane)
-    assert workbench.selection is not None
-    pane.choose_x("pt")  # a range belongs to the expression it was dragged on
-    assert workbench.selection is None and workbench.expression == "pt"
-
-
-def test_a_range_on_a_picture_of_two_expressions_is_offered_no_kept_cut(
+def test_drawing_another_expression_lets_the_selection_go(
     pane: Any, workbench: Workbench,
 ) -> None:
     pane.choose_x("m")
-    pane.add_axis("pt")
-    workbench.select(4.5, 5.5)  # a range across the picture's horizontal axis
-    assert pane.bar.isVisible()
-    assert [button.isVisible() for button in (pane.cut_button, pane.zoom_button,
-                                              pane.keep_button)] == [False] * 3  # fmt: skip
-    assert pane.fit_button.isVisible() and pane.clear_button.isVisible()
-
+    workbench.select(4.5, 5.5)
+    assert workbench.selection is not None
+    pane.choose_x("pt")  # a range belongs to the expression it was dragged on
+    assert workbench.selection is None and workbench.expression == "pt"
 
 # -- what a redraw shows, and what a study hands over ----------------------------------------
 
 
 def test_a_double_click_shows_the_whole_axis_again(pane: Any, workbench: Workbench) -> None:
     pane.choose_x("m")
-    _range(pane)
-    pane.zoom_button.click()
+    _region(pane)
+    pane.regionline.buttons["zoom"].click()
     assert workbench.binning[0] is not None
     pane.plot.on_reset[0]()  # what a double click calls
     assert workbench.binning == (None, None, None)

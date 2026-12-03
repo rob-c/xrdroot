@@ -1,4 +1,4 @@
-"""The inspector: the cuts as cards, and - for this build - the studies beneath them.
+"""The inspector: the cuts as cards, and under them the function explorer.
 
 A kept cut is a *card*: its switch, its name and expression, a thin bar of the share of what
 reaches it that it keeps, the count in words, and a way to remove it. That is the first window's
@@ -7,10 +7,12 @@ recounts when a cut is switched off, the same drag that moves a cut in the order
 in - drawn as cards rather than as rows of a list, because a cut is a thing that can be edited and
 removed and a row of text says neither.
 
-Under the cuts sits the first window's study panel, restyled to match, and it stays until the
-design note's region line and function explorer replace it: the workbench behind this window offers
-neither yet, so one region on the pad - the drag the pad calls ``select`` - is what the studies act
-on, exactly as they do today.
+Under the cuts sits the function explorer (:mod:`~.explorer`), which is ROOT's Fit panel turned
+inside out: every function of the table is already fitted to what is shown, and the tiles say so.
+The first window's study panel - four tabs over one table - is gone with it, because every way of
+studying a peak is now a region marked on the pad and a function kept from a tile: two side bands
+and an exponential are the side-band study, and *Subtract* and *Compare* report where a fit's
+numbers are reported rather than in a panel of their own.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from ..bench.theme import PAPER
 from ..bench.workbench import CutRow, Workbench
 from ..browser import qt as qtapp
 from ..window import qt_modules
-from .study import StudyDock
+from .explorer import Explorer
 
 __all__ = ["CUT_HINT", "CUT_PLACEHOLDER", "DEBOUNCE", "INSPECTOR_WIDTH", "Inspector", "MIME",
            "START_DISTANCE", "cursor_text"]  # fmt: skip
@@ -50,12 +52,9 @@ BAR_HEIGHT = 4
 #: The width a card's name may take before the remove button, and the room the panel leaves.
 CARD_MARGIN = 6
 
-#: The width the note gives the inspector: a card, its two margins, and a scroll bar.
-INSPECTOR_WIDTH = 372
-
-#: The height the study panel is given under the cards, and the room its table takes: a
-#: study's answer is a handful of rows, and a table stretched to a column's height is a hole.
-STUDY_HEIGHT, TABLE_HEIGHT = 260, 150
+#: The width the note gives the inspector when it opens, and how narrow it may be dragged: a
+#: card, its two margins and a scroll bar; and beside that, a cut's expression still readable.
+INSPECTOR_WIDTH, NARROW = 372, 300
 
 
 def cursor_text(parent: Any, title: str, value: str) -> tuple[str, bool]:
@@ -242,12 +241,14 @@ def _inspector_class() -> Any:
     class Inspector(widgets.QWidget):  # type: ignore[misc, name-defined]
         """The cut box and its answer, the cards, and the studies under them."""
 
-        def __init__(self, workbench: Workbench, show_plot: Any) -> None:
+        def __init__(self, workbench: Workbench, show_plot: Any, picture: Any) -> None:
             super().__init__()
             self.setObjectName("inspector")
-            self.setFixedWidth(INSPECTOR_WIDTH)
+            self.setMinimumWidth(NARROW)
             self.workbench = workbench
-            #: What to do with a plot the workbench hands over without booking it: *N-1*.
+            #: What to do with a plot the workbench hands over without booking it: *N-1*, and a
+            #: tile's preview. ``picture`` is what the pad is showing now, which a preview is
+            #: laid over instead of reading the tree again for every tile the mouse crosses.
             self.show_plot = show_plot
             self._core = core
             #: One card per kept cut, in the order the flow reads in.
@@ -261,9 +262,7 @@ def _inspector_class() -> Any:
             self.heading = self._section(widgets, "Cuts")
             self.hint = self._hinted(widgets)
             self.area = Cards(self)
-            self.study = StudyDock(workbench)
-            self.study.setMinimumHeight(STUDY_HEIGHT)
-            self.study.table.setMaximumHeight(TABLE_HEIGHT)
+            self.explorer = Explorer(workbench, show_plot, picture)
             self.inner = widgets.QWidget()
             self.inner.setObjectName("inner")
             self._lay_out(widgets)
@@ -322,7 +321,7 @@ def _inspector_class() -> Any:
             return made
 
         def _lay_out(self, widgets: Any) -> None:
-            """The cuts, their answer and their cards, then the studies, all in one column."""
+            """The cuts, their answer and their cards, then the explorer, all in one column."""
             down = widgets.QVBoxLayout(self.inner)
             down.setContentsMargins(10, 10, 10, 6)
             down.setSpacing(6)
@@ -336,7 +335,7 @@ def _inspector_class() -> Any:
             down.addWidget(self.area)
             down.addSpacing(6)
             down.addWidget(self._section(widgets, "Fit"))
-            down.addWidget(self.study, 1)
+            down.addWidget(self.explorer, 1)
 
         def _connect(self) -> None:
             """Every gesture here: the debounce, *Keep*, the return in the box."""
@@ -391,18 +390,17 @@ def _inspector_class() -> Any:
         # -- the cards ---------------------------------------------------------------------
 
         def refresh(self) -> None:
-            """Draw one card per kept cut, in the flow's order, and the studies under them."""
+            """Draw one card per kept cut, in the flow's order, and the explorer under them."""
             rows = self.workbench.cut_rows()
             self._cleared()
             for row in rows:
                 self._added(Card(self, row))
-            self.studies()
+            self.explored()
 
-        def studies(self) -> None:
-            """Redraw the study panel, and hide a table with no answer in it: an empty table with
-            two column headings is a hole in a column this narrow."""
-            self.study.refresh()
-            self.study.table.setVisible(self.study.table.rowCount() > 0)
+        def explored(self) -> None:
+            """Fit every function again and put the kept study's card back: what the plot
+            changed - a cut switched off, a region dragged - is a change to what is fitted."""
+            self.explorer.refresh()
 
         def _cleared(self) -> None:
             """Take the old cards away: a flow that is only ever added to grows without end."""
@@ -493,8 +491,8 @@ def Cards(owner: Any) -> Any:
     return _AREA[0](owner)
 
 
-def Inspector(workbench: Workbench, show_plot: Any) -> Any:
+def Inspector(workbench: Workbench, show_plot: Any, picture: Any) -> Any:
     """The inspector over one workbench, its class built on the first call."""
     if not _INSPECTOR:
         _INSPECTOR.append(_inspector_class())
-    return _INSPECTOR[0](workbench, show_plot)
+    return _INSPECTOR[0](workbench, show_plot, picture)
