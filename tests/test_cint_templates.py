@@ -59,6 +59,34 @@ def test_a_template_parameter_stands_for_the_class_template_the_call_gives(
     assert "std.vector['double']" in first and "std.list['double']" in second
 
 
+def test_a_defaulted_template_template_head_still_takes_the_sequences_a_call_names(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The head ROOT's own ``check`` templates use - ``template <template <typename T,
+    typename V = allocator<T>> class Cont>`` - is no reason for the call to stop being a
+    call: ``check<std::forward_list>("forward_list")`` instantiates the template and is
+    not read as a comparison of the wrapped template with a ``<``. A sequence the
+    standard spells with a leading word - ``forward_list`` - has to sit in the tables
+    the parser guesses a type from, as ``list`` and ``deque`` already did, or the call's
+    template argument fails to parse as a type and the whole call falls apart.
+    """
+    source = """
+    #include <forward_list>
+    #include <deque>
+    template <template <typename T, typename V=allocator<T>> class Cont>
+    void fill(const char* name) {
+       Cont<double> c {1., 2.};
+       printf("%s %d\\n", name, (int)c.size());
+    }
+    void t() { fill<std::forward_list>("fwd"); fill<std::deque>("deq"); }
+    """
+    translated = translate(source, "t.C")
+    assert "def fill__std_forward_list" in translated
+    assert "fill__std_forward_list('fwd')" in translated
+    assert "fill < " not in translated and "(fill <" not in translated
+    assert output(capsys, source) == "fwd 2\ndeq 2\n"
+
+
 def test_a_template_parameter_written_as_an_expression_is_the_template_it_stands_for() -> None:
     """``C<int> make() { return C<int>(); }`` with ``C`` a template parameter: the return type and
     the expression both name the template the call gave, so the instance answers ``Box<int>``."""

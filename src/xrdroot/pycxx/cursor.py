@@ -53,7 +53,8 @@ STD_NAMES = frozenset(
 
 #: The words that begin a template argument list after them, whatever else is known.
 KNOWN_TEMPLATES = frozenset(
-    """vector map multimap unordered_map set multiset unordered_set list deque array pair
+    """vector map multimap unordered_map unordered_multimap set multiset unordered_set
+    unordered_multiset forward_list list deque array pair
     tuple make_pair make_tuple unique_ptr shared_ptr make_unique make_shared function
     numeric_limits complex get basic_string static_cast dynamic_cast reinterpret_cast
     const_cast atomic optional variant valarray bitset initializer_list less greater hash
@@ -68,7 +69,8 @@ KNOWN_TEMPLATES = frozenset(
 
 #: The standard names of types, as opposed to the functions std also declares.
 STD_TYPES = frozenset(
-    """string vector map multimap unordered_map set multiset unordered_set list deque array pair
+    """string vector map multimap unordered_map unordered_multimap set multiset unordered_set
+    unordered_multiset forward_list list deque array pair
     tuple unique_ptr shared_ptr function numeric_limits complex ostringstream stringstream
     istringstream ifstream ofstream fstream ostream istream string_view size_t iterator
     runtime_error exception optional variant atomic bitset valarray initializer_list
