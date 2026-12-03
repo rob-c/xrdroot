@@ -788,6 +788,77 @@ the bins of the histogram it was fitted to; and a `TF1NormSum` or
 ROOT 5, which was a `TFormula` rather than holding one, comes back as its
 members too, so the histogram it hangs off still reads.
 
+### Splines
+
+ROOT's `TSpline3` and `TSpline5` are here — and their knots and coefficients are
+ROOT's own rather than a curve that happens to fit them, because to ROOT a spline
+*is* that table of polynomials: `GetCoeff` hands it out, `SaveAs` writes it into a C
+function a macro runs, and `Draw` samples it. Both are built as ROOT builds one, and
+both take ROOT's four end conditions:
+
+```python
+import numpy as np
+import xrdroot.pyroot as ROOT
+
+ys = 3.0 + np.exp(-0.5 * ((np.arange(11) - 5.0) / 1.5) ** 2)
+xs = np.array([0.0, 0.4, 1.4, 2.5, 3.7, 4.6, 5.5, 6.8, 8.0, 9.1, 10.0])
+spline = ROOT.TSpline3("trend", 0, 10, ys, 11)          # eleven knots across 0 .. 10
+uneven = ROOT.TSpline3("trend", xs, ys, len(xs))        # a knot at every abscissa
+pinned = ROOT.TSpline3("trend", 0, 10, ys, 11, "b1", 2.0, 0.0)  # slope 2 at the left
+spline.Eval(3.5), spline.Derivative(3.5), spline.FindX(3.5)
+spline.GetNp(), spline.GetXmin(), spline.GetXmax(), spline.GetDelta()
+x, y, b, c, d = (np.zeros(1) for _ in range(5))
+spline.GetCoeff(0, x, y, b, c, d)   # the knot, its value, and the cubic's three terms
+spline.Draw("PC")                   # the curve, and ROOT's P: a marker at every knot
+spline.SaveAs("trend.C")            # double trend(double x) { ... }, ROOT's own text
+```
+
+| ROOT | xrdroot |
+| --- | --- |
+| `TSpline3 s("s", xmin, xmax, y, n, opt, valbeg, valend)` | `ROOT.TSpline3("s", xmin, xmax, y, n, opt, valbeg, valend)` — the knots at `xmin + i*fDelta` |
+| `TSpline3 s("s", x, y, n, opt, valbeg, valend)` | `ROOT.TSpline3("s", x, y, n, opt, valbeg, valend)` — searched, not divided |
+| `TSpline3 s("s", &graph, opt, valbeg, valend)`, `TSpline3 s(&hist, opt, ...)` | `ROOT.TSpline3("s", graph, ...)`, `ROOT.TSpline3(hist, ...)` — a knot per point, per bin centre |
+| `TSpline3 s("s", xmin, xmax, &tf1, n, ...)` | `ROOT.TSpline3("s", xmin, xmax, function, n, ...)` — the function at every knot |
+| `"b1"`, `"e1"`, `"b2"`, `"e2"`, and no option at all | the same letters, with the first or second derivative they prescribe; no letters is ROOT's not-a-knot cubic and its natural quintic |
+| `Eval(x)`, `Derivative(x)`, `FindX(x)` | `spline.Eval(x)`, `spline.Derivative(x)`, `spline.FindX(x)` — outside the knots the end polynomial is extrapolated, as ROOT does |
+| `GetNp()`, `GetXmin()`, `GetXmax()`, `GetDelta()` | `spline.GetNp()`, `.GetXmin()`, `.GetXmax()`, `.GetDelta()` — `-1` for a table of abscissas |
+| `GetKnot(i, x, y)`, `GetCoeff(i, x, y, b, c, d)` | the same calls, into one-element arrays |
+| `SetPoint(i, x, y)`, `SetPointCoeff(i, b, c, d)` | the same, for the spline a macro builds from a saved table |
+| `SaveAs("name.C")` | `spline.SaveAs("name.C")` — the function ROOT writes, folded and rounded as ROOT folds and rounds it |
+| `Draw("P")`, `Draw("same")`, `Draw("C")` | `spline.Draw(option)` — the sampled curve, `P` marking the knots, on the current pad |
+| `TSpline5 s("s", xmin, xmax, y, n, opt, b1, e1, b2, e2)` | `ROOT.TSpline5(...)` — the quintic, with the double and triple knots its letters add |
+
+What is shared is shared: both orders are one table of knots, one `FindX`, one `SaveAs`
+and one `Draw`, and only the polynomial between two knots and its `BuildCoeff` differ.
+The arithmetic is `xrdroot.spline`, beneath the ROOT namespace, with both `BuildCoeff`s
+transcribed term for term in ROOT's own order — which is why the numbers are ROOT's:
+against ROOT 6.40.04, eighteen knot sets (even and uneven, two to forty knots, every
+end condition, and knots from a graph, a histogram and a `TF1`) agree in every value and
+slope to a part in 10^13, in every `FindX`, and in every coefficient to a part in 10^12
+or 10^-13 absolute. The one place they are not bit for bit is where ROOT's own build
+fuses multiply and add: compiled with `-ffp-contract=off` the same C++ reproduces this
+table exactly, and with `-ffp-contract=fast` it reproduces ROOT's, so what is left
+between them is the compiler's rounding and not the transcription.
+
+A spline can also be *fitted*, which is what the workbench's spline tile does. Its value
+is linear in the heights of its knots, so fitting those heights to binned data is one
+weighted linear least-squares solve — exact, with no minimiser — and the design matrix is
+built from the spline itself, end conditions included:
+
+```python
+from xrdroot.spline import fit_spline, knot_positions
+
+knots = knot_positions(centres, 12)                 # twelve knots among the bins
+fit = fit_spline(centres, contents, errors, knots)  # heights, covariance, chi2, ndf
+fit.heights, fit.covariance, fit.chi2, fit.ndf
+fit_spline(centres, contents, errors, knot_positions(centres, 12), kind=5)  # quintic
+```
+
+As many knots as bins is the line through every point: it is answered with `ndf` 0 and
+`chi2` 0 rather than refused, and more knots than bins is refused in a sentence, since
+there would be no bin left to place a knot on. `knot_positions` stands `n` knots evenly
+among the bins inside the regions given, their ends included.
+
 ## Fitting
 
 `h.fit(model, option)` is `TH1::Fit`, and `g.fit(...)` `TGraph::Fit`, step for
