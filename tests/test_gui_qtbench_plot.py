@@ -35,7 +35,7 @@ from xrdroot.gui.bench.plotdata import (
     Shape,
 )  # fmt: skip
 from xrdroot.gui.browser import qt
-from xrdroot.gui.qtbench import plotshapes
+from xrdroot.gui.qtbench import plotparts, plotshapes
 from xrdroot.gui.qtbench.plot import (
     CLICK_PIXELS,
     MORPH_MS,
@@ -390,6 +390,25 @@ def test_the_cross_on_a_label_removes_that_region_and_keeps_the_others() -> None
     label = region_labels(made.data, made._frame())[1]
     click(made, label.right - 4.0, label.top + 8.0)
     assert told == [((pytest.approx(1.0), pytest.approx(2.0)),)]
+
+
+def test_the_cross_of_a_label_on_an_upper_row_removes_its_region_too() -> None:
+    """The mouse reads a label from the row the painter wrote it on, however high that row is.
+
+    A crowded pad's labels stand on several rows, and the widget that reads a click has to lay
+    them out with the same number of rows the frame gave way for: a cross on the second row is
+    a cross wherever the second row happens to be.
+    """
+    names = tuple(f"side band {index} of the sample" for index in range(8))
+    bands = tuple(Band(2.0 + index * 0.5, 2.4 + index * 0.5, "region", name)
+                  for index, name in enumerate(names))  # fmt: skip
+    made = widget(replace(histogram(), bands=bands))
+    told = keeping(made)
+    labels = region_labels(made.data, made._frame(), made.width(), made._label_rows())
+    assert len({round(one.top) for one in labels}) > 1  # written on more than one row
+    upper = min(labels, key=lambda one: one.top)  # the row nearest the widget's own top edge
+    click(made, upper.right - 4.0, upper.top + 8.0)
+    assert len(told) == 1 and len(told[0]) == len(bands) - 1
 
 
 def test_a_click_inside_a_region_chooses_it_and_the_lines_are_drawn_heavier() -> None:
@@ -1277,3 +1296,167 @@ def test_two_labels_that_would_overlap_are_pushed_apart_in_their_row() -> None:
     just_one = replace(plot, bands=(Band(4.85, 5.0, "region", "band 1"),))
     alone = region_labels(just_one, frame_box(plot, *SIZE))[0]
     assert first.left == pytest.approx(alone.left)
+
+
+# -- labels laid out together -----------------------------------------------------------------
+
+#: The names three regions are given here: long enough that three of them do not lie in a row.
+LONG_NAMES = ("the low side band", "the window itself", "the high side band")
+
+
+def four_pixels_apart(how_many: int, names: tuple[str, ...] = LONG_NAMES) -> PlotData:
+    """Regions whose middles stand four pixels apart on the pad, each with a long name.
+
+    Four pixels is the case the note asks about: a reader drags two side bands as close as the
+    mouse lets them, and the labels of both then want the same line of the paper.
+    """
+    box = frame_box(histogram(), *SIZE)
+    across = (box.right - box.left) / 10.0
+    step, wide = 4.0 / across, 0.4 / across
+    bands = tuple(Band(5.0 + index * step, 5.0 + index * step + wide, "region", name)
+                  for index, name in enumerate(names))  # fmt: skip
+    return replace(histogram(), bands=bands)
+
+
+def overlap(first: RegionLabel, second: RegionLabel) -> bool:
+    """Whether two label rectangles share a single pixel of the paper."""
+    return (first.left < second.right and second.left < first.right
+            and first.top < second.top + second.height
+            and second.top < first.top + first.height)  # fmt: skip
+
+
+def test_three_regions_four_pixels_apart_are_labelled_without_any_label_over_another() -> None:
+    """Three long names four pixels apart: laid out one by one, three labels is one blur."""
+    plot = four_pixels_apart(3)
+    labels = region_labels(plot, frame_box(plot, *SIZE), SIZE[0])
+    assert len(labels) == 3
+    for one in labels:
+        assert one.left >= 0.0 and one.right <= SIZE[0]  # inside the widget, both edges
+        assert one.top >= 0.0
+    for index, one in enumerate(labels):
+        for other in labels[index + 1:]:
+            assert not overlap(one, other), f"{one.text} is written over {other.text}"
+
+
+def test_a_label_slides_sideways_until_it_clears_the_one_before_it() -> None:
+    """The label nearest its own region keeps its place, and the next one gives way to it."""
+    plot = four_pixels_apart(2, ("band one", "band two"))
+    box = frame_box(plot, *SIZE)
+    first, second = region_labels(plot, box, SIZE[0])
+    xs, _ys = scales_for(plot, box)
+    wanted = [(xs.to_pixel(band.low) + xs.to_pixel(band.high)) / 2.0 for band in plot.bands]
+    assert first.left == pytest.approx(wanted[0] - first.width / 2.0)
+    assert second.left == pytest.approx(first.right + plotparts.LABEL_GAP)
+
+
+def test_a_run_of_labels_that_overhangs_the_pad_is_slid_back_as_a_whole() -> None:
+    """Sliding each label right of the one before it alone piles the last ones at the margin."""
+    plot = four_pixels_apart(3)
+    box = frame_box(plot, *SIZE)
+    xs, _ys = scales_for(plot, box)
+    labels = region_labels(plot, box, SIZE[0])
+    wanted = [(xs.to_pixel(band.low) + xs.to_pixel(band.high)) / 2.0 for band in plot.bands]
+    middles = [one.left + one.width / 2.0 for one in labels]
+    assert middles == sorted(middles)  # in the order of the regions they name
+    assert all(abs(middle - want) < 200.0 for middle, want in zip(middles, wanted, strict=False))
+    assert labels[-1].right <= SIZE[0] - plotparts.LABEL_INSET  # and all of them inside the pad
+
+
+def test_a_run_of_labels_too_long_for_one_row_is_given_a_second_one() -> None:
+    """The pad gives way for the row: the frame shrinks and the title still stands above it."""
+    names = tuple(f"side band {index} of the sample" for index in range(8))
+    plot = four_pixels_apart(len(names), names)
+    one_row = plotparts.pads_for(plot, plotparts.Look(width=SIZE[0], height=SIZE[1], ))  # fmt: skip
+    labels = region_labels(plot, one_row.frame, SIZE[0])
+    rows = {round(one.top) for one in labels}
+    assert len(rows) == 2  # two rows of labels, and the frame gave way for both
+    assert one_row.frame.top == pytest.approx(plotparts.MARGIN_TOP + 2 * plotparts.REGION_ROW)
+    assert one_row.title is not None
+    assert one_row.title.bottom <= min(one.top for one in labels)
+
+
+def test_twenty_two_long_names_are_stacked_in_the_rows_the_frame_gave_way_for() -> None:
+    """Twenty-two long names cannot each be read on one row: they take as many rows as fit.
+
+    The frame gives way for every row the labels use - it is the top margin that pays for them -
+    and every label is inside the widget's own four edges. The label on the top row is the one
+    that says whether it is: a row above that one is a label nobody can read or close.
+    """
+    names = tuple(f"a long window name {index}" for index in range(22))
+    plot = four_pixels_apart(len(names), names)
+    box = frame_box(plot, *SIZE)
+    labels = region_labels(plot, box, SIZE[0])
+    assert len(labels) == 22
+    assert len({round(one.top) for one in labels}) > 2  # stacked, and past the note's two rows
+    assert box.top > plotparts.MARGIN_TOP + plotparts.REGION_ROW  # the frame gave way for them
+    for index, one in enumerate(labels):
+        for other in labels[index + 1:]:
+            assert not overlap(one, other)
+        assert one.left >= 0.0 and one.right <= SIZE[0]
+        assert 0.0 <= one.top and one.top + one.height <= SIZE[1]
+
+
+def test_a_pad_of_far_more_regions_than_its_rows_can_name_names_as_many_as_it_holds() -> None:
+    """A hundred and twenty names are more than any frame's top margin can carry.
+
+    Two labels on one spot are one unreadable label and a label above the widget is not on the
+    paper at all, so the pad writes the shortest form of as many labels as its rows hold and no
+    more of them: what it does not write, the region line under the pad still counts and removes.
+    """
+    names = tuple(f"a long window name {index}" for index in range(120))
+    plot = four_pixels_apart(len(names), names)
+    labels = region_labels(plot, frame_box(plot, *SIZE), SIZE[0])
+    assert 0 < len(labels) < len(names)
+    for index, one in enumerate(labels):
+        for other in labels[index + 1:]:
+            assert not overlap(one, other)
+        assert one.left >= 0.0 and one.right <= SIZE[0]
+        assert 0.0 <= one.top and one.top + one.height <= SIZE[1]
+        assert plotparts.ELLIPSIS in one.text  # what is written is the shortest form
+
+
+def test_a_pad_with_no_room_over_its_frame_writes_no_label_at_all() -> None:
+    """A label is a label's height and a little air over the frame: a pad shorter has none."""
+    plot = four_pixels_apart(3)
+    low = plotparts.Look(width=300.0, height=90.0)
+    assert region_labels(plot, plotparts.pads_for(plot, low).frame, 300.0,
+                         plotparts.label_rows(plot, low)) == ()  # fmt: skip
+    taller = plotparts.Look(width=300.0, height=140.0)
+    assert region_labels(plot, plotparts.pads_for(plot, taller).frame, 300.0, 1)
+
+
+def test_rows_told_to_a_run_of_labels_are_the_most_it_is_given() -> None:
+    """The paper decides the rows, and a caller that says one means one label on one row.
+
+    A pad whose top margin holds no more room says so, and the labels are shortened to stand on
+    the rows there are rather than written above the widget where nobody could read them.
+    """
+    names = tuple(f"a long window name {index}" for index in range(8))
+    plot = four_pixels_apart(len(names), names)
+    box = frame_box(plot, *SIZE)
+    labels = region_labels(plot, box, SIZE[0], 1)
+    assert labels
+    assert len({round(one.top) for one in labels}) == 1  # one row, whatever they say
+    assert all(one.left >= 0.0 and one.right <= SIZE[0] for one in labels)
+    # and a run given more rows than the frame has room over it is held to the room there is
+    roomy = region_labels(plot, box, SIZE[0], 99)
+    assert all(0.0 <= one.top and one.top + one.height <= SIZE[1] for one in roomy)
+
+
+def test_a_run_that_overhangs_the_pad_is_slid_back_as_a_whole() -> None:
+    """Sliding each label right of the one before it alone would pile the last at the margin."""
+    places = plotparts.label_places([400.0, 620.0], ["band one", "band two"], (0.0, 640.0))
+    first, second = places
+    assert first.left < 400.0 - first.width / 2.0  # the whole run moved, and not only the last
+    assert second.left + second.width == pytest.approx(640.0)  # right up to the pad's own edge
+    assert second.left >= first.left + first.width + plotparts.LABEL_GAP  # and neither on the other
+
+
+def test_a_label_with_nowhere_to_stand_whole_is_shortened_in_its_middle() -> None:
+    """Both of its ends still read: the middle of a long name is what gives way, and only it."""
+    places = plotparts.label_places([100.0], ["the low side band 5203 \u2013 5318"],
+                                    (0.0, 96.0))  # fmt: skip
+    assert len(places) == 1
+    assert plotparts.ELLIPSIS in places[0].text
+    assert places[0].text.startswith("the") and places[0].text.endswith("5318")
+    assert places[0].width <= 96.0

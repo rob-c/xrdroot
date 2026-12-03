@@ -49,6 +49,9 @@ EDGES = np.arange(11, dtype=float)
 #: The size every picture here is rendered at.
 SIZE = (640, 420)
 
+#: The size of a gallery card's picture, which is what a thumbnail is asked for.
+CARD = (108, 66)
+
 #: How dark a pixel has to be to count as ink: a line crossing half a pixel is a grey line, and
 #: the fill of a histogram is lighter than this and the paper lighter still.
 INKY = 128
@@ -1196,3 +1199,236 @@ def test_the_title_is_centred_over_the_frame_and_kept_inside_the_pad() -> None:
         middle = (pads.frame.left + pads.frame.right) / 2.0
         assert (pads.title.left + pads.title.right) / 2.0 == pytest.approx(middle)
         assert pads.title.left > 0.0 and pads.title.right < SIZE[0]
+
+
+# -- what a card of a gallery shows ---------------------------------------------------------
+
+
+def card(plot: PlotData) -> Any:
+    """The picture a gallery card holds: 108 by 66 px, the size every thumbnail here is."""
+    return thumbnail(plot, *CARD)
+
+
+def card_pixels() -> list[tuple[int, int]]:
+    """Every pixel inside the grey edge a thumbnail is framed with, and not the edge itself."""
+    return [(x, y) for x in range(1, CARD[0] - 1) for y in range(1, CARD[1] - 1)]
+
+
+def drawn_box(image: Any) -> tuple[int, int, int, int]:
+    """The box the paper-coloured pixels of a card leave: what the picture in it covers."""
+    drawn = [(x, y) for x, y in card_pixels() if pixel(image, x, y) != paper("canvas")]
+    return (min(x for x, _y in drawn), min(y for _y, y in drawn),
+            max(x for x, _y in drawn), max(y for _y, y in drawn))  # fmt: skip
+
+
+def grey_pixels(image: Any) -> int:
+    """How many pixels of a card are a light grey: a wall drawn as a line and not as a fill."""
+    greys = [QColor(pixel(image, x, y)) for x, y in card_pixels()]
+    return sum(1 for one in greys if one.red() == one.green() == one.blue()
+               and 150 <= one.lightness() <= 235)  # fmt: skip
+
+
+def ink_run(image: Any, row: float, across: float) -> int:
+    """How many ink pixels in a row lie together about a column: how wide a mark is drawn."""
+    width = 0
+    for offset in range(-8, 9):
+        if 0 <= across + offset < image.width() and inked(image, across + offset, row):
+            width += 1
+    return width
+
+
+def longest_run(image: Any) -> int:
+    """The longest unbroken column of ink in a card: an error bar drawn where a mark would be."""
+    longest = 0
+    for x in range(1, image.width() - 1):
+        run = 0
+        for y in range(1, image.height() - 1):
+            run = run + 1 if inked(image, x, y) else 0
+            longest = max(longest, run)
+    return longest
+
+
+def ink_count(image: Any) -> int:
+    """How much of a card is ink at all: a smear of marks is a great deal more than a line."""
+    return sum(1 for x, y in card_pixels() if inked(image, x, y))
+
+
+def a_lego() -> PlotData:
+    """A lego of the standard grid: a turned picture like the gallery's own LEGO2 card."""
+    return grid_of(np.arange(1.0, 13.0).reshape(4, 3), "LEGO2")
+
+
+def rising_histogram() -> PlotData:
+    """A histogram whose peak is under the frame's right-hand top corner, where the box sits."""
+    counts = [2.0, 3.0, 4.0, 6.0, 10.0, 30.0, 120.0, 900.0, 60.0, 8.0]
+    return replace(histogram(), bars=(bars_of(counts),), stats=(("Entries", "1,143"),))
+
+
+def crowded_bars(count: int) -> Bars:
+    """A hundred bins or two with errors wider than the card's own pixels are apart."""
+    edges = np.linspace(0.0, 200.0, count + 1)
+    centres = (edges[:-1] + edges[1:]) / 2.0
+    heights = 40.0 + 40.0 * np.exp(-0.5 * ((centres - 100.0) / 20.0) ** 2)
+    return Bars(edges=edges, values=heights, errors=np.full(heights.shape, 12.0), label="mass")
+
+
+def test_a_turned_thumbnail_is_the_picture_alone_with_not_one_letter_of_furniture() -> None:
+    """No scale, no number, no axis title: at 108 by 66 px they were written over each other."""
+    for plot in (a_lego(), grid_of(np.arange(1.0, 13.0).reshape(4, 3), "SURF1"), cloud()):
+        image = card(plot)
+        assert not any(pixel(image, x, y) == paper("ink") for x, y in card_pixels())
+        left, _top, right, _bottom = drawn_box(image)
+        assert right - left + 1 >= 0.7 * CARD[0]
+
+
+def test_a_turned_thumbnail_keeps_its_three_walls_as_thin_grey_lines() -> None:
+    """A lego in a gallery is still a lego in a box: the box is lines, and the lines are grey."""
+    image = card(a_lego())
+    greys = grey_pixels(image)
+    assert greys > 10  # the three walls are drawn
+    assert greys < 0.25 * len(card_pixels())  # and they are a line apiece, not a fill
+
+
+def test_a_thumbnail_s_projection_is_fitted_to_its_card_where_the_pad_s_is_square_on() -> None:
+    """The card is 1.64 times as wide as it is tall and the box's projection 1.16 the other way:
+    a box drawn to its own proportions at 108 by 66 px is a small picture with paper round it."""
+    plot = a_lego()
+    turned = plot3d.frame_of(plot, frame_box(plot, *SIZE),
+                             plotparts.Look(width=SIZE[0], height=SIZE[1]))  # fmt: skip
+    assert turned.rise == 0.0  # nothing: the pad draws the box to its own proportions, both ways
+    look = plotparts.Look(width=CARD[0], height=CARD[1], mini=True)
+    small = plot3d.frame_of(plot, plotparts.pads_for(plot, look).frame, look)
+    assert small.scale > 0.0 and small.rise > 0.0
+    assert small.scale != pytest.approx(small.rise)  # fitted to the card, not to the box
+
+
+def test_a_thumbnail_draws_a_marker_no_more_than_two_pixels_across() -> None:
+    """A hundred marks at the pad's own size over a hundred pixels is one black smear."""
+    plot = replace(histogram(), chart="E1")
+    image = card(plot)
+    at = where(plot, 3.5, 80.0)
+    scaled = (at[0] * CARD[0] / SIZE[0], at[1] * CARD[1] / SIZE[1])
+    assert ink_run(image, scaled[1], scaled[0]) <= 2
+    pad = picture(plot, {"stats": False})
+    assert ink_run(pad, at[1], at[0]) > 2  # the pad's own marker is the pad's own size
+
+
+def test_a_thumbnail_of_more_points_than_pixels_draws_the_line_through_them() -> None:
+    """Two hundred bins down a hundred pixels: the shape of the data is all a card can say."""
+    plot = replace(histogram(), chart="E1", bars=(crowded_bars(200),))
+    image = card(plot)
+    assert 0 < ink_count(image) < 0.2 * len(card_pixels())
+    assert longest_run(image) <= 6  # a line, where an error bar through every bin is 20 px tall
+
+
+def test_a_thumbnail_of_a_profile_with_too_many_bins_draws_a_line_and_not_its_marks() -> None:
+    """A profile of a hundred bins is a hundred marks with bars: a smear on a card."""
+    x = np.linspace(0.0, 10.0, 200)
+    profile = Profile(x=x, mean=4.0 + x / 40.0, error=np.full(x.shape, 0.4), label="mean")
+    plot = PlotData(chart="PROF", x_label="mass", y_label="mean of time",
+                    profile=profile)  # fmt: skip
+    image = card(plot)
+    assert 0 < ink_count(image) < 0.2 * len(card_pixels())
+    assert longest_run(image) <= 6
+    few = replace(plot, profile=Profile(x=x[:6], mean=profile.mean[:6],
+                                        error=profile.error[:6], label="mean"))  # fmt: skip
+    assert longest_run(card(few)) > 6  # and a card with room for marks draws them
+
+
+def test_a_thumbnail_keeps_no_knots_on_a_fitted_spline() -> None:
+    """The knots are a note about how the curve was made, and a card is the data alone."""
+    curve = Curve(x=np.linspace(0.0, 10.0, 50), y=np.full(50, 50.0), label="spline",
+                  knots=(np.array([2.0, 5.0]), np.array([50.0, 50.0])))  # fmt: skip
+    plot = replace(histogram(), curves=(curve,))
+    assert card(plot) != card(replace(plot, curves=()))
+    plain = replace(plot, curves=(replace(curve, knots=None),))
+    assert card(plain) == card(replace(plot, curves=(replace(curve, knots=None),)))
+    assert picture(plot) != picture(plain)  # the pad marks them on its own curve
+
+
+# -- where the statistics box stands --------------------------------------------------------
+
+
+def box_width(plot: PlotData) -> float:
+    """The width of the statistics box a picture of these rows is given."""
+    return plotparts.STATS_WIDE if plot.notes else plotparts.STATS_WIDTH
+
+
+def box_top_left(plot: PlotData, box: Any) -> tuple[float, float]:
+    """Where a picture's statistics box stands: its own top left corner."""
+    rows = plotparts.stats_rows(plot)
+    height = (plotparts.STATS_HEADING if plot.title else 0.0) + plotparts.STATS_ROW * len(rows)
+    return plotparts.stats_anchor(plot, box, box_width(plot), height + 4.0)
+
+
+def test_a_histogram_whose_peak_is_under_the_box_moves_the_box_to_the_other_end() -> None:
+    """ROOT's place is the top right, and a box over the peak is a reader's one sight of it."""
+    plot = rising_histogram()
+    box = frame_box(plot, *SIZE)
+    image = picture(plot)
+    left, top = box_top_left(plot, box)
+    assert left == pytest.approx(box.left + plotparts.STATS_INSET)
+    assert inked_in(image, left + 12.0, left + 140.0, top + 7.0, top + 9.0)  # the box's own rule
+    assert not inked_in(image, box.right - 140.0, box.right - 12.0, top + 7.0, top + 9.0)
+
+
+def test_a_histogram_whose_peak_is_at_the_left_or_the_centre_keeps_the_box_on_the_right() -> None:
+    """The tie goes ROOT's way, and so does every picture whose peak the right-hand box clears."""
+    low_peak = [900.0, 60.0, 8.0, 6.0, 4.0, 3.0, 2.0, 2.0, 2.0, 2.0]
+    for counts in (low_peak, [2.0, 3.0, 4.0, 900.0, 60.0, 8.0, 6.0, 4.0, 3.0, 2.0]):
+        plot = replace(histogram(), bars=(bars_of(counts),), stats=(("Entries", "990"),))
+        box = frame_box(plot, *SIZE)
+        left, top = box_top_left(plot, box)
+        image = picture(plot)
+        assert left == pytest.approx(box.right - box_width(plot) - plotparts.STATS_INSET)
+        assert inked_in(image, box.right - 140.0, box.right - 12.0, top + 7.0, top + 9.0)
+
+
+def test_a_turned_picture_keeps_its_statistics_box_in_root_s_own_corner() -> None:
+    """What stands under a corner of a lego is a column of its back wall, and its own paper."""
+    plot = replace(a_lego(), stats=(("Entries", "78"),))
+    box = frame_box(plot, *SIZE)
+    assert box_top_left(plot, box) == (box.right - box_width(plot) - plotparts.STATS_INSET,
+                                       box.top + plotparts.STATS_INSET)  # fmt: skip
+
+
+def cornered_heat_map() -> PlotData:
+    """A heat map whose every entry is in its top right corner: three empty corners to draw on."""
+    values = np.zeros((10, 10))
+    values[7:10, 7:10] = 900.0
+    return PlotData(chart="COLZ", x_label="x", y_label="y", cells=cells_of(values),
+                    stats=(("Entries", "8,100"),), entries=8_100)  # fmt: skip
+
+
+def test_a_heat_map_s_box_stands_in_the_corner_whose_cells_hold_the_fewest_entries() -> None:
+    """The real window's box sat over filled cells while three corners of paper were free."""
+    plot = cornered_heat_map()
+    box = frame_box(plot, *SIZE)
+    left, top = box_top_left(plot, box)
+    assert (left, top) == (box.left + plotparts.STATS_INSET, box.top + plotparts.STATS_INSET)
+
+
+def test_a_heat_map_of_the_same_entries_in_every_cell_keeps_the_box_where_root_puts_it() -> None:
+    """Four corners that hide as little as each other are the case a tie has to answer."""
+    plot = replace(grid_of(np.full((4, 3), 7.0)), stats=(("Entries", "84"),), entries=84)
+    box = frame_box(plot, *SIZE)
+    assert box_top_left(plot, box) == (box.right - box_width(plot) - plotparts.STATS_INSET,
+                                       box.top + plotparts.STATS_INSET)  # fmt: skip
+
+
+def test_a_profile_or_a_sample_of_entries_takes_its_box_away_from_its_own_points() -> None:
+    """A profile and a scatter have points rather than cells: what a corner hides is how many."""
+    x = np.linspace(0.0, 10.0, 20)
+    high_on_the_right = np.where(x > 5.0, 9.5, 1.0)
+    profile = Profile(x=x, mean=high_on_the_right, error=np.full(x.shape, 0.1), label="mean")
+    plot = PlotData(chart="PROF", title="mass", x_label="x", y_label="mean of y",
+                    profile=profile, stats=(("Entries", "20"),), entries=20)  # fmt: skip
+    box = frame_box(plot, *SIZE)
+    left, top = box_top_left(plot, box)
+    assert (left, top) == (box.left + plotparts.STATS_INSET, box.top + plotparts.STATS_INSET)
+    sampled = PlotData(chart="SCAT", title="mass and time", x_label="x", y_label="y",
+                       points=Points(x=x, y=high_on_the_right, total=20,
+                                     ranges=((0.0, 10.0), (0.0, 10.0))),
+                       stats=(("Entries", "20"),), entries=20)  # fmt: skip
+    corner = box_top_left(sampled, frame_box(sampled, *SIZE))
+    assert corner[0] == pytest.approx(frame_box(sampled, *SIZE).left + plotparts.STATS_INSET)

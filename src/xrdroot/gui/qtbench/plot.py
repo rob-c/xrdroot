@@ -40,6 +40,7 @@ from .plotparts import (
     blend,
     frame_box,
     frame_for,
+    label_rows,
     merge_regions,
     morphable,
     named_regions,
@@ -188,7 +189,7 @@ def paint_plot(painter: Any, plot: PlotData, look: Look) -> None:
     paint_box_selection(painter, plot, pads.frame, look)
     _paint_shapes(painter, plot, pads.frame, look)
     if not look.mini:
-        _paint_over(painter, plot, pads, look)
+        _paint_over(painter, plot, pads, look, label_rows(plot, look))
 
 
 def _paint_shapes(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
@@ -223,8 +224,13 @@ def _paint_under(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
         paint_region_fills(painter, plot, box, look)
 
 
-def _paint_over(painter: Any, plot: PlotData, pads: Pads, look: Look) -> None:
-    """The furniture drawn over the data: this kind's scales and titles, then the box and note."""
+def _paint_over(painter: Any, plot: PlotData, pads: Pads, look: Look,
+                rows: int = 1) -> None:  # fmt: skip
+    """The furniture drawn over the data: this kind's scales and titles, then the box and note.
+
+    ``rows`` is how many rows of region labels the pad gave way for, which is what keeps a
+    crowded pad's labels inside it.
+    """
     box = pads.frame
     if plot.chart not in TURNED:
         paint_margins(painter, plot, pads)
@@ -234,7 +240,7 @@ def _paint_over(painter: Any, plot: PlotData, pads: Pads, look: Look) -> None:
         if plot.chart == "COLZ":
             paint_palette(painter, plot, box)
         paint_region_edges(painter, plot, box, look)
-        paint_region_labels(painter, plot, box)
+        paint_region_labels(painter, plot, box, look.width, rows)
     paint_titles(painter, plot, pads)
     paint_pulls(painter, plot, pads)
     if look.stats:
@@ -455,6 +461,14 @@ def _plot_class() -> Any:
             """Where the frame is at the widget's present size."""
             return frame_for(self._data, self._look(self.width(), self.height()))
 
+        def _label_rows(self) -> int:
+            """How many rows of region labels the pad is giving way for at this size.
+
+            The mouse has to read the labels where the painter wrote them, and a crowded pad's
+            labels are on as many rows as the frame gave way for: both come from here.
+            """
+            return label_rows(self._data, self._look(self.width(), self.height()))
+
         def _pads(self) -> Pads:
             """The frame and every strip outside it: what a press has to tell apart."""
             return pads_for(self._data, self._look(self.width(), self.height()))
@@ -615,7 +629,7 @@ def _plot_class() -> Any:
             """What the mouse is on: a cross, a label, a shape, a region, a margin, or nothing."""
             pads = self._pads()
             box = pads.frame
-            found = _on_labels(self._data, box, spot)
+            found = _on_labels(self._data, box, spot, self.width(), self._label_rows())
             if found is not None:
                 return found
             margin = _margin_at(pads, spot)
@@ -876,7 +890,8 @@ def _plot_class() -> Any:
 
         def _label_at(self, spot: tuple[float, float]) -> Any:
             """The region label a point is on, or ``None``."""
-            for label in region_labels(self._data, self._frame()):
+            for label in region_labels(self._data, self._frame(), self.width(),
+                                       self._label_rows()):  # fmt: skip
                 if label.contains(*spot):
                     return label
             return None
@@ -1123,9 +1138,10 @@ def _chosen_again(spans: tuple[tuple[float, float], ...],
     return len(spans) - 1 if spans else None
 
 
-def _on_labels(plot: PlotData, box: Box, spot: tuple[float, float]) -> Hit | None:
+def _on_labels(plot: PlotData, box: Box, spot: tuple[float, float],
+               width: float | None = None, rows: int | None = None) -> Hit | None:  # fmt: skip
     """Which label or cross a point is on: the regions' labels first, then the shapes'."""
-    for label in region_labels(plot, box):
+    for label in region_labels(plot, box, width, rows):
         if label.closing(*spot):
             return Hit("close", label.region, 0)
         if label.contains(*spot):

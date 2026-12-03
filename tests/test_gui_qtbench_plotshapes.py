@@ -9,6 +9,7 @@ or a click in the hole of an ellipse's box, is a claim that can be checked witho
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import numpy as np
 import pytest
@@ -18,7 +19,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from xrdroot.gui.bench.plotdata import Cells, PlotData, Shape
 from xrdroot.gui.browser import qt
-from xrdroot.gui.qtbench import plotshapes
+from xrdroot.gui.qtbench import plotparts, plotshapes
 from xrdroot.gui.qtbench.plotparts import Box, Look, pads_for, scales_for
 
 #: The size every picture here is drawn at, and the frame a plot of two expressions gets in it.
@@ -314,3 +315,113 @@ def test_a_label_near_the_top_of_the_frame_is_held_down_inside_it() -> None:
     box, _xs, _ys = frame_of(plot)
     label = plotshapes.shape_labels(plot, box)[0]
     assert label.top >= box.top
+
+
+# -- labels laid out together ----------------------------------------------------------------
+
+
+def overlap(first: Any, second: Any) -> bool:
+    """Whether two label rectangles share a single pixel of the frame."""
+    return (first.left < second.right and second.left < first.right
+            and first.top < second.top + second.height
+            and second.top < first.top + first.height)  # fmt: skip
+
+
+def test_two_shapes_whose_corners_are_close_are_labelled_without_their_labels_overlapping() -> None:
+    """A rectangle and the ellipse marked inside it: both labels want the box's own top line."""
+    plot = PlotData(chart="COLZ", cells=heat_map().cells,
+                    shapes=(rectangle(3.0, 6.0, 1.0, 3.0, "the rectangle"),
+                            ellipse(3.15, 5.2, 1.2, 3.2)))  # fmt: skip
+    box, _xs, _ys = frame_of(plot)
+    first, second = plotshapes.shape_labels(plot, box)
+    assert not overlap(first, second)
+    for one in (first, second):
+        assert box.left <= one.left and one.right <= box.right
+        assert box.top <= one.top and one.top + one.height <= box.bottom
+
+
+def test_a_crowd_of_long_shape_labels_is_given_a_row_of_its_own() -> None:
+    """Two labels with nowhere to stand beside each other are stacked inside the frame."""
+    narrow = Box(320.0, 60.0, 470.0, 300.0)
+    shapes = (rectangle(2.0, 4.0, 1.0, 3.0, "the low side band of this sample"),
+              ellipse(2.2, 4.2, 1.1, 3.1))  # fmt: skip
+    plot = PlotData(chart="COLZ", cells=heat_map().cells, shapes=shapes)
+    first, second = plotshapes.shape_labels(plot, narrow)
+    assert not overlap(first, second)
+    assert second.top < first.top  # the second stands on the row above the first
+    assert first.top + first.height <= narrow.bottom
+
+
+def test_two_shapes_marked_on_the_frame_s_top_edge_are_not_named_over_each_other() -> None:
+    """No row of labels stands above the frame's own top edge, so only what fits is written.
+
+    A label with no room over its shape is held down into the frame, and two labels held down
+    together would be written over each other - so the rows are as many as the room over the
+    highest shape allows, and a label that cannot stand there is left out. The shape keeps its
+    outline on the picture and stays clickable; its cut is in the region line under the pad.
+    """
+    narrow = Box(0.0, 40.0, 150.0, 300.0)
+    shapes = (rectangle(2.0, 5.0, 3.6, 4.0, "the low side band of this sample"),
+              ellipse(2.2, 5.2, 3.6, 4.0))  # fmt: skip
+    plot = PlotData(chart="COLZ", cells=heat_map().cells, shapes=shapes)
+    labels = plotshapes.shape_labels(plot, narrow)
+    assert 0 < len(labels) < len(shapes)
+    for one in labels:
+        assert narrow.left <= one.left and one.right <= narrow.right
+        assert narrow.top <= one.top and one.top + one.height <= narrow.bottom
+
+
+def test_a_label_that_cannot_stand_beside_another_is_shortened_in_its_middle() -> None:
+    """Both ends of the label still read: the middle of a long name is what gives way."""
+    narrow = Box(0.0, 40.0, 120.0, 300.0)
+    shape = rectangle(2.0, 4.0, 1.0, 3.0, "a rectangle with a very long name indeed")
+    plot = PlotData(chart="COLZ", cells=heat_map().cells, shapes=(shape,))
+    label = plotshapes.shape_labels(plot, narrow)[0]
+    assert plotparts.ELLIPSIS in label.text
+    assert label.text.startswith("a rect")  # the name, as far as it can be read
+    assert label.text.endswith("1 \u2013 3")  # and the numbers, which are what a cut is
+    assert label.right <= narrow.right
+
+
+# -- what a shape looks like ----------------------------------------------------------------
+
+
+def painted(plot: PlotData, box: Box, look: Look | None = None) -> Any:
+    """A plot's shapes painted into a white image, which is what the pixels below are read off."""
+    qt_tools = plotparts.tools()
+    image = qt_tools.gui.QImage(SIZE[0], SIZE[1], qt_tools.gui.QImage.Format.Format_ARGB32)
+    image.fill(qt_tools.gui.QColor("#ffffff"))
+    painter = qt_tools.gui.QPainter(image)
+    painter.setRenderHint(qt_tools.gui.QPainter.RenderHint.Antialiasing, True)
+    plotshapes.paint(painter, plot, box, look or Look(width=SIZE[0], height=SIZE[1]))
+    painter.end()
+    return image
+
+
+def test_an_ellipse_is_painted_as_a_curve_inside_its_box_and_leaves_the_corners_empty() -> None:
+    """A rectangle and the ellipse inside it are the same four numbers and not the same shape."""
+    plot = PlotData(chart="COLZ", cells=heat_map().cells,
+                    shapes=(ellipse(2.0, 6.0, 1.0, 3.0),))  # fmt: skip
+    box, xs, ys = frame_of(plot)
+    image = painted(plot, box)
+    left, top = xs.to_pixel(2.0), ys.to_pixel(3.0)
+    assert image.pixelColor(int(left) + 3, int(top) + 3).name() == "#ffffff"  # its box's corner
+    middle = (xs.to_pixel(4.0), ys.to_pixel(2.0))
+    assert image.pixelColor(int(middle[0]), int(middle[1])).name() != "#ffffff"
+    boxed = replace_shapes(plot, rectangle(2.0, 6.0, 1.0, 3.0))
+    assert painted(boxed, box).pixelColor(int(left) + 3, int(top) + 3).name() != "#ffffff"
+
+
+def replace_shapes(plot: PlotData, *shapes: Shape) -> PlotData:
+    """The same picture with these shapes on it, and no others."""
+    return PlotData(chart=plot.chart, cells=plot.cells, shapes=shapes)
+
+
+def test_the_chosen_shape_is_painted_more_strongly_than_the_others() -> None:
+    """A chosen region is heavier and a little deeper: that is all "chosen" means on the pad."""
+    plot = PlotData(chart="COLZ", cells=heat_map().cells,
+                    shapes=(rectangle(2.0, 4.0, 1.0, 3.0),))  # fmt: skip
+    box, _xs, _ys = frame_of(plot)
+    plain = painted(plot, box)
+    chosen = painted(plot, box, Look(width=SIZE[0], height=SIZE[1], chosen_shape=0))
+    assert plain != chosen

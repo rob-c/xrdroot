@@ -31,7 +31,7 @@ from .plotparts import (
     SEPARATORS,
     Box,
     Look,
-    face_font,
+    label_places,
     mount,
     scales_for,
     short,
@@ -331,19 +331,52 @@ def _range_of(part: str) -> tuple[float, float] | None:
 
 
 def shape_labels(plot: Any, box: Box) -> tuple[ShapeLabel, ...]:
-    """The label each shape gets, above its own box and held inside the frame it is drawn in."""
-    metrics = tools().gui.QFontMetricsF(face_font(REGION_PIXELS))
+    """The label each shape gets: above its own box, laid out with every other label's.
+
+    Two shapes marked on the same corner ask for the same place, and two labels written over
+    each other name neither of them. They are therefore laid out together - each as near the
+    top of its own shape as it can stand, slid sideways until it clears its neighbours, and
+    given a row of its own inside the frame where there is no room beside them, as far as the
+    room over the shapes reaches: a shape marked hard against the frame's own top edge has no
+    row above it to give, and a label that cannot stand there is left out rather than written
+    over another. The shape itself stays on the picture and stays clickable.
+    """
     xs, ys = scales_for(plot, box)
-    labels = []
-    for index, shape in enumerate(plot.shapes):
-        text = label_text(shape)
-        width = metrics.horizontalAdvance(text) + REGION_CLOSE + 12.0
-        left, top, _right, _bottom = bounds(outline(shape, xs, ys))
-        across = min(max(left, box.left + 2.0), box.right - width - 2.0)
-        along = min(max(top - REGION_LABEL_HEIGHT - 2.0, box.top + 2.0),
-                    box.bottom - REGION_LABEL_HEIGHT - 2.0)  # fmt: skip
-        labels.append(ShapeLabel(index, across, along, width, REGION_LABEL_HEIGHT, text))
-    return tuple(labels)
+    corners = [bounds(outline(shape, xs, ys)) for shape in plot.shapes]
+    return tuple(ShapeLabel(place.place, place.left,
+                            _label_top(corners[place.place][1], place.row, box),
+                            place.width, REGION_LABEL_HEIGHT, place.text)
+                 for place in _places(plot, corners, box))  # fmt: skip
+
+
+def _places(plot: Any, corners: list[tuple[float, float, float, float]],
+            box: Box) -> list[Any]:  # fmt: skip
+    """Where each shape's label goes: its own name and numbers, laid out with the others'.
+
+    How many rows they may use is the room over the highest of the shapes, because each label
+    stands over its own shape and no label may be held down into the frame by the widget's own
+    top edge: a label held down there can land on a label that already stood there.
+    """
+    centres = [(left + right) / 2.0 for left, _top, right, _bottom in corners]
+    texts = [label_text(shape) for shape in plot.shapes]
+    span = (box.left + 2.0, max(box.right - 2.0, box.left + 2.0))
+    return label_places(centres, texts, span, _rows_over(corners, box))
+
+
+def _rows_over(corners: list[tuple[float, float, float, float]], box: Box) -> int:
+    """How many rows of labels stand over the highest shape and still inside the frame."""
+    highest = min((top for _left, top, _right, _bottom in corners), default=box.bottom)
+    return max(int((highest - box.top - 4.0) // REGION_LABEL_HEIGHT), 1)
+
+
+def _label_top(above: float, row: int, box: Box) -> float:
+    """Where a label stands: above its shape, a whole label higher for each row it was pushed.
+
+    Held inside the frame at both of its own ends, because a label over the frame's edge is a
+    label half off the picture, and because the frame is what the mouse reads its labels from.
+    """
+    top = above - REGION_LABEL_HEIGHT - 2.0 - row * REGION_LABEL_HEIGHT
+    return min(max(top, box.top + 2.0), box.bottom - REGION_LABEL_HEIGHT - 2.0)
 
 
 # -- what a shape looks like ----------------------------------------------------------------

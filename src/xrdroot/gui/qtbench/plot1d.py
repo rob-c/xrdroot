@@ -15,7 +15,17 @@ from typing import Any
 import numpy as np
 
 from ..bench.plotdata import Bars, Curve, PlotData
-from .plotparts import Box, Look, scales_for, stroke, tint, tools
+from .plotparts import (
+    THUMB_BAR,
+    Box,
+    Look,
+    paint_bar,
+    paint_marker,
+    scales_for,
+    stroke,
+    tint,
+    tools,  # fmt: skip
+)
 
 __all__ = ["paint", "paint_curve", "scaled_before"]
 
@@ -56,20 +66,20 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
     xs, ys = scales_for(plot, box)
     ghost = scaled_before(plot)
     for bars in plot.bars:
-        _layer(painter, plot, bars, ghost, xs, ys, box)
+        _layer(painter, plot, bars, ghost, xs, ys, box, look)
     for curve in plot.curves:
-        paint_curve(painter, curve, xs, ys, box)
+        paint_curve(painter, curve, xs, ys, box, look)
 
 
 def _layer(painter: Any, plot: PlotData, bars: Bars, ghost: np.ndarray | None, xs: Any,
-           ys: Any, box: Box) -> None:  # fmt: skip
+           ys: Any, box: Box, look: Look) -> None:  # fmt: skip
     """One set of bars, drawn the way its style asks for: filled, as points, or as an outline."""
     if bars.style == "regions":
         _over_regions(painter, bars, xs, ys, box)
     elif bars.style != "data":
         _ghost(painter, bars, ghost if bars.style == "before" else None, xs, ys, box)
     elif plot.chart == "E1":
-        _points(painter, bars, xs, ys)
+        _points(painter, bars, xs, ys, look)
     else:
         _filled(painter, bars, xs, ys, box)
 
@@ -126,36 +136,63 @@ def _ghost(painter: Any, bars: Bars, heights: np.ndarray | None, xs: Any, ys: An
     painter.drawPath(path)
 
 
-def _points(painter: Any, bars: Bars, xs: Any, ys: Any) -> None:
+def _points(painter: Any, bars: Bars, xs: Any, ys: Any, look: Look) -> None:
     """A disc per non-empty bin with its error bar through it: ROOT's ``E1``.
 
     An empty bin has no measurement to draw, so ROOT leaves it out rather than drawing a disc on
     the axis floor, and so does this: a row of dots along the bottom reads as data that is not
-    there.
+    there. A thumbnail whose bins are closer together than the pixels it has for them draws the
+    line through the points instead, because a hundred marks on a hundred pixels is a smear
+    from which not one of them can be read.
     """
-    qt = tools()
     values = np.nan_to_num(bars.values, nan=0.0, posinf=0.0)
     errors = np.nan_to_num(bars.errors, nan=0.0, posinf=0.0)
-    painter.setPen(stroke("ink"))
+    if look.mini and len(values) > pixels_across(xs):
+        _traced(painter, bars, values, xs, ys)
+        return
+    painter.setPen(stroke("ink", THUMB_BAR if look.mini else 1.0))
     painter.setBrush(tint("ink"))
     for index in np.nonzero(values > 0.0)[0]:
-        centre = (xs.to_pixel(float(bars.edges[index]))
-                  + xs.to_pixel(float(bars.edges[index + 1]))) / 2.0  # fmt: skip
-        over = ys.to_pixel(float(values[index] + errors[index]))
-        under = ys.to_pixel(float(values[index] - errors[index]))
-        painter.drawLine(qt.core.QPointF(centre, over), qt.core.QPointF(centre, under))
-        painter.drawLine(qt.core.QPointF(centre - CAP_WIDTH, over),
-                         qt.core.QPointF(centre + CAP_WIDTH, over))  # fmt: skip
-        painter.drawEllipse(qt.core.QPointF(centre, ys.to_pixel(float(values[index]))),
-                            DISC_RADIUS, DISC_RADIUS)  # fmt: skip
+        centre, value = bin_centre(bars, int(index), xs), float(values[index])
+        paint_bar(painter, centre, ys.to_pixel(value + errors[index]),
+                  ys.to_pixel(value - errors[index]), CAP_WIDTH, look.mini)  # fmt: skip
+        paint_marker(painter, (centre, ys.to_pixel(value)), DISC_RADIUS, look.mini)
 
 
-def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box) -> None:
+def pixels_across(xs: Any) -> int:
+    """How many pixels the horizontal axis covers: more points than this cannot be told apart."""
+    return int(abs(xs.to_pixel(xs.data_high) - xs.to_pixel(xs.data_low)))
+
+
+def bin_centre(bars: Bars, index: int, xs: Any) -> float:
+    """The pixel the middle of one bin is drawn at: where a point of an ``E1`` stands."""
+    ends = [float(xs.to_pixel(float(bars.edges[index + side]))) for side in (0, 1)]
+    return (ends[0] + ends[1]) / 2.0
+
+
+def _traced(painter: Any, bars: Bars, values: np.ndarray, xs: Any, ys: Any) -> None:
+    """The line through the points, for a thumbnail with more of them than it has pixels.
+
+    It is what a reader of a small picture can read: the shape of the distribution, which is
+    all a 108 by 66 px card is for. The marks and their bars are the pad's, at its own size.
+    """
+    qt = tools()
+    centres = [bin_centre(bars, index, xs) for index in range(len(values))]
+    painter.setPen(stroke("ink", THUMB_BAR))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    painter.drawPolyline(qt.gui.QPolygonF(
+        [qt.core.QPointF(x, ys.to_pixel(float(value)))
+         for x, value in zip(centres, values, strict=False)]))  # fmt: skip
+
+
+def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box,
+                look: Look) -> None:  # fmt: skip
     """A function over the bars: solid where it was fitted, dashed where it only predicts.
 
     Fitted in two side bands, the background is a fit inside them and a *guess* between them -
-    the dashes under the peak are the background those bands expect where nobody looked. A curve
-    being tried from the function explorer is dashed everywhere, because nothing is kept yet.
+    the dashes under the peak are the background those bands expect where nobody looked. A
+    curve being tried from the function explorer is dashed everywhere, and a thumbnail keeps
+    no knots: they are a note about how the curve was made, and a card is the data alone.
     """
     qt = tools()
     heights = np.nan_to_num(curve.y, nan=0.0, posinf=0.0, neginf=0.0)
@@ -171,7 +208,8 @@ def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box) -> None:
         _line(painter, points, PREVIEW_WIDTH, dashed=True)
         for low, high in curve.ranges:
             _within(painter, points, (low, high), xs, box)
-    paint_knots(painter, curve, xs, ys)
+    if not look.mini:
+        paint_knots(painter, curve, xs, ys)
 
 
 def paint_knots(painter: Any, curve: Curve, xs: Any, ys: Any) -> None:

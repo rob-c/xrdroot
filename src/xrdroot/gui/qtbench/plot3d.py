@@ -38,6 +38,10 @@ __all__ = ["Frame", "coarsened", "frame_of", "paint"]
 #: is about 1.7 floor half-sides across and 1.4 tall, and these numbers leave a margin round it.
 FLOOR_SPREAD, HEIGHT_SPREAD = 3.4, 2.9
 
+#: How far inside the card a thumbnail's box is held, and how heavy its three grey walls are
+#: drawn: a hairline either way, which at 108 by 66 px is a line and not a smudge.
+SKETCH_PAD, SKETCH_WIDTH = 1.0, 1.0
+
 #: How far the box sits below the middle of the frame, so that a tall column has room above it.
 LEAN = 0.03
 
@@ -63,7 +67,13 @@ CLOUD = frozenset({"P", "PCOL"})
 
 
 class Frame(NamedTuple):
-    """How a point of the unit box becomes a pixel, and what the box's three axes run over."""
+    """How a point of the unit box becomes a pixel, and what the box's three axes run over.
+
+    ``scale`` is what a unit of the projection is worth across the paper and ``rise`` what it is
+    worth up it. The two are the same number everywhere but on a thumbnail, where the card is
+    wider than it is tall and a box drawn to its own proportions would be a small picture with
+    white on either side of it.
+    """
 
     view: View
     scale: float
@@ -74,11 +84,13 @@ class Frame(NamedTuple):
     x_label: str
     y_label: str
     z_label: str
+    rise: float = 0.0
 
     def pixel(self, x: float, y: float, z: float) -> tuple[float, float]:
         """Where a unit-box point is drawn on the paper, y down."""
         across, up = self.view.project(x, y, z)
-        return (self.centre[0] + self.scale * across, self.centre[1] - self.scale * up)
+        return (self.centre[0] + self.scale * across,
+                self.centre[1] - (self.rise or self.scale) * up)  # fmt: skip
 
 
 class Sides(NamedTuple):
@@ -111,13 +123,35 @@ def sides_of(view: View) -> Sides:
 
 def frame_of(plot: PlotData, box: Box, look: Look) -> Frame:
     """The projection, scaled so the box fills the frame, over the three axes' spans."""
+    span: dict[str, Any] = {"x_span": _xy_span(plot, 0), "y_span": _xy_span(plot, 1),
+                           "z_span": _z_span(plot), "x_label": plot.x_label,
+                           "y_label": plot.y_label,
+                           "z_label": plot.z_label or "Entries"}  # fmt: skip
+    if look.mini:
+        return _mini_frame(look.view, box, span)
     scale = min(box.width() / FLOOR_SPREAD, box.height() / HEIGHT_SPREAD)
-    return Frame(view=look.view, scale=scale,
-                 centre=((box.left + box.right) / 2.0,
-                         (box.top + box.bottom) / 2.0 + box.height() * LEAN),
-                 x_span=_xy_span(plot, 0), y_span=_xy_span(plot, 1), z_span=_z_span(plot),
-                 x_label=plot.x_label, y_label=plot.y_label,
-                 z_label=plot.z_label or "Entries")  # fmt: skip
+    centre = ((box.left + box.right) / 2.0, (box.top + box.bottom) / 2.0 + box.height() * LEAN)
+    return Frame(view=look.view, scale=scale, centre=centre, **span)
+
+
+def _mini_frame(view: View, box: Box, span: dict[str, Any]) -> Frame:
+    """The projection a thumbnail is drawn with: the box filling the card, on both axes.
+
+    A card is 108 by 66 px and the box's projection is wider than it is tall the other way
+    round - about 1.16 to 1 where the card is 1.64 to 1 - so a box drawn inside the card at its
+    own proportions leaves a third of the card empty on either side, and at that size there is
+    nothing left to see. The thumbnail is a sketch: it is fitted to the card instead, which is
+    why ``rise`` and ``scale`` differ here and nowhere else.
+    """
+    corners = [(x, y, z) for x in (0.0, 1.0) for y in (0.0, 1.0) for z in (0.0, 1.0)]
+    projected = [view.project(*corner) for corner in corners]
+    across = [point[0] for point in projected]
+    up = [point[1] for point in projected]
+    scale = (box.width() - 2.0 * SKETCH_PAD) / max(max(across) - min(across), 1e-9)
+    rise = (box.height() - 2.0 * SKETCH_PAD) / max(max(up) - min(up), 1e-9)
+    centre = ((box.left + box.right) / 2.0 - scale * (max(across) + min(across)) / 2.0,
+              (box.top + box.bottom) / 2.0 + rise * (max(up) + min(up)) / 2.0)  # fmt: skip
+    return Frame(view=view, scale=scale, centre=centre, rise=rise, **span)
 
 
 def _xy_span(plot: PlotData, axis: int) -> tuple[float, float]:
@@ -140,7 +174,7 @@ def _z_span(plot: PlotData) -> tuple[float, float]:
 def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
     """The box ROOT draws, and then whatever this chart stands in it."""
     frame = frame_of(plot, box, look)
-    _box(painter, frame)
+    _box(painter, frame, look)
     if plot.chart == "SURF1":
         _surface(painter, plot, frame, look)
     elif plot.chart in CLOUD:
@@ -154,8 +188,17 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
 # -- the box and its scales ----------------------------------------------------------------
 
 
-def _box(painter: Any, frame: Frame) -> None:
-    """The floor and the walls behind the data, the dotted rules, and the three axes' scales."""
+def _box(painter: Any, frame: Frame, look: Look) -> None:
+    """The floor and the walls behind the data, the dotted rules, and the three axes' scales.
+
+    A thumbnail has none of that furniture: at 108 by 66 px the three scales and their numbers
+    were drawn on top of one another in a corner of the card, and the card is there to say
+    *what shape* the picture has. What it keeps is the box those numbers were written round - as
+    three thin grey lines, so that a lego in a gallery is still a lego standing in a box.
+    """
+    if look.mini:
+        _sketch(painter, frame)
+        return
     qt = tools()
     walls = frame.view.walls()
     for wall in (walls.floor, walls.x_wall, walls.y_wall):
@@ -163,6 +206,16 @@ def _box(painter: Any, frame: Frame) -> None:
     _height_rules(painter, frame, walls)
     _height_axis(painter, frame, walls)
     _floor_axes(painter, frame)
+
+
+def _sketch(painter: Any, frame: Frame) -> None:
+    """A thumbnail's box: the three walls as thin grey lines, and nothing written on them."""
+    qt = tools()
+    walls = frame.view.walls()
+    painter.setPen(stroke("line", SKETCH_WIDTH))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    for wall in (walls.floor, walls.x_wall, walls.y_wall):
+        painter.drawPolygon(qt.gui.QPolygonF(_points(frame, wall)))
 
 
 def _floor_wall(painter: Any, frame: Frame, wall: tuple[tuple[float, float, float], ...],

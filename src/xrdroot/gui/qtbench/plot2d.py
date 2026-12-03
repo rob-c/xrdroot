@@ -18,9 +18,12 @@ import numpy as np
 
 from ..bench.plotdata import Cells, PlotData
 from .plotparts import (
+    THUMB_BAR,
     Box,
     Look,
     cell_ends,
+    paint_bar,
+    paint_marker,
     pen_of,
     scales_for,
     stroke,
@@ -65,7 +68,7 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
     """The picture this chart asks for, in the scales its axes have, and any fit over it."""
     xs, ys = scales_for(plot, box)
     families = {"PROF": _profile, "SCAT": _scatter, "CONT": _contours, "BOX": _boxes}
-    families.get(plot.chart, _heat_map)(painter, plot, xs, ys)
+    families.get(plot.chart, _heat_map)(painter, plot, xs, ys, look)
     paint_surface(painter, plot, xs, ys)
 
 
@@ -98,7 +101,7 @@ def portion_of(value: float, ends: tuple[float, float]) -> float:
     return (float(value) - low) / ((high - low) or 1.0)
 
 
-def _heat_map(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
+def _heat_map(painter: Any, plot: PlotData, xs: Any, ys: Any, _look: Look) -> None:
     """Cells painted without antialiasing so that two neighbours share one edge."""
     qt = tools()
     cells = plot.cells
@@ -134,7 +137,7 @@ def _cell(painter: Any, cells: Cells, which: tuple[int, int], xs: Any, ys: Any,
                      tint_of_kbird(portion_of(value, ends)))  # fmt: skip
 
 
-def _scatter(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
+def _scatter(painter: Any, plot: PlotData, xs: Any, ys: Any, look: Look) -> None:
     """A sample of the entries themselves, at 43%, so that where they crowd the picture darkens."""
     qt = tools()
     points = plot.points
@@ -143,11 +146,11 @@ def _scatter(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
     painter.setPen(qt.core.Qt.PenStyle.NoPen)
     painter.setBrush(tint("data", DOT_ALPHA))
     for x, y in zip(points.x, points.y, strict=False):
-        painter.drawEllipse(qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(y))),
-                            DOT_RADIUS, DOT_RADIUS)  # fmt: skip
+        paint_marker(painter, (xs.to_pixel(float(x)), ys.to_pixel(float(y))),
+                     DOT_RADIUS, look.mini)  # fmt: skip
 
 
-def _boxes(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
+def _boxes(painter: Any, plot: PlotData, xs: Any, ys: Any, _look: Look) -> None:
     """A centred square per bin whose *area* is proportional to its content, as ROOT draws BOX."""
     qt = tools()
     cells = plot.cells
@@ -180,7 +183,7 @@ def _box(painter: Any, cells: Cells, which: tuple[int, int], xs: Any, ys: Any,
                                     (right - left) * side, (bottom - top) * side))  # fmt: skip
 
 
-def _contours(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
+def _contours(painter: Any, plot: PlotData, xs: Any, ys: Any, _look: Look) -> None:
     """Eight lines between the least and the greatest bin, each in kBird's colour for its level."""
     qt = tools()
     cells = plot.cells
@@ -260,19 +263,38 @@ def _crossings(corners: tuple[tuple[float, float, float], ...], level: float) ->
     return found
 
 
-def _profile(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
-    """The mean of one expression in bins of the other, with the error on the mean: TProfile."""
-    qt = tools()
+def _profile(painter: Any, plot: PlotData, xs: Any, ys: Any, look: Look) -> None:
+    """The mean of one expression in bins of the other, with the error on the mean: TProfile.
+
+    Fifty bins of means are fifty marks on a pad and a smear on a card: a thumbnail whose bins
+    are closer together than its own pixels draws the line through the means, which is the
+    shape a reader of a small picture is looking at anyway.
+    """
     profile = plot.profile
     if profile is None:
         return
-    painter.setPen(stroke("ink"))
+    if look.mini and len(profile.x) > _across(xs):
+        _profile_line(painter, profile, xs, ys)
+        return
+    painter.setPen(stroke("ink", THUMB_BAR if look.mini else 1.0))
     painter.setBrush(tint("ink"))
     for x, mean, error in zip(profile.x, profile.mean, profile.error, strict=False):
         at = xs.to_pixel(float(x))
-        over, under = ys.to_pixel(float(mean + error)), ys.to_pixel(float(mean - error))
-        painter.drawLine(qt.core.QPointF(at, over), qt.core.QPointF(at, under))
-        painter.drawLine(qt.core.QPointF(at - CAP_WIDTH, over),
-                         qt.core.QPointF(at + CAP_WIDTH, over))  # fmt: skip
-        painter.drawEllipse(qt.core.QPointF(at, ys.to_pixel(float(mean))),
-                            MARK_RADIUS, MARK_RADIUS)  # fmt: skip
+        paint_bar(painter, at, ys.to_pixel(float(mean + error)),
+                  ys.to_pixel(float(mean - error)), CAP_WIDTH, look.mini)  # fmt: skip
+        paint_marker(painter, (at, ys.to_pixel(float(mean))), MARK_RADIUS, look.mini)
+
+
+def _across(xs: Any) -> int:
+    """How many pixels the horizontal axis covers: more bins than this cannot be told apart."""
+    return int(abs(xs.to_pixel(xs.data_high) - xs.to_pixel(xs.data_low)))
+
+
+def _profile_line(painter: Any, profile: Any, xs: Any, ys: Any) -> None:
+    """The line through a profile's means, for a thumbnail with more bins than it has pixels."""
+    qt = tools()
+    painter.setPen(stroke("ink", THUMB_BAR))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    painter.drawPolyline(qt.gui.QPolygonF(
+        [qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(mean)))
+         for x, mean in zip(profile.x, profile.mean, strict=False)]))  # fmt: skip

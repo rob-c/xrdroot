@@ -18,6 +18,7 @@ import math
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -28,18 +29,20 @@ from ..bench.theme import PAPER, kbird
 from ..bench.view3d import DEFAULT, View
 from ..window import qt_modules
 
-__all__ = ["ELLIPSIS", "ONE_D", "PALETTE_STOPS", "TURNED", "Box", "Look", "Pads",
-           "RegionLabel", "Tools", "bin_sentence", "blend", "cell_ends", "face_font",
-           "fitted_title", "frame_box", "frame_for", "merge_regions", "morphable",
-           "mount", "named_regions", "pads_for", "paint_bands", "paint_box_selection",
-           "paint_chart", "paint_frame", "paint_grid", "paint_hint", "paint_margins",
+__all__ = ["ELLIPSIS", "ONE_D", "PALETTE_STOPS", "THUMB_MARK", "TURNED", "Box",
+           "LabelPlace", "Look", "Pads", "RegionLabel", "Tools", "bin_sentence", "blend",
+           "cell_ends", "face_font", "fitted_title", "frame_box", "frame_for",
+           "label_places", "label_rows", "merge_regions", "morphable", "mount",
+           "named_regions",
+           "pads_for", "paint_bands", "paint_bar", "paint_box_selection", "paint_chart",
+           "paint_frame", "paint_grid", "paint_hint", "paint_margins", "paint_marker",
            "paint_message", "paint_note", "paint_palette", "paint_paper", "paint_pulls",
            "paint_region_edges", "paint_region_fills", "paint_region_labels", "paint_stats",
            "paint_titles", "paint_x_axis", "paint_y_axis", "pen_of", "region_bands",
-           "region_labels", "regions_of", "scales_for", "short", "stats_rows", "stroke",
-           "text_at",
-           "tick_marks", "tick_values", "tint", "tint_of_kbird", "tools",
-           "x_axis_bottom", "x_range", "y_range", "y_regions"]  # fmt: skip
+           "region_labels", "regions_of", "scales_for", "short", "stats_anchor",
+           "stats_rows", "stroke", "text_at", "tick_marks", "tick_values", "tint",
+           "tint_of_kbird", "tools", "x_axis_bottom", "x_range", "y_range",
+           "y_regions"]  # fmt: skip
 
 #: The room the frame leaves around itself: the y tick labels and the y axis title on the left,
 #: the title above, the x tick labels and the x axis title below, and a small margin right. The
@@ -76,6 +79,12 @@ MINIMUM_FRAME = 24.0
 #: A thumbnail's margin, and the room a region's label takes above the frame.
 THUMB_MARGIN = 3.0
 
+#: The most a thumbnail draws a data point across, and the width of the error bar through it: at
+#: 108 by 66 px a marker drawn at the pad's own size is a blot and a hundred of them are a
+#: smear. A picture whose points are closer together than the pixels there are for them draws
+#: the line through them instead, in :func:`paint_marker`'s callers.
+THUMB_MARK, THUMB_BAR = 2.0, 1.0
+
 #: Tick lengths, and how many minor ticks stand between two majors: ROOT's four, its fifths.
 MAJOR_TICK, MINOR_TICK, MINOR_PER_MAJOR = 9.0, 4.0, 5
 
@@ -104,6 +113,20 @@ REGION_PIXELS = 11
 #: The air between two region labels that would otherwise be written over each other: bands
 #: dragged close together are common, and two labels on one spot are one unreadable label.
 LABEL_GAP = 5.0
+
+#: The room a label takes besides its text - the cross that removes it and the air either side
+#: of it - and the least width a label is shortened to before the pad tries a second row.
+#: Shortened past that, both of its ends are an ellipsis and neither of the two numbers it is
+#: there to say.
+REGION_PAD, LEAST_LABEL = REGION_CLOSE + 12.0, 58.0
+
+#: The air between a label and the pad's own edge, and how far above the frame the labels of a
+#: second row stand: one label's height and the air that keeps it off the row below.
+LABEL_INSET = 2.0
+
+#: The most rows a run of labels is given when the caller does not say how much paper it has:
+#: the note's own two, which stand inside any widget tall enough to hold a frame and a title.
+TWO_ROWS = 2
 
 #: The row the region labels have of their own, between the title and the frame: the label and
 #: the air that keeps it off both. It is taken out of the frame's top margin before the title is
@@ -304,18 +327,43 @@ def pads_for(plot: PlotData, look: Look) -> Pads:
     if plot.chart in TURNED:
         return Pads(frame=_inset(look.width, look.height, TURNED_MARGIN, TURNED_MARGIN,
                                  TURNED_MARGIN, TURNED_MARGIN), title=None)  # fmt: skip
-    return _flat_pads(plot, look)
+    return _flat_pads(plot, look, label_rows(plot, look))
 
 
-def _flat_pads(plot: PlotData, look: Look) -> Pads:
+def label_rows(plot: PlotData, look: Look) -> int:
+    """How many rows of region labels the pad gives way for: what they ask for, in what fits.
+
+    The rows are worked out from the frame a single row leaves, because what a label's *centre*
+    depends on is the frame's width and not its height: adding a row moves no label sideways.
+    A pad too short for the rows a crowd of regions asks for gives way for as many as it has -
+    the labels are shortened to fit them, and the pad's own top edge is never crossed.
+    """
+    if not regions_of(plot):
+        return 0
+    roomy = _row_room(look)
+    framed = _flat_pads(plot, look, 1)
+    centres, texts = _region_texts(plot, framed.frame)
+    asked = label_places(centres, texts, pad_span(framed.frame, look.width), roomy)
+    needed = max((place.row for place in asked), default=0) + 1
+    return max(min(needed, roomy), 1)
+
+
+def _row_room(look: Look) -> int:
+    """How many rows of labels the pad can give way for and still show a frame and its title."""
+    spare = look.height - MARGIN_TOP - MARGIN_BOTTOM - MINIMUM_FRAME
+    return max(int(spare // REGION_ROW), 1)
+
+
+def _flat_pads(plot: PlotData, look: Look, rows: int = 1) -> Pads:
     """A flat picture: the frame, the title above it, and the strips it gives way for."""
     above = MARGIN_TOP + (look.height * MARGIN_SHARE if plot.margins else 0.0)
-    above += REGION_ROW if regions_of(plot) else 0.0
+    above += REGION_ROW * rows
     beside = MARGIN_RIGHT + _palette_room(plot)
     beside += look.width * MARGIN_SHARE if plot.margins else 0.0
+    above = min(above, look.height - MARGIN_BOTTOM - MINIMUM_FRAME)
     frame = _pulled_up(plot, _inset(look.width, look.height, MARGIN_LEFT, above, beside,
                                     MARGIN_BOTTOM))
-    return Pads(frame=frame, title=_title_at(plot, look, frame),
+    return Pads(frame=frame, title=_title_at(plot, look, frame, rows),
                 pulls=_pulls_strip(plot, frame), top=_top_strip(plot, look, frame),
                 right=_right_strip(plot, look, frame))
 
@@ -362,16 +410,17 @@ def _right_strip(plot: PlotData, look: Look, frame: Box) -> Box | None:
     return Box(left, frame.top, left + look.width * MARGIN_SHARE, frame.bottom)
 
 
-def _title_at(plot: PlotData, look: Look, frame: Box) -> Box:
+def _title_at(plot: PlotData, look: Look, frame: Box, rows: int = 0) -> Box:
     """The one line the title is centred in: above every strip the frame gave way for.
 
     It is centred on the *frame*, as ROOT centres a pad's title, and it reaches to whichever of
     the pad's edges is nearer, so that a title too wide to fit is shortened at
-    :func:`fitted_title` rather than clipped at both of its ends.
+    :func:`fitted_title` rather than clipped at both of its ends. A region's labels have their
+    rows between this line and the frame, and the title stands above all of them.
     """
-    above = frame.top - (REGION_ROW if regions_of(plot) else 0.0)
+    above = frame.top - REGION_ROW * rows
     above -= look.height * MARGIN_SHARE if plot.margins else 0.0
-    top = above - TITLE_GAP - TITLE_PIXELS
+    top = max(above - TITLE_GAP - TITLE_PIXELS, LABEL_INSET)
     middle = (frame.left + frame.right) / 2.0
     reach = min(middle - TITLE_INSET, look.width - TITLE_INSET - middle)
     return Box(middle - reach, top, middle + reach, top + TITLE_PIXELS + 4.0)
@@ -531,7 +580,12 @@ def y_regions(plot: PlotData) -> tuple[tuple[float, float], ...]:
 
 
 class RegionLabel(NamedTuple):
-    """One region's label above the frame: the box it fills, which region it names, its name."""
+    """One region's label above the frame: the box it fills, which region it names, its name.
+
+    ``written`` is what the label says where the pad had room for the whole of it and not
+    otherwise: a label shortened in its middle still names both of its ends, and the editor a
+    double click opens reads those two numbers back out of whatever the label shows.
+    """
 
     region: int
     low: float
@@ -541,6 +595,7 @@ class RegionLabel(NamedTuple):
     width: float
     height: float
     name: str = ""
+    written: str = ""
 
     @property
     def right(self) -> float:
@@ -550,7 +605,7 @@ class RegionLabel(NamedTuple):
     @property
     def text(self) -> str:
         """What the label says: the region's name, when it has one, and then its two ends."""
-        return label_text(self.name, self.low, self.high)
+        return self.written or label_text(self.name, self.low, self.high)
 
     def contains(self, x: float, y: float) -> bool:
         """Whether a point is anywhere on the label."""
@@ -567,21 +622,220 @@ def label_text(name: str, low: float, high: float) -> str:
     return f"{name}  {ends}" if name else ends
 
 
-def region_labels(plot: PlotData, box: Box) -> tuple[RegionLabel, ...]:
-    """The label each region gets, centred over its band and standing in the row above the frame."""
+class LabelPlace(NamedTuple):
+    """Where one label goes: its left edge, which row of the stack it is on, and what it says."""
+
+    place: int
+    left: float
+    row: int
+    text: str
+    width: float
+
+
+def label_places(centres: Sequence[float], texts: Sequence[str], span: tuple[float, float],
+                 rows: int = TWO_ROWS) -> list[LabelPlace]:  # fmt: skip
+    """Where a run of labels goes, and what each says, so that none is written over another.
+
+    A reader drags two regions four pixels apart, and marks two shapes whose corners touch, so
+    two labels asking for one place is the ordinary case and not the exception - and a label
+    written over another is a number neither of them can be read for. Each label therefore
+    stands as near its own centre as the pad allows and is slid sideways until it clears the
+    one before it; where the pad runs out, the labels are shortened in their middle - both of
+    their ends still read - and the ones still left over take the next row up.
+
+    ``rows`` is how many rows the caller's paper holds, and no label is ever put on a row above
+    that: a label written past the widget's own top edge is on nothing at all. A pad with more
+    regions than its rows can name writes as many labels as it can, shortened to their
+    shortest, and leaves the rest to the region line under it, which counts every region and
+    removes any of them; a pad with no room for even one row writes none of them.
+    """
+    if rows < 1:
+        return []
+    key = tuple(texts)
+    order = sorted(range(len(texts)), key=lambda index: centres[index])
+    room = span[1] - span[0]
+    for cap, used in _attempts(len(texts), room, rows):
+        written, widths = _measured(key, cap)
+        found = _stacked(order, centres, widths, written, span, used)
+        if found is not None:
+            return found
+    return _crowded(order, centres, key, span, rows)
+
+
+@lru_cache(maxsize=256)
+def _measured(texts: tuple[str, ...],
+              cap: float | None) -> tuple[tuple[str, ...], tuple[float, ...]]:  # fmt: skip
+    """These labels shortened to fit ``cap`` pixels each, and how wide each of them comes out.
+
+    One paint lays a run of labels out twice - once to see how many rows the frame has to give
+    way for, once to write them on it - and asks the same questions of the same font both
+    times. The answer is a pure function of the texts and the width, in the 11-pixel face every
+    region label is written in, so it is kept for the asking rather than measured again.
+    """
     metrics = tools().gui.QFontMetricsF(face_font(REGION_PIXELS))
+    written = texts if cap is None else tuple(
+        fitted_title(text, cap, REGION_PIXELS, metrics) for text in texts)
+    return written, tuple(metrics.horizontalAdvance(text) + REGION_PAD for text in written)
+
+
+def _attempts(count: int, room: float, rows: int) -> Iterator[tuple[float | None, int]]:
+    """What to try, in the order the note gives: as written, shortened, then a row at a time.
+
+    A label is only ever shortened once it has nowhere to stand whole, and a row is only ever
+    given to labels that will not fit even shortened, because the row costs the frame its
+    height and a shorter label costs a reader nothing but a few characters - so the shortened
+    labels are tried on one row before any is given a second, and on two before a third.
+    ``rows`` is how many the caller's paper holds, and no attempt ever asks for more.
+    """
+    yield (None, 1)
+    for used in range(1, max(rows, 1) + 1):
+        share = max(room / math.ceil(count / used) - REGION_PAD - LABEL_GAP, LEAST_LABEL)
+        yield (share, used)
+    yield (max(room - REGION_PAD - LABEL_GAP, LEAST_LABEL), max(rows, 1))
+
+
+def _stacked(order: Sequence[int], centres: Sequence[float], widths: Sequence[float],
+             texts: Sequence[str], span: tuple[float, float],
+             rows: int) -> list[LabelPlace] | None:  # fmt: skip
+    """Every label of the run on ``rows`` rows of the pad, or ``None`` where they do not all.
+
+    ``None`` is how this says it could not place them: a caller with another way to try - a
+    shorter label, or a row the frame has not given way for yet - asks it again.
+    """
+    placed = _filled(order, centres, widths, texts, span, rows)
+    return placed if len(placed) == len(order) else None
+
+
+def _filled(order: Sequence[int], centres: Sequence[float], widths: Sequence[float],
+            texts: Sequence[str], span: tuple[float, float],
+            rows: int) -> list[LabelPlace]:  # fmt: skip
+    """What stands on ``rows`` rows: filled left to right, row nought before the row above it.
+
+    Each row is filled from the left of the pad, so that what gives way is the right-hand end of
+    the run: those labels name the regions furthest right, and their own row is the shortest way
+    from a label to the band it names. A row nothing can stand on ends the fill, because what is
+    left is what has nowhere to stand at all.
+    """
+    placed: list[LabelPlace] = []
+    start = 0
+    for row in range(max(rows, 1)):
+        if start == len(order):
+            break
+        lefts = _longest_row(order[start:], centres, widths, span)
+        if not lefts:
+            break
+        placed += [LabelPlace(index, left, row, texts[index], widths[index])
+                   for index, left in zip(order[start:start + len(lefts)], lefts,
+                                          strict=False)]  # fmt: skip
+        start += len(lefts)
+    return placed
+
+
+def _longest_row(order: Sequence[int], centres: Sequence[float], widths: Sequence[float],
+                 span: tuple[float, float]) -> list[float]:  # fmt: skip
+    """The left edges of the longest run of these labels, from the left, that stands on one row.
+
+    A row is filled one label at a time and stops at the first label that will not stand on it.
+    Each label adds its own width to the row's right edge and moves none of the labels before
+    it, so a run that overhangs the pad by more than the air its first label keeps on the left
+    is overhung by every longer run as well - which is what makes one pass over the run enough
+    where asking after every prefix of it would not be.
+    """
+    lefts: list[float] = []
+    cursor = span[0]
+    slack = 0.0
+    for count, index in enumerate(order):
+        left = max(centres[index] - widths[index] / 2.0, cursor)
+        if count == 0:
+            slack = left - span[0]
+        elif left + widths[index] - span[1] > slack:
+            break
+        lefts.append(left)
+        cursor = left + widths[index] + LABEL_GAP
+    return _slid(lefts, order, widths, span)
+
+
+def _slid(lefts: list[float], order: Sequence[int], widths: Sequence[float],
+          span: tuple[float, float]) -> list[float]:  # fmt: skip
+    """One row of labels - never an empty one - slid back as a whole where it overhangs the pad.
+
+    Sliding the whole run - instead of piling the last labels against the margin one by one -
+    keeps every label as near its own region as the pad allows. A run with no room even after
+    sliding is empty: that row holds nothing, and the caller has to place the labels another
+    way.
+    """
+    overhang = lefts[-1] + widths[order[len(lefts) - 1]] - span[1]
+    if overhang <= 0.0:
+        return lefts
+    slid = [left - overhang for left in lefts]
+    return slid if slid[0] >= span[0] else []
+
+
+def _crowded(order: Sequence[int], centres: Sequence[float], texts: tuple[str, ...],
+             span: tuple[float, float], rows: int) -> list[LabelPlace]:  # fmt: skip
+    """The shortest form of as many labels as the pad's rows hold, and no more of them.
+
+    A pad carrying more regions than its rows can name cannot write every one: a label written
+    over another is no label, and one written above the widget is not on the paper. What is
+    written is a middle-shortened name each, as many as the rows hold, in the order of the pad
+    from the left; the region line under the pad still counts every region, holds their cut and
+    removes any of them, whichever of these labels stands for it.
+    """
+    written, widths = _measured(texts, LEAST_LABEL)
+    return _filled(order, centres, widths, written, span, rows)
+
+
+def pad_span(box: Box, width: float | None = None) -> tuple[float, float]:
+    """The strip of paper a row of labels may use: the whole pad, or the frame's own share."""
+    right = box.right + MARGIN_RIGHT if width is None else float(width)
+    return (LABEL_INSET, max(right - LABEL_INSET, box.left))
+
+
+def region_places(plot: PlotData, box: Box, width: float | None = None,
+                  rows: int | None = None) -> list[LabelPlace]:  # fmt: skip
+    """Where each region's label goes, laid out with every other label on the pad.
+
+    ``rows`` is how many rows above the frame the pad gave way for; the paper over the frame
+    may hold fewer than that when a strip or a small window took some of it, and the smaller of
+    the two is what the labels are given.
+    """
+    centres, texts = _region_texts(plot, box)
+    return label_places(centres, texts, pad_span(box, width), _rows_above(box, rows))
+
+
+def _region_texts(plot: PlotData, box: Box) -> tuple[list[float], list[str]]:
+    """Where each region's label would like its middle, and what it says: one of each per band."""
     xs, _ys = scales_for(plot, box)
-    labels: list[RegionLabel] = []
-    clear = -math.inf
-    for place, (low, high, name) in enumerate(named_regions(plot)):
-        width = metrics.horizontalAdvance(label_text(name, low, high)) + REGION_CLOSE + 12.0
-        middle = (xs.to_pixel(low) + xs.to_pixel(high)) / 2.0
-        left = max(middle - width / 2.0, clear)
-        clear = left + width + LABEL_GAP
-        labels.append(RegionLabel(place, low, high, left,
-                                  box.top - REGION_LABEL_HEIGHT - 3.0, width,
-                                  REGION_LABEL_HEIGHT, name))  # fmt: skip
-    return tuple(labels)
+    named = named_regions(plot)
+    return ([(xs.to_pixel(low) + xs.to_pixel(high)) / 2.0 for low, high, _name in named],
+            [label_text(name, low, high) for low, high, name in named])
+
+
+def _rows_above(box: Box, rows: int | None) -> int:
+    """How many rows of labels stand above this frame and still inside the widget.
+
+    Row nought is a label's height and a little air above the frame, and each row above it
+    stands a whole row higher, so what is between the frame's top edge and the widget's own
+    decides how many there are. ``rows`` is how many the pad gave way for; where the paper
+    holds fewer than that the paper wins, because a label above the widget is not on the paper.
+    """
+    fits = int((box.top - REGION_LABEL_HEIGHT - 3.0 - LABEL_INSET) // REGION_ROW) + 1
+    return max(min(fits if rows is None else rows, fits), 0)
+
+
+def region_labels(plot: PlotData, box: Box, width: float | None = None,
+                  rows: int | None = None) -> tuple[RegionLabel, ...]:  # fmt: skip
+    """The label each region gets: over its band, in the row or rows above the frame.
+
+    The row begins a label's height and a little air above the frame, and a label that has to
+    take the row above that stands exactly one row higher, which is what the frame gave way for
+    when the pad was laid out.
+    """
+    named = named_regions(plot)
+    return tuple(RegionLabel(spot.place, named[spot.place][0], named[spot.place][1], spot.left,
+                             box.top - REGION_LABEL_HEIGHT - 3.0 - spot.row * REGION_ROW,
+                             spot.width, REGION_LABEL_HEIGHT, named[spot.place][2], spot.text)
+                 for spot in region_places(plot, box, width, rows))  # fmt: skip
 
 
 # -- what the plot says about the spot under the mouse --------------------------------------
@@ -781,11 +1035,17 @@ def paint_region_edges(painter: Any, plot: PlotData, box: Box, look: Look) -> No
             painter.drawLine(*ends)
 
 
-def paint_region_labels(painter: Any, plot: PlotData, box: Box) -> None:
-    """A white label above the frame per region: its two ends, and the cross that removes it."""
+def paint_region_labels(painter: Any, plot: PlotData, box: Box, width: float | None = None,
+                        rows: int | None = None) -> None:  # fmt: skip
+    """A white label above the frame per region: its two ends, and the cross that removes it.
+
+    ``width`` is the pad's own width, which is what every label has to stay inside of: the pad
+    knows it and a frame does not, and a label at the far end of a frame would otherwise be
+    written off the edge of the paper. ``rows`` is how many rows of them the pad gave way for.
+    """
     qt = tools()
     mount(painter, REGION_PIXELS)
-    for label in region_labels(plot, box):
+    for label in region_labels(plot, box, width, rows):
         _region_label(painter, label, qt)
 
 
@@ -1130,25 +1390,41 @@ def paint_titles(painter: Any, plot: PlotData, pads: Pads) -> None:
     painter.restore()
 
 
-def fitted_title(text: str, width: float, pixels: int = TITLE_PIXELS) -> str:
+def fitted_title(text: str, width: float, pixels: int = TITLE_PIXELS,
+                 metrics: Any = None) -> str:  # fmt: skip
     """``text`` shortened in the middle with an ellipsis until it fits ``width`` pixels.
 
     A centred title wider than its line is clipped at *both* ends by the painter, which leaves
     ``t against m`` of ``mass against time`` - the middle of a sentence and neither of the two
     expressions it names. Both ends are what a reader needs, so the middle is what gives way.
+
+    ``metrics`` is the face already measured once by a caller that shortens many labels in a
+    row, which is what keeps a pad with fifty regions quick to draw; it must be the face of
+    ``pixels``, and is built here when the caller has none.
     """
-    metrics = tools().gui.QFontMetricsF(face_font(pixels))
+    metrics = metrics or tools().gui.QFontMetricsF(face_font(pixels))
     if metrics.horizontalAdvance(text) <= width:
         return text
-    keep = len(text)
-    while keep > 1:
-        keep -= 1
-        head = (keep + 1) // 2
-        tail = keep - head
-        tried = text[:head] + ELLIPSIS + (text[len(text) - tail:] if tail else "")
-        if metrics.horizontalAdvance(tried) <= width:
-            return tried
-    return ELLIPSIS
+    best = 0
+    low, high = 1, len(text) - 1
+    while low <= high:
+        keep = (low + high) // 2
+        if metrics.horizontalAdvance(_cut(text, keep)) <= width:
+            best, low = keep, keep + 1
+        else:
+            high = keep - 1
+    return _cut(text, best) if best else ELLIPSIS
+
+
+def _cut(text: str, keep: int) -> str:
+    """``text`` cut down to ``keep`` characters, half from each end, with an ellipsis between.
+
+    Both ends of a label are what it is read for - the name of the band and the two numbers a
+    cut is quoted from - so what gives way is a stretch of the middle and nothing else.
+    """
+    head = (keep + 1) // 2
+    tail = keep - head
+    return text[:head] + ELLIPSIS + (text[len(text) - tail:] if tail else "")
 
 
 def _y_title(plot: PlotData) -> str:
@@ -1188,12 +1464,22 @@ def stats_rows(plot: PlotData) -> list[tuple[str, str, bool]]:
     return rows + [(name, value, True) for name, value in plot.notes]
 
 
+#: The corners the statistics box may stand in, ROOT's own top right first: a reader who has
+#: used ROOT looks for it there, and where two corners hide as little as each other it stays.
+STATS_CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
+
+#: The two corners a histogram's box is chosen between: one expression has only its bars under
+#: the box, and four corners of a pad whose bars run the width of it would be four equal ones.
+STATS_ONES = ("top-right", "top-left")
+
+
 def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
-    """The statistics box in the frame's top right corner, with the shadow ROOT gives it.
+    """The statistics box in the corner of the frame that hides the least of the picture.
 
     The expression is the box's heading, ruled off from the rows; a fit's rows follow in red,
     which is what ``gStyle->SetOptFit`` does and what makes a chi-square readable without a
-    second panel to look in.
+    second panel to look in. Where the box stands is :func:`stats_anchor`'s answer, and it is
+    not ROOT's top right wherever that corner is over the data and another is over paper.
     """
     qt = tools()
     rows = stats_rows(plot)
@@ -1201,7 +1487,7 @@ def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
         return
     width = STATS_WIDE if plot.notes else STATS_WIDTH
     height = _stats_heading(plot) + STATS_ROW * len(rows) + 4.0
-    left, top = box.right - width - STATS_INSET, box.top + STATS_INSET
+    left, top = stats_anchor(plot, box, width, height)
     painter.fillRect(qt.core.QRectF(left + STATS_SHADOW, top + STATS_SHADOW, width, height),
                      tint("ink", SHADOW_ALPHA))  # fmt: skip
     painter.setPen(stroke("ink"))
@@ -1210,6 +1496,114 @@ def paint_stats(painter: Any, plot: PlotData, box: Box) -> None:
     _stats_heading_text(painter, plot, left, top, width)
     for index, row in enumerate(rows):
         _stats_row(painter, row, left, width, top + _stats_heading(plot) + STATS_ROW * index + 2.0)
+
+
+def stats_anchor(plot: PlotData, box: Box, width: float,
+                 height: float) -> tuple[float, float]:  # fmt: skip
+    """The corner a statistics box of this size is drawn from: the one it would hide least in.
+
+    A box over the peak is the one thing a reader of a fit most needs to see past, and a pad
+    often has a corner of empty paper to spare - so the corners are measured for what the box
+    would cover and the least covered one is taken. A tie keeps ROOT's place, the top right,
+    and a turned picture keeps it outright: its box is drawn on a card of white paper already,
+    and what stands under a corner of it is a column of the *back* wall.
+    """
+    if plot.chart in TURNED:
+        return _corner_rect(box, width, height, STATS_CORNERS[0])
+    corners = STATS_ONES if plot.chart in ONE_D else STATS_CORNERS
+    best = (math.inf, _corner_rect(box, width, height, corners[0]))
+    for corner in corners:
+        left, top = _corner_rect(box, width, height, corner)
+        cost = _hidden(plot, box, Box(left, top, left + width, top + height))
+        if cost < best[0]:
+            best = (cost, (left, top))
+    return best[1]
+
+
+def _corner_rect(box: Box, width: float, height: float,
+                 corner: str) -> tuple[float, float]:  # fmt: skip
+    """Where a box of this size stands in one corner of the frame: its top left pixel."""
+    left = box.left + STATS_INSET if corner.endswith("left") else box.right - width - STATS_INSET
+    top = box.top + STATS_INSET if corner.startswith("top") else box.bottom - height - STATS_INSET
+    return (left, top)
+
+
+def _hidden(plot: PlotData, box: Box, under: Box) -> float:
+    """How much of the picture a box standing at ``under`` would cover: what decides its corner."""
+    xs, ys = scales_for(plot, box)
+    if plot.cells is not None:
+        return _cells_under(plot.cells, xs, ys, under)
+    if plot.profile is not None:
+        return _marks_under(plot.profile.x, plot.profile.mean, xs, ys, under)
+    if plot.points is not None:
+        return _marks_under(plot.points.x, plot.points.y, xs, ys, under)
+    return _bars_under(plot, xs, ys, box, under)
+
+
+def _cells_under(cells: Cells, xs: axes.Scale, ys: axes.Scale, under: Box) -> float:
+    """The entries the cells a box would cover hold: a cell counts whole the moment it is touched.
+
+    Whole and not in proportion: a cell is painted as one colour, so the peak of a heat map is
+    either under the box or it is not, and a corner that covers the middle of it has hidden it.
+    """
+    values = np.nan_to_num(np.asarray(cells.values, dtype=float), nan=0.0, posinf=0.0,
+                           neginf=0.0)  # fmt: skip
+    total = 0.0
+    for column in range(values.shape[0]):
+        left, right = xs.to_pixel(float(cells.x_edges[column])), xs.to_pixel(
+            float(cells.x_edges[column + 1]))  # fmt: skip
+        if right < under.left or left > under.right:
+            continue
+        total += _column_under(values[column], cells.y_edges, ys, under)
+    return total
+
+
+def _column_under(values: np.ndarray, edges: np.ndarray, ys: axes.Scale, under: Box) -> float:
+    """The entries of one column of cells that a box would cover."""
+    total = 0.0
+    for row, value in enumerate(values):
+        bottom, top = ys.to_pixel(float(edges[row])), ys.to_pixel(float(edges[row + 1]))
+        if min(bottom, top) <= under.bottom and max(bottom, top) >= under.top:
+            total += float(value)
+    return total
+
+
+def _marks_under(across: Any, along: Any, xs: axes.Scale, ys: axes.Scale,
+                 under: Box) -> float:  # fmt: skip
+    """How many of a picture's own points a box would cover: a profile's or a sample's."""
+    counted = 0.0
+    for x, y in zip(across, along, strict=False):
+        if under.contains(xs.to_pixel(float(x)), ys.to_pixel(float(y))):
+            counted += 1.0
+    return counted
+
+
+def _bars_under(plot: PlotData, xs: axes.Scale, ys: axes.Scale, box: Box,
+                under: Box) -> float:  # fmt: skip
+    """The area of the bars a box would cover, in pixels: the data a reader would lose.
+
+    Area and not height: a box in a corner of the frame covers the *top* of the bars there, so
+    a bin twice as tall as its neighbour is twice as much hidden, and a column of short bins
+    under a tall peak is no loss at all.
+    """
+    total = 0.0
+    for bars in plot.bars:
+        values = np.nan_to_num(np.asarray(bars.values, dtype=float), nan=0.0, posinf=0.0,
+                               neginf=0.0)  # fmt: skip
+        for index, value in enumerate(values):
+            if value <= 0.0:
+                continue
+            left = xs.to_pixel(float(bars.edges[index]))
+            right = xs.to_pixel(float(bars.edges[index + 1]))
+            total += _overlap(left, ys.to_pixel(float(value)), right, box.bottom, under)
+    return total
+
+
+def _overlap(left: float, top: float, right: float, bottom: float, under: Box) -> float:
+    """The area two rectangles share, in pixels: nothing where they do not meet at all."""
+    across = min(right, under.right) - max(left, under.left)
+    along = min(bottom, under.bottom) - max(top, under.top)
+    return across * along if across > 0.0 and along > 0.0 else 0.0
 
 
 def _stats_heading(plot: PlotData) -> float:
@@ -1316,3 +1710,39 @@ def paint_chart(painter: Any, plot: PlotData, box: Box, look: Look,
     painter.setClipRect(box.rect())
     family(painter, plot, box, look)
     painter.restore()
+
+
+# -- the marks a picture's points are drawn as --------------------------------------------------
+
+
+def paint_marker(painter: Any, at: tuple[float, float], radius: float, mini: bool) -> None:
+    """One data point, in whatever brush is already set: a disc, or a thumbnail's small square.
+
+    A marker of the pad's own size drawn in a 108 by 66 px card is a blot, and a hundred of them
+    along an axis is a black smear with no shape in it at all. A thumbnail's mark is a square of
+    whole pixels two across - whole, because a square snapped to the pixel grid is the same mark
+    at every position, where a disc two pixels wide is one or three depending on where it falls.
+    """
+    qt = tools()
+    if not mini:
+        painter.drawEllipse(qt.core.QPointF(at[0], at[1]), radius, radius)
+        return
+    painter.fillRect(qt.core.QRectF(round(at[0] - THUMB_MARK / 2.0),
+                                    round(at[1] - THUMB_MARK / 2.0),
+                                    THUMB_MARK, THUMB_MARK), painter.brush())  # fmt: skip
+
+
+def paint_bar(painter: Any, x: float, over: float, under: float, cap: float,
+              mini: bool) -> None:  # fmt: skip
+    """The error bar through a point and its cap, in whatever pen is already set.
+
+    A thumbnail's bar is one pixel wide and lands on a pixel boundary rather than between two:
+    a line down the middle of a column of pixels is two grey columns, and a hundred of those
+    over the same patch of paper are the smear the bar was there to avoid.
+    """
+    qt = tools()
+    middle, top = (round(x) + 0.5, round(over) + 0.5) if mini else (x, over)
+    end = round(under) + 0.5 if mini else under
+    reach = THUMB_MARK if mini else cap
+    painter.drawLine(qt.core.QPointF(middle, top), qt.core.QPointF(middle, end))
+    painter.drawLine(qt.core.QPointF(middle - reach, top), qt.core.QPointF(middle + reach, top))
