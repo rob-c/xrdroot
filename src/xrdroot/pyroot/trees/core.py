@@ -18,6 +18,7 @@ from ..stl import std
 from ._base import _TObjectLike, hooks
 from .addresses import Address
 from .batch import Batch
+from .cuts import selection_aliases
 from .layout import BranchInfo, LeafInfo, from_store, from_tree
 from .memory import circular, tree_record
 from .store import Store, memory_tree
@@ -283,9 +284,20 @@ class _TreeCore(_TObjectLike):
 
     def _selected(self, selection: str) -> int:
         kept = 0
-        for batch in self._backing().iterate(["Entry$"], cut=selection, aliases=self._aliases):
+        source = self._backing()
+        aliases = selection_aliases(source, self._aliases)
+        for batch in source.iterate(["Entry$"], cut=selection, aliases=aliases):
             kept += len(batch["Entry$"])
         return kept
+
+    def _selection_aliases(self) -> dict[str, str] | None:
+        """What a selection is compiled with: ROOT's ``SetAlias`` names and the session's cuts.
+
+        A graphical cut is a name a selection may write, as it is in ROOT, and it
+        arrives the way an alias does; see :mod:`~xrdroot.pyroot.trees.cuts`. The
+        answer is ``None`` when neither adds anything, which is the usual one.
+        """
+        return selection_aliases(self._backing(), self._aliases)
 
     def GetEntriesFast(self) -> int:
         return self.GetEntries()

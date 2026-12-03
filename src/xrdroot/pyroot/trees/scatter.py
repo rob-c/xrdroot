@@ -127,7 +127,7 @@ def draw(
         return None
     chosen = chosen._replace(kind="hist", labels=chosen.parts if found.name is None else None)
     formulas, weighing = treedraw._compiled(
-        source, chosen, selection, tree._weight, tree._aliases or None
+        source, chosen, selection, tree._weight, tree._selection_aliases()
     )
     filling = _filling(source, chosen, found, tree._estimate, formulas, option)
     old = filling.histogram.copy() if filling.histogram is not None else None

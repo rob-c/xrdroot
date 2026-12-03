@@ -85,6 +85,19 @@ lines, paves, stats boxes, legends, colours - from `tcanvas.root`'s `TPad`
 and the members their headers declare, and `TCanvas` in the order its own
 streamer writes it.
 
+`cutg-selection-6.40.root` and `cutg-selection-6.40.json` are the one pair here
+that a count was printed for rather than read out of: the tree - four thousand
+entries of two floats on a grid of exact binary fractions, and a three-element
+array beside them - was written by xrdroot, and ROOT 6.40.04 read *those bytes*
+and printed the entry counts of fourteen selections naming one or two `TCutG`s,
+its `Scan`, and the extremes of three leaves under an entry list. The tests hold
+xrdroot to them, so a graphical cut's polygon is compared with ROOT's rather
+than with a second copy of the same code; the tree is a fixture and the numbers
+are ROOT's. The file also carries the one alias those cuts are written with, so
+that a `VarX` spelled in an alias is counted the way ROOT counts it, and the one
+cut written on a whole array (`SetVarX("vs")`), whose draw has a row per element
+the polygon kept: 2960 rows over 1280 entries, as ROOT counted them.
+
 `uproot-issue-227b.root` is the one exception to where these came from: ROOT
 6.22 wrote it for uproot's issue 227, and it is taken unchanged from
 [scikit-hep-testdata](https://github.com/scikit-hep/scikit-hep-testdata), the

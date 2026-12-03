@@ -10,6 +10,7 @@ across whole columns at a time rather than an entry at a time.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -237,27 +238,35 @@ def _entries(branch: Any, rows: Any) -> list[bytes]:
     return found
 
 
-def _rows(backing: Any, start: int, stop: int, selection: str | None) -> Any:
+def _rows(backing: Any, start: int, stop: int, selection: str | None,
+          aliases: Mapping[str, str] | None = None) -> Any:  # fmt: skip
     """The entries asked for, numbered: a selection need not keep the same ones per column."""
     if not selection:
         return range(start, stop)
-    return [int(row) for row in backing.arrays(["Entry$"], start, stop, cut=selection)["Entry$"]]
+    return [
+        int(row)
+        for row in backing.arrays(["Entry$"], start, stop, cut=selection, aliases=aliases)["Entry$"]
+    ]
 
 
-def _read(backing: Any, leaves: list[Any], start: int, stop: int, selection: str | None) -> Any:
+def _read(backing: Any, leaves: list[Any], start: int, stop: int, selection: str | None,
+          aliases: Mapping[str, str] | None = None) -> Any:  # fmt: skip
     """Every column's entries, a branch of whole objects read as the bytes a fast clone copies."""
     whole = [leaf.column for leaf in leaves if _whole(leaf, backing[leaf.column])]
     plain = [leaf.column for leaf in leaves if leaf.column not in whole]
-    read = backing.arrays(plain, start, stop, cut=selection or None) if plain else {}
-    return _objects_read(backing, whole, read, start, stop, selection)
+    read = (
+        backing.arrays(plain, start, stop, cut=selection or None, aliases=aliases) if plain else {}
+    )
+    return _objects_read(backing, whole, read, start, stop, selection, aliases)
 
 
 def _objects_read(backing: Any, whole: list[str], read: Any, start: int,
-                  stop: int, selection: str | None) -> Any:  # fmt: skip
+                  stop: int, selection: str | None,
+                  aliases: Mapping[str, str] | None = None) -> Any:  # fmt: skip
     """The columns read as values, and each branch of whole objects' entries among them."""
     if not whole:
         return read
-    rows = _rows(backing, start, stop, selection)
+    rows = _rows(backing, start, stop, selection, aliases)
     for column in whole:
         read[column] = _entries(backing[column], rows)
     return read
@@ -538,7 +547,8 @@ def _follower(branch: str, leaf: Any, tree: Any, source: Any) -> Follow:
     return Follow(tree, leaf.column, leaf.vector, leaf.text)
 
 
-def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None) -> Any:
+def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
+          aliases: Mapping[str, str] | None = None) -> Any:  # fmt: skip
     """Give ``made`` a slot for each leaf ``tree`` has, and the entries asked for."""
     backing = tree._backing()
     leaves = _wanted(tree)
@@ -547,7 +557,7 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None) ->
         made._store.add(slot)
     if stop > start:
         wanted = [leaf for leaf in leaves if leaf.column not in grouped]
-        read = _read(backing, wanted, start, stop, selection)
+        read = _read(backing, wanted, start, stop, selection, aliases)
         count = len(next(iter(read.values()))) if read else 0
         made._store.extend({slot.name: slot.taken(read) for slot in slots}, count)
     made._changed()

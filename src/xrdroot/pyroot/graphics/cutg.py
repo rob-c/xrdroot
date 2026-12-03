@@ -25,21 +25,43 @@ CUT_NAME = re.compile(r"\[(-?)([^\]]*)\]")
 
 
 def is_inside(xs: Any, ys: Any, x: Any, y: Any) -> Any:
-    """``TMath::IsInside``: whether each ``(x, y)`` is inside the polygon, by crossings."""
+    """``TMath::IsInside``: whether each ``(x, y)`` is inside the polygon, by crossings.
+
+    ``TMath::IsInside`` counts the sides a ray along ``+x`` from the point
+    crosses and calls the point inside when the count is odd. A side is in the
+    ray's way when one of its ends is below the point and the other is level
+    with it or above - the test ``TMath::IsInside`` makes, which is what puts a
+    point on the left edge of a square out and one on its right edge in, and
+    leaves a point level with a corner where ROOT leaves it. Every side is
+    worked out over the whole batch at once, in ROOT's own order of arithmetic
+    so that a point a hair off a side falls where ROOT puts it; a side whose
+    ends share a height can cross nothing, and the division by that zero is what
+    ROOT's arithmetic makes of it too.
+    """
     px, py = np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
-    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
-    odd = np.zeros(np.broadcast(x, y).shape, dtype=bool)
-    for i in range(len(px)):
-        j = i - 1
-        spans = ((py[i] < y) & (py[j] >= y)) | ((py[j] < y) & (py[i] >= y))
-        with np.errstate(divide="ignore", invalid="ignore"):
-            cross = px[i] + (y - py[i]) / (py[j] - py[i]) * (px[j] - px[i]) < x
-        odd ^= spans & cross
+    x, y = (np.asarray(value, dtype=float) for value in np.broadcast_arrays(x, y))
+    odd = np.zeros(np.shape(x), dtype=bool)
+    below = [py[i] < y for i in range(len(px))]
+    crossing = np.empty(np.shape(x), dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        for i in range(len(px)):
+            j = i - 1
+            np.subtract(y, py[i], out=crossing)
+            crossing /= py[j] - py[i]
+            crossing *= px[j] - px[i]
+            crossing += px[i]
+            odd ^= (below[i] ^ below[j]) & (crossing < x)
     return odd
 
 
 class TCutG(TGraph):
-    """``TCutG(name, n[, x, y])``: a polygon of ``n`` points, kept by name in ``gROOT``."""
+    """``TCutG(name, n[, x, y])``: a polygon of ``n`` points, kept by name in ``gROOT``.
+
+    The two variables the cut is read by are empty until ``SetVarX`` and
+    ``SetVarY`` name them, as ROOT's ``TString`` members start: a cut with both
+    is a region of that plane, one with only ``VarX`` is the band of its own
+    extent in ``VarX``, and one with neither cannot be read at all.
+    """
 
     CLASS_TITLE = "A Graphical cut."
 
@@ -48,7 +70,7 @@ class TCutG(TGraph):
 
         super().__init__(int(n), *points)
         self.SetName(str(name))
-        self._variables = ["x", "y"]
+        self._variables = ["", ""]
         specials = gROOT.GetListOfSpecials()
         old = specials.FindObject(str(name))
         if old is not None:

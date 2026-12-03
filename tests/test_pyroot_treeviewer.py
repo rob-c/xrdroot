@@ -54,6 +54,37 @@ def test_root_viewer_carries_the_four_studies(tree):
     assert viewer.add_cut("late", "n > 5").cascade().total == 10
 
 
+def test_the_viewer_takes_a_graphical_cut_s_name_as_a_selection(tree):
+    """A ``TCutG``'s name is a selection in ROOT's viewer too: the page, the printed table
+    and the plot all read the polygon, which is the engine's viewer with the session's
+    cut names handed to every selection it compiles."""
+    cut = ROOT.TCutG("inviewer", 5)
+    for at, (x, y) in enumerate([(1.0, 1.0), (6.0, 1.0), (6.0, 6.0), (1.0, 6.0), (1.0, 1.0)]):
+        cut.SetPoint(at, x, y)
+    cut.SetVarX("x")
+    cut.SetVarY("n")
+    try:
+        viewer = TTreeViewer(tree)
+        viewer.cut = "inviewer"
+        assert list(viewer[0:10]["x"]) == [2.0, 3.0, 4.0, 5.0, 6.0]
+        assert viewer.plot("x").selected == 5
+        assert "==> 5 selected entries" in viewer.text("x")
+        kept = TTreeViewer(tree).add_cut("region", "inviewer")
+        assert len(kept[0:10]["x"]) == 5
+        assert len(viewer.tree) == viewer.tree.num_entries  # the tree, in every other way
+    finally:
+        del ROOT.gROOT.GetListOfSpecials()[:]
+
+
+def test_the_viewer_over_an_engine_tree_has_no_cut_names_to_read(tree):
+    """A session that kept no ``TCutG`` binds its selections exactly as the engine does."""
+    engine = tree._xrd
+    viewer = TTreeViewer(engine)
+    viewer.cut = "n > 5"
+    assert list(viewer[0:10]["x"]) == [6.0, 7.0, 8.0, 9.0]
+    assert "==> 4 selected entries" in viewer.text("x")
+
+
 def test_the_viewer_refuses_what_is_not_a_tree():
     with pytest.raises(UnsupportedFeatureError, match="shows a tree's columns"):
         TTreeViewer("tree")

@@ -1645,7 +1645,8 @@ it.
 - as ROOT draws it; `TH2Poly` has bins of any polygon (`AddBin`,
 `Honeycomb`, filled by point or by name, drawn `COL` with its palette's
 range); `TCutG` says which points are inside it as ROOT's crossing test
-does, and cuts what is drawn with `[cutname]`; `TExec` runs its line of C++
+does, cuts what is drawn with `[cutname]`, and stands for that region when its
+name is written in a selection; `TExec` runs its line of C++
 each time its pad is painted - what it paints with `PaintText` put where it
 stands among the pad's primitives - and `TPavesText` is the stacked pave.
 
@@ -2453,6 +2454,7 @@ viewer.columns()                             # the names, types and shapes it ho
 viewer[1000:1050]                            # one page of rows
 viewer.plot("mu_pt")                          # the histogram of one gesture
 viewer.cut = "nmuon >= 2"                     # the page and the plot both answer
+viewer.cut = "cutg1"                           # so does a graphical cut's name
 viewer.add_cut("tight", "nmuon >= 2")         # kept by name, for the analysis back
 print(viewer.text("run:event:nJet"))          # TTree::Scan's table, the cut applied
 ```
@@ -3500,6 +3502,43 @@ keeps the weighted fills, while its separate pad copy hides statistics.
 `SAME` adds the points over the existing pad, and `goff` fills without drawing.
 `GetHistogram()` returns the last draw's histogram; `GetV1()` and `GetV2()`
 return the selected y and x coordinates.
+
+**A graphical cut is a name a selection may write.** A `TCutG` kept in the
+session - `cutg = ROOT.TCutG("cutg1", 5)`, a point at a time by `SetPoint`, and
+`SetVarX("mass")` with `SetVarY("time")` - is ROOT's name for a region of the
+plane, and every selection reads it as ROOT's `TTreeFormula` does:
+
+```python
+n = tree.Draw("time:mass", "cutg1", "goff")      # what is inside the polygon
+n = tree.Draw("time:mass", "!cutg1", "goff")     # and what is outside it
+tree.GetEntries("cutg1 && mass > 5300")           # combined with anything else
+```
+
+It is asked of a batch of entries at once - `TCutG::IsInside`'s crossing count,
+under `TMath::IsInside`'s edge rules, which put a point on a square's left edge
+out and one on its right edge in - so ten million entries through an eight-corner
+polygon cost a fraction of a second. The two variables are expressions rather
+than only branch names (`SetVarY("TMath::Abs(time)")`), an alias of `SetAlias`
+among them (`SetVarX("two_mass")`), and they may be elements of a collection
+(`SetVarX("vs[0]")`) or a whole fixed-size array (`SetVarX("vs")`), which ROOT
+reads element by element: such a cut keeps the *elements* the polygon holds, and
+a draw of it has one row per kept element rather than one per entry - `Draw`
+counts those rows, and `GetV1` and `GetV2` hand back the pairs. With only `VarX` set the name is ROOT's 1-D cut:
+`min(x) <= VarX && VarX <= max(x)`, the band of the polygon's own extent. With
+no `VarX` at all - neither variable set, or only `VarY` - ROOT reports `Found a
+TCutG without leaf information` and its formula compiles to nothing; here the
+selection is refused in a sentence that names the cut and says to set the
+variables. A name the tree has as a leaf of its own, or as an alias of
+`SetAlias`, stays what the tree says it is, as it does in ROOT.
+
+`GetMinimum(name)` and `GetMaximum(name)` are ROOT's: they read a *leaf* - every
+element of one that holds several - over the entries the tree's own entry or
+event list selects, comparing strictly so a `NaN` is never the answer. A name
+that is no leaf answers 0, as `TLeaf`'s absence does in ROOT, and a tree with
+nothing read answers `DBL_MAX` and `-DBL_MAX`. Two leaves ROOT answers 0 for are
+not answered that way here: a leaf of text is refused in a sentence that says to
+compare the strings in a selection, and a `std::vector` leaf is read element by
+element, which ROOT's own `TLeaf::GetValue` cannot do.
 
 `xrdroot.pyroot.std` has the containers a script hands a tree:
 `std.vector["float"]()` - the spelling the translator writes for

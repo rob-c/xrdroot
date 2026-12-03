@@ -40,6 +40,7 @@ from ...formula.select import TreeNames, one_entry
 from ...jagged import Jagged
 from ..core.messages import Error
 from ..core.objects import TNamed
+from .cuts import cut_function, selection_aliases
 
 __all__ = ["TTreeFormula", "refused_expression", "registered_function"]
 
@@ -94,7 +95,9 @@ class TTreeFormula(TNamed):
         self._axis: Any = None
         try:
             self._expression = compile_formula(
-                str(formula), self._names, aliases=getattr(tree, "_aliases", None) or None
+                str(formula),
+                self._names,
+                aliases=selection_aliases(tree._backing(), getattr(tree, "_aliases", None)),
             )
         except FormulaError as refused:
             # ROOT's own: Compile reports the expression and leaves the formula invalid,
@@ -289,7 +292,14 @@ def registered_function(name: str) -> Function | None:
     its value for the entry it is asked about. So this asks that list, and answers with
     a function of no arguments whose value is the registered formula's - the expression
     it is written in reads the tree's current entry, which is the one being evaluated.
+
+    A graphical cut named in a selection arrives by the same door: the name is bound to
+    a call of :func:`~.cuts.cut_function`'s polygon test, which no session has to
+    register because it is the same function whichever cut it is asked about.
     """
+    polygon = cut_function(name)
+    if polygon is not None:
+        return polygon
     from ..core.troot import gROOT
 
     listed = gROOT.GetListOfFunctions().FindObject(name + TTreeFormula.CALLED_AS)

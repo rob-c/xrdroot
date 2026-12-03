@@ -19,6 +19,9 @@ from typing import Any
 import numpy as np
 
 from ...drawspec import split_names
+from ...errors import UnsupportedFeatureError
+from ...jagged import Jagged
+from ...limits import DBL_MAX
 from ._base import hooks
 from .friends import _Friends
 from .printing import element_lines, show_lines, tree_lines
@@ -98,7 +101,7 @@ class _Player(_Friends):
             entries=_count(nentries),
             first_entry=int(firstentry),
             histograms=registry,
-            aliases=self._aliases or None,
+            aliases=self._selection_aliases(),
             weight=None if self._weight == 1 else self._weight,
             estimate=self._estimate,
         )
@@ -130,13 +133,21 @@ class _Player(_Friends):
         return drawn[axis] if axis < len(drawn) else None
 
     def _evaluated(self, text: str, selection: str, count: int | None, first: int) -> list[Any]:
-        """Each expression a ``Draw`` drew, for the entries its selection kept."""
+        """Each expression a ``Draw`` drew, for the rows its selection kept.
+
+        The selection is asked for as well as the drawn expressions, and dropped again:
+        a selection over a collection keeps *elements*, one per row the draw made, and
+        a column that is one value per entry has to be repeated to those rows before it
+        is the array ROOT hands back from ``GetV1`` and its kin.
+        """
         parts = split_names(text.split(">>")[0])
+        cut = selection or None
         batches = list(self._view().iterate(
-            parts, entry_start=first, entry_stop=_stop(first, count), cut=selection or None,
-            aliases=self._aliases or None,
+            parts if cut is None else [*parts, cut], entry_start=first,
+            entry_stop=_stop(first, count), cut=cut, aliases=self._selection_aliases(),
         ))  # fmt: skip
-        return [_joined_values(batches, part) for part in parts]
+        widths = [_row_widths(batch) for batch in batches]
+        return [_joined_values(batches, part, widths) for part in parts]
 
     def _draw_values(
         self, text: str, selection: str, option: str, count: int | None, first: int
@@ -185,6 +196,58 @@ class _Player(_Friends):
         values = self._drawn_values(0)
         return 0 if values is None else len(values)
 
+    def GetMinimum(self, columname: Any = "") -> float:
+        """``TTree::GetMinimum``: the smallest value the leaf ``columname`` holds, over the tree.
+
+        >>> t = TTree("t", ""); x = np.zeros(1); t.Branch("x", x, "x/D")   # doctest: +SKIP
+        >>> t.GetMinimum("x")                                            # doctest: +SKIP
+        """
+        return self._extreme(str(columname), smallest=True)
+
+    def GetMaximum(self, columname: Any = "") -> float:
+        """``TTree::GetMaximum``: the largest value the leaf ``columname`` holds, over the tree."""
+        return self._extreme(str(columname), smallest=False)
+
+    def _extreme(self, columname: str, smallest: bool) -> float:
+        """ROOT's ``GetMinimum`` and ``GetMaximum``, which read a leaf and nothing else.
+
+        ROOT finds a *leaf* called ``columname`` - not an expression, and not the
+        members of a split object - and answers 0 for a name it finds none of,
+        which is what a typo looks like here too. It walks the entries the tree's
+        own entry list selects, taking every element of a leaf that holds
+        several, and compares strictly, so a NaN is never the answer it gives;
+        with nothing read the answer stays at the largest or smallest double.
+        """
+        owner, leaf = self._leaf(columname)
+        if leaf is None:
+            return 0.0  # ROOT's GetLeaf finds no leaf, and its minimum is 0
+        if leaf.text:
+            raise UnsupportedFeatureError(
+                f"{columname!r} holds text, and ROOT's GetMinimum reads a leaf's value as a "
+                f"number; compare the strings in a selection, or read the column with "
+                f"arrays() and pick the smallest of it yourself"
+            )
+        rows = None if self._entry_list is None else self._entry_list._entries()
+        values = owner._backing().arrays([leaf.column], entries=rows)[leaf.column]
+        numbers = np.asarray(getattr(values, "content", values), dtype=np.float64).ravel()
+        numbers = numbers[~np.isnan(numbers)]
+        if not len(numbers):
+            return DBL_MAX if smallest else -DBL_MAX
+        return float(numbers.min() if smallest else numbers.max())
+
+    def _leaf(self, columname: str) -> tuple[Any, Any]:
+        """The tree a leaf of that name belongs to, and the leaf.
+
+        ROOT's ``GetLeaf`` looks through the tree and then through its friends, so a
+        friend's ``y`` is an extreme of the tree it was added to, read at the same
+        entry numbers.
+        """
+        for tree in (self, *[friend for _, friend in self._friends]):
+            found = next((leaf for leaf in tree._leaves() if leaf.name == columname), None)
+            if found is not None:
+                return tree, found
+        return None, None
+
     def _draw_list(self, name: str, selection: str, nentries: int, firstentry: int) -> int:
         """``Draw(">>elist", cut)``: the entries the cut keeps, as a ``TEntryList``."""
         from .entrylist import TEntryList
@@ -195,7 +258,11 @@ class _Player(_Friends):
         kept = [
             int(entry)
             for batch in self._view().iterate(
-                ["Entry$"], entry_start=firstentry, entry_stop=stop, cut=selection or None
+                ["Entry$"],
+                entry_start=firstentry,
+                entry_stop=stop,
+                cut=selection or None,
+                aliases=self._selection_aliases(),
             )
             for entry in batch["Entry$"]
         ]
@@ -227,7 +294,7 @@ class _Player(_Friends):
             precision=settings.get("precision"),
             conversions=conversions,
             file=sys.stdout,
-            aliases=self._aliases or None,
+            aliases=self._selection_aliases(),
             on_error=_column_refused,
         )
         found = re.search(r"==> (\d+) selected", text)
@@ -301,7 +368,43 @@ def _stop(first: int, count: int | None) -> int | None:
     return None if count is None else first + count
 
 
-def _joined_values(batches: list[Any], part: str) -> Any:
-    """One expression's values from every batch, as one array of doubles."""
-    found = [np.asarray(batch[part], dtype=np.float64) for batch in batches]
-    return np.concatenate(found) if found else np.zeros(0)
+def _row_widths(batch: dict[str, Any]) -> np.ndarray[Any, Any] | None:
+    """How many values each entry of one batch was drawn as, when its rows are not one apiece.
+
+    A selection over a collection keeps *elements*: a cut written on a fixed-size array
+    branch, or on ``3`` of ``jet_pt``, passes some elements of an entry and not others,
+    and ROOT then draws one row for each element it passed. What comes back from the read
+    is that many values per entry in the columns that loop, and one per entry in those
+    that do not - so the columns have to be paired up before anything is handed back as
+    ``GetV1`` and its kin. ``None`` is a batch of one value per entry, which is the usual
+    shape and needs no pairing.
+    """
+    for value in batch.values():
+        if isinstance(value, Jagged):
+            return np.asarray(value.lengths(), dtype=np.int64)
+    return None
+
+
+def _flat(value: Any) -> np.ndarray[Any, Any]:
+    """One batch's values for one expression, every row of them in one array."""
+    if isinstance(value, Jagged):
+        return np.asarray(value.flat, dtype=np.float64)
+    return np.asarray(value, dtype=np.float64)
+
+
+def _joined_values(
+    batches: list[dict[str, Any]], part: str, widths: list[np.ndarray[Any, Any] | None]
+) -> Any:
+    """One expression's values from every batch, as one array of doubles, one value per row.
+
+    A column that is one value per entry is repeated to the rows its entry was drawn as,
+    so that a pair drawn from a cut over a collection lines up element for element, as
+    ROOT's own ``GetV1`` and ``GetV2`` do; a column that already holds those rows is left
+    as it is.
+    """
+    found = [_flat(batch[part]) for batch in batches]
+    values = np.concatenate(found) if found else np.zeros(0)
+    rows = [one for one in widths if one is not None]
+    if rows and len(values) == sum(len(one) for one in rows):
+        return np.repeat(values, np.concatenate(rows), axis=0)
+    return values

@@ -453,7 +453,9 @@ class TTree(_Player):
         """A tree of the same branches, holding the entries ``selection`` keeps."""
         stop = min(self.GetEntries(), firstentry + nentries)
         made = TTree(self._name, self._title)
-        return clone(self, made, int(firstentry), stop, selection)  # type: ignore[no-any-return]
+        return clone(  # type: ignore[no-any-return]
+            self, made, int(firstentry), stop, selection, self._selection_aliases()
+        )
 
     def ReadFile(self, filename: str, descriptor: str = "", delimiter: str = " ") -> int:
         """Read a text file of columns into new branches; how many lines were read."""

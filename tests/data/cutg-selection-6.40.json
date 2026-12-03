@@ -1,0 +1,315 @@
+{
+  "engine": "ROOT 6.40.04, conda-forge osx-arm64 - what these numbers were printed by",
+  "tree": "tests/data/cutg-selection-6.40.root",
+  "aliases": {
+    "twom": "2*m"
+  },
+  "cuts": {
+    "cutg1": {
+      "varx": "m",
+      "vary": "pt",
+      "points": [
+        [
+          10.0,
+          2.0
+        ],
+        [
+          60.0,
+          2.0
+        ],
+        [
+          60.0,
+          8.0
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          10.0,
+          8.0
+        ],
+        [
+          10.0,
+          2.0
+        ]
+      ]
+    },
+    "cutg2": {
+      "varx": "m",
+      "vary": "pt",
+      "points": [
+        [
+          70.0,
+          10.0
+        ],
+        [
+          95.0,
+          10.0
+        ],
+        [
+          95.0,
+          19.0
+        ],
+        [
+          70.0,
+          19.0
+        ],
+        [
+          70.0,
+          10.0
+        ]
+      ]
+    },
+    "exprcut": {
+      "varx": "m + 0",
+      "vary": "TMath::Abs(pt)",
+      "points": [
+        [
+          10.0,
+          2.0
+        ],
+        [
+          60.0,
+          2.0
+        ],
+        [
+          60.0,
+          8.0
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          10.0,
+          8.0
+        ],
+        [
+          10.0,
+          2.0
+        ]
+      ]
+    },
+    "arraycut": {
+      "varx": "vs[0]",
+      "vary": "vs[1]",
+      "points": [
+        [
+          10.0,
+          2.0
+        ],
+        [
+          60.0,
+          2.0
+        ],
+        [
+          60.0,
+          8.0
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          10.0,
+          8.0
+        ],
+        [
+          10.0,
+          2.0
+        ]
+      ]
+    },
+    "halfcut": {
+      "varx": "m",
+      "vary": "",
+      "points": [
+        [
+          10.0,
+          2.0
+        ],
+        [
+          60.0,
+          2.0
+        ],
+        [
+          60.0,
+          8.0
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          10.0,
+          8.0
+        ],
+        [
+          10.0,
+          2.0
+        ]
+      ]
+    },
+    "expralias": {
+      "varx": "twom",
+      "vary": "pt",
+      "points": [
+        [
+          10.0,
+          2.0
+        ],
+        [
+          60.0,
+          2.0
+        ],
+        [
+          60.0,
+          8.0
+        ],
+        [
+          30.0,
+          18.0
+        ],
+        [
+          10.0,
+          8.0
+        ],
+        [
+          10.0,
+          2.0
+        ]
+      ]
+    },
+    "vsband": {
+      "varx": "vs",
+      "vary": "m",
+      "points": [
+        [
+          10.0,
+          10.0
+        ],
+        [
+          60.0,
+          10.0
+        ],
+        [
+          60.0,
+          30.0
+        ],
+        [
+          30.0,
+          50.0
+        ],
+        [
+          10.0,
+          30.0
+        ],
+        [
+          10.0,
+          10.0
+        ]
+      ]
+    }
+  },
+  "counts": {
+    "cutg1": {
+      "draw": 1170,
+      "entries": 1170
+    },
+    "!cutg1": {
+      "draw": 2830,
+      "entries": 2830
+    },
+    "cutg1 && m > 25": {
+      "draw": 850,
+      "entries": 850
+    },
+    "cutg1 || m < 5": {
+      "draw": 1370,
+      "entries": 1370
+    },
+    "cutg1 && cutg2": {
+      "draw": 0,
+      "entries": 0
+    },
+    "!cutg1 && cutg2": {
+      "draw": 460,
+      "entries": 460
+    },
+    "cutg1 + cutg2 > 0": {
+      "draw": 1630,
+      "entries": 1630
+    },
+    "cutg1*2 + cutg2*3 > 2": {
+      "draw": 460,
+      "entries": 460
+    },
+    "exprcut": {
+      "draw": 1170,
+      "entries": 1170
+    },
+    "arraycut": {
+      "draw": 1170,
+      "entries": 1170
+    },
+    "cutg1 && cutg2 || m > 90": {
+      "draw": 380,
+      "entries": 380
+    },
+    "(cutg1 || cutg2) && pt < 9": {
+      "draw": 690,
+      "entries": 690
+    },
+    "halfcut": {
+      "draw": 2020,
+      "entries": 2020
+    },
+    "expralias": {
+      "draw": 520,
+      "entries": 520
+    }
+  },
+  "extremes": {
+    "m": [
+      0.0,
+      99.5
+    ],
+    "pt": [
+      0.0,
+      19.75
+    ],
+    "vs": [
+      0.0,
+      119.25
+    ]
+  },
+  "scan_selected": 1170,
+  "entrylist": {
+    "drawn": 1170,
+    "m": [
+      10.5,
+      57.5
+    ],
+    "pt": [
+      2.25,
+      16.75
+    ]
+  },
+  "cut_names": [
+    "cutg1",
+    "cutg2",
+    "exprcut",
+    "arraycut",
+    "halfcut",
+    "expralias"
+  ],
+  "arrays": {
+    "cut": "vsband",
+    "draw": 2960,
+    "rows": 2960,
+    "entries": 1280,
+    "copied": 1280,
+    "note": "ROOT 6.40.04's own answers for Draw('vs:m', 'vsband', 'goff'): a cut whose VarX is a whole fixed-size array keeps the elements inside the polygon, so the draw has one row per kept element (2960) while only 1280 entries hold one"
+  }
+}

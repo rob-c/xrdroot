@@ -32,6 +32,21 @@ def test_a_point_is_inside_by_the_crossings_of_a_ray_from_it() -> None:
     # (a point on the left edge is out and one on the right in, as ROOT's crossing test has it)
 
 
+def test_a_point_level_with_a_corner_is_where_root_s_crossing_test_puts_it() -> None:
+    """ROOT reads a side as running from an end below the point to one level with it or above,
+    so a point on a square's left or bottom is out and one on its top or right is in."""
+    cut = square()
+    levels = [(0.5, 0.5, 1), (0.5, 0.0, 0), (0.5, 1.0, 1), (0.0, 0.5, 0), (1.0, 0.5, 1),
+              (0.0, 0.0, 0), (1.0, 0.0, 0), (0.0, 1.0, 0), (1.0, 1.0, 1)]  # fmt: skip
+    expect(*[(cut.IsInside(x, y), inside) for x, y, inside in levels])
+
+
+def test_a_cut_s_variables_are_empty_until_they_are_set() -> None:
+    """ROOT's ``TString`` members start empty, which is what a cut with neither is refused by."""
+    cut = square()
+    expect((cut.GetVarX(), ""), (cut.GetVarY(), ""))
+
+
 def test_a_cut_s_area_and_centre_are_its_polygon_s() -> None:
     cut = square()
     cx, cy = np.zeros(1), np.zeros(1)
