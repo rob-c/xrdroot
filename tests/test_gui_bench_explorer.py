@@ -9,13 +9,15 @@ one-line answer, because that line is the whole of what a newcomer is told befor
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
-from xrdroot import create
+from xrdroot import create, file
 from xrdroot.errors import ROOTError, UnsupportedFeatureError
 from xrdroot.graph import Graph
+from xrdroot.gui.bench import explorer
 from xrdroot.gui.bench.explorer import Explorer
 from xrdroot.hist import Histogram
 
@@ -215,3 +217,140 @@ def test_a_second_file_of_the_same_name_keeps_its_own_key(tmp_path: Path) -> Non
     assert other.key == str(second)
     assert [one.key for one in explorer.roots()] == ["sample.root", str(second)]
     assert explorer.children(other.key)[0].key.startswith(str(second))
+
+
+# -- the folders ------------------------------------------------------------------------------
+
+
+def _folded(folder: Path) -> Path:
+    """A file kept as a real analysis file is: a tree two folders in, and a histogram beside it.
+
+    An LHCb ntuple holds ``Btree/DecayTree`` with nothing but the folders above it at the top
+    level, which is the shape that made a window listing one level of a file show two dead
+    folders and no data.
+    """
+    path = folder / "folded.root"
+    with create(str(path)) as held:
+        held["Btree/DecayTree"] = {"m": np.arange(40.0)}
+        held["Btree/Lumi"] = {"l": np.arange(4.0)}
+        held["a/b/h"] = Histogram.new("h", np.linspace(0.0, 10.0, 6), np.arange(5.0))
+    return path
+
+
+def test_a_folder_holds_folders_and_a_folder_s_keys_are_its_own(files: Explorer) -> None:
+    inside = files.item("sample.root:dir")
+    assert inside.kind == "directory" and inside.expandable
+    assert [one.name for one in files.children(inside.key)] == ["h_m", "g"]
+
+
+def test_the_trees_of_a_file_are_found_however_deep_they_sit(tmp_path: Path) -> None:
+    explorer = Explorer()
+    explorer.open(_folded(tmp_path))
+    search = explorer.trees("folded.root")
+    assert search.keys() == ["folded.root:Btree/DecayTree", "folded.root:Btree/Lumi"]
+    assert search.paths() == ["Btree/DecayTree", "Btree/Lumi"]  # largest first
+    assert search.looked == 6 and not search.stopped
+
+
+def test_a_file_of_one_tree_two_folders_in_finds_it_and_nothing_else() -> None:
+    explorer = Explorer()
+    explorer.open(SPLIT)
+    search = explorer.trees("small-evnt-tree-fullsplit.root")
+    assert search.paths() == ["tree"]  # the one tree is at the top of that file
+    assert not search.stopped
+
+
+def test_looking_for_trees_reads_directory_keys_and_never_a_basket(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole point of the search is that a two-gigabyte file answers it: what it reads is
+    each folder's own key list and each tree's one record, and never a basket of entries, so
+    the cost is a few kilobytes whatever the tree holds."""
+    path = tmp_path / "big.root"
+    with create(str(path)) as held:
+        held["a/b/t"] = {"x": np.arange(200_000.0), "y": np.arange(200_000.0)}
+    sizes: list[int] = []
+    original = file.Source.read
+
+    def counted(source: Any, offset: int, size: int) -> bytes:
+        sizes.append(size)
+        return original(source, offset, size)
+
+    monkeypatch.setattr(file.Source, "read", counted)
+    explorer = Explorer()
+    explorer.open(path)
+    before = sum(sizes)
+    search = explorer.trees("big.root")
+    assert search.keys() == ["big.root:a/b/t"]
+    assert sum(sizes) - before < 20_000  # the file is a megabyte, and one basket is most of it
+
+
+def test_the_search_stops_at_depth_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+                                              ) -> None:  # fmt: skip
+    path = tmp_path / "deep.root"
+    with create(str(path)) as held:
+        held["/".join(["d"] * 4) + "/t"] = {"x": np.arange(3.0)}
+    monkeypatch.setattr(explorer, "MAX_DEPTH", 3)
+    files = Explorer()
+    files.open(path)
+    search = files.trees("deep.root")
+    assert search.trees == () and search.stopped
+    assert search.looked == 3  # three folders, and the fourth was not looked in
+
+
+def test_the_search_stops_at_its_key_budget_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "wide.root"
+    with create(str(path)) as held:
+        for at in range(6):
+            held[f"w/t{at}"] = {"x": np.arange(float(at))}
+    monkeypatch.setattr(explorer, "MAX_KEYS", 3)
+    files = Explorer()
+    files.open(path)
+    search = files.trees("wide.root")
+    assert search.looked == 3 and search.stopped
+    assert len(search.trees) < 6
+
+
+def test_the_limits_are_the_ones_the_note_names() -> None:
+    assert explorer.MAX_DEPTH == 8 and explorer.MAX_KEYS == 5_000
+    assert explorer.LISTED == 200
+
+
+def test_a_folder_of_more_than_two_hundred_keys_lists_two_hundred_and_a_last_row(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "many.root"
+    with create(str(path)) as held:
+        for at in range(250):
+            held[f"many/h{at}"] = Histogram.new(f"h{at}", np.linspace(0.0, 4.0, 3),
+                                                np.arange(2.0))  # fmt: skip
+    files = Explorer()
+    files.open(path)
+    listed = files.children("many.root:many")
+    assert len(listed) == explorer.LISTED + 1
+    assert [one.name for one in listed[:2]] == ["h0", "h1"]
+    last = listed[-1]
+    assert last.kind == "more"
+    assert last.name == "\u2026 50 more - type in the filter to find one"
+    assert not last.expandable and not last.plottable
+    assert files.children("many.root:many")[0].name == "h0"  # a lid on the listing, not a cut
+
+
+def test_the_filter_finds_a_key_the_listing_left_out(tmp_path: Path) -> None:
+    path = tmp_path / "many.root"
+    with create(str(path)) as held:
+        for at in range(250):
+            held[f"many/h{at}"] = Histogram.new(f"h{at}", np.linspace(0.0, 4.0, 3),
+                                                np.arange(2.0))  # fmt: skip
+    files = Explorer()
+    files.open(path)
+    assert [one.key for one in files.find("h249")] == ["many.root:many/h249"]
+
+
+def test_find_reaches_into_every_folder_of_every_file(tmp_path: Path) -> None:
+    files = Explorer()
+    files.open(_folded(tmp_path))
+    assert [one.key for one in files.find("lumi")] == ["folded.root:Btree/Lumi"]
+    assert [one.key for one in files.find("h")] == ["folded.root:a/b/h"]

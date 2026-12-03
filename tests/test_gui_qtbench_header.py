@@ -67,16 +67,17 @@ def test_the_crumb_says_the_file_and_the_tree(header: Any) -> None:
 
 
 def test_the_crumb_says_so_when_no_tree_is_current(demo: Path) -> None:
-    two = demo.parent / "two.root"
-    with create(str(two)) as held:
-        held["first"] = {"m": np.linspace(0.0, 10.0, 20)}
-        held["second"] = {"m": np.linspace(0.0, 5.0, 10)}
+    """A file of two trees used to leave none current and the crumb empty; it now opens on the
+    larger of them, so the file that has no tree to name is one holding only a histogram."""
+    bare = demo.parent / "crumb-bare.root"
+    with create(str(bare)) as held:
+        held["h"] = np.histogram(np.linspace(0.0, 10.0, 20), bins=5)
     held_bench = Workbench()
-    held_bench.open(two)
+    held_bench.open(bare)
     made = Header(held_bench)
     made.refresh()
     assert made.tree_name.text() == NO_TREE and made.file_name.text() == ""
-    held_bench.close_file()
+    held_bench.close_file("crumb-bare.root")
     made.close()
 
 

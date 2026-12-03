@@ -66,11 +66,37 @@ PROFILE_A = np.array([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3], dtype=float)
 PROFILE_B = np.array([1, 2, 3, 4, 10, 20, 20, 30, 5, 6, 7, 8, 100, 100, 100], dtype=float)
 
 
+#: How many entries the tree in a folder holds: enough for a cut to keep a countable share.
+NESTED = 10
+
+#: Where the project installs ROOT 6.40.04 for comparison (see AGENTS.md, "Setup").
+ORACLE = Path.home() / ".local" / "root-oracle"
+needs_root = pytest.mark.skipif(
+    not (ORACLE / "bin" / "root").exists(),
+    reason=f"no ROOT oracle at {ORACLE}: a macro of a folder's tree is checked by ROOT's own run",
+)
+
+
 def _demo(folder: Path) -> Path:
     """The demo file, written where the welcome page would write it."""
     from xrdroot.gui.bench._demo import write_demo
 
     return Path(write_demo(folder))
+
+
+def _nested(folder: Path) -> Path:
+    """A small file whose only tree is two folders in, as a real analysis file keeps its trees.
+
+    ``Btree/DecayTree`` is where an LHCb ntuple puts the tree everyone wants, with nothing but
+    the folders above it at the top level. Ten entries of ``x`` from nought to nine and ``y``
+    twice that, so every number a replay prints is countable by hand.
+    """
+    path = folder / "nested.root"
+    with create(str(path)) as held:
+        held["a/b/deep"] = {"x": np.arange(NESTED, dtype=float),
+                            "y": 2.0 * np.arange(NESTED, dtype=float)}  # fmt: skip
+        held["a/h_a"] = Histogram.new("h_a", np.linspace(0.0, 10.0, 6), np.arange(5.0))
+    return path
 
 
 @pytest.fixture(scope="module")
@@ -109,10 +135,12 @@ def drawn(bench: Workbench) -> Workbench:
 
 
 def _counted(folder: Path) -> Path:
+
     """Ten entries of ``x`` from nought to nine, and a histogram, a graph and a word beside them.
 
     The flag is on the even entries, so a flow of ``even`` then ``small`` keeps five and then
-    two of them: every number a cut row shows can be worked out on paper.
+    two of them: every number a cut row shows can be worked out on paper. Two trees in a folder
+    and one at the top level make it the file of several trees the open rule is checked on.
     """
     path = folder / "counted.root"
     with create(str(path)) as held:
@@ -331,12 +359,71 @@ def test_cutting_to_a_range_needs_a_column_before_it_needs_a_range(bench: Workbe
     assert bench.cut_to_selection("named") is None
 
 
-def test_a_file_with_two_trees_chooses_neither_until_one_is_clicked(counted: Path) -> None:
+def test_a_file_of_several_trees_shows_the_largest_and_names_the_others(
+    counted: Path,
+) -> None:
+    """The guarantee that used to hold here - several trees leave none current, so an empty pad
+    and a question - is gone on purpose: the window now shows the largest and says so, naming
+    what it did not show. ``test_a_file_whose_only_tree_is_in_a_folder_opens_on_it`` holds the
+    other end of the same rule, and ``test_a_tree_named_on_the_command_line_still_wins`` holds
+    that a reader who names one is not overruled."""
     workbench = Workbench()
     assert workbench.open(counted) is not None
-    assert workbench.current is None
+    assert workbench.current == "counted.root:t"  # ten entries, where two/a holds four
+    assert workbench.messages[-1] == (
+        "This file holds 4 trees; showing t, the largest. The others are two/b, two/a and words."
+    )
     workbench.activate("counted.root:two/a")
     assert workbench.current == "counted.root:two/a"
+
+
+def test_a_file_whose_only_tree_is_in_a_folder_opens_on_it(tmp_path: Path) -> None:
+    workbench = Workbench()
+    assert workbench.open(_nested(tmp_path)) is not None
+    assert workbench.current == "nested.root:a/b/deep"
+    assert workbench.messages == []  # one tree is the ordinary case, and it says nothing
+    assert workbench.viewer.entries == NESTED
+
+
+def test_a_tree_named_on_the_command_line_still_wins(counted: Path) -> None:
+    workbench = Workbench()
+    workbench.open(counted)
+    workbench.activate("counted.root:two/a")
+    assert workbench.current == "counted.root:two/a"
+
+
+def test_a_file_of_many_trees_names_five_of_them_and_counts_the_rest(tmp_path: Path) -> None:
+    path = tmp_path / "many.root"
+    with create(str(path)) as held:
+        for at in range(8):
+            held[f"many/t{at}"] = {"x": np.arange(float(at + 1))}
+    workbench = Workbench()
+    workbench.open(path)
+    assert workbench.current == "many.root:many/t7"  # eight entries, the most there is
+    assert workbench.messages[-1] == (
+        "This file holds 8 trees; showing many/t7, the largest. The others are many/t6, "
+        "many/t5, many/t4, many/t3 and many/t2 and 2 more."
+    )
+
+
+def test_a_search_that_stopped_looking_says_so(tmp_path: Path) -> None:
+    path = tmp_path / "deep.root"
+    with create(str(path)) as held:
+        held["/".join(["d"] * 9) + "/t"] = {"x": np.arange(4.0)}
+    workbench = Workbench()
+    workbench.open(path)
+    assert workbench.current is None  # nine folders in is further than the search looks
+    assert "stopped" in workbench.messages[-1]
+    assert "--tree" in workbench.messages[-1]
+
+
+def test_a_file_that_holds_no_tree_at_all_says_nothing_and_shows_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "objects.root"
+    with create(str(path)) as held:
+        held["h"] = Histogram.new("h", np.linspace(0.0, 10.0, 11), np.arange(10.0))
+    workbench = Workbench()
+    workbench.open(path)
+    assert workbench.current is None and workbench.messages == []
 
 
 def test_a_file_that_cannot_be_read_is_a_sentence_in_messages(tmp_path: Path) -> None:
@@ -420,8 +507,10 @@ def test_a_click_on_a_class_the_window_cannot_draw_says_so(
     bench.open(counted)
     bench.activate("counted.root:note")
     assert "nothing else a file holds" in bench.messages[-1]
+    before = bench.current  # the tree the file opened on, which a folder must not move
+    assert before == "counted.root:t"
     bench.activate("counted.root:two")
-    assert bench.current == "demo.root:events"  # a folder is nothing to show
+    assert bench.current == before  # a folder is nothing to show
 
 
 def test_a_click_on_a_split_object_says_it_holds_branches() -> None:
@@ -874,6 +963,50 @@ def test_a_session_round_trip_reopens_the_file_the_cuts_and_the_steps(
     assert reopened.steps() == drawn.steps()
     assert reopened.macro("cuts") == drawn.macro("cuts")
     assert "wrote the session to" in drawn.messages[-1]
+
+
+def test_a_session_of_a_tree_in_a_folder_reopens_on_it(tmp_path: Path) -> None:
+    """A session names its tree by its path, so a tree two folders deep is reopened where it
+    was and not at the top level, which holds no key of that name."""
+    bench = Workbench()
+    bench.open(_nested(tmp_path))
+    bench.show("x", record=True)
+    saved = bench.save_session(tmp_path / "deep.json")
+    assert json.loads(Path(str(saved)).read_text(encoding="utf-8"))["tree"] == "a/b/deep"
+    reopened = Workbench()
+    reopened.open_session(saved)
+    assert reopened.current == "nested.root:a/b/deep"
+    assert reopened.viewer.entries == NESTED
+    assert reopened.steps() == bench.steps()
+    assert reopened.macro() == bench.macro()
+
+
+@needs_root
+def test_the_macro_for_a_tree_in_a_folder_runs_in_root_with_the_same_numbers(
+    tmp_path: Path,
+) -> None:
+    """The macro opens the tree by ``Btree/DecayTree`` and not by ``DecayTree``: ROOT finds a
+    tree in a folder by that path and by nothing else, so a macro written with the name alone
+    printed no tree at all - and ROOT 6.40.04 is the one that says so here."""
+    bench = Workbench()
+    bench.open(_nested(tmp_path))
+    drawn = bench.show("x", bins=5, low=0.0, high=10.0, record=True)
+    counts = np.asarray(drawn.bars[0].values, dtype=float)
+    assert counts.tolist() == [2, 2, 2, 2, 2]  # nought to nine, five bins of two
+    assert bench.try_cut("x > 4").ok
+    bench.keep("above four")
+    macro = bench.export_macro(tmp_path / "analysis.C")
+    assert macro is not None
+    assert 'const char *tree = "a/b/deep",' in Path(str(macro)).read_text(encoding="utf-8")
+    done = subprocess.run([str(ORACLE / "bin" / "root"), "-l", "-b", "-q", str(macro)],
+                          capture_output=True, text=True, timeout=120, cwd=tmp_path,
+                          check=False)  # fmt: skip
+    assert done.returncode == 0, done.stderr and done.stdout
+    assert "cut above four" in done.stdout and "passed 5 failed 5" in done.stdout
+    assert bench.check().passed == 5
+    written = open_root(str(tmp_path / "analysis_out.root"))["h0_x"]
+    assert written.entries == NESTED
+    assert np.array_equal(np.asarray(written.counts(), dtype=float), counts)
 
 
 def test_a_session_that_cannot_be_reopened_is_a_sentence(

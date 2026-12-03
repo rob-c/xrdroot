@@ -18,8 +18,9 @@ from ...objects import TREE_CLASSES
 from ...tree import Group
 from ._format import sized
 
-#: What an item is, which decides its icon and what a click on it does.
-Kind = Literal["file", "directory", "tree", "branch", "histogram", "graph", "object"]
+#: What an item is, which decides its icon and what a click on it does. ``more`` is not
+#: something a file holds: it is the last row of a folder too full to list, saying so.
+Kind = Literal["file", "directory", "tree", "branch", "histogram", "graph", "object", "more"]
 
 #: ROOT's names for a folder inside a file: a key whose own keys are what a click expands.
 _FOLDERS = frozenset({"TDirectory", "TDirectoryFile"})
@@ -30,6 +31,18 @@ _HISTOGRAMS = ("TH", "TProfile")
 #: What a listing says a branch is, when its own class name is all it can know: a branch of a
 #: split object is a branch, and its members are the branches under it.
 _BRANCH = "TBranch"
+
+#: How many keys a folder lists before it stops and says how many it left: a directory of
+#: thousands is a wall of rows nobody reads, and the filter finds one by name anyway.
+LISTED = 200
+
+#: The last row of a folder that holds more than :data:`LISTED` keys, saying what is left.
+#: ``N`` is how many keys the folder holds that the row is not standing for.
+MORE = "… {count} more - type in the filter to find one"
+
+#: How far into a file a search for trees looks, and how many keys it visits: a file kept as a
+#: tree of a thousand folders is not worth walking to the end of before the first row is drawn.
+MAX_DEPTH, MAX_KEYS = 8, 5000
 
 
 @dataclass(frozen=True)
@@ -49,6 +62,31 @@ class Item:
     detail: str
     expandable: bool
     plottable: bool
+
+
+@dataclass(frozen=True)
+class Search:
+    """What looking through one file for trees found, and whether it stopped before the end.
+
+    ``trees`` is largest first, because the tree a window shows of a file holding several is
+    the one with the most entries in it, and the reader is told what the others were. ``looked``
+    is how many keys the search visited and ``stopped`` says it reached :data:`MAX_KEYS` of them
+    or :data:`MAX_DEPTH` folders before the file ran out: a search that says nothing looks
+    complete and is not, so the face has a sentence to show when this is true.
+    """
+
+    trees: tuple[Item, ...] = ()
+    looked: int = 0
+    stopped: bool = False
+
+    def keys(self) -> list[str]:
+        """The trees found, largest first, by key: what a window has to choose between."""
+        return [one.key for one in self.trees]
+
+    def paths(self) -> list[str]:
+        """The trees found, largest first, by their path inside the file, which is how a ROOT
+        macro and a reopened file name one: ``Btree/DecayTree``, and not ``DecayTree``."""
+        return [one.key.partition(":")[2] for one in self.trees]
 
 
 @dataclass(frozen=True)
@@ -170,11 +208,30 @@ class Explorer:
         return []
 
     def _keys(self, found: _Found) -> list[Item]:
-        """The keys of a file or a folder, each an item a level down."""
+        """The keys of a file or a folder, each an item a level down: the first
+        :data:`LISTED` of them, and then a row saying how many were left."""
+        listed = self._all(found)
+        if len(listed) <= LISTED:
+            return listed
+        return [*listed[:LISTED], self._more(found, len(listed) - LISTED)]
+
+    def _all(self, found: _Found) -> list[Item]:
+        """Every key of a file or a folder, without the cap a listing puts on them: what a
+        search reads, which has to see the key the listing left out."""
         inside = found.key.partition(":")[2]
         prefix = "" if found.kind == "file" else inside + "/"
         return [self.item(f"{found.key.partition(':')[0]}:{prefix}{name}")
                 for name in found.holder.keys()]
+
+    def _more(self, found: _Found, left: int) -> Item:
+        """The row that stands for the keys a folder was too full to list.
+
+        It is an item so that the column draws it like every other row and a click on it is a
+        click on a row; it is not something the file holds, so it names nothing and a click on
+        it does nothing.
+        """
+        return Item(kind="more", name=MORE.format(count=left), key=f"{found.key}…",
+                    detail="", expandable=False, plottable=False)  # fmt: skip
 
     def _branches(self, found: _Found) -> list[Item]:
         """A tree's branches, a split object among them as the branch it is."""
@@ -202,10 +259,70 @@ class Explorer:
 
     def _walk(self, item: Item) -> list[Item]:
         """``item`` and everything under it, a level at a time: a filter has to see a branch
-        of a tree the panel has never been expanded to."""
+        of a tree the panel has never been expanded to, and a key of a folder it never listed.
+
+        The walk goes through :meth:`_all` rather than :meth:`children`, because the filter is
+        what the row of a folder too full to list sends the reader to: a search that stopped at
+        the cap would find nothing in the part of the folder the row is standing for.
+        """
         if not item.expandable:
             return [item]
-        return [item, *[one for child in self.children(item.key) for one in self._walk(child)]]
+        found = self._lookup(item.key)
+        below = (self._all(found) if found.kind in ("file", "directory")
+                 else self.children(item.key))
+        return [item, *[one for child in below for one in self._walk(child)]]
+
+    def trees(self, key: str) -> Search:
+        """Every tree in the file ``key`` belongs to, largest first, and whether looking
+        stopped before the file ran out.
+
+        Only directory keys are read on the way down - a key says whether it is a tree or a
+        folder before anything is opened - and a tree that is found is read for its own entry
+        count, which is a record at one key and never a basket of entries. That is what makes
+        it affordable to ask a two-gigabyte file how many trees it holds before the first row
+        is drawn: two directories and two records, and the branches stay unread until one of
+        the trees is shown.
+        """
+        file_key = str(key).partition(":")[0]
+        found = self._lookup(file_key)
+        found_keys: dict[str, int] = {}
+        looked, stopped = self._walked(file_key, found.holder, found_keys)
+        ordered = sorted(found_keys, key=lambda one: (-found_keys[one], one))
+        return Search(tuple(self.item(one) for one in ordered), looked, stopped)
+
+    def _walked(self, file_key: str, top: Any,
+                found_keys: dict[str, int]) -> tuple[int, bool]:  # fmt: skip
+        """Fill ``found_keys`` with each tree's key and entry count, a folder at a time, and
+        return how many keys were visited and whether the search stopped at a limit.
+
+        Breadth first, so that the trees nearest the top are the ones found when the budget
+        runs out: a file whose first folders hold its trees is answered when the search stops.
+        """
+        looked, stopped = 0, False
+        queue: list[tuple[str, Any, int]] = [("", top, 0)]
+        while queue and not stopped:
+            prefix, directory, depth = queue.pop(0)
+            for name, classname in directory.classnames().items():
+                if looked >= MAX_KEYS:
+                    stopped = True
+                    break
+                looked += 1
+                inside = f"{file_key}:{prefix}{name}"
+                if classname in TREE_CLASSES:
+                    found_keys[inside] = int(self._held(inside, directory, name).num_entries)
+                elif classname in _FOLDERS:
+                    stopped = self._deeper(queue, inside, directory, name, depth)
+        return looked, stopped
+
+    def _deeper(self, queue: list[tuple[str, Any, int]], key: str, directory: Any, name: str,
+                depth: int) -> bool:  # fmt: skip
+        """Put the folder ``name`` in the queue to be looked in, and say whether that is the
+        depth the search was told to stop at."""
+        if depth + 1 >= MAX_DEPTH:
+            return True
+        inside = key.partition(":")[2]
+        queue.append((f"{inside}/", self._held(key, directory, name), depth + 1))
+        return False
 
     # -- the things an item names ----------------------------------------------------------
 

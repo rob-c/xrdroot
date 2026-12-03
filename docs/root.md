@@ -2537,6 +2537,18 @@ xrdroot view --session study.json     # a session saved from an earlier one, reo
   Shift-click fills the next empty well, so two clicks make a picture of one against the other and
   three make a cloud in space. A branch dragged out of the column and let go on a well fills that
   well. The filter narrows the column as it is typed.
+- **A file's folders open.** Real analysis files keep their trees in folders — an LHCb ntuple is
+  `GetIntegratedLuminosity/LumiTuple` and `Btree/DecayTree` and nothing else — so a folder is a
+  row with a `▸` that a click, Right or Enter turns to `▾` and lists what the folder holds one
+  indent deeper, to any depth; a second click, or Left, shuts it. What is inside behaves exactly
+  as what is at the top: a tree becomes current and lists its branches under itself, a histogram
+  or a graph is drawn. A file opens on its only tree wherever that sits, or on the largest of
+  several with a sentence naming the others, and the folders above the tree the window is showing
+  are always open so that the way to it is visible; `--tree Btree/DecayTree` and a saved session
+  name a tree by that same path. Finding the trees reads each folder's key list and each tree's
+  one record and no basket of entries, and stops after eight folders or five thousand keys,
+  saying so; a folder of more than 200 keys lists the first 200 and a last row saying how many
+  more there are, which the filter then finds by name, each match shown with its path.
 - **Say what to draw.** The Draw box in the header is `TTree::Draw`'s own argument —
   `mass`, `time:mass`, `sqrt(a*a+b²)` — completed from the tree's branches and `TMath::`, and
   Return draws it. It and the X, Y and Z wells are two views of one expression, `z:y:x`, so a

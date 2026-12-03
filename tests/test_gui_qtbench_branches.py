@@ -15,18 +15,24 @@ from typing import Any
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 
 import qtbenchsupport as support
 from xrdroot import create
+from xrdroot.errors import ROOTError
+from xrdroot.graph import Graph
 from xrdroot.gui.bench.workbench import Workbench
 from xrdroot.gui.browser import qt
 from xrdroot.gui.qtbench.branches import (
     BRANCH_MIME,
     BRANCHES_WIDTH,
+    DEPTH_ROLE,
     FILTER_PLACEHOLDER,
     ITEM_ROLE,
     ROW_HEIGHT,
+    SECTION_HEIGHT,
     SECTION_ROLE,
+    SHOWN_ROLE,
     Branches,
     paint_spark,
 )
@@ -112,6 +118,9 @@ def test_the_rows_are_the_file_its_tree_and_its_branches(column: Any) -> None:
     held = _rows(column)
     assert [one.name for one in held] == ["demo.root", "events", "m", "pt", "eta", "nj"]
     assert [one.kind for one in held] == ["file", "tree", "branch", "branch", "branch", "branch"]
+    # a file of one tree at its top level is drawn exactly as it was before a file could be
+    # opened at all: nothing in it is in a folder, so nothing in it is indented
+    assert _depths(column) == [0, 0, 0, 0, 0, 0]
 
 
 def test_a_branch_row_says_its_name_and_its_type(column: Any) -> None:
@@ -129,13 +138,14 @@ def test_a_heading_says_what_the_file_and_the_tree_hold(column: Any) -> None:
     assert column.count.text() == "4 in events"
 
 
-def test_the_count_is_empty_when_no_tree_is_current(demo: Path) -> None:
-    two = demo.parent / "two.root"
-    with create(str(two)) as held:
-        held["first"] = {"m": np.linspace(0.0, 10.0, 20)}
-        held["second"] = {"m": np.linspace(0.0, 5.0, 10)}
+def test_the_count_is_empty_when_no_tree_is_current(tmp_path: Path) -> None:
+    """A file of two trees now opens on the larger of them, so the count is empty only for a
+    file that holds no tree at all - which is what this one is."""
+    bare = tmp_path / "bare.root"
+    with create(str(bare)) as held:
+        held["h"] = np.histogram(np.linspace(0.0, 10.0, 20), bins=5)
     bench = Workbench()
-    bench.open(two)
+    bench.open(bare)
     made = Branches(bench)
     made.refresh()
     assert made.count.text() == ""
@@ -274,6 +284,303 @@ def test_a_click_on_an_object_opens_it(column: Any, tmp_path: Path) -> None:
     assert column.workbench.plot_data.bars  # the stored histogram is on the pad
 
 
+# -- the folders ------------------------------------------------------------------------------
+
+
+#: How many entries the tree in a folder holds, so that it is the largest tree of its file and
+#: the file opens on it.
+IN_A_FOLDER = 20
+
+
+def _folders(folder: Path) -> Path:
+    """A file kept as a real analysis file is: the tree in a folder, and a folder of folders
+    beside it holding a histogram and a graph - an LHCb ntuple's shape, at a size a test reads.
+    """
+    path = folder / "folders.root"
+    with create(str(path)) as held:
+        held["Btree/DecayTree"] = {"m": np.arange(IN_A_FOLDER, dtype=float),
+                                   "pt": 2.0 * np.arange(IN_A_FOLDER, dtype=float)}  # fmt: skip
+        held["other/h"] = np.histogram(np.arange(10.0), bins=5)
+        held["other/deeper/g"] = Graph.new("g", np.arange(4.0), np.arange(4.0) ** 2)
+    return path
+
+
+def _folded(folder: Path) -> tuple[Workbench, Any]:
+    """A workbench over that file and the column over it, as the window makes both."""
+    bench = Workbench()
+    bench.open(_folders(folder))
+    made = Branches(bench)
+    made.resize(BRANCHES_WIDTH, 600)
+    made.show()
+    made.refresh()
+    support.pump()
+    return bench, made
+
+
+def _labels(column: Any) -> list[str]:
+    """What each row reads: a folder's mark and its name, or the path a search found it at."""
+    return [column.list.item(at).data(SHOWN_ROLE) for at in range(column.list.count())]
+
+
+def _depths(column: Any) -> list[int]:
+    """How deep in its file each row is drawn, which is how far in the reader has opened."""
+    return [column.list.item(at).data(DEPTH_ROLE) for at in range(column.list.count())]
+
+
+def test_the_keyboard_opens_a_tree_row_and_a_file_row_is_nothing_to_open(tmp_path: Path) -> None:
+    """The keys a folder is walked with do what they say on every kind of row: a file opens
+    nothing, an open folder stays open, a tree row becomes current, and a letter is the list's
+    own - all of it without a mouse."""
+    bench, column = _folded(tmp_path)
+    try:
+        column.list.setCurrentRow(_row_index(column, "folders.root"))
+        _pressed(column, Qt.Key.Key_Right)  # a file is not something that opens
+        assert not column.is_open("folders.root:other")
+        column.list.setCurrentRow(_row_index(column, "Btree"))
+        _pressed(column, Qt.Key.Key_Right)  # already open, and opening it again is nothing
+        assert column.is_open("folders.root:Btree")
+        column.list.setCurrentRow(_row_index(column, "DecayTree"))
+        _pressed(column, Qt.Key.Key_Enter)  # the tree, as a click on it
+        assert bench.current == "folders.root:Btree/DecayTree"
+        column.list.setCurrentRow(-1)  # no row under the keyboard
+        _pressed(column, Qt.Key.Key_Left)
+        assert column.is_open("folders.root:Btree")
+        _pressed(column, Qt.Key.Key_A)  # a letter goes on to the list, which types it
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_filter_whose_search_cannot_be_made_shows_nothing(
+    column: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(wanted: str) -> Any:
+        raise ROOTError("this file cannot be walked")
+
+    monkeypatch.setattr(column.workbench.explorer, "find", refused)
+    column.filter.setText("m")
+    support.pump()
+    assert column.list.count() == 0
+
+
+def test_a_real_click_on_a_folder_row_opens_it_and_a_second_one_shuts_it(tmp_path: Path) -> None:
+    """The whole way through Qt: an `itemClicked` from the list, not a call to the handler."""
+    bench, column = _folded(tmp_path)
+    try:
+        for wanted in (True, False):
+            at = _row_index(column, "other")
+            column.list.scrollToItem(column.list.item(at))
+            support.pump()
+            row = column.list.visualRect(column.list.indexFromItem(column.list.item(at)))
+            support.click(column.list.viewport(), row.center())
+            assert column.is_open("folders.root:other") is wanted
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_folder_row_says_whether_it_is_open_and_what_it_holds(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        assert _labels(column) == ["folders.root", "\u25be Btree", "DecayTree", "m", "pt",
+                                   "\u25b8 other"]  # fmt: skip
+        # the tree is in a folder, so it and its branches are one indent in; the folder beside
+        # it is at the file's own margin, and what it holds is not shown at all
+        assert _depths(column) == [0, 0, 1, 1, 1, 0]
+        other = _item(column, "other")
+        assert other.detail == "folder · 2 keys"
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_click_on_a_folder_opens_it_and_lists_what_it_holds_one_indent_deeper(
+    tmp_path: Path,
+) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column._picked(_item(column, "other"))
+        support.pump()
+        assert "\u25be other" in _labels(column)
+        assert _labels(column)[-2:] == ["h", "\u25b8 deeper"]  # the deeper one is still shut
+        assert _depths(column)[-2:] == [1, 1]
+        assert column.workbench.current == "folders.root:Btree/DecayTree"  # nothing moved
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_second_click_on_a_folder_shuts_it(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column._picked(_item(column, "other"))
+        column._picked(_item(column, "other"))
+        support.pump()
+        assert _labels(column) == ["folders.root", "\u25be Btree", "DecayTree", "m", "pt",
+                                   "\u25b8 other"]  # fmt: skip
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_folder_opens_to_any_depth(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column._picked(_item(column, "other"))
+        support.pump()
+        column._picked(_item(column, "deeper"))
+        support.pump()
+        assert _labels(column)[-2:] == ["\u25be deeper", "g"]
+        assert _depths(column)[-2:] == [1, 2]
+        assert column.is_open("folders.root:other/deeper")
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_the_keyboard_walks_the_folders_too(tmp_path: Path) -> None:
+    """Right opens the row under the keyboard, Enter does what a click does, and Left shuts
+    what the row is in: a reader who never touches the mouse still reaches a tree in a folder.
+    """
+    bench, column = _folded(tmp_path)
+    try:
+        column.list.setCurrentRow(_row_index(column, "other"))
+        _pressed(column, Qt.Key.Key_Right)
+        assert column.is_open("folders.root:other") and "deeper" in [
+            one.name for one in _rows(column)]  # fmt: skip
+        column.list.setCurrentRow(_row_index(column, "deeper"))
+        _pressed(column, Qt.Key.Key_Return)
+        assert column.is_open("folders.root:other/deeper")
+        _pressed(column, Qt.Key.Key_Left)  # the graph is in the deepest folder
+        assert not column.is_open("folders.root:other/deeper")
+        column.list.setCurrentRow(_row_index(column, "other"))
+        _pressed(column, Qt.Key.Key_Left)
+        assert not column.is_open("folders.root:other")
+        assert _pressed(column, Qt.Key.Key_Left) is None  # a top-level file has nothing above it
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def _row_index(column: Any, name: str) -> int:
+    """Which row stands for the item called ``name``, as the list holds it."""
+    return next(at for at in range(column.list.count())
+                if column.list.item(at).data(ITEM_ROLE).name == name)  # fmt: skip
+
+
+def _pressed(column: Any, key: Any) -> None:
+    """One key, delivered to the list the way a keyboard delivers it."""
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(column.list, key)
+    support.pump()
+
+
+def test_a_tree_in_a_folder_becomes_current_and_lists_its_branches(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column._picked(_item(column, "DecayTree"))
+        assert bench.current == "folders.root:Btree/DecayTree"
+        assert [one.name for one in _rows(column)][2:5] == ["DecayTree", "m", "pt"]
+        assert column.count.text() == "2 in Btree/DecayTree"
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_histogram_in_a_folder_is_shown(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column._picked(_item(column, "other"))
+        support.pump()
+        column._picked(_item(column, "h"))
+        assert bench.plot_data.bars  # the stored histogram is on the pad
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_the_folder_above_the_current_tree_is_open_whenever_a_tree_is_current(
+    tmp_path: Path,
+) -> None:
+    """On open, after a click elsewhere, after an undo and after a session: the way to the tree
+    the window is showing is always open, so the reader can always see where they are. What the
+    reader opened by hand stays open, because it is their file and not the window's gesture.
+    """
+    bench, column = _folded(tmp_path)
+    try:
+        assert column.is_open("folders.root:Btree")
+        bench.activate("folders.root:other/h")  # a histogram in a shut folder is still shown
+        column.refresh()
+        assert column.is_open("folders.root:Btree")
+        column._picked(_item(column, "Btree"))  # a click cannot hide the tree being shown
+        assert column.is_open("folders.root:Btree")
+        bench.activate("folders.root:other/h")
+        bench.activate("folders.root:Btree/DecayTree")
+        column.refresh()
+        assert column.is_open("folders.root:Btree")  # pointing at the tree opens the way to it
+        saved = bench.save_session(tmp_path / "folded.json")
+        reopened = Workbench()
+        reopened.open_session(saved)
+        fresh = Branches(reopened)
+        fresh.refresh()
+        try:
+            assert fresh.is_open("folders.root:Btree")
+        finally:
+            fresh.close()
+            support.shut(reopened)
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_the_filter_finds_something_in_a_folder_and_says_where_it_is(tmp_path: Path) -> None:
+    bench, column = _folded(tmp_path)
+    try:
+        column.filter.setText("g")
+        support.pump()
+        assert [one.name for one in _rows(column)] == ["g"]
+        assert _labels(column) == ["other/deeper/g"]
+        column._picked(_rows(column)[0])  # a click on a match works as at the top level
+        assert bench.plot_data.curves  # the graph in the second folder is on the pad
+    finally:
+        column.close()
+        support.shut(bench)
+
+
+def test_a_folder_of_more_than_two_hundred_keys_lists_two_hundred_and_says_how_many_more(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "wide.root"
+    with create(str(path)) as held:
+        for at in range(300):
+            held[f"wide/h{at}"] = np.histogram(np.arange(4.0), bins=2)
+    bench = Workbench()
+    bench.open(path)  # no tree in the file, so nothing is current and nothing is open
+    made = Branches(bench)
+    made.show()
+    made.refresh()
+    try:
+        made._picked(_item(made, "wide"))
+        support.pump()
+        assert made.list.count() == 2 + 200 + 1  # the file, the folder, its keys, and the row
+        last = made.list.item(made.list.count() - 1).data(ITEM_ROLE)
+        assert last.kind == "more"
+        assert last.name == "\u2026 100 more - type in the filter to find one"
+        made._picked(last)  # the row says what it is, and there is nothing to open
+        assert bench.messages == []
+        made.list.setCurrentRow(made.list.count() - 1)
+        _pressed(made, Qt.Key.Key_Right)  # nor is it anything for the keyboard
+        assert bench.messages == []
+        made.filter.setText("h299")  # the filter finds the one the listing left out
+        support.pump()
+        assert [one.key for one in _rows(made)] == ["wide.root:wide/h299"]
+    finally:
+        made.close()
+        support.shut(bench)
+
+
+
 # -- the drag a branch makes -----------------------------------------------------------------
 
 
@@ -344,6 +651,27 @@ def test_the_painter_draws_a_heading_and_a_branch(column: Any) -> None:
         delegate.paint(painter, option, column.list.model().index(row, 0))
     painter.end()
     assert image.toImage().pixelColor(20, 6).name() != "#000000"
+
+
+def test_a_chosen_heading_keeps_the_highlight_it_was_filled_with(column: Any) -> None:
+    """A heading filled in the paper's white and lettered in white is a row that is not there:
+    a reader who clicked a folder would see the folder vanish under the selection."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QPainter, QPixmap
+    from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+
+    delegate = column.list.itemDelegate()
+    image = QPixmap(BRANCHES_WIDTH, SECTION_HEIGHT)
+    image.fill()
+    painter = QPainter(image)
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, BRANCHES_WIDTH, SECTION_HEIGHT)
+    option.state = QStyle.StateFlag.State_Enabled | QStyle.StateFlag.State_Selected
+    delegate.paint(painter, option, column.list.model().index(1, 0))  # the tree's heading
+    painter.end()
+    seen = image.toImage().pixelColor(4, 4).name()  # inside the row and left of any letter
+    assert seen == option.palette.highlight().color().name()
+    assert seen != "#ffffff"
 
 
 def test_the_painter_says_nothing_of_a_row_that_is_not_there(column: Any) -> None:

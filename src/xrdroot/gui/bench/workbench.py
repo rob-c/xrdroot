@@ -73,7 +73,7 @@ from ._values import (
     stats_rows,
 )
 from .charts import SAMPLE, bins_of, charts_for, default_chart
-from .explorer import Explorer, Item
+from .explorer import MAX_DEPTH, Explorer, Item, Search
 from .models import BACKGROUNDS, MODELS
 from .plotdata import (
     Band,
@@ -226,6 +226,43 @@ def _reason(why: OSError) -> str:
         if isinstance(why, kind):
             return said
     return f"the system refused it, saying {why.strerror or why}"
+
+
+def _tree_news(search: Search) -> list[str]:
+    """What a newly opened file has to say about the trees it found: which of several it is
+    showing, what the others were, and that a search that stopped stopped.
+
+    A file of one tree says nothing - it is the ordinary case, and the tree is simply there. A
+    file of several is a choice the window made for the reader, so the window says which tree it
+    chose and names the ones it did not, five of them and then a count: a file of forty trees
+    gets a sentence a reader can finish, and the filter finds the rest by name.
+    """
+    said: list[str] = []
+    if len(search.trees) > 1:
+        said.append(
+            f"This file holds {count(len(search.trees))} trees; showing "
+            f"{search.paths()[0]}, the largest. {_named(search.paths()[1:])}"
+        )
+    if search.stopped:
+        said.append(
+            f"the search for trees stopped after {count(search.looked)} keys or "
+            f"{MAX_DEPTH} folders, so a tree further in was not listed and not "
+            "chosen · name the one you want with --tree"
+        )
+    return said
+
+
+#: How many of a file's other trees one sentence names before it counts the rest.
+_NAMED = 5
+
+
+def _named(others: list[str]) -> str:
+    """The trees a file did not show, as the rest of the sentence: five of them and a count."""
+    shown = others[:_NAMED]
+    left = len(others) - len(shown)
+    said = (f"The other is {shown[0]}" if len(shown) == 1
+            else f"The others are {', '.join(shown[:-1])} and {shown[-1]}")
+    return f"{said} and {count(left)} more." if left else f"{said}."
 
 
 def _boxed(bins: Any, low: Any, high: Any) -> tuple[int | None, float | None, float | None]:
@@ -653,14 +690,23 @@ class Workbench:
     # -- files -----------------------------------------------------------------------------
 
     def open(self, path: Any) -> Item | None:
-        """Open a file; when it holds exactly one tree, make that tree current."""
+        """Open a file and show the tree it holds: its only one, however deep in a folder it
+        sits, or the largest of several with a sentence naming the others.
+
+        A file of several trees used to leave none current and an empty pad, which asked a
+        newcomer to choose a name they had not seen yet. The largest is chosen because that is
+        the tree a file is usually about, and the sentence saying so hands the choice back with
+        the others named, so a reader can see that there was a choice to make.
+        """
         try:
             item = self.explorer.open(path)
         except _MISTAKES as why:
             self._say(_sentence(why))
             return None
-        trees = [one for one in self.explorer.children(item.key) if one.kind == "tree"]
-        chosen = self._choose(trees[0].key) if len(trees) == 1 else ()
+        search = self.explorer.trees(item.key)
+        chosen = self._choose(search.keys()[0]) if search.trees else ()
+        for said in _tree_news(search):
+            self._say(said)
         self._notify("files", "status", *chosen)
         return item
 
@@ -776,9 +822,17 @@ class Workbench:
         return None if self._current is None else self._viewer(self._current)
 
     def _viewer(self, key: str) -> Any:
-        """The viewer over one tree, made on first use so that opening a file reads no data."""
+        """The viewer over one tree, made on first use so that opening a file reads no data.
+
+        The session names its tree the way a ROOT macro and a reopened file name it - by its
+        path inside the file, ``Btree/DecayTree`` and not ``DecayTree`` - because that path is
+        what ``TFile::Get`` takes and what the file's own lookup walks, and a tree in a folder
+        is found by nothing else.
+        """
         if key not in self._viewers:
-            self._viewers[key] = TTreeViewer(self.explorer.tree(key))
+            viewer = TTreeViewer(self.explorer.tree(key))
+            viewer.session.tree = key.partition(":")[2]
+            self._viewers[key] = viewer
         return self._viewers[key]
 
     def completions(self, prefix: str) -> list[str]:
