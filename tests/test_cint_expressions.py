@@ -265,6 +265,19 @@ def test_a_pointer_to_an_objects_bytes_is_the_object_stepped_to_its_member() -> 
     assert "byte_offset(v, (off))[0] = 2.0" in text
 
 
+def test_a_string_plus_a_character_is_a_string_joined() -> None:
+    """``string(col) + ' ' + other`` builds a timestamp in gr109_timeSeriesFromCSV_RDF.C: C++'s
+    ``std::string::operator+(char)`` appends one character, where Python adds the character's
+    code point to the string and refuses the sum."""
+    from xrdroot.pycint import translate
+
+    text = translate(
+        "void f(std::string a, std::string b) { auto s = string(a) + ' ' + b; }", "t.C"
+    )
+    assert "chr(ord(' '))" in text
+    assert "+ ord(' ')" not in text
+
+
 def test_a_members_offset_type_is_declared_so_the_sum_is_no_string() -> None:
     """``*(int *)(((char *)obj) + member->GetOffset()) = v`` is how a macro fills a class a member
     at a time, and the offset's type is what keeps that sum an address: with no type the emitter

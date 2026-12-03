@@ -137,6 +137,16 @@ def _characters(ctype: CType) -> bool:
     return ctype.is_string or plain
 
 
+def _a_std_string(ctype: CType | None) -> bool:
+    """A ``std::string``, which is the side C++'s ``operator+(char)`` belongs to."""
+    return ctype is not None and ctype.is_string and ctype.name == "std::string"
+
+
+def _is_a_character(ctype: CType | None) -> bool:
+    """A ``char`` value, which ``std::string +`` appends as one character."""
+    return ctype is not None and ctype.name == "char" and not ctype.pointer
+
+
 def _is_null(node: Expr) -> bool:
     return isinstance(node, Literal) and (
         node.kind == "null" or (node.kind == "int" and node.value == 0)
@@ -307,6 +317,9 @@ class ExprEmitter(NameEmitter):
             moved = self._pointer_operation(node)
             if moved is not None:
                 return moved
+        joined = self._character_joined(node)
+        if joined is not None:
+            return joined
         if self._concatenation(node):
             right = f"cstr({self.value(node.right)})"
             return f"{self.at(node.left, P.ADD)} + {right}", P.ADD
@@ -380,6 +393,20 @@ class ExprEmitter(NameEmitter):
             right = self.typeof(node.right)
             return right is not None and right.integral
         return not left.is_object_pointer or left.is_array
+
+    def _character_joined(self, node: Binary) -> Out | None:
+        """``s + 'c'`` or ``'c' + s``: a ``std::string`` and a character, joined.
+
+        C++ has ``std::string::operator+(char)``, so ``string(Col0) + ' ' + Col1`` builds a
+        timestamp in gr109_timeSeriesFromCSV_RDF.C; Python adds the character's code point to
+        the string and refuses, so the character's side is emitted as ``chr(n)``.
+        """
+        left, right = self.typeof(node.left), self.typeof(node.right)
+        if node.op == "+" and _a_std_string(left) and _is_a_character(right):
+            return f"{self.at(node.left, P.ADD)} + chr({self.value(node.right)})", P.ADD
+        if node.op == "+" and _a_std_string(right) and _is_a_character(left):
+            return f"chr({self.value(node.left)}) + {self.at(node.right, P.ADD + 1)}", P.ADD
+        return None
 
     def _concatenation(self, node: Binary) -> bool:
         """``"text" + s``: a C string joined to a string, which C++ does through ``s``'s class."""

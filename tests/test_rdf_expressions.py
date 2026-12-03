@@ -117,6 +117,10 @@ def test_strings_compare_with_equals_and_nothing_else():
     assert listed('"a" != s') == [False, True, False, True]
     assert listed("s.size()") == [1, 2, 1, 0]
     assert listed("s.length() + s.empty()") == [1, 2, 1, 1]
+    # Two strings are joined, as C++'s std::string + std::string is; a string and a number
+    # are not, because std::string has no operator+(int).
+    assert listed('s + "!"') == ["a!", "bb!", "a!", "!"]
+    assert listed('"<" + s') == ["<a", "<bb", "<a", "<"]
     for text in ('s < "b"', "s + 1", "-s", "s == 1", "s ? 1 : 0"):
         with pytest.raises(UnsupportedFeatureError, match="string"):
             value(text)

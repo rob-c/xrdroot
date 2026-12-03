@@ -87,6 +87,18 @@ def test_a_datime_is_a_date_and_time_to_the_second(capsys):
         (bool(same != "x"), True),
         (ROOT.TDatime(when.Convert()), when),
     )
+    # The SQL form a file's Datime column and SWAN2017.dat hold, which gr108_timeSeriesFromCSV.C
+    # hands to TDatime to turn into a graph's x value; and a bare date, midnight.
+    written = ROOT.TDatime(when.AsSQLString())
+    expect(
+        ((written.GetDate(), written.GetTime()), (20260925, 123005)),
+        (ROOT.TDatime("2026-09-25"), ROOT.TDatime(20260925, 0)),
+        (ROOT.TDatime("2026-09-25 00:00:00").GetTime(), 0),
+    )
+    with pytest.raises(ValueError, match="not a date as ROOT writes one"):
+        ROOT.TDatime("25/09/2026")
+    with pytest.raises(ValueError, match="clock part is not 'HH:MM:SS'"):
+        ROOT.TDatime("2026-09-25 12h30")
     when.Print()
     expect(
         (capsys.readouterr().out, "Date/Time = Fri Sep 25 12:30:05 2026\n"),

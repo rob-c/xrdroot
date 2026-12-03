@@ -484,8 +484,16 @@ TESTS = ("==", "!=", "<", "<=", ">", ">=", "&&", "||")
 
 
 def binary(op: str, left: Value, right: Value) -> Value:
-    """``left op right``, element by element, with C++'s types."""
+    """``left op right``, element by element, with C++'s types.
+
+    ``+`` on two strings is C++'s concatenation, as ``"auto s = string(Col0) + " " + Col1;"``
+    builds a timestamp in gr109_timeSeriesFromCSV_RDF.C. Every other operator, and a string
+    with a number, refuses one, which is what ``no_text`` says.
+    """
     (a, b), offsets = align((left, right), f"the operator {op}")
+    if op == "+" and np.dtype(a.dtype).kind in "US" and np.dtype(b.dtype).kind in "US":
+        data, undefined = np.char.add(a.astype(np.str_), b.astype(np.str_)), None
+        return Value(data, offsets)
     with np.errstate(all="ignore"):
         data, undefined = BINARY[op](a, b, op)
     if undefined is not None:

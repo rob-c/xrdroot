@@ -179,10 +179,41 @@ class TDatime(TObject):
             date, clock = int(args[0]), int(args[1])
             self._set_parts(date // 10000, date // 100 % 100, date % 100, clock // 10000,
                             clock // 100 % 100, clock % 100)  # fmt: skip
+        elif len(args) == 1 and isinstance(args[0], str):
+            self._from_text(args[0])
         elif len(args) == 1:
             self._t = time.localtime(int(args[0]))
         else:
             self._set_parts(*(int(value) for value in args))
+
+    def _from_text(self, text: str) -> None:
+        """``TDatime("2017-07-03 01:00:00")``: ROOT's SQL form, and a bare date.
+
+        ROOT's ``TDatime(const char*)`` takes ``YYYY-MM-DD HH:MM:SS`` (its "SQL" format, the
+        one a ``TTree`` file's datime prints) or ``YYYY-MM-DD``, whose clock part is midnight.
+        The SS form with separators is what the ``SWAN2017.dat`` column in
+        gr108_timeSeriesFromCSV.C holds; anything else is refused by name rather than
+        guessed at.
+        """
+        fitted = text.strip()
+        date, _, clock = fitted.partition(" ")
+        try:
+            year, month, day = (int(part) for part in date.split("-"))
+        except ValueError as why:
+            raise ValueError(
+                f"TDatime was given {text!r}, which is not a date as ROOT writes one: give "
+                "'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM:SS', or one of the numbers a TDatime takes"
+            ) from why
+        hours = minutes = 0
+        seconds = 0
+        if clock:
+            try:
+                hours, minutes, seconds = (int(part) for part in clock.split(":"))
+            except ValueError as why:
+                raise ValueError(
+                    f"TDatime was given {text!r}, whose clock part is not 'HH:MM:SS'"
+                ) from why
+        self._set_parts(year, month, day, hours, minutes, seconds)
 
     def _set_parts(self, *parts: int) -> None:
         full = (*parts, 0, 0, 0, 0, 0, 0)[:6]
