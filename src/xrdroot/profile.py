@@ -205,18 +205,19 @@ class Profile(Histogram):
     def _moment_axes(self) -> int:
         return len(self.axes) + 1
 
-    def _bin_terms(self) -> dict[str, np.ndarray[Any, Any]]:
+    def _bin_terms(self) -> dict[str, filling.Term]:
         """``TProfile::GetStats`` from the bins: the weights, and the sums they average."""
         weights = self._flat_inner(self.bin_entries(True))
         squares = self._bin_sumw2()
         terms = dict(filling.axis_terms(weights, self._centre_grid()))
         if squares is not None:
-            terms["fTsumw2"] = self._flat_inner(self._shaped(squares, True))
+            terms["fTsumw2"] = (self._flat_inner(self._shaped(squares, True)), None)
         else:
-            terms["fTsumw2"] = weights
+            terms["fTsumw2"] = (weights, None)
         letter = self._value_letter()
-        terms[f"fTsumw{letter}"] = self._flat_inner(self.sums(True))
-        terms[f"fTsumw{letter}2"] = self._flat_inner(self._shaped(self._value_squares(), True))
+        terms[f"fTsumw{letter}"] = (self._flat_inner(self.sums(True)), None)
+        value_squares = self._flat_inner(self._shaped(self._value_squares(), True))
+        terms[f"fTsumw{letter}2"] = (value_squares, None)
         return terms
 
     def _per_cell(self) -> list[np.ndarray[Any, Any]]:

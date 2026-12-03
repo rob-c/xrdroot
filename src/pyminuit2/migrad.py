@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 
 from .builder import line_search
-from .fma import fma
+from .fma import fmuladd
 from .printing import warn
 
 #: ``MnMachinePrecision``: ``4 * DBL_EPSILON``.
@@ -103,7 +103,7 @@ def _sin_int2ext(value: float, upper: float, lower: float) -> float:
     """
     if WIDE:
         return float(_LD(lower) + 0.5 * (_LD(upper) - _LD(lower)) * (np.sin(_LD(value)) + 1.0))
-    return fma(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
+    return fmuladd(0.5 * (upper - lower), math.sin(value) + 1.0, lower)
 
 
 def _sin_ext2int(value: float, upper: float, lower: float) -> float:
@@ -126,7 +126,7 @@ def _root_of_square_plus_one(value: float) -> Any:
     the root where that is a double, as the compiled library contracts it."""
     if WIDE:
         return np.sqrt(_LD(value) * _LD(value) + 1.0)
-    return math.sqrt(fma(value, value, 1.0))
+    return math.sqrt(fmuladd(value, value, 1.0))
 
 
 def _root_of_square_less_one(yy: Any) -> float:
@@ -417,7 +417,7 @@ def _dual(update: list[list[float]], delgam: float, gvg: float, dx: list[float],
     into it with the ``1/delgam`` product - and its outer product carries ``gvg`` as
     the scale, all as the expression templates evaluate it.
     """
-    weight = [fma(1.0 / delgam, moved, held * (-(1.0 / gvg)))
+    weight = [fmuladd(1.0 / delgam, moved, held * (-(1.0 / gvg)))
               for moved, held in zip(dx, vg, strict=True)]  # fmt: skip
     _spr(update, gvg, weight)
 
@@ -987,9 +987,9 @@ def _dspmv(metric: list[list[float]], alpha: float, vec: list[float]) -> list[fl
         tail = 0.0
         for row in range(column):
             above = metric[row][column]
-            out[row] = fma(head, above, out[row])
-            tail = fma(above, vec[row], tail)
-        out[column] = fma(alpha, tail, fma(head, metric[column][column], out[column]))
+            out[row] = fmuladd(head, above, out[row])
+            tail = fmuladd(above, vec[row], tail)
+        out[column] = fmuladd(alpha, tail, fmuladd(head, metric[column][column], out[column]))
     return out
 
 
@@ -1004,7 +1004,7 @@ def _spr(matrix: list[list[float]], alpha: float, vec: list[float]) -> None:
             continue
         head = alpha * vec[column]
         for row in range(column + 1):
-            matrix[row][column] = fma(vec[row], head, matrix[row][column])
+            matrix[row][column] = fmuladd(vec[row], head, matrix[row][column])
 
 
 def _newton(state: _State) -> list[float]:
@@ -1016,7 +1016,7 @@ def _dot(left: list[float], right: list[float]) -> float:
     """``inner_product``: the running scalar, each share one fused multiply-add."""
     total = 0.0
     for one, other in zip(left, right, strict=True):
-        total = fma(one, other, total)
+        total = fmuladd(one, other, total)
     return total
 
 

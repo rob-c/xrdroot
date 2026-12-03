@@ -7,17 +7,19 @@ one for a float, ``uniform_real_distribution`` scaling that,
 ``normal_distribution`` by Marsaglia's polar method, keeping the second of each
 pair for the next call, and ``poisson_distribution`` as libc++ draws its counts.
 Where libc++ writes ``a * b + c`` clang fuses it on arm64, the Mac ROOT's runs are
-compared on, so those steps are rounded once here too (:func:`fused`).
+compared on, so those steps are rounded once here too wherever the machine fuses
+(:func:`xrdroot.cppstd.contraction.fmuladd`).
 """
 
 from __future__ import annotations
 
 import math
 import sys
-from fractions import Fraction
 from typing import Any
 
 import numpy as np
+
+from .contraction import fmuladd, fmuladdf
 
 __all__ = ["default_random_engine", "mt19937", "normal_distribution",
            "uniform_real_distribution", "uniform_int_distribution", "exponential_distribution",
@@ -135,7 +137,7 @@ class uniform_real_distribution:
         return _FloatUniform if str(kind).strip() == "float" else cls
 
     def __call__(self, engine: Any) -> float:
-        return (self._b - self._a) * canonical(engine) + self._a
+        return fmuladd(self._b - self._a, canonical(engine), self._a)
 
     def a(self) -> float:
         return self._a
@@ -156,34 +158,7 @@ class _FloatUniform(uniform_real_distribution):
         self._width = float(np.float32(self._b) - np.float32(self._a))
 
     def __call__(self, engine: Any) -> float:
-        return fused_float(self._width, float(canonical_float(engine)), self._a)
-
-
-def fused(x: float, y: float, z: float) -> float:
-    """``x * y + z`` rounded once, as a fused multiply-add gives it: clang contracts the two
-    into one on arm64, so that is what ROOT's interpreter computes there."""
-    return float(Fraction(x) * Fraction(y) + Fraction(z))
-
-
-def fused_float(x: float, y: float, z: float) -> float:
-    """``x * y + z`` of three floats rounded once to a float, as ``fmaf`` does.
-
-    The product of two floats is exact in a double, so the sum is the only rounding a
-    double makes; rounding that again to a float is wrong only when the double lands on
-    the midpoint of two floats, where the sum's lost remainder says which way to go.
-    """
-    product = x * y
-    total = product + z
-    nearest = np.float32(total)
-    if float(nearest) == total:
-        return total
-    back = total - product
-    remainder = (product - (total - back)) + (z - back)
-    other = np.nextafter(nearest, np.float32(math.copysign(np.inf, total - float(nearest))))
-    if remainder == 0 or (float(nearest) + float(other)) / 2 != total:
-        return float(nearest)
-    above = remainder > 0
-    return float(max(nearest, other) if above else min(nearest, other))
+        return fmuladdf(self._width, float(canonical_float(engine)), self._a)
 
 
 class uniform_int_distribution:
@@ -242,13 +217,13 @@ class normal_distribution:
             up, self._kept = self._kept, None
         else:
             up = self._pair(engine)
-        return fused(up, self._stddev, self._mean)
+        return fmuladd(up, self._stddev, self._mean)
 
     def _pair(self, engine: Any) -> float:
         while True:
             u = 2.0 * canonical(engine) - 1.0
             v = 2.0 * canonical(engine) - 1.0
-            s = fused(u, u, v * v)
+            s = fmuladd(u, u, v * v)
             if 0.0 < s <= 1.0:
                 break
         factor = math.sqrt(-2.0 * math.log(s) / s)
@@ -311,8 +286,9 @@ class poisson_distribution:
         b1 = 0.4166667e-1 / mean
         b2 = 0.3 * b1 * b1
         c3 = 0.1428571 * b1 * b2
-        c2 = b2 - 15.0 * c3
-        self._c = (1.0 - b1 + 3.0 * b2 - 15.0 * c3, b1 - 6.0 * b2 + 45.0 * c3, c2, c3)
+        c2 = fmuladd(-15.0, c3, b2)
+        c1 = fmuladd(45.0, c3, fmuladd(-6.0, b2, b1))
+        self._c = (fmuladd(-15.0, c3, fmuladd(3.0, b2, 1.0 - b1)), c1, c2, c3)
         self._c_tail = 0.1069 / mean
 
     def __class_getitem__(cls, kind: Any) -> type:
@@ -331,7 +307,7 @@ class poisson_distribution:
     def _large(self, engine: Any) -> int:
         """A count near the mean: the normal guess kept when it passes the quick test,
         else the exponential's draws until one is accepted."""
-        g = self._mean + self._s * normal_distribution()(engine)
+        g = fmuladd(self._s, normal_distribution()(engine), self._mean)
         if g > 0:
             tx = float(math.trunc(g))
             if tx >= self._l:
@@ -352,7 +328,7 @@ class poisson_distribution:
             t = 1.8 + (-e if u < 0 else e)
             if t <= -0.6744:
                 continue
-            tx = float(math.trunc(self._mean + self._s * t))
+            tx = float(math.trunc(fmuladd(self._s, t, self._mean)))
             if self._accepts(tx, self._mean - tx, u, e):
                 return _clamped(tx)
 
@@ -364,25 +340,25 @@ class poisson_distribution:
         r2 = r * r
         fx = -0.5 * r2
         c0, c1, c2, c3 = self._c
-        fy = self._omega * (((c3 * r2 + c2) * r2 + c1) * r2 + c0)
+        fy = self._omega * fmuladd(fmuladd(fmuladd(c3, r2, c2), r2, c1), r2, c0)
         if e is None:
-            return fy - u * fy <= py * math.exp(px - fx)
-        return self._c_tail * abs(u) <= py * math.exp(px + e) - fy * math.exp(fx + e)
+            return fmuladd(-u, fy, fy) <= py * math.exp(px - fx)
+        return self._c_tail * abs(u) <= fmuladd(py, math.exp(px + e), -(fy * math.exp(fx + e)))
 
     def _weight(self, tx: float, difmuk: float) -> tuple[float, float]:
         """The logarithm's part and the factor of a count's Poisson weight, as libc++ splits it."""
         if 0 <= tx < 10:
             return -self._mean, math.pow(self._mean, tx) / FACTORIALS[int(tx)]
         delta = 0.8333333e-1 / tx
-        delta -= 4.8 * delta * delta * delta
+        delta = fmuladd(-(4.8 * delta * delta), delta, delta)
         v = difmuk / tx
         if abs(v) > 0.25:
-            px = tx * math.log(1 + v) - difmuk - delta
+            px = fmuladd(tx, math.log(1 + v), -difmuk) - delta
         else:
             series = POISSON_SERIES[0]
             for coefficient in POISSON_SERIES[1:]:
-                series = series * v + coefficient
-            px = tx * v * v * series - delta
+                series = fmuladd(series, v, coefficient)
+            px = fmuladd(tx * v * v, series, -delta)
         return px, 0.3989423 / math.sqrt(tx)
 
     def mean(self) -> float:

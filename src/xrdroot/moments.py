@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .filling import arrays, global_bins, running
+from .filling import arrays, global_bins, running, total
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .hist import Histogram
@@ -85,7 +85,7 @@ def statistics(histogram: Histogram) -> list[float]:
     found = [float(homes[name][name]) for name in names]
     if histogram._from_bins(found[0]):
         terms = histogram._bin_terms()
-        found = [running(0.0, terms[name]) for name in names]
+        found = [total(0.0, terms[name]) for name in names]
     return found + [0.0] * (NSTAT - len(found))
 
 

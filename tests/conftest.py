@@ -111,6 +111,30 @@ def _root_globals_restored():
 
 
 @pytest.fixture
+def unfused(monkeypatch):
+    """xrdroot rounding as ROOT did on the x86-64 machine a test's numbers were printed on.
+
+    Clang fuses ``a * b + c`` into one rounding on arm64 and not on x86-64
+    (:mod:`xrdroot.cppstd.contraction`), so ROOT's own draws and fills differ between the two
+    in the last place. A test holding numbers ROOT printed on x86-64 - a committed reference
+    file, a sequence of ``TRandom`` draws - is that machine's to the bit, whichever machine
+    runs it, when nothing is fused.
+    """
+    from xrdroot.cppstd import contraction
+
+    monkeypatch.setattr(contraction, "CONTRACTS", False)
+
+
+@pytest.fixture
+def fused(monkeypatch):
+    """xrdroot rounding as ROOT does on the arm64 Mac a test's numbers were printed on: every
+    multiply-add clang contracts is fused, whichever machine runs the test."""
+    from xrdroot.cppstd import contraction
+
+    monkeypatch.setattr(contraction, "CONTRACTS", True)
+
+
+@pytest.fixture
 def config() -> Config:
     """A config that never reaches the network or the local filesystem."""
     from xrdclient.config import Config

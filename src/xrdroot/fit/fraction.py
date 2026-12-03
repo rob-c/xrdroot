@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from ..random.libm import fma as _fma
+from ..cppstd.contraction import fmuladd as _fma
 from ..random.libm import log as _clog
 from .minuit import minimize, minuit_messages
 from .result import FitResult
@@ -81,7 +81,8 @@ class FractionFit:
         those factors predict. The sum is one running scalar, accumulated in
         ``ComputeFCN``'s own order - a bin's sources one by one, then the bin's own
         two terms - with the multiply-then-adds the oracle's compiled library
-        contracts into fused multiply-adds (:func:`xrdroot.random.libm.fma`), and
+        contracts into fused multiply-adds where it fuses
+        (:func:`xrdroot.cppstd.contraction.fmuladd`), and
         the logarithm the C library's (:func:`xrdroot.random.libm.log`). Any other
         order rounds differently, and a likelihood whose bins are solved by a
         Newton iteration has kinks where one last place moves the answer a

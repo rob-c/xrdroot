@@ -370,7 +370,9 @@ optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polar
 
 [tool.xrdroot.components.ownership.hist]
 modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.ndhist", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit"]
-depends = ["core"]
+# C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
+# the standard layer's (``xrdroot.cppstd.contraction``).
+depends = ["core", "cppstd"]
 hard = ["numpy"]
 optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 

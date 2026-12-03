@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from .fma import fma
+from .fma import fmuladd
 
 #: ``std::numeric_limits<double>::epsilon()``: the double's own last place at one.
 #: The truncated literal ``2.22e-16`` is two parts in 1e5 away from it, and every
@@ -93,8 +93,8 @@ def _shifted_fit(x1: float, y1: float, x2: float, y2: float, x3: float, y3: floa
     """
     a = y1 / d12x13 - y2 / d12x23 + y3 / d13x23
     b = -y1 * (x2 + x3) / d12x13 + y2 * (x1 + x3) / d12x23 - y3 * (x1 + x2) / d13x23
-    c = fma(-(x1 * a), x1, y1)
-    return a, b, fma(-b, x1, c)
+    c = fmuladd(-(x1 * a), x1, y1)
+    return a, b, fmuladd(-b, x1, c)
 
 
 def three_point_parabola(first: tuple[float, float], second: tuple[float, float],
@@ -116,8 +116,8 @@ def three_point_parabola(first: tuple[float, float], second: tuple[float, float]
     xm = (x1 + x2 + x3) / 3.0
     a, b, c = _shifted_fit(x1 - xm, y1, x2 - xm, y2, x3 - xm, y3,
                            dx12 * dx13, dx12 * dx23, dx13 * dx23)
-    c = fma(xm, fma(xm, a, -b), c)
-    return a, fma(-2.0 * xm, a, b), c
+    c = fmuladd(xm, fmuladd(xm, a, -b), c)
+    return a, fmuladd(-2.0 * xm, a, b), c
 
 
 def line_search(value_at: Any, start: list[float], step: list[float], gdel: float,
@@ -238,7 +238,7 @@ class _TwoPoint:
         as.
         """
         slam = self._slam
-        denom = 2.0 * fma(-self._gdel, slam, self._flast - self._f0) / (slam * slam)
+        denom = 2.0 * fmuladd(-self._gdel, slam, self._flast - self._f0) / (slam * slam)
         slam = -self._gdel / denom if denom != 0.0 else 1.0
         slam = self._slamax if slam < 0.0 else slam
         slam = min(slam, self._slamax)
@@ -296,7 +296,7 @@ class _ThreePoint:
         """The three-point parabola's foot, or a bracket-length step when it is too flat."""
         a, b, _ = three_point_parabola(self._p0, self._p1, self._p2)
         if a < _EPS2(self._eps):
-            slope = fma(2.0 * a, self._xvmin, b)
+            slope = fmuladd(2.0 * a, self._xvmin, b)
             return self._xvmin + self._slamax if slope < 0.0 else self._xvmin - self._slamax
         return -b / (2.0 * a)
 

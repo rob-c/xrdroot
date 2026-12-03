@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from xrdroot.cppstd import random, streams
+from xrdroot.cppstd import contraction, random, streams
 
 
 def test_stream_manipulators_keep_boolean_formatting_and_reset_width_after_one_field() -> None:
@@ -79,11 +79,13 @@ def test_width_is_the_member_cpp_declares_and_the_one_field_it_applies_to() -> N
     assert output.str() == "    ab" and output.width() == 0
 
 
-def test_distributions_draw_libcxxs_numbers_from_the_same_engine() -> None:
+def test_distributions_draw_libcxxs_numbers_from_the_same_engine(monkeypatch) -> None:
     """Sums of long runs of draws from ``std::mt19937`` seeded 7, as ROOT 6.40.04's cling
     prints them on an arm64 Mac: libc++'s Poisson below and above a mean of ten and past
     an int's range, a float's uniform over a range, the normal with its fused steps, and
-    the exponential - then the engine's next word, so every draw took the words C++'s did."""
+    the exponential - then the engine's next word, so every draw took the words C++'s did.
+    The oracle's machine fuses its multiply-adds, so this one is made to as well."""
+    monkeypatch.setattr(contraction, "CONTRACTS", True)
     engine = random.mt19937(7)
     small, large = random.poisson_distribution(10.5), random.poisson_distribution["int"](1234.5)
     counts = [small(engine) for _ in range(20000)], [large(engine) for _ in range(3000)]
@@ -129,24 +131,6 @@ def test_a_float_uniform_is_one_word_rounded_to_a_float() -> None:
     random.uniform_real_distribution()(engine)
     assert engine.drawn == 3
     assert random.uniform_real_distribution["double"] is random.uniform_real_distribution
-
-
-def test_a_fused_multiply_add_of_floats_is_rounded_once() -> None:
-    """A float's ``x * y + z`` is exact in a double but for the add; where that rounding
-    lands on the midpoint of two floats, what the add lost decides the float, not ties to
-    even."""
-    step = 2.0**-24
-    above = 1 + 2**-12, step * (1 - 2**-12 + step)  # a product of step + 2**-60
-    assert random.fused_float(*above, 1.0) == 1 + 2 * step
-    below = 1 - 2**-11, step * (1 + 2**-11 + 2**-22)  # a product of step - 2**-57
-    assert random.fused_float(*below, 1 + 2 * step) == 1 + 2 * step
-    assert random.fused_float(1.0, step, 1.0) == 1.0  # a true tie goes to the even float
-    assert random.fused_float(1.0, 0.5, 0.25) == 0.75  # a float already
-
-
-def test_a_fused_multiply_add_of_doubles_is_the_exact_sum_rounded() -> None:
-    assert random.fused(2.0, 3.0, 1.0) == 7.0
-    assert random.fused(0.1, 10.0, -1.0) == 5.551115123125783e-17
 
 
 def test_a_poisson_distribution_keeps_its_mean_and_an_infinite_one_is_the_largest() -> None:

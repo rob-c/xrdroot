@@ -32,6 +32,10 @@ from xrdroot.roofit.pdfs.shapes import RooLandau
 from xrdroot.roofit.rng import generator
 from xrdroot.roofit.variables import RooRealVar
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 #: ``RooMath::faddeeva_fast`` at these points, real and imaginary parts.
 FADDEEVA = [
     ((0.1, 0.2), (0.8025666876062311, 0.08002860366885166)),

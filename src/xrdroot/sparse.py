@@ -20,10 +20,10 @@ from typing import Any
 
 import numpy as np
 
+from .cppstd.contraction import fmuladd
 from .errors import FormatError, UnsupportedFeatureError
 from .hist import Axis
 from .ndhist import DTYPES, NDHistogram, Part, caster, plain
-from .random.libm import fma
 
 __all__ = ["CHUNK_SIZE", "SPARSE", "SparseHistogram"]
 
@@ -260,10 +260,10 @@ class SparseHistogram(NDHistogram):
 
     def fill_bin(self, bin: int, weight: float) -> None:
         """``FillBin``: ``AddBinContent`` on the chunk - the sum in double, then cast, and the
-        square added in one fused rounding, as ROOT's compiler emits it."""
+        square added in one fused rounding where ROOT's compiler emits one."""
         self._values[bin] = self._cast(weight + self._values[bin])
         if self._squares is not None:
-            self._squares[bin] = fma(weight, weight, self._squares[bin])
+            self._squares[bin] = fmuladd(weight, weight, self._squares[bin])
         self.count_fill(weight)
 
     def add_content(self, bin: int, value: float) -> None:

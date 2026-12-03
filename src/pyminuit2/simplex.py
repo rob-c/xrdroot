@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from .fma import fma
+from .fma import fmuladd
 from .migrad import EPS2, _Counted, _initial_gradient, _Trafo
 from .printing import warn
 
@@ -114,7 +114,7 @@ def _combination(a: float, u: list[float], b: float, v: list[float]) -> list[flo
     rounding. ``Mndaxpy`` returns at once for a zero ``a``, but no ``a`` here is zero: the
     coefficients are SIMPLEX's constants, and ``rho`` is at least four where it is one.
     """
-    return [fma(a, x, b * y) for x, y in zip(u, v, strict=True)]
+    return [fmuladd(a, x, b * y) for x, y in zip(u, v, strict=True)]
 
 
 def _centroid(simplex: _Simplex, n: int) -> list[float]:
@@ -123,7 +123,7 @@ def _centroid(simplex: _Simplex, n: int) -> list[float]:
     pbar = [0.0] * n
     for i, (_, point) in enumerate(simplex.corners):
         if i != simplex.jh:
-            pbar = [fma(wg, x, y) for x, y in zip(point, pbar, strict=True)]
+            pbar = [fmuladd(wg, x, y) for x, y in zip(point, pbar, strict=True)]
     return pbar
 
 
@@ -188,7 +188,7 @@ def _rho(ystar: float, ystst: float, fh: float) -> float:
     """
     y1 = (ystar - fh) * RHO2
     y2 = (ystst - fh) * RHO1
-    return _divided(0.5 * fma(RHO2, y1, -(RHO1 * y2)), y1 - y2)
+    return _divided(0.5 * fmuladd(RHO2, y1, -(RHO1 * y2)), y1 - y2)
 
 
 def _expanded(fcn: _Function, simplex: _Simplex, pbar: list[float], ends: tuple[int, int],

@@ -16,8 +16,9 @@ from typing import Any
 import numpy as np
 
 from ...booking import ERROR_OPTIONS
+from ...cppstd.contraction import fmuladd
 from ...errors import UnsupportedFeatureError
-from ...filling import one_bin
+from ...filling import one_bin, one_values
 from ...profile import ERROR_MODES
 from .histcore import axis_specs
 from .histops import _histogram
@@ -96,14 +97,13 @@ def _fast_fill(profile: Any, target: tuple[Any, ...], coordinates: Sequence[floa
     if not (low == high or low <= value <= high):
         return cell  # outside the range of values averaged: counted nowhere, as ROOT does
     counts = weight * value
-    squared = counts * value
     core["fEntries"] = float(core["fEntries"]) + 1
     cells[cell] += cells.dtype.type(counts)  # a float bin adds in its own precision
-    squares[cell] += squared
+    squares[cell] = fmuladd(counts, value, float(squares[cell]))  # ``+= u*y*y``, fused
     _fast_squares(profile, sq2, cell, weight)
     weights[cell] += weight
     if all(1 <= found[at] <= nbins[at] for at in range(len(nbins))):
-        _fast_moments(terms, weight, coordinates, counts, squared)
+        _fast_moments(terms, weight, coordinates, value)
     return cell
 
 
@@ -122,25 +122,20 @@ def _fast_squares(profile: Any, sq2: Any, cell: int, weight: float) -> None:
     if sq2 is None and weight != 1.0:
         sq2 = profile._ensure_sumw2()  # the first weight that is not one starts them
     if sq2 is not None:
-        sq2[cell] += weight * weight
+        sq2[cell] = fmuladd(weight, weight, float(sq2[cell]))
 
 
 def _fast_moments(terms: Sequence[tuple[dict[str, Any], str]], weight: float,
-                  coordinates: Sequence[float], counts: float, squared: float) -> None:  # fmt: skip
+                  coordinates: Sequence[float], value: float) -> None:  # fmt: skip
     """:func:`~.filling.one_terms` added to the moments each belongs to, in its order.
 
-    ``w*x`` is formed before it meets the second ``x``, as ``one_terms`` forms it, so
-    each sum takes the double ROOT's own loop takes.
+    ``w*x`` is formed before it meets the second ``x``, as ``one_terms`` forms it, and
+    each product is added as ROOT's compiled ``+=`` adds it - fused where the machine
+    fuses - so each sum takes the double ROOT's own loop takes.
     """
-    values = [weight, weight * weight]
-    for x in coordinates:
-        values += [weight * x, weight * x * x]
-    for first in range(len(coordinates)):
-        for second in range(first + 1, len(coordinates)):
-            values.append(weight * coordinates[first] * coordinates[second])
-    values += [counts, squared]
-    for (home, name), value in zip(terms, values, strict=True):
-        home[name] = home[name] + value
+    values = [*one_values(weight, coordinates), (weight, value), (weight * value, value)]
+    for (home, name), (head, last) in zip(terms, values, strict=True):
+        home[name] = home[name] + head if last is None else fmuladd(head, last, home[name])
 
 
 def _not_added(h1: Any, h2: Any) -> str:

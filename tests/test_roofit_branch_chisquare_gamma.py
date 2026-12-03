@@ -22,6 +22,10 @@ from xrdroot.roofit.pdfs.gamma import RooGamma, gamma_dist
 from xrdroot.roofit.rng import generator
 from xrdroot.roofit.variables import RooRealVar
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 EVENTS = (0.5, 1.5, 3.0, 7.0, 12.0)
 
 #: How close a likelihood's value is to ROOT's off ROOT's machine. The value is a sum of

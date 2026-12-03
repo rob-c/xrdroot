@@ -60,6 +60,15 @@ LINE_NAN = (
 )
 
 
+@pytest.fixture
+def minuit2_fused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Minuit2's steps as ROOT's arm64 build takes them, its multiply-adds fused, whichever
+    machine runs the test: the calls and the values below are that build's."""
+    import pyminuit2.fma
+
+    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", True)
+
+
 def _gauss(n: int = 50, width: tuple[float, float, float] = (2, 0.1, 10)) -> tuple[Any, ...]:
     """A Gaussian and ``n`` events of it, drawn with ROOT's seed."""
     generator().SetSeed(4357)
@@ -137,6 +146,7 @@ def test_a_point_minuit_asks_for_again_has_no_new_errors_to_log(capsys: Any) -> 
     assert capsys.readouterr().out.count("top-level p.d.f evaluates to NaN") == 8
 
 
+@pytest.mark.usefixtures("fused", "minuit2_fused")
 def test_without_the_wall_bad_points_go_to_minuit_as_they_are(capsys: Any) -> None:
     """``EvalErrorWall(false)`` hands Minuit the NaN itself: RooFit says the error is ignored,
     and MIGRAD fails with ROOT's status."""
@@ -367,6 +377,7 @@ def test_minimize_takes_minuit2_with_migrad_or_simplex() -> None:
     assert minimizer.minimizer_type == "Minuit2"
 
 
+@pytest.mark.usefixtures("fused", "minuit2_fused")
 def test_migrad_and_hesse_count_roots_calls() -> None:
     """The number of likelihood evaluations is how one compares fits' cost: ROOT's 42 after
     MIGRAD and HESSE, 105 after MINOS too. MINOS searches for each crossing until it is within a

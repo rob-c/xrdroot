@@ -93,6 +93,7 @@ def test_a_sparse_histogram_numbers_its_bins_in_the_order_they_were_first_filled
     assert sparse.error2(1) == 1.0  # without errors, the content
 
 
+@pytest.mark.usefixtures("fused")
 def test_a_sparse_histogram_with_errors_keeps_rooots_fused_sums():
     """The squares and the sums along each axis are a multiply and an add ROOT's compiler
     fuses: the second axis's sum of ``w*x*x`` is 6.5625 in one rounding, where two give

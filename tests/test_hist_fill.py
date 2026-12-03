@@ -54,6 +54,7 @@ def profiles():
 # -- ROOT's macros, run again ---------------------------------------------------
 
 
+@pytest.mark.usefixtures("unfused")  # tefficiency.root's ROOT fused no ``fTsumwx2 += x*x``
 def test_an_efficiency_filled_here_holds_what_root_filled_it_with(efficiencies):
     drawn = root_uniforms(4000).reshape(1000, 4)
     passed = 2 * drawn[:, 0] <= 1

@@ -31,6 +31,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .cppstd.contraction import accumulate, accumulate_at, fmuladd
+
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .hist import Axis, Histogram
     from .profile import Profile
@@ -44,9 +46,16 @@ __all__ = [
     "fill_profile",
     "fill_profile_one",
     "global_bins",
+    "one_values",
     "running",
     "store_cells",
+    "total",
 ]
+
+#: What one fill adds to a running sum: the value itself, ``(w, None)``, or a product whose
+#: last factor C++ multiplies in as it adds - ``(w * x, x)`` for ``fTsumwx2 += w*x*x`` - which
+#: the compiler fuses into the add where the machine has a fused multiply-add.
+Term = tuple[Any, Any]
 
 #: What fills as one number rather than as an array of them: the numbers Python and NumPy
 #: give, which fill one entry - a loop over fills is ROOT's own way, and every tutorial's.
@@ -165,30 +174,36 @@ def store_cells(cells: Any, values: Any) -> None:
     cells[:] = np.clip(_steps(values), -top, top)
 
 
-def axis_terms(weights: Any, coordinates: Sequence[Any]) -> list[tuple[str, Any]]:
+def axis_terms(weights: Any, coordinates: Sequence[Any]) -> list[tuple[str, Term]]:
     """The moments one set of fills adds to, with what each fill adds to it.
 
-    Each product is formed in ROOT's order - ``w*x*x`` is ``(w*x)*x`` - so it
-    is the same double ROOT added.
+    Each product is formed in ROOT's order - ``w*x*x`` is ``(w*x)*x`` - and its last
+    factor kept apart (see :data:`Term`), so it is added as ROOT's compiled ``+=`` adds it.
     """
     letters = "xyz"
-    terms = [("fTsumw", weights), ("fTsumw2", weights * weights)]
+    terms: list[tuple[str, Term]] = [("fTsumw", (weights, None)), ("fTsumw2", (weights, weights))]
     for letter, value in zip(letters, coordinates, strict=False):
         terms += [
-            (f"fTsumw{letter}", weights * value),
-            (f"fTsumw{letter}2", weights * value * value),
+            (f"fTsumw{letter}", (weights, value)),
+            (f"fTsumw{letter}2", (weights * value, value)),
         ]
     for first in range(len(coordinates)):
         for second in range(first + 1, len(coordinates)):
-            product = weights * coordinates[first] * coordinates[second]
+            product = (weights * coordinates[first], coordinates[second])
             terms.append((f"fTsumw{letters[first]}{letters[second]}", product))
     return terms
 
 
-def _add_moments(homes: dict[str, dict[str, Any]], terms: list[tuple[str, Any]]) -> None:
-    for name, values in terms:
+def total(start: float, term: Term) -> float:
+    """``start`` with every fill's :data:`Term` added to it in turn, as ROOT's loop adds them."""
+    heads, lasts = term
+    return running(start, heads) if lasts is None else accumulate(float(start), heads, lasts)
+
+
+def _add_moments(homes: dict[str, dict[str, Any]], terms: list[tuple[str, Term]]) -> None:
+    for name, term in terms:
         home = homes[name]
-        home[name] = running(home[name], values)
+        home[name] = total(home[name], term)
 
 
 def fill_histogram(histogram: Histogram, coordinates: Sequence[Any], weights: Any) -> None:
@@ -216,7 +231,7 @@ def _histogram_part(
     _fill_cells(histogram._cells(), cells, weights)
     squares = histogram._sumw2()
     if squares is not None:
-        np.add.at(squares, cells, weights * weights)
+        accumulate_at(squares, cells, weights, weights)
     kept = inside[part]
     placed = [value[part][kept] for value in coordinates]
     _add_moments(histogram._moment_homes(), axis_terms(weights[kept], placed))
@@ -270,7 +285,7 @@ def fill_one(histogram: Histogram, coordinates: Sequence[float], weight: float) 
     core["fEntries"] = float(core["fEntries"]) + 1
     _add_one_cell(cells, cell, weight)
     if squares is not None:
-        squares[cell] += weight * weight
+        squares[cell] = fmuladd(weight, weight, float(squares[cell]))
     if inside:
         _add_one_terms(histogram._moment_terms(), weight, coordinates)
     return cell
@@ -286,20 +301,26 @@ def _add_one_terms(
     over, and both the list of pairs and the homes looked up by name cost more than the
     additions do.
     """
-    values = [weight, weight * weight]
+    for (home, name), (head, last) in zip(terms, one_values(weight, coordinates), strict=True):
+        home[name] = float(home[name]) + head if last is None else fmuladd(head, last, home[name])
+
+
+def one_values(weight: float, coordinates: Sequence[float]) -> list[Term]:
+    """What one entry adds to each moment, in :func:`one_terms`' order."""
+    values: list[Term] = [(weight, None), (weight, weight)]
     for value in coordinates:
-        values += [weight * value, weight * value * value]
+        values += [(weight, value), (weight * value, value)]
     for first in range(len(coordinates)):
         for second in range(first + 1, len(coordinates)):
-            values.append(weight * coordinates[first] * coordinates[second])
-    for (home, name), value in zip(terms, values, strict=True):
-        home[name] = float(home[name]) + value
+            values.append((weight * coordinates[first], coordinates[second]))
+    return values
 
 
-def _add_one(homes: dict[str, dict[str, Any]], terms: list[tuple[str, float]]) -> None:
+def _add_one(homes: dict[str, dict[str, Any]], terms: list[tuple[str, Term]]) -> None:
     """One entry's terms, each added to its moment where the class keeps it."""
-    for name, value in terms:
-        homes[name][name] = float(homes[name][name]) + value
+    for name, (head, last) in terms:
+        found = float(homes[name][name])
+        homes[name][name] = found + head if last is None else fmuladd(head, last, found)
 
 
 def _one_names(count: int) -> list[str]:
@@ -317,16 +338,10 @@ def _one_names(count: int) -> list[str]:
 ONE_NAMES = {count: _one_names(count) for count in (1, 2, 3)}
 
 
-def one_terms(weight: float, coordinates: Sequence[float]) -> list[tuple[str, float]]:
+def one_terms(weight: float, coordinates: Sequence[float]) -> list[tuple[str, Term]]:
     """:func:`axis_terms` for one entry: what it adds to each moment, in ROOT's order."""
-    values = [weight, weight * weight]
-    for value in coordinates:
-        values += [weight * value, weight * value * value]
-    for first in range(len(coordinates)):
-        for second in range(first + 1, len(coordinates)):
-            values.append(weight * coordinates[first] * coordinates[second])
     names = ONE_NAMES.get(len(coordinates)) or _one_names(len(coordinates))
-    return list(zip(names, values, strict=True))
+    return list(zip(names, one_values(weight, coordinates), strict=True))
 
 
 def fill_profile(profile: Profile, coordinates: Sequence[Any], values: Any, weights: Any) -> None:
@@ -386,9 +401,10 @@ def _profile_sums(profile: Profile, cell: int, weight: float, value: float) -> N
     core = profile._core
     core["fEntries"] = float(core["fEntries"]) + 1
     _add_one_cell(profile._cells(), cell, weight * value)
-    _add_one_cell(profile._value_squares(), cell, weight * value * value)
+    value_squares = profile._value_squares()
+    value_squares[cell] = fmuladd(weight * value, value, float(value_squares[cell]))
     if squares is not None:
-        _add_one_cell(squares, cell, weight * weight)
+        squares[cell] = fmuladd(weight, weight, float(squares[cell]))
     _add_one_cell(profile._bin_weights(), cell, weight)
 
 
@@ -398,7 +414,7 @@ def _profile_moments(
     """What one entry inside every axis adds to the profile's moments."""
     letter = profile._value_letter()
     terms = one_terms(weight, coordinates)
-    terms += [(f"fTsumw{letter}", weight * value), (f"fTsumw{letter}2", weight * value * value)]
+    terms += [(f"fTsumw{letter}", (weight, value)), (f"fTsumw{letter}2", (weight * value, value))]
     _add_one(profile._moment_homes(), terms)
 
 
@@ -414,10 +430,10 @@ def _profile_part(
     core = profile._core
     core["fEntries"] = float(core["fEntries"]) + len(cells)
     np.add.at(profile._cells(), cells, weights * values)
-    np.add.at(profile._value_squares(), cells, weights * values * values)
+    accumulate_at(profile._value_squares(), cells, weights * values, values)
     squares = profile._bin_sumw2()
     if squares is not None:
-        np.add.at(squares, cells, weights * weights)
+        accumulate_at(squares, cells, weights, weights)
     np.add.at(profile._bin_weights(), cells, weights)
     kept = inside[part]
     placed = [value[part][kept] for value in coordinates]
@@ -425,7 +441,7 @@ def _profile_part(
     letter = profile._value_letter()
     terms = axis_terms(heavy, placed)
     terms += [
-        (f"fTsumw{letter}", heavy * averaged),
-        (f"fTsumw{letter}2", heavy * averaged * averaged),
+        (f"fTsumw{letter}", (heavy, averaged)),
+        (f"fTsumw{letter}2", (heavy * averaged, averaged)),
     ]
     _add_moments(profile._moment_homes(), terms)

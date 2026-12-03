@@ -23,6 +23,10 @@ import rootrandom
 from xrdroot import Histogram
 from xrdroot.random import TRandom1, TRandom2, TRandom3, gauss, histogram, landau, poisson
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, and go-hep's, whose
+#: Go fuses no multiply-add: so they are made here as those round, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 #: go-hep's ``TestDistributionsGolden``, from ``NewRandom3(12345)``.
 GOLDEN = {
     "gaus": [0.70912219448387948, 0.54603893859994956, -1.2614145879633725, -1.0795189929194748],

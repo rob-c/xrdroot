@@ -39,6 +39,7 @@ from typing import Any
 import numpy as np
 
 from . import chain, libm
+from .contraction import fmuladd
 
 __all__ = ["LGAMMA", "c_lgamma", "product", "product_one", "rejection", "rejection_one"]
 
@@ -119,14 +120,15 @@ def rejection(draws: Any, limit: int, mean: float) -> tuple[list[Any], int]:
     draws = np.asarray(draws, dtype=np.float64)
     size = len(draws)
     sq, alxm = math.sqrt(2.0 * mean), math.log(mean)
-    g = mean * alxm - LGAMMA(mean + 1.0)
+    g = fmuladd(mean, alxm, -LGAMMA(mean + 1.0))
     y = libm.tan(math.pi * draws)
-    em = sq * y + mean
+    em = fmuladd(sq, y, mean)
     first = chain.first_from(em >= 0)
     attempts = chain.follow(np.where(first + 1 < size, first + 2, size + 1), size)
     at = first[attempts]
     count = np.floor(em[at])
-    t = 0.9 * (1.0 + y[at] * y[at]) * libm.exp(count * alxm - _lgammas(count + 1.0) - g)
+    weight = libm.exp(fmuladd(count, alxm, -_lgammas(count + 1.0)) - g)
+    t = 0.9 * fmuladd(y[at], y[at], 1.0) * weight
     kept = np.flatnonzero(draws[at + 1] <= t)[:limit]
     used = int(at[kept[-1]] + 2) if len(kept) else 0
     return [count[kept]], used
@@ -157,13 +159,13 @@ def product_one(draw: Callable[[], float], mean: float) -> int:
 def rejection_one(draw: Callable[[], float], mean: float) -> int:
     """One count from 25 to 1e9, by ROOT's rejection loop."""
     sq, alxm = math.sqrt(2.0 * mean), math.log(mean)
-    g = mean * alxm - LGAMMA(mean + 1.0)
+    g = fmuladd(mean, alxm, -LGAMMA(mean + 1.0))
     while True:
         y = math.tan(math.pi * draw())
-        em = sq * y + mean
+        em = fmuladd(sq, y, mean)
         if em < 0.0:
             continue
         em = math.floor(em)
-        t = 0.9 * (1.0 + y * y) * math.exp(em * alxm - LGAMMA(em + 1.0) - g)
+        t = 0.9 * fmuladd(y, y, 1.0) * math.exp(fmuladd(em, alxm, -LGAMMA(em + 1.0)) - g)
         if draw() <= t:
             return em

@@ -22,8 +22,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from .cppstd.contraction import fmuladd
 from .fillrandom import AXIS_RANGE
-from .random.libm import fma
 
 __all__ = [
     "DENSE",
@@ -278,12 +278,13 @@ class NDHistogram:
         """``Fill(x, w)``: the bin ``x`` is in, made if it is new, given ``w``.
 
         The sums along each axis are ``UpdateXStat``'s, each a multiply and an add that
-        ROOT's compiler fuses into one rounding, so they are fused here too.
+        ROOT's compiler fuses into one rounding where the machine can, so they are fused here
+        where it does.
         """
         if self.errors:
             for d, value in enumerate(x[: self.dimensions]):
-                self.tsumwx[d] = fma(weight, value, self.tsumwx[d])
-                self.tsumwx2[d] = fma(weight * value, value, self.tsumwx2[d])
+                self.tsumwx[d] = fmuladd(weight, value, self.tsumwx[d])
+                self.tsumwx2[d] = fmuladd(weight * value, value, self.tsumwx2[d])
         bin = self.bin(self.locate(x), allocate=True)
         self.fill_bin(bin, weight)
         return bin
@@ -293,7 +294,7 @@ class NDHistogram:
         self.entries += 1.0
         if self.errors:
             self.tsumw += weight
-            self.tsumw2 = fma(weight, weight, self.tsumw2)
+            self.tsumw2 = fmuladd(weight, weight, self.tsumw2)
 
     def reset_sums(self) -> None:
         """``ResetBase``: no entries and no sums, and errors no longer kept."""
