@@ -432,7 +432,11 @@ give: a 2-D Gaussian `xygaus`, a tilted one `bigaus` (which has a correlation), 
 `[0]+[1]*x+[2]*y`, a 2-D exponential `xyexpo`, a 2-D Landau `xylandau`, and a peak on a plane
 `xygaus(0)+[5]+[6]*x+[7]*y`; the formula box takes any formula of `TF2`'s. Each is fitted to
 the cells shown - to the cells inside the regions when there are regions - seeded from the
-tallest cell and the excess's widths, bounded and refused as on one axis.
+tallest cell and the excess's widths, bounded and refused as on one axis. The seed is the
+workbench's, not `TH2::Fit`'s: ROOT 6.40's own start for `xygaus`, `bigaus` and `xylandau`
+(`Init2DGaus`) is some thousand times the peak, and a likelihood fit from it fails in ROOT
+and so, faithfully, in xrdroot. The workbench sets its seed on the `TF2` and fits with option
+`B`, and the macro writes the same `SetParameters` and `"B"`, so ROOT replays the fit shown.
 
 - A tile is a thumbnail of the heat map with the function's contours over it in red. Hovering
   draws the contours dashed on the pad; keeping draws them solid, at the heights that hold 39%,
