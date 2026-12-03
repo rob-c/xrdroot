@@ -63,6 +63,14 @@ def test_fumili_survives_a_singular_hessian() -> None:
     assert np.isfinite(found.covariance).all()
 
 
+def test_an_exactly_singular_hessian_gives_an_enormous_error_not_a_small_one() -> None:
+    """LAPACK refuses ``[[2, 2], [2, 2]]`` outright; the direction it cannot see must come back
+    with an error that says so, finite, and the same on every platform."""
+    inverse = pyfumili._inverted(np.array([[2.0, 2.0], [2.0, 2.0]]))
+    assert np.isfinite(inverse).all()
+    assert float(np.min(np.diag(inverse))) > 1e10
+
+
 def test_tfumili_drives_the_same_fit_through_the_fitters_interface() -> None:
     fitter = TFumili(2)
     fitter.SetParameter(0, "a", 0.0, 0.1)

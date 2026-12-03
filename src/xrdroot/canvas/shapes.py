@@ -31,6 +31,16 @@ ARROW_SIZE = 0.05
 HEAD = 3.0
 
 
+def canvas_points(scene: Scene, xs: Any, ys: Any, ndc: bool) -> np.ndarray[Any, Any]:
+    """:func:`canvas_point` of many points at once, as rows of the canvas's pixels."""
+    points = np.column_stack([np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)])
+    if not ndc and len(points):
+        points = scene.ndc.inverted().transform(scene.ax.transData.transform(points))
+    x, y, w, h = scene.box
+    width, height = scene.canvas
+    return np.column_stack([(x + points[:, 0] * w) * width, (1 - y - points[:, 1] * h) * height])
+
+
 def canvas_point(scene: Scene, x: float, y: float, ndc: bool) -> tuple[float, float]:
     """A point of the pad - in NDC, or in its axes' units - as the canvas's pixel."""
     u, v = (x, y) if ndc else scene.to_ndc(x, y)
@@ -80,7 +90,7 @@ def _line_of(scene: Scene, prim: Any, points: list[tuple[float, float]], style: 
     width = int(lookup(prim, "fLineWidth", 1) or 0)
     if width > 0:
         chosen = lookup(prim, "fLineStyle", 1) if style is None else style
-        add_line(scene, points, scene.colors.rgb(lookup(prim, "fLineColor", 1)), width, chosen)
+        add_line(scene, points, scene.colors.stroke(lookup(prim, "fLineColor", 1)), width, chosen)
 
 
 def line(scene: Scene, prim: Primitive, _option: str) -> None:
@@ -241,15 +251,16 @@ def _hatch_colour() -> str:
     return "hatchcolor" if hasattr(Patch, "set_hatchcolor") else "edgecolor"
 
 
-def box(scene: Scene, prim: Primitive, _option: str) -> None:
-    """A ``TBox``, filled and outlined as its attributes say."""
+def box(scene: Scene, prim: Primitive, option: str) -> None:
+    """A ``TBox``, filled and outlined as its attributes say - outlined over its fill too
+    when painted with ``l``, as ``TPad::PaintBox`` draws it then."""
     from matplotlib.patches import Rectangle
 
     xs, ys = _ends(prim)
+    outlined = scene.fill(prim) is None or str(option)[:1].lower() == "l"
     _filled(scene, prim, Rectangle(
         (min(xs), min(ys)), abs(xs[1] - xs[0]), abs(ys[1] - ys[0]), transform=scene.ax.transData,
-        clip_on=False, zorder=scene.layer(),
-        **patch_style(scene, prim, outline=scene.fill(prim) is None),
+        clip_on=False, zorder=scene.layer(), **patch_style(scene, prim, outline=outlined),
     ))  # fmt: skip
 
 
@@ -323,9 +334,32 @@ def polyline(scene: Scene, prim: Primitive, option: str) -> None:
         ))  # fmt: skip
         return
     # Its outline is whole pixels, as ``TImageDump`` draws a polyline - and a ``TLine``.
-    _line_of(
-        scene, prim, [canvas_point(scene, x, y, prim.ndc) for x, y in zip(xs, ys, strict=False)]
-    )
+    _line_of(scene, prim, canvas_points(scene, xs, ys, prim.ndc))
+
+
+def same_lines(prims: list[Primitive]) -> bool:
+    """Whether ``prims`` are polylines - outlines, not areas - all of one line's colour, width
+    and style, so that drawing them as one is drawing them one after another."""
+    looks = {
+        (*(lookup(prim, name, 1) for name in ("fLineColor", "fLineWidth", "fLineStyle")),
+         prim.ndc, "F" in str(prim.get("fOption", "")).upper())
+        for prim in prims
+    }  # fmt: skip
+    return len(looks) == 1 and not next(iter(looks))[4]
+
+
+def polylines(scene: Scene, prims: list[Primitive]) -> None:
+    """Polylines of one look, painted one after another: one artist holding every line, which
+    lays each over the ones before as their own would."""
+    from .raster import add_line
+
+    first = prims[0]
+    width = int(lookup(first, "fLineWidth", 1) or 0)
+    if width <= 0:
+        return
+    lines = [canvas_points(scene, *_points(prim), prim.ndc) for prim in prims]
+    colour = scene.colors.stroke(lookup(first, "fLineColor", 1))
+    add_line(scene, lines, colour, width, lookup(first, "fLineStyle", 1), many=True)
 
 
 def polymarker(scene: Scene, prim: Primitive, _option: str) -> None:

@@ -33,11 +33,12 @@ def _load_warnings(columns: list[Column], rows: int) -> None:
     """ROOT's complaints about the columns it could not read, one for each."""
     for n, column in enumerate(columns, 1):
         if not column.kind:
-            Warning("LoadHDU", "error opening FITS file. Column type %d is currently not "
+            Warning("TFITSHDU::LoadHDU", "error opening FITS file. Column type %d is currently not "
                     "supported", column.typecode)  # fmt: skip
         elif column.kind == VECTOR and -column.typecode not in VECTOR_TYPES:
             for _ in range(rows):
-                Error("LoadHDU", "The variable-length array type in column %d is unknown", n)
+                Error("TFITSHDU::LoadHDU",
+                      "The variable-length array type in column %d is unknown", n)
 
 
 class TFITSHDU(ImageReads, TableReads, TNamed):
@@ -58,11 +59,11 @@ class TFITSHDU(ImageReads, TableReads, TNamed):
         try:
             opened = open_unit(spec)
         except (OSError, FormatError) as err:
-            Warning("LoadHDU", "error opening FITS file. Details: %s", str(err))
+            Warning("TFITSHDU::LoadHDU", "error opening FITS file. Details: %s", str(err))
             return False
         self._opened, self._unit = opened, opened.unit
         self._kind = opened.unit.kind
-        Info("LoadHDU", LOADED[self._kind == "IMAGE"])
+        Info("TFITSHDU::LoadHDU", LOADED[self._kind == "IMAGE"])
         self._sizes = opened.unit.sizes if self._kind == "IMAGE" else []
         self._pixels = image(opened.unit) if self._kind == "IMAGE" else np.zeros(0)
         self._columns, self._rows = opened.columns, opened.rows

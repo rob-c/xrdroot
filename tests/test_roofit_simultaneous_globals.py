@@ -10,7 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 import xrdroot.pyroot as ROOT
+
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
 
 
 def _model() -> Any:

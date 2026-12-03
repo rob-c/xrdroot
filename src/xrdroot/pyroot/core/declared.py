@@ -814,8 +814,16 @@ def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
     for base in bases:
         _fill_base(obj, cls, str(base), row.get(str(base)))
     for name, attribute, made in _fills_of(cls):
+        if name not in row:
+            name = _dimensioned(name, row)
         if name in row:
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
+
+
+def _dimensioned(name: str, row: Mapping[str, Any]) -> str:
+    """The key a split branch keeps a fixed array under - named with its dimensions,
+    ``m_a[3]``, as ROOT names the branch - or ``name`` when the row has none such."""
+    return next((key for key in row if key.partition("[")[0] == name), name)
 
 
 def _fills_of(cls: type) -> tuple[tuple[str, str, Callable[[Any, Any], Any]], ...]:

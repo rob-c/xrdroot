@@ -63,7 +63,8 @@ def test_a_units_keywords_and_kind_are_read(fits: str, capsys: Any) -> None:
            ((image.GetType(), table.GetType()), (ROOT.TFITSHDU.kImageHDU, ROOT.TFITSHDU.kTableHDU)),
            (image.GetFilePath().Data(), fits))  # fmt: skip
     err = capsys.readouterr().err
-    assert "Image Extension" in err and "Column type 81 is currently not supported" in err
+    assert "Info in <TFITSHDU::LoadHDU>: The selected HDU contains an Image Extension" in err
+    assert "Column type 81 is currently not supported" in err
     assert err.count("The variable-length array type in column 5 is unknown") == 2
 
 

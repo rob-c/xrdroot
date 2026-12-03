@@ -34,6 +34,7 @@ from .nodes import (
     Function,
     Index,
     InitList,
+    Lambda,
     Literal,
     Member,
     Name,
@@ -82,6 +83,21 @@ def _not_by_value(ctype: CType) -> bool:
     """Is ``ctype`` anything but a class held by value - a pointer, a reference, a callable?"""
     held = ctype.pointer or ctype.is_smart or ctype.reference or ctype.callable
     return bool(held or not ctype.is_class or ctype.dims or ctype.is_auto)
+
+
+def _takes_a_value(node: Expr) -> bool:
+    """Is ``node`` a lambda of one parameter that is no cell - ``(int x)``, ``(const TH1F &h)``?
+
+    Such a lambda reads the element and never writes it back through its
+    parameter, so ``std::for_each`` hands it the element itself rather than a
+    reference to it: an object is then the object, whose own methods a call
+    on it reaches. ``auto`` says nothing of how the element is used, and keeps
+    the reference a writing lambda would need.
+    """
+    if not isinstance(node, Lambda) or len(node.params) != 1:
+        return False
+    ctype = node.params[0].ctype
+    return not ctype.is_auto and not by_reference(ctype)
 
 
 def _plain(node: Expr) -> bool:
@@ -546,7 +562,8 @@ class CallEmitter(ExprEmitter):
         if len(node.args) != 3:
             raise self.refuse(f"std::{func.last} with {len(node.args)} arguments", node)
         container, start, stop = self.iterator_range(node.args[0], node.args[1], node)
-        return (f"for_each_range({container}, {start}, {stop}, {self.value(node.args[2])})",
+        values = ", False" if _takes_a_value(node.args[2]) else ""
+        return (f"for_each_range({container}, {start}, {stop}, {self.value(node.args[2])}{values})",
                 P.POSTFIX)
 
     def _count_if(self, func: Name, node: Call) -> Out | None:
@@ -772,16 +789,25 @@ class CallEmitter(ExprEmitter):
         assert isinstance(target, Call)
         if node.op != "=" and not all(_plain(arg) for arg in target.args):
             return self._compound_call(node, target, result)
-        value = self.assigned_value(node)
         func = target.func
+        into = isinstance(func, Name) and self._names_class(func)
+        value = self._called_value(node, into)
         args = _tuple([self.value(arg) for arg in target.args])
         if isinstance(func, Member):
             return self._method_assignment(func, target, args, value)
         self._own_reference(func, "its operator()", node)
-        if isinstance(func, Name) and self._names_class(func):
+        if into:
             # ``Column(a, 0) = 1.0``: a temporary built, and assigned into.
             return f"assign_into({self.value(target)}, {value})"
         return f"assign_call({self.at(func, P.POSTFIX)}, {args}, {value})"
+
+    def _called_value(self, node: Assign, into: bool) -> str:
+        """What ``f(i) = v`` stores. ``Column(a, 0) = x`` - ``into`` a temporary - goes to the
+        temporary's own operator=, which takes ``x`` as it is (a vector written into a matrix's
+        column), so ``x`` is not first made into the temporary's class."""
+        if into and node.op == "=":
+            return self.value(node.value)
+        return self.assigned_value(node)
 
     def _compound_call(self, node: Assign, target: Call, result: bool) -> str:
         """``v(v.GetUpb()) += 1``: the call's arguments evaluated once, not once to read and

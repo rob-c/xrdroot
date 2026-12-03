@@ -111,8 +111,10 @@ def read_trefarray(_described: Any) -> Callable[[Buffer], dict[str, Any]]:
 
 
 #: Classes read here even when the file describes them: ``TObject::Streamer`` writes, for an
-#: object a ``TRef`` may point at, two bytes its description does not mention.
-STREAMS_ITSELF = frozenset({"TObject"})
+#: object a ``TRef`` may point at, two bytes its description does not mention, and
+#: ``TRefArray::Streamer`` writes its identifiers by hand, not as the ``fUIDs[fSize]`` its
+#: description says.
+STREAMS_ITSELF = frozenset({"TObject", "TRefArray"})
 
 #: The classes this module reads, against how each is read.
 KNOWN: dict[str, Callable[[Any], Callable[[Buffer], Any]]] = {

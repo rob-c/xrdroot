@@ -315,3 +315,12 @@ def test_a_bad_index_is_refused_when_the_dimensions_are_known():
 
 def test_a_formula_is_exported_from_the_package():
     assert isinstance(compile_formula("1", []), Formula)
+
+
+def test_a_leaf_of_a_branch_of_several_is_found_by_its_own_name_when_no_other_has_it():
+    """``TTree::FindLeaf`` finds ``axis0`` of ``coord/axis0:axis1`` by the leaf's name alone;
+    a name two branches' leaves share is no one leaf's."""
+    names = Names(["coord.axis0", "coord.x", "other.x", "x.y"])
+    assert names.resolve("axis0") == ("coord.axis0", "")
+    assert names.resolve("x") is None
+    assert names.resolve("y") == ("x.y", "")

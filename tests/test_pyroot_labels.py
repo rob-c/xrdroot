@@ -136,10 +136,8 @@ def test_labelled_bins_sort_by_label_or_by_content_errors_and_all():
     assert _labels(plain) == [("q", 1.0), ("", 0.0)]
 
 
-def test_an_axis_of_no_range_is_filled_by_label_and_refuses_a_number():
+def test_an_axis_of_no_range_is_filled_by_label_and_buffers_a_number():
     """df029: ``TH1F("h", "", 7, 0, -1)`` filled by label is ROOT's ``0`` to ``7`` of them."""
-    from xrdroot.errors import UnsupportedFeatureError
-
     h = ROOT.TH1F("unranged", "", 7, 0, -1)
     for label in ("Linux", "win32", "Linux", "macosx64"):
         h.Fill(label, 1)
@@ -147,8 +145,9 @@ def test_an_axis_of_no_range_is_filled_by_label_and_refuses_a_number():
     h.LabelsDeflate("X")
     labels = [h.GetXaxis().GetBinLabel(i) for i in range(1, h.GetNbinsX() + 1)]
     assert labels == ["Linux", "macosx64", "win32"] and h.GetBinContent(1) == 2
-    with pytest.raises(UnsupportedFeatureError, match="no range"):
-        h.Fill(1.0)
+    assert h.Fill(1.0) == -2  # into the buffer of the axis booked with no range, as ROOT's
+    # Read, it is filled at 1 on the labels' range, which it keeps: ROOT 6.40's numbers.
+    assert (h.GetEntries(), h.GetBinContent(2), h.GetXaxis().GetXmax()) == (5.0, 2.0, 3.0)
     loose = ROOT.TAxis(3, 0.0, 1.0)
     loose.LabelsOption("v")
     assert loose._row["_labels_option"] == "v"
@@ -164,3 +163,34 @@ def test_an_axis_of_no_bins_is_given_one_with_roots_warning(capsys):
         "Warning in <TH1::TH1>: nbins is <=0 - set to nbins = 1",
         "Warning in <TH2::TH2>: nbinsy is <=0 - set to nbinsy = 1",
     ]
+
+
+def test_a_profiles_labelled_bins_sort_by_their_means_and_keep_their_entries():
+    """ROOT 6.40.04's order for these: DE=4 from one entry, CH=3.5 from two, FR=3.33 from three."""
+    p = ROOT.TProfile("p", "", 3, 0, 3)
+    p.Sumw2()
+    for at, name in enumerate(("FR", "CH", "DE")):
+        p.GetXaxis().SetBinLabel(at + 1, name)
+    for at, cost in ((0, 1), (1, 2), (0, 3), (2, 4), (1, 5), (0, 6)):
+        p.Fill(at + 0.5, cost)
+    p.LabelsOption(">")
+    expect(
+        ([(label, round(mean, 4)) for label, mean in _labels(p)],
+         [("DE", 4.0), ("CH", 3.5), ("FR", 3.3333)]),
+        ([p.GetBinEntries(i) for i in (1, 2, 3)], [1.0, 2.0, 3.0]),
+    )  # fmt: skip
+
+
+def test_a_draw_replaces_the_histogram_it_made_last_time_whatever_its_shape():
+    t = ROOT.TTree("t", "t")
+    import array
+
+    x = array.array("d", [0.0])
+    t.Branch("x", x, "x/D")
+    for value in (1.0, 2.0, 3.0):
+        x[0] = value
+        t.Fill()
+    t.Draw("x", "", "goff")
+    t.Draw("x:x", "", "goff")
+    made = [obj.ClassName() for obj in ROOT.gDirectory.GetList() if obj.GetName() == "htemp"]
+    assert made == ["TH2F"]

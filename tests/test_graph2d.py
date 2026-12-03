@@ -16,8 +16,6 @@ from xrdroot.fit.data import COORD_ERROR, NO_ERROR, VALUE_ERROR, DataOptions, fr
 from xrdroot.function import Function
 from xrdroot.graph2d import UNSET, Graph2D
 
-pytest.importorskip("iminuit")
-
 
 def _grid():
     gx, gy = np.meshgrid(np.linspace(-1, 1, 6), np.linspace(0, 2, 5), indexing="ij")

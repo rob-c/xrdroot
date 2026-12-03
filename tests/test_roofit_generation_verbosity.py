@@ -10,6 +10,10 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.roofit import numgenconfig, printing, rng
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 #: Native direct, mixed, component and multidimensional generation references.
 CASES = json.loads((Path(__file__).parent / "data/roofit-generation-verbose-6.40.json").read_text())
 

@@ -111,3 +111,44 @@ def test_a_frame_with_no_heights_kept_for_it_is_drawn_over_what_came_before() ->
         scene.layer()  # drawn at the kept height, just above the owner's data
         assert scene.depth == 4
     assert scene.depth == 20  # and what follows carries on above everything drawn
+
+
+def _boxed_bottom_line(tmp_path: Path, name: str, again: bool) -> bool:
+    """Whether the frame's bottom line shows through an opaque box drawn over it after the
+    histogram - its axes drawn ``again`` with ``AXIS SAME`` after the box, or not."""
+    canvas = ROOT.TCanvas(name, "", WIDTH, HEIGHT)
+    histogram = _histogram(f"{name}_h")
+    histogram.SetStats(0)
+    histogram.Draw()
+    box = ROOT.TBox(-2.0, -20.0, 2.0, 20.0)  # across the frame's bottom line, the x axis
+    box.SetFillStyle(1001)
+    box.SetFillColor(ROOT.kYellow)
+    box.Draw()
+    if again:
+        histogram.Draw("AXIS SAME")
+    canvas.SaveAs(str(tmp_path / f"{name}.png"))
+    pixels = _picture(tmp_path / f"{name}.png")
+    bottom = round((1.0 - canvas.GetBottomMargin()) * pixels.shape[0])
+    canvas.Close()
+    width = pixels.shape[1]
+    inside = slice(round(0.42 * width), round(0.58 * width))  # within the box, between ticks
+    return _line_across(pixels[bottom - 2: bottom + 3, inside])
+
+
+def test_the_owners_axes_drawn_again_stand_over_what_was_drawn_between(tmp_path: Path) -> None:
+    """``RooPlot::Draw`` ends with its frame's ``Draw("AXISSAME")``, so ROOT's axes stand
+    over the curves and points of the plot: the owner drawn again so raises its frame."""
+    pytest.importorskip("PIL")
+    assert not _boxed_bottom_line(tmp_path, "boxed_once", again=False)
+    assert _boxed_bottom_line(tmp_path, "boxed_again", again=True)
+
+
+def test_axes_drawn_on_their_own_raise_no_frame() -> None:
+    """``AXIS`` alone draws a frame of its own, owned by nothing drawn before it."""
+    from xrdroot.canvas.data import paint_histogram
+
+    class Untouched:
+        def raise_frame(self, obj: Any) -> None:
+            raise AssertionError("AXIS without SAME kept the heights of a frame")
+
+    paint_histogram(Untouched(), None, "AXIS")  # type: ignore[arg-type]

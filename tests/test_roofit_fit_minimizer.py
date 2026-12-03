@@ -60,6 +60,15 @@ LINE_NAN = (
 )
 
 
+@pytest.fixture
+def minuit2_fused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Minuit2's steps as ROOT's arm64 build takes them, its multiply-adds fused, whichever
+    machine runs the test: the calls and the values below are that build's."""
+    import pyminuit2.fma
+
+    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", True)
+
+
 def _gauss(n: int = 50, width: tuple[float, float, float] = (2, 0.1, 10)) -> tuple[Any, ...]:
     """A Gaussian and ``n`` events of it, drawn with ROOT's seed."""
     generator().SetSeed(4357)
@@ -137,6 +146,7 @@ def test_a_point_minuit_asks_for_again_has_no_new_errors_to_log(capsys: Any) -> 
     assert capsys.readouterr().out.count("top-level p.d.f evaluates to NaN") == 8
 
 
+@pytest.mark.usefixtures("fused", "minuit2_fused")
 def test_without_the_wall_bad_points_go_to_minuit_as_they_are(capsys: Any) -> None:
     """``EvalErrorWall(false)`` hands Minuit the NaN itself: RooFit says the error is ignored,
     and MIGRAD fails with ROOT's status."""
@@ -157,7 +167,6 @@ def test_without_the_wall_bad_points_go_to_minuit_as_they_are(capsys: Any) -> No
     assert (labels, result.statusCodeHistory(0)) == (["MINIMIZE", "HESSE"], -1)
 
 
-@pytest.mark.xfail(strict=True, reason="HESSE's failure is always 100, and not reported")
 def test_a_hesse_that_cannot_invert_says_so_and_scores_as_minuit2_scores_it(capsys: Any) -> None:
     """ROOT reports ``calculateHessErrors() Error when calculating Hessian`` and adds 100 times
     Minuit2's HESSE code - 2, the matrix could not be inverted - to the status: 203."""
@@ -368,6 +377,7 @@ def test_minimize_takes_minuit2_with_migrad_or_simplex() -> None:
     assert minimizer.minimizer_type == "Minuit2"
 
 
+@pytest.mark.usefixtures("fused", "minuit2_fused")
 def test_migrad_and_hesse_count_roots_calls() -> None:
     """The number of likelihood evaluations is how one compares fits' cost: ROOT's 42 after
     MIGRAD and HESSE, 105 after MINOS too. MINOS searches for each crossing until it is within a
@@ -612,7 +622,6 @@ def test_an_invalid_minimum_prints_its_value_at_six_digits(capsys: Any) -> None:
     assert "Invalid minimum - status = 4\nFVAL  = 102.533\nEdm   = 0.239047\nNfcn  = 9\n" in out
 
 
-@pytest.mark.xfail(strict=True, reason="SIMPLEX does not print Minuit2's first line")
 def test_simplex_says_what_it_was_asked_as_migrad_does(capsys: Any) -> None:
     """``Minuit2Minimizer::Minimize`` prints its settings for every algorithm."""
     g, data, _, _ = _gauss()

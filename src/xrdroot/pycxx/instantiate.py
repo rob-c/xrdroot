@@ -156,10 +156,76 @@ class Templates:
         return _renamed(copied(decl, {decl.name: CType(key)}), key)
 
     def specialised(self, func: Function) -> None:
-        """``template <> int f<int>(int)``: what ``f<int>`` is, in place of the template's."""
+        """``template <> int f<int>(int)``: what ``f<int>`` is, in place of the template's.
+
+        A specialisation is of the template its own parameters deduce against - the
+        ``unordered_set`` one for ``IsSame<double>(const unordered_set<double>&, ...)``,
+        the primary for ``IsSame<>(const double&, ...)`` written ``<>`` - and it is keyed
+        as that template's instance for its arguments is, whether the arguments are
+        written out or carried deduced in the parameters.  A specialisation whose
+        parameters deduce against no template of its name is keyed by what it wrote,
+        which no instance answers to, as before.  One whose arguments this translator
+        cannot work out - ``f<sizeof(int)>`` - is refused, as a class specialisation for
+        such arguments is: it cannot be told which instance it replaces.
+        """
         assert func.specialises is not None
+        binding = self._specialisation_binding(func)
+        if binding is not None:
+            template, args = binding
+            key = self.key(self._template_spelled(template, None), args)
+            if key is None:
+                why = (f"a specialisation of {func.name} for arguments this translator "
+                       "cannot work out")
+                raise Refusal(why, func.where)
+            self.specialisations[self.spellings[key]] = func
+            return
         texts = [argument_text(arg, self.spellings, self.program) for arg in func.specialises]
         self.specialisations[f"{func.name}<{', '.join(map(str, texts))}>"] = func
+
+    def _specialisation_binding(self, func: Function) -> tuple[Function, list[Any]] | None:
+        """The template a specialisation is of, and the arguments it is for: those its
+        own parameters deduce against that template, with the arguments it wrote in -
+        or ``None`` where no template of its name takes them."""
+        assert func.specialises is not None
+        for template in self.program.functions.get(func.name, []):
+            if (
+                template.specialises is not None
+                or template.template is None
+                or template.body is None
+            ):
+                continue
+            found = deduce_call(
+                template, list(func.specialises), [p.ctype for p in func.params], self.arguments
+            )
+            if found is not None:
+                return template, [found[name] for name in template.template]
+        return None
+
+    def _template_spelled(self, func: Function, owner: str | None) -> str:
+        """The spelling of a function template's own identity: its name, and where another
+        template of the same name is declared, the types of its parameters too, which tell
+        the two apart in an instance's key as C++'s mangling does.  A template alone keeps
+        its plain name, so the instances of every single-template name spell as before."""
+        base = f"{owner}::{func.name}" if owner is not None else func.name
+        if not self._shares_name(func, owner):
+            return base
+        joined = ", ".join(_pattern_text(param.ctype) for param in func.params)
+        return f"{base}[{joined}]"
+
+    def _shares_name(self, func: Function, owner: str | None) -> bool:
+        """Does the program declare another function template of this one's name, that an
+        instance's key must tell it apart from?"""
+        return (
+            sum(
+                1
+                for one in self.program.order
+                if isinstance(one, Function)
+                and one.template
+                and one.name == func.name
+                and one is not func
+            )
+            > 0
+        )
 
     def instance_member(self, func: Function) -> bool:
         """``Box<int>::f()`` defined outside the class: a member of an explicit specialisation
@@ -261,7 +327,7 @@ class Templates:
         the class ``owner``, if given - for ``bindings``, and the instance itself the first
         time it is asked for; or ``None`` when an argument is a value not worked out here."""
         names = list(func.template or [])
-        spelled = f"{owner}::{func.name}" if owner is not None else func.name
+        spelled = self._template_spelled(func, owner)
         key = self.key(spelled, [bindings[name] for name in names])
         if key is None:
             return None
@@ -591,29 +657,95 @@ def deduce(
     return found if params <= found.keys() else None
 
 
-def match(pattern: Any, arg: Any, params: set[str], found: Bindings, known: Known) -> bool:
+def match(
+    pattern: Any,
+    arg: Any,
+    params: set[str],
+    found: Bindings,
+    known: Known,
+    vacuous: frozenset[str] = frozenset(),
+) -> bool:
     """Does ``arg`` fit ``pattern``, with its parameters given the values in ``found`` -
-    adding those it settles?"""
+    adding those it settles?  ``vacuous`` names the parameters a spare slot of a container
+    pattern would have deduced, which this kit's one-argument containers cannot."""
     if isinstance(pattern, CType) and isinstance(arg, CType):
-        return _match_type(pattern, arg, params, found, known)
+        return _match_type(pattern, arg, params, found, known, vacuous)
     if isinstance(pattern, Name) and len(pattern.parts) == 1 and pattern.last in params:
         return _settle(pattern.last, arg, found)
     return _same_value(pattern, arg)
 
 
 def _match_type(
-    pattern: CType, arg: CType, params: set[str], found: Bindings, known: Known
+    pattern: CType,
+    arg: CType,
+    params: set[str],
+    found: Bindings,
+    known: Known,
+    vacuous: frozenset[str] = frozenset(),
 ) -> bool:
     if not _match_dims(pattern, arg, params, found):
         return False
     if pattern.name in params:
         return _match_parameter(pattern, arg, found)
     name, args = known.get(arg.name, (arg.name, arg.args)) if pattern.args else (arg.name, [])
-    shape = (pattern.name, pattern.pointer, pattern.const, len(pattern.args))
+    return _match_args(pattern, arg, name, args, params, found, known, vacuous)
+
+
+def _match_args(
+    pattern: CType,
+    arg: CType,
+    name: str,
+    args: list[Any],
+    params: set[str],
+    found: Bindings,
+    known: Known,
+    vacuous: frozenset[str],
+) -> bool:
+    """The argument's own head and slots against the pattern's, the spare trailing
+    parameters settled, and each remaining pair matched recursively."""
+    # The spare trailing parameters go unmatched: the argument carries no slot for them.
+    spare = _vacuous_tail(pattern, args, params, vacuous)
+    count = len(args) if spare is not None else len(pattern.args)
+    shape = (pattern.name, pattern.pointer, pattern.const, count)
     if shape != (name, arg.pointer, arg.const, len(args)):
         return False
-    pairs = zip(pattern.args, args, strict=True)
-    return all(match(p, a, params, found, known) for p, a in pairs)
+    pairs = zip(pattern.args[:count], args, strict=True)
+    if not all(match(p, a, params, found, known, vacuous) for p, a in pairs):
+        return False
+    return all(_settle(one, held, found) for one, held in spare or ())
+
+
+def _vacuous_tail(
+    pattern: CType, args: list[Any], params: set[str], vacuous: frozenset[str]
+) -> list[tuple[str, CType]] | None:
+    """The spare trailing template parameters of ``pattern``, with what each stands for -
+    or ``None`` when the pattern asks none the argument cannot carry.  A real
+    ``std::vector<T>`` is a ``std::vector<T, std::allocator<T>>``, so a pattern of
+    ``vector<T, ALLOCATOR>`` against this kit's one-argument ``vector<pair<int, TH1F>>``
+    meets an argument one slot short: real C++ deduces ``ALLOCATOR`` from the slot, and the
+    value it deduces is the standard allocator of the container's own first argument.  Only
+    a bare parameter can be spare, and only one the function's body never names - a
+    parameter the body reads stays refused, as no value this kit can work out is one the
+    body could rightly use."""
+    if not vacuous or len(pattern.args) <= len(args):
+        return None
+    named = [_spare_name(one, params, vacuous) for one in pattern.args[len(args) :]]
+    if not all(name is not None for name in named):
+        return None
+    held = CType("std::allocator", args=list(args[:1]))
+    return [(one, held) for one in named if one is not None]
+
+
+def _spare_name(one: Any, params: set[str], vacuous: frozenset[str]) -> str | None:
+    """The name of the bare template parameter ``one`` is, when it is one a spare slot
+    would have deduced and the function's body never reads - or ``None``."""
+    if isinstance(one, Name) and len(one.parts) == 1:
+        name: str | None = one.last
+    elif isinstance(one, CType) and not (one.args or one.pointer or one.dims):
+        name = one.name
+    else:
+        name = None
+    return name if name in params and name in vacuous else None
 
 
 def _match_parameter(pattern: CType, arg: CType, found: Bindings) -> bool:
@@ -690,15 +822,20 @@ def deduce_call(
     """The arguments of the function template ``func`` for a call that writes ``explicit`` in
     its ``<...>`` and passes arguments of the types ``given``: those written, those deduced
     from the arguments as C++ deduces them, then the defaults - or ``None`` if one is left
-    unknown, or the arguments contradict each other."""
+    unknown, or the arguments contradict each other.
+
+    A parameter that names an argument the call wrote is matched still: C++ fixes the
+    value and requires the parameter to take the argument as it then is, so a written
+    ``f<double>`` whose parameter is ``const T&`` takes a double and refuses a set."""
     names = list(func.template or [])
-    params = set(names[len(explicit) :])
+    params = set(names)
+    vacuous = _vacuous_parameters(func, set(names[len(explicit) :]))
     found: Bindings = dict(zip(names, explicit, strict=False))
     for param, kind in zip(func.params, given, strict=False):
         pattern = _parameter_pattern(param.ctype)
         if kind is None or not _mentions(pattern, params):
             continue
-        if not match(pattern, _argument_type(kind, param.ctype), params, found, known):
+        if not match(pattern, _argument_type(kind, param.ctype), params, found, known, vacuous):
             return None
     return _defaulted(names, func.defaults, found)
 
@@ -738,3 +875,58 @@ def _mentions(ctype: Any, params: set[str]) -> bool:
             return True
         return any(_mentions(dim, params) for dim in ctype.dims)
     return isinstance(ctype, Name) and ctype.parts[0] in params
+
+
+def _pattern_text(ctype: CType) -> str:
+    """A parameter's type as the pattern it is: the head with its own arguments spelled
+    the same way, no ``const`` and no reference, which are no part of which template a
+    parameter belongs to."""
+    spelled = [_pattern_text(one) if isinstance(one, CType) else str(one) for one in ctype.args]
+    joined = ", ".join(spelled)
+    return f"{ctype.name}<{joined}>" if joined else ctype.name
+
+
+def _vacuous_parameters(func: Function, params: set[str]) -> frozenset[str]:
+    """The template parameters a call cannot deduce but the function can answer without:
+    each named in a parameter's type - ``ALLOCATOR`` of ``IsSame(vector<T, ALLOCATOR>&, ...)``
+    - and named nowhere else, so the body never reads what the missing slot would have
+    given it.  Real C++ deduces these from the extra slots a real container carries; this
+    kit's containers are built with one argument, so the slot does not exist to deduce from.
+    A function with no body, or one that names the parameter anywhere but in its
+    parameters, answers none: a body that reads the parameter has a use no worked-out
+    value here could stand for, and the refusal is the honest answer."""
+    if func.body is None or not params:
+        return frozenset()
+    from .program import walk  # here and not above: program imports this module
+
+    asked = {
+        name
+        for name in params
+        if any(_mentions(param.ctype, {name}) for param in func.params)
+    }
+    return frozenset(
+        name
+        for name in asked
+        if not _mentions(func.returns, {name}) and not _names_it(func.body, walk, name)
+    )
+
+
+def _names_it(body: Node, walk: Any, name: str) -> bool:
+    """Does ``body`` name ``name`` anywhere - as a value, or in a type one of its
+    declarations or calls writes?  Every node the walk reaches is read through its own
+    fields, which is where a name in it is: a node's children are yielded after it, so
+    the field read finds each one first."""
+    for one in walk(body):
+        for item in dataclasses.fields(one):
+            if _named_there(getattr(one, item.name), name):
+                return True
+    return False
+
+
+def _named_there(value: Any, name: str) -> bool:
+    """Does one field of a node name ``name`` - a type, a name, or either inside a list?"""
+    if isinstance(value, (CType, Name)):
+        return _mentions(value, {name})
+    if isinstance(value, (list, tuple)):
+        return any(_named_there(one, name) for one in value)
+    return False

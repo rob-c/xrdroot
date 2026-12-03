@@ -24,10 +24,24 @@ COORDINATES = {"fX": 0, "fY": 1, "fZ": 2, "fT": 3}
 
 
 def is_object(branch: Any) -> bool:
-    """Is this a branch of objects - not of numbers, nor of a ``std::vector`` of them?"""
+    """Is this a branch of objects - not of numbers, nor of a standard container of them?
+
+    A branch of a container is read into the container's own address - a ``std::vector``
+    leaf already is one, and a map or a set is named by its class - as a container made
+    whole again from a rebuilt copy could never be read into the pointer bound.
+    """
     if not branch.classname or not branch.leaves:
         return bool(branch.children)
-    return not branch.leaves[0].vector or bool(branch.children)
+    if not branch.leaves[0].vector and not _is_container(branch.classname):
+        return True
+    return bool(branch.children)
+
+
+def _is_container(classname: str) -> bool:
+    """Does ``classname`` name a standard container this kit makes?"""
+    from ...cppstd.containers import is_container_class
+
+    return is_container_class(classname)
 
 
 def _class(classname: str) -> Any:

@@ -15,6 +15,7 @@ with a warning naming every one of them, never silently.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Iterator
 from typing import Any
 
 from ..errors import UnsupportedFeatureError
@@ -31,7 +32,7 @@ from .model import Canvas, Pad, Primitive
 from .paves import PAVES
 from .pie import PIE
 from .scene import Scene
-from .shapes import SHAPES
+from .shapes import SHAPES, polylines, same_lines
 
 __all__ = ["CanvasWarning", "paint"]
 
@@ -117,6 +118,35 @@ def _paint_one(scene: Scene, obj: Any, option: str, canvas: Canvas) -> None:
         scene.skipped.append(_described(obj))
 
 
+def _gathered(primitives: Any) -> Iterator[tuple[Any, str]]:
+    """The primitives, a run of polylines of one look given as the list of them - drawn as
+    one artist, which a pad of thousands of them (``TParallelCoord``'s) needs to draw in
+    time, and which draws the same pixels as each in turn."""
+    run: list[tuple[Any, str]] = []
+    for obj, option in primitives:
+        if _plain_polyline(obj, option) and (not run or same_lines([run[0][0], obj])):
+            run.append((obj, option))
+            continue
+        yield from _flushed(run)
+        run = [(obj, option)] if _plain_polyline(obj, option) else []
+        if not run:
+            yield obj, option
+    yield from _flushed(run)
+
+
+def _flushed(run: list[tuple[Any, str]]) -> Iterator[tuple[Any, str]]:
+    """A run of polylines: the list of them when there are more than one, else the one."""
+    if len(run) > 1:
+        yield [obj for obj, _ in run], ""
+    else:
+        yield from run
+
+
+def _plain_polyline(obj: Any, option: str) -> bool:
+    """A ``TPolyLine`` drawn as its outline."""
+    return isinstance(obj, Primitive) and obj.classname == "TPolyLine" and "F" not in option.upper()
+
+
 def _described(obj: Any) -> str:
     """How something skipped is named in the warning: its class, and its name if it has one."""
     if isinstance(obj, str):
@@ -139,8 +169,11 @@ def _paint_pad(
     scene = Scene(figure, pad, box, colors, (canvas.width, canvas.height), skipped)
     open_axes(scene)
     _background(scene)
-    for obj, option in pad.primitives:
-        _paint_one(scene, obj, option, canvas)
+    for obj, option in _gathered(pad.primitives):
+        if isinstance(obj, list):
+            polylines(scene, obj)
+        else:
+            _paint_one(scene, obj, option, canvas)
     default_title(scene)
     dress(scene)
     return scene

@@ -81,11 +81,13 @@ def test_the_one_entry_fill_of_a_counted_value_adds_its_sums_and_its_moment() ->
 
 
 def test_a_two_coordinate_entry_adds_a_cross_moment() -> None:
-    """``fTsumwxy`` is the product, which only an entry with two coordinates has."""
+    """``fTsumwxy`` is the product, which only an entry with two coordinates has: ``w*x``,
+    whose last factor ``y`` is multiplied in as the sum adds it, as ROOT's ``+=`` does."""
     terms = dict(one_terms(1.0, (2.0, 3.0)))
-    assert terms["fTsumwxy"] == 6.0
-    assert terms["fTsumwx"] == 2.0
-    assert terms["fTsumwy"] == 3.0
+    assert terms["fTsumwxy"] == (2.0, 3.0)
+    assert terms["fTsumwx"] == (1.0, 2.0)
+    assert terms["fTsumwy"] == (1.0, 3.0)
+    assert terms["fTsumw"] == (1.0, None)
 
 
 def test_a_profile_of_two_axes_fills_one_entry_into_the_cross_moment_it_keeps() -> None:

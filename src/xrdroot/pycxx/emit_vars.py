@@ -541,10 +541,10 @@ def _mentions(python: str, name: str) -> bool:
 
 def _initialiser(decl: VarDecl) -> Expr | None:
     """What an ``auto`` declaration's type is that of: its initialiser - or, for
-    ``decltype(m) n;``, the variable ``m``."""
+    ``decltype(m) n;``, the variable ``m``, and for ``decltype(Event::id) n;`` the member."""
     ctype = decl.ctype
     if ctype.name == "decltype" and ctype.args:
-        return Name(decl.where, [str(ctype.args[0])])
+        return Name(decl.where, str(ctype.args[0]).split("::"))
     return decl.init if decl.init is not None else (decl.args[0] if decl.args else None)
 
 

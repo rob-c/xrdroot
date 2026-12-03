@@ -44,6 +44,7 @@ from ...wbranch import (
     _collection_info,
     clones_members,
     column_keys,
+    element_of,
     tref_record,
     vector_of,
 )
@@ -144,6 +145,90 @@ class Lorentzes(Kind):
         return columns
 
 
+class Members(Kind):
+    """A container of pairs, or of complexes, split as ROOT splits a collection of a class.
+
+    ROOT gives such a branch the collection's own class name and a leaf counting its items,
+    then one branch per member of the pair or complex each item is - ``first`` and
+    ``second``, or ``_real`` and ``_imag`` - every leaf counted by the collection's. The
+    class the items are of is described in the file, as ROOT's own dictionary describes it,
+    because that is the streamer the member rows are read by.
+    """
+
+    def __init__(self, element: Layout, container: str,
+                 members: tuple[tuple[str, str], ...]) -> None:
+        self.element, self.container = element, container
+        self.members = tuple(members)
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return Collection(self.element, own=True, container=self.container, split=max(split, 1),
+                          basket_size=bufsize)  # fmt: skip
+
+    def entry(self, obj: Any) -> Any:
+        names = tuple(name for name, _code in self.members)
+        rows = np.asarray([[getattr(one, name) for name in names] for one in obj])
+        return rows.reshape(len(rows), len(names))
+
+    def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
+        counts = np.asarray([len(rows) for rows in entries], dtype=np.int64)
+        offsets = np.concatenate([[0], np.cumsum(counts)])
+        flat = np.concatenate(entries) if entries else np.zeros((0, len(self.members)))
+        columns: dict[str, Any] = {keys[0]: counts}
+        for at, key in enumerate(keys[1:]):
+            code = self.members[at][1]
+            columns[key] = Jagged(np.ascontiguousarray(flat[:, at]).astype(code), offsets)
+        return columns
+
+
+def _membered(obj: Any) -> Members | None:
+    """The kind of a container whose items are rows of two numbers, if this is one.
+
+    A ``std::map``'s items are pairs of its key and value; a sequence of ``std::complex``
+    holds the two numbers its streamer writes one as. Both are members a split collection
+    lays out a row per item for, which is what :class:`Members` builds; a map of anything
+    but numbers, and a container of anything but complexes, answer ``None`` - the one a
+    branch holds as the objects its values are, the other the plain column it always was.
+    A ``std::vector`` of pairs is deliberately not one: its whole-object column is what
+    this writer has written since it learned pairs, and nothing pins its branch structure
+    to ROOT's split one.
+    """
+    from ...cppstd.containers import is_map
+
+    if is_map(obj):
+        key, value = obj.kinds
+        names = ("first", "second")
+        kinds = (key, value)
+    else:
+        element = getattr(type(obj), "element", None)
+        if element is None or not str(getattr(element, "__cpp_name__", "")).startswith("complex<"):
+            return None
+        # ``complex_type`` sets ``part`` on every class it makes, so the two members are
+        # the width it names.
+        names = ("_real", "_imag")
+        kinds = (element.part, element.part)
+    try:
+        members = tuple((name, _kind_code(kind)) for name, kind in zip(names, kinds, strict=True))
+    except (KeyError, TypeError):
+        return None  # a map of objects: the column its values stream is another arm's
+    return Members(element_of(members), _spaced(str(obj.__cpp_name__)), members)
+
+
+def _kind_code(kind: Any) -> str:
+    """The :mod:`array` type one member's kind is: a NumPy dtype, which every number a map
+    or a complex holds arrives as - ROOT's typedefs included. A class is a map of objects,
+    whose column is another arm's, and the caller is told so."""
+    if isinstance(kind, np.dtype):
+        from .tree import PLATFORM
+
+        return str(PLATFORM.get(kind.char, kind.char))
+    raise KeyError(str(getattr(kind, "__cpp_name__", "")))  # the caller takes it to its own arm
+
+
+def _spaced(cpp_name: str) -> str:
+    """ROOT's spacing of a container's own name: a closing ``>`` spaced from one before it."""
+    return cpp_name[:-1] + " >" if cpp_name.endswith(">>") else cpp_name
+
+
 class _Whole(Kind):
     """Objects streamed whole, one entry the bytes of one."""
 
@@ -190,6 +275,102 @@ class MacroWhole(_Whole):
         return bytes(buf.data)
 
 
+class MacroSplit(Kind):
+    """An object of a class a macro declared, split as ROOT splits one whatever it holds - bases,
+    strings, objects and ``TClonesArray`` members - each entry the object as plain data, and every
+    column's value taken out of that by :class:`~xrdroot.wsplit.SplitDeclared`."""
+
+    def __init__(self, split: Any) -> None:
+        self._split = split
+        #: For each entry filled, which objects of each collection were built again in a slot
+        #: that held one - by the branch of their ``fBits`` - which a file does not keep.
+        self.placed: list[dict[str, list[bool]]] = []
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return self._split  # type: ignore[no-any-return]
+
+    def entry(self, obj: Any) -> Any:
+        from ..core.declared import payload_of
+
+        made = payload_of(obj)
+        assert made is not None  # a macro's class is what made this kind
+        self.placed.append({name: [bool(item.__dict__.get("_placed")) for item in
+                                   _live(obj, path)] for name, path in self._split.placed_bits()})
+        return self._split.taken(made.instance)
+
+    def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
+        """A column per key: each entry's value for it, as its column packs them."""
+        return {key: [entry[at] for entry in entries] for at, key in enumerate(keys)}
+
+    def shown(self, branch: str, entry: int, value: Any) -> Any:
+        """What ``TTree::Show`` of the tree being filled prints for ``branch``: the bits the
+        file holds, as the objects being filled carry them - which ROOT reads the entry back
+        into - so an object built again in a slot of its collection is not on the heap."""
+        placed = self.placed[entry].get(branch) if 0 <= entry < len(self.placed) else None
+        if not placed:
+            return value
+        bits = np.asarray(value).reshape(-1)
+        # The bit is cleared by an exclusive or: ``~ON_HEAP`` is negative, which a uint32 refuses.
+        return np.where(placed[: len(bits)], bits ^ (bits & ON_HEAP), bits)
+
+
+#: ``TObject::kIsOnHeap``.
+ON_HEAP = 0x01000000
+
+
+def _live(obj: Any, path: tuple[str, ...]) -> list[Any]:
+    """The objects ``path`` leads to through a live object: a member by its attribute, a base
+    as the object itself, and :data:`~xrdroot.wsplit.EACH` into every object of a collection."""
+    from ...wsplit import EACH
+
+    found = [obj]
+    for step in path:
+        if step == EACH:
+            found = [item for held in found for item in list(held)[: held.GetEntriesFast()]]
+        else:
+            found = [getattr(held, _attribute(step), held) for held in found]
+    return found
+
+
+def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> Kind | None:
+    """The kind splitting an object of a macro's class as ROOT does, or ``None`` for one holding
+    something this writer does not split - which is then written whole, as it always was."""
+    from ...wbranch import Described
+    from ...wdobjects import write_members
+    from ...wsplit import SplitDeclared, unrolled
+    from ..core.declared import payload_of
+
+    made = payload_of(obj)
+    assert made is not None  # a macro's class is what made this kind
+    catalogue = made.catalogue
+    with contextlib.suppress(Exception):  # every class one entry reaches, described
+        write_members(WBuffer(), made.instance, catalogue)
+    try:
+        nodes = unrolled(catalogue, made.instance, name, split)
+    except UnsupportedFeatureError:
+        return None
+    _describe_pointed_at(catalogue)
+    checksum, version, _elements = catalogue.info(made.classname)
+    own, _sum = catalogue.version_of(made.classname)
+    described = tuple(Described(name, info[1], info[0], info[2])
+                      for name, info in catalogue.entries().items())  # fmt: skip
+    return MacroSplit(SplitDeclared(
+        made.classname, checksum, version if own else -1, nodes, catalogue, described,
+        tuple(catalogue.used), _process_index, split=split, basket_size=bufsize,
+    ))  # fmt: skip
+
+
+def _process_index(unique: int) -> int:
+    """The index the file being written gives the process that numbered the object ``unique``
+    identifies - what ``TBufferFile::WriteProcessID`` answers - or 0 with no file to ask."""
+    from ..core.directories import current_file
+    from ..core.references import TProcessID
+
+    file = current_file()
+    process = TProcessID.GetProcessWithUID(unique)
+    return 0 if file is None else int(file.WriteProcessID(process))
+
+
 def _describe_pointed_at(catalogue: Any) -> None:
     """Describe every class the program declares that derives from one described already.
 
@@ -216,15 +397,15 @@ def _describe_pointed_at(catalogue: Any) -> None:
 
 
 def _splittable(obj: Any, split: int) -> bool:
-    """Can this writer split an object of a macro's class: a class of numbers alone, standing
+    """Can :class:`Macro` split an object of a macro's class: a class of numbers alone, standing
     on no base, at a split level above 0?"""
     if split < 1:
         return False
     try:
-        declared(type(obj))
+        layout = declared(type(obj))
     except UnsupportedFeatureError:
         return False
-    return True
+    return not layout.bases  # a base is a branch of its own, which :class:`MacroSplit` makes
 
 
 class Lorentz4(_Whole):
@@ -478,6 +659,12 @@ def _kind(obj: Any, split: int = 0) -> Kind | None:
         return Lorentz4()
     if isinstance(obj, TClonesArray):
         return Clones() if split < 1 else SplitArray(_element(obj._class))
+    membered = _membered(obj)
+    if membered is not None:
+        # A container of pairs or of complexes splits at a level above 0 and is written
+        # whole below it, as ROOT writes it: the whole column is the leaf the address's
+        # members make, which is what ``TTree::Branch`` falls back to here.
+        return membered if split >= 1 else None
     return _held_kind(obj)
 
 
@@ -575,9 +762,18 @@ def _nested(obj: Any) -> str | None:
     collection of collections is one - ROOT splits a ``vector`` of a class of its own,
     such as ``std::pair``, into a branch per member, which this writer refuses for want
     of a count no writer here makes.
+
+    A collection of containers whose items are classes - a ``vector`` of a
+    ``vector<TH1F>``, of maps - is the rows the leaf branch lays out instead, so it is
+    not claimed here: only a collection of containers of values, which no row holds,
+    is this kind's.
     """
+    from ...wcolumns import nested_members
+
     kind = str(getattr(obj, "value_type", ""))
-    return vector_of(kind) if hasattr(obj, "push_back") and kind.startswith("vector<") else None
+    if not hasattr(obj, "push_back") or not kind.startswith("vector<"):
+        return None
+    return vector_of(kind) if nested_members(kind) is None else None
 
 
 class Nested(_Whole):
@@ -688,9 +884,20 @@ class ObjectSlot:
     def spec(self) -> Spec:
         return self._spec
 
+    def shown(self, branch: str, entry: int, value: Any) -> Any:
+        """What ``TTree::Show`` prints for ``branch`` of this object in ``entry``, as the kind
+        says the objects filled hold it."""
+        own = getattr(self._kind, "shown", None)
+        return value if own is None else own(branch, entry, value)
+
     def nbytes(self, value: Any) -> int:
-        """What ``Fill`` says this entry took: its bytes, or eight a number."""
-        return len(value) if isinstance(value, bytes) else 8 * int(np.size(value))
+        """What ``Fill`` says this entry took: its bytes, or eight a number - each column's,
+        for an entry that is a value per column."""
+        if isinstance(value, bytes):
+            return len(value)
+        if isinstance(value, tuple):
+            return sum(self.nbytes(part) for part in value)
+        return 8 * int(np.size(value))
 
     def takes(self, value: Any) -> int:
         """How many bytes of a basket one entry took, as a store's slot counts."""
@@ -818,7 +1025,7 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
         _no_layout(obj, name)
         return None
     if isinstance(kind, Macro) and not _splittable(obj, split):
-        kind = MacroWhole()
+        kind = (_split_macro(name, obj, split, bufsize) if split > 0 else None) or MacroWhole()
     return ObjectSlot(name, address, kind, kind.spec(obj, split, bufsize))
 
 def row_object(row: dict[str, Any], classname: str) -> Any:

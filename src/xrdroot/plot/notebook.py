@@ -28,9 +28,6 @@ from ..notebook import (
     directory_table as directory_table,
 )
 from ..notebook import (
-    rntuple_table as rntuple_table,
-)
-from ..notebook import (
     table as table,
 )
 from ..notebook import (
@@ -39,7 +36,7 @@ from ..notebook import (
 from . import backends, build
 from .backends import astext
 
-__all__ = ["chain_table", "directory_table", "figure", "rntuple_table", "table", "tree_table"]
+__all__ = ["chain_table", "directory_table", "figure", "table", "tree_table"]
 
 
 def _text(obj: Any) -> str:

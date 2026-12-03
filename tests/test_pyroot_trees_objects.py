@@ -281,3 +281,23 @@ def test_a_branch_of_an_address_that_names_no_class_reads_the_leaf_it_holds():
     x = np.zeros(3)
     branch = tree.Branch("x", x)
     assert [leaf.GetName() for leaf in branch.GetListOfLeaves()] == ["x"]
+
+
+def test_a_reader_declared_for_a_container_over_a_classs_members_invents_nothing(monkeypatch):
+    """A reader declared for a container - a map, a sequence of vectors - over a branch of
+    a class's members leaves them as they read: the members a class's row holds are not a
+    container's rows, whichever container the reader names."""
+    from xrdroot.cppstd.containers import class_for
+
+    held = Cell(Holder())
+    out, _tree = _filled("wrongcontainer", lambda t: t.Branch("h", held, 32000, 1),
+                         lambda i: None, entries=1)  # fmt: skip
+    out.Close()
+    monkeypatch.delitem(DECLARED, "Holder", raising=False)
+    back = ROOT.TFile("wrongcontainer.root").Get("T")
+    for spelled in ("map<int,double>", "vector<vector<int> >"):
+        reader = ROOT.TTreeReader(back)
+        value = ROOT.TTreeReaderValue[class_for(spelled)](reader, "h")
+        assert reader.Next()
+        members = value.__deref__()
+        assert isinstance(members, dict) and members["m_a"].tolist() == [0, 0, 0]

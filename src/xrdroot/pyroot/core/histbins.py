@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -33,6 +33,21 @@ class Bins:
     _core: Any
     DIM: int
     GetDimension: Any
+
+    if TYPE_CHECKING:  # what a type checker reads is the attribute above, always there
+        pass
+    else:
+
+        def __getattr__(self, name: str) -> Any:
+            """``_xrd`` while entries wait in the buffer: the buffer emptied into it first, as
+            every method of ROOT's that reads a histogram empties it (:mod:`.histgrowth`)."""
+            if name == "_xrd":
+                from .histgrowth import buffered
+
+                held = buffered(self)
+                if held is not None:
+                    return held
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def _widths(self) -> list[int]:
         """The cells along each axis, flow included, as the global bin number counts them."""
@@ -97,6 +112,11 @@ class Bins:
         made on the axis if it has none yet, as ROOT fills a histogram of
         categories.
         """
+        growth = self.__dict__.get("_growth")
+        if growth is not None:  # an axis its entries shape: buffered, or grown to take them
+            done = growth.fill(self, args)
+            if done is not None:
+                return int(done)
         if set(map(type, args)) <= SCALARS:  # plain numbers: the common case, at its quickest
             self._check_ranged(args)
             coordinates: list[Any] = [float(value) for value in args[: self.DIM]]
@@ -121,7 +141,8 @@ class Bins:
 
     def _check_ranged(self, args: tuple[Any, ...]) -> None:
         """Refuse a number filled into an axis booked with no range, which ROOT bins by the
-        range of its first entries - the buffer of them it keeps - and this does not."""
+        range of its first entries - the buffer of them it keeps - and this keeps only for a
+        histogram of one axis (:mod:`.histgrowth`)."""
         auto = self.__dict__.get("_auto_axes")
         if not auto:
             return
@@ -133,8 +154,8 @@ class Bins:
             raise UnsupportedFeatureError(
                 f"{owner.GetName()!r} was booked with an axis of no range (its upper edge at or "
                 f"below its lower one), which ROOT fills from a buffer of the first entries "
-                f"and then gives the range they span; that buffer is not here - give the axis "
-                f"its range, or fill it by label"
+                f"and then gives the range they span; that buffer is kept here only for a "
+                f"histogram of one axis - give the axis its range, or fill it by label"
             )
 
     def _fill_one(self, args: tuple[Any, ...], coordinates: list[Any], labelled: bool) -> int:

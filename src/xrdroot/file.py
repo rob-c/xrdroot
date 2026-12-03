@@ -81,6 +81,7 @@ class Source:
         "info",
         "companions",
         "_streamers",
+        "_wholes",
         "_pid",
         "_reopen",
         "_inherited",
@@ -103,6 +104,8 @@ class Source:
         #: friends are in - which close when it does.
         self.companions: list[Any] = []
         self._streamers: dict[str, Any] | None = None
+        #: How an object of each class standing alone in a key reads, worked out once.
+        self._wholes: dict[str, Any] = {}
         self._pid = os.getpid()
         self._reopen = reopen
         self._inherited: IO[bytes] | None = None
@@ -132,6 +135,20 @@ class Source:
 
             self._streamers = read_streamers(self)
         return self._streamers
+
+    def whole(self, classname: str) -> Any:
+        """How an object of ``classname`` standing alone in a key reads: worked out from the
+        file's description of the class once, and kept with that description.
+
+        Working the plan out costs several times what reading one object by it does, and
+        a file of ten thousand histograms asks for the same plan ten thousand times.
+        """
+        found = self._wholes.get(classname)
+        if found is None:
+            from .interp import whole_object
+
+            found = self._wholes[classname] = whole_object(classname, self)
+        return found
 
     def _adopt(self) -> None:
         """Open the file again, because this process is not the one that did.
@@ -303,12 +320,14 @@ class Directory:
     for ``"events;1"`` outright.
     """
 
-    __slots__ = ("_source", "_keys", "path")
+    __slots__ = ("_source", "_keys", "path", "_index")
 
     def __init__(self, source: Source, keys: list[Key], path: str = "") -> None:
         self._source = source
         self._keys = keys
         self.path = path
+        #: The keys by name - see :meth:`_named` - with the list they index and its length.
+        self._index: tuple[list[Key], int, dict[str, list[Key]]] | None = None
 
     def __repr__(self) -> str:
         return f"<Directory {self.path or '/'} with {len(self._keys)} keys>"
@@ -322,9 +341,7 @@ class Directory:
     def _key(self, name: str) -> Key:
         wanted, _, cycle = name.partition(";")
         found = None
-        for key in self._keys:
-            if key.name != wanted:
-                continue
+        for key in self._named(wanted):
             if cycle:
                 if str(key.cycle) == cycle:
                     return key
@@ -333,6 +350,21 @@ class Directory:
         if found is None:
             raise KeyError(f"{name!r} is not in {self.path or '/'}; there is {', '.join(self)}")
         return found
+
+    def _named(self, name: str) -> list[Key]:
+        """Every key of ``name``, in the order written.
+
+        A file of ten thousand histograms read a name at a time took a pass over all of
+        its keys for each, a time growing with the square of the keys. The index is made
+        again whenever the list was replaced or grew - an update appends to it.
+        """
+        index = self._index
+        if index is None or index[0] is not self._keys or index[1] != len(self._keys):
+            made: dict[str, list[Key]] = {}
+            for key in self._keys:
+                made.setdefault(key.name, []).append(key)
+            index = self._index = (self._keys, len(self._keys), made)
+        return index[2].get(name, [])
 
     def key(self, name: str) -> Key:
         """The key ``name`` is read through - the newest cycle, or ``"name;2"``'s.
@@ -399,9 +431,9 @@ class Directory:
             return require("io.workspace", "RooWorkspace")(
                 key.buffer(self._source), self._source.streamers()
             )
-        from .interp import Refused, whole_object
+        from .interp import Refused
 
-        column = whole_object(key.classname, self._source)
+        column = self._source.whole(key.classname)
         if isinstance(column, Refused):
             raise UnsupportedFeatureError(
                 f"{key.name!r} is a {key.classname}, and this reader will not guess at "
@@ -483,6 +515,38 @@ def _directory_record(source: Source, seek: int, empty: bool = False) -> dict[st
     return {"seek_keys": seek_keys, "nbytes_keys": nbytes_keys}
 
 
+#: The front of every record's key: its length, version, unpacked length, date and key length.
+RECORD_FRONT = struct.Struct(">ihiIh")
+#: ``TFile::GetCompressionFactor`` stops this many bytes short of the file's end.
+FACTOR_MARGIN = 100
+
+
+def single(value: float) -> float:
+    """``value`` as a ``Float_t`` holds it: ROOT sums a file's sizes in single precision."""
+    return float(struct.unpack("f", struct.pack("f", value))[0])
+
+
+def add_record(sizes: tuple[float, float], nbytes: int, unpacked: int) -> tuple[float, float]:
+    """``sizes`` - stored and unpacked bytes - with one more record, in single precision."""
+    return single(sizes[0] + nbytes), single(sizes[1] + unpacked)
+
+
+def record_sizes(source: Source, begin: int, end: int) -> tuple[float, float]:
+    """How many bytes the records from ``begin`` take, and would take unpacked, summed as
+    ``TFile::GetCompressionFactor`` walks them: from ``begin`` itself, stepping over each
+    gap by its negated length, and stopping :data:`FACTOR_MARGIN` bytes short of ``end``."""
+    sizes = (single(begin), single(begin))
+    at = begin
+    while at < end - FACTOR_MARGIN:
+        nbytes, _, objlen, _, keylen = RECORD_FRONT.unpack(source.read(at, RECORD_FRONT.size))
+        if nbytes == 0:
+            break
+        if nbytes > 0:
+            sizes = add_record(sizes, nbytes, keylen + (objlen or nbytes - keylen))
+        at += abs(nbytes)
+    return sizes
+
+
 class ROOTFile(Directory):
     """An open ROOT file.
 
@@ -493,7 +557,7 @@ class ROOTFile(Directory):
     names, and closing it closes whatever it was opened over.
     """
 
-    __slots__ = ("version", "compression", "uuid", "_closed", "__weakref__")
+    __slots__ = ("version", "compression", "uuid", "_closed", "_extent", "__weakref__")
 
     def __init__(self, source: Source) -> None:
         header = source.read(0, 100)
@@ -505,9 +569,10 @@ class ROOTFile(Directory):
         version, begin = struct.unpack_from(">ii", header, 4)
         wide = version >= 1000000
         form = ">qqiiiBiqi" if wide else ">iiiiiBiii"
-        (_end, _free, _nfree_bytes, _nfree, nbytes_name, _units, compression, info, ninfo) = (
+        (end, _free, _nfree_bytes, _nfree, nbytes_name, _units, compression, info, ninfo) = (
             struct.unpack_from(form, header, 12)
         )
+        self._extent = (begin, end)
         self.version = version % 1000000
         self.compression = compression
         source.info = (info, ninfo)
@@ -518,6 +583,11 @@ class ROOTFile(Directory):
 
     def __repr__(self) -> str:
         return f"<ROOTFile {self._source.name!r} written by ROOT {self.version}>"
+
+    def compression_factor(self) -> float:
+        """How much larger the records would be unpacked: ``TFile::GetCompressionFactor``."""
+        stored, unpacked = record_sizes(self._source, *self._extent)
+        return single(unpacked / stored)
 
     @property
     def name(self) -> str:

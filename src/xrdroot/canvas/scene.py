@@ -114,7 +114,17 @@ class Scene:
         the pad's range is settled, so they are given heights from just after the data,
         below everything painted later, as ROOT's would be.
         """
-        if self.frame_depth is None and self.owner is not None and self.owner[0] is obj:
+        if self.frame_depth is None:
+            self.raise_frame(obj)
+
+    def raise_frame(self, obj: Any) -> None:
+        """Keep the frame's heights here, over all drawn so far, when ``obj`` is the owner.
+
+        Drawing the owner again with ``AXIS SAME`` - ``RooPlot::Draw`` ends so - repaints
+        ROOT's axes over the curves and points drawn after the histogram, and still under
+        anything drawn after that.
+        """
+        if self.owner is not None and self.owner[0] is obj:
             self.frame_depth = self.depth
             self.depth += FRAME_LAYERS
 

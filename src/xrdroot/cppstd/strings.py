@@ -71,8 +71,15 @@ def char_pointer(value: Any) -> Any:
     and casting back to the object's class gives the object again - ROOT's own
     ``TDirectory::CloneObject`` makes an object as ``(char *)f.IsA()->New()``, moves it by the
     base class's offset and casts it back. A ``str`` here is text and stays text.
+
+    A null pointer stays null: C tests a ``char *`` against null, and a loop like
+    ``while ((direntry = (char *)GetDirEntry(dirp)))`` ends at one - an empty string
+    would be an entry the loop kept reading. What takes text treats ``None`` as ``cstr``
+    does, and ``printf`` answers glibc's ``(null)``.
     """
-    if value is None or isinstance(value, int):
+    if value is None:
+        return None
+    if isinstance(value, int):
         return cstr(value)
     if hasattr(value, "__len__") and hasattr(value, "__getitem__"):
         return value  # text, or a buffer of characters: indexing it reads them

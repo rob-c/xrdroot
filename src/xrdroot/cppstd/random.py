@@ -2,20 +2,28 @@
 
 ROOT's interpreter on macOS is built against libc++, so a macro's random
 numbers are libc++'s: the Mersenne Twister of the standard (seeded 5489
-unless told), ``generate_canonical`` of two of its words for a double,
-``uniform_real_distribution`` scaling that, and ``normal_distribution`` by
-Marsaglia's polar method, keeping the second of each pair for the next call.
+unless told), ``generate_canonical`` of two of its words for a double and of
+one for a float, ``uniform_real_distribution`` scaling that,
+``normal_distribution`` by Marsaglia's polar method, keeping the second of each
+pair for the next call, and ``poisson_distribution`` as libc++ draws its counts.
+Where libc++ writes ``a * b + c`` clang fuses it on arm64, the Mac ROOT's runs are
+compared on, so those steps are rounded once here too wherever the machine fuses
+(:func:`xrdroot.cppstd.contraction.fmuladd`).
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from typing import Any
 
 import numpy as np
 
+from .contraction import fmuladd, fmuladdf
+
 __all__ = ["default_random_engine", "mt19937", "normal_distribution",
-           "uniform_real_distribution", "uniform_int_distribution"]
+           "uniform_real_distribution", "uniform_int_distribution", "exponential_distribution",
+           "poisson_distribution"]
 
 #: The twister's word count, its shift, and the constants of its recurrence and tempering.
 N, M = 624, 397
@@ -112,17 +120,24 @@ def canonical(engine: Any) -> float:
     return (low + float(engine()) * 4294967296.0) / 18446744073709551616.0
 
 
+def canonical_float(engine: Any) -> np.float32:
+    """libc++'s ``generate_canonical<float, 24>``: one word, made a float, over ``2**32`` - in
+    float arithmetic, so that a word near the top rounds to 1.0, as libc++'s does."""
+    return np.float32(engine()) / np.float32(4294967296.0)
+
+
 class uniform_real_distribution:
-    """``std::uniform_real_distribution(a, b)``."""
+    """``std::uniform_real_distribution(a, b)``: of ``double``, or of ``float`` when named so,
+    whose values are worked out in float arithmetic from one word each."""
 
     def __init__(self, a: float = 0.0, b: float = 1.0) -> None:
         self._a, self._b = float(a), float(b)
 
     def __class_getitem__(cls, kind: Any) -> type:
-        return cls
+        return _FloatUniform if str(kind).strip() == "float" else cls
 
     def __call__(self, engine: Any) -> float:
-        return (self._b - self._a) * canonical(engine) + self._a
+        return fmuladd(self._b - self._a, canonical(engine), self._a)
 
     def a(self) -> float:
         return self._a
@@ -132,6 +147,18 @@ class uniform_real_distribution:
 
     def reset(self) -> None:
         """``reset``: nothing is kept between calls."""
+
+
+class _FloatUniform(uniform_real_distribution):
+    """``std::uniform_real_distribution<float>``: ``(b - a) * u + a`` in floats, the multiply
+    and the add fused, as clang contracts them on the arm64 Mac ROOT's runs are compared on."""
+
+    def __init__(self, a: float = 0.0, b: float = 1.0) -> None:
+        super().__init__(float(np.float32(a)), float(np.float32(b)))
+        self._width = float(np.float32(self._b) - np.float32(self._a))
+
+    def __call__(self, engine: Any) -> float:
+        return fmuladdf(self._width, float(canonical_float(engine)), self._a)
 
 
 class uniform_int_distribution:
@@ -190,13 +217,13 @@ class normal_distribution:
             up, self._kept = self._kept, None
         else:
             up = self._pair(engine)
-        return up * self._stddev + self._mean
+        return fmuladd(up, self._stddev, self._mean)
 
     def _pair(self, engine: Any) -> float:
         while True:
             u = 2.0 * canonical(engine) - 1.0
             v = 2.0 * canonical(engine) - 1.0
-            s = u * u + v * v
+            s = fmuladd(u, u, v * v)
             if 0.0 < s <= 1.0:
                 break
         factor = math.sqrt(-2.0 * math.log(s) / s)
@@ -211,3 +238,136 @@ class normal_distribution:
 
     def reset(self) -> None:
         self._kept = None
+
+
+class exponential_distribution:
+    """``std::exponential_distribution(lambda)``: ``-log(1 - u) / lambda``, one double ``u``."""
+
+    def __init__(self, rate: float = 1.0) -> None:
+        self._lambda = float(rate)
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+    def __call__(self, engine: Any) -> float:
+        return -math.log(1.0 - canonical(engine)) / self._lambda
+
+    def reset(self) -> None:
+        """``reset``: nothing is kept between calls."""
+
+
+#: ``n!`` for the counts below ten, which libc++'s Poisson weighs a small count with.
+FACTORIALS = (1, 1, 2, 6, 24, 120, 720, 5040, 40320, 362880)
+
+#: The coefficients of libc++'s series for ``log(1 + v)``-like terms of a large count's weight.
+POISSON_SERIES = (0.1250060, -0.1384794, 0.1421878, -0.1661269, 0.2000118, -0.2500068,
+                  0.3333333, -0.5)  # fmt: skip
+
+
+class poisson_distribution:
+    """``std::poisson_distribution(mean)``, count for count as libc++'s.
+
+    Below a mean of ten a count is how many uniform numbers multiply to more than
+    ``exp(-mean)``; from ten on it is Ahrens and Dieter's normal approximation with its
+    exponential correction, step for step as libc++ writes it, so that the same engine
+    gives the same counts and leaves the same words for whatever draws next.
+    """
+
+    def __init__(self, mean: float = 1.0) -> None:
+        self._mean = sys.float_info.max if math.isinf(mean) else float(mean)
+        if self._mean < 10:
+            self._l = math.exp(-self._mean)
+            return
+        mean = self._mean
+        self._s = math.sqrt(mean)
+        self._d = 6 * mean * mean
+        self._l = float(math.trunc(mean - 1.1484))
+        self._omega = 0.3989423 / self._s
+        b1 = 0.4166667e-1 / mean
+        b2 = 0.3 * b1 * b1
+        c3 = 0.1428571 * b1 * b2
+        c2 = fmuladd(-15.0, c3, b2)
+        c1 = fmuladd(45.0, c3, fmuladd(-6.0, b2, b1))
+        self._c = (fmuladd(-15.0, c3, fmuladd(3.0, b2, 1.0 - b1)), c1, c2, c3)
+        self._c_tail = 0.1069 / mean
+
+    def __class_getitem__(cls, kind: Any) -> type:
+        return cls
+
+    def __call__(self, engine: Any) -> int:
+        return self._small(engine) if self._mean < 10 else self._large(engine)
+
+    def _small(self, engine: Any) -> int:
+        count, p = 0, canonical(engine)
+        while p > self._l:
+            p *= canonical(engine)
+            count += 1
+        return count
+
+    def _large(self, engine: Any) -> int:
+        """A count near the mean: the normal guess kept when it passes the quick test,
+        else the exponential's draws until one is accepted."""
+        g = fmuladd(self._s, normal_distribution()(engine), self._mean)
+        if g > 0:
+            tx = float(math.trunc(g))
+            if tx >= self._l:
+                return _clamped(tx)
+            difmuk, u = self._mean - tx, canonical(engine)
+            if self._d * u >= difmuk * difmuk * difmuk:
+                return _clamped(tx)
+            if self._accepts(tx, difmuk, u, None):
+                return _clamped(tx)
+        return self._from_exponential(engine)
+
+    def _from_exponential(self, engine: Any) -> int:
+        draw = exponential_distribution()
+        while True:
+            e = draw(engine)
+            u = canonical(engine)
+            u += u - 1.0
+            t = 1.8 + (-e if u < 0 else e)
+            if t <= -0.6744:
+                continue
+            tx = float(math.trunc(fmuladd(self._s, t, self._mean)))
+            if self._accepts(tx, self._mean - tx, u, e):
+                return _clamped(tx)
+
+    def _accepts(self, tx: float, difmuk: float, u: float, e: float | None) -> bool:
+        """Whether the count ``tx`` is kept: its weight against the normal's, with the
+        exponential's ``e`` when the count came from it."""
+        px, py = self._weight(tx, difmuk)
+        r = (0.5 - difmuk) / self._s
+        r2 = r * r
+        fx = -0.5 * r2
+        c0, c1, c2, c3 = self._c
+        fy = self._omega * fmuladd(fmuladd(fmuladd(c3, r2, c2), r2, c1), r2, c0)
+        if e is None:
+            return fmuladd(-u, fy, fy) <= py * math.exp(px - fx)
+        return self._c_tail * abs(u) <= fmuladd(py, math.exp(px + e), -(fy * math.exp(fx + e)))
+
+    def _weight(self, tx: float, difmuk: float) -> tuple[float, float]:
+        """The logarithm's part and the factor of a count's Poisson weight, as libc++ splits it."""
+        if 0 <= tx < 10:
+            return -self._mean, math.pow(self._mean, tx) / FACTORIALS[int(tx)]
+        delta = 0.8333333e-1 / tx
+        delta = fmuladd(-(4.8 * delta * delta), delta, delta)
+        v = difmuk / tx
+        if abs(v) > 0.25:
+            px = fmuladd(tx, math.log(1 + v), -difmuk) - delta
+        else:
+            series = POISSON_SERIES[0]
+            for coefficient in POISSON_SERIES[1:]:
+                series = fmuladd(series, v, coefficient)
+            px = fmuladd(tx * v * v, series, -delta)
+        return px, 0.3989423 / math.sqrt(tx)
+
+    def mean(self) -> float:
+        return self._mean
+
+    def reset(self) -> None:
+        """``reset``: nothing is kept between calls."""
+
+
+def _clamped(count: float) -> int:
+    """A count as libc++'s ``__clamp_to_integral`` makes an ``int`` of it: cut at its range."""
+    return int(max(-(2**31), min(count, 2**31 - 1)))

@@ -58,14 +58,62 @@ def _entries_before(varexp: str, registry: Any) -> float:
     return float(getattr(held, "entries", 0.0))
 
 
+def _picture(option: str, parts: int) -> str | None:
+    """What a draw of more than three expressions makes: nothing with ``goff``, parallel
+    coordinates with ``para``, the OpenGL data set with ``gl5d`` of five; ``None`` for a
+    picture that is not drawn here."""
+    if "goff" in option:
+        return "goff"
+    if "para" in option and "candle" not in option:
+        return "para"
+    return "gl5d" if "gl5d" in option and parts == 5 else None
+
+
+def _refuse_picture(text: str, option: str) -> None:
+    from ...errors import UnsupportedFeatureError
+
+    drawn = "candles of each variable" if "candle" in option else "a picture of them"
+    raise UnsupportedFeatureError(
+        f"{text!r} draws more than three variables at once, and {drawn} is not drawn here; "
+        f"draw with option para for parallel coordinates, or goff and use GetVal(i)"
+    )
+
+
+def _row_widths(batch: dict[str, Any]) -> np.ndarray[Any, Any] | None:
+    """How many values each entry of one batch was drawn as, when its rows are not one apiece.
+
+    A selection over a collection keeps *elements*: a cut written on a fixed-size array
+    branch, or on ``3`` of ``jet_pt``, passes some elements of an entry and not others,
+    and ROOT then draws one row for each element it passed. What comes back from the read
+    is that many values per entry in the columns that loop, and one per entry in those
+    that do not - so the columns have to be paired up before anything is handed back as
+    ``GetV1`` and its kin. ``None`` is a batch of one value per entry, which is the usual
+    shape and needs no pairing.
+    """
+    for value in batch.values():
+        if isinstance(value, Jagged):
+            return np.asarray(value.lengths(), dtype=np.int64)
+    return None
+
+def _flat(value: Any) -> np.ndarray[Any, Any]:
+    """One batch's values for one expression, every row of them in one array.
+
+    A string column becomes the code of its first character, as ``TSelectorDraw::fVal`` keeps
+    it, so a draw of a ``char`` leaf has numbers to put on a parallel-coordinates axis.
+    """
+    if isinstance(value, Jagged):
+        return np.asarray(value.flat, dtype=np.float64)
+    return _doubles(value)
+
 class _Player(_Friends):
     """What a tree draws, scans and prints."""
 
-    def _view(self) -> Any:
-        """What is drawn and scanned: every entry, or the ones the entry list names."""
+    def _view(self, text: str = "") -> Any:
+        """What is drawn and scanned: every entry, or the ones the entry list names - and of
+        those, when ``text`` reads a friend with an index, the ones that friend has."""
         backing = self._backing()
         if self._entry_list is None:
-            return backing
+            return self._matched(backing, text)
         from .copying import subset
 
         return subset(backing, self._entry_list._entries(), self._name or "tree")
@@ -94,7 +142,7 @@ class _Player(_Friends):
                 return selected
         registry = hooks.registry()
         before = _entries_before(text, registry)
-        made = self._view().draw(
+        made = self._view(f"{text} {selection}").draw(
             text,
             selection,
             option,
@@ -118,7 +166,13 @@ class _Player(_Friends):
         ``None`` for any other expression."""
         if text.startswith(">>"):
             return self._draw_list(text[2:].strip(), selection, nentries, firstentry)
-        if len(split_names(text.split(">>")[0])) > 3:
+        from .proxygen import draw_script
+
+        scripted = draw_script(self, text, selection, option, nentries, firstentry)
+        if scripted is not None:
+            return scripted
+        parts = len(split_names(text.split(">>")[0]))
+        if parts > 3 or (parts > 1 and _picture(option.lower(), parts) == "para"):
             return self._draw_values(text, selection, option, _count(nentries), firstentry)
         from .methods import method_draw
 
@@ -133,16 +187,10 @@ class _Player(_Friends):
         return drawn[axis] if axis < len(drawn) else None
 
     def _evaluated(self, text: str, selection: str, count: int | None, first: int) -> list[Any]:
-        """Each expression a ``Draw`` drew, for the rows its selection kept.
-
-        The selection is asked for as well as the drawn expressions, and dropped again:
-        a selection over a collection keeps *elements*, one per row the draw made, and
-        a column that is one value per entry has to be repeated to those rows before it
-        is the array ROOT hands back from ``GetV1`` and its kin.
-        """
+        """Each expression a ``Draw`` drew, for the entries its selection kept."""
         parts = split_names(text.split(">>")[0])
         cut = selection or None
-        batches = list(self._view().iterate(
+        batches = list(self._view(f"{text} {selection}").iterate(
             parts if cut is None else [*parts, cut], entry_start=first,
             entry_stop=_stop(first, count), cut=cut, aliases=self._selection_aliases(),
         ))  # fmt: skip
@@ -152,24 +200,24 @@ class _Player(_Friends):
     def _draw_values(
         self, text: str, selection: str, option: str, count: int | None, first: int
     ) -> int:
-        """A draw of more than three expressions: with ``goff``, each one's values for
-        ``GetVal(i)``, and how many entries the selection kept - as ROOT keeps them; the
-        pictures of so many variables at once, parallel coordinates and candles, are refused."""
+        """A draw of more than three expressions: each one's values kept for ``GetVal(i)``,
+        and how many entries the selection kept - as ROOT keeps them - drawn as parallel
+        coordinates with ``para``, and with ``gl5d`` as the five variables OpenGL draws."""
         lowered = option.lower()
-        if "goff" not in lowered:
-            from ...errors import UnsupportedFeatureError
-
-            drawn = (
-                "parallel coordinates (TParallelCoord)"
-                if "para" in lowered
-                else ("candles of each variable" if "candle" in lowered else "a picture of them")
-            )
-            raise UnsupportedFeatureError(
-                f"{text!r} draws more than three variables at once, and {drawn} is not drawn "
-                f"here; draw with option goff and use GetVal(i), or draw them three at a time"
-            )  # fmt: skip
+        picture = _picture(lowered, len(split_names(text.split(">>")[0])))
+        if picture is None:
+            _refuse_picture(text, lowered)
         values = self._evaluated(text, selection, count, first)
         self._drawn = values
+        if picture == "para":
+            from ..graphics.parallel import drawn_from
+
+            entries = self._evaluated("Entry$", selection, count, first)[0]
+            drawn_from(self, split_names(text.split(">>")[0]), values, selection, entries)
+        elif picture == "gl5d":
+            from ..graphics.gl5d import TGL5DDataSet
+
+            TGL5DDataSet(self).Draw(option)
         return 0 if not values else len(values[0])
 
     def GetVal(self, index: int) -> Any:
@@ -195,58 +243,6 @@ class _Player(_Friends):
     def GetSelectedRows(self) -> int:
         values = self._drawn_values(0)
         return 0 if values is None else len(values)
-
-    def GetMinimum(self, columname: Any = "") -> float:
-        """``TTree::GetMinimum``: the smallest value the leaf ``columname`` holds, over the tree.
-
-        >>> t = TTree("t", ""); x = np.zeros(1); t.Branch("x", x, "x/D")   # doctest: +SKIP
-        >>> t.GetMinimum("x")                                            # doctest: +SKIP
-        """
-        return self._extreme(str(columname), smallest=True)
-
-    def GetMaximum(self, columname: Any = "") -> float:
-        """``TTree::GetMaximum``: the largest value the leaf ``columname`` holds, over the tree."""
-        return self._extreme(str(columname), smallest=False)
-
-    def _extreme(self, columname: str, smallest: bool) -> float:
-        """ROOT's ``GetMinimum`` and ``GetMaximum``, which read a leaf and nothing else.
-
-        ROOT finds a *leaf* called ``columname`` - not an expression, and not the
-        members of a split object - and answers 0 for a name it finds none of,
-        which is what a typo looks like here too. It walks the entries the tree's
-        own entry list selects, taking every element of a leaf that holds
-        several, and compares strictly, so a NaN is never the answer it gives;
-        with nothing read the answer stays at the largest or smallest double.
-        """
-        owner, leaf = self._leaf(columname)
-        if leaf is None:
-            return 0.0  # ROOT's GetLeaf finds no leaf, and its minimum is 0
-        if leaf.text:
-            raise UnsupportedFeatureError(
-                f"{columname!r} holds text, and ROOT's GetMinimum reads a leaf's value as a "
-                f"number; compare the strings in a selection, or read the column with "
-                f"arrays() and pick the smallest of it yourself"
-            )
-        rows = None if self._entry_list is None else self._entry_list._entries()
-        values = owner._backing().arrays([leaf.column], entries=rows)[leaf.column]
-        numbers = np.asarray(getattr(values, "content", values), dtype=np.float64).ravel()
-        numbers = numbers[~np.isnan(numbers)]
-        if not len(numbers):
-            return DBL_MAX if smallest else -DBL_MAX
-        return float(numbers.min() if smallest else numbers.max())
-
-    def _leaf(self, columname: str) -> tuple[Any, Any]:
-        """The tree a leaf of that name belongs to, and the leaf.
-
-        ROOT's ``GetLeaf`` looks through the tree and then through its friends, so a
-        friend's ``y`` is an extreme of the tree it was added to, read at the same
-        entry numbers.
-        """
-        for tree in (self, *[friend for _, friend in self._friends]):
-            found = next((leaf for leaf in tree._leaves() if leaf.name == columname), None)
-            if found is not None:
-                return tree, found
-        return None, None
 
     def _draw_list(self, name: str, selection: str, nentries: int, firstentry: int) -> int:
         """``Draw(">>elist", cut)``: the entries the cut keeps, as a ``TEntryList``."""
@@ -327,11 +323,73 @@ class _Player(_Friends):
         at = max(self._read_entry, 0)
         self._read_entry = at
         leaves = [
-            (leaf, self._batch.value(leaf.column, at))
-            for leaf in self._leaves()
+            (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
+            for top in self._layout()
+            for branch in top.walk()
+            if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf
+            for leaf in branch.leaves
             if self._active(leaf.column)
         ]
         print("\n".join(show_lines(at, leaves)))
+
+    def GetMinimum(self, columname: Any = "") -> float:
+        """``TTree::GetMinimum``: the smallest value the leaf ``columname`` holds, over the tree.
+
+        >>> t = TTree("t", ""); x = np.zeros(1); t.Branch("x", x, "x/D")   # doctest: +SKIP
+        >>> t.GetMinimum("x")                                            # doctest: +SKIP
+        """
+        return self._extreme(str(columname), smallest=True)
+
+    def GetMaximum(self, columname: Any = "") -> float:
+        """``TTree::GetMaximum``: the largest value the leaf ``columname`` holds, over the tree."""
+        return self._extreme(str(columname), smallest=False)
+
+    def _extreme(self, columname: str, smallest: bool) -> float:
+        """ROOT's ``GetMinimum`` and ``GetMaximum``, which read a leaf and nothing else.
+
+        ROOT finds a *leaf* called ``columname`` - not an expression, and not the
+        members of a split object - and answers 0 for a name it finds none of,
+        which is what a typo looks like here too. It walks the entries the tree's
+        own entry list selects, taking every element of a leaf that holds
+        several, and compares strictly, so a NaN is never the answer it gives;
+        with nothing read the answer stays at the largest or smallest double.
+        """
+        owner, leaf = self._leaf(columname)
+        if leaf is None:
+            return 0.0  # ROOT's GetLeaf finds no leaf, and its minimum is 0
+        if leaf.text:
+            raise UnsupportedFeatureError(
+                f"{columname!r} holds text, and ROOT's GetMinimum reads a leaf's value as a "
+                f"number; compare the strings in a selection, or read the column with "
+                f"arrays() and pick the smallest of it yourself"
+            )
+        rows = None if self._entry_list is None else self._entry_list._entries()
+        values = owner._backing().arrays([leaf.column], entries=rows)[leaf.column]
+        numbers = np.asarray(getattr(values, "content", values), dtype=np.float64).ravel()
+        numbers = numbers[~np.isnan(numbers)]
+        if not len(numbers):
+            return DBL_MAX if smallest else -DBL_MAX
+        return float(numbers.min() if smallest else numbers.max())
+
+    def _leaf(self, columname: str) -> tuple[Any, Any]:
+        """The tree a leaf of that name belongs to, and the leaf.
+
+        ROOT's ``GetLeaf`` looks through the tree and then through its friends, so a
+        friend's ``y`` is an extreme of the tree it was added to, read at the same
+        entry numbers.
+        """
+        for tree in (self, *[friend for _, friend in self._friends]):
+            found = next((leaf for leaf in tree._leaves() if leaf.name == columname), None)
+            if found is not None:
+                return tree, found
+        return None, None
+
+    def _shown(self, top: str, branch: str, entry: int, value: Any) -> Any:
+        """A branch's value in ``entry`` as ``Show`` prints it: as read, unless the tree is
+        being filled and the object its top branch holds says what reading it back sets."""
+        slot = self._store.slots.get(top) if self._store is not None else None
+        shown = getattr(slot, "shown", None)
+        return value if shown is None else shown(branch, entry, value)
 
     def SetAlias(self, alias: str, expression: str) -> bool:
         self._aliases[alias] = expression
@@ -356,6 +414,11 @@ class _Player(_Friends):
         """How many rows ``Scan`` pauses after in ROOT; a script never waits here."""
 
 
+#: ``TBranchElement``'s ``fType`` for a base and for an object member split, branches holding
+#: only the branches of their members - which a reader keeps a column for, and ROOT no leaf.
+NODES = (1, 2)
+
+
 def _column_refused(refused: Any, name: str) -> None:
     """A column ``Scan`` could not compile, in ROOT's words: ``TTreeFormula::Compile`` says
     so and the scan prints the column empty rather than stopping."""
@@ -368,39 +431,12 @@ def _stop(first: int, count: int | None) -> int | None:
     return None if count is None else first + count
 
 
-def _row_widths(batch: dict[str, Any]) -> np.ndarray[Any, Any] | None:
-    """How many values each entry of one batch was drawn as, when its rows are not one apiece.
-
-    A selection over a collection keeps *elements*: a cut written on a fixed-size array
-    branch, or on ``3`` of ``jet_pt``, passes some elements of an entry and not others,
-    and ROOT then draws one row for each element it passed. What comes back from the read
-    is that many values per entry in the columns that loop, and one per entry in those
-    that do not - so the columns have to be paired up before anything is handed back as
-    ``GetV1`` and its kin. ``None`` is a batch of one value per entry, which is the usual
-    shape and needs no pairing.
-    """
-    for value in batch.values():
-        if isinstance(value, Jagged):
-            return np.asarray(value.lengths(), dtype=np.int64)
-    return None
-
-
-def _flat(value: Any) -> np.ndarray[Any, Any]:
-    """One batch's values for one expression, every row of them in one array."""
-    if isinstance(value, Jagged):
-        return np.asarray(value.flat, dtype=np.float64)
-    return np.asarray(value, dtype=np.float64)
-
-
-def _joined_values(
-    batches: list[dict[str, Any]], part: str, widths: list[np.ndarray[Any, Any] | None]
-) -> Any:
+def _joined_values(batches: list[Any], part: str, widths: list[Any]) -> Any:
     """One expression's values from every batch, as one array of doubles, one value per row.
 
-    A column that is one value per entry is repeated to the rows its entry was drawn as,
-    so that a pair drawn from a cut over a collection lines up element for element, as
-    ROOT's own ``GetV1`` and ``GetV2`` do; a column that already holds those rows is left
-    as it is.
+    A column that is one value per entry is repeated to the rows its entry was drawn as, so
+    a pair drawn from a cut over a collection lines up element for element, as ROOT's own
+    ``GetV1`` and ``GetV2`` do; a column that already holds those rows is left as it is.
     """
     found = [_flat(batch[part]) for batch in batches]
     values = np.concatenate(found) if found else np.zeros(0)
@@ -408,3 +444,12 @@ def _joined_values(
     if rows and len(values) == sum(len(one) for one in rows):
         return np.repeat(values, np.concatenate(rows), axis=0)
     return values
+
+
+def _doubles(values: Any) -> Any:
+    """Values as ``TSelectorDraw::fVal`` keeps them: a string as the code of its first
+    character - what a ``char`` leaf's ``GetValue`` is - and 0 for an empty one."""
+    held = np.asarray(values)
+    if held.dtype.kind not in "USO":
+        return held.astype(np.float64)
+    return np.asarray([ord(str(text)[0]) if str(text) else 0 for text in held], dtype=np.float64)

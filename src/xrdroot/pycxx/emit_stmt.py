@@ -252,7 +252,7 @@ class StmtEmitter(CallEmitter):
         ``op=`` where no C conversion is to be made, else the value stored anew."""
         if expr.op == "+=" and self._walks(expr.target):
             return f"{lhs} = {lhs}[{self.value(expr.value)}:]"
-        if expr.op != "=" and self._in_place(expr):
+        if expr.op != "=" and self._in_place(expr) and not self._fused(expr):
             return f"{lhs} {expr.op} {self._operand(expr)}"
         return f"{lhs} = {self.assigned_value(expr)}"
 
@@ -329,6 +329,13 @@ class StmtEmitter(CallEmitter):
         if found is not None and found.is_class and not found.is_pointer:
             return "assigning through an object that is a value, not a place"
         return None
+
+    def _fused(self, expr: Assign) -> bool:
+        """Is ``x += a * b`` one fused multiply-add, which clang makes of it as of ``x + a * b``?"""
+        if expr.op not in ("+=", "-="):
+            return False
+        operation = Binary(expr.where, expr.op[:-1], expr.target, expr.value)
+        return self.contraction(operation) is not None
 
     def _in_place(self, expr: Assign) -> bool:
         """Can ``x op= v`` be written as Python's own ``op=`` - no C conversion to make?"""
@@ -487,6 +494,14 @@ class StmtEmitter(CallEmitter):
             self.loops.pop()
 
     def _while(self, node: While) -> None:
+        written = active().while_loop
+        if written is not None and written(self, node):
+            return
+        self.while_loop(node)
+
+    def while_loop(self, node: While) -> None:
+        """``while (c) s`` as ``while c:`` - or, declaring in its condition, a ``while True``
+        that tests the declaration each turn."""
         if isinstance(node.cond, VarDecl):
             self.out.line("while True:", node.where)
             with self.out.indented(), self.scoped():
@@ -725,6 +740,15 @@ class StmtEmitter(CallEmitter):
                 symbol = self.declare(decl.name, "local", ctype)
                 self.out.line(f"for {symbol.py} in {iterable}:", node.where)
             self.loop_body(node.body, Loop("loop"))
+
+    def element_type(self, node: RangeFor) -> CType | None:
+        """The type a range ``for`` gives its element: as declared, or, for ``auto``, the
+        container's element type where the translation knows it - what :meth:`range_loop`
+        declares it with, for a dialect writing the loop's body its own way."""
+        if not node.decl.ctype.is_auto:
+            return node.decl.ctype
+        element: CType | None = self._iterable(node.iterable)[1]
+        return element
 
     def _iterable(self, node: Expr) -> tuple[str, Any]:
         found = self.typeof(node)

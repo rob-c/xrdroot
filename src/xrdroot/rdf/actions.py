@@ -457,14 +457,24 @@ class AutoHisto(Action):
     column and ``count`` (``count * w``, weighted by ``w``).
 
     The values are kept until the end, when the range is known, and then
-    filled in the order they came, as ROOT fills its buffer.
+    filled in the order they came, as ROOT fills its buffer. A model of no range,
+    ``("h", "title", n, 0, 0)``, is filled the same way - ROOT's ``TH1`` of no range
+    is one with a buffer - into its own ``n`` bins, under its own name and title.
     """
 
     kind = "Histo1D"
 
-    def __init__(self, node: Selector, inputs: Sequence[Definition], weighted: bool) -> None:
+    def __init__(
+        self,
+        node: Selector,
+        inputs: Sequence[Definition],
+        weighted: bool,
+        booked: tuple[str, str, int] | None = None,
+    ) -> None:
         super().__init__(node, inputs)
         self.weighted = weighted
+        #: The name, title and bins of the model of no range given, if one was.
+        self.booked = booked
 
     def partial(self, batch: Batch) -> Any:
         return [_aligned(self, batch)]
@@ -478,10 +488,16 @@ class AutoHisto(Action):
         head = values[:BUFFER_SIZE]
         finite = head[np.isfinite(head)]
         low, high = (float(finite.min()), float(finite.max())) if len(finite) else (0.0, 0.0)
-        limits = find_good_limits(AUTO_BINS, low, high)
-        low, high = _extended(limits.low, limits.high, values[BUFFER_SIZE:])
         name = self.inputs[0].name
-        made = Histogram.book(name, (limits.nbins, low, high), title=name)
+        title, bins = name, AUTO_BINS
+        if self.booked is not None:
+            name, title, bins = self.booked
+        limits = find_good_limits(bins, low, high)
+        low, high = _extended(limits.low, limits.high, values[BUFFER_SIZE:])
+        made = Histogram.book(name, (limits.nbins, low, high), title=title)
+        if self.booked is not None:
+            made.fill(values, weight=weights)
+            return made
         core = made._core
         core["fXaxis"]["TNamed"]["fTitle"] = name
         weight = f" * {self.inputs[1].name}" if self.weighted else ""

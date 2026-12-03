@@ -224,7 +224,14 @@ def fake(tutorials: str = ".") -> types.SimpleNamespace:
         canvases.append(made)
         return made
 
-    std = types.SimpleNamespace(vector=_Template(Vector), map=_Template(Map))
+    std = types.SimpleNamespace(
+        vector=_Template(Vector),
+        map=_Template(Map),
+        # The sequences a translated program names in a call's template arguments, which
+        # are the template objects themselves rather than the classes they make.
+        forward_list=_Template(Vector),
+        deque=_Template(Vector),
+    )
     colours = {
         "kRed": 632,
         "kBlue": 600,

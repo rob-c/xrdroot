@@ -15,6 +15,7 @@ in fewer bits than it holds with a :class:`~.writer.LowPrecisionSpec`.
 
 from __future__ import annotations
 
+from pyntuple.columns import encoding, stored_size
 from pyntuple.reader import RField, RNTuple
 
 from . import checksum, columns, envelope, fields, reader, schema  # noqa: F401
@@ -27,4 +28,6 @@ __all__ = [
     "CollectionSpec",
     "LowPrecisionSpec",
     "RecordSpec",
+    "encoding",
+    "stored_size",
 ]

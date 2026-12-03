@@ -22,6 +22,10 @@ from xrdroot.roostats.mcmc import MCMCCalculator
 from xrdroot.roostats.modelconfig import ModelConfig
 from xrdroot.roostats.proposals import ProposalHelper
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 FIRST = (-0.5746123255230486, 0.8710162937641144, 2.0, 15.61690352544702)
 
 

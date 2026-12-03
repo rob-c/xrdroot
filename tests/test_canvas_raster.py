@@ -180,3 +180,23 @@ def test_a_hidden_pixel_line_or_one_clipped_away_sets_no_pixel():
 def test_a_wide_line_that_goes_nowhere_is_not_drawn_as_asim_line_to_draws_none():
     """A dash of a thick dotted line rounds to no length where ROOT's brush is not stamped."""
     assert segment_pixels(5, 5, 5, 5, 3) == ([], [])
+
+
+def test_thin_lines_are_set_pixel_for_pixel_as_one_at_a_time_sets_them():
+    """Every segment of every line at once, against ``polyline_pixels`` line by line."""
+    from xrdroot.canvas.raster import polyline_pixels, thin_pixels, unique_rows
+
+    rng = np.random.default_rng(7)
+    lines = [rng.integers(0, 30, size=(int(rng.integers(2, 6)), 2)) for _ in range(300)]
+    lines += [np.array([[3, 3], [3, 3], [3, 9]]), np.array([[1, 1]])]
+    found = thin_pixels(lines)
+    for at, line in enumerate(lines):
+        mine = found[found[:, 0] == at][:, 1:]
+        assert np.array_equal(mine, polyline_pixels(line) if len(line) > 1 else mine)
+    assert thin_pixels([]).shape == (0, 3)
+    rows = rng.integers(-4, 9, size=(500, 3))
+    packed, counts = unique_rows(rows, counts=True)
+    expected, times = np.unique(rows, axis=0, return_counts=True)
+    assert np.array_equal(packed, expected) and np.array_equal(counts, times)
+    empty, none = unique_rows(np.zeros((0, 2), dtype=np.int64), counts=True)
+    assert empty.shape == (0, 2) and none.size == 0

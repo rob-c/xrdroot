@@ -92,15 +92,12 @@ def test_a_users_binary_callable_keeps_its_call_order_and_side_effects():
     assert actual.tolist() == [2., math.inf, 4.]
 
 
-def test_the_fused_multiply_add_rounds_once_and_its_fallback_rounds_twice():
-    """``fma`` is the compiler-contraction arithmetic: one rounding for ``a * b + c``.
+def test_the_fused_multiply_add_is_the_one_the_cppstd_layer_rounds_once():
+    """``fma`` here is :mod:`xrdroot.cppstd.contraction`'s, one rounding for ``a * b + c``:
+    the product of the doubles nearest 0.1 and 10 is not 1, so adding -1 to it leaves a
+    last place once rounded, where the unfused product rounds to 1 first and leaves
+    nothing."""
+    from xrdroot.cppstd import contraction
 
-    The product of the doubles nearest 0.1 and 10 is not 1, so adding -1 to it
-    leaves a last place once rounded - where the unfused product rounds to 1
-    first and the subtraction finds nothing left. Where the C library has no
-    ``fma`` the module falls back to the unfused product and sum, which is what
-    that answer would have been with separate roundings.
-    """
+    assert libm.fma is contraction.fma
     assert libm.fma(0.1, 10.0, -1.0) == 5.551115123125783e-17
-    assert libm._separate_fma(0.1, 10.0, -1.0) == 0.0
-    assert libm._separate_fma(2.0, 3.0, 4.0) == 10.0

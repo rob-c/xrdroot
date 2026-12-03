@@ -16,14 +16,17 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.streams import cout, ostream
 from ...errors import UnsupportedFeatureError
 from ..core.objects import typed
 from .context import Guarded
-from .fields import RFieldPtr, field_type
-from .model import REntry, RField, RNTupleModel
+from .details import print_details
+from .fields import FieldType, RFieldPtr, data_key, field_type
+from .metrics import ReaderMetrics, RNTupleMetrics
+from .model import REntry, RField, RNTupleModel, _fill, _put_members
 from .printing import info_text, json_text
 
-__all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor",
+__all__ = ["RNTupleReader", "RNTupleView", "ENTupleInfo", "RNTupleDescriptor", "RActiveEntryToken",
            "RClusterDescriptor", "RPageRange", "RPageInfo"]
 
 
@@ -80,6 +83,16 @@ class RNTupleDescriptor:
 
     def GetNClusters(self) -> int:
         return int(self._ntuple.num_clusters)
+
+    def GetAttrSetIterable(self) -> list[Any]:
+        """The attribute sets the RNTuple's footer links, as ``RNTupleAttrSetDescriptor``\\ s."""
+        from .attributes import RNTupleAttrSetDescriptor
+
+        linked = self._ntuple._store.schema.attributes
+        return [RNTupleAttrSetDescriptor(each) for each in linked]
+
+    def GetNAttributeSets(self) -> int:
+        return len(self._ntuple._store.schema.attributes)
 
     def GetNFields(self) -> int:
         """Every field, the hidden top one ROOT counts included."""
@@ -179,24 +192,49 @@ def _columns(schema: Any) -> list[str]:
     return names
 
 
-def _model_of(ntuple: Any) -> RNTupleModel:
-    """A model of every field this layer can hold an entry's value of."""
-    model = RNTupleModel()
+def _readable(ntuple: Any) -> dict[str, FieldType]:
+    """The type of every top field this layer can read a value of, by name."""
+    found = {}
     for name, cxx in ntuple.cxx_types().items():
         try:
-            kind = field_type(cxx)
+            found[name] = field_type(cxx)
         except UnsupportedFeatureError:
-            continue  # a record or a nested collection: read through views of its parts
-        if kind.record:
-            continue  # a class type: its members are what a view reads
+            continue  # a nested collection or a variant: read through views of its parts
+    return found
+
+
+def _model_of(ntuple: Any) -> RNTupleModel:
+    """A model of every field this layer can hold an entry's value of.
+
+    A class type is held as an object of the class a macro or a script declared, as
+    ROOT's own model of the file holds it - ``ntpl017_shared_reader`` loads its
+    ``Point2D`` entry by entry. A class nothing here declares with those members has
+    no object to load into, and is left to the views of its members.
+    """
+    model = RNTupleModel()
+    for name, kind in _readable(ntuple).items():
+        if _undeclared(kind) or (kind.item is not None and _undeclared(kind.item)):
+            continue
         model.AddField(RField(name, kind))
     return model
 
 
-def _load(held: Any, value: Any) -> None:
-    """Put one entry's value in its holder: a number or string, or a vector's items."""
+def _undeclared(kind: FieldType) -> bool:
+    """Whether a record's class is one nothing here declared, so that no object holds it."""
+    return kind.record and isinstance(kind.holder(), dict)
+
+
+def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
+    """Put one entry's value in its holder: a number or string, a vector's items, or - for a
+    record, whose field type ``kind`` names its members - each member's value."""
     if isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
+    elif kind is not None and kind.members is not None:
+        members = {name: member.value(value[data_key(name, member)])
+                   for name, member in kind.members}  # fmt: skip
+        _put_members(held, kind, members)
+    elif kind is not None and kind.item is not None and kind.item.record:
+        _fill(held, RField("", kind), value)
     else:
         held.assign(value)
 
@@ -216,6 +254,7 @@ class RNTupleReader(Guarded):
         self._model = _model_of(ntuple) if model is None else model._handed_over()
         self._model.Freeze()
         self._columns: dict[str, Any] = {}
+        self._metrics = ReaderMetrics(ntuple._store)
 
     @staticmethod
     def Open(*args: Any) -> RNTupleReader:
@@ -246,6 +285,12 @@ class RNTupleReader(Guarded):
     def GetDescriptor(self) -> RNTupleDescriptor:
         return RNTupleDescriptor(self._ntuple, self)
 
+    def OpenAttributeSet(self, name: Any) -> Any:
+        """``OpenAttributeSet(name)``: a reader of one of the RNTuple's attribute sets."""
+        from .attributes import RNTupleAttrSetReader
+
+        return RNTupleAttrSetReader(self._ntuple.attribute_set(str(name)), self)
+
     def get(self) -> RNTupleReader:
         return self
 
@@ -258,20 +303,44 @@ class RNTupleReader(Guarded):
             self._file.close()
 
     def column(self, name: str) -> Any:
+        """A field's values, every entry's, as a view or a loaded entry reads them - counted
+        by the reader's metrics, once they are on.
+
+        A view asks for its column once per item it hands out, so the column already
+        read, with nothing left for the metrics to count, is answered first and alone.
+        """
+        found = self._columns.get(name)
+        if found is None or self._metrics.counts(name):
+            return self._metrics.reading(name, lambda: self._read(name))
+        return found
+
+    def _read(self, name: str) -> Any:
         """A field's values, every entry's, read the first time they are asked for."""
         if name not in self._columns:
             head, _, rest = name.rpartition(".")
             if rest == "_0" and head:  # a vector's items, numbered on their own
-                self._columns[name] = self.column(head).flat
+                self._columns[name] = self._read(head).flat
             else:
                 self._columns[name] = self._ntuple[name].array()
         return self._columns[name]
+
+    def EnableMetrics(self) -> None:
+        """``EnableMetrics()``: the reader counts what it reads from now on."""
+        self._metrics.metrics.Enable()
+
+    def GetMetrics(self) -> RNTupleMetrics:
+        """``GetMetrics()``: the reader's counters, ``RNTupleReader.RPageSourceFile.*``."""
+        return self._metrics.metrics
+
+    def CreateActiveEntryToken(self) -> RActiveEntryToken:
+        """``CreateActiveEntryToken()``: a token saying which entry a thread is about to use."""
+        return RActiveEntryToken()
 
     def LoadEntry(self, entry: Any, into: Any = None) -> None:
         """``LoadEntry(i)``: entry ``i``'s values put in the default entry, or in ``into``."""
         target = self._model.GetDefaultEntry() if into is None else into
         for name, held in target.values().items():
-            _load(held, self.column(name)[int(entry)])
+            _load(held, self.column(name)[int(entry)], target.kind(name))
 
     @typed
     def GetView(self, kind: Any, name: Any) -> RNTupleView:
@@ -284,21 +353,47 @@ class RNTupleReader(Guarded):
 
         return RNTupleCollectionView(self, str(name))
 
-    def PrintInfo(self, what: Any = ENTupleInfo.kSummary) -> None:
-        """``PrintInfo``: the summary box of the RNTuple's fields, as ROOT draws it."""
-        if int(what) != ENTupleInfo.kSummary:
-            raise UnsupportedFeatureError(
-                "RNTupleReader::PrintInfo of the storage details or the metrics is not supported: "
-                "they are the sizes ROOT's own writer gave the pages and the timings of its reads, "
-                "which a reading here neither knows nor makes; the summary, kSummary, is printed.")
-        print(info_text(self._ntuple), end="")
+    def PrintInfo(self, what: Any = ENTupleInfo.kSummary, output: ostream | None = None) -> None:
+        """``PrintInfo([what[, os]])``: the summary box of the RNTuple's fields, the storage
+        its pages take, or the reader's metrics, written to ``std::cout`` or ``os``."""
+        stream, kind = cout if output is None else output, int(what)
+        if kind == ENTupleInfo.kStorageDetails:
+            print_details(self._ntuple, stream)
+        elif kind == ENTupleInfo.kMetrics:
+            self._metrics.metrics.Print(stream)
+        else:
+            stream.write(info_text(self._ntuple))
 
-    def Show(self, entry: Any) -> None:
-        """``Show(i)``: entry ``i`` in JSON, as ROOT writes it - every field of the RNTuple
-        this layer can hold, whichever the reader's model reads."""
-        names = _model_of(self._ntuple).GetFieldNames()
-        values = {name: self.column(name)[int(entry)] for name in names}
-        print(json_text(values), end="")
+    def Show(self, entry: Any, output: ostream | None = None) -> None:
+        """``Show(i[, os])``: entry ``i`` in JSON, as ROOT writes it to ``std::cout`` or
+        ``os`` - every field of the RNTuple this layer can read, a record's members
+        among them, whichever the reader's model reads. ROOT shows an entry through a
+        reader of its own, so what it reads is not counted by this one's metrics."""
+        stream = cout if output is None else output
+        values = {name: self._read(name)[int(entry)] for name in _readable(self._ntuple)}
+        stream.write(json_text(values, stream))
+
+
+class RActiveEntryToken:
+    """``RNTupleReader::RActiveEntryToken``: the entry a thread sharing a reader is about to use.
+
+    ROOT pins that entry's cluster in its cache, so that two threads reading different
+    entries do not evict each other's pages; the reading here holds a field's whole
+    column once read, so there is nothing to pin, and the token keeps only the number.
+    """
+
+    def __init__(self) -> None:
+        self._entry: int | None = None
+
+    def SetEntryNumber(self, entry: Any) -> None:
+        self._entry = int(entry)
+
+    def GetEntryNumber(self) -> int:
+        """The entry set, or ``kInvalidNTupleIndex`` before one is."""
+        return 2**64 - 1 if self._entry is None else self._entry
+
+    def Reset(self) -> None:
+        self._entry = None
 
 
 def _held_as(reader: Any, name: str, kind: Any) -> Any:
@@ -325,6 +420,8 @@ class RNTupleView:
     def __init__(self, reader: RNTupleReader, name: str, kind: Any = None) -> None:
         self._reader, self._name = reader, name
         self._kind = _held_as(reader, name, kind)
+        #: The NumPy scalar type of a number this view hands out as it is, or ``None``.
+        self._plain = _plain_type(self._kind)
 
     def __class_getitem__(cls, kind: Any) -> Any:
         """``RNTupleView<T>(view)``: a view of the same values - the view itself."""
@@ -332,6 +429,8 @@ class RNTupleView:
 
     def __call__(self, index: Any) -> Any:
         found = self._reader.column(self._name)[int(index)]
+        if type(found) is self._plain:  # a number the file keeps as the view's type
+            return found.item()
         if self._kind is not None:
             found = self._kind.value(found)
         return found.item() if isinstance(found, np.generic) else found
@@ -343,3 +442,11 @@ class RNTupleView:
 
 def _same_view(view: RNTupleView) -> RNTupleView:
     return view
+
+
+def _plain_type(kind: FieldType | None) -> Any:
+    """The NumPy type of a plain number field's values - what :meth:`FieldType.value` would
+    hand back unchanged, but for ``item()`` - or ``None`` for every other kind."""
+    if kind is None or kind.dtype is None or kind.vector or kind.bits:
+        return None
+    return None if kind.record or kind.collection else kind.dtype.type

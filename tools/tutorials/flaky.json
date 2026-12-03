@@ -86,6 +86,137 @@
     "draw": "'RooDataSet::ds[x,y] = 65 entries' where the other run has 'RooDataSet::ds[y,x] = 65 entries'",
     "runs": 4
    }
+  ],
+  "io/tree/mt_fillNtuples.C": [
+   {
+    "path": "io/tree/mt_fillNtuples.C",
+    "draw": "a different file: mt101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
+  ],
+  "io/tree/mp_fillNtuples.C": [
+   {
+    "path": "io/tree/mp_fillNtuples.C",
+    "draw": "a different file: mp101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
+  ],
+  "io/tree/mtbb_fillNtuples.C": [
+   {
+    "path": "io/tree/mtbb_fillNtuples.C",
+    "draw": "a different file: mtbb101_multiCore_0.root, whose worker seeds TRandom3 with 0, which ROOT replaces with a seed from a new TUUID on every run",
+    "runs": 3
+   }
+  ],
+  "io/tree/mt_fillNtupleFromMultipleThreads.C": [
+   {
+    "path": "io/tree/mt_fillNtupleFromMultipleThreads.C",
+    "draw": "a different file: the four threads' entries are merged in the order the threads reach Write, which changes from run to run (18 cached ROOT runs gave 11 different orders)",
+    "runs": 5
+   }
+  ],
+  "io/ntuple/ntpl002_vector.C": [
+   {
+    "path": "io/ntuple/ntpl002_vector.C",
+    "draw": "'\"vpx\": [-0.127881, -1.4353, -2.43353, -0.67995, -0.426214, 0' where the other run has '\"vpx\": [0.431985, 0.107972, -1.18203, -0.401816, -1.14654],'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl002_vector.C",
+    "draw": "'\"vpx\": [-0.508459, -0.471921],' where the other run has '\"vpx\": [0.431985, 0.107972, -1.18203, -0.401816, -1.14654],'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl007_mtFill.C": [
+   {
+    "path": "io/ntuple/ntpl007_mtFill.C",
+    "draw": "a different file: ntpl007_mtFill.root: NTuple.id: entries differ in 7550 of 10000 places, first at 0: 2 and 1",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl007_mtFill.C",
+    "draw": "a different file: ntpl007_mtFill.root: NTuple.id: entries differ in 7446 of 10000 places, first at 1: 3 and 1",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl009_parallelWriter.C": [
+   {
+    "path": "io/ntuple/ntpl009_parallelWriter.C",
+    "draw": "a different file: ntpl009_parallelWriter.root: NTuple.id: entries differ in 10000 of 10000 places, first at 0: 2 and 3",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl010_skim.C": [
+   {
+    "path": "io/ntuple/ntpl010_skim.C",
+    "draw": "a different file: ntpl010_input.root: ntpl.vpx: row lengths differ in 9319 of 10000 places, first at 0: 4 and 10",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl010_skim.C",
+    "draw": "a different file: ntpl010_input.root: ntpl.vpx: row lengths differ in 9338 of 10000 places, first at 0: 1 and 10",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl013_staged.C": [
+   {
+    "path": "io/ntuple/ntpl013_staged.C",
+    "draw": "'Thread #0 wrote events #0 - #24999 as entries #0 - #24999' where the other run has 'Thread #1 wrote events #25000 - #49999 as entries #0 - #2499'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl013_staged.C",
+    "draw": "'Thread #3 wrote events #75000 - #99999 as entries #0 - #2499' where the other run has 'Thread #1 wrote events #25000 - #49999 as entries #0 - #2499'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl016_streaming_vector.C": [
+   {
+    "path": "io/ntuple/ntpl016_streaming_vector.C",
+    "draw": "'Size and sum of vector: 1000000 2145916395579420' where the other run has 'Size and sum of vector: 1000000 2148577457606827'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl016_streaming_vector.C",
+    "draw": "'Size and sum of vector: 1000000 2147568372585559' where the other run has 'Size and sum of vector: 1000000 2148577457606827'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl017_shared_reader.C": [
+   {
+    "path": "io/ntuple/ntpl017_shared_reader.C",
+    "draw": "'Size on storage: 7751 B' where the other run has 'Size on storage: 7732 B'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl017_shared_reader.C",
+    "draw": "'Size on storage: 7709 B' where the other run has 'Size on storage: 7732 B'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl018_low_precision_floats.C": [
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "'[0] Real16: 0.898438, Real32Trunc: 0.184937, Real32Quant: 0.' where the other run has '[0] Real16: 0.894043, Real32Trunc: 0.378174, Real32Quant: 0.'",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl018_low_precision_floats.C",
+    "draw": "'[0] Real16: 0.332031, Real32Trunc: 0.724365, Real32Quant: 0.' where the other run has '[0] Real16: 0.894043, Real32Trunc: 0.378174, Real32Quant: 0.'",
+    "runs": 3
+   }
+  ],
+  "io/ntuple/ntpl014_framework.C": [
+   {
+    "path": "io/ntuple/ntpl014_framework.C",
+    "draw": "a different file: ntpl014_framework.root: Runs.runId: entries differ in 362 of 400 places, first at 0: 100 and 0",
+    "runs": 3
+   },
+   {
+    "path": "io/ntuple/ntpl014_framework.C",
+    "draw": "a different file: ntpl014_framework.root: Runs.runId: entries differ in 390 of 400 places, first at 0: 100 and 0",
+    "runs": 3
+   }
   ]
  }
 }

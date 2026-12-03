@@ -9,6 +9,12 @@ kink notices the last place: rounding twice can leave the probe on the wrong
 side of it.  This module is that one operation, correctly rounded, from the C
 library where Python's ``math`` has no fused multiply-add of its own.
 
+Whether the compiled library fuses at all is the machine's: clang fuses a multiply
+and an add written together on arm64, where the instruction is always there, and not
+on the x86-64 baseline ROOT is built for, which has none. :data:`CONTRACTS` is that
+decision and :func:`fmuladd` follows it - the same rule, by the same names, as the C++
+layer this port sits beside applies everywhere else.
+
 The package keeps no dependency on xrdroot: a Minuit2 port is an engine in its
 own right, and this is the whole of the platform arithmetic it needs.
 """
@@ -16,7 +22,12 @@ own right, and this is the whole of the platform arithmetic it needs.
 from __future__ import annotations
 
 import math
+import platform
 from collections.abc import Callable
+
+#: Whether this machine's compiled Minuit2 fuses its multiply-adds: on arm64, under
+#: either of its names, and nowhere else.
+CONTRACTS = platform.machine().lower() in ("arm64", "aarch64")
 
 
 def _c_fma() -> Callable[[float, float, float], float]:
@@ -52,3 +63,8 @@ _fused = getattr(math, "fma", None) or _c_fma()
 def fma(a: float, b: float, c: float) -> float:
     """``a * b + c`` in one rounding - the exact instruction the oracle's library emits."""
     return _fused(a, b, c)
+
+
+def fmuladd(a: float, b: float, c: float) -> float:
+    """``a * b + c`` as the compiled library computes it here: fused where it :data:`CONTRACTS`."""
+    return _fused(a, b, c) if CONTRACTS else a * b + c

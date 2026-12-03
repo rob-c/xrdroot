@@ -167,17 +167,19 @@ class TFitResultPtr:
 
 
 def _model(f1: Any) -> Any:
-    """What to fit: a ``TF1``'s function, a user function by name, or a standard shape's name."""
+    """What to fit: a ``TF1``'s function, a function by name, or a formula.
+
+    A name is looked up as ``TH1::Fit`` looks it up, with ``gROOT->GetFunction``:
+    a function made under that name, or one of the standard shapes, made once
+    and kept. The fit writes its result into that one function, so a second fit
+    of ``"gaus"`` takes the first one's errors as its first steps, as ROOT's does.
+    """
     if not isinstance(f1, str):
         return unwrap(f1)
     from .troot import gROOT
 
-    named = gROOT.GetListOfFunctions().FindObject(f1)
-    return (
-        unwrap(named)
-        if named is not None and named.GetName() not in ("gaus", "expo", "landau")
-        else f1
-    )
+    named = gROOT.GetFunction(f1)
+    return unwrap(named) if named is not None else f1
 
 
 def fit(

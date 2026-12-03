@@ -622,7 +622,7 @@ class Histogram(Displayed):
         grids = np.meshgrid(*centres, indexing="ij")
         return [grid.ravel(order="F") for grid in grids]
 
-    def _bin_terms(self) -> dict[str, np.ndarray[Any, Any]]:
+    def _bin_terms(self) -> dict[str, filling.Term]:
         """What each bin adds to every running sum when they are made from the bins.
 
         The bin content is the weight, its error squared the square of the
@@ -631,7 +631,7 @@ class Histogram(Displayed):
         weights = self._flat_inner(self.values(flow=True).astype(np.float64))
         errors = self._flat_inner(self.errors(flow=True))
         terms = dict(filling.axis_terms(weights, self._centre_grid()))
-        terms["fTsumw2"] = errors * errors
+        terms["fTsumw2"] = (errors, errors)
         return terms
 
     def _bin_errors(self) -> np.ndarray[Any, Any]:

@@ -29,6 +29,7 @@ import numpy as np
 
 from ... import plugins
 from ...errors import UnsupportedFeatureError
+from ..core.strings import TString
 from .layout import element_class
 
 __all__ = ["TSelector"]
@@ -77,7 +78,7 @@ class TSelector:
     """
 
     def __init__(self, tree: Any = None) -> None:
-        self.fOption = ""
+        self.fOption = TString("")
         self.fObject: Any = None
         self.fInput: Any = None
         self.fOutput: Any = None
@@ -85,10 +86,12 @@ class TSelector:
         self.fReader: Any = None
 
     def GetOption(self) -> Any:
-        return self.fOption
+        return str(self.fOption)
 
     def SetOption(self, option: Any) -> None:
-        self.fOption = str(option)
+        """The option ``Process`` was given, kept as ROOT keeps it - a ``TString``, which a
+        selector asks ``fOption.Contains("goff")`` of."""
+        self.fOption = TString(option)
 
     def SetObject(self, obj: Any) -> None:
         self.fObject = obj
@@ -571,22 +574,35 @@ def make_proxy(tree: Any, classname: str, macro: str = "", cutfilename: str = ""
     """``TTree::MakeProxy``: write ``Name.h``, the proxy class whose ``Process`` runs ``macro``.
 
     ROOT refuses a proxy that names no macro - it is that macro's function whose value
-    each entry fills the histogram with - so a call without one is ROOT's error. A macro
-    that cuts the entries is out of scope: ROOT writes the cut into the proxy, and
-    xrdroot reads a cut with ``TTree::Draw`` or a selector's ``Process`` instead.
+    each entry fills the histogram with - so a call without one is ROOT's error. A tree
+    of leaves of numbers gets ROOT's own header (:mod:`.proxygen`), cut and all; one
+    with branches of objects gets this simpler one, which reads each branch whole, and
+    whose cut is out of scope - xrdroot reads a cut with ``TTree::Draw`` or a
+    selector's ``Process`` instead.
     """
     from ..core.messages import Error
 
     if not macro:
         Error("TTreePlayer::MakeProxy", "A file name for the user script is required")
         return 0
+    from . import proxygen
+
+    if proxygen.writes(tree):
+        written = proxygen.write_proxy(tree, str(macro), str(cutfilename or ""), str(classname),
+                                       str(option))  # fmt: skip
+        return 0 if written is None else 1
     if cutfilename:
         raise UnsupportedFeatureError(
             f"TTree::MakeProxy of the cut file {cutfilename} writes the cut into the proxy "
             f"class it generates, which xrdroot does not generate; pass the selection to "
             f"TTree::Process's option, to TTree::Draw or to an RDataFrame Filter instead"
         )
-    written = str(classname) or f"{tree.GetName()}Proxy"
+    _whole_proxy(tree, str(classname) or f"{tree.GetName()}Proxy", macro, option)
+    return 1
+
+
+def _whole_proxy(tree: Any, written: str, macro: str, option: str) -> None:
+    """xrdroot's own proxy header, ``written.h``: each branch read whole, entry by entry."""
     members, left = _proxies(tree)
     declared = "\n".join(f"   {member};" for member, _ in members) or "   // (no proxy)"
     if left:
@@ -600,7 +616,6 @@ def make_proxy(tree: Any, classname: str, macro: str = "", cutfilename: str = ""
         fills=f"{Path(macro).stem}()",
     )  # fmt: skip
     Path(f"{written}.h").write_text(header, encoding="utf-8")
-    return 1
 
 
 #: A quoted ``#include`` of a file of the macro's own, which ROOT looks for from the
@@ -676,10 +691,15 @@ def process(
     selector.Init(tree)
     selector.Begin(tree)
     selector.SlaveBegin(tree)
+    selector.Notify()
     last = tree.GetEntries() if int(nentries) < 0 else int(firstentry) + int(nentries)
     taken = 0
+    # A skeleton reads through its TTreeReader, moved to each entry here; the class ROOT's
+    # proxy generator writes has none, and its Process tells its own director the entry.
+    reader = getattr(selector, "fReader", None)
     for entry in range(int(firstentry), min(last, tree.GetEntries())):
-        selector.fReader.SetEntry(entry)
+        if reader is not None:
+            reader.SetEntry(entry)
         selector.Process(entry)
         taken += 1
     selector.SlaveTerminate()

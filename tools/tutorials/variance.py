@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .catalog import Tutorial
-from .compare import normalise
+from .compare import Tolerance, compare_files, normalise
 from .environment import Oracle
 from .harness import FLAKY, Settings, oracle_command, oracle_environment
 from .runner import RunResult, Sandbox, run_in_sandbox
@@ -29,6 +29,7 @@ from .runner import RunResult, Sandbox, run_in_sandbox
 __all__ = [
     "distinct",
     "distinctive_line",
+    "file_difference",
     "record_order",
     "same_order",
     "same_output",
@@ -39,16 +40,25 @@ __all__ = [
 #: How much of a contrasting line the recorded sentence quotes.
 QUOTE = 60
 
+#: Where two runs' outputs were kept, one directory each, in the order the runs are named.
+Places = tuple[Path, Path]
 
-def same_output(one: RunResult, other: RunResult) -> bool:
+
+def same_output(one: RunResult, other: RunResult, places: Places | None = None) -> bool:
     """Whether two runs of one tutorial produced the same thing, in whatever order.
 
     A ``.py`` tutorial's ``print`` and RooFit's message stream are two streams into one
     file, so even two unchanged runs interleave them differently; what a draw *is* is which
     lines it has, so the streams are compared as sorted normalised lines, and the outputs'
-    checksums, so a run that drew a different picture is never the same draw.
+    checksums, so a run that drew a different picture is never the same draw. Given the
+    directories the two runs' outputs were kept in, ``places``, outputs whose checksums
+    differ are compared as the judge compares them instead: a ROOT file carries the time it
+    was written and an identifier of its own, so two writings of the same values are never
+    the same bytes.
     """
-    if one.exit_code != other.exit_code or one.files != other.files:
+    if one.exit_code != other.exit_code or sorted(one.files) != sorted(other.files):
+        return False
+    if one.files != other.files and (places is None or file_difference(one, other, places)):
         return False
     theirs = sorted(normalise(other.stdout)), sorted(normalise(other.stderr))
     mine = sorted(normalise(one.stdout)), sorted(normalise(one.stderr))
@@ -62,19 +72,21 @@ def same_order(one: RunResult, other: RunResult) -> bool:
     return normalise(one.stdout) == normalise(other.stdout)
 
 
-def distinctive_line(one: RunResult, other: RunResult) -> str:
+def distinctive_line(one: RunResult, other: RunResult, places: Places | None = None) -> str:
     """How one run's output differs from another's, in one sentence.
 
     A draw differs from another by *which lines* it has, so the sentence quotes the first
     line one has and the other does not, and the first the other has and this one does not -
     for a tutorial whose order varies, that is the observable it lists where the other names
-    the other one.
+    the other one. A draw whose lines are the same differs in an output: given where the
+    outputs were kept, the sentence is the judge's first difference between them.
     """
     mine, theirs = normalise(one.stdout), normalise(other.stdout)
     extra = Counter(mine) - Counter(theirs)
     missing = Counter(theirs) - Counter(mine)
     if not extra and not missing:
-        return "a different file"
+        found = None if places is None else file_difference(one, other, places)
+        return "a different file" if found is None else f"a different file: {found}"
     head = next(iter(extra), None)
     absent = next(iter(missing), None)
     said = f"{head.strip()[:QUOTE]!r}" if head is not None else "no line of its own"
@@ -87,15 +99,26 @@ def _one(tutorial: Tutorial, settings: Settings, oracle: Oracle, keep: Path) -> 
     return run_in_sandbox(sandbox, oracle_command(tutorial, oracle), env, settings.timeout)
 
 
+def file_difference(one: RunResult, other: RunResult, places: Places) -> str | None:
+    """The first way two runs' outputs differ in what they hold, as the judge compares them -
+    values within its tolerance, pictures by their likeness - or ``None`` if they do not."""
+    for found in compare_files(one.files, other.files, places, Tolerance()):
+        if found.differences:
+            return found.differences[0]
+    return None
+
+
 def distinct(
     tutorial: Tutorial, settings: Settings, oracle: Oracle, runs: int, work: Path
-) -> list[RunResult]:
-    """ROOT's own runs of one tutorial, one per distinct draw, in the order they came."""
-    found: list[RunResult] = []
+) -> list[tuple[RunResult, Path]]:
+    """ROOT's own runs of one tutorial, one per distinct draw, in the order they came, each
+    with the directory its outputs were kept in."""
+    found: list[tuple[RunResult, Path]] = []
     for number in range(1, max(1, runs) + 1):
-        result = _one(tutorial, settings, oracle, work / tutorial.path / str(number))
-        if not any(same_output(result, one) for one in found):
-            found.append(result)
+        keep = work / tutorial.path / str(number)
+        result = _one(tutorial, settings, oracle, keep)
+        if not any(same_output(result, one, (keep / "files", kept)) for one, kept in found):
+            found.append((result, keep / "files"))
     return found
 
 
@@ -109,12 +132,12 @@ def varying(
     tree's to make repeatable.
     """
     found = distinct(tutorial, settings, oracle, runs, work)
-    first, others = (found[0], found[1:]) if found else (None, [])
-    if first is None or not others:
+    if len(found) < 2:
         return []
+    first, kept = found[0]
     return [
-        {"path": tutorial.path, "draw": distinctive_line(one, first), "runs": runs}
-        for one in others
+        {"path": tutorial.path, "draw": distinctive_line(one, first, (place, kept)), "runs": runs}
+        for one, place in found[1:]
     ]
 
 

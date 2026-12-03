@@ -161,12 +161,10 @@ COLOR_CLASSES = frozenset({"TColor", "TLinearGradient", "TRadialGradient"})
 
 
 def _is_colors(entry: Any) -> bool:
-    """Whether a list in a pad is one of the colour tables ROOT saves there."""
-    return (
-        isinstance(entry, list)
-        and bool(entry)
-        and all(getattr(one, "classname", "") in COLOR_CLASSES for one in entry)
-    )
+    """Whether a list in a pad is one of the colour tables ROOT saves there - its
+    ``ListOfColors`` with an empty slot for each number no colour has."""
+    held = [one for one in entry if one is not None] if isinstance(entry, list) else []
+    return bool(held) and all(getattr(one, "classname", "") in COLOR_CLASSES for one in held)
 
 
 class Pad:

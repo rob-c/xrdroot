@@ -68,6 +68,10 @@ class TCanvas(TPad):
 
     ToggleToolBar = ToggleEditor = ToggleToolTips = ToggleEventStatus
 
+    def Selected(self, pad: Any = None, obj: Any = None, event: int = 0) -> None:
+        """``Selected``: the signal an object picked in the canvas emits - to an editor a
+        canvas with no window has none of."""
+
     @staticmethod
     def SaveAll(pads: Any = None, filename: Any = "allcanvases.pdf", option: Any = "") -> bool:
         """``TCanvas::SaveAll``: the pads - every canvas, when none are given - to one file a
@@ -200,13 +204,16 @@ def default_canvas() -> TCanvas:
 
 
 def _all_written(pads: list[Any], filename: str) -> None:
-    """The pads to one ROOT file: refused, as xrdroot writes no pad to a file."""
-    from ...errors import UnsupportedFeatureError
+    """The pads to one ROOT file, made afresh, each under its own name - and ROOT's word that
+    the file is there."""
+    from ..core.files import TFile
+    from ..core.messages import message
 
-    raise UnsupportedFeatureError(
-        f"TCanvas::SaveAll to the ROOT file {filename} is not supported: xrdroot does not write "
-        f"a canvas, or any pad, to a ROOT file; write what is drawn on it - its histograms, "
-        f"graphs and functions - one by one, or save the canvases as pictures.")
+    made = TFile(filename, "RECREATE")
+    for pad in pads:
+        pad.Write()
+    made.Close()
+    message("Info", "TCanvas::SaveAll", "ROOT file %s has been created", filename)
 
 
 def _all_pages(pads: list[Any], filename: str, option: str) -> None:

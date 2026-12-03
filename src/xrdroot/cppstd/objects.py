@@ -20,6 +20,7 @@ import numpy as np
 
 from .buffers import CharBuffer
 from .cells import ItemRef
+from .valuecopy import copy_sharing as copy_sharing
 from .valuecopy import value_copy as value_copy
 
 __all__ = [
@@ -30,6 +31,7 @@ __all__ = [
     "UNGIVEN",
     "Overloaded",
     "value_copy",
+    "copy_sharing",
     "dynamic_cast",
     "set_item",
     "set_attr",
@@ -232,12 +234,25 @@ def _accepts(one: Candidate, args: tuple[Any, ...]) -> bool:
 
 
 def _ranked(fitting: list[Candidate], args: tuple[Any, ...]) -> Candidate | None:
-    """The first candidate whose declared types match - exactly, then by shape."""
-    for rank in (_matches, _shaped):
-        for one in fitting:
-            if rank(args, one[4]):
-                return one
+    """The first candidate whose declared types match - exactly, then by shape.
+
+    Several can share a shape - ``unordered_set<T>`` and ``unordered_set<vector<T>>``
+    both take a set of vectors - and C++ orders templates that both fit by partial
+    ordering: the one that pins more of the structure is the more specialized, and it
+    is the one the call goes to, as it is the one C++'s own choice is.
+    """
+    for rank, ordered in ((_matches, False), (_shaped, True)):
+        agreeing = [one for one in fitting if rank(args, one[4])]
+        if agreeing:
+            return max(agreeing, key=_pins) if ordered and len(agreeing) > 1 else agreeing[0]
     return None
+
+
+def _pins(one: Candidate) -> int:
+    """How much of the arguments' structure a candidate's declared patterns pin - a count
+    of the templates they write out, so an ``unordered_set<vector<T>>`` outranks the
+    ``unordered_set<T>`` it is more specialized than."""
+    return sum(spelled.count("<") for spelled in one[4] if spelled is not None)
 
 
 def _first(candidates: list[Candidate]) -> Candidate | None:
@@ -279,12 +294,47 @@ def _agrees(args: tuple[Any, ...], declared: tuple[str | None, ...], *, exact: b
 
 
 def _same_shape(mine: str, wanted: str) -> bool:
-    """Are two C++ types the same template with the same number of arguments?"""
+    """Are two C++ types the same template with the same number of arguments - the spare
+    trailing parameters of the declared one excepted?
+
+    A real ``std::vector<T>`` is a ``std::vector<T, std::allocator<T>>``, so a pattern
+    declared ``vector<T, ALLOCATOR>`` meets an argument one slot short here, this kit's
+    containers being built with one argument: the slot a real container carries is no part
+    of the shape, and only a bare parameter name can be spare - a type written out is a
+    slot the argument must carry.  The same rule the translator's deduction applies where
+    it knows the types, for the calls it could not and this dispatcher answers.
+
+    An argument written out as a template of its own - ``vector<T>`` of a
+    ``unordered_set<vector<T>>`` - meets only an argument of that template, as a deduction
+    that could not bind it would refuse the candidate: a set of histograms is a set of
+    vectors' overload's to refuse, which is what leaves the more specialized one the call.
+    """
     head, opened, rest = mine.partition("<")
     other, other_opened, other_rest = wanted.partition("<")
     if not opened or not other_opened or head != other:
         return False
-    return len(_arguments(rest[:-1])) == len(_arguments(other_rest[:-1]))
+    have = _arguments(rest[:-1])
+    asked = _arguments(other_rest[:-1])
+    if len(asked) != len(have):
+        # The pattern's spare trailing parameters - a bare name - are the slots a real
+        # container's defaults fill; any other count no C++ type can meet.
+        return len(asked) > len(have) and all(_bare(one) for one in asked[len(have) :])
+    return all(_drew(one, other_one) for one, other_one in zip(have, asked, strict=True))
+
+
+def _drew(have: str, asked: str) -> bool:
+    """Does one argument of the value meet the one the pattern asks for?  A bare parameter
+    name binds anything; a template written out meets only an argument of the same
+    template, its own arguments bound the same way, as C++'s deduction does."""
+    if not asked.partition("<")[1]:
+        return True  # a parameter name, or a type the exact tier matched
+    return bool(have.partition("<")[1]) and _same_shape(have, asked)
+
+
+def _bare(one: str) -> bool:
+    """Is this template argument a bare parameter name - ``ALLOCATOR``, ``T`` - rather
+    than a type written out?  ``3`` and ``unsigned int`` are types and sizes, not names."""
+    return one.isidentifier()
 
 
 def _arguments(inside: str) -> list[str]:
@@ -301,11 +351,16 @@ def _arguments(inside: str) -> list[str]:
 
 def cpp_name_of(value: Any) -> str:
     """The C++ type a value says it is: a container names its element type, a program's
-    class names itself in the layout the translation wrote on it, and nothing else has
-    a name of its own - a number, a string and a null pointer are read by kind alone."""
+    class names itself in the layout the translation wrote on it, a library object that
+    knows its own class - every ROOT object's ``ClassName()`` - says that name, and nothing
+    else has a name of its own - a number, a string and a null pointer are read by kind
+    alone."""
     given = getattr(type(value), "__cpp_name__", None)
     if given:
         return _spaceless(str(given))
+    classname = getattr(value, "ClassName", None)
+    if callable(classname):
+        return _spaceless(str(classname()))
     layout = getattr(type(value), "_cxx_layout_", None)
     return _spaceless(layout[0]) if layout else ""
 
@@ -680,17 +735,19 @@ class function_template:
 
 
 def for_each_range(
-    container: Any, start: Any, stop: Any, action: Callable[[Any], Any]
+    container: Any, start: Any, stop: Any, action: Callable[[Any], Any], references: bool = True
 ) -> Callable[[Any], Any]:
     """``std::for_each(begin, end, f)``: ``f`` over every element in order, and ``f`` back.
 
     What ``f`` is handed is a **reference** to the element - an
     :class:`~.cells.ItemRef`, which reads and writes as ``.value`` - so a macro's
     ``[](int &x) { x += 1; }`` changes the container it walks, as C++'s does.
+    A function the translator knows takes no such reference - ``[](const TH1F &h)``
+    - is handed the element itself, with ``references`` false.
     """
     end = len(container) if stop is None else int(stop)
     for index in range(int(start), end):
-        action(ItemRef(container, index))
+        action(ItemRef(container, index) if references else container[index])
     return action
 
 

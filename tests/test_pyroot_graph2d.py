@@ -18,8 +18,6 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
 from xrdroot.canvas.graph2d import _flags
 
-pytest.importorskip("iminuit")
-
 
 @pytest.fixture(autouse=True)
 def _fresh(tmp_path):

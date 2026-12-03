@@ -42,7 +42,6 @@ def test_a_real_histfactory_model_keeps_all_likelihood_bits(workspace):
 
 
 def test_a_fit_preserves_minuit_steps_and_results(workspace,monkeypatch):
-    pytest.importorskip('iminuit')
     nll=workspace.pdf('simPdf').createNLL(workspace.data('obsData'))
     parameters=list(nll.getParameters())
     saved=[(p.getVal(),p.getError()) for p in parameters]

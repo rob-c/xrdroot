@@ -136,3 +136,11 @@ def test_a_parameter_of_the_wrong_shape_is_refused_by_name():
         MersenneTwister(1).random(2.5)
     with pytest.raises(ValueError, match="NaN"):
         MersenneTwister(1).poisson(float("nan"))
+
+
+@pytest.mark.parametrize("top", [10, -1, 2**32 + 7])
+def test_a_whole_number_drawn_alone_is_the_one_an_array_would_hold(top):
+    """One ``integer`` is worked out in plain Python, many in NumPy: the same product of
+    the draw and the top taken modulo 2^32, cut to a whole number, either way."""
+    many, ones = MersenneTwister(11), MersenneTwister(11)
+    assert many.integer(top, n=500).tolist() == [ones.integer(top) for _ in range(500)]

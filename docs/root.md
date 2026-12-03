@@ -177,6 +177,10 @@ with (`p.error_mode`): the error on the mean, the spread, the spread with a
 floor of `1/sqrt(12)` for identical integers, or one over the root of the
 weights. `variances()` is its square. `sum()` and `density()` refuse, since
 a sum of means is not a thing; `sums()` has what the file stored.
+`p.add(other, c)` is `TProfile::Add`: every sum `other` keeps, `c` times its
+sums of `w*y` and `|c|` times the rest, so `p.add(other)` is the two merged -
+what `hadd` and a macro doing its work by hand both rely on. Only a profile
+binned alike is added; the rest of a histogram's arithmetic is refused.
 
 ### Efficiencies
 
@@ -226,6 +230,26 @@ hn.to_dense()  # the grid, for one small enough to have one
 Coordinates count from zero the way a `Histogram` does, so `-1` is an
 underflow and `len(axis)` an overflow. `to_dense(flow=True)` keeps the flow
 bins, and a grid of more than ten million cells is refused.
+
+`ROOT.THnSparseD` - and `C`, `S`, `I`, `L` and `F` - is ROOT's class over
+that engine, and `ROOT.THnD` and its kin the dense `THn`, every cell kept.
+Both fill, number and round their bins as ROOT 6.40 does: a sparse
+histogram's bins in the order they were first filled, each content cast to
+its array's type, the sums along each axis fused as ROOT's compiler fuses
+them. A projection onto one, two or three axes is the `TH1D`, `TH2D` or
+`TH3D` ROOT makes - its name, title, binning, entries and errors - and
+`Write` puts either in a file as ROOT writes it.
+
+```python
+hs = ROOT.THnSparseD("hs", "title;x;y;z", 3, bins, xmin, xmax)
+hs.Fill(x)  # or hs.Fill(x0, x1, x2[, w])
+coord = array("int", 3)
+hs.GetBinContent(i, coord)  # bin i's content, its coordinates into coord
+hs.GetAxis(1).SetRange(2, 4)  # what a projection and an integral keep
+h3 = hs.Projection(0, 1, 2)  # a TH3D; Projection(y, x) is a TH2D, y first
+hn = hs.ProjectionND(2, dims)  # a THnSparseD of two of the axes
+THnIter(hs, True).Next(coord)  # the bins in range, one at a time
+```
 
 A `TH2Poly` and a `TKDTreeBinning` are there too, for bins that are not a
 grid: a poly's bins are the polygons a program adds, and a k-d binning is
@@ -1505,7 +1529,7 @@ decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 
 | What | ROOT's names here |
 | --- | --- |
-| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
+| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
 | styles | `TStyle`, `gStyle`: a `Set` and `Get` for every field of ROOT's - `SetOptStat` (digits or `"nemruoisk"`), `SetOptFit`, `SetOptTitle`, `SetStatX`..., `SetTitleX`..., `SetTitleFontSize`, `SetLabelSize(size, "xyz")` and every per-axis field, `SetPadTickX`, `SetPalette(number or kBird, kRainBow...)` or colours of one's own; `set_style("Plain")` for `gROOT->SetStyle` - `Modern`, `Plain`, `Classic`, `Default`, `Bold`, `Video`, `Pub`, `ATLAS`, `BELLE2` |
 | colours | `TColor(index, r, g, b)`, `TColor.GetColor(r, g, b)` or `("#rrggbb")` (an existing colour when there is one), `GetFreeColorIndex` (1179 at the start, as in ROOT), `CreateGradientColorTable`, `GetColorBright`/`Dark`/`Transparent`; the palettes `kDeepSea` to `kCividis` by name |
 | text | `TText`, `TLatex`, `TMathText`: `DrawText`, `DrawLatex`, `DrawLatexNDC`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
@@ -1650,6 +1674,19 @@ name is written in a selection; `TExec` runs its line of C++
 each time its pad is painted - what it paints with `PaintText` put where it
 stands among the pad's primitives - and `TPavesText` is the stacked pave.
 
+**Pictures of many variables.** `tree.Draw("x:y:z:u", "", "para")` makes a
+`TParallelCoord` - an upright `TParallelCoordVar` axis a variable, coloured
+along its length by how many entries cross it with its bar histogram beside it,
+and a line an entry across them - drawn as `TParallelCoord::Paint` paints it.
+`TParallelCoordRange`s on the axes make a `TParallelCoordSelect`, whose
+entries are drawn again in its colour; the horizontal layout, candle charts and
+logarithmic axes are refused. `TSpider(tree, "a:b:c", selection, "average")`
+divides its canvas a pad an entry, a polygon across a spoke a variable over the
+average's, or arcs with `segment`. `Draw("a:b:c:d:e", "", "gl5d")` keeps the
+five variables in a `TGL5DDataSet`, which only OpenGL draws: its pad is empty,
+as ROOT's is in batch. A colour made see-through with `TColor::SetAlpha` darkens
+where its lines cross as `TASImage` lays one over another.
+
 **Matrices by element and by promise.** A ROOT macro can fill a matrix with a
 class of its own: `class FillMatrix : public TElementPosActionD` writes
 `void Operation(Double_t &element) const` and reads `fI` and `fJ`, and
@@ -1695,13 +1732,47 @@ makes the `TH1` of a histogram, and `RDataFrame.Hist` books one on a frame.
 
 **ROOT 7's RNTuple classes.** `RNTupleModel::Create()` and `MakeField<T>`,
 `RNTupleWriter::Recreate` and `Append`, `RNTupleParallelWriter` with its
-fill contexts (staged clusters too), `RNTupleReader` with `LoadEntry`,
-views, collection views, `PrintInfo()` and `Show(i)` as ROOT prints them, and
+fill contexts (staged clusters too) and `CommitCluster`, `RNTupleReader`
+with `LoadEntry`, views, collection views, `PrintInfo()`, its storage details
+and its metrics (`EnableMetrics`, `GetMetrics().GetCounter(name)`), and
+`Show(i)` as ROOT prints them, `CreateActiveEntryToken`, and
 `RNTupleProcessor` chains and joins - all over the RNTuple reader and writer
-below. A field holds a number, a `std::string` or a `std::vector` of a
-number; records, nested collections and low-precision floats are refused,
-as are `PrintInfo`'s storage details, which are the sizes ROOT's own writer
-chose.
+below. A field holds a number, a `std::string`, a `std::vector`, a set or a
+map, or a class - held as an object of the class a macro declared, as
+`MakeField<T>` hands it out, else as a record of its members, its base classes
+records of their own (`:_0`) - or a `std::vector` of such a class; a float is kept in fewer bits
+(`SetHalfPrecision`, `SetTruncated`, `SetQuantized`) on its own field or, by
+walking a field's subfields (`for (auto &f : *field)`), on a vector's items.
+A framework fills as `ntpl014_framework` does: `GetToken(name)` gives an
+`RFieldToken`, `CreateRawPtrWriteEntry()` an entry whose fields are bound to
+its own values, `BindRawPtr(token, &value)`, and `FillNoFlush(entry, status)`
+fills it, its `RNTupleFillStatus` saying when the cluster is full for the
+caller to `FlushColumns()` and `FlushCluster()`.
+Pages are compressed with the setting's own algorithm - ROOT's default 505 is
+zstd, byte for byte ROOT's pages, where the zstd extra or Python 3.14 is there -
+and a cluster's pages are written end to end, as ROOT commits them. The
+metrics count what ROOT's page source reads for the same fields; the times
+are this reading's own. `ROOT.Experimental.RNTupleImporter.Create(file, tree, out)`
+copies a tree into an RNTuple as ROOT's importer lays it out: each branch of
+one number a field, and the arrays a leaf counts gathered into untyped
+collections, projected back to their names as `RVec`s, the count leaf as an
+`RNTupleCardinality`. A model's `SetDescription` is what the RNTuple says it is. Attribute
+sets keep values that hold for ranges of entries: a writer's
+`CreateAttributeSet(model, name)`, then `BeginRange()` and
+`CommitRange(range)` around the fills; a reader's `OpenAttributeSet(name)`,
+whose `GetAttributes(entry)` and `LoadEntry(n)` give each range's values back,
+and `GetDescriptor().GetAttrSetIterable()` lists them. They are written as
+ROOT writes them, an RNTuple of their own the main one's footer links, which
+ROOT reads back.
+
+**ROOT 7's file.** `ROOT.Experimental.RFile` opens a file to read (`Open`),
+to add to (`Update`) or anew (`Recreate`). `Put("a/b/name", obj)` writes an
+object at a path, making the directories on the way, and refuses to write
+over one unless `Overwrite` asks; `Get<T>(path)` reads it back, detached
+from any directory, or gives nothing when there is no `T` there;
+`ListKeys(basePath, flags)` walks the keys depth first as `RKeyInfo`s with
+their path, class and cycle. The file writes itself out as its scope ends,
+or at the end of a `with` block.
 
 **ROOT 7's graphics.** `RCanvas`, its pads, frames and `Divide`, the
 primitives `Draw<T>` puts on them - `RLine`, `RBox`, `RText`, `RMarker`,
@@ -1750,8 +1821,10 @@ namespace, ROOT's classes in it - `addressof`, `bind_object`, `nullptr`,
 `import cppyy` this module when no real cppyy is installed.
 
 **A macro's random numbers.** `std::mt19937`, `std::uniform_real_distribution`
-and `std::normal_distribution` draw what libc++ draws, number for number, so
-a macro that fills from them fills what ROOT filled.
+(of a `double`, or of a `float` from one word), `std::normal_distribution`,
+`std::exponential_distribution` and `std::poisson_distribution` draw what
+libc++ draws, number for number - with the multiply-adds clang fuses on an arm64
+Mac rounded once, as there - so a macro that fills from them fills what ROOT filled.
 
 ## Ratio plots
 
@@ -3539,7 +3612,9 @@ time so that the entry-by-entry loop costs a read per branch per thousand;
 `tree.px` after `GetEntry`, `for event in tree`, `TTreeReader` with
 `TTreeReaderValue["float"]` and `TTreeReaderArray["double"]`, `GetLeaf(...).GetValue()`,
 `SetBranchStatus`, `AddFriend` (read entry for entry, or by `BuildIndex`),
-`SetEntryList`, `CloneTree`, `CopyTree`, `TChain.Add` with wildcards, and
+`SetEntryList`, `CloneTree`, `CopyTree` (whose copy of a `TNtuple`, or of a
+chain of them, is a `TNtuple`), `TChain.Add` with wildcards, `TChain.Merge`
+into a file, and
 `Draw`, `Scan`, `Show` and `Print` with ROOT's arguments, return values and
 text all work the same on a tree being filled and on one read from a file.
 Fixed numeric reader leaves share writable branch storage: `value.Get()[0]`,
@@ -3566,6 +3641,53 @@ expression ROOT keeps; they are refused with a sentence saying what to use.
 
 `Print`'s byte counts are this writer's baskets', and a tree not yet written
 prints its branches as ROOT's "One basket in memory".
+
+`TTree::Draw("script.C+")`, given a file rather than a formula, is ROOT's
+`DrawScript`: `TTree::MakeProxy` writes `generatedSel.h` - ROOT's
+`TTreeProxyGenerator` text, line for line - and the tree is processed with it,
+so `htemp` is filled with what `double script()` returns for each entry, under a
+cut script given as the selection; `nohist` only calls it. The class holds a
+`TBranchProxyDirector` and one proxy per branch - `TFloatProxy`, `TIntProxy`,
+`TArrayDoubleProxy`, `TArrayCharProxy`, `TArrayProxy<TArrayType<Float_t,3> >` and
+their kin - which the script reads as the numbers and arrays they stand for. This
+header is written for a tree of leaves of numbers or text, one to a branch; a
+tree with branches of objects gets a simpler header of xrdroot's that reads each
+branch whole. A one-dimensional histogram booked with no range,
+`TH1F("h", "h", 100, 0, 0)`, buffers its first thousand entries and takes the
+range `THLimitsFinder` finds for them when the buffer is full or the histogram is
+read, and an axis that may grow (`SetCanExtend`) doubles to take a value past it
+(`TH1::ExtendAxis`), as ROOT's do.
+
+`ROOT::TTreeProcessorMT` and `ROOT::TTreeProcessorMP` hand a function a
+`TTreeReader` over one piece of a dataset at a time - a file of it, or a range
+of a tree's entries. `TTreeProcessorMT(files[, treename, nThreads, range])`,
+or of a tree with a `TEntryList` or a range, runs `Process(f)`; `f` fills
+`TThreadedObject`s, merged afterwards. `TTreeProcessorMP(nWorkers).Process(
+dataset, f[, entries][, treename])` merges what `f` returns for each piece
+with `Merge`, into the first piece's object, detached from its directory as
+ROOT's workers detach it; the dataset is a file, several, a `TChain` or a
+`TTree`. The pieces run here one after another, a file at a time, which gives
+the merged result ROOT's threads or processes give in whatever order they run.
+`nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
+`jFirst` is warned of and ignored, as ROOT ignores it. A translated
+`while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
+branch in one batch, bit for bit what the loop fills. So does a loop over a
+`TTreeReaderArray<ROOT::Math::PxPyPzEVector>` in it whose body only fills
+`TH1F`, `TH1D`, `TH2F` or `TH2D` histograms with arithmetic of what each
+track is asked (`Px`, `Py`, `Pz`, `E`, `Pt`, `Perp2` and their other names):
+the coordinates are read a column at a time, those no fill asks for not at
+all. An array's four-vectors are handed to a loop as `PxPyPzEVector`s, whose
+`Pt()` is GenVector's `sqrt(Perp2())`.
+
+`ROOT::TBufferMerger(name[, option, compress])` is threads writing one file:
+each thread's `GetFile()` is a `TBufferMergerFile`, a `TMemFile` that becomes
+its current directory and is not in `gROOT`'s list of files, and its `Write()`
+merges it into the output under a lock, as `hadd` merges - histograms added,
+trees' entries appended in the order the files are written - and then empties
+its trees (not its histograms, which ROOT adds again at the next `Write`). The
+output, titled with its name, is whole after every `Write`. `SetNotrees`
+leaves the trees out; `UPDATE` keeps what the output held ahead of what is
+merged; the queue ROOT 6.32 removed answers as ROOT's does, with nothing in it.
 
 `TTree.Draw("y:x")` leaves a `TGraph` named `Graph` in the current pad,
 with the selected coordinates and the tree's line, fill and marker attributes.

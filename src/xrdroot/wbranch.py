@@ -32,23 +32,27 @@ tree's, :meth:`leaves` names what the tree's list of leaves points at, and
 from __future__ import annotations
 
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
-from .wclasses import OBJECT, Layout, Member, _mixed, harvested
+from .wclasses import OBJECT, STL, Layout, Member, _mixed, harvested
 from .wcolumns import (
     CountColumn,
     MemberColumn,
     MemberRows,
     PairsColumn,
+    RecordsColumn,
     StreamedColumn,
     StringRows,
     VectorColumn,
+    _numbered,
+    nested_members,
 )
 from .winfo import INFOS
-from .wmeasure import Measuring, version
+from .wmeasure import Measuring, basket_slots, version
 from .wobjects import IGNORED
 from .wpacking import BASIC
 from .writer import BITS, WBuffer
@@ -160,6 +164,7 @@ class ElementLeaf:
         ftype: int,
         count: Any = None,
         typename: str = "",
+        length: int = 1,
     ) -> None:
         self.name, self.title, self.lentype = name, title, lentype
         self.fid, self.ftype, self.count = fid, ftype, count
@@ -167,6 +172,8 @@ class ElementLeaf:
         #: ``TLeafElement::GetTypeName`` says of it. The branch's record cannot: ROOT writes
         #: the class that *owns* the member there, so the name is kept beside it, unwritten.
         self.typename = typename
+        #: ``fLen``: one value, or a fixed array's N - ``UShort_t fEventTime[3]`` - per object.
+        self.length = length
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         at = buf.tag("TLeafElement")
@@ -174,17 +181,32 @@ class ElementLeaf:
         outer = buf.start(LEAF_ELEMENT_VERSION)
         inner = buf.start(LEAF_VERSION)
         buf.named(self.name, self.title)
-        buf.i32(1)  # fLen: one value, or one row of the collection counting it
+        buf.i32(self.length)
         buf.i32(self.lentype)
         buf.i32(0)  # fOffset
         buf.u8(0)  # fIsRange
-        buf.u8(0)  # fIsUnsigned
+        buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
         buf.i32(self.fid)
         buf.i32(self.ftype)
         buf.end(outer)
         buf.end(at)
+
+
+#: The streamer types ``TLeafElement``'s constructor calls unsigned - ``kUChar`` to ``kULong``
+#: and ``kULong64`` - once a fixed array's ``kOffsetL`` is taken off; ``kBits`` is not one.
+UNSIGNED_TYPES = frozenset({11, 12, 13, 14, 17})
+#: ``kOffsetL`` and ``kOffsetP``, which a fixed and a counted array's streamer type carry on
+#: top of their numbers' type.
+OFFSET_L, OFFSET_P = 20, 40
+
+
+def _unsigned(stype: int) -> bool:
+    """Does ``TLeafElement`` mark a leaf of this streamer type ``fIsUnsigned``? Only one of
+    numbers is - ``kObject`` and above are not - once an array's offset is taken off."""
+    bare = stype - OFFSET_P if stype > OFFSET_P else stype - OFFSET_L if stype > OFFSET_L else stype
+    return bare in UNSIGNED_TYPES and stype < OBJECT
 
 
 class ObjectLeaf:
@@ -227,9 +249,12 @@ class NoBaskets:
 
 
 
-def streamed_size(branch: Branch, entries: int, held: bool) -> int:
-    """How long ROOT streams this branch on its own: what ``Print`` counts beyond its baskets."""
-    buf = Measuring(held)
+def streamed_size(
+    branch: Branch, entries: int, held: bool, basket_key: Callable[[str], int] | None = None
+) -> int:
+    """How long ROOT streams this branch on its own: what ``Print`` counts beyond its baskets -
+    and, given ``basket_key``, the baskets still filling of a tree being filled with it."""
+    buf = Measuring(held, basket_key=basket_key)
     # The branch itself is streamed by its TBranch part alone, with no place of its own in
     # the buffer: a branch under it pointing at it, as a collection's members point at what
     # counts them, streams it again, whole, where the pointer is - and so ROOT counts it twice.
@@ -295,7 +320,7 @@ def _baskets(buf: WBuffer, baskets: Any) -> None:
     if isinstance(buf, Measuring) and not buf.held:
         slots = 0  # a tree read from a file holds none of its baskets' places at all
     held = _objarray(buf, slots)
-    buf.raw(bytes(4 * slots))
+    basket_slots(buf, baskets, slots)
     buf.end(held)
     _table(buf, baskets.sizes, width, "i")  # fBasketBytes
     _table(buf, baskets.starts, width, "q")  # fBasketEntry
@@ -320,14 +345,20 @@ class Branch:
         own: list[Any],
         info: ElementInfo,
         children: list[Branch] | None = None,
+        flags: int | None = None,
     ) -> None:
         self.name, self.title, self.split = name, title, split
         self.baskets, self.own, self.info = baskets, own, info
         self.children = children or []
+        #: The bits the branch carries when whoever made it worked them out as ROOT does -
+        #: ``kBranchObject`` or ``kBranchAny`` by its class - rather than by its kind alone.
+        self.flags = flags
 
     @property
     def bits(self) -> int:
         """The bits ROOT's own branch of this kind carries beyond every object's."""
+        if self.flags is not None:
+            return self.flags
         info = self.info
         if info.fid == TOP or info.btype == COLLECTION:
             return SPLIT_BITS
@@ -464,16 +495,188 @@ class Vector(Spec):
 
 @dataclass(frozen=True)
 class Pairs(Spec):
-    """A ``std::vector<std::pair<A,B>>`` per entry, its rows laid out member-wise."""
+    """A container of pairs per entry, its rows laid out member-wise.
+
+    ``classname`` is the container's own C++ spelling when the address it was branched from
+    knows it - ``map<int,double>``, ``forward_list<complex<double> >`` - and empty for the
+    ``std::vector<std::pair<A,B>>`` a pair's members spell on their own.
+    """
 
     members: tuple[tuple[str, str], ...]
+    classname: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
-        column = PairsColumn(name, self.members, self._size(basket_size))
-        spelled = ",".join(_SPELLED.get(code) or CXX[code] for _member, code in self.members)
-        info = _collection_info(f"vector<pair<{spelled}> >", "", MEMBER)
+        spelled = self.classname or _pairs_spelled(self.members)
+        column = _column_of(name, self.members, self._size(basket_size), spelled)
+        info = _collection_info(spelled, "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
+
+    def classes(self) -> tuple[str, ...]:
+        """The classes the file has to describe for this branch to be read: the ones the
+        records of its held members' objects reach, beside the branch's own.
+
+        A held member that is a container reaches the classes its own items do - a map of a
+        ``vector<TH1F>`` reaches the histograms the vector holds - which is the same chain
+        its own branch would name.
+        """
+        chain: list[str] = []
+        for _member, code in self.members:
+            if not _numbered(code):
+                chain += [name for name in _reached(code) if name not in chain]
+        return (*super().classes(), *chain)
+
+    def declared(self) -> tuple[Any, ...]:
+        # The class the items are of, described in the file: ROOT's reader of a container
+        # written member-wise looks the content class up by the checksum the head carries,
+        # and finds it among the file's own records - a file without it ROOT reads as a
+        # count it cannot say the length of, which is what the 6.40 oracle does with a
+        # branch of pairs it was given no description for. A container of one class's
+        # objects has no pair to describe: the class is ROOT's own, which ``classes`` names.
+        # A container whose items are containers describes the pair a nested map's own
+        # member-wise head carries, and nothing for a nested sequence, whose plain head
+        # carries no checksum at all.
+        if len(self.members) == 1:
+            inner = nested_members(self.members[0][1])
+            if inner is None or len(inner) == 1:
+                return ()
+            return (element_of(inner, self.members[0][1]),)
+        return (element_of(self.members, self.classname),)
+
+
+def _column_of(
+    name: str, members: tuple[tuple[str, str], ...], basket_size: int, spelled: str = ""
+) -> PairsColumn | RecordsColumn:
+    """The column a container of these members is: the member-wise rows of a pair of them,
+    or - when the one member is a class, or a container of its own - each item the record
+    that class streams, or the entry its own whole branch would take."""
+    if len(members) == 1:
+        return RecordsColumn(name, basket_size, members[0][1])
+    return PairsColumn(name, members, basket_size, element_of(members, spelled).checksum)
+
+
+def element_of(members: tuple[tuple[str, str], ...], spelled: str = "") -> Layout:
+    """The class a container of these members holds an item of - a ``std::pair`` of the two,
+    or the ``std::complex`` its ``_real`` and ``_imag`` are - as a file has to describe it.
+
+    Measured on the 6.40 oracle, this is the description ROOT's own dictionary gives both:
+    ``pair<int,double>`` v1 checksum 3270786586 and ``complex<double>`` v1 3676533153, which
+    :func:`~xrdroot.wclasses.checksum` reproduces from exactly these members - and that
+    checksum is also what the member-wise head a whole container writes in front of its
+    rows carries, as ``TBufferFile::WriteVersionMemberWise`` writes it for a class that
+    has no class version of its own.
+
+    ``spelled`` is the container's own C++ spelling, and the pair is named by its own
+    text when it names a map - ``pair<long,TH1F>`` for a ``map<long,TH1F>`` - because that
+    is the name the reader derives from the same spelling; the members' canonical spellings
+    otherwise, which are the names a pair a leaf list spells is looked up by.
+    """
+    from .wclasses import checksum
+
+    first, second = members[0][0], members[1][0]
+    kinds = (_streamer_kind(members[0][1]), _streamer_kind(members[1][1]))
+    if (first, second) == ("first", "second"):
+        name = _pair_name(spelled) or f"pair<{kinds[0][1]},{kinds[1][1]}>"
+    else:
+        assert (first, second) == ("_real", "_imag"), members
+        name = f"complex<{kinds[0][1]}>"
+    rows = tuple(
+        Member(member, kind[0], kind[1], "", kind[2], _stl_extras(kind[1]))
+        for member, kind in zip((first, second), kinds, strict=True)
+    )  # fmt: skip
+    made = Layout(name, 1, 0, rows)
+    return Layout(name, 1, checksum(name, made.elements()), rows)
+
+
+def _pair_name(spelled: str) -> str:
+    """The pair a map's items are, named by the map's own spelling of them - or nothing
+    for a spelling that is no map, whose pair the members' own spellings name."""
+    head, angle, rest = spelled.replace("std::", "").strip().partition("<")
+    if not angle or not rest.endswith(">"):
+        return ""
+    if head not in ("map", "multimap", "unordered_map", "unordered_multimap"):
+        return ""
+    return f"pair<{rest[:-1]}>"
+
+
+def _stl_extras(spelled: str) -> tuple[int, ...]:
+    """The two words a ``TStreamerSTL`` element's record carries: the container's kind and
+    its content's type, as ROOT's ``ESTLType`` and ``EDataType`` number them.
+
+    A number's content is the streamer type it reads as, a class is the object it is held
+    by value as, and a container of its own is the STL type again. Nothing reads these back
+    but the record that carries them, so the one rule is that they are the words the same
+    spelling always gives.
+    """
+    from .cppstd.containers import is_container_class
+    from .wcolumns import nested_members
+    from .wdeclared import STL_KINDS
+
+    if not is_container_class(spelled):
+        return ()
+    head, _angle, _rest = spelled.replace("std::", "").strip().partition("<")
+    inner = nested_members(spelled) or ()
+    code = inner[-1][1] if inner else ""
+    content = STL if is_container_class(code) else OBJECT
+    return (STL_KINDS.get(head, STL), content)
+
+
+def _reached(code: str) -> list[str]:
+    """The classes a held member's values reach: the class's own chain - or, for a member
+    that is a container, the ones its own items reach, which is the chain its own branch
+    would name. A spelling that is neither is the caller's to refuse."""
+    from .cppstd.containers import is_container_class
+
+    if not is_container_class(code):
+        return _held(code)
+    inner = nested_members(code) or ()
+    found: list[str] = []
+    for _name, one in inner:
+        if not _numbered(one):
+            found += [name for name in _reached(one) if name not in found]
+    return found
+
+
+def _streamer_kind(code: str) -> tuple[int, str, int]:
+    """The streamer type, spelling and width of the numbers an :mod:`array` code names.
+
+    Only the key that is the streamer's own spelling is taken - ``Long64_t``, not the
+    ``long long`` that spells the same numbers - because that is the name a member's
+    element carries, and so the one in its class's checksum. The platform's own eight-byte
+    code - ``l``, which :mod:`array` gives a ``long`` and a pair member keeps - is spelled
+    ``q`` first, as this kit spells every eight-byte integer
+    (:data:`~xrdroot.pyroot.trees.tree.PLATFORM`); where a code still spells more than one
+    streamer type - ``q`` is ``long`` and ``Long64_t`` alike - the last of them wins, which
+    is the ``Long64_t``.
+
+    A code that names a container is a ``TStreamerSTL`` of it, which is the element ROOT's
+    own pair dictionary gives a member that is one.
+    """
+    from .cppstd.containers import is_container_class
+    from .interp import BASIC
+    from .wclasses import TYPES
+
+    if is_container_class(code):
+        return (STL, code, 24)
+    code = {"l": "q", "L": "Q"}.get(code, code)
+    found = None
+    for spelled, entry in TYPES.items():
+        if spelled != entry[1]:
+            continue  # an alias of one already taken
+        if entry[0] in BASIC and BASIC[entry[0]].typecode == code:
+            found = entry
+    if found is None:
+        # A member that is a class - a map's ``TH1F`` value - is held by value as an object
+        # of the class its code names, which is the element ROOT's own pair dictionary gives it.
+        return (OBJECT, code, 0)
+    return found
+
+
+def _pairs_spelled(members: tuple[tuple[str, str], ...]) -> str:
+    """The ``std::vector<std::pair<A,B>>`` a container of these members is, as ROOT spells
+    it - every member's C++ type, and the closing bracket spaced as ROOT spaces it."""
+    spelled = ",".join(_SPELLED.get(code) or CXX[code] for _member, code in members)
+    return f"vector<pair<{spelled}> >"
 
 
 @dataclass(frozen=True)
@@ -658,18 +861,22 @@ def vector_of(name: str) -> str:
 
 @dataclass(frozen=True)
 class Collection(Spec):
-    """A ``std::vector`` of objects of class ``element``, split as ROOT splits a collection.
+    """A container of objects of class ``element``, split as ROOT splits a collection.
 
-    ``own`` says the class is a macro's, described as it was declared.
+    ``own`` says the class is a macro's, described as it was declared, and ``container``
+    names a container that is not the ``std::vector`` the element's class alone spells -
+    a ``map<int,double>``, whose element is the pair its items are.
     """
 
     element: Layout
     own: bool = False
+    container: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
         size, owner = self._size(basket_size), self.element
         count = ElementLeaf(f"{name}_", f"{name}_", 0, WHOLE, NOT_A_MEMBER)
-        info = _collection_info(vector_of(owner.name), owner.name, COLLECTION)
+        spelled = self.container or vector_of(owner.name)
+        info = _collection_info(spelled, owner.name, COLLECTION)
         counts = CountColumn(name, size)
         top = CollectionBranch(name, f"{name}_", self.split, counts, [count], info)
         for fid, member in enumerate(owner.members):

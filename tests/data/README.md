@@ -66,6 +66,13 @@ The layouts it writes trees with were harvested the same way — from
 | `collection-keys-6.40.root` | seven standard containers written as a file's **keys** - a `vector<double>`, a `vector<int>`, an empty `vector<int>`, a `list<int>`, a `deque<int>`, a `set<int>` and a `map<string,int>` - whose payload is a count and then the items with no byte count or version; made by ROOT 6.40.04 from `collection_keys.C` |
 | `collection_keys.C` | not a ROOT file: the macro ROOT ran to write `collection-keys-6.40.root` |
 | `vector_of_class.h` | not a ROOT file: the class that macro writes, and the `#pragma link` lines `rootcling` needs before ROOT can branch a container of one |
+| `sparse-6.40.root` | a `THnSparse` of each of the six content types over three axes - one with weights and one with a range on an axis - and a `THn` of each, filled with twenty points by ROOT 6.40.04 from `sparse_donor.C`: the donor of `THnBase`, `THnSparse`, `THnSparseArrayChunk`, the `THnT` classes and their `TNDArrayT`s, and of ROOT's bin numbers, rounding and sums the engine is held to |
+| `sparse_donor.C` | not a ROOT file: the macro ROOT ran to write `sparse-6.40.root` |
+| `parallel-canvas-6.40.root` | a `TCanvas` of two pads written by ROOT 6.40.04 from `parallel_canvas.C`: parallel coordinates of a twelve-entry tree with a range on one axis in the first, a `TH3D` drawn `lego1` in the second - the donor of `TPad`, `TVirtualPad`, `TAttPad`, `TAttCanvas`, `TFrame`, `TWbox`, the `TParallelCoord` classes and `TEntryList` with its blocks |
+| `parallel_canvas.C` | not a ROOT file: the macro ROOT ran to write `parallel-canvas-6.40.root` |
+| `map-branches-6.40.root` | one branch of every associative container and complex sequence this kit writes, both ways ROOT writes one, made by ROOT 6.40.04 through the dictionary `map_branches.h` carries the commands for - the donor of the split map's branch fields and the whole column's member-wise head |
+| `map_branches.C` | not a ROOT file: the macro ROOT ran to write `map-branches-6.40.root` |
+| `map_branches.h` | not a ROOT file: the `#pragma link` lines `rootcling` needs before ROOT can branch a map or a sequence of complexes |
 | `hf-example-6.40.root` | HistFactory's example input, made by ROOT 6.40.04's `makeExample.C`: `data`, `signal`, two backgrounds and a relative statistical error histogram, two bins each |
 | `hf-measurement-6.40.root` | the `channel1` output file ROOT 6.40.04's `hf001_example.C` writes from it: the `meas` key - a `RooStats::HistFactory::Measurement` streamed with its nested classes, the donor of the measurement writer's bytes and checksums - beside the channel's histograms and the workspace |
 | `hypotestinv-6.21.root` | ROOT 6.21's `roofit/roostats/test/testHypoTestInvResult_1.root`: one `RooStats::HypoTestInverterResult` of six scanned values, a `HypoTestResult` at each and the sampling distributions behind them - the layouts of RooStats' result classes, and the toys its expected limits are worked out from |
@@ -124,6 +131,18 @@ one a `TString`, and a branch `n` whose baskets ROOT was told, with
 `TBranch::SetFile`, to write to the second file. They are here because no
 file anywhere else in this corpus splits a collection of objects, which the
 ALICE files ROOT's event-display tutorials download do throughout.
+
+`split-objects-6.40.root` was written the same way from `split_objects.C`:
+objects of classes the macro declares, split as `TTree::Branch` splits them -
+two at split level 99 of a class on a base on `TObject`, holding a `TString`,
+fixed arrays, object members with bases of their own and a `TClonesArray` of a
+class with a base, a fixed array and a `TString`; and one at split level 2
+holding a `TVector3` written whole and two `TClonesArray`s, the objects of one
+naming objects of the other through a `TRefArray`, so their `fBits` carry the
+index of the process that numbered them. `split-objects-6.40.txt` is what ROOT
+printed meanwhile: `Show` of the first tree and `Print` of the second while
+each was being filled. They are the donor of the split writer's branches
+(`xrdroot.wsplit`) and of the `TRefArray` and `TProcessID` layouts.
 
 `tail-basket.root` was written the same way from `tail_basket.C`: a branch
 that flushed three baskets and was then written, with `WriteTObject` rather

@@ -11,6 +11,7 @@ equations where the fit is linear.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 import pytest
@@ -149,6 +150,13 @@ def test_the_effective_chi_square_uses_roots_derivative_and_caps_a_nan():
     expected = np.sum((Y - X * X) ** 2 / (0.16 + (0.3 * 2 * X) ** 2))
     assert fcn([1.0]) == pytest.approx(expected, rel=1e-9)
     assert math.isfinite(cost.effective_chi2(data, Function("f", "sqrt([0]-x)"))([1.0]))
+
+
+def test_a_sum_of_no_terms_is_zero_and_a_term_past_the_ceiling_is_held_at_it():
+    """The capped sum a chi-square ends in: nothing to add is a chi-square of zero, and a NaN
+    or an overflow counts as ``DBL_MAX / n`` - so ``n`` of them add up to no more than that."""
+    assert cost._capped(np.array([]), 0) == 0.0
+    assert cost._capped(np.array([1.0, np.nan]), 2) == 1.0 + sys.float_info.max / 2
 
 
 def test_a_formula_written_with_plus_plus_is_fitted_linearly_as_a_polynomial_is():

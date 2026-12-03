@@ -26,6 +26,10 @@ from xrdroot.roostats.markov import (
 )
 from xrdroot.roostats.proposals import PdfProposal
 
+#: The draws these tests hold are ROOT's as an x86-64 build makes them, which fuses no
+#: multiply-add: so they are made here as that machine rounds, wherever this runs.
+pytestmark = pytest.mark.usefixtures("unfused")
+
 MH = MetropolisHastings
 GAUSS = "exp(-5*(@0*@0+@1*@1))"
 

@@ -121,6 +121,13 @@ class Found:
     has_reached_call_limit: bool = False
     #: ``iminuit`` reads whether a covariance was built, and the state it came from.
     has_covariance: bool = True
+    #: Whether that covariance is a valid one, and whether it is accurate - Minuit2's
+    #: ``HasValidCovariance()`` and ``HasAccurateCovar()``, which ``CovMatrixStatus`` reads.
+    has_valid_covariance: bool = True
+    has_accurate_covar: bool | None = None
+    #: ``Error().InvertFailed()``: the Hessian was measured but would not invert, which is
+    #: the one failure ``Minuit2Minimizer::Hesse`` scores 2 rather than 3.
+    invert_failed: bool = False
     _src: Any = None
 
     def IsValid(self) -> bool:
@@ -159,10 +166,42 @@ def _found(minimum: Any, up: float, goal: float) -> Found:
         is_above_max_edm=bool(goal) and edm > goal,
     )
     made._src = minimum
+    if getattr(minimum, "_internal", None) is not None:
+        _flagged(made, minimum)
     return made
-    #: The port's last internal state, which a ``MnHesse`` handed this record starts from.
-    made._internal = getattr(minimum, "_internal", None)
-    return made
+
+
+def _rehessed(found: Found, minimum: Any) -> None:
+    """A record brought up to the minimum ``MnHesse`` added its state to.
+
+    ``FunctionMinimum::Add`` clears the builder's above-maximum and call-limit verdicts,
+    so a minimum is after HESSE exactly as valid as the Hessian's state, and its EDM is
+    the one that state's covariance gives - which is what RooFit's result then reports.
+    """
+    found.state = minimum.UserState()
+    found.edm = float(minimum.Edm())
+    found.is_valid = bool(minimum.IsValid())
+    found.is_above_max_edm = False
+    found.has_reached_call_limit = False
+    found.ncalls = int(minimum.NCalls())
+    _flagged(found, minimum)
+
+
+def _flagged(made: Found, minimum: Any) -> None:
+    """The covariance flags of a minimum the port found, read off its last state's error.
+
+    ``Minuit2Minimizer`` reads every one of them from the ``MinimumError`` status, not from
+    the matrix: a HESSE that failed leaves a diagonal that is positive definite and still
+    not a valid covariance, and a matrix made positive definite is not a positive definite
+    one. A minimum a caller assembled has no internal state, and keeps the matrix's word.
+    """
+    made.has_posdef_covar = minimum.HasPosDefCovar()
+    made.has_made_posdef_covar = minimum.HasMadePosDefCovar()
+    made.hesse_failed = minimum.HesseFailed()
+    made.has_covariance = minimum.HasCovariance()
+    made.has_valid_covariance = minimum.HasValidCovariance()
+    made.has_accurate_covar = minimum.HasAccurateCovar()
+    made.invert_failed = minimum.Error().InvertFailed()
 
 
 def _positive_definite(covariance: Any) -> bool:
@@ -248,6 +287,9 @@ class MnMigrad(_Configured):
         # minimum already carries the covariance and each parameter its error; a second
         # Hessian here would spend the calls a caller's ``NFcn`` counts for the same matrix.
         found = self._done(minimum)
+        # Whether the EDM is above the maximum is MIGRAD's own verdict, ten times the goal
+        # the call's tolerance set: an EDM a little over the goal is a converged minimum.
+        found.is_above_max_edm = minimum.IsAboveMaxEdm()
         found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
         if found.has_reached_call_limit:
             # A cap the fit ran past is a minimum Minuit does not believe: iminuit folds
@@ -268,20 +310,17 @@ class MnSimplex(_Configured):
 
     def __call__(self, maxfcn: Any = 0, tolerance: Any = 0.1) -> Found:
         made = pyminuit2.MnSimplex(self._fcn, self._parameters(),
-                                   pyminuit2.MnStrategy(self._strategy))  # fmt: skip
+                                   pyminuit2.MnStrategy(self._strategy),
+                                   float(tolerance) if tolerance else self._tolerance)
         minimum = made(int(maxfcn))
-        # Minuit2's MIGRAD ends with a covariance at the minimum, so one is built here too:
-        # the flags a caller reads (``has_posdef_covar``) and the errors are its.
-        hesse = pyminuit2.MnHesse(self._fcn, minimum.UserState(), self._tolerance)
-        minimum = pyminuit2.FunctionMinimum(
-            minimum.FVal(), hesse(int(maxfcn)), minimum.Edm(), minimum.IsValid(), minimum.NCalls(),
-            minimum.NIterations())
-        # ``NCalls`` stays MIGRAD's: HESSE evaluates the function too, and ROOT's own
-        # ``NCalls`` counts the minimisation alone.
+        # Minuit2's simplex ends with no covariance and runs no Hessian of its own: the
+        # minimum is reported as it stands, which ``Minuit2Minimizer`` calls status 5, and
+        # the errors are the simplex's spread. The verdicts are the builder's own - an EDM
+        # above ``tolerance * up``, or calls past the limit - not MIGRAD's.
         found = self._done(minimum)
-        found.has_reached_call_limit = bool(maxfcn) and found.ncalls >= int(maxfcn)
-        if found.has_reached_call_limit:
-            found.is_valid = False
+        found.has_covariance = False
+        found.is_above_max_edm = minimum.IsAboveMaxEdm()
+        found.has_reached_call_limit = minimum.HasReachedCallLimit()
         return found
 
 
@@ -318,7 +357,12 @@ class MnHesse:
         # ``MnHesse(fcn, minimum)`` overload, which reuses the gradient MIGRAD measured.
         inner = getattr(self._state, "_src", None) or getattr(self._state, "_state", self._state)
         made = pyminuit2.MnHesse(self._fcn, inner, self._tolerance)
-        return made()
+        state = made(int(maxcalls))
+        if isinstance(self._state, Found) and isinstance(inner, pyminuit2.FunctionMinimum):
+            # The minimum took the Hessian's state as its last one, so the record a caller
+            # reads it through says what that state says: its EDM, its validity, its flags.
+            _rehessed(self._state, inner)
+        return state
 
 
 class MnMinos:
@@ -374,7 +418,7 @@ class MnContours:
         inner = getattr(self._state, "_state", self._state)
         parameters = getattr(inner, "_parameters", inner)
         names = [entry.name for entry in parameters.Params()]
-        made = pyminuit2.MnContours(self._fcn, self._state, self._tolerance)
+        made = pyminuit2.MnContours(self._fcn, self._state, self._tolerance, self._strategy)
         # ``pyminuit2`` names its two parameters; Minuit2's ``MnContours`` numbers them.
         points = made(names[int(xpar)], names[int(ypar)], int(npoints))
         # Minuit2's contour carries the two parameters' own MINOS intervals, which is what

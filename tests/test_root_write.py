@@ -733,7 +733,7 @@ def test_a_counted_array_answers_to_its_counter():
 
 
 def test_a_streamer_type_the_writer_does_not_lay_out_is_refused():
-    element = ("TStreamerSTL", "fVec", "", 500, 0, 0, 0, (0, 0, 0, 0, 0), "vector<int>", ())
+    element = ("TStreamerSTL", "fVec", "", 500, 0, 0, 0, (0, 0, 0, 0, 0), "list<int>", ())
     with pytest.raises(UnsupportedFeatureError, match="streamer type 500"):
         _element(WBuffer(), element, {"fVec": []}, {})
 

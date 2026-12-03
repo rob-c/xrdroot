@@ -16,12 +16,15 @@ The references are named, because two of them are exact and one is a second impl
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
 import pyfumili
 import pyminuit
 import pyminuit2
+from pyminuit2.migrad import migrad as port_migrad
+from pyminuit2.migrad import squeezed
 
 #: Five points on ``y = 1.02 + 2.01 x``, so the least-squares answer is those two numbers.
 XS = (0.0, 1.0, 2.0, 3.0, 4.0)
@@ -222,6 +225,35 @@ def test_the_facade_reports_what_minuit2_found() -> None:
     assert made.errors[0] == pytest.approx(INTERCEPT_ERROR, rel=1e-4)
 
 
+def test_the_facade_covariance_has_a_row_and_column_for_a_fixed_parameter() -> None:
+    """Minuit2 keeps the covariance of the floating parameters; iminuit reports one row and
+    column per parameter with zeros for a fixed one, which is the shape RooFit indexes."""
+    made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2 + (v[2] - 3.0) ** 2,
+                           [0.0, 0.5, 0.0], name=("a", "b", "c"))  # fmt: skip
+    made.errors = [0.1, 0.1, 0.1]
+    made.fixed = [False, True, False]
+    made.migrad()
+    assert len(made.covariance) == 3
+    assert made.covariance[1] == [0.0, 0.0, 0.0]
+    assert [row[1] for row in made.covariance] == [0.0, 0.0, 0.0]
+    assert made.covariance[0][0] == pytest.approx(1.0, rel=1e-6)
+    assert made.covariance[2][2] == pytest.approx(1.0, rel=1e-6)
+    made.fixed = [False, False, False]
+    made.migrad()
+    assert made.covariance[1][1] == pytest.approx(1.0, rel=1e-6)
+
+
+def test_the_facade_refuses_minos_at_a_minimum_that_is_not_valid() -> None:
+    """A MIGRAD cut short by its call cap is no minimum to walk from, as iminuit refuses it."""
+    made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 4 + (v[1] + 1.0) ** 2, [0.0, 0.0],
+                           name=("a", "b"))  # fmt: skip
+    made.migrad(ncall=3)
+    assert not made.valid
+    with pytest.raises(RuntimeError, match="MINOS needs a valid minimum"):
+        made.minos()
+    assert made.merrors == {}
+
+
 def test_the_facade_minos_and_contour_go_round_the_minimum() -> None:
     made = pyminuit.Minuit(lambda v: (v[0] - 2.0) ** 2 + (v[1] + 1.0) ** 2, [0.0, 0.0],
                            name=("a", "b"))  # fmt: skip
@@ -416,3 +448,151 @@ def test_the_names_root_s_own_tminuit_answers_are_here() -> None:
     made.mnset()
     made.mncler()
     assert made.GetNumPars() == 0
+
+
+def _quartic(values: list[float]) -> float:
+    """A bowl whose MIGRAD, asked for a tolerance of 1, stops with an EDM of about 5e-4."""
+    return (values[0] - 1.0) ** 4 + (values[1] + 2.0) ** 2 + 0.3 * values[0] * values[1]
+
+
+def test_whether_the_edm_is_above_the_maximum_is_migrad_s_own_verdict() -> None:
+    """Minuit2 calls a minimum above the maximum EDM only past ten times the goal the call's
+    tolerance sets: roofit/rf602_chi2fit.py ends with an EDM of 7.8e-4 against a goal of 2e-3
+    and ROOT says status 0, where the goal of the default tolerance, 2e-4, said status 3."""
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.1)
+    parameters.Add("b", 0.0, 0.1)
+    found = pyminuit.core.MnMigrad(_quartic, pyminuit2.MnUserParameterState(parameters))(0, 1.0)
+    assert found.is_valid
+    assert 0.002 * 0.1 < found.edm < 0.002 * 1.0
+    assert found.is_above_max_edm is False
+    assert found._src.IsAboveMaxEdm() is False
+    state = pyminuit2.MnUserParameterState(parameters)
+    above = pyminuit2.FunctionMinimum(1.0, state, 1.0, False, 1, 1, above_max_edm=True)
+    assert above.IsAboveMaxEdm()
+
+
+def _bowl(values: list[float]) -> float:
+    return (values[0] - 1.0) ** 2 + (values[1] - values[0]) ** 2
+
+
+def test_a_minimum_told_another_error_definition_measures_its_errors_in_it() -> None:
+    """``Minuit.errordef = 4`` after MIGRAD tells the minimum, as iminuit does, and Minuit2's
+    ``FunctionMinimum::SetErrorDef`` reads the same Hessian at the new ``up``: twice the error.
+    A state handed out before keeps its errors, and the same ``up`` again rebuilds nothing."""
+    made = pyminuit.Minuit(_bowl, [0.0, 0.0], name=("a", "b"))
+    made.errordef = 1.0  # no minimum yet: nothing to tell
+    made.migrad()
+    minimum = made._found._src
+    before = minimum.UserState()
+    error = before.Error("a")
+    made.errordef = 4.0
+    assert minimum.UserState().Error("a") == pytest.approx(2.0 * error, rel=1e-12)
+    assert minimum.UserState().Covariance()(0, 0) == pytest.approx(4.0 * error**2, rel=1e-12)
+    assert before.Error("a") == error
+    again = minimum.UserState()
+    made.errordef = 4.0
+    assert minimum.UserState() is again
+
+
+def test_a_minimum_with_no_internal_state_has_nothing_to_rescale() -> None:
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 1.0, 0.5)
+    state = pyminuit2.MnUserParameterState(parameters)
+    minimum = pyminuit2.FunctionMinimum(0.0, state, 0.0, True, 1, 1)
+    minimum.SetErrorDef(4.0)
+    assert minimum.UserState() is state and state.Error("a") == 0.5
+
+
+def test_hesse_on_a_minimum_makes_its_state_the_minimum_s_own() -> None:
+    """``MnHesse::operator()(fcn, FunctionMinimum &)`` adds the Hessian's state to the minimum,
+    so a MINOS after it starts from that covariance - as ROOT's ``RooMinimizer::minos`` after
+    ``hesse`` does."""
+    made = pyminuit.Minuit(_bowl, [0.0, 0.0], name=("a", "b"))
+    made.migrad()
+    minimum = made._found._src
+    measured = minimum._internal
+    made.hesse()
+    assert minimum._internal is not measured
+    assert minimum.UserState().Error("a") == pytest.approx(made.errors[0], rel=1e-12)
+
+
+def test_a_minos_crossing_past_the_limit_is_the_limit_as_minuit2_s_is() -> None:
+    """``MnCross::CrossParLimit``: where the profile is still below ``up`` at the parameter's
+    limit, MINOS's end is the limit itself - ``MinosError::Lower`` is the limit less the
+    minimum - not the Hessian error it falls back to for a walk that fails. The first case
+    starts one error out already past the limit, the second walks onto it from inside
+    (roostats/StandardProfileLikelihoodDemo.C's interval is [0, 2.32744])."""
+    first = pyminuit.Minuit(lambda v: (v[0] - 0.5) ** 2 + (v[1] - v[0]) ** 2, [0.4, 0.3],
+                            name=("a", "b"))  # fmt: skip
+    first.limits = [(0.0, 10.0), (-100.0, 100.0)]
+    first.migrad()
+    found = first.minos("a")["a"]
+    assert first.values[0] + found.lower == 0.0
+    assert found.upper == pytest.approx(1.0, rel=1e-2)
+
+    def shallow_below(a: float) -> float:
+        return (a - 1.0) ** 2 if a >= 1.0 else 0.2 * (a - 1.0) ** 2
+
+    second = pyminuit.Minuit(lambda v: shallow_below(v[0]) + (v[1] - v[0]) ** 2, [1.2, 1.1],
+                             name=("a", "b"))  # fmt: skip
+    second.limits = [(0.0, 10.0), (-100.0, 100.0)]
+    second.migrad()
+    walked = second.minos("a")["a"]
+    assert second.values[0] + walked.lower == 0.0
+    assert walked.upper == pytest.approx(1.0, rel=1e-2)
+
+
+def test_a_parameter_whose_minimum_sits_on_its_limit_has_its_minos_end_there() -> None:
+    """``MnFunctionCross``: no room to walk towards the limit, so the end is the limit before any
+    MIGRAD is run; the other side, with no internal state to walk from, is the error."""
+    parameters = pyminuit2.MnUserParameters()
+    parameters.Add("a", 0.0, 0.5)
+    parameters.SetLimits("a", 0.0, 10.0)
+    minimum = pyminuit2.FunctionMinimum(0.0, pyminuit2.MnUserParameterState(parameters), 0.0,
+                                        True, 1, 1)  # fmt: skip
+    (lower, _), (upper, _) = pyminuit2.MnMinos("a", lambda v: v[0] ** 2, minimum)()
+    assert (lower, upper) == (0.0, 0.5)
+
+
+def test_fixing_a_parameter_squeezes_it_out_of_the_hessian_not_the_covariance() -> None:
+    """``MnCovarianceSqueeze``: the covariance of the rest with one held is the inverse of the
+    Hessian less that row and column - ``[[2, 1], [1, 2]]`` less the first leaves 1.5, not 2 -
+    and a covariance that will not invert leaves its diagonal."""
+    assert squeezed([[2.0, 1.0], [1.0, 2.0]], 0) == [[pytest.approx(1.5)]]
+    assert squeezed([[1.0, 1.0], [1.0, 1.0]], 1) == [[1.0]]
+
+
+def test_a_start_with_a_covariance_is_seeded_from_it() -> None:
+    """``MnSeedGenerator`` over a state that carries a covariance trusts it as the metric: the
+    exact inverse Hessian of a bowl takes MIGRAD to the minimum in fewer calls than the
+    curvature guesses, and a diagonal too small to be one is the curvature's instead."""
+
+    def fresh() -> Any:
+        parameters = pyminuit2.MnUserParameters()
+        parameters.Add("a", 3.0, 0.1)
+        parameters.Add("b", -1.0, 0.1)
+        return parameters
+
+    bowl = lambda v: (v[0] - 1.0) ** 2 + 4.0 * (v[1] - 2.0) ** 2  # noqa: E731
+    guessed = port_migrad(bowl, fresh(), 1, 0.1)
+    seeded = port_migrad(bowl, fresh(), 1, 0.1, covariance=[[0.5, 0.0], [0.0, 0.125]])
+    patched = port_migrad(bowl, fresh(), 1, 0.1, covariance=[[0.0, 0.0], [0.0, 0.125]])
+    for result in (guessed, seeded, patched):
+        assert result.valid and result.state.x == [pytest.approx(1.0), pytest.approx(2.0)]
+    assert seeded.calls < guessed.calls
+
+
+def test_the_parabola_replaces_the_odd_point_on_the_side_that_has_two() -> None:
+    """``MnFunctionCross``'s ``L500``: the best point below the aim, the best above, and the
+    other on the doubled side - the one the next probe replaces, so the crossing stays
+    bracketed (roofit/rf601_intminuit.py ran out of points above it when the furthest from the
+    aim was replaced instead). Ties go to the newer point, as the C++'s strict tests do."""
+    assert pyminuit2._bracket(10.0, [9.0, 11.0, 12.0]) == (0, 1, 2)
+    assert pyminuit2._bracket(10.0, [12.0, 11.0, 9.0]) == (2, 1, 0)
+    assert pyminuit2._bracket(10.0, [9.0, 8.0, 11.0]) == (0, 2, 1)
+    assert pyminuit2._bracket(10.0, [9.0, 9.0, 11.0]) == (1, 2, 0)
+    assert pyminuit2._bracket(10.0, [8.0, 9.0, 7.0])[1] == pyminuit2.NO_POINT
+    assert pyminuit2._closest(10.0, [9.5, 10.5, 9.0]) == 0
+    assert pyminuit2._closest(10.0, [9.5, 10.5, 10.5]) == 2  # a tie keeps the third
+    assert pyminuit2._closest(10.0, [9.0, 11.0, 10.2]) == 2

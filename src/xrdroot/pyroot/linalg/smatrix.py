@@ -575,7 +575,17 @@ class SVector:
 
 
 def Dot(one: SVector, two: SVector) -> Any:
-    """``Dot(a, b)``: the scalar product, in the element type of ``one``."""
+    """``Dot(a, b)``: the scalar product, in the element type of ``one``.
+
+    A macro calls ``Dot`` unqualified, and C++ finds it by its arguments' namespace:
+    ``ROOT::Math::Dot`` of two ``SVector``s, ``ROOT::VecOps::Dot`` of two ``RVec``s
+    (math/vecops/vo002_VectorCalculations.C). ``ROOT.Dot`` is this one, so it is this
+    one that hands anything but an ``SVector`` on to ``VecOps``.
+    """
+    if not isinstance(one, SVector):
+        from ..rdf.rvec import VecOps
+
+        return VecOps.Dot(one, two)
     if len(one._values) != len(two._values):
         raise TypeError(
             f"a scalar product needs vectors of one size, not {one.kSize} and {two.kSize}"

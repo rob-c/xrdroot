@@ -175,6 +175,9 @@ class ClassEmitter(FunctionEmitter):
         self.out.line(f"_cxx_methods_ = {_methods_layout(info, spellings)!r}", info.decl.where)
         self.out.line("_cxx_destroyed = False", info.decl.where)
         self.out.line("_cxx_released = False", info.decl.where)
+        shared = _shared_members(self._lineage(info))
+        if shared:
+            self.out.line(f"__deepcopy__ = copy_sharing{shared!r}", info.decl.where)
         # An enumerator's value and a static's initialiser are written in the class's own
         # Python body, which runs before the class's name is bound: a member read there is the
         # body's own name - ``N = Nbins + 2`` - and ``A.Nbins`` would be the ``NameError`` of a
@@ -409,6 +412,23 @@ class ClassEmitter(FunctionEmitter):
         if chosen is None:
             raise self.refuse(f"the operator {func.name[8:]} with this many operands", func)
         return chosen
+
+
+#: The smart pointers a copy of which points at the same object, as a pointer's copy does.
+SHARING = frozenset({"std::shared_ptr", "shared_ptr", "std::weak_ptr", "weak_ptr"})
+
+
+def _shared_members(lineage: list[ClassInfo]) -> tuple[str, ...]:
+    """The members, the class's and its bases', that a copy of an object shares with it:
+    pointers, references and shared pointers, whose copy is the address C++ copies."""
+    found: list[str] = []
+    for klass in lineage:
+        for name, var in klass.fields.items():
+            ctype = var.ctype
+            pointing = ctype.pointer or ctype.reference or ctype.name in SHARING
+            if pointing and not ctype.dims and member_name(name) not in found:
+                found.append(member_name(name))
+    return tuple(found)
 
 
 def _data_symbols(klass: ClassInfo) -> list[Symbol]:

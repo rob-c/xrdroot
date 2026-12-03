@@ -13,6 +13,8 @@ import itertools
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import numpy as np
+
 from .buffer import Buffer
 from .errors import FormatError, UnsupportedFeatureError
 
@@ -462,10 +464,11 @@ def read_tree(buf: Buffer, source: Source, name: str, classname: str = "TTree") 
         clustering = _tree_fields(buf, version, version > 5)
 
     branches = [b for b in buf.objarray(CLASSES) if isinstance(b, BranchRecord)]
-    friends = _tree_friends(buf, version)
+    friends, index = _tree_tail(buf, version)
     buf.resume(end)
     tree = TTree(name, title, clustering.entries, branches, source, friends)
     tree.clustering = clustering
+    tree.index = index
     return tree
 
 
@@ -687,27 +690,67 @@ def _friend_list(buf: Buffer) -> list[Any]:
 FRIENDS: dict[str, Any] = {"TList": _friend_list}
 
 
+class IndexRecord(NamedTuple):
+    """A ``TTreeIndex``: the entries of a tree in the order of two of its values.
+
+    ``BuildIndex("Run", "Event")`` sorts the entries by the major value and then the
+    minor, and keeps each entry's two values and its number in that order - which is
+    how a friend with an index is read at the entry whose values are its tree's.
+    """
+
+    major: str
+    minor: str
+    majors: np.ndarray[Any, Any]
+    minors: np.ndarray[Any, Any]
+    entries: np.ndarray[Any, Any]
+
+
+def read_tree_index(buf: Buffer) -> IndexRecord:
+    """``TTreeIndex::Streamer``: its ``TVirtualIndex``, the two names, the count, and the
+    three arrays of that many - the minor values only from version 2 on."""
+    version, end = buf.header()
+    _base, base_end = buf.header()  # TVirtualIndex, a TNamed and nothing more
+    buf.named()
+    buf.resume(base_end)
+    major, minor, count = buf.string(), buf.string(), buf.i64()
+    majors = np.asarray(buf.i64s(count), dtype=np.int64)
+    minors = np.asarray(buf.i64s(count) if version > 1 else [0] * count, dtype=np.int64)
+    entries = np.asarray(buf.i64s(count), dtype=np.int64)
+    buf.resume(end)
+    return IndexRecord(major, minor, majors, minors, entries)
+
+
+#: What the pointer to a tree's index can point at.
+TREE_INDEX: dict[str, Any] = {"TTreeIndex": read_tree_index}
+
+
 def _tree_friends(buf: Buffer, version: int) -> list[FriendRecord]:
-    """The friends a tree keeps, from the members written after its branches.
+    """The friends a tree keeps, from the members written after its branches."""
+    return _tree_tail(buf, version)[0]
+
+
+def _tree_tail(buf: Buffer, version: int) -> tuple[list[FriendRecord], IndexRecord | None]:
+    """The friends a tree keeps, and its index, from the members written after its branches.
 
     Between the branches and the friends are the leaves, the aliases, and
-    the index a tree may have been sorted by, all stepped over. That layout
-    holds from ``TTree`` version 16 on; an older tree has no friends read,
-    and neither does one whose tail does not read the way the layout says,
-    since the columns are there either way and a friend list is not worth
-    refusing them for.
+    the index a tree may have been sorted by - the leaves and aliases stepped
+    over. That layout holds from ``TTree`` version 16 on; an older tree has
+    no friends read, and neither does one whose tail does not read the way
+    the layout says, since the columns are there either way and a friend list
+    is not worth refusing them for.
     """
     if version < 16:
-        return []
+        return [], None
     try:
         buf.skip_record()  # fLeaves, which the branches already hold
         buf.any({})  # fAliases
         buf.take(8 * buf.i32())  # fIndexValues
         buf.take(4 * buf.i32())  # fIndex
-        buf.any({})  # fTreeIndex
+        index = buf.any(TREE_INDEX)
         friends = buf.any(FRIENDS)
     except FormatError:
-        return []
+        return [], None
+    index = index if isinstance(index, IndexRecord) else None
     if not isinstance(friends, list):
-        return []
-    return [friend for friend in friends if isinstance(friend, FriendRecord)]
+        return [], index
+    return [friend for friend in friends if isinstance(friend, FriendRecord)], index

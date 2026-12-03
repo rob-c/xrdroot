@@ -35,6 +35,7 @@ from typing import Any
 
 import numpy as np
 
+from ..cppstd.contraction import fmuladd
 from . import gauss, histogram, landau, libm, poisson
 
 __all__ = ["Sampler", "TRandom", "nonzero", "uuid_bytes"]
@@ -465,24 +466,24 @@ class TRandom:
             # two floats, which is what a loop over a histogram's fills costs ten million
             # times over, done without the array.
             draw = self._next()
-            return float(a * draw) if b is None else float(a + (b - a) * draw)
+            return float(a * draw) if b is None else float(fmuladd(b - a, draw, a))
         if b is None:
             count, shape = _count(n, a)
             return _shaped(_float(a) * _like(self._take(count), shape), shape)
         count, shape = _count(n, a, b)
         draws = _like(self._take(count), shape)
-        return _shaped(_float(a) + (_float(b) - _float(a)) * draws, shape)
+        return _shaped(fmuladd(_float(b) - _float(a), draws, _float(a)), shape)
 
     def gaus(self, mean: Any = 0.0, sigma: Any = 1.0, n: Count = None) -> Any:
         """``Gaus(mean, sigma)``, by ROOT's acceptance-complement algorithm (see :mod:`.gauss`)."""
         count, shape = _count(n, mean, sigma)
         if shape is None:
-            return float(mean) + float(sigma) * gauss.one(self._next)
+            return float(fmuladd(float(sigma), gauss.one(self._next), float(mean)))
         if count <= ONE_BY_ONE:
             result = self._one_by_one(count, gauss.one)
         else:
             (result,) = self._sequential(count, gauss.standard, 1, 1.5)
-        return _shaped(_float(mean) + _float(sigma) * _like(result, shape), shape)
+        return _shaped(fmuladd(_float(sigma), _like(result, shape), _float(mean)), shape)
 
     def rannor(self, n: Count = None) -> tuple[Any, Any]:
         """``Rannor(a, b)``: two independent standard normal numbers, by Box-Muller.
@@ -514,6 +515,9 @@ class TRandom:
 
     def integer(self, imax: Any, n: Count = None) -> Any:
         """``Integer(imax)``: a whole number in [0, imax[, as ``UInt_t(imax * Rndm())``."""
+        if n is None and type(imax) is int:
+            # one number, drawn one at a time: a loop of a million calls makes no arrays
+            return int((imax % UINT) * self._next())
         count, shape = _count(n, imax)
         top = np.asarray(imax, dtype=np.int64) % UINT
         return _shaped((top * _like(self._take(count), shape)).astype(np.int64), shape)
@@ -561,7 +565,7 @@ class TRandom:
         )
         radius = _float(r)
         scale = 8.0 * radius * np.sqrt(0.25 - r2)
-        z = radius * (-1.0 + 8.0 * r2)
+        z = radius * fmuladd(8.0, r2, -1.0)
         return _shaped(a * scale, shape), _shaped(b * scale, shape), _shaped(z, shape)
 
     def binomial(self, ntot: int, prob: float, n: Count = None) -> Any:
@@ -625,7 +629,7 @@ class TRandom:
 
     def _poisson_gaus(self, mean: float, count: int) -> Any:
         """ROOT's Gaussian approximation for a mean past 1e9, before any rounding."""
-        return self.gaus(0.0, 1.0, n=count) * math.sqrt(mean) + mean + 0.5
+        return fmuladd(self.gaus(0.0, 1.0, n=count), math.sqrt(mean), mean) + 0.5
 
     def from_distribution(
         self, contents: Any, edges: Any, n: Count = None, *, width: bool = False
@@ -658,7 +662,7 @@ def _sphere_pairs(draws: Any, limit: int) -> tuple[list[Any], int]:
     """The pairs of draws ``Sphere`` accepts, up to ``limit`` of them, and the draws they took."""
     pairs = draws[: len(draws) // 2 * 2].reshape(-1, 2)
     a, b = pairs[:, 0] - 0.5, pairs[:, 1] - 0.5
-    r2 = a * a + b * b
+    r2 = fmuladd(a, a, b * b)
     hit = np.flatnonzero(r2 <= 0.25)[:limit]
     used = int(2 * (hit[-1] + 1)) if len(hit) else 0
     return [a[hit], b[hit], r2[hit]], used

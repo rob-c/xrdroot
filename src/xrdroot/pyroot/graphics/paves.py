@@ -43,6 +43,9 @@ class TPave(Drawn):
             fX1=float(x1), fY1=float(y1), fX2=float(x2), fY2=float(y2),
             fBorderSize=int(bordersize), fOption=option, fCornerRadius=0.0,
         )  # fmt: skip
+        # ``SetName(ClassName())`` in ``TPave``'s constructor names every pave for the class
+        # being built then - ``TPave`` - until it is named otherwise.
+        self.members["fName"] = "TPave"
         self.members["fShadowColor"] = self.members["fLineColor"]
         ndc = "NDC" in option.upper()
         for name in ("X1", "Y1", "X2", "Y2"):

@@ -8,10 +8,15 @@ import numpy as np
 import pytest
 
 from xrdroot import Graph, Histogram, create, open_root
+from xrdroot.buffer import Listed
+from xrdroot.canvas import Pad, Primitive
+from xrdroot.canvas.model import Canvas
 from xrdroot.cli import main
 from xrdroot.cli.diff import Tolerance, _column, compare
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.file import Directory
+from xrdroot.ndhist import booked_axis
+from xrdroot.sparse import SparseHistogram
 
 DATA = pathlib.Path(__file__).parent / "data"
 
@@ -246,3 +251,59 @@ def test_a_column_of_objects_in_an_array_is_compared_an_entry_at_a_time():
 def test_two_open_files_compare_the_same_way_the_command_does():
     with open_root(data("graphs.root")) as one, open_root(data("graphs.root")) as two:
         assert list(compare(one, two, Tolerance())) == []
+
+
+def _sparse(values: list[tuple[list[float], float]], nbins: int = 4) -> SparseHistogram:
+    rows = [booked_axis(0, nbins, 0.0, 4.0), booked_axis(1, 3, 0.0, 3.0)]
+    made = SparseHistogram.booked("TArrayD", {"fName": "s", "fTitle": "s"}, rows)
+    for x, weight in values:
+        made.fill(x, weight)
+    return made
+
+
+def test_sparse_histograms_filled_in_another_order_are_the_same(capsys, pair):
+    """A sparse histogram numbers its bins as they were first filled: two that hold the
+    same bins are the same histogram, whichever order they came in."""
+    points = [([0.5, 0.5], 1.0), ([2.5, 1.5], 2.0)]
+    same = pair({"s": _sparse(points)}, {"s": _sparse(points[::-1])})
+    assert diffed(capsys, *same) == (0, [], "")
+    other = pair({"s": _sparse(points)}, {"s": _sparse([([0.5, 0.5], 1.0), ([2.5, 1.5], 3.0)])})
+    assert diffed(capsys, *other)[1] == [
+        "s: contents differ in 1 of 2 places, first at 1: 2.0 and 3.0",
+        "s: errors differ in 1 of 2 places, first at 1: 2.0 and 3.0",
+    ]
+    wider = pair({"s": _sparse(points)}, {"s": _sparse(points, nbins=5)})
+    assert diffed(capsys, *wider)[1] == ["s: (4, 3) bins and (5, 3) bins"]
+    empty = pair({"s": _sparse([])}, {"s": _sparse([])})
+    assert diffed(capsys, *empty) == (0, [], "")
+
+
+def _pad(name: str, drawn: list, options: list) -> Pad:
+    return Pad("TPad", {"fName": name, "fPrimitives": Listed(drawn, options)})
+
+
+def _canvas(width: int, pads: list) -> Canvas:
+    members = {"fName": "c", "fPrimitives": Listed(pads, [""] * len(pads))}
+    return Canvas("TCanvas", {"TPad": members, "fCw": width, "fCh": 472})
+
+
+def test_a_canvas_is_compared_by_its_size_and_what_each_pad_draws():
+    tolerance = Tolerance()
+    line = Primitive("TLine", {"fName": "", "fX1": 0.0})
+    moved = Primitive("TLine", {"fName": "", "fX1": 0.5})  # where it is is the picture's
+    first = _canvas(696, [_pad("c_1", [line, booked("h", [1.0])], ["", "hist"])])
+    second = _canvas(696, [_pad("c_1", [moved, booked("h", [1.0])], ["", "hist"])])
+    assert list(compare(first, second, tolerance)) == []
+    other = _canvas(700, [_pad("c_1", [line, booked("h", [2.0])], ["", "e"])])
+    assert list(compare(first, other, tolerance)) == [
+        "the objects: 696x472 pixels and 700x472",
+        "the objects[0][1]: ('TH1D', 'h', 'hist') and ('TH1D', 'h', 'e')",
+    ]
+    shorter = _canvas(696, [_pad("c_1", [line], [""])])
+    assert list(compare(first, shorter, tolerance)) == [
+        "the objects[0]: 2 things drawn and 1"
+    ]
+    refilled = _canvas(696, [_pad("c_1", [line, booked("h", [2.0])], ["", "hist"])])
+    assert next(iter(compare(first, refilled, tolerance))).startswith(
+        "the objects[0][1]: contents differ"
+    )

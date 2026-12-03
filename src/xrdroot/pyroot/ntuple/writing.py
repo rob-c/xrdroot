@@ -24,12 +24,16 @@ from typing import Any, cast
 
 import numpy as np
 
+from ...compression import compress, spelled
+from ...cppstd.cells import AttrRef, Cell, ItemRef
+from ...errors import UnsupportedFeatureError
 from ..stl import _Container, _Map, string
 from .context import Guarded
-from .fields import RFieldPtr
+from .fields import FieldType, RFieldPtr, part
 from .model import REntry, RNTupleModel
 
-__all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext"]
+__all__ = ["RNTupleWriteOptions", "RNTupleWriter", "RNTupleParallelWriter", "RNTupleFillContext",
+           "RNTupleFillStatus"]
 
 #: How many entries a writer gathers before it hands them to the file.
 BATCH = 8192
@@ -69,30 +73,77 @@ class RNTupleWriteOptions:
 
     def file_options(self) -> dict[str, Any]:
         """What :func:`xrdroot.create` makes the file with: nothing compressed for a setting of
-        0, else zlib - which every installation has, where ROOT's default zstd needs an extra -
-        at the setting's level; the values read back are the same either way."""
-        level = self._compression % 100
-        return {"compression": "zlib" if level else None, "level": level or None}
+        0, else the setting's algorithm at its level - ROOT's default, 505, is zstd at level 5,
+        whose pages are ROOT's own byte for byte. zstd needs Python 3.14 or the zstandard
+        extra; without it the pages are zlib's, and the values read back are the same."""
+        algorithm, level = spelled(self._compression)
+        if algorithm == "zstd" and not _packs_zstd():
+            algorithm = "zlib"
+        return {"compression": algorithm, "level": level}
 
 
-def _snapshot(held: Any) -> Any:
+def _packs_zstd() -> bool:
+    """Whether this installation can write zstd: Python 3.14's own, or the zstandard extra."""
+    try:
+        compress(b"", "zstd")
+    except UnsupportedFeatureError:
+        return False
+    return True
+
+
+def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
     """A holder's value as it is now, copied so that refilling the holder leaves it be.
 
-    A record's holder is a mapping of member to holder, which is copied member by
-    member, so that a value of a class is its members' values and nothing else. A
-    set's or a map's is the C++ container itself, given as the row of items it
-    holds - a map's each a key with its value - which is what the collection
-    field's writer takes.
+    A record's holder is an object of its class, or a mapping of member to holder,
+    which is copied member by member, so that a value of a class is its members'
+    values and nothing else; ``kind`` is the field's type, which names an object's
+    members. A set's or a map's is the C++ container itself, given as the row of
+    items it holds - a map's each a key with its value - which is what the
+    collection field's writer takes; a vector of a class's, its objects' members.
+    A value bound by address - a cell, or a member or an element referred to - is
+    what it holds now.
     """
     if isinstance(held, RFieldPtr):
         return held.value
-    if isinstance(held, Mapping):
-        return {name: _snapshot(value) for name, value in held.items()}
+    if isinstance(held, (Cell, AttrRef, ItemRef)):
+        return _snapshot(held.value, kind)
+    if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
+        return _record(held, kind)
+    if isinstance(held, _Container):
+        return _items(held, kind)
+    return np.array(held)
+
+
+def _items(held: Any, kind: FieldType | None) -> list[Any]:
+    """A container's items as the collection field's writer takes them: a map's each a key
+    with its value, a vector of a class's each the members of its object."""
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
-    if isinstance(held, _Container):
-        return [_item(each) for each in cast(Any, held)]
-    return np.array(held)
+    if kind is not None and kind.item is not None and kind.cxx.startswith("std::vector<"):
+        return [_record(each, kind.item) for each in cast(Any, held)]
+    return [_item(each) for each in cast(Any, held)]
+
+
+def _record(held: Any, kind: FieldType | None) -> dict[str, Any]:
+    """A record's members as they are now: from a mapping of member to holder, or from the
+    object of its class, whose members ``kind`` names."""
+    if isinstance(held, Mapping):
+        return {name: _snapshot(value) for name, value in held.items()}
+    assert kind is not None and kind.members is not None
+    return {name: _member(part(held, name), member) for name, member in kind.members}
+
+
+def _member(value: Any, kind: FieldType) -> Any:
+    """One member of an object a record is held as, as its own field's writer takes it.
+
+    A member that is a class, a vector, a set or a map is copied as a holder of that
+    kind is; a number or a string is the member's value as the field keeps it - a
+    ``float`` member written as a float, whatever the macro assigned - and a bitset
+    is the bitset itself, as a bitset field's holder gives it.
+    """
+    if kind.record or kind.vector or kind.collection:
+        return _snapshot(value, kind)
+    return value if kind.bits else kind.value(value)
 
 
 def _item(value: Any) -> Any:
@@ -109,11 +160,67 @@ def _item(value: Any) -> Any:
     return value
 
 
+def _bytes(value: Any, kind: FieldType) -> int:
+    """What one value adds to its field's columns, unzipped - ROOT's measure of a fill, and
+    of when a cluster is full: a number its width, a string or a vector its index and its
+    items, a record its members, a set's or a map's index and its items."""
+    width = kind.width
+    if width is not None:
+        return width
+    if kind.members is not None:
+        return sum(_bytes(value[name], member) for name, member in kind.members)
+    if kind.item is not None:
+        return 8 + _items_bytes(value, kind.item)
+    if kind.vector:
+        assert kind.dtype is not None
+        return 8 + len(value) * int(kind.dtype.itemsize)
+    return 8 + len(str(value).encode())
+
+
+def _items_bytes(items: Any, kind: FieldType) -> int:
+    """What a collection's items add: each the item's width when it has one, else measured -
+    a map's item a key and a value, as its ``std::pair`` record holds them."""
+    width = kind.width
+    if width is not None:
+        return width * len(items)
+    if kind.members is not None and kind.cxx.startswith("std::pair<"):
+        items = [dict(zip(("_0", "_1"), pair, strict=True)) for pair in items]
+    return sum(_bytes(each, kind) for each in items)
+
+
+class RNTupleFillStatus:
+    """``ROOT::RNTupleFillStatus``: what ``FillNoFlush`` says of the cluster being filled.
+
+    A framework fills without the writer flushing on its own and asks this whether
+    the cluster has grown to the size the writer was told to make them - and then
+    flushes it, when and where it likes.
+    """
+
+    def __init__(self) -> None:
+        self._entries, self._unzipped, self._last, self._flush = 0, 0, 0, False
+
+    def GetNEntries(self) -> int:
+        """The entries filled since the last cluster was flushed."""
+        return self._entries
+
+    def GetUnzippedClusterSize(self) -> int:
+        """The bytes those entries take, before compression."""
+        return self._unzipped
+
+    def GetLastEntrySize(self) -> int:
+        """The bytes the last entry filled took, before compression."""
+        return self._last
+
+    def ShouldFlushCluster(self) -> bool:
+        """Whether the cluster is as large as the writer was told to make them."""
+        return self._flush
+
+
 class _Batch:
     """Entries gathered, a list of values per field, until they go to the file."""
 
-    def __init__(self, names: list[str]) -> None:
-        self._names = names
+    def __init__(self, names: list[str], kinds: dict[str, FieldType]) -> None:
+        self._names, self._kinds = names, kinds
         self.columns: dict[str, list[Any]] = {name: [] for name in names}
         self.size = 0
 
@@ -122,9 +229,10 @@ class _Batch:
         values = entry.values()
         taken = 0
         for name in self._names:
-            value = _snapshot(values[name])
+            kind = self._kinds[name]
+            value = _snapshot(values[name], kind)
             self.columns[name].append(value)
-            taken += value.nbytes if isinstance(value, np.ndarray) else 8
+            taken += _bytes(value, kind)
         self.size += 1
         return taken
 
@@ -145,7 +253,10 @@ class _Sink:
         specs = {field: made.kind().spec for field, made in model.fields().items()}
         sizes = {"cluster_size": max(options.GetApproxZippedClusterSize(), 1),
                  "page_size": max(options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
-        self.ntuple = directory.rntuple(str(name), specs, **sizes)
+        #: How many bytes, unzipped, make a cluster full enough for a fill to say flush it.
+        self.cluster_bytes = sizes["cluster_size"]
+        self.ntuple = directory.rntuple(str(name), specs, description=model.GetDescription(),
+                                        **sizes)  # fmt: skip
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False
@@ -156,12 +267,15 @@ class _Sink:
         it is in was closed by whoever opened it."""
         return self._closed or bool(self.ntuple.closed)
 
-    def commit(self, taken: tuple[dict[str, list[Any]], int]) -> None:
-        """Entries joining the RNTuple, whole, after those any other thread is adding."""
+    def commit(self, taken: tuple[dict[str, list[Any]], int], cluster: bool = False) -> None:
+        """Entries joining the RNTuple, whole, after those any other thread is adding - and,
+        with ``cluster``, the cluster they are in ended there, as ``CommitCluster`` ends one."""
         columns, count = taken
-        if count:
-            with self.lock:
+        with self.lock:
+            if count:
                 self.ntuple.extend(columns)
+            if cluster:
+                self.ntuple.commit_cluster()
 
     def close(self) -> None:
         self._closed = True
@@ -212,7 +326,10 @@ class _Filling:
 
     def __init__(self, model: RNTupleModel, sink: _Sink) -> None:
         self._model, self._sink = model, sink
-        self._batch = _Batch(sink.names)
+        fields = model.fields()
+        self._batch = _Batch(sink.names, {name: fields[name].kind() for name in sink.names})
+        #: The entries filled since a cluster was last flushed, and the bytes they take.
+        self._since, self._unzipped = 0, 0
 
     def GetModel(self) -> RNTupleModel:
         return self._model
@@ -222,20 +339,38 @@ class _Filling:
 
     def Fill(self, entry: REntry | None = None) -> int:
         """``Fill``: the entry's values - the default entry's when none is given - added."""
-        taken = self._batch.add(self._model.GetDefaultEntry() if entry is None else entry)
+        return self._add(self._model.GetDefaultEntry() if entry is None else entry)
+
+    def FillNoFlush(self, entry: REntry, status: RNTupleFillStatus) -> None:
+        """``FillNoFlush(entry, status)``: the entry added, and ``status`` told how full the
+        cluster is - the caller flushes it, ``FlushColumns`` then ``FlushCluster``, when it
+        chooses to."""
+        taken = self._add(entry)
+        status._entries, status._unzipped, status._last = self._since, self._unzipped, taken
+        status._flush = self._unzipped >= self._sink.cluster_bytes
+
+    def _add(self, entry: REntry) -> int:
+        """One entry gathered, counted towards its cluster, and the bytes it took; the batch is
+        handed on whole when it grows large, which does not end the cluster."""
+        taken = self._batch.add(entry)
+        self._since += 1
+        self._unzipped += taken
         if self._batch.size >= BATCH:
-            self.FlushCluster()
+            self._flush()
         return taken
 
     def FlushCluster(self) -> None:
-        """``FlushCluster``: the entries gathered so far handed to the file."""
-        self._flush()
+        """``FlushCluster``: the entries gathered so far handed to the file, as a cluster -
+        ``ntpl017_shared_reader`` commits one every hundred entries, and has ten."""
+        self._flush(cluster=True)
+        self._since, self._unzipped = 0, 0
 
     CommitCluster = FlushCluster
 
-    def _flush(self) -> None:
-        """The flush itself, private so that letting a closed writer go still works."""
-        self._sink.commit(self._batch.take())
+    def _flush(self, cluster: bool = False) -> None:
+        """The flush itself, private so that letting a closed writer go still works: the batch
+        handed on, and with ``cluster`` the cluster it is in ended."""
+        self._sink.commit(self._batch.take(), cluster)
 
     def FlushColumns(self) -> None:
         """``FlushColumns``: entries are kept whole until their cluster is handed on."""
@@ -270,6 +405,17 @@ class RNTupleWriter(Guarded, _Filling):
 
     def GetNEntries(self) -> int:
         return len(self._sink.ntuple) + self._batch.size
+
+    def CreateAttributeSet(self, model: Any, name: Any) -> Any:
+        """``CreateAttributeSet(model, name)``: an attribute set of this RNTuple, its values
+        those of ``model``'s fields, given to ranges of entries (see :mod:`.attributes`)."""
+        from .attributes import RNTupleAttrSetWriter
+
+        return RNTupleAttrSetWriter(self, model, str(name))
+
+    def CloseAttributeSet(self, attributes: Any) -> None:
+        """``CloseAttributeSet(set)``: no more ranges; the set is written with the RNTuple."""
+        attributes._closed = True
 
     def get(self) -> RNTupleWriter:
         """``unique_ptr::get()``: the writer itself, as every pointer is here."""
@@ -318,16 +464,19 @@ class RNTupleFillContext(_Filling):
     def IsStagedClusterCommittingEnabled(self) -> bool:
         return self._staging
 
-    def FlushCluster(self) -> None:
+    def _flush(self, cluster: bool = False) -> None:
+        """A staging context keeps its entries until a cluster is flushed, and then keeps the
+        cluster back: what it gathers goes to the file only when it commits."""
         if not self._staging:
-            super().FlushCluster()
-        elif self._batch.size:
+            super()._flush(cluster)
+        elif cluster and self._batch.size:
             self._staged.append(self._batch.take())
 
     def CommitStagedClusters(self) -> None:
-        """The clusters kept back joining the RNTuple, in the order they were flushed."""
+        """The clusters kept back joining the RNTuple, each a cluster, in the order they were
+        flushed."""
         for staged in self._staged:
-            self._sink.commit(staged)
+            self._sink.commit(staged, cluster=True)
         self._staged.clear()
 
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 import ctypes
 import os
 import pathlib
+import re
 import resource
 import shutil
 import socket
@@ -49,6 +50,10 @@ __all__ = [
 ]
 
 #: What ``GetMakeSharedLib`` says first: ROOT's template, which ``build.C``-style macros edit.
+#: ACLiC's arguments after a macro's name, ``script.C+(1, 2)``, and its mode, ``+``, ``++g``.
+ACLIC_ARGUMENTS = re.compile(r"\([^()]*\)\s*$")
+ACLIC_MODE = re.compile(r"\+\+?[gOkfcs]*$")
+
 MAKE_SHARED_LIB = (
     "cd $BuildDir ; c++ -c $Opt -fPIC $IncludePath $SourceFiles ; "
     "c++ $ObjectFiles -shared $LinkedLibs $DepLibs -o $SharedLib"
@@ -500,7 +505,23 @@ class TSystem(TNamed):
         """``FreeDirectory``: nothing is held open."""
 
     def IsFileInIncludePath(self, name: Any, fullpath: Any = None) -> bool:
-        return os.path.exists(str(name))
+        """``IsFileInIncludePath``: is the file ``name`` - ACLiC's ``+`` and arguments taken
+        off - beside where it says, here, or in a directory of the include path?"""
+        real = self._aclic_split(name)[0]
+        if not real or real.endswith("/"):  # nothing named, or a directory: not a file
+            return False
+        directories = [d for d in self.GetIncludePath().replace("-I", " ").split() if d]
+        found = self.Which(":".join([os.path.dirname(real), ".", *directories]), real)
+        if found and fullpath is not None and hasattr(fullpath, "assign"):
+            fullpath.assign(found)
+        return bool(found)
+
+    @staticmethod
+    def _aclic_split(name: Any) -> tuple[str, str]:
+        """``SplitAclicMode``'s file and mode: ``script.C+g(1)`` is ``script.C`` and ``+g``."""
+        bare = ACLIC_ARGUMENTS.sub("", str(name).strip())
+        path = ACLIC_MODE.sub("", bare)
+        return path, bare[len(path) :]
 
 
 def _filled(stat: FileStat_t, info: os.stat_result, link: bool) -> None:

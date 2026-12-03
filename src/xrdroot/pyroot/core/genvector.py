@@ -16,11 +16,15 @@ import functools
 import math
 import numbers
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, ClassVar
+
+import numpy as np
 
 __all__ = [
     "LorentzVector",
+    "FourVectorColumns",
+    "four_vector",
     "PxPyPzEVector",
     "PxPyPzMVector",
     "PtEtaPhiEVector",
@@ -87,8 +91,14 @@ def _mass(x: Quad) -> float:
     return _signed_root(x[3] ** 2 - x[0] ** 2 - x[1] ** 2 - x[2] ** 2)
 
 
+def _pt2(x: Any) -> Any:
+    """GenVector's ``Perp2`` of a four-vector, ``fX*fX + fY*fY``: of numbers, or of columns."""
+    return x[0] * x[0] + x[1] * x[1]
+
+
 def _pt(x: Quad) -> float:
-    return math.hypot(x[0], x[1])
+    """GenVector's ``Pt``, the root of ``Perp2`` - not ``hypot``, which rounds differently."""
+    return math.sqrt(_pt2(x))
 
 
 def _phi(x: Quad) -> float:
@@ -136,8 +146,8 @@ DERIVED_4D: dict[str, Callable[[Quad], float]] = {
     "M2": lambda x: x[3] ** 2 - _p2(x),
     "Mag2": lambda x: x[3] ** 2 - _p2(x),
     "Pt": _pt,
-    "Perp2": lambda x: x[0] ** 2 + x[1] ** 2,
-    "Pt2": lambda x: x[0] ** 2 + x[1] ** 2,
+    "Perp2": _pt2,
+    "Pt2": _pt2,
     "Eta": lambda x: eta_from(_pt(x), x[2]),
     "Phi": _phi,
     "P": lambda x: math.sqrt(_p2(x)),
@@ -503,6 +513,68 @@ for _made in (LorentzVector, PxPyPzEVector, PxPyPzMVector, PtEtaPhiEVector, PtEt
 
 XYZTVector = PxPyPzEVector
 XYZTVectorF = PxPyPzEVector
+
+#: How a file spells the class of a four-vector: the coordinate system is the template's.
+LORENTZ_SPELLING = "ROOT::Math::LorentzVector<"
+
+
+def four_vector(classname: str, members: Mapping[str, Any]) -> LorentzVector | None:
+    """The ``ROOT::Math::LorentzVector`` a file holds, made from the members it was read as -
+    or ``None`` for a class that is not one.
+
+    A collection of four-vectors split into branches reads as a column of each of its
+    coordinates, ``fCoordinates.fX`` and the rest in the order the coordinate system keeps
+    them, which is the order the vector of that system is made from; ROOT's reader hands a
+    macro the vector itself, so that ``track.Pt()`` is GenVector's.
+    """
+    found = [made for made in (PxPyPzEVector, PxPyPzMVector, PtEtaPhiEVector, PtEtaPhiMVector)
+             if made.SYSTEM in classname]  # fmt: skip
+    values = [value for name, value in members.items() if name.startswith("fCoordinates.")]
+    if not classname.startswith(LORENTZ_SPELLING) or not found or len(values) != 4:
+        return None
+    return found[0](*values)
+
+
+#: What a column of Cartesian four-vectors answers all at once, every element to the last bit
+#: what :data:`DERIVED_4D` answers of it: its coordinates, and ``Pt`` and ``Perp2``, which are
+#: products, a sum and a correctly rounded root in NumPy as in C.
+COLUMNAR_4D: dict[str, Callable[[Any], Any]] = {
+    "Px": lambda x: x[0],
+    "Py": lambda x: x[1],
+    "Pz": lambda x: x[2],
+    "E": lambda x: x[3],
+    "Pt": lambda x: np.sqrt(_pt2(x)),
+    "Perp2": _pt2,
+    "Pt2": _pt2,
+    "perp2": _pt2,
+}
+for _name, _others in ALIASES.items():
+    for _other in _others:
+        if _name in COLUMNAR_4D:
+            COLUMNAR_4D[_other] = COLUMNAR_4D[_name]
+
+
+class FourVectorColumns:
+    """Many ``PxPyPzEVector``\\ s at once, a NumPy column of each coordinate.
+
+    What a loop asks of each vector it is handed - ``track.Pt()`` - asked of the
+    whole column in one go: each method gives the column of what the vectors'
+    own methods give, element for element. A method :data:`COLUMNAR_4D` does not
+    have is not there, so a loop asking for one runs a vector at a time. The columns
+    are anything indexed by coordinate: what is never asked for need not have been read.
+    """
+
+    __slots__ = ("_columns",)
+
+    def __init__(self, columns: Any) -> None:
+        self._columns = columns
+
+    def __getattr__(self, name: str) -> Callable[[], Any]:
+        found = COLUMNAR_4D.get(name)
+        if found is None:
+            raise AttributeError(f"a column of four-vectors is not asked {name!r} all at once")
+        columns = self._columns
+        return lambda: found(columns)
 
 
 # -- three and two dimensions ------------------------------------------------------------------

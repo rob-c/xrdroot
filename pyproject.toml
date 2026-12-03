@@ -373,8 +373,10 @@ hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.maths", "xrdroot.math", "xrdroot.mathscore", "xrdroot.mathcore", "xrdroot.mathsmore", "xrdroot.mathmore", "xrdroot.hist", "xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.function", "xrdroot.moments", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.slicing", "xrdroot.graph", "xrdroot.graphmaths", "xrdroot.graphmath", "xrdroot.graph2d", "xrdroot.stacks", "xrdroot.sparse", "xrdroot.scatterplot", "xrdroot.formula", "xrdroot.fit", "xrdroot.spline"]
-depends = ["core"]
+modules = ["xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks"]
+# C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
+# the standard layer's (``xrdroot.cppstd.contraction``).
+depends = ["core", "cppstd"]
 hard = ["numpy"]
 optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 
@@ -389,7 +391,7 @@ depends = ["core"]
 hard = ["numpy"]
 
 [tool.xrdroot.components.ownership.io]
-modules = ["xrdroot.file", "xrdroot.streamers", "xrdroot.objects", "xrdroot.interp", "xrdroot.tree", "xrdroot.leaflist", "xrdroot.kinds", "xrdroot.known", "xrdroot.chain", "xrdroot.friends", "xrdroot.winfo", "xrdroot.writer", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.rdobjects", "xrdroot.wcolumns", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.wtree", "xrdroot.wupdate", "xrdroot.transport", "xrdroot.rntuple", "xrdroot.merging", "xrdroot.image", "xrdroot.remote", "xrdroot.drawable", "xrdroot.treedraw", "xrdroot.scan", "xrdroot.treeview", "xrdroot.viewsession", "xrdroot.viewmacro", "xrdroot.cutflow", "xrdroot.extending"]
+modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
 depends = ["core", "hist", "cppstd"]
 hard = ["numpy", "xrdclient", "pyntuple"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]

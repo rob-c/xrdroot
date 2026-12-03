@@ -52,9 +52,14 @@ def _takes(func: Function, count: int) -> bool:
 
 def _binds(func: Function, given: list[CType | None]) -> bool:
     """Can arguments of the types ``given`` be passed to the parameters of ``func``, each to
-    the parameter it is the argument of - one whose type the translator does not know may be."""
+    the parameter it is the argument of - one whose type the translator does not know may
+    be, and one whose type is the function's own template parameter takes anything, as
+    C++ deduces that parameter from whatever the argument is."""
+    names = set(func.template or [])
     return all(
-        arg is None or _passes(param.ctype, arg)
+        arg is None
+        or param.ctype.name in names
+        or _passes(param.ctype, arg)
         for param, arg in zip(func.params, given, strict=False)
     )
 
@@ -73,8 +78,11 @@ def _fitting(
 
 
 def _is_template(func: Function) -> bool:
-    """Is ``func`` a function template with a body: the kind a call of its name instantiates."""
-    return func.template is not None and bool(func.body)
+    """Is ``func`` a function template with a body: the kind a call of its name instantiates.
+    A full specialisation writes no template parameters - ``template <>`` - and is an
+    ordinary function with concrete ones, which C++ prefers over a template, not a
+    template that vacuously deduces against any call."""
+    return bool(func.template) and bool(func.body)
 
 
 def _sole_template(func: Function) -> Function | None:
@@ -91,6 +99,26 @@ def _passes(param: CType, arg: CType) -> bool:
         return True
     numbers = (kind_of(CType("int")), kind_of(CType("double")))
     return wanted == came or (wanted in numbers and came in numbers)
+
+
+def _taking_exactly(funcs: list[Function], given: list[CType | None]) -> bool:
+    """Does one of the name's ordinary functions take these arguments as they stand, every
+    type its own, with no conversion?  C++ prefers such a function to a template that also
+    fits, but not one a number merely converts into: there the template's exact deduction
+    is the better match, and the template is the call's - ``name(1)`` of a ``name(double)``
+    specialisation beside ``template <typename T> name(T)`` is the primary's, ``any``.
+    A full specialisation is no veto: the template it is of deduces the call, and the
+    instance that makes is the specialisation's own body, which is C++'s pick."""
+    return any(
+        not _is_template(func)
+        and func.specialises is None
+        and len(func.params) == len(given)
+        and all(
+            one is not None and one.value().name == param.ctype.value().name
+            for param, one in zip(func.params, given, strict=False)
+        )
+        for func in funcs
+    )
 
 
 def _more_specialised(func: Function) -> int:
@@ -130,14 +158,35 @@ class TemplateEmitter(ClassEmitter):
         cannot run - so ``fillHistoNestedAssoCont(vector<NestedCont>&)`` is the call with a
         vector and ``fillHistoNestedAssoCont(NestedCont&)`` the call with a map - with the
         most specialized of them where more than one deduces. None of the name's ordinary
-        functions may take the same arguments, which C++ prefers to a template, or
-        ``test_value(in, ref)`` of ``test_value(const std::string &, const char *)`` would
-        be the template, a ``V`` no ``numeric_limits`` is written for."""
+        functions may take the arguments as they stand, which C++ prefers to a template,
+        or ``test_value(in, ref)`` of ``test_value(const std::string &, const char *)``
+        would be the template, a ``V`` no ``numeric_limits`` is written for; and an
+        argument whose type the translator cannot name leaves the ranking unable to say,
+        so there the ordinary function that takes them at all is preferred, as the run's
+        own dispatcher prefers it by kind."""
         if len(funcs) == 1:
             return _sole_template(funcs[0])
-        fitting = _fitting(funcs, given, True)
-        if not fitting or _fitting(funcs, given, False):
+        if self._taken_by_ordinary(funcs, given):
             return None
+        fitting = _fitting(funcs, given, True)
+        if not fitting:
+            return None
+        return self._the_deducing(func, fitting, given)
+
+    @staticmethod
+    def _taken_by_ordinary(funcs: list[Function], given: list[CType | None]) -> bool:
+        """Is the call an ordinary function's, which C++ prefers to a template - one that
+        takes the arguments as they stand, or, where an argument's type cannot be named,
+        one that takes them at all?"""
+        if _taking_exactly(funcs, given):
+            return True
+        return any(one is None for one in given) and bool(_fitting(funcs, given, False))
+
+    def _the_deducing(
+        self, func: Name, fitting: list[Function], given: list[CType | None]
+    ) -> Function | None:
+        """The one template of those that fit whose parameters deduce, the most specialized
+        where more than one does."""
         if len(fitting) == 1:
             return fitting[0]
         deduced = self._deducing(func, fitting, given)
@@ -171,8 +220,12 @@ class TemplateEmitter(ClassEmitter):
         return found
 
     def _concrete(self, value: Any) -> bool:
-        """An argument that names no parameter of a template being written generically."""
+        """An argument that names no parameter of a template being written generically -
+        and no ``auto``, which is a parameter the run types, not a type an instance can
+        be made of: a call inside a generic lambda keeps the dispatcher."""
         if isinstance(value, CType):
+            if value.name == "auto":
+                return False
             names = {value.name, value.name.split("::")[0]}
             return not (names & self.template_names) and all(
                 self._concrete(arg) for arg in value.args

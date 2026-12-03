@@ -283,6 +283,18 @@ def class_for(typename: str) -> type | None:
     return found if isinstance(found, type) else None
 
 
+def is_container_class(typename: str) -> bool:
+    """Does ``typename`` name one of the standard containers - not a class merely standing
+    beside them among the stand-ins?
+
+    A branch of a container is read into the container's own address, and a ROOT class that
+    happens to be registered among the stand-ins - ``TLorentzVector`` - is still an
+    object, read whole.
+    """
+    found = class_for(typename)
+    return found is not None and issubclass(found, _Container)
+
+
 def element_type(given: Any) -> Any:
     """What an element type is: a NumPy dtype for a number, or a class for anything else.
 
@@ -739,7 +751,12 @@ class _Vector(_Container):
             return False
         return bool(len(given) == self._size and np.array_equal(given, self._view()))
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """What a hashed container hashing this one computes: the same read ``__eq__`` compares,
+        so two sequences ``==`` says are equal hash the same. A number hashes as its value;
+        an object as the hash of the object it is - which an element of a class defined only
+        by its members still hashes, as its own identity."""
+        return hash(tuple(self._view()))
 
     @property
     def __array_interface__(self) -> dict[str, Any]:
@@ -776,9 +793,12 @@ class _Vector(_Container):
             self._data = grown
 
     def push_back(self, value: Any) -> None:
-        self._room(self._size + 1)
-        self._data[self._size] = self._stored(value)
-        self._size += 1
+        # a fill loop pushes millions of these: the room is only made when it runs out
+        size = self._size
+        if size >= len(self._data):
+            self._room(size + 1)
+        self._data[size] = self._stored(value) if self.chars else value
+        self._size = size + 1
 
     def __iadd__(self, values: Any) -> Any:
         """``v += values``: PyROOT's ``insert`` of each of them at the end - an ``RVec`` adds
@@ -851,6 +871,10 @@ class _Vector(_Container):
 
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, self._size)
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
@@ -953,7 +977,10 @@ class _ObjectVector(_Container):
         except TypeError:
             return False
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """The items hashed one by one - the same elements ``__eq__`` compares - so that a
+        hashed container can hold this one as an element."""
+        return hash(tuple(self._items))
 
     def push_back(self, value: Any) -> None:
         self._items.append(_vector_value(self.element, value, _converted))
@@ -1021,6 +1048,10 @@ class _ObjectVector(_Container):
 
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, len(self._items))
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, position: Any, *what: Any) -> _VectorIterator:
         """``insert(pos, value)``, ``insert(pos, n, value)`` or ``insert(pos, first, last)``:
@@ -1221,7 +1252,10 @@ class _Pair(_Container):
         except TypeError:
             return False
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """The two members, hashed as the tuple ``__eq__`` compares - a pair may be the
+        element a hashed container holds."""
+        return hash(tuple(self))
 
 
 def _pair_class(first: Any, second: Any) -> type:
@@ -1343,6 +1377,10 @@ class _Map(_Container):
         """``end()``: the iterator one past the last key."""
         return _MapIterator(self, len(self._items))
 
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
+
     def find(self, key: Any) -> _MapIterator:
         """``find(key)``: an iterator at ``key``, or ``end()`` for a key not there."""
         keys = self.keys()
@@ -1356,7 +1394,10 @@ class _Map(_Container):
             return NotImplemented
         return self._items == other._items
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """The pairs, hashed without an order - the same pairs ``__eq__`` compares, however
+        a hashed map would have kept them."""
+        return hash(frozenset(self._items.items()))
 
 
 class _MapIterator:
@@ -1424,13 +1465,13 @@ class _Set(_Container):
         return _element(self.kind, value)
 
     def __repr__(self) -> str:
-        return f"<{self.__cpp_name__} {sorted(self._items)!r}>"
+        return f"<{self.__cpp_name__} {self._ordered()!r}>"
 
     def __len__(self) -> int:
         return len(self._items)
 
     def __iter__(self) -> Iterator[Any]:
-        return iter(sorted(self._items))
+        return iter(self._ordered())
 
     def __contains__(self, value: Any) -> bool:
         return self._value(value) in self._items
@@ -1452,7 +1493,9 @@ class _Set(_Container):
 
     def _ordered(self) -> list[Any]:
         """The elements in the order iteration gives them, which is what an iterator of a set
-        counts off: a set has no place to index, so its iterator is a step count."""
+        counts off: a set has no place to index, so its iterator is a step count. The order is
+        the element order a ``std::set`` promises; an unordered spelling overrides it with the
+        order its own hash table keeps, which asks no ``<`` of the elements."""
         return sorted(self._items)
 
     def begin(self) -> _SetIterator:
@@ -1462,6 +1505,10 @@ class _Set(_Container):
     def end(self) -> _SetIterator:
         """``end()``: the iterator one past the last element."""
         return _SetIterator(self, len(self))
+
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
 
     def insert(self, value: Any) -> None:
         self._items.add(_held(self.kind, self._value(value)))
@@ -1484,12 +1531,19 @@ class _Set(_Container):
             return NotImplemented
         return self._tally() == other._tally()
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """The elements, hashed without an order - the same tally ``__eq__`` compares."""
+        return hash(frozenset(self._items))
 
 
 def _set_class(kind: Any) -> type:
     name = f"set<{cpp_name(kind)}>"
-    return type(name, (_Set,), {"__slots__": (), "kind": kind, "__cpp_name__": name})
+    members: dict[str, Any] = {"kind": kind, "value_type": cpp_name(kind), "__cpp_name__": name}
+    if not isinstance(kind, np.dtype):
+        #: The element a class-valued set holds, as a vector's class holds one - what a
+        #: complex of it is read from, and what a branch of it writes the records of.
+        members["element"] = kind
+    return type(name, (_Set,), {"__slots__": (), **members})
 
 
 class _Multiset(_Set):
@@ -1557,7 +1611,10 @@ class _Multiset(_Set):
 
 def _multiset_class(kind: Any) -> type:
     name = f"multiset<{cpp_name(kind)}>"
-    return type(name, (_Multiset,), {"__slots__": (), "kind": kind, "__cpp_name__": name})
+    members: dict[str, Any] = {"kind": kind, "value_type": cpp_name(kind), "__cpp_name__": name}
+    if not isinstance(kind, np.dtype):
+        members["element"] = kind
+    return type(name, (_Multiset,), {"__slots__": (), **members})
 
 
 #: The templates, by the name C++ gives each.
@@ -1664,14 +1721,48 @@ def _pop_back(self: Any) -> None:
         self.push_back(item)
 
 
+def _hashed_elements(self: Any) -> list[Any]:
+    """The elements in the order the hash table keeps them - or the sorted order, when the
+    elements order themselves - the iteration of an unordered spelling, which C++ promises
+    nothing of and so asks no ``<`` of the elements: a set of vectors of histograms is a C++
+    type, and only its *ordered* spelling is not."""
+    items = list(self._items)
+    return sorted(items) if _ordered_by_less(items) else items
+
+
+def _hashed_tally(self: Any) -> list[Any]:
+    """The copies in the order the hash table keeps them, as many of each as was inserted -
+    or the sorted order, when the elements order themselves - the iteration of an
+    ``unordered_multiset``, which asks no ``<`` of the elements."""
+    items = [value for value, count in self._counts.items() for _ in range(count)]
+    return sorted(items) if _ordered_by_less(items) else items
+
+
+def _ordered_by_less(items: list[Any]) -> bool:
+    """Do these elements order themselves - a ``<`` their own kind defines, as a number's, a
+    string's and a ROOT object's do, and a container of objects does not?  The elements of
+    one container are of one kind, so the first answers for all: a ``<`` is one any of the
+    kind's bases wrote, and none that only ``object``'s is."""
+    if not items:
+        return False
+    return any("__lt__" in vars(kind) for kind in type(items[0]).__mro__[:-1])
+
+
 def _renamed(word: str, build: Callable[..., type]) -> Callable[..., type]:
-    """``std::unordered_map`` and its kin: the ordered container, by their own name - an order
-    C++ leaves unspecified is free to be the sorted one."""
+    """``std::unordered_map`` and its kin: the ordered container, by their own name. An order
+    C++ leaves unspecified is the hash table's own, which asks no ``<`` of the elements -
+    the honest order for a spelling whose elements may have no comparison C++ ever asked of
+    them, as an ``unordered_set<vector<TH1F>>`` does not."""
 
     def made(*kinds: Any) -> type:
         base = build(*kinds)
         name = word + base.__cpp_name__[base.__cpp_name__.index("<") :]  # type: ignore[attr-defined]
-        return type(name, (base,), {"__slots__": (), "__cpp_name__": name})
+        members: dict[str, Any] = {"__slots__": (), "__cpp_name__": name}
+        if issubclass(base, _Multiset):
+            members["_flat"] = _hashed_tally
+        elif issubclass(base, _Set):
+            members["_ordered"] = _hashed_elements
+        return type(name, (base,), members)
 
     return made
 
@@ -1718,6 +1809,10 @@ class _MultiMap(_Container):
     def end(self) -> _VectorIterator:
         return _VectorIterator(self, len(self._pairs))
 
+    #: ``cbegin()`` and ``cend()``: the same iterators, as C++'s const spellings of them.
+    cbegin = begin
+    cend = end
+
     def insert(self, pair: Any) -> None:
         """``insert(p)``: after every pair whose key is not greater, as C++ keeps them."""
         first, second = pair
@@ -1740,7 +1835,10 @@ class _MultiMap(_Container):
             unclaimed.remove(found)
         return True
 
-    __hash__ = None  # type: ignore[assignment]
+    def __hash__(self) -> int:
+        """The pairs, hashed without an order and without a count - a hash is only asked to
+        agree on maps ``==`` says are equal, and the pairs those compare are these."""
+        return hash(frozenset(tuple(pair) for pair in self._pairs))
 
 
 def _multimap_class(key: Any, value: Any) -> type:
@@ -2155,6 +2253,8 @@ class _Namespace:
     normal_distribution = _random.normal_distribution
     uniform_real_distribution = _random.uniform_real_distribution
     uniform_int_distribution = _random.uniform_int_distribution
+    exponential_distribution = _random.exponential_distribution
+    poisson_distribution = _random.poisson_distribution
     string = string
     #: ``std::thread``: ``std.thread(f, args...)``, and ``std.thread.hardware_concurrency()``.
     thread = _threads.thread
@@ -2191,7 +2291,6 @@ class _Namespace:
     cv_status = _stdlib.cv_status
     max_align_t = _stdlib.max_align_t
     align_val_t = _stdlib.align_val_t
-    poisson_distribution = _stdlib.poisson_distribution
     placeholders = _stdlib.placeholders
     bind = staticmethod(_stdlib.bind)
     #: ``std::cin``, and the stream classes a macro names: the readers ``istreams`` has.
@@ -2298,3 +2397,8 @@ def is_vector(value: Any) -> bool:
 def is_set(value: Any) -> bool:
     """Is this one of the ``std::set`` classes here?"""
     return isinstance(value, _Set)
+
+
+def is_map(value: Any) -> bool:
+    """Is this one of the ``std::map`` classes here - ordered, hashed or multi?"""
+    return isinstance(value, (_Map, _MultiMap))

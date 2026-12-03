@@ -237,6 +237,7 @@ RETURNED = {
                                                   "RooHelpers::HijackMessageStream")},
     **{(kind, "Invert"): "TMatrixDSym" for kind in ("TDecompChol", "TDecompBK")},
     **{("RNTupleWriter", name): "RNTupleWriter" for name in ("Recreate", "Append")},
+    **{("RFile", name): "RFile" for name in ("Open", "Update", "Recreate")},
     #: Where a base class's part of an object starts, in bytes - so ``((char*)obj) + offset`` is
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
     #: class's bases. Without the type the sum reads as a string concatenation.
@@ -417,7 +418,7 @@ ROOT = Dialect(
     buffer_functions=frozenset({"memset", "memcpy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
-                     "TIter", "RNTupleWriter",
+                     "TIter", "RNTupleWriter", "RFile",
                      "TServerSocket",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
@@ -434,6 +435,7 @@ ROOT = Dialect(
     vector_spellings=frozenset({"RVec", "ROOT::RVec", "ROOT::VecOps::RVec"}),
     counted_loop=emit.counted_loop,
     range_loop=emit.range_loop,
+    while_loop=emit.while_loop,
     spelling=returned.spelling,
     shown=returned.shown,
     status=returned.status,

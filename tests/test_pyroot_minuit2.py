@@ -11,8 +11,6 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 
-pytest.importorskip("iminuit")
-
 
 class Quad(ROOT.FCNBase):
     """``Quad4F``: a quadratic bowl in four parameters."""
@@ -105,6 +103,7 @@ def test_a_parameter_lists_the_limits_it_was_given():
     held = upar.Params()
     assert [each.Value() for each in held] == [1.0, 2.5, 5.0, 0.5]
     assert [each.Error() for each in held][1] == 0.3
+    assert list(upar.Errors()) == [0.1, 0.3, 0.0, 0.1]
     assert (held[0].HasLowerLimit(), held[0].LowerLimit()) == (True, -5.0)
     assert upar.VariableParameters() == 2 and len(upar) == 4
     kinds = [(p.IsFixed(), p.HasLimits(), p.IsConst()) for p in upar.Parameters()]

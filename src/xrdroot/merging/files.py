@@ -317,7 +317,8 @@ def _merged(merger: Any, before: Any, value: Any, path: str, label: str) -> Any:
 
 
 def _open_output(
-    output: Any, algorithm: str | None, level: int | None, append: bool, force: bool
+    output: Any, algorithm: str | None, level: int | None, append: bool, force: bool,
+    title: str = "",
 ) -> tuple[WritableFile, bool]:
     """The file being written, and whether it was already there to be added to."""
     exists = _is_local_file(output) and os.path.exists(_local_path(output))
@@ -328,7 +329,7 @@ def _open_output(
             f"{os.fspath(output)} is already there; merge(..., force=True) - hadd -f - "
             f"writes over it, and append=True - hadd -a - merges into it"
         )
-    return create(output, compression=algorithm, level=level), False
+    return create(output, title=title, compression=algorithm, level=level), False
 
 
 def _opened(target: Any) -> tuple[ROOTFile, bool]:
@@ -371,6 +372,7 @@ def merge(
     keep_compression: bool | None = None,
     skip_errors: bool = False,
     trees: bool = True,
+    title: str = "",
 ) -> Merged:
     """Merge ``inputs`` into one ROOT file at ``output``, as ``hadd output inputs...`` does.
 
@@ -399,7 +401,8 @@ def merge(
     file, or shell patterns of either - to leave out or to take alone
     (``hadd -L`` with ``-Ltype``); ``trees=False`` leaves the trees out
     (``hadd -T``). ``skip_errors`` passes over an input that will not open
-    rather than stopping (``hadd -k``).
+    rather than stopping (``hadd -k``). ``title`` is a new output's own, as
+    ``TFile::Open`` gives one; ``hadd`` leaves it empty.
 
     What was done comes back as a :class:`Merged`.
     """
@@ -409,7 +412,7 @@ def merge(
     _require_distinct(output, given)
     algorithm, level = resolve_compression(compression, _first_codes(given, skip_errors))
     keep = compression is None if keep_compression is None else keep_compression
-    out, appending = _open_output(output, algorithm, level, append, force)
+    out, appending = _open_output(output, algorithm, level, append, force, title)
     with out:
         merger = _Merger(out, fast, keep, trees)
         skipped: list[str] = []

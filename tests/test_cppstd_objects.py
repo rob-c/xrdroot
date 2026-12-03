@@ -127,3 +127,28 @@ def test_size_and_equal_answer_as_the_algorithms_do() -> None:
     square = lambda a, b: a * a == b  # noqa: E731 - a C++ predicate in one line
     assert objects.equal_ranges([1, 2], 0, None, [2, 2], 0, square) is False
     assert objects.equal_ranges([2, 1], 0, None, [4, 1], 0, square) is True
+
+
+def test_overloads_that_share_a_shape_call_the_more_specialized_one() -> None:
+    """``unordered_set<T>`` and ``unordered_set<vector<T>>`` both take a set of vectors, and
+    C++ orders templates that both fit by partial ordering: the one that pins more of the
+    structure is the more specialized, and it is the one the call goes to - while a pattern
+    whose written-out template an argument is not, a set of histograms to a set of vectors'
+    overload, is refused as C++'s own deduction refuses it."""
+    from xrdroot.cppstd import objects
+    from xrdroot.cppstd.containers import class_for
+
+    overload = objects.Overloaded(
+        "f",
+        (lambda one: "bare", 1, 1, (None,), ("unordered_set<T>",)),
+        (lambda one: "pinned", 1, 1, (None,), ("unordered_set<vector<T>>",)),
+    )
+    assert overload(class_for("unordered_set<vector<int>>")()) == "pinned"
+    assert overload(class_for("unordered_set<int>")()) == "bare"
+    paired = objects.Overloaded(
+        "g",
+        (lambda one, n: "bare", 2, 2, (None, None), ("unordered_set<T>", None)),
+        (lambda one, n: "pinned", 2, 2, (None, None), ("unordered_set<vector<T>>", None)),
+    )
+    assert paired(class_for("unordered_set<vector<int>>")(), 3) == "pinned"
+    assert paired(class_for("unordered_set<int>")(), 3) == "bare"
