@@ -186,6 +186,8 @@ nav:
   - "A fill snapshots its rows at the fill": gotchas/a-fill-snapshots-its-rows-at-the-fill-a-refilled.md
   - "A branch of a container of objects writes each item as its record": instructions/a-branch-of-a-container-of-objects-writes-each-item-as-the.md
   - "A tree reader value hands back the container it was declared for": instructions/a-tree-reader-value-hands-back-the-container-it-was.md
+  - "A branch of a set of a class's objects is the records its elements stream": gotchas/a-branch-of-a-set-of-a-classs-objects-is-the-records.md
+  - "An unordered container iterates without asking its elements to order themselves": instructions/an-unordered-container-iterates-without-asking-its.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
