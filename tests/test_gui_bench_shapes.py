@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import weakref
 from typing import Any
 
 import numpy as np
@@ -44,6 +45,28 @@ ROUNDED = 5
 SQUARE_X = (0.9, 3.1, 3.1, 0.9)
 SQUARE_Y = (0.9, 0.9, 3.1, 3.1)
 SQUARED = 5
+
+
+def _counting(flat: Workbench) -> list[object]:
+    """The picture's reads, counted at the viewer's own verb: where a pass over the file shows.
+
+    The counted verb is the class's own function, handed the viewer through a weak reference: a
+    recorder left on the viewer that closed over ``viewer.values`` - a bound method - would make
+    the viewer refer to itself, and the file under it would close when the collector came round
+    instead of when the workbench was dropped.
+    """
+    reads: list[object] = []
+    viewer = flat.viewer
+    target = weakref.ref(viewer)
+    verb = type(viewer).values
+
+    def recorded(*a: object, **k: object) -> object:
+        """The same read, counted."""
+        reads.append(a)
+        return verb(target(), *a, **k)
+
+    viewer.values = recorded  # type: ignore[method-assign]
+    return reads
 
 
 @pytest.fixture(autouse=True)
@@ -682,15 +705,7 @@ def test_the_count_of_a_shape_is_the_entries_inside_it_and_never_a_bar_sum(
 def test_asking_the_count_again_or_moving_a_shape_reads_nothing(flat: Workbench) -> None:
     """No pass over the file: the count follows the hand out of what has already been read."""
     flat.add_shape("rectangle", BOX[0], BOX[1])
-    viewer, reads = flat.viewer, []
-    reading = viewer.values
-
-    def recorded(*a: object, **k: object) -> object:
-        """The same read, counted."""
-        reads.append(a)
-        return reading(*a, **k)
-
-    viewer.values = recorded  # type: ignore[method-assign]
+    reads = _counting(flat)
     counts = [flat.region_entries() for _ in range(3)]
     flat.move_shape("shape 1", (0.5, 2.5), (0.5, 2.5))
     moved = flat.region_entries()
@@ -699,30 +714,15 @@ def test_asking_the_count_again_or_moving_a_shape_reads_nothing(flat: Workbench)
     assert moved == _cut_count(flat, flat.region_cut) == 2  # (1, 1) and (2, 2)
 
 
-def _counting(flat: Workbench) -> tuple[list[object], Any]:
-    """The picture's reads, counted at the viewer's own verb: where a pass over the file shows."""
-    reads: list[object] = []
-    reading = flat.viewer.values
-
-    def recorded(*a: object, **k: object) -> object:
-        """The same read, counted."""
-        reads.append(a)
-        return reading(*a, **k)
-
-    flat.viewer.values = recorded  # type: ignore[method-assign]
-    return reads, reading
-
-
 def test_a_changed_chart_costs_the_count_no_pass_over_the_tree(flat: Workbench) -> None:
     """Whatever the picture is drawn as, the regions are counted out of what is already read."""
     flat.add_shape("rectangle", BOX[0], BOX[1])
     assert flat.region_entries() == BOXED
-    reads, reading = _counting(flat)
+    reads = _counting(flat)
     flat.set_chart("SCAT")
     drawn = len(reads)  # the picture's own pass, which is what drawing a scatter is
     assert [flat.region_entries() for _ in range(2)] == [BOXED] * 2
     assert len(reads) == drawn
-    flat.viewer.values = reading  # type: ignore[method-assign]
 
 
 def test_a_shape_comes_back_when_its_pair_of_expressions_is_drawn_again(flat: Workbench) -> None:
@@ -773,15 +773,7 @@ def test_the_regions_of_another_expression_are_drawn_over_the_picture_in_amber(
 ) -> None:
     """Two bands marked on ``y`` and then ``x`` drawn: the background's own shape, one read."""
     flat.add_band("y", 1.0, 3.0)
-    viewer, reads = flat.viewer, []
-    reading = viewer.values
-
-    def recorded(*a: object, **k: object) -> object:
-        """The same read, counted."""
-        reads.append(a)
-        return reading(*a, **k)
-
-    viewer.values = recorded  # type: ignore[method-assign]
+    reads = _counting(flat)
     drawn = flat.show("x")
     together = [one[0] for one in reads if list(one[0]) == ["x", "y"]]
     assert len(together) == 1  # the picture and the column the regions were marked on, together
@@ -970,15 +962,7 @@ def test_the_shapes_of_another_picture_are_read_with_this_one_in_one_pass(flat: 
     """One pass over the file holds the picture's column and the two the shapes were drawn on."""
     flat.add_shape("rectangle", BOX[0], BOX[1])
     flat.add_shape("polygon", SQUARE_X, SQUARE_Y)
-    viewer, reads = flat.viewer, []
-    reading = viewer.values
-
-    def recorded(*a: object, **k: object) -> object:
-        """The same read, counted."""
-        reads.append(a)
-        return reading(*a, **k)
-
-    viewer.values = recorded  # type: ignore[method-assign]
+    reads = _counting(flat)
     flat.show("x")
     together = [list(one[0]) for one in reads if "y" in one[0]]
     assert together == [["x", "y"]]  # the picture's column and the shape's two, in one read

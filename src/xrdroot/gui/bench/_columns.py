@@ -26,7 +26,7 @@ the entries.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -182,6 +182,14 @@ class Columns:
 
     The viewer the reads were made through is part of what a kept read is: switching to another
     tree's viewer means the arrays are another file's entries, whatever their names say.
+
+    ``reader`` is where the values come from, when the caller has a faster answer than a pass
+    over the tree - the workbench hands in the values it has kept, cut by the mask it keeps - and
+    it answers ``None`` when it cannot, which is when the tree is read. It is given with the call
+    and not kept: a reader is a method of the caller, and a cache that kept a method of the
+    workbench it belongs to would make that workbench refer to itself, so a dropped window would
+    hold its file open until the collector came round. A read made either way is the same read:
+    the entries the cut keeps, one value per expression.
     """
 
     def __init__(self) -> None:
@@ -189,7 +197,9 @@ class Columns:
         self._cut = ""
         self._kept: dict[tuple[tuple[str, ...], str], Kept] = {}
 
-    def kept(self, viewer: Any, expressions: Sequence[str], cut: str | None = None) -> Kept:
+    def kept(self, viewer: Any, expressions: Sequence[str], cut: str | None = None,
+             reader: Callable[[Any, Sequence[str], str], dict[str, Any] | None]
+             | None = None) -> Kept:  # fmt: skip
         """The values of ``expressions`` under ``cut``, read if they are not already kept."""
         live = "" if cut is None else str(cut)
         if viewer is not self._viewer or live != self._cut:
@@ -198,14 +208,31 @@ class Columns:
         names = tuple(str(one) for one in expressions)
         held = self._kept.get((names, live))
         if held is None:
-            held = Kept(names, read(viewer, names, cut=live))
+            held = Kept(names, self._values(viewer, names, live, reader))
             self._kept[(names, live)] = held
             self._trim()
         return held
 
+    def _values(self, viewer: Any, names: Sequence[str], live: str,
+                reader: Callable[[Any, Sequence[str], str], dict[str, Any] | None]
+                | None) -> dict[str, Any]:  # fmt: skip
+        """One read's values: from wherever the caller said, or from the tree."""
+        if reader is not None:
+            found = reader(viewer, names, live)
+            if found is not None:
+                return found
+        return read(viewer, names, cut=live)
+
     def forget(self) -> None:
-        """Drop every kept read: a cut that changed makes what was read beside it useless."""
+        """Drop every kept read and the tree they were read from.
+
+        A cut that changed makes what was read beside it useless, and a tree that is no longer
+        shown makes the viewer itself a thing to let go of: the arrays are that file's entries,
+        and holding the viewer would keep its file open for as long as the cache exists.
+        """
         self._kept.clear()
+        self._viewer = None
+        self._cut = ""
 
     def _trim(self) -> None:
         """Keep the last :data:`KEEP` reads and let the oldest go, which is the one least asked."""

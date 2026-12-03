@@ -8,9 +8,11 @@ wrote. The demo file is the one the welcome page offers, written into ``tmp_path
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -1050,6 +1052,73 @@ def test_a_file_is_closed_and_its_cuts_and_steps_go_with_it(drawn: Workbench) ->
     assert drawn.close_file() is None and drawn.messages[-1] == NO_FILE
 
 
+def test_a_dropped_workbench_has_closed_its_file_before_the_collector_is_asked(
+    demo: Path,
+) -> None:
+    """A window that is dropped lets go of its file at once, not when the collector next runs.
+
+    What a gesture is answered from is held by the workbench, and the reader of those values was
+    a bound method of the workbench itself: the workbench referred to itself through its own
+    cache, so dropping it freed nothing until the cycle collector happened to run, and its file
+    stayed open until then - a ``ResourceWarning`` in whichever test the collection landed on.
+    The collector is disabled here, so only a release that needs no collection at all passes: the
+    tree is gone the moment the workbench is, and the handle under it has been closed.
+    """
+    collector = gc.isenabled()
+    gc.disable()
+    try:
+        workbench = Workbench()
+        workbench.open(demo)
+        workbench.activate("demo.root:events/m")
+        workbench.try_cut("pt > 20")
+        assert workbench.plot_data.bars and workbench.sparkline("eta") is not None
+        handle = workbench.viewer.tree._source.handle  # the file object the tree is read through
+        viewer_ref = weakref.ref(workbench.viewer)
+        del workbench
+        assert viewer_ref() is None, "the tree is still held, so its file is still open"
+        assert handle.closed
+    finally:
+        if collector:
+            gc.enable()
+
+
+def test_closing_a_file_lets_go_of_every_value_it_kept(drawn: Workbench) -> None:
+    """Closing a file lets go of its columns, masks, ends and sparklines, not only its viewer."""
+    drawn.try_cut("pt > 20")
+    drawn.keep("hard")
+    drawn.add_region(4.0, 6.0)
+    assert drawn.region_entries() > 0 and drawn.sparkline("pt") is not None
+    assert len(drawn._keep) > 0 and len(drawn._held._kept) > 0
+    handle = drawn.viewer.tree._source.handle
+    assert drawn.close_file() == "demo.root"
+    assert handle.closed
+    assert len(drawn._keep) == 0 and drawn._keep.bytes == 0
+    assert not drawn._held._kept  # nor the values a region's count is answered from
+    assert not [one for one in drawn._sparklines if one[0] == "demo.root:events"]
+    assert not [one for one in drawn._spans if one[0] == "demo.root:events"]
+
+
+def test_opening_another_file_lets_go_of_every_value_kept_for_the_last_tree(
+    demo: Path, tmp_path: Path,
+) -> None:
+    """Another file is another tree: the values of the last one spend no more of the budget."""
+    other = tmp_path / "other.root"
+    with create(str(other)) as held:
+        held["t"] = {"x": np.arange(10.0)}
+    workbench = Workbench()
+    workbench.open(demo)
+    workbench.show("m")
+    workbench.add_region(4.0, 6.0)
+    assert workbench.region_entries() > 0 and workbench.sparkline("pt") is not None
+    assert len(workbench._keep) > 0 and len(workbench._held._kept) > 0
+    workbench.open(other)
+    assert workbench.current == "other.root:t"
+    assert len(workbench._keep) == 0 and workbench._keep.bytes == 0
+    assert not workbench._held._kept
+    assert not [one for one in workbench._sparklines if one[0] == "demo.root:events"]
+    assert not [one for one in workbench._spans if one[0] == "demo.root:events"]
+
+
 def test_closing_a_file_that_is_not_open_says_which_ones_are(bench: Workbench) -> None:
     assert bench.close_file("nosuch.root") is None
     assert "no file called 'nosuch.root' is open" in bench.messages[-1]
@@ -1776,27 +1845,38 @@ def test_the_region_count_is_the_entries_the_cut_passes_and_costs_no_pass_over_t
     passes - not the sum of the bars the picture happens to draw - and that it follows a dragged
     edge from values already read, because a drag is a stream of gestures. Both are checked here:
     the count is the tree's own answer for the cut, read a second way, and the reads are counted
-    at the viewer's own verb, which is where a pass over the file would show. (This replaces the
-    bar-summed count this test used to pin; the note now says exact.)
+    at the viewer's own verbs - ``values`` and ``chunk``, which are where a pass over the file
+    would show. (This replaces the bar-summed count this test used to pin; the note now says
+    exact. It once allowed one read for the values; the count is now answered from the column the
+    picture itself was drawn from, so it is no read at all.)
     """
     drawn.add_region(4.0, 6.0)
     viewer, reads = drawn.viewer, []
-    reading = viewer.values
+    target = weakref.ref(viewer)
+    reading, chunking = type(viewer).values, type(viewer).chunk
 
     def recorded(*a: object, **k: object) -> object:
-        """The same read, counted."""
+        """The same read, counted: the viewer is held weakly, so counting does not cycle it."""
         reads.append(a)
-        return reading(*a, **k)
+        return reading(target(), *a, **k)
+
+    def stepped(*a: object, **k: object) -> object:
+        """The same chunk of a reading, counted: the verb the kept path reads the file with."""
+        reads.append(a)
+        return chunking(target(), *a, **k)
 
     viewer.values = recorded  # type: ignore[method-assign]
+    viewer.chunk = stepped  # type: ignore[method-assign]
     counts = [drawn.region_entries() for _ in range(3)]
     drawn.move_region("band 1", 4.5, 6.5)
     moved = drawn.region_entries()
     assert counts == [counts[0]] * 3 and counts[0] > 0
-    assert moved != counts[0] and len(reads) == 1
+    assert moved != counts[0] and reads == []
     # The same number by a different road: the whole column, read and tested in one mask.
     column = drawn.viewer.tree.arrays(["m"], 0, None)["m"]
     assert moved == int(np.count_nonzero((column >= 4.5) & (column < 6.5)))
+    del viewer.values  # the counted verbs go back to the viewer's own, as a window would leave them
+    del viewer.chunk
 
 
 def test_a_region_count_can_be_read_for_regions_nobody_has_marked(drawn: Workbench) -> None:

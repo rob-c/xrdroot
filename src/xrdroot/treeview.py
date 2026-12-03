@@ -664,6 +664,34 @@ class TTreeViewer:
         end = self.entries if stop is None else min(int(stop), self.entries)
         return dict(self.tree.arrays(columns, begin, end, cut=self.cut or None))
 
+    def rows_at(self, numbers: Any, columns: Any = None) -> dict[str, Any]:
+        """The rows of the entries ``numbers`` names, one value per entry per column.
+
+        This is the page a table shows when the entries it wants are not a stretch of the tree
+        but the ones a selection keeps: the numbers are entry numbers, and only the baskets
+        holding them are read — a page of fifty rows out of ten million costs fifty rows, not
+        ten million. The live cut is not applied again, because the caller's numbers already
+        are the entries it keeps.
+        """
+        if isinstance(columns, str):
+            columns = columns.split(":")
+        chosen = self.columns() if columns is None else list(columns)
+        return dict(
+            self.tree.arrays([one.name if isinstance(one, Column) else str(one) for one in chosen],
+                             entries=numbers, aliases=self.polygons or None))  # fmt: skip
+
+    def chunk(self, expressions: Any, start: int = 0, stop: int | None = None) -> dict[str, Any]:
+        """The entries ``[start, stop)`` of some expressions, with no cut: one chunk of a read.
+
+        An expression is anything :meth:`values` takes — a branch name or a ``TTree::Draw``
+        expression over several — and the answer is what the tree holds for those entries and
+        nothing more, so that a picture can be painted from the first chunk of a long read and
+        refined as the next arrives.
+        """
+        names = [str(one) for one in expressions]
+        held = self.tree.arrays(names, max(int(start), 0), stop, aliases=self.polygons or None)
+        return {name: held[name] for name in names}
+
     def __getitem__(self, what: Any) -> Any:
         """One page of rows, Excel-style: ``viewer[10:20]`` is twenty rows, ``viewer[5]`` one."""
         if isinstance(what, slice):
@@ -819,6 +847,16 @@ class TTreeViewer:
         held = self.tree.arrays(names, 0, entries, cut=self._selection(cut) or None,
                                 aliases=self.polygons or None)  # fmt: skip
         return {name: held[name] for name in names}
+
+    def note_plot(self, expression: str, selection: str, made: Any, chart: str = "") -> None:
+        """Record a picture the caller drew itself as the step a macro replays, when it is one.
+
+        The workbench draws a picture from the values it has kept rather than through
+        :meth:`plot`, and what a step records is the picture - its expression, its selection and
+        the binning the axis ended up with - so the same bookkeeping follows a draw from either
+        side of it.
+        """
+        self._record_plot(str(expression), str(selection), made, str(chart))
 
     def _record_plot(self, expression: str, selection: str, made: Any, chart: str = "") -> None:
         """A drawn histogram as the step a macro replays. A step keeps one axis's binning,
