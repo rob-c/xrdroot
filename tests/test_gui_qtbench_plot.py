@@ -25,8 +25,17 @@ from PySide6.QtGui import QImage, QMouseEvent
 from PySide6.QtTest import QTest
 
 from xrdroot.gui import qtbench
-from xrdroot.gui.bench.plotdata import Band, Bars, BarsStyle, Cells, PlotData, Points
+from xrdroot.gui.bench.plotdata import (
+    Band,
+    Bars,
+    BarsStyle,
+    Cells,
+    PlotData,
+    Points,
+    Shape,
+)  # fmt: skip
 from xrdroot.gui.browser import qt
+from xrdroot.gui.qtbench import plotshapes
 from xrdroot.gui.qtbench.plot import (
     CLICK_PIXELS,
     MORPH_MS,
@@ -817,3 +826,454 @@ def test_a_region_label_is_where_the_pad_says_it_is() -> None:
 def test_the_kinds_of_picture_that_are_turned_are_the_ones_the_note_names() -> None:
     for kind in ("LEGO2", "SURF1", "P", "PCOL"):
         assert family(kind).__module__.endswith("plot3d")
+
+
+# -- shapes on a picture of two expressions ------------------------------------------------
+
+
+def keeping_shapes(made: Any) -> list[tuple[Shape, ...]]:
+    """Wire a plot the way the workbench does for shapes: every report comes back as the data."""
+    told: list[tuple[Shape, ...]] = []
+
+    def answer(shapes: tuple[Shape, ...]) -> None:
+        told.append(shapes)
+        made.set_data(replace(made.data, shapes=shapes))
+
+    made.on_shapes.append(answer)
+    return told
+
+
+def _send(made: Any, kind: Any, spot: tuple[float, float],
+          modifiers: Any = Qt.KeyboardModifier.NoModifier) -> None:  # fmt: skip
+    """Deliver one mouse event of ``kind`` at a point, with modifiers held."""
+    where = QPointF(*spot)
+    event = QMouseEvent(kind, where, where, Qt.MouseButton.LeftButton,
+                        Qt.MouseButton.LeftButton, modifiers)  # fmt: skip
+    qt.application().sendEvent(made, event)
+
+
+def alt_drag(made: Any, start: tuple[float, float], end: tuple[float, float]) -> None:
+    """Drag with Alt held, which is what marks the ellipse inside the dragged rectangle."""
+    _send(made, QEvent.Type.MouseButtonPress, start, Qt.KeyboardModifier.AltModifier)
+    _send(made, QEvent.Type.MouseMove, end, Qt.KeyboardModifier.AltModifier)
+    _send(made, QEvent.Type.MouseButtonRelease, end, Qt.KeyboardModifier.AltModifier)
+
+
+def shift_click(made: Any, spot: tuple[float, float]) -> None:
+    """Click with Shift held, which adds a corner to the polygon being marked."""
+    _send(made, QEvent.Type.MouseButtonPress, spot, Qt.KeyboardModifier.ShiftModifier)
+    _send(made, QEvent.Type.MouseButtonRelease, spot, Qt.KeyboardModifier.ShiftModifier)
+
+
+def shift_double_click(made: Any, spot: tuple[float, float]) -> None:
+    """Double-click with Shift held, which closes the polygon."""
+    shift_click(made, spot)
+    where = QPointF(*spot)
+    event = QMouseEvent(QEvent.Type.MouseButtonDblClick, where, where,
+                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
+                        Qt.KeyboardModifier.ShiftModifier)  # fmt: skip
+    qt.application().sendEvent(made, event)
+
+
+def with_shapes(plot: PlotData, shapes: tuple[Shape, ...]) -> PlotData:
+    """The same plot with these shapes in it, which is what a caller's answer looks like."""
+    return replace(plot, shapes=shapes)
+
+
+def rectangle(low_x: float, high_x: float, low_y: float, high_y: float) -> Shape:
+    """A rectangle Shape from two opposite corners, as the pad makes one."""
+    return Shape("rectangle", np.array([low_x, high_x]), np.array([low_y, high_y]))
+
+
+def test_a_drag_inside_a_heat_map_marks_a_rectangle_and_reports_the_whole_set() -> None:
+    made = widget(heat_map())
+    told = keeping_shapes(made)
+    boxes: list[tuple[float, float, float, float]] = []
+    made.on_box.append(lambda a, b, c, d: boxes.append((a, b, c, d)))
+    drag_between(made, (at_value(made.data, 1.0), at_row(made.data, 1.0)),
+                 (at_value(made.data, 3.0), at_row(made.data, 2.0)))  # fmt: skip
+    assert len(told) == 1 and len(told[0]) == 1
+    shape = told[0][0]
+    assert shape.kind == "rectangle"
+    assert list(shape.x) == pytest.approx([1.0, 3.0], abs=0.05)
+    assert list(shape.y) == pytest.approx([1.0, 2.0], abs=0.05)
+    assert len(boxes) == 1  # the same drag is still the box selection the window knew
+    assert made.chosen_shape == 0
+
+
+def test_alt_dragged_on_a_heat_map_marks_the_ellipse_inside_the_rectangle() -> None:
+    made = widget(heat_map())
+    told = keeping_shapes(made)
+    boxes: list[Any] = []
+    made.on_box.append(lambda *box: boxes.append(box))
+    alt_drag(made, (at_value(made.data, 1.0), at_row(made.data, 2.0)),
+             (at_value(made.data, 3.0), at_row(made.data, 1.0)))  # fmt: skip
+    assert told and told[0][0].kind == "ellipse"
+    assert list(told[0][0].x) == pytest.approx([1.0, 3.0], abs=0.05)
+    assert boxes == []  # an ellipse is a shape and not the box selection
+
+
+def test_shift_clicks_mark_a_polygon_that_a_double_click_closes() -> None:
+    made = widget(heat_map())
+    told = keeping_shapes(made)
+    shift_click(made, (at_value(made.data, 1.0), at_row(made.data, 1.0)))
+    shift_click(made, (at_value(made.data, 3.0), at_row(made.data, 1.0)))
+    shift_double_click(made, (at_value(made.data, 2.0), at_row(made.data, 2.0)))
+    assert told and told[-1][-1].kind == "polygon"
+    assert len(told[-1][-1].x) == 3
+    assert made._polygon == ()
+
+
+def test_a_polygon_of_two_corners_is_not_closed_into_a_shape() -> None:
+    made = widget(heat_map())
+    told = keeping_shapes(made)
+    shift_click(made, (at_value(made.data, 1.0), at_row(made.data, 1.0)))
+    shift_double_click(made, (at_value(made.data, 2.0), at_row(made.data, 2.0)))
+    assert told == []
+    assert made._polygon == ()
+
+
+def test_a_polygon_is_drawn_while_it_is_being_clicked_and_a_reset_is_not_asked_for() -> None:
+    made = widget(heat_map())
+    quiet = made.render_image(*SIZE)
+    resets: list[int] = []
+    made.on_reset.append(lambda: resets.append(1))
+    shift_click(made, (at_value(made.data, 1.0), at_row(made.data, 1.0)))
+    shift_click(made, (at_value(made.data, 3.0), at_row(made.data, 2.0)))
+    assert made.render_image(*SIZE) != quiet
+    assert resets == []  # Shift is marking a polygon, not asking for the whole picture
+
+
+def test_a_shift_click_on_one_expression_is_still_a_plain_click() -> None:
+    made = widget()
+    resets: list[int] = []
+    made.on_click.append(lambda value: resets.append(1))
+    shift_click(made, (at_value(made.data, 5.0), at_row(made.data, 90.0)))
+    assert resets == [1] and made._polygon == ()
+
+
+def test_a_drag_along_the_scale_under_the_frame_marks_a_band_of_x() -> None:
+    made = widget(heat_map())
+    told = keeping(made)
+    bands: list[tuple[Band, ...]] = []
+    made.on_bands.append(bands.append)
+    box = made._frame()
+    drag_between(made, (at_value(made.data, 2.0), box.bottom + 20.0),
+                 (at_value(made.data, 4.0), box.bottom + 20.0))  # fmt: skip
+    assert told and told[-1][0][0] == pytest.approx(2.0, abs=0.05)
+    assert [band.axis for band in bands[-1]] == ["x"]
+
+
+def test_a_drag_along_the_scale_left_of_the_frame_marks_a_band_of_y() -> None:
+    made = widget(heat_map())
+    told = keeping(made)
+    bands: list[tuple[Band, ...]] = []
+    made.on_bands.append(bands.append)
+    box = made._frame()
+    drag_between(made, (box.left - 20.0, at_row(made.data, 1.0)),
+                 (box.left - 20.0, at_row(made.data, 3.0)))  # fmt: skip
+    assert bands and bands[-1][-1].axis == "y"
+    assert bands[-1][-1].low == pytest.approx(1.0, abs=0.05)
+    assert told[-1] == ()  # no region across the plot, because this one is up it
+
+
+def test_a_click_on_a_scale_is_still_a_click_and_marks_nothing() -> None:
+    made = widget(heat_map())
+    told = keeping(made)
+    banded: list[Any] = []
+    made.on_bands.append(banded.append)
+    box = made._frame()
+    click(made, at_value(made.data, 2.0), box.bottom + 20.0)
+    assert told == [] and banded == []
+
+
+def test_a_click_on_a_margin_strip_says_which_expression_it_projects() -> None:
+    plot = replace(heat_map(), bands=(Band(1.0, 2.0, "region"),),
+                   margins=((bars_of(np.ones(4)),), (bars_of(np.ones(3)),)))  # fmt: skip
+    made = widget(plot)
+    told: list[str] = []
+    made.on_margin.append(told.append)
+    pads = made._pads()
+    assert pads.top is not None and pads.right is not None
+    click(made, (pads.top.left + pads.top.right) / 2.0, (pads.top.top + pads.top.bottom) / 2.0)
+    click(made, (pads.right.left + pads.right.right) / 2.0,
+          (pads.right.top + pads.right.bottom) / 2.0)  # fmt: skip
+    assert told == ["x", "y"]
+
+
+def test_a_shape_is_chosen_by_a_click_inside_it_and_removed_by_backspace() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),
+                                          rectangle(2.5, 3.5, 1.0, 2.0))))  # fmt: skip
+    told = keeping_shapes(made)
+    click(made, at_value(made.data, 3.0), at_row(made.data, 1.5))
+    assert made.chosen_shape == 1
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Backspace)
+    assert len(told[-1]) == 1 and list(told[-1][0].x) == pytest.approx([1.0, 2.0])
+
+
+def test_the_cross_on_a_shape_s_label_removes_that_shape() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    label = plotshapes.shape_labels(made.data, made._frame())[0]
+    click(made, label.right - 4.0, label.top + 8.0)
+    assert told == [()]
+
+
+def test_a_press_on_a_shape_s_label_chooses_it() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),
+                                          rectangle(2.5, 3.5, 2.5, 3.5))))  # fmt: skip
+    keeping_shapes(made)
+    label = plotshapes.shape_labels(made.data, made._frame())[1]
+    click(made, label.left + 12.0, label.top + 8.0)
+    assert made.chosen_shape == 1
+    assert made.chosen_region is None
+
+
+def test_a_shape_s_inside_carries_the_whole_shape_with_the_hand() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    drag_between(made, (at_value(made.data, 1.5), at_row(made.data, 1.5)),
+                 (at_value(made.data, 2.5), at_row(made.data, 2.0)))  # fmt: skip
+    moved = told[-1][0]
+    assert list(moved.x) == pytest.approx([2.0, 3.0], abs=0.05)
+    assert list(moved.y) == pytest.approx([1.5, 2.5], abs=0.05)
+
+
+def test_a_shape_s_corner_resizes_it_and_the_frame_gives_way_for_the_label() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 3.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    corner = (at_value(made.data, 3.0), at_row(made.data, 2.0))
+    drag_between(made, corner, (at_value(made.data, 4.0), at_row(made.data, 3.0)))
+    resized = told[-1][0]
+    assert list(resized.x) == pytest.approx([1.0, 4.0], abs=0.05)
+    assert list(resized.y) == pytest.approx([1.0, 3.0], abs=0.05)
+
+
+def test_a_shape_s_side_moves_the_one_number_that_side_is() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 3.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    side = (at_value(made.data, 3.0), at_row(made.data, 1.5))
+    drag_between(made, side, (at_value(made.data, 4.0), at_row(made.data, 1.5)))
+    assert list(told[-1][0].x) == pytest.approx([1.0, 4.0], abs=0.05)
+    assert list(told[-1][0].y) == pytest.approx([1.0, 2.0], abs=0.05)
+
+
+def test_a_polygon_s_corner_is_dragged_on_its_own() -> None:
+    triangle = Shape("polygon", np.array([1.0, 3.0, 2.0]), np.array([1.0, 1.0, 2.0]))
+    made = widget(with_shapes(heat_map(), (triangle,)))
+    told = keeping_shapes(made)
+    corner = (at_value(made.data, 3.0), at_row(made.data, 1.0))
+    drag_between(made, corner, (at_value(made.data, 4.0), at_row(made.data, 2.0)))
+    assert list(told[-1][0].x) == pytest.approx([1.0, 4.0, 2.0], abs=0.05)
+    assert list(told[-1][0].y) == pytest.approx([1.0, 2.0, 2.0], abs=0.05)
+
+
+def test_escape_clears_the_shapes_as_well_as_the_regions() -> None:
+    plot = with_shapes(with_regions(heat_map(), ((1.0, 2.0),)), (rectangle(1.0, 2.0, 1.0, 2.0),))
+    made = widget(plot)
+    told, shapes = keeping(made), keeping_shapes(made)
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Escape)
+    assert told == [()] and shapes == [()]
+
+
+def test_a_band_up_the_page_is_chosen_and_removed_on_its_own() -> None:
+    plot = replace(heat_map(), bands=(Band(1.0, 2.0, "region", "", "y"),))
+    made = widget(plot)
+    told = keeping(made)
+    made.chosen_stripe = 0
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Delete)
+    assert told == [()]
+    made.set_data(plot)
+    made.chosen_stripe = 3  # a stripe that is not there any more removes nothing
+    QTest.keyClick(made, Qt.Key.Key_Delete)
+    assert told == [()]
+
+
+def test_a_chosen_region_that_is_no_longer_there_removes_nothing() -> None:
+    made = widget(with_regions(histogram(), ((1.0, 2.0),)))
+    told = keeping(made)
+    made.chosen_region = 4
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Backspace)
+    assert told == []
+
+
+def test_a_region_s_label_carries_its_name_before_its_ends() -> None:
+    plot = replace(histogram(), bands=(Band(5203.0, 5318.0, "region", "band 1"),))
+    label = region_labels(plot, frame_box(plot, *SIZE))[0]
+    assert label.name == "band 1"
+    assert label.text == "band 1  5203 \u2013 5318"
+
+
+def test_a_region_s_name_and_ends_are_edited_together_in_its_label() -> None:
+    plot = replace(histogram(), bands=(Band(2.0, 6.0, "region", "band 1"),))
+    made = widget(plot)
+    keeping(made)
+    bands: list[tuple[Band, ...]] = []
+    made.on_bands.append(bands.append)
+    label = region_labels(made.data, made._frame())[0]
+    assert made._editor is None
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    assert made._editor.text() == "band 1  2 \u2013 6"
+    made._editor.setText("peak  3 5")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert regions_of(made.data) == ((3.0, 5.0),)
+    assert bands[-1][0].label == "peak"
+
+
+def test_a_region_s_label_with_only_numbers_keeps_the_name_it_had() -> None:
+    plot = replace(histogram(), bands=(Band(2.0, 6.0, "region", "band 1"),))
+    made = widget(plot)
+    bands: list[tuple[Band, ...]] = []
+    made.on_bands.append(bands.append)
+    keeping(made)
+    label = region_labels(made.data, made._frame())[0]
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    made._editor.setText("4 \u2013 5")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert bands[-1][0].label == "band 1"
+    assert regions_of(made.data) == ((4.0, 5.0),)
+
+
+def test_a_shape_s_two_ranges_are_edited_in_its_own_label() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 3.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    label = plotshapes.shape_labels(made.data, made._frame())[0]
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    assert made._editor is not None and made._editor.text() == label.text
+    made._editor.setText("1 \u2013 2, 1 \u2013 1.5")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert list(told[-1][0].x) == pytest.approx([1.0, 2.0])
+    assert list(told[-1][0].y) == pytest.approx([1.0, 1.5])
+    assert made._editor is None
+
+
+def test_numbers_that_do_not_parse_leave_a_shape_as_it_was() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 3.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    label = plotshapes.shape_labels(made.data, made._frame())[0]
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    made._editor.setText("only one pair")
+    QTest.keyClick(made._editor, Qt.Key.Key_Return)
+    assert told == [] and made._editor is None
+
+
+def test_a_polygon_s_label_says_how_many_points_it_has_and_opens_no_editor() -> None:
+    triangle = Shape("polygon", np.array([1.0, 3.0, 2.0]), np.array([1.0, 1.0, 2.0]))
+    made = widget(with_shapes(heat_map(), (triangle,)))
+    told = keeping_shapes(made)
+    label = plotshapes.shape_labels(made.data, made._frame())[0]
+    assert label.text == "cutg  3 points"
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(int(label.left + 20.0), int(label.top + 8.0)))  # fmt: skip
+    assert made._editor is None  # a polygon's numbers are its corners, not its label's
+    assert told == []
+    assert made.data.shapes[0].kind == "polygon"
+
+
+def test_the_cursor_says_what_a_press_on_a_shape_would_do() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(2.0, 4.0, 1.0, 3.0),)))
+    keeping_shapes(made)
+    moved(made, at_value(made.data, 4.0), at_row(made.data, 3.0))
+    assert made.cursor().shape() == Qt.CursorShape.SizeFDiagCursor  # a corner
+    moved(made, at_value(made.data, 3.0), at_row(made.data, 3.0))
+    assert made.cursor().shape() == Qt.CursorShape.SizeAllCursor  # a side, or the inside
+    label = plotshapes.shape_labels(made.data, made._frame())[0]
+    moved(made, label.left + 12.0, label.top + 8.0)
+    assert made.cursor().shape() == Qt.CursorShape.PointingHandCursor
+
+
+@pytest.mark.parametrize(("text", "named"), [
+    ("2 \u2013 6", ("", 2.0, 6.0)), ("band 1  2 \u2013 6", ("band 1", 2.0, 6.0)),
+    ("peak 6 2", ("peak", 2.0, 6.0)), (" 3 ", None), ("x 4", None),
+    ("a b 1 2 3", ("a b 1", 2.0, 3.0)),
+])  # fmt: skip
+def test_a_label_s_name_and_ends_are_read_out_of_the_text_a_reader_types(
+        text: str, named: object) -> None:
+    from xrdroot.gui.qtbench.plot import parse_region_named
+
+    assert parse_region_named(text) == named
+
+
+def test_a_shape_cannot_be_marked_on_a_picture_that_is_turned() -> None:
+    made = widget(lego())
+    told = keeping_shapes(made)
+    shift_click(made, (made._frame().left + 200.0, made._frame().top + 100.0))
+    assert told == []
+
+
+def test_a_new_picture_keeps_the_chosen_shape_only_while_it_is_there() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),)))
+    keeping_shapes(made)
+    made.chosen_shape = 0
+    made.set_data(with_shapes(heat_map(), ()))
+    assert made.chosen_shape is None
+    assert made.chosen_stripe is None
+
+
+def test_alt_dragging_still_tells_the_window_the_range_it_covered() -> None:
+    made = widget(heat_map())
+    keeping_shapes(made)
+    seen: list[tuple[float, float]] = []
+    made.on_select.append(lambda low, high: seen.append((low, high)))
+    alt_drag(made, (at_value(made.data, 1.0), at_row(made.data, 2.0)),
+             (at_value(made.data, 3.0), at_row(made.data, 1.0)))  # fmt: skip
+    assert seen and seen[0][0] == pytest.approx(1.0, abs=0.05)
+    assert seen[0][1] == pytest.approx(3.0, abs=0.05)
+
+
+def test_a_chosen_shape_that_is_no_longer_there_removes_nothing() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),)))
+    told = keeping_shapes(made)
+    made.chosen_shape = 5
+    made.setFocus()
+    QTest.keyClick(made, Qt.Key.Key_Backspace)
+    assert told == []
+
+
+def test_a_double_click_away_from_a_shape_s_label_asks_for_the_whole_plot_again() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),)))
+    keeping_shapes(made)
+    resets: list[int] = []
+    made.on_reset.append(lambda: resets.append(1))
+    QTest.mouseDClick(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      QPoint(at_value(made.data, 4.0), at_row(made.data, 3.0)))  # fmt: skip
+    assert resets == [1]
+
+
+def test_a_shape_being_dragged_is_drawn_where_the_hand_is_and_the_rest_where_they_were() -> None:
+    made = widget(with_shapes(heat_map(), (rectangle(1.0, 2.0, 1.0, 2.0),
+                                          rectangle(3.0, 4.0, 2.0, 3.0))))  # fmt: skip
+    keeping_shapes(made)
+    quiet = made.render_image(*SIZE)
+    start = (at_value(made.data, 1.5), at_row(made.data, 1.5))
+    _send(made, QEvent.Type.MouseButtonPress, start)
+    _send(made, QEvent.Type.MouseMove, (start[0] + 30.0, start[1] - 20.0))
+    assert made.render_image(*SIZE) != quiet
+    assert made._shape_drag is not None and made._shape_drag[0] == 0
+    _send(made, QEvent.Type.MouseButtonRelease, (start[0] + 30.0, start[1] - 20.0))
+
+
+def test_a_polygon_of_one_clicked_corner_is_drawn_as_a_dot_and_not_as_a_line() -> None:
+    made = widget(heat_map())
+    quiet = made.render_image(*SIZE)
+    shift_click(made, (at_value(made.data, 2.0), at_row(made.data, 2.0)))
+    assert made.render_image(*SIZE) != quiet
+    assert len(made._polygon) == 1
+
+
+def test_two_labels_that_would_overlap_are_pushed_apart_in_their_row() -> None:
+    plot = replace(histogram(), bands=(Band(4.85, 5.0, "region", "band 1"),
+                                      Band(5.02, 5.17, "region", "band 2")))  # fmt: skip
+    first, second = region_labels(plot, frame_box(plot, *SIZE))
+    assert second.left >= first.right  # the second gives way, and the first keeps its place
+    just_one = replace(plot, bands=(Band(4.85, 5.0, "region", "band 1"),))
+    alone = region_labels(just_one, frame_box(plot, *SIZE))[0]
+    assert first.left == pytest.approx(alone.left)

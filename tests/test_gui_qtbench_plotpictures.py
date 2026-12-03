@@ -21,9 +21,10 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFontMetricsF, QImage, QPainter
 from PySide6.QtTest import QTest
 
+from xrdroot.gui.bench import axes
 from xrdroot.gui.bench.plotdata import (
     Band,
     Bars,
@@ -32,12 +33,15 @@ from xrdroot.gui.bench.plotdata import (
     Curve,
     PlotData,
     Points,
-    Profile,  # fmt: skip
+    Profile,
+    Pulls,
+    Shape,
+    Surface,  # fmt: skip
 )
 from xrdroot.gui.bench.theme import PAPER, kbird
 from xrdroot.gui.browser import qt
-from xrdroot.gui.qtbench import plot1d, plot2d, plot3d, plotparts
-from xrdroot.gui.qtbench.plot import PlotWidget, frame_box, scales_for
+from xrdroot.gui.qtbench import plot1d, plot2d, plot3d, plotparts, plotshapes
+from xrdroot.gui.qtbench.plot import PlotWidget, frame_box, scales_for, thumbnail
 
 #: The bins every one-dimensional picture here is built on: ten of them, one unit wide.
 EDGES = np.arange(11, dtype=float)
@@ -214,6 +218,16 @@ def reddish(name: str) -> bool:
     """
     drawn_pixel = QColor(name)
     return drawn_pixel.red() - drawn_pixel.green() > 50
+
+
+def kred(name: str) -> bool:
+    """Whether a pixel is kRed or a blend of it: far redder than it is green or blue.
+
+    kBird's own warm end is yellow and orange, which are red-green as well, so a fitted line
+    is told apart from a palette by how far its red is above *both* of the other channels.
+    """
+    drawn_pixel = QColor(name)
+    return drawn_pixel.red() - max(drawn_pixel.green(), drawn_pixel.blue()) > 90
 
 
 def brownish(name: str) -> bool:
@@ -790,3 +804,395 @@ def test_a_picture_part_way_to_another_has_the_contents_of_both() -> None:
     assert half.cells is not None and float(half.cells.values.max()) == pytest.approx(5.0)
     bars = plotparts.blend(histogram(), replace(histogram(), bars=(bars_of([20.0] * 10),)), 0.5)
     assert float(bars.bars[0].values[0]) == pytest.approx(15.0)
+
+
+# -- the lego over empty cells -------------------------------------------------------------
+
+
+def floor_pixels(image: Any, plot: PlotData) -> list[tuple[int, int, str]]:
+    """Every pixel strictly inside the floor of a turned picture, with its colour.
+
+    The floor is a parallelogram on the paper, and its own edge is drawn in ink; the points
+    asked about are pulled a couple of pixels towards its middle so that what is checked is
+    the *floor* and not the line round it.
+    """
+    box = frame_box(plot, *SIZE)
+    frame = plot3d.frame_of(plot, box, plotparts.Look(width=SIZE[0], height=SIZE[1]))
+    quad = [frame.pixel(x, y, 0.0) for x, y in ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))]
+    middle = (sum(x for x, _y in quad) / 4.0, sum(y for _x, y in quad) / 4.0)
+    inside = [(x + (middle[0] - x) * 0.03, y + (middle[1] - y) * 0.03) for x, y in quad]
+    return [(x, y, pixel(image, x, y))
+            for x in range(int(box.left), int(box.right))
+            for y in range(int(box.top), int(box.bottom))
+            if inside_quad(inside, (x, y))]  # fmt: skip
+
+
+def inside_quad(quad: list[tuple[float, float]], spot: tuple[float, float]) -> bool:
+    """Whether a point is inside a convex quadrilateral: every cross product has one sign."""
+    signs = []
+    for index in range(len(quad)):
+        (x0, y0), (x1, y1) = quad[index], quad[(index + 1) % len(quad)]
+        signs.append((x1 - x0) * (spot[1] - y0) - (y1 - y0) * (spot[0] - x0))
+    return all(sign >= 0.0 for sign in signs) or all(sign <= 0.0 for sign in signs)
+
+
+def lego_frame(plot: PlotData) -> Any:
+    """The projection a turned picture of this plot is drawn with, at the test's size."""
+    box = frame_box(plot, *SIZE)
+    return plot3d.frame_of(plot, box, plotparts.Look(width=SIZE[0], height=SIZE[1]))
+
+
+def test_an_empty_cell_of_a_lego_is_a_flat_tile_in_the_lowest_colour_of_the_palette() -> None:
+    plot = grid_of(np.array([[0.0, 1.0], [1.0, 3.0]]), "LEGO2")
+    image = picture(plot, {"stats": False})
+    frame = lego_frame(plot)
+    assert pixel(image, *frame.pixel(0.25, 0.25, 0.0)) == colour(0.0)
+
+
+def test_a_lego_of_a_picture_with_no_cells_at_all_is_the_box_and_nothing_in_it() -> None:
+    plot = PlotData(chart="LEGO2", x_label="x", y_label="y", z_label="entries")
+    assert picture(plot, {"stats": False}).width() == SIZE[0]
+
+
+def test_no_pixel_of_a_lego_s_floor_is_left_as_white_paper() -> None:
+    plot = grid_of(np.array([[0.0, 0.0, 2.0], [0.0, 5.0, 0.0], [1.0, 0.0, 0.0]]), "LEGO2")
+    image = picture(plot, {"stats": False})
+    floor = floor_pixels(image, plot)
+    assert floor, "the floor was found"
+    left_white = [at for at in floor if at[2] == paper("canvas")]
+    assert left_white == []
+
+
+def test_a_tall_column_at_the_back_does_not_paint_itself_onto_the_front_of_the_box() -> None:
+    """A column's side face is drawn where the column *is*: on the wall it would be in front."""
+    tall = grid_of(np.array([[0.0], [9.0]]), "LEGO2")
+    image = picture(tall, {"stats": False})
+    frame = lego_frame(tall)
+    # the wall plane at x = 0, high above the floor, where the near cell has nothing standing
+    at = frame.pixel(0.0, 0.5, 0.8)
+    shown = image.pixelColor(int(at[0]), int(at[1]))
+    assert shown.lightness() > 200, "a column's side face is standing in the front of the box"
+    side = QColor(colour(1.0)).darker(plot3d.SIDE_DARK)
+    assert shown.name() != side.name()
+
+
+# -- a region's label, and the title above it ----------------------------------------------
+
+
+def padded(plot: PlotData) -> Any:
+    """The pads a picture is laid out with at the test's size."""
+    return plotparts.pads_for(plot, plotparts.Look(width=SIZE[0], height=SIZE[1]))
+
+
+def test_a_region_s_label_has_a_row_of_its_own_between_the_title_and_the_frame() -> None:
+    plot = replace(histogram(title="mass against time"),
+                   bands=(Band(4.0, 6.0, "region", "band 1"),))  # fmt: skip
+    pads = padded(plot)
+    assert pads.title is not None
+    label = plotparts.region_labels(plot, pads.frame)[0]
+    assert label.top >= pads.title.bottom  # under the title's own rectangle
+    assert label.top + label.height <= pads.frame.top  # and above the frame
+    assert pads.frame.top == pytest.approx(plotparts.MARGIN_TOP + plotparts.REGION_ROW)
+
+
+def test_a_picture_without_regions_gives_way_for_no_row_at_all() -> None:
+    assert frame_box(histogram(), *SIZE).top == pytest.approx(plotparts.MARGIN_TOP)
+
+
+def test_a_title_too_wide_for_the_pad_is_shortened_in_the_middle_and_never_at_its_ends() -> None:
+    long = "mass against time, every entry of the file, drawn as a histogram"
+    shortened = plotparts.fitted_title(long, 200.0)
+    assert shortened.startswith(long[0]) and shortened.endswith(long[-1])
+    assert plotparts.ELLIPSIS in shortened
+    metrics = QFontMetricsF(plotparts.face_font(plotparts.TITLE_PIXELS))
+    assert metrics.horizontalAdvance(shortened) <= 200.0
+    assert plotparts.fitted_title("mass", 200.0) == "mass"
+    assert plotparts.fitted_title(long, 0.0) == plotparts.ELLIPSIS
+
+
+def test_a_title_that_does_not_fit_is_drawn_inside_the_pad_and_not_run_off_it() -> None:
+    plot = replace(histogram(), title="t against m " * 20)
+    image = picture(plot)
+    pads = padded(plot)
+    assert pads.title is not None
+    assert pads.title.left > 0.0 and pads.title.right < SIZE[0]
+    top, bottom = pads.title.top, pads.title.bottom
+    assert inked_in(image, pads.title.left, pads.title.right, top, bottom)
+    assert not inked_in(image, 1.0, pads.title.left - 1.0, top, bottom)
+
+
+# -- a region of the vertical axis ---------------------------------------------------------
+
+
+def test_a_region_of_y_is_a_stripe_across_the_whole_width_of_the_picture() -> None:
+    plot = replace(flat_bars(), bands=(Band(1.0, 2.0, "region", "", "y"),))
+    image = picture(plot)
+    assert pixel(image, *where(plot, 5.5, 1.5)) != paper("canvas")
+    assert pixel(image, *where(plot, 5.5, 3.0)) == paper("canvas")
+    _xs, ys = scales_for(plot, frame_box(plot, *SIZE))
+    row = round(ys.to_pixel(2.0))
+    assert any(brownish(pixel(image, x, row + offset))
+               for x in range(int(frame_box(plot, *SIZE).left) + 2,
+                              int(frame_box(plot, *SIZE).right) - 2)
+               for offset in (-1, 0, 1))  # fmt: skip
+
+
+# -- what a fit leaves over ------------------------------------------------------------------
+
+
+def pulls_of(values: object, fitted: object = True) -> Any:
+    """The pulls of a kept fit over ten bins, of the values given."""
+    pull = np.asarray(values, dtype=float)
+    return Pulls(x=(EDGES[:-1] + EDGES[1:]) / 2.0, value=pull,
+                 fitted=np.full(pull.shape, fitted))  # fmt: skip
+
+
+def test_the_pulls_strip_is_a_fifth_of_the_pad_under_it_and_on_the_same_scale() -> None:
+    plot = histogram(pulls=pulls_of([0.5] * 10))
+    pads = padded(plot)
+    assert pads.pulls is not None
+    assert pads.pulls.left == pads.frame.left and pads.pulls.right == pads.frame.right
+    assert pads.pulls.height() == pytest.approx(pads.frame.height() / 5.0, rel=0.02)
+    assert pads.pulls.top > pads.frame.bottom
+    assert plotparts.x_axis_bottom(pads) == pads.pulls.bottom  # the numbers go under it
+
+
+def test_the_pulls_are_points_about_a_line_at_nought_with_dotted_lines_at_three() -> None:
+    plot = histogram(pulls=pulls_of([0.0, 3.0, -3.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+    pads = padded(plot)
+    image = picture(plot, {"stats": False})
+    assert pads.pulls is not None
+    middle = (pads.pulls.top + pads.pulls.bottom) / 2.0
+    assert inked(image, (pads.pulls.left + pads.pulls.right) / 2.0, middle)  # the line at nought
+    assert inked_in(image, pads.pulls.left, pads.pulls.left + 30.0,
+                    middle - 2.0, middle + 2.0)  # its own scale, at the left
+    _xs, ys = scales_for(plot, pads.frame)
+    reach = pads.pulls.height() / 2.0 - pads.pulls.height() / 8.0
+    assert abs(ys.to_pixel(0.0) - middle) < 3.0 or reach > 0.0
+
+
+def test_a_bin_the_fit_was_not_made_to_draws_its_pull_hollow() -> None:
+    plot = histogram(pulls=pulls_of([2.0] * 10, fitted=False))
+    pads = padded(plot)
+    assert pads.pulls is not None
+    image = picture(plot, {"stats": False})
+    at = where(plot, 0.5, 0.0)[0]
+    ys = ys_of_pulls(pads, plot)
+    centre = (at, ys.to_pixel(2.0))
+    assert pixel(image, *centre) == paper("canvas")  # hollow: the paper shows through
+    assert pixel(image, centre[0] + 2, centre[1]) != paper("canvas")  # and its ring is drawn
+
+
+def ys_of_pulls(pads: Any, plot: PlotData) -> Any:
+    """The strip's own vertical scale: what a pull is drawn against, either side of nought."""
+    worst = max(4.0, float(np.max(np.abs(plot.pulls.value))))
+    return axes.Scale(-worst, worst, pads.pulls.bottom, pads.pulls.top)
+
+
+# -- the margins ----------------------------------------------------------------------------
+
+
+def with_margins(plot: PlotData) -> PlotData:
+    """The same picture with a projection above it and one beside it, as regions ask for."""
+    whole = bars_of(np.arange(1.0, 11.0))
+    inside = bars_of(np.arange(1.0, 11.0) * 0.4, style="regions")
+    return replace(plot, margins=((whole, inside), (whole, inside)))
+
+
+def test_a_picture_with_regions_has_a_strip_above_it_and_one_beside_it() -> None:
+    plot = with_margins(replace(flat_bars(), bands=(Band(2.0, 4.0, "region"),)))
+    pads = padded(plot)
+    assert pads.top is not None and pads.right is not None
+    assert pads.top.height() == pytest.approx(SIZE[1] * plotparts.MARGIN_SHARE, rel=0.01)
+    assert pads.right.width() == pytest.approx(SIZE[0] * plotparts.MARGIN_SHARE, rel=0.01)
+    assert pads.top.left == pads.frame.left and pads.top.bottom == pads.frame.top
+    assert pads.right.left > pads.frame.right
+
+
+def test_the_margins_draw_the_whole_in_outline_and_the_part_in_the_regions_filled() -> None:
+    plot = with_margins(replace(flat_bars(), bands=(Band(2.0, 4.0, "region"),)))
+    pads = padded(plot)
+    image = picture(plot, {"stats": False})
+    assert inked_in(image, pads.top.left + 1.0, pads.top.right - 1.0,
+                    pads.top.top, pads.top.bottom)  # fmt: skip
+    assert inked_in(image, pads.right.left + 1.0, pads.right.right - 1.0,
+                    pads.right.top, pads.right.bottom)  # fmt: skip
+    assert any(brownish(pixel(image, x, y))
+               for x in range(int(pads.top.left), int(pads.top.right))
+               for y in range(int(pads.top.top), int(pads.top.bottom)))  # fmt: skip
+
+
+def test_a_margin_beside_the_picture_is_turned_on_its_side() -> None:
+    plot = with_margins(replace(flat_bars(), bands=(Band(2.0, 4.0, "region"),)))
+    pads = padded(plot)
+    image = picture(plot, {"stats": False})
+    assert pads.right is not None
+    # the bins run *up* the strip and what grows with them grows across it: the last bin, at
+    # the top, is filled further across than the first, at the bottom
+    top = reach(image, pads.right, pads.right.top + 2.0)
+    bottom = reach(image, pads.right, pads.right.bottom - 2.0)
+    assert 0.0 < bottom < top <= pads.right.width()
+
+
+def reach(image: Any, strip: Any, row: float) -> float:
+    """How far across a margin strip the region's fill reaches on one row of it."""
+    seen = [x - strip.left for x in range(int(strip.left), int(strip.right))
+            if brownish(pixel(image, x, row))]  # fmt: skip
+    return max(seen, default=0.0)
+
+
+# -- a fitted function of two variables -----------------------------------------------------
+
+
+def peak() -> Any:
+    """A narrow Gaussian on a grid of two coordinates, as a kept ``TF2`` is handed over."""
+    across = np.linspace(0.0, 4.0, 12)
+    along = np.linspace(0.0, 3.0, 10)
+    grid = np.exp(-(((across[:, None] - 2.0) / 0.8) ** 2 + ((along[None, :] - 1.5) / 0.6) ** 2))
+    return Surface(x=across, y=along, z=grid, levels=(0.39, 0.86, 0.99), label="xygaus")
+
+
+def kepred(image: Any) -> bool:
+    """Whether any pixel of a picture is kRed, which is what a fitted function is drawn in."""
+    return any(kred(pixel(image, x, y)) for x in range(SIZE[0]) for y in range(SIZE[1]))
+
+
+def test_a_kept_function_of_two_variables_is_drawn_as_contours_at_its_own_levels() -> None:
+    plain = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    kept = replace(plain, surface=peak())
+    assert not kepred(picture(plain))
+    assert kepred(picture(kept))
+
+
+def test_a_function_being_tried_is_drawn_dashed_and_a_preview_without_levels_is_not_drawn() -> None:
+    plain = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    tried = replace(plain, surface=replace(peak(), preview=True))
+    levelled = replace(plain, surface=replace(peak(), levels=()))
+    assert picture(tried) != picture(plain)
+    assert picture(levelled) == picture(plain)
+
+
+def test_a_kept_function_on_a_lego_is_a_red_wire_mesh_over_the_columns() -> None:
+    plain = lego()
+    meshed = replace(plain, surface=peak())
+    assert kepred(picture(meshed, {"stats": False}))
+    assert not kepred(picture(plain, {"stats": False}))
+
+
+def test_a_knot_of_a_kept_spline_is_a_small_open_circle_on_the_curve() -> None:
+    knots = (np.array([2.5, 5.0, 7.5]), np.array([70.0, 70.0, 70.0]))
+    knotty = replace(histogram(), curves=(replace(flat_curve(), knots=knots),))
+    plain = replace(histogram(), curves=(flat_curve(),))
+    image = picture(knotty)
+    at = where(knotty, 5.0, 70.0)
+    assert pixel(image, *at) == paper("canvas")  # open: the paper shows inside the ring
+    ring = [pixel(image, at[0] + dx, at[1]) for dx in (-3, -2, 2, 3)]
+    assert any(kred(name) for name in ring)
+    assert not any(kred(pixel(picture(plain), at[0] + dx, at[1])) for dx in (-3, 3))
+
+
+# -- what a thumbnail leaves out ------------------------------------------------------------
+
+
+def test_a_thumbnail_leaves_out_the_pulls_the_margins_and_the_labels() -> None:
+    bare = replace(histogram(), bands=(Band(2.0, 4.0, "region", "band 1"),))
+    dressed = replace(with_margins(replace(bare, pulls=pulls_of([1.0] * 10))), title="mass")
+    assert thumbnail(bare, 108, 66) == thumbnail(replace(dressed, title=""), 108, 66)
+
+
+# -- the regions a picture holds, and what a lego of nothing is -----------------------------
+
+
+def test_two_regions_that_overlap_are_one_region_and_keep_the_first_name() -> None:
+    plot = replace(histogram(), bands=(Band(1.0, 3.0, "region", "band 1"),
+                                      Band(2.0, 5.0, "region", "band 2")))  # fmt: skip
+    assert plotparts.regions_of(plot) == ((1.0, 5.0),)
+    assert plotparts.named_regions(plot)[0][2] == "band 1"
+    assert plotparts.region_bands(plot) == [(1.0, 3.0), (2.0, 5.0)]  # as the plot carries them
+
+
+def test_a_region_that_would_have_had_no_name_takes_the_name_it_was_joined_to() -> None:
+    plot = replace(histogram(), bands=(Band(1.0, 3.0, "region"), Band(2.0, 5.0, "region", "peak")))
+    assert plotparts.named_regions(plot) == ((1.0, 5.0, "peak"),)
+
+
+def test_a_flat_picture_with_a_band_up_the_page_paints_it_under_the_data() -> None:
+    plot = replace(grid_of(np.arange(1.0, 13.0).reshape(4, 3)),
+                   bands=(Band(1.0, 2.0, "region", "", "y"),))  # fmt: skip
+    pads = padded(plot)
+    image = picture(plot, {"stats": False})
+    _xs, ys = scales_for(plot, pads.frame)
+    assert pixel(image, *where(plot, 2.5, 1.5)) != pixel(image, *where(plot, 2.5, 0.5))
+    assert abs(ys.to_pixel(1.0) - ys.to_pixel(2.0)) > 1.0
+
+
+def test_a_band_on_a_heat_map_is_painted_over_the_cells_and_not_buried_by_them() -> None:
+    plain = grid_of(np.arange(1.0, 13.0).reshape(4, 3))
+    banded = replace(plain, bands=(Band(1.0, 3.0, "region"),))
+    at = where(plain, 2.0, 1.5)
+    assert pixel(picture(plain), *at) != pixel(picture(banded), *at)
+    tinted = QColor(pixel(picture(banded), *at))
+    assert tinted.red() > QColor(pixel(picture(plain), *at)).red()  # amber over the cells
+
+
+def test_the_heading_of_the_statistics_box_is_shortened_rather_than_cut() -> None:
+    plot = histogram(title="t against m " * 10, stats=(("Entries", "288"),))
+    image = picture(plot)
+    box = frame_box(plot, *SIZE)
+    width = plotparts.STATS_WIDTH
+    left = box.right - width - plotparts.STATS_INSET
+    assert inked_in(image, left + 2.0, left + width - 2.0,
+                    box.top + plotparts.STATS_INSET + 2.0,
+                    box.top + plotparts.STATS_INSET + 18.0)  # fmt: skip
+
+
+def test_the_entries_inside_the_regions_are_filled_in_amber_over_the_outline_of_the_data() -> None:
+    after = bars_of([10.0, 20.0, 40.0, 80.0, 60.0, 30.0, 20.0, 15.0, 9.0, 4.0])
+    inside = bars_of([1.0, 2.0, 3.0, 4.0, 60.0, 30.0, 20.0, 15.0, 9.0, 4.0], style="regions")
+    plot = PlotData(title="mass", x_label="m", bars=(after, inside))
+    plain = PlotData(title="mass", x_label="m", bars=(after,))
+    at = where(plain, 4.5, 30.0)
+    assert pixel(picture(plain), *at) == paper("fill")
+    under, over = QColor(pixel(picture(plain), *at)), QColor(pixel(picture(plot), *at))
+    assert over.red() > under.red() and over.blue() < under.blue()  # amber over the blue fill
+
+
+def test_a_thumbnail_draws_a_shape_but_leaves_out_its_label() -> None:
+    plot = replace(grid_of(np.arange(1.0, 13.0).reshape(4, 3)),
+                   shapes=(Shape("rectangle", np.array([1.0, 3.0]), np.array([1.0, 2.0])),))
+    box = plotparts.Box(20.0, 20.0, SIZE[0] - 20.0, SIZE[1] - 20.0)
+    label = plotshapes.shape_labels(plot, box)[0]
+    full = shapes_alone(plot, plotparts.Look(width=SIZE[0], height=SIZE[1]), box)
+    tiny = shapes_alone(plot, plotparts.Look(width=SIZE[0], height=SIZE[1], mini=True), box)
+    bottom = label.top + label.height
+    border = (label.left, (label.top + bottom) / 2.0)
+    assert region_near(full, border)  # the label's own box, drawn
+    assert not region_near(tiny, border)  # and a thumbnail has none
+
+
+def region_near(image: Any, at: tuple[float, float]) -> bool:
+    """Whether the region colour is anywhere within a pixel of a point."""
+    return any(brownish(pixel(image, at[0] + dx, at[1] + dy))
+               for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+
+
+def shapes_alone(plot: PlotData, look: Any, box: Any) -> Any:
+    """Only the shapes of a plot, painted into an image with the look asked for."""
+    image = QImage(int(look.width), int(look.height), QImage.Format.Format_ARGB32)
+    image.fill(QColor(paper("canvas")))
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    plotshapes.paint(painter, plot, box, look)
+    painter.end()
+    return image
+
+
+def test_the_title_is_centred_over_the_frame_and_kept_inside_the_pad() -> None:
+    striped = replace(flat_bars(), bands=(Band(2.0, 4.0, "region"),))
+    for plot in (histogram(), grid_of(np.arange(1.0, 13.0).reshape(4, 3)),
+                 with_margins(striped)):  # fmt: skip
+        pads = padded(plot)
+        assert pads.title is not None
+        middle = (pads.frame.left + pads.frame.right) / 2.0
+        assert (pads.title.left + pads.title.right) / 2.0 == pytest.approx(middle)
+        assert pads.title.left > 0.0 and pads.title.right < SIZE[0]

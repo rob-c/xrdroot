@@ -147,6 +147,8 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
         _cloud(painter, plot, frame, look)
     else:
         _lego(painter, plot, frame, look)
+    if plot.chart not in CLOUD:
+        _wire(painter, plot, frame)
 
 
 # -- the box and its scales ----------------------------------------------------------------
@@ -336,7 +338,13 @@ def _binned(plot: PlotData, look: Look) -> Cells | None:
 
 
 def _lego(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
-    """A column per non-empty bin, painted back to front with its top in kBird."""
+    """A column per bin, painted back to front, and an empty bin as a tile of the floor.
+
+    ROOT draws an empty cell of a lego as a flat tile in the palette's lowest colour and not as
+    a hole: a floor with white holes in it reads as a picture with pieces missing. Painting
+    every cell also means the floor is covered before any column stands on it, so what shows
+    between two columns is the palette's bottom and never the paper.
+    """
     qt = tools()
     cells = _binned(plot, look)
     if cells is None:
@@ -349,35 +357,42 @@ def _lego(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
     painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, False)
     painter.setPen(stroke("ink", EDGE_WIDTH, alpha=EDGE_ALPHA))
     for flat in frame.view.order(*(part.ravel() for part in grid)):
-        which = divmod(int(flat), heights.shape[1])
-        if heights[which] > 0.0:
-            _column(painter, frame, floors, heights, which, sides)
+        _column(painter, frame, floors, heights, divmod(int(flat), heights.shape[1]), sides)
     painter.restore()
 
 
 def _column(painter: Any, frame: Frame, floors: tuple[np.ndarray, np.ndarray],
             heights: np.ndarray, which: tuple[int, int], sides: Sides) -> None:  # fmt: skip
-    """One column: the two sides turned to the viewer darkened, then its top in full colour.
+    """One cell: its two sides turned to the viewer darkened, then its top in full colour.
 
-    A side is drawn only where it can be seen: a column at least as tall next to it, nearer the
-    viewer, hides it whole, and drawing what is hidden is most of the cost of a lego of thirty
-    by thirty bins.
+    A cell with nothing in it is its top alone, standing on the floor at height nought, which
+    is a flat tile in the lowest colour there is. A side is drawn only where it can be seen: a
+    column at least as tall standing next to it, nearer the viewer, hides it whole.
     """
     across, along = floors
     i, j = which
     x0, x1 = float(across[i]), float(across[i + 1])
     y0, y1 = float(along[j]), float(along[j + 1])
-    z = float(heights[which])
+    z = max(float(heights[which]), 0.0)
     colour = tint_of_kbird(_shade(z))
-    if _height(heights, (i - 1 if sides.near_x == 0.0 else i + 1, j)) < z:
-        _quad(painter, frame, ((sides.near_x, y0, 0.0), (sides.near_x, y1, 0.0),
-                               (sides.near_x, y1, z), (sides.near_x, y0, z)),
-              colour.darker(SIDE_DARK))  # fmt: skip
-    if _height(heights, (i, j - 1 if sides.near_y == 0.0 else j + 1)) < z:
-        _quad(painter, frame, ((x0, sides.near_y, 0.0), (x1, sides.near_y, 0.0),
-                               (x1, sides.near_y, z), (x0, sides.near_y, z)),
-              colour.darker(FACE_DARK))  # fmt: skip
+    face_x, face_y = _face(x0, x1, sides.near_x), _face(y0, y1, sides.near_y)
+    if z > 0.0 and _height(heights, (i - 1 if sides.near_x == 0.0 else i + 1, j)) < z:
+        _quad(painter, frame, ((face_x, y0, 0.0), (face_x, y1, 0.0), (face_x, y1, z),
+                               (face_x, y0, z)), colour.darker(SIDE_DARK))  # fmt: skip
+    if z > 0.0 and _height(heights, (i, j - 1 if sides.near_y == 0.0 else j + 1)) < z:
+        _quad(painter, frame, ((x0, face_y, 0.0), (x1, face_y, 0.0), (x1, face_y, z),
+                               (x0, face_y, z)), colour.darker(FACE_DARK))  # fmt: skip
     _quad(painter, frame, ((x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)), colour)
+
+
+def _face(near: float, far: float, side: float) -> float:
+    """The edge of one cell that is turned to the viewer: its own near edge, not the box's wall.
+
+    This is what a lego of a picture with empty cells is most easily got wrong about, and what
+    makes a far column appear in front of a near one when it is: every column's side face drawn
+    on the *wall* instead of on the column puts every tall thing at the front of the box.
+    """
+    return near if side == 0.0 else far
 
 
 def _height(heights: np.ndarray, which: tuple[int, int]) -> float:
@@ -419,6 +434,52 @@ def _mesh_square(painter: Any, frame: Frame,
                (across[i], along[j + 1], heights[i, j + 1]))  # fmt: skip
     _quad(painter, frame, corners,
           tint_of_kbird(_shade(sum(corner[2] for corner in corners) / 4.0)))  # fmt: skip
+
+
+#: How wide a fitted function's wire is drawn over the columns: kRed, as ROOT draws a
+#: ``TF2`` on a ``LEGO``, a hairline so that the columns under it still read as columns.
+WIRE_WIDTH = 1.0
+
+
+def _wire(painter: Any, plot: PlotData, frame: Frame) -> None:
+    """A fitted function of two variables drawn over the columns as a red wire mesh.
+
+    ROOT draws a ``TF2`` kept on a ``LEGO`` as a wireframe over the lego, and it is the one way
+    to see how a two-dimensional fit sits on the picture without turning it into a contour
+    map: the columns say what the data is and the mesh says where the fit put it.
+    """
+    surface = plot.surface
+    if surface is None:
+        return
+    qt = tools()
+    across = _clipped(surface.x, frame.x_span)
+    along = _clipped(surface.y, frame.y_span)
+    heights = _clipped(surface.z, frame.z_span)
+    painter.save()
+    painter.setPen(stroke("fit", WIRE_WIDTH, dashed=surface.preview))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    for index in range(heights.shape[0]):
+        _wire_line(painter, frame, across[index], along, heights[index, :], qt, by_row=True)
+    for index in range(heights.shape[1]):
+        _wire_line(painter, frame, across, along[index], heights[:, index], qt, by_row=False)
+    painter.restore()
+
+
+def _wire_line(painter: Any, frame: Frame, across: Any, along: Any, heights: Any,
+               qt: Any, by_row: bool) -> None:  # fmt: skip
+    """One thread of the wire: a row of the function's grid, or a column of it."""
+    if by_row:
+        points = [qt.core.QPointF(*frame.pixel(float(across), float(along[j]), float(heights[j])))
+                  for j in range(len(along))]  # fmt: skip
+    else:
+        points = [qt.core.QPointF(*frame.pixel(float(across[i]), float(along), float(heights[i])))
+                  for i in range(len(across))]  # fmt: skip
+    painter.drawPolyline(qt.gui.QPolygonF(points))
+
+
+def _clipped(values: Any, span: tuple[float, float]) -> np.ndarray:
+    """Values as fractions of a span, held inside the box: a fit may reach past the data."""
+    return np.clip(_normalised(values, span), 0.0, 1.0)
 
 
 def _cloud(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:

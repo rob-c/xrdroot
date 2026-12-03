@@ -35,6 +35,10 @@ __all__ = ["SEGMENTS", "paint", "segments"]
 #: a darker patch, which is the density the reader is looking for.
 DOT_RADIUS, DOT_ALPHA = 1.2, 0.43
 
+#: How wide a fitted function's contours are drawn over the cells: kRed, a little heavier
+#: than a cell's own edge so that a contour reads as a line and not as a seam.
+SURFACE_WIDTH = 1.6
+
 #: How many contour lines a binned picture is cut at, between its least and its greatest bin.
 LEVELS = 8
 
@@ -58,10 +62,33 @@ SEGMENTS: dict[int, tuple[tuple[int, int], ...]] = {
 
 
 def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
-    """The picture this chart asks for, in the scales its axes have."""
+    """The picture this chart asks for, in the scales its axes have, and any fit over it."""
     xs, ys = scales_for(plot, box)
     families = {"PROF": _profile, "SCAT": _scatter, "CONT": _contours, "BOX": _boxes}
     families.get(plot.chart, _heat_map)(painter, plot, xs, ys)
+    paint_surface(painter, plot, xs, ys)
+
+
+def paint_surface(painter: Any, plot: PlotData, xs: Any, ys: Any) -> None:
+    """A kept function of two variables as contours over the cells, at its own levels.
+
+    ROOT draws a ``TF2`` kept on a ``TH2`` as contour lines at the heights the caller asks for
+    - one, two and three sigma of a Gaussian - so that what the fit says and what the cells
+    hold are compared by eye at the places the fit is most precise about.
+    """
+    surface = plot.surface
+    if surface is None or not surface.levels:
+        return
+    qt = tools()
+    values = np.nan_to_num(np.asarray(surface.z, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    painter.setPen(stroke("fit", SURFACE_WIDTH, dashed=surface.preview))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    for level in surface.levels:
+        for segment in segments_on(np.asarray(surface.x, dtype=float),
+                                   np.asarray(surface.y, dtype=float), values, float(level)):
+            painter.drawLine(qt.core.QPointF(xs.to_pixel(segment[0]), ys.to_pixel(segment[1])),
+                             qt.core.QPointF(xs.to_pixel(segment[2]),
+                                             ys.to_pixel(segment[3])))  # fmt: skip
 
 
 #: What a value looks like as a colour: the same for a cell, a column and a contour line.
@@ -177,8 +204,17 @@ def segments(cells: Cells, level: float) -> list[tuple[float, float, float, floa
     than by looking at where a line landed on the paper.
     """
     values = np.nan_to_num(cells.values, nan=0.0, posinf=0.0, neginf=0.0)
-    across = _centres(cells.x_edges)
-    along = _centres(cells.y_edges)
+    return segments_on(_centres(cells.x_edges), _centres(cells.y_edges), values, level)
+
+
+def segments_on(across: np.ndarray, along: np.ndarray, values: np.ndarray,
+                level: float) -> list[tuple[float, float, float, float]]:  # fmt: skip
+    """One level's line over a grid of values known at ``across`` by ``along``.
+
+    The same walk serves a binned picture, whose value is known at the middle of each bin, and
+    a fitted function, whose value is known on the grid it was sampled on: both are a table of
+    heights at two coordinates, and a contour is a contour whichever of the two it is.
+    """
     found = []
     for column in range(len(across) - 1):
         for row in range(len(along) - 1):

@@ -26,6 +26,13 @@ OUTLINE_WIDTH, CURVE_WIDTH, PREVIEW_WIDTH, GHOST_WIDTH = 1.3, 2.0, 1.4, 1.2
 #: The radius of an E1 marker and the half-width of its error bar's cap.
 DISC_RADIUS, CAP_WIDTH = 2.0, 3.0
 
+#: The radius of a fitted spline's knot and the width of its ring: small and open, ROOT's ``P``.
+KNOT_RADIUS, KNOT_WIDTH = 3.0, 1.2
+
+#: How solid the entries inside the regions are drawn over everything shown: enough to be read
+#: as a second distribution over the first, little enough that the outline below it still does.
+REGION_FILL, REGION_WIDTH = 0.45, 1.7
+
 
 def scaled_before(plot: PlotData) -> np.ndarray | None:
     """The uncut distribution scaled so that its *area* is the data's, or ``None`` without it.
@@ -57,7 +64,9 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
 def _layer(painter: Any, plot: PlotData, bars: Bars, ghost: np.ndarray | None, xs: Any,
            ys: Any, box: Box) -> None:  # fmt: skip
     """One set of bars, drawn the way its style asks for: filled, as points, or as an outline."""
-    if bars.style != "data":
+    if bars.style == "regions":
+        _over_regions(painter, bars, xs, ys, box)
+    elif bars.style != "data":
         _ghost(painter, bars, ghost if bars.style == "before" else None, xs, ys, box)
     elif plot.chart == "E1":
         _points(painter, bars, xs, ys)
@@ -87,6 +96,19 @@ def _filled(painter: Any, bars: Bars, xs: Any, ys: Any, box: Box) -> None:
     painter.drawPath(path)
     painter.setPen(stroke("data", OUTLINE_WIDTH))
     painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    painter.drawPath(path)
+
+
+def _over_regions(painter: Any, bars: Bars, xs: Any, ys: Any, box: Box) -> None:
+    """The entries inside the regions marked on another expression, over everything shown.
+
+    A region belongs to its expression and not to the picture it was dragged on, so the entries
+    it keeps are drawn over whatever is now on the pad - an amber histogram over the outline of
+    all of them - which is a side-band study of a second branch without a second picture.
+    """
+    path = _outline(bars, bars.values, xs, ys, box)
+    painter.setPen(stroke("region", REGION_WIDTH))
+    painter.setBrush(tint("region", REGION_FILL))
     painter.drawPath(path)
 
 
@@ -145,10 +167,30 @@ def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box) -> None:
     if curve.preview or not curve.ranges:
         _line(painter, points, PREVIEW_WIDTH if curve.preview else CURVE_WIDTH,
               dashed=curve.preview)  # fmt: skip
+    else:
+        _line(painter, points, PREVIEW_WIDTH, dashed=True)
+        for low, high in curve.ranges:
+            _within(painter, points, (low, high), xs, box)
+    paint_knots(painter, curve, xs, ys)
+
+
+def paint_knots(painter: Any, curve: Curve, xs: Any, ys: Any) -> None:
+    """The knots a fitted spline was free to bend at, as small open circles on its curve.
+
+    A spline through a chart's points has a number of places it is free to bend, and that
+    number is what tells a reader whether what they see is a trend or a line through the bins:
+    ROOT marks them with its ``P`` option, and drawing them open keeps the curve visible inside
+    the ring so that the knots mark the curve and never look like data on it.
+    """
+    qt = tools()
+    if curve.knots is None:
         return
-    _line(painter, points, PREVIEW_WIDTH, dashed=True)
-    for low, high in curve.ranges:
-        _within(painter, points, (low, high), xs, box)
+    knot_x, knot_y = curve.knots
+    painter.setPen(stroke("fit", KNOT_WIDTH))
+    painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+    for x, y in zip(knot_x, knot_y, strict=False):
+        painter.drawEllipse(qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(y))),
+                            KNOT_RADIUS, KNOT_RADIUS)  # fmt: skip
 
 
 def _line(painter: Any, points: list[Any], width: float, dashed: bool) -> None:
