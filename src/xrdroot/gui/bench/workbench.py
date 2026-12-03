@@ -23,10 +23,10 @@ from ...errors import ROOTError, UnsupportedFeatureError
 from ...formula.functions import TMATH
 from ...treeview import TTreeViewer
 from ...viewmacro import macro_text
-from ...viewsession import MarkedRegion, PeakStep, Session, join
+from ...viewsession import MarkedRegion, PeakStep, Session, SplineStep, join
 from ..studies import MAX_PANELS
 from ..workbench import numeric
-from . import _fits, _regions, functions
+from . import _fits, _regions, _splines, functions
 from ._demo import write_demo
 from ._expressions import axes_of, spelling
 from ._format import (
@@ -248,6 +248,63 @@ def _chart_kind(option: str) -> ChartKind:
     return cast("ChartKind", option)
 
 
+def _spline_counts(drawn: tuple[Any, Any, Any] | None, order: int,
+                   spans: tuple[tuple[float, float], ...]) -> tuple[int, int]:  # fmt: skip
+    """The count the bins ask for and how many of them there are, for one drawn picture.
+
+    The fewest knots and no bins at all for a picture that is not drawn, or one drawn in fewer
+    bins than a spline has knots: there is nothing to search among, and the fit that follows is
+    the refusal its own sentence says.
+    """
+    if drawn is None:
+        return (_splines.LEAST, 0)
+    edges, values, occupied = drawn
+    centres, counts, _ = _splines.counted_bins(edges, values,
+                                              (float(edges[0]), float(edges[-1])),
+                                              spans or None, occupied)  # fmt: skip
+    if len(counts) < _splines.LEAST:
+        return (_splines.LEAST, len(counts))
+    return (int(_splines.found(centres, counts, np.sqrt(counts), order, spans or None)),
+            len(counts))
+
+
+def _between(one: _fits.Estimate) -> str:
+    """The gap a row is about, named as the result card names it."""
+    return between(one.low, one.high)
+
+
+def _estimated(one: _fits.Estimate) -> str:
+    """What that gap holds, what the background says is in it, and what is left, with errors."""
+    return estimate(one.observed, one.background, one.background_error, one.signal,
+                    one.signal_error)  # fmt: skip
+
+
+def _curved(tried: _fits.Attempt, span: tuple[float, float],
+            spans: tuple[tuple[float, float], ...]) -> Curve:  # fmt: skip
+    """The kept curve: the fit over the range it was made in, and a spline's knots marked on it.
+
+    A face draws the knots of a spline as ROOT's ``P`` option draws them - small open circles -
+    so that a reader sees how many places the curve was free to bend and where they stand, which
+    is what says whether the line through their bins is the gentle one they meant.
+    """
+    made = curve_of(tried.function, span, tried.formula, spans)
+    knots = None if tried.curve is None else tried.curve.knots
+    return made if knots is None else replace(made, knots=knots)
+
+
+def _fit_boxed(tried: _fits.Attempt,
+               summary: dict[str, float]) -> tuple[tuple[str, str], ...]:  # fmt: skip
+    """The statistics box's rows: the fit's figures, and a spline's counts instead of its knots.
+
+    The box is ROOT's own - ``gStyle->SetOptFit`` adds the figures to it - and a spline's forty
+    knot heights in it would be a wall of numbers where three belong. ``Knots 39`` says how many
+    there are, and the card under the tiles lists them with their errors.
+    """
+    if tried.spline:
+        return _splines.boxed(tried)
+    return fit_rows(summary, 3 if tried.peak else None, tried.errors())
+
+
 def model_of(model: str) -> str:
     """The ROOT formula a menu's plain words stand for, or the text itself when it is one.
 
@@ -264,7 +321,8 @@ def model_of(model: str) -> str:
         return known[text]
     # Only a plain name is looked up in the table: ROOT's own spellings are formulas already,
     # and ``gaus`` is a Gaussian on nothing while the tile beside it is a Gaussian on a line.
-    shape = next((one for one in functions.FUNCTIONS if one.plain == text), None)
+    shape = next((one for one in (*functions.FUNCTIONS, functions.SPLINE) if one.plain == text),
+                 None)  # fmt: skip
     return text if shape is None else functions.formula(shape)
 
 
@@ -432,6 +490,13 @@ class Workbench:
     #: The model and the range of the fit that is kept, so that a cut typed beside it fits it
     #: again: a fit is a fit to what is shown, and what is shown is what the cuts leave.
     _last_fit: tuple[str, tuple[float, float], Any] | None = None
+    #: How many knots a fitted spline has, when the reader chose the number: ``None`` asks the
+    #: data again, which is where the slider starts. The count found from the data is kept beside
+    #: it with the picture it was found on, because finding it is a search - one linear solve per
+    #: knot count - and a picture that has not moved asks the same question.
+    _spline_count: int | None = None
+    _spline_order: int = _splines.CUBIC
+    _spline_found: tuple[tuple[Any, ...], int, int] | None = None
     _undo: list[_Snapshot] = field(default_factory=list)
     _redo: list[_Snapshot] = field(default_factory=list)
 
@@ -1562,13 +1627,144 @@ class Workbench:
         spans = _regions.fitted(self.regions) or None
         models = [functions.formula(shape, stand)
                   for shape in sorted(functions.FUNCTIONS, key=lambda one: one.npar)]
-        if str(also).strip():
-            models.append(str(also).strip())
-        return tuple(
+        found = [
             _fits.attempt(self._expression, edges, values, (edges[0], edges[-1]),
                           spans, model, occupied)
             for model in models
+        ]
+        found.append(self._spline_tile(edges, values, occupied))
+        if str(also).strip():
+            found.append(_fits.attempt(
+                self._expression, edges, values, (edges[0], edges[-1]), spans,
+                str(also).strip(), occupied))  # fmt: skip
+        return tuple(found)
+
+    def _spline_tile(self, edges: Any, values: Any,
+                     occupied: tuple[float, float] | None) -> _fits.Attempt:  # fmt: skip
+        """The spline tile, fitted to what the other tiles are fitted to.
+
+        It is the tenth tile and the only one that is not a ``TFormula``: a spline stands for the
+        whole distribution - it is not a peak on anything, so *A peak stands on* does not change
+        it - and how many knots it has is the reader's answer, found from the bins until they
+        move the slider.
+        """
+        return _splines.attempt(
+            self._expression, edges, values, (float(edges[0]), float(edges[-1])),
+            _regions.fitted(self.regions) or None, self.spline_knots,
+            self._spline_order, occupied)  # fmt: skip
+
+    @property
+    def spline_knots(self) -> int:
+        """How many knots the spline tile is fitted with.
+
+        The reader's own number once they have chosen one, and until then the fewest that
+        describe the bins: the smallest count from three upward whose fit has a chi-square
+        probability above one per cent, never more than a knot per fitted bin, and - when no
+        count reaches that - the count with the best probability. No fixed number is right: a
+        dozen evenly spread knots draw a smooth background well and a narrow peak badly.
+        """
+        if self._spline_count is not None:
+            return int(self._spline_count)
+        return self._spline_picture()[0]
+
+    def _spline_picture(self) -> tuple[int, int]:
+        """How many knots the bins ask for, and how many bins there are, for this picture.
+
+        Both are found together and remembered while the picture stands, because finding the
+        count is a search - one linear solve for every count from three upward - and a slider
+        asked for its ends, the tile asked for its curve and the reader asking how many knots
+        there are are all the same question about the same bins.
+        """
+        here = (self._paint_state(), self._spline_order,
+                _regions.fitted(self.regions))  # fmt: skip
+        if self._spline_found is not None and self._spline_found[0] == here:
+            return self._spline_found[1], self._spline_found[2]
+        counts = _spline_counts(self._fit_bars(), self._spline_order,
+                                _regions.fitted(self.regions))  # fmt: skip
+        self._spline_found = (here, counts[0], counts[1])
+        return counts
+
+    @property
+    def spline_kind(self) -> str:
+        """The order the spline tile is fitted with, in the word a reader chooses it by.
+
+        A face shows it beside the knot count - the tile's context menu's *cubic* or *quintic* -
+        and a session saved with a quintic reopens showing a quintic.
+        """
+        return _splines.kind_of(self._spline_order)
+
+    @property
+    def spline_knot_limits(self) -> tuple[int, int]:
+        """The fewest and the most knots a spline may be fitted with here, both ends included.
+
+        Three at the low end, because a spline of one interval cannot bend anywhere, and one
+        knot per fitted bin at the high end: more knots than bins would leave a knot standing on
+        no bin at all, and a knot per bin is the spreadsheet's line through every point - a fit
+        with nothing left over, which the tile says in words rather than with a ratio.
+        """
+        return (_splines.LEAST, max(_splines.LEAST, self._spline_picture()[1]))
+
+    def set_spline_knots(self, count: int | None = None) -> None:
+        """Fit the spline with ``count`` knots, or with as many as the bins ask for (``None``).
+
+        Moving the slider refits as it moves: the tile beside it is drawn again by whoever listens
+        for ``plot``, and a spline that is already kept is fitted again here - as a fit to what is
+        shown, exactly as a typed cut fits a kept peak again. A count the bins cannot hold is a
+        sentence and no change, because a slider that silently did nothing would be a control a
+        reader cannot trust.
+        """
+        low, high = self.spline_knot_limits
+        wanted = _splines.LEAST if count is None else self._whole(count, low, high)
+        if wanted is None:
+            return
+        self._spline_count, self._spline_found = None if count is None else wanted, None
+        self._refit_spline()
+        self._notify("plot", "study")
+
+    def _whole(self, count: Any, low: int, high: int) -> int | None:  # fmt: skip
+        """``count`` as a whole number of knots inside ``low .. high``, or a sentence and nothing.
+
+        A slider that silently did nothing would be a control a reader cannot trust, so a count
+        the bins cannot hold is said in words and leaves the number that was there.
+        """
+        try:
+            wanted = int(count)
+        except (TypeError, ValueError):
+            self._refused(
+                f"a spline has a whole number of knots and {count!r} is not one · choose a "
+                f"number between {low} and {high}"
+            )
+            return None
+        if low <= wanted <= high:
+            return wanted
+        self._refused(
+            f"a spline has between {low} and {high} knots here, one on every fitted bin at "
+            f"most, and {wanted} was asked for · choose a number inside that range, or ask for "
+            f"more bins"
         )
+        return None
+
+    def set_spline_kind(self, kind: str = "cubic") -> None:
+        """Make the spline cubic (ROOT's ``TSpline3``) or quintic (``TSpline5``), and refit it.
+
+        A cubic keeps three derivatives continuous between its knots and a quintic five, so a
+        quintic follows a sharp turn in the bins more closely and a cubic of the same count is the
+        gentler line a background is read with. The order is part of the fit and not of the
+        picture, which is why it is kept beside the knot count and saved with the session.
+        """
+        try:
+            order = _splines.order_of(kind)
+        except ValueError as why:
+            self._refused(str(why))
+            return
+        self._spline_order, self._spline_found = order, None
+        self._refit_spline()
+        self._notify("plot", "study")
+
+    def _refit_spline(self) -> None:
+        """Fit a kept spline again, because how many knots it has or what order it is has moved."""
+        if self._last_fit is not None and _splines.is_spline(self._last_fit[0]):
+            self._refit()
 
     def fit(self, model: str) -> StudyResult:
         """*Fit*: ``model`` is a menu label or a ROOT formula; the range is the selection, else
@@ -1647,6 +1843,8 @@ class Workbench:
         """
         text = model_of(model if formula is None else formula)
         spans = _regions.fitted(self.regions)
+        if _splines.is_spline(text):
+            return self._kept_spline(span, spans, record, bins, label)
         drawn, tried, shown = self._attempted(text, span, bins)
         if not tried.ok and tried.reason == _fits.TOO_FEW and bins is None:
             # The picture's grid cannot hold this model in this range: a window a thirty-fifth
@@ -1663,6 +1861,41 @@ class Workbench:
             self._record_fit(tried, drawn, spans)
         self._last_fit = (model, span, bins)
         return self._kept_fit(tried, drawn, span, spans, shown, label)
+
+    def _kept_spline(self, span: tuple[float, float],
+                     spans: tuple[tuple[float, float], ...], record: bool,
+                     bins: Any, label: str | None) -> StudyResult:  # fmt: skip
+        """A spline kept as the fit the panel shows, recorded as the step the macro replays.
+
+        A spline is fitted exactly and in one solve, so there is no finer binning to fall back on
+        and no seed to record: what a replay needs is the knots' abscissas and the heights the fit
+        found, which is why it is its own kind of step. Its knots stand only inside the regions,
+        so across the gap between two side bands the curve is a prediction like any other smooth
+        function's - and the estimate the card gives there is made from the knots' covariance.
+        """
+        drawn, tried, shown = self._attempted_spline(span, bins)
+        if not tried.ok:
+            raise UnsupportedFeatureError(
+                f"{tried.name} does not fit {self._expression} here · {tried.reason}"
+            )
+        if record:
+            self._record_spline(tried, drawn, spans)
+        else:
+            self._record_spline(tried, drawn, spans, record=False)
+        self._last_fit = (functions.SPLINE.plain, span, bins)
+        return self._kept_fit(tried, drawn, span, spans, shown, label)
+
+    def _attempted_spline(self, span: tuple[float, float],
+                          bins: Any) -> tuple[Any, _fits.Attempt, np.ndarray[Any, Any]]:
+        """One try at a spline: the histogram it was made on, what came of it, and the entries."""
+        drawn = self._draw(self._expression, bins=bins)
+        shown = self._columns([self._expression])[self._expression]
+        tried = _splines.attempt(
+            self._expression, np.asarray(drawn.edges(), dtype=float),
+            np.asarray(drawn.values(), dtype=float), span,
+            _regions.fitted(self.regions) or None, self.spline_knots,
+            self._spline_order, _fits.occupied_span(shown))  # fmt: skip
+        return drawn, tried, shown
 
     def _attempted(self, text: str, span: tuple[float, float],
                    bins: Any) -> tuple[Any, _fits.Attempt, np.ndarray[Any, Any]]:
@@ -1693,36 +1926,58 @@ class Workbench:
         writes in ``region`` beside ``chi2/ndf`` rather than leaving a reader to judge a number.
         """
         summary = tried.summary()
-        offset = 3 if tried.peak else None
-        errors = tried.errors()
-        rows = list(fit_rows(summary, offset, errors))
+        return StudyResult(
+            kind="fit", title=f"{label or tried.name} of {self._expression}",
+            rows=self._fit_card(tried, drawn, spans, shown, summary),
+            plot=self._kept_plot(tried, drawn, span, spans, summary),
+            summary=tuple(summary.items()),
+        )  # fmt: skip
+
+    def _fit_card(self, tried: _fits.Attempt, drawn: Any,
+                  spans: tuple[tuple[float, float], ...],
+                  shown: np.ndarray[Any, Any],
+                  summary: dict[str, float]) -> tuple[tuple[str, str], ...]:  # fmt: skip
+        """The result card's rows: the fit's figures and parameters, and each gap's estimate.
+
+        A spline's parameters are its knots' heights, which are more of them than a card would
+        read as parameters, so its rows are the ones :mod:`~. _splines` writes - a knot per row,
+        where it stands and how high - and a formula's are the fit's own names.
+        """
+        if tried.spline:
+            rows = list(_splines.rows(tried))
+        else:
+            rows = list(fit_rows(summary, 3 if tried.peak else None, tried.errors()))
         widths = (drawn.axes[0].high - drawn.axes[0].low) / drawn.axes[0].nbins
-        for one in self._gaps(tried, spans, shown, widths):
-            rows.append((
-                between(one.low, one.high),
-                estimate(one.observed, one.background, one.background_error, one.signal,
-                         one.signal_error),
-            ))
+        rows += [(_between(one), _estimated(one))
+                 for one in self._gaps(tried, spans, shown, widths)]  # fmt: skip
+        return tuple(rows)
+
+    def _kept_plot(self, tried: _fits.Attempt, drawn: Any, span: tuple[float, float],
+                   spans: tuple[tuple[float, float], ...],
+                   summary: dict[str, float]) -> PlotData:  # fmt: skip
+        """The picture a kept fit is drawn on: the bars, the curve, the pulls and the figures.
+
+        The statistics box gets the fit's figures and not its parameters' whole list - a spline's
+        forty knot heights belong on the card under the tiles - and the notes keep the three
+        numbers a peak study exists to produce, plus the word a poor description is given.
+        """
         notes = tuple((one, number(summary[one])) for one in NAMED if one in summary)
         if tried.poor:
             notes += ((POOR, ""),)
         centres = (np.asarray(drawn.edges(), dtype=float)[:-1]
                    + np.asarray(drawn.edges(), dtype=float)[1:]) / 2  # fmt: skip
-        plot = PlotData(
+        fitted = tried.fitted if tried.fitted is not None else centres > 0
+        return PlotData(
             title=self._expression, x_label=self._expression,
             bars=self._bars_of(drawn),
-            curves=(curve_of(tried.function, span, tried.formula, spans),),
+            curves=(_curved(tried, span, spans),),
             bands=self._selection_band() + self._region_bands(),
-            pulls=pulls_of(centres, np.asarray(drawn.values(), dtype=float), tried.function,
-                           tried.fitted if tried.fitted is not None else centres > 0),
+            pulls=pulls_of(centres, np.asarray(drawn.values(), dtype=float),
+                           tried.function, fitted),
             log_y=self._log_y, entries=int(drawn.selected), notes=notes,
-            stats=self._stats() + fit_rows(summary, offset, errors),
+            stats=self._stats() + _fit_boxed(tried, summary),
             cut=self._live_cut(), chart=self._chosen_chart(),
         )
-        return StudyResult(
-            kind="fit", title=f"{label or tried.name} of {self._expression}", rows=tuple(rows),
-            plot=plot, summary=tuple(summary.items()),
-        )  # fmt: skip
 
     def _gaps(self, tried: _fits.Attempt, spans: tuple[tuple[float, float], ...],
               shown: np.ndarray[Any, Any], width: float) -> tuple[_fits.Estimate, ...]:  # fmt: skip
@@ -1767,6 +2022,47 @@ class Workbench:
                 body=functions.cpp_of(tried.formula) or "",
             )
         )  # fmt: skip
+
+    def _record_spline(self, tried: _fits.Attempt, drawn: Any,
+                       spans: tuple[tuple[float, float], ...],
+                       record: bool = True) -> None:  # fmt: skip
+        """The kept spline as the step the macro replays: where its knots stand and how high.
+
+        A spline needs no seed and no bounds - the fit is one linear solve, and the heights are
+        its whole answer - so what a replay needs is the knots themselves, at full precision, and
+        the order of the polynomial between them. The covariance of those heights is recorded when
+        there are regions, because the side-band estimate over the gap is a function of it and a
+        macro that printed a background without its error would be printing half an estimate.
+
+        A refit - the slider moved, or a cut that changed what is shown - *replaces* the step it
+        refits rather than adding another: the reader adjusted a line they had already kept, and a
+        macro that replayed the line they adjusted away would not be a replay of the window.
+        """
+        axis = drawn.axes[0]
+        curve = tried.function
+        covariance = None
+        if len(spans) > 1 and tried.covariance is not None:
+            covariance = tuple(tuple(float(one) for one in row) for row in tried.covariance)
+        step = SplineStep(
+            expression=self._expression, cut=self.viewer.cut,
+            bins=int(axis.nbins), low=float(axis.low), high=float(axis.high),
+            knots=tuple(float(one) for one in curve.xs),
+            heights=tuple(float(one) for one in curve.heights),
+            errors=tuple(one.error for one in tried.parameters),
+            chi2=tried.chi2, ndf=tried.ndf, fit_range=tried.span, regions=spans or None,
+            shape=_splines.kind_of(self._spline_order), covariance=covariance,
+        )  # fmt: skip
+        self._restepped(step, record)
+
+    def _restepped(self, step: SplineStep, record: bool) -> None:
+        """``step`` appended as a new gesture, or put in the place of the spline it refits."""
+        steps = self.viewer.session.steps
+        last = next((at for at in reversed(range(len(steps)))
+                     if isinstance(steps[at], SplineStep)), None)  # fmt: skip
+        if record or last is None:
+            steps.append(step)
+        else:
+            steps[last] = step
 
     def _refit(self) -> None:
         """Fit the kept fit again, because a cut changed what is shown and it is a fit to that.
@@ -2003,10 +2299,26 @@ class Workbench:
             return
         self._viewers[f"{item.key}:{viewer.session.tree}"] = viewer
         self._current = f"{item.key}:{viewer.session.tree}"
+        self._adopt_spline(viewer)
         self._forget_view()
         self._undo.clear()
         self._redo.clear()
         self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
+
+    def _adopt_spline(self, viewer: Any) -> None:
+        """Reopen with the spline the session kept: its knot count and what order it was.
+
+        A spline's count and order are the reader's answer about this data and not part of the
+        picture, so a session that kept one is reopened with them: the tile then offers the same
+        line, and *Fit* fits it again with the count it was kept with rather than with whatever
+        the search finds from today's bins.
+        """
+        for step in reversed(viewer.session.steps):
+            if isinstance(step, SplineStep):
+                self._spline_count = len(step.knots)
+                self._spline_order = _splines.order_of(step.shape)
+                self._spline_found = None
+                return
 
     # -- history and the status line -------------------------------------------------------
 

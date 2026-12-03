@@ -56,6 +56,7 @@ __all__ = [
     "Parameter",
     "attempt",
     "estimates",
+    "fitted_bins",
     "fitted_span",
     "measured",
     "occupied_span",
@@ -184,6 +185,15 @@ class Attempt:
     #: Whether the model is a peak standing on something, and how wide a bin it was fitted on.
     peak: bool = False
     width: float = 1.0
+    #: Whether the model is a spline through knots, whose parameters are the heights at those
+    #: knots: a spline is the one tile whose numbers are read off a curve rather than off a
+    #: formula, and the card that lists them says where each knot stands.
+    spline: bool = False
+    #: The gradient of the fitted function's integral with respect to its parameters, when it is
+    #: known exactly: a spline is linear in its knot heights and so is its integral, so the
+    #: side-band estimate's error is that gradient contracted with the covariance rather than a
+    #: numeric derivative that would differ from it in the last digits. ``None`` for a formula.
+    gradient: Callable[[float, float], np.ndarray[Any, Any]] | None = None
     #: The entries the peak is made of: the area under the peak's own term, in counts.
     entries: float = 0.0
     #: The range the fit was made in, which is what a poor chi-square is a poor chi-square of.
@@ -249,6 +259,17 @@ class Attempt:
     def poor(self) -> bool:
         """Whether the fit is a bad description of the bins, at ROOT's own threshold of three."""
         return bool(self.ndf) and self.chi2 / self.ndf > 3.0
+
+    @property
+    def through(self) -> bool:
+        """Whether the curve passes through every bin it was fitted to, leaving nothing over.
+
+        A spline with a knot per bin is the spreadsheet's line through every point: it has no
+        degrees of freedom left, so a chi-square per degree of freedom is not a number there is,
+        and the tile and the card say "through the points" where the others say ``chi2/ndf``.
+        That is a fact about the knot count and not a refusal - the curve is exactly what it is.
+        """
+        return bool(self.spline and self.ok and self.ndf == 0)
 
 
 @dataclass(frozen=True)
@@ -328,11 +349,11 @@ def attempt(
     span = fitted_span(span, occupied)
     counts = np.asarray(values, dtype=float)
     width = float(edges[1] - edges[0]) if len(edges) > 1 else 1.0
-    usable = _inside(centres, span, regions, occupied) & (counts > 0)
+    usable = fitted_bins(centres, span, regions, occupied) & (counts > 0)
     doubt = _hopeless(model, span, usable)
     if doubt:
         return _refused(model, shape, doubt)
-    inside = _inside(centres, span, regions, occupied)
+    inside = fitted_bins(centres, span, regions, occupied)
     seeds, limits = _started(shape, terms, centres, counts, usable, inside, span, width, regions)
     about = terms[1][0].root if terms is not None and len(terms) > 1 else ""
     found = _fitted(expression, edges, counts, model, shape, span, usable, seeds, limits,
@@ -376,7 +397,7 @@ def _counted(model: str, span: tuple[float, float]) -> int | str:
         return str(why)
 
 
-def _inside(
+def fitted_bins(
     centres: np.ndarray[Any, Any],
     span: tuple[float, float],
     regions: tuple[tuple[float, float], ...] | None,
@@ -931,12 +952,17 @@ def _integral_error(attempted: Attempt, low: float, high: float) -> float:
 
     The integral is differentiated numerically, one parameter at a time, about the answer the
     fit found: four or five evaluations of a closed form, which is cheaper and steadier than
-    writing out the analytic derivative of every shape the table holds.
+    writing out the analytic derivative of every shape the table holds. A model that knows its
+    own gradient exactly - a spline is linear in its knot heights - hands it over instead, so
+    that the number is exact rather than the last digits of a difference.
     """
-    values = np.array([one.value for one in attempted.parameters], dtype=float)
     covariance = attempted.covariance
-    if covariance is None or not values.size:
+    if covariance is None or not len(attempted.parameters):
         return 0.0
+    if attempted.gradient is not None:
+        exact = np.asarray(attempted.gradient(low, high), dtype=float)
+        return float(np.sqrt(max(float(exact @ covariance @ exact), 0.0)))
+    values = np.array([one.value for one in attempted.parameters], dtype=float)
     gradient = np.array([
         _slope(attempted.function, values, at, low, high) for at in range(len(values))
     ])

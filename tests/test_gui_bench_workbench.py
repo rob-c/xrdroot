@@ -19,7 +19,7 @@ import pytest
 from xrdroot import create, open_root
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.graph import Graph
-from xrdroot.gui.bench import _fits, _format, functions
+from xrdroot.gui.bench import _fits, _format, _splines, functions
 from xrdroot.gui.bench.charts import CHARTS
 from xrdroot.gui.bench.workbench import (
     HISTORY,
@@ -1788,12 +1788,19 @@ def test_the_region_count_is_read_off_the_bars_and_not_off_the_tree(
 def test_explore_offers_one_entry_per_function_cheapest_first(drawn: Workbench) -> None:
     """Every function of the table, the cheap ones first so the tiles arrive as they are made."""
     tried = drawn.explore()
-    assert len(tried) == len(functions.FUNCTIONS)
+    assert len(tried) == len(functions.FUNCTIONS) + 1
     assert [one.name for one in tried] == [
         "Constant", "Exponential", "Line", "Gaussian", "Landau", "Breit-Wigner", "Parabola",
-        "Cubic", "Crystal Ball",
+        "Cubic", "Crystal Ball", "Spline",
     ]  # fmt: skip
+    assert tried[-1].spline and already_fitted(tried[-1])
     assert drawn.steps() == [] and not drawn.macro("cuts").count("Fit(")
+
+
+def already_fitted(tried: _fits.Attempt) -> bool:
+    """Whether a tile is a fitted spline with a chi-square, an ndf and knots on its curve."""
+    return bool(tried.ok and tried.curve is not None and tried.curve.knots is not None
+                and tried.ndf >= 0)  # fmt: skip
 
 
 def test_explore_fits_every_function_when_the_bins_and_the_background_allow_it(
@@ -1842,7 +1849,7 @@ def test_a_formula_a_reader_typed_is_one_more_tile_of_its_own(drawn: Workbench) 
     """
     drawn.show("m", bins=400, low=0.0, high=20.0)
     tried = drawn.explore(also="[0]*exp(-[1]*x)")
-    assert len(tried) == len(functions.FUNCTIONS) + 1
+    assert len(tried) == len(functions.FUNCTIONS) + 2
     typed = tried[-1]
     assert typed.formula == "[0]*exp(-[1]*x)" and typed.name == typed.formula
     assert typed.ok and typed.ndf > 0 and typed.curve is not None
@@ -1988,3 +1995,209 @@ def test_a_study_with_nothing_drawn_has_no_plot_to_read(bench: Workbench) -> Non
     """The guard every study goes through: no column drawn, no study to make of it."""
     with pytest.raises(UnsupportedFeatureError, match=NO_EXPRESSION):
         bench._needs_plot()
+
+
+# -- the spline tile ---------------------------------------------------------------------------
+
+def _fitted_bins(workbench: Workbench) -> int:
+    """How many bins a spline is fitted to here: one knot each is as many as there are."""
+    return workbench.spline_knot_limits[1]
+
+
+def _spline_tile(workbench: Workbench, stand: str = functions.DEFAULT_STAND) -> _fits.Attempt:
+    """The spline tile as ``explore()`` offers it, so that a test reads a tile and not a guess."""
+    return next(one for one in workbench.explore(stand) if one.name == functions.SPLINE.plain)
+
+
+def test_the_tile_is_root_s_own_spline_and_it_stands_for_the_whole_distribution(
+    drawn: Workbench,
+) -> None:
+    """``Spline`` is the tenth tile, fitted with ``TSpline3``, and what a peak stands on is not
+    its business: a spline describes the distribution itself and not a peak on something."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    plain = _spline_tile(drawn)
+    on_a_line = _spline_tile(drawn, "a line")
+    assert plain.formula == on_a_line.formula == "TSpline3"
+    assert (plain.chi2, plain.ndf) == (on_a_line.chi2, on_a_line.ndf)
+    assert plain.ok and plain.curve is not None and plain.curve.knots is not None
+    xs, heights = plain.curve.knots
+    assert len(xs) == len(heights) == drawn.spline_knots > 2
+    assert plain.curve.preview and plain.curve.label == "TSpline3"
+
+
+def test_the_starting_knot_count_is_the_smallest_whose_fit_describes_the_bins(
+    drawn: Workbench,
+) -> None:
+    """The fewest knots that describe the bins: the first count whose chi-square probability is
+    above one per cent, and never more than a knot per fitted bin.
+
+    Checked against the fits themselves, count by count, so a test that fails says the search
+    went wrong and not the arithmetic: every count below the one the workbench starts at has a
+    probability of one per cent or less.
+    """
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    edges, values, occupied = drawn._fit_bars()
+    count = drawn.spline_knots
+    assert drawn.spline_knot_limits == (3, _fitted_bins(drawn))
+    assert 3 <= count <= _fitted_bins(drawn)
+    here = _spline_tile(drawn)
+    assert here.ndf == _fitted_bins(drawn) - count
+    assert here.prob > _splines.PROBABILITY
+    for fewer in range(3, count):
+        shaped = _splines.attempt("m", edges, values, (0.0, 20.0), None, fewer,
+                                  _splines.CUBIC, occupied)  # fmt: skip
+        assert shaped.prob <= _splines.PROBABILITY
+
+
+def test_moving_the_slider_refits_the_kept_spline_and_tells_the_panels(drawn: Workbench) -> None:
+    """A count the reader chose is fitted at once, and both panels are told to draw it again."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    fitted = _fitted_bins(drawn)
+    kept = drawn.fit("Spline")
+    assert dict(kept.rows)["ndf"] == str(fitted - drawn.spline_knots)
+    heard = _topics(drawn)
+    drawn.set_spline_knots(7)
+    assert drawn.spline_knots == 7 and heard == ["plot", "study"]
+    assert drawn.study is not None and dict(drawn.study.rows)["ndf"] == str(fitted - 7)
+    assert drawn.steps() == ["fit a cubic spline of 7 knots to m"]
+
+
+def test_the_number_found_from_the_data_comes_back_when_the_reader_unsets_it(
+    drawn: Workbench,
+) -> None:
+    """``set_spline_knots(None)`` is the slider's own "from the data again"."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    found = drawn.spline_knots
+    drawn.set_spline_knots(5)
+    assert drawn.spline_knots == 5
+    drawn.set_spline_knots(None)
+    assert drawn.spline_knots == found
+
+
+def test_a_knot_on_every_bin_goes_through_the_points_and_says_so(drawn: Workbench) -> None:
+    """A knot per fitted bin is the spreadsheet's line: ndf 0, and no ratio to quote."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    fitted = _fitted_bins(drawn)
+    drawn.set_spline_knots(fitted)
+    kept = drawn.fit("Spline")
+    rows = dict(kept.rows)
+    assert rows["ndf"] == "0" and "chi2/ndf" not in rows and _format.THROUGH in rows
+    assert kept.plot is not None
+    assert ("Knots", str(fitted)) in kept.plot.stats
+    assert _format.THROUGH in dict(kept.plot.stats)
+    assert drawn.macro("cuts").count("TSpline3 spline0(") == 1
+
+
+def test_a_spline_kept_over_the_axis_carries_its_figures_and_a_row_per_knot(
+    drawn: Workbench,
+) -> None:
+    """The card: chi-square, ndf, probability, and every knot with where it stands and its error."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    kept = drawn.fit("Spline")
+    names = [name for name, _ in kept.rows]
+    assert names[:4] == ["chi2", "ndf", "chi2/ndf", "prob"]
+    knots = [one for one in kept.rows if one[0].startswith("knot at ")]
+    assert len(knots) == drawn.spline_knots
+    assert all("±" in one[1] for one in knots)
+
+
+def test_a_kept_spline_is_drawn_with_its_knots_over_the_bins_it_was_fitted_to(
+    drawn: Workbench,
+) -> None:
+    """The curve is solid, its knots are on it as ROOT's ``P`` marks them, and the pulls follow."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    kept = drawn.fit("Spline")
+    assert kept.plot is not None and kept.plot.pulls is not None
+    assert kept.plot.pulls.fitted is not None
+    assert int(kept.plot.pulls.fitted.sum()) == _fitted_bins(drawn)
+    assert kept.plot.curves[0].knots is not None and not kept.plot.curves[0].preview
+    assert ("Knots", str(drawn.spline_knots)) in kept.plot.stats
+
+
+def test_a_spline_over_two_regions_keeps_its_knots_in_them_and_predicts_the_gap(
+    drawn: Workbench,
+) -> None:
+    """Knots stand only inside the regions, and the gap gets the side-band estimate.
+
+    A knot in the gap would be a knot fitted to no bin at all, so the gap is left to the spline's
+    own interpolation - and what the curve says is in it is the background, with an error made of
+    the covariance of the knot heights, which is the fit's own answer and not a guess at one.
+    """
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    drawn.add_region(3.5, 4.5)
+    drawn.add_region(5.5, 6.5)
+    kept = drawn.fit("Spline")
+    assert kept.plot is not None and kept.plot.curves[0].knots is not None
+    curve = kept.plot.curves[0]
+    xs = curve.knots[0]
+    assert ((xs >= 3.5) & (xs <= 4.5)).any() and ((xs >= 5.5) & (xs <= 6.5)).any()
+    assert not [one for one in xs if 4.5 < one < 5.5]
+    assert curve.ranges == ((3.5, 4.5), (5.5, 6.5))
+    estimate = dict(kept.rows)["Between 4.5 and 5.5"]
+    assert estimate.startswith("observed ") and "background " in estimate
+    background, error = _estimate_numbers(estimate)
+    assert background > 0.0 and error > 0.0
+
+
+def _estimate_numbers(estimate: str) -> tuple[float, float]:
+    """The background and its error, read back out of a side-band estimate's sentence."""
+    background = estimate.split("background ")[1].split("±")[0]
+    error = estimate.split("±")[1].split("·")[0]
+    return (float(background.strip().replace(",", "")), float(error.strip().replace(",", "")))
+
+
+def test_a_spline_of_fewer_than_three_bins_is_a_sentence_and_no_numbers(drawn: Workbench) -> None:
+    """Three knots need three bins; one bin inside a region is a sentence, not a curve."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    drawn.add_region(4.99, 5.01)  # narrower than a bin, so it holds one bin at most
+    refused = drawn.fit("Spline")
+    assert refused.kind == "none" and "does not fit" in refused.message
+    assert "three knots" in refused.message
+    assert refused.rows == () and refused.plot is None and drawn.steps() == []
+
+
+def test_a_quintic_is_root_s_tspline5_and_a_count_the_bins_cannot_hold_is_a_sentence(
+    drawn: Workbench,
+) -> None:
+    """The order is a switch on the tile, and the slider's ends are the fitted bins and three."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    kept = drawn.fit("Spline")
+    assert kept.kind == "fit" and "TSpline3" in drawn.macro("cuts")
+    heard = _topics(drawn)
+    drawn.set_spline_kind("quintic")
+    count = drawn.spline_knots
+    assert heard == ["plot", "study"] and "TSpline5" in drawn.macro("cuts")
+    assert drawn.steps() == [f"fit a quintic spline of {count} knots to m"]
+    assert "TSpline3 spline0(" not in drawn.macro("cuts")
+    for refused, sentence in (
+        (drawn.spline_knot_limits[1] + 1, "between 3 and "),
+        (2, "between 3 and "),
+        ("seven", "whole number"),
+    ):
+        drawn.set_spline_knots(refused)
+        assert drawn.spline_knots == count and sentence in drawn.messages[-1]
+    drawn.set_spline_kind("biquadratic")
+    assert drawn.spline_knots == count and "cubic or quintic" in drawn.messages[-1]
+
+
+def test_a_spline_has_three_knots_and_no_more_until_something_is_drawn(bench: Workbench) -> None:
+    """A slider on a picture that is not drawn has nothing to be a number of: three, and three."""
+    assert bench.spline_knots == _splines.LEAST == 3
+    assert bench.spline_knot_limits == (3, 3)
+    assert bench.spline_kind == "cubic"
+
+
+def test_a_session_that_kept_a_spline_reopens_with_its_count_and_its_order(
+    drawn: Workbench, tmp_path: Path
+) -> None:
+    """The count and the order are the reader's answer about this data, so they are kept."""
+    drawn.show("m", bins=120, low=0.0, high=20.0)
+    drawn.set_spline_knots(9)
+    drawn.set_spline_kind("quintic")
+    drawn.fit("Spline")
+    saved = tmp_path / "spline.json"
+    assert drawn.save_session(saved) is not None
+    reopened = Workbench()
+    reopened.open_session(saved)
+    assert reopened.spline_knots == 9
+    assert reopened.spline_kind == "quintic"

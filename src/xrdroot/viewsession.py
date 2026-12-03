@@ -25,6 +25,7 @@ __all__ = [
     "SaveStep",
     "Session",
     "SidebandStep",
+    "SplineStep",
     "Step",
     "SubtractStep",
     "join",
@@ -117,6 +118,42 @@ class PeakStep:
 
 
 @dataclass(frozen=True)
+class SplineStep:
+    """A spline fitted to the bins: ROOT's ``TSpline3`` - or ``TSpline5``, a ``quintic`` - through
+    knots whose heights the fit found.
+
+    A spline is its knots, so a step that replays one is a step that records them: their
+    abscissas, the heights the solve found, and the error it put on each of those heights. There
+    is no model name to fit again and no seed to set, because the fit is one linear solve whose
+    answer the macro can simply be handed.
+
+    ``covariance`` is the covariance of those heights, kept when the spline was fitted to regions:
+    the background a gap between two side bands is given is the spline's integral across it, its
+    error is that integral's gradient times this matrix, and the macro computes both so that the
+    estimate it prints is the one the card showed rather than a number copied into the text.
+    """
+
+    kind: ClassVar[str] = "spline"
+    expression: str
+    cut: str
+    bins: int
+    low: float
+    high: float
+    #: Where the knots stand, how high the fit put them, and the error on each height.
+    knots: tuple[float, ...]
+    heights: tuple[float, ...]
+    errors: tuple[float, ...]
+    chi2: float
+    ndf: int
+    fit_range: Region | None
+    #: ``cubic`` for ROOT's ``TSpline3`` or ``quintic`` for its ``TSpline5``: the word the reader
+    #: chose, since a macro names the class and a session names the choice.
+    shape: str = "cubic"
+    regions: tuple[Region, ...] | None = None
+    covariance: tuple[tuple[float, ...], ...] | None = None
+
+
+@dataclass(frozen=True)
 class SidebandStep:
     """A side-band study of ``expression``: ``model`` fitted to the side bins, read off
     over ``window``; ``sidebands`` ``None`` means everything outside the window."""
@@ -170,11 +207,11 @@ class SaveStep:
 
 
 #: Any one recorded step.
-Step = PlotStep | PeakStep | SidebandStep | SubtractStep | SaveStep
+Step = PlotStep | PeakStep | SplineStep | SidebandStep | SubtractStep | SaveStep
 
 #: Every step type by its ``kind``, for reading a session back.
 STEPS: dict[str, type] = {
-    one.kind: one for one in (PlotStep, PeakStep, SidebandStep, SubtractStep, SaveStep)
+    one.kind: one for one in (PlotStep, PeakStep, SplineStep, SidebandStep, SubtractStep, SaveStep)
 }
 
 
@@ -218,9 +255,9 @@ def _step(held: dict[str, Any]) -> Step:
     kind = str(held["kind"])
     if kind not in STEPS:
         raise UnsupportedFeatureError(
-            f"the session holds a {kind!r} step, and this xrdroot reads plot, peak, sideband, "
-            "subtract and save steps; the session was written by a version with a study this "
-            "one does not know, so it cannot be replayed faithfully"
+            f"the session holds a {kind!r} step, and this xrdroot reads plot, peak, spline, "
+            "sideband, subtract and save steps; the session was written by a version with a study "
+            "this one does not know, so it cannot be replayed faithfully"
         )
     step_type = STEPS[kind]
     declared = get_type_hints(step_type)

@@ -24,6 +24,7 @@ from .viewsession import (
     SaveStep,
     Session,
     SidebandStep,
+    SplineStep,
     SubtractStep,
 )
 
@@ -632,6 +633,221 @@ def _side_integral(step: SubtractStep, function: str) -> str:
     return f"({below} + {above})"
 
 
+#: ROOT's class for each order of spline a step may have been fitted with: what the macro
+#: declares, and the only two a ROOT spline comes in.
+_SPLINE_CLASSES: dict[str, str] = {"cubic": "TSpline3", "quintic": "TSpline5"}
+
+#: The one helper a macro holding a spline needs: the spline's integral between two ends.
+#:
+#: ROOT's ``TSpline`` has no ``Integral``, and a side-band estimate's background is exactly that
+#: integral. A spline is a polynomial between each pair of knots, so four-point Gauss over each of
+#: those pieces is exact - it needs nothing but ``Eval`` and ``GetKnot``, and it answers the same
+#: number for either order of ROOT's spline.
+_SPLINE_INTEGRAL = [
+    "// A spline's integral between two ends, which is how a background is read off one: a spline",
+    "// is a polynomial between each pair of knots, so four-point Gauss over each of those pieces",
+    "// is exact. It is written as two functions over plain arrays, so that the macro stays C++",
+    "// that Cling and xrdroot's own translator both run.",
+    "double spline_piece(TSpline &s, double low, double high) {",
+    "    static const double node[4] = {-0.8611363115940526, -0.3399810435848563,",
+    "                                    0.3399810435848563, 0.8611363115940526};",
+    "    static const double weight[4] = {0.3478548451374538, 0.6521451548625461,",
+    "                                     0.6521451548625461, 0.3478548451374538};",
+    "    if (high <= low) return 0.0;",
+    "    const double half = 0.5 * (high - low), mid = 0.5 * (high + low);",
+    "    double total = 0.0;",
+    "    for (int j = 0; j < 4; ++j) total += weight[j] * half * s.Eval(mid + half * node[j]);",
+    "    return total;",
+    "}",
+    "double spline_integral(TSpline &s, const double *xs, int np, double a, double b) {",
+    "    // The knots the spline was built from are the caller's own array, so this reads them",
+    "    // rather than asking the spline for them: a TSpline3 hands a knot out by reference,",
+    "    // which is a C++ idiom no replayer but a compiler has to support.",
+    "    // Outside the knots the end polynomial is what Eval answers with, and so what the",
+    "    // workbench's own integral of the drawn curve covers.",
+    "    double total = spline_piece(s, a, TMath::Min(b, xs[0]))",
+    "                     + spline_piece(s, TMath::Max(a, xs[np - 1]), b);",
+    "    for (int i = 0; i + 1 < np; ++i)",
+    "        total += spline_piece(s, TMath::Max(a, xs[i]), TMath::Min(b, xs[i + 1]));",
+    "    return total;",
+    "}",
+    "",
+]
+
+
+def _splines(session: Session) -> list[str]:
+    """The headers and the helper a session with a spline in it needs above its entry function.
+
+    A macro of peaks and side bands is written in what ROOT's interpreter already knows; a spline
+    is not, so ``TSpline.h`` is included and the one function that integrates it is written out -
+    and a session without a spline gets neither, since a macro that says only what it uses is a
+    macro a reader can check line by line.
+    """
+    if not any(isinstance(one, SplineStep) for one in session.steps):
+        return []
+    return ['#include "TSpline.h"', "", *_SPLINE_INTEGRAL]  # fmt: skip
+
+
+def _numbers(values: tuple[float, ...]) -> str:
+    """``values`` as C++ reads them, one after another: every digit of every double.
+
+    A spline's curve is its knots to the last digit - ROOT builds its coefficients from them - so
+    a macro that rounded them would draw a curve that is only nearly the one the reader saw, and
+    the replay would stop being a replay.
+    """
+    return ", ".join(_number(one) for one in values)
+
+
+def _spline_class(step: SplineStep) -> str:
+    """ROOT's class for the order a step was fitted with, refused for one ROOT does not have."""
+    found = _SPLINE_CLASSES.get(str(step.shape))
+    if found is None:
+        raise UnsupportedFeatureError(
+            f"step fits a spline of {step.shape!r}, and a spline is cubic or quintic: ROOT has "
+            "TSpline3 and TSpline5 and no other order, so what this step was fitted with cannot "
+            "be replayed"
+        )
+    return found
+
+
+def _spline(step: SplineStep, index: int) -> list[str]:
+    """A spline step: the histogram it was fitted to, ROOT's own spline through the fitted knots,
+    that curve drawn over the histogram, and - over two regions - each gap's estimate.
+
+    The knots are written out at full precision and handed to ``TSpline3``'s constructor of
+    abscissas and values, which is the same table of coefficients the workbench fitted: ROOT
+    builds them from the knots alone, so what the macro draws is the curve the reader kept and not
+    a sample of it. Its value at ten points is printed afterwards, because that is what makes "the
+    same curve" a measurement rather than a claim.
+    """
+    name = _named("h", index, step.expression)
+    found = _spline_class(step)
+    ends = (step.low, step.high) if step.fit_range is None else step.fit_range
+    count = len(step.knots)
+    return [
+        f"    TString s{index} = {_literal(step.cut)};",
+        f"    // step {index}: {step.expression} fitted with a {found} through {count} knots;",
+        f"    // the viewer found chi2/ndf = {step.chi2:.6g} / {step.ndf}",
+        _draw_line(name, step.expression, f"s{index}", (step.bins, step.low, step.high)),
+        _booked(name),
+        f"    double kx{index}[{count}] = {{{_numbers(step.knots)}}};",
+        f"    double ky{index}[{count}] = {{{_numbers(step.heights)}}};",
+        f'    {found} spline{index}("spline{index}", kx{index}, ky{index}, {count});',
+        f'    {name}->Draw("HIST");  // the curve is drawn over the histogram it was fitted to',
+        f'    spline{index}.Draw("same");',
+        *_spline_drawn(step, index, ends),
+        *_spline_gaps(step, index, found),
+        f"    {name}->Write();",
+    ]
+
+
+def _spline_drawn(step: SplineStep, index: int, ends: Region) -> list[str]:
+    """The curve's value at ten points across the range it was fitted in, printed.
+
+    ``Eval`` reads ROOT's own coefficients here, so these ten numbers beside the workbench's own
+    curve at the same ten points are the whole of "the macro replays it": they agree to the last
+    digit, or the macro is drawing a different curve.
+    """
+    low, high = _number(ends[0]), _number(ends[1])
+    return [
+        "    // The curve at ten points across its range: ROOT's coefficients being read, so that",
+        "    // the replay can be checked against the picture to the last digit.",
+        "    for (int i = 0; i < 10; ++i) {",
+        f"        const double at = {low} + ({high} - {low}) * (i + 0.5) / 10.0;",
+        f'        printf("spline %s at %.17g = %.17g\\n", {_literal(step.expression)}, at, '
+        f"spline{index}.Eval(at));",
+        "    }",
+    ]
+
+
+def _spline_gaps(step: SplineStep, index: int, found: str) -> list[str]:
+    """Each gap between two regions: what it holds and what the spline predicts there.
+
+    The background is the spline's integral across the gap, and its error is exact: the integral
+    is linear in the knot heights, so its gradient is the integral of each knot's unit spline and
+    the variance is that gradient contracted with the covariance the fit found. Both are computed
+    here rather than written into the text, because a number that was written in could be any
+    number at all.
+    """
+    regions = step.regions or ()
+    if len(regions) < 2:
+        return []
+    count = len(step.knots)
+    return [
+        f"    double width{index} = ({_number(step.high)} - {_number(step.low)})"
+        f" / {int(step.bins)};",
+        "    // The covariance of the knot heights, which is what makes the error on a background",
+        "    // across a gap a number rather than a decoration of one.",
+        *_covariance(step, index, count),
+        *_each_gap(step, index, found, count),
+    ]
+
+
+def _covariance(step: SplineStep, index: int, count: int) -> list[str]:
+    """The heights' covariance, as the matrix a gap's error is contracted with."""
+    if step.covariance is None:
+        raise UnsupportedFeatureError(
+            f"step {index} fits a spline to {len(step.regions or ())} regions and the covariance "
+            "of its knot heights was not recorded with it; the background a gap between the "
+            "regions is given has an error made of that covariance, and without it the macro "
+            "could print the background but not what it is worth"
+        )
+    return [
+        f"    double cov{index}[{count}][{count}] = {{",
+        *[f"        {{{_numbers(row)}}}," for row in step.covariance],
+        "    };",
+    ]
+
+
+def _each_gap(step: SplineStep, index: int, found: str, count: int) -> list[str]:
+    """One block per gap: the estimate in the card's own words, printed."""
+    lines: list[str] = []
+    for at, (one, two) in enumerate(itertools.pairwise(step.regions or ())):
+        if one[1] >= two[0]:
+            continue
+        lines += _one_gap(step, index, found, count, at, (one[1], two[0]))
+    return lines
+
+
+def _one_gap(step: SplineStep, index: int, found: str, count: int, at: int,
+             gap: Region) -> list[str]:  # fmt: skip
+    """One gap's numbers: the observed count, the spline's integral there, and their errors."""
+    low, high = _number(gap[0]), _number(gap[1])
+    inside = _literal(_joined([step.cut, _in_window(step.expression, gap)]))
+    names = {one: f"{one}{index}_{at}" for one in
+             ("gradient", "variance", "background", "error", "spread", "observed")}  # fmt: skip
+    return [
+        f"    // Between {low} and {high}: what the gap holds, what the spline through the regions",
+        "    // says is in it, and what is left of it.",
+        f"    double {names['gradient']}[{count}];",
+        f"    double unit{index}_{at}[{count}];",
+        f"    for (int i = 0; i < {count}; ++i) unit{index}_{at}[i] = 0.0;",
+        f"    for (int i = 0; i < {count}; ++i) {{",
+        f"        unit{index}_{at}[i] = 1.0;",
+        f'        {found} one{index}_{at}("unit{index}_{at}", kx{index}, '
+        f"unit{index}_{at}, {count});",
+        f"        {names['gradient']}[i] = spline_integral(one{index}_{at}, kx{index}, {count},"
+        f" {low}, {high});",
+        f"        unit{index}_{at}[i] = 0.0;",
+        "    }",
+        f"    double {names['variance']} = 0.0;",
+        f"    for (int i = 0; i < {count}; ++i)",
+        f"        for (int j = 0; j < {count}; ++j)",
+        f"            {names['variance']} += {names['gradient']}[i] * {names['gradient']}[j]"
+        f" * cov{index}[i][j];",
+        f"    double {names['observed']} = (double)t->GetEntries({inside});",
+        f"    double {names['background']} = spline_integral(spline{index}, kx{index}, {count},"
+        f" {low}, {high}) / width{index};",
+        f"    double {names['error']} = TMath::Sqrt({names['variance']}) / width{index};",
+        f"    double {names['spread']} = TMath::Sqrt({names['error']} * {names['error']}"
+        f" + {names['observed']});",
+        f'    printf("between %.6g and %.6g: observed %.0f background %.4g +- %.4g '
+        f'signal %.4g +- %.4g\\n", {low}, {high}, {names["observed"]}, '
+        f'{names["background"]}, {names["error"]}, {names["observed"]} - '
+        f'{names["background"]}, {names["spread"]});',
+    ]
+
+
 def _subtract(step: SubtractStep, index: int) -> list[str]:
     """A subtraction step: the background's shape over the window, in units of the same
     shape over the side bands, taken off the target's distribution in the window - so what
@@ -678,6 +894,8 @@ def _steps(session: Session) -> list[str]:
             lines += _plot(step, index)
         elif isinstance(step, PeakStep):
             lines += _peak(step, index)
+        elif isinstance(step, SplineStep):
+            lines += _spline(step, index)
         elif isinstance(step, SidebandStep):
             lines += _sideband(step, index)
         elif isinstance(step, SubtractStep):
@@ -705,6 +923,7 @@ def macro_text(session: Session, stem: str, output: str = "") -> str:
         )
     return "\n".join(
         [
+            *_splines(session),
             *_rejecting(session),
             *_header(entry, session, output or f"{stem}_out.root"),
             *_cut_flow(_enabled(session)),

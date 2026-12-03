@@ -26,6 +26,7 @@ from typing import Literal
 __all__ = [
     "DEFAULT_STAND",
     "FUNCTIONS",
+    "SPLINE",
     "STANDS",
     "Function",
     "Stand",
@@ -98,6 +99,12 @@ FUNCTIONS: tuple[Function, ...] = (
     Function("Cubic", "pol3", "smooth", ("p0", "p1", "p2", "p3"),
              "([p0]+[p1]*x+[p2]*TMath::Sq(x)+[p3]*TMath::Power(x,3))"),
 )  # fmt: skip
+
+#: The spline tile, which is a tile like the rest and is not in :data:`FUNCTIONS`: it is no
+#: ``TFormula``. Its parameters are the heights at its knots, and how many of those there are is
+#: the reader's answer and not the table's - so the names a tile is made of are here once, and
+#: what fits it is :mod:`~xrdroot.gui.bench._splines`, which fits ROOT's own ``TSpline3``.
+SPLINE = Function("Spline", "TSpline3", "smooth", (), "")
 
 
 @dataclass(frozen=True)

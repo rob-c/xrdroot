@@ -43,6 +43,12 @@ BACKGROUND_FIRST = 3
 #: ``gaus(0)+expo(3)`` is reading a peak on a background, and the background is the word for it.
 BACKGROUND = "background"
 
+#: What a fit says where the others say ``chi2/ndf`` when it has no degree of freedom left: a
+#: spline with a knot per bin passes through every point, and a chi-square over nothing is not a
+#: chi-square per degree of freedom. The knot count is the reader's own answer, so the tile and
+#: the card say what the curve is rather than a ratio nothing was left to make.
+THROUGH = "through the points"
+
 #: The note a kept fit carries when it is a poor description of its bins: a ``chi2/ndf`` above
 #: three is a number a reader has to be told how to read, so it travels with the figures in
 #: ``PlotData.notes`` and a face writes it in the region colour, not in the ink of an answer.
@@ -282,6 +288,9 @@ _LINES: dict[str, Callable[[Any], str]] = {
     ),
     "subtract": lambda step: f"subtract {step.target} from {step.expression}",
     "save": lambda step: f"saved {step.path}",
+    "spline": lambda step: (
+        f"fit a {step.shape} spline of {len(step.knots)} knots to {step.expression}"
+    ),
 }
 
 

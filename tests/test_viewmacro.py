@@ -28,6 +28,7 @@ from xrdroot.graph import Graph
 from xrdroot.gui.bench import _format
 from xrdroot.pycint.execute import run
 from xrdroot.pycxx import cache
+from xrdroot.spline import CUBIC, Spline
 from xrdroot.treedraw import draw
 from xrdroot.treeview import TTreeViewer
 from xrdroot.viewmacro import macro_text, write_macro
@@ -38,6 +39,7 @@ from xrdroot.viewsession import (
     SaveStep,
     Session,
     SidebandStep,
+    SplineStep,
     Step,
     SubtractStep,
 )
@@ -757,3 +759,161 @@ def test_two_regions_that_touch_have_no_gap_to_estimate(data: Path) -> None:
     )
     text = macro_text(Session(file=str(data), tree="t", steps=[step]), "touching")
     assert "reject0" in text and "// Between " not in text
+
+
+# -- the spline tile, replayed ----------------------------------------------------------------
+
+#: The bands a spline is fitted to when a gap's estimate is what is being replayed.
+BANDS = ((2.0, 4.0), (6.0, 9.0))
+
+
+@pytest.fixture(scope="module")
+def splined(
+    data: Path, tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[str, str, str, Any]:  # fmt: skip
+    """A spline fitted to two regions, its macro written and run, and the workbench that made it."""
+    from xrdroot.gui.bench.workbench import Workbench
+
+    workbench = Workbench()
+    workbench.open(data)
+    key = next(one.key for one in workbench.explorer.roots())
+    workbench.activate(f"{key}:t")
+    workbench.show("m", bins=60, low=0.0, high=20.0)
+    workbench.add_region(*BANDS[0])
+    workbench.add_region(*BANDS[1])
+    kept = workbench.fit("Spline")
+    assert kept.kind == "fit"
+    held = tmp_path_factory.mktemp("splined")
+    with _kept_quiet(held):
+        return (*_replay(held, workbench.viewer.session, "splined"), workbench)
+
+
+def test_a_spline_step_declares_root_s_own_spline_through_the_fitted_knots(
+    splined: tuple[str, str, str, Any],
+) -> None:
+    """``TSpline3 spline("spline", x, y, n)`` and ``Draw("same")``, from the knots the fit found.
+
+    The knots are written out at full precision because ROOT builds the coefficients from them:
+    a macro that rounded them would draw a curve that is only nearly the one the reader kept.
+    """
+    text, _written, _printed, bench = splined
+    step = bench.viewer.session.steps[-1]
+    count = len(step.knots)
+    assert '#include "TSpline.h"' in text
+    assert f"    double kx0[{count}] = {{{float(step.knots[0])!r}," in text
+    assert f'    TSpline3 spline0("spline0", kx0, ky0, {count});' in text
+    assert '    spline0.Draw("same");' in text
+    assert "h0_m->Draw(\"HIST\");" in text
+    assert "spline0.Eval(at)" in text
+    assert "double spline_piece(TSpline &s, double low, double high) {" in text
+
+
+def test_the_macro_reads_the_curve_the_workbench_drew_at_ten_points(
+    splined: tuple[str, str, str, Any],
+) -> None:
+    """The values the macro prints are the workbench's own curve, to the last digit.
+
+    ``Eval`` is ROOT's spline reading ROOT's coefficients, and the workbench's curve is the same
+    table read here, so the two agreeing is what makes the replay a replay. Run in xrdroot's
+    translator rather than in ROOT, this is a check every commit can afford.
+    """
+    _text, _written, printed, bench = splined
+    step = bench.viewer.session.steps[-1]
+    curve = Spline(CUBIC, np.asarray(step.knots), np.asarray(step.heights))
+    read = [(float(at), float(value)) for at, value in
+            re.findall(r"spline m at (\S+) = (\S+)", printed)]  # fmt: skip
+    assert len(read) == 10
+    for at, value in read:
+        assert value == pytest.approx(float(curve.Eval(at)), rel=1e-12)
+
+
+def test_the_macro_works_out_a_spline_s_side_band_estimate_for_itself(
+    splined: tuple[str, str, str, Any],
+) -> None:
+    """The gap's background is the spline's integral there, its error the covariance's doing."""
+    _text, _written, printed, bench = splined
+    came = _estimate(printed)
+    assert came is not None, printed
+    assert (float(came[1]), float(came[2])) == (BANDS[0][1], BANDS[1][0])
+    card = dict(bench.study.rows if bench.study else ())["Between 4 and 6"]
+    assert card == _format.estimate(
+        int(float(came[3])), float(came[4]), float(came[5]), float(came[6]), float(came[7])
+    )
+    assert float(came[5]) > 0.0  # an error the covariance put there, not a nought
+
+
+def test_the_workbench_model_is_root_s_tspline5_and_the_macro_declares_that(
+    data: Path,
+) -> None:
+    """A quintic is ROOT's other spline, and the step names the class the macro must declare."""
+    from xrdroot.gui.bench.workbench import Workbench
+
+    workbench = Workbench()
+    workbench.open(data)
+    key = next(one.key for one in workbench.explorer.roots())
+    workbench.activate(f"{key}:t")
+    workbench.show("m", bins=40, low=0.0, high=20.0)
+    workbench.set_spline_kind("quintic")
+    assert workbench.fit("Spline").kind == "fit"
+    text = macro_text(workbench.viewer.session, "quintic")
+    assert "TSpline5 spline0(\"spline0\", kx0, ky0," in text
+
+
+def test_a_spline_of_an_order_root_does_not_have_is_refused(data: Path) -> None:
+    """A step is data, and a macro cannot declare a class ROOT has never heard of."""
+    step = SplineStep(
+        expression="m", cut="", bins=40, low=0.0, high=20.0,
+        knots=(2.0, 5.0, 18.0), heights=(10.0, 90.0, 3.0), errors=(1.0, 3.0, 1.0),
+        chi2=1.0, ndf=37, fit_range=None, shape="biquadratic",
+    )  # fmt: skip
+    session = Session(file=str(data), tree="t", steps=[step])
+    with pytest.raises(UnsupportedFeatureError, match="a spline is cubic or quintic"):
+        macro_text(session, "orders")
+
+
+def test_a_spline_over_regions_without_its_covariance_is_refused(data: Path) -> None:
+    """A background without its error is half an estimate, so the step must carry the matrix."""
+    step = SplineStep(
+        expression="m", cut="", bins=40, low=0.0, high=20.0,
+        knots=(2.0, 3.5, 6.5, 8.0), heights=(10.0, 6.0, 4.0, 3.0),
+        errors=(1.0, 1.0, 1.0, 1.0), chi2=1.0, ndf=36, fit_range=None, regions=BANDS,
+    )  # fmt: skip
+    session = Session(file=str(data), tree="t", steps=[step])
+    with pytest.raises(UnsupportedFeatureError, match="the covariance"):
+        macro_text(session, "uncertain")
+
+
+def test_a_spline_with_one_region_prints_no_estimate_and_no_covariance(data: Path) -> None:
+    """One region bounds no gap, so there is nothing between two of them to estimate."""
+    step = SplineStep(
+        expression="m", cut="", bins=40, low=0.0, high=20.0,
+        knots=(2.0, 5.0, 18.0), heights=(10.0, 90.0, 3.0), errors=(1.0, 3.0, 1.0),
+        chi2=1.0, ndf=37, fit_range=None, regions=((2.0, 6.0),),
+    )  # fmt: skip
+    text = macro_text(Session(file=str(data), tree="t", steps=[step]), "oneband")
+    assert "spline_integral(" in text and "// Between " not in text
+    assert "cov0" not in text and "double width0" not in text
+
+
+def test_two_spline_bands_that_touch_have_no_gap_to_estimate(data: Path) -> None:
+    """Bands that meet leave nothing between them, so the spline macro prints no estimate."""
+    step = SplineStep(
+        expression="m", cut="", bins=40, low=0.0, high=20.0,
+        knots=(2.0, 4.0, 6.0, 8.0), heights=(10.0, 6.0, 4.0, 3.0),
+        errors=(1.0, 1.0, 1.0, 1.0), chi2=1.0, ndf=36, fit_range=None,
+        regions=((2.0, 4.0), (4.0, 6.0)),
+        covariance=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0),
+                    (0.0, 0.0, 0.0, 1.0)),
+    )  # fmt: skip
+    text = macro_text(Session(file=str(data), tree="t", steps=[step]), "meeting")
+    assert "double cov0[4][4]" in text and "// Between " not in text
+
+
+def test_a_spline_s_step_is_one_line_in_the_step_list() -> None:
+    """The Steps tab says what was kept in the words the tile is chosen by."""
+    step = SplineStep(
+        expression="m", cut="", bins=40, low=0.0, high=20.0,
+        knots=(2.0, 5.0, 18.0), heights=(1.0, 2.0, 3.0), errors=(0.1, 0.1, 0.1),
+        chi2=1.0, ndf=37, fit_range=None, shape="quintic",
+    )  # fmt: skip
+    assert _format.step_line(step) == "fit a quintic spline of 3 knots to m"
