@@ -183,7 +183,9 @@ nav:
   - "A map's typedef kind flips with NumPy's module identity": gotchas/a-map-s-typedef-kind-flips-with-numpy-s-module-identity.md
   - "class_for answers non-containers; test containers with is_container_class": gotchas/class-for-answers-non-containers-test-containers-with-is.md
   - "A container deep-copies the class values it holds": gotchas/a-container-deep-copies-the-class-values-it-holds-and-a.md
+  - "A fill snapshots its rows at the fill": gotchas/a-fill-snapshots-its-rows-at-the-fill-a-refilled.md
   - "A branch of a container of objects writes each item as its record": instructions/a-branch-of-a-container-of-objects-writes-each-item-as-the.md
+  - "A tree reader value hands back the container it was declared for": instructions/a-tree-reader-value-hands-back-the-container-it-was.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
