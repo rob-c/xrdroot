@@ -83,7 +83,7 @@ Five rules decide the rest.
 │ …          │ │ │ ▁▁▁▒▒▒▒▒▒▒▒▒▁▁▁█████▁▁▁│ Slope   -0.0018  │    ││ │ ┌────┐┌────┐┌────┐  │
 │            │ │ └────────────────────────└─────────────────┘────┘│ │ │gaus││land││cbal│  │
 │            │ └──────────────────────────────────────────────────┘ │ │ └────┘└────┘└────┘  │
-│            │ 2 regions · 18,187 entries   Keep only these · Cut these │ │ ┌────┐┌────┐┌────┐  │
+│            │ 2 regions · 18,226 entries   Keep only these · Cut these │ │ ┌────┐┌────┐┌────┐  │
 │            │   out · Keep what lies between · Fit the background · Clear │ │ │b-w ││expo││pol0│  │
 │            │ [Histogram · HIST] [Points · E1]                      │ │ └────┘└────┘└────┘  │
 │            │ ROOT macro │ Entries │ Steps │ Messages               │ │ [your own formula ] │
@@ -259,7 +259,7 @@ sorted, and one dragged over another joins it.
 - While there are regions, **the region line** under the pad says what they hold and what can
   be done with all of them at once:
 
-  `2 regions · 18,187 entries in them   Keep only these · Cut these out · Keep what lies
+  `2 regions · 18,226 entries in them   Keep only these · Cut these out · Keep what lies
   between · Fit the background in them · Zoom · Clear`
 
   - *Keep only these* keeps one cut, the regions joined with `||`:
@@ -272,8 +272,8 @@ sorted, and one dragged over another joins it.
   none. A curve fitted in regions is drawn solid inside them and **dashed across the gaps**:
   the dashes under a peak are the background the side bands predict there.
 - With two or more regions and a smooth function fitted, the result card adds, for each gap,
-  the side-band estimate: `Between 5318 and 5424: observed 36,285 · background 7,932 ± 59 ·
-  signal 28,353 ± 200` - the background the fitted function's integral over the gap, its error
+  the side-band estimate: `Between 5318 and 5424: observed 36,224 · background 7,886 ± 59 ·
+  signal 28,338 ± 200` - the background the fitted function's integral over the gap, its error
   propagated from the fit's covariance, the signal's error that and the observed count's.
   This replaces the first window's Side band tab: the study is what two regions and a function
   already are. Subtract uses the same regions for another branch.
@@ -292,8 +292,13 @@ macro's own typeface, the cut they stand for, changing as an edge moves:
 
 It can be selected and copied, and it is character for character what *Keep only these* keeps
 and what the macro writes: nothing is selected in this window that cannot be read as a line of
-ROOT. The count beside it follows the drag from values already read (see the large trees
-below), never from a new pass over the file.
+ROOT. The count beside it is **exact** - the number of entries the cut passes, the number the
+footer will say after *Keep only these*, and never a sum of the bars the picture happens to
+draw (on the test sample the bars say 18,187 where the cut passes 18,226). It follows the drag
+from values already read (see the large trees below), never from a new pass over the file: the
+plotted column is read once, kept sorted, and a region's count is two binary searches. The
+observed count of a gap in the side-band sentence is exact in the same way, which is also what
+the macro's `GetEntries` prints in ROOT.
 
 ### Regions follow from picture to picture
 
@@ -303,7 +308,7 @@ on `mass` are still there when X becomes `time`:
 - Whenever the region's expression is on an axis - across or up - it is drawn there as a band.
 - When it is on no axis, the entries inside the regions are drawn **over** the picture in
   `region`: a second, filled histogram over the outline of everything shown; amber points over
-  a scatter; amber contours over a heat map. The region line reads `2 regions on mass · 18,187
+  a scatter; amber contours over a heat map. The region line reads `2 regions on mass · 18,226
   entries · drawn in amber`, with a check box *Same area* that scales the overlay to the area
   of the whole so that two shapes can be compared.
 - This is the side-band study of any other branch without a study: mark the bands on the mass,
@@ -355,8 +360,10 @@ regions, or to the peak that was clicked), and each is a tile.
   The tooltip is ROOT's line: `h->Fit("gaus(0)+pol1(3)")`.
 - **Hovering a tile** draws its curve dashed on the pad; **clicking** keeps it: the curve
   becomes solid, its `χ² / ndf` and parameters go into the statistics box, and the result card
-  under the tiles lists them with errors under ROOT's own parameter names (Constant, Mean,
-  Sigma; MPV; Slope; p0…), then "Entries in the peak" for a peak.
+  under the tiles lists every one of them with its error under the shape's own name for it
+  (Constant, Mean, Sigma; MPV; Slope) and, for a sum, ROOT's name beside it - `Mean (p1)`,
+  `Sigma (p2)`, `Slope (p4)` - because ROOT numbers a sum's parameters p0… and that is what
+  the macro and ROOT's own printout will say. Then "Entries in the peak" for a peak.
 - **"A peak stands on"** chooses what a peak tile adds beneath the peak: no background, a line
   (the default), an exponential, a parabola. The formula box under the tiles shows the result
   as ROOT writes it (`gaus(0)+pol1(3)`) and takes **any formula of TF1's** instead
