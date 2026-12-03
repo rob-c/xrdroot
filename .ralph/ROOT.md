@@ -8927,3 +8927,81 @@ covered.
 **Next**: `W0-271`'s hashed containers (`execUnorderedSet.C:45`) and arm (b)'s
 declared-class containers (`01/test1.cxx:125`); `W0-310` (the branch records' vector
 spelling, ten `startswith("vector<")` gates measured); then W0-309, W0-296..303, W0-261.
+## Round 204 (2026-12-03) — the hashed containers: `execUnorderedSet.C` passes whole, four root causes under one wall
+
+**Target**: `W0-271`'s (a-hashed) arm — `execUnorderedSet.C:45: TypeError: unhashable type:
+'vector<TH1F>'`, the wall round 203 measured.
+
+**What landed**:
+- **Every container hashes what its `==` compares** (`containers.py`): `_Vector`,
+  `_ObjectVector`, `_Pair`, `_Map`, `_Set`, `_MultiMap` each gained a `__hash__` over the same
+  projection their `__eq__` reads — the law a Python set needs to hold them, and the generic
+  answer to the `std::hash` specialisation a test supplies in C++ (which `cppstd`, the bottom
+  component, cannot reach). An `RVec` stays unhashable: its `==` answers NumPy's elementwise
+  array.
+- **An unordered spelling iterates without asking `<`** — `std::set<T>` promises element
+  order and C++ refuses one whose `T` has no `operator<`; `unordered_set<T>` promises nothing.
+  `_renamed`'s made classes override `_ordered`/`_flat` with the hash table's own order, but
+  only when the elements cannot order themselves (`_ordered_by_less`: a `<` any class in the
+  kind's MRO before `object` wrote) — numbers, strings and `TObject`-derived classes keep the
+  sorted iteration every existing pin records. `_Set.__repr__` routes through `_ordered` too
+  (a repr that sorts is the same crash).
+- **A branch of a set of a class's objects was its printed form** — `Collection`'s `text`
+  flag was answered "is the element kind not a dtype", so `unordered_set<TH1F>` claimed text
+  and wrote one `Char_t` leaf of `str(the_set)`, which the reader read back as that string.
+  `text` now means "the elements are strings"; the address carries the same members a vector
+  of the element does (`_pair_members`/`_complex_members`/`_object_members`/`_nested_members`),
+  `type_name` is the set's own honest class (`unordered_set<TH1F>` in the branch record and
+  the leaf), the set classes carry `value_type`/`element` as a vector's do, and `cxx.py`'s
+  `SEQUENCES` gained `unordered_multiset` — the reader's decode table had the same hole
+  round 203 found in the translator's `STD_TYPES`/`KNOWN_TEMPLATES`.
+- **The dispatcher orders templates that share a shape** (`cppstd/objects.py`):
+  `IsSame(unordered_set<T>, …)` and `IsSame(unordered_set<vector<T>>, …)` both fit a set of
+  vectors, and the first-fit shape tier picked the generic. `_ranked` now applies C++'s own
+  two steps: `_same_shape` refuses a pattern whose written-out template argument cannot be
+  deduced (`_drew` — `unordered_set<vector<T>>` will not take a set of histograms), and among
+  the survivors `_pins` (the count of templates the declared pattern writes out) prefers the
+  more specialized. A call inside a template's own body reaches this tier because its `T` is
+  opaque until the instance runs — which is exactly the `checkObjects` shape.
+
+**Harness**: `io/cpp11Containers` goes **5 PASS / 1 FAIL / 1 UNSUPPORTED → 6 PASS / 0 FAIL /
+1 UNSUPPORTED** of 7 — `execUnorderedSet.C` PASSES (exit 0, stdout byte-equal to the `.ref`,
+all five blocks — list, vector, deque, unordered_set, unordered_multiset — RowWise and
+ColumnWise, 0 differ lines). `execForwardList.C` re-run alone still exits 0. `execUnorderedMap.C`
+TIMEOUTs identically at the round's own base under this machine's load (87 users, load 35–138
+through the day; it passed at 128 s in round 203's quieter run, and `--jobs 1` alone-runs of
+both sides TIMEOUT) — load, not code. `Names` keeps its UNSUPPORTED.
+
+**Blast radius**: `roottest/root/io/*` measured whole at the tip (770 tests, `--jobs 2`, 36 m)
+is **523 PASS / 130 FAIL / 36 DIFF / 81 UNSUPPORTED / 0 TIMEOUT**, and at the round's true
+base `05084619` (same window, 36 m) **522 / 131 / 36 / 81 / 0** — the set-diff moves **exactly
+one row, `unorderedSet` FAIL → PASS, and no PASS is lost**. The ratchet's baseline is stale for
+the thirteen `io/tree` TRef rows (the other session's `fIsUnsigned` world, as round 203
+measured) and for `emulated/readAbstract` — all identical at both sides here.
+
+The tree kind measured whole both sides too (`roottest/root/tree/*`, 296 rows, `--jobs 2`, 10 m each): **identical - 136 PASS / 102 FAIL / 25 DIFF / 32 UNSUPPORTED / 1 SKIP - 0 rows moved** - the dispatcher's new ordering touched no
+translated call the kind makes.
+**Gates**: ruff; mypy (1174 files); maintainability (40667 functions); components (1174
+modules, 14055 imports, 0 undeclared); `mkdocs --strict`. The two-command coverage gate: run again at the rebased tip, part 1 **16636 passed, 4 failed** - every failure the glviewer
+family the loaded machine makes (the machine's 89 users had it at 35-138 through the day),
+disproven the round's way: the same file passes **44/44 alone** with `--cov-append`, and the
+same tests fail identically at the round's own base under the same load; part 2 44 passed, and
+**`TOTAL 144581 0 35878 0 100%`** - every statement and every branch covered, 1176 files
+skipped as complete.
+
+**Tests**: +7 unit tests — the unordered set of objects and of containers and the unordered
+multiset of containers round-tripped through their readers with the honest classname pinned
+(33 in the map-branches file); the hash law over six container kinds and the no-`<` iteration
+(47 in the containers file); the more-specialized template, both directly over `Overloaded`
+and executed through the real std inside a template's body (the cint/objects files).
+
+**Docs**: `docs/gotchas/a-branch-of-a-set-of-a-classs-objects-is-the-records.md` (the printed
+form), `docs/instructions/an-unordered-container-iterates-without-asking-its.md` (the no-`<`
+iteration), both in the nav, plus the round's `docs_record` page.
+
+**W0-271 re-priced**: the hashed containers are written and round-tripped — object-valued and
+container-valued, `unordered_set` and `unordered_multiset`, both split levels. What is left is
+arm (b)'s declared-class containers (`01/test1.cxx:125`'s `vector<ClassA>` with its base and
+nested members, then `vector<ClassA*>`, ClassB/C/D — the ten `01`/`cms-00` rows), the
+`unordered_map` of class-valued *keys* (`_Map.items()` still sorts by key — the map twin of
+the set fix, no test needs it yet), and the `vector<vector<int>>` Nested-path asymmetry.
