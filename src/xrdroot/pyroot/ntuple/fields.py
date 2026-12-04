@@ -61,6 +61,9 @@ class FieldType:
         #: For a vector, the type of its items as a field of their own - made when the
         #: field is walked, and kept, so that the items can be stored in fewer bits.
         self.leaf: FieldType | None = None
+        #: For a record of a class the dictionary knows, its version and checksum, which
+        #: ROOT writes on the class's field; ``None`` for a ``std::pair`` and the rest.
+        self.stamp: tuple[int, int] | None = None
 
     @property
     def collection(self) -> bool:
@@ -95,7 +98,8 @@ class FieldType:
             return self.precision
         if self.record:
             assert self.members is not None
-            return RecordSpec(self.cxx, [(name, member.spec) for name, member in self.members])
+            members = [(name, member.spec) for name, member in self.members]
+            return RecordSpec(self.cxx, members, self.stamp)
         if self.item is not None:
             return CollectionSpec(self.cxx, self.item.spec)
         if self.bits:
@@ -425,7 +429,24 @@ def _record(cxx: str, seen: frozenset[str]) -> FieldType:
             f"itself by value, which an RNTuple record cannot be laid out from, because "
             f"each member would have to be written as the record that holds it."
         )
-    return FieldType(cxx, None, False, _members(cxx, seen))
+    made = FieldType(cxx, None, False, _members(cxx, seen))
+    made.stamp = _stamp(cxx)
+    return made
+
+
+def _stamp(cxx: str) -> tuple[int, int] | None:
+    """The class's version and checksum, as ROOT's ``RClassField`` writes them, or ``None``
+    where no layout of it is known. A class declared without ``ClassDef`` - version -1
+    here - is version 1 to ROOT's interpreter, which is what its field says."""
+    from ..core.reflection import TClass
+
+    try:
+        found = TClass.GetClass(cxx)
+        stamp = (0, 0) if found is None else (found.GetClassVersion(), found.GetCheckSum())
+    except Exception:  # a dictionary xrdroot cannot read: neither is known
+        return None
+    version, checksum = stamp
+    return (1 if version < 0 else version, checksum) if checksum else None
 
 
 def _members(cxx: str, seen: frozenset[str]) -> list[tuple[str, FieldType]]:

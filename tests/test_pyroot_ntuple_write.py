@@ -617,3 +617,41 @@ def test_a_fill_counts_the_bytes_each_kind_of_value_adds_to_its_columns() -> Non
     assert writing._bytes([("ab", 1)], field_type("std::map<std::string,int>")) == 8 + 10 + 4
     assert writing._bytes({"fX": 1.0}, field_type("std::bitset<3>")) == 3
     assert field_type("std::bitset<3>").width == 3
+
+
+def test_a_class_field_carries_the_classs_version_and_checksum_as_roots_does() -> None:
+    """ROOT 6.40.04 wrote these versions and ``TClass`` checksums on the fields of the same
+    three classes: 1 for a class without ``ClassDef``, the ``ClassDef``'s for one with it,
+    and none on a ``std::vector``, which is no class of the dictionary's."""
+    ROOT.gInterpreter.Declare(
+        "class StampedV3 { double fX = 0; double fY = 0; double fZ = 0; };"
+        "struct StampedDef { double a = 0; ClassDef(StampedDef, 7) };"
+        "struct StampedItem { int i = 0; };"
+    )
+    model = ROOT.RNTupleModel.Create()
+    model.MakeField["StampedV3"]("v3")
+    model.MakeField["StampedDef"]("wd")
+    model.MakeField["std::vector<StampedItem>"]("vh")
+    writer = ROOT.RNTupleWriter.Recreate(ROOT.std.move(model), "nt", "stamped.root")
+    writer.Fill()
+    del writer
+    with xrdroot.open_root("stamped.root") as f:
+        fields = f["nt"]._store.schema.fields
+    stamped = {field.name: (field.type_version, field.flags, field.checksum) for field in fields}
+    assert stamped["v3"] == (1, 0x04, 0x6FAEF77F)
+    assert stamped["wd"] == (7, 0x04, 0x634989A3)
+    assert stamped["_0"] == (1, 0x04, 0x277A4B3F)
+    assert stamped["vh"] == (0, 0, 0) and stamped["fX"] == (0, 0, 0)
+
+
+def test_a_class_whose_layout_is_unknown_carries_no_checksum(monkeypatch) -> None:
+    from xrdroot.pyroot.core.reflection import TClass
+    from xrdroot.pyroot.ntuple import fields
+
+    assert fields._stamp("NoSuchClassAnywhere") is None
+
+    def unreadable(name):
+        raise RuntimeError("a dictionary xrdroot cannot read")
+
+    monkeypatch.setattr(TClass, "GetClass", staticmethod(unreadable))
+    assert fields._stamp("Anything") is None
