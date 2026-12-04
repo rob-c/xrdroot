@@ -36,6 +36,7 @@ from xrdroot.gui.bench.plotdata import (
     Shape,
 )  # fmt: skip
 from xrdroot.gui.browser import qt
+from xrdroot.gui.qtbench import plot as plot_module
 from xrdroot.gui.qtbench import plotparts, plotshapes
 from xrdroot.gui.qtbench.plot import (
     CLICK_PIXELS,
@@ -834,6 +835,26 @@ def test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_there() -> N
     made = widget()
     made.set_data(counted(40.0))
     assert grabbed(made) == made.render_image(*SIZE)
+
+
+def test_the_widget_shows_the_very_image_a_file_is_given_whatever_the_screen() -> None:
+    """The screen and the file are one painting: a widget's own surface is the platform's
+    choice, and painted on directly it was the image on macOS and was not on Linux."""
+    made = widget(counted(40.0))
+    assert grabbed(made) == made.render_image(*SIZE)
+    made.set_options(grid=True)
+    assert grabbed(made) == made.render_image(*SIZE)  # and it stays so as the picture changes
+
+
+def test_a_dense_screen_is_painted_at_its_own_density() -> None:
+    look = plotparts.Look(width=SIZE[0], height=SIZE[1])
+    plain = plot_module._painted(histogram(), look)
+    dense = plot_module._painted(histogram(), look, 2.0)
+    assert (plain.width(), plain.height()) == SIZE and plain.devicePixelRatio() == 1.0
+    assert (dense.width(), dense.height()) == (2 * SIZE[0], 2 * SIZE[1])
+    assert dense.devicePixelRatio() == 2.0  # twice the pixels, the same size on the screen
+    odd = plot_module._painted(histogram(), plotparts.Look(width=101.0, height=51.0), 1.5)
+    assert (odd.width(), odd.height()) == (152, 77)  # a part of a pixel is a whole one
 
 
 # -- thumbnails and files ------------------------------------------------------------------

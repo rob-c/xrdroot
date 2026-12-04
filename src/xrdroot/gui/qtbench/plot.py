@@ -20,6 +20,7 @@ one nobody dares change.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any, Literal, NamedTuple
@@ -276,23 +277,34 @@ def thumbnail(plot: PlotData, width: int, height: int) -> Any:
 
 
 def _image_of(plot: PlotData, look: Look) -> Any:
-    """``plot`` painted into an image on the kind of surface a widget paints itself on.
+    """``plot`` painted into a plain ``ARGB32`` image: the picture a file or a test is handed.
 
-    The painting is done on premultiplied pixels, which is what a widget's own surface holds, and
-    handed back as plain ``ARGB32``. Qt blends text and antialiased edges by a different route
-    for each of the two formats, and the routes do not round alike on every machine: painted
-    straight into ``ARGB32``, the image was pixel for pixel the picture on the screen on macOS and
-    was not on Linux. The paper is opaque, so turning the pixels back changes none of them.
+    The paper is opaque, so turning the premultiplied pixels :func:`_painted` makes back into
+    plain ones changes none of them.
+    """
+    return _painted(plot, look).convertToFormat(tools().gui.QImage.Format.Format_ARGB32)
+
+
+def _painted(plot: PlotData, look: Look, ratio: float = 1.0) -> Any:
+    """``plot`` painted into an image of premultiplied pixels, ``ratio`` device pixels to one.
+
+    This is the one place a plot is painted, for the screen and for a file alike. A widget that
+    painted itself directly was pixel for pixel the image on macOS and was not on Linux: Qt
+    blends text and antialiased edges by a route that depends on the surface it is handed, and
+    a widget's surface is the platform's choice. An image of one format is the same surface
+    everywhere, so the widget paints this image and then copies it - and what is on the screen
+    is what :meth:`PlotWidget.render_image` saves, by construction and not by coincidence.
     """
     qt = tools()
-    image = qt.gui.QImage(int(look.width), int(look.height),
+    image = qt.gui.QImage(math.ceil(look.width * ratio), math.ceil(look.height * ratio),
                           qt.gui.QImage.Format.Format_ARGB32_Premultiplied)  # fmt: skip
+    image.setDevicePixelRatio(ratio)
     image.fill(0)  # an image's pixels are whatever the memory held until they are painted
     painter = qt.gui.QPainter(image)
     painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, True)
     paint_plot(painter, plot, look)
     painter.end()
-    return image.convertToFormat(qt.gui.QImage.Format.Format_ARGB32)
+    return image
 
 
 # -- the widget ----------------------------------------------------------------------------
@@ -586,9 +598,9 @@ def _plot_class() -> Any:
 
         def paintEvent(self, _event: Any) -> None:
             """Draw the plot: the widget's own pixels, the way :meth:`render_image` draws them."""
+            look = self._look(self.width(), self.height())
             painter = gui.QPainter(self)
-            painter.setRenderHint(gui.QPainter.RenderHint.Antialiasing, True)
-            paint_plot(painter, self._shown(), self._look(self.width(), self.height()))
+            painter.drawImage(0, 0, _painted(self._shown(), look, self.devicePixelRatioF()))
             painter.end()
 
         def render_image(self, width: int, height: int) -> Any:
