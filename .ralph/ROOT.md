@@ -9304,3 +9304,16 @@ identically red at the trunk's own tip `015f3a14`; macOS 3.12 red on the one glv
 `test_a_picture_shows_what_the_pad_drew_at_the_viewers_size` render flake — **disproven by an
 alone-run at this tip** (the single test passes, and all 44 glviewer tests pass), the same
 flake family round 203 recorded; no failure is this round's files.
+
+**Round 208's CI, final** (`56a465de`, run `47382386220`): **macOS 3.12 green**, lint,
+distribution and docs green; the four ubuntu jobs red only on the other session's two
+`test_gui_qtbench_plot.py` QImage tests, identical at the trunk's own tip. The first push's
+macOS red taught a wider law: `reload_emulated`'s already-described arm
+(`reflection.py:294->293`) ran on CI only when another test happened to describe a class its
+files also held before a load — this round's +6 tests moved the xdist shards and macOS's
+coverage fell to 99.99x%, under the `fail_under=100` gate while the rounded report still read
+`100.00%` (run `47374298752`: 18576 passed, 0 failed, one partial branch). The arm now has
+its own order-free test — a class the session declared, with a file layout of it, stays
+un-reloaded through a load — and CI went green. The round's other CI red, the one glviewer
+render flake at the first push, was disproven by an alone-run (44/44 glviewer tests pass at
+the tip) and did not recur.
