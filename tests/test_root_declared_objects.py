@@ -1035,6 +1035,88 @@ def test_a_branch_of_a_class_this_writer_does_not_split_is_written_whole(capfd):
     assert {"Event", "Track", "Flat"} <= set(infos)
 
 
+DECLARED_CONTAINERS = r"""
+#include <vector>
+#include "TFile.h"
+#include "TTree.h"
+class Filled { public: int a = 12; double b = 32.23; Filled() {} };
+class Held { public: int x = 3; virtual ~Held() {} };
+class Item : public Held {
+public:
+   double c = 65.22;
+   Filled d;
+   int e = 8;
+   Item() {}
+};
+class Extra : public Item { public: int f = 34; Extra() {} };
+void containers(const char *name) {
+   {
+      TFile f(name, "RECREATE");
+      TTree t("T", "containers of a macro's classes");
+      std::vector<Item> *v = new std::vector<Item>;
+      std::vector<Item*> *p = new std::vector<Item*>;
+      t.Branch("v", &v);
+      t.Branch("vns", &v, 32000, 0);
+      t.Branch("p", &p);
+      Item one; one.c = 1.5; one.e = 7;
+      v->push_back(one);
+      v->push_back(Item());
+      p->push_back(new Extra());
+      p->push_back(new Item());
+      p->push_back(nullptr);
+      t.Fill();
+      t.Write();
+   }
+   TFile f(name);
+   TTree *t = (TTree *)f.Get("T");
+   std::vector<Item> *rv = nullptr;
+   std::vector<Item> *rvns = nullptr;
+   std::vector<Item*> *rp = nullptr;
+   t->SetBranchAddress("v", &rv);
+   t->SetBranchAddress("vns", &rvns);
+   t->SetBranchAddress("p", &rp);
+   t->GetEntry(0);
+   printf("v %d %g %d %d\n", (int)rv->size(), rv->at(0).c, rv->at(0).e, rv->at(0).d.a);
+   printf("vns %g %d %d\n", rvns->at(1).c, rvns->at(1).e, rvns->at(1).d.a);
+   printf("p %d %g %d\n", (int)rp->size(), rp->at(0)->c, rp->at(1)->e);
+}
+"""
+
+
+def test_a_branch_of_a_container_of_a_declared_class_round_trips_both_split_levels(capfd):
+    """A ``std::vector`` of a macro's own class is branched whole - the class's version and
+    checksum, then every member of every object in turn - and read back into the container
+    the pointer was declared for, each item the object its members say, both split levels
+    the one shape; the file describes the class the items are of, as ROOT's does."""
+    run_source(DECLARED_CONTAINERS, "containers.C", ("containers.root",))
+    assert capfd.readouterr().out.splitlines() == [
+        "v 2 1.5 7 12",
+        "vns 65.22 8 12",
+        "p 3 65.22 8",
+    ]
+    with open_root("containers.root") as f:
+        infos = f._source.streamers()
+    assert {"Item", "Held", "Filled"} <= set(infos)
+
+
+def test_a_pointer_in_a_container_of_a_declared_class_round_trips_as_its_own_class():
+    """A container of pointers holds objects of the class it declares and of classes
+    derived from it - the file describes every one of them - and each item read back is
+    made the class the stream named it, a null pointer the nothing it was written as."""
+    run_source(DECLARED_CONTAINERS, "containers.C", ("containers.root",))
+    vector = ROOT.std.vector["Item*"]
+    with ROOT.TFile.Open("containers.root") as opened:
+        tree = opened.Get("T")
+        held = vector()
+        tree.SetBranchAddress("p", held)
+        tree.GetEntry(0)
+        back = [type(one).__name__ for one in held.data()]
+    assert back == ["Extra", "Item", "NoneType"]
+    with open_root("containers.root") as f:
+        infos = f._source.streamers()
+    assert {"Item", "Held", "Filled", "Extra"} <= set(infos)
+
+
 VECTOR_POINTER = r"""
 #include <vector>
 #include "TObject.h"

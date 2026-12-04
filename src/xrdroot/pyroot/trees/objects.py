@@ -32,10 +32,12 @@ from ...errors import UnsupportedFeatureError
 from ...tree import Jagged
 from ...wbranch import (
     COLLECTION,
+    MEMBER,
     NOT_A_MEMBER,
     WHOLE,
     Branch,
     Collection,
+    Described,
     ElementLeaf,
     Spec,
     Split,
@@ -391,9 +393,23 @@ def _describe_pointed_at(catalogue: Any) -> None:
             bases = {base.split("::")[-1] for base in declaration_of(cls, name).bases}
             if bases & described:
                 described.add(name)
-                catalogue.declarations[name] = declaration_of(cls, name)
+                _merged_pointed_at(catalogue, described, cls)
                 catalogue.info(name)
                 growing = True
+
+
+def _merged_pointed_at(catalogue: Any, described: set[str], cls: Any) -> None:
+    """The derived class's own dependencies, as its own catalogue gathered them.
+
+    The class reached from below - a ``ClassC`` whose base is described - reaches members
+    the walk to it never saw, and a description of it without those would refuse at the
+    very member it is describing.
+    """
+    from ..core.declared import catalogue_of
+
+    for other, declaration in catalogue_of(cls).declarations.items():
+        described.add(other)
+        catalogue.declarations.setdefault(other, declaration)
 
 
 def _splittable(obj: Any, split: int) -> bool:
@@ -686,7 +702,8 @@ def _element(classname: str) -> str | Layout:
 
 def _held_kind(obj: Any) -> Kind | None:
     """The kind of a container object, which says its class by what it holds rather than by
-    what it is: a histogram of the file, four-vectors, or a collection of collections."""
+    what it is: a histogram of the file, four-vectors, a collection of collections, or a
+    collection of the objects of a class a program declared."""
     if _histogram(obj):
         return Histogram()
     if _named(obj):
@@ -696,6 +713,9 @@ def _held_kind(obj: Any) -> Kind | None:
     nested = _nested(obj)
     if nested is not None:
         return Nested(nested)
+    records = _declared_collection(obj)
+    if records is not None:
+        return records
     layout = _root_layout(obj)
     return None if layout is None else Root(layout)
 
@@ -817,6 +837,116 @@ class WholeCollection(Spec):
         info = _collection_info(self.classname, "", COLLECTION)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
+
+
+class DeclaredRecords(_Whole):
+    """A container of the objects of a class a program declared, each entry written whole
+    as ROOT writes a collection of them.
+
+    ROOT writes a collection of objects member by member - the class's version and checksum
+    once, then every object's first member, second member and so on - or, for a collection
+    of pointers, each object naming the class it is, a null pointer a zero: both are the
+    shapes a reader of a container of a described class takes, and the same whole shape
+    whatever the branch's split level, which is the freedom this writer's unsplit containers
+    keep. The file describes the class by its declaration, and every class that derives
+    from one described - a pointer in the collection may hold an object of a derived class.
+    """
+
+    def __init__(self, spelled: str, cls: type) -> None:
+        from ..core.declared import catalogue_of
+
+        self.spelled = spelled
+        #: The class of the objects the container holds, and the one catalogue every item is
+        #: written by, whatever each item's own class is.
+        self.cls = cls
+        self.catalogue = catalogue_of(cls)
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        described, used = self._described(obj)
+        return DescribedCollection(self.spelled, described, used, split=0, basket_size=bufsize)
+
+    def _described(self, obj: Any) -> tuple[tuple[Described, ...], tuple[str, ...]]:
+        """Every class the file has to describe for the branch to be read, and the classes
+        of ROOT's own among them. One entry written aside first reaches what only the values
+        reach - a member of one of ROOT's classes - the way a whole-object branch's does."""
+        with contextlib.suppress(Exception):
+            self.entry(obj)
+        for name in list(self.catalogue.declarations):
+            self.catalogue.info(name)
+        _describe_pointed_at(self.catalogue)
+        described = tuple(
+            Described(name, info[1], info[0], info[2])
+            for name, info in self.catalogue.entries().items()
+        )
+        return described, tuple(self.catalogue.used)
+
+    def entry(self, obj: Any) -> bytes:
+        from ...wdobjects import write_value
+
+        buf = WBuffer()
+        write_value(buf, self.spelled, self._rows(obj), self.catalogue)
+        return bytes(buf.data)
+
+    def _rows(self, obj: Any) -> list[Any]:
+        """The container's items as plain data: each the instance its own class declares -
+        a derived item under its own name - and a null pointer the nothing it is."""
+        from ..core.declared import declaration_of, instance_of
+
+        rows: list[Any] = []
+        for item in obj:
+            if item is None:
+                rows.append(None)
+                continue
+            rows.append(instance_of(item, declaration_of(type(item)).name, self.catalogue))
+        return rows
+
+
+@dataclass(frozen=True)
+class DescribedCollection(Spec):
+    """A container of the objects of a class a program declared, written whole: one entry
+    the collection as its own streamer writes it, with the classes the file has to describe
+    for a reader to lay the objects out again.
+
+    The spec sits beside the kind that makes it rather than with the other specs of
+    :mod:`~xrdroot.wbranch`, as :class:`WholeCollection` does: only a branch given a
+    container of a macro's classes builds one, which is this module's
+    :class:`DeclaredRecords`.
+    """
+
+    classname: str
+    described: tuple[Described, ...] = ()
+    used: tuple[str, ...] = ()
+
+    def build(self, name: str, basket_size: int) -> Branch:
+        column = StreamedColumn(name, self._size(basket_size))
+        info = _collection_info(self.classname, "", MEMBER)
+        leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
+        return Branch(name, name, self.split, column, [leaf], info)
+
+    def classes(self) -> tuple[str, ...]:
+        return (*super().classes(), *self.used)
+
+    def declared(self) -> tuple[Any, ...]:
+        return self.described
+
+
+def _declared_collection(obj: Any) -> Kind | None:
+    """The kind of a container of the objects of a class a program declared, or ``None``.
+
+    The content's name, its stars off, has to name one of the classes C++ run so far
+    declared: a container of one of ROOT's own classes is the rows the address lays out or
+    another kind's, and a map's items are the pairs the address lays out, not objects of
+    one class.
+    """
+    inside = str(getattr(obj, "value_type", "")).strip()
+    if not inside or inside.startswith("pair<"):
+        return None
+    from ..core.declared import declared_class, find_class
+
+    cls = find_class(inside.rstrip("* ").strip())
+    if cls is None or not declared_class(cls):
+        return None
+    return DeclaredRecords(str(obj.__cpp_name__), cls)
 
 
 def _no_layout(obj: Any, name: str) -> None:

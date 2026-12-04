@@ -232,6 +232,34 @@ def _held_code(kind: Any, what: str) -> str:
     )
 
 
+def _dressed_read(classname: str, items: Any) -> Any:
+    """A container's items as a branch reads them back, each row of a declared class made
+    the object its members are.
+
+    A branch of a container is read into the container's own address, and what the reader
+    hands it its items by is the members each object of a declared class streamed - a
+    dictionary - where a ``TTreeReaderValue`` of the same branch dresses them first. The
+    object is made from its members here, the way a key of its own is; a row the stream
+    named its own class for - a pointer's item, which may be of a class derived from the
+    one the container declares - is made that class, and anything that is not a row - a
+    number, a histogram the engine already made - is left as it arrives.
+    """
+    from ..core.declared import find_class, made_from
+
+    spelled = classname.rstrip("* ").strip()
+    if find_class(spelled) is None:
+        return items
+    made = []
+    for one in items:
+        if not isinstance(one, Mapping):
+            made.append(one)
+            continue
+        named = str(getattr(one, "classname", "")) or spelled
+        dressed = made_from(named, one)
+        made.append(one if dressed is None else dressed)
+    return made
+
+
 class Vector(Address):
     """A ``std.vector``: read whole, and made to hold the entry's values."""
 
@@ -262,7 +290,7 @@ class Vector(Address):
         return list(map(str, data)) if self.text else np.array(data)
 
     def put(self, value: Any) -> None:
-        self.vector.assign(value)
+        self.vector.assign(_dressed_read(self.vector.value_type, value))
 
 
 class Collection(Address):
@@ -301,7 +329,7 @@ class Collection(Address):
 
     def put(self, value: Any) -> None:
         self.given.clear()
-        for one in value:
+        for one in _dressed_read(self.given.value_type, value):
             self.given.insert(one)
 
 
