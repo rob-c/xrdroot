@@ -13,7 +13,7 @@ from .ctype import INTEGRAL as INTEGRAL
 from .ctype import builtin_name as builtin_name
 from .ctype import canonical as canonical
 
-__all__ = ["DUNDERS", "python_operator", "conversion"]
+__all__ = ["DUNDERS", "python_operator", "conversion", "_dunder_of"]
 
 #: Each operator as the method Python calls for it: with an argument, and without one.
 DUNDERS = {
@@ -71,3 +71,13 @@ def conversion(name: str) -> str | None:
     if target in INTEGRAL and target != "bool":
         return "__int__"
     return "__float__" if target in FLOATING else None
+
+
+def _dunder_of(name: str) -> str | None:
+    """The dunder one C++ conversion operator's name is, the plain spellings - ``operator int``,
+    ``operator bool`` - as :data:`DUNDERS` keeps them, the wider ones (``operator unsigned
+    int``, a typedef's) as :func:`conversion` reads them."""
+    if name in DUNDERS:
+        one, other = DUNDERS[name]
+        return one or other
+    return conversion(name)

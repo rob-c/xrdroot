@@ -71,6 +71,7 @@ from .nodes import (
 from .nodes import (
     Unary as Unary,
 )
+from .operators import _dunder_of as _dunder_of
 from .operators import conversion as conversion
 from .program import by_reference as by_reference
 from .symbols import Symbol as Symbol
@@ -1047,10 +1048,45 @@ class CallEmitter(ExprEmitter):
             return text
         if isinstance(node, Literal) and node.kind in ("int", "char", "bool"):
             return str(_wrapped(int(node.value), ctype))
+        if source is not None and not source.pointer and source.name in self.program.classes:
+            # A class of the program's converts to a number only by an ``operator`` of its own
+            # (or one it inherits): C++ refuses the cast outright where there is none, so the
+            # translation says so rather than leaving Python's ``int()`` to fail at run. The
+            # conversion makes the whole number first - by whatever operator the class has -
+            # and the target's width narrows it after, as C++ narrows a converted value.
+            dunders = self._number_conversions(source)
+            if "__int__" in dunders:
+                whole = f"int({text})"
+            elif "__float__" in dunders:
+                whole = f"int(float({text}))"
+            elif "__bool__" in dunders:
+                whole = f"int(bool({text}))"
+            else:
+                raise self.refuse(
+                    f"a conversion of {source.name} to {ctype.name}, which the class does not "
+                    f"declare - no operator of its own or of a base converts to a number, and "
+                    f"C++ refuses the same cast; cast a member, or give the class an "
+                    f"operator {ctype.name}",
+                    node,
+                )
+            wrap = WRAPS.get(ctype.name)
+            return f"{wrap}({whole})" if wrap is not None else whole
         wrap = WRAPS.get(ctype.name)
         if wrap is not None:
             return f"{wrap}({text})"
         return text if _plain_integer(source) else f"int({text})"
+
+    def _number_conversions(self, source: CType) -> frozenset[str]:
+        """The number conversions a class of the program's declares, its bases' inherited
+        with its own: the dunders the translation gives them - ``__int__``, ``__float__``,
+        ``__bool__``."""
+        info = self.program.classes.get(source.name)
+        if info is None:
+            return frozenset()
+        found = {dunder for name in info.methods if (dunder := _dunder_of(name)) is not None}
+        for base in info.decl.bases:
+            found |= self._number_conversions(base.ctype)
+        return frozenset(found)
 
 
 def _plain_integer(source: CType | None) -> bool:
