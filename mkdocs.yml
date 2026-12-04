@@ -192,6 +192,8 @@ nav:
   - "A tree reader value hands back the container it was declared for": instructions/a-tree-reader-value-hands-back-the-container-it-was.md
   - "A branch of a set of a class's objects is the records its elements stream": gotchas/a-branch-of-a-set-of-a-classs-objects-is-the-records.md
   - "An unordered container iterates without asking its elements to order themselves": instructions/an-unordered-container-iterates-without-asking-its.md
+  - "A branch of a container of a macro's classes is written whole as ROOT writes a collection": instructions/a-branch-of-a-container-of-a-macros-classes-is.md
+  - "A pair's TClass answers the members its emulated description gives it": gotchas/a-pairs-tclass-answers-the-members-its-emulated.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
