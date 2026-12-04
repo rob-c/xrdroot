@@ -209,9 +209,13 @@ class _Copier:
 
 
 def _destination(
-    destination: Any, source_codes: int, compression: Any
+    destination: Any, source_codes: int, compression: Any, label: str | None
 ) -> tuple[WritableDirectory, WritableFile | None]:
-    """Where the copies go, and the file to close afterwards if it was opened here."""
+    """Where the copies go, and the file to close afterwards if it was opened here.
+
+    ``label`` is what a file made here calls itself inside; a destination that is already
+    there keeps the name it was written with, so it is only passed to ``create``.
+    """
     if isinstance(destination, WritableDirectory):
         return destination, None
     algorithm, level = resolve_compression(compression, source_codes)
@@ -219,7 +223,7 @@ def _destination(
     if exists:
         opened = update(destination, compression=algorithm, level=level)
     else:
-        opened = create(destination, compression=algorithm, level=level)
+        opened = create(destination, compression=algorithm, level=level, label=label)
     return opened, opened
 
 
@@ -233,6 +237,7 @@ def copy(
     columns: Sequence[str] | Mapping[str, str] | None = None,
     compression: Any = None,
     fast: bool = True,
+    label: str | None = None,
 ) -> list[str]:
     """Copy objects from ``source`` into ``destination``, as ``rootcp`` does.
 
@@ -260,11 +265,15 @@ def copy(
     says which. ``fast=False`` reads every tree's entries and writes them
     afresh even where its baskets could have gone across as they were.
 
+    ``label`` is the name a destination that has to be made calls itself inside, as
+    :func:`~xrdroot.writer.create` takes it: a file written to a staging name and renamed
+    over the name the reader chose still says it is the file the reader asked for.
+
     The paths written come back, in the order they were.
     """
     top, owned = _opened(source)
     try:
-        out, opened = _destination(destination, top.compression, compression)
+        out, opened = _destination(destination, top.compression, compression, label)
         if opened is None:
             return _copied(top, out, keys, tree_filter, cut, columns, fast)
         with opened:

@@ -12,10 +12,14 @@ The design is ``docs/architecture/the-tree-viewer-is-the-analysis-workbench.md``
 from __future__ import annotations
 
 import json
+import os
+import pathlib
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar, cast, get_args, get_origin, get_type_hints
 
 from .errors import UnsupportedFeatureError
+from .transport import parse
 
 __all__ = [
     "MarkedRegion",
@@ -31,6 +35,9 @@ __all__ = [
     "SubtractStep",
     "SurfaceStep",
     "join",
+    "local_file",
+    "refuse_to_write_over",
+    "same_file",
 ]
 
 #: A region of one axis, ``(low, high)``.
@@ -297,6 +304,72 @@ def join(parts: list[str]) -> str:
     if len(kept) == 1:
         return kept[0]
     return " && ".join(f"({one})" for one in kept)
+
+
+def _spelled(value: Any) -> str:
+    """``value`` as the local path it names, or the string it is when it names no local file.
+
+    A view opened on ``file:///data/x.root`` holds that URL as its source, and the same file
+    typed into a save box is ``/data/x.root``; a write to either is a write to the other. The
+    transport is asked only about a string that has a scheme in it, because parsing every
+    destination would import it on gestures - the macro tab is rebuilt on each - that never
+    write anything. A URL the transport does not call local is left as it is: a file on
+    another host is not this file, however alike the two paths look.
+    """
+    text = str(value)
+    if "://" not in text:
+        return text
+    url = parse(text)
+    return str(url.path) if url.is_local else text
+
+
+def local_file(value: Any) -> pathlib.Path | None:
+    """``value`` as the file on this machine it names, or ``None`` when it is on another host.
+
+    A write is made at a name in a directory, so it needs one: a ``file://`` URL is the path
+    it wraps and has the directory its file is in, and a ``root://host//path`` is a file that
+    is not here at all. Whoever writes asks this before it makes a name beside the
+    destination, so that a URL the transport does not call local is refused rather than
+    spelled into a relative directory called ``root:``.
+    """
+    spelled = str(value)
+    if "://" not in spelled:
+        return pathlib.Path(spelled)
+    url = parse(spelled)
+    return pathlib.Path(str(url.path)) if url.is_local else None
+
+
+def same_file(one: Any, other: Any) -> bool:
+    """Whether ``one`` and ``other`` name one file, as files and not as strings.
+
+    A symbolic link to the file being read, a relative spelling of it from another directory,
+    and the ``file://`` URL that wraps it, are that same file; comparing the strings would
+    call them two, which is exactly how a save lands on the data it is showing. Where both
+    exist the system is asked - ``os.path.samefile`` - and a destination that does not exist
+    yet, the ordinary case for a save, is compared by where each path resolves to.
+    """
+    try:
+        return os.path.samefile(_spelled(one), _spelled(other))
+    except OSError:
+        return pathlib.Path(_spelled(one)).resolve() == pathlib.Path(_spelled(other)).resolve()
+
+
+def refuse_to_write_over(destination: Any, held: Iterable[Any], what: str) -> None:
+    """Refuse to write ``what`` to ``destination`` when that is a file already open.
+
+    ``held`` is every file the window has open for reading and ``what`` names the write in
+    the sentence - "the pass", "the session", "the macro" - so that a reader is told which
+    gesture was stopped. Writing one of them would truncate the very data the view is
+    showing, and it is refused here, before anything is created or opened for writing, so
+    that no face of the workbench can go round it.
+    """
+    for one in held:
+        if str(one) and same_file(destination, one):
+            raise UnsupportedFeatureError(
+                f"{what} cannot be written to {destination!s}, because that is {one!s}, "
+                "the file this view is reading; choose another name, so that the file being "
+                "read is not written over"
+            )
 
 
 def _as_declared(declared: Any, value: Any) -> Any:

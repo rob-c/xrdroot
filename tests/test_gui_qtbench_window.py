@@ -149,6 +149,23 @@ def test_open_the_demo_file_opens_it_and_draws_it(
     assert window.workbench.expression == "m"
 
 
+def test_opening_the_demo_file_again_over_the_open_one_is_a_sentence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """The demo file the window is already reading is the one gesture that would write over
+    a file the window has open: the welcome page's button says so in Messages, and the sample
+    is the file it was."""
+    window = support.opened(support.settings_at(tmp_path / "settings"))
+    monkeypatch.chdir(tmp_path)
+    assert window.open_demo() is not None
+    demo_file = tmp_path / "demo.root"
+    before = demo_file.read_bytes()
+    assert window.open_demo() is None
+    assert "choose another name" in window.workbench.messages[-1]
+    assert demo_file.read_bytes() == before
+    assert window.workbench.current == "demo.root:events"  # what was open stays open
+
+
 def test_the_welcome_page_offers_the_four_ways_in(window: Any) -> None:
     assert [window.welcome.open_button.text(), window.welcome.url_button.text(),
             window.welcome.demo_button.text()] == [
@@ -794,6 +811,32 @@ def test_a_write_that_is_refused_is_a_sentence_and_no_path(
     _saving_to(monkeypatch, tmp_path)  # a folder, not a file
     assert drawn.save_pass_dialog() is None
     assert "could not be written" in drawn.workbench.messages[-1]
+
+
+def test_a_pass_saved_onto_the_file_it_is_showing_is_refused_in_messages(
+    drawn: Any, demo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The dialog picks a path and the workbench decides: the refusal is a sentence in
+    Messages, like every other write that could not be made, and the sample is untouched."""
+    before = demo.read_bytes()
+    _saving_to(monkeypatch, demo)
+    assert drawn.save_pass_dialog() is None
+    assert "choose another name" in drawn.workbench.messages[-1]
+    assert demo.read_bytes() == before
+
+
+def test_the_session_and_the_macro_dialogs_show_their_refusal_in_messages(
+    drawn: Any, demo: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dialog answers with a path and the workbench decides: both of the other saves are
+    refused in Messages in a sentence, and the sample the window is reading is untouched."""
+    before = demo.read_bytes()
+    _saving_to(monkeypatch, demo)
+    assert drawn.save_session_dialog() is None
+    assert "choose another name" in drawn.workbench.messages[-1]
+    assert drawn.export_macro_dialog() is None
+    assert "choose another name" in drawn.workbench.messages[-1]
+    assert demo.read_bytes() == before
 
 
 def _saving_to(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:

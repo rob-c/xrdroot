@@ -28,6 +28,7 @@ from .viewsession import (
     SplineStep,
     SubtractStep,
     SurfaceStep,
+    refuse_to_write_over,
 )
 
 __all__ = ["macro_text", "write_macro"]
@@ -1053,11 +1054,15 @@ def macro_text(session: Session, stem: str, output: str = "") -> str:
             f"keyword or a standard library name that ROOT cannot define as a function; "
             f"rename the file, for example to {entry}_cuts.C"
         )
+    written_out = output or f"{stem}_out.root"
+    refuse_to_write_over(
+        written_out, [session.file] if session.file else [], "the macro's output file"
+    )
     return "\n".join(
         [
             *_splines(session),
             *_rejecting(session),
-            *_header(entry, session, output or f"{stem}_out.root"),
+            *_header(entry, session, written_out),
             *_polygons(session),
             *_cut_flow(_enabled(session)),
             *_pass(_enabled(session)),
@@ -1080,6 +1085,9 @@ def write_macro(session: Session, path: Any, output: str = "") -> str:
     the next.
     """
     where = pathlib.Path(str(path))
+    # the destination as it was spoken, not as a Path mangles it: a ``file://`` URL is the
+    # file it wraps, and ``Path`` would read the scheme as a directory name.
+    refuse_to_write_over(path, [session.file] if session.file else [], "the macro")
     text = macro_text(session, where.stem, output)
     where.write_text(text, encoding="utf-8")
     return str(path)

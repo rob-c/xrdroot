@@ -26,6 +26,7 @@ from xrdroot.viewsession import (
     SubtractStep,
     SurfaceStep,
     join,
+    same_file,
 )
 
 
@@ -254,3 +255,20 @@ def test_a_session_written_before_regions_existed_reads_back_with_none() -> None
     held = Session(file="a.root", tree="t").to_json()
     without = held.replace(',\n  "regions": {}', "")
     assert Session.from_json(without).regions == {}
+
+
+def test_a_file_url_and_the_path_it_wraps_are_one_file(tmp_path) -> None:
+    """A view opened on a ``file://`` URL holds that URL, and the path typed into a save box is
+    the same file: comparing the two strings would let a save land on the sample."""
+    path = tmp_path / "source.root"
+    path.write_bytes(b"sample")
+    assert same_file(path.as_uri(), str(path))
+    assert same_file(str(path), path.as_uri())
+
+
+def test_a_url_on_another_host_is_not_the_local_file_of_the_same_path(tmp_path) -> None:
+    """``root://host//some/path`` names a file on ``host``, so it is never this machine's
+    ``/some/path`` however alike the two spellings look."""
+    held = tmp_path / "source.root"
+    held.write_bytes(b"sample")
+    assert not same_file(f"root://otherhost{held}", str(held))

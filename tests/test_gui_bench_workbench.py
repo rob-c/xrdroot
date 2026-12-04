@@ -308,6 +308,20 @@ def test_the_demo_file_that_cannot_be_written_is_a_sentence(tmp_path: Path) -> N
     assert workbench.messages[-1]
 
 
+def test_the_demo_file_is_not_written_over_itself_when_the_window_already_has_it_open(
+    tmp_path: Path,
+) -> None:
+    """The demo is written from nought, so the gesture that writes it would empty the very
+    file the window is reading when that file is the demo one; it is refused in a sentence
+    and the sample is left exactly as it was."""
+    workbench = Workbench()
+    assert workbench.open_demo(tmp_path) is not None
+    before = (tmp_path / "demo.root").read_bytes()
+    assert workbench.open_demo(tmp_path) is None
+    assert "choose another name" in workbench.messages[-1]
+    assert (tmp_path / "demo.root").read_bytes() == before
+
+
 def test_every_plotting_gesture_says_so_when_no_file_is_open() -> None:
     workbench = Workbench()
     assert workbench.plot_data.message == NO_FILE
@@ -1020,6 +1034,50 @@ def test_a_pass_that_cannot_be_written_is_a_sentence(small: Workbench, tmp_path:
     assert small.save_pass(tmp_path) is None
     assert "could not be written: that is a folder and not a file" in small.messages[-1]
     assert small.steps() == []
+
+
+def test_a_pass_may_not_be_saved_over_the_file_it_is_showing(
+    small: Workbench, counted: Path
+) -> None:
+    """The source is not a destination: Messages says so in a sentence, nothing is recorded,
+    and the sample is exactly the file it was."""
+    before = counted.read_bytes()
+    assert small.save_pass(counted) is None
+    assert "the file this view is reading" in small.messages[-1]
+    assert counted.read_bytes() == before
+    assert small.steps() == []
+
+
+def test_a_session_and_a_macro_may_not_be_saved_over_the_file_they_replay(
+    small: Workbench, counted: Path, tmp_path: Path
+) -> None:
+    """Every spelling of the sample - its path, a link to it, the ``file://`` URL that wraps
+    it - is refused for the session and the macro, and the sample is left as it was."""
+    before = counted.read_bytes()
+    link = tmp_path / "link.root"
+    link.symlink_to(counted)
+    for spelling in (counted, link, counted.as_uri()):
+        assert small.save_session(spelling) is None
+        assert "choose another name" in small.messages[-1]
+        assert small.export_macro(spelling) is None
+        assert "choose another name" in small.messages[-1]
+    assert counted.read_bytes() == before
+
+
+def test_a_pass_may_not_be_saved_over_another_file_the_window_has_open(
+    small: Workbench, tmp_path: Path
+) -> None:
+    """Two samples are open at once and either may be the destination of the other's save,
+    so the window hands the viewer every file it has open and not only the one shown."""
+    other = _nested(tmp_path)
+    small.open(other)
+    small.activate(f"{other.name}:a/b/deep")
+    small.activate("counted.root:t")  # back to the first sample, both of them still open
+    before = other.read_bytes()
+    for write in (small.save_pass, small.save_session, small.export_macro):
+        assert write(other) is None
+        assert "choose another name" in small.messages[-1]
+        assert other.read_bytes() == before
 
 
 def test_a_session_round_trip_reopens_the_file_the_cuts_and_the_steps(

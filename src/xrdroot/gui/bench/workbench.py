@@ -32,12 +32,13 @@ from ...viewsession import (
     SplineStep,
     SurfaceStep,
     join,
+    refuse_to_write_over,
 )
 from ..studies import MAX_PANELS
 from ..workbench import numeric
 from . import _fits, _regions, _shapes, _splines, _surfaces, functions
 from ._columns import Columns, Kept
-from ._demo import write_demo
+from ._demo import DEMO_FILE, write_demo
 from ._expressions import axes_of, spelling
 from ._format import (
     ENTRIES,
@@ -844,8 +845,16 @@ class Workbench:
     def open_demo(self, folder: Any) -> Item | None:
         """Write the demo file (a peak on a falling background in ``m``, with ``pt``, ``eta``,
         ``nj``) into ``folder``, open it and make its tree current - the welcome page's
-        *Open the demo file*."""
+        *Open the demo file*.
+
+        The demo file is written from nought, so it is refused when it is one of the files this
+        window already has open: a reader who opened ``demo.root`` itself to look at it would
+        otherwise have it emptied and written over by this gesture.
+        """
         try:
+            refuse_to_write_over(
+                pathlib.Path(str(folder)) / DEMO_FILE, self.explorer.paths(), "the demo file"
+            )
             path = write_demo(folder)
         except _MISTAKES as why:
             self._say(_sentence(why, "written"))
@@ -4082,6 +4091,9 @@ class Workbench:
                 f"{what!r} is not something this window writes · save the 'pass', the 'macro' or "
                 "the 'session'"
             )
+        where = self.viewer  # every file the window has open, so a write cannot land on one
+        if where is not None:
+            where.also_open = tuple(self.explorer.paths())
         return self._starting(Making(f"Writing the {what}", bench=self,
                                      make=lambda: writes[what](path),
                                      expressions=reads_nothing, detail=str(path)))
@@ -4111,7 +4123,7 @@ class Workbench:
             self._say(NO_FILE)
             return None
         try:
-            written = viewer.export_c(pathlib.Path(str(path)))
+            written = viewer.export_c(str(path))  # as spoken: a file:// URL is the file it wraps
         except _MISTAKES as why:
             self._say(_sentence(why, "written"))
             return None

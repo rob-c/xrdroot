@@ -909,6 +909,76 @@ def test_two_spline_bands_that_touch_have_no_gap_to_estimate(data: Path) -> None
     assert "double cov0[4][4]" in text and "// Between " not in text
 
 
+
+# -- a write may not land on the file the session replays ----------------------------------
+
+
+def _naming(path: Path) -> Session:
+    """The least a session can be and still name the file its macro replays: no steps at all."""
+    return Session(file=str(path), tree="t")
+
+
+def test_a_macro_may_not_be_written_over_the_file_its_session_replays(data: Path) -> None:
+    before = data.read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        write_macro(_naming(data), data)
+    assert data.read_bytes() == before
+
+
+def test_a_macro_may_not_be_written_through_a_link_to_the_file_it_replays(
+    data: Path, tmp_path: Path
+) -> None:
+    link = tmp_path / "link.root"
+    link.symlink_to(data)
+    before = data.read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        write_macro(_naming(data), link)
+    assert data.read_bytes() == before
+
+
+def test_a_macro_may_not_be_written_through_a_relative_spelling_of_its_source(
+    data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = data.read_bytes()
+    monkeypatch.chdir(data.parent)
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        write_macro(_naming(data), Path("study.root"))
+    assert data.read_bytes() == before
+
+
+def test_a_macros_output_may_not_be_the_file_it_replays(data: Path, tmp_path: Path) -> None:
+    """A macro that writes its output over its own input would empty the sample it replays, so
+    the export refuses to name one - and writes no macro at all."""
+    before = data.read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="the macro's output file"):
+        write_macro(_naming(data), tmp_path / "cuts.C", str(data))
+    assert not (tmp_path / "cuts.C").exists()
+    assert data.read_bytes() == before
+
+
+def test_a_macros_output_naming_a_link_to_its_input_is_refused(
+    data: Path, tmp_path: Path
+) -> None:
+    """The output is compared as the file it is, so the sample cannot be emptied through a
+    link that spells its name differently."""
+    link = tmp_path / "link.root"
+    link.symlink_to(data)
+    before = data.read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="the macro's output file"):
+        write_macro(_naming(data), tmp_path / "cuts.C", str(link))
+    assert not (tmp_path / "cuts.C").exists()
+    assert data.read_bytes() == before
+
+
+def test_a_macro_may_not_be_written_through_the_file_url_of_its_source(data: Path) -> None:
+    """A view opened on a ``file://`` URL and a macro asked for as the path it wraps are the
+    same file, and the export says so before the sample is opened for writing."""
+    before = data.read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        write_macro(_naming(data), data.as_uri())
+    assert data.read_bytes() == before
+
+
 def test_a_spline_s_step_is_one_line_in_the_step_list() -> None:
     """The Steps tab says what was kept in the words the tile is chosen by."""
     step = SplineStep(

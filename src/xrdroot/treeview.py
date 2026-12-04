@@ -22,8 +22,10 @@ a session is saved as JSON, reopened, and replayed as a ROOT macro by
 from __future__ import annotations
 
 import math
+import os
 import pathlib
 import re
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -47,6 +49,8 @@ from .viewsession import (
     SidebandStep,
     SubtractStep,
     join,
+    local_file,
+    refuse_to_write_over,
 )
 
 __all__ = ["Column", "Comparison", "PeakFit", "Sideband", "Subtracted", "TTreeViewer"]
@@ -587,6 +591,42 @@ def _owner(name: str, groups: list[str]) -> str | None:
     return None
 
 
+def _staged(destination: Any, write: Callable[[str], Any]) -> None:
+    """Run ``write`` on a temporary name beside ``destination``, then move it into place.
+
+    A ROOT file is written as its entries go and its header last, so a copy that stops half
+    way leaves something that is not a file at all. Writing to a name beside the destination
+    and renaming only once the write has finished means the destination is either the whole
+    pass or exactly what was there before it - never a truncated file - and a write that fails
+    or is cancelled takes its temporary name with it, so nothing is left beside it either.
+
+    The temporary name is a hidden one in the same directory rather than a directory of its
+    own, because ``rename`` is only atomic within one file system and one directory is the
+    one place that is certain. It is hidden, and it carries a random tail, so that a name the
+    reader might have chosen never appears beside it and two writes at once never collide.
+    ``label`` is the name the file calls itself inside, which is the destination's own: a pass
+    that said it was ``.pass.root.4f2a..`` would be a file whose name is its staging name.
+
+    None of that can be done for a file on another host: there is no directory here to write
+    beside, and no rename from here. That is refused in a sentence, because a pass spelled
+    into a relative directory called ``root:`` is a worse answer than none.
+    """
+    here = local_file(destination)
+    if here is None:
+        raise UnsupportedFeatureError(
+            f"the pass cannot be written to {destination!s}, which is a file on another host: "
+            "a pass is written to a name beside its destination and moved into place when the "
+            "write has finished, and there is no name beside a file on another host to write "
+            "from here; save the pass to a local file, and copy it with rootcp"
+        )
+    temporary = here.with_name(f".{here.name}.{os.urandom(6).hex()}")
+    try:
+        write(str(temporary))
+        os.replace(temporary, here)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 class TTreeViewer:
     """The spreadsheet over ``source``: browse it, page it, plot it, cut it — with no code.
 
@@ -620,6 +660,20 @@ class TTreeViewer:
         file, tree = _where(self.tree)
         #: What this session did: the source, the cut list above, and one step per result.
         self.session = Session(file=file, tree=tree, cuts=self._cuts)
+
+    #: The other files the window has open beside this view's own source. The workbench
+    #: replaces it, never adds to it, before every write it starts - so a save cannot land on
+    #: a file another tab of the window is reading, which is this view's own case one file
+    #: along. A viewer used on its own has no others and needs none.
+    also_open: tuple[str, ...] = ()
+
+    def _opened(self) -> list[str]:
+        """Every file this view must not write over: the tree's source, and the window's rest."""
+        return ([self.session.file] if self.session.file else []) + list(self.also_open)
+
+    def _refusing(self, path: Any, what: str) -> None:
+        """Refuse ``what`` written to ``path`` when ``path`` is a file this view is reading."""
+        refuse_to_write_over(path, self._opened(), what)
 
     # -- the schema: what the tree holds ---------------------------------------------
 
@@ -1094,6 +1148,11 @@ class TTreeViewer:
         The writing is the engine's own copying, ``TTree::CopyTree`` as
         :func:`xrdroot.merging.copy` does it, so what lands in the file is what a ROOT
         macro's ``CopyTree`` would have put there, with no pyroot in the way.
+
+        It lands beside ``path`` and is moved over it once the write has finished, so a pass
+        that fails or is cancelled half way leaves what was there before instead of a file
+        that is not one. ``path`` may not be a file this view is reading: that is refused in
+        a sentence naming it, before anything is created.
         """
         selection = self._selection(cut)
         if failed and not selection.strip():
@@ -1108,9 +1167,20 @@ class TTreeViewer:
                 "to a file, open that, and save the pass from there"
             )
         written = str(path)
+        self._refusing(written, "the pass")
         kept = _names(columns)
-        copy_tree(self.session.file, written, [self.session.tree],
-                  cut=f"!({selection})" if failed else (selection or None), columns=kept)
+        cut_here = f"!({selection})" if failed else (selection or None)
+        _staged(
+            written,
+            lambda temporary: copy_tree(
+                self.session.file,
+                temporary,
+                [self.session.tree],
+                cut=cut_here,
+                columns=kept,
+                label=pathlib.Path(written).name,
+            ),
+        )
         if record:
             self.session.steps.append(
                 SaveStep(path=written, cut=selection, columns=kept, failed=failed)
@@ -1125,13 +1195,23 @@ class TTreeViewer:
         The macro is a function of the steps alone — see :func:`xrdroot.viewmacro.write_macro`
         — so what it replays is what was done, not what the cut list reads afterwards: the
         answer a session was made of is the answer the macro reproduces.
+
+        The macro and the output file it names are both refused when either is a file this
+        view is reading: the macro itself would truncate it, and a macro that opens its own
+        input with ``RECREATE`` empties it the next time it is run. ``write_macro`` makes the
+        same two comparisons against the session's own file; here they are made against every
+        file the window has open, which only the viewer knows.
         """
+        self._refusing(path, "the macro")
+        self._refusing(output or f"{pathlib.Path(str(path)).stem}_out.root",
+                       "the macro's output file")
         return write_macro(self.session, path, output)
 
     def save_session(self, path: Any) -> str:
         """Write this session — the source, the cuts kept and every step — to ``path`` as
         JSON, and return the path written."""
         written = pathlib.Path(str(path))
+        self._refusing(path, "the session")
         written.write_text(self.session.to_json(), encoding="utf-8")
         return str(written)
 

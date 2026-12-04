@@ -10,6 +10,7 @@ input the exported macro has.
 
 from __future__ import annotations
 
+import pathlib
 from typing import Any, ClassVar
 
 import numpy as np
@@ -471,6 +472,260 @@ def test_a_pass_of_what_no_cut_removes_is_refused(viewer, tmp_path):
 def test_a_pass_of_a_tree_that_names_no_file_says_why():
     with pytest.raises(UnsupportedFeatureError, match="this tree names no file"):
         TTreeViewer(_Arrays()).save_pass("nowhere.root")
+
+
+def test_a_pass_is_written_beside_its_destination_and_moved_into_place(viewer, tmp_path):
+    """The destination is the only name left in its folder: the copy wrote beside it and moved
+    over it, so nothing of the writing shows while it is going on."""
+    written = viewer.save_pass(tmp_path / "pass.root", cut="n > 90")
+    assert [one.name for one in tmp_path.iterdir()] == ["pass.root"]
+    with open_root(written) as f:
+        assert f["tree"].num_entries == 9
+
+
+def test_a_pass_is_staged_to_a_hidden_name_in_the_folder_it_is_destined_for(
+    viewer, tmp_path, monkeypatch
+):
+    """The name the copy is given is a hidden one beside the destination and not a folder of
+    its own: a rename into place is only atomic within one directory."""
+    real = treeview.copy_tree
+    seen: dict[str, pathlib.Path] = {}
+
+    def watching(*args, **kwargs):
+        seen["aimed"] = pathlib.Path(str(args[1]))
+        real(*args, **kwargs)
+        seen["beside"] = sorted(one.name for one in tmp_path.iterdir())
+
+    monkeypatch.setattr(treeview, "copy_tree", watching)
+    viewer.save_pass(tmp_path / "pass.root")
+    assert seen["aimed"].parent == tmp_path
+    assert seen["aimed"].name.startswith(".pass.root.")
+    assert seen["beside"] == [seen["aimed"].name]  # nothing at the destination's name yet
+    assert [one.name for one in tmp_path.iterdir()] == ["pass.root"]
+
+
+def test_a_moved_pass_calls_itself_the_name_it_was_asked_for(viewer, tmp_path):
+    """A file written to a staging name would otherwise say inside that it is the staging
+    name; it is the destination's own, as a copy made straight to it would say."""
+    written = viewer.save_pass(tmp_path / "pass.root", cut="n > 90")
+    inside = pathlib.Path(written).read_bytes()
+    assert b"pass.root" in inside
+    assert b".pass.root." not in inside
+
+
+def test_a_pass_saved_through_the_file_url_of_its_destination_lands_on_that_file(
+    viewer, tmp_path
+):
+    """The ``file://`` URL a save box may hold is the path it wraps, so the staging name is
+    made beside the file itself rather than beside a directory called ``file:``."""
+    goal = tmp_path / "pass.root"
+    assert viewer.save_pass(goal.as_uri(), cut="n > 90") == goal.as_uri()
+    with open_root(str(goal)) as f:
+        assert f["tree"].num_entries == 9
+    assert [one.name for one in tmp_path.iterdir()] == ["pass.root"]
+
+
+def test_a_pass_cannot_be_staged_beside_a_file_on_another_host(viewer, tmp_path, monkeypatch):
+    """A file on another host has no directory here to write beside and no rename from here,
+    so the pass is refused in a sentence instead of being spelled into ``root:``."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(UnsupportedFeatureError, match="a file on another host"):
+        viewer.save_pass("root://otherhost//data/pass.root")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_moved_pass_is_the_pass_a_direct_copy_writes(viewer, grid, tmp_path):
+    """A pass saved the staging way holds what the engine's own copy of the same cut holds,
+    entry for entry: the file's own uuid differs, and nothing else inside it does."""
+    direct = tmp_path / "direct"
+    direct.mkdir()
+    treeview.copy_tree(grid, direct / "pass.root", ["tree"], cut="n > 90")
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    viewer.save_pass(staged / "pass.root", cut="n > 90")
+    with open_root(str(direct / "pass.root")) as made, open_root(
+        str(staged / "pass.root")
+    ) as moved:
+        assert made.keys() == moved.keys() == ["tree"]
+        assert made["tree"].num_entries == moved["tree"].num_entries == 9
+        for name in moved["tree"].readable():
+            assert list(made["tree"].arrays([name], 0, None)[name]) == list(
+                moved["tree"].arrays([name], 0, None)[name]
+            )
+
+
+def test_a_pass_that_fails_half_way_leaves_what_was_there_and_no_temporary_file(
+    viewer, tmp_path
+):
+    destination = tmp_path / "pass.root"
+    destination.write_bytes(b"what was there before")
+    with pytest.raises(KeyError):
+        viewer.save_pass(destination, columns=["nope"])
+    assert destination.read_bytes() == b"what was there before"
+    assert [one.name for one in tmp_path.iterdir()] == ["pass.root"]
+
+
+def test_a_pass_that_is_cancelled_takes_its_temporary_file_with_it(
+    viewer, tmp_path, monkeypatch
+):
+    def stopped(*_args, **_rest):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(treeview, "copy_tree", stopped)
+    destination = tmp_path / "pass.root"
+    destination.write_bytes(b"what was there before")
+    with pytest.raises(KeyboardInterrupt):
+        viewer.save_pass(destination)
+    assert destination.read_bytes() == b"what was there before"
+    assert [one.name for one in tmp_path.iterdir()] == ["pass.root"]
+
+
+# -- a write may not land on a file the view is reading ------------------------------------
+
+
+@pytest.fixture
+def own(tmp_path):
+    """A file of this test's own and a viewer over it, so a refused write can be seen to leave
+    it exactly as it was: the module's grid is shared and a mistake here would empty it."""
+    path = tmp_path / "source.root"
+    with create(str(path)) as f:
+        f["tree"] = {"x": ENTRY.astype(np.float64), "n": ENTRY.astype(np.int32)}
+    opened = open_root(path)
+    yield str(path), TTreeViewer(opened["tree"])
+    opened.close()
+
+
+def test_a_pass_may_not_be_written_over_the_file_it_was_read_from(own):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_pass(path)
+    assert pathlib.Path(path).read_bytes() == before
+    assert held.session.steps == []  # nothing was recorded either
+
+
+def test_the_refusal_names_the_destination_and_the_file_it_would_have_written_over(own):
+    path, held = own
+    with pytest.raises(UnsupportedFeatureError) as why:
+        held.save_pass(path)
+    assert str(path) in str(why.value) and "the file this view is reading" in str(why.value)
+
+
+def test_a_pass_may_not_be_written_through_a_link_to_the_file_it_was_read_from(own, tmp_path):
+    path, held = own
+    link = tmp_path / "link.root"
+    link.symlink_to(path)
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_pass(link)
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_pass_may_not_be_written_through_a_relative_spelling_of_its_source(
+    own, tmp_path, monkeypatch
+):
+    path, held = own
+    monkeypatch.chdir(tmp_path)
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_pass("source.root")
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_session_may_not_be_saved_over_the_file_its_view_is_reading(own):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_session(path)
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_pass_may_not_be_written_through_the_file_url_of_its_source(own):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_pass(pathlib.Path(path).as_uri())
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_session_may_not_be_saved_through_a_link_to_the_file_its_view_is_reading(
+    own, tmp_path
+):
+    path, held = own
+    link = tmp_path / "link.root"
+    link.symlink_to(path)
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_session(link)
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_session_may_not_be_saved_through_a_relative_spelling_of_its_source(
+    own, tmp_path, monkeypatch
+):
+    path, held = own
+    monkeypatch.chdir(tmp_path)
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_session("source.root")
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_session_may_not_be_saved_through_the_file_url_of_its_source(own):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.save_session(pathlib.Path(path).as_uri())
+    assert pathlib.Path(path).read_bytes() == before
+
+
+def test_a_macro_may_not_be_exported_over_the_file_its_view_is_reading(own, tmp_path):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.export_c(tmp_path / "cuts.C", path)
+    assert pathlib.Path(path).read_bytes() == before
+    assert not (tmp_path / "cuts.C").exists()
+
+
+def test_a_macro_may_not_be_exported_through_a_link_to_the_file_its_view_is_reading(
+    own, tmp_path
+):
+    path, held = own
+    link = tmp_path / "link.root"
+    link.symlink_to(path)
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.export_c(tmp_path / "cuts.C", link)
+    assert pathlib.Path(path).read_bytes() == before
+    assert not (tmp_path / "cuts.C").exists()
+
+
+def test_a_macro_may_not_be_exported_through_the_file_url_of_its_source(own, tmp_path):
+    path, held = own
+    before = pathlib.Path(path).read_bytes()
+    with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+        held.export_c(tmp_path / "cuts.C", pathlib.Path(path).as_uri())
+    assert pathlib.Path(path).read_bytes() == before
+    assert not (tmp_path / "cuts.C").exists()
+
+
+def test_a_write_is_refused_over_any_file_the_window_has_open(viewer, grid, tmp_path):
+    """The workbench hands the viewer the other files it has open, so a save cannot land on a
+    second sample the window is showing either - whatever the save is of."""
+    other = tmp_path / "other.root"
+    with create(str(other)) as f:
+        f["tree"] = {"x": ENTRY.astype(np.float64)}
+    before = other.read_bytes()
+    viewer.also_open = (str(other),)
+    for write in (viewer.save_pass, viewer.save_session,
+                  lambda path: viewer.export_c(tmp_path / "cuts.C", str(path))):
+        with pytest.raises(UnsupportedFeatureError, match="choose another name"):
+            write(other)
+        assert other.read_bytes() == before
+    assert not (tmp_path / "cuts.C").exists()
+    viewer.also_open = ()
+    assert viewer.save_pass(tmp_path / "pass.root") == str(tmp_path / "pass.root")
 
 
 # -- the session: the source, the cuts and the steps, saved and opened again ----------

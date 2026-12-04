@@ -210,6 +210,14 @@ class Explorer:
         """The open files, in the order they were opened."""
         return [self.item(key) for key in self._files]
 
+    def paths(self) -> list[str]:
+        """The files this window has open, by the path each was opened from, in that order.
+
+        A key is a name and a save needs a path, and these are the paths of files being read:
+        a write must not land on one of them, whichever file of several the window is showing.
+        """
+        return [one.path for one in self._files.values()]
+
     # -- what an item holds ----------------------------------------------------------------
 
     def children(self, key: str) -> list[Item]:
