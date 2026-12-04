@@ -233,7 +233,12 @@ class TTree(_Player):
         counted = self._collection_form(name, address, leaflist, bufsize)
         if counted is not None:
             return counted
-        self._require_new(name)
+        self._require_new()
+        if self._branch_taken(name):
+            # ROOT makes a second branch beside one of the same name, and a read of the tree
+            # finds the first by name - so this store, which keeps one branch per name, hands
+            # back the branch already there rather than writing one address twice.
+            return self._added(name)
         address, leaflist, bufsize, splitlevel = _arranged(address, leaflist, bufsize, splitlevel)
         return self._branch_from(name, address, leaflist, int(splitlevel), bufsize)
 
@@ -312,16 +317,25 @@ class TTree(_Player):
         assert branch is not None
         return branch
 
-    def _require_new(self, name: str) -> None:
-        """A branch can be added before the first entry, under a name not taken."""
+    def _require_new(self) -> None:
+        """A branch can be added before the first entry, which is the only time one can."""
         store = self._writable("Branch")
         if store.entries:
             raise ValueError(
                 f"{self._name!r} already has {store.entries} entries, and a branch added now "
                 f"would have none for them; declare every branch before the first Fill"
             )
-        if any(slot.branch == name for slot in store.slots.values()):
-            raise ValueError(f"{self._name!r} already has a branch called {name!r}")
+
+    def _branch_taken(self, name: str) -> bool:
+        """Is a branch of this name already there?
+
+        ROOT makes a second branch beside one of the same name - measured on the 6.40
+        oracle, ``Branch`` twice over one address leaves a tree of two - and every read
+        of the tree finds the first by name, so this store, which keeps one branch per
+        name, answers the branch already there rather than a second writing beside it.
+        """
+        store = self._writable("Branch")
+        return any(slot.branch == name for slot in store.slots.values())
 
     def _addressed(self, address: Any, leaves: list[Leaf], what: str) -> list[Any]:
         if len(leaves) == 1:

@@ -227,8 +227,10 @@ def test_a_leaf_list_that_is_not_one_is_refused_with_what_is_wrong_with_it():
     t.Branch("n", np.zeros(1, "i"), "n/I")
     with pytest.raises(ValueError, match="fixed size inside its count"):
         t.Branch("y", np.zeros(4), "y[n][2]/D")
-    with pytest.raises(ValueError, match="already has a branch called 'n'"):
-        t.Branch("n", np.zeros(1, "i"), "n/I")
+    # ROOT makes a second branch beside one of the same name and a read of the tree finds
+    # the first; this store keeps one branch per name, so a re-branch hands that one back.
+    assert t.Branch("n", np.zeros(1, "i"), "n/I").GetName() == "n"
+    assert [b.GetName() for b in t.GetListOfBranches()] == ["f", "n"]
     with pytest.raises(ValueError, match="which this tree has already"):
         t.Branch("pair", np.zeros(2), "n/D:f/D")
 
