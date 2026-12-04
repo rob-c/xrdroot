@@ -265,7 +265,11 @@ def bind_object(branch: Any, address: Any) -> dict[str, Address]:
             leaf.column: _member(obj, leaf.column, members, branch.name, bases)
             for leaf in leaves
         }
-    return {branch.leaves[0].column: _Whole(address, branch.classname, branch.clones)}
+    # A whole object's branch is read into the class the pointer asked for where the session
+    # declares it - the same law the split read keeps above - and the branch's own otherwise.
+    return {
+        branch.leaves[0].column: _Whole(address, _requested(address, branch.classname), branch.clones)
+    }
 
 
 def _requested(address: Any, classname: str) -> str:

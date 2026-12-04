@@ -85,17 +85,22 @@ def _bound(address: Any, leaves: list[Any], what: str) -> list[Any]:
 def _vector_for(address: Any, leaves: list[Any]) -> Any:
     """A container pointer bound null to a container's branch: the container, made for it.
 
-    ROOT makes the container a null pointer is pointed at; here it is made - the one the
-    leaf names, a list for a ``list<double>`` branch - and put in the pointer's cell, and
-    that container is what each entry is read into.
+    ROOT makes the container a null pointer is pointed at, and reads each entry into the
+    one the pointer was *declared* as: a ``vector<Values>`` branch read into a
+    ``vector<Track> *`` gives a vector of ``Track``s. Here it is made - the container the
+    declared type names, where it names one this kit makes, and the one the leaf names
+    otherwise, a list for a ``list<double>`` branch - put in the pointer's cell, and that
+    container is what each entry is read into.
     """
     held = getattr(address, "value", address)
     empty = held is None or (isinstance(held, int) and not isinstance(held, bool) and held == 0)
     if len(leaves) != 1 or not leaves[0].vector or not empty or held is address:
         return address
-    from ...cppstd.containers import class_for
+    from ...cppstd.containers import class_for, is_container_class
 
-    made = class_for(leaves[0].typename)
+    spelled = str(getattr(address, "ctype", "") or "").replace("*", "").strip()
+    made = class_for(spelled) if is_container_class(spelled) else None
+    made = made or class_for(leaves[0].typename)
     assert made is not None  # the leaf's own flag said a single-kind container names it
     address.value = made()
     return address.value
