@@ -1078,9 +1078,10 @@ def test_the_macro_for_a_tree_in_a_folder_runs_in_root_with_the_same_numbers(
     assert done.returncode == 0, done.stderr and done.stdout
     assert "cut above four" in done.stdout and "passed 5 failed 5" in done.stdout
     assert bench.check().passed == 5
-    written = open_root(str(tmp_path / "analysis_out.root"))["h0_x"]
-    assert written.entries == NESTED
-    assert np.array_equal(np.asarray(written.counts(), dtype=float), counts)
+    with open_root(str(tmp_path / "analysis_out.root")) as root:
+        written = root["h0_x"]
+        assert written.entries == NESTED
+        assert np.array_equal(np.asarray(written.counts(), dtype=float), counts)
 
 
 def test_a_session_that_cannot_be_reopened_is_a_sentence(
