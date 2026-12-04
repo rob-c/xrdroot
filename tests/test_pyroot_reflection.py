@@ -1063,6 +1063,18 @@ def test_a_load_lays_a_class_s_file_layouts_out_again(capfd):
     assert _offsets_printed(capfd) == [0, 4]
 
 
+def test_a_second_load_leaves_a_class_memory_already_describes_alone():
+    """``TClass::Update`` re-reads only a class nothing in memory describes: a class the
+    session declared keeps the layout it has, though files hold older layouts of it, and a
+    load does not re-emulate it - which no test could leave to the order the suite runs in."""
+    run_source("class ProbeRef { public: int i = 0; };", "ref.h", call=False)
+    assert ROOT.TClass.GetClass("ProbeRef")._layout() is not None
+    reflection.note_file_infos([("ProbeRef", (0x5E, 1, (FIRST,)))], "before.root")
+    reflection.reload_emulated()
+    assert "ProbeRef" not in reflection.RELOADED
+    assert ROOT.TClass.GetClass("ProbeRef").GetStreamerInfo().GetClassVersion() == 1
+
+
 def test_a_versioned_classs_layouts_are_listed_by_version():
     """ROOT lists a versioned class's layouts in the order of their versions, which is not the
     order the files were read in: ``roottest``'s ``AddVersion-1-4`` reads a file holding
