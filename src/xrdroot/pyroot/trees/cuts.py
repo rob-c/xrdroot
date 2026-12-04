@@ -132,12 +132,6 @@ def _numbers(values: Any) -> list[float]:
     return [float(value) for value in values]
 
 
-def _polygon(varx: str, vary: str, xs: list[float], ys: list[float]) -> str:
-    """The call a two-variable cut stands for: the point, then each corner's x and y."""
-    pairs = [number for point in zip(xs, ys, strict=False) for number in point]
-    return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
-
-
 def selection_aliases(
     tree: Any, aliases: Mapping[str, str] | None = None
 ) -> dict[str, str] | None:
