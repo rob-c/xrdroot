@@ -452,6 +452,9 @@ void pairw() {
    u->SetBranchAddress("TestPair", &rp);
    u->GetEntry(0); cout << "e0: (" << rp->first << "," << rp->second << ")";
    u->GetEntry(1); cout << " e1: (" << rp->first << "," << rp->second << ")" << endl;
+   pair<int,double> *rq = 0;  // a null pointer: the branch makes its own pair to fill
+   u->SetBranchAddress("TestPair", &rq);
+   u->GetEntry(0); cout << "q0: (" << rq->first << "," << rq->second << ")" << endl;
 }
 """
 
@@ -466,8 +469,24 @@ def test_a_written_pair_branch_reads_back_into_the_pair_a_reader_binds(
 
     run_source(PAIR_WRITE_READ, "pairw.C")
     out = capsys.readouterr()
-    assert out.out.strip().endswith("e0: (7,8.5) e1: (9,10.5)")
+    assert out.out.strip().endswith("e0: (7,8.5) e1: (9,10.5)\nq0: (7,8.5)")
     assert "unknown branch" not in out.err
+
+
+def test_a_pair_of_no_two_numbers_is_no_type_a_branch_can_read() -> None:
+    """A pair holding a text or another object is no two numbers, and no file this writer
+    makes holds such a pair: the branch asks the address for its type as any object's branch
+    does, and the refusal says what to give instead - a leaf list of the members."""
+    import pytest
+
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.cells import Cell
+    from xrdroot.cppstd.objects import Pair
+
+    tree = ROOT.TTree("TextPair", "")
+    with pytest.raises(TypeError) as raised:
+        tree.Branch("MixedPair", Cell(Pair("aa", 1), "pair<string,int>"))
+    assert "was given no leaf list" in str(raised.value)
 
 
 def test_a_pair_branch_below_split_level_one_is_roots_whole_branch(

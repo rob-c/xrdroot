@@ -509,8 +509,6 @@ def _nested(node: Any) -> str:
 
 def _unusable(node: Any) -> str:
     """Why a whole column cannot be read, if it cannot."""
-    if isinstance(node, Pair):
-        return "a pair standing on its own, which only a whole branch of one reads"
     if isinstance(node, Mapping):
         if not isinstance(node.key, (Prim, Str)):
             return "a map keyed by a container, which is not a thing a dict can be keyed by"
