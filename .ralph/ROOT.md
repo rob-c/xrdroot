@@ -9370,3 +9370,10 @@ it; `stl/ReadFile` PASSES whole.**
   in the new `test_pyroot_requested_reads.py`, three in `pycxx/test_pycxx_conversions.py`.
   Two docs pages: the law (`docs/instructions/a-key-or-a-branch-is-read-as-the-class-its.md`)
   and the checksum discovery (`docs/gotchas/a-member-wise-records-checksum-names-the-layout-that.md`).
+
+**Round 209's CI** (run `47418258901` at `6e6a3eb0`): **macOS 3.12 green**, lint, distribution
+and docs green; the four ubuntu jobs (3.10/3.11/3.12/3.13) red only on the other session's
+two `test_gui_qtbench_plot.py` QImage tests - `2 failed, 18591 passed` on each, the same two
+tests red identically at the trunk's own pre-push runs (`47370816599`, `47385215612` at
+`2deaa0d6`) - their session owns that fix; this round touches no qtbench file, and every
+test it adds or touches passes on every platform.
