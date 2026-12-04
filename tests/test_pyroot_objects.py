@@ -197,10 +197,11 @@ def test_save_as_writes_a_file_of_its_own(capsys, tmp_path):
 
 
 def test_delete_forgets_an_object_in_memory():
-    h = ROOT.TH1D("h", "", 2, 0, 1)
-    assert ROOT.gROOT.FindObject("h") is h
+    # a name of its own: a histogram "h" another test drew on this worker is still in memory
+    h = ROOT.TH1D("h_deleted", "", 2, 0, 1)
+    assert ROOT.gROOT.FindObject("h_deleted") is h
     h.Delete()
-    assert ROOT.gROOT.FindObject("h") is None
+    assert ROOT.gROOT.FindObject("h_deleted") is None
     ROOT.TNamed("x", "").Delete()
     h.RecursiveRemove(h)
 
