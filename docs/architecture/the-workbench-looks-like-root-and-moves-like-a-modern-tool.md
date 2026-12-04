@@ -485,6 +485,43 @@ Correct, and unusable as it stands.
   the whole tree would take longer it is answered from the first slice, written with `≈`, and
   made exact when the button is let go.
 
+## A face and its workbench, in two processes
+
+Stepping those jobs on a thread was measured on a tree of 72.8 million entries and the window's
+event loop still stalled for 0.8 to 1.9 seconds. The reason is not the code: a step is three
+hundred milliseconds to a second of Python holding the interpreter, and a thread that holds the
+interpreter holds the window with it - the collector, the import lock and every other thread
+wait for it. A process does not. So the half of the workbench that reads, fits and draws lives
+in a child of its own, and the face keeps only widgets and the events it is handed.
+
+- **Every gesture is a message.** A request is `(ticket, lane, verb, args, kwargs)` of plain
+  picklable data and an event is `(ticket, kind, payload)`: `progress` (the share, the count and
+  the partial answer the workbench already holds between two steps), `done` (the answer and a
+  snapshot), `refused` (a full sentence), `cancelled`, and the one unsolicited `ready`.
+- **One job in flight, latest wins per lane, the picture first.** The lanes are `files`,
+  `picture`, `cuts`, `tiles`, `rows`, `sparklines` and `save`, in that order, and an open
+  outranks everything. A newer request in a lane replaces the one waiting there and cancels a
+  job of that lane; a request in a higher lane cancels the job in flight and puts it back to
+  wait, where it resumes from the values its read already kept; a lower lane waits, and `save`
+  is never interrupted. A verb that reads nothing is answered between two steps of whatever is
+  in flight. One table, `_service.VERBS`, says what answers each verb and where it waits.
+- **A snapshot is everything that is not a picture.** The status line, the axes and the
+  expression, the cut rows, the steps, what undo and redo would do, the messages, the regions
+  and shapes with the entries they pass, the tree's columns, the open files, whether the picture
+  is partial, the switches over the pad and what was fitted last - a few kilobytes however large
+  the file, because every number in it is a count or a name.
+- **What cannot cross is left behind.** A fitted tile carries the function it was fitted with,
+  and a spline's is built from a lambda that pickles nowhere; a face paints with the curve, the
+  numbers and the covariance, so `carried()` strips the two callables and nothing else.
+- **A child that dies is replaced.** Every outstanding ticket is answered `refused` with a
+  sentence, and a new child's first act is to reopen the session the old one wrote after every
+  gesture that changed it - so the tree, the cuts, the steps and the picture the reader had are
+  back before they ask again.
+
+`gui/bench/_service.py` is the loop, `_client.py` is the face's end (`InlineService`, which a
+test steps by hand, and `ProcessService`, which a window uses) and `_snapshot.py` is the frozen
+picture of the state. None of the three imports a toolkit.
+
 ## What other tools do, and what is taken from them
 
 The window was compared, in December 2026, with the tools people explore tables with:
@@ -531,6 +568,9 @@ decides what is on the plot, a face decides how it is painted.
   gap), `fit_at(x, function)` for a clicked peak, and the box selection of a flat 2-D picture.
 - **`gui/bench/view3d.py`**: the turning as plain maths - projection, depth, the walls behind
   the data, the faces turned to the viewer, back-to-front orders.
+- **`gui/bench/_service.py`**, **`_client.py`**, **`_snapshot.py`**: the loop that owns the one
+  workbench, the two services a face talks to it through, and the frozen snapshot a window
+  paints from - the section above, and no toolkit anywhere in them.
 - **`gui/bench/theme.py`**: the colours above as one frozen table, and `kbird(t)`. No Qt.
 - **`gui/qtbench/plot.py`** and a module per family of picture (`plot1d`, `plot2d`, `plot3d`,
   `plotparts`): the same `PlotWidget` painting every `ChartKind` as a ROOT pad, with regions
