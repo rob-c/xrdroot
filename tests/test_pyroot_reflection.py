@@ -2037,6 +2037,30 @@ def test_a_method_reports_how_many_parameters_its_declaration_names():
     assert measured.GetListOfMethodArgs() == ["const char*", "int"]
 
 
+DOXYGEN = """
+class Marked {
+public:
+   int kept = 1;   // streamed
+   int gone = 2;   ///<!
+};
+void doxygen() {}
+"""
+
+
+def test_a_transient_marker_in_the_doxygen_after_form_marks_its_member_too():
+    """A member commented ``///< !`` is transient as one commented ``//!`` is - ROOT reads
+    the ``!`` wherever the comment puts it, and cms-00's model writes the doxygen-after
+    form - so the dumper prints ``t`` for it and the writer leaves it out of the layout."""
+    run_source(DOXYGEN, "doxygen.C", call=False)
+    marked = ROOT.TClass.GetClass("Marked")
+    members = {m.GetName(): m for m in marked.GetListOfDataMembers()}
+    expect(
+        ((members["kept"].IsPersistent(), members["kept"].GetComment()), (True, "streamed")),
+        ((members["gone"].IsPersistent(), members["gone"].GetComment()), (False, "!")),
+        ({e.GetName() for e in marked.GetStreamerInfo().GetElements()}, {"kept"}),
+    )  # fmt: skip
+
+
 def test_a_method_made_from_a_python_name_alone_names_no_parameters():
     from xrdroot.pyroot.core.reflection import TMethod
 

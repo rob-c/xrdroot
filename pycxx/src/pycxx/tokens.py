@@ -143,6 +143,20 @@ def tokenize(text: str, file: str = "<macro>") -> list[Token]:
     return tokens
 
 
+def _noted(comment: str) -> str:
+    """A ``//`` comment's text, its doxygen intro markers out of the way.
+
+    ROOT reads a member's ``//!`` as the marker of a transient one wherever the ``!``
+    stands - cms-00's model writes the doxygen-after form ``///< !`` - so the note keeps
+    the text past the ``<`` a doxygen comment puts in front of it, and a leading ``!``
+    says what it always said.
+    """
+    text = comment.strip()
+    while text.startswith("/") or text.startswith("<"):
+        text = text[1:].lstrip()
+    return text
+
+
 def _words(text: str, file: str) -> Iterator[Token]:
     at, line, bol, space = 0, 1, True, False
     last: Token | None = None
@@ -156,7 +170,7 @@ def _words(text: str, file: str) -> Iterator[Token]:
         elif kind in ("space", "comment"):
             space = True
             if last is not None and word.startswith("//"):
-                last.note = word[2:].strip()
+                last.note = _noted(word[2:])
         else:
             last = Token(_kind(kind), word, Where(file, line), bol, space=space)
             yield last
