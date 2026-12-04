@@ -262,13 +262,14 @@ class Harness:
     def _tutorial_dir(self) -> str:
         """The tutorials xrdroot is told ROOT has: those being run, and beside them what ROOT
         builds into its own tutorials as it is installed - ``hsimple.root``, which a few
-        tutorials read from there - as links in a directory of the cache."""
+        tutorials read from there - as links in a directory of the cache. It is named
+        ``tutorials``, as ROOT's is: ``importCode.C`` writes the directory's name to its file."""
         tutorials = self.settings.tutorials
         built = self._built_tutorial_files()
         if not built or all((tutorials / path.name).exists() for path in built):
             return str(tutorials)
         digest = hashlib.sha256(str(tutorials.resolve()).encode()).hexdigest()[:16]
-        overlay = self.settings.cache.expanduser() / "tutorial-dirs" / digest
+        overlay = self.settings.cache.expanduser() / "tutorial-dirs" / digest / "tutorials"
         overlay.mkdir(parents=True, exist_ok=True)
         for entry in [*tutorials.iterdir(), *built]:
             link = overlay / entry.name

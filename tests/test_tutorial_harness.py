@@ -895,6 +895,7 @@ def test_what_root_builds_into_its_tutorials_is_put_beside_the_ones_run(tmp_path
     made.oracle = Oracle(root="root", version="6.40.04", rootsys=str(rootsys))
     shown = Path(made._xrdroot_env()["ROOT_TUTORIAL_DIR"])
     assert (shown / "hsimple.root").read_bytes() == b"root" and (shown / "hist").is_dir()
+    assert shown.name == "tutorials" and shown.parent.parent == tmp_path / "cache" / "tutorial-dirs"
     assert Path(made._tutorial_dir()) == shown  # made once, found again
     (tutorials / "hsimple.root").write_bytes(b"own")
     assert made._tutorial_dir() == str(tutorials)
