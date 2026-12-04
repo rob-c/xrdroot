@@ -590,6 +590,7 @@ class TTree(Drawable):
     __slots__ = (
         "name",
         "title",
+        "path",
         "num_entries",
         "branches",
         "unreadable",
@@ -618,6 +619,10 @@ class TTree(Drawable):
     ) -> None:
         self.name = name
         self.title = title
+        #: Where in the file it was read from - ``folder/name`` - and empty for a tree made
+        #: here: what a window or a saved session needs to open the same tree again, since a
+        #: name alone is not unique in a file that keeps its trees in folders.
+        self.path = ""
         self.num_entries = num_entries
         self._source = source
         self.branches: dict[str, Branch] = {}

@@ -2727,6 +2727,15 @@ the viewer is already a line of the analysis. `viewer.serve(port)` is the whole
 of it in a browser: the grid, the cut box and the plot on one page, one callback
 redrawing all three.
 
+A macro says `tree.StartViewer()` and ROOT shows its viewer window; here that
+call hands back the spreadsheet above and, in a session that is not in batch,
+opens the workbench window on the tree's own file - the window `xrdroot view
+FILE` opens - then serves it until it is closed, or opens this window beside one
+already served and returns at once. A window opens files, so a tree still being
+written, or one in memory, is told in one sentence on standard error what to run
+once its file is closed, and no window is opened. A batch session (`xrdroot run`,
+the tutorial and suite harnesses, a test) opens nothing and says nothing.
+
 The viewer is also where the studies live — the four an analysis asks for by
 habit, each one gesture from the grid:
 

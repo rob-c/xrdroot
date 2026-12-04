@@ -36,7 +36,10 @@ def test_groot_is_the_top_directory_pyroot():
 def test_groot_says_it_is_in_batch_mode_unless_told_otherwise():
     assert ROOT.gROOT.IsBatch()
     ROOT.gROOT.SetBatch(False)
-    assert not ROOT.gROOT.IsBatch()
+    try:
+        assert not ROOT.gROOT.IsBatch()
+    finally:  # every other test runs as `-b` does, so the session goes back to it
+        ROOT.gROOT.SetBatch(True)
     ROOT.gROOT.SetWebDisplay("off")
     assert not ROOT.gROOT.IsWebDisplay()
 

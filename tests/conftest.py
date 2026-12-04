@@ -227,3 +227,27 @@ def _no_session_declarations():
     if after is not None:
         after.clear()
         after.update(before)
+
+
+@pytest.fixture(autouse=True)
+def _a_session_in_batch():
+    """Every test runs as ``root -b`` does: no window, whatever an earlier test left set.
+
+    ``tree->StartViewer()`` opens the workbench window in a session that is not in batch, and
+    the suite has nobody to close one - a window left up would hold the run until the timeout.
+    ROOT's own ``TTreePlayer::StartViewer`` returns at once in batch, so each test is put in
+    batch and the session is left as it was found afterwards. A process that never loaded
+    ROOT's namespace is not made to, and a test that wants a window says so itself.
+    """
+    import sys
+
+    troot = sys.modules.get("xrdroot.pyroot.core.troot")
+    if troot is None:
+        yield
+        return
+    before = troot.gROOT.IsBatch()
+    troot.gROOT.SetBatch(True)
+    try:
+        yield
+    finally:
+        troot.gROOT.SetBatch(before)

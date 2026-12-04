@@ -424,7 +424,9 @@ class Directory:
         from .objects import TREE_CLASSES, read_tree
 
         if key.classname in TREE_CLASSES:
-            return read_tree(key.buffer(self._source), self._source, key.name, key.classname)
+            tree = read_tree(key.buffer(self._source), self._source, key.name, key.classname)
+            tree.path = f"{self.path}/{key.name}".lstrip("/")  # where a window opens it again
+            return tree
         if key.classname == "RooWorkspace":  # a whole model graph, by RooFit's own streamers
             from .plugins import require
 

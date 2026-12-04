@@ -21,9 +21,36 @@ from typing import Any
 from ...scan import scan
 from ...treedraw import draw
 from ...treeview import TTreeViewer as _Spreadsheet
-from ...treeview import _asked
+from ...treeview import _asked, _where
 
 __all__ = ["TTreeViewer"]
+
+#: The name a tree filled in this session has for its bytes: a file before it is on disk, which a
+#: window cannot open and a macro cannot name.
+MEMORY = "<file>"
+
+#: What an interactive ``StartViewer`` says of a tree whose file is still open for writing: the
+#: window takes a tree from a file, and this one reaches the file only once it is closed.
+#: What ROOT's ``TTreePlayer::StartViewer`` warns in batch, word for word: there is no window.
+BATCH = "The tree viewer cannot run in batch mode"
+
+WRITING = (
+    "The tree viewer opens a tree from a file, and {path} is still open for writing, so its "
+    "tree is in memory until the file is closed: run `xrdroot view {path}` once the file is closed"
+)
+
+#: What it says of a tree no window can open: one made here, or one whose file was closed before
+#: it was read back, which is in memory until it is written and that file is opened again.
+IN_MEMORY = (
+    "The tree viewer opens a tree from a file, and this tree is in memory: `xrdroot view FILE` "
+    "opens the file it is written to, once `tree.Write()` has written it and the file is closed"
+)
+
+#: What it says of a chain, which reads several files and a window shows one tree of one.
+CHAINED = (
+    "The tree viewer opens one tree of one file, and this chain reads several: run "
+    "`xrdroot view FILE` on the file to show"
+)
 
 
 class _CutTree:
@@ -70,12 +97,82 @@ class TTreeViewer(_Spreadsheet):
 
     def __init__(self, source: Any) -> None:
         super().__init__(source)
+        #: The tree as it was handed in - the pyroot one, whose directory says whether a file
+        #: is still being written - since what this viewer reads through is the engine tree.
+        self._source = source
         ask = getattr(source, "_selection_aliases", None)
         #: The names a selection may be written with, asked afresh each time: a cut
         #: replaced, added or renamed is read as it stands then, as ROOT reads it.
         self._selection_names = ask if callable(ask) else None
         if self._selection_names is not None:
             self.tree = _CutTree(self.tree, self._selection_names)
+
+    def Show(self) -> None:
+        """``TTreeViewer::Show``: the workbench window on the file this tree was read from.
+
+        ROOT's viewer is a window of its own, which a tree's ``StartViewer`` shows; the window
+        here opens files, so it needs the tree's file on disk and the tree's path inside it -
+        which is why a tree in memory, or one whose file is still open for writing, gets a
+        sentence instead. A session that is in batch opens nothing and says what ROOT's
+        ``TTreePlayer::StartViewer`` says there - :data:`BATCH`, as a warning on stderr - so a
+        macro run under ``-b`` prints what ROOT prints. Otherwise the window opens and this
+        returns when it is closed, or at once when a window already open is being served and
+        this one opens beside it.
+        """
+        from ..core.messages import Warning
+        from ..core.troot import gROOT
+
+        if gROOT.IsBatch():
+            Warning("TTreePlayer::StartViewer", BATCH)
+            return
+        where = self._on_disk()
+        if where is not None:
+            self._shown(where)
+
+    def _on_disk(self) -> tuple[str, str] | None:
+        """The file the tree is on disk in and its path inside it - or ``None``, having said why
+        the window has nothing to open there.
+
+        A tree filled in this session lives in a file that is not on disk yet - open for writing,
+        or closed before it was read back - and a chain reads several files: a window that opens
+        files has none of those to open, so each is a sentence rather than a window.
+        """
+        from ..core.messages import Info
+
+        opened = self._open_for_writing()
+        if opened is not None:
+            Info("TTree::StartViewer", WRITING.format(path=opened))
+            return None
+        engine = getattr(self.tree, "_tree", self.tree)  # the tree itself, not the cut wrapper
+        file, name = _where(engine)
+        if file == MEMORY:
+            Info("TTree::StartViewer", IN_MEMORY)
+            return None
+        if not file:
+            Info("TTree::StartViewer", CHAINED)  # a chain's entries are in no one file
+            return None
+        return file, str(getattr(engine, "path", "")) or name
+
+    def _open_for_writing(self) -> str | None:
+        """The file this session is writing the tree into, while it is open for writing, or
+        ``None`` when the tree was read from a file and is already in one."""
+        directory = getattr(self._source, "_directory", None)
+        found = getattr(directory, "GetFile", None)
+        file = found() if callable(found) else None
+        if file is None or not file.IsWritable():
+            return None
+        return str(file.GetName())
+
+    def _shown(self, where: tuple[str, str]) -> None:
+        """The window opened on that file and tree, and its loop run until it closes - unless one
+        is already being served, in which case this window opens beside it and returns at once."""
+        from ...gui import qtbench
+        from ...gui.browser import qt
+
+        served = bool(qt.OPEN)
+        qtbench.open_window(paths=[where[0]], tree=where[1], session=None)
+        if not served:
+            qt.run()
 
     def _aliases(self) -> Mapping[str, str] | None:
         """A selection's names: the tree's own aliases and the session's graphical cuts."""

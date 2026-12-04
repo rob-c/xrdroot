@@ -772,15 +772,22 @@ class TTree(_Player):
         """What ROOT does to basket sizes; nothing to do here."""
 
     def StartViewer(self, *arguments: Any) -> Any:
-        """ROOT's tree viewer on this tree: the spreadsheet, opened and handed back.
+        """ROOT's tree viewer on this tree: the spreadsheet, and the window in a session.
 
         ROOT's returns void and shows a window; here the viewer is the useful thing
         to hand back — the columns, the pages, the plots and the cuts of
-        :class:`~xrdroot.pyroot.TTreeViewer` — and ``serve`` on it is the window.
+        :class:`~xrdroot.pyroot.TTreeViewer` — and it is shown as ROOT shows its own: a
+        session that is not in batch opens the workbench window on the tree's file, and
+        this returns when that window is closed, or at once when a window already open
+        is being served and this one opens beside it. A batch session — a macro run by
+        ``xrdroot run``, the tutorial and suite harnesses, a test — opens nothing, as
+        there is no window to show one in.
         """
         from .viewer import TTreeViewer
 
-        return TTreeViewer(self)
+        viewer = TTreeViewer(self)
+        viewer.Show()
+        return viewer
 
     def Refresh(self) -> None:
         """Read the header again, for a tree another process writes; nothing to do here."""

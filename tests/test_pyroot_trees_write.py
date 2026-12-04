@@ -385,7 +385,9 @@ def test_reset_forgets_the_entries_and_keeps_the_branches_and_the_rest_do_nothin
     ):
         assert setting(10) is None
     # StartViewer is no longer a do-nothing: it hands back the spreadsheet over the
-    # tree, which test_pyroot_treeviewer.py holds to.
+    # tree, which test_pyroot_treeviewer.py holds to. A test is a batch session - the
+    # shared fixture puts the session in batch - so it opens no window here: a window
+    # nobody here could close would hang the suite.
     assert t.StartViewer(10) is not None
     t.SetBasketSize("x", 100)
     t.OptimizeBaskets()
