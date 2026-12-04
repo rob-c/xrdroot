@@ -99,7 +99,38 @@ from .schema import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
-    from ..writer import WritableDirectory as WritableDirectory
+    from typing import Protocol
+
+    class WritableDirectory(Protocol):
+        """The directory of a ROOT file an RNTuple is written into, as the host's file layer
+        hands it over: this project writes no TFile of its own, so it names only what it
+        calls - whether the file is closed, its compression, the record it puts, and the
+        RNTuple it makes for a table."""
+
+        @property
+        def closed(self) -> bool: ...
+
+        def rntuple(
+            self, name: str, fields: Mapping[str, Any], **options: Any
+        ) -> WritableRNTuple: ...
+
+        @property
+        def _codes(self) -> int: ...
+
+        @property
+        def _file(self) -> Any: ...
+
+        def _put(
+            self,
+            classname: str,
+            name: str,
+            title: str,
+            payload: bytes,
+            cycle: int,
+            listed: bool,
+            packed: bool = True,
+            extra: bytes = b"",
+        ) -> tuple[int, int]: ...
 
 __all__ = [
     "WritableRNTuple",
