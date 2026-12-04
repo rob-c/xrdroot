@@ -117,8 +117,7 @@ def _written(cut: Any) -> str:
     does not compile, which is refused here rather than answered with nothing.
     """
     varx, vary = cut.GetVarX(), cut.GetVarY()
-    xs = [float(value) for value in cut.GetX()]
-    ys = [float(value) for value in cut.GetY()]
+    xs, ys = _numbers(cut.GetX()), _numbers(cut.GetY())
     if not xs:
         return "0"  # a polygon of no corners holds nothing, as ROOT's crossing count finds it
     if varx and vary:
@@ -126,6 +125,17 @@ def _written(cut: Any) -> str:
     if varx:
         return f"(({min(xs)!r} <= ({varx})) && (({varx}) <= {max(xs)!r}))"
     return f"{WITHOUT_VARIABLES}()"
+
+
+def _numbers(values: Any) -> list[float]:
+    """One coordinate of a cut's corners as plain numbers, as the selection writes them."""
+    return [float(value) for value in values]
+
+
+def _polygon(varx: str, vary: str, xs: list[float], ys: list[float]) -> str:
+    """The call a two-variable cut stands for: the point, then each corner's x and y."""
+    pairs = [number for point in zip(xs, ys, strict=False) for number in point]
+    return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
 
 
 def selection_aliases(
