@@ -44,6 +44,26 @@ __all__ = ["Settings", "select", "Runner", "units", "BLOCKED"]
 #: The start of the reason a test was not run for want of a fixture; the root cause follows.
 BLOCKED = "A fixture it requires was not set up: "
 
+#: The engine projects whose sources sit beside ``xrdroot``'s, as ``pyproject.toml``'s
+#: ``pythonpath`` lists them for pytest: the same checkout is the whole kit under test.
+ENGINES = (
+    "pyrandom/src",
+    "pyquaf/src",
+    "pyformula/src",
+    "pycppstd/src",
+    "pycxx/src",
+    "pyspectrum/src",
+    "pymaths/src",
+    "pygeom/src",
+    "pyrntuple/src",
+)
+
+
+def _engines(xrdroot_src: Path) -> list[Path]:
+    """The engine projects' source paths beside the ``xrdroot`` under test, those that are
+    there - a checkout is enough to run the suite against all of them, with no install."""
+    return [found for found in (xrdroot_src.parent / one for one in ENGINES) if found.is_dir()]
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -236,12 +256,16 @@ class Runner:
         return self.modules[name]
 
     def environment(self, extra: dict[str, str]) -> dict[str, str]:
-        """The test's environment: the xrdroot under test first on the path, and, as the driver
-        sets them after the test's own, the build tree as ``ROOTSYS`` and its ``bin`` first on
-        ``PATH`` - even a ``PATH`` the test sets."""
+        """The test's environment: the xrdroot under test first on the path, and the engine
+        projects beside it - the same checkout is the whole kit under test, and an editable
+        install would otherwise put another checkout's engines in front of this one's - and,
+        as the driver sets them after the test's own, the build tree as ``ROOTSYS`` and its
+        ``bin`` first on ``PATH`` - even a ``PATH`` the test sets."""
         env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
         if self.settings.xrdroot_src is not None:
-            env["PYTHONPATH"] = str(self.settings.xrdroot_src)
+            env["PYTHONPATH"] = os.pathsep.join(
+                [str(self.settings.xrdroot_src), *map(str, _engines(self.settings.xrdroot_src))]
+            )
         env.update(MPLBACKEND="Agg", **extra)
         env.update(ROOTSYS=str(self.work),
                    PATH=os.pathsep.join([str(self.work / "bin"), env.get("PATH", "")]))
