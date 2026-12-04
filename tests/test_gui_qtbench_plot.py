@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -1517,8 +1518,12 @@ def test_a_run_of_labels_that_overhangs_the_pad_is_slid_back_as_a_whole() -> Non
     wanted = [(xs.to_pixel(band.low) + xs.to_pixel(band.high)) / 2.0 for band in plot.bands]
     middles = [one.left + one.width / 2.0 for one in labels]
     assert middles == sorted(middles)  # in the order of the regions they name
-    assert all(abs(middle - want) < 200.0 for middle, want in zip(middles, wanted, strict=False))
-    assert labels[-1].right <= SIZE[0] - plotparts.LABEL_INSET  # and all of them inside the pad
+    assert middles[0] < wanted[0]  # the first has given way too: the run moved, not its end
+    # as a whole: each stands its gap from the one before it, in whatever face the machine has,
+    # and the run is slid back as far as the pad's edge asks and no further
+    assert all(after.left == pytest.approx(before.right + plotparts.LABEL_GAP)
+               for before, after in pairwise(labels))  # fmt: skip
+    assert labels[-1].right == pytest.approx(SIZE[0] - plotparts.LABEL_INSET)
 
 
 def test_a_run_of_labels_too_long_for_one_row_is_given_a_second_one() -> None:

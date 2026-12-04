@@ -272,13 +272,27 @@ def thumbnail(plot: PlotData, width: int, height: int) -> Any:
     furniture at 108 by 66 px is a grey smudge with a title in it. The same painter is asked for
     the data alone, with a 3 px margin and a grey edge to say where the thumbnail ends.
     """
+    return _image_of(plot, Look(width=float(width), height=float(height), mini=True))
+
+
+def _image_of(plot: PlotData, look: Look) -> Any:
+    """``plot`` painted into an image on the kind of surface a widget paints itself on.
+
+    The painting is done on premultiplied pixels, which is what a widget's own surface holds, and
+    handed back as plain ``ARGB32``. Qt blends text and antialiased edges by a different route
+    for each of the two formats, and the routes do not round alike on every machine: painted
+    straight into ``ARGB32``, the image was pixel for pixel the picture on the screen on macOS and
+    was not on Linux. The paper is opaque, so turning the pixels back changes none of them.
+    """
     qt = tools()
-    image = qt.gui.QImage(int(width), int(height), qt.gui.QImage.Format.Format_ARGB32)
+    image = qt.gui.QImage(int(look.width), int(look.height),
+                          qt.gui.QImage.Format.Format_ARGB32_Premultiplied)  # fmt: skip
+    image.fill(0)  # an image's pixels are whatever the memory held until they are painted
     painter = qt.gui.QPainter(image)
     painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, True)
-    paint_plot(painter, plot, Look(width=float(width), height=float(height), mini=True))
+    paint_plot(painter, plot, look)
     painter.end()
-    return image
+    return image.convertToFormat(qt.gui.QImage.Format.Format_ARGB32)
 
 
 # -- the widget ----------------------------------------------------------------------------
@@ -579,12 +593,7 @@ def _plot_class() -> Any:
 
         def render_image(self, width: int, height: int) -> Any:
             """The plot painted into a ``QImage`` of this size: always the finished picture."""
-            image = gui.QImage(int(width), int(height), gui.QImage.Format.Format_ARGB32)
-            painter = gui.QPainter(image)
-            painter.setRenderHint(gui.QPainter.RenderHint.Antialiasing, True)
-            paint_plot(painter, self._data, self._look(width, height))
-            painter.end()
-            return image
+            return _image_of(self._data, self._look(width, height))
 
         def save(self, path: Any) -> str:
             """The plot written as a PNG, at the size it is on screen, and where it went."""
