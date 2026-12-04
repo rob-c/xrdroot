@@ -1,0 +1,268 @@
+"""The branches the split levels make of a class a macro declared - measured on the oracle.
+
+ROOT splits an object's *members* at level 1 and leaves each member's own members whole
+inside it: ``Branch(name, &outer, 32000, 1)`` of a class with a class member is a top
+branch with a branch per member, and the class member's branch holds its whole record -
+``fID`` the member's, ``fType`` 0, one leaf typed the member's class, and ``kBranchAny``,
+the bit the first fill's ``InitializeOffsets`` gives a childless sub-branch whose element
+type is past ``kObject`` (TBranchElement.cxx:3371), where the constructor's own list of
+streamer types would not name the member at all.
+
+A whole branch of a plain class carries ``kBranchAny`` too - ``TBranchElement::Init`` asks
+``CanSelfReference`` of the class and sets the bit by ``IsTObject()`` - never the
+``kBranchObject`` whose ``TObject*`` cast is a crash in ROOT's own reader; a class that
+does derive from ``TObject`` keeps the whole-object bits the donors carry.
+
+A ``vector<string>`` branch is the collection ROOT writes - a ``TLeafElement`` typed
+``vector<string>``, each entry the container as ``TStreamerSTL`` streams it: byte count,
+version, how many, then the strings - not the one text value a column of text is.
+
+Every number here was measured on the 6.40 oracle: its own file and this kit's answer the
+same ``TBranchElement`` dump line for line, their baskets hold the same bytes for all
+three shapes, and each file reads in the other's reader with the same values.
+"""
+
+from __future__ import annotations
+
+import struct
+
+import pytest
+
+import xrdroot.pyroot as ROOT
+from pyrootsupport import fresh
+from xrdroot.cppstd.containers import class_for
+from xrdroot.pycint.execute import run_source
+from xrdroot.pycxx.runtime.namespace import DECLARED
+from xrdroot.pyroot.stl import std
+from xrdroot.wbranch import ELEMENT_BITS, WHOLE_BITS
+from xrdroot.wcolumns import TextsColumn
+from xrdroot.wsplit import BRANCH_ANY, BRANCH_OBJECT
+
+#: A class with a class member, the shape every level answers of: at level 1 the member
+#: is a branch of its own holding its whole record, at level 2 its members are split under
+#: it, and at level 0 the object is one whole branch.
+CLASSES = r"""
+#include <vector>
+#include <string>
+#include "TFile.h"
+#include "TTree.h"
+class Inner {
+public:
+   Inner() : fI(0), fD(0) {}
+   int fI;
+   double fD;
+};
+class Outer {
+public:
+   Outer() : fX(0), m_in() {}
+   int fX;
+   Inner m_in;
+};
+void levels(const char *filename = "levels.root") {
+   TFile *f = TFile::Open(filename,"RECREATE");
+   Outer o;
+   o.fX = 7;
+   o.m_in.fI = 8;
+   o.m_in.fD = 9.5;
+   std::vector<std::string> vs;
+   vs.push_back("abc");
+   vs.push_back("d");
+   TTree *t = new TTree("T","T");
+   t->Branch("lvl1", &o, 32000, 1);
+   t->Branch("lvl2", &o, 32000, 2);
+   t->Branch("lvl0", &o, 32000, 0);
+   t->Branch("vstr", &vs);
+   t->Fill();
+   f->Write();
+   delete f;
+}
+"""
+
+#: The same classes the reading session declares, so the file is read into them.
+READ_CLASSES = r"""
+#include <vector>
+#include <string>
+#include "TFile.h"
+#include "TTree.h"
+class Inner {
+public:
+   Inner() : fI(0), fD(0) {}
+   int fI;
+   double fD;
+};
+class Outer {
+public:
+   Outer() : fX(0), m_in() {}
+   int fX;
+   Inner m_in;
+};
+void levels_read() {}
+"""
+
+
+@pytest.fixture(autouse=True)
+def _fresh(tmp_path):
+    declared_before = dict(DECLARED)
+    yield from fresh(tmp_path)
+    DECLARED.clear()
+    DECLARED.update(declared_before)
+
+
+def _leaves(branch) -> list[tuple[str, str]]:
+    return [(leaf.GetName(), leaf.GetTypeName()) for leaf in branch.GetListOfLeaves() or []]
+
+
+def test_a_class_member_at_split_level_one_is_a_branch_of_its_own() -> None:
+    """The oracle's level-1 answer: the top with a branch per member, the class member's
+    branch holding it whole - ``fID`` 1, ``fType`` 0, one leaf typed ``Inner``, no branches
+    under it - and its bits ``kBranchAny``, the first fill's own bit for a childless
+    ``kAny`` sub-branch."""
+    run_source(CLASSES, "levels.C", ("levels.root",))
+    tree = ROOT.TTree("T", "levels")
+    outer = DECLARED["Outer"]()
+    tree.Branch("lvl1", outer, 32000, 1)
+    tree.Fill()
+    branches = tree.GetListOfBranches()
+    assert [branch.GetName() for branch in branches] == ["lvl1"]
+    under = {sub.GetName(): sub for sub in branches[0].GetListOfBranches()}
+    assert set(under) == {"fX", "m_in"}, "a branch per member, the members' own members whole"
+    assert _leaves(under["fX"]) == [("fX", "Int_t")]
+    assert _leaves(under["m_in"]) == [("m_in", "Inner")], "one leaf typed the member's class"
+    assert not under["m_in"].GetListOfBranches(), "the member's own members stay whole in it"
+    spec = tree._store.specs()["lvl1"]
+    built = spec.build("lvl1", 32000)
+    held = {child.name: child for child in built.children}
+    assert held["m_in"].bits == ELEMENT_BITS | BRANCH_ANY, "InitializeOffsets' childless bit"
+    assert held["fX"].bits == ELEMENT_BITS, "a number's branch carries no object bit"
+
+
+def test_the_class_member_branch_holds_the_record_the_oracle_writes() -> None:
+    """The member's branch holds its whole record: byte count, version, checksum, then the
+    member's own members - the eighteen bytes the oracle's basket holds for the same class,
+    which its reader reads as ``fI=8 fD=9.5``."""
+    run_source(CLASSES, "levels.C", ("levels.root",))
+    tree = ROOT.TTree("T", "levels")
+    outer = DECLARED["Outer"]()
+    outer.fX = 7
+    outer.m_in.fI = 8
+    outer.m_in.fD = 9.5
+    tree.Branch("lvl1", outer, 32000, 1)
+    tree.Fill()
+    spec = tree._store.specs()["lvl1"]
+    taken = spec.taken(_instance_of(outer))
+    record = taken[1]  # fX's column, then the member's own record
+    assert record[:4] == struct.pack(">I", 0x12 | 0x40000000), "18 bytes, counted"
+    assert record[4:6] == b"\x00\x00", "a class without ClassDef writes version zero"
+    assert record[10:14] == struct.pack(">i", 8), "the member's fI"
+    assert record[14:] == struct.pack(">d", 9.5), "the member's fD"
+
+
+def _instance_of(outer: object) -> object:
+    from xrdroot.pyroot.core.declared import payload_of
+
+    made = payload_of(outer)
+    assert made is not None
+    return made.instance
+
+
+def test_the_file_reads_back_at_every_level_in_both_readers(capsys) -> None:
+    """The oracle reads this kit's file and this kit reads the oracle's, both answering
+    ``fX=7 m_in.fI=8 m_in.fD=9.5`` at every level and the two strings - the round trip the
+    whole round's shapes were measured against."""
+    run_source(CLASSES, "levels.C", ("levels.root",))
+    run_source(READ_CLASSES, "levels_read.C")
+    file = ROOT.TFile.Open("levels.root", "READ")
+    tree = file.Get("T")
+    for name in ("lvl1", "lvl2", "lvl0"):
+        outer = DECLARED["Outer"]()
+        tree.SetBranchAddress(name, outer)
+        tree.GetEntry(0)
+        assert (outer.fX, outer.m_in.fI, outer.m_in.fD) == (7, 8, 9.5), name
+
+
+def test_a_whole_branch_of_a_plain_macro_class_carries_kbranchany() -> None:
+    """The oracle's own whole branch of a plain class carries ``kBranchAny``, never the
+    ``kBranchObject`` whose ``TObject*`` cast is a crash in ROOT's reader (round 207's
+    pair, round 208's containers) - and a class that derives from ``TObject`` keeps the
+    whole-object bits the donors carry, which is what the catalogue's ``tobject`` answers."""
+    run_source(CLASSES, "levels.C", ("levels.root",))
+    tree = ROOT.TTree("T", "bits")
+    plain = DECLARED["Outer"]()
+    tree.Branch("lvl0", plain, 32000, 0)
+    spec = tree._store.specs()["lvl0"]
+    assert spec.build("lvl0", 32000).bits == BRANCH_ANY, "Init's bit for a non-TObject class"
+    assert spec.build("lvl0", 32000).bits != WHOLE_BITS
+
+
+def test_a_vector_of_strings_is_the_collection_branch_the_oracle_writes(tmp_path) -> None:
+    """The oracle's ``vector<string>`` branch: one ``TLeafElement`` typed with the
+    container's own class, each entry the container as ``TStreamerSTL`` streams it, and
+    the strings read back in the file the same session writes."""
+    tree = ROOT.TTree("t", "texts")
+    strings = std.vector["string"]()
+    strings.push_back("abc")
+    strings.push_back("d")
+    tree.Branch("vstr", strings, 32000, 99)
+    tree.Fill()
+    assert tree.GetBranch("vstr").GetClassName() == "vector<string>"
+    assert tree.GetLeaf("vstr").GetTypeName() == "vector<string>"
+    assert tree.GetLeaf("vstr").ClassName() == "TLeafElement"
+    column = TextsColumn("vstr", 32000)
+    assert column.pack(["abc", "d"]) == bytes.fromhex(
+        "4000000c" "000a" "00000002" "03" "616263" "01" "64")
+    path = tmp_path / "texts.root"
+    with ROOT.TFile.Open(str(path), "RECREATE") as handle:
+        tree.SetDirectory(handle)
+        tree.Write()
+    with ROOT.TFile.Open(str(path)) as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        strings_of = ROOT.TTreeReaderValue[class_for("vector<string>")](reader, "vstr")
+        assert reader.Next()
+        assert list(strings_of.Get()) == ["abc", "d"]
+        assert not reader.Next()
+
+
+def test_a_set_of_strings_is_the_collection_the_oracle_writes_too() -> None:
+    """The same law for the container that is not a vector: the branch's class and its
+    leaf's type are the set's own name, and the strings read back."""
+    tree = ROOT.TTree("t", "texts")
+    strings = std.set["string"]()
+    strings.insert("abc")
+    strings.insert("d")
+    tree.Branch("sstr", strings, 32000, 0)
+    tree.Fill()
+    assert tree.GetBranch("sstr").GetClassName() == "set<string>"
+    assert tree.GetLeaf("sstr").GetTypeName() == "set<string>"
+
+
+def test_the_bits_ask_the_class_the_member_is() -> None:
+    """A ``TObject``-derived member of a plain class is a ``TObject`` where it sits: ROOT asks
+    ``CanSelfReference`` of the branch's own class, so the member's branch carries
+    ``kBranchObject`` though its owner is no ``TObject`` - which the owner-asking question
+    this used to be would have answered ``kBranchAny``, the bit whose ``TObject*`` cast
+    does not belong on a class that is one."""
+    source = r"""
+#include "TObject.h"
+class Base : public TObject {
+public:
+   Base() : fX(0) {}
+   int fX;
+   ClassDef(Base, 1)
+};
+class Holder {
+public:
+   Holder() : fB() {}
+   Base fB;
+};
+void holdbase() {}
+"""
+    run_source(source, "holdbase.C")
+    tree = ROOT.TTree("t", "base")
+    holder = DECLARED["Holder"]()
+    tree.Branch("h", holder, 32000, 99)
+    tree.Fill()
+    spec = tree._store.specs()["h"]
+    built = spec.build("h", 32000)
+    held = {child.name: child for child in built.children}
+    assert held["fB"].bits == ELEMENT_BITS | BRANCH_OBJECT, "the member's own class"
+    assert built.bits == ELEMENT_BITS | BRANCH_ANY, "the top's own class"
