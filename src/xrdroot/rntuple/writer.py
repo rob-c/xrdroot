@@ -49,6 +49,7 @@ from pyntuple.schema import (
     RANGED,
     RECORD,
     REPETITIVE,
+    TYPE_CHECKSUM,
     AttributeSet,
     Column,
     Field,
@@ -938,12 +939,17 @@ class RecordSpec:
     number would be: ``f.rntuple('events', {'evt': RecordSpec(...)})``.
     """
 
-    __slots__ = ("cxx", "members")
+    __slots__ = ("cxx", "members", "stamp")
 
-    def __init__(self, cxx: str, members: Iterable[tuple[str, Any]]) -> None:
+    def __init__(
+        self, cxx: str, members: Iterable[tuple[str, Any]], stamp: tuple[int, int] | None = None
+    ) -> None:
         self.cxx = str(cxx)
         #: Each member's name, and the declaration of its field.
         self.members = [(str(name), spec) for name, spec in members]
+        #: The class's version and ``TClass`` checksum, which ROOT writes on a class's field
+        #: - ``None`` for a record that is no class of a dictionary, such as ``std::pair``.
+        self.stamp = stamp
 
     def __repr__(self) -> str:
         return f"<RecordSpec {self.cxx} of {', '.join(name for name, _ in self.members)}>"
@@ -1234,6 +1240,10 @@ class WritableRNTuple:
         """
         writer = _Record(name)
         under = self._add(name, spec.cxx, RECORD, [], writer, parent)
+        if spec.stamp is not None:
+            field = self._schema.fields[under]
+            field.type_version, field.checksum = spec.stamp
+            field.flags |= TYPE_CHECKSUM
         for member, member_spec in spec.members:
             _check_name(member, "field")
             writer.members.append((member, self._declare(member, member_spec, under)))
