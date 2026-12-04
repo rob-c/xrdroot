@@ -9317,3 +9317,56 @@ its own order-free test — a class the session declared, with a file layout of 
 un-reloaded through a load — and CI went green. The round's other CI red, the one glviewer
 render flake at the first push, was disproven by an alone-run (44/44 glviewer tests pass at
 the tip) and did not recur.
+
+**Round 209** (loop iteration 106; branch `r209-main`, base `2deaa0d6`, origin/main unmoved
+through the round): **W0-314 and W0-315 closed together - a key or a branch is read as the
+class its pointer asked for, and a member-wise record's checksum names the layout that wrote
+it; `stl/ReadFile` PASSES whole.**
+
+- **The cell carries the full class its pointer names** (`aa9b7f39`): `cell_type` spells a
+  template's arguments with it - `vector<Track>`, `map<string,long>`, no `std::` and no
+  spaces - where a `std::vector<Track> *`'s cell had said bare `vector` and lost the
+  element. `_spelling`/`_argument` moved to `emit_vars`, where both their users live.
+- **`GetObject` reads the key as the class the pointer names** (`f648b150`), through the new
+  `declared.requested_object`: a declared class is made from the record's members by name;
+  a container whose element is a declared class or a plain value is rebuilt as the container
+  asked for, each item the class its element names - the one `vector<Values>` into a
+  `vector<Track>`, a `list<Track>` and a `set<Track>` alike, the set in `operator<` order;
+  the file's own class or an undeclared one keeps what the read dressed.
+- **The member-wise head picks the layout** (`ca673933`): measured on the oracle's own file
+  and the kit's - the same bytes, `version 0 + checksum 0x77512d2d` - the record's
+  checksum names the very layout that wrote it (`ReadVersionForMemberWise`), and the kit had
+  read by the session's three-member `Values` where the file wrote five, leaving **320 bytes
+  unread**; `interp._member_wise_choice` picks per record (a plain version still leaves it
+  to the class in memory - MixedBaseClass's tolerated overshoot unchanged), and the
+  `CreateReadMemberWiseActions` warning goes with the memory layout alone.
+- **The branches** (`4b58ca69`): a container pointer bound null is made the container the
+  pointer was declared as (`reading._made_container`), and `bind_object`'s whole arm carries
+  `_requested` like its split arm - the `holder` branch into a `listHolder *` prints
+  `listHolder`'s own `Print`. W0-315's base row measured closed too: a `Derived : Base`
+  read whole, split and as a key with `fB` and `fD` both filled.
+- **The cast table** (`8e3e58d7`): `(int)w` of an `operator int()` is the operator's answer,
+  `(int)f` of an `operator double()` converts through it, `(int)b` of an `operator bool()`
+  likewise, an inherited operator is found through the bases, the whole number is made
+  first and the target's width narrows after (`u16(int(w))`), and a class with no conversion
+  is refused in a sentence at translation - C++ refuses the same cast, and Python's `int()`
+  was only that refusal in the wrong words.
+- **The gates found and the fixes landed** (`279c9245`): the deref of a program's class is
+  its own `operator*` (the type of `*c` is the operator's return, where the translator had
+  answered the class and the new refusal then refused `int v = *c`, which C++ compiles);
+  the member-wise warning fires again where no chooser picks by the head; the isolation
+  test's child takes this checkout's own engine src (round 208's gotcha, fourth site); and
+  the wrong-shape arms are pinned (a vector asked for as one Track, a container of
+  containers, a container asked of one object, a plain version's head).
+- **Measurements**: `io/datamodelevolution` whole **28 PASS / 7 FAIL / 7 DIFF / 2
+  UNSUPPORTED of 44** (round 208's 27/8/7/2); `io/cpp11Containers` 6/0/1 - identical; the io
+  kind whole at the source tip (770 tests, `--jobs 3`) **529 PASS / 132 FAIL / 40 DIFF / 69
+  UNSUPPORTED / 0 TIMEOUT** against round 208's io run: exactly one row moved
+  (`stl/ReadFile` FAIL -> PASS), no PASS lost; the tree kind whole (296 rows) **137/101/29/
+  28/1 - zero rows moved**.
+- **Gates** at the source tip (`gate209.sh`, self-healing): ruff; mypy 1225 files;
+  maintainability 41323 functions in 2223 files; components 1225 modules / 17419 imports /
+  0 undeclared; `mkdocs --strict`; the two-command coverage gate. **+15 unit tests**: twelve
+  in the new `test_pyroot_requested_reads.py`, three in `pycxx/test_pycxx_conversions.py`.
+  Two docs pages: the law (`docs/instructions/a-key-or-a-branch-is-read-as-the-class-its.md`)
+  and the checksum discovery (`docs/gotchas/a-member-wise-records-checksum-names-the-layout-that.md`).
