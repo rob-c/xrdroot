@@ -9213,3 +9213,10 @@ against the oracle). `W0-310` (the branch records' vector spelling) untouched th
 next round starts there, or at `W0-314` (`int()` of a dressed `Values`), `W0-315` (the
 `_Whole` path's base row), `W0-316` (the writer's level-1 split, measure first), `W0-312`
 (the four `ReadClass` lines), `W0-313` (cms-00's SMatrix warnings).
+
+**Round 207's CI** (run `47349018205` at `864a2b7a`): distribution, docs, lint and
+**test (macos-latest, 3.12) green**; the four ubuntu jobs (3.10/3.11/3.12/3.13) red on
+exactly the other session's two `test_gui_qtbench_plot.py` QImage assertions (`:821` and
+`:836`, `grapped == render_image`, 2 failed of 18570) — **red identically at the trunk's own
+pre-push run `47328719433` (`276ec9f4`, job `145026526362`, the same `:821` assertion)**.
+This round touches no qtbench or gui file; their session owns that fix.
