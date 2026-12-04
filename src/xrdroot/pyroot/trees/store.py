@@ -37,7 +37,8 @@ from .leaflist import LEAF_CLASSES, TYPE_NAMES
 __all__ = ["Slot", "Store", "memory_tree"]
 
 #: The kinds of leaf a slot can be, which say how it is read and written.
-SCALAR, FIXED, COUNTED, VECTOR, TEXT = "scalar", "fixed", "counted", "vector", "text"
+SCALAR, FIXED, COUNTED, VECTOR, TEXTS, TEXT = (
+    "scalar", "fixed", "counted", "vector", "texts", "text")
 #: A ``std::vector`` of fixed-layout rows - a ``vector<pair<A,B>>``: one count per entry
 #: and then every member of every element, member-wise, as ROOT writes the container.
 ROWS = "rows"
@@ -113,14 +114,16 @@ class Slot:
 
     @property
     def dtype(self) -> np.dtype[Any]:
-        return np.dtype(self.code) if self.kind != ROWS else np.dtype(object)
+        if self.kind in (ROWS, TEXTS):
+            return np.dtype(object)
+        return np.dtype(self.code)
 
     @property
     def typename(self) -> str:
         """What ``TLeaf::GetTypeName`` says: ``Float_t``, ``string``, or a container's own class."""
         if self.kind == TEXT and not self.title.endswith("/C"):
             return "string"
-        if self.kind in (ROWS, VECTOR):
+        if self.kind in (ROWS, VECTOR, TEXTS):
             # A container's leaf is typed with the container's own class name, its nested
             # closing bracket spaced as ROOT's files space one.
             from ...wbranch import root_spelled
@@ -131,13 +134,13 @@ class Slot:
     @property
     def classname(self) -> str:
         """The leaf's class: ``TLeafF`` and its kin, or ``TLeafElement`` for a vector."""
-        if self.kind in (VECTOR, ROWS):
+        if self.kind in (VECTOR, ROWS, TEXTS):
             return "TLeafElement"
         return LEAF_CLASSES[self.code]
 
     def read(self, counts: Mapping[str, int]) -> Any:
         """This entry's value, from the address: a number, an array or a string."""
-        if self.kind in (SCALAR, TEXT, VECTOR, ROWS):
+        if self.kind in (SCALAR, TEXT, VECTOR, ROWS, TEXTS):
             return self.address.get()
         count = self.size if self.counter is None else counts[self.counter] * self.size
         room = self.address.room
@@ -164,6 +167,8 @@ class Slot:
             return self.itemsize  # one number, which every entry of a scalar leaf is
         if self.kind == TEXT:
             return len(str(value)) + 1
+        if self.kind == TEXTS:
+            return sum(len(str(one)) + 1 for one in value) + 10
         if self.members:
             # A row of members: so many of them, each the fixed bytes of its numbers. A member
             # that is an object adds a record of its own size, which this estimate leaves
@@ -180,7 +185,7 @@ class Slot:
     def _assembled(self, values: list[Any]) -> Any:
         if self.kind == TEXT:
             return [str(value) for value in values]
-        if self.kind == ROWS:
+        if self.kind in (ROWS, TEXTS):
             return [list(row) for row in values]
         if self.kind in (COUNTED, VECTOR):
             return _jagged(values, self.dtype)
@@ -209,6 +214,10 @@ class Slot:
 
             return Pairs(self.members, classname=self.typename, split=self.split,
                          basket_size=self.basket_size)
+        if self.kind == TEXTS:
+            from ...wbranch import Texts
+
+            return Texts(self.typename, split=self.split, basket_size=self.basket_size)
         if self.kind == VECTOR:
             return Vector(self.code, classname=self.typename, split=self.split,
                           basket_size=self.basket_size)
@@ -226,12 +235,12 @@ def _at_fill(value: Any, kind: str) -> Any:
 
 
 def _kind(code: str, address: Address, size: int, counter: str | None) -> str:
-    if getattr(address, "members", ()):
+    if getattr(address, "members", ()):  # a container of pairs, complex values or objects
         return ROWS
+    if address.sized:  # a container of its own: numbers, or the strings a text one holds
+        return TEXTS if address.text else VECTOR
     if code == "C" or address.text:
         return TEXT
-    if address.sized:
-        return VECTOR
     if counter is not None:
         return COUNTED
     return FIXED if size > 1 else SCALAR

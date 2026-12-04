@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from .sizes import Streamed, streamed
-from .store import OBJECT, TEXT, VECTOR, Store
+from .store import OBJECT, TEXT, TEXTS, VECTOR, Store
 
 __all__ = [
     "LeafInfo",
@@ -148,7 +148,7 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
     grouped: dict[str, list[LeafInfo]] = {}
     objects: dict[str, BranchInfo] = {}
     for slot in store.slots.values():
-        if slot.kind in (OBJECT, VECTOR):  # a branch of objects: a vector is one too
+        if slot.kind in (OBJECT, VECTOR, TEXTS):  # a branch of objects: a vector is one too
             from .objectinfo import object_info
 
             objects[slot.branch] = object_info(slot, stats, store.entries, written)

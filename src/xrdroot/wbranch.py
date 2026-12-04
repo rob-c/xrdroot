@@ -47,6 +47,7 @@ from .wcolumns import (
     RecordsColumn,
     StreamedColumn,
     StringRows,
+    TextsColumn,
     VectorColumn,
     _numbered,
     nested_members,
@@ -497,6 +498,25 @@ class Vector(Spec):
     def build(self, name: str, basket_size: int) -> Branch:
         column = VectorColumn(name, self.code, self._size(basket_size))
         info = _collection_info(self.classname or f"vector<{CXX[self.code]}>", "", MEMBER)
+        leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
+        return Branch(name, name, self.split, column, [leaf], info)
+
+
+@dataclass(frozen=True)
+class Texts(Spec):
+    """A container of strings per entry, whole whatever the branch's split level: ROOT cannot
+    split one - its own ``vector<string>`` branch at level 99 is the same single branch of a
+    collection - so each entry is the container as ``TStreamerSTL`` streams it.
+
+    ``classname`` is the container's own C++ spelling - ``vector<string>``, ``set<string>`` -
+    the name the branch's record and its leaf's type both carry.
+    """
+
+    classname: str = ""
+
+    def build(self, name: str, basket_size: int) -> Branch:
+        column = TextsColumn(name, self._size(basket_size))
+        info = _collection_info(self.classname or "vector<string>", "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 

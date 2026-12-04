@@ -239,6 +239,31 @@ class VectorColumn(StreamedColumn):
         return _interleaved(heads, data, counts * self.dtype.itemsize), sizes
 
 
+class TextsColumn(StreamedColumn):
+    """A container of strings per entry: byte count, version, how many, then the strings, each
+    its length - one byte, or 255 and four - and its bytes, as ``TStreamerSTL`` streams a
+    collection of ``std::string`` - measured on the 6.40 oracle's own ``vector<string>``
+    branch, byte for byte."""
+
+    __slots__ = ()
+
+    def pack(self, value: Any) -> bytes:
+        return self.pack_many([value])[0]
+
+    def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
+        bodies = [b"".join(_tstring(str(text)) for text in row) for row in values]
+        rows = list(values)
+        counts = np.fromiter((len(row) for row in rows), dtype=np.int64, count=len(rows))
+        widths = np.fromiter((len(body) for body in bodies), dtype=np.int64, count=len(bodies))
+        sizes = 10 + widths
+        heads = np.zeros((len(counts), 10), dtype=np.uint8)
+        heads[:, :4] = ((sizes - 4) | BYTE_COUNT).astype(">u4").view(np.uint8).reshape(-1, 4)
+        heads[:, 4:6] = np.full(len(counts), VECTOR_VERSION, ">u2").view(np.uint8).reshape(-1, 2)
+        heads[:, 6:] = counts.astype(">u4").view(np.uint8).reshape(-1, 4)
+        data = np.frombuffer(b"".join(bodies), dtype=np.uint8)
+        return _interleaved(heads, data, widths), sizes
+
+
 class PairsColumn(StreamedColumn):
     """A container of pairs per entry, written member-wise as ROOT collects one.
 
