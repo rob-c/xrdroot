@@ -260,7 +260,19 @@ class Inference(EmitterBase):
         held = inner.args[0] if inner is not None and inner.is_smart and inner.args else None
         if isinstance(held, CType):
             return held  # ``*p`` of a ``std::unique_ptr<T>`` is the ``T`` it holds
+        called = self._member_result(inner, "operator*")
+        if called is not None:
+            return called  # ``*c`` of a class of the program's: its own operator* is the call
         return self.reader_element(inner, "value") or inner
+
+    def _member_result(self, inner: CType | None, name: str) -> CType | None:
+        """What a class of the program's own ``name`` operator returns - the deref of one of
+        its objects is that call, so its return is what the deref is - or ``None``."""
+        info = self.program.classes.get(inner.name) if inner is not None else None
+        if info is None or name not in info.methods:
+            return None
+        returns = info.methods[name][0].returns
+        return returns.value() if returns is not None and not returns.is_auto else None
 
     def _type_binary(self, node: Binary) -> CType | None:
         left, right = self.typeof(node.left), self.typeof(node.right)

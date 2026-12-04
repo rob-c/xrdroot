@@ -40,7 +40,7 @@ def test_a_classs_increments_and_dereference_call_its_operators(
     text = translate(source, "t.C")
     assert "def _postinc(self, arg0):" in text and "def _preinc(self):" in text
     assert "old = c._postinc(0)" in text and "    c._preinc()\n" in text
-    assert "v = int(c._deref())" in text
+    assert "v = c._deref()" in text  # the deref of a class is its operator*, whose int it is
     run_source(source, "t.C", root=fake())
     assert capsys.readouterr().out == "1 2 20\n"
 

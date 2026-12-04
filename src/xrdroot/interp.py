@@ -1441,7 +1441,11 @@ def _field_by_field(
     the warning says as ROOT says it.
     """
     head = _versioned(buf)
-    if choose is not None:
+    if choose is None:
+        if warning is not None:
+            warning()  # nothing picks by the head: the caller's columns are the ones, and its
+            # warning with them
+    else:
         picked, by_memory = choose(head)
         if by_memory and warning is not None:
             warning()

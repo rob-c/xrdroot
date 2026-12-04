@@ -24,8 +24,13 @@ ALLOWED = ("xrdroot.pycxx", "xrdroot.cppstd")
 
 
 def test_importing_and_running_the_translator_loads_nothing_above_it(tmp_path: Path) -> None:
-    source = Path(__file__).resolve().parents[2] / "src"
-    environment = {**os.environ, "PYTHONPATH": str(source), "XRDROOT_CINT_CACHE": str(tmp_path)}
+    # The child resolves the engines through the editable install unless it is given this
+    # checkout's own engine src, so a worktree's new engine name would fail it (round 208's
+    # gotcha) - the engines are the translator's own layer, and loading them is not loading
+    # anything above it.
+    root = Path(__file__).resolve().parents[2]
+    source = os.pathsep.join(str(root / part) for part in ("src", "pycppstd/src", "pycxx/src"))
+    environment = {**os.environ, "PYTHONPATH": source, "XRDROOT_CINT_CACHE": str(tmp_path)}
     done = subprocess.run(
         [sys.executable, "-c", SCRIPT], capture_output=True, text=True, env=environment,
         check=True, cwd=tmp_path,

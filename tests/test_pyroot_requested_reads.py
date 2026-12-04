@@ -230,3 +230,84 @@ def test_the_memberwise_record_read_by_its_own_checksum_says_nothing(capsys):
     _file().GetObject("holder", h)
     assert "CreateReadMemberWiseActions" not in capsys.readouterr().out
     assert (h.value.fValues[0].fX, h.value.fValues[9].fY) == (100.0, 1009.0)
+
+
+def test_an_object_of_no_shape_of_the_asked_class_is_left_as_it_is():
+    """A vector of numbers asked for as one Track is no conversion this kit makes: the
+    found object stands, and the caller's own class names what it really is."""
+    tr = Cell(None, "Track")
+    found = _file().GetObject("vecint", tr)
+    assert str(found.__cpp_name__) == "vector<int>"
+
+
+def test_a_container_of_containers_asked_for_is_left_as_it_is():
+    nested = Cell(None, "vector<vector<int>>")
+    found = _file().GetObject("vecint", nested)
+    assert str(found.__cpp_name__) == "vector<int>"
+
+
+def test_a_container_asked_for_of_one_object_is_left_as_it_is():
+    one = Cell(None, "vector<Track>")
+    found = _file().GetObject("val", one)
+    assert type(found).__name__ == "Values"
+
+
+#: A ``ClassDef``'d class writes a plain version at its member-wise record's head, and the
+#: layout is the class in memory's - not the file's - so a class that gained a member since
+#: the file was written is warned about and read past, as ROOT reads past it.
+VERSIONED = r"""
+#include <vector>
+#include "TFile.h"
+class Noted {
+public:
+   Noted() : fA(0) {}
+   int fA;
+   ClassDef(Noted, 1);
+};
+class Box {
+public:
+   std::vector<Noted> fItems;
+   int fAfter[4];
+};
+void versioned_write(const char *filename = "versioned.root") {
+   TFile *f = TFile::Open(filename,"RECREATE");
+   Box box;
+   for (int i = 0; i < 3; ++i) {
+      Noted one;
+      one.fA = 10 + i;
+      box.fItems.push_back(one);
+   }
+   box.fAfter[0] = 7;
+   f->WriteObject(&box,"box");
+   delete f;
+}
+"""
+
+GROWN = r"""
+#include <vector>
+#include "TFile.h"
+class Noted {
+public:
+   Noted() : fA(0), fB(0) {}
+   int fA;
+   int fB;
+   ClassDef(Noted, 1);
+};
+class Box {
+public:
+   std::vector<Noted> fItems;
+   int fAfter[4];
+};
+void versioned_read() {}
+"""
+
+
+def test_a_plain_version_head_leaves_the_layout_to_the_class_in_memory(capsys, tmp_path):
+    for _ in fresh(tmp_path):
+        run_source(VERSIONED, "versioned_write.C", ("versioned.root",))
+        run_source(GROWN, "versioned_read.C")
+        box = Cell(None, "Box")
+        found = ROOT.TFile.Open("versioned.root", "READ").GetObject("box", box)
+        out = capsys.readouterr().out
+        assert "CreateReadMemberWiseActions" in out and "read too many bytes" in out
+        assert [one.fA for one in found.fItems] == [10, 11, 12]
