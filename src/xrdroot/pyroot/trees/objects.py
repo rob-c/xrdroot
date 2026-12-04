@@ -335,6 +335,7 @@ class MacroWhole(_Whole):
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
         from ...wbranch import DeclaredWhole, Described
         from ...wdobjects import write_members
+        from ...wsplit import BRANCH_ANY
         from ..core.declared import payload_of
 
         made = payload_of(obj)
@@ -352,8 +353,16 @@ class MacroWhole(_Whole):
         described = tuple(Described(name, info[1], info[0], info[2])
                           for name, info in catalogue.entries().items())  # fmt: skip
         own, _sum = catalogue.version_of(made.classname)
+        # ``kBranchObject`` only for a class that derives from ``TObject`` - measured on the
+        # 6.40 oracle, whose own whole branch of a plain class carries ``kBranchAny``
+        # (``TBranchElement::Init`` asks ``CanSelfReference`` of the class and sets the bit by
+        # ``IsTObject()``), where this kit's whole-object default is ``kBranchObject`` for every
+        # class - and casting a plain class to a ``TObject*`` for the pointer map, as that bit
+        # makes ROOT's own reader do, is a crash.
+        flags = None if catalogue.tobject(made.classname) else BRANCH_ANY
         return DeclaredWhole(made.classname, checksum, version if own else -1, described,
-                             tuple(catalogue.used), split=0, basket_size=bufsize)  # fmt: skip
+                             tuple(catalogue.used), split=0, basket_size=bufsize,
+                             flags=flags)  # fmt: skip
 
     def entry(self, obj: Any) -> bytes:
         from ...wdobjects import write_members
@@ -503,14 +512,20 @@ def _merged_pointed_at(catalogue: Any, described: set[str], cls: Any) -> None:
 
 def _splittable(obj: Any, split: int) -> bool:
     """Can :class:`Macro` split an object of a macro's class: a class of numbers alone, standing
-    on no base, at a split level above 0?"""
+    on no base, at a split level above 0? Anything else - a ``TString``, a class a member is of,
+    a container - is :class:`MacroSplit`'s, which holds what it cannot write as a branch of a
+    member's own the way ROOT does, where this class's ``_basic`` would have crashed."""
     if split < 1:
         return False
     try:
         layout = declared(type(obj))
     except UnsupportedFeatureError:
         return False
-    return not layout.bases  # a base is a branch of its own, which :class:`MacroSplit` makes
+    if layout.bases:  # a base is a branch of its own, which :class:`MacroSplit` makes
+        return False
+    from ...wsplit import _number
+
+    return all(_number(member.stype) for member in layout.members)
 
 
 class Lorentz4(_Whole):

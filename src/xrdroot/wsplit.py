@@ -36,6 +36,7 @@ from .wbranch import (
     ELEMENT_BITS,
     NOT_A_MEMBER,
     TOP,
+    WHOLE_OBJECT,
     Branch,
     CollectionBranch,
     Described,
@@ -206,9 +207,9 @@ class _Unroller:
         element = self.elements(owner)[fid]
         node = Node(name, owner, parent, fid, btype, split, element, path)
         if split <= 0:
-            return _held_whole(node)
+            return self.held_whole(node)
         if self.cannot_split(element):
-            return _held_whole(node._replace(split=0))
+            return self.held_whole(node._replace(split=0))
         if element[0] == "TStreamerBase":
             return self.base(node)
         if _class_of(element) == CLONES_CLASS:
@@ -221,7 +222,7 @@ class _Unroller:
             )
         if node.stype in (OBJECT, ANY) and not _a_pointer(element):
             return self.object_member(node)
-        return _held_whole(node)
+        return self.held_whole(node)
 
     def base(self, node: Node) -> Node:
         """A base's branch: its elements' branches under it, ``fType`` 1."""
@@ -358,27 +359,39 @@ class _Unroller:
             )
         return bool(self.elements(classname))
 
+    def held_whole(self, node: Node) -> Node:
+        """A branch holding its member whole, when the member is one this writer has written
+        as ROOT does: a number or a fixed array of them, a ``TString``, one of
+        :data:`WRITTEN_WHOLE`, or a class the program declared held by value - which is the
+        branch ROOT gives a class member at split level 1, where it splits the object's
+        members and each member's own members stay whole inside it. Anything else, a container
+        or a pointer, keeps the whole object unsplit, which is how it was written before."""
+        element, stype = node.element, node.stype
+        numbers = stype in BASIC or _numbers(stype)
+        if element[0] == "TStreamerBasicType" and numbers:
+            return node
+        if stype == TSTRING or (stype in (OBJECT, ANY) and _class_of(element) in WRITTEN_WHOLE):
+            return node
+        if _declared_class(self.catalogue, element):
+            return node
+        raise UnsupportedFeatureError(
+            f"{node.owner}::{element[1]} is a member this writer does not write into a branch "
+            f"of its own yet; give the branch split level 0 and the object is written whole"
+        )
+
 
 #: The classes of ROOT's a member of a split object is written whole by here, each as its own
 #: streamer writes it - checked against ROOT 6.40's own baskets.
 WRITTEN_WHOLE = frozenset({"TVector3", "TRef", "TRefArray"})
 
 
-def _held_whole(node: Node) -> Node:
-    """A branch holding its member whole, when the member is one this writer has written as
-    ROOT does: a number or a fixed array of them, a ``TString``, or one of
-    :data:`WRITTEN_WHOLE` - anything else, a container or a pointer, keeps the whole object
-    unsplit, which is how it was written before."""
-    element, stype = node.element, node.stype
-    numbers = stype in BASIC or _numbers(stype)
-    if element[0] == "TStreamerBasicType" and numbers:
-        return node
-    if stype == TSTRING or (stype in (OBJECT, ANY) and _class_of(element) in WRITTEN_WHOLE):
-        return node
-    raise UnsupportedFeatureError(
-        f"{node.owner}::{element[1]} is a member this writer does not write into a branch of "
-        f"its own yet; give the branch split level 0 and the object is written whole"
-    )
+def _declared_class(catalogue: Catalogue, element: Element) -> bool:
+    """Is ``element`` a class the program declared, held by value - the member a branch of its
+    own holds whole, as ROOT holds a class member at split level 1?"""
+    if element[0] not in WHOLE_OBJECT or _a_pointer(element):
+        return False
+    held = _class_of(element)
+    return held is not None and catalogue.declared(held) is not None
 
 
 class _Where(NamedTuple):
@@ -507,10 +520,13 @@ class SplitDeclared(Spec):
 
     def classes(self) -> tuple[str, ...]:
         """ROOT's classes the file describes for this branch: those an entry reached, and
-        each one a member is written whole as - a ``TRefArray`` the catalogue never lays out."""
+        each one a member is written whole as - a ``TRefArray`` the catalogue never lays out.
+        The program's own classes are not here: a class the catalogue declares is described
+        by ``described`` instead, and a name in ``classes`` is looked up among ROOT's."""
         whole = (_class_of(node.element) for node in _walk(self.nodes)
                  if node.stype in (OBJECT, ANY))  # fmt: skip
-        return tuple(dict.fromkeys((*super().classes(), *self.used, *(n for n in whole if n))))
+        held = (n for n in whole if n and self.catalogue.declared(n) is None)
+        return tuple(dict.fromkeys((*super().classes(), *self.used, *held)))
 
     def declared(self) -> tuple[Any, ...]:
         return self.described
@@ -520,19 +536,39 @@ class SplitDeclared(Spec):
         return ElementInfo(node.owner, node.parent, node.clones, checksum, version, node.fid,
                            node.btype, node.stype, count=count)  # fmt: skip
 
-    def _flags(self, owner: str, stype: int = BASE_TYPE) -> int:
-        """The bits ``TBranchElement::Init`` sets on a branch: ``kBranchObject`` - or for a class
-        not deriving from ``TObject`` ``kBranchAny`` - on the top and on a base or an object
-        member, an object pointer among them, whose class may point back at itself."""
-        if stype not in SELF_REFERENCING or owner == "TString":
+    def _flags(self, owner: str, stype: int = BASE_TYPE, children: tuple[Node, ...] = ()) -> int:
+        """The bits a branch carries, as ROOT's own two passes leave them.
+
+        The constructor's ``Init`` sets ``kBranchObject`` - or for a class not deriving from
+        ``TObject`` ``kBranchAny`` - on the top and on a base or an object member, an object
+        pointer among them, whose class may point back at itself; the first fill's
+        ``InitializeOffsets`` then sets ``kBranchAny``, whatever the class, on a sub-branch
+        with no branches under it whose member's streamer type is past ``kObject`` - which is
+        how a class member without a ``ClassDef`` held whole (``kAny``) comes to carry the
+        bit, the branch a level-1 split gives it. ``owner`` is the branch's own class - for
+        the top the class it holds, for a member the class the member is - because ROOT asks
+        ``CanSelfReference`` of the branch's class, not of the class that declared the member."""
+        if stype == ANY and not children and self._may_reference(owner):
+            return ELEMENT_BITS | BRANCH_ANY
+        if stype not in SELF_REFERENCING or not self._may_reference(owner):
             return ELEMENT_BITS
         return ELEMENT_BITS | (BRANCH_OBJECT if self.catalogue.tobject(owner) else BRANCH_ANY)
+
+    def _may_reference(self, owner: str) -> bool:
+        """ROOT's ``CanSelfReference``: a plain class may always point back at itself, a string
+        never, and a container when the class of its elements may."""
+        from .cppstd.containers import element_spelling
+
+        if owner in ("string", "TString"):
+            return False
+        held = element_spelling(owner)
+        return True if held is None else self._may_reference(held)
 
     def _branch(self, node: Node, size: int, holder: Any = None, count: Any = None) -> Branch:
         """One node's branch, and the branches under it."""
         if node.btype == CLONES:
             return self._clones(node, size)
-        flags = self._flags(node.owner, node.stype)
+        flags = self._flags(_class_of(node.element) or node.owner, node.stype, node.children)
         if not node.leafy:
             kids = [self._branch(kid, size, holder, count) for kid in node.children]
             return Branch(node.name, node.shown, node.split, NoBaskets(size), [], self._info(node),
@@ -545,7 +581,9 @@ class SplitDeclared(Spec):
         entry held - and its members' branches, each pointing back at it."""
         leaf = ElementLeaf(node.title, node.title, 0, node.fid, node.stype)
         top = CollectionBranch(node.name, node.title, node.split, HeldCount(node.name, size),
-                               [leaf], self._info(node), flags=self._flags(node.owner, node.stype))
+                               [leaf], self._info(node),
+                               flags=self._flags(_class_of(node.element) or node.owner,
+                                                 node.stype))
         top.children = [self._branch(kid, size, top, leaf) for kid in node.children]
         return top
 
