@@ -146,6 +146,10 @@ class Dictionary:
     linkdef: str = ""
     selection: str = ""
     includes: list[str] = field(default_factory=list)
+    #: Whether rootcling writes a rootmap: what makes the library autoloadable for the
+    #: classes it declares. ``NO_ROOTMAP`` is roottest's way of saying it must not be -
+    #: the classes are found once it is loaded by name, and never before.
+    rootmap: bool = True
 
 
 @dataclass

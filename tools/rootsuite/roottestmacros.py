@@ -117,6 +117,8 @@ def _dictionary(self: Directory, args: list[str]) -> None:
     ctest = targetname(self, args[0]) + "-build"
     entry = generate_dictionary(self, [args[0], *parsed["UNPARSED"], "MODULE", args[0],
                                        "LINKDEF", *parsed.get("LINKDEF", [])[:1]])
+    if parsed.get("NO_ROOTMAP"):
+        entry.rootmap = False  # found once loaded by name, never autoloaded for a class
     target = library(self, args[0] + "libgen", sources(self, parsed.get("SOURCES", [])), [],
                      output=builds.library_name(args[0]))
     target.dictionaries.append(entry)
@@ -143,7 +145,8 @@ def _reflex_dictionary(self: Directory, args: list[str]) -> None:
     selection = parsed.get("SELECTION", [""])[0]
     entry = Dictionary(args[0], self.relative, sources(self, parsed["UNPARSED"]),
                        selection=self.relative_path(selection) if selection else "",
-                       includes=self.includes())
+                       includes=self.includes(),
+                       rootmap=not parsed.get("NO_ROOTMAP"))
     libname = parsed.get("LIBNAME", [""])[0]
     target = library(self, name + "-libgen", [], parsed.get("LIBRARIES", []),
                      output=builds.library_name(libname) if libname else args[0] + "_dictrflx")

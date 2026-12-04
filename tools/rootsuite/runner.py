@@ -459,6 +459,15 @@ def stale(work: Path) -> bool:
     return written.exists() and written.read_text().strip() != _stamp().strip()
 
 
+#: Directories the roottest build tree has but no source tree does: a test writes its logs
+#: into them (``../logs/01/``, ``../logs/cms-00/``), and roottest's own ``.gitignore`` lists
+#: them as generated - so the working copy has to make them the way the build does.
+WRITTEN_DIRS = (
+    "roottest/root/io/datamodelevolution/logs/01",
+    "roottest/root/io/datamodelevolution/logs/cms-00",
+)
+
+
 def refresh(work: Path) -> None:
     """Let another xrdroot's working copy be copied and translated again.
 
@@ -491,6 +500,11 @@ def prepare(root: Path, work: Path, directories: Iterable[str]) -> None:
         for entry in sorted(source.iterdir()):
             _copy(entry, target / entry.name)
         (target / ".rootsuite-copied").touch()
+    for relative in WRITTEN_DIRS:
+        # A directory no CMake rule names but a test writes into: roottest's build makes
+        # them (its .gitignore lists them), so a working copy that lacks them sends the
+        # test's log streams nowhere - or, before round 206's silence, into an exception.
+        (work / relative).mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     (work / ".rootsuite-stamp").write_text(_stamp() + "\n")
 

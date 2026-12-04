@@ -512,7 +512,14 @@ def _indexed(path: Path) -> Library | None:
 
 def provides(library: Library, name: str) -> bool:
     """Whether ``library`` declares ``name`` at its top: a class, function, namespace or
-    enumeration - what its rootmap makes it loadable for."""
+    enumeration - what its rootmap makes it loadable for.
+
+    A library built with no rootmap declares nothing loadable: ROOT finds its classes
+    only once it is loaded by name, and asking for one of them before that is what
+    prints the missing-dictionary warning rather than finding the library.
+    """
+    if not library.rootmap:
+        return False
     if name in library.names or any(each.get("name") == name for each in library.enums):
         return True
     return any(each.split("::")[0] == name for each in library.classes)
