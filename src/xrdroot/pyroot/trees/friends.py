@@ -10,6 +10,7 @@ the entries a loop, a ``Draw`` or a ``Scan`` goes through.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 import numpy as np
@@ -135,10 +136,20 @@ class _Friends(_Reading):
 
     def _indexed_read(self, backing: Any, text: str) -> list[tuple[str, Any]]:
         """The friends with an index that ``text`` reads, which ``backing`` does not read
-        beside it entry for entry already."""
+        beside it entry for entry already.
+
+        The alias is looked for as the START of a dotted name, not as a substring: a
+        ``TSelector`` proxy drawn by its file's name - ``tree.Draw("there.C")`` - contains
+        ``there.`` and is no read of a friend called ``there``.
+        """
         attached = getattr(backing, "friends", {})
-        return [(alias, friend) for alias, friend in self._friends
-                if friend._index is not None and f"{alias}." in text and alias not in attached]
+        found = []
+        for alias, friend in self._friends:
+            if friend._index is None or alias in attached:
+                continue
+            if re.search(rf"(?<![\w.]){re.escape(alias)}\.", text):
+                found.append((alias, friend))
+        return found
 
     @staticmethod
     def _entries_in(backing: Any, index: _Index) -> np.ndarray[Any, Any]:
