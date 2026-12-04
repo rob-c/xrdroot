@@ -66,9 +66,23 @@ def test_an_ofstream_writes_a_file_as_cout_writes_and_adds_to_one_asked_to(
     assert Path(path).read_text() == "1.5 2\nmore\n"
     unopened = rt.ofstream()
     assert not unopened.is_open() and unopened.flush() is unopened
+    unopened << 1  # C++'s failbit: discarded, never raised
     unopened.close()
-    with pytest.raises(ValueError, match="before a file"):
-        unopened << 1
+
+
+def test_an_ofstream_that_cannot_open_discards_its_writes_as_failbit_does(
+    tmp_path: Path,
+) -> None:
+    """A stream on a path it cannot open sets failbit and every ``<<`` is a no-op, never an
+    exception - ROOT's own tests open twenty-six log streams into ``../logs/`` and rely on
+    the silence, whether the build made the directory or not."""
+    stream = rt.ofstream(str(tmp_path / "no" / "such" / "dir" / "x.log"))
+    assert not stream.is_open()
+    stream << 1.5 << " text" << rt.endl
+    assert stream.flush() is stream
+    stream.close()
+    stream._destruct()
+    assert not (tmp_path / "no").exists()
 
 
 def test_r_assert_is_an_assert(capsys: pytest.CaptureFixture[str]) -> None:

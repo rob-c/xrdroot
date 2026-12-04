@@ -300,6 +300,27 @@ class _OpenMode:
 ios = _OpenMode()
 
 
+class _Unopened:
+    """Where a stream whose file is not open writes: nowhere, as C++'s failbit discards.
+
+    C++'s ``std::ofstream`` on a path it cannot open - a directory no build made, a file
+    nothing permits - sets failbit and every ``<<`` is a no-op; it never raises. ROOT's own
+    tests open twenty-six log streams into ``../logs/`` and rely on the silence.
+    """
+
+    closed = True
+
+    def write(self, text: str) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+
+#: The one sink a stream whose open failed writes to.
+_UNOPENED = _Unopened()
+
+
 class ofstream(ostream):
     """``std::ofstream``: a stream into a file, made afresh - or added to, ``std::ios::app``."""
 
@@ -312,12 +333,17 @@ class ofstream(ostream):
     def open(self, filename: Any, mode: Any = None) -> None:
         append = "app" in str(mode or "")
         self._name = str(filename)
-        self._file = open(self._name, "a" if append else "w", encoding="utf-8")
+        try:
+            self._file = open(self._name, "a" if append else "w", encoding="utf-8")
+        except OSError:
+            # The open failed: the stream is bad and its writes are discarded, as C++'s
+            # failbit does - it is the same silence ``ifstream`` keeps below.
+            self._file = None
 
     @property
     def target(self) -> Any:
         if self._file is None:
-            raise ValueError("std::ofstream written to before a file was opened for it")
+            return _UNOPENED
         return self._file
 
     def is_open(self) -> bool:

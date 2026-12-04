@@ -236,19 +236,41 @@ class StmtEmitter(CallEmitter):
     def statements(self, body: list[Stmt]) -> None:
         """Statements in a row; after a local whose destructor does something, the rest in a
         ``try`` whose ``finally`` runs it - where C++ runs it, as the scope ends, whatever way.
+
+        A run of declarations shares one ``try``: C++ runs all their destructors at the same
+        scope end, in reverse construction order, so one guard carries the whole run's meaning.
+        Nesting one guard per declaration is not only deeper than that - a run of twenty-six
+        ``ofstream`` locals nests past the number of blocks Python's own compiler accepts in
+        a function, and ROOT's own tests write runs that long.
         """
-        for index, stmt in enumerate(body):
-            declares = isinstance(stmt, DeclStmt) or (isinstance(stmt, ClassDecl) and bool(
-                stmt.declarators))  # ``struct Raii {...} guard("x");``
-            outer, self.destructed = self.destructed, [] if declares else None
-            try:
-                self.statement(stmt)
-                ending = self.destructed
-            finally:
-                self.destructed = outer
+        index = 0
+        total = len(body)
+        while index < total:
+            stmt = body[index]
+            if not self._declares(stmt):
+                outer, self.destructed = self.destructed, None
+                try:
+                    self.statement(stmt)
+                finally:
+                    self.destructed = outer
+                index += 1
+                continue
+            ending: list[str] = []
+            while index < total and self._declares(body[index]):
+                outer, self.destructed = self.destructed, ending
+                try:
+                    self.statement(body[index])
+                finally:
+                    self.destructed = outer
+                index += 1
             if ending:
-                self._destroyed_after(body[index + 1 :], ending, stmt)
+                self._destroyed_after(body[index:], ending, stmt)
                 return
+
+    def _declares(self, stmt: Stmt) -> bool:
+        """Does this statement declare something a destructor could belong to?"""
+        return isinstance(stmt, DeclStmt) or (isinstance(stmt, ClassDecl) and bool(
+            stmt.declarators))  # ``struct Raii {...} guard("x");``
 
     def _destroyed_after(self, rest: list[Stmt], ending: list[str], stmt: Stmt) -> None:
         self.out.line("try:", stmt.where)

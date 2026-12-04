@@ -161,3 +161,17 @@ def test_a_smart_pointer_holding_a_file_closes_it_as_the_scope_ends():
         text = body("{\n" + declaration + "\n}\nprintf(\"after\\n\");")
         assert "finally:" in text, declaration
         assert "f._destruct()" in text, declaration
+
+
+def test_a_run_of_destructible_locals_shares_one_guard_whatever_its_length():
+    """A run of declarations shares one ``try``/``finally``: C++ runs all their destructors
+    at the same scope end, in reverse construction order, and nesting one guard per
+    declaration is deeper than that meaning - a run of twenty-six ``ofstream`` locals nests
+    past the number of blocks Python's own compiler accepts in a function, and ROOT's own
+    data-model-evolution test declares that many (``test2.cxx``'s control files)."""
+    declared = "\n".join(f'std::ofstream o{i:02}("l{i:02}.txt");' for i in range(30))
+    text = body(declared + '\nprintf("in\\n");')
+    compile(text, "t.C", "exec")
+    expect((text.count("finally:"), 1), (text.count("try:"), 1))
+    first, last = text.index("o00._destruct()"), text.index("o29._destruct()")
+    expect((first > last, True))  # reverse construction order, as C++ destroys them
