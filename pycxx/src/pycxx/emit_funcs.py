@@ -22,6 +22,7 @@ from .emit_expr import is_container as is_container
 from .emit_vars import Context as Context
 from .emit_vars import VariableEmitter as VariableEmitter
 from .emit_vars import _mentions as _mentions
+from .emit_vars import _spelling as _spelling
 from .emit_vars import addressable as addressable
 from .labels import lower as lower
 from .nodes import Capture as Capture
@@ -90,24 +91,6 @@ def _declared(ctype: CType) -> str:
     the generated module might not have.
     """
     return repr(_spelling(ctype)) if _object(ctype) and ctype.name else "None"
-
-
-def _spelling(ctype: CType) -> str:
-    """A parameter's type spelled as a container class names itself: ``vector<Values>``,
-    ``map<string,int>`` - no ``std::`` and no spaces, so that the two sides of the
-    dispatcher's comparison are the same text."""
-    name = "::".join(part for part in ctype.name.split("::") if part != "std")
-    if not ctype.args:
-        return "".join(name.split())
-    return f"{name}<{','.join(_argument(one) for one in ctype.args)}>"
-
-
-def _argument(one: Any) -> str:
-    """One template argument: a type spells itself, and a *value* - which C++ allows as one,
-    ``std::array<double,3>`` - is the number it is, not the node the parser read it as."""
-    if isinstance(one, CType):
-        return _spelling(one)
-    return "".join(str(getattr(one, "value", one)).split())
 
 
 def _object(ctype: CType) -> bool:

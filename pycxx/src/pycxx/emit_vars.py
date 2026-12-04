@@ -534,6 +534,24 @@ def _by_value(ctype: CType) -> bool:
     return ctype.is_class and not held
 
 
+def _spelling(ctype: CType) -> str:
+    """A type spelled as a container class names itself: ``vector<Values>``,
+    ``map<string,int>`` - no ``std::`` and no spaces, so that the two sides of a
+    comparison are the same text."""
+    name = "::".join(part for part in ctype.name.split("::") if part != "std")
+    if not ctype.args:
+        return "".join(name.split())
+    return f"{name}<{','.join(_argument(one) for one in ctype.args)}>"
+
+
+def _argument(one: Any) -> str:
+    """One template argument: a type spells itself, and a *value* - which C++ allows as one,
+    ``std::array<double,3>`` - is the number it is, not the node the parser read it as."""
+    if isinstance(one, CType):
+        return _spelling(one)
+    return "".join(str(getattr(one, "value", one)).split())
+
+
 def cell_type(ctype: CType | None) -> str:
     """The type name a :class:`~xrdroot.cppstd.cells.Cell` carries, as a ``Cell`` argument.
 
@@ -544,10 +562,18 @@ def cell_type(ctype: CType | None) -> str:
     ``None`` the pointer starts as, no value in it can say which class that is. A ``void *``
     - the opaque handle ROOT's ``XML::NodePointer`` is - names no class at all, so it stays
     a bare cell.
+
+    A template's arguments are part of the class its pointer names - a
+    ``std::vector<Track> *`` is a pointer to a ``vector<Track>``, not to whatever ``vector``
+    alone might mean - so they are spelled with it, the way the class-name world spells a
+    container (``vector<Track>``, no ``std::`` and no spaces): the class a read is asked
+    for by its pointer is what the read dresses what it finds into.
     """
     if ctype is None or ctype.name == "void" or not (ctype.scalar or ctype.is_object_pointer):
         return ""
-    return f", {ctype.name!r}"
+    if ctype.scalar:
+        return f", {ctype.name!r}"
+    return f", {_spelling(ctype)!r}"
 
 
 def addressable(ctype: CType | None) -> bool:

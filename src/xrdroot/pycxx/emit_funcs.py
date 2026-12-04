@@ -63,9 +63,6 @@ from pycxx.emit_funcs import (
     VariableEmitter as VariableEmitter,
 )
 from pycxx.emit_funcs import (
-    _argument as _argument,
-)
-from pycxx.emit_funcs import (
     _arity as _arity,
 )
 from pycxx.emit_funcs import (
@@ -92,7 +89,7 @@ from pycxx.emit_funcs import (
 from pycxx.emit_funcs import (
     _specificity as _specificity,
 )
-from pycxx.emit_funcs import (
+from pycxx.emit_vars import (
     _spelling as _spelling,
 )
 from pycxx.emit_funcs import (
