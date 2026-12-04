@@ -237,3 +237,19 @@ def test_a_class_a_macro_declared_is_found_by_its_name(capsys: pytest.CaptureFix
     run_source(WRITE_MODEL, "wb.C")
     assert _class("BindOuter") is not None
     assert isinstance(_class("BindOuter")(), object)
+
+
+def test_a_leaf_of_a_member_left_a_row_lands_in_the_row_itself():
+    """A member whose class the session does not declare stays the row its column read - a
+    mapping - and a leaf of that member lands in the row's own key, where a reader that
+    hands the row on finds it."""
+    from types import SimpleNamespace
+
+    holder = SimpleNamespace(m={"a": 0})  # the member's own column read a row
+    leaf = _member(holder, "m.a", members={"m": "NobodyDeclared"}, bases=())
+    leaf.put(29)
+    assert (holder.m, leaf.get()) == ({"a": 29}, 29)
+    empty = SimpleNamespace(m=None)  # the member's column never arrived
+    missing = _member(empty, "m.a", members={"m": "NobodyDeclared"}, bases=())
+    missing.put(1)  # nothing to land in, and no crash
+    assert missing.get() is None
