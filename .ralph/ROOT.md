@@ -9220,3 +9220,80 @@ exactly the other session's two `test_gui_qtbench_plot.py` QImage assertions (`:
 `:836`, `grapped == render_image`, 2 failed of 18570) — **red identically at the trunk's own
 pre-push run `47328719433` (`276ec9f4`, job `145026526362`, the same `:821` assertion)**.
 This round touches no qtbench or gui file; their session owns that fix.
+---
+
+**Round 208** (loop iteration 105; branch `r208-main`, base `015f3a14`, origin/main unmoved
+all round): **W0-310 closed** — every container's branch names the container it was declared
+as, and the ten `startswith("vector<")` gates ask the questions they meant.
+
+- **Measured on the 6.40 oracle first**: a `std::list<double>` branch's record says
+  `list<double>` and its leaf's type says `list<double>` — a set's, a deque's, a vector's all
+  say their own names (`probe/contnames.C`); `TClass::GetClass("vector<vector<double>>")`
+  answers `vector<vector<double> >` — the closing bracket that follows another is spaced,
+  whatever the C++ wrote (`probe/tnorm.C`); ROOT's own whole branches of all five containers
+  carry the same in-memory bits (`probe/dumpbits.C`).
+- **The writer**: `addresses.Vector.type_name` answers the address's own `__cpp_name__`; the
+  new `wbranch.root_spelled` spaces the nested brackets; the `Vector` spec carries the
+  classname into `_collection_info`, so the record, its checksum and the leaf's type all say
+  `list<double>` for a list — and the R201/R203 spellings (`vector<complex<double> >`,
+  `vector<list<TH1F> >`) are byte-for-byte what they were.
+- **The two questions**: `is_container_class` where any container counts — the whole
+  branch's **bits** (a whole map/set branch now carries `kBranchAny`, not the
+  `kBranchObject` whose `TObject*` cast is R207's segfault — **W0-309's crash cause is
+  gone**), `selector._many`, the four-vector markers — and the new engine
+  `cppstd.element_spelling` where a leaf holds one whole container of a *single kind* of
+  values: the reader's leaf flag, `element_class`, the null-pointer make, the member-record
+  element class. A pair binds as an object (R207's law), a map's rows are no one element's,
+  `complex`/`atomic` hold nothing to iterate — none of them answer; the question is the
+  name's shape alone, so a four-vector's element is named though no stand-in knows the class.
+- **`objects._nested` claims any collection of collections** and names the outer container
+  honestly: `list<vector<double>>` writes as `list<vector<double> >` (it once wrote the wrong
+  head `vector<...>`), `vector<list<double>>` is claimed at all. **`rdf/values.objects_column`
+  asks the provider outright** — the components gate refused the engine's new
+  `rdf -> cppstd` edge, and `objects_of` already answers None for any classname that names no
+  collection, so the question is not asked twice.
+- **Cross-reads both ways**: the oracle reads the kit's whole list/set/deque/vector branch
+  files — every value intact, no crash (`probe/readours2.C`); the oracle's `Dump` on the
+  kit's file and its own answers the same classname/fID/type/bits/leaf count for every
+  branch (`probe/dumpours.C`); every basket of the kit's five-container file is
+  **byte-identical to the oracle's own**; the kit reads the oracle's `contnames.root` into
+  every declared container (`probe/readtheirs.C`). A whole *map* branch the oracle still
+  cannot read interpreted — it refuses any map without a compiled CollectionProxy, its own
+  files included — so the map's bits are the pair's law carried to the container it belongs
+  to, not a cross-read of their own.
+- **Measurements**: `io/datamodelevolution` whole 27/8/7/2 of 44 — identical to R207, zero
+  rows moved; `io/cpp11Containers` whole 6/0/1 of 7 — identical, zero rows moved; **the io
+  kind whole 528/133/40/69/0 of 770 against R207's io run: zero rows moved**; **the tree kind
+  whole 137/101/29/28/1 of 296: zero rows moved** — the honest classnames are invisible to
+  every `.ref` the suites compare.
+- **Gates at the final tip**: ruff; mypy 1225 files; maintainability 41299 functions;
+  components 1225 modules / 17419 imports / 0 undeclared (the first `rdf -> cppstd` edge was
+  refused; the provider ask replaced it); `mkdocs --strict`; the two-command coverage gate —
+  part 1 18543 passed, 0 failed (5 skipped, 42 xfailed - the by-design 99.81% floor before part 2, under a machine load of 85 with no flake in it), part 2 44 passed, `TOTAL 141424 0 32842 0 100%` - twelve statements more than R207's tip, the two dead arms the first run named deleted with an assert pinning the flag's contract. The first coverage run named two dead
+  arms — `selector._element`'s dtype fallback and `_vector_for`'s vector-of-the-stripped-name
+  — both unreachable now the leaf's flag ≡ the element's name, both deleted with an assert
+  pinning the flag's contract (the selector test kept every assertion, one-arg calls now).
+- **+6 unit tests**: the engine's `element_spelling`; the four containers' honest records in
+  memory and read back; a null list pointer made the list the leaf names; a whole map
+  branch's bits a collection's against a whole histogram's an object's; a nested collection
+  under its own outer name at both heads; the nested bracket's space kept for a complex and
+  newly given to a set of pairs. The R203 reader test's docstring no longer claims the
+  records spell the vector way. Two docs pages: the law
+  (`docs/instructions/a-branch-of-a-container-names-the-container-it-was.md`) and the
+  isolated-import gotcha
+  (`docs/gotchas/an-isolated-import-test-resolves-the-engines-through-the.md` — a subprocess
+  with `PYTHONPATH=src` alone resolves `pycppstd` through the editable install, the shared
+  checkout's engine; the children now take the checkout's own engine src — R207's mypy law
+  carried to the test suite).
+- **Queue**: `W0-310` **done**; `W0-309` **re-priced** — the sequence/set shapes are
+  cross-verified now, only the map shapes remain the interpreted-mode gap (the oracle cannot
+  read its own map files interpreted either); **`W0-318` opened** — a `vector<string>` branch
+  is written as a plain text column (class empty, leaf `string`) where the oracle's own
+  branch is the `vector<string>` collection (measured this round, no suite row known).
+  Next: `W0-314` (the `int()` of a dressed `Values`), `W0-315`, `W0-316`, `W0-317`, then
+  `W0-318`; the standing `hist` 50 / `io` 169 floors.
+
+Artifacts: `fam208/`, `cpp208/`, `io208/`, `tree208/` + logs, `gate-final/`, `gate-final2/`,
+`probe/` (contnames.C, contnames2.C, tnorm.C, dumpbits.C, readours.C, readours2.C,
+dumpours.C, readtheirs.C, contnames.root), `gate.sh` (rerunnable, full engine PYTHONPATH),
+`insert208.py`, `row208-draft.md`.
