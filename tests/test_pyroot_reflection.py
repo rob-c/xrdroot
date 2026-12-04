@@ -203,9 +203,42 @@ def test_bases_are_listed_and_found_at_any_depth():
         (bases[0].GetClassPointer().GetName(), "TNamed"),
         ((bases[0].GetDelta(), bases[0].IsSTLContainer()), (0, 0)),
         (named.GetBaseClass("TObject").GetName(), "TObject"),
+        # A class is-a itself: ROOT answers one's own name back, which is what a walk over
+        # the classes that may fill a pointer of its type finds - the type among them.
+        (named.GetBaseClass("Named").GetName(), "Named"),
         (named.GetBaseClass("TH1"), None),
         ({"fN", "fName", "fUniqueID"} <= _names(named),
          True),
+    )  # fmt: skip
+
+
+def test_a_pair_lists_the_members_roots_own_description_of_one_gives_it():
+    """A ``pair<A,B>`` is no ``ClassDef`` class, but ROOT's dictionary answers its two
+    members all the same - each at the offset the pair's class lays it out, the one table
+    a program writing through a member's offset and the reader of the same member share -
+    which is what a generator fills and a dumper prints."""
+    pair = ROOT.TClass("pair<int,double>")
+    members = list(pair.GetListOfDataMembers())
+    expect(
+        ([m.GetName() for m in members], ["first", "second"]),
+        ([m.GetTrueTypeName() for m in members], ["int", "double"]),
+        ([m.IsBasic() for m in members], [True, True]),
+        ([m.GetOffset() for m in members], [0, 8]),
+        ([b.GetName() for b in pair.GetListOfBases()], []),
+    )  # fmt: skip
+
+
+def test_an_object_of_a_derived_class_answers_its_own_class_when_asked_of_its_base():
+    """``GetActualClass`` of an object handed to its base's class is the class the object
+    really is - the ``Derived`` in a ``Base1*`` is a ``Derived`` to a walk that dumps it -
+    and anything not of the family leaves the class it was asked of."""
+    _declared()
+    base = ROOT.TClass.GetClass("Base1")
+    derived = ROOT.TClass.GetClass("Derived").New()
+    expect(
+        (base.GetActualClass(derived).GetName(), "Derived"),
+        (base.GetActualClass(base.New()).GetName(), "Base1"),
+        (base.GetActualClass(3).GetName(), "Base1"),
     )  # fmt: skip
 
 

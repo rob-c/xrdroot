@@ -17,6 +17,7 @@ from collections.abc import Callable as Callable
 from collections.abc import Iterable as Iterable
 from collections.abc import Iterator as Iterator
 from typing import Any as Any
+from typing import ClassVar as ClassVar
 
 import numpy as np
 
@@ -396,6 +397,12 @@ class Pair:
     """``std::pair``: ``first`` and ``second``, and unpacking as two."""
 
     __slots__ = ("first", "second")
+    #: Where each member starts, as a ``pair<int,double>`` is laid out: ``first`` at the
+    #: start, ``second`` aligned beside it. The one table both sides of a member offset
+    #: read - ``TDataMember::GetOffset`` answers it and ``byte_offset`` steps by it - so a
+    #: program writing a pair through its member's offset and the reader of that member
+    #: agree. Every pair value is of this class, whatever its two types are.
+    _cxx_offsets_: ClassVar[dict[str, int]] = {"first": 0, "second": 8}
 
     def __init__(self, first: Any = None, second: Any = None) -> None:
         self.first = first

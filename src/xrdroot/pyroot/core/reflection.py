@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 import sys
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 from weakref import WeakKeyDictionary
 
 from ...cppstd import typenames
@@ -1012,6 +1012,28 @@ def _synthetic_pair(name: str) -> bool:
     return name.removeprefix("std::").startswith("pair<")
 
 
+def _pair_fields(name: str) -> list[tuple[str, str, str, tuple[Any, ...]]] | None:
+    """A ``pair<A,B>``'s two members, ``first`` and ``second``, or ``None`` for any other name.
+
+    A pair is no ``ClassDef`` class, but ROOT's dictionary answers its two members all the
+    same, and the tests that generate and dump one walk them as any class's: the members a
+    ``TClass`` of one lists are what a ``generate`` fills and a ``dump`` prints, and without
+    them the pair draws nothing - leaving the random stream every later number of the file
+    grew from drawn two short of ROOT's.
+    """
+    from ...wdeclared import parse_type
+
+    if not _synthetic_pair(name):
+        return None
+    found = parse_type(name.removeprefix("std::"))
+    if found.name != "pair" or len(found.args) != 2:
+        return None
+    return [
+        ("first", found.args[0].text(), "", ()),
+        ("second", found.args[1].text(), "", ()),
+    ]
+
+
 #: The namespace's classes by name, and the number of modules loaded when the index was
 #: built: a module imported since then can add a class, so a changed count rebuilds it.
 #: Scanning for the name on every call cost 152 million ``getattr``s in ``execmanydirs`` -
@@ -1446,8 +1468,22 @@ class TClass(TNamed):
         return TVirtualCollectionProxy(self._name)
 
     def GetActualClass(self, obj: Any) -> TClass:
-        """``GetActualClass``: the class the object really is, one derived from this or this."""
-        return obj.IsA() if isinstance(obj, TObject) else self
+        """``GetActualClass``: the class the object really is, one derived from this or this.
+
+        An object of a class a program declared is that class, viewed through whatever
+        pointer it was handed by: the ``ClassB`` in a ``ClassA*`` is a ``ClassB`` to a walk
+        that dumps or generates it, as ROOT's dictionary of one answers.
+        """
+        if isinstance(obj, TObject):
+            return cast(TClass, obj.IsA())
+        from .declared import declaration_of, declared_class
+
+        cls = type(obj)
+        if declared_class(cls):
+            actual = TClass(declaration_of(cls).name)
+            if actual.InheritsFrom(self):
+                return actual
+        return self
 
     def GetBaseClassOffset(self, base: Any) -> int:
         """``GetBaseClassOffset``: where ``base``'s part of this class starts - 0 here, where
@@ -1774,6 +1810,9 @@ class TClass(TNamed):
         cls = self._declared()
         if cls is not None:
             return [tuple(field) for field in cls.__dict__["_cxx_layout_"][2]]
+        pair = _pair_fields(self._name)
+        if pair is not None:
+            return pair
         elements = INFOS.get(self._name, (0, 0, ()))[2]
         members = [e for e in elements if e[0] != "TStreamerBase"]
         return [(e[1], e[8], e[2], tuple(e[7][: e[6]])) for e in members]
@@ -1806,8 +1845,13 @@ class TClass(TNamed):
         return made
 
     def GetBaseClass(self, name: Any) -> TClass | None:
-        """``GetBaseClass``: ``name`` if this class derives from it, at any depth."""
+        """``GetBaseClass``: ``name`` if this class derives from it, at any depth - and the class
+        itself when it is the name, as a class is-a itself: ROOT answers one's own name back
+        (measured on the 6.40 oracle, ``TNamed->GetBaseClass("TNamed")`` is a class), which
+        is what a walk over the classes that may fill a pointer of its type finds."""
         wanted = name.GetName() if isinstance(name, TClass) else str(name)
+        if wanted == self._name:
+            return self
         for base in self._base_classes():
             if base.GetName() == wanted:
                 return base
@@ -2163,8 +2207,14 @@ def _member_offsets(owner: Any) -> dict[str, int] | None:
 
     The numbers are the translation's own, written on the class it emitted (``_cxx_offsets_``, from
     :func:`xrdroot.pycxx.sizes.member_offsets`) - one authority shared with
-    ``cppstd.cells.byte_offset``, so a macro is never told one offset and handed another.
+    ``cppstd.cells.byte_offset``, so a macro is never told one offset and handed another. A pair's
+    two members are where the :class:`~xrdroot.cppstd.objects.Pair` class lays them out, which is
+    the same table ``byte_offset`` steps a pair value by.
     """
+    if _synthetic_pair(owner._name):
+        from ...cppstd.objects import Pair
+
+        return dict(Pair._cxx_offsets_)
     if owner._cxx_fields() is None:
         return None
     cls = owner._declared()

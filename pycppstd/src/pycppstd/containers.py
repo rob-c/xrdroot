@@ -42,6 +42,7 @@ from collections.abc import Iterable as Iterable
 from collections.abc import Iterator as Iterator
 from collections.abc import Sequence as Sequence
 from typing import Any as Any
+from typing import ClassVar as ClassVar
 from typing import cast as cast
 
 import numpy as np
@@ -1232,6 +1233,10 @@ class _Pair(_Container):
 
     __slots__ = ("first", "second")
     kinds: tuple[Any, Any] = (np.dtype("float64"), np.dtype("float64"))
+    #: Where each member starts, as a ``pair<int,double>`` is laid out - the same table the
+    #: plain :class:`~pycppstd.objects.Pair` carries, so every pair value answers a
+    #: member's offset the one way, whichever of the two classes holds it.
+    _cxx_offsets_: ClassVar[dict[str, int]] = {"first": 0, "second": 8}
 
     def __init__(self, first: Any = None, second: Any = None) -> None:
         one, two = self.kinds
