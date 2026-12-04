@@ -1,29 +1,27 @@
 ---
-title: "Two diverged lines in this repo need hunk-level integration, not a merge strategy"
+title: "Merging the shared main into origin/main, and what the campaign merge still costs"
 kind: "gotcha"
-summary: "Two diverged line pairs need hunk-level integration, not a merge flag: strategy flags fail 20–27 tests and a union of player.py leaves two behavioural clashes."
-tags: [git, merge, tutor-campaign, player.py, minuit2, branching, gates]
+summary: "Local main is merged with origin/main and pushed green; merging tutor-campaign on top conflicts in 34 files, so measure per file whether the campaign's lines are already upstream before choosing a side."
+tags: [git, merge, main, tutor-campaign, player.py, minuit2, gates]
 created: "2026-12-03T13:20:42.462Z"
-updated: "2026-12-03T22:56:09.635Z"
+updated: "2026-12-04T00:46:48.288Z"
 ---
-Two lines of work have diverged in this repository, and each pair needs a hunk-level integration rather than a merge strategy flag: `origin/tutor-campaign` against `origin/main`, and the shared checkout's local `main` (117 unpushed commits) against `origin/main`. Both pairs rewrote the same tree-drawing internals independently, so `--ours` and `--theirs` each break a different set of tests.
+The shared checkout's local `main` (117 unpushed commits) is now merged with `origin/main` and pushed (`6438f63e`), with every gate green. Merging the `tutor-campaign` branch on top is a different problem: 34 conflicted files, and a per-file measurement shows where the campaign's work is already upstream and where it is unique.
 
 ```mermaid
 graph LR
-  B["812057ff (campaign base)"] --> C["tutor-campaign: own tree/ntuple internals"]
-  B --> M["origin/main: own tree/ntuple internals"]
-  C --> X["22 conflicted files, ~51 hunks"]
-  M --> X
-  L["local main, 117 commits"] --> Y["4 conflicts: pyproject, trees/core, trees/player, trees/tree"]
-  O["origin/main, 27 commits"] --> Y
+  L["local main, 117 commits"] --> P["origin/main 6438f63e: merged, gates green"]
+  O["origin/main, 27+ commits"] --> P
+  C["tutor-campaign, 65 commits"] --> Q["34 conflicted files"]
+  P --> Q
 ```
 
-## Measured, on 2026-12-03
+## What landed, and how
 
-`git merge tutor-campaign --no-edit` on `origin/main`: 22 conflicted files. Resolving them with `--ours` everywhere leaves 20 failing tests; `--theirs` elsewhere drops main's `TTreeIndex`, attribute-set, token and `RNTupleImporter` work. The campaign's unique fixes are absent from `origin/main` — `git grep -l _character_joined origin/main` finds nothing, nor `TDatime._from_text`, `TSpline3`, `LEADING_ORIGIN`, `RooHistConstraint.selfNormalized`, `RooMCStudy.constraint_terms`.
+The four textual conflicts between the two `main` lines were resolved by union (`pyproject.toml` module lists, `pyroot/trees/core.py` imports, `pyroot/trees/tree.py` = origin's `_copy_to_fill()` with main's `_selection_aliases()`, `pyroot/trees/player.py` = origin's file with main's `_row_widths`/`_flat`/`GetMinimum`/`GetMaximum`/`_extreme`/`_leaf` grafted in and main's session aliases passed in `_evaluated`/`_draw_list`/`Scan`). Two behavioural clashes needed a decision, not a merge: Minuit status 1 is `HasMadePosDefCovar()` and ROOT draws it, so `gui/bench/_fits.py` accepts 0 and 1; and a friend alias must match at the start of a dotted name, so a proxy script called `there.C` is not a friend called `there` (`pyroot/trees/friends.py`).
 
-Merging local `main` into `origin/main` is smaller but the same shape: four textual conflicts (`pyproject.toml`, `pyroot/trees/{core,player,tree}.py`) that union cleanly, and then **two behavioural clashes** the text cannot show. `src/xrdroot/pyroot/trees/player.py` carries two shapes of `_evaluated`/`_joined_values` — main's with `_row_widths` for element-wise cuts, origin's with `_view(f"{text} {selection}")` for a shorter indexed friend; taking either side whole fails the other's tests (main's fails 20, origin's fails 27), and the union of both passes all but two. One of those two is `tests/test_gui_bench_workbench.py`, where main's workbench refuses its Gaussian ("the fit did not settle on an answer") while the same fit settles through origin's plain `TF1.Fit` path: main's `gui/bench` recipe meets origin's newer Minuit2 plumbing.
+Gates at the push: `pytest -n 2` minus the three files this box cannot run in one invocation → 18,360 passed, and those three (44, 28, 18 tests) passed serially; ruff, mypy strict (the 3 errors in `pyrntuple`/`pyntuple` are pre-existing on `origin/main`, verified in a clean worktree), components, maintainability, `mkdocs --strict`.
 
-## How to land them
+## Merging the campaign, measured
 
-Run the merge in a scratch worktree (`git worktree add /tmp/xrd-land -b <name> main`), never in the shared checkout, which carries a dirty tree from other sessions. Resolve the four textual conflicts by union, then run `pytest -q -n 2 --ignore=tests/test_tmva_learn_networks.py --ignore=tests/test_pyroot_glviewer.py --ignore=tests/test_gui_glviewer_view.py`; the two behavioural clashes above are what remains, and each is a design decision for whoever owns `player.py` (one `_evaluated` shape with both features) and the GUI fit recipe. Push nothing until the suite is clean: `docs/rules/a-gate-piped-through-tail-never-stops-the-commit-chain.md`.
+`git merge tutor-campaign` on the new main conflicts in 34 files. For each, count the campaign's added lines that also appear in main's version (`git diff -U0 <base> tutor-campaign -- FILE` against `git show HEAD:FILE`): the documentation and `tests/test_pyroot_files.py` (56/57) and `test_pyroot_macro.py` (82/88) are already upstream, so main's side wins there; `pyproject.toml`, `cppstd/strings.py`, `function/rootmath.py`, `geom/gdml.py`, `trees/store.py`, `trees/tree.py`, `tests/test_tree_draw.py` have nothing of the campaign in main and are the campaign's alone; and the campaign's own subsystems — `wtree.py` (229 added lines, 36 upstream), `treedraw.py` (216/54), `ntuple/model.py` (82/21), `splines.py` (206/30) — need a hunk-level union with main's newer `TTreeIndex`, attribute-set, token, importer and proxygen work.
