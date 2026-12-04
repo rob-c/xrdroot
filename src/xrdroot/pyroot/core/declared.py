@@ -907,7 +907,13 @@ def _converted_number(
     return made
 
 
-def _fill_base(obj: Any, cls: type, base: str, row: Any) -> None:
+def fill_base(obj: Any, cls: type, base: str, row: Any) -> None:
+    """A base class's members, read as the base's own row, onto the object that holds them.
+
+    A split branch names a base as a column of its own, so the reader needs the same filling
+    a whole record's nested base row gets: the declared base's members by name, or ROOT's
+    own classes' members the way the namespace keeps them.
+    """
     if not isinstance(row, Mapping):
         return
     declared = find_class(base)
@@ -915,6 +921,10 @@ def _fill_base(obj: Any, cls: type, base: str, row: Any) -> None:
         _fill(obj, declared, row)
         return
     fill_root(obj, row)
+
+
+#: Kept under the private name the module's own whole-record fill uses.
+_fill_base = fill_base
 
 
 #: How ``TObject``'s and ``TNamed``'s members are given back to an object of the namespace's.

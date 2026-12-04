@@ -86,6 +86,83 @@ class _Member(Address):
         setattr(self.obj, self.name, value)
 
 
+class _ObjectMember(Address):
+    """A member of the class a split branch holds, given its column's value as the member's
+    own type holds it.
+
+    A member that is a class becomes an object of the class the session declares for it -
+    the record's members filled by name - which is how ROOT reads a file an older model
+    wrote: the loaded dictionary's class takes what the record holds, a renamed member
+    class and all, so a dump walked by the new dictionary answers what the old one wrote.
+    """
+
+    def __init__(self, obj: Any, name: str, found: Any) -> None:
+        from ...pycxx.symbols import member_name
+
+        self.obj, self.name, self.found = obj, member_name(name), found
+
+    def get(self, count: int | None = None) -> Any:
+        return getattr(self.obj, self.name, None)
+
+    def put(self, value: Any) -> None:
+        from ..core.declared import converted
+
+        setattr(self.obj, self.name, converted(value, self.found, self.get()))
+
+
+class _BaseMember(Address):
+    """A column holding a base class's members: the base of a split object's class, named
+    as a column of its own - filled onto the object, whose attributes the base's members
+    are, exactly as the same base nested in a whole record's row is filled."""
+
+    def __init__(self, obj: Any, base: str) -> None:
+        self.obj, self.base = obj, base
+
+    def get(self, count: int | None = None) -> Any:
+        return None
+
+    def put(self, value: Any) -> None:
+        from ..core.declared import fill_base
+
+        fill_base(self.obj, type(self.obj), self.base, value)
+
+
+class _Inside(Address):
+    """A column of a member's own members - ``m_d.m_a`` - into the member's object.
+
+    The branch lists a member's whole column before the split leaves of it, so the member
+    is already the object its class makes when a leaf of it is read; a member left a row -
+    a class this session does not declare - takes the leaf into the row's own key, where a
+    reader that hands the row on finds it.
+    """
+
+    def __init__(self, obj: Any, path: list[str]) -> None:
+        from ...pycxx.symbols import member_name
+
+        self.obj = obj
+        self.path = [member_name(part) for part in path[:-1]]
+        self.last, self.raw = member_name(path[-1]), path[-1]
+
+    def get(self, count: int | None = None) -> Any:
+        held = self.obj
+        for part in self.path:
+            held = getattr(held, part, None)
+            if held is None:
+                return None
+        return held[self.raw] if isinstance(held, dict) else getattr(held, self.last, None)
+
+    def put(self, value: Any) -> None:
+        held = self.obj
+        for part in self.path:
+            held = getattr(held, part, None)
+            if held is None:
+                return
+        if isinstance(held, dict):
+            held[self.raw] = value
+        else:
+            setattr(held, self.last, value)
+
+
 class _Coordinate(Address):
     """One Cartesian coordinate of a GenVector four-vector read into."""
 
@@ -101,11 +178,38 @@ class _Coordinate(Address):
         self.obj._set_cartesian(now)
 
 
-def _member(obj: Any, column: str) -> Address:
-    name = column.rpartition(".")[2]
-    if getattr(obj, "SYSTEM", None) is not None and name in COORDINATES:
-        return _Coordinate(obj, COORDINATES[name])
-    return _Member(obj, name)
+def _member(
+    obj: Any,
+    column: str,
+    members: dict[str, Any] | None = None,
+    branch: str = "",
+    bases: tuple[str, ...] = (),
+) -> Address:
+    parts = column.split(".")
+    if parts[0] == branch and len(parts) > 1:
+        parts = parts[1:]  # a split branch prefixes its members' columns with its own name
+    if getattr(obj, "SYSTEM", None) is not None and parts[-1] in COORDINATES:
+        return _Coordinate(obj, COORDINATES[parts[-1]])  # an engine object: its last part names it
+    return _class_member(obj, parts, members, bases)
+
+
+def _class_member(obj: Any, parts: list[str], members: dict[str, Any] | None,
+                  bases: tuple[str, ...]) -> Address:
+    """A column of a class a session declares - or of an engine object, whose members the
+    engine's own lookup answers - given the parts of the column's name.
+
+    A declared class binds a member by the class's own members: one member of its own, a base
+    named as a column of its own, or a member's members one at a time. An engine object takes
+    the last part of the name, as it always did.
+    """
+    head = parts[0]
+    if members is not None and head in members and len(parts) == 1:
+        return _ObjectMember(obj, head, members[head])
+    if head in bases and len(parts) == 1:
+        return _BaseMember(obj, head)
+    if len(parts) > 1 and (members or bases):
+        return _Inside(obj, parts)  # a declared class: member by member
+    return _Member(obj, parts[-1])
 
 
 class _Whole(Address):
@@ -135,7 +239,59 @@ class _Whole(Address):
 def bind_object(branch: Any, address: Any) -> dict[str, Address]:
     """What each column of a branch of objects is read into, given the pointer to read into."""
     if branch.fid == -2 and branch.children:  # split: a member at a time, into one object
-        obj = _object(address, branch.classname)
+        classname = _requested(address, branch.classname)
+        obj = _object(address, classname)
+        members = _members_of(classname)
+        bases = _bases_of(classname)
         leaves = [leaf for child in branch.children for b in child.walk() for leaf in b.leaves]
-        return {leaf.column: _member(obj, leaf.column) for leaf in leaves}
+        return {
+            leaf.column: _member(obj, leaf.column, members, branch.name, bases)
+            for leaf in leaves
+        }
     return {branch.leaves[0].column: _Whole(address, branch.classname, branch.clones)}
+
+
+def _requested(address: Any, classname: str) -> str:
+    """The class a branch of objects is read into: the pointer's own declared type where the
+    session declares it, and the branch's otherwise.
+
+    Reading a file an older model wrote is exactly this: the macro declares the new model's
+    classes and asks the tree to read into one of them, so the branch's class - the old
+    name, which nothing here declares - gives way to the class that was asked for, and the
+    record's members fill by name into it. ROOT's own data-model-evolution tests live here.
+    """
+    from ...pycxx.runtime.namespace import DECLARED
+
+    spelled = str(getattr(address, "ctype", "") or "").replace("*", "").strip()
+    return spelled if spelled in DECLARED else classname
+
+
+def _members_of(classname: str) -> dict[str, Any]:
+    """The parsed types of the members a session-declared class declares, by member name.
+
+    A split branch binds one column per member - and per member of a member - so the type
+    the class declares is what says how a column's value becomes the member. Empty for a
+    class this session has not declared, whose members keep the plain set they always had.
+    """
+    from ...wdeclared import parse_type
+
+    cls = _declared_class(classname)
+    if cls is None:
+        return {}
+    return {
+        str(name): parse_type(str(spelled))
+        for name, spelled, comment, _dims in cls.__dict__["_cxx_layout_"][2]
+        if not str(comment).startswith("!")
+    }
+
+
+def _declared_class(classname: str) -> Any:
+    from ...pycxx.runtime.namespace import DECLARED
+
+    return DECLARED.get(classname)
+
+
+def _bases_of(classname: str) -> tuple[str, ...]:
+    """The base classes a session-declared class starts with, by name."""
+    cls = _declared_class(classname)
+    return () if cls is None else tuple(str(base) for base in cls.__dict__["_cxx_layout_"][1])

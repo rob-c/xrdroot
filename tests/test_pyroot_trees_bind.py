@@ -12,6 +12,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.errors import UnsupportedFeatureError
+from xrdroot.pycint.execute import run_source
 from xrdroot.pycint.runtime import Cell
 from xrdroot.pyroot.trees.bind import _class, _member
 from xrdroot.pyroot.trees.methods import _arguments
@@ -130,3 +131,109 @@ def test_a_tree_carries_roots_status_bits_and_split_level_by_name():
     tree.SetBit(ROOT.TTree.kOnlyFlushAtCluster)
     assert tree.TestBit(ROOT.TTree.kOnlyFlushAtCluster)
     assert not tree.TestBit(ROOT.TTree.kEntriesReshuffled)
+
+
+WRITE_MODEL = """
+class BindInner { public: BindInner(): a(0), b(0) {} int a; double b; };
+class BindBase { public: BindBase(): m0(0) {} int m0; };
+class BindOuter : public BindBase {
+public:
+   BindOuter(): x(0), inner() {}
+   double x;
+   BindInner inner;
+};
+void wb() {
+   TFile f("bo.root", "RECREATE");
+   TTree t("T", "outer");
+   BindOuter *o = new BindOuter();
+   t.Branch("o", &o, 32000, 99);  // split: one column a member
+   o->m0 = 1; o->x = 0.5; o->inner.a = 3; o->inner.b = 1.5;
+   t.Fill();
+   t.Write();
+}
+"""
+
+
+def test_a_split_branch_dresses_nested_and_base_members_of_its_object(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A split branch's read fills the class members of the object it is bound to: a member
+    that is a class of its own becomes an instance of that class, not the dict the columns
+    arrive as, and the base's column lands in the base's own attribute (01/test3)."""
+    run_source(WRITE_MODEL, "wb.C")
+    read = """
+class BindInner { public: BindInner(): a(0), b(0) {} int a; double b; };
+class BindBase { public: BindBase(): m0(0) {} int m0; };
+class BindOuter : public BindBase {
+public:
+   BindOuter(): x(0), inner() {}
+   double x;
+   BindInner inner;
+};
+void rb() {
+   TFile *g = TFile::Open("bo.root");
+   TTree *u = (TTree*)g->Get("T");
+   BindOuter *r = new BindOuter();
+   u->SetBranchAddress("o", &r);
+   u->GetEntry(0);
+   cout << r->m0 << " " << r->x << " " << r->inner.a << " " << r->inner.b << endl;
+}
+"""
+    run_source(read, "rb.C")
+    assert capsys.readouterr().out.strip().endswith("1 0.5 3 1.5")
+
+
+def test_a_split_branch_answers_the_class_the_reader_asked_for_by_name(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A branch whose file says one class is read into the class the reader asked for when
+    both carry the same members under different names - the whole of ROOT's
+    data-model-evolution: ``ClassAIns`` in the file, ``ClassAIns2`` at the address."""
+    run_source(WRITE_MODEL, "wb.C")
+    renamed = """
+class BindInner { public: BindInner(): a(0), b(0) {} int a; double b; };
+class BindBase { public: BindBase(): m0(0) {} int m0; };
+class RenamedOuter : public BindBase {
+public:
+   RenamedOuter(): x(0), inner() {}
+   double x;
+   BindInner inner;
+};
+void rn() {
+   TFile *g = TFile::Open("bo.root");
+   TTree *u = (TTree*)g->Get("T");
+   RenamedOuter *r = new RenamedOuter();
+   u->SetBranchAddress("o", &r);
+   u->GetEntry(0);
+   cout << r->m0 << " " << r->x << " " << r->inner.a << " " << r->inner.b << endl;
+}
+"""
+    run_source(renamed, "rn.C")
+    assert capsys.readouterr().out.strip().endswith("1 0.5 3 1.5")
+
+
+def test_a_genvector_leaf_a_split_branch_prefixed_keeps_its_last_part_answer():
+    """A column prefixed with the branch's name still names its member by its last part -
+    the same answer an engine object always gave - so a leaf of a vector under a split
+    branch of a wider object binds to the coordinate it says."""
+    vector = ROOT.Math.XYZTVector(1, 2, 3, 4)
+    inside = _member(vector, "v.fCoordinates.fY")
+    inside.put(9)
+    assert (inside.get(), vector.Py()) == (9.0, 9.0)
+
+
+def test_a_column_prefixed_with_its_branchs_name_names_the_member_after_it():
+    """A branch's file spells a split column with the branch's own name first - ``TestA.m_c``
+    - so the binding takes the member from after the prefix it knows the branch by."""
+    point = Point()
+    prefixed = _member(point, "p.lambda", branch="p")
+    prefixed.put(5)
+    assert (point.lambda_, prefixed.get()) == (5, 5)
+
+
+def test_a_class_a_macro_declared_is_found_by_its_name(capsys: pytest.CaptureFixture[str]) -> None:
+    """A session-declared class answers its name - the lookup a split branch's class and a
+    requested class both go through."""
+    run_source(WRITE_MODEL, "wb.C")
+    assert _class("BindOuter") is not None
+    assert isinstance(_class("BindOuter")(), object)
