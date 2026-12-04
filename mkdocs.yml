@@ -211,9 +211,11 @@ nav:
   - "A pair's branch is the branch ROOT makes it, and its bits are kBranchAny's": instructions/a-pairs-branch-is-the-branch-root-makes-it.md
   - "A branch of a container names the container it was declared as": instructions/a-branch-of-a-container-names-the-container-it-was.md
   - "A key or a branch is read as the class its pointer asked for": instructions/a-key-or-a-branch-is-read-as-the-class-its.md
+  - "A class member at split level one is a branch of its own": instructions/a-class-member-at-split-level-one-is-a-branch-of-its.md
   - "A pair's TClass answers the members its emulated description gives it": gotchas/a-pairs-tclass-answers-the-members-its-emulated.md
   - "kBranchObject on a non-TObject whole branch crashes ROOT's reader": gotchas/kbranchobject-on-a-non-tobject-whole-branch-crashes-root-s.md
   - "A member-wise record's checksum names the layout that wrote it": gotchas/a-member-wise-records-checksum-names-the-layout-that.md
+  - "A vector of strings is the collection the oracle writes, not a column of text": gotchas/a-vector-of-strings-is-the-collection-the-oracle-w.md
   - "An isolated-import test resolves the engines through the editable install": gotchas/an-isolated-import-test-resolves-the-engines-through-the.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
