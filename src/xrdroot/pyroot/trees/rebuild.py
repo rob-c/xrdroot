@@ -29,6 +29,10 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
         return _lorentz(value, current)
     if classname == "TClonesArray":
         return _clones(value, current, clones)
+    from ..core.reflection import _synthetic_pair
+
+    if _synthetic_pair(classname):
+        return _pair(classname, value, current)
     declared = _declared(classname, value, current)
     if declared is not None:
         return declared
@@ -36,6 +40,21 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     from ..core.wrapping import wrap
 
     return wrap(dress(classname, value))
+
+
+def _pair(classname: str, value: Any, current: Any) -> Any:
+    """A ``std::pair`` read whole, made again from one entry's members.
+
+    A pair is no class this session declared, but it is as makeable as one: a default-made
+    one holds a zero of each member, and one entry's members fill it as any whole object's
+    fill the object a pointer points at.
+    """
+    from ..core.declared import new_value
+
+    made = current if hasattr(current, "first") else new_value(classname)
+    for member in ("first", "second"):
+        setattr(made, member, value.get(member))
+    return made
 
 
 def _declared(classname: str, value: Any, current: Any) -> Any:

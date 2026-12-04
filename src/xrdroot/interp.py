@@ -510,7 +510,7 @@ def _nested(node: Any) -> str:
 def _unusable(node: Any) -> str:
     """Why a whole column cannot be read, if it cannot."""
     if isinstance(node, Pair):
-        return "a pair standing on its own, which no file this reader has met writes"
+        return "a pair standing on its own, which only a whole branch of one reads"
     if isinstance(node, Mapping):
         if not isinstance(node.key, (Prim, Str)):
             return "a map keyed by a container, which is not a thing a dict can be keyed by"
@@ -2558,7 +2558,20 @@ def _declared_node(
         return Values("str", _member_string if header and node.record else _string)
     if isinstance(node, Seq) and isinstance(node.item, Prim):
         return Rows(node.item, RECORD + 4, True)
+    if isinstance(node, Pair) and not header:
+        return _declared_pair(name, branch, source)
     return _container(node)
+
+
+def _declared_pair(name: str, branch: Any, source: Source) -> Column:
+    """A ``std::pair`` standing on its own: a whole object whose record is its two members,
+    as the file's streamer information describes one, which is what a branch of one holds at
+    a split level below one - the writer's ``PairWhole``, ROOT's own ``TestPairNS``. A pair a
+    leaf's title spells is no branch, and only the branch shape reads.
+    """
+    if _description(source, name) is None:
+        return Refused("a pair standing on its own, which only a whole branch of one reads")
+    return _whole(name, source, branch.streamed)
 
 
 def _unparsed(name: str, header: bool, branch: BranchRecord, source: Source) -> Column:

@@ -182,6 +182,56 @@ class Members(Kind):
         return columns
 
 
+class PairObject(Kind):
+    """A ``std::pair`` a branch holds on its own, split into its two members as ROOT splits one.
+
+    Measured on the 6.40 oracle, ``Branch("TestPair", &pr)`` with no leaf list is a top
+    ``TBranchElement`` of ``fID`` -2 whose one leaf is typed the pair and whose own bytes are
+    none, with the two members' branches under it - ``first`` and ``second``, each holding its
+    own numbers. A pair a branch holds at a split level below one is another kind's, the whole
+    branch :class:`PairWhole` makes.
+    """
+
+    def __init__(self, members: tuple[tuple[str, str], ...]) -> None:
+        self.members = tuple(members)
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        return Split(element_of(self.members), own=True, split=max(split, 1),
+                     basket_size=bufsize)  # fmt: skip
+
+    def entry(self, obj: Any) -> Any:
+        return tuple(getattr(obj, member) for member, _code in self.members)
+
+    def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
+        return {key: [entry[at] for entry in entries] for at, key in enumerate(keys)}
+
+
+def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
+    """The kind of a ``std::pair`` the address names, when its members are numbers.
+
+    The declared spelling is the honest source - a cell that carries the whole
+    ``pair<int,double>`` says which two numbers it holds before any entry exists - but a
+    ``new pair<int,double>(...)`` reaches ``Branch`` with the template's head alone, so the
+    values the pair holds now say the two, which is the same source the leaf list's pair arm
+    reads. An address that spells no pair and holds no two numbers answers ``None``, and the
+    branch falls to the leaf list's answer. The split level picks the kind: one or above splits
+    the pair as ROOT splits one, below that is the whole branch ROOT writes there.
+    """
+    from ...cppstd.objects import Pair as APair
+    from .addresses import Member, _pair_members
+
+    if not isinstance(obj, APair):
+        return None
+    spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
+    members = _pair_members(spelled.replace("*", "").strip())
+    if not members:
+        found = tuple((name, Member(obj, name).dtype) for name in ("first", "second"))
+        members = tuple((name, dtype.char) for name, dtype in found if dtype is not None)
+    if len(members) != 2:
+        return None
+    return PairObject(members) if split >= 1 else PairWhole(members)
+
+
 def _membered(obj: Any) -> Members | None:
     """The kind of a container whose items are rows of two numbers, if this is one.
 
@@ -236,6 +286,45 @@ class _Whole(Kind):
 
     def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
         return {keys[0]: list(entries)}
+
+
+class PairWhole(_Whole):
+    """A ``std::pair`` a branch holds at a split level below one: the whole branch ROOT writes
+    there - measured on the 6.40 oracle, ``Branch("TestPairNS", &pr, 32000, 0)`` is one
+    ``TBranchElement`` of ``fID`` -1 with a single leaf typed the pair, each entry the pair
+    streamed by its description, the same record a member of a map that is one writes.
+    """
+
+    def __init__(self, members: tuple[tuple[str, str], ...]) -> None:
+        from ...wdeclared import Catalogue
+
+        self.members = tuple(members)
+        self.layout = element_of(self.members)
+        self.catalogue = Catalogue({})
+
+    def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
+        from ...wbranch import DeclaredWhole, Described
+        from ...wsplit import BRANCH_ANY
+
+        with contextlib.suppress(Exception):
+            self.entry(obj)  # warmed: what a write reaches is what the file has to describe
+        described = tuple(Described(name, info[1], info[0], info[2])
+                          for name, info in self.catalogue.entries().items())  # fmt: skip
+        # ``kBranchAny``, never ``kBranchObject``: a pair is no ``TObject``, and ROOT's own
+        # branch of one carries exactly that bit - casting the pair to a ``TObject`` for the
+        # pointer map, as ``kBranchObject`` makes it, is a crash in ROOT's own reader.
+        return DeclaredWhole(self.layout.name, self.layout.checksum, self.layout.version,
+                             described, split=0, basket_size=bufsize, flags=BRANCH_ANY)  # fmt: skip
+
+    def entry(self, obj: Any) -> bytes:
+        from ...wdobjects import _Writer
+
+        buf = WBuffer()
+        # The members with no record round them, as one entry of an unsplit branch of a class
+        # holds them: the record belongs to a value inside a container, not to a branch.
+        _Writer(buf, self.catalogue).members(
+            self.layout.name, {name: getattr(obj, name) for name, _code in self.members})
+        return bytes(buf.data)
 
 
 class MacroWhole(_Whole):
@@ -1151,6 +1240,8 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
     """The slot for a branch given an object, or ``None`` when ``address`` holds no object."""
     obj = _held(address)
     kind = _kind(obj, split)
+    if kind is None:
+        kind = _pair_kind(address, obj, split)  # a std::pair: ROOT's own branch, not a leaf list
     if kind is None:
         _no_layout(obj, name)
         return None

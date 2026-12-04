@@ -405,10 +405,14 @@ def test_a_branch_without_a_leaf_list_takes_the_type_the_macro_declared(tmp_path
     assert (got["u"].dtype, got["l"].dtype, got["c"].dtype) == (np.uint32, np.int64, np.int8)
 
 
-def test_a_branch_of_a_pair_splits_into_its_two_members() -> None:
-    """``tree->Branch("TestPair", &pr)`` over a ``std::pair`` is ROOT's two leaves ``first`` and
-    ``second`` - roottest's ``io/datamodelevolution`` gives one no leaf list at all - and the tree
-    keeps the pair's own values.
+def test_a_branch_of_a_pair_is_roots_split_pair_with_the_two_members_under_it() -> None:
+    """``tree->Branch("TestPair", &pr)`` over a ``std::pair`` is ROOT's split pair.
+
+    Measured on the 6.40 oracle: the branch is a ``TBranchElement`` whose one leaf is the pair
+    itself, and the two members are branches under it - ``first`` and ``second``, each holding
+    its own numbers - with no ``TestPair.first`` to find: ``FindBranch`` answers only the short
+    names there. roottest's ``io/datamodelevolution`` gives the branch no leaf list at all, and
+    the tree keeps the pair's own values.
     """
     import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.cells import Cell
@@ -417,13 +421,110 @@ def test_a_branch_of_a_pair_splits_into_its_two_members() -> None:
     tree = ROOT.TTree("PairTree", "")
     pair = Pair(7, 2.5)
     tree.Branch("TestPair", Cell(pair, "pair<int,double>"))
-    leaves = tree.GetBranch("TestPair").GetListOfLeaves()
-    assert [leaves.At(i).GetName() for i in range(leaves.GetEntries())] == ["first", "second"]
-    # the codes are numpy's, which is what every leaf this writer makes says: an int32 is "i" here
-    # where ROOT spells its own Int_t "I" - a fidelity gap of the writer's, not of the pair (W0-270)
-    assert [leaves.At(i).GetTitle() for i in range(leaves.GetEntries())] == ["first/i", "second/d"]
+    branch = tree.GetBranch("TestPair")
+    assert type(branch).__name__ == "TBranchElement"
+    leaves = branch.GetListOfLeaves()
+    assert [leaves.At(i).GetName() for i in range(leaves.GetEntries())] == ["TestPair"]
+    subs = branch.GetListOfBranches()
+    assert [subs.At(i).GetName() for i in range(subs.GetEntries())] == ["first", "second"]
+    # ROOT's own reader finds no TestPair.first on such a branch either - only the short name
+    assert tree.GetBranch("TestPair.first") is None
     tree.Fill()
     assert pair.first == 7 and pair.second == 2.5
+
+
+PAIR_WRITE_READ = r"""
+#include <utility>
+#include <TFile.h>
+#include <TTree.h>
+void pairw() {
+   pair<int,double> *pr = new pair<int,double>(0, 0.0);
+   TFile f("pairw.root", "RECREATE");
+   TTree t("T", "");
+   t.Branch("TestPair", &pr);
+   pr->first = 7; pr->second = 8.5; t.Fill();
+   pr->first = 9; pr->second = 10.5; t.Fill();
+   t.Write();
+   f.Close();
+   TFile *g = TFile::Open("pairw.root");
+   TTree *u = (TTree*)g->Get("T");
+   pair<int,double> *rp = new pair<int,double>(0, 0.0);
+   u->SetBranchAddress("TestPair", &rp);
+   u->GetEntry(0); cout << "e0: (" << rp->first << "," << rp->second << ")";
+   u->GetEntry(1); cout << " e1: (" << rp->first << "," << rp->second << ")" << endl;
+}
+"""
+
+
+def test_a_written_pair_branch_reads_back_into_the_pair_a_reader_binds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A pair branch this writer splits reads back into the pair a macro binds to it - the
+    same values ROOT's own reader read out of this writer's file when the shape was measured on
+    the oracle."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(PAIR_WRITE_READ, "pairw.C")
+    out = capsys.readouterr()
+    assert out.out.strip().endswith("e0: (7,8.5) e1: (9,10.5)")
+    assert "unknown branch" not in out.err
+
+
+def test_a_pair_branch_below_split_level_one_is_roots_whole_branch(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``Branch("TestPairNS", &pr, 32000, 0)`` is the whole branch ROOT writes at a split level
+    below one - measured on the 6.40 oracle: one ``TBranchElement`` with a single leaf typed the
+    pair, each entry the pair streamed by its description - and a reader binds the pair back
+    out of it, as a branch of a class a macro declared binds its object."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(PAIR_WHOLE_WRITE_READ, "pairns.C")
+    out = capsys.readouterr()
+    assert out.out.strip().endswith("ns0: (7,8.5) ns1: (9,10.5)")
+    assert "unknown branch" not in out.err
+
+
+PAIR_WHOLE_WRITE_READ = r"""
+#include <utility>
+#include <TFile.h>
+#include <TTree.h>
+void pairns() {
+   pair<int,double> *pn = new pair<int,double>(0, 0.0);
+   TFile f("pairns.root", "RECREATE");
+   TTree t("T", "");
+   t.Branch("TestPairNS", &pn, 32000, 0);
+   pn->first = 7; pn->second = 8.5; t.Fill();
+   pn->first = 9; pn->second = 10.5; t.Fill();
+   t.Write();
+   f.Close();
+   TFile *g = TFile::Open("pairns.root");
+   TTree *u = (TTree*)g->Get("T");
+   pair<int,double> *rn = 0;
+   u->SetBranchAddress("TestPairNS", &rn);
+   u->GetEntry(0); cout << "ns0: (" << rn->first << "," << rn->second << ")";
+   u->GetEntry(1); cout << " ns1: (" << rn->first << "," << rn->second << ")" << endl;
+}
+"""
+
+
+def test_a_pair_branch_believes_its_declared_spelling_over_the_values_it_holds(
+    tmp_path,
+) -> None:
+    """The cell's declared spelling says which two numbers the pair holds, before any value
+    exists: a ``pair<double,int>`` branch is laid out as double-then-int whatever the pair
+    holds now, and a value the int member cannot hold is narrowed as C++ narrows it."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.cells import Cell
+    from xrdroot.cppstd.objects import Pair
+
+    tree = ROOT.TTree("Said", "")
+    pair = Pair(7.5, 2.5)
+    tree.Branch("SaidPair", Cell(pair, "pair<double,int>"))
+    tree.Fill()
+    got = _written(tmp_path, tree, "Said")
+    assert (got["first"].dtype, got["second"].dtype) == (np.float64, np.int32)
+    assert got["first"].tolist() == [7.5] and got["second"].tolist() == [2]
 
 
 #: A class of a macro's holding one of ROOT's own: ``Math/SMatrix.h``'s matrix keeps its numbers in

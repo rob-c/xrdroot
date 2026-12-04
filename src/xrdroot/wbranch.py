@@ -725,20 +725,26 @@ class Whole(Spec):
 class DeclaredWhole(Spec):
     """Whole objects of a class a program declared, each entry its members streamed by the
     class's description - as ROOT writes an object it does not split - with the descriptions
-    of the program's classes it reaches, and ROOT's classes among them, ``used``."""
+    of the program's classes it reaches, and ROOT's classes among them, ``used``.
+
+    ``flags`` is the bits the branch carries when its maker worked them out as ROOT does -
+    ``kBranchObject`` for a class that derives from ``TObject``, ``kBranchAny`` for one that
+    does not - and ``None`` keeps the whole-object branch's own.
+    """
 
     classname: str
     checksum: int
     version: int
     described: tuple[Described, ...] = ()
     used: tuple[str, ...] = ()
+    flags: int | None = None
 
     def build(self, name: str, basket_size: int) -> Branch:
         column = StreamedColumn(name, self._size(basket_size))
         info = ElementInfo(self.classname, "", "", self.checksum, self.version, WHOLE, MEMBER,
                            NOT_A_MEMBER)  # fmt: skip
         return Branch(name, name, self.split, column, [ElementLeaf(name, name, 0, WHOLE,
-                      NOT_A_MEMBER)], info)  # fmt: skip
+                      NOT_A_MEMBER)], info, flags=self.flags)  # fmt: skip
 
     def classes(self) -> tuple[str, ...]:
         return (*super().classes(), *self.used)

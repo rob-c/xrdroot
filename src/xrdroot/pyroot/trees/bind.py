@@ -28,10 +28,16 @@ def is_object(branch: Any) -> bool:
 
     A branch of a container is read into the container's own address - a ``std::vector``
     leaf already is one, and a map or a set is named by its class - as a container made
-    whole again from a rebuilt copy could never be read into the pointer bound.
+    whole again from a rebuilt copy could never be read into the pointer bound. A
+    ``std::pair`` stands among the containers, but a branch of one is an object's: it is
+    the pair itself the address points at that a reader fills, member by member.
     """
     if not branch.classname or not branch.leaves:
         return bool(branch.children)
+    from ..core.reflection import _synthetic_pair
+
+    if _synthetic_pair(branch.classname) and not branch.leaves[0].vector:
+        return True
     if not branch.leaves[0].vector and not _is_container(branch.classname):
         return True
     return bool(branch.children)
@@ -45,15 +51,26 @@ def _is_container(classname: str) -> bool:
 
 
 def _class(classname: str) -> Any:
-    """What makes an object of ``classname``: a macro's class, or ROOT's."""
+    """What makes an object of ``classname``: a macro's class, or ROOT's.
+
+    A ``std::pair`` is none of those, but it is as makeable as any of them: a default-made
+    one holds a zero of each member, which is what reading a null pointer's branch into one
+    needs. Every other class this session has not declared stays refused, with the macro that
+    would declare it named.
+    """
     import importlib
 
     from ...pycxx.runtime.namespace import DECLARED
+    from ..core.reflection import _synthetic_pair
 
     if classname in DECLARED:
         return DECLARED[classname]
     if classname == LORENTZ:
         return importlib.import_module("xrdroot.pyroot.core.genvector").XYZTVector
+    if _synthetic_pair(classname):
+        from ..core.declared import new_value
+
+        return lambda: new_value(classname)
     raise UnsupportedFeatureError(
         f"the branch holds {classname} split member by member, and this session has no "
         f"declaration of {classname} to make one of; run the macro that declares it first, "
@@ -272,9 +289,16 @@ def _members_of(classname: str) -> dict[str, Any]:
     A split branch binds one column per member - and per member of a member - so the type
     the class declares is what says how a column's value becomes the member. Empty for a
     class this session has not declared, whose members keep the plain set they always had.
+    A ``std::pair`` is no session-declared class, but its two members are as rooted as any
+    class's: the ``TClass`` of one answers them, so a split branch of one - a pair a writer
+    splits into ``first`` and ``second`` - binds them as any class's members.
     """
     from ...wdeclared import parse_type
+    from ..core.reflection import _pair_fields
 
+    pair = _pair_fields(classname)
+    if pair is not None:
+        return {name: parse_type(spelled) for name, spelled, _comment, _dims in pair}
     cls = _declared_class(classname)
     if cls is None:
         return {}

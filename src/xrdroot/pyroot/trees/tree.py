@@ -274,8 +274,10 @@ class TTree(_Player):
             leaves = parse(title)
             addresses = self._addressed(address, leaves, what)
         elif _a_pair(address):
-            # ``Branch("TestPair", &pr)``: a ``std::pair`` is two members, and ROOT splits it into
-            # the two leaves ``first`` and ``second`` rather than refusing the address.
+            # ``Branch("TestPair", &pr)`` over a pair whose members are not two numbers - a pair
+            # the object kinds refuse - keeps the leaf list's two ``first`` and ``second``. The
+            # pair of numbers is ``objects.PairObject``'s at one or above and ``PairWhole``'s
+            # below, ROOT's own branches both.
             title = name
             pair = getattr(address, "value", address)
             leaves = [_pair_leaf(name, pair, "first"), _pair_leaf(name, pair, "second")]
