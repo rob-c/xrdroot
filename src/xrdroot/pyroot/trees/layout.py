@@ -54,7 +54,8 @@ class LeafInfo(NamedTuple):
     #: The leaf counting it, if one does.
     counter: str | None
     branch: str
-    #: Does it hold text, or a ``std::vector``?
+    #: Does it hold text, or a whole container of values - not a map's or a pair's rows, which
+    #: are no one element's, and not a pair standing on its own, which binds as an object?
     text: bool
     vector: bool
     #: The class of the object a split branch's top stands for, which ``Show`` prints as a
@@ -97,17 +98,20 @@ class BranchInfo(NamedTuple):
 def element_class(branch: BranchInfo | None, leaf: LeafInfo) -> str:
     """The class one element of a branch of objects holds.
 
-    A branch of a ``TClonesArray`` names it in ``fClonesName``, one of a ``vector<T>`` in
-    its own class name, and one of a class simply in its class name; a branch the
-    translation split into its members is typed by the leaf it stands for.
+    A branch of a ``TClonesArray`` names it in ``fClonesName``, one of a container of one
+    kind of element in its own class name, and one of a class simply in its class name; a
+    branch the translation split into its members is typed by the leaf it stands for.
     """
     if branch is None:
         return leaf.typename
     if branch.clones:
         return branch.clones
     spelled = branch.classname
-    if spelled.startswith("vector<") and spelled.endswith(">"):
-        return spelled[len("vector<") : -1]
+    from ...cppstd.containers import element_spelling
+
+    held = element_spelling(spelled)
+    if held is not None:
+        return held
     if spelled and spelled not in ("TClonesArray", "TObjArray"):
         return spelled
     return leaf.typename
@@ -269,7 +273,9 @@ def _sizes(records: list[Any]) -> tuple[int, int, int, int]:
 def _read_leaf(label: str, branch: Any) -> LeafInfo:
     leaf = branch.leaf
     record = branch.record
-    vector = leaf.classname == "TLeafElement" and record.classname.startswith("vector<")
+    from ...cppstd.containers import element_spelling
+
+    vector = leaf.classname == "TLeafElement" and element_spelling(record.classname) is not None
     typename = record.classname if leaf.classname == "TLeafElement" else _typename(leaf)
     counter = leaf.count.name if leaf.count is not None else None
     return LeafInfo(

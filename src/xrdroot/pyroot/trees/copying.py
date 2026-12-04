@@ -40,11 +40,14 @@ class Follow(Address):
 
     room = None
 
-    def __init__(self, tree: Any, column: str, sized: bool, text: bool) -> None:
+    def __init__(self, tree: Any, column: str, sized: bool, text: bool, spelled: str = "") -> None:
         self.tree = tree
         self.column = column
         self.sized = sized
         self.text = text
+        #: The container's own class when this leaf holds one - what the clone's branch
+        #: record names; empty for a leaf of numbers, which names none.
+        self.type_name = spelled
 
     def get(self, count: int | None = None) -> Any:
         bound = self.tree._addresses.get(self.column)
@@ -447,7 +450,8 @@ def _slot(tree: Any, leaf: Any, backing: Any) -> Any:
         return Streamed(name, name, spec, Raw(tree, leaf.column), leaf.column)
     sample = branch.array(0, 0)
     code = "C" if leaf.text else _code(sample)
-    follow = Follow(tree, leaf.column, leaf.vector, leaf.text)
+    follow = Follow(tree, leaf.column, leaf.vector, leaf.text,
+                    leaf.typename if leaf.vector else "")
     name = leaf.column if "." not in leaf.column else leaf.name
     slot = Copied(
         name,
@@ -553,7 +557,8 @@ def _follower(branch: str, leaf: Any, tree: Any, source: Any) -> Follow:
     name = leaf.column.rpartition(".")[2]
     if name in NUMBERED_MEMBERS:
         return Live(tree, leaf.column, name, branch, source)
-    return Follow(tree, leaf.column, leaf.vector, leaf.text)
+    return Follow(tree, leaf.column, leaf.vector, leaf.text,
+                  leaf.typename if leaf.vector else "")
 
 
 def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,

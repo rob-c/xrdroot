@@ -359,10 +359,12 @@ class Branch:
         """The bits ROOT's own branch of this kind carries beyond every object's."""
         if self.flags is not None:
             return self.flags
+        from .cppstd.containers import is_container_class
+
         info = self.info
         if info.fid == TOP or info.btype == COLLECTION:
             return SPLIT_BITS
-        if info.fid == WHOLE and not info.classname.startswith("vector<"):
+        if info.fid == WHOLE and not is_container_class(info.classname):
             return WHOLE_BITS
         return ELEMENT_BITS
 
@@ -482,13 +484,19 @@ class Spec:
 
 @dataclass(frozen=True)
 class Vector(Spec):
-    """A ``std::vector`` of numbers per entry, of the :mod:`array` type ``code``."""
+    """A container of numbers per entry, of the :mod:`array` type ``code``.
+
+    ``classname`` is the container's own C++ spelling when the address it was branched from
+    knows it - ``list<double>``, ``set<int>`` - else the ``std::vector`` of ``code``: a
+    branch's record names the container it was branched from, not the one ROOT writes most.
+    """
 
     code: str
+    classname: str = ""
 
     def build(self, name: str, basket_size: int) -> Branch:
         column = VectorColumn(name, self.code, self._size(basket_size))
-        info = _collection_info(f"vector<{CXX[self.code]}>", "", MEMBER)
+        info = _collection_info(self.classname or f"vector<{CXX[self.code]}>", "", MEMBER)
         leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
         return Branch(name, name, self.split, column, [leaf], info)
 
@@ -863,6 +871,13 @@ class Split(Spec):
 def vector_of(name: str) -> str:
     """``std::vector`` of a class, spelled as ROOT spells it: ``> >`` and all."""
     return f"vector<{name}{' >' if name.endswith('>') else '>'}"
+
+
+def root_spelled(spelled: str) -> str:
+    """A class's name as a ROOT file spells it: a closing bracket that follows another is
+    spaced, the way ``TClass::GetName`` normalizes ``vector<vector<double>>`` to
+    ``vector<vector<double> >`` - and a branch's record carries the normalized name."""
+    return spelled.replace(">>", "> >")
 
 
 @dataclass(frozen=True)

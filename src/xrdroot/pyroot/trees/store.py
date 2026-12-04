@@ -117,12 +117,15 @@ class Slot:
 
     @property
     def typename(self) -> str:
-        """What ``TLeaf::GetTypeName`` says: ``Float_t``, or ``string``."""
+        """What ``TLeaf::GetTypeName`` says: ``Float_t``, ``string``, or a container's own class."""
         if self.kind == TEXT and not self.title.endswith("/C"):
             return "string"
-        if self.kind == ROWS:
-            # Only a container of pairs answers this, and it is the class's own C++ spelling.
-            return str(getattr(self.address, "type_name", "vector"))
+        if self.kind in (ROWS, VECTOR):
+            # A container's leaf is typed with the container's own class name, its nested
+            # closing bracket spaced as ROOT's files space one.
+            from ...wbranch import root_spelled
+
+            return root_spelled(str(getattr(self.address, "type_name", "vector")))
         return TYPE_NAMES[self.code]
 
     @property
@@ -207,7 +210,8 @@ class Slot:
             return Pairs(self.members, classname=self.typename, split=self.split,
                          basket_size=self.basket_size)
         if self.kind == VECTOR:
-            return Vector(self.code, split=self.split, basket_size=self.basket_size)
+            return Vector(self.code, classname=self.typename, split=self.split,
+                          basket_size=self.basket_size)
         if self.kind == COUNTED:
             return (self.code, self.counter)
         return (self.code, self.size) if self.kind == FIXED else self.code

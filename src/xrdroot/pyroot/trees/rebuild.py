@@ -23,7 +23,9 @@ COORDINATES = ("fX", "fY", "fZ", "fT")
 def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     """The object ``value`` - one entry's members - stands for, ``current`` filled if it can be;
     ``clones`` is the class a ``TClonesArray`` branch says its objects are."""
-    if classname.startswith("vector<") and "PxPyPzE4D" in classname:
+    from ...cppstd.containers import is_container_class
+
+    if is_container_class(classname) and "PxPyPzE4D" in classname:
         return _four_vectors(value, current)
     if classname == "TLorentzVector":
         return _lorentz(value, current)

@@ -1098,14 +1098,16 @@ def _held(kind: str, name: str, stype: int, typename: str) -> str | None:
 
 
 def _container_element_class(typename: str) -> str | None:
-    """The class a ``vector<T>`` member holds one of, where a file must describe it.
+    """The class a container member holds one of, where a file must describe it.
 
     A container of numbers names no class, but ROOT writes a ``TArrayD``'s layout into
     every file that holds one - a ``TGraphMultiErrors`` keeps a layer of its y errors as a
-    ``vector<TArrayD>`` - so the classes a container holds are what the record describes.
+    ``vector<TArrayD>`` - so the classes a container holds are what the record describes:
+    the one element of whatever single-kind container the member is.
     """
-    inner = typename[len("vector<") : -1] if typename.startswith("vector<") else ""
-    return inner or None
+    from .cppstd.containers import element_spelling
+
+    return element_spelling(typename)
 
 
 #: Classes a member only points at, which ROOT describes only in a file that holds one: a

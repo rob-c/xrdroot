@@ -36,9 +36,12 @@ def _four_vectors(classname: str) -> bool:
 
     A branch spells the class out, ``vector<ROOT::Math::LorentzVector<
     ROOT::Math::PxPyPzE4D<double> > >``; a column a macro filled spells the
-    typedef ``vector<ROOT::Math::XYZTVector>``.
+    typedef ``vector<ROOT::Math::XYZTVector>``. Whatever container holds them - the
+    collection the branch was declared as - the coordinates are what makes them these.
     """
-    return classname.startswith("vector<") and (
+    from ...cppstd.containers import is_container_class
+
+    return is_container_class(classname) and (
         "PxPyPzE4D" in classname or "XYZTVector" in classname
     )
 

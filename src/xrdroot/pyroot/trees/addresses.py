@@ -278,8 +278,9 @@ class Vector(Address):
 
     @property
     def type_name(self) -> str:
-        """What ``TLeafElement::GetTypeName`` says: ROOT spells a container's element first."""
-        return f"vector<{self.vector.value_type} >"
+        """What ``TLeafElement::GetTypeName`` says: the container's own class - ``vector<double>``,
+        ``list<double>`` - the name it was declared by, as C++ spells it."""
+        return str(self.vector.__cpp_name__)
 
     def get(self, count: int | None = None) -> Any:
         data = self.vector.data()

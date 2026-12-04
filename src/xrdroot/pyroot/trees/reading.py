@@ -83,19 +83,27 @@ def _bound(address: Any, leaves: list[Any], what: str) -> list[Any]:
 
 
 def _vector_for(address: Any, leaves: list[Any]) -> Any:
-    """``std::vector<float> *v = nullptr`` bound to a vector's branch: a vector made for it.
+    """A container pointer bound null to a container's branch: the container, made for it.
 
-    ROOT makes the vector a null pointer is pointed at; here it is made and
-    put in the pointer's cell, and the vector is what each entry is read into.
+    ROOT makes the container a null pointer is pointed at; here it is made - the one the
+    leaf names, a list for a ``list<double>`` branch - and put in the pointer's cell, and
+    that container is what each entry is read into.
     """
     held = getattr(address, "value", address)
     empty = held is None or (isinstance(held, int) and not isinstance(held, bool) and held == 0)
     if len(leaves) != 1 or not leaves[0].vector or not empty or held is address:
         return address
+    from ...cppstd.containers import class_for, element_spelling
     from ..stl import std
 
-    inner = leaves[0].typename.removeprefix("vector<").removesuffix(">").strip()
-    address.value = std.vector[inner]()
+    spelled = leaves[0].typename
+    made = class_for(spelled)
+    if made is not None:
+        address.value = made()
+        return address.value
+    inner = element_spelling(spelled)
+    assert inner is not None  # the leaf's own flag said a single-kind container names it
+    address.value = std.vector[inner.strip()]()
     return address.value
 
 

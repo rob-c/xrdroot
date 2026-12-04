@@ -94,6 +94,8 @@ def _leaf(branch: Branch, leaf: Any) -> LeafInfo:
     """One leaf of a branch of objects, read by its branch's name."""
     typename = leaf.typename or _typename(branch)
     classname = "TLeafObject" if isinstance(branch, ObjectBranch) else "TLeafElement"
+    from ...cppstd.containers import element_spelling
+
     return LeafInfo(
         leaf.name,
         branch.name,
@@ -104,7 +106,7 @@ def _leaf(branch: Branch, leaf: Any) -> LeafInfo:
         None,
         branch.name,
         False,
-        typename.startswith("vector<"),
+        element_spelling(typename) is not None,
         branch.info.classname if branch.info.fid == TOP and branch.children else "",
     )
 

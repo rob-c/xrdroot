@@ -157,10 +157,10 @@ def _numeric(leaf: Any, value: Any) -> str:
 
 
 def _vector_element(spelled: str) -> str | None:
-    """The ``T`` of a ``vector<T>`` spelled type, or ``None`` for any other spelling."""
-    if spelled.startswith("vector<") and spelled.endswith(">"):
-        return str(spelled[len("vector<") : -1])
-    return None
+    """The one element a container's spelled type holds, or ``None`` for any other spelling."""
+    from ...cppstd.containers import element_spelling
+
+    return element_spelling(spelled)
 
 
 def _element(tree: Any, leaf: Any) -> str:
@@ -176,14 +176,16 @@ def _many(branch: Any) -> bool:
     """Does this branch hold a collection of objects, or one object per entry?
 
     ROOT declares ``TTreeReaderArray<Element>`` for a branch of a collection - a
-    ``TClonesArray``, a ``TObjArray`` or a ``vector<T>`` - and ``TTreeReaderValue<Class>``
+    ``TClonesArray``, a ``TObjArray`` or a container - and ``TTreeReaderValue<Class>``
     for one of a class, whose own members may hold collections without the branch
     holding more than one object.
     """
     if branch is None:
         return False
+    from ...cppstd.containers import is_container_class
+
     spelled = str(branch.classname)
-    return bool(branch.clones) or spelled in _COLLECTIONS or spelled.startswith("vector<")
+    return bool(branch.clones) or spelled in _COLLECTIONS or is_container_class(spelled)
 
 
 def _member_type(tree: Any, branch: Any, leaf: Any) -> str | None:

@@ -47,8 +47,8 @@ from ...wbranch import (
     clones_members,
     column_keys,
     element_of,
+    root_spelled,
     tref_record,
-    vector_of,
 )
 from ...wclasses import Layout, declared, harvested
 from ...wcolumns import StreamedColumn
@@ -863,35 +863,39 @@ def _of_lorentz(obj: Any) -> bool:
 
 
 def _nested(obj: Any) -> str | None:
-    """The ROOT spelling of the class of a ``std::vector`` of collections, if this is one.
+    """The ROOT spelling of the class of a collection of collections, if this is one.
 
     One branch here counts one level of elements, so a collection whose elements count
-    their own values cannot be laid out as rows: ROOT writes such a ``vector`` whole, as
-    the container its streamer describes, and that is what :class:`Nested` does. Only a
-    collection of collections is one - ROOT splits a ``vector`` of a class of its own,
-    such as ``std::pair``, into a branch per member, which this writer refuses for want
-    of a count no writer here makes.
+    their own values cannot be laid out as rows: ROOT writes such a collection whole, as
+    the container its streamer describes, and that is what :class:`Nested` does - under
+    the collection's own name, a ``list<vector<double>>`` as ``list<vector<double> >``.
+    Only a collection of collections is one - ROOT splits a ``vector`` of a class of its
+    own, such as ``std::pair``, into a branch per member, which this writer refuses for
+    want of a count no writer here makes.
 
     A collection of containers whose items are classes - a ``vector`` of a
     ``vector<TH1F>``, of maps - is the rows the leaf branch lays out instead, so it is
     not claimed here: only a collection of containers of values, which no row holds,
     is this kind's.
     """
+    from ...cppstd.containers import element_spelling
+    from ...wbranch import root_spelled
     from ...wcolumns import nested_members
 
     kind = str(getattr(obj, "value_type", ""))
-    if not hasattr(obj, "push_back") or not kind.startswith("vector<"):
+    if not hasattr(obj, "push_back") or element_spelling(kind) is None:
         return None
-    return vector_of(kind) if nested_members(kind) is None else None
+    return root_spelled(str(obj.__cpp_name__)) if nested_members(kind) is None else None
 
 
 class Nested(_Whole):
-    """A ``std::vector`` of containers, written whole each entry as its class streams it.
+    """A collection of containers, written whole each entry as its class streams it.
 
-    ROOT gives such a branch the collection's own class name - ``vector<vector<double> >``
-    - and one leaf, its basket holding every entry's count and inner counts, which no
-    split branch of this writer expresses: a branch of a collection splits it into a
-    count and a row per member of each element, and an element here has no members.
+    ROOT gives such a branch the collection's own class name - ``vector<vector<double> >``,
+    ``list<vector<double> >`` - and one leaf, its basket holding every entry's count and
+    inner counts, which no split branch of this writer expresses: a branch of a collection
+    splits it into a count and a row per member of each element, and an element here has
+    no members.
     """
 
     def __init__(self, classname: str) -> None:
@@ -911,8 +915,8 @@ class Nested(_Whole):
 
 @dataclass(frozen=True)
 class WholeCollection(Spec):
-    """A ``std::vector`` of containers, which ROOT lays out whole: one entry the collection
-    as its own streamer writes it, since a nested count is no shape a split branch holds.
+    """A collection of containers, which ROOT lays out whole: one entry the collection as its
+    own streamer writes it, since a nested count is no shape a split branch holds.
 
     The spec sits beside the kind that makes it rather than with the other specs of
     :mod:`~xrdroot.wbranch`: only a branch given an object holds a collection of

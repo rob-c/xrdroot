@@ -230,11 +230,13 @@ def objects_from(values: Any) -> Any:
 def objects_column(table: Any, name: str) -> Any:
     """The way to read and write the column ``name`` of ``table`` when it is a collection of
     objects, or ``None`` for a column of numbers, text or a single object per entry."""
+    from ..cppstd.containers import is_container_class
+
     branch = table[name]
     if not hasattr(branch, "record"):  # a chain's: its first file's tree says what it holds
         branch = table.tree(0)[name]
     classname = getattr(branch.record, "classname", "") or ""
-    return objects_of(classname) if classname.startswith("vector<") else None
+    return objects_of(classname) if is_container_class(classname) else None
 
 
 def _object_rows(rows: Sequence[Sequence[Any]]) -> Value:
