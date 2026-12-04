@@ -197,14 +197,21 @@ class TDirectory(TNamed):
         return cached[name]
 
     def GetObject(self, namecycle: Any, holder: Any = None) -> Any:
-        """``GetObject(name, ptr)``: what ``Get`` finds, into ``ptr`` - and handed back.
+        """``GetObject(name, ptr)``: what ``Get`` finds, read *as the class the pointer names*,
+        into ``ptr`` - and handed back.
 
         C++ passes the pointer by reference to be set, ``nullptr`` if nothing is
         found; the translator hands over a cell (anything with a ``.value``),
-        which is set the same way. Anything else given is left alone.
+        which is set the same way. Anything else given is left alone. The cell
+        carries the C++ type the pointer was declared with, and ROOT reads the
+        key as that class - an older model's record filling the class the session
+        declares now, members by name, where the two differ.
         """
         found = self.Get(namecycle)
         if hasattr(holder, "value"):
+            from .declared import requested_object
+
+            found = requested_object(found, str(getattr(holder, "ctype", "") or ""))
             holder.value = found
         return found
 

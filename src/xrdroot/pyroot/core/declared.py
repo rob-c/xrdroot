@@ -56,6 +56,7 @@ __all__ = [
     "instance_of",
     "payload_of",
     "made_from",
+    "requested_object",
 ]
 
 #: The bits a ``TObject``-derived integer type is wrapped to, by the C++ type it is.
@@ -798,6 +799,72 @@ def made_from(classname: str, row: Any) -> Any:
     made = _new(cls)
     _fill(made, cls, row)
     return made
+
+
+def requested_object(found: Any, spelled: str) -> Any:
+    """A key's object as the class the pointer that asked for it names - the same law a
+    branch read keeps.
+
+    ROOT's ``GetObject(name, ptr)`` reads the key *as* the class ``ptr`` is declared
+    with: an older model's record fills the class the session declares now, member by
+    name, where the two classes differ - which is what the ``#pragma read`` rules of
+    ROOT's own data-model-evolution tests are for. Where the asked-for class is the
+    file's own, or is not one the session declares, what the read dressed already is
+    the answer; a container whose element is a declared class is rebuilt as the
+    container asked for, each item the class the element names.
+    """
+    name = spelled.replace("*", "").strip()
+    if not name or found is None:
+        return found
+    cls = find_class(name)
+    if cls is not None:
+        return _asked_class(found, cls, name)
+    element = _asked_element(name)
+    if element is not None:
+        return _asked_collection(found, name, element)
+    return found
+
+
+def _asked_class(found: Any, cls: type, name: str) -> Any:
+    """One object, made the asked-for declared class from what was read for it."""
+    if isinstance(found, cls):
+        return found
+    row = found if isinstance(found, Mapping) else None
+    if row is None and find_class(type(found).__name__) is not None:
+        row = vars(found)  # an object of another class the session declared: its members
+    if row is None:
+        return found
+    return converted(row, parse_type(name), None)
+
+
+def _asked_element(name: str) -> str | None:
+    """The element a container's one type parameter names, where making what was read into
+    it is a conversion this kit makes: a class the session declares, or a plain number or
+    text value - which the container asked for holds as its own type, converting what it
+    is given as any container does. A container of containers is no such conversion, and
+    no container of a class nothing declares is either."""
+    found = parse_type(name)
+    if found.name not in STL_KINDS or len(found.args) != 1:
+        return None
+    element = found.args[0].text()
+    if not element or parse_type(element).name in STL_KINDS:
+        return None
+    if find_class(element) is not None:
+        return element
+    spelled = parse_type(element).name
+    return element if spelled in TYPES or spelled in WIDTHS or spelled == "string" else None
+
+
+def _asked_collection(found: Any, name: str, element: str) -> Any:
+    """A container rebuilt as the one asked for, each item the class its element names -
+    ROOT's own tests read one ``vector<Values>`` into a ``vector<Track>``, a ``list<Track>``
+    and a ``set<Track>`` alike."""
+    from ...cppstd.containers import class_for
+
+    kind = class_for(name)
+    if kind is None or isinstance(found, Mapping) or not hasattr(found, "__iter__"):
+        return found
+    return kind([requested_object(one, element) for one in found])
 
 
 def _new(cls: type) -> Any:
