@@ -295,8 +295,8 @@ class _Read:
 
         A container is the container the reader was declared for, before the branch's
         own class is asked: ROOT types its reader's ``Get`` by the template argument, so a
-        ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even though
-        this writer's branch records spell every sequence's leaf the vector way.
+        ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even when
+        the branch's own class is another container that holds the same values.
         """
         spelled = self._type if isinstance(self._type, str) else ""
         made = made_from(spelled, value) if spelled else None

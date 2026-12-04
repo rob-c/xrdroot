@@ -4,9 +4,9 @@ ROOT types `TTreeReaderValue<T>::Get` by the template argument, so what a reader
 macro is the container the macro named — a `TTreeReaderValue<std::list<double>>` hands
 out a `list<double>` — and an overload set picking by C++ type, ROOT's own `IsSame`
 among them, finds the list it was called with. Ask the declared type before the
-branch's own classname: this writer's branch records spell a sequence's leaf the
-`vector` way whatever the container is, so a reader that asked the branch first would
-hand a `vector<double>` to a macro that declared a list, and the macro's `list`
+branch's own classname — the branch may hold its values in another container than
+the one the macro named, and a reader that asked the branch first would hand a
+`vector<double>` to a macro that declared a list, and the macro's `list`
 overload would never be picked.
 
 The same rule dresses what the branch already made: a leaf that says `vector<double>`

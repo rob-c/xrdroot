@@ -289,10 +289,10 @@ def test_a_fill_snapshots_its_objects_before_the_next_fills_change_them(tmp_path
 
 def test_a_reader_of_a_sequence_hands_back_the_container_it_was_declared_for(tmp_path):
     """ROOT types its reader's ``Get`` by the template argument, so a
-    ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>`` even though this
-    writer's branch records spell a sequence's leaf the vector way: the declared type is
-    asked before the branch's own class, which an overload set picking by C++ type -
-    ROOT's own ``IsSame`` - needs to find the list it was called with."""
+    ``TTreeReaderValue<std::list<double>>`` hands out a ``list<double>``; the declared type
+    is asked before the branch's own class, which an overload set picking by C++ type -
+    ROOT's own ``IsSame`` - needs to find the list it was called with, now that the record
+    and the reader agree the branch is a list at all."""
     import xrdroot.pyroot as ROOT
     from xrdroot.cppstd.containers import class_for
 

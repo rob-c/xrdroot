@@ -879,7 +879,6 @@ def _nested(obj: Any) -> str | None:
     is this kind's.
     """
     from ...cppstd.containers import element_spelling
-    from ...wbranch import root_spelled
     from ...wcolumns import nested_members
 
     kind = str(getattr(obj, "value_type", ""))
