@@ -17,16 +17,25 @@ from pyrntuple.compress import (
 from pyrntuple.compress import (
     NAMES as NAMES,
 )
+
+# zstandard arrives as a package the engine asks for only where it is installed - Python's
+# own zlib fills the RNTuple read in otherwise - so a clean environment imports without
+# this name, and the wrapper follows it. The lz4 names are always bound, ``None`` where
+# the codec is absent, and stay plain re-exports.
+try:
+    from pyrntuple.compress import (
+        ZstdDecompressor as ZstdDecompressor,
+    )
+except ImportError:  # pragma: no cover - before 3.14, where zstandard fills in
+    pass
 from pyrntuple.compress import (
     LZ4BlockError as LZ4BlockError,
 )
 from pyrntuple.compress import (
-    ZstdDecompressor as ZstdDecompressor,
-)
-from pyrntuple.compress import (
     _lz4 as _lz4,
 )
-from pyrntuple.compress import (
+from pyrntuple.compress import (  # type: ignore[attr-defined]  # the lz4 codec's fast path,
+    # None where the extra is absent, which an as-import cannot tell the checker
     _lz4_fast as _lz4_fast,
 )
 from pyrntuple.compress import (

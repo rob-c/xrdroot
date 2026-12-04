@@ -47,7 +47,7 @@ try:  # pragma: no cover - depends on the interpreter and an optional extra
 
 except ImportError:  # pragma: no cover - before 3.14, where zstandard fills in
     try:
-        from zstandard import ZstdDecompressor
+        from zstandard import ZstdDecompressor as ZstdDecompressor
 
         def _zstd(block: bytes, size: int) -> bytes:
             return bytes(ZstdDecompressor().decompress(block, max_output_size=size))
@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - before 3.14, where zstandard fills in
 
 
 try:  # pragma: no cover - depends on the optional lz4 extra
-    from lz4.block import LZ4BlockError
+    from lz4.block import LZ4BlockError as LZ4BlockError
     from lz4.block import decompress as _lz4_fast
 except ImportError:  # pragma: no cover - the Python codec below fills in
     _lz4_fast = LZ4BlockError = None
