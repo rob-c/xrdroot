@@ -225,6 +225,9 @@ def test_a_pair_lists_the_members_roots_own_description_of_one_gives_it():
         ([m.IsBasic() for m in members], [True, True]),
         ([m.GetOffset() for m in members], [0, 8]),
         ([b.GetName() for b in pair.GetListOfBases()], []),
+        # A name spelled like a pair that is not one - a template instance of one argument -
+        # is no pair, and answers no members.
+        (list(ROOT.TClass("pair<int>").GetListOfDataMembers()), []),
     )  # fmt: skip
 
 
@@ -239,6 +242,8 @@ def test_an_object_of_a_derived_class_answers_its_own_class_when_asked_of_its_ba
         (base.GetActualClass(derived).GetName(), "Derived"),
         (base.GetActualClass(base.New()).GetName(), "Base1"),
         (base.GetActualClass(3).GetName(), "Base1"),
+        # An object of a declared class the asked class has no part of leaves the asked class.
+        (base.GetActualClass(ROOT.TClass.GetClass("Inner").New()).GetName(), "Base1"),
     )  # fmt: skip
 
 
