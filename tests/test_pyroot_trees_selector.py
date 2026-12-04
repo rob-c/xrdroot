@@ -251,19 +251,15 @@ def test_a_leaf_whose_type_root_did_not_name_is_typed_by_what_it_held():
     odd = LeafInfo("odd", "odd", "", "SomeClass", "TLeafElement", 1, None, "odd", False, False)
     unknown = LeafInfo("huge", "huge", "", "SomeClass", "TLeafElement", 1, None,
                        "huge", False, False)  # fmt: skip
-    tree = Fake([odd, unknown], [_branch("odd", [odd]), _branch("huge", [unknown])], {
-        "odd": np.float64(1.0), "huge": np.array([1j]),
-    })
     assert made._numeric(odd, np.float64(1.0)) == "Double_t"
     assert made._numeric(unknown, np.array([1j])) == "Double_t"
-    assert made._element(tree, LeafInfo("v", "v", "", "vector<unsigned int>", "TLeafElement",
-                                        1, None, "v", False, True)) == "unsigned int"  # fmt: skip
-    assert made._element(Fake([], [], {"w": np.array([True])}),
-                         LeafInfo("w", "w", "", "std::set<bool>", "TLeafElement",
+    assert made._element(LeafInfo("v", "v", "", "vector<unsigned int>", "TLeafElement",
+                                  1, None, "v", False, True)) == "unsigned int"  # fmt: skip
+    assert made._element(LeafInfo("w", "w", "", "std::set<bool>", "TLeafElement",
                                   1, None, "w", False, True)) == "bool"  # fmt: skip
-    assert made._element(Fake([], [], {}), LeafInfo("v", "v", "", "std::set<int>",
-                                                    "TLeafElement", 1, None, "v", False,
-                                                    True)) == "int"  # fmt: skip
+    # a leaf that names a container needs nothing observed to be typed by what it holds
+    assert made._element(LeafInfo("v", "v", "", "std::set<int>", "TLeafElement",
+                                  1, None, "v", False, True)) == "int"  # fmt: skip
 
 
 def test_the_class_of_a_branch_of_objects_comes_from_what_its_record_says():

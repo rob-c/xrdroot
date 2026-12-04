@@ -93,17 +93,11 @@ def _vector_for(address: Any, leaves: list[Any]) -> Any:
     empty = held is None or (isinstance(held, int) and not isinstance(held, bool) and held == 0)
     if len(leaves) != 1 or not leaves[0].vector or not empty or held is address:
         return address
-    from ...cppstd.containers import class_for, element_spelling
-    from ..stl import std
+    from ...cppstd.containers import class_for
 
-    spelled = leaves[0].typename
-    made = class_for(spelled)
-    if made is not None:
-        address.value = made()
-        return address.value
-    inner = element_spelling(spelled)
-    assert inner is not None  # the leaf's own flag said a single-kind container names it
-    address.value = std.vector[inner.strip()]()
+    made = class_for(leaves[0].typename)
+    assert made is not None  # the leaf's own flag said a single-kind container names it
+    address.value = made()
     return address.value
 
 

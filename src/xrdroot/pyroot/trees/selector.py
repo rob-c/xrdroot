@@ -50,16 +50,6 @@ _LEAF_TYPE = {
 }
 
 #: The C++ spelling of a ``std::vector``'s element, which ROOT writes in lower case.
-_VECTOR_TYPE = {
-    ("b", 1): "bool",
-    ("f", 4): "float",
-    ("f", 8): "double",
-    ("i", 4): "int",
-    ("i", 8): "long",
-    ("u", 4): "unsigned int",
-    ("u", 8): "unsigned long",
-}
-
 #: ROOT's leaf type names themselves: a leaf that has one needs no reading to be typed.
 _NAMED = frozenset({"Bool_t", "Char_t", "Double_t", "Float_t", "Int_t", "Long64_t",
                     "Long_t", "Short_t", "UChar_t", "UInt_t", "ULong64_t", "ULong_t",
@@ -163,13 +153,11 @@ def _vector_element(spelled: str) -> str | None:
     return element_spelling(spelled)
 
 
-def _element(tree: Any, leaf: Any) -> str:
-    """The C++ type one item of a collection leaf holds: its ``vector<T>``, or what it read."""
+def _element(leaf: Any) -> str:
+    """The C++ type one item of a collection leaf holds: the element its container names."""
     held = _vector_element(str(leaf.typename))
-    if held is not None:
-        return held
-    dtype = np.asarray(_observed(tree, leaf.column)).dtype
-    return _VECTOR_TYPE.get((dtype.kind, dtype.itemsize), "int")
+    assert held is not None  # the leaf's own flag said a single-kind container names it
+    return held
 
 
 def _many(branch: Any) -> bool:
@@ -246,7 +234,7 @@ def _object_reader(tree: Any, leaf: Any) -> tuple[str, str]:
 def _plain_reader(tree: Any, leaf: Any, value: Any) -> tuple[str, str]:
     """The reader of a leaf of numbers, one per entry or several."""
     if leaf.vector:
-        element = _element(tree, leaf)
+        element = _element(leaf)
         if element in ("bool", "Bool_t"):
             return "Value", "vector<bool>"
         return "Array", element
