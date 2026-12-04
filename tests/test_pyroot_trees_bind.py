@@ -253,3 +253,13 @@ def test_a_leaf_of_a_member_left_a_row_lands_in_the_row_itself():
     missing = _member(empty, "m.a", members={"m": "NobodyDeclared"}, bases=())
     missing.put(1)  # nothing to land in, and no crash
     assert missing.get() is None
+
+
+def test_a_base_classs_column_answers_nothing_read_back():
+    """A base named as a column of its own is write-only: its members land on the object,
+    and reading the column itself answers nothing, as a whole record's nested base row
+    does."""
+    from types import SimpleNamespace
+
+    column = _member(SimpleNamespace(), "BindBase", members=None, bases=("BindBase",))
+    assert column.get() is None
