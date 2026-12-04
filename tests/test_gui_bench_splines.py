@@ -213,7 +213,8 @@ def test_a_spline_s_integral_is_the_gradient_times_its_heights() -> None:
         )
     # and the integral is the curve's own, against a fine trapezoid of its values
     points = np.linspace(4.5, 15.5, 20_001)
-    assert curve.integral(4.5, 15.5) == pytest.approx(float(np.trapz(curve(points), points)),
+    assert curve.integral(4.5, 15.5) == pytest.approx(
+        float((getattr(np, "trapezoid", None) or np.trapz)(curve(points), points)),
                                                       rel=1e-9)  # fmt: skip
     assert curve.integral(15.5, 4.5) < 0.0  # a range backwards is an integral backwards
     assert float(curve.gradient(15.5, 4.5) @ heights) < 0.0

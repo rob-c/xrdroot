@@ -112,10 +112,11 @@ def _written(cut: Any) -> str:
     """
     varx, vary = cut.GetVarX(), cut.GetVarY()
     xs = [float(value) for value in cut.GetX()]
+    ys = [float(value) for value in cut.GetY()]
     if not xs:
         return "0"  # a polygon of no corners holds nothing, as ROOT's crossing count finds it
     if varx and vary:
-        pairs = [number for point in zip(xs, cut.GetY(), strict=False) for number in point]
+        pairs = [number for point in zip(xs, ys, strict=False) for number in point]
         return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
     if varx:
         return f"(({min(xs)!r} <= ({varx})) && (({varx}) <= {max(xs)!r}))"
