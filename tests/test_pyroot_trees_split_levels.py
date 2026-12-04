@@ -235,6 +235,32 @@ def test_a_set_of_strings_is_the_collection_the_oracle_writes_too() -> None:
     assert tree.GetLeaf("sstr").GetTypeName() == "set<string>"
 
 
+def test_a_fixed_array_of_classes_keeps_the_object_whole_at_any_split_level() -> None:
+    """A fixed array of a program's classes - `std::array<B,42>`, `B a5[42]`, the shape
+    `roottest`'s `stdarray/modelCheckValues` writes - is not a member a branch of its own
+    holds: the split of such an array is a shape this writer has not measured, so the
+    object keeps its whole-branch fallback, which is how the test passed before the arm
+    that accepts one member existed."""
+    source = r"""
+#include <array>
+class B {};
+class Holder {
+public:
+   std::array<B, 42> a4;
+   B a5[42];
+};
+void holdarr() {}
+"""
+    run_source(source, "holdarr.C")
+    tree = ROOT.TTree("t", "arrays")
+    holder = DECLARED["Holder"]()
+    tree.Branch("h", holder, 32000, 99)
+    tree.Fill()
+    branches = tree.GetListOfBranches()
+    assert [branch.GetName() for branch in branches] == ["h"]
+    assert not branches[0].GetListOfBranches(), "the whole-branch fallback, as it always was"
+
+
 def test_the_bits_ask_the_class_the_member_is() -> None:
     """A ``TObject``-derived member of a plain class is a ``TObject`` where it sits: ROOT asks
     ``CanSelfReference`` of the branch's own class, so the member's branch carries

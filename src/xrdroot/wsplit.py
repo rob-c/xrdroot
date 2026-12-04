@@ -364,16 +364,17 @@ class _Unroller:
         as ROOT does: a number or a fixed array of them, a ``TString``, one of
         :data:`WRITTEN_WHOLE`, or a class the program declared held by value - which is the
         branch ROOT gives a class member at split level 1, where it splits the object's
-        members and each member's own members stay whole inside it. Anything else, a container
-        or a pointer, keeps the whole object unsplit, which is how it was written before."""
+        members and each member's own members stay whole inside it. Anything else, a container,
+        a pointer, or a *fixed array* of a program's classes - whose split this writer has not
+        measured - keeps the whole object unsplit, which is how it was written before."""
         element, stype = node.element, node.stype
         numbers = stype in BASIC or _numbers(stype)
         if element[0] == "TStreamerBasicType" and numbers:
             return node
         if stype == TSTRING or (stype in (OBJECT, ANY) and _class_of(element) in WRITTEN_WHOLE):
             return node
-        if _declared_class(self.catalogue, element):
-            return node
+        if stype in (OBJECT, ANY) and _declared_class(self.catalogue, element):
+            return node  # a member, one of them - not the array of some that stype 81/82 names
         raise UnsupportedFeatureError(
             f"{node.owner}::{element[1]} is a member this writer does not write into a branch "
             f"of its own yet; give the branch split level 0 and the object is written whole"
