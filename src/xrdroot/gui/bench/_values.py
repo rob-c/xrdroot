@@ -25,6 +25,7 @@ __all__ = [
     "SPARKLINE_ENTRIES",
     "read",
     "robust",
+    "occupied",
     "sampled",
     "sparkline_counts",
     "stats_rows",
@@ -193,3 +194,21 @@ def sparkline_counts(values: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
     entries a bar holds and not how tall it is per unit.
     """
     return np.histogram(values, bins=SPARKLINE_BINS, range=robust(values))[0]
+
+
+def occupied(column: Any, moment: int = MOMENT) -> tuple[float, float] | None:
+    """The lowest and highest finite value of a kept column, a slice of it at a time.
+
+    A fit is made over where the entries are and not over the padding an axis rounded out to
+    round numbers has added, and where they are is two numbers whatever the column's length: they
+    are taken a slice at a time, at the width the column was kept in, so that finding them costs
+    a slice and not a copy of the tree in doubles.
+    """
+    content = column.content
+    low, high = math.inf, -math.inf
+    for at in range(0, content.size, moment):
+        finite = np.asarray(content[at : at + moment])
+        finite = finite[np.isfinite(finite)]
+        if finite.size:
+            low, high = min(low, float(finite.min())), max(high, float(finite.max()))
+    return None if low > high else (low, high)

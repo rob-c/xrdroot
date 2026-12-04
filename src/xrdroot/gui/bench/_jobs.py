@@ -53,10 +53,12 @@ __all__ = [
     "PENDING",
     "STEP",
     "Comparing",
+    "Counting",
     "Exploring",
     "Frozen",
     "Job",
     "Making",
+    "Paging",
     "Showing",
 ]
 
@@ -333,6 +335,10 @@ class _Reading(_Stepped[_Answer], Generic[_Answer]):
             return self._reading.detail
         return ""
 
+    def _painter(self) -> Any:
+        """What this job's read fills a chunk at a time, if the job is filling anything."""
+        return None
+
     def _stopped(self) -> None:
         """Stop the read: what it has read stays kept, and a later reading resumes from there."""
         if self._reading is not None:
@@ -361,6 +367,7 @@ def _chunks(job: _Reading[Any]) -> Iterator[None]:
             job._bench._read_for_the_plot() if job._expressions is None else job._expressions())
     except _MISTAKES:
         return
+    job._reading.painter = job._painter()
     while True:
         try:
             more = job._reading.step()
@@ -406,6 +413,61 @@ class Making(_Reading[_Answer], Generic[_Answer]):
         self._make.clear()
 
 
+class Counting(_Reading[Any]):
+    """A cut being tried: its branches read a chunk at a time, its answer counted a slice.
+
+    Two phases over one tree, and both bounded: the read is what the cut's own branches cost,
+    and the count is one expression worked out over a slice of what was read. A count used to
+    be the engine's own pass over the whole column, which on a file of seventy-two million
+    entries is half a minute of a window showing a turning mark; a slice a step is a mask one
+    byte an entry, the count so far as the detail a face paints, and a mask that is kept, so
+    that *Keep* after it reads nothing at all.
+    """
+
+    def __init__(self, bench: Any, text: str) -> None:
+        #: The cut's own text, in a one-place list for the reason ``Making`` gives: a finished job
+        #: lets go of what it held of its workbench.
+        self._text: list[str] = [str(text)]
+        #: The selection being counted, while the read before it is over and no longer.
+        self._slices: Any = None
+        super().__init__(f"Trying {text!s}", bench,
+                         expressions=lambda: bench._branches_of(str(text)))  # fmt: skip
+
+    @property
+    def fraction(self) -> float | None:
+        """The read's share while it reads, and the count's once there is a count to report."""
+        if self._done:
+            return 1.0
+        if self._slices is not None:
+            return float(self._slices.fraction)
+        return super().fraction
+
+    @property
+    def detail(self) -> str:
+        """How far the read has reached, and then how far the count has."""
+        said = super().detail
+        return said or ("" if self._slices is None else str(self._slices.detail))
+
+    def _worked(self) -> Iterator[None]:
+        yield from _chunks(self)
+        try:
+            slices = self._bench._slicing(self._text[0])
+            if slices is not None:
+                self._slices = slices
+                while slices.step():
+                    yield
+        except _MISTAKES:
+            self._result = self._bench._cut_counted(self._text[0], None)
+            return
+        self._result = self._bench._cut_counted(self._text[0], self._slices)
+
+    def _released(self) -> None:
+        """Let go of the read, of the selection counted after it, and of the cut's own text."""
+        super()._released()
+        self._slices = None
+        self._text.clear()
+
+
 class Showing(_Reading[PlotData]):
     """One picture: the values it is drawn from read a chunk at a time, and then the picture.
 
@@ -441,7 +503,26 @@ class Showing(_Reading[PlotData]):
             self._result = answered
             return
         yield from _chunks(self)
+        # The outline behind the picture is a pass over the column, so it is painted after the
+        # read that filled the bars and a slice of it a step: a picture of a column under a cut
+        # used to end with four seconds of one step, filling the shape the cut took away.
+        yield from self._bench._outline_steps()
         self._result = self._made()
+
+    def _painter(self) -> Any:
+        """The picture this read is filling, kept on the workbench while the job runs.
+
+        A face paints :attr:`~xrdroot.gui.bench.workbench.Workbench.plot_data` between two steps,
+        and that is the picture the read has filled so far - so the painting belongs to the
+        workbench for as long as the job does, and is let go of when the job is over or dropped.
+        """
+        self._bench._painting = self._bench._painting_for()
+        return self._bench._painting
+
+    def _released(self) -> None:
+        """Let go of the read, and of the picture and outline it was filling."""
+        self._bench._painting, self._bench._outline = None, None
+        super()._released()
 
     def _answered(self) -> PlotData | None:
         """What the picture answers before it reads an entry: a refusal, or a chart already up."""
@@ -465,6 +546,79 @@ class Showing(_Reading[PlotData]):
         return made
 
 
+#: How many of a page's columns are read in one step. A page shows all eighty-one columns of the
+#: table for its hundred rows, and a read of them is one basket opened and decoded per column
+#: whatever the page holds - four tenths of a second for the whole page on the file the design
+#: note measures, where a step of a job is meant to be under a tenth. Eight columns a step is
+#: eleven steps of the same page, and the page after the seventh is the page so far.
+PAGE_COLUMNS = 8
+
+
+class Paging(_Stepped[Any]):
+    """A page of the table: the selection walked a slice a step, and then the rows read.
+
+    A page is bounded by the window's own height and not by the tree, so the rows are a handful
+    of steps - the columns a few at a time, because a basket an entry is in is opened once per
+    branch however few of its entries a page shows. What is not bounded by the page is where
+    those rows *are*: under a selection that answers per element - a cut over a collection - no
+    mask of the entries says which page to read, and the entries it keeps at all are found by
+    walking the selection. A walk of seventy-two million entries is a slice a step here, so the
+    footer's bar moves while it runs and the page arrives when it is found, and the walk's answer
+    is kept for the next page.
+    """
+
+    def __init__(self, bench: Any, start: int = 0, count: int = 100) -> None:
+        self._start, self._count = max(0, int(start)), max(0, int(count))
+        #: The walk the page is read from, while it is being walked and not after.
+        self._walk: Any = None
+        #: How many of the page's columns have been read, and how many there will be to read.
+        self._read = (0, 0)
+        super().__init__(f"Reading rows {self._start} to {self._start + self._count}", bench)
+
+    @property
+    def fraction(self) -> float | None:
+        """The walk's share while it walks, and then the page's own rows as they arrive."""
+        if self._done:
+            return 1.0
+        walk = self._walk
+        if walk is not None and not walk.done:
+            return float(walk.fraction)
+        read, columns = self._read
+        return read / columns if columns else None
+
+    @property
+    def detail(self) -> str:
+        """``12.4 of 72.8 million entries``: how far the walk that finds the page has reached.
+
+        A page with no walk to count says the rows it is reading instead, and how many of its
+        columns have come in - what it said when it read them all in one step, and in the same
+        words a reader can act on.
+        """
+        walk = self._walk
+        if walk is not None and not walk.done:
+            return str(walk.detail)
+        read, columns = self._read
+        return self._label if not columns else f"{read} of {columns} columns"
+
+    def _worked(self) -> Iterator[None]:
+        self._walk = self._bench._walking(self._start + self._count)
+        while self._walk is not None and self._walk.step():
+            yield
+        read = self._bench._rows_page(self._start, self._count, self._walk)
+        while True:
+            try:
+                self._read = next(read)
+            except StopIteration as ended:
+                self._result = ended.value
+                return
+            yield
+
+    def _released(self) -> None:
+        """Let go of the walk: what it found is kept by the workbench, and it is not."""
+        self._walk = None
+        self._read = (0, 0)
+
+
 class Exploring(_Stepped[tuple[Any, ...]]):
     """Every function of the explorer's table fitted to what is shown, one fit a step.
 
@@ -483,6 +637,8 @@ class Exploring(_Stepped[tuple[Any, ...]]):
         self._plan: list[Callable[[], tuple[tuple[str, Callable[[], Any]], ...]]] = [plan]
         self._tiles: list[Any] = []
         self._todo: list[tuple[str, Callable[[], Any]]] = []
+        #: The picture being painted before the tiles can be fitted, while it is being painted.
+        self._painted: Any = None
         super().__init__(label, bench)
 
     @property
@@ -492,19 +648,37 @@ class Exploring(_Stepped[tuple[Any, ...]]):
 
     @property
     def fraction(self) -> float | None:
-        """The share of the tiles made: one fit of ten is a tenth of the panel."""
+        """The share of the picture painted, and then the share of the tiles made.
+
+        A picture the tiles are fitted to may have to be painted first - a cut over a collection
+        is no mask of the entries and no read fills it - and while it is painted the share is the
+        picture's: a face that showed a turning mark through four seconds of filling would be
+        showing nothing while the bars it is waiting for arrive.
+        """
+        if self._done:
+            return 1.0
+        painted = self._painted
+        if painted is not None:
+            return float(painted.fraction)
         counted = len(self._tiles) + len(self._todo)
         if not counted:
-            return 1.0 if self._done else None
+            return None
         return len(self._tiles) / counted
 
     @property
     def detail(self) -> str:
-        """``6 of 10 functions``: how many tiles are made of how many there will be."""
+        """``6 of 10 functions``, or how far the picture they are fitted to has been painted."""
+        painted = self._painted
+        if painted is not None:
+            return str(painted.detail)
         counted = len(self._tiles) + len(self._todo)
         return "" if not counted else f"{len(self._tiles)} of {counted} functions"
 
     def _worked(self) -> Iterator[None]:
+        for sweep in self._bench._painting_steps():
+            self._painted = sweep
+            yield
+        self._painted = None
         self._todo = list(self._plan[0]())
         yield  # the bins every tile is fitted to, drawn once for all of them
         while self._todo:
@@ -515,7 +689,9 @@ class Exploring(_Stepped[tuple[Any, ...]]):
 
     def _released(self) -> None:
         """Let go of the plan and of the tiles it had not fitted yet: the made tiles stay, since
-        they are what the panel draws."""
+        they are what the panel draws - and of the picture it painted, which is now the pad's."""
+        self._bench._painting, self._bench._outline = None, None
+        self._painted = None
         self._plan.clear()
         self._todo.clear()
 

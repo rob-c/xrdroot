@@ -62,6 +62,10 @@ class Reading:
         self._rows = self._resume()
         self._done = not self.expressions or self._rows >= self._total
         self._cancelled = False
+        #: What a picture drawn from these values is filled into, a chunk at a time, when the
+        #: gesture that asked for the read is a picture: set by the job before its first step and
+        #: never by the reading, because a read of its own is a read of no picture at all.
+        self.painter: Any = None
         #: One buffer per expression, allocated from the first chunk and filled by the rest.
         self._stores: dict[str, _Store] = {}
 
@@ -159,18 +163,43 @@ class Reading:
         exists to avoid, so the gesture that wanted the picture reads it the engine's way instead -
         a batch at a time, which is bounded by the batch and not by the tree.
         """
-        read = self._viewer.chunk(self.expressions, self._rows, stop)
-        if not self._stores and not self._buffered(read, stop - self._rows):
+        low, read = self._rows, self._viewer.chunk(self.expressions, self._rows, stop)
+        if not self._stores and not self._buffered(read, stop - low):
+            self._abandoned()
             self._cancelled = True
             return
         for text, found in read.items():
             store = self._stores[text]
             store.add(found)
             self._held.keep(self._viewer, text, store.column())
+        self._painted(read, low, stop)
         self._rows = stop
         self._done = self._rows >= self._total
         if not self._kept():
+            self._abandoned()
             self._cancelled = True
+
+    def _abandoned(self) -> None:
+        """Give up on the picture this read was filling: what it holds is not the whole of one.
+
+        A read the budget will not hold stops before it has read a chunk it would throw away, and
+        the gesture that wanted the picture is answered by the engine instead - so a painting it
+        had begun is marked abandoned and the workbench draws the picture the old way.
+        """
+        if self.painter is not None:
+            self.painter.abandoned = True
+
+    def _painted(self, read: dict[str, Any], low: int, stop: int) -> None:
+        """Give the chunk just read to the picture it is a chunk of, if there is one.
+
+        The mask is a slice of the one the selection is, because a picture is binned in the order
+        the entries are read and a chunk is binned whole: an entry's answer to a cut is the same
+        whether it is asked for a chunk at a time or all at once.
+        """
+        if self.painter is None:
+            return
+        keep = self.painter.passing[low:stop] if self.painter.passing is not None else None
+        self.painter.feed(read, keep)
 
     def _buffered(self, read: dict[str, Any], rows: int) -> bool:
         """Give every expression a buffer for the whole read, or answer that the budget cannot.
@@ -214,6 +243,23 @@ class Reading:
         return self.entries_read
 
 
+def _width(values: int) -> Any:
+    """The narrowest integer an offset table reaching ``values`` values can be kept in.
+
+    An offset is a count of values and not a byte position: a column of thirty-five million
+    entries holds some hundreds of millions of values, which four bytes hold, where eight is a
+    second copy of half the column. A tree long enough to need eight gets eight.
+    """
+    return np.int32 if values <= np.iinfo(np.int32).max else np.int64
+
+
+def _wider(offsets: np.ndarray[Any, Any] | None, need: int) -> np.ndarray[Any, Any] | None:
+    """The same offsets in a width that holds ``need`` values, when the one they have cannot."""
+    if offsets is None or need <= int(np.iinfo(offsets.dtype).max):
+        return offsets
+    return offsets.astype(np.int64)
+
+
 @dataclass
 class _Store:
     """One expression's values over the whole tree, in one buffer filled a chunk at a time.
@@ -241,7 +287,7 @@ class _Store:
             #: entries are not all alike. A short guess grows by half, once, rather than per chunk.
             room = max(int(share * total * 1.05) + 1, content.size)
             return cls(np.empty(room, dtype=content.dtype),
-                       np.zeros(int(total) + 1, dtype=np.int64))  # fmt: skip
+                       np.zeros(int(total) + 1, dtype=_width(room)))  # fmt: skip
         content = np.asarray(values)
         return cls(np.empty((int(total), *content.shape[1:]), dtype=content.dtype), None)
 
@@ -282,6 +328,7 @@ class _Store:
 
     def _room(self, need: int) -> None:
         """Make room for ``need`` values, keeping what is there: a short guess grows by half."""
+        self.offsets = _wider(self.offsets, need)
         if need <= self.content.size:
             return
         bigger = np.empty(max(need, int(self.content.size * 1.5) + 1), dtype=self.content.dtype)

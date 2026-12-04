@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from xrdroot import create
+from xrdroot.gui.bench._kept import SLICE
 from xrdroot.gui.bench.workbench import Workbench
 
 #: How many entries a tree of this file holds: a million is eight megabytes of doubles, which is
@@ -160,3 +161,99 @@ def test_nothing_is_kept_of_a_column_that_does_not_fit_the_budget(
     shown = bench.plot_data
     assert shown.entries == ENTRIES and shown.bars
     assert sum(np.asarray(shown.bars[-1].values)) == pytest.approx(ENTRIES)
+
+
+# -- a cut, a page and the explorer, which used to cost the tree -----------------------------
+
+
+def test_a_cut_on_a_collection_costs_a_slice_of_it_and_not_the_tree(
+    collected: Path, traced: object,
+) -> None:
+    """A count of a cut over a collection is a slice of entries at a time, and so is its memory.
+
+    Two million values are sixteen megabytes; counted whole, the expression over them is an
+    array per node of its tree - four of them for ``v > 5``, and a mask of the entries on top.
+    Counted a slice at a time it is a slice of each, which is what this measures: the peak does
+    not follow the tree's length.
+    """
+    bench = Workbench()
+    bench.open(collected)
+    bench.activate(f"{collected.name}:t/v")
+    tracemalloc.reset_peak()
+    check = bench.try_cut("v > 5")
+    peak = tracemalloc.get_traced_memory()[1]
+    assert check.ok and check.passed > 0
+    assert peak < COST * LOOPED * PER_ENTRY * 8, f"a count allocated {peak / 1e6:.1f} MB"
+
+
+def test_a_page_of_a_cut_over_a_collection_costs_its_rows_and_the_walk(
+    collected: Path, traced: object,
+) -> None:
+    """A page is its own rows and a walk of the cut's branch: never a column read whole."""
+    bench = Workbench()
+    bench.open(collected)
+    bench.activate(f"{collected.name}:t/v")
+    assert bench.try_cut("v > 5").ok
+    bench.keep("hard")
+    tracemalloc.reset_peak()
+    page = bench.rows(0, 10)
+    peak = tracemalloc.get_traced_memory()[1]
+    assert len(page.rows) == 10
+    assert peak < COST * LOOPED * PER_ENTRY * 8, f"a page allocated {peak / 1e6:.1f} MB"
+
+
+def test_the_explorer_costs_no_entry_of_a_picture_that_is_already_up(
+    collected: Path, traced: object,
+) -> None:
+    """A fit is to the picture already drawn: the tiles of it cost the bins and never the tree.
+
+    The claim is checked twice over: the viewer is asked for nothing at all while the tiles are
+    fitted, and the bytes the whole explore allocates are the bins' - the values are not read
+    again, so there is no column of the tree's length anywhere in the peak.
+    """
+    bench = kept_of(collected, "v")
+    bench.explore()  # the tiles of the picture that is up, drawn and fitted once
+    asked: list[str] = []
+    viewer = bench.viewer
+    for name in ("chunk", "values", "rows_at", "page"):
+        def counted(*args: object, _name: str = name, **kwargs: object) -> object:
+            asked.append(_name)
+            raise AssertionError(f"the explorer read the tree: {_name}")
+
+        setattr(viewer, name, counted)
+    try:
+        tracemalloc.reset_peak()
+        tiles = bench.explore()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        for name in ("chunk", "values", "rows_at", "page"):
+            delattr(viewer, name)
+    assert tiles and asked == []
+    assert peak < COST * LOOPED * 8, f"an explore allocated {peak / 1e6:.1f} MB"
+
+
+def test_a_picture_under_a_cut_over_a_collection_costs_a_slice_and_not_the_tree(
+    collected: Path, traced: object,
+) -> None:
+    """The one picture no read fills is filled a slice of entries at a time, and costs a slice.
+
+    Two million values are sixteen megabytes, and a picture of them under a cut that answers per
+    element used to be one engine draw of the whole column with every temporary of it - so this
+    measures the sweep that replaced it: the picture arrives a slice at a time, and the peak
+    allocation is a slice's and does not follow the tree's length.
+    """
+    bench = Workbench()
+    bench.open(collected)
+    bench.activate(f"{collected.name}:t/v")
+    assert bench.try_cut("v > 5").ok
+    bench.keep("hard")
+    tracemalloc.reset_peak()
+    tiles = bench.explore()
+    peak = tracemalloc.get_traced_memory()[1]
+    assert tiles
+    assert peak < COST * LOOPED * PER_ENTRY * 8, f"a picture allocated {peak / 1e6:.1f} MB"
+
+
+def test_a_slice_of_a_job_is_the_chunk_a_read_is_asked_for() -> None:
+    """One slice of work is one chunk of a read, so a step has the same size wherever it is."""
+    assert Workbench()._slice() == SLICE

@@ -284,7 +284,12 @@ def test_a_page_of_a_tree_with_nothing_cut_is_a_stretch_of_entry_numbers(bench: 
 def test_a_page_under_a_cut_no_mask_can_describe_reads_the_table_the_old_way(
     tmp_path: Path,
 ) -> None:
-    """A selection over a collection's elements is no entry mask, so the page is one read of all."""
+    """A selection over a collection's elements is no entry mask: the page is still the right page.
+
+    What it is read *from* changed in the build that made every step a slice of the tree - the cut
+    is walked a slice at a time now and the page is those entries read on their own - so what is
+    checked here is the page, and not the one call the old read happened to be.
+    """
     path = tmp_path / "rows.root"
     with create(str(path)) as held:
         held["t"] = {"x": np.arange(6.0),

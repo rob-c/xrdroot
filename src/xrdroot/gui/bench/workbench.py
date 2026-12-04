@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pathlib
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, NamedTuple, TypeVar, cast
 
@@ -36,7 +36,7 @@ from ...viewsession import (
 )
 from ..studies import MAX_PANELS
 from ..workbench import numeric
-from . import _fits, _regions, _shapes, _splines, _surfaces, functions
+from . import _fits, _kept, _regions, _shapes, _splines, _surfaces, functions
 from ._columns import Columns, Kept
 from ._demo import DEMO_FILE, write_demo
 from ._expressions import axes_of, spelling
@@ -53,17 +53,20 @@ from ._format import (
     step_line,
 )
 from ._jobs import (
+    PAGE_COLUMNS,
     PENDING,
     Comparing,
+    Counting,
     Exploring,
     Frozen,
     Job,
     Making,
+    Paging,
     Showing,
     _Stepped,
     reads_nothing,
 )
-from ._kept import SLICE, Held, Mask, keepable
+from ._kept import SLICE, Held, Mask, Slices, keepable
 from ._picture import (
     bars_of,
     before_of,
@@ -80,6 +83,7 @@ from ._reading import Reading
 from ._values import (
     AXIS_NAMES,
     SPARKLINE_ENTRIES,
+    occupied,
     read,
     robust,
     sampled,
@@ -655,6 +659,22 @@ class RowsPage:
     passing: int
 
 
+class _Aimed(NamedTuple):
+    """Which entries a page shows, how many of them pass, and how those rows are to be read.
+
+    ``numbers`` is the entry numbers of the page and nothing when the page is a stretch of the
+    tree's own; ``selected`` says the rows are read with the live selection applied to them,
+    which is what a page under a cut over a collection needs, because the elements that cut
+    keeps of an entry are what the table shows of it; and ``whole`` is the engine's own page of
+    the whole table, which a selection no number of the tree can describe still gets.
+    """
+
+    numbers: Any = None
+    passing: int = 0
+    whole: bool = False
+    selected: bool = False
+
+
 class Box(NamedTuple):
     """A rectangle dragged on a picture of two expressions: the ends of each axis, low first.
 
@@ -738,7 +758,10 @@ class Workbench:
     #: The bars of the plot as last drawn, with the state they were drawn from: the region line's
     #: count is summed from them, so that the count follows a dragged edge off values the picture
     #: has already read instead of asking the tree again on every movement of the mouse.
-    _paint: tuple[tuple[Any, ...], tuple[Any, ...]] | None = None
+    #: The bars a paint left, with the state they were drawn from and the histogram they were
+    #: read off: a face asks for the picture at each tenth of a job, and a picture under a cut is
+    #: a pass over the tree - so what was drawn for this state is what is handed back.
+    _paint: tuple[tuple[Any, ...], tuple[Any, ...], Any] | None = None
     #: The last study, and the expression it was made on: its curve and its bands belong to
     #: that expression and vanish when another one is drawn.
     _study: StudyResult | None = None
@@ -786,6 +809,25 @@ class Workbench:
     #: The explorer's tiles as the last explore left them, which is what a panel draws once the
     #: job that fitted them is over; while one is fitting them, ``tiles`` is the job's own answer.
     _tiles: tuple[Any, ...] = field(default=(), repr=False, compare=False)
+    #: The picture a read is filling, a chunk of entries at a time, while the job that asked for
+    #: it runs: what :attr:`plot_data` is answered from between two steps, and what the last step
+    #: paints. Nothing when no picture is being read, which is every moment no job is in flight.
+    _painting: Any = field(default=None, repr=False, compare=False)
+    #: The page of rows just read, with the state it was read under: a table asked for the same
+    #: page again - the footer's own redraw, a second look at the top of a list - is answered by a
+    #: lookup, because a page is eighty-one baskets and not a stretch of the file to read twice.
+    _page_kept: tuple[tuple[Any, ...], RowsPage] | None = field(
+        default=None, repr=False, compare=False
+    )
+    #: The outline behind a picture a job is painting, a slice of entries at a time: a cut shows
+    #: what it removed by the shape behind the bars, and that shape is a second sweep of the same
+    #: values on the axes the bars booked. Nothing when no picture is being painted.
+    _outline: Any = field(default=None, repr=False, compare=False)
+    #: The outline last drawn, with the expression and the axis it was drawn for: filling one is a
+    #: pass over the whole column, and a face asks for the same outline at every tenth of a job.
+    _before_kept: tuple[tuple[Any, ...], Any] | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def budget(self) -> int:
@@ -1057,6 +1099,160 @@ class Workbench:
             raise UnsupportedFeatureError(NO_FILE)
         return Reading(viewer, list(expressions), self._keep)
 
+    def _painting_for(self) -> _kept.Painting | None:
+        """The picture this read is filling, a chunk of entries at a time, or nothing.
+
+        A distribution and nothing else: a picture of two expressions is binned into cells whose
+        ranges are read from whole columns, which is a different picture and a different read.
+        Nothing either when the values cannot be binned the way the engine bins them, or when the
+        live selection's answer is not held - a picture under a cut nobody has counted yet is the
+        engine's own draw, in its own words, which is what it always was.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression or len(axes_of(self._expression)) != 1:
+            return None
+        if self._keep.column(viewer, self._expression) is not None:
+            # The values are kept, or partly: the picture of them is one draw of what is there,
+            # and a painting would have to be given everything already read before it could be
+            # the same picture - which is the draw itself, and not a saving.
+            return None
+        texts = self._live_texts()
+        passing = self._keep.passing_held(viewer, texts) if texts else None
+        if texts and passing is None:
+            return None
+        try:
+            return _kept.Painting(viewer, self._keep, self._expression, passing,
+                                  bins=self._booking(), selection=self._live_cut())
+        except _MISTAKES:
+            return None
+
+    def _booking(self) -> Any:
+        """The binning the boxes gave a distribution: a count, or a count and its two ends.
+
+        One rule for the engine's draw and for the picture a read fills, because the two have to
+        book the same axis to be the same picture: the boxes' ends when both are there, and their
+        count alone when they are not.
+        """
+        if self._low is None or self._bins is None:
+            return self._bins
+        return (self._bins, self._low, self._high)
+
+    def _painting_wanted(self) -> _kept.Sweeping | None:
+        """The picture the next step is fitted to, as slices of work, or nothing when it is up.
+
+        The one picture no read can fill is the picture under a cut that answers per *element*:
+        the read keeps values per entry and the cut keeps some of an entry's elements, so no mask
+        of the entries says what the bars are made of and the whole picture is one engine draw of
+        the tree - nineteen seconds of one step on the file the design note measures, with
+        nothing to show until it was over. Painted a slice of entries at a time it is the same
+        picture, arrived at bar by bar, and the fills it is made of are the values already kept
+        when the cut has just been counted, so it reads nothing at all.
+
+        Nothing when the bars for this exact state are already painted, when no cut is live (a
+        draw of a whole column is the read's own and nothing here shortens it), and when the
+        picture is a scatter, is scaled to a sum of one, or weighs its entries - three things a
+        fill of weight one does not stand for.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._wanted_here():
+            return None
+        try:
+            painting = _kept.Painting(viewer, self._keep, self._expression, None,
+                                      bins=self._booking(), selection=self._live_cut())
+            return _kept.Sweeping(viewer, self._keep, painting, self._live_cut(),
+                                  chunk=self._slice())  # fmt: skip
+        except _MISTAKES:
+            return None
+
+    def _wanted_here(self) -> bool:
+        """Whether a picture is to be painted here at all, before how it would be painted.
+
+        A distribution of one expression, with a selection live, whose bars for this exact state
+        are not on the pad yet and are not being filled by a read: those four are the whole of
+        it, and each is a reason the next step has nothing to paint.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._expression or len(axes_of(self._expression)) != 1:
+            return False
+        if self._painting is not None and not self._painting.abandoned:
+            return False  # a read is filling this very picture, and what it has is what is shown
+        if self._paint is not None and self._paint[0] == self._paint_state():
+            return False  # the bars for this state are on the pad already
+        return bool(self._live_texts()) and bool(numeric(viewer))
+
+    def _slice(self) -> int:
+        """How many entries one slice of work covers: one chunk of a read, and one of a sweep.
+
+        A test drives a tree of four hundred entries and wants steps to count between, so the
+        slice is a method of the workbench and not a constant read where it is used - the same
+        seam ``_chunked`` is, and for the same reason.
+        """
+        return SLICE
+
+    def _painting_steps(self) -> Iterator[Any]:
+        """Paint the picture the next step is made against, a slice of entries a step.
+
+        Nothing at all when the picture is already up: the tiles of an explore are fitted to bars
+        that are on the pad, and a step with nothing to paint yields nothing and costs nothing.
+        A selection the fill cannot honour - one that weighs each entry by its own value, or two
+        expressions of different shapes - gives up the picture here rather than raising at a
+        face, and the bars are then the engine's own draw, in its own time.
+
+        The outline behind the bars is the same column with no selection at all, binned on the
+        axes the bars booked - so it cannot be filled beside them, because those axes are only
+        known once the bars are booked. It is a second sweep of the same values, a slice a step,
+        which reads nothing and bins a slice: a quarter of a second a step on seventy-two million
+        entries, where filling it in one go is four seconds of a face showing nothing.
+        """
+        sweep = self._painting_wanted()
+        if sweep is None:
+            return
+        self._painting = sweep.painting
+        try:
+            while sweep.step():
+                yield sweep
+        except _MISTAKES:
+            sweep.painting.abandoned = True
+            self._painting, self._paint, self._outline = None, None, None
+            return
+        yield from self._outline_steps()
+        # The bars this state is painted with, kept now that they are all of them: a face that
+        # asks for the picture after the job is over is answered by a lookup and not by a draw.
+        drawn = sweep.painting.histogram()
+        bars = self._bars_of(drawn)
+        self._paint = (self._paint_state(), bars, drawn)
+
+    def _outline_steps(self) -> Iterator[Any]:
+        """Paint the outline behind the picture on the pad, a slice of entries a step.
+
+        Nothing when there is no picture being painted or no cut to show behind it. The outline
+        is the same column with no selection at all, binned on the axes the bars booked - and it
+        cannot be filled beside them, because those axes exist only once the bars are booked: so
+        it is a second sweep of the same values, a slice at a time, which reads nothing when the
+        values are kept and fills a slice where filling it whole is seconds of a face showing
+        nothing at all.
+        """
+        painting = self._painting
+        if painting is None or painting.abandoned:
+            return
+        drawn = painting.histogram()
+        outline = self._outline_wanted(painting, drawn)
+        if outline is None:
+            return
+        self._outline = outline.painting
+        try:
+            while outline.step():
+                yield outline
+        except _MISTAKES:
+            self._outline = None
+            return
+        # It is the outline of the axis the bars booked, and of every picture of that axis after
+        # this one: kept, so that a face asking for the picture again is answered by a lookup.
+        self._before_kept = (self._before_key(drawn),
+                            bars_of(outline.painting.histogram(), "before",
+                                    f"{self._expression} before the cut"))  # fmt: skip
+        self._outline = None
+
     @property
     def partial(self) -> bool:
         """Whether the picture now on the plot is drawn from a reading still coming in.
@@ -1102,13 +1298,44 @@ class Workbench:
             return self._points_picture(chart, points)
         return self._cells_picture(chart, bins)
 
+    def _bars_now(self) -> tuple[tuple[Any, ...], Any]:
+        """The bars of this picture as they stand, and the histogram they were read off.
+
+        A picture under a cut over a collection is a pass over the tree, and a face asks for one
+        at each tenth of whatever job is running - so the bars drawn for this exact state are
+        kept and handed back, and only a gesture that moved the state on draws them again.
+        """
+        painted = self._bars_of_painting()
+        if painted is not None:
+            return painted
+        cache = self._paint
+        if cache is not None and cache[0] == self._paint_state():
+            return cache[1], cache[2]
+        drawn = self._draw(self._expression)
+        return self._bars_of(drawn), drawn
+
+    def _bars_of_painting(self) -> tuple[tuple[Any, ...], Any] | None:
+        """The bars of the picture a job is filling, as they stand, or nothing when none is.
+
+        Nothing while a picture is being painted and nothing once it is abandoned; what a face
+        sees between two steps is this, which is why a picture under a cut over a collection is
+        on the pad at the first step and not only at the last.
+        """
+        painting = self._painting
+        if painting is None or painting.abandoned:
+            return None
+        drawn = painting.histogram()
+        return self._bars_of(drawn), drawn
+
     def _bars_picture(self, chart: ChartKind, drawn: Any = None) -> PlotData:
         """A distribution: the bars, the same before the selection behind them, and whatever
         the last study drew over them - and, over both, the entries inside the regions a reader
         marked on another expression, in amber, which is what a side band looks like from here."""
-        drawn = self._draw(self._expression) if drawn is None else drawn
-        bars = self._bars_of(drawn)
-        self._paint = (self._paint_state(), bars)
+        if drawn is None:
+            bars, drawn = self._bars_now()
+        else:
+            bars = self._bars_of(drawn)
+        self._paint = (self._paint_state(), bars, drawn)
         over = self._overlay()
         return PlotData(
             title=self._expression,
@@ -1284,11 +1511,44 @@ class Workbench:
         return "" if viewer is None else viewer.cut
 
     def _bars_of(self, drawn: Any) -> tuple[Any, ...]:
-        """The bars, with the distribution before the cut behind them when a cut is live."""
+        """The bars, with the distribution before the cut behind them when a cut is live.
+
+        The outline a job is painting, or one already drawn for this axis, is taken as it is; a
+        picture a job is *filling* is not given one until it is filled, because the outline is a
+        pass over the whole column and the axes the bars are booked with are not the axes a
+        picture half filled would be drawn on - it arrives as its own slices, when they are.
+        """
         bars = [bars_of(drawn, "data", self._expression)]
-        if self.viewer.cut:
+        if self.viewer.cut and (self._outline is not None or self._painting is None):
             bars.insert(0, self._before(drawn))
         return tuple(bars)
+
+    def _before_key(self, drawn: Any) -> tuple[Any, ...]:
+        """The expression, the axis and the tree the outline behind these bars is drawn for."""
+        axis = drawn.axes[0]
+        return (self._expression, (int(axis.nbins), float(axis.low), float(axis.high)),
+                id(self.viewer))  # fmt: skip
+
+    def _outline_wanted(self, painting: Any, drawn: Any) -> _kept.Sweeping | None:
+        """The outline the picture is drawn over, as slices of work, or nothing when it is up.
+
+        A cut takes entries away, and what it took is a shape behind the bars: the same column
+        with no selection at all, binned on the axes the bars booked. Before the bars are booked
+        those axes do not exist, which is why the outline is painted after them and not beside
+        them - but the values are the same kept column, a slice at a time, so it costs a slice
+        and not a pass over the tree.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._live_cut():
+            return None
+        axis = drawn.axes[0]
+        booked = (int(axis.nbins), float(axis.low), float(axis.high))
+        try:
+            plain = _kept.Painting(viewer, self._keep, self._expression, None, bins=booked,
+                                   selection="")  # fmt: skip
+            return _kept.Sweeping(viewer, self._keep, plain, None, chunk=self._slice())
+        except _MISTAKES:
+            return None
 
     def _before(self, drawn: Any) -> Any:
         """The same distribution with no cut at all, on the binning the plot was booked with.
@@ -1297,13 +1557,30 @@ class Workbench:
         it is the same kept column binned with no mask rather than a second pass over the tree
         under no selection at all: the axis is the picture's own, so the two outlines are one
         histogram of one column, and the shape is the same shape it always was.
+
+        The outline a job is painting comes first, because it is the outline of this very state
+        and is being filled bar by bar; then the one drawn for this axis, kept because it is a
+        pass over the whole column and a face asks for the same outline at every tenth of a job.
         """
-        axis = drawn.axes[0]
-        booked = (int(axis.nbins), float(axis.low), float(axis.high))
-        made = self._keep.drawn(self.viewer, self._expression, (), bins=booked)
+        key = self._before_key(drawn)
+        outline = self._outline
+        if outline is not None and not outline.abandoned:
+            bars = bars_of(outline.histogram(), "before", f"{self._expression} before the cut")
+            # It is the outline of this booking, and of the next: once it is painted the outline
+            # of this axis is a lookup, whatever job asks for it afterwards.
+            self._before_kept = (key, bars)
+            return bars
+        kept = self._before_kept
+        if kept is not None and kept[0] == key:
+            return kept[1]
+        made = self._keep.drawn(self.viewer, self._expression, (), bins=key[1])
         if made is None:
             return before_of(self.viewer, self._expression, drawn)
-        return bars_of(made, "before", f"{self._expression} before the cut")
+        bars = bars_of(made, "before", f"{self._expression} before the cut")
+        # Kept, because filling one is a pass over the whole column and a face asks for the same
+        # outline at every tenth of a job: the axis and the expression are what it is drawn for.
+        self._before_kept = (key, bars)
+        return bars
 
     def _overlay(self) -> _Over:
         """What the last study drew over this expression: its curves, bands, notes and pulls."""
@@ -1755,7 +2032,7 @@ class Workbench:
         left; a picture that refuses is the sentence the reader has always been shown.
         """
         try:
-            made = self._draw(self._expression, record, chart=self._name_of_chart())
+            made = self._picture_bars(record)
         except _MISTAKES as why:
             return self._empty(str(why))
         if record:
@@ -1765,6 +2042,22 @@ class Workbench:
             self._notify("plot", "status", *(() if not record
                                              else ("macro", "steps", "history")))  # fmt: skip
         return data
+
+    def _picture_bars(self, record: bool) -> Any:
+        """The bars a newly drawn picture is made of, recorded as a step when the button asked.
+
+        A picture painted a chunk at a time is already binned, and drawing it again at the last
+        step would be the whole pass the painting exists to avoid: what is recorded is the
+        histogram the read filled, which is the histogram the pass would have filled.
+        """
+        painting = self._painting
+        if painting is None or painting.abandoned:
+            return self._draw(self._expression, record, chart=self._name_of_chart())
+        made = painting.histogram()
+        if record:
+            self.viewer.note_plot(str(self._expression), self._live_cut(), made,
+                                  str(self._name_of_chart()))
+        return made
 
     def _chart_drawn(self, option: str, before: _Snapshot) -> PlotData:
         """The last step of a chart chosen: record it, tell the panels, answer the picture.
@@ -2018,35 +2311,55 @@ class Workbench:
     def try_cut(self, text: str) -> CutCheck:
         """Try a cut as it is typed: it becomes the scratch when it reads, and the plot and
         the rows redraw under it; a cut that does not read leaves the selection as it was."""
-        return self.cutting(text).run()
+        return cast("CutCheck", self.cutting(text).run())
 
-    def cutting(self, text: str) -> Making[CutCheck]:
-        """The same try as a job: the branches the cut reads, a chunk at a time, then the answer.
+    def cutting(self, text: str) -> Counting:
+        """The same try as a job: the branches the cut reads, a chunk at a time, then its answer.
 
         The read is the slow part and it is the part that can be stopped: while it runs the
         footer's bar and the statistics box say how much of the tree the count is made of, and a
         cancel leaves the selection as it was rather than half tried. A cut on a branch already
-        read has nothing to read at all, so the job is one step.
+        read has nothing to read at all, so the job is then the count alone - and the count is a
+        slice of entries a step, not one expression over the whole column.
         """
-        return self._starting(Making(
-            f"Trying {text}", bench=self, make=lambda: self._cut_tried(text),
-            expressions=lambda: self._branches_of(text), detail=str(text)))  # fmt: skip
+        return self._starting(Counting(bench=self, text=str(text)))
 
     def _branches_of(self, text: Any) -> tuple[str, ...]:
         """The branches an expression reads: what a count of it is answered from, once read."""
         viewer = self.viewer
         return () if viewer is None else self._keep.branches(viewer, str(text))
 
-    def _cut_tried(self, text: str) -> CutCheck:
-        """The try itself: the count, the scratch, and the plot redrawn under the selection."""
+    def _slicing(self, text: str) -> Slices | None:
+        """One selection as slices of work, or nothing when only the engine can count it.
+
+        The values a cut is worked out from are the ones held when they cover the tree, and the
+        tree a slice at a time when they are not - so the count of a cut on a branch already
+        read costs no read at all, and the count of one on a branch nobody has read costs a
+        slice of memory however long the tree is. Nothing comes back for a tree whose columns
+        are not numbers, which is the one case the engine's own draw still counts.
+        """
+        viewer = self.viewer
+        if viewer is None or not numeric(viewer):
+            return None
+        return self._keep.sliced(viewer, str(text))
+
+    def _cut_counted(self, text: str, slices: Slices | None) -> CutCheck:
+        """The try itself once the selection is counted: the scratch, and the plot redrawn.
+
+        ``slices`` is the count a job made a slice at a time, and nothing when only the engine
+        can count the cut - which is then counted exactly as it was before, in its own words.
+        """
         viewer = self.viewer
         if viewer is None:
             return self._check_refused(NO_FILE)
         try:
-            passed, total = self._counted_at(viewer, str(text))
+            passed, total = self._counted_at(viewer, str(text)) if slices is None else (
+                slices.count, int(viewer.entries))  # fmt: skip
         except _MISTAKES as why:
             self._say(str(why))
             return CutCheck(ok=False, total=viewer.entries, message=str(why))
+        if slices is not None:
+            self._keep.keep_count(viewer, str(text), passed)
         viewer.scratch = str(text)
         self._refit()
         self._notify("plot", "cuts", "rows", "status")
@@ -2331,6 +2644,10 @@ class Workbench:
         followed: a row whose expression the tree cannot read says nothing rather than raising a
         dialog the window cannot dismiss.
         """
+        if len(texts) == 1:
+            known = self._keep.counted_cut(viewer, texts[0])
+            if known is not None:
+                return known  # a count that has been made is the same number as one made again
         mask = self._keep.passing(viewer, texts) if numeric(viewer) else None
         if mask is not None:
             return mask.count
@@ -2344,7 +2661,14 @@ class Workbench:
         viewer = self.viewer
         if viewer is None:
             return self._check_refused(NO_FILE)
-        mask = self._keep.passing(viewer, self._live_texts()) if numeric(viewer) else None
+        texts = self._live_texts()
+        if len(texts) == 1:
+            known = self._keep.counted_cut(viewer, texts[0])
+            if known is not None:
+                # A count that has been made is the number the status bar asks for, and asking the
+                # engine for it again is a pass over the tree for a sentence.
+                return CutCheck(ok=True, passed=known, total=int(viewer.entries))
+        mask = self._keep.passing(viewer, texts) if numeric(viewer) else None
         if mask is None:
             return self._checked(viewer)
         return CutCheck(ok=True, passed=mask.count, total=int(viewer.entries))
@@ -3027,9 +3351,15 @@ class Workbench:
         """The bars the pad is painting, drawn afresh only when the state they were drawn from
         has moved on since: a read of the picture is the picture's own pass over the tree, and a
         gesture answered on every movement of the mouse must not cost one per movement.
+
+        The picture a job is filling comes first, because it is the picture of the state asked
+        about and the cache beside it may be one of its earlier tenths.
         """
         if self.viewer is None:
             return None
+        filling = self._bars_of_painting()
+        if filling is not None:
+            return filling[0]
         if self._paint is not None and self._paint[0] == self._paint_state():
             return self._paint[1]
         bars = self.plot_data.bars
@@ -3532,13 +3862,38 @@ class Workbench:
         if self.viewer is None or not self._expression:
             return None
         try:
-            held = self._draw(self._expression)
-            shown = self._columns([self._expression])[self._expression]
+            bars = self._painted_or_drawn()
+            occupied = self._occupied(self._expression)
         except _MISTAKES:
             return None
-        edges = np.asarray(held.edges(), dtype=float)
-        values = np.asarray(held.values(), dtype=float)
-        return edges, values, _fits.occupied_span(shown)
+        return (np.asarray(bars.edges, dtype=float), np.asarray(bars.values, dtype=float),
+                occupied)  # fmt: skip
+
+    def _painted_or_drawn(self) -> Bars:
+        """The bars of the picture being looked at, without drawing it a second time.
+
+        The explorer fits what is already drawn, and the pad is painting it: the bars it paints
+        are the bars a fit is made to, and drawing them again would be a pass over the tree for
+        a picture that is on the screen already.
+        """
+        shown = cast("Bars | None", self._shown_bars())
+        if shown is not None:
+            return shown
+        return bars_of(self._draw(self._expression), "data", self._expression)
+
+    def _occupied(self, expression: str) -> tuple[float, float] | None:
+        """Where the drawn expression's entries actually are, or ``None`` for none of them.
+
+        A fit is told this so that it is not asked to describe the padding an axis rounded out to
+        round numbers has added. It is two numbers and not a column: they are read from the values
+        kept, a slice at a time, and only a column the budget would not hold is read from the tree
+        - which is the pass that made an explore of a large tree cost a copy of it.
+        """
+        viewer = self.viewer
+        held = None if viewer is None else self._keep.column(viewer, str(expression))
+        if held is not None and held.rows >= int(viewer.entries):
+            return occupied(held)
+        return _fits.occupied_span(self._columns([expression])[expression])
 
     def _fitted(self, model: str, span: tuple[float, float], record: bool = True,
                 bins: Any = None, formula: str | None = None,
@@ -3962,43 +4317,142 @@ class Workbench:
         stretch of entry numbers, which is one read of the same size. ``passing`` is the mask's
         own count, so the table knows how long it is without reading it.
         """
-        return self.paging(start, count).run()
+        return cast("RowsPage", self.paging(start, count).run())
 
-    def paging(self, start: int = 0, count: int = 100) -> Making[RowsPage]:
-        """The same page as a job: the read of the rows it shows, and nothing else.
+    def paging(self, start: int = 0, count: int = 100) -> Paging:
+        """The same page as a job: the selection walked a slice a step, then the rows read.
 
         A page is bounded by the window's own height rather than by the tree - fifty rows are
-        fifty rows - so this is nearly always one step, and never worth cancelling. The one thing
-        that is not bounded by the page is the live selection's own branches: a page of a cut
-        nobody has read yet would read them in one call, so they are this job's first steps - a
-        chunk each - and the page then follows from masks already kept.
+        fifty rows - so the read of them is one step. What is not bounded by the page is the
+        selection a page under a cut over a collection is read *from*: its entry numbers are
+        found by walking it, and the walk is a slice of entries a step, so that a page of a tree
+        of seventy-two million entries is a moving bar rather than a turning mark.
         """
-        stop = max(0, int(start)) + max(0, int(count))
-        label = f"Reading rows {max(0, int(start))} to {stop}"
-        return self._starting(Making(label, bench=self,
-                                    make=lambda: self._rows_page(start, count),
-                                    expressions=reads_nothing, detail=label))
+        return self._starting(Paging(bench=self, start=start, count=count))
 
-    def _rows_page(self, start: int, count: int) -> RowsPage:
-        """The page itself: the entry numbers the mask passes, and those rows read."""
+    def _walking(self, need: int) -> Slices | None:
+        """The selection a page has to walk to know which entries to read, or nothing when not.
+
+        A page under a selection a kept mask stands for costs no walk at all - the mask's own
+        numbers are the page - and one under no cut is a stretch of entry numbers. What is walked
+        is the selection whose answer is per element: it keeps no mask of the entries, so the
+        entries it keeps at all are found by walking it a slice at a time, and then kept.
+        """
+        viewer = self.viewer
+        if viewer is None or not self._live_texts() or not numeric(viewer):
+            return None
+        cut = self._live_cut()
+        if self._keep.walked(viewer, cut) is not None:
+            return None
+        if self._keep.passing_held(viewer, self._live_texts()) is not None:
+            return None
+        return self._keep.sliced(viewer, cut, collect=True)
+
+    def _rows_page(self, start: int, count: int, walk: Slices | None = None,
+                   ) -> Generator[tuple[int, int], None, RowsPage]:  # fmt: skip
+        """The page, a few of its columns read a step: the entry numbers, then the rows.
+
+        A page shows every column of the table for a hundred entries, and the read of eighty-one
+        branches is four tenths of a second however few entries it is of - one basket of each is
+        opened and decoded whatever the page holds. So the columns are read a few at a time, a
+        step each, and the page a face is shown after every step is the page so far: no step is
+        longer than a handful of baskets, and the whole is the page one read of them makes.
+
+        A page that has just been read is kept while nothing it was read under has changed, so a
+        table asked for the same page again - the footer's own redraw, a second look at the top
+        of a list - costs a lookup and not eighty-one baskets. It is one page and never more: a
+        page is a hundred rows whatever the tree's length, and a cursor that walks down a list
+        would otherwise keep every page it had shown.
+        """
         viewer = self.viewer
         if viewer is None:
             return RowsPage(columns=(), rows=(), start=0, passing=0)
         columns = tuple(one.name for one in viewer.columns())
         begin = max(0, int(start))
         stop = begin + max(0, int(count))
+        key = self._page_key(viewer, begin, stop, columns)
+        if self._page_kept is not None and self._page_kept[0] == key:
+            return self._page_kept[1]
+        aimed = self._page_numbers(viewer, begin, stop, walk)
+        if aimed.whole:
+            # A selection no number of the tree can describe is the engine's own page of the whole
+            # table, cut down to this one: a read no slice of the bench shortens, and the read it
+            # always was, so it is left exactly as it was.
+            read = dict(viewer.page(0, None, list(columns)))
+            passing = len(next(iter(read.values()), ()))
+            page = self._page(columns, {name: value[begin:min(stop, passing)]
+                                        for name, value in read.items()},
+                              begin, passing)  # fmt: skip
+            self._page_kept = (key, page)
+            return page
+        held: dict[str, Any] = {}
+        at = 0
+        while True:
+            held.update(self._page_read(viewer, columns[at : at + PAGE_COLUMNS], begin, stop,
+                                        aimed))  # fmt: skip
+            at += PAGE_COLUMNS
+            if at >= len(columns):
+                break
+            yield (at, len(columns))
+        page = self._page(columns, held, begin, aimed.passing)
+        self._page_kept = (key, page)
+        return page
+
+    def _page_key(self, viewer: Any, begin: int, stop: int,
+                  columns: Sequence[str]) -> tuple[Any, ...]:  # fmt: skip
+        """Everything the page just read was read under, as one value to compare.
+
+        The tree, the range, the columns, the selection, and the shapes the selection may name
+        as polygons - a page is kept for the state that named it and not for a state that has
+        moved on, because the rows of a page are an answer and not a cache of the file.
+        """
+        shapes = tuple(repr(one) for one in self.shapes)
+        return (viewer, begin, stop, tuple(columns), self._live_cut(), int(viewer.entries),
+                shapes)  # fmt: skip
+
+    def _page_numbers(self, viewer: Any, begin: int, stop: int,
+                      walk: Slices | None) -> _Aimed:  # fmt: skip
+        """Which entries the page shows, how many of them there are, and how they are read.
+
+        A page of nothing cut is a stretch of entry numbers; a page of a selection a mask stands
+        for is the mask's own numbers, read with no selection at all because those numbers are
+        already the entries it keeps; and a page of a selection that answers per element is the
+        entries a walk of it found, read *with* the selection, so that a row of a collection is
+        the elements the cut keeps of it. A selection no walk can describe - one whose values are
+        not numbers - is the engine's own page of the whole table, cut down to the page, which is
+        the page it always got.
+        """
         if not self._live_texts():
-            # Nothing is cut, so the page is a stretch of entry numbers and needs no mask: the
-            # numbers the mask would have been asked for are the ones the range already names.
-            total = int(viewer.entries)
-            held = viewer.page(begin, min(stop, total), list(columns))
-            return self._page(columns, held, begin, total)
+            return _Aimed(passing=int(viewer.entries))
         found = self._rows_mask(viewer)
-        if found is None:
-            return self._paged(viewer, columns, begin, stop)
-        passing, mask = found
-        numbers = mask.numbers(min(stop, passing))[begin:min(stop, passing)]
-        return self._page(columns, viewer.rows_at(numbers, list(columns)), begin, passing)
+        if found is not None:
+            passing, mask = found
+            numbers = mask.numbers(min(stop, passing))[begin:min(stop, passing)]
+            return _Aimed(numbers=numbers, passing=passing)
+        walked = self._walked(viewer, self._live_cut(), walk)
+        if walked is None:
+            return _Aimed(whole=True)
+        passing = walked.count
+        numbers = walked.numbers(stop)[begin:min(stop, passing)]
+        return _Aimed(numbers=numbers, passing=passing, selected=True)
+
+    def _page_read(self, viewer: Any, group: Sequence[str], begin: int, stop: int,
+                   aimed: _Aimed) -> dict[str, Any]:  # fmt: skip
+        """One group of a page's columns, read: the rows the page shows of them.
+
+        Three ways and no fourth: a stretch of entries, the numbers a mask found - read with no
+        selection at all, because those numbers are already the entries it keeps - and the
+        numbers a walk found, read *with* the selection, so that a row of a collection is the
+        elements the cut keeps of it.
+        """
+        read: dict[str, Any]
+        if aimed.numbers is None:
+            read = dict(viewer.page(begin, stop, list(group)))
+        elif aimed.selected:
+            read = viewer.passing_at(aimed.numbers, list(group), self._live_cut())
+        else:
+            read = viewer.rows_at(aimed.numbers, list(group))
+        return read
 
     def _rows_mask(self, viewer: Any) -> tuple[int, Mask] | None:
         """How many entries pass and the mask that says which, or ``None`` for the engine's page."""
@@ -4017,13 +4471,22 @@ class Workbench:
             start=start, passing=passing,
         )
 
-    def _paged(self, viewer: Any, columns: Sequence[str], begin: int, stop: int) -> RowsPage:
-        """A page read the old way, for a selection no mask can describe: one read of them all."""
-        held = viewer.page(0, None, list(columns))
-        passing = len(next(iter(held.values()), ()))
-        return self._page(columns, {name: value[begin:min(stop, passing)]
-                                    for name, value in held.items()},
-                          begin, passing)  # fmt: skip
+    def _walked(self, viewer: Any, cut: str, walk: Slices | None = None) -> Mask | None:
+        """The entries a selection no mask describes keeps: walked once, and then kept.
+
+        A page asks which entries to read, and a selection over a collection answers per element
+        rather than per entry - so what the walk found is kept beside the masks a picture is
+        drawn from, and the second page of the same selection is a lookup and not a walk.
+        """
+        if not cut.strip():
+            return None
+        found = self._keep.walked(viewer, cut)
+        if found is not None:
+            return found
+        if walk is None:
+            return None
+        made = walk.entries_mask()
+        return self._keep.keep_walk(viewer, cut, made) or made
 
     def macro(self, stem: str = "analysis") -> str:
         """The session as the ``.C`` text an export would write, the ROOT macro tab."""
@@ -4385,6 +4848,7 @@ class Workbench:
         if live is not None:
             return live
         self._job = None
+        self._painting = None  # the picture it was filling was nobody's once it was nobody's job
         self._thawed(moment)
         return None
 

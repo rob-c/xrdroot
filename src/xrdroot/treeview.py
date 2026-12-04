@@ -738,6 +738,25 @@ class TTreeViewer:
             self.tree.arrays([one.name if isinstance(one, Column) else str(one) for one in chosen],
                              entries=numbers, aliases=self.polygons or None))  # fmt: skip
 
+    def passing_at(self, numbers: Any, columns: Any = None,
+                   cut: str | None = None) -> dict[str, Any]:  # fmt: skip
+        """The rows of the entries ``numbers`` names, under a selection of their own.
+
+        A page under a cut over a collection shows the elements that cut keeps of the entries it
+        keeps, which are not all of those entries' rows: :meth:`rows_at` is a read with no
+        selection at all, and this is the same read with the live one applied to the entries a
+        walk of that selection has already found. Only the baskets holding those entries are
+        read, so a page of fifty rows out of ten million costs fifty rows whichever kind of
+        selection is live.
+        """
+        if isinstance(columns, str):
+            columns = columns.split(":")
+        chosen = self.columns() if columns is None else list(columns)
+        return dict(
+            self.tree.arrays([one.name if isinstance(one, Column) else str(one) for one in chosen],
+                             entries=numbers, cut=cut or None,
+                             aliases=self.polygons or None))  # fmt: skip
+
     def chunk(self, expressions: Any, start: int = 0, stop: int | None = None) -> dict[str, Any]:
         """The entries ``[start, stop)`` of some expressions, with no cut: one chunk of a read.
 
