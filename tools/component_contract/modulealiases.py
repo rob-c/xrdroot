@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -66,10 +67,27 @@ def _names_hard_package(policy: Policy, name: str, target: str) -> bool:
     return target.partition(".")[0] in hard
 
 
-def verify_origin(module: Any, source: Path, name: str) -> None:
+def verify_origin(
+    module: Any, source: Path, name: str, root: Path | None = None, engines: Sequence[str] = ()
+) -> None:  # fmt: skip
+    """The loaded module must come from this checkout, or from an engine it declares.
+
+    A wrapper module assigns the engine's module over its own name, so what a deep
+    import loaded is the engine's module and its origin is the engine's tree - the
+    sibling project the owner's hard dependencies declare, as a moved-out module's
+    installed hard package is vouched for the same way. The identity of the loaded
+    module is the rest of the guarantee, and every other origin is another tree's.
+    """
     origin = getattr(module, "__file__", None)
-    if not isinstance(origin, str) or Path(origin).resolve() != source.resolve():
-        raise ImportError(f"Component isolation loaded {name} from another source tree.")
+    if isinstance(origin, str):
+        if Path(origin).resolve() == source.resolve():
+            return
+        if root is not None:
+            for engine in engines:
+                under = (root / engine / "src").resolve()
+                if under in Path(origin).resolve().parents:
+                    return
+    raise ImportError(f"Component isolation loaded {name} from another source tree.")
 
 
 def verify_alias(policy: Policy, name: str, module: Any, loaded: dict[str, Any]) -> None:
@@ -80,4 +98,5 @@ def verify_alias(policy: Policy, name: str, module: Any, loaded: dict[str, Any])
         raise ImportError(f"Declared module alias {name} is not the loaded {target} module.")
     known = modules(policy)
     if target in known:
-        verify_origin(module, policy.root / known[target].path, name)
+        hard = policy.components[policy.owner(name)].hard
+        verify_origin(module, policy.root / known[target].path, name, policy.root, hard)

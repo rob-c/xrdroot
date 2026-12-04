@@ -178,10 +178,11 @@ def _selection(policy: Policy, known: dict[str, Any], component: str) -> list[st
 
 def _load_source(policy: Policy, name: str, source: Path) -> None:
     module = importlib.import_module(name)
+    hard = policy.components[policy.owner(name)].hard
     if name in policy.module_aliases:
         verify_alias(policy, name, module, sys.modules)
     else:
-        verify_origin(module, source, name)
+        verify_origin(module, source, name, policy.root, hard)
 
 
 def isolate(policy: Policy, components: list[str], tests: list[str]) -> int:
