@@ -9005,3 +9005,211 @@ arm (b)'s declared-class containers (`01/test1.cxx:125`'s `vector<ClassA>` with 
 nested members, then `vector<ClassA*>`, ClassB/C/D — the ten `01`/`cms-00` rows), the
 `unordered_map` of class-valued *keys* (`_Map.items()` still sorts by key — the map twin of
 the set fix, no test needs it yet), and the `vector<vector<int>>` Nested-path asymmetry.
+
+
+**Round 205** (loop iteration 102; branch `r205-main`, rebased twice onto the other
+session's `pycppstd`/`pycxx`/`pyntuple` split and their `_polygon` restore, base `ddd19f14`):
+
+- **W0-271 closed** — `DeclaredRecords` is the kind of a container of a macro's classes: the
+  entry hands plain-data rows to `wdobjects.write_value` (which already writes a collection
+  member-wise exactly as ROOT does), the `DescribedCollection` spec carries the class
+  descriptions the file must record (the chain, plus every derived class merged in via its
+  own gather, `_merged_pointed_at`), and the read dresses each row to the object its members
+  say — a `Named` row to its own class, so the `ClassB` in a `ClassA*` is a `ClassB`.
+- **Four TClass answers the test's generator/dumper needed, each oracle-measured**: a
+  re-branch hands back the branch already there (ROOT makes a second; `GetBranch` finds the
+  first); a pair's TClass answers `first`/`second` at the `Pair._cxx_offsets_` table both
+  sides of a member offset read (a pair with no members made the generator draw nothing —
+  every later number of the file shifted); `GetBaseClass(own name)` answers the class
+  (answering none shrank the concrete-classes modulo, so the same draw picked a different
+  class); `GetActualClass` answers the object's own class. Plus the doxygen-after transient
+  marker (`///< !`) — the lexer's `_noted` strips the intro markers, taking cms-00's stdout
+  from 733 differing lines to 15.
+- **Harness**: `io/datamodelevolution` **22/5/3/14 → 25 PASS / 12 FAIL / 5 DIFF / 2
+  UNSUPPORTED of 44** — `01/test1`, `01/rtest1` (the reflex flavor, free) and `stl/WriteFile`
+  PASS; twelve rows walk to walls of their own (W0-311 the translator's nested-blocks
+  refusal, W0-312 the V2 dump's `byte_offset`, W0-313 cms-00's SMatrix warnings). The io
+  kind whole moved exactly 12 rows (all in the family, no PASS lost) and the tree kind
+  gained `gh-18782/runtest` (the class-identity answers) with four rows walking off
+  refusals of this round's own features and `treeproblem/Scan` FAIL->DIFF on the other
+  session's `_polygon` restore, non-PASS either side.
+- **The split landed mid-round**: the rebase moved the `Pair._cxx_offsets_` into
+  `pycppstd/objects.py`/`containers.py` and `_noted` into `pycxx/tokens.py` (the engines are
+  their own projects in this repo now), and the harness grew `ENGINES` — `--xrdroot-src`
+  alone left the re-exports resolving from the venv's *other* checkout, so the harness now
+  puts the checkout's own engine sources on the path, as pytest's `pythonpath` does.
+- **Gates**: ruff clean; mypy 1225 files with one error in `pyntuple`'s re-export, **red
+  identically at the base `ddd19f14`** (the other session's); maintainability 41256
+  functions pass; components 1225 modules / 17386 imports / 0 undeclared; `mkdocs --strict`;
+  the two-command coverage gate at the rebased tip: part 1 18514 passed / 10 glviewer
+  load-flakes (the files pass 44/44 alone each, and those alone-runs with `--cov-append`
+  complete the record), part 2 44, **TOTAL 141287 0 32808 0 100%**.
+- **Push and CI**: `219f37cd..b25d4aaa` on origin/main (rebased three times as the other
+  session landed their engine split, the `_polygon` restore and a docs page). CI run
+  `47303259121`: **macOS 3.12 green**; the four ubuntu jobs fail **only**
+  `tests/test_gui_qtbench_plot.py`'s two new QImage tests — the same two, on the same
+  platforms, at the trunk's own run `47300009513` (`219f37cd`, before this round's push) —
+  the other session's in-flight qtbench work, not this round's (every test this round
+  touched passes on all platforms). mypy's `pyntuple` error is likewise red at `ddd19f14`
+  identically — theirs.
+
+---
+
+## Round 206 — the per-scope guard, the dressed evolved read, and NO_ROOTMAP autoload
+
+Base `b25d4aaa`, round dir `~/.cache/xrdroot-runs/ralph-round-202612040927`, branch `r206-main`;
+pushed `b25d4aaa..276ec9f4` (six commits: `7105e578` guard, `91622f4a` split read, `c3b5ce03`
+rootmap harness, `de618cc7` row-leaf test, `8dcface6` provides restructure, `276ec9f4` ledger).
+`git ls-remote` verified `276ec9f45dc36373a567aa7d7544a1a1e45fb926`.
+
+**W0-311 closed** — the nested-blocks refusal was never about nesting: C++ runs all a scope's
+destructors at the same scope end, so a *run* of destructible declarations shares one
+`try:`/`finally` (`pycxx/emit_stmt.statements` merges through `_declares`, reverse construction
+order). One guard per declaration nests past `CO_MAXBLOCKS`; `01/test2.cxx`'s twenty-six
+`std::ofstream` locals were the crash, and a `cint_survey` over roottest's 1538 macros found
+it nowhere else. An `ofstream` that cannot open discards its writes as failbit does — never
+raising (the old `ValueError` pin corrected to C++'s answer) — and the harness makes the
+tests' generated `logs/` dirs (`WRITTEN_DIRS`).
+
+**W0-312's walls closed to four lines** — the split branch's read builds the declared members
+and bases of the class the pointer *asked for* by name (`bind.py`: `_requested`,
+`_members_of`, `_ObjectMember` through `declared.converted`, `_Inside`, `_BaseMember` through
+`declared.fill_base` renamed public); the branch-prefixed column strips its prefix; the V1
+file's `ClassAIns` record reads into V2's `ClassAIns2` with every member landed
+(`m_c=0.282618 m_e=15 m_a=30 … m_d.m_a=29`). The harness no longer autoloads roottest's
+`NO_ROOTMAP` dictionaries over the file's own model (`Dictionary.rootmap` in the model,
+`--no-rootmap` in the build words, `loading._indexed` keeping such a library out of the
+candidates, so `provides` never sees one — the arm removed as dead when the coverage gate
+named it). What is left of `test3`/`rtest3` is four ref-only `TBufferFile::ReadClass`/
+`ReadObject` lines (a ClassB read under a ClassA*, ROOT prints them, mechanism unlocated;
+working hypothesis: `GetEntry` reads the unaddressed `TestA`/`TestANS`/`TestVectorAS`
+branches) — `W0-312` re-priced to exactly that.
+
+**Measurements** — `io/datamodelevolution` whole: **25 PASS / 12 FAIL / 5 DIFF / 2 UNSUPPORTED
+-> 25 / 8 / 9 / 2 of 44**; the four `01` rows run whole for the first time (FAIL -> DIFF):
+`test2`/`rtest2` stop at a five-line diff that is exactly `W0-228`'s mixed leaf list (the
+file carries two top-level `first`/`second` branches where ROOT's carries one `TestPair`
+branch — re-priced with the measured case), `test3`/`rtest3` at the four error lines. The io
+kind whole: **524 / 135 / 42 / 69 vs 526 / 137 / 38 / 69** — six rows moved, no PASS lost: the
+four `01` rows and the two `perf/slowreading/check-macro61-file60/61` rows, which FAIL on the
+tests' own *takes 100% more than the reference* timing assertion under load ~50 — the whole
+family passes **14/14 alone** at the tip (timings are not quotable under load; disproven, not
+lost). The tree kind whole: **137 / 101 / 29 / 28 / 1 vs 137 / 102 / 28 / 28 / 1** — one row
+moved, no PASS lost: `evolution/split/missingsplit` FAIL -> DIFF (its dump prints `one.a : 0`
+where the ref has `3` — a split branch whose members the file's older schema does not carry,
+the same family).
+
+**Gates at the tip** — ruff; mypy 1225 files; maintainability 41279 functions (`_member`
+split at `_class_member` when NPath named it at 1920); components 1225 modules / 17393
+imports / 0 undeclared; `mkdocs --strict`; the two-command coverage gate: part 1 **18533
+passed, 0 failed** (the first part-1 with no load flake in it), part 2 44 passed, **`TOTAL
+141357 0 32828 0 100%`** — every statement and every branch covered. **+10 unit tests** (the
+run-of-declarations guard, the failed-open stream, the corrected unopened `<<` pin, the
+split read's nested-and-base dressing, the renamed-class read — two macros, the suite's own
+`01` shape —, the prefixed column, `_class`'s declared answer, the genvector last-part leaf,
+the leaf-of-a-row landing, the base column's write-only answer). Two docs pages in the nav
+(`a-run-of-destructible-declarations-shares-one.md`, `a-split-branch-read-dresses-each-member.md`)
+plus the round's `docs_record` (506 docs).
+
+**Rows opened** — `W0-314` (`int()` of a dressed `Values` where `stl/ReadFile` now stops, the
+guard merge's own next wall), `W0-315` (the whole-object read: `rebuilt` drops the base row's
+members, and an undeclared branch class under a declared request becomes a dict — both
+measured on a `Branch(name, &ptr, 32000, 1)` probe), `W0-316` (does the writer split at level
+1 as ROOT does? — nothing in the suite branches at level 1; measure against the oracle
+first). Standing: W0-310, W0-313, the `hist`/`io` floors.
+
+**Laws kept** — timings under load are disproven by alone-runs, never counted; a coverage
+alone-run names its file's owner; the gate at the final tip is the record; a `provides` arm
+behind its own gate is dead code and goes, not a pragma.
+
+**CI `47328719433` at `276ec9f4`** — docs, distribution, lint and **macOS 3.12 green**; the four
+ubuntu jobs (3.10/3.11/3.12/3.13) fail the pytest step **only** on the other session's two
+`tests/test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_unchanged_
+travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_
+there`) — **red identically at the trunk's own pre-push run `47300009513` (`219f37cd`)**, the
+same attribution R205 recorded; this round touches no qtbench file, and every test it does
+touch passes on every platform. Their session owns that fix.
+
+**Round 207** (loop iteration 104; branch `r207-main` off `276ec9f4`): **W0-228's pair case
+closed — `io/datamodelevolution/01/test2` and `rtest2` both PASS.** The round took R206's
+close at its word: the five-line diff those two rows carried was exactly the pair branch's
+shape, and the fix is the pair branch itself, measured on the 6.40 oracle before it was
+written.
+
+**The two shapes**: `Branch("TestPair", &pr)` with no leaf list is, at a split level of one
+or above, a top `TBranchElement` of `fID` -2 whose one leaf is typed the pair and whose own
+bytes are none, with the two members' branches under it named `first`/`second` short —
+`FindBranch("TestPair.first")` answers none on the oracle either (`PairObject` in
+`objects.py`, `Split(element_of(members), own=True)`). Below one it is a single whole branch
+of `fID` -1, one leaf typed the pair, each entry the two members with **no record round
+them** — ROOT's own basket bytes, compared hex for hex (`PairWhole`, `_Writer.members`: a
+record belongs to a value inside a container, never to a branch's entry). The members come
+from the cell's declared spelling when it carries one — a translated `new
+pair<int,double>(...)` reaches `Branch` with the template's head `std::pair` alone — else
+from the values, the leaf list's own source.
+
+**The crash that was not in the bytes**: ROOT's own reader segfaulted on the first
+whole-pair file at `TBufferIO::MapObject` while every dumped record matched its own —
+branch fields, leaf fields, streamer info, basket payload — until the branch record's
+`fBits` showed the one difference: ours `0x03001000` (the `WHOLE_BITS` default,
+`kBranchObject`), ROOT's `0x03020000` (`kBranchAny`). `kBranchObject` makes
+`TBranchElement::ReadLeavesMember` cast the object to a `TObject*` for the buffer's pointer
+map, and the cast of a pair is the segfault. `DeclaredWhole` now carries its maker's `flags`
+and `PairWhole` passes `BRANCH_ANY` — `wsplit._flags`' law for split branches, applied to
+the whole one. Recorded as the gotcha
+`docs/gotchas/kbranchobject-on-a-non-tobject-whole-branch-crashes-root-s.md`; a macro's
+class keeps the old default until the oracle measures it — opened as **W0-317**.
+
+**The reader's side**: a standalone pair branch binds as an object branch (`bind.is_object`
+answers for a pair's spelling though the pair stands among `cppstd`'s containers); the split
+read dresses the members into the pair — `bind._members_of` answers a pair's two through
+`reflection._pair_fields` (the `TClass` answer, R205's), and a null pointer's branch makes a
+pair of zeros (`bind._class` through `declared.new_value`) — and the whole read rebuilds one
+entry's members into it (`rebuild._pair`). A pair a leaf's *title* spells stays refused and
+now says so honestly: "a pair standing on its own, which only a whole branch of one reads".
+
+**Cross-reads, both directions, both shapes**: the oracle reads this kit's split pair file
+and its whole one (`e0: (7,8.5) e1: (9,10.5)`, no crash, byte-identical baskets), and the kit
+reads ROOT's own whole-pair file (`rootns.root`) as `[{'first': 7, 'second': 8.5}, ...]`.
+
+**Measurements**: `io/datamodelevolution` whole **25 / 8 / 9 / 2 → 27 PASS / 8 FAIL / 7
+DIFF / 2 UNSUPPORTED of 44** — `01/test2` and `rtest2` DIFF → PASS, the round's target;
+`test1`/`rtest1` still PASS. The io kind whole: **528 / 133 / 40 / 69 vs 524 / 135 / 42 /
+69** — four rows moved, none backwards: the two `01` rows, and the two
+`perf/slowreading/check-macro61-file60/61` timing rows R206 disproved as flakes (14/14 alone),
+which passed under this run's lighter load. The tree kind whole: **137 / 101 / 29 / 28 / 1 —
+zero rows moved.** The baseline merged the family's five true PASSes (the two new `01` rows
+plus two stale rows it still carried as FAIL, `01/test1`, `01/rtest1`, and `stl/WriteFile`).
+
+**Gates**: ruff; mypy 1225 files — with the worktree's own engines on the path, because the
+shared checkout's *unpushed* `pyrntuple` (the other session's local `fd565aea`) fails the
+`src/pyntuple` shim's types through the editable install; maintainability 41291 functions
+(`rebuild.rebuilt` split at `_pair` and `interp._declared_node` at `_declared_pair` when
+NPath named them at 224 and 240); components 1225 modules / 17405 imports / 0 undeclared;
+`mkdocs --strict`; the two-command coverage gate at the tip: part 1 **18537 passed, 0 failed**
+(5 skipped, 42 xfailed — the third flake-free part 1 in a row), part 2 44 passed,
+**`TOTAL 141412 0 32846 0 100%`** — every statement and every branch covered, fifteen
+statements fewer than round 206's tip: the leaf list's dead pair arm went with the kinds.
+
+**Tests**: +5 unit tests (one rewritten to the measured shape) — the split pair's own shape
+in memory (a `TBranchElement` whose one leaf is the pair, `first`/`second` under it, no
+`TestPair.first` to find — the old leaf-list pin rewritten to the oracle's answer), the
+written split pair read back into a bound pair and again through a *null* pointer the branch
+makes its own pair to fill, the whole pair at level 0 read back the same way, the declared
+spelling beating the values the pair holds (a `pair<double,int>` branch lays out
+double-then-int, narrowing `2.5` to `2` as C++ narrows it), and a pair of no two numbers
+refused as no type a branch can read.
+
+**Docs**: `docs/instructions/a-pairs-branch-is-the-branch-root-makes-it.md` (the two shapes,
+the bits, the reader's laws, in the nav) and the `kBranchObject` gotcha above, plus the
+round's `docs_record` page. The `.ralph/ROOT.md` entries for rounds 205 and 206 were
+recovered from the shared checkout's uncommitted working tree — they had been appended there
+and never committed — and ride in this round's ledger commit.
+
+**Ledger**: `W0-228` re-priced to the plain mixed leaf list (the pair case closed; no suite
+row known for the rest); **W0-317 opened** (a whole branch of a *macro's* class still
+carries the `kBranchObject` default — the same cast crash in ROOT's reader, unmeasured
+against the oracle). `W0-310` (the branch records' vector spelling) untouched this round;
+next round starts there, or at `W0-314` (`int()` of a dressed `Values`), `W0-315` (the
+`_Whole` path's base row), `W0-316` (the writer's level-1 split, measure first), `W0-312`
+(the four `ReadClass` lines), `W0-313` (cms-00's SMatrix warnings).
