@@ -96,14 +96,21 @@ def _vector_for(address: Any, leaves: list[Any]) -> Any:
     empty = held is None or (isinstance(held, int) and not isinstance(held, bool) and held == 0)
     if len(leaves) != 1 or not leaves[0].vector or not empty or held is address:
         return address
-    from ...cppstd.containers import class_for, is_container_class
-
-    spelled = str(getattr(address, "ctype", "") or "").replace("*", "").strip()
-    made = class_for(spelled) if is_container_class(spelled) else None
-    made = made or class_for(leaves[0].typename)
+    made = _made_container(address, leaves[0])
     assert made is not None  # the leaf's own flag said a single-kind container names it
     address.value = made()
     return address.value
+
+
+def _made_container(address: Any, leaf: Any) -> Any:
+    """The class of the container a null pointer is made for its branch: the one the
+    pointer's declared type names, where it names a container this kit makes, and the one
+    the leaf names otherwise."""
+    from ...cppstd.containers import class_for, is_container_class
+
+    spelled = str(getattr(address, "ctype", "") or "").replace("*", "").strip()
+    named = class_for(spelled) if is_container_class(spelled) else None
+    return named or class_for(leaf.typename)
 
 
 def _being_read(tree: Any) -> None:

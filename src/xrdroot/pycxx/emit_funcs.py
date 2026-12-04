@@ -89,9 +89,6 @@ from pycxx.emit_funcs import (
 from pycxx.emit_funcs import (
     _specificity as _specificity,
 )
-from pycxx.emit_vars import (
-    _spelling as _spelling,
-)
 from pycxx.emit_funcs import (
     active as active,
 )
@@ -112,6 +109,9 @@ from pycxx.emit_funcs import (
 )
 from pycxx.emit_funcs import (
     lower as lower,
+)
+from pycxx.emit_vars import (
+    _spelling as _spelling,
 )
 
 __all__ = [

@@ -727,6 +727,11 @@ Step = Callable[[Buffer, "dict[str, Any]"], Any]
 #: One member of every object in a member-wise container, read into each object's row.
 Fill = Callable[[Buffer, "list[dict[str, Any]]"], None]
 
+#: The columns a member-wise record is read by once its own head has named a layout, and
+#: whether the choice fell back to the class in memory - the one layout whose reading can
+#: leave the record out of step, which is what the warning that goes with it says.
+Choice = Callable[[tuple[int, "int | None"]], tuple["list[tuple[str, Fill]] | None", bool]]
+
 
 def _numbers(prim: Prim, unpack: Unpack | None, buf: Buffer, count: int) -> Any:
     """``count`` numbers of one type, packed or plain."""
@@ -1416,7 +1421,7 @@ def _field_by_field(
     end: int | None,
     columns: list[tuple[str, Fill]],
     counted: Callable[[Buffer, int, int | None], None] | None = None,
-    choose: Callable[[tuple[int, int | None]], tuple[list[tuple[str, Fill]], bool]] | None = None,
+    choose: Choice | None = None,
     warning: Callable[[], None] | None = None,
 ) -> list[dict[str, Any]]:
     """A container written a member at a time rather than an object at a time.
@@ -1437,9 +1442,11 @@ def _field_by_field(
     """
     head = _versioned(buf)
     if choose is not None:
-        columns, by_memory = choose(head)
+        picked, by_memory = choose(head)
         if by_memory and warning is not None:
             warning()
+        assert picked is not None  # a class with no columns was refused before the record
+        columns = picked
     rows = _group(buf, columns)
     if counted is None:
         _ended(buf, end, f"a container of {len(rows)}")
@@ -1462,7 +1469,7 @@ def _objects(
     one: Callable[[Buffer], Any],
     columns: list[tuple[str, Fill]] | None = None,
     member_wise: tuple[Callable[[], None], Callable[[Buffer, int, int | None], None]] | None = None,
-    choose: Callable[[tuple[int, int | None]], tuple[list[tuple[str, Fill]], bool]] | None = None,
+    choose: Choice | None = None,
 ) -> Callable[[Buffer], list[Any]]:
     """A container of whole objects, each written the way its own class is.
 
@@ -1948,7 +1955,7 @@ def _member_wise_choice(
             made[checksum] = (
                 None
                 if layout is None
-                else _columns(name, _Recorded(source, name, layout), seen)
+                else _columns(name, cast("Source", _Recorded(source, name, layout)), seen)
             )
         found = made[checksum]
         return (reconciled, True) if found is None else (found, False)

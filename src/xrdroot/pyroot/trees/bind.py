@@ -267,9 +267,8 @@ def bind_object(branch: Any, address: Any) -> dict[str, Address]:
         }
     # A whole object's branch is read into the class the pointer asked for where the session
     # declares it - the same law the split read keeps above - and the branch's own otherwise.
-    return {
-        branch.leaves[0].column: _Whole(address, _requested(address, branch.classname), branch.clones)
-    }
+    whole = _Whole(address, _requested(address, branch.classname), branch.clones)
+    return {branch.leaves[0].column: whole}
 
 
 def _requested(address: Any, classname: str) -> str:
