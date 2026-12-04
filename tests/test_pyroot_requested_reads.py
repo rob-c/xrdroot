@@ -311,3 +311,18 @@ def test_a_plain_version_head_leaves_the_layout_to_the_class_in_memory(capsys, t
         out = capsys.readouterr().out
         assert "CreateReadMemberWiseActions" in out and "read too many bytes" in out
         assert [one.fA for one in found.fItems] == [10, 11, 12]
+
+
+def test_a_checksum_the_file_does_not_record_falls_back_to_the_class_in_memory():
+    """The chooser reads the file's layouts once; a checksum the file does not record - a
+    record from a vintage it never described - is the class in memory's to read."""
+    from xrdroot import interp
+    from xrdroot.file import open_root
+    from xrdroot.streamers import read_infos
+
+    with open_root("requested.root") as found:
+        (layout,) = (info[1] for info in read_infos(found._source) if info[0] == "Values")
+        choose = interp._member_wise_choice("Values", found._source, (), [])
+        columns, by_memory = choose((0, layout[0]))
+        assert columns and not by_memory  # the file's own layout, read cleanly
+        assert choose((0, layout[0] ^ 1)) == ([], True)  # an unknown one: memory's answer
