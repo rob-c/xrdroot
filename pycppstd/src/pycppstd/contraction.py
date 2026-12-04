@@ -93,9 +93,28 @@ _SPLIT = 134217729.0
 _HUGE = 2.0**995
 #: How many steps of a sum :func:`accumulate` first tries at once, and the fewest it tries.
 _WINDOW = 64
+#: How many candidate steps of a window are fused one at a time before the rest are fused as an
+#: array: the first candidate usually parts, and calling into the array algorithm for it costs
+#: more than a handful of scalar steps.
+_WALK = 8
 #: The smallest magnitude a product or a result may have for every step to stay exact: below
 #: it the product's rounding error, or the result, would be subnormal.
 _TINY = 2.0**-960
+#: The most a rounded product can lose, relative to itself: half an ulp of it.
+_PRODUCT_ERROR = 2.0**-53
+#: What a product whose own rounding went subnormal can lose instead: the least subnormal.
+_SUBNORMAL = 2.0**-1074
+#: A hair under one: a part in ``2**53``, which moves a power of two into the binade below it and
+#: leaves every other sum where it was.
+_NEAR = 1.0 - 2.0**-53
+#: The exponent field of a double: its sign and its significand taken away.
+_EXPONENT = 0x7FF0000000000000
+#: 53 in the exponent field: taken off a double's exponent field it leaves ``2**(e-53)`` - half
+#: the gap from the sum to its larger neighbour.
+_HALF_GAP = 53 << 52
+#: The bound on a product's error above which a fused step may overflow where its plain sum did
+#: not: a candidate, since nothing in the two-sum holds near the top of the exponent range.
+_HUGE_ERROR = _HUGE * _PRODUCT_ERROR
 
 
 def _two_product(a: Any, b: Any) -> tuple[Any, Any]:
@@ -238,32 +257,186 @@ def fmuladdf(a: Any, b: Any, c: Any) -> Any:
     return f32(f32(a * b) + c)
 
 
+def _nearer_gaps(sums: Any) -> Any:
+    """Half the gap from each sum to its nearer neighbour: the size a rounding away from it crosses.
+
+    A power of two has half the gap below it that it has above, and is the only sum whose two
+    sides differ. Moved a hair towards its smaller neighbour - by ``_NEAR``, less than half an
+    ulp - it falls in the binade below and no other sum leaves its own, so the exponent field of
+    the moved sum then says the gap of the *smaller* side: taking ``53`` off it gives half of
+    that gap. The half is narrowed by the same hair again, so that the rounding of an error plus
+    a bound cannot hide a step that ties.
+
+    A sum with no gap to speak of - zero, a subnormal - has an exponent field too small to take
+    ``53`` off and comes back negative, which :func:`_partings` reads as a candidate; a sum that
+    is not finite has an error that is not a number, which it reads the same way.
+    """
+    moved = sums * _NEAR
+    gaps: Any = ((moved.view(np.int64) & _EXPONENT) - _HALF_GAP).view(np.float64)
+    gaps *= _NEAR
+    return gaps
+
+
+def _error_bounds(products: Any) -> Any:
+    """The most each product's own rounding can have lost, over the whole array at once.
+
+    Half an ulp of the product, ``_PRODUCT_ERROR`` times it, and at least the least subnormal -
+    a product that went subnormal loses a share of the subnormal spacing, not of itself. A
+    product at or past ``_HUGE_ERROR`` bounds itself to infinity: near the top of the exponent
+    range a fused step may overflow where its plain sum did not, and the two-sum's own
+    arithmetic stops being exact there, so every step with such a product is a candidate
+    (:func:`_partings`). This depends on the products alone, so it is worked out once.
+    """
+    with np.errstate(all="ignore"):
+        bound = np.abs(products)
+        bound *= _PRODUCT_ERROR
+        np.maximum(bound, _SUBNORMAL, out=bound)
+        np.copyto(bound, np.inf, where=bound >= _HUGE_ERROR)
+    return bound
+
+
+def _partings(products: Any, bound: Any, before: Any, after: Any) -> Any:
+    """Which of a window's steps *may* round differently when its product is fused.
+
+    Write ``p`` for the product rounded, ``c`` for the total the step adds to and
+    ``s = fl(p + c)`` for the sum it makes, which is the plain loop's step. Let ``e`` be what
+    the product's rounding lost, ``h*l == p + e``, and ``t`` the exact error of the sum,
+    ``p + c == s + t``, which the branch-free two-sum gives. The fused step is ``RN(s + t + e)``
+    - the exact value rounded once - and it is not ``s`` only if ``t + e`` reaches half the gap
+    from ``s`` to its neighbour on that side, since a tie goes to the even significand and so
+    may go away from ``s``.
+
+    Two bounds settle it without fusing the step. ``|e| <= bound`` (:func:`_error_bounds`), so
+    ``|t| + bound >= |t + e|``. And ``|t|`` never exceeds the half gap it leans into, because
+    ``s`` is the nearest double to ``p + c``: it is at most half the gap on the side of the
+    exact value, whichever side that is. A step whose ``|t| + bound`` is under half the
+    *smaller* of the two gaps therefore cannot round away from ``s``; every other step is a
+    candidate, a false one costing one fused step where a missed one costs the answer.
+
+    And a step is a candidate wherever those premises fail, which the comparison says by itself:
+    a zero or subnormal sum comes back from :func:`_nearer_gaps` with a negative half gap, and a
+    sum that is not finite with an error that is not a number, and neither of those is greater
+    than ``|t| + bound`` - the NaN comparison is false, and the mask is the negation of it.
+    """
+    lost = after - before  # the sum's own error, by the branch-free two-sum
+    reparsed = after - lost
+    np.subtract(before, reparsed, out=reparsed)
+    np.subtract(products, lost, out=lost)
+    reparsed += lost
+    np.abs(reparsed, out=reparsed)
+    reparsed += bound  # |t| + the bound on |e|
+    return ~(reparsed < _nearer_gaps(after))
+
+
+def _parted(fused: float, plain: float) -> bool:
+    """Whether a step fused once rounds away from its plain sum: a NaN for a NaN is not away."""
+    return bool(fused != plain and not (math.isnan(fused) and math.isnan(plain)))
+
+
+def _first_parting(
+    heads: Any, lasts: Any, products: Any, bound: Any, before: Any, after: Any
+) -> tuple[int, float]:
+    """The first step of a window whose fused value is not its plain sum, and that value.
+
+    ``-1`` and ``0.0`` when no step of the window parts, which is the usual answer: the
+    candidate mask is generous, and what it flags is fused exactly here. The first candidate is
+    fused on its own, which is where a fill's parting usually is; only when it does not part is
+    the mask walked (:func:`_rest_parting`), because finding the positions in it costs more than
+    a scalar step.
+    """
+    suspects = _partings(products, bound, before, after)
+    first = int(np.argmax(suspects))
+    if not suspects[first]:
+        return -1, 0.0
+    fused = _scalar(float(heads[first]), float(lasts[first]), float(before[first]))
+    if _parted(fused, after[first]):
+        return first, fused
+    return _rest_parting(heads, lasts, before, after, np.flatnonzero(suspects))
+
+
+def _rest_parting(heads: Any, lasts: Any, before: Any, after: Any, where: Any) -> tuple[int, float]:
+    """The first parting of the candidates past the first one, which is known not to part.
+
+    A few of them are fused one at a time - a call into the array algorithm costs more than a
+    handful of scalar steps - and the rest of them as an array, so that a window where every
+    step is a false candidate does not walk the whole of it in Python.
+    """
+    for index in where[1:_WALK].tolist():
+        fused = _scalar(float(heads[index]), float(lasts[index]), float(before[index]))
+        if _parted(fused, after[index]):
+            return int(index), fused
+    rest = where[_WALK:]
+    if not len(rest):
+        return -1, 0.0
+    fused = _array_fma(heads[rest], lasts[rest], before[rest])
+    kept = after[rest]
+    parted = np.flatnonzero((fused != kept) & ~(np.isnan(fused) & np.isnan(kept)))
+    if not len(parted):
+        return -1, 0.0
+    first = int(parted[0])
+    return int(rest[first]), float(fused[first])
+
+
+def _exact_products(heads: Any, lasts: Any) -> Any:
+    """The products of a sum whose every step is exact, or ``None`` where one must be rounded.
+
+    A factor of one rounds nothing: ``1.0 * v`` is ``v`` to the last bit, so the fused step is
+    the plain sum step and the whole loop is ``numpy.add.accumulate``. It is asked once of the
+    arrays rather than of each step, and the products are handed back to be summed.
+    """
+    if np.all(heads == 1.0):
+        return lasts
+    if np.all(lasts == 1.0):
+        return heads
+    return None
+
+
 def accumulate(total: float, heads: Any, lasts: Any) -> float:
     """``total += heads[i] * lasts[i]`` for every ``i`` in turn, as compiled C++ runs that loop.
 
     Each step is one :func:`fmuladd`, so where the machine fuses, each sum is rounded once
     from the exact product - which no NumPy reduction does. It is still done an array at a
-    time: the plain running sums are formed, each step is fused from the sum before it, and
-    only where the two first part is the loop walked on from the fused value. A step can
-    only part from its plain sum while the total is not much bigger than what is added to
-    it, so the walk is short however long the loop.
+    time: the plain running sums are formed, only the steps that may round apart from them
+    are found (:func:`_partings`) and fused one at a time, and the loop is walked on from the
+    first one that did part. A step can only part from its plain sum while the total is not
+    much bigger than what is added to it, so the walk is short however long the loop.
+
+    A factor of one makes every product exact (:func:`_exact_products`), so a fill with no
+    weight - every fill of a tree's ``fTsumwx`` - is the plain sum and nothing more.
+
+    The window arithmetic is allowed to overflow and to go to NaN, which an infinity in the
+    data does at once, so numpy's warnings are turned off once for the whole loop rather than
+    once for each window - the windows of a fill that parts often are short, and a warning per
+    window is not what a caller wants.
     """
     heads = np.asarray(heads, dtype=np.float64).ravel()
     lasts = np.asarray(lasts, dtype=np.float64).ravel()
-    if not CONTRACTS:
-        return float(np.add.accumulate(np.concatenate(([total], heads * lasts)))[-1])
+    exact = _exact_products(heads, lasts)
+    products = heads * lasts if exact is None else exact
+    if heads.shape != products.shape:
+        heads = np.broadcast_to(heads, products.shape)
+    if lasts.shape != products.shape:
+        lasts = np.broadcast_to(lasts, products.shape)
+    if not CONTRACTS or exact is not None:
+        return float(np.add.accumulate(np.concatenate(([total], products)))[-1])
+    bound = _error_bounds(products)
     at, window = 0, _WINDOW
-    while at < len(heads):
-        stop = min(len(heads), at + window)
-        part = slice(at, stop)
-        partial = np.add.accumulate(np.concatenate(([total], heads[part] * lasts[part])))
-        fused = _array_fma(heads[part], lasts[part], partial[:-1])
-        parted = np.flatnonzero((fused != partial[1:]) & ~(np.isnan(fused) & np.isnan(partial[1:])))
-        if not len(parted):
-            total, at, window = float(partial[-1]), stop, 2 * window
-            continue
-        first = int(parted[0])
-        total, at, window = float(fused[first]), at + first + 1, max(_WINDOW, 2 * first)
+    with np.errstate(all="ignore"):
+        while at < len(products):
+            stop = min(len(products), at + window)
+            partial = np.add.accumulate(np.concatenate(([total], products[at:stop])))
+            first, fused = _first_parting(
+                heads[at:stop],
+                lasts[at:stop],
+                products[at:stop],
+                bound[at:stop],
+                partial[:-1],
+                partial[1:],
+            )
+            if first < 0:
+                total, at, window = float(partial[-1]), stop, 2 * window
+                continue
+            total, at, window = fused, at + first + 1, max(_WINDOW, 2 * first)
     return float(total)
 
 
