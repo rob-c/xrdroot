@@ -102,7 +102,10 @@ assert not any(name.startswith('xrdroot.') and not name.startswith('xrdroot.cpps
                for name in sys.modules)
 """
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    # This checkout's own engine, not whatever an editable install points at: a worktree
+    # beside another checkout must not see that one's pycppstd.
+    root = Path(__file__).resolve().parents[1]
+    env["PYTHONPATH"] = os.pathsep.join(str(root / part) for part in ("src", "pycppstd/src"))
     result = subprocess.run(
         [sys.executable, "-c", program], env=env, capture_output=True, text=True, check=False
     )
@@ -718,3 +721,43 @@ def test_an_unordered_container_iterates_without_asking_its_elements_to_order() 
     )
     assert sorted(list(one) for one in tallied) == [[1], [2]]
     assert list(containers.std.unordered_set["int"]([4, 2, 7])) == [2, 4, 7]
+
+
+def test_a_single_kind_container_names_its_one_element_in_its_own_name() -> None:
+    """A container that holds one kind of element spells that element inside its class's
+    name, whatever the head is - a file's branch record says ``list<double>``, not
+    ``vector<double>`` - and the element comes back out of the name unchanged, spacing
+    and all, because a reader looks its class up by the very spelling the name carries.
+
+    A map and a pair hold elements that are two-typed, a wrapper such as ``complex`` holds
+    nothing to iterate, and a class that is no container at all names no element: none of
+    them answers, which is what tells a caller the name is not one element's spelling."""
+    held = {
+        "vector<double>": "double",
+        "list<double>": "double",
+        "set<int>": "int",
+        "deque<unsigned int>": "unsigned int",
+        "forward_list<float>": "float",
+        "multiset<int>": "int",
+        "unordered_set<vector<TH1F>>": "vector<TH1F>",
+        "std::list<float>": "float",
+        "vector<complex<double>>": "complex<double>",
+        "vector<vector<double> >": "vector<double> ",
+        "vector<ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> > >": (
+            "ROOT::Math::LorentzVector<ROOT::Math::PxPyPzE4D<double> > "
+        ),
+    }
+    for spelled, element in held.items():
+        assert containers.element_spelling(spelled) == element, spelled
+    for not_one in (
+        "map<int,double>",
+        "pair<int,double>",
+        "unordered_multimap<int,int>",
+        "complex<double>",
+        "atomic<int>",
+        "string",
+        "TNamed",
+        "vector<double",
+        "vector<>",
+    ):
+        assert containers.element_spelling(not_one) is None, not_one

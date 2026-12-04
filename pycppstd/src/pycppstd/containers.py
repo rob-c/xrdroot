@@ -300,6 +300,27 @@ def is_container_class(typename: str) -> bool:
     return found is not None and issubclass(found, _Container)
 
 
+def element_spelling(typename: str) -> str | None:
+    """The one type parameter of a container that holds a single kind of element - ``double``
+    for ``vector<double>``, for ``list<double>``, for a set - or ``None`` for anything else.
+
+    A branch's record names the container it holds, so what one item holds is taken back out
+    of the name - as spelled, with the spacing the name carries, which is what a reader of a
+    four-vector's ``LorentzVector<PxPyPzE4D<double> >`` looks its class up by. The question
+    is the name's shape alone: the elements may be a class no stand-in knows, and the name
+    still names what they are. A container whose elements are two-typed - a map, a pair -
+    has no one spelling to give, and a wrapper with a type parameter holds nothing to
+    iterate, so neither answers.
+    """
+    if "<" not in typename or not typename.endswith(">"):
+        return None
+    head = typename.split("<", 1)[0].replace("std::", "")
+    if head not in _CONTAINER_HEADS or TEMPLATES[head]._arity != 1:
+        return None
+    inner = typename[typename.index("<") + 1 : -1]
+    return inner or None
+
+
 def element_type(given: Any) -> Any:
     """What an element type is: a NumPy dtype for a number, or a class for anything else.
 
@@ -1877,6 +1898,10 @@ TEMPLATES: dict[str, _Template] = {
         "unordered_multiset", 1, _renamed("unordered_multiset", _multiset_class)
     ),
 }
+
+#: The template heads whose product is a container - one that holds elements to iterate -
+#: against a wrapper that merely has a type parameter, ``complex`` or ``atomic``.
+_CONTAINER_HEADS = frozenset(TEMPLATES) - {"atomic", "complex"}
 
 
 def _distance(first: Any, last: Any) -> int:

@@ -308,6 +308,9 @@ from pycppstd.containers import (
     deduced as deduced,
 )
 from pycppstd.containers import (
+    element_spelling as element_spelling,
+)
+from pycppstd.containers import (
     element_type as element_type,
 )
 from pycppstd.containers import (
@@ -374,6 +377,7 @@ __all__ = [
     "class_for",
     "cpp_name",
     "deduced",
+    "element_spelling",
     "element_type",
     "equal_to",
     "greater",
