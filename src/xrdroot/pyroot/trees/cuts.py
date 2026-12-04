@@ -102,6 +102,12 @@ def cut_function(name: str) -> Function | None:
     return CUT_FUNCTIONS.get(name)
 
 
+def _polygon(varx: str, vary: str, xs: list[float], ys: list[float]) -> str:
+    """The cut as its polygon: the variables, then every corner's two numbers in turn."""
+    pairs = [number for point in zip(xs, ys, strict=False) for number in point]
+    return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
+
+
 def _written(cut: Any) -> str:
     """What a cut's name stands for, in the terms ``TTreeFormula::DefinedVariable`` reads it.
 
@@ -116,8 +122,7 @@ def _written(cut: Any) -> str:
     if not xs:
         return "0"  # a polygon of no corners holds nothing, as ROOT's crossing count finds it
     if varx and vary:
-        pairs = [number for point in zip(xs, ys, strict=False) for number in point]
-        return f"{INSIDE}({varx}, {vary}, {', '.join(repr(number) for number in pairs)})"
+        return _polygon(varx, vary, xs, ys)
     if varx:
         return f"(({min(xs)!r} <= ({varx})) && (({varx}) <= {max(xs)!r}))"
     return f"{WITHOUT_VARIABLES}()"

@@ -480,6 +480,19 @@ def test_fit_before_anything_is_fitted_says_so(explorer: Any) -> None:
     assert explorer.fit_best().message == NO_TILES
 
 
+def test_a_picture_of_two_expressions_is_fitted_by_no_tiles(
+    explorer: Any, workbench: Workbench,
+) -> None:  # fmt: skip
+    """The tiles are of functions of one variable, and two expressions are not a picture of one.
+
+    *Fit the background in them* is the fit a picture of two is for, so the tiles a
+    one-expression fit would have made are not stood over it.
+    """
+    workbench.show("pt:m")  # two axes in one expression: a picture of two, not a curve
+    filled(explorer)
+    assert explorer.tiles == []
+
+
 def test_fit_the_background_in_them_fits_a_smooth_function_to_the_regions(
     explorer: Any, workbench: Workbench,
 ) -> None:  # fmt: skip
