@@ -437,3 +437,41 @@ def test_a_copy_of_an_object_points_where_its_pointers_point(capsys) -> None:
     assert "__deepcopy__ = copy_sharing('count', 'items')" in translate(source, "cp.C")
     run_source(source, "cp.C")
     assert capsys.readouterr().out == "1 0 2\n"
+
+
+CASTS = """
+#include <cstdio>
+struct W { int n; W(int i) : n(i) {} operator int() const { return n; } };
+struct D : public W { D(int i) : W(i) {} };
+struct F { operator double() const { return 2.5; } };
+struct B { operator bool() const { return true; } };
+int casts() {
+   W w(7);
+   D d(9);
+   F f;
+   B b;
+   printf("%d %d %u %d %d\\n", (int)w, (long)w, (unsigned short)w, (int)d, (int)f);
+   printf("%d\\n", (int)b);
+   return 0;
+}
+"""
+
+
+def test_a_cast_of_a_converting_class_makes_the_whole_number_and_narrows_it(capsys) -> None:
+    run_source(CASTS, "casts.C")
+    assert capsys.readouterr().out == "7 7 7 9 2\n1\n"
+
+
+def test_a_cast_to_a_number_of_a_class_with_no_conversion_is_refused_as_c_refuses_it() -> None:
+    with pytest.raises(Refusal, match="a conversion of Bare to int, which the class"):
+        translate("struct Bare { int fN; };\nvoid f(Bare b) { int n = (int)b; }", "bare.C")
+
+
+def test_a_base_classs_conversion_is_inherited_by_a_derived_classs_cast() -> None:
+    found = translate(
+        "struct W { operator int() const { return 1; } };\n"
+        "struct D : public W {};\n"
+        "void f(D d) { int n = (int)d; }",
+        "derived.C",
+    )
+    assert "int(d)" in found
