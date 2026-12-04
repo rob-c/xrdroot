@@ -1,65 +1,40 @@
 """What a call returns a reference to, held so a compound assignment evaluates it once.
 
-``v(v.GetUpb()) += 1`` reads the element and writes it back; the
-translation evaluates the call's arguments once, into one of these, and
-:func:`store_reference` does the reading and writing through ``.value``.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, ClassVar
+from pycxx.runtime import callrefs as _engine
+from pycxx.runtime.callrefs import (
+    CallRef as CallRef,
+)
+from pycxx.runtime.callrefs import (
+    HeldRef as HeldRef,
+)
+from pycxx.runtime.callrefs import (
+    assign_call as assign_call,
+)
+from pycxx.runtime.callrefs import (
+    assign_into as assign_into,
+)
+from pycxx.runtime.callrefs import (
+    assign_method as assign_method,
+)
 
-from .references import assign_call, assign_into, assign_method
+__all__ = [
+    "CallRef",
+    "HeldRef",
+    "assign_call",
+    "assign_into",
+    "assign_method",
+]
 
-__all__ = ["CallRef", "HeldRef"]
+import sys as _sys
 
-
-class CallRef:
-    """What ``obj(*args)`` - or ``obj.name(*args)`` - returns a reference to, as ``.value``.
-
-    ``v(v.GetUpb()) += 1`` evaluates the call's arguments once; this holds
-    them, so the element is read by calling again with the same ones and
-    written back the way ``f(i) = v`` writes, through :func:`assign_call` or
-    :attr:`assigning` - :func:`assign_method`, unless a dialect's runtime has
-    its own.
-    """
-
-    __slots__ = ("obj", "args", "name")
-
-    #: How ``obj.name(*args) = v`` is written.
-    assigning: ClassVar[Callable[..., Any]] = staticmethod(assign_method)
-
-    def __init__(self, obj: Any, args: tuple[Any, ...], name: str | None = None) -> None:
-        self.obj = obj
-        self.args = args
-        self.name = name
-
-    @property
-    def value(self) -> Any:
-        called = self.obj if self.name is None else getattr(self.obj, self.name)
-        return called(*self.args)
-
-    @value.setter
-    def value(self, value: Any) -> None:
-        if self.name is None:
-            assign_call(self.obj, self.args, value)
-        else:
-            self.assigning(self.obj, self.name, self.args, value)
-
-
-class HeldRef:
-    """A temporary object - ``Column(m, i++)`` - read as itself and written into."""
-
-    __slots__ = ("obj",)
-
-    def __init__(self, obj: Any) -> None:
-        self.obj = obj
-
-    @property
-    def value(self) -> Any:
-        return self.obj
-
-    @value.setter
-    def value(self, value: Any) -> None:
-        assign_into(self.obj, value)
+_sys.modules[__name__] = _engine

@@ -1,56 +1,120 @@
 """The kinds of transform ``TSpectrumTransform`` knows, by ROOT's numbers.
 
-The numbers are ``TSpectrumTransform``'s enum: they are compared by order in
-ROOT's code - every kind from ``FOURIER_WALSH`` on is a mixed transform, from
-``COS_WALSH`` on one made of a cosine or sine, past ``WALSH_HAAR`` one whose
-coefficients are gathered two blocks at a time - so the order is part of
-what they mean.
+The implementation is the pyspectrum project - Morhac's algorithms over NumPy arrays, which knows
+nothing of ROOT; this module re-exports it name by name and then aliases itself to it, so a caller
+here and a caller there share one module object and one set of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import math
+from pyspectrum import transformtypes as _engine
+from pyspectrum.transformtypes import (
+    COS as COS,
+)
+from pyspectrum.transformtypes import (
+    COS_HAAR as COS_HAAR,
+)
+from pyspectrum.transformtypes import (
+    COS_MIXED as COS_MIXED,
+)
+from pyspectrum.transformtypes import (
+    COS_WALSH as COS_WALSH,
+)
+from pyspectrum.transformtypes import (
+    FORWARD as FORWARD,
+)
+from pyspectrum.transformtypes import (
+    FOURIER as FOURIER,
+)
+from pyspectrum.transformtypes import (
+    FOURIER_HAAR as FOURIER_HAAR,
+)
+from pyspectrum.transformtypes import (
+    FOURIER_MIXED as FOURIER_MIXED,
+)
+from pyspectrum.transformtypes import (
+    FOURIER_WALSH as FOURIER_WALSH,
+)
+from pyspectrum.transformtypes import (
+    HAAR as HAAR,
+)
+from pyspectrum.transformtypes import (
+    HAAR_MIXED as HAAR_MIXED,
+)
+from pyspectrum.transformtypes import (
+    HALF_SQRT2 as HALF_SQRT2,
+)
+from pyspectrum.transformtypes import (
+    HARTLEY as HARTLEY,
+)
+from pyspectrum.transformtypes import (
+    INVERSE as INVERSE,
+)
+from pyspectrum.transformtypes import (
+    PI as PI,
+)
+from pyspectrum.transformtypes import (
+    PLAIN_MIXED as PLAIN_MIXED,
+)
+from pyspectrum.transformtypes import (
+    SIN as SIN,
+)
+from pyspectrum.transformtypes import (
+    SIN_HAAR as SIN_HAAR,
+)
+from pyspectrum.transformtypes import (
+    SIN_MIXED as SIN_MIXED,
+)
+from pyspectrum.transformtypes import (
+    SIN_WALSH as SIN_WALSH,
+)
+from pyspectrum.transformtypes import (
+    SQRT2 as SQRT2,
+)
+from pyspectrum.transformtypes import (
+    WALSH as WALSH,
+)
+from pyspectrum.transformtypes import (
+    WALSH_HAAR as WALSH_HAAR,
+)
+from pyspectrum.transformtypes import (
+    power2 as power2,
+)
+from pyspectrum.transformtypes import (
+    stages as stages,
+)
 
-#: ``kTransformHaar`` and the rest, in ROOT's order.
-HAAR, WALSH, COS, SIN, FOURIER, HARTLEY = 0, 1, 2, 3, 4, 5
-FOURIER_WALSH, FOURIER_HAAR, WALSH_HAAR = 6, 7, 8
-COS_WALSH, COS_HAAR, SIN_WALSH, SIN_HAAR = 9, 10, 11, 12
+__all__ = [
+    "COS",
+    "COS_HAAR",
+    "COS_MIXED",
+    "COS_WALSH",
+    "FORWARD",
+    "FOURIER",
+    "FOURIER_HAAR",
+    "FOURIER_MIXED",
+    "FOURIER_WALSH",
+    "HAAR",
+    "HAAR_MIXED",
+    "HALF_SQRT2",
+    "HARTLEY",
+    "INVERSE",
+    "PI",
+    "PLAIN_MIXED",
+    "SIN",
+    "SIN_HAAR",
+    "SIN_MIXED",
+    "SIN_WALSH",
+    "SQRT2",
+    "WALSH",
+    "WALSH_HAAR",
+    "power2",
+    "stages",
+]
 
-#: ``kTransformForward`` and ``kTransformInverse``.
-FORWARD, INVERSE = 0, 1
+import sys as _sys
 
-#: The mixed transforms whose second half is Haar's, which widen their butterflies stage by stage.
-HAAR_MIXED = frozenset({FOURIER_HAAR, WALSH_HAAR, COS_HAAR, SIN_HAAR})
-
-#: The mixed transforms made from Fourier's, which keep an imaginary part.
-FOURIER_MIXED = frozenset({FOURIER_WALSH, FOURIER_HAAR})
-
-#: The mixed transforms of a real spectrum folded into Fourier's, one number a coefficient.
-PLAIN_MIXED = frozenset({FOURIER_WALSH, FOURIER_HAAR, WALSH_HAAR})
-
-#: The mixed transforms of a cosine's mirrored spectrum.
-COS_MIXED = frozenset({COS_WALSH, COS_HAAR})
-
-#: The mixed transforms of a sine's mirrored spectrum.
-SIN_MIXED = frozenset({SIN_WALSH, SIN_HAAR})
-
-#: ROOT's ``pi = 3.14159265358979323846``, which is the double nearest pi.
-PI = 3.14159265358979323846
-
-#: ``TMath::Sqrt(2.0)``, and the ``1 / TMath::Sqrt(2.0)`` of the butterflies.
-SQRT2 = math.sqrt(2.0)
-HALF_SQRT2 = 1 / math.sqrt(2.0)
-
-
-def stages(num: int) -> int:
-    """How many times ``num`` halves to one: ROOT's ``iter``, the log2 of a power of two."""
-    count = 0
-    while num > 1:
-        count += 1
-        num //= 2
-    return count
-
-
-def power2(exponent: int) -> int:
-    """``(Int_t) TMath::Power(2, exponent)``: a power of two, a fraction truncated to 0."""
-    return int(2.0**exponent)
+_sys.modules[__name__] = _engine

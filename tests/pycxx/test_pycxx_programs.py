@@ -65,8 +65,8 @@ def _written(tmp_path: Path, name: str, text: str) -> Path:
 
 def test_a_plain_program_translates_into_python_that_finds_std_through_its_own_host() -> None:
     python = translate(PROGRAM, "numbers.cxx")
-    assert python.startswith("# Translated from numbers.cxx by xrdroot.pycxx.")
-    assert "from xrdroot.pycxx.runtime import *" in python
+    assert python.startswith("# Translated from numbers.cxx by pycxx.")
+    assert "from pycxx.runtime import *" in python
     assert "CXX.std.map" in python and "ROOT" not in python
     assert "idiv(n, 2)" in python
 

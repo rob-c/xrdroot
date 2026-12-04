@@ -150,6 +150,12 @@ packages = [
   "pyrandom/src/pyrandom",
   "pyquaf/src/pyquaf",
   "pyformula/src/pyformula",
+  "pycppstd/src/pycppstd",
+  "pycxx/src/pycxx",
+  "pyspectrum/src/pyspectrum",
+  "pymaths/src/pymaths",
+  "pygeom/src/pygeom",
+  "pyrntuple/src/pyrntuple",
 ]
 
 [tool.pytest.ini_options]
@@ -164,6 +170,12 @@ pythonpath = [
   "pyrandom/src",
   "pyquaf/src",
   "pyformula/src",
+  "pycppstd/src",
+  "pycxx/src",
+  "pyspectrum/src",
+  "pymaths/src",
+  "pygeom/src",
+  "pyrntuple/src",
 ]
 timeout = 120
 # A test that outlasts its time is stopped from a thread of pytest-timeout's
@@ -198,7 +210,8 @@ skip_covered = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "pyrandom/src", "pyquaf/src", "pyformula/src"]
+src = ["src", "tests", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
+  "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
@@ -215,7 +228,8 @@ strict = true
 packages = ["xrdroot"]
 # The engines are separate projects in the same checkout, so their sources are where
 # mypy looks for them - and being strict-checked as the libraries they are.
-mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src"]
+mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
+  "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
 
 # The Qt window and the Dash adapter ship no stubs; both are imported inside the
 # function that opens a window or serves a page, behind a refusal naming the extra.
@@ -356,7 +370,7 @@ facade = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "gr
 
 [tool.xrdroot.components.ownership.cppstd]
 modules = ["xrdroot.cppstd"]
-hard = ["numpy"]
+hard = ["numpy", "pycppstd"]
 
 [tool.xrdroot.components.ownership.core]
 modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
@@ -369,7 +383,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple"]
+hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -377,13 +391,13 @@ modules = ["xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrd
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
-hard = ["numpy"]
+hard = ["numpy", "pymaths"]
 optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
 depends = ["core"]
-hard = ["numpy"]
+hard = ["numpy", "pyspectrum", "pyrandom"]
 
 [tool.xrdroot.components.ownership.fits]
 modules = ["xrdroot.fitsio"]
@@ -393,7 +407,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
 depends = ["core", "hist", "cppstd"]
-hard = ["numpy", "xrdclient", "pyntuple"]
+hard = ["numpy", "xrdclient", "pyntuple", "pyrntuple"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 
 [tool.xrdroot.components.ownership.rdf]
@@ -404,7 +418,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.geom]
 modules = ["xrdroot.geom"]
 depends = ["core"]
-hard = ["numpy"]
+hard = ["numpy", "pygeom"]
 optional = ["pyvista", "plotly"]
 
 [tool.xrdroot.components.ownership.graphics]
@@ -443,12 +457,12 @@ optional = ["sklearn", "scipy", "xgboost", "torch", "tensorflow", "pandas"]
 [tool.xrdroot.components.ownership.pycxx]
 modules = ["xrdroot.pycxx"]
 depends = ["cppstd"]
-hard = ["numpy"]
+hard = ["numpy", "pycxx", "pycppstd"]
 
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
-hard = ["numpy"]
+hard = ["numpy", "pycxx", "pycppstd"]
 optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.

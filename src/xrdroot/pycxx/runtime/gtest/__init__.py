@@ -1,101 +1,66 @@
 """GoogleTest for translated unit tests: the ``testing`` namespace.
 
-Unit tests are GoogleTest programs. Their macros are defined by
-:mod:`xrdroot.pycxx.gtest_macros` in terms of ``::testing::internal``, which
-is here, with the parts of ``::testing`` the tests name themselves -
-``Test``, ``TestWithParam``, ``Values``, ``HasSubstr``. A translation finds
-them through its host's ``testing``
-(:class:`~xrdroot.pycxx.runtime.namespace.HostNamespace`). A host whose
-library has test support of its own adds its checks to ``testing::internal``
-with :func:`provide`, and what ends with each test with
-:data:`~.runner.AFTER_TEST`.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
 
-What GoogleTest has and this does not is refused by name where a test uses
-it, with :func:`~.exceptions.refusal`'s exception, which fails that test alone.
+Every module of this package is imported here first, so each wrapper registers its
+alias before anything can ask for a submodule by name.
 """
 
 from __future__ import annotations
 
-import io
-import sys
-from typing import Any
+from importlib import import_module as _import_module
 
-from . import checks, fixtures, matchers, runner, state, values
-from .exceptions import refusal
-from .runner import REGISTRY, registered, reset, run_all
+from pycxx.runtime import gtest as _engine
 
-__all__ = ["testing", "Namespace", "REGISTRY", "registered", "reset", "run_all", "provide"]
-
-
-class Namespace:
-    """A C++ namespace of GoogleTest's, which refuses by name what it does not have."""
-
-    def __init__(self, name: str, members: dict[str, Any]) -> None:
-        self._name = name
-        self.__dict__.update(members)
-
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise refusal(f"{self._name}::{name} is a part of GoogleTest that xrdroot does not provide")
-
-
-#: What ``testing::internal::CaptureStdout()`` and its kin put in place, by stream.
-CAPTURED: dict[str, tuple[Any, io.StringIO]] = {}
-
-
-def _capture(stream: str) -> None:
-    """``CaptureStdout()``: what is written to the stream from now on is kept, not printed."""
-    taken = io.StringIO()
-    CAPTURED[stream] = (getattr(sys, stream), taken)
-    setattr(sys, stream, taken)
-
-
-def _captured(stream: str) -> str:
-    """``GetCapturedStdout()``: what was kept, the stream put back as it was."""
-    before, taken = CAPTURED.pop(stream)
-    setattr(sys, stream, before)
-    return taken.getvalue()
-
-
-def _members(module: Any) -> dict[str, Any]:
-    return {name: getattr(module, name) for name in module.__all__}
-
-
-internal = Namespace(
-    "testing::internal",
-    {
-        **_members(checks),
-        "Register": runner.Register,
-        "RegisterPattern": runner.RegisterPattern,
-        "RegisterTyped": runner.RegisterTyped,
-        "RegisterTypedSuite": runner.RegisterTypedSuite,
-        "Instantiate": runner.Instantiate,
-        "RunAllTests": runner.RunAllTests,
-        "Pending": state.pending,
-        "Trace": state.trace,
-        "MakeMatcher": matchers.MakeMatcher,
-        "CaptureStdout": lambda: _capture("stdout"),
-        "CaptureStderr": lambda: _capture("stderr"),
-        "GetCapturedStdout": lambda: _captured("stdout"),
-        "GetCapturedStderr": lambda: _captured("stderr"),
-    },
+from . import (
+    checks,
+    exceptions,
+    fixtures,
+    matchers,
+    runner,
+    state,
+    values,
 )
 
-#: ``::testing``: the fixtures, the generators, the matchers, and ``InitGoogleTest``.
-testing = Namespace(
+CAPTURED = _engine.CAPTURED
+Namespace = _engine.Namespace
+REGISTRY = _engine.REGISTRY
+_capture = _engine._capture
+_captured = _engine._captured
+_members = _engine._members
+internal = _engine.internal
+provide = _engine.provide
+refusal = _engine.refusal
+registered = _engine.registered
+reset = _engine.reset
+run_all = _engine.run_all
+testing = _engine.testing
+checks = _import_module("pycxx.runtime.gtest.checks")  # the engine's own object  # noqa: F811 - the engine's own binding
+exceptions = _import_module("pycxx.runtime.gtest.exceptions")  # the engine's own object  # noqa: F811 - the engine's own binding
+fixtures = _import_module("pycxx.runtime.gtest.fixtures")  # the engine's own object  # noqa: F811 - the engine's own binding
+matchers = _import_module("pycxx.runtime.gtest.matchers")  # the engine's own object  # noqa: F811 - the engine's own binding
+runner = _import_module("pycxx.runtime.gtest.runner")  # the engine's own object  # noqa: F811 - the engine's own binding
+state = _import_module("pycxx.runtime.gtest.state")  # the engine's own object  # noqa: F811 - the engine's own binding
+values = _import_module("pycxx.runtime.gtest.values")  # the engine's own object  # noqa: F811 - the engine's own binding
+
+__all__ = [
+    "CAPTURED",
+    "Namespace",
+    "REGISTRY",
+    "checks",
+    "exceptions",
+    "fixtures",
+    "internal",
+    "matchers",
+    "provide",
+    "refusal",
+    "registered",
+    "reset",
+    "run_all",
+    "runner",
+    "state",
     "testing",
-    {
-        **{name: getattr(fixtures, name) for name in fixtures.__all__ if name != "PARAMETER"},
-        **{name: getattr(matchers, name) for name in matchers.__all__[2:]},
-        "PrintToString": values.show,
-        "internal": internal,
-        "InitGoogleTest": runner.InitGoogleTest,
-        "AddGlobalTestEnvironment": runner.AddGlobalTestEnvironment,
-    },
-)
-
-
-def provide(members: dict[str, Any]) -> None:
-    """Add a host's test support to ``testing::internal``: what its own test macros call."""
-    internal.__dict__.update(members)
+    "values",
+]

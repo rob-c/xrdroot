@@ -1,23 +1,58 @@
 """Detector geometry: ROOT's ``TGeo`` solids, placements and pictures, over NumPy.
 
-A geometry is a tree of volumes, each a shape of a material, placed in its
-mother by a rotation and a translation. What of that is arithmetic is here:
-:mod:`.matrix` the placements, :mod:`.shapes` every solid ROOT has as a
-surface of points and faces (:mod:`.mesh`), :mod:`.wavefront` the ``.obj``
-files ``TGeoTessellated`` imports. Scene and projection arithmetic stay here;
-the pad's wireframe is drawn by :mod:`xrdroot.canvas.geompaint`, also available
-through the legacy :mod:`.paint` path. A scene to turn round in plotly or
-pyvista is exported by :mod:`.backends`.
+The implementation is the pygeom project - the geometry arithmetic of solids, placements, meshes,
+scenes and views over NumPy, which knows nothing of ROOT; this module re-exports it name by name
+and then aliases itself to it, so a caller here and a caller there share one module object and one
+set of globals.
 
-:mod:`xrdroot.pyroot.geom` is ROOT's classes over these - ``TGeoManager``
-and ``gGeoManager``, the ``TGeo`` shapes, volumes, media and matrices, and
-the older ``TGeometry``, ``TNode`` and ``TBRIK`` family.
+Every module of this package is imported here first, so each wrapper registers its
+alias before anything can ask for a submodule by name.
 """
 
 from __future__ import annotations
 
-from .matrix import IDENTITY, Matrix
-from .mesh import Mesh
-from .scene import Solid
+from importlib import import_module as _import_module
 
-__all__ = ["Matrix", "IDENTITY", "Mesh", "Solid"]
+import pygeom as _engine
+
+from . import (
+    composite,
+    gdml,
+    matrix,
+    mesh,
+    projection,
+    scene,
+    shapes,
+    view,
+    wavefront,
+)
+
+IDENTITY = _engine.IDENTITY
+Matrix = _engine.Matrix
+Mesh = _engine.Mesh
+Solid = _engine.Solid
+composite = _import_module("pygeom.composite")  # the engine's own object  # noqa: F811 - the engine's own binding
+gdml = _import_module("pygeom.gdml")  # the engine's own object  # noqa: F811 - the engine's own binding
+matrix = _import_module("pygeom.matrix")  # the engine's own object  # noqa: F811 - the engine's own binding
+mesh = _import_module("pygeom.mesh")  # the engine's own object  # noqa: F811 - the engine's own binding
+projection = _import_module("pygeom.projection")  # the engine's own object  # noqa: F811 - the engine's own binding
+scene = _import_module("pygeom.scene")  # the engine's own object  # noqa: F811 - the engine's own binding
+shapes = _import_module("pygeom.shapes")  # the engine's own object  # noqa: F811 - the engine's own binding
+view = _import_module("pygeom.view")  # the engine's own object  # noqa: F811 - the engine's own binding
+wavefront = _import_module("pygeom.wavefront")  # the engine's own object  # noqa: F811 - the engine's own binding
+
+__all__ = [
+    "IDENTITY",
+    "Matrix",
+    "Mesh",
+    "Solid",
+    "composite",
+    "gdml",
+    "matrix",
+    "mesh",
+    "projection",
+    "scene",
+    "shapes",
+    "view",
+    "wavefront",
+]

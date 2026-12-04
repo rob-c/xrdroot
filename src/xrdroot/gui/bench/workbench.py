@@ -13,9 +13,10 @@ cannot start is a sentence in ``messages`` (topic ``"messages"``) and in the res
 from __future__ import annotations
 
 import pathlib
+import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal, NamedTuple, cast
+from typing import Any, Literal, NamedTuple, TypeVar, cast
 
 import numpy as np
 
@@ -49,6 +50,17 @@ from ._format import (
     number,
     range_of,
     step_line,
+)
+from ._jobs import (
+    PENDING,
+    Comparing,
+    Exploring,
+    Frozen,
+    Job,
+    Making,
+    Showing,
+    _Stepped,
+    reads_nothing,
 )
 from ._kept import SLICE, Held, Mask, keepable
 from ._picture import (
@@ -205,6 +217,17 @@ _REASONS: dict[type[OSError], str] = {
         "this account is not allowed to use it · choose a path you may read or write"
     ),
 }
+
+
+#: Everything a job may move besides the session its snapshot keeps: what the plot shows, the
+#: study over it, the bars the last paint left, the spline's found count, and the tiles a panel
+#: is drawing. A cancelled job puts all of them back, so cancel and never having started are the
+#: same window.
+_A_JOB_MOVES = ("_shown", "_study", "_overlaid", "_last_fit", "_paint",
+                "_spline_count", "_spline_order", "_spline_found", "_tiles")  # fmt: skip
+
+#: A job of any kind, handed back by a verb's twin exactly as it was made.
+_Job = TypeVar("_Job", bound=Job)
 
 
 def _sentence(why: BaseException, doing: str = "opened") -> str:
@@ -435,6 +458,35 @@ def _surface_boxed(tried: _surfaces.Tile) -> tuple[tuple[str, str], ...]:
     return tuple([(one.name, number(one.value)) for one in tried.parameters]
                  + [(name, number(figures[name]))
                     for name in ("chi2/ndf", "prob") if name in figures])  # fmt: skip
+
+
+def _fit_of(expression: str, edges: Any, values: Any, span: tuple[float, float],
+            spans: tuple[tuple[float, float], ...] | None, model: str,
+            occupied: tuple[float, float] | None) -> Callable[[], _fits.Attempt]:  # fmt: skip
+    """One one-variable tile's fit, as a callable a job may take a step of.
+
+    The bins are handed in rather than drawn by each tile, because nine tiles fitted to nine
+    copies of one binning would be the same histogram counted nine times - and a step of a job is
+    a fit of bins that exist, never a read of the tree.
+    """
+    return lambda: _fits.attempt(expression, edges, values, span, spans, model, occupied)
+
+
+def _surface_of(expression: str, cells: Cells, box: Any, marked: tuple[MarkedShape, ...],
+                model: str) -> Callable[[], _surfaces.Tile]:  # fmt: skip
+    """One two-variable tile's fit, as a callable a job may take a step of."""
+    return lambda: _surfaces.attempt(expression, cells, box, marked, model)
+
+
+def _tile_called(model: str) -> str:
+    """The plain name a tile of ``model`` carries, worked out as the fitter's own name for it.
+
+    A tile still to be fitted needs the name it will have, because the panel shows it while it
+    is pending and must not rename it when it arrives: a formula a reader typed is named after
+    its first term, as :func:`._fits.attempt` names the tile it fits.
+    """
+    terms = functions.terms_of(model)
+    return terms[0][0].plain if terms else str(model)
 
 
 def _kept_drawings(tried: _surfaces.Tile) -> tuple[Surface, Pulls]:
@@ -693,6 +745,23 @@ class Workbench:
     _spline_found: tuple[tuple[Any, ...], int, int] | None = None
     _undo: list[_Snapshot] = field(default_factory=list)
     _redo: list[_Snapshot] = field(default_factory=list)
+    #: The job in hand: the one thing that writes into this workbench at a time. A second job
+    #: started while this one is unfinished is refused in a sentence naming it, which is the rule
+    #: the window's worker lives by - it runs one job, a step at a time, and starts the next when
+    #: this one is done or has been cancelled. The handle on it is weak, and it is kept beside the
+    #: moment the job found: a job holds the workbench it writes into, so a strong reference here
+    #: would be a pair only the collector could break, and a window dropped with a job in hand
+    #: would keep its file open until it did. A job nobody holds any more is a job nobody can
+    #: step again, and it is put back from that moment as a cancel would have put it back.
+    _job: tuple[weakref.ref[Job], Frozen] | None = field(
+        default=None, repr=False, compare=False
+    )
+    #: How many of a job's steps are running right now: one, while a listener's own verb is being
+    #: answered inside it. The rule is one job at a time *between* steps.
+    _stepping: int = field(default=0, repr=False, compare=False)
+    #: The explorer's tiles as the last explore left them, which is what a panel draws once the
+    #: job that fitted them is over; while one is fitting them, ``tiles`` is the job's own answer.
+    _tiles: tuple[Any, ...] = field(default=(), repr=False, compare=False)
 
     @property
     def budget(self) -> int:
@@ -719,6 +788,24 @@ class Workbench:
         the tree a file is usually about, and the sentence saying so hands the choice back with
         the others named, so a reader can see that there was a choice to make.
         """
+        return self.opening(path).run()
+
+    def opening(self, path: Any) -> Making[Item | None]:
+        """The same open as a job: the file read, then the tree it holds made current.
+
+        One step, and not one per folder: a file's key list is one call in the explorer - its
+        header and its directories are read together - so there is no level of it to stop
+        between. A cancel lands before that step or not at all, which is why there is no
+        half-opened file to close.
+        """
+        return self._starting(
+            Making(f"Opening {pathlib.Path(str(path)).name}", bench=self,
+                   make=lambda: self._opened(path), expressions=reads_nothing,
+                   detail=str(path))
+        )
+
+    def _opened(self, path: Any) -> Item | None:
+        """The open itself: refused in a sentence, or the file's item with its tree current."""
         try:
             item = self.explorer.open(path)
         except _MISTAKES as why:
@@ -924,6 +1011,20 @@ class Workbench:
         names = list(self.axes if expressions is None else expressions)
         return Reading(viewer, [*names, *self._cut_branches()], self._keep, int(chunk))
 
+    def _chunked(self, expressions: Sequence[str]) -> Reading:
+        """A reading of exactly these expressions, and of nothing else a gesture might need.
+
+        :meth:`reading` is what the window's worker drives and it adds the branches the live
+        selection reads, because a picture is not finished without the mask its cut is answered
+        by. A job that has already named everything it reads - the plot's axes and those branches,
+        or nothing at all - asks for that list and no other, so that a page of rows or a write is
+        not held up by a read it will never use.
+        """
+        viewer = self.viewer
+        if viewer is None:
+            raise UnsupportedFeatureError(NO_FILE)
+        return Reading(viewer, list(expressions), self._keep)
+
     @property
     def partial(self) -> bool:
         """Whether the picture now on the plot is drawn from a reading still coming in.
@@ -1064,12 +1165,18 @@ class Workbench:
 
         A sample of them and not all of them, because a scatter is read as a density and a
         million discs draw the same shape as nine thousand; the ranges are the axes' own, so
-        that the sample is drawn in the frame the full picture would have had.
+        that the sample is drawn in the frame the full picture would have had. A sampled picture
+        says so in its notes - "sample 9,000 of 9,796,409" - because a reader counting dots in a
+        picture of a sample is counting the wrong thing, and the note is drawn where a fit's
+        figures are. At most :data:`~.charts.SAMPLE` points are drawn and no more than twenty
+        thousand by any chart of them.
         """
         names = self.axes
         held = self._columns(names)
         total = int(held[names[0]].size)
         keep = sampled(total, int(SAMPLE[chart] * scale))
+        sampled_note = () if keep.size >= total else (
+            ("sample", f"{count(int(keep.size))} of {count(total)}"),)  # fmt: skip
         return PlotData(
             title=self._expression,
             x_label=names[0],
@@ -1084,6 +1191,7 @@ class Workbench:
             ),
             log_y=self._log_y,
             entries=total,
+            notes=sampled_note,
             stats=stats_rows(names, held),
             cut=self._live_cut(),
             chart=chart,
@@ -1309,11 +1417,19 @@ class Workbench:
         empty is simply not in it, and a z with no y is refused in a sentence rather than moved
         quietly onto the y axis, because a picture of something else is worse than no picture.
         """
+        return self.plotting(x, y, z, record=record).run()
+
+    def plotting(self, x: Any, y: Any = "", z: Any = "", record: bool = False) -> Showing:
+        """The axis wells as a job: the picture :meth:`plot_axes` draws, a step at a time.
+
+        The wells are read once, before anything works, so that a picture of a well that is not
+        an expression is refused at once rather than by a job that never had work to do.
+        """
         try:
             text = spelling(x, y, z)
         except ValueError as why:
-            return self._empty(str(why))
-        return self.show(text, record=record)
+            return self.showing("", record=record, refusal=str(why))
+        return self.showing(text, record=record)
 
     def set_chart(self, option: Any) -> PlotData:
         """The gallery's click: the same expressions drawn another way. A gesture.
@@ -1324,18 +1440,17 @@ class Workbench:
         undo. A chart of two expressions is refused for one, in a sentence naming the cards
         that are offered, and nothing changes.
         """
-        chosen = str(option).strip().upper()
-        refusal = self._chart_refusal(chosen)
-        if refusal:
-            return self._empty(refusal)
-        if chosen == self._chosen_chart():
-            return self.plot_data  # the card already outlined is not a second gesture
-        before = self._snapshot()
-        self.viewer.session.chart = chosen
-        self._step_drawn_as(chosen)
-        self._remember(before)
-        self._notify("plot", "history", *self._recorded())
-        return self.plot_data
+        return self.charting(option).run()
+
+    def charting(self, option: Any) -> Showing:
+        """The gallery's click as a job: the values read, then the same expressions drawn anew.
+
+        A chart of a picture already drawn reads nothing - the values are kept - so this is the
+        gesture that is one step when the tree is already in hand, and the one that reads when a
+        chart asks for values nobody has asked for yet (a scatter's, a profile's).
+        """
+        return self._starting(Showing(bench=self, expression=self._expression,
+                                     chart=str(option).strip().upper()))  # fmt: skip
 
     def _chart_refusal(self, option: str) -> str:
         """Why ``option`` cannot be the chart of this plot, in a sentence, or nothing at all."""
@@ -1511,14 +1626,46 @@ class Workbench:
              high: float | None = None, record: bool = False) -> PlotData:
         """Draw ``expression`` under the live selection; ``None`` binning is automatic.
         ``record`` is the *Plot* button: the plot becomes a step of the macro."""
-        data = self._show(expression, bins, low, high, record)
-        recorded: tuple[Topic, ...] = ("macro", "steps", "history") if record else ()
-        self._notify("plot", "status", *recorded)
-        return data
+        return self.showing(expression, bins, low, high, record).run()
+
+    def showing(self, expression: str, bins: int | None = None, low: float | None = None,
+                high: float | None = None, record: bool = False,
+                refusal: str = "") -> Showing:  # fmt: skip
+        """The same picture as a job: the values read a chunk at a time, then the picture.
+
+        This is what a window's worker drives when the reader clicks a branch: one step reads a
+        chunk and leaves the plot the picture of the entries read so far, and the last one paints
+        the whole of it - the same code path ``show`` runs to its end, so the two cannot disagree.
+        ``refusal`` is a sentence the picture is refused with before anything is read, which is
+        what a face that took the expression out of three boxes hands over.
+        """
+        return self._starting(
+            Showing(bench=self, expression=expression, bins=bins, low=low, high=high,
+                    record=record, refusal=refusal)
+        )
+
+    def _showing(self, expression: str, bins: Any = None, low: Any = None, high: Any = None,
+                 record: bool = False) -> Showing:  # fmt: skip
+        """A picture drawn for a face that tells its own listeners: the job, without the news."""
+        return self._starting(
+            Showing(bench=self, expression=expression, bins=bins, low=low, high=high,
+                    record=record, announce=False)
+        )
 
     def _show(self, expression: str, bins: Any = None, low: Any = None, high: Any = None,
-              record: bool = False) -> PlotData:
+              record: bool = False) -> PlotData:  # fmt: skip
         """Draw an expression and keep it as what the plot shows, telling no listener."""
+        return self._showing(expression, bins, low, high, record).run()
+
+    def _aimed(self, expression: Any, bins: Any = None, low: Any = None,
+               high: Any = None) -> PlotData | None:  # fmt: skip
+        """What a picture does before it reads an entry: its boxes checked, and it becomes the
+        plot's. ``None`` when it is ready to be read and drawn, or the picture that refuses it.
+
+        Every rule a picture is refused by is decided here and nowhere else - no file, no
+        expression, a binning box that is not a number - so that a job's first step is the whole
+        of what the gesture used to check, and a refused picture answers before it reads.
+        """
         if self.viewer is None:
             return self._empty(NO_FILE)
         text = str(expression).strip()
@@ -1528,7 +1675,6 @@ class Workbench:
             booked, bottom, top = _boxed(bins, low, high)
         except ValueError as why:
             return self._empty(str(why))
-        before = self._snapshot()
         previous = len(self.axes)
         self._expression, self._bins, self._low, self._high = text, booked, bottom, top
         self._shown, self._study, self._overlaid = None, None, ""
@@ -1537,14 +1683,55 @@ class Workbench:
             # a chart chosen for a picture of two expressions says nothing about one of three,
             # and nothing drawn yet is no chart to carry over from
             self.viewer.session.chart = ""
-        self._ready(str(text))
+        return None
+
+    def _chart_aimed(self, option: str) -> PlotData | None:
+        """What a chart chosen does before the picture is drawn: refused, unchanged, or chosen.
+
+        ``None`` when the chart is to be drawn anew, and the answer itself when there is nothing
+        to do - a card whose option this picture does not offer, refused in the sentence naming
+        the ones it does, and the card already outlined, which is not a second gesture and is
+        not recorded as one.
+        """
+        refusal = self._chart_refusal(option)
+        if refusal:
+            return self._empty(refusal)
+        if option == self._chosen_chart():
+            return self.plot_data  # the card already outlined is not a second gesture
+        self.viewer.session.chart = option
+        self._step_drawn_as(option)
+        return None
+
+    def _picture_made(self, record: bool, before: _Snapshot,
+                      announce: bool = True) -> PlotData:  # fmt: skip
+        """The last step of a newly drawn picture: draw it, record it, tell the panels, answer.
+
+        ``before`` is the snapshot the job took when the verb was asked for, because what undo
+        must go back to is what was there when the reader clicked and not what a step in between
+        left; a picture that refuses is the sentence the reader has always been shown.
+        """
         try:
-            made = self._draw(text, record, chart=self._name_of_chart())
+            made = self._draw(self._expression, record, chart=self._name_of_chart())
         except _MISTAKES as why:
             return self._empty(str(why))
         if record:
             self._remember(before)
-        return self._picture(self._chosen_chart(), drawn=made)
+        data = self._picture(self._chosen_chart(), drawn=made)
+        if announce:
+            self._notify("plot", "status", *(() if not record
+                                             else ("macro", "steps", "history")))  # fmt: skip
+        return data
+
+    def _chart_drawn(self, option: str, before: _Snapshot) -> PlotData:
+        """The last step of a chart chosen: record it, tell the panels, answer the picture.
+
+        A chart is chosen from the gallery's cards and from nowhere else - a face draws every card
+        as a preview and clicks one - so there is no second caller that draws a chart silently,
+        and the picture it answers with is what the gallery has just outlined.
+        """
+        self._remember(before)
+        self._notify("plot", "history", *self._recorded())
+        return self.plot_data
 
     def _name_of_chart(self) -> str:
         """The chart to write on a step: its option unless it is the default for its count."""
@@ -1787,6 +1974,27 @@ class Workbench:
     def try_cut(self, text: str) -> CutCheck:
         """Try a cut as it is typed: it becomes the scratch when it reads, and the plot and
         the rows redraw under it; a cut that does not read leaves the selection as it was."""
+        return self.cutting(text).run()
+
+    def cutting(self, text: str) -> Making[CutCheck]:
+        """The same try as a job: the branches the cut reads, a chunk at a time, then the answer.
+
+        The read is the slow part and it is the part that can be stopped: while it runs the
+        footer's bar and the statistics box say how much of the tree the count is made of, and a
+        cancel leaves the selection as it was rather than half tried. A cut on a branch already
+        read has nothing to read at all, so the job is one step.
+        """
+        return self._starting(Making(
+            f"Trying {text}", bench=self, make=lambda: self._cut_tried(text),
+            expressions=lambda: self._branches_of(text), detail=str(text)))  # fmt: skip
+
+    def _branches_of(self, text: Any) -> tuple[str, ...]:
+        """The branches an expression reads: what a count of it is answered from, once read."""
+        viewer = self.viewer
+        return () if viewer is None else self._keep.branches(viewer, str(text))
+
+    def _cut_tried(self, text: str) -> CutCheck:
+        """The try itself: the count, the scratch, and the plot redrawn under the selection."""
         viewer = self.viewer
         if viewer is None:
             return self._check_refused(NO_FILE)
@@ -1816,6 +2024,25 @@ class Workbench:
 
     def keep(self, name: str | None = None) -> str | None:
         """Keep the scratch as a named cut (``cut 1``, ``cut 2`` … when unnamed); its name."""
+        return self.keeping(name).run()
+
+    def keeping(self, name: str | None = None) -> Making[str | None]:
+        """The same keep as a job: the scratch's own branches read, then the cut kept.
+
+        What the cut box holds has usually been read already by the try that put it there, in
+        which case there is nothing to read and keeping is one step.
+        """
+        return self._starting(Making(
+            "Keeping the cut", bench=self, make=lambda: self._kept_scratch(name),
+            expressions=lambda: self._branches_of(self._scratch()),
+            detail=self._scratch()))  # fmt: skip
+
+    def _scratch(self) -> str:
+        """The cut box's text, which is what *Keep* keeps and what its read is of."""
+        return "" if self.viewer is None else self.viewer.scratch
+
+    def _kept_scratch(self, name: str | None) -> str | None:
+        """The keep itself: refused in a sentence, or the scratch kept under a name."""
         viewer = self.viewer
         if viewer is None:
             self._say(NO_FILE)
@@ -1892,12 +2119,34 @@ class Workbench:
 
     def switch(self, name: str, on: bool) -> None:
         """A cut row's switch."""
-        self._edit(lambda viewer: viewer.enable(str(name), bool(on)))
+        self.switching(name, on).run()
+
+    def switching(self, name: str, on: bool) -> Making[None]:
+        """The same switch as a job: no read at all, because the cut's mask is kept already."""
+        return self._starting(Making(
+            f"Switching {name}", bench=self,
+            make=lambda: self._edit(lambda viewer: viewer.enable(str(name), bool(on))),
+            expressions=reads_nothing, detail=str(name)))  # fmt: skip
 
     def edit_cut(self, name: str, expression: str | None = None,
                  new_name: str | None = None) -> None:
         """Change a kept cut's expression or name where it stands."""
-        self._edit(lambda viewer: self._edited(viewer, name, expression, new_name))
+        self.editing(name, expression, new_name).run()
+
+    def editing(self, name: str, expression: str | None = None,
+                new_name: str | None = None) -> Making[None]:  # fmt: skip
+        """The same edit as a job: a new expression's branches read, then the cut changed.
+
+        A cut whose expression is edited is counted again to see that it reads, and the read of
+        the branches it names is what that count is answered from.
+        """
+        return self._starting(Making(
+            f"Editing {name}", bench=self,
+            make=lambda: self._edit(lambda viewer: self._edited(viewer, name, expression,
+                                                                new_name)),
+            expressions=lambda: () if expression is None
+            else self._branches_of(expression),
+            detail=str(expression or new_name or name)))  # fmt: skip
 
     def _edited(self, viewer: Any, name: str, expression: str | None,
                 new_name: str | None) -> None:
@@ -1957,17 +2206,6 @@ class Workbench:
         self._refit()
         self._ensure_cut()
         self._notify("cuts", "plot", "rows", "status", "macro", "history")
-
-    def _ready(self, expression: str) -> None:
-        """Read the values a gesture draws from, once, and keep them.
-
-        A picture costs one pass over the branches it is made of and no more: the values are kept
-        without a cut and the live selection as masks, so another chart of the same branch,
-        another cut on it, a region dragged over it and the row counts beside it read nothing at
-        all. A read that refuses is left to the draw, whose refusal is the sentence the reader has
-        always been shown - this is a warm-up and never an answer.
-        """
-        self._ensure(self.viewer, [expression, *self._cut_branches()])
 
     def _ensure_cut(self) -> None:
         """Read the live selection's own branches once, so that its mask costs no read."""
@@ -2078,6 +2316,26 @@ class Workbench:
     def n_minus_one(self, name: str) -> PlotData:
         """The plotted expression under every enabled cut but ``name``, the region ``name``
         keeps shaded - what that one cut does."""
+        return self.dropping(name).run()
+
+    def dropping(self, name: str) -> Making[PlotData]:
+        """*N-1* as a job: the picture with one cut dropped, counted from the masks kept.
+
+        Nothing is read unless a branch nobody has plotted is in another cut: the masks of three
+        cuts are three arrays already in hand, and the picture is one and of them.
+        """
+        return self._starting(Making(f"Dropping {name}", bench=self,
+                                     make=lambda: self._without_picture(name),
+                                     expressions=reads_nothing, detail=str(name)))
+
+    def _without_picture(self, name: str) -> PlotData:
+        """The picture itself, or the sentence saying why one of its cuts cannot be dropped.
+
+        Everything the picture needs is made inside the one refusal, the outline before the cut
+        included: N-1 of a picture of two expressions draws that outline on the picture's own
+        binning, which the engine refuses as a binning of one axis, and a refused gesture is a
+        sentence in Messages rather than a raise in a window.
+        """
         if self.viewer is None:
             return self._empty(NO_FILE)
         if not self._expression:
@@ -2085,12 +2343,12 @@ class Workbench:
         try:
             drawn = self._without(name)
             bands = self._kept_range(name)
+            return PlotData(
+                title=self._expression, x_label=self._expression, bars=self._bars_of(drawn),
+                bands=bands, log_y=self._log_y, entries=int(drawn.selected),
+            )
         except _MISTAKES as why:
             return self._empty(str(why))
-        return PlotData(
-            title=self._expression, x_label=self._expression, bars=self._bars_of(drawn),
-            bands=bands, log_y=self._log_y, entries=int(drawn.selected),
-        )
 
     def _without(self, name: str) -> Any:
         """The picture with one cut left out, from the masks kept: an and of the others.
@@ -2766,61 +3024,86 @@ class Workbench:
         picture - which is one more tile of its own, after the table's because it is not the
         table's.
         """
+        return self.exploring(stand, also).run()
+
+    def exploring(self, stand: str = functions.DEFAULT_STAND,
+                  also: str = "") -> Exploring:  # fmt: skip
+        """The same tiles as a job: one function's fit a step, so the panel fills in.
+
+        What a face draws between the steps is :attr:`tiles` - the tiles made so far, each final,
+        and one saying it is pending for every function not tried yet - which is the difference
+        between a panel that is being fitted and one that found nothing.
+        """
+        return self._starting(Exploring(bench=self,
+                                        plan=lambda: self._tile_plan(stand, str(also))))
+
+    def _tile_plan(self, stand: str,
+                   also: str) -> tuple[tuple[str, Callable[[], Any]], ...]:  # fmt: skip
+        """Every tile as a callable of its own, in the order the panel shows them.
+
+        The bins the tiles are fitted to are drawn here, once, and then handed to every fit: nine
+        tiles are nine fits of one binning and not nine binnings of the same branch. That drawing
+        is the one piece of an explore that cannot be a step of its own - a fit has nothing to
+        fit until it is done - so it is the job's first step.
+        """
         if self.viewer is None:
             return ()
         if len(self.axes) > 2:
-            return (_surfaces.unfitted(NO_SURFACE_3D),)
+            wrong = _surfaces.unfitted(NO_SURFACE_3D)
+            return ((wrong.name, lambda: wrong),)
         if len(self.axes) == 2:
-            return self._surface_tiles(stand, also)
-        return self._one_axis_tiles(stand, also)
+            return self._surface_plan(stand, also)
+        return self._one_axis_plan(stand, also)
 
-    def _one_axis_tiles(self, stand: str,
-                        also: str) -> tuple[_fits.Attempt, ...]:  # fmt: skip
+    def _one_axis_plan(self, stand: str,
+                       also: str) -> tuple[tuple[str, Callable[[], Any]], ...]:  # fmt: skip
         """The one-variable tiles: the table fitted to the bins, and the spline last."""
         drawn = self._fit_bars()
         if drawn is None:  # a tree is current and no column is drawn yet
             return ()
         edges, values, occupied = drawn
         spans = _regions.fitted(self.regions) or None
-        models = [functions.formula(shape, stand)
-                  for shape in sorted(functions.FUNCTIONS, key=lambda one: one.npar)]
-        found = [
-            _fits.attempt(self._expression, edges, values, (edges[0], edges[-1]),
-                          spans, model, occupied)
-            for model in models
-        ]
-        found.append(self._spline_tile(edges, values, occupied))
-        if str(also).strip():
-            found.append(_fits.attempt(
-                self._expression, edges, values, (edges[0], edges[-1]), spans,
-                str(also).strip(), occupied))  # fmt: skip
-        return tuple(found)
+        span_of = (float(edges[0]), float(edges[-1]))
+        plan: list[tuple[str, Callable[[], Any]]] = []
+        for shape in sorted(functions.FUNCTIONS, key=lambda one: one.npar):
+            model = functions.formula(shape, stand)
+            plan.append((shape.plain, _fit_of(self._expression, edges, values, span_of,
+                                              spans, model, occupied)))  # fmt: skip
+        plan.append((functions.SPLINE.plain,
+                     lambda: self._spline_tile(edges, values, occupied)))  # fmt: skip
+        if also.strip():
+            typed = also.strip()
+            plan.append((_tile_called(typed), _fit_of(self._expression, edges, values,
+                                                      span_of, spans, typed,
+                                                      occupied)))  # fmt: skip
+        return tuple(plan)
 
-    def _surface_tiles(self, stand: str, also: str) -> tuple[_surfaces.Tile, ...]:
+    def _surface_plan(self, stand: str,
+                      also: str) -> tuple[tuple[str, Callable[[], Any]], ...]:  # fmt: skip
         """The two-variable tiles: every function of the plane's table fitted to the cells.
 
         The cells are the picture's own - the same binning a face is painting - and the fits are
         made to the cells inside the marked shapes when there are any, which is the two-axis
         counterpart of fitting inside one-axis regions. They are ordered by how many parameters
-        they carry, so that a plane arrives before a tilted Gaussian whether or not the machine is
-        loaded.
+        they carry, so that a plane arrives before a tilted Gaussian.
         """
         try:
             models = _surfaces.offered(stand)
         except ValueError as why:
-            return (_surfaces.unfitted(str(why)),)
-        drawn = self._surface_draw()
-        cells = cells_of(drawn)
+            wrong = _surfaces.unfitted(str(why))
+            return ((wrong.name, lambda: wrong),)
+        cells = cells_of(self._surface_draw())
         box = self._surface_box(cells)
         marked = self.shapes
-        found = [
-            _surfaces.attempt(self._expression, cells, box, marked, model)
-            for shape, model in sorted(models, key=lambda one: _surfaces.size(*one))
-        ]
-        if str(also).strip():
-            found.append(_surfaces.attempt(self._expression, cells, box, marked,
-                                           str(also).strip()))  # fmt: skip
-        return tuple(found)
+        plan: list[tuple[str, Callable[[], Any]]] = []
+        for shape, model in sorted(models, key=lambda one: _surfaces.size(*one)):
+            plan.append((_surfaces.tile_name(model, shape),
+                         _surface_of(self._expression, cells, box, marked, model)))  # fmt: skip
+        if also.strip():
+            typed = also.strip()
+            plan.append((_surfaces.tile_name(typed, _surfaces.shape_in(typed)),
+                         _surface_of(self._expression, cells, box, marked, typed)))  # fmt: skip
+        return tuple(plan)
 
     def _surface_draw(self) -> Any:
         """The picture's own cells, drawn at the binning the chart is painted with."""
@@ -2910,11 +3193,59 @@ class Workbench:
         sentence and no change, because a slider that silently did nothing would be a control a
         reader cannot trust.
         """
+        self.splining(count=count).run()
+
+    def set_spline_kind(self, kind: str = "cubic") -> None:
+        """Make the spline cubic (ROOT's ``TSpline3``) or quintic (``TSpline5``), and refit it.
+
+        A cubic keeps three derivatives continuous between its knots and a quintic five, so a
+        quintic follows a sharp turn in the bins more closely and a cubic of the same count is the
+        gentler line a background is read with. The order is part of the fit and not of the
+        picture, which is why it is kept beside the knot count and saved with the session.
+        """
+        self.splining(kind=kind).run()
+
+    def splining(self, count: int | None = None, kind: str = "") -> Making[None]:
+        """Choosing a spline's knots, or its order, as a job: the search, then the refit.
+
+        The search for the fewest knots that describe the bins is one linear solve per count from
+        three upward, and it is not cut into a step each: ``_splines.found`` answers the count it
+        found and not the candidates it tried, so a step of this job is the whole search and the
+        refit together - a millisecond on a picture of a hundred bins, which is why nothing here
+        needs to be dropped halfway. A count the bins cannot hold is still a sentence at once.
+        """
+        if kind and count is not None:
+            raise UnsupportedFeatureError(
+                "a spline's order and its knot count are chosen one at a time · ask for 'kind' or "
+                "for 'count', and the other follows from what is fitted"
+            )
+        if kind:
+            return self._starting(Making(f"Fitting a {kind} spline", bench=self,
+                                         make=lambda: self._kind_set(kind),
+                                         expressions=self._read_for_the_plot,
+                                         detail=str(kind)))
+        label = "Choosing the spline's knots"
+        return self._starting(Making(label, bench=self, make=lambda: self._knots_set(count),
+                                     expressions=self._read_for_the_plot, detail=label))
+
+    def _knots_set(self, count: int | None) -> None:
+        """The knot count chosen: refused in a sentence, or fitted again at that many."""
         low, high = self.spline_knot_limits
         wanted = _splines.LEAST if count is None else self._whole(count, low, high)
         if wanted is None:
             return
         self._spline_count, self._spline_found = None if count is None else wanted, None
+        self._refit_spline()
+        self._notify("plot", "study")
+
+    def _kind_set(self, kind: str) -> None:
+        """The order chosen: refused in a sentence, or fitted again with that order."""
+        try:
+            order = _splines.order_of(kind)
+        except ValueError as why:
+            self._refused(str(why))
+            return
+        self._spline_order, self._spline_found = order, None
         self._refit_spline()
         self._notify("plot", "study")
 
@@ -2941,23 +3272,6 @@ class Workbench:
         )
         return None
 
-    def set_spline_kind(self, kind: str = "cubic") -> None:
-        """Make the spline cubic (ROOT's ``TSpline3``) or quintic (``TSpline5``), and refit it.
-
-        A cubic keeps three derivatives continuous between its knots and a quintic five, so a
-        quintic follows a sharp turn in the bins more closely and a cubic of the same count is the
-        gentler line a background is read with. The order is part of the fit and not of the
-        picture, which is why it is kept beside the knot count and saved with the session.
-        """
-        try:
-            order = _splines.order_of(kind)
-        except ValueError as why:
-            self._refused(str(why))
-            return
-        self._spline_order, self._spline_found = order, None
-        self._refit_spline()
-        self._notify("plot", "study")
-
     def _refit_spline(self) -> None:
         """Fit a kept spline again, because how many knots it has or what order it is has moved."""
         if self._last_fit is not None and _splines.is_spline(self._last_fit[0]):
@@ -2966,9 +3280,55 @@ class Workbench:
     def fit(self, model: str) -> StudyResult:
         """*Fit*: ``model`` is a menu label or a ROOT formula; the range is the selection, else
         the axis. Recorded. A flat picture of two expressions fits a ``TF2`` to its cells."""
+        return self.fitting(model).run()
+
+    def fitting(self, model: str) -> Making[StudyResult]:
+        """The same fit as a job: the values it needs read a chunk at a time, then the fit.
+
+        The minimisation itself is one step, and it is the one step of this window that cannot be
+        cut smaller: Minuit is called once and has no way to be asked for a slice of itself. It is
+        bounded by the fitter's own clock - a quarter of a second and the tile says it does not
+        fit - so what a face waits for is bounded, and ``detail`` names the function meanwhile.
+        """
+        return self._starting(Making(
+            f"Fitting {model}", bench=self, make=lambda: self._studied(self._fit_made(model)),
+            expressions=self._read_for_the_plot,
+            detail=f"{model} of {self._expression or 'nothing'}"))  # fmt: skip
+
+    def fitting_at(self, x: float, model: str = "gaus",
+                   y: float | None = None) -> Making[StudyResult]:  # fmt: skip
+        """*A Gaussian peak here* as a job: the reads, then the window found and fitted."""
+        return self._starting(Making(
+            f"Fitting {model} here", bench=self,
+            make=lambda: self._studied(self._clicked_made(x, model, y)),
+            expressions=self._read_for_the_plot,
+            detail=f"{model} of {self._expression or 'nothing'}"))  # fmt: skip
+
+    def _fit_made(self, model: str) -> Callable[[], StudyResult]:
+        """What *Fit* does once its values are read: a ``TF2`` to the cells, else to the bars."""
         if self._two_axes:
-            return self._studied(lambda: self._fitted_surface(model, label=str(model)))
-        return self._studied(lambda: self._fitted(model, self._fit_span(), label=str(model)))
+            return lambda: self._fitted_surface(model, label=str(model))
+        return lambda: self._fitted(model, self._fit_span(), label=str(model))
+
+    def _clicked_made(self, x: Any, model: str, y: Any) -> Callable[[], StudyResult]:
+        """What a click on the data does once its values are read."""
+        if self._two_axes:
+            return lambda: self._clicked_surface(x, y, model)
+        return lambda: self._clicked_fit(x, model)
+
+    def _read_for_the_plot(self) -> list[str]:
+        """The expressions a study reads: the plot's axes and the branches its cut names."""
+        return [*self.axes, *self._cut_branches()]
+
+    def _read_for_the_picture(self) -> list[str]:
+        """The expressions a picture reads: the one it is drawn as, and its cut's branches.
+
+        The expression as the plot holds it and not its axes one by one, because that is the
+        column the draw itself asks the kept values for - ``_ready`` read exactly this list before
+        there were jobs, and a picture whose read had been split into its parts would keep columns
+        under names no draw of it ever asks for.
+        """
+        return [self._expression, *self._cut_branches()]
 
     @property
     def _two_axes(self) -> bool:
@@ -3069,10 +3429,7 @@ class Workbench:
         cells about the point - the note's "A 2-D Gaussian peak here" and "A tilted one here"
         are this call with the names :data:`._surfaces.HERE` carries.
         """
-        return self._studied(
-            (lambda: self._clicked_surface(x, y, model)) if self._two_axes
-            else (lambda: self._clicked_fit(x, model))
-        )  # fmt: skip
+        return self.fitting_at(x, model, y).run()
 
     def _clicked_surface(self, x: Any, y: Any, model: str) -> StudyResult:
         """The clicked two-variable peak: its window read from the cells, then fitted inside it.
@@ -3122,13 +3479,21 @@ class Workbench:
         The span the entries occupy is read once here and handed to the fitter, because an axis
         the automatic binning has rounded out is padded past the data and a fit made over the
         padding answers a question about a column that does not exist.
+
+        A picture of two expressions has no one column to read - ``pt:m`` is two columns, and the
+        engine's own read of it as one is a formula that does not parse - so that is "nothing to
+        fit", the same answer as a picture nothing is drawn on, and the tile or the slider that
+        asked says why in its own words instead of raising in a window.
         """
         if self.viewer is None or not self._expression:
             return None
-        held = self._draw(self._expression)
+        try:
+            held = self._draw(self._expression)
+            shown = self._columns([self._expression])[self._expression]
+        except _MISTAKES:
+            return None
         edges = np.asarray(held.edges(), dtype=float)
         values = np.asarray(held.values(), dtype=float)
-        shown = self._columns([self._expression])[self._expression]
         return edges, values, _fits.occupied_span(shown)
 
     def _fitted(self, model: str, span: tuple[float, float], record: bool = True,
@@ -3400,7 +3765,31 @@ class Workbench:
     def sideband(self, model: str = "expo",
                  sidebands: tuple[tuple[float, float], ...] | None = None) -> StudyResult:
         """*Side band*: the window is the selection, refused in a sentence without one. Recorded."""
-        return self._studied(lambda: self._sided(model, sidebands))
+        return self.studying("sideband", model, sidebands=sidebands).run()
+
+    def studying(self, kind: str = "sideband", model: str = "expo",
+                 sidebands: tuple[tuple[float, float], ...] | None = None,
+                 target: str = "") -> Making[StudyResult]:  # fmt: skip
+        """One study as a job: the values it reads a chunk at a time, then the study itself.
+
+        ``kind`` is ``sideband`` - the background fitted outside the window and read off it - or
+        ``subtract``, which is the same estimate taken off another branch. Both are one read and
+        one fit, so a step of either is a chunk of the read or the fitter's own quarter second.
+        """
+        studies: dict[str, Callable[[], StudyResult]] = {
+            "sideband": lambda: self._studied(lambda: self._sided(model, sidebands)),
+            "subtract": lambda: self._studied(lambda: self._subtracted(target, model)),
+        }
+        if kind not in studies:
+            raise UnsupportedFeatureError(
+                f"{kind!r} is not one of the studies this window makes · study a 'sideband', "
+                "which fits the background outside the window, or 'subtract', which takes that "
+                "background off another branch"
+            )
+        return self._starting(Making(
+            f"Studying {self._expression or 'nothing'}", bench=self, make=studies[kind],
+            expressions=self._read_for_the_plot,
+            detail=f"{kind} of {self._expression or 'nothing'}"))  # fmt: skip
 
     def _sided(self, model: str, sidebands: tuple[tuple[float, float], ...] | None) -> StudyResult:
         """The side-band study itself: the background fitted outside the window, read off it."""
@@ -3425,7 +3814,7 @@ class Workbench:
     def subtract(self, target: str, model: str = "expo") -> StudyResult:
         """*Subtract*: ``target`` side-band subtracted in the selected window of the plotted
         expression. Recorded."""
-        return self._studied(lambda: self._subtracted(target, model))
+        return self.studying("subtract", model, target=target).run()
 
     def _subtracted(self, target: str, model: str) -> StudyResult:
         """The subtraction itself: the target in the window, less the background's own share."""
@@ -3474,19 +3863,31 @@ class Workbench:
     def compare(self, columns: list[str] | None = None) -> StudyResult:
         """*Compare*: every numeric branch (or ``columns``) before and after the selection,
         most changed first, as small plots."""
+        return cast("StudyResult", self.comparing(columns).run())
+
+    def comparing(self, columns: list[str] | None = None) -> Comparing:
+        """The same comparison as a job: one branch a step, and the panel fills in.
+
+        A branch's comparison is two draws of that branch, and eighty-one of them in one call is
+        a panel that arrives after the window has stopped. One at a time, ``study`` holds the
+        branches compared so far, most changed first - which is the order the finished panel is
+        in - so a reader sees the branch that moved most before the last one is asked for.
+        """
+        names = self._compare_names(columns)
+        refusal = "" if names else (NO_FILE if self.viewer is None else NO_NUMERIC)
+        return self._starting(Comparing(bench=self, names=names, refusal=refusal,
+                                        log_y=self._log_y))
+
+    def _compare_names(self, columns: Any) -> list[str]:
+        """The branches a comparison covers: those asked for, else every numeric one."""
         viewer = self.viewer
         if viewer is None:
-            return self._study_refused(NO_FILE)
-        try:
-            found = viewer.compare(columns)
-        except _MISTAKES as why:
-            return self._study_refused(str(why))
-        if not found:
-            return self._study_refused(NO_NUMERIC)
-        made = self._compared(found)
-        self._study, self._overlaid = made, self._expression
-        self._notify("study")
-        return made
+            return []
+        if columns is None:
+            return numeric(viewer)
+        if isinstance(columns, str):
+            return [one for one in columns.split(":") if one]
+        return [str(one) for one in columns]
 
     def _compared(self, found: dict[str, Any]) -> StudyResult:
         """A comparison as the study panel shows it: one row and one small plot per branch.
@@ -3495,7 +3896,10 @@ class Workbench:
         pressed - but it is what the study panel is showing, so the panel reads it back from
         :attr:`study` like the three studies that do record.
         """
-        picked = list(found.items())[:MAX_PANELS]
+        # Most changed first, whatever order the branches were compared in: a comparison made
+        # one branch at a time arrives in the tree's order and has to read like one call's.
+        picked = sorted(found.items(), key=lambda one: one[1].distance,
+                        reverse=True)[:MAX_PANELS]  # fmt: skip
         return StudyResult(
             kind="compare",
             title="before and after the selection",
@@ -3514,6 +3918,25 @@ class Workbench:
         stretch of entry numbers, which is one read of the same size. ``passing`` is the mask's
         own count, so the table knows how long it is without reading it.
         """
+        return self.paging(start, count).run()
+
+    def paging(self, start: int = 0, count: int = 100) -> Making[RowsPage]:
+        """The same page as a job: the read of the rows it shows, and nothing else.
+
+        A page is bounded by the window's own height rather than by the tree - fifty rows are
+        fifty rows - so this is nearly always one step, and never worth cancelling. The one thing
+        that is not bounded by the page is the live selection's own branches: a page of a cut
+        nobody has read yet would read them in one call, so they are this job's first steps - a
+        chunk each - and the page then follows from masks already kept.
+        """
+        stop = max(0, int(start)) + max(0, int(count))
+        label = f"Reading rows {max(0, int(start))} to {stop}"
+        return self._starting(Making(label, bench=self,
+                                    make=lambda: self._rows_page(start, count),
+                                    expressions=reads_nothing, detail=label))
+
+    def _rows_page(self, start: int, count: int) -> RowsPage:
+        """The page itself: the entry numbers the mask passes, and those rows read."""
         viewer = self.viewer
         if viewer is None:
             return RowsPage(columns=(), rows=(), start=0, passing=0)
@@ -3595,20 +4018,41 @@ class Workbench:
 
     def export_macro(self, path: Any) -> str | None:
         """Write the macro to ``path``; what was written, said in ``messages`` too."""
-        viewer = self.viewer
-        if viewer is None:
-            self._say(NO_FILE)
-            return None
-        try:
-            written = viewer.export_c(pathlib.Path(str(path)))
-        except _MISTAKES as why:
-            self._say(_sentence(why, "written"))
-            return None
-        self._say(f"wrote the macro to {written}")
-        return str(written)
+        return self.saving(path, "macro").run()
 
     def save_pass(self, path: Any) -> str | None:
         """Write the entries that pass to ``path`` as a tree; recorded."""
+        return self.saving(path, "pass").run()
+
+    def save_session(self, path: Any) -> str | None:
+        """Save the session as JSON."""
+        return self.saving(path, "session").run()
+
+    def saving(self, path: Any, what: str = "pass") -> Making[str | None]:
+        """Writing the pass, the macro or the session as a job: one write, and one step.
+
+        A write is one call and there is nowhere inside it to stop - the engine's own ``CopyTree``
+        for a pass, one text for a macro, one piece of JSON for a session - so ``detail`` names
+        the file and the step lasts as long as the write does. A macro and a session are a file
+        each and finish inside the step; a pass of ten million entries is the long one, and it is
+        the one a reader waits for with a mark rather than a bar.
+        """
+        writes: dict[str, Callable[[Any], Any]] = {
+            "pass": self._pass_written,
+            "macro": self._macro_written,
+            "session": self._session_written,
+        }
+        if what not in writes:
+            raise UnsupportedFeatureError(
+                f"{what!r} is not something this window writes · save the 'pass', the 'macro' or "
+                "the 'session'"
+            )
+        return self._starting(Making(f"Writing the {what}", bench=self,
+                                     make=lambda: writes[what](path),
+                                     expressions=reads_nothing, detail=str(path)))
+
+    def _pass_written(self, path: Any) -> str | None:
+        """The pass written, or the sentence saying why it could not be; recorded."""
         viewer = self.viewer
         if viewer is None:
             self._say(NO_FILE)
@@ -3625,8 +4069,22 @@ class Workbench:
         self._notify("steps", "macro", "history")
         return str(written)
 
-    def save_session(self, path: Any) -> str | None:
-        """Save the session as JSON."""
+    def _macro_written(self, path: Any) -> str | None:
+        """The macro written, or the sentence saying why it could not be."""
+        viewer = self.viewer
+        if viewer is None:
+            self._say(NO_FILE)
+            return None
+        try:
+            written = viewer.export_c(pathlib.Path(str(path)))
+        except _MISTAKES as why:
+            self._say(_sentence(why, "written"))
+            return None
+        self._say(f"wrote the macro to {written}")
+        return str(written)
+
+    def _session_written(self, path: Any) -> str | None:
+        """The session written, or the sentence saying why it could not be."""
         viewer = self.viewer
         if viewer is None:
             self._say(NO_FILE)
@@ -3641,12 +4099,29 @@ class Workbench:
 
     def open_session(self, path: Any) -> None:
         """Reopen a saved session: its file, its tree, its cuts and its steps."""
+        self.opening_session(path).run()
+
+    def opening_session(self, path: Any) -> Making[None]:
+        """The same reopen as a job: the session read, then the file it names made current.
+
+        One step, because the session file and the file it names are each read whole by the
+        engine and by the explorer, and a reading of the tree's own entries is not what a reopen
+        asks for.
+        """
+        return self._starting(
+            Making(f"Reopening {pathlib.Path(str(path)).name}", bench=self,
+                   make=lambda: self._session_opened(path), expressions=reads_nothing,
+                   detail=str(path))
+        )
+
+    def _session_opened(self, path: Any) -> None:
+        """The reopen itself: refused in a sentence, or the session's tree made current."""
         try:
             viewer = TTreeViewer.open_session(path)
             item = self.explorer.open(viewer.session.file)
         except _MISTAKES as why:
             self._refused(_sentence(why))
-            return
+            return None
         self._viewers[f"{item.key}:{viewer.session.tree}"] = viewer
         self._current = f"{item.key}:{viewer.session.tree}"
         self._adopt_spline(viewer)
@@ -3655,6 +4130,7 @@ class Workbench:
         self._undo.clear()
         self._redo.clear()
         self._notify("files", "plot", "cuts", "rows", "status", "macro", "steps", "history")
+        return None
 
     def _adopt_spline(self, viewer: Any) -> None:
         """Reopen with the spline the session kept: its knot count and what order it was.
@@ -3823,6 +4299,126 @@ class Workbench:
         self._undo.append(before)
         del self._undo[:-HISTORY]
         self._redo.clear()
+
+    # -- one job at a time -----------------------------------------------------------------
+
+    @property
+    def job(self) -> Job | None:
+        """The job in hand, or ``None``: the one thing that writes into this workbench."""
+        return self._live()
+
+    @property
+    def tiles(self) -> tuple[Any, ...]:
+        """The explorer's tiles as they stand, which is what a panel draws.
+
+        While an explore is running this is the job's own answer - each fitted tile final, and one
+        saying :data:`~. _jobs.PENDING` for every function not tried yet - and between explores it
+        is what the last one left. A face reads this instead of fitting anything itself, which is
+        what makes a tile arrive while the window goes on answering the mouse.
+        """
+        job = self._live()
+        if isinstance(job, Exploring) and not (job.done or job.cancelled):
+            return job.partial
+        return self._tiles
+
+    def _live(self) -> Job | None:
+        """The job in hand while something still holds it, and the workbench put back if not.
+
+        The handle the workbench keeps on its job is weak (:attr:`_job`), so a job that everybody
+        has let go of is a job nothing can step again: what it had changed is put back from the
+        moment it found, exactly as :meth:`Job.cancel` would have put it back, and the workbench
+        is free for the next one. A window's worker asks this every turn it takes, so moving on
+        from a gesture is never a wait and never a leak.
+        """
+        held = self._job
+        if held is None:
+            return None
+        reference, moment = held
+        live = reference()
+        if live is not None:
+            return live
+        self._job = None
+        self._thawed(moment)
+        return None
+
+    def _entered(self) -> None:
+        """Say that a job's step is running: a verb a listener asks for is part of that step."""
+        self._stepping += 1
+
+    def _left(self) -> None:
+        """Say that a step is over: what the workbench may be asked for between steps is a job."""
+        self._stepping -= 1
+
+    def _job_ended(self, job: Job) -> None:
+        """Let go of a job that is over: a finished job is not one the workbench is working on.
+
+        A verb a listener asks for inside a step is a job that was never registered - it runs to
+        its own end before the step that told the listener does - and it leaves the job in hand
+        alone.
+        """
+        held = self._job
+        if held is not None and held[0]() is job:
+            self._job = None
+
+    def _starting(self, job: _Job) -> _Job:
+        """Take this workbench for one job, refusing a second while the first is unfinished.
+
+        The rule the window's worker lives by. A job writes into the kept values, the viewer and
+        the session, and none of those take two writers, so a job that is still going owns all
+        three; a cancelled job has put back what it found and owns nothing, which is why a reader
+        who moves on and then clicks again is answered at once.
+        """
+        live = self._live()
+        if live is not None and not (live.done or live.cancelled):
+            if self._stepping:
+                # A listener told what changed at the end of a job answers at once - the window
+                # redraws its table, its macro, its tiles - and that verb is part of the step
+                # that told it rather than a second job beside it. It runs to its own end before
+                # this step does, so nothing of the two is interleaved.
+                return job
+            raise UnsupportedFeatureError(
+                f"{live.label} is still being worked on, and one job at a time touches this "
+                "workbench · let it finish, or cancel it, and then start the next"
+            )
+        self._job = (weakref.ref(job), cast("_Stepped[Any]", job).moment)
+        return job
+
+    def _frozen(self) -> Frozen:
+        """What this workbench holds now, as plain data a cancelled job puts back whole."""
+        return Frozen(self._snapshot(), tuple(self._undo), tuple(self._redo),
+                      tuple(getattr(self, name) for name in _A_JOB_MOVES))  # fmt: skip
+
+    def _thawed(self, moment: Frozen) -> None:
+        """Put back exactly what a cancelled job found: the session, the picture, the history.
+
+        A job that recorded a gesture recorded it in a step that is about to be thrown away, so
+        the undo history is a part of what is put back and not only the state the gesture made.
+        """
+        self._restore(moment.snapshot)
+        self._undo, self._redo = list(moment.undo), list(moment.redo)
+        for name, held in zip(_A_JOB_MOVES, moment.picture, strict=True):
+            setattr(self, name, held)
+
+    def _tiles_kept(self, tiles: tuple[Any, ...]) -> tuple[Any, ...]:
+        """Keep the tiles an explore made, and answer them: what a panel draws once it is over."""
+        self._tiles = tiles
+        return tiles
+
+    def _pending_tile(self, name: str) -> Any:
+        """A tile that says its own fit has not been made yet, of the kind this picture fits."""
+        if self._two_axes:
+            return _surfaces.Tile(name=str(name), formula="", ok=False, reason=PENDING)
+        return _fits.Attempt(name=str(name), formula="", ok=False, reason=PENDING)
+
+    def _study_shown(self, result: StudyResult) -> StudyResult:
+        """Show a study as what the panel is looking at, telling no listener.
+
+        A comparison is one call per branch and the panel is drawn between them, so what it shows
+        while a job runs is the study as far as it has got - and a cancel puts back the study the
+        reader had, because the study in hand is part of what a job found.
+        """
+        self._study, self._overlaid = result, self._expression
+        return result
 
     def _notify(self, *topics: Topic) -> None:
         """Tell every listener what changed, each topic once per gesture."""

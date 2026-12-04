@@ -1,505 +1,223 @@
 """``std::cout << x`` in Python, printing what C++'s iostreams print.
 
-``cout`` here is an object whose ``<<`` writes and hands itself back, so the
-translated chain reads exactly as the C++ did. What it writes follows the
-stream's format state as C++'s does: a floating value has six significant
-digits by default (``%g``), ``std::fixed`` and ``std::scientific`` switch
-to ``%f`` and ``%e``, ``std::setprecision`` sets the digits, ``std::setw``
-pads only the next value, ``std::setfill``, ``std::left``/``right``,
-``std::boolalpha`` and ``std::hex`` do what they say, and a ``bool`` is
-``1`` or ``0`` until ``boolalpha``.
+The implementation is the pycppstd project, which knows nothing of ROOT.
+
+Each name is read off the engine's module of the same name and assigned here, so a
+re-export is exact - the object a caller here had is the object the engine has, private
+helpers included - and a type checker sees a definition rather than an unchecked import.
 """
 
 from __future__ import annotations
 
-import builtins
-import sys
-from typing import Any, TextIO
+from pycppstd import streams as _engine
+from pycppstd.streams import (
+    FORMATTERS as FORMATTERS,
+)
+from pycppstd.streams import (
+    IOS_MODES as IOS_MODES,
+)
+from pycppstd.streams import (
+    TEXTLESS as TEXTLESS,
+)
+from pycppstd.streams import (
+    Manipulator as Manipulator,
+)
+from pycppstd.streams import (
+    _dereferenced as _dereferenced,
+)
+from pycppstd.streams import (
+    _formatter as _formatter,
+)
+from pycppstd.streams import (
+    _is_floating as _is_floating,
+)
+from pycppstd.streams import (
+    _is_integer as _is_integer,
+)
+from pycppstd.streams import (
+    _object_text as _object_text,
+)
+from pycppstd.streams import (
+    _OpenMode as _OpenMode,
+)
+from pycppstd.streams import (
+    _OpenMode2 as _OpenMode2,
+)
+from pycppstd.streams import (
+    _StandardInput as _StandardInput,
+)
+from pycppstd.streams import (
+    _stream_text as _stream_text,
+)
+from pycppstd.streams import (
+    boolalpha as boolalpha,
+)
+from pycppstd.streams import (
+    cerr as cerr,
+)
+from pycppstd.streams import (
+    cin as cin,
+)
+from pycppstd.streams import (
+    clog as clog,
+)
+from pycppstd.streams import (
+    cout as cout,
+)
+from pycppstd.streams import (
+    dec as dec,
+)
+from pycppstd.streams import (
+    defaultfloat as defaultfloat,
+)
+from pycppstd.streams import (
+    endl as endl,
+)
+from pycppstd.streams import (
+    ends as ends,
+)
+from pycppstd.streams import (
+    fixed as fixed,
+)
+from pycppstd.streams import (
+    flush as flush,
+)
+from pycppstd.streams import (
+    fstream as fstream,
+)
+from pycppstd.streams import (
+    hex as hex,
+)
+from pycppstd.streams import (
+    hexfloat as hexfloat,
+)
+from pycppstd.streams import (
+    ios as ios,
+)
+from pycppstd.streams import (
+    ios_base as ios_base,
+)
+from pycppstd.streams import (
+    iostream as iostream,
+)
+from pycppstd.streams import (
+    istreambuf_iterator as istreambuf_iterator,
+)
+from pycppstd.streams import (
+    left as left,
+)
+from pycppstd.streams import (
+    noboolalpha as noboolalpha,
+)
+from pycppstd.streams import (
+    noshowpos as noshowpos,
+)
+from pycppstd.streams import (
+    oct as oct,
+)
+from pycppstd.streams import (
+    ofstream as ofstream,
+)
+from pycppstd.streams import (
+    ostream as ostream,
+)
+from pycppstd.streams import (
+    ostringstream as ostringstream,
+)
+from pycppstd.streams import (
+    quoted as quoted,
+)
+from pycppstd.streams import (
+    quoted_type as quoted_type,
+)
+from pycppstd.streams import (
+    right as right,
+)
+from pycppstd.streams import (
+    scientific as scientific,
+)
+from pycppstd.streams import (
+    setfill as setfill,
+)
+from pycppstd.streams import (
+    setprecision as setprecision,
+)
+from pycppstd.streams import (
+    setw as setw,
+)
+from pycppstd.streams import (
+    showpos as showpos,
+)
+from pycppstd.streams import (
+    stream_formatter as stream_formatter,
+)
+from pycppstd.streams import (
+    streambuf as streambuf,
+)
+from pycppstd.streams import (
+    streampos as streampos,
+)
+from pycppstd.streams import (
+    streamsize as streamsize,
+)
+from pycppstd.streams import (
+    ws as ws,
+)
+from pycppstd.streams import (
+    ws_type as ws_type,
+)
 
 __all__ = [
+    "FORMATTERS",
+    "IOS_MODES",
+    "Manipulator",
+    "boolalpha",
+    "cerr",
+    "cin",
+    "clog",
+    "cout",
+    "dec",
+    "defaultfloat",
+    "endl",
+    "ends",
+    "fixed",
+    "flush",
+    "fstream",
+    "hex",
+    "hexfloat",
+    "ios",
+    "ios_base",
+    "iostream",
+    "istreambuf_iterator",
+    "left",
+    "noboolalpha",
+    "noshowpos",
+    "oct",
+    "ofstream",
     "ostream",
     "ostringstream",
-    "ofstream",
-    "ios",
-    "cout",
-    "cerr",
-    "clog",
-    "endl",
-    "flush",
-    "fixed",
-    "scientific",
-    "defaultfloat",
-    "left",
+    "quoted",
+    "quoted_type",
     "right",
-    "boolalpha",
-    "noboolalpha",
-    "hex",
-    "dec",
-    "oct",
-    "showpos",
-    "noshowpos",
-    "setw",
-    "setprecision",
+    "scientific",
     "setfill",
-    "Manipulator",
+    "setprecision",
+    "setw",
+    "showpos",
     "stream_formatter",
+    "streambuf",
+    "streampos",
+    "streamsize",
+    "ws",
+    "ws_type",
+    "TEXTLESS",
 ]
 
-#: What a class with no text of its own gives for one: ``object``'s, which is its ``repr``.
-#: A C++ object without an ``operator<<`` cannot be streamed at all, so one that reaches a
-#: stream is a pointer to it, which C++ writes as its address.
-TEXTLESS: Any = object.__str__
 
-#: The macro's own ``operator<<(ostream&, const T&)``, by the class ``T`` it writes.
-FORMATTERS: dict[type, Any] = {}
+# This module *is* the engine's, from the first import onwards: the host's callers reach the
+# same module object, so a table monkeypatched through either name is seen by both, and a
+# function's ``__globals__`` are one dict. The names above are the surface a type checker
+# reads; the alias is what a caller gets.
+import sys as _sys
 
-
-def stream_formatter(kind: type, writer: Any) -> None:
-    """Remember that ``os << t`` of a ``kind`` is ``writer(os, t)``, as the macro defines it."""
-    FORMATTERS[kind] = writer
-
-
-def _formatter(value: Any) -> Any:
-    for kind in type(value).__mro__:
-        found = FORMATTERS.get(kind)
-        if found is not None:
-            return found
-    return None
-
-
-class Manipulator:
-    """``std::endl``, ``std::setw(8)`` and the rest: a change to a stream's format state."""
-
-    def __init__(self, name: str, **changes: Any) -> None:
-        self.name = name
-        self.changes = changes
-
-    def __repr__(self) -> str:
-        return f"std::{self.name}"
-
-    def apply(self, stream: ostream) -> None:
-        for key, value in self.changes.items():
-            setattr(stream, key, value)
-
-
-endl = Manipulator("endl", _pending="\n")
-flush = Manipulator("flush")
-fixed = Manipulator("fixed", floatfield="fixed")
-scientific = Manipulator("scientific", floatfield="scientific")
-defaultfloat = Manipulator("defaultfloat", floatfield=None)
-left = Manipulator("left", adjust="left")
-right = Manipulator("right", adjust="right")
-boolalpha = Manipulator("boolalpha", alpha=True)
-noboolalpha = Manipulator("noboolalpha", alpha=False)
-hex = Manipulator("hex", base=16)
-dec = Manipulator("dec", base=10)
-oct = Manipulator("oct", base=8)
-showpos = Manipulator("showpos", plus=True)
-noshowpos = Manipulator("noshowpos", plus=False)
-
-
-def setw(width: int) -> Manipulator:
-    return Manipulator("setw", _width=int(width))
-
-
-def setprecision(digits: int) -> Manipulator:
-    return Manipulator("setprecision", digits=int(digits))
-
-
-def setfill(char: Any) -> Manipulator:
-    return Manipulator("setfill", fill=chr(char) if isinstance(char, int) else str(char))
-
-
-def _dereferenced(value: Any) -> Any:
-    """``*it`` of an STL iterator handed to a stream: what it points at."""
-    deref = getattr(type(value), "__deref__", None)
-    return value if deref is None else deref(value)
-
-
-def _object_text(value: Any) -> str:
-    """An object as a stream writes it: by its class's own ``operator<<``, its text - or, for
-    one with neither, as the pointer to it that is all C++ could have streamed."""
-    inline = getattr(value, "cxx_ostream", None)  # a class with an operator<< of its own
-    if callable(inline):
-        return str(inline())
-    if type(value).__str__ is TEXTLESS:
-        return f"0x{id(value):x}"
-    return str(value)
-
-
-class ostream:
-    """A C++ output stream over a Python text file: ``<<`` writes, as C++ would format it."""
-
-    def __init__(self, target: TextIO | None = None, name: str = "stdout") -> None:
-        self._target = target
-        self._name = name
-        self.floatfield: str | None = None
-        self.adjust = "right"
-        self.alpha = False
-        self.base = 10
-        self.plus = False
-        #: ``width()``'s state, kept under another name because ``width`` is the method
-        #: C++ declares - ``cout.width(12)`` sets the next field's width.
-        self._width = 0
-        self.digits = 6
-        self.fill = " "
-        self._pending = ""
-
-    @property
-    def target(self) -> Any:
-        """Where it writes: for ``cout`` and ``cerr``, whatever ``sys.stdout``/``stderr`` is now."""
-        if self._target is not None:
-            return self._target
-        return getattr(sys, self._name)
-
-    def __lshift__(self, value: Any) -> ostream:
-        if isinstance(value, Manipulator):
-            value.apply(self)
-            if self._pending:
-                self.target.write(self._pending)
-                self._pending = ""
-            return self
-        writer = _formatter(value)
-        if writer is not None:
-            writer(self, value)
-            return self
-        text = self.format(value)
-        self.write(self.pad(text))
-        return self
-
-    def write(self, text: str) -> None:
-        self.target.write(text)
-
-    def pad(self, text: str) -> str:
-        width, self._width = self._width, 0
-        if len(text) >= width:
-            return text
-        filler = self.fill * (width - len(text))
-        return text + filler if self.adjust == "left" else filler + text
-
-    def format(self, value: Any) -> str:
-        """``value`` as this stream, in its present state, would write it."""
-        value = _dereferenced(value)
-        if isinstance(value, bool):
-            return ("true" if value else "false") if self.alpha else str(int(value))
-        if isinstance(value, str):
-            return value
-        if _is_integer(value):
-            return self._integer(int(value))
-        if _is_floating(value):
-            return self._floating(float(value))
-        if value is None:
-            return "0"
-        return _object_text(value)
-
-    def _integer(self, value: int) -> str:
-        if self.base == 16:
-            return f"{value & 0xFFFFFFFF if value < 0 else value:x}"
-        if self.base == 8:
-            return f"{value & 0xFFFFFFFF if value < 0 else value:o}"
-        return f"+{value}" if self.plus and value >= 0 else str(value)
-
-    def _floating(self, value: float) -> str:
-        sign = "+" if self.plus else ""
-        if self.floatfield == "fixed":
-            return f"%{sign}.{self.digits}f" % value
-        if self.floatfield == "scientific":
-            return f"%{sign}.{self.digits}e" % value
-        return f"%{sign}.{max(self.digits, 1)}g" % value
-
-    # -- the member functions macros call ----------------------------------
-
-    def precision(self, digits: int | None = None) -> int:
-        old = self.digits
-        if digits is not None:
-            self.digits = int(digits)
-        return old
-
-    def width(self, columns: int | None = None) -> int:
-        """``width(n)``: the next field is ``n`` wide, and the call answers the width that
-        was in force - which the one field then uses up, as ``ios_base::width`` does."""
-        old = self._width
-        if columns is not None:
-            self._width = int(columns)
-        return old
-
-    def setf(self, *flags: Any) -> None:
-        for flag in flags:
-            if isinstance(flag, Manipulator):
-                flag.apply(self)
-
-    def unsetf(self, *flags: Any) -> None:
-        self.floatfield = None
-
-    def flush(self) -> ostream:
-        return self
-
-    def put(self, char: Any) -> ostream:
-        self.write(chr(char) if isinstance(char, int) else str(char))
-        return self
-
-    def good(self) -> bool:
-        return True
-
-
-def _is_integer(value: Any) -> bool:
-    return hasattr(value, "__index__") and not isinstance(value, float)
-
-
-def _is_floating(value: Any) -> bool:
-    return isinstance(value, float) or type(value).__name__ in ("float32", "float16")
-
-
-class ostringstream(ostream):
-    """``std::ostringstream``: a stream into a string, handed back by ``.str()``."""
-
-    def __init__(self, initial: str = "") -> None:
-        super().__init__(None, "")
-        self._parts = [str(initial)] if initial else []
-
-    @property
-    def target(self) -> Any:
-        return self
-
-    def write(self, text: str) -> None:
-        self._parts.append(text)
-
-    def str(self, text: Any = None) -> str:
-        if text is not None:
-            self._parts = [f"{text}"]
-            return ""
-        return "".join(self._parts)
-
-
-#: The words ``std::ios``'s open modes are, which is how a stream here is told what to do with
-#: its file: an ``ofstream`` appends when its mode says ``"app"`` and makes the file afresh
-#: otherwise. C++ spells them as bits of one word; a translated program only hands the mode
-#: over, so the name it wrote is what it gets.
-IOS_MODES = ("in", "out", "app", "ate", "binary", "trunc")
-
-
-class _OpenMode:
-    """``std::ios``: the open modes a ``std::ifstream`` or ``std::ofstream`` is given, and the
-    directions a seek moves in - ``std::ios::in`` is ``"in"``.
-
-    ``in`` cannot be a Python attribute, so the names are answered as they are asked for; a
-    name C++ does not have is refused by name rather than answered with nothing.
-    """
-
-    def __repr__(self) -> str:
-        return "<class std::ios>"
-
-    def __getattr__(self, name: str) -> str:
-        if name in IOS_MODES or name in ("beg", "cur", "end"):
-            return name
-        raise AttributeError(f"std::ios has no member {name!r}")
-
-
-#: ``std::ios`` itself: a value, because ``std::ios::in`` is read off it by name.
-ios = _OpenMode()
-
-
-class ofstream(ostream):
-    """``std::ofstream``: a stream into a file, made afresh - or added to, ``std::ios::app``."""
-
-    def __init__(self, filename: Any = None, mode: Any = None) -> None:
-        super().__init__(None, str(filename or ""))
-        self._file: TextIO | None = None
-        if filename is not None:
-            self.open(filename, mode)
-
-    def open(self, filename: Any, mode: Any = None) -> None:
-        append = "app" in str(mode or "")
-        self._name = str(filename)
-        self._file = open(self._name, "a" if append else "w", encoding="utf-8")
-
-    @property
-    def target(self) -> Any:
-        if self._file is None:
-            raise ValueError("std::ofstream written to before a file was opened for it")
-        return self._file
-
-    def is_open(self) -> bool:
-        return self._file is not None and not self._file.closed
-
-    def close(self) -> None:
-        if self._file is not None:
-            self._file.close()
-
-    def flush(self) -> ostream:
-        if self.is_open():
-            self.target.flush()
-        return self
-
-    def _destruct(self) -> None:
-        """``~ofstream``: the file closed, which writes out what the stream still holds.
-
-        C++'s stream writes through a buffer of its own, so a program that writes a file in one
-        scope and reads it in the same run reads what this closed - ROOT's own tests write a
-        header and then load it (``dictgen_base``'s ``myextra.h``).
-        """
-        self.close()
-
-
-cout = ostream(None, "stdout")
-cerr = ostream(None, "stderr")
-clog = ostream(None, "stderr")
-
-
-#: ``std::ends``: the NUL that ends a C string in a buffer, written where ``endl`` ends a line.
-ends = Manipulator("ends", _pending="\0")
-#: ``std::hexfloat``: a floating-point value written as C++'s hexadecimal form.
-hexfloat = Manipulator("hexfloat", floatfield="hex")
-
-
-class ws_type(Manipulator):
-    """``std::ws``: the stream's whitespace skipped, and nothing written at all."""
-
-    def apply(self, stream: Any) -> None:
-        skip = getattr(stream, "skip_whitespace", None)
-        if skip is not None:
-            skip()
-
-
-#: ``std::ws`` itself: applied to a stream, it skips what is blank.
-ws = ws_type("ws")
-
-
-class quoted_type(Manipulator):
-    """``std::quoted(text)``: ``text`` written with its quotes and every quote escaped."""
-
-    def __init__(self, text: Any = "", *rest: Any) -> None:
-        super().__init__("quoted")
-        self.text = str(text)
-        self.delimiter = chr(rest[0]) if rest and isinstance(rest[0], int) else '"'
-
-    def __format__(self, spec: str) -> str:
-        """``<< std::quoted(s)`` prints the text in quotes, each delimiter escaped."""
-        escape = "\\" + self.delimiter
-        return f"{self.delimiter}{self.text.replace(self.delimiter, escape)}{self.delimiter}"
-
-    def __str__(self) -> str:
-        return format(self, "")
-
-
-def quoted(text: Any = "", *rest: Any) -> quoted_type:
-    """``std::quoted(s[, delim[, escape]])``: the text in quotes, its delimiter escaped."""
-    return quoted_type(text, *rest)
-
-
-class streambuf:
-    """``std::streambuf``: the text a stream reads from or writes into, as one string."""
-
-    def __init__(self, text: Any = "") -> None:
-        self._text = str(text)
-
-    def str(self) -> str:
-        return self._text
-
-    def sputn(self, text: Any, count: Any = None) -> int:
-        """``sputn(s, n)``: ``n`` characters written, and ``n`` back."""
-        written = str(text)[: int(count)] if count is not None else str(text)
-        self._text += written
-        return len(written)
-
-    def sgetn(self, count: Any) -> builtins.str:
-        """``sgetn(s, n)``: the next ``n`` characters, taken out of the buffer."""
-        taken, self._text = self._text[: int(count)], self._text[int(count) :]
-        return taken
-
-
-#: ``std::streampos`` and ``std::streamsize``: a position and a count of characters.
-streampos = int
-streamsize = int
-
-
-class istreambuf_iterator:
-    """``std::istreambuf_iterator<char>``: a stream's remaining text, read once.
-
-    ``std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>())``
-    is the rest of the stream and the translator writes that as ``stream_rest(f)``; the
-    name is here for a program that keeps one, and the two iterators a string is built
-    from make the text of what the first one reads.
-    """
-
-    def __init__(self, source: Any = None) -> None:
-        self._rest = "" if source is None else _stream_text(source)
-
-    def __str__(self) -> str:
-        return self._rest
-
-    def __eq__(self, other: object) -> bool:
-        """Two end iterators are equal, which is how C++ stops a copy of a stream."""
-        return isinstance(other, istreambuf_iterator) and other._rest == self._rest
-
-
-def _stream_text(source: Any) -> str:
-    """What a stream or a buffer still holds, as text."""
-    rest: Any = getattr(source, "str", None)
-    return str(rest()) if rest is not None else str(source)
-
-
-class _OpenMode2:
-    """``std::ios_base``: the open modes ``std::ios`` has, and the three seek directions.
-
-    ``std::ios_base::out`` is ``std::ios::out`` - the same word - and ``beg``/``cur``/``end``
-    are what a ``seekg`` moves from, which is what ``std::ios`` also answers here.
-    """
-
-    def __getattr__(self, name: str) -> Any:
-        if name in ("beg", "cur", "end"):
-            return name
-        return getattr(ios, name)
-
-
-#: ``std::ios_base`` itself, read off for its modes and its seek directions.
-ios_base = _OpenMode2()
-
-
-class iostream(ostream):
-    """``std::iostream``: a stream that both reads and writes - a file's, opened both ways."""
-
-
-class fstream(ostream):
-    """``std::fstream(path, mode)``: a file opened for reading and writing."""
-
-
-#: ``std::cin``: standard input, read with ``>>``; the text arrives on first use.
-class _StandardInput:
-    """``std::cin``: what standard input holds, read with ``>>`` as C++'s does."""
-
-    def __init__(self) -> None:
-        self._reader: Any = None
-
-    def _stream(self) -> Any:
-        if self._reader is None:
-            import sys
-
-            from .istreams import istream
-
-            try:
-                text = "" if sys.stdin.isatty() else sys.stdin.read()
-            except (OSError, ValueError):  # no stdin to read - a captured or closed one
-                text = ""
-            self._reader = istream(text)
-        return self._reader
-
-    def __rshift__(self, target: Any) -> Any:
-        """``cin >> x``: the next value read into ``x``, which a statement stores itself."""
-        return self._stream()
-
-    def getline(self, delimiter: str = "\n") -> str:
-        reader = self._stream()
-        return reader.getline(delimiter) if hasattr(reader, "getline") else ""
-
-    def eof(self) -> bool:
-        return bool(getattr(self._stream(), "_failed", False))
-
-    def good(self) -> bool:
-        return not self.eof()
-
-    def __bool__(self) -> bool:
-        return self.good()
-
-
-cin = _StandardInput()
+_sys.modules[__name__] = _engine

@@ -1,68 +1,51 @@
 """The plane ``TSpectrum2::SearchHighRes`` works on: extended, cleared, smoothed - ROOT's way.
 
-ROOT pads the spectrum by ``8 sigma`` channels on every side, each padding
-channel the nearest edge channel, takes off a background clipped by
-successive filtering - without the ``b > 0`` that ``Background`` asks - and
-optionally smooths what is left by a Markov chain. Before smoothing it
-copies the plane to where the chain reads it at ``2 * ssizex_ext`` columns
-along its working rows, where the chain reads ``2 * ssizey_ext``: the same
-place for a square plane, and for any other what those columns hold, which
-is reproduced here by the row buffer ROOT's working space is.
+The implementation is the pyspectrum project - Morhac's algorithms over NumPy arrays, which knows
+nothing of ROOT; this module re-exports it name by name and then aliases itself to it, so a caller
+here and a caller there share one module object and one set of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import numpy as np
+from pyspectrum import prepare2 as _engine
+from pyspectrum.prepare2 import (
+    REGIONS as REGIONS,
+)
+from pyspectrum.prepare2 import (
+    Array as Array,
+)
+from pyspectrum.prepare2 import (
+    _background as _background,
+)
+from pyspectrum.prepare2 import (
+    cleared2 as cleared2,
+)
+from pyspectrum.prepare2 import (
+    clipped as clipped,
+)
+from pyspectrum.prepare2 import (
+    smooth_markov2 as smooth_markov2,
+)
+from pyspectrum.prepare2 import (
+    successive as successive,
+)
+from pyspectrum.prepare2 import (
+    through_rows as through_rows,
+)
 
-from .background2 import clipped, successive
-from .clipping import Array
-from .markov2 import smooth_markov2
+__all__ = [
+    "Array",
+    "REGIONS",
+    "cleared2",
+    "clipped",
+    "smooth_markov2",
+    "successive",
+    "through_rows",
+]
 
-__all__ = ["cleared2", "through_rows"]
+import sys as _sys
 
-#: How many of the extended plane's widths each of ROOT's working rows holds.
-REGIONS = 16
-
-
-def _background(values: Array, iterations: int) -> Array:
-    """``values`` clipped by successive filtering with windows growing to ``iterations``."""
-    values = values.copy()
-    sx, sy = values.shape
-    for width in range(1, iterations + 1):
-        values[width : sx - width, width : sy - width] = clipped(
-            values, successive(values, width, width), width, width, False
-        )
-    return values
-
-
-def through_rows(values: Array, base: Array) -> tuple[Array, Array]:
-    """What the chain reads, and the heights peaks are ranked by, after ROOT's copy.
-
-    ROOT's rows hold ``REGIONS`` regions of ``ssizey_ext`` channels: the
-    plane in the second, the ranking heights in the last. It copies each
-    row's plane to column ``2 * ssizex_ext`` on, one channel at a time, and
-    the chain reads the third region.
-    """
-    sx, sy = values.shape
-    rows = np.zeros((sx, REGIONS * sy))
-    rows[:, sy : 2 * sy] = values
-    rows[:, (REGIONS - 1) * sy :] = base
-    for j in range(sy):
-        if 2 * sx + j < REGIONS * sy:
-            rows[:, 2 * sx + j] = rows[:, sy + j]
-    return rows[:, 2 * sy : 3 * sy].copy(), rows[:, (REGIONS - 1) * sy :].copy()
-
-
-def cleared2(
-    source: Array, shift: int, iterations: int, remove: bool, markov: bool, window: int
-) -> tuple[Array, Array] | None:
-    """The ranking heights and the plane to deconvolve - ``None`` where the chain has nothing."""
-    padded = np.pad(source, shift, mode="edge")
-    values = padded - _background(padded, iterations) if remove else padded
-    if not markov:
-        return values.copy(), values
-    read, base = through_rows(values, values)
-    smoothed = smooth_markov2(read, window)
-    if not isinstance(smoothed, np.ndarray):
-        return None
-    return base, smoothed
+_sys.modules[__name__] = _engine

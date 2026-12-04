@@ -1,139 +1,92 @@
 """The state every part of the emitter shares: the program, the output, the scopes.
 
-The emitter is one class built in layers - type inference, expressions,
-calls, statements, declarations - each a module of its own; this is the
-bottom layer, with the scope chain, the naming rules and the way to refuse.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import keyword
-from collections.abc import Iterator
-from contextlib import contextmanager
-from typing import Any
+from pycxx import base as _engine
+from pycxx.base import (
+    CType as CType,
+)
+from pycxx.base import (
+    EmitterBase as EmitterBase,
+)
+from pycxx.base import (
+    FreeOperator as FreeOperator,
+)
+from pycxx.base import (
+    Node as Node,
+)
+from pycxx.base import (
+    Out as Out,
+)
+from pycxx.base import (
+    P as P,
+)
+from pycxx.base import (
+    Program as Program,
+)
+from pycxx.base import (
+    Refusal as Refusal,
+)
+from pycxx.base import (
+    Scope as Scope,
+)
+from pycxx.base import (
+    Symbol as Symbol,
+)
+from pycxx.base import (
+    Where as Where,
+)
+from pycxx.base import (
+    Writer as Writer,
+)
+from pycxx.base import (
+    active as active,
+)
+from pycxx.base import (
+    contextmanager as contextmanager,
+)
+from pycxx.base import (
+    free_operators as free_operators,
+)
+from pycxx.base import (
+    python_name as python_name,
+)
+from pycxx.base import (
+    python_operator as python_operator,
+)
+from pycxx.base import (
+    taken as taken,
+)
 
-from .ctype import CType
-from .dialect import active
-from .errors import Refusal, Where
-from .freeops import FreeOperator, free_operators
-from .nodes import Node
-from .operators import python_operator
-from .program import Program
-from .symbols import Scope, Symbol, python_name
-from .writer import Writer
+__all__ = [
+    "CType",
+    "EmitterBase",
+    "FreeOperator",
+    "Node",
+    "Out",
+    "P",
+    "Program",
+    "Refusal",
+    "Scope",
+    "Symbol",
+    "Where",
+    "Writer",
+    "active",
+    "contextmanager",
+    "free_operators",
+    "python_name",
+    "python_operator",
+    "taken",
+]
 
-__all__ = ["EmitterBase", "Out", "P"]
+import sys as _sys
 
-#: A piece of Python and the precedence of its outermost operator.
-Out = tuple[str, int]
-
-
-class P:
-    """Python's operator precedences, loosest first: what decides the brackets written."""
-
-    WALRUS = 0
-    TERNARY = 1
-    OR = 2
-    AND = 3
-    NOT = 4
-    COMPARE = 5
-    BITOR = 6
-    XOR = 7
-    BITAND = 8
-    SHIFT = 9
-    ADD = 10
-    MUL = 11
-    UNARY = 12
-    POWER = 13
-    POSTFIX = 15
-    ATOM = 16
-
-
-def taken() -> frozenset[str]:
-    """Names a program's own identifiers must not take, since the translation's Python uses
-    them: everything the dialect's runtime exports."""
-    return active().taken
-
-
-class EmitterBase:
-    """The emitter's shared state and its smallest helpers."""
-
-    def __init__(self, program: Program, file: str) -> None:
-        self.program = program
-        self.file = file
-        self.out = Writer()
-        self.scope = Scope("module")
-        self._counter = 0
-        #: The macro's classes by name - kept apart, as a function of the same name hides one.
-        self.class_symbols: dict[str, Symbol] = {}
-        #: The macro's free ``operator<<(ostream&, const T&)``: ``T``, and its Python name.
-        self.stream_writers: dict[str, str] = {}
-        #: The macro's other operators defined outside a class, by name, with Python names.
-        self.free_ops: dict[str, list[FreeOperator]] = free_operators(program)
-        #: The call a loop written all at once makes for every turn, and the name of how many.
-        self.vector_draw: Any = None
-        self.vector_count: str | None = None
-        #: The arrays standing for variables a loop written all at once drew into, meanwhile.
-        self.vector_names: dict[str, str] = {}
-
-    # -- refusing ---------------------------------------------------------------
-
-    @staticmethod
-    def refuse(why: str, node: Node | Where) -> Refusal:
-        """A refusal of ``why``, placed at the C++ line of ``node``."""
-        where = node if isinstance(node, Where) else node.where
-        return Refusal(f"{why} is not something this translator turns into Python", where)
-
-    # -- scopes -------------------------------------------------------------------
-
-    @contextmanager
-    def scoped(self, kind: str = "block", **extra: Any) -> Iterator[Scope]:
-        outer = self.scope
-        self.scope = Scope(
-            kind,
-            outer,
-            function=extra.get("function", outer.function),
-            klass=extra.get("klass", outer.klass),
-        )
-        try:
-            yield self.scope
-        finally:
-            self.scope = outer
-
-    def declare(self, name: str, kind: str, ctype: CType | None = None, **extra: Any) -> Symbol:
-        """A new symbol for ``name`` here, renamed if it would shadow one of the same function's."""
-        py = python_name(name, taken())
-        if self.scope.visible(name) or self._clashes(py):
-            py = self.fresh(py)
-        symbol = Symbol(name, kind, py, ctype, **extra)
-        return self.scope.add(symbol)
-
-    def _clashes(self, py: str) -> bool:
-        scope: Scope | None = self.scope
-        while scope is not None and scope.kind in ("block", "function"):
-            if any(s.py == py and s.kind in ("local", "param") for s in scope.symbols.values()):
-                return True
-            scope = scope.parent if scope.kind != "function" else None
-        return False
-
-    def fresh(self, stem: str) -> str:
-        """A Python name no C++ name can have: ``stem_1``, ``stem_2``..."""
-        self._counter += 1
-        return f"{stem.rstrip('_')}_{self._counter}"
-
-    def lookup(self, name: str) -> Symbol | None:
-        return self.scope.lookup(name)
-
-    # -- the library's names ---------------------------------------------------------
-
-    @staticmethod
-    def host_name(parts: list[str]) -> str:
-        """A name the program did not declare, found in the host: ``std::vector`` as
-        ``CXX.std.vector`` - and, with a dialect whose host is a namespace of its own, that
-        namespace dropped: ``LIB::Math::X`` as ``LIB.Math.X``."""
-        dialect = active()
-        rest = parts[1:] if parts[0] == dialect.host_namespace and len(parts) > 1 else parts
-        text = dialect.host
-        for part in map(python_operator, rest):
-            text = f"getattr({text}, {part!r})" if keyword.iskeyword(part) else f"{text}.{part}"
-        return text
+_sys.modules[__name__] = _engine

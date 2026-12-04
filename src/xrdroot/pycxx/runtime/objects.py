@@ -1,284 +1,253 @@
 """What a translation calls for objects, pointers and arrays: the standard's, over :mod:`cppstd`.
 
-The helpers here are what plain C++ means by ``delete``, placement ``new``
-and ``*p``; a dialect's runtime may export its own of the same name for its
-library's objects, which a translation in that dialect then calls instead.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-import atexit
-from typing import Any
-
-import numpy as np
-
-from ...cppstd.buffers import CharBuffer
-from ...cppstd.buffers import text_into as text_into
-from ...cppstd.objects import AN_OBJECT as AN_OBJECT
-from ...cppstd.objects import DTYPES as DTYPES
-from ...cppstd.objects import INTEGRAL as INTEGRAL
-from ...cppstd.objects import REAL as REAL
-from ...cppstd.objects import UNGIVEN as UNGIVEN
-from ...cppstd.objects import Candidate as Candidate
-from ...cppstd.objects import CppException as CppException
-from ...cppstd.objects import Overloaded as Overloaded
-from ...cppstd.objects import Pair as Pair
-from ...cppstd.objects import _comparison as _comparison
-from ...cppstd.objects import _fill as _fill
-from ...cppstd.objects import _filled as _filled
-from ...cppstd.objects import _fits as _fits
-from ...cppstd.objects import _flat as _flat
-from ...cppstd.objects import _object_array as _object_array
-from ...cppstd.objects import _walked as _walked
-from ...cppstd.objects import accumulate_op as accumulate_op
-from ...cppstd.objects import advance as advance
-from ...cppstd.objects import array as array
-from ...cppstd.objects import convertible as convertible
-from ...cppstd.objects import copy_sharing as copy_sharing
-from ...cppstd.objects import count_if_range as count_if_range
-from ...cppstd.objects import dynamic_cast as dynamic_cast
-from ...cppstd.objects import equal_ranges as equal_ranges
-from ...cppstd.objects import fill_n_at as fill_n_at
-from ...cppstd.objects import find_range as find_range
-from ...cppstd.objects import for_each_range as for_each_range
-from ...cppstd.objects import function_template as function_template
-from ...cppstd.objects import generate_range as generate_range
-from ...cppstd.objects import iota_range as iota_range
-from ...cppstd.objects import iterate as iterate
-from ...cppstd.objects import pointee as pointee
-from ...cppstd.objects import postinc as postinc
-from ...cppstd.objects import preinc as preinc
-from ...cppstd.objects import replace_range as replace_range
-from ...cppstd.objects import reverse_range as reverse_range
-from ...cppstd.objects import set_attr as set_attr
-from ...cppstd.objects import set_item as set_item
-from ...cppstd.objects import size_of as size_of
-from ...cppstd.objects import sort_range as sort_range
-from ...cppstd.objects import sorted_range as sorted_range
-from ...cppstd.objects import throw as throw
-from ...cppstd.objects import value_copy as value_copy
-from ..errors import Refusal
+from pycxx.runtime import objects as _engine
+from pycxx.runtime.objects import (
+    AN_OBJECT as AN_OBJECT,
+)
+from pycxx.runtime.objects import (
+    DTYPES as DTYPES,
+)
+from pycxx.runtime.objects import (
+    HEURISTIC as HEURISTIC,
+)
+from pycxx.runtime.objects import (
+    INTEGRAL as INTEGRAL,
+)
+from pycxx.runtime.objects import (
+    REAL as REAL,
+)
+from pycxx.runtime.objects import (
+    STATIC as STATIC,
+)
+from pycxx.runtime.objects import (
+    UNGIVEN as UNGIVEN,
+)
+from pycxx.runtime.objects import (
+    Candidate as Candidate,
+)
+from pycxx.runtime.objects import (
+    CharBuffer as CharBuffer,
+)
+from pycxx.runtime.objects import (
+    CppException as CppException,
+)
+from pycxx.runtime.objects import (
+    Overloaded as Overloaded,
+)
+from pycxx.runtime.objects import (
+    Pair as Pair,
+)
+from pycxx.runtime.objects import (
+    Refusal as Refusal,
+)
+from pycxx.runtime.objects import (
+    _comparison as _comparison,
+)
+from pycxx.runtime.objects import (
+    _fill as _fill,
+)
+from pycxx.runtime.objects import (
+    _filled as _filled,
+)
+from pycxx.runtime.objects import (
+    _fits as _fits,
+)
+from pycxx.runtime.objects import (
+    _flat as _flat,
+)
+from pycxx.runtime.objects import (
+    _object_array as _object_array,
+)
+from pycxx.runtime.objects import (
+    _walked as _walked,
+)
+from pycxx.runtime.objects import (
+    accumulate_op as accumulate_op,
+)
+from pycxx.runtime.objects import (
+    advance as advance,
+)
+from pycxx.runtime.objects import (
+    array as array,
+)
+from pycxx.runtime.objects import (
+    base_member as base_member,
+)
+from pycxx.runtime.objects import (
+    char_array as char_array,
+)
+from pycxx.runtime.objects import (
+    construct_at as construct_at,
+)
+from pycxx.runtime.objects import (
+    convertible as convertible,
+)
+from pycxx.runtime.objects import (
+    count_if_range as count_if_range,
+)
+from pycxx.runtime.objects import (
+    delete as delete,
+)
+from pycxx.runtime.objects import (
+    deref as deref,
+)
+from pycxx.runtime.objects import (
+    dynamic_cast as dynamic_cast,
+)
+from pycxx.runtime.objects import (
+    equal_ranges as equal_ranges,
+)
+from pycxx.runtime.objects import (
+    exiting as exiting,
+)
+from pycxx.runtime.objects import (
+    fill_n_at as fill_n_at,
+)
+from pycxx.runtime.objects import (
+    find_range as find_range,
+)
+from pycxx.runtime.objects import (
+    for_each_range as for_each_range,
+)
+from pycxx.runtime.objects import (
+    function_template as function_template,
+)
+from pycxx.runtime.objects import (
+    generate_range as generate_range,
+)
+from pycxx.runtime.objects import (
+    held as held,
+)
+from pycxx.runtime.objects import (
+    inherited as inherited,
+)
+from pycxx.runtime.objects import (
+    iota_range as iota_range,
+)
+from pycxx.runtime.objects import (
+    iterate as iterate,
+)
+from pycxx.runtime.objects import (
+    pointee as pointee,
+)
+from pycxx.runtime.objects import (
+    postinc as postinc,
+)
+from pycxx.runtime.objects import (
+    preinc as preinc,
+)
+from pycxx.runtime.objects import (
+    release as release,
+)
+from pycxx.runtime.objects import (
+    replace_range as replace_range,
+)
+from pycxx.runtime.objects import (
+    reverse_range as reverse_range,
+)
+from pycxx.runtime.objects import (
+    set_attr as set_attr,
+)
+from pycxx.runtime.objects import (
+    set_heuristic as set_heuristic,
+)
+from pycxx.runtime.objects import (
+    set_item as set_item,
+)
+from pycxx.runtime.objects import (
+    size_of as size_of,
+)
+from pycxx.runtime.objects import (
+    sizeof_value as sizeof_value,
+)
+from pycxx.runtime.objects import (
+    sort_range as sort_range,
+)
+from pycxx.runtime.objects import (
+    sorted_range as sorted_range,
+)
+from pycxx.runtime.objects import (
+    static_storage as static_storage,
+)
+from pycxx.runtime.objects import (
+    text_into as text_into,
+)
+from pycxx.runtime.objects import (
+    throw as throw,
+)
+from pycxx.runtime.objects import (
+    uninstantiated as uninstantiated,
+)
+from pycxx.runtime.objects import (
+    value_copy as value_copy,
+)
 
 __all__ = [
-    "array",
-    "char_array",
-    "convertible",
-    "function_template",
-    "UNGIVEN",
+    "AN_OBJECT",
+    "Candidate",
+    "CharBuffer",
+    "CppException",
+    "DTYPES",
+    "HEURISTIC",
+    "INTEGRAL",
     "Overloaded",
-    "delete",
-    "construct_at",
-    "sizeof_value",
-    "value_copy",
-    "copy_sharing",
-    "dynamic_cast",
-    "set_item",
-    "set_attr",
     "Pair",
+    "REAL",
+    "Refusal",
+    "UNGIVEN",
+    "accumulate_op",
+    "advance",
+    "array",
+    "base_member",
+    "char_array",
+    "construct_at",
+    "convertible",
+    "count_if_range",
+    "delete",
+    "deref",
+    "dynamic_cast",
+    "equal_ranges",
+    "fill_n_at",
+    "find_range",
+    "for_each_range",
+    "function_template",
+    "generate_range",
+    "held",
+    "inherited",
+    "iota_range",
     "iterate",
+    "pointee",
+    "postinc",
+    "preinc",
+    "release",
+    "replace_range",
+    "reverse_range",
+    "set_attr",
+    "set_heuristic",
+    "set_item",
+    "size_of",
     "sort_range",
     "sorted_range",
-    "reverse_range",
-    "replace_range",
-    "generate_range",
-    "iota_range",
-    "for_each_range",
-    "count_if_range",
-    "find_range",
-    "fill_n_at",
-    "advance",
-    "accumulate_op",
-    "equal_ranges",
-    "size_of",
-    "CppException",
+    "text_into",
     "throw",
-    "deref",
-    "pointee",
-    "preinc",
-    "postinc",
-    "INTEGRAL",
-    "REAL",
-    "AN_OBJECT",
     "uninstantiated",
-    "inherited",
-    "base_member",
-    "release",
-    "set_heuristic",
+    "value_copy",
+    "STATIC",
+    "exiting",
+    "sizeof_value",
+    "static_storage",
 ]
 
+import sys as _sys
 
-def char_array(shape: Any, init: Any = None) -> Any:
-    """``char name[2][8]``: the characters as one buffer of the shape declared.
-
-    A ``char[N][M]`` is N rows of M bytes, not an array of C strings: ``name[i]``
-    is a view of row ``i`` - the C string that row holds, which ``strcpy`` and
-    ``&name[i][0]`` write in place - and ``name[i][j]`` its j-th byte. Each
-    string of ``init`` is copied into a row of its own, NUL and all, as C
-    initialises it; a braced list of characters fills the buffer in its own
-    order, since that is the order C lays them down in.
-    """
-    out = np.zeros(tuple(int(size) for size in shape), dtype=np.int8).view(CharBuffer)
-    if init is None:
-        return out
-    flat = out.reshape(-1)
-    rows = flat.reshape(-1, out.shape[-1])
-    for index, item in enumerate(_flat(init)):
-        if isinstance(item, str):
-            text_into(rows[index], item)
-        else:
-            flat[index] = int(item)
-    return out
-
-
-def inherited(obj: Any, name: str, host: Any) -> Any:
-    """``f(...)`` in a method of a class derived from a library's class: the member ``f`` the
-    object has - its class's or a base's, as C++ looks in the class first - or else the
-    library's function of that name."""
-    if hasattr(type(obj), name) or name in getattr(obj, "__dict__", ()):  # a data member too
-        return getattr(obj, name)
-    return getattr(host, name)
-
-
-def base_member(base: Any, name: str, obj: Any) -> Any:
-    """``Base::f(...)`` in a method: ``Base``'s own ``f`` called on this object - or, for a
-    static member, the function itself."""
-    import inspect
-
-    raw = inspect.getattr_static(base, name)
-    if isinstance(raw, (staticmethod, classmethod)) or not hasattr(raw, "__get__"):
-        return getattr(base, name)
-    return raw.__get__(obj, base)
-
-
-#: cppyy's heuristic memory policy: off since ROOT 6.40 unless a program turns it on again.
-HEURISTIC = False
-
-
-def set_heuristic(enabled: bool) -> bool:
-    """``ROOT.SetHeuristicMemoryPolicy``: turn the heuristic on or off; whether it was."""
-    global HEURISTIC
-    before, HEURISTIC = HEURISTIC, bool(enabled)
-    return before
-
-
-def release(obj: Any) -> None:
-    """A call handing an instance to a non-const pointer parameter: with the heuristic on,
-    the C++ side is assumed to keep it, so ``del`` leaves it alone - though an explicit
-    ``TClass::Destructor`` still runs the destructor, as cppyy's proxy allows."""
-    if HEURISTIC and hasattr(obj, "__dict__"):
-        obj.__dict__["_cxx_released"] = True
-
-
-#: The namespaces a program's globals live in: the objects C++ destroys when a program exits.
-STATIC: list[dict[str, Any]] = []
-
-
-def static_storage(namespace: dict[str, Any]) -> None:
-    """Say that ``namespace`` holds a program's globals, whose objects - and no others - have
-    their destructors run as the program exits."""
-    if not any(held is namespace for held in STATIC):
-        STATIC.append(namespace)
-
-
-def exiting() -> None:
-    """At exit C++ destroys the objects of static storage and nothing else: an object made with
-    ``new`` and never deleted - one a ROOT tree still points at - never has its destructor run.
-
-    Python collects every object still alive as it shuts down, and a translated class runs its
-    destructor when one of its objects is collected; so each class a program declared is told
-    its objects are released now, all but a global's, which keeps its own and is destroyed as
-    its namespace is cleared, as before.
-    """
-    from .namespace import DECLARED
-
-    kept = [value for namespace in STATIC for value in list(namespace.values())]
-    for declared in list(DECLARED.values()):
-        if isinstance(declared, type) and "_cxx_released" in declared.__dict__:
-            type.__setattr__(declared, "_cxx_released", True)
-    for value in kept:
-        held = getattr(value, "__dict__", None)
-        if isinstance(held, dict) and hasattr(type(value), "_cxx_released"):
-            held.setdefault("_cxx_released", False)
-
-
-atexit.register(exiting)
-
-
-def delete(obj: Any) -> bool:
-    """``delete p``: a class's destructor runs, if it has one - and whether it had."""
-    destructor = getattr(obj, "_destruct", None)
-    if callable(destructor):
-        destructor()
-        return True
-    return False
-
-
-def construct_at(container: Any, index: Any, obj: Any) -> Any:
-    """``new (&a[i]) T(args)``: ``obj`` put in slot ``index`` of ``container``.
-
-    Placement new is handed the memory of slot ``i``; here the object is built
-    first and the container given it, which is the same container of the
-    same objects afterwards.
-    """
-    container[index] = obj
-    return obj
-
-
-def deref(pointer: Any) -> Any:
-    """``*p`` when the type of ``p`` was not known: a cell's value, an array's first element.
-
-    A library object that holds a value as a cell does says so with a true
-    ``_cint_cell``.
-    """
-    if isinstance(pointer, (np.ndarray, list)):
-        return pointer[0]  # a C array
-    return held(pointer)
-
-
-def held(pointer: Any) -> Any:
-    """What a cell, a reference, an iterator or a library's value holder holds - or
-    ``pointer`` itself.
-
-    A container's iterator is a container and a position, and reading through one -
-    ``*it`` in a compare loop over ``it->first``-style pairs - is the element at that
-    position, which is what its own read-through answers; without this, a call handed
-    ``*it`` would see the iterator and rank no overload for it, and a ``a == b`` over
-    two iterators compares the iterators.
-    """
-    named = type(pointer).__name__ in ("Cell", "ItemRef", "AttrRef")
-    if hasattr(pointer, "value") and (named or getattr(pointer, "_cint_cell", False)):
-        return pointer.value
-    if hasattr(pointer, "_position") and hasattr(pointer, "__deref__"):
-        return pointer.__deref__()
-    return pointer
-
-
-def sizeof_value(value: Any) -> int:
-    """``sizeof(x)`` where the type of ``x`` was not one the translation could name - the
-    parameter of a generic lambda, whose size C++ works out per call, and this answers
-    at run, where the value is the call's own.
-
-    That answer is the width of the value as it is: a NumPy scalar's own width, a real the
-    eight bytes of the double the runtime holds every real as.  A Python integer serves
-    the ints of every width C++ has and is the size of none of them, so it is refused.
-    """
-    if isinstance(value, np.floating | np.integer):
-        return int(value.dtype.itemsize)
-    if isinstance(value, float):
-        return 8
-    raise TypeError(
-        "sizeof of a value the translation could not type, which at run is neither a real "
-        "nor a NumPy scalar; write the type out or pass a typed value instead"
-    )
-
-
-def uninstantiated(template: str, why: str) -> None:
-    """A template used where its arguments were not worked out, whose body needs them.
-
-    Each instance of a template is translated with its arguments in; the
-    template itself, for a use whose arguments the translator could not
-    tell, only where its body does not depend on them. Where it does, using
-    it is refused here, when it is used, with the reason the body could not
-    be written.
-    """
-    raise Refusal(f"{template}, used where its template arguments are not known: {why}")
+_sys.modules[__name__] = _engine

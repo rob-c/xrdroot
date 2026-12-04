@@ -599,12 +599,11 @@ def _named(found: Any, model: str) -> tuple[Parameter, ...]:
 
 def _doubted(shape: functions.Function | None, found: Any, span: tuple[float, float],
              limits: Sequence[tuple[float, float] | None] | None) -> str:  # fmt: skip
-    """Why the fit found nothing that may be shown, or nothing at all when it may be.
-
-    Minuit's code 1 is not a failure: it says the covariance had to be made positive
-    definite - ``HasMadePosDefCovar()`` in :mod:`xrdroot.pyminuit2`, ROOT's own name for it -
-    and ROOT draws that fit. Codes 2 and up are a fit that did not settle on an answer.
-    """
+    """Why the fit found nothing that may be shown, or nothing at all when it may be."""
+    # Status 1 is Minuit2's "covariance made positive definite": a minimum found and
+    # believed - valid - with an error matrix it had to repair, which ROOT shows with
+    # its errors rather than refusing. What did not settle is status 2, Hesse failed,
+    # or 3, the distance kept, or 4, the call limit reached.
     if not found.valid or int(found.status) not in (0, 1):
         return NO_SETTLE
     return _pinned(shape, found, span, limits) or _spread(shape, found, span)

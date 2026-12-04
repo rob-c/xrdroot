@@ -1,95 +1,93 @@
 """``TSpectrum2Transform::General2``: a mixed transform of every column, then every row.
 
-The steps are the 1-D mixed transform's, but in ``General2``'s order, which
-is not ``TSpectrumTransform``'s: a Fourier-, Walsh-Haar line runs its
-butterflies before bit-reversing its blocks, and undoes them after; and a
-cosine or sine line keeps its imaginary part at ``4 n``, where the
-butterflies of its doubled length look for it.
+The implementation is the pyspectrum project - Morhac's algorithms over NumPy arrays, which knows
+nothing of ROOT; this module re-exports it name by name and then aliases itself to it, so a caller
+here and a caller there share one module object and one set of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from typing import Any
-
-from .transformfold import (
-    correct_cos,
-    correct_sin,
-    deal,
-    gather,
-    load_mirrored,
-    undeal,
-    unfold_cos,
-    unfold_sin,
+from pyspectrum import transform2general as _engine
+from pyspectrum.transform2general import (
+    COS_MIXED as COS_MIXED,
 )
-from .transformmixed import bit_reverse_haar, general_exe, general_inv
-from .transformtypes import COS_MIXED, FORWARD, PLAIN_MIXED, power2
+from pyspectrum.transform2general import (
+    FORWARD as FORWARD,
+)
+from pyspectrum.transform2general import (
+    PLAIN_MIXED as PLAIN_MIXED,
+)
+from pyspectrum.transform2general import (
+    _forward_line as _forward_line,
+)
+from pyspectrum.transform2general import (
+    _imag as _imag,
+)
+from pyspectrum.transform2general import (
+    _inverse_line as _inverse_line,
+)
+from pyspectrum.transform2general import (
+    bit_reverse_haar as bit_reverse_haar,
+)
+from pyspectrum.transform2general import (
+    correct_cos as correct_cos,
+)
+from pyspectrum.transform2general import (
+    correct_sin as correct_sin,
+)
+from pyspectrum.transform2general import (
+    deal as deal,
+)
+from pyspectrum.transform2general import (
+    gather as gather,
+)
+from pyspectrum.transform2general import (
+    general2 as general2,
+)
+from pyspectrum.transform2general import (
+    general_exe as general_exe,
+)
+from pyspectrum.transform2general import (
+    general_inv as general_inv,
+)
+from pyspectrum.transform2general import (
+    load_mirrored as load_mirrored,
+)
+from pyspectrum.transform2general import (
+    power2 as power2,
+)
+from pyspectrum.transform2general import (
+    undeal as undeal,
+)
+from pyspectrum.transform2general import (
+    unfold_cos as unfold_cos,
+)
+from pyspectrum.transform2general import (
+    unfold_sin as unfold_sin,
+)
 
-__all__ = ["general2"]
+__all__ = [
+    "COS_MIXED",
+    "FORWARD",
+    "PLAIN_MIXED",
+    "bit_reverse_haar",
+    "correct_cos",
+    "correct_sin",
+    "deal",
+    "gather",
+    "general2",
+    "general_exe",
+    "general_inv",
+    "load_mirrored",
+    "power2",
+    "undeal",
+    "unfold_cos",
+    "unfold_sin",
+]
 
+import sys as _sys
 
-def _imag(kind: int, n: int) -> int:
-    """Where a mixed line's imaginary part is: ``2 n``, or ``4 n`` for a cosine's or sine's."""
-    return 2 * n if kind in PLAIN_MIXED else 4 * n
-
-
-def _forward_line(wv: Any, real: Any, imag: Any, n: int, kind: int, degree: int) -> None:
-    """One line's forward mixed transform; ``imag`` is ``None`` along x, where there is none."""
-    zt_clear = int(imag is not None)
-    if kind in PLAIN_MIXED:
-        wv[:n] = real
-        if imag is not None:
-            wv[2 * n : 3 * n] = imag
-        general_exe(wv, zt_clear, n, degree, kind)
-        k = power2(degree)
-        for i in range(n // k):
-            bit_reverse_haar(wv, n, k, i * k)
-    else:
-        sign = 1.0 if kind in COS_MIXED else -1.0
-        load_mirrored(wv, real, degree, sign)
-        if imag is not None:
-            load_mirrored(wv[4 * n :], imag, degree, sign)
-        m = power2(degree)
-        for i in range(2 * n // m):
-            bit_reverse_haar(wv, 2 * n, m, i * m)
-        general_exe(wv, zt_clear, 2 * n, degree, kind)
-        (correct_cos if kind in COS_MIXED else correct_sin)(wv, n, degree, 4 * n)
-    deal(wv, n, degree, kind, _imag(kind, n))
-
-
-def _inverse_line(wv: Any, real: Any, imag: Any, n: int, kind: int, degree: int) -> Any:
-    """One line's inverse mixed transform: its real part, and its imaginary part."""
-    at = _imag(kind, n)
-    wv[:n], wv[at : at + n] = real, imag
-    k = undeal(wv, n, degree, kind, at)
-    if kind in PLAIN_MIXED:
-        for i in range(n // k):
-            bit_reverse_haar(wv, n, k, i * k)
-        general_inv(wv, n, degree, kind)
-        return wv[:n].copy(), wv[2 * n : 3 * n].copy()
-    (unfold_cos if kind in COS_MIXED else unfold_sin)(wv, n, degree)
-    general_inv(wv, 2 * n, degree, kind)
-    m = power2(degree)
-    for i in range(2 * n // m):
-        bit_reverse_haar(wv, 2 * n, m, i * m)
-    return gather(wv, n, degree), gather(wv, n, degree, 4 * n)
-
-
-def general2(matrix: Any, wv: Any, direction: int, kind: int, degree: int) -> None:
-    """``General2``: the mixed transform of every column and every row, or its inverse."""
-    nx, ny = matrix.shape[0], matrix.shape[1] // 2
-    if direction == FORWARD:
-        for j in range(ny):
-            _forward_line(wv, matrix[:, j], None, nx, kind, degree)
-            at = _imag(kind, nx)
-            matrix[:, j], matrix[:, j + ny] = wv[:nx], wv[at : at + nx]
-        for i in range(nx):
-            _forward_line(wv, matrix[i, :ny], matrix[i, ny:], ny, kind, degree)
-            at = _imag(kind, ny)
-            matrix[i, :ny], matrix[i, ny:] = wv[:ny], wv[at : at + ny]
-        return
-    for i in range(nx):
-        matrix[i, :ny], matrix[i, ny:] = _inverse_line(
-            wv, matrix[i, :ny], matrix[i, ny:], ny, kind, degree
-        )
-    for j in range(ny):
-        matrix[:, j] = _inverse_line(wv, matrix[:, j], matrix[:, j + ny], nx, kind, degree)[0]
+_sys.modules[__name__] = _engine

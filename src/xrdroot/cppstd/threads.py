@@ -1,281 +1,74 @@
 """``<thread>``, ``<mutex>``, ``<atomic>`` and ``<condition_variable>`` over Python's threading.
 
-``std::thread t(f, a)`` starts ``f(a)`` at once, as C++'s does, and
-``t.join()`` waits for it. A ``std::mutex`` is a lock; ``std::lock_guard``
-and ``std::unique_lock`` take it as they are made and give it back in
-``_destruct``, which the translation calls as the guard's scope ends - the
-same as the destructor of one of the macro's own classes. ``std::atomic``
-holds a value that ``++``, ``+=`` and ``fetch_add`` change under a lock.
+The implementation is the pycppstd project, which knows nothing of ROOT.
+
+Each name is read off the engine's module of the same name and assigned here, so a
+re-export is exact - the object a caller here had is the object the engine has, private
+helpers included - and a type checker sees a definition rather than an unchecked import.
 """
 
 from __future__ import annotations
 
-import functools
-import os
-import threading
-import time
-from typing import Any
+from pycppstd import threads as _engine
+from pycppstd.threads import (
+    _processors as _processors,
+)
+from pycppstd.threads import (
+    _ThisThread as _ThisThread,
+)
+from pycppstd.threads import (
+    atomic as atomic,
+)
+from pycppstd.threads import (
+    condition_variable as condition_variable,
+)
+from pycppstd.threads import (
+    cref as cref,
+)
+from pycppstd.threads import (
+    lock_guard as lock_guard,
+)
+from pycppstd.threads import (
+    mutex as mutex,
+)
+from pycppstd.threads import (
+    recursive_mutex as recursive_mutex,
+)
+from pycppstd.threads import (
+    ref as ref,
+)
+from pycppstd.threads import (
+    scoped_lock as scoped_lock,
+)
+from pycppstd.threads import (
+    this_thread as this_thread,
+)
+from pycppstd.threads import (
+    thread as thread,
+)
+from pycppstd.threads import (
+    unique_lock as unique_lock,
+)
 
 __all__ = [
-    "thread",
-    "mutex",
-    "recursive_mutex",
-    "lock_guard",
-    "unique_lock",
-    "scoped_lock",
     "atomic",
     "condition_variable",
-    "this_thread",
-    "ref",
     "cref",
+    "lock_guard",
+    "mutex",
+    "recursive_mutex",
+    "ref",
+    "scoped_lock",
+    "this_thread",
+    "thread",
+    "unique_lock",
 ]
 
 
-def ref(value: Any) -> Any:
-    """``std::ref(x)``: ``x`` itself, which a Python call shares anyway."""
-    return value
-
-
-cref = ref
-
-
-def _processors() -> int:
-    """How many threads the machine can run at once, or 0 where Python cannot say.
-
-    C++ answers 0 for a machine whose count it cannot work out, and so does this.
-    """
-    return os.cpu_count() or 0
-
-
-class thread:
-    """``std::thread(f, args...)``: ``f(args...)`` running, from the moment it is made.
-
-    ``f`` is anything C++ accepts as a thread's callable - a free function, a lambda, the
-    ``operator()`` of a function object - which Python calls the same way. C++'s destructor of
-    a thread that is still joinable calls ``std::terminate``, so a forgotten ``join()`` is not
-    a silent detach here either: :meth:`_destruct` refuses, which is what a caller that ends
-    one gets, and :meth:`detach` is how a program says the thread's end is nobody's to wait
-    for. The translator does not yet list ``std::thread`` among the classes whose destructor
-    it runs as a local's scope ends, so a local thread is left to run to its end.
-    """
-
-    def __init__(self, function: Any = None, *args: Any) -> None:
-        self._thread: threading.Thread | None = None
-        if isinstance(function, thread):
-            # C++ has only the move: the work becomes this thread's, and the one moved from no
-            # longer joins it. roottest's ttree_write builds one inside make_shared<std::thread>.
-            self._thread, function._thread = function._thread, None
-        elif function is not None:
-            self._thread = threading.Thread(target=function, args=args, daemon=True)
-            self._thread.start()
-
-    @staticmethod
-    def hardware_concurrency() -> int:
-        """``std::thread::hardware_concurrency()``: the threads this machine can run at once.
-
-        It describes the hardware, not the pool ``ROOT::EnableImplicitMT`` would make: C++
-        offers no way to ask for anything else, and programs use it to bound a request.
-        """
-        return _processors()
-
-    def join(self) -> None:
-        if self._thread is not None:
-            self._thread.join()
-            self._thread = None
-
-    def joinable(self) -> bool:
-        return self._thread is not None
-
-    def detach(self) -> None:
-        self._thread = None
-
-    def get_id(self) -> int:
-        return (self._thread.ident or 0) if self._thread is not None else 0
-
-    def _destruct(self) -> None:
-        """The destructor: C++ runs ``std::terminate`` on a thread still joinable here.
-
-        Refusing is the honest reading of that: the program asked for a thread it never
-        accounted for, and carrying on would detach it behind the author's back.
-        """
-        if self._thread is not None:
-            raise RuntimeError(
-                "a std::thread that is still joinable as its scope ends calls std::terminate in "
-                "C++; call join() to wait for the thread or detach() to let it run on"
-            )
-
-
-class mutex:
-    """``std::mutex``: ``lock()``, ``unlock()``, ``try_lock()``."""
-
-    def __init__(self) -> None:
-        self._lock: Any = threading.Lock()
-
-    def lock(self) -> None:
-        self._lock.acquire()
-
-    def unlock(self) -> None:
-        self._lock.release()
-
-    def try_lock(self) -> bool:
-        return bool(self._lock.acquire(blocking=False))
-
-
-class recursive_mutex(mutex):
-    """``std::recursive_mutex``: a lock the thread holding it may take again."""
-
-    def __init__(self) -> None:
-        self._lock = threading.RLock()
-
-
-class unique_lock:
-    """``std::unique_lock(m)`` and ``std::lock_guard(m)``: ``m`` held until ``_destruct``."""
-
-    def __init__(self, *mutexes: Any) -> None:
-        self.mutexes = mutexes
-        self.owns = False
-        self.lock()
-
-    def lock(self) -> None:
-        for held in self.mutexes:
-            held.lock()
-        self.owns = True
-
-    def unlock(self) -> None:
-        for held in reversed(self.mutexes):
-            held.unlock()
-        self.owns = False
-
-    def owns_lock(self) -> bool:
-        return self.owns
-
-    def _destruct(self) -> None:
-        if self.owns:
-            self.unlock()
-
-
-lock_guard = unique_lock
-scoped_lock = unique_lock
-
-
-class atomic:
-    """``std::atomic<T>``: a value read, written and changed each time whole."""
-
-    def __init__(self, value: Any = 0) -> None:
-        self._value = value
-        self._lock = threading.Lock()
-
-    def load(self) -> Any:
-        return self._value
-
-    def store(self, value: Any) -> None:
-        with self._lock:
-            self._value = value
-
-    def fetch_add(self, delta: Any) -> Any:
-        with self._lock:
-            old = self._value
-            self._value = old + delta
-        return old
-
-    def fetch_sub(self, delta: Any) -> Any:
-        return self.fetch_add(-delta)
-
-    def exchange(self, value: Any) -> Any:
-        """``std::atomic::exchange``: the old value, with ``value`` stored in its place."""
-        with self._lock:
-            old = self._value
-            self._value = value
-        return old
-
-    def compare_exchange_strong(self, expected: Any, desired: Any) -> bool:
-        """``std::atomic::compare_exchange_strong``: store ``desired`` if still ``expected``."""
-        with self._lock:
-            if self._value != expected:
-                return False
-            self._value = desired
-            return True
-
-    def __iadd__(self, delta: Any) -> atomic:
-        self.fetch_add(delta)
-        return self
-
-    def __isub__(self, delta: Any) -> atomic:
-        self.fetch_add(-delta)
-        return self
-
-    def __int__(self) -> int:
-        return int(self._value)
-
-    __index__ = __int__
-
-    def __float__(self) -> float:
-        return float(self._value)
-
-    def __add__(self, other: Any) -> Any:
-        return self._value + other
-
-    def __eq__(self, other: object) -> bool:
-        return bool(self._value == other)
-
-    def __lt__(self, other: Any) -> bool:
-        return bool(self._value < other)
-
-    __hash__ = None  # type: ignore[assignment]
-
-    def __repr__(self) -> str:
-        return f"atomic({self._value!r})"
-
-
-class condition_variable:
-    """``std::condition_variable``: ``wait(lock[, predicate])`` until notified."""
-
-    def __init__(self) -> None:
-        self._condition = threading.Condition()
-        self._generation = 0
-
-    def wait(self, lock: unique_lock, predicate: Any = None) -> None:
-        while True:
-            # The generation is read before the predicate, so a notify between them counts.
-            with self._condition:
-                seen = self._generation
-            if predicate is not None and predicate():
-                return
-            lock.unlock()
-            with self._condition:
-                self._condition.wait_for(functools.partial(self._moved_on, seen))
-            lock.lock()
-            if predicate is None:
-                return
-
-    def _moved_on(self, seen: int) -> bool:
-        return self._generation != seen
-
-    def notify_all(self) -> None:
-        with self._condition:
-            self._generation += 1
-            self._condition.notify_all()
-
-    notify_one = notify_all
-
-
-class _ThisThread:
-    """``std::this_thread``: ``sleep_for(duration)``, ``get_id()``, ``yield``."""
-
-    @staticmethod
-    def sleep_for(duration: Any) -> None:
-        seconds = duration.total_seconds() if hasattr(duration, "total_seconds") else duration
-        time.sleep(max(float(seconds), 0.0))
-
-    @staticmethod
-    def get_id() -> int:
-        return threading.get_ident()
-
-    @staticmethod
-    def _yield() -> None:
-        time.sleep(0)
-
-
-# ``std::this_thread::yield()`` is written ``getattr(this_thread, 'yield')()``: a keyword.
-setattr(_ThisThread, "yield", staticmethod(_ThisThread._yield))
-this_thread = _ThisThread()
+# This module *is* the engine's, from the first import onwards: the host's callers reach the
+# same module object, so a table monkeypatched through either name is seen by both, and a
+# function's ``__globals__`` are one dict. The names above are the surface a type checker
+# reads; the alias is what a caller gets.
+import sys as _sys
+
+_sys.modules[__name__] = _engine

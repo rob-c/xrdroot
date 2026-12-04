@@ -83,6 +83,33 @@ def _concrete(target: str, known: dict[str, Module]) -> str:
     return module
 
 
+def _defined_through(target: str, known: dict[str, Module]) -> str | None:
+    """Where a wrapper's re-exported registration function is really defined.
+
+    The generic registration functions moved out with the standard library they
+    seam for: ``pycppstd`` owns them now, and ``xrdroot.cppstd.containers`` is a
+    wrapper that assigns them from the engine. The loaded attribute's own
+    ``__module__`` says which module defined it - the same identity the alias
+    wrappers exist to keep - and that module's source is parsed for the
+    signature, exactly as an in-tree function's is.
+    """
+    from importlib import import_module
+
+    module, separator, attribute = target.partition(":")
+    if not separator or module not in known:
+        return None
+    source = known[module].source
+    re_exported = f"{attribute} = _engine.{attribute}" in source or (
+        f"{attribute} as {attribute}," in source)
+    if not re_exported:
+        return None
+    function = getattr(import_module(module), attribute, None)
+    engine = getattr(function, "__module__", "")
+    if not isinstance(engine, str) or "." not in engine:
+        return None
+    return engine + separator + attribute
+
+
 def validate(policy: Policy, known: dict[str, Module], refs: list[Import]) -> None:
     for callee, point in policy.registration_functions.items():
         _validate_function(policy, known, callee, point)
@@ -96,15 +123,45 @@ def _validate_function(
     from .model import ContractError
 
     target = callable_target(callee, known)
-    module = _concrete(target, known)
-    if policy.owner(module) != "cppstd":
-        raise ContractError("Generic registration functions must belong to cppstd.")
-    node = _definitions(ast.parse(known[module].source).body)[target.partition(":")[2]]
+    through = _defined_through(target, known)
+    if through is not None and through.partition(".")[0] not in policy.components["cppstd"].hard:
+        raise ContractError(
+            "A registration function re-exported from an engine needs cppstd to declare "
+            "that engine as a hard dependency, vouching for it."
+        )
+    node = (_in_tree_signature(policy, target, known) if through is None
+            else _engine_signature(through))
     if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         raise ContractError("A registration function must have an explicit source signature.")
     parameters = [*node.args.posonlyargs, *node.args.args]
     if point.position >= len(parameters) or parameters[point.position].arg != point.keyword:
         raise ContractError(f"Registration function {callee} has a different callback signature.")
+
+
+def _in_tree_signature(policy: Policy, target: str, known: dict[str, Module]) -> ast.AST:
+    """The definition of a registration function this library's own tree still holds."""
+    from .model import ContractError
+
+    module = _concrete(target, known)
+    if policy.owner(module) != "cppstd":
+        raise ContractError("Generic registration functions must belong to cppstd.")
+    return _definitions(ast.parse(known[module].source).body)[target.partition(":")[2]]
+
+
+def _engine_signature(through: str) -> ast.AST:
+    """The definition a wrapper re-exports from an engine, found through the loaded function."""
+    engine, _, attribute = through.partition(":")
+    return _definitions(ast.parse(_source_of(engine)).body)[attribute]
+
+
+def _source_of(module: str) -> str:
+    from importlib import import_module
+    from pathlib import Path
+
+    origin = getattr(import_module(module), "__file__", None)
+    if not isinstance(origin, str):
+        raise TypeError(f"{module} has no source file")
+    return Path(origin).read_text()
 
 
 def _validate_entry(

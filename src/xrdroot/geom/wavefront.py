@@ -1,58 +1,43 @@
 """A Wavefront ``.obj`` file's vertices and faces, read as ``TGeoTessellated`` reads one.
 
-``TGeoTessellated::ImportFromObjFormat`` takes the vertex lines (``v x y z
-[w]``, each coordinate times ``w``) and the face lines (``f a b c [d]``,
-of the ``a/t/n`` words only the vertex index, counting from 1) and leaves
-everything else - normals, textures, groups - alone. A face of other than
-three or four corners, or one counting from the end, it refuses, and so
-does this, in ROOT's words.
+The implementation is the pygeom project - the geometry arithmetic of solids, placements, meshes,
+scenes and views over NumPy, which knows nothing of ROOT; this module re-exports it name by name
+and then aliases itself to it, so a caller here and a caller there share one module object and one
+set of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from pygeom import wavefront as _engine
+from pygeom.wavefront import (
+    FEWEST_FACES as FEWEST_FACES,
+)
+from pygeom.wavefront import (
+    ObjError as ObjError,
+)
+from pygeom.wavefront import (
+    Path as Path,
+)
+from pygeom.wavefront import (
+    _face as _face,
+)
+from pygeom.wavefront import (
+    _vertex as _vertex,
+)
+from pygeom.wavefront import (
+    read_obj as read_obj,
+)
 
-__all__ = ["read_obj", "ObjError"]
+__all__ = [
+    "FEWEST_FACES",
+    "ObjError",
+    "Path",
+    "read_obj",
+]
 
-#: The fewest faces ROOT takes as a shape.
-FEWEST_FACES = 3
+import sys as _sys
 
-
-class ObjError(ValueError):
-    """The file is not one ROOT would import: ROOT's own message says why."""
-
-
-def _vertex(words: list[str]) -> tuple[float, float, float]:
-    x, y, z = (float(word) for word in words[1:4])
-    w = float(words[4]) if len(words) > 4 else 1.0
-    return x * w, y * w, z * w
-
-
-def _face(words: list[str], path: Any) -> tuple[int, ...]:
-    corners = words[1:]
-    if not 3 <= len(corners) <= 4:
-        raise ObjError(f"Detected face having unsupported {len(corners)} vertices")
-    found = tuple(int(corner.split("/")[0]) - 1 for corner in corners)
-    if min(found) < 0:
-        raise ObjError(f"Unsupported relative vertex index definition in {path}")
-    return found
-
-
-def read_obj(path: Any) -> tuple[list[tuple[float, float, float]], list[tuple[int, ...]]]:
-    """The vertices and the faces - each three or four vertex indices from 0 - of ``path``."""
-    vertices: list[tuple[float, float, float]] = []
-    faces: list[tuple[int, ...]] = []
-    try:
-        text = Path(path).read_text()
-    except OSError:
-        raise ObjError(f"Unable to open {path}") from None
-    for line in text.splitlines():
-        words = line.split()
-        if line.startswith("v") and not line.startswith(("vt", "vn", "vp")):
-            vertices.append(_vertex(words))
-        elif line.startswith("f"):
-            faces.append(_face(words, path))
-    if len(faces) < FEWEST_FACES:
-        raise ObjError(f"Not enough faces detected in {path}")
-    return vertices, faces
+_sys.modules[__name__] = _engine

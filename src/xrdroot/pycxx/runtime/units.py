@@ -1,26 +1,36 @@
 """User-defined literals the standard library defines: ``std::chrono``'s.
 
-``100us`` is ``std::chrono``'s: a duration, which is a
-:class:`datetime.timedelta` here - what ``std::this_thread::sleep_for`` and
-the clocks of :mod:`.threads` take. A dialect whose library defines literals
-of its own exports its own ``user_literal``, which a translation in that
-dialect calls instead.
+The implementation is the pycxx project, which knows nothing of ROOT; this module re-exports it
+and aliases itself to it, so a caller here and a caller there share one module object and one set
+of globals.
+
+Each name is read off the engine's module and assigned here, so the re-export is exact
+and a type checker sees a definition; the alias at the end is what a caller gets.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from pycxx.runtime import units as _engine
+from pycxx.runtime.units import (
+    DURATIONS as DURATIONS,
+)
+from pycxx.runtime.units import (
+    Unsupported as Unsupported,
+)
+from pycxx.runtime.units import (
+    duration_literal as duration_literal,
+)
+from pycxx.runtime.units import (
+    user_literal as user_literal,
+)
 
-from ...cppstd.units import DURATIONS as DURATIONS
-from ...cppstd.units import duration_literal
-from ..errors import Unsupported
+__all__ = [
+    "DURATIONS",
+    "Unsupported",
+    "duration_literal",
+    "user_literal",
+]
 
-__all__ = ["user_literal", "DURATIONS"]
+import sys as _sys
 
-
-def user_literal(suffix: str, value: Any) -> Any:
-    """What the standard library's ``operator""`` for ``suffix`` makes of the number ``value``."""
-    duration = duration_literal(suffix, value)
-    if duration is None:
-        raise Unsupported(f'operator""{suffix} is a literal the standard library does not define')
-    return duration
+_sys.modules[__name__] = _engine

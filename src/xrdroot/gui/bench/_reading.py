@@ -29,6 +29,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from ...errors import UnsupportedFeatureError
+from ._format import count
 from ._kept import SLICE, Held
 
 __all__ = ["Reading"]
@@ -72,6 +74,32 @@ class Reading:
     def total(self) -> int:
         """How many entries the tree holds: the whole of what this reading is a part of."""
         return self._total
+
+    @property
+    def label(self) -> str:
+        """What the reader is told is happening: ``Reading lep_pt``.
+
+        A reading is a job like any other - it is the one every other job's first steps are made
+        of - so it answers the three things a face shows while it waits: this, the count of
+        entries in :attr:`detail`, and the share of the tree in :attr:`fraction`.
+        """
+        return f"Reading {', '.join(self.expressions) or 'nothing'}"
+
+    @property
+    def detail(self) -> str:
+        """How far the read has reached: ``12.4 of 72.8 million entries``, as the box says it."""
+        return f"{count(self.entries_read)} of {count(self._total)} entries"
+
+    @property
+    def result(self) -> int:
+        """The entries read, which is what ``run`` answers with; refused before the end."""
+        if not self._done:
+            raise UnsupportedFeatureError(
+                f"the reading of {', '.join(self.expressions) or 'nothing'} has not finished, so "
+                "it has no answer yet · step it until step() answers False, and its result is the "
+                "entries it read"
+            )
+        return self.entries_read
 
     @property
     def entries_read(self) -> int:
