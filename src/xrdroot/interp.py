@@ -1358,11 +1358,17 @@ def _class_held(typename: str) -> tuple[str, bool] | None:
     return inside.rstrip("*").strip(), inside.endswith("*")
 
 
-def _versioned(buf: Buffer) -> None:
+def _versioned(buf: Buffer) -> tuple[int, int | None]:
     """The version of the class a member-wise container holds, written once for the lot of
-    them - or a checksum of it, for a class that carries no version."""
-    if buf.i16() <= 0:
-        buf.u32()
+    them - or a checksum of it, for a class that carries no version.
+
+    Which of the two a record's head carries is what picks the layout its items are read
+    by: a checksum names the very layout the file recorded, where a plain version names
+    the class and leaves the layout to the class in memory
+    (:func:`_member_wise_choice`).
+    """
+    version = buf.i16()
+    return (version, buf.u32()) if version <= 0 else (version, None)
 
 
 def _group(buf: Buffer, columns: list[tuple[str, Fill]]) -> list[dict[str, Any]]:
@@ -1410,6 +1416,8 @@ def _field_by_field(
     end: int | None,
     columns: list[tuple[str, Fill]],
     counted: Callable[[Buffer, int, int | None], None] | None = None,
+    choose: Callable[[tuple[int, int | None]], tuple[list[tuple[str, Fill]], bool]] | None = None,
+    warning: Callable[[], None] | None = None,
 ) -> list[dict[str, Any]]:
     """A container written a member at a time rather than an object at a time.
 
@@ -1421,8 +1429,17 @@ def _field_by_field(
     The record says how long it is, so a shape read wrongly lands somewhere
     other than the end of it; that is checked here rather than trusted, since
     a plausible misreading of somebody's data is worse than a refusal.
+
+    ``choose``, where a record's own head picks the columns, says with its
+    second answer whether the choice fell back to the class in memory - the
+    one layout whose reading can leave the record out of step, which is what
+    the warning says as ROOT says it.
     """
-    _versioned(buf)
+    head = _versioned(buf)
+    if choose is not None:
+        columns, by_memory = choose(head)
+        if by_memory and warning is not None:
+            warning()
     rows = _group(buf, columns)
     if counted is None:
         _ended(buf, end, f"a container of {len(rows)}")
@@ -1445,12 +1462,15 @@ def _objects(
     one: Callable[[Buffer], Any],
     columns: list[tuple[str, Fill]] | None = None,
     member_wise: tuple[Callable[[], None], Callable[[Buffer, int, int | None], None]] | None = None,
+    choose: Callable[[tuple[int, int | None]], tuple[list[tuple[str, Fill]], bool]] | None = None,
 ) -> Callable[[Buffer], list[Any]]:
     """A container of whole objects, each written the way its own class is.
 
     ``member_wise`` is what ROOT says while reading a collection written a member at a time:
     the warning that the class in memory differs from the file's, said once before the items
-    are read, and the byte count it checks afterwards.
+    are read, and the byte count it checks afterwards. ``choose``, where the record's own
+    head carries the checksum of the layout that wrote it, is what picks the columns - the
+    choice falls back to the class in memory, and the warning goes with that fallback alone.
     """
 
     def read(buf: Buffer) -> list[Any]:
@@ -1466,8 +1486,7 @@ def _objects(
         if member_wise is None:
             return list(_field_by_field(buf, start, end, columns))
         warning, counted = member_wise
-        warning()
-        return list(_field_by_field(buf, start, end, columns, counted))
+        return list(_field_by_field(buf, start, end, columns, counted, choose, warning))
 
     return read
 
@@ -1885,13 +1904,72 @@ def _container_step(member: Member, source: Source, seen: tuple[str, ...]) -> St
     # items and how a branch of them is written here. Its columns answer ``None``, which
     # is what refuses a member-wise one at read time; each item whole comes back dressed
     # as the object its class is in this kit.
+    reconciled = _columns(name, _read_by_memory(source, name), seen)
     return _plainly(
         _objects(
             _dressed_object(name, source, seen),
-            _columns(name, _read_by_memory(source, name), seen),
+            reconciled,
             (_divergence(source, name), _byte_count(member.typename, source)),
+            _member_wise_choice(name, source, seen, reconciled),
         )
     )
+
+
+def _member_wise_choice(
+    name: str, source: Source, seen: tuple[str, ...], reconciled: list[tuple[str, Fill]] | None
+) -> Callable[[tuple[int, int | None]], tuple[list[tuple[str, Fill]] | None, bool]]:
+    """The columns a member-wise record's own head picks for its items.
+
+    A record written by a class that carries no version of its own - no ``ClassDef`` -
+    holds a checksum where a version would be, and the checksum names the very layout
+    the file recorded: ROOT looks the streamer info up by it and reads the items by that
+    layout, whatever the class has become in memory by then, converting each row into
+    the class it has now once the row is read. A record that carries a plain version -
+    the shape a ``ClassDef``'d class writes - leaves the layout to the class in memory,
+    which is :func:`_read_by_memory`'s answer and the warning that goes with it.
+
+    ``reconciled`` is that answer, so a head that names no layout the file has falls
+    back to it and says so with the second answer.
+    """
+    on_file: dict[str, list[Described]] | None = None
+    made: dict[int, list[tuple[str, Fill]] | None] = {}
+
+    def choose(head: tuple[int, int | None]) -> tuple[list[tuple[str, Fill]] | None, bool]:
+        nonlocal on_file
+        _version, checksum = head
+        if checksum is None:
+            return reconciled, True
+        if checksum not in made:
+            if on_file is None:
+                on_file = _on_file(source) or {}
+            layout = next(
+                (one for one in on_file.get(name, ()) if one[0] == checksum), None
+            )
+            made[checksum] = (
+                None
+                if layout is None
+                else _columns(name, _Recorded(source, name, layout), seen)
+            )
+        found = made[checksum]
+        return (reconciled, True) if found is None else (found, False)
+
+    return choose
+
+
+class _Recorded:
+    """A source that lays one class out as a checksum on file records it, and every other
+    class as the file does - so the columns a member-wise record's checksum picks read the
+    members of the very layout that wrote them."""
+
+    def __init__(self, source: Source, name: str, layout: Described) -> None:
+        self._source = source
+        self.name = getattr(source, "name", "")
+        self._name, self._layout = name, layout
+
+    def streamers(self) -> dict[str, dict[str, Member]]:
+        found = dict(self._source.streamers())
+        found[self._name] = _members_of(self._layout)
+        return found
 
 
 def _dressed_object(name: str, source: Source, seen: tuple[str, ...]) -> Callable[[Buffer], Any]:
