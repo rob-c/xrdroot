@@ -9297,3 +9297,10 @@ Artifacts: `fam208/`, `cpp208/`, `io208/`, `tree208/` + logs, `gate-final/`, `ga
 `probe/` (contnames.C, contnames2.C, tnorm.C, dumpbits.C, readours.C, readours2.C,
 dumpours.C, readtheirs.C, contnames.root), `gate.sh` (rerunnable, full engine PYTHONPATH),
 `insert208.py`, `row208-draft.md`.
+
+**Round 208's CI** (run `47370816599` at `1056879c`): lint, distribution and docs green; the
+four ubuntu jobs red only on the other session's two `test_gui_qtbench_plot.py` QImage tests,
+identically red at the trunk's own tip `015f3a14`; macOS 3.12 red on the one glviewer
+`test_a_picture_shows_what_the_pad_drew_at_the_viewers_size` render flake — **disproven by an
+alone-run at this tip** (the single test passes, and all 44 glviewer tests pass), the same
+flake family round 203 recorded; no failure is this round's files.
