@@ -490,9 +490,12 @@ class TSystem(TNamed):
         return 0
 
     def OpenDirectory(self, name: Any) -> Iterator[str] | None:
-        """``OpenDirectory``: something to hand ``GetDirEntry``, or ``None`` if it will not open."""
+        """``OpenDirectory``: something to hand ``GetDirEntry``, or ``None`` if it will not open.
+
+        The names come in the file system's own order, unsorted, as ``readdir`` gives them to
+        ROOT: ``importCode.C`` writes a directory's files in the order it reads them."""
         try:
-            names = [".", "..", *sorted(os.listdir(str(name)))]
+            names = [".", "..", *os.listdir(str(name))]
         except OSError:
             return None
         return iter(names)

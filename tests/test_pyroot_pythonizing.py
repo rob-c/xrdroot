@@ -91,3 +91,45 @@ def test_what_is_no_class_and_private_names_are_handed_back_as_they_are():
     assert pythonizing.looked_up(5, "five") == 5
     assert pythonizing.looked_up(ROOT.TH1F, "_hidden") is ROOT.TH1F
     assert "__cpp_name__" not in vars(pythonizing.looked_up(ROOT.TH1F, "TH1F"))
+
+
+def test_a_string_assigned_to_a_char_array_overwrites_its_bytes_and_leaves_the_rest():
+    ROOT.gInterpreter.ProcessLine("struct PyzStaff { Int_t a; Char_t D[4]; Char_t N[3]; };")
+    staff = ROOT.PyzStaff()
+    staff.D = "SPS"
+    staff.D = "PS"  # cppyy copies two bytes and no terminator, as ROOT's staff.py writes PSS
+    assert staff.D == "PSS"
+    staff.N = "DE"
+    assert (staff.D, staff.N) == ("PSS", "DE")
+    with pytest.raises(ValueError, match="buffer too large"):
+        staff.D = "ABCDE"
+    with pytest.raises(RuntimeError, match="assignment not allowed"):
+        staff.D = ""
+    staff.D = None  # what is not a string is held as it is
+    assert staff.D is None
+
+
+def test_a_translations_own_writes_to_a_char_array_store_the_string_whole():
+    ROOT.gInterpreter.ProcessLine("struct PyzCopied { Char_t D[4]; };")
+    ROOT.gInterpreter.ProcessLine('void PyzCopy(PyzCopied& c) { strcpy(c.D, "PS"); }')
+    copied = ROOT.PyzCopied()
+    copied.D = "SPS"
+    ROOT.PyzCopy(copied)
+    assert copied.D == "PS" and ROOT.PyzCopied is ROOT.PyzCopied
+
+
+def test_only_a_sized_char_array_of_a_class_with_a_dictionary_of_members_is_converted():
+    ROOT.gInterpreter.ProcessLine("struct PyzPlain { Char_t D[4]; };")
+    member = ROOT.PyzPlain.D
+    assert isinstance(member, pythonizing.CharArray) and member.size == 4
+    with pytest.raises(AttributeError, match="D"):
+        object.__new__(ROOT.PyzPlain).D  # noqa: B018 - never constructed, never set
+    layout = ("Pyz", (), (("D", "char", "", ("N",)), ("E", "int", "", (2,))))
+    translated = {"__module__": "__cint__"}
+    slotted = type("Slotted", (), {**translated, "__slots__": ("D",), "_cxx_layout_": layout})
+    unsized = type("Unsized", (), {**translated, "_cxx_layout_": layout})
+    bare = type("Bare", (), translated)
+    for klass in (slotted, unsized, bare):
+        pythonizing.char_arrays(klass)
+    assert not isinstance(vars(slotted)["D"], pythonizing.CharArray)
+    assert "D" not in vars(unsized) and "E" not in vars(unsized)

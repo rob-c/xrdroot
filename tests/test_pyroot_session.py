@@ -252,6 +252,14 @@ def test_gsystem_lists_a_directory_an_entry_at_a_time(tmp_path):
     )
 
 
+def test_gsystem_lists_a_directory_in_the_file_systems_order_as_readdir_does(tmp_path):
+    for name in ("tree", "unfold", "parallel", "dataframe", "index.md"):
+        (tmp_path / name).write_text("")
+    handle = ROOT.gSystem.OpenDirectory(str(tmp_path))
+    names = list(iter(lambda: ROOT.gSystem.GetDirEntry(handle), None))
+    assert names == [".", "..", *os.listdir(tmp_path)]
+
+
 def test_gsystem_makes_a_temporary_file_named_into_the_string_it_was_given(tmp_path):
     name = ROOT.TString(str(tmp_path / "root_test_"))
     made = ROOT.gSystem.TempFileName(name, None, ".txt")

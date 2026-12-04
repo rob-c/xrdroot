@@ -62,6 +62,7 @@ class Field:
         "description",
         "array_size",
         "source",
+        "checksum",
         "children",
         "columns",
     )
@@ -82,6 +83,8 @@ class Field:
         self.array_size = 0
         #: For a projected field, the field it projects.
         self.source = -1
+        #: For a field of a class, the checksum of the class's layout ROOT writes with it.
+        self.checksum = 0
         self.children: list[int] = []
         #: The columns attached here, grouped by representation.
         self.columns: list[list[int]] = []
@@ -191,6 +194,8 @@ def _field(cursor: Cursor, id: int) -> Field:
         field.array_size = cursor.u64()
     if flags & PROJECTED:
         field.source = cursor.u32()
+    if flags & TYPE_CHECKSUM:
+        field.checksum = cursor.u32()
     return field
 
 
@@ -393,11 +398,13 @@ def _write_alias(out: Builder, alias: tuple[int, int]) -> None:
 
 def _write_field(out: Builder, field: Field) -> None:
     record = out.record()
-    out.pack("IIIHH", 0, 0, field.parent, field.role, field.flags)
+    out.pack("IIIHH", field.version, field.type_version, field.parent, field.role, field.flags)
     for text in (field.name, field.type, field.alias, field.description):
         out.string(text)
     if field.flags & REPETITIVE:
         out.pack("Q", field.array_size)
     if field.flags & PROJECTED:
         out.pack("I", field.source)
+    if field.flags & TYPE_CHECKSUM:
+        out.pack("I", field.checksum)
     out.close(record)

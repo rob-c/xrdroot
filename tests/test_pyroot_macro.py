@@ -38,14 +38,26 @@ def test_a_macro_built_a_line_at_a_time_holds_them_in_order():
 def test_a_name_that_is_a_file_reads_it_and_takes_the_files_name():
     found = ROOT.TMacro(str(SOURCE))
     assert found.GetName() == "macro"  # the file's own name, less its extension
+    assert found.GetTitle() == str(SOURCE)  # the whole name, as importCode.C's file has it
     lines = [str(line) for line in found.GetListOfLines()]
     assert lines[0].startswith("// Writes macro.root")
     assert len(lines) == len(SOURCE.read_text().splitlines())
+    assert ROOT.TMacro(str(SOURCE), "given").GetTitle() == "given"
 
 
-def test_a_name_that_is_no_file_is_only_a_name():
+def test_a_files_name_is_cut_at_its_first_dot_and_a_name_with_none_is_only_a_name(tmp_path):
+    (tmp_path / "m.x.C").write_text("a\nb")  # the last line has no newline, so is not read
+    found = ROOT.TMacro(str(tmp_path / "m.x.C"))
+    assert found.GetName() == "m" and [str(line) for line in found.GetListOfLines()] == ["a"]
+    plain = ROOT.TMacro("plain")
+    assert (plain.GetName(), plain.GetTitle()) == ("plain", "")
+
+
+def test_a_files_name_that_will_not_open_says_so_and_is_still_cut(capfd):
     found = ROOT.TMacro("nosuchfile.C")
-    assert found.GetName() == "nosuchfile.C" and found.GetListOfLines().GetEntries() == 0
+    assert (found.GetName(), found.GetTitle()) == ("nosuchfile", "nosuchfile.C")
+    assert found.GetListOfLines().GetEntries() == 0
+    assert "Error in <TMacro::ReadFile>: Cannot open file: nosuchfile.C" in capfd.readouterr().err
 
 
 def test_a_macro_written_reads_back_as_the_oracle_writes_one(tmp_path):
@@ -100,10 +112,10 @@ def test_print_lays_the_lines_out_one_to_a_line(capsys):
     assert capsys.readouterr().out == "one\ntwo\n"
 
 
-def test_readfile_empties_what_was_held_and_renames_the_macro():
+def test_readfile_adds_after_what_was_held_and_keeps_the_macros_name(tmp_path):
+    (tmp_path / "two.C").write_text("a\nb\n")
     found = ROOT.TMacro("first", "")
     found.AddLine("old")
-    found.ReadFile(str(SOURCE))
-    assert found.GetName() == "macro"
-    assert "old" not in [str(line) for line in found.GetListOfLines()]
-    assert found.GetListOfLines().GetEntries() > 1
+    assert found.ReadFile(str(tmp_path / "two.C")) == 2
+    assert (found.GetName(), found.GetTitle()) == ("first", "")
+    assert [str(line) for line in found.GetListOfLines()] == ["old", "a", "b"]

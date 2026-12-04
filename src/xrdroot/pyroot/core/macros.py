@@ -21,22 +21,25 @@ __all__ = ["TMacro"]
 class TMacro(TNamed):
     """``TMacro``: a collection of lines with C++ code, read from a file or built up.
 
-    A name that is a file reads it - the macro takes the file's own name, less
-    its extension, as ``TMacro``'s constructor has it - and a name that is no
-    file is only a name, with no lines to hold.
+    A name with a dot in its last part is a file's, as ``TMacro``'s constructor
+    has it: the macro is named for the file, up to that first dot, titled with
+    the whole name unless given a title, and the file is read - or ROOT's error
+    printed if it will not open. Any other name is only a name.
     """
 
     CLASS_TITLE = "Class supporting a collection of lines with C++ code."
 
     def __init__(self, name: Any = "", title: str = "") -> None:
-        super().__init__("", str(title))
+        given = str(name)
+        super().__init__(given, str(title))
         self._params = ""
         self._lines: list[str] = []
-        given = str(name)
-        if given and os.path.isfile(given):
+        stem, dot, _ = os.path.basename(given).partition(".")
+        if dot:
+            self.SetName(stem)
+            if not str(title):
+                self.SetTitle(given)
             self.ReadFile(given)
-        else:
-            self.SetName(given)
 
     def AddLine(self, text: str = "") -> TObjString:
         """``AddLine``: a line at the end, the ``TObjString`` that holds it."""
@@ -63,19 +66,20 @@ class TMacro(TNamed):
         self._params = str(params) if params is not None else ""
 
     def ReadFile(self, filename: str) -> int:
-        """``ReadFile``: the file read into lines, the macro named after its file.
+        """``ReadFile``: the file's lines added after those held, and how many there were.
 
-        The trailing newline of each line is dropped, as ROOT's reader drops it;
-        the macro's name becomes the file's own, less its extension, and what
-        was held before is emptied first.
+        ROOT reads with ``getline`` until the stream is no longer good, so each
+        line's newline is dropped and a last line with none is not read at all.
+        The macro keeps its name and title.
         """
-        self._lines = []
-        with open(str(filename), encoding="utf-8", errors="replace") as held:
-            for line in held:
-                self._lines.append(line.rstrip("\n"))
-        base = os.path.basename(str(filename))
-        self.SetName(base[: base.rfind(".")] if "." in base else base)
-        return 0
+        try:
+            with open(str(filename), encoding="utf-8", errors="replace", newline="\n") as held:
+                read = [line[:-1] for line in held if line.endswith("\n")]
+        except OSError:
+            self.Error("ReadFile", f"Cannot open file: {filename}")
+            return 0
+        self._lines.extend(read)
+        return len(read)
 
     def Print(self, option: Any = "") -> None:
         """``Print``: the lines, one to a line, as ROOT prints a macro's source."""
