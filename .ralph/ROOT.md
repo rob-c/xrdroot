@@ -9377,3 +9377,65 @@ two `test_gui_qtbench_plot.py` QImage tests - `2 failed, 18591 passed` on each, 
 tests red identically at the trunk's own pre-push runs (`47370816599`, `47385215612` at
 `2deaa0d6`) - their session owns that fix; this round touches no qtbench file, and every
 test it adds or touches passes on every platform.
+
+**Round 210** (worktree `ralph-round-202612042052/main`, base `dc0d7e90`, branch `r210-main`):
+`W0-316`, `W0-317` and `W0-318` closed - all three measured against the 6.40 oracle first and
+cross-read both ways.
+
+- **The writer splits at level 1 as ROOT does** (`W0-316`). `Branch(name, &outer, 32000, 1)`
+  of a class with a class member is a top branch (`fID` -2, `kBranchAny`) with a branch per
+  member, and the class member's branch holds it whole: `fID` the member's, `fType` 0, one
+  leaf typed the member's class, no branches under it. The kit had written the whole object -
+  the member a class held by value was the one shape `_held_whole` refused - and `held_whole`
+  now accepts one when the program declared the class (the same `StreamedColumn` a `TRef`
+  member always used). The member's basket is the record its class streams, byte-identical to
+  the oracle's own; the branch dumps answer line for line; and each file reads in the other's
+  reader with the same values at every level.
+- **The bit arrives by a second pass.** The member's branch carries `kBranchAny`, and it is
+  not `Init`'s list of streamer types (which does not name `kAny`) but the **first fill's
+  `InitializeOffsets`** (TBranchElement.cxx:3371) that sets `kBranchAny` on a childless
+  sub-branch whose element type is past `kObject` and resets it on every other - so a member
+  split further (level 2, `fType` 2) carries no bit at all, as the oracle's own file does.
+  `SplitDeclared._flags` asks both passes, and both of **the branch's own class** - the class
+  the member is, not the class that declared it - because `CanSelfReference(fBranchClass)`
+  does: a `TObject`-derived member of a plain class carries `kBranchObject` where the
+  owner-asking question this was would have answered `kBranchAny`.
+- **A whole branch of a plain class carries `kBranchAny`** (`W0-317`): `MacroWhole` passes the
+  bit the catalogue's `tobject` answer says, keeping the whole-object bits for a class that
+  really derives from `TObject` (0x101000) - round 207's pair and round 208's containers
+  carried to the classes a macro declares.
+- **A `vector<string>` branch is the collection the oracle writes** (`W0-318`): a
+  `TBranchElement` of class `vector<string>` with one leaf typed the same, each entry byte
+  count, version, count, then the strings - where the kit wrote a text column, because the
+  address's `text` flag routed it to the TEXT kind before the `sized` arm could claim its
+  container. `TextsColumn` packs the oracle's own basket bytes (the kit's reader already read
+  them), a `set<string>` follows under its own name, and the in-memory tree answers the
+  branch by its record.
+- **The round's regression, caught by the io kind whole and undone the same day**: the arm as
+  first written accepted a fixed *array* of classes too (stype 81/82), which unlocked the
+  split of `stdarray/modelCheckValues`' `std::array<B,42>` - a shape never measured - and the
+  test FAILed where the whole-branch fallback had passed. The arm claims one member (61/62)
+  only, the fallback is pinned by its own test, and the array's split is priced as `W0-319`.
+  **The find the tests made beside it**: `_splittable` never asked its own docstring - a
+  base-less macro class holding anything but numbers went to `Macro`'s numbers-only `Split`
+  and crashed on the first member it could not pack.
+- **Measurements, all at the rebased tip**: the io kind whole (**770 tests**) is
+  **529 PASS / 133 FAIL / 40 DIFF / 68 UNSUPPORTED / 0 TIMEOUT** - against round 209's io run
+  exactly one row moved, `io/pointers/multiTree` UNSUPPORTED -> FAIL, and it is the other
+  session's (their TCanvas `Streamer` gap, identical at their own `1b1d948f`); the tree kind
+  whole (**296 rows**) is **137 PASS / 103 FAIL / 30 DIFF / 25 UNSUPPORTED / 1 SKIP** - six
+  rows moved, **no PASS lost**: `tree/fastcloning/runSplitMismatch` FAIL -> UNSUPPORTED is
+  this round's own (its round-209 failure an internal `ValueError: 'obj.' is not a name a
+  column can have`, now the honest sentence that `obj.b.i` asks for a member behind a branch
+  this tree holds whole), and the other five (`addresses/merging` and the `cache/` rows, on
+  `TMessage::SetWriteMode` and `TFile::GetBytesRead`) are the other session's, identical at
+  their own tip. Before the rebase the same areas measured at this round's own tip: io
+  529/132/40/69/0 - zero rows moved; tree 137/100/29/29/1 - the one `runSplitMismatch` row.
+- **Gates at the tip `cdb8c4fc`**: ruff; mypy 1225 files; maintainability 41344 functions in
+  2224 files; components 1225 modules / 17426 imports / 0 undeclared; `mkdocs --strict`; the
+  two-command coverage gate (the first run's 9 failures were the other session's GUI viewer
+  tests under load 45 - all 72 pass alone - and its four coverage finds went back in as the
+  `cdb8c4fc` commit). **+9 unit tests** in the new `tests/test_pyroot_trees_split_levels.py`.
+  Two docs pages: the level-1 law
+  (`docs/instructions/a-class-member-at-split-level-one-is-a-branch-of-its.md`) and the
+  strings collection (`docs/gotchas/a-vector-of-strings-is-the-collection-the-oracle-w.md`).
