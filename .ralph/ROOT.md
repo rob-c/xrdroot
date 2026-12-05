@@ -9439,3 +9439,11 @@ cross-read both ways.
   Two docs pages: the level-1 law
   (`docs/instructions/a-class-member-at-split-level-one-is-a-branch-of-its.md`) and the
   strings collection (`docs/gotchas/a-vector-of-strings-is-the-collection-the-oracle-w.md`).
+
+**Round 210's CI** (run `47564157815` at `55c78aa7`): **macOS 3.12 green** (7 m), lint, docs and
+distribution green; the four ubuntu jobs `2 failed, 19172 passed` - only the other session's two
+`test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_unchanged_travels_
+to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_there`), red
+identically at the trunk's own run before this push (`47559302337` at `12c9e536`) and at both of
+round 209's recorded runs - their session owns that fix; this round touches no qtbench file, and
+every test it adds passes on every platform.
