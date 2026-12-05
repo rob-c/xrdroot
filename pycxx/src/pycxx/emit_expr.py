@@ -187,11 +187,14 @@ def _characters(ctype: CType) -> bool:
 
     A ``char`` array is text here, held as a Python ``str``, so one element of it is read with
     ``char_at``: C's ``c[0]`` is a ``char`` - a number - and comparing it with ``'W'`` asks
-    about that number. Indexing a ``char`` array of two dimensions is not, since such an array
-    is not text at all (:attr:`CType.is_string`) and its element is a row.
+    about that number. An array of anything else is indexed as the array it is, its element
+    the object itself - ``TString myopt[6]`` holds six strings, so ``myopt[i]`` is one of them
+    and not a character of one. A ``char`` array of two dimensions is no text either
+    (:attr:`CType.is_string`), its element a row.
     """
-    plain = not ctype.pointer and ctype.name in active().string_classes
-    return ctype.is_string or plain
+    if ctype.is_string:
+        return True
+    return not ctype.pointer and not ctype.dims and ctype.name in active().string_classes
 
 
 def _constant(node: Expr) -> bool:

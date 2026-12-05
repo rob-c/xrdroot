@@ -263,3 +263,108 @@ def test_a_base_classs_column_answers_nothing_read_back():
 
     column = _member(SimpleNamespace(), "BindBase", members=None, bases=("BindBase",))
     assert column.get() is None
+
+
+CLONES_MODEL = """
+class BindHit : public TObject {
+public:
+   BindHit() : fNumber(0) { fTimes[0] = 0; fTimes[1] = 0; }
+   int fNumber;
+   int fTimes[2];
+};
+class BindHits : public TObject {
+public:
+   BindHits() { fHits = new TClonesArray("BindHit", 4); }
+   TClonesArray *fHits;
+};
+class BindEvent : public TObject {
+public:
+   BindEvent() : fTime(0) {}
+   void Clear() { fHits.fHits->Clear(); }
+   int fTime;
+   BindHits fHits;
+};
+void wcl() {
+   TFile f("clones.root", "RECREATE");
+   TTree t("T", "an event of hits");
+   BindEvent *e = new BindEvent();
+   t.Branch("e", &e, 32000, 99);
+   for (int at = 0; at < 2; at++) {
+      e->fTime = at;
+      for (int i = 0; i <= at; i++) {
+         BindHit *hit = new ((*e->fHits.fHits)[i]) BindHit();
+         hit->fNumber = 10 * at + i;
+         hit->fTimes[0] = at;
+         hit->fTimes[1] = i;
+      }
+      t.Fill();
+      e->Clear();
+   }
+   t.Write();
+}
+"""
+
+READ_CLONES = """
+class BindHit : public TObject {
+public:
+   BindHit() : fNumber(0) { fTimes[0] = 0; fTimes[1] = 0; }
+   int fNumber;
+   int fTimes[2];
+};
+class BindHits : public TObject {
+public:
+   BindHits() { fHits = new TClonesArray("BindHit", 4); }
+   TClonesArray *fHits;
+};
+class BindEvent : public TObject {
+public:
+   BindEvent() : fTime(0) {}
+   void Clear() { fHits.fHits->Clear(); }
+   int fTime;
+   BindHits fHits;
+};
+void rcl() {
+   TFile *g = TFile::Open("clones.root");
+   TTree *u = (TTree*)g->Get("T");
+   BindEvent *e = new BindEvent();
+   u->SetBranchAddress("e", &e);
+   u->GetEntry(1);
+   e->Clear();
+   cout << e->fHits.fHits->GetEntries() << endl;
+   u->GetEntry(1);
+   TClonesArray *hits = e->fHits.fHits;
+   BindHit *first = (BindHit*)hits->At(0);
+   cout << hits->GetEntries() << " " << first->fNumber << " " << first->fTimes[1] << endl;
+}
+"""
+
+
+def test_a_member_of_a_member_that_holds_a_clones_array_is_the_array_it_made(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A collection ROOT splits inside a member of a member - ``BindEvent::fHits`` is a
+    ``BindHits`` whose ``fHits`` is a ``TClonesArray`` - reads back as the array the
+    member's constructor made, filled from the columns under it: the row of columns the
+    reader hands over is not the array itself, so ``Clear`` is the array's and the objects
+    are the class's, with the fixed array's two numbers in them (tree131)."""
+    run_source(CLONES_MODEL, "wcl.C")
+    run_source(READ_CLONES, "rcl.C")
+    assert capsys.readouterr().out.strip().endswith("0\n2 10 0")
+
+
+def test_a_fixed_array_members_column_is_named_for_its_dimensions() -> None:
+    """``fTimes[2]`` is the branch's name for ``fTimes``, which is the member's: the object's
+    row takes the two numbers the branch gave it."""
+    from xrdroot.pyroot.trees.rebuild import _by_base
+
+    class Hit:
+        _cxx_layout_ = ("BoundHit", (), (("fNumber", "int", "", ()), ("fTimes", "int", "", (2,))))
+
+        def __init__(self) -> None:
+            self.fNumber, self.fTimes = 0, [0, 0]
+
+    assert _by_base(Hit, {"fNumber": 3, "fTimes[2]": [7, 8]}) == {
+        "fNumber": 3,
+        "fTimes": [7, 8],
+    }
+    assert _by_base(Hit, {"fNumber": 3}) == {"fNumber": 3}  # the column the entry never held

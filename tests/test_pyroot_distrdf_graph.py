@@ -322,8 +322,16 @@ def test_a_dataset_spec_is_cut_like_a_chain_of_its_samples(tmp_path):
     assert isinstance(df._headnode, RDatasetSpecHeadNode)
     assert df.Sum("x").GetValue() == 90
     spec.WithGlobalRange((1, 5))
-    with pytest.warns(UserWarning, match="global range is not supported"):
+    # The warnings are recorded rather than asked for with pytest.warns: a head node built and
+    # dropped opens the sample files and leaves their handles to Python's collection, and
+    # pytest.warns re-emits a warning it was not asked for - a ResourceWarning about a file
+    # this test never touched, whichever test happens to be running when the collection
+    # answers - as the error the suite's ``error::ResourceWarning`` makes of it.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         get_headnode(None, None, spec)
+    said = [str(one.message) for one in caught if one.category is UserWarning]
+    assert len(said) == 1 and "global range is not supported" in said[0]
 
 
 def test_rntuples_are_cut_into_ranges_and_their_graph_built_for_each(tmp_path, monkeypatch):

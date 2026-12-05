@@ -69,7 +69,15 @@ class Window(Source):
         self.stop = stop
 
     def change(self, inner: Source, start: int, stop: int) -> None:
-        """Show another range, of the same data or of other data with the same columns."""
+        """Show another range, of the same data or of other data with the same columns.
+
+        The data the window no longer shows is closed when it was the window's own, as
+        :meth:`close` closes it: a task's range of a chain is the last thing that held the
+        chain's files, and a handle left for Python to collect is a ``ResourceWarning`` in
+        whichever reader happens to be running when the collection answers.
+        """
+        if inner is not self.inner and self.inner.owned:
+            self.inner.close()
         self.inner, self.start, self.stop = inner, start, stop
 
     def __len__(self) -> int:

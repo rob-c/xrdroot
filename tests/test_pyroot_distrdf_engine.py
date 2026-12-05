@@ -79,6 +79,16 @@ def test_a_window_closes_data_it_was_given_to_own(tmp_path):
     assert inner.table._links[0].file is None or inner.table._links[0].file.closed
 
 
+def test_a_window_closes_the_range_it_no_longer_shows_when_that_range_was_its_own(tmp_path):
+    first = xrdroot.rdf.sources.open_named("t", _write(tmp_path / "a.root"))
+    second = xrdroot.rdf.sources.open_named("t", _write(tmp_path / "b.root"))
+    window = Window(first, 0, 5)
+    window.change(second, 0, 5)
+    assert first.table._links[0].file is None or first.table._links[0].file.closed
+    window.change(second, 5, 10)
+    assert not second.table._links[0].file.closed, "the data it still shows is not closed"
+
+
 def test_partials_of_two_ranges_add_up_to_the_whole_frames_results():
     whole = [result.GetValue() for result in _booked(RDataFrame(10))]
     window = Window(Empty(10), 0, 4)

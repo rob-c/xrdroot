@@ -72,6 +72,9 @@ FLOATS = ("float", "double", "Double32_t", "Float16_t", "long double")
 #: classes, and a description is derived from one class alone.
 CATALOGUES_KEPT = 4096
 
+#: What a lookup that answers no object at all answers, where ``None`` is a value a stream may hold.
+_MISSING = object()
+
 #: ROOT's collections that hand themselves to a reader as the plain list of what they held -
 #: they stream themselves, so no streamer information is what reads them - and that the
 #: namespace has a class of its own for, which is what a member of one reads back as.
@@ -1098,6 +1101,9 @@ def _pointed(value: Any, found: Spelled, current: Any) -> Any:
     """
     streamed = str(getattr(value, "classname", "")) if isinstance(value, Mapping) else ""
     named = streamed or found.name
+    clones = _clones_member(named, value, current)
+    if clones is not _MISSING:
+        return clones
     made = made_from(named, value)
     if made is not None:
         return made
@@ -1107,9 +1113,20 @@ def _pointed(value: Any, found: Spelled, current: Any) -> Any:
     held = _collection(named, value, current)
     if held is not None:
         return held
-    if named == "TClonesArray" and isinstance(value, list):
-        return _clones_of(str(getattr(value, "classname", "")), value, current)
     return value
+
+
+def _clones_member(named: str, value: Any, current: Any) -> Any:
+    """A member of a ``TClonesArray`` from what the stream gave for it - the objects' own
+    records in a list, or, from a tree, the columns of the split collection in a mapping -
+    or :data:`_MISSING` for a member that is no array."""
+    if named != "TClonesArray":
+        return _MISSING
+    if isinstance(value, Mapping):
+        return _clones_of_columns(value, current)
+    if isinstance(value, list):
+        return _clones_of(str(getattr(value, "classname", "")), value, current)
+    return _MISSING
 
 
 def _dressed(named: str, value: Any) -> Any:
@@ -1148,6 +1165,20 @@ def _clones_of(classname: str, value: list[Any], current: Any) -> Any:
         obj = made_from(classname, members)
         made.AddAt(obj if obj is not None else members, at)
     return made
+
+
+def _clones_of_columns(columns: Mapping[str, Any], current: Any) -> Any:
+    """A ``TClonesArray`` member the file splits - a count in the array's own leaf and a column
+    per member of every object under it - as the array the member holds.
+
+    A tree hands such a collection back as one row of columns under its own name, and only
+    the branch's count says how many objects each entry held: the row is divided into one
+    object's members at a time, and a fixed array's column is cut at the width the branch's
+    name gives it.
+    """
+    from ..trees.rebuild import _objects
+
+    return _clones_of(str(getattr(current, "_class", "")), _objects(columns), current)
 
 
 def _collection(named: str, value: Any, current: Any) -> Any:

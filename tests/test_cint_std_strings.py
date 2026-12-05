@@ -98,6 +98,18 @@ def test_a_character_of_a_tstring_is_the_number_cpp_gives(
     assert capsys.readouterr().out == "108 o\n"
 
 
+def test_an_array_of_tstrings_answers_its_elements_and_not_their_characters(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``TString opts[2]`` holds two strings, so ``opts[i]`` is the second of them: an array of
+    a string class is indexed as an array, its element the ``TString`` itself, where one
+    element of a ``char`` array is the ``char`` it holds. hist048's ``myopt[i].Data()`` reads
+    an array of six ``TString``s this way."""
+    source = r"""TString opts[2] = {"candlex(1)", "candlex(2)"};
+    for (int i = 0; i < 2; i++) printf("%s ", opts[i].Data());"""
+    assert block(capsys, source) == "candlex(1) candlex(2) "
+
+
 def test_a_tstring_gives_its_characters_as_a_view_and_as_data() -> None:
     """``View`` is the ``std::string_view`` a ``TString`` is read through, which here is the
     string itself: a Python ``str`` shares nothing that could be changed under it, which is

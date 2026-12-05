@@ -151,6 +151,12 @@ class _Inside(Address):
     is already the object its class makes when a leaf of it is read; a member left a row -
     a class this session does not declare - takes the leaf into the row's own key, where a
     reader that hands the row on finds it.
+
+    A member that holds a ``TClonesArray`` is a collection ROOT splits into a count and a
+    column per member of every object, which the reader hands over as one row of columns
+    under the collection's own name: the array the constructor made is filled from that row
+    (:func:`.rebuild.rebuilt`), as a branch of the array on its own is. The leaves under it
+    are those columns, so there is nothing left for them to write.
     """
 
     def __init__(self, obj: Any, path: list[str]) -> None:
@@ -169,6 +175,8 @@ class _Inside(Address):
         return held[self.raw] if isinstance(held, dict) else getattr(held, self.last, None)
 
     def put(self, value: Any) -> None:
+        from ..core.collections import TClonesArray
+
         held = self.obj
         for part in self.path:
             held = getattr(held, part, None)
@@ -176,8 +184,16 @@ class _Inside(Address):
                 return
         if isinstance(held, dict):
             held[self.raw] = value
-        else:
-            setattr(held, self.last, value)
+            return
+        if isinstance(held, TClonesArray):
+            return  # the array's objects are made from the columns of the array itself
+        current = getattr(held, self.last, None)
+        if isinstance(current, TClonesArray):
+            from .rebuild import rebuilt
+
+            setattr(held, self.last, rebuilt("TClonesArray", value, current))
+            return
+        setattr(held, self.last, value)
 
 
 class _Coordinate(Address):

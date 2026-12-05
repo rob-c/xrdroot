@@ -585,6 +585,15 @@ def test_a_value_that_is_no_object_where_one_should_be_is_refused():
         write_instance(WBuffer(), Instance("C", {"i": 3}), Catalogue({"C": decl, "Inner": inner}))
 
 
+def test_a_clones_array_member_of_no_split_shape_is_kept_as_it_was_read():
+    """A ``TClonesArray`` member comes back either as the objects it held or as the columns of a
+    collection a tree split; a stream of any other shape is kept as read, as every pointer to a
+    class this reader cannot make is."""
+    from xrdroot.pyroot.core.declared import converted
+
+    assert converted("nothing", parse_type("TClonesArray*"), None) == "nothing"
+
+
 def test_a_pointer_read_to_a_class_no_one_declared_is_kept_as_read():
     from xrdroot.pyroot.core.declared import converted
 

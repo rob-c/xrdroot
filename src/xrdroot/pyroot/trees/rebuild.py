@@ -152,12 +152,33 @@ def _by_base(cls: Any, flat: dict[str, Any]) -> dict[str, Any]:
     of the namespace's own - the members of that base.
     """
     _name, bases, fields = cls.__dict__["_cxx_layout_"]
-    row = {str(key): flat[str(key)] for key, *_ in fields if str(key) in flat}
+    row = {}
+    for key, *_ in fields:
+        found = _column(flat, str(key))
+        if found is not _MISSING:
+            row[str(key)] = found
     rest = {key: value for key, value in flat.items() if not _declares(cls, key)}
     for base in bases:
         owner = _described(str(base))
         row[str(base)] = _by_base(owner, flat) if owner is not None else dict(rest)
     return row
+
+
+#: What :func:`_column` answers for a member the row has no column for.
+_MISSING = object()
+
+
+def _column(flat: dict[str, Any], key: str) -> Any:
+    """One member's value from an object's row: the column named for it, or the one named for
+    it and the dimensions of a fixed array - ``fEventTime[3]`` is ``fEventTime``'s three
+    numbers, which the branch is named after and the member is not.
+    """
+    if key in flat:
+        return flat[key]
+    for name, value in flat.items():
+        if name.startswith(f"{key}["):
+            return value
+    return _MISSING
 
 
 def _declares(cls: Any, key: str) -> bool:

@@ -89,6 +89,9 @@ nav:
       - "A maths module is an oracle table plus invariants": instructions/a-maths-module-is-an-oracle-table-plus-invariants-across.md
       - "A plotting-protocol adapter is tested with a stand-in": instructions/a-plotting-protocol-adapter-is-tested-with-a-stand-in-that.md
       - "A tree filled in memory refills its branch object": gotchas/a-tree-filled-in-memory-refills-the-object-its-branch-was.md
+      - "A split TClonesArray inside a member arrives as a dict of its columns": gotchas/a-split-tclonesarray-inside-a-member-arrives-as-a-dict-of-its.md
+      - "An array of a string class indexes to its element, not to a character of it": discoveries/an-array-of-a-string-class-indexes-to-its-element-not-to-a.md
+      - "A file handle left to Python's collection warns in whichever test is running then": gotchas/a-file-handle-left-to-pythons-collection-warns-in-whichever.md
       - "TPython, std::any and std::filesystem": architecture/tpython-std-any-and-std-filesystem-are-three-pieces-of-one-test.md
       - "A vector<char> holds characters, int8 numbers": gotchas/a-std-vector-char-holds-characters-while-int8-holds-numbers.md
       - "A TBits is drawn a set bit at a time, and fSave is the values then the ends": gotchas/a-tbits-is-drawn-a-set-bit-at-a-time-and-fsave-is-npx-plus-one.md
