@@ -62,6 +62,7 @@ LATER = (
     "th2poly",
     "xmlengine",
     "xmldom",
+    "particles",
     "vectors",
     "linalg",
     "minuit2",

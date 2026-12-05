@@ -10528,3 +10528,51 @@ INFOS.update({
          67, 0, 0, 0, (0, -541636036, 0, 0, 0), 'BASE', (1,)),
     )),
 })
+
+#: A particle, harvested from a donor written by ROOT 6.40.04 -
+#: ``tests/data/particle-tree-6.40.root``, which the ``particle-tree.C`` beside it wrote, a
+#: ``TClonesArray`` of three of them an entry. The
+#: class streams itself by hand in ROOT, and its ``Streamer`` writes the class buffer, whose bytes
+#: this describes. ``fParticlePDG`` - a pointer into the PDG table - is transient and is not here.
+INFOS.update({
+    "TParticle": (0xD9291018, 2, (
+        ('TStreamerBase', 'TObject', 'Basic ROOT object',
+         66, 0, 0, 0, (0, -1877229523, 0, 0, 0), 'BASE', (1,)),
+        ('TStreamerBase', 'TAttLine', 'Line attributes',
+         0, 0, 0, 0, (0, -1811462839, 0, 0, 0), 'BASE', (2,)),
+        ('TStreamerBase', 'TAtt3D', '3D attributes',
+         0, 0, 0, 0, (0, 30074, 0, 0, 0), 'BASE', (1,)),
+        ('TStreamerBasicType', 'fPdgCode', 'PDG code of the particle',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fStatusCode', 'generation status code',
+         3, 4, 0, 0, (0, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fMother', 'Indices of the mother particles',
+         23, 4, 2, 1, (2, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fDaughter', 'Indices of the daughter particles',
+         23, 4, 2, 1, (2, 0, 0, 0, 0), 'int', ()),
+        ('TStreamerBasicType', 'fWeight', 'particle weight',
+         5, 4, 0, 0, (0, 0, 0, 0, 0), 'float', ()),
+        ('TStreamerBasicType', 'fCalcMass', 'Calculated mass',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fPx', 'x component of momentum',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fPy', 'y component of momentum',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fPz', 'z component of momentum',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fE', 'Energy',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fVx', 'x of production vertex',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fVy', 'y of production vertex',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fVz', 'z of production vertex',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fVt', 't of production vertex',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fPolarTheta', 'Polar angle of polarisation',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+        ('TStreamerBasicType', 'fPolarPhi', 'azymutal angle of polarisation',
+         8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
+    )),
+})

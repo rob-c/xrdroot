@@ -1006,6 +1006,9 @@ class CloneMember(NamedTuple):
     #: ``TLeafElement::GetTypeName`` names and the branch's record does not: ROOT writes the
     #: class that owns the member there.
     typename: str = ""
+    #: ``fLen``: one value per object, or the two of a fixed array - ``Int_t fMother[2]`` -
+    #: whose branch names itself ``fMother[2]`` while its leaf is ``fMother``, as ROOT's is.
+    length: int = 1
 
 
 def clones_members(element: str | Layout) -> list[CloneMember]:
@@ -1076,9 +1079,10 @@ def _plain(owner: str, fid: int, element: Any) -> CloneMember:
     # Only a reference is a whole object this writer streams itself; a member whose class
     # ROOT would split further - a histogram's axis - is one this writer has no record for.
     held = stype == OBJECT and kind in WHOLE_OBJECT and element[8] == REFERENCE
+    bare, _offset = _array_of(stype)
     if not held and (
         kind not in ("TStreamerBasicType", "TStreamerString")
-        or (stype != TSTRING and stype not in BASIC)
+        or (bare != TSTRING and bare not in BASIC)
     ):
         raise UnsupportedFeatureError(
             f"{owner}::{name} is a {kind[9:]} member, and a TClonesArray is split here when "
@@ -1089,7 +1093,26 @@ def _plain(owner: str, fid: int, element: Any) -> CloneMember:
     # A whole object's branch names no class of its own - ``fClonesName`` is the array's -
     # so the leaf is what says the member is a ``TRef`` rather than a number.
     return CloneMember(owner, fid, name, stype, title, checksum, version,
-                       element[8] if held else "")  # fmt: skip
+                       element[8] if held else "", _length(element))  # fmt: skip
+
+
+def _array_of(stype: int) -> tuple[int, int]:
+    """The streamer type of the numbers a member holds, and the offset its own type carries
+    when it is a fixed array of them.
+
+    ``Int_t fMother[2]`` is described as ``kOffsetL + kInt`` - 23 - as ``TStreamerElement``
+    packs an array of a basic type; anything else is its own type, with no offset.
+    """
+    if OFFSET_L < stype < OFFSET_P:
+        return int(stype - OFFSET_L), OFFSET_L
+    return int(stype), 0
+
+
+def _length(element: Any) -> int:
+    """How many numbers one object contributes for a member: ``fLen`` of its leaf, and the
+    dimension its branch's name carries - one, unless it is a fixed array."""
+    dimensions, maxima = int(element[6]), element[7]
+    return int(maxima[0]) if dimensions else 1
 
 
 @dataclass(frozen=True)
@@ -1119,12 +1142,12 @@ class SplitClones(Spec):
         info = ElementInfo(member.owner, clones, "", member.checksum, member.version, member.fid,
                            CLONES_MEMBER, member.stype, count=top)  # fmt: skip
         name, title = f"{top.name}.{member.name}", f"{member.name}[{count.name}]"
-        width = (
-            0 if member.stype in (TSTRING, BITS_TYPE, OBJECT) else BASIC[member.stype][1]
-        )
+        bare, _offset = _array_of(member.stype)
+        width = 0 if bare in (TSTRING, BITS_TYPE, OBJECT) else BASIC[bare][1]
         column: Any = _column(name, member, size)
-        leaf = ElementLeaf(name, title, width, member.fid, member.stype, count, member.typename)
-        return Branch(name, title, 0, column, [leaf], info)
+        leaf = ElementLeaf(name, title, width, member.fid, member.stype, count, member.typename,
+                           length=member.length)  # fmt: skip
+        return Branch(f"{name}{_dimensions(member)}", title, 0, column, [leaf], info)
 
     def classes(self) -> tuple[str, ...]:
         members = self.members()
@@ -1170,12 +1193,23 @@ class SplitClones(Spec):
 
 def _column(name: str, member: CloneMember, size: int) -> Any:
     """The rows of one member of a split collection: numbers, strings, or the whole objects
-    of a class that streams itself, each row the bytes its streamer made of one."""
+    of a class that streams itself, each row the bytes its streamer made of one.
+
+    A fixed array of numbers - ``Int_t fMother[2]`` - is a row of its own length per object,
+    which ``MemberRows`` packs as the numbers' own type: the leaf's ``fLen`` is what says how
+    many of them each object contributed.
+    """
     if member.stype == TSTRING:
         return StringRows(name, size)
     if member.stype == OBJECT:
         return WholeRows(name, member.typename, size)
-    return MemberRows(name, member.stype, member.title, size)
+    return MemberRows(name, _array_of(member.stype)[0], member.title, size)
+
+
+def _dimensions(member: CloneMember) -> str:
+    """A fixed array's dimensions after its branch's name, as ``GetFullName`` puts them: the
+    branch is ``particles.fMother[2]`` where its leaf is ``particles.fMother``."""
+    return "" if member.length == 1 else f"[{member.length}]"
 
 
 class WholeRows(StreamedColumn):

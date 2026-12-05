@@ -4,8 +4,10 @@ Only what a ROOT program here scans is read: ``%s`` into a character array, ``%d
 ``%u``, ``%o`` and ``%x`` into an integer, ``%f``, ``%e``, ``%g`` and ``%a`` into a number,
 and ``%c`` into a character, each with the width C allows. A suppression (``%*d``) reads a
 field and keeps nothing, and ``%%`` is the character itself. The length modifiers are dropped
-after they have said how wide the field is, as the ``printf`` family's are: every number is
-a Python ``int`` or ``float`` here, so nothing is truncated.
+after they have said how wide the field is, as the ``printf`` family's are, except in the one
+place C's own meaning shows in the value: ``%f`` stores a ``float`` and ``%lf`` a ``double``,
+rounding the number to 24 bits for the first. An integer is a Python ``int`` here, so nothing
+of its width is truncated.
 
 Where the value lands is C's pointer: anything with a read/write ``.value`` - a
 :class:`~.cells.Cell`, an :class:`~.cells.AttrRef`, an :class:`~.cells.ItemRef`, which is
@@ -22,7 +24,9 @@ The count is C's: the fields stored, or ``EOF`` when the text ran out before one
 
 from __future__ import annotations
 
+import math
 import re
+import struct
 from collections.abc import Callable as Callable
 from collections.abc import Iterator as Iterator
 from typing import Any as Any
@@ -37,12 +41,16 @@ EOF = -1
 #: C's whitespace: what a field never runs past, and what a whitespace in the format matches.
 SPACES = frozenset(" \t\n\v\f\r")
 
-#: One conversion specification: suppression, width, the length modifier dropped, conversion.
-SPEC = re.compile(r"%(?P<suppress>\*)?(?P<width>\d+)?(?:hh|h|ll|l|L|q|j|z|t)?"
+#: One conversion specification: suppression, width, the length modifier, conversion.
+SPEC = re.compile(r"%(?P<suppress>\*)?(?P<width>\d+)?(?P<mod>hh|h|ll|l|L|q|j|z|t)?"
                   r"(?P<conv>[diouxXeEfFgGaAcs%])")  # fmt: skip
 
 #: The conversions into a real number.
 REALS = frozenset("eEfFgGaA")
+
+#: The length modifiers that make a real conversion store a ``double``. C's ``%f`` points at a
+#: ``float`` and its ``%lf`` at a ``double``, which is the only width a scan's value depends on.
+WIDE = frozenset("lL")
 
 #: The conversions into an integer, and the base each reads: ``%i`` reads its own from the text.
 BASES = {"d": 10, "i": 0, "u": 10, "o": 8, "x": 16, "X": 16}
@@ -171,7 +179,7 @@ def _conversion(scan: _Scan, found: Any, given: Iterator[Any]) -> int:
             f"sscanf's format {found.string!r} has more conversions than the values it was "
             "given to store them in"
         )
-    _store(target, _value(field, conv), conv)
+    _store(target, _value(field, conv, found.group("mod")), conv)
     return MATCHED + 1
 
 
@@ -193,13 +201,26 @@ def _field(scan: _Scan, conv: str, width: int) -> str | None:
     return scan.number(conv, width)
 
 
-def _value(field: str, conv: str) -> Any:
+def _value(field: str, conv: str, mod: str | None = None) -> Any:
     """What a field holds: the text of ``%s`` or ``%c``, or the number of a numeric one."""
     if conv in "cs":
         return field
     if conv in REALS:
-        return float(field)
+        return float(field) if mod in WIDE else _single(float(field))
     return int(field, _base_of(field) if BASES[conv] == 0 else BASES[conv])
+
+
+def _single(number: float) -> float:
+    """``number`` as a ``float`` holds it: rounded to 24 bits, infinite where that overflows.
+
+    A scan into a ``Float_t`` gives what ROOT's would - ``sscanf(&line[35], "%14f", &mass)``
+    reads a mass a ``float`` can hold, and a difference of two of them is a ``float``'s
+    difference, not a ``double``'s.
+    """
+    try:
+        return float(struct.unpack("f", struct.pack("f", number))[0])
+    except OverflowError:
+        return math.copysign(math.inf, number)
 
 
 def _base_of(field: str) -> int:

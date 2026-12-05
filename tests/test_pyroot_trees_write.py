@@ -460,13 +460,19 @@ void pairw() {
 
 
 def test_a_written_pair_branch_reads_back_into_the_pair_a_reader_binds(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A pair branch this writer splits reads back into the pair a macro binds to it - the
     same values ROOT's own reader read out of this writer's file when the shape was measured on
-    the oracle."""
+    the oracle.
+
+    The macro names its own file, so it is run where that file cannot land in the checkout.
+    """
     from xrdroot.pycint.execute import run_source
 
+    monkeypatch.chdir(tmp_path)
     run_source(PAIR_WRITE_READ, "pairw.C")
     out = capsys.readouterr()
     assert out.out.strip().endswith("e0: (7,8.5) e1: (9,10.5)\nq0: (7,8.5)")
@@ -490,14 +496,20 @@ def test_a_pair_of_no_two_numbers_is_no_type_a_branch_can_read() -> None:
 
 
 def test_a_pair_branch_below_split_level_one_is_roots_whole_branch(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """``Branch("TestPairNS", &pr, 32000, 0)`` is the whole branch ROOT writes at a split level
     below one - measured on the 6.40 oracle: one ``TBranchElement`` with a single leaf typed the
     pair, each entry the pair streamed by its description - and a reader binds the pair back
-    out of it, as a branch of a class a macro declared binds its object."""
+    out of it, as a branch of a class a macro declared binds its object.
+
+    The macro names its own file, so it is run where that file cannot land in the checkout.
+    """
     from xrdroot.pycint.execute import run_source
 
+    monkeypatch.chdir(tmp_path)
     run_source(PAIR_WHOLE_WRITE_READ, "pairns.C")
     out = capsys.readouterr()
     assert out.out.strip().endswith("ns0: (7,8.5) ns1: (9,10.5)")

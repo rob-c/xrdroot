@@ -606,7 +606,7 @@ class SplitArray(Kind):
         columns: dict[str, Any] = {keys[0]: counts}
         for at, (key, member) in enumerate(zip(keys[1:], self.members, strict=True)):
             rows = [[values[at] for values in entry] for entry in entries]
-            columns[key] = rows if member.stype in KEPT_ROWS else _jagged(rows, offsets)
+            columns[key] = _column_of(member, rows, offsets)
         return columns
 
     def written(self, keys: list[str], columns: dict[str, Any]) -> dict[str, Any]:
@@ -715,6 +715,22 @@ def _source_uuid(source: Any, index: int) -> str | None:
 def _jagged(rows: list[list[Any]], offsets: Any) -> Jagged:
     """Rows of numbers, one per entry, as one column."""
     return Jagged(np.asarray([value for row in rows for value in row], dtype=np.float64), offsets)
+
+
+def _column_of(member: Any, rows: list[list[Any]], offsets: Any) -> Any:
+    """One member's rows as the column its branch fills.
+
+    A fixed array of numbers - ``Int_t fMother[2]`` - contributes that many numbers to every
+    object's row, so the column's offsets count values rather than objects: its leaf's
+    ``fLen`` is what says how many of them one object took. A ``TString`` or a whole object
+    keeps its rows as they are, for the writer that streams each of them.
+    """
+    if member.length > 1:
+        return _jagged([[value for row in values for value in row] for values in rows],
+                       offsets * member.length)  # fmt: skip
+    if member.stype in KEPT_ROWS:
+        return rows
+    return _jagged(rows, offsets)
 
 
 #: ``fStreamerType`` of a ``TString`` member, whose rows are lists of strings.
@@ -1114,10 +1130,12 @@ class ObjectSlot:
 
     def nbytes(self, value: Any) -> int:
         """What ``Fill`` says this entry took: its bytes, or eight a number - each column's,
-        for an entry that is a value per column."""
+        for an entry that is a value per column, and each object's row of them."""
         if isinstance(value, bytes):
             return len(value)
-        if isinstance(value, tuple):
+        if isinstance(value, (tuple, list)) and any(
+            isinstance(part, (tuple, list)) for part in value
+        ):
             return sum(self.nbytes(part) for part in value)
         return 8 * int(np.size(value))
 

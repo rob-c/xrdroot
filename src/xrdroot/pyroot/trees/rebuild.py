@@ -172,12 +172,32 @@ def _declares(cls: Any, key: str) -> bool:
 
 
 def _objects(value: Any) -> list[Any]:
-    """The objects of an entry: as they are, or, from a column per member, a row each."""
+    """The objects of an entry: as they are, or, from a column per member, a row each.
+
+    A member that is a fixed-size array - ``TParticle::fMother``, whose branch ROOT names
+    ``fMother[2]`` - is that many numbers in the column for every object, so one object's
+    row takes its own two and the next one's follow: the bracket in the branch's name says
+    how wide one object's value is, which is what the column alone cannot.
+    """
     if not isinstance(value, dict):
         return list(value)
     columns = {name: list(np.asarray(column).tolist()) for name, column in value.items()}
-    count = len(next(iter(columns.values()), []))
-    return [{name: column[at] for name, column in columns.items()} for at in range(count)]
+    widths = {name: _width(name) for name in columns}
+    count = max((len(rows) // widths[name] for name, rows in columns.items()), default=0)
+    return [
+        {
+            name: column[at] if widths[name] == 1
+            else column[at * widths[name] : (at + 1) * widths[name]]
+            for name, column in columns.items()
+        }
+        for at in range(count)
+    ]
+
+
+def _width(name: str) -> int:
+    """How many numbers of a column one object's value of it takes: a fixed array's length."""
+    _, _, rest = name.partition("[")
+    return int(rest.rstrip("]")) if rest else 1
 
 
 def _drawn(classname: str, members: dict[str, Any]) -> Any:

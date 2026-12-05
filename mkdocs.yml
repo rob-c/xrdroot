@@ -106,6 +106,13 @@ nav:
       - "TF1::Integral sums numerically on a nan": discoveries/tf1-integral-falls-back-to-a-numeric-sum-when-the-closed-form.md
       - "An isolated run has a coverage floor": discoveries/an-isolated-component-run-has-a-structural-coverage-floor-at-the.md
       - "io's isolated scope can never be zero": discoveries/io-s-isolated-scope-can-never-report-zero-because-169-of-its.md
+      - "A whole TClonesArray branch is read only through a branch address": discoveries/a-whole-tclonesarray-branch-is-read-only-through-a-branch-address.md
+      - "kBypassStreamer is on by default and does not make a self-streamed class member-wise": gotchas/kbypassstreamer-is-on-by-default-and-does-not-make-a-self-streamed-class-member-wise.md
+      - "sscanf's %f stores a float and %lf a double": gotchas/sscanf-s-f-stores-a-float-and-lf-a-double.md
+      - "Two libomp runtimes in one pytest process segfault the deep-network tests on macOS": gotchas/two-libomp-runtimes-segfault-a-full-pytest-run-on-macos.md
+      - "ROOT's PDG table is read by column position": discoveries/root-s-pdg-table-is-read-by-column-position.md
+      - "ROOT's TParticle::Phi is TLorentzVector::Phi plus a full turn": discoveries/root-tparticle-phi-is-tlorentzvector-phi-plus-a-turn.md
+      - "A new PyROOT module needs its own package directory": gotchas/a-new-pyroot-module-needs-its-own-package-directory-or-the-per.md
       - "Vary compiles its expression where it is given": gotchas/vary-compiles-its-expression-where-it-is-given.md
       - "A missing typedef reads as a missing ROOT class": discoveries/a-missing-typedef-reads-as-a-missing-root-class.md
       - "std::tie translates but needs a runtime target": discoveries/std-tie-translates-but-needs-a-runtime-target.md

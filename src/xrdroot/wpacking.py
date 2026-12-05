@@ -50,6 +50,10 @@ BASIC: dict[int, tuple[str, int, str]] = {
     FLOAT16: (">f4", 2, "Float16_t"),
 }
 
+#: ``kOffsetL``: what a fixed-size array's streamer type carries on top of its numbers' type,
+#: which :mod:`~xrdroot.wbranch` takes off a leaf's type the same way.
+OFFSET_L = 20
+
 #: The streamer types that are one plain number on file, which a run of members can be
 #: gathered into one ``struct`` over: every type ``BASIC`` describes but the two packed floats,
 #: whose recipe is their declaration's comment and not their streamer type.
@@ -83,10 +87,16 @@ def _recipe(title: str) -> tuple[float, float, float]:
     return found
 
 
+def plain(stype: int) -> tuple[str, int, str]:
+    """What one number of a member of streamer type ``stype`` is on file, an array's offset
+    taken off: its NumPy type, its width and the name ``TLeaf::GetTypeName`` gives it."""
+    return BASIC[stype - OFFSET_L] if stype > OFFSET_L else BASIC[stype]
+
+
 def packed_size(stype: int, title: str) -> int:
     """How many bytes one value of a member of streamer type ``stype`` takes on file."""
     if stype not in (DOUBLE32, FLOAT16):
-        return int(np.dtype(BASIC[stype][0]).itemsize)
+        return int(np.dtype(plain(stype)[0]).itemsize)
     xmin, _xmax, factor = _recipe(title)
     if factor or (stype == DOUBLE32 and not int(xmin)):
         return 4
@@ -159,7 +169,14 @@ def pack_one(stype: int, title: str, value: Any) -> bytes:
 
 
 def pack_member(stype: int, title: str, values: Any) -> bytes:
-    """A column of one member's values, as its streamer type writes them."""
+    """A column of one member's values, as its streamer type writes them.
+
+    A member that is a fixed-size array of a plain type - ``TParticle::fMother``, an ``Int_t``
+    of two - is its numbers one after another in the type the offset is taken off, so the
+    array is the column it always was once that offset is gone.
+    """
+    if stype > OFFSET_L:
+        return bytes(_wrapped(values, plain(stype)[0]).tobytes())
     if stype not in (DOUBLE32, FLOAT16):
         one = _whole(stype, values)
         if one is not None:

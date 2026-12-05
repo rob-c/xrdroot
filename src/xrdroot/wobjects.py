@@ -35,6 +35,12 @@ IGNORED: set[str] = set()
 TRANSIENT_BITS = 0x01000000 | 0x02000000
 #: ``TClonesArray::kBypassStreamer``: the array's objects are written member by member.
 BYPASS_STREAMER = 1 << 12
+#: The classes whose ``Streamer`` ROOT writes by hand rather than from the members the class's
+#: streamer information describes, so that a ``TClonesArray`` of them is written one object
+#: after another however ``kBypassStreamer`` reads: ``TClass::CanIgnoreTObjectStreamer`` is
+#: false for such a class, and ``TParticle`` is one - a member-by-member array of them is
+#: not a file ROOT reads back.
+SELF_STREAMED = frozenset({"TParticle"})
 
 #: How a member is read off the object being streamed: by its name.
 Getter = Callable[[str], Any]
@@ -69,15 +75,21 @@ def named(classname: str, payload: bytes) -> bytes:
 
 
 def stream_clones(classname: str, objects: Sequence[Getter], bypass: bool) -> bytes:
-    """A ``TClonesArray`` of ``objects`` of ``classname``, as its ``Streamer`` writes it."""
+    """A ``TClonesArray`` of ``objects`` of ``classname``, as its ``Streamer`` writes it.
+
+    ``bypass`` asks for the member-by-member form ROOT's ``kBypassStreamer`` bit asks for, and
+    a class that streams itself (:data:`SELF_STREAMED`) is written one object after another
+    either way - with the bit clear, which is what ROOT reads such an array back by.
+    """
     _checksum, version, _elements = INFOS[classname]
+    member_wise = bool(bypass) and classname not in SELF_STREAMED
     buf = WBuffer()
     at = buf.start(INFOS["TClonesArray"][1])
-    _tobject(buf, BYPASS_STREAMER if bypass else 0)
+    _tobject(buf, BYPASS_STREAMER if member_wise else 0)
     buf.string(f"{classname}s")  # fName: the class's name, made plural
     buf.string(f"{classname};{version}")
     buf.raw(struct.pack(">ii", len(objects), 0))  # how many, and the lower bound
-    if bypass:
+    if member_wise:
         _members(buf, classname, objects)
     else:
         for get in objects:
