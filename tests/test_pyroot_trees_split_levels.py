@@ -36,6 +36,7 @@ from xrdroot.pycint.execute import run_source
 from xrdroot.pycxx.runtime.namespace import DECLARED
 from xrdroot.pyroot.stl import std
 from xrdroot.wbranch import ELEMENT_BITS, WHOLE_BITS
+from xrdroot.wclasses import checksum
 from xrdroot.wcolumns import TextsColumn
 from xrdroot.wsplit import BRANCH_ANY, BRANCH_OBJECT
 
@@ -237,12 +238,14 @@ def test_a_set_of_strings_is_the_collection_the_oracle_writes_too() -> None:
     assert tree.GetLeaf("sstr").GetTypeName() == "set<string>"
 
 
-def test_a_fixed_array_of_classes_keeps_the_object_whole_at_any_split_level() -> None:
-    """A fixed array of a program's classes - `std::array<B,42>`, `B a5[42]`, the shape
-    `roottest`'s `stdarray/modelCheckValues` writes - is not a member a branch of its own
-    holds: the split of such an array is a shape this writer has not measured, so the
-    object keeps its whole-branch fallback, which is how the test passed before the arm
-    that accepts one member existed."""
+def test_a_fixed_array_of_classes_is_the_childless_branch_the_oracle_makes() -> None:
+    """A fixed array of a program's classes - `std::array<B,42>`, `B a5[42]`, the shapes
+    `roottest`'s `stdarray` family writes - splits as the oracle does: the class's members
+    each a branch, and the array's branch named with its dimensions, `a4[42]`, childless,
+    holding the whole array's records one after another - one record per element, the
+    class's own - with one leaf typed the class and `kBranchAny`, the first fill's bit for
+    a childless sub-branch whose streamer type (`kAny` with `kOffsetL`) is past
+    `kObject`, which the constructor's own list never gives an array."""
     source = r"""
 #include <array>
 class B {};
@@ -260,7 +263,131 @@ void holdarr() {}
     tree.Fill()
     branches = tree.GetListOfBranches()
     assert [branch.GetName() for branch in branches] == ["h"]
-    assert not branches[0].GetListOfBranches(), "the whole-branch fallback, as it always was"
+    under = {sub.GetName(): sub for sub in branches[0].GetListOfBranches()}
+    assert set(under) == {"a4[42]", "a5[42]"}, "a branch per array, named with its dimensions"
+    for name in ("a4[42]", "a5[42]"):
+        assert _leaves(under[name]) == [(name.partition("[")[0], "B")]
+        assert not under[name].GetListOfBranches(), "the array's records stay whole in it"
+    spec = tree._store.specs()["h"]
+    built = spec.build("h", 32000)
+    held = {child.name: child for child in built.children}
+    for name in ("a4[42]", "a5[42]"):
+        assert held[name].bits == ELEMENT_BITS | BRANCH_ANY, "InitializeOffsets' childless bit"
+
+
+def test_the_array_s_branch_holds_the_records_the_oracle_writes() -> None:
+    """Each element of the array is the record its class streams, one after another with
+    no count between them: an empty class's is ten bytes - the count, the version, the
+    checksum - and forty-two of them make the entry, as the oracle's own basket for the
+    same class holds."""
+    source = r"""
+#include <array>
+class B {};
+class Holder {
+public:
+   std::array<B, 42> a4;
+};
+void holdarr() {}
+"""
+    run_source(source, "holdarr.C")
+    tree = ROOT.TTree("t", "arrays")
+    holder = DECLARED["Holder"]()
+    tree.Branch("h", holder, 32000, 99)
+    tree.Fill()
+    spec = tree._store.specs()["h"]
+    taken = spec.taken(_instance_of(holder))
+    assert len(taken) == 1
+    record = taken[0]
+    one = struct.pack(">I", 0x6 | 0x40000000) + b"\x00\x00" + struct.pack(">I", checksum("B", ()))
+    assert record == one * 42, "forty-two records, each the class's own ten bytes"
+
+
+def test_the_split_tree_reads_back_its_numbers_and_arrays_together() -> None:
+    """The `stdarray/modelCheckValues` shape: a class of number arrays and class arrays,
+    split at the default level, read back with every member the value it was filled with
+    - the flat arrays, the nested ones, and the arrays of classes - through the address
+    a macro binds and the reader value it declares."""
+    source = r"""
+#include <array>
+namespace edm2 {
+class B {};
+class A {
+public:
+   std::array<int,3> a0 {{3,6,9}};
+   int a1[3] = {3,6,9};
+   std::array<std::array<int,3>,3> a2 {{ {{1,2,3}},{{1,2,3}},{{1,2,3}} }};
+   std::array<B,42> a4;
+   B a5[42];
+   std::array<float,3> a6 {{3,6,9}};
+};
+}
+void modelwrite() {}
+"""
+    run_source(source, "modelwrite.C")
+    with ROOT.TFile.Open("model.root", "RECREATE") as handle:
+        tree = ROOT.TTree("mytree", "thetree")
+        a = DECLARED["A"]()
+        tree.Branch("a", a)
+        tree.Fill()
+        tree.SetDirectory(handle)
+        tree.Write()
+    with ROOT.TFile.Open("model.root") as opened:
+        tree = opened.Get("mytree")
+        bound = DECLARED["A"]()
+        tree.SetBranchAddress("a", bound)
+        tree.GetEntry(0)
+        assert list(bound.a0) == [3, 6, 9] and list(bound.a1) == [3, 6, 9]
+        assert [list(one) for one in bound.a2] == [[1, 2, 3]] * 3
+        assert list(bound.a6) == [3.0, 6.0, 9.0]
+        assert len(bound.a4) == 42 and len(bound.a5) == 42
+        reader = ROOT.TTreeReader("mytree", opened)
+        value = ROOT.TTreeReaderValue[DECLARED["A"]](reader, "a")
+        assert reader.Next()
+        read = value.Get()
+        assert [list(one) for one in read.a2] == [[1, 2, 3]] * 3, "the nested array's chunks"
+        assert len(read.a4) == 42, "the class array, each element its class"
+
+
+def test_an_array_of_a_class_with_members_reads_back_the_values() -> None:
+    """The `colWiseRead_31` shape: `std::array<ArrayHolder,3>` where the held class has a
+    vector and an array of its own - read back with the elements objects of the class the
+    program declared, their members filled, so a method that walks them answers what the
+    write printed."""
+    source = r"""
+#include <array>
+#include <vector>
+template <class T = int>
+class ArrayHolderT {
+public:
+   std::vector<double> m_v {10, 11};
+   std::array<T, 3> m_a {{0, 0, 0}};
+};
+using ArrayHolder = ArrayHolderT<int>;
+class MetaArrayHolder {
+public:
+   std::array<ArrayHolder, 3> m_a;
+};
+void metawrite() {}
+"""
+    run_source(source, "metawrite.C")
+    with ROOT.TFile.Open("meta.root", "RECREATE") as handle:
+        tree = ROOT.TTree("mytree", "thetree")
+        meta = DECLARED["MetaArrayHolder"]()
+        for at, one in enumerate(meta.m_a):
+            one.m_a[0] = at
+        tree.Branch("mybranch", meta)
+        tree.Fill()
+        tree.SetDirectory(handle)
+        tree.Write()
+    with ROOT.TFile.Open("meta.root") as opened:
+        reader = ROOT.TTreeReader("mytree", opened)
+        value = ROOT.TTreeReaderValue[DECLARED["MetaArrayHolder"]](reader, "mybranch")
+        assert reader.Next()
+        read = value.Get()
+        held = list(read.m_a)
+        assert len(held) == 3, "three elements, each the class the program declared"
+        assert [list(one.m_a)[0] for one in held] == [0, 1, 2], "each element's own members"
+        assert [list(one.m_v) for one in held] == [[10.0, 11.0]] * 3
 
 
 def test_a_class_with_a_base_is_macrosplits_whatever_it_holds() -> None:

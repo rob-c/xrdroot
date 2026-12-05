@@ -363,17 +363,23 @@ class _Unroller:
         as ROOT does: a number or a fixed array of them, a ``TString``, one of
         :data:`WRITTEN_WHOLE`, or a class the program declared held by value - which is the
         branch ROOT gives a class member at split level 1, where it splits the object's
-        members and each member's own members stay whole inside it. Anything else, a container,
-        a pointer, or a *fixed array* of a program's classes - whose split this writer has not
-        measured - keeps the whole object unsplit, which is how it was written before."""
+        members and each member's own members stay whole inside it. A *fixed array* of a
+        program's classes is the same shape with the array's records one after another in
+        it - ``TStreamerElement::CannotSplit`` refuses the array, and the branch holds the
+        whole of it - measured on the 6.40 oracle: the branch named with its dimensions,
+        ``a4[42]``, one leaf typed the class, and ``kBranchAny``, the first fill's bit for a
+        childless sub-branch whose streamer type is past ``kObject``. Anything else, a
+        container or a pointer, keeps the whole object unsplit, which is how it was
+        written before."""
         element, stype = node.element, node.stype
         numbers = stype in BASIC or _numbers(stype)
         if element[0] == "TStreamerBasicType" and numbers:
             return node
         if stype == TSTRING or (stype in (OBJECT, ANY) and _class_of(element) in WRITTEN_WHOLE):
             return node
-        if stype in (OBJECT, ANY) and _declared_class(self.catalogue, element):
-            return node  # a member, one of them - not the array of some that stype 81/82 names
+        held = (OBJECT, ANY, OBJECT + OFFSET_L, ANY + OFFSET_L)
+        if stype in held and _declared_class(self.catalogue, element):
+            return node
         raise UnsupportedFeatureError(
             f"{node.owner}::{element[1]} is a member this writer does not write into a branch "
             f"of its own yet; give the branch split level 0 and the object is written whole"
@@ -386,12 +392,14 @@ WRITTEN_WHOLE = frozenset({"TVector3", "TRef", "TRefArray"})
 
 
 def _declared_class(catalogue: Catalogue, element: Element) -> bool:
-    """Is the class of ``element`` one the program declared - the member a branch of its own
-    holds whole, as ROOT holds a class member at split level 1?
+    """Is the class of ``element`` one the program declared - a member, or a fixed array of
+    them, a branch of its own holds whole, as ROOT holds a class member at split level 1
+    and the array ``CannotSplit`` refuses?
 
     The stype gate that brings a call here - ``61`` or ``62``, ``kObject`` or ``kAny``, by
-    value - has already settled the element's kind and its not being a pointer, exactly as
-    the ``WRITTEN_WHOLE`` arm beside it trusts the same gate."""
+    value, or either with ``kOffsetL`` for the array - has already settled the element's
+    kind and its not being a pointer, exactly as the ``WRITTEN_WHOLE`` arm beside it trusts
+    the same gate."""
     held = _class_of(element)
     return held is not None and catalogue.declared(held) is not None
 
@@ -550,11 +558,15 @@ class SplitDeclared(Spec):
         bit, the branch a level-1 split gives it. ``owner`` is the branch's own class - for
         the top the class it holds, for a member the class the member is - because ROOT asks
         ``CanSelfReference`` of the branch's class, not of the class that declared the member."""
-        if stype == ANY and not children:
+        if stype in (ANY, ANY + OFFSET_L, OBJECT + OFFSET_L) and not children:
             # InitializeOffsets' law, whatever the class: every class that reaches here is a
             # plain one that may point back at itself, because CanSelfReference's two
             # exclusions live outside the callers - a ``TString`` member's ``kTString`` is not
             # in SELF_REFERENCING, and a container member is refused a split before this.
+            # The array's own stype - ``kAny`` or ``kObject`` with ``kOffsetL`` - is past
+            # ``kObject`` too and childless, so it carries the same bit even when the class
+            # derives from ``TObject``, whose ``kBranchObject`` the constructor's list never
+            # gives an array.
             return ELEMENT_BITS | BRANCH_ANY
         if stype not in SELF_REFERENCING:
             return ELEMENT_BITS

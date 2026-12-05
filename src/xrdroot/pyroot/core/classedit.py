@@ -95,3 +95,57 @@ class TClassEdit:
         """``CleanType(name)``: the name without ROOT's own typedefs or a trailing space -
         which, for the names a macro writes, is the name as written."""
         return str(name).strip()
+
+    @staticmethod
+    def GetStdArrayProperties(
+        typeName: Any, typeNameBuf: Any, maxIndices: Any, ndim: Any
+    ) -> bool:
+        """``GetStdArrayProperties(name, buf, maxIndices, ndim)``: what an ``std::array``
+        spelling holds - the type of its values into ``buf``, how many dimensions into
+        ``ndim``, and each one's size into ``maxIndices``, outermost first - or ``False``
+        for a name that is not an ``array<...>``.
+
+        An array nested in another holds an array of its own, so the walk takes each
+        front argument's spelling in turn until it is no array's: five nestings is where
+        it stops, as ROOT's own loop does, and the type named is the innermost one's with
+        its own arguments kept - ``array<array<A<array<int,6>>,4>,3>`` is two dimensions
+        of three and four holding ``A<array<int,6> >``.
+        """
+        whole = str(typeName)
+        if not whole.startswith("array<"):
+            return False
+        node = typenames.parse(whole)
+        dims = 0
+        while node.arguments and dims < 5:
+            dims += 1
+            _index_into(maxIndices, dims - 1, _count_of(node.arguments[-1].name))
+            front = typenames.render(node.arguments[0])
+            if not front.startswith("array<"):
+                _written_into(typeNameBuf, front)
+                _count_into(ndim, dims)
+                return True
+            node = typenames.parse(front)
+        _count_into(ndim, dims)
+        return True
+
+
+def _count_of(text: str) -> int:
+    """What C's ``atoi`` reads of a name: the whole number it starts with, else nothing."""
+    spelled = text.strip()
+    at = 1 if spelled[:1] in ("-", "+") and len(spelled) > 1 and spelled[1].isdigit() else 0
+    while at < len(spelled) and spelled[at].isdigit():
+        at += 1
+    return int(spelled[:at] or 0)
+
+
+def _index_into(maxIndices: Any, at: int, size: int) -> None:
+    """One maximum index into the array ROOT writes them through - the local a macro
+    passes by reference, or the cell a translated local is."""
+    held = getattr(maxIndices, "value", maxIndices)
+    held[at] = size
+
+
+def _count_into(ndim: Any, dims: int) -> None:
+    """The count into the ``int &`` ROOT writes it through: a translated local's cell."""
+    if hasattr(ndim, "value"):
+        ndim.value = dims

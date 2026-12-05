@@ -313,7 +313,7 @@ def new_value(classname: str) -> Any:
         # ``std::pair`` is two members and no class: a default-made one holds a zero of each, which
         # is what ``new pair<int,double>()`` is and what a branch of one needs to have a value.
         return Pair(*(_zero_of(arg.text()) for arg in found.args))
-    cls = find_class(found.name)
+    cls = find_class(class_name(found))
     if cls is None:
         from .reflection import _class_named
 
@@ -1037,6 +1037,8 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
         return _pointed(value, found, current)
     if found.name in STL_KINDS:
         return _refilled(value, found, current)
+    if found.name in ARRAY_TEMPLATES and found.args:
+        return _array_refilled(value, found, current)
     width = bitset_width(found)
     if width is not None:
         return _bitset_of(width, value)
@@ -1100,7 +1102,7 @@ def _pointed(value: Any, found: Spelled, current: Any) -> Any:
     member is, so there the member's own type names it.
     """
     streamed = str(getattr(value, "classname", "")) if isinstance(value, Mapping) else ""
-    named = streamed or found.name
+    named = streamed or class_name(found)
     clones = _clones_member(named, value, current)
     if clones is not _MISSING:
         return clones
@@ -1297,7 +1299,16 @@ def _object(value: Any, found: Spelled, current: Any) -> Any:
     held = _collection(found.name, value, current)
     if held is not None:
         return held
-    cls = find_class(found.name)
+    cls = find_class(class_name(found))
+    if isinstance(value, list) and hasattr(current, "clear"):
+        # A fixed array of the class - ``T m[N]`` - read as the list of its elements'
+        # records: each becomes an object of the class, into the array the constructor
+        # made, as ROOT reads the members a split branch holds into the object.
+        current.clear()
+        add = getattr(current, "push_back", None) or _appender(current)
+        for item in value:
+            add(converted(item, found, None))
+        return current
     if not isinstance(value, Mapping):
         return value
     if cls is None:  # one of ROOT's classes, held by value
@@ -1388,6 +1399,42 @@ def _refilled(value: Any, found: Spelled, current: Any) -> Any:
     for item in items:
         add(converted(item, found.args[0], None))
     return current
+
+
+def _array_refilled(value: Any, found: Spelled, current: Any) -> Any:
+    """A ``std::array`` member given what was read for it, each element converted to what
+    it holds - the flat run a leaf or a record read leaves, an array nested in another
+    holding its own width of the values one after another: ``array<array<int,3>,3>`` is
+    nine ints, three of them each element.
+
+    The flat run is chunked by the width the element's own type declares before each
+    chunk is converted, because the array's constructor takes a count - ``push_back`` of
+    the number 3 on an array of arrays would make an element of three zeros, the C++
+    ``vector<int>(3)`` - where a member that is not one nested in another takes its values
+    one at a time, as they were read.
+    """
+    if current is None or not hasattr(current, "clear"):
+        return value
+    width = _flat_width(found.args[0])
+    items = list(value.items()) if isinstance(value, Mapping) else list(value)
+    if width > 1 and len(items) % width == 0 and all(
+        not isinstance(item, (list, tuple, np.ndarray, Mapping)) for item in items
+    ):
+        items = [items[at : at + width] for at in range(0, len(items), width)]
+    current.clear()
+    add = getattr(current, "push_back", None) or _appender(current)
+    for item in items:
+        add(converted(item, found.args[0], None))
+    return current
+
+
+def _flat_width(found: Spelled) -> int:
+    """How many of the values a flat run holds one element of ``found`` takes: a plain type
+    one, an array nested in another its own count of its element's width."""
+    if found.name in ARRAY_TEMPLATES and found.args:
+        count = found.args[1].text() if found.args[1:] else ""
+        return int(count) * _flat_width(found.args[0]) if count.isdigit() else 1
+    return 1
 
 
 def _appender(current: Any) -> Callable[[Any], None]:

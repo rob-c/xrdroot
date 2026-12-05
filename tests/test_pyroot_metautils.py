@@ -17,6 +17,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.cppstd import unistd
 from xrdroot.cppstd.cells import Cell
+from xrdroot.pyroot.stl import std
 
 
 @pytest.fixture(autouse=True)
@@ -85,3 +86,29 @@ def test_each_namespace_prints_as_the_class_root_names_it():
         (repr(ROOT.TMetaUtils), "<namespace ROOT::TMetaUtils>"),
         (repr(ROOT.FoundationUtils), "<namespace ROOT::FoundationUtils>"),
     )
+
+
+def test_an_std_array_s_properties_are_what_roots_own_test_prints():
+    """``TClassEdit::GetStdArrayProperties``: the values' type, the count of dimensions
+    and each one's maximum index, outermost first - ROOT's own ``namesAnalysis`` answers
+    these numbers for the same names, and a name that is no array is refused."""
+    buf, dims = Cell(""), Cell(0)
+    maxi = std.array["int", 5]([0, 0, 0, 0, 0])
+
+    def properties(name: str) -> tuple[bool, object, object, object]:
+        buf.value, dims.value = "", 0
+        maxi.assign([0, 0, 0, 0, 0])
+        found = ROOT.TClassEdit.GetStdArrayProperties(name, buf, maxi, dims)
+        return found, buf.value, dims.value, list(maxi)
+
+    expect((properties("C<array<bool,4>,array<int,5>>"),
+            (False, "", 0, [0, 0, 0, 0, 0])))
+    expect((properties("array<int,3>"), (True, "int", 1, [3, 0, 0, 0, 0])))
+    expect((properties("array<array<T,4>,3>"), (True, "T", 2, [3, 4, 0, 0, 0])))
+    expect((properties("array<array<array<L,16>,4>,3>"),
+            (True, "L", 3, [3, 4, 16, 0, 0])))
+    expect((properties("array<A<int>,12>"), (True, "A<int>", 1, [12, 0, 0, 0, 0])))
+    expect((properties("array<array<A<array<int,6>>,4>,3>"),
+            (True, "A<array<int,6> >", 2, [3, 4, 0, 0, 0])))
+    expect((properties("array<array<array<array<array<c,18>,13>,16>,4>,3>"),
+            (True, "c", 5, [3, 4, 16, 13, 18])))

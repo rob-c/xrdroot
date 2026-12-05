@@ -194,6 +194,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # the qualifier the macro writes is the base class's.
     ("DiagProd", 4): (2, 3),
     ("DecodeNameCycle", 3): (2,),
+    # ``TClassEdit::GetStdArrayProperties(name, buf, maxi, ndim)`` fills the three the macro
+    # hands it: the values' type, the five maximum indices and how many of them there are
+    # (``roottest/root/io/stdarray/namesAnalysis``). The array is mutable where it is; the
+    # string and the number need the cell.
+    ("GetStdArrayProperties", 4): (1, 3),
     ("DecodeNameCycle", 4): (2,),
     ("HLS2RGB", 6): (3, 4, 5),
     ("RGB2HLS", 6): (3, 4, 5),

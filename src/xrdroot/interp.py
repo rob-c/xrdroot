@@ -2584,6 +2584,9 @@ def _declared(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column:
     name, header = declared
     if header and leaf.ltype in OBJECTS_INLINE + OBJECTS_POINTED:
         column = _pointer_member(name, leaf.ltype, source)
+    elif header and leaf.ltype - OFFSET_L in OBJECTS_HELD_BY_VALUE:
+        # A fixed-size array of a class: ``kObject`` or ``kAny`` with ``kOffsetL``.
+        column = _fixed_member(name, leaf.length, source)
     else:
         column = _declared_node(parse(name), name, header, branch, source)
     return _per_object(column, leaf)
@@ -2601,6 +2604,19 @@ def _pointer_member(name: str, ltype: int, source: Source) -> Column:
         return Values("object", _embedded(name.rstrip("*"), source, ()))
     classes = _Described(source, ())
     return Values("object", lambda buf: buf.any(classes))
+
+
+def _fixed_member(name: str, count: int, source: Source) -> Column:
+    """A fixed-size array of a class a member's branch holds whole - ``T m[N]``, the
+    ``std::array<T,N>`` a dictionary lays out as one - each entry the array's records
+    one after another with no count between them, which is how ``WriteFastArray`` writes
+    the array ``TStreamerElement::CannotSplit`` refuses to split.
+
+    The leaf's own length says the count, as it does for the numbers a fixed array of
+    them holds.
+    """
+    one = _embedded(name.rstrip("*"), source, ())
+    return Values("list", lambda buf: [one(buf) for _ in range(count)])
 
 
 def _per_object(column: Column, leaf: LeafRecord) -> Column:

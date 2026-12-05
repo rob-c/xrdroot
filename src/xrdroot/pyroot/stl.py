@@ -127,7 +127,18 @@ def _root_type_part(owner: Any, part: str) -> Any:
 
 def _resolve_root_type(name: str) -> type | None:
     """The class a C++ type name is, among ROOT's names - or among the classes the interpreter
-    declared, which is how ``ArrayHolderT<int>`` of a macro is found."""
+    declared, which is how ``ArrayHolderT<int>`` of a macro is found.
+
+    The declared classes are asked first: the name of one reaches the ROOT namespace's walk
+    too - the host resolves it - and a template's name there answers the stand-in's own
+    instance, a class with no layout of the members it declared, where the program's own
+    instance is the class the translation made.
+    """
+    from .core.declared import find_class
+
+    declared = find_class(name)
+    if declared is not None:
+        return declared
     import xrdroot.pyroot as ROOT
 
     found: Any = ROOT
@@ -137,9 +148,7 @@ def _resolve_root_type(name: str) -> type | None:
             break
     if isinstance(found, type):
         return found
-    from .core.declared import find_class
-
-    return find_class(name)
+    return None
 
 
 def _rvec_of(kind: Any) -> type:
