@@ -1646,7 +1646,9 @@ what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
 `SetGuideState`, a clip plane or box through `GetClipSet()`,
 `GetAutoRotator()->Start()` - and saves what it shows with `SavePicture`
 (PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
-In batch nothing opens; a picture is drawn off the screen.
+In batch nothing opens; a picture is drawn off the screen. A page that cannot make
+one says why on stderr in ROOT's `Error in <TGLViewer::SavePicture>: ...` line, and
+the asking is made again once before `SavePicture` returns false.
 
 ```python
 geom = ROOT.TGeoManager.Import("aleph.root")

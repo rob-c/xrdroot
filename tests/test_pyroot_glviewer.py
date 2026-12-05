@@ -171,6 +171,24 @@ def test_a_gif_whose_picture_fails_is_not_saved(
     assert not drawn.SavePicture(str(tmp_path / "b.gif"))
 
 
+def test_a_picture_the_page_cannot_make_is_no_picture_and_says_why(
+    drawn: TGLViewer, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ROOT's viewer gives a picture or an error line; a page that refuses one must not hang."""
+    view = drawn.GetView()
+    view.evaluate("window.__toImage = Plotly.toImage; "
+                  "Plotly.toImage = () => Promise.reject(new Error('no WebGL here')); true")
+    try:
+        started = time.monotonic()
+        assert not drawn.SavePicture(str(tmp_path / "refused.png"))
+        assert time.monotonic() - started < 20.0  # the page said so, twice, and at once
+        assert not (tmp_path / "refused.png").exists()
+    finally:
+        view.evaluate("Plotly.toImage = window.__toImage; true")
+    assert capsys.readouterr().err.count(
+        "Error in <TGLViewer::SavePicture>: no WebGL here") == 1  # fmt: skip
+
+
 def test_the_style_camera_colours_and_guides_reach_the_page(drawn: TGLViewer) -> None:
     drawn.SetStyle(TGLRnrCtx.kWireFrame)
     drawn.SetCurrentCamera(TGLViewer.kCameraOrthoXOY)

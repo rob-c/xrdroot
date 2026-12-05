@@ -43,7 +43,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff;
 SCRIPT = """
 (function () {
   "use strict";
-  const xrd = {ready: false, picture: null, drawn: 0};
+  const xrd = {ready: false, picture: null, pictures: {}, drawn: 0};
   window.xrd = xrd;
   const state = {
     style: 0, background: "#ffffff", foreground: "#000000", axes: 0, reference: null,
@@ -487,13 +487,36 @@ SCRIPT = """
     if (on) spinner = setInterval(() => xrd.turn(state.spin, 0), 40);
   };
 
-  xrd.snapshot = function (width, height, format) {
+  // A picture the page cannot make is a 'picture' event too, carrying why: a program waiting
+  // for one hears of the failure at once instead of waiting out its own timeout, and asking
+  // again is then its own decision. Nothing an image can fail with is left unhandled. Each
+  // asking is ticketed, and keeps its picture under that ticket, so that an answer to an
+  // earlier one - still in flight - cannot be mistaken for this one's.
+  xrd.snapshot = function (width, height, format, ticket) {
     xrd.picture = null;
+    xrd.pictures = {};
     const asked = {format: format || "png", width: width, height: height};
-    return Plotly.toImage(plot, asked).then(url => {
+    const done = url => {
+      if (!url) return failed("the page made no picture");
       xrd.picture = url;
-      post("picture", {size: url.length});
-    });
+      xrd.pictures[ticket] = url;
+      post("picture", {ok: true, ticket: ticket, size: url.length});
+      return url;
+    };
+    const failed = why => {
+      const said = why && (why.message || why);
+      post("picture", {ok: false, ticket: ticket, reason: String(said || "no reason given")});
+      return null;
+    };
+    if (typeof Plotly === "undefined" || !Plotly.toImage) return failed("plotly.js is not loaded");
+    if (!plot) return failed("the page has drawn nothing yet");
+    let made;
+    try {
+      made = Plotly.toImage(plot, asked);
+    } catch (err) {
+      return failed(err);
+    }
+    return Promise.resolve(made).then(done, failed);
   };
 
   // What the page shows, for a program - and a test - to ask.

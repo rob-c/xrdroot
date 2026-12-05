@@ -15,6 +15,7 @@ from __future__ import annotations
 import atexit
 import base64
 import json
+import sys
 import tempfile
 import weakref
 from collections.abc import Callable
@@ -42,6 +43,11 @@ _OPEN: weakref.WeakSet[Any] = weakref.WeakSet()
 
 #: The picture files the page writes itself - plotly's own formats - by suffix.
 PICTURE_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".svg": "svg"}
+
+#: How long the page is given to draw what is shown, and then to answer each asking for a
+#: picture of it: a page that cannot make one says so at once, and one that says nothing at all
+#: is asked again - a viewer's own 30 s wait, twice over, would outlast the harness's timeout.
+SNAPSHOT_TIMEOUT = 10.0
 
 
 def _close_all() -> None:
@@ -81,7 +87,11 @@ class GLView:
         #: how many the page has answered - in whatever order their calls finished.
         self._drawn, self._asked, self._done = 0, 0, 0
         self._waiting: list[str] = []
-        self._picture_ready, self._serial = False, 0
+        #: Whether the page has answered the snapshot it was last asked for, and why it could
+        #: not make the picture when it could not - the page says so as soon as it knows. Each
+        #: asking is ticketed, so that an answer to an earlier one is left alone.
+        self._picture_ready, self._picture_reason, self._picture_ticket = False, "", 0
+        self._serial = 0
         self._directory = tempfile.TemporaryDirectory(prefix="xrdroot-gl-")
         self.widget = QtWidgets.QWidget(parent)
         self.view = engine.QWebEngineView(self.widget)
@@ -153,7 +163,16 @@ class GLView:
         elif kind == "reset":
             self.reset_camera()
         elif kind == "picture":
-            self._picture_ready = True
+            self._answered(event)
+
+    def _answered(self, event: dict[str, Any]) -> None:
+        """The page's answer to a snapshot - if it is the answer to the one being waited on:
+        a slow one asked for earlier can still arrive, and is not to be taken for this."""
+        if int(event.get("ticket", 0)) != self._picture_ticket:
+            return
+        self._picture_ready = True
+        self._picture_reason = "" if event.get("ok", True) else str(
+            event.get("reason") or "the page gave no reason")  # fmt: skip
 
     def _flush(self) -> None:
         waiting, self._waiting = self._waiting, []
@@ -279,13 +298,28 @@ class GLView:
                 f"the 3-D viewer saves pictures as {', '.join(sorted(PICTURE_FORMATS))}, not "
                 f"{target.suffix or 'a file without a suffix'}; save it as a PNG and convert it"
             )
-        self._picture_ready = False
-        self.settle()
-        self.page.runJavaScript(f"xrd.snapshot({int(width)}, {int(height)}, {json.dumps(kind)})")
-        if not wait_until(lambda: self._picture_ready):
-            return False
-        url = self.evaluate("xrd.picture")
-        return _written_picture(target, str(url or ""), kind)
+        url = self._snapshot(width, height, kind)
+        return url is not None and _written_picture(target, url, kind)
+
+    def _snapshot(self, width: int, height: int, kind: str) -> str | None:
+        """What the page shows as a data URL, or ``None``: asked twice, since a page still
+        settling can fail the first - and a second failure is told on stderr with its reason.
+        """
+        reason = ""
+        for _attempt in (1, 2):
+            self._picture_ready, self._picture_reason = False, ""
+            self._picture_ticket += 1
+            self.settle(SNAPSHOT_TIMEOUT)
+            self.page.runJavaScript(_snapshot_script(width, height, kind, self._picture_ticket))
+            if not wait_until(lambda: self._picture_ready, SNAPSHOT_TIMEOUT):
+                reason = f"the page did not answer within {SNAPSHOT_TIMEOUT:.0f} s"
+            elif not self._picture_reason:
+                return str(self.evaluate(f"xrd.pictures[{self._picture_ticket}]",
+                                         SNAPSHOT_TIMEOUT) or "")  # fmt: skip
+            else:
+                reason = self._picture_reason
+        sys.stderr.write(f"Error in <TGLViewer::SavePicture>: {reason}\n")
+        return None
 
     def close(self) -> None:
         """Let the page go - with the view that holds it - and take its directory away."""
@@ -302,6 +336,23 @@ class GLView:
             # a deletion waits for an event loop; there may be none running, so do it now
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
         self._directory.cleanup()
+
+
+def _snapshot_script(width: int, height: int, kind: str, ticket: int) -> str:
+    """The call asking the page for a picture, guarded: a page whose script has not run yet
+    has no ``xrd`` to ask, and that is said at once rather than waited on for. The ticket
+    names the asking, so an answer to an earlier one is known for what it is."""
+    missing = json.dumps({"event": "picture", "ticket": int(ticket), "ok": False,
+                          "reason": "the page has no script yet"})  # fmt: skip
+    return (
+        "(function () {\n"
+        "  if (!window.xrd || !window.xrd.snapshot) {\n"
+        f"    console.log('xrd:' + JSON.stringify({missing}));\n"
+        "    return;\n"
+        "  }\n"
+        f"  xrd.snapshot({int(width)}, {int(height)}, {json.dumps(kind)}, {int(ticket)});\n"
+        "})()"
+    )
 
 
 def _written_picture(target: Path, url: str, kind: str) -> bool:

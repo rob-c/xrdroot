@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -331,6 +332,67 @@ def test_a_picture_the_page_never_makes_is_not_saved(
     assert not viewmodule._written_picture(tmp_path / "x.png", "", "png")
     viewmodule._written_picture(tmp_path / "x.svg", "data:image/svg+xml,%3Csvg%3E", "svg")
     assert (tmp_path / "x.svg").read_text() == "<svg>"
+
+
+def test_an_answer_to_an_earlier_snapshot_is_left_alone(view: GLView) -> None:
+    """A page can answer a picture asked for before this one: that answer is not this one's."""
+    view._picture_ready, view._picture_ticket = False, 7
+    view._event({"event": "picture", "ticket": 6, "ok": True})
+    assert not view._picture_ready
+    view._event({"event": "picture", "ticket": 7, "ok": False, "reason": "gone"})
+    assert view._picture_ready and view._picture_reason == "gone"
+    view._event({"event": "picture", "ticket": 7, "ok": False})
+    assert view._picture_reason == "the page gave no reason"
+    view._event({"event": "picture", "ticket": 7})  # a page that says it made one
+    assert view._picture_reason == ""
+
+
+def test_a_snapshot_the_page_cannot_make_fails_at_once_and_says_why(
+    view: GLView, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The page's image is refused: waiting for it must not be waiting out a timeout, and the
+    page's own words about it are ROOT's error line, twice asked and twice refused."""
+    _page(view, "window.__toImage = Plotly.toImage; "
+               "Plotly.toImage = () => Promise.reject(new Error('no WebGL here')); true")
+    try:
+        started = time.monotonic()
+        assert not view.picture(tmp_path / "never.png")
+        assert time.monotonic() - started < 10.0  # the page said so; nothing waited on it
+        assert not (tmp_path / "never.png").exists()
+    finally:
+        _page(view, "Plotly.toImage = window.__toImage; true")
+    assert capsys.readouterr().err.count(
+        "Error in <TGLViewer::SavePicture>: no WebGL here") == 1  # fmt: skip
+
+
+def test_a_snapshot_that_fails_once_is_taken_again_and_the_picture_saved(
+    view: GLView, tmp_path: Path,
+) -> None:
+    from PIL import Image
+
+    _page(view, "(() => { const real = Plotly.toImage; let refusals = 1;"
+               "Plotly.toImage = (...args) => (refusals-- > 0)"
+               " ? Promise.reject(new Error('not yet')) : real.apply(Plotly, args);"
+               "return true; })()")  # fmt: skip
+    assert view.picture(tmp_path / "again.png", 120, 90)
+    with Image.open(tmp_path / "again.png") as made:
+        assert made.size == (120, 90)
+
+
+def test_a_snapshot_asked_before_the_page_has_its_script_says_so_at_once(
+    view: GLView, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A page whose script has not run has no ``xrd`` to ask: said at once, not waited for."""
+    _page(view, "window.__xrd_held = window.xrd; delete window.xrd; true")
+    try:
+        started = time.monotonic()
+        assert not view.picture(tmp_path / "early.png")
+        assert time.monotonic() - started < 10.0
+    finally:
+        _page(view, "window.xrd = window.__xrd_held; true")
+    assert "Error in <TGLViewer::SavePicture>: the page has no script yet" in (
+        capsys.readouterr().err)
+    assert view.summary()["pieces"] == 3  # the page is its own again
 
 
 def test_what_the_page_cannot_answer_is_no_summary(
