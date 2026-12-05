@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+import websupport
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
 from xrdroot.errors import UnsupportedFeatureError
@@ -82,26 +83,13 @@ def test_a_jagged_column_reaches_a_macros_lambda_as_an_rvec() -> None:
     assert entrywise(len)(["ab", "c"]).tolist() == [2, 1]
 
 
-class _Response:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def __enter__(self) -> _Response:
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        return None
-
-    def read(self) -> bytes:
-        return self.data
-
-
-def test_a_root_file_named_by_a_url_is_fetched_and_read(monkeypatch: Any) -> None:
-    served = (DATA / "simple.root").read_bytes()
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, **_: _Response(served))
-    f = ROOT.TFile.Open("http://h/simple.root")
-    assert f is not None and f.GetListOfKeys().GetSize() > 0
-    f.Close()
+def test_a_root_file_named_by_a_url_is_read_over_http(monkeypatch: Any) -> None:
+    monkeypatch.setattr(urllib.request, "getproxies", dict)  # 127.0.0.1 alone, no proxy between
+    with websupport.serving(DATA) as served:
+        f = ROOT.TFile.Open(served.url("simple.root"))
+        assert isinstance(f, ROOT.TWebFile)
+        assert f.GetListOfKeys().GetSize() > 0
+        f.Close()
 
 
 def test_a_macros_lambdas_of_no_columns_of_slots_and_of_collections(tmp_path: Any,

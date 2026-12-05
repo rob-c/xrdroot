@@ -205,6 +205,7 @@ nav:
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
   - "A NumPy 2 breakage needs a second venv": instructions/a-second-venv-built-as-ci-builds-it-is-the-only-way-to-see-a-numpy-2.md
+  - "A URL has two doors, so a write refusal belongs in TFile.__init__": gotchas/a-url-has-two-doors-so-a-write-refusal-belongs-in-tfile-init.md
 
 markdown_extensions:
   - admonition

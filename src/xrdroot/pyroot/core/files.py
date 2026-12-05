@@ -13,6 +13,10 @@ ends is closed then, as ROOT closes it.
 ``ls`` prints ROOT's listing: the file, what is in memory, then every key,
 the newest cycle of a name marked ``[current cycle]`` when an older is
 kept too.
+
+The file at the end of the module is ``TWebFile``: the same reading over
+``http`` or ``https``, where every byte is a request to the server, and
+where writing is the one thing it never does.
 """
 
 from __future__ import annotations
@@ -34,7 +38,8 @@ import numpy as _np
 
 from ...compression import spelled
 from ...cppstd.containers import std
-from ...errors import ROOTError
+from ...errors import ROOTError, UnsupportedFeatureError
+from ...remote import WebFile, fetch, is_remote
 from ...wdeclared import COMPLEX_TEMPLATES, Catalogue, parse_type
 from ...wdobjects import write_value
 from ...writer import Record as _Record
@@ -48,7 +53,7 @@ from .records import recorded
 from .references import file_process, settle
 from .wrapping import from_members, wrap
 
-__all__ = ["TFile", "TFileOpenHandle", "TMemFile", "TDirectoryFile", "TKey"]
+__all__ = ["TFile", "TFileOpenHandle", "TMemFile", "TDirectoryFile", "TKey", "TWebFile"]
 
 #: ``TFile``'s modes, as ROOT reads the option: upper-cased, with its synonyms.
 MODES = {
@@ -62,6 +67,31 @@ MODES = {
 }
 #: The setting ROOT writes a file with when it is not told one: zlib at level 1.
 DEFAULT_COMPRESSION = 101
+#: The options that would have the file written rather than read, none of which a URL can take.
+WRITING = ("RECREATE", "UPDATE", "CREATE", "NEW")
+
+
+def _write_mode(option: str) -> bool:
+    """Would ``option`` - ROOT's, in any case and with its other words - have the file written?"""
+    settled = option.upper().strip()
+    return any(mode in settled for mode in WRITING)
+
+
+def _refused_write(name: str, option: Any) -> UnsupportedFeatureError:
+    """The refusal a writing mode over ``http`` or ``https`` is given, by both of ROOT's doors.
+
+    ROOT answers ``TFile::TFile`` with "please use TFile::Open to access remote files"
+    and a zombie; a transport that would write a URL is worse than either, so here it
+    is one sentence that says what is unsupported and what to do instead.
+    """
+    said = str(option)
+    return UnsupportedFeatureError(
+        f"the file at {name} is read over HTTP and can never be written there, so {said!r} is "
+        f"refused: open it with TFile.Open({name!r}) or the READ option, and write a local "
+        f"file to copy to the server instead."
+    )
+
+
 #: ``TFile::fgReadaheadSize``: the bytes a batch of blocks is read ahead by - ROOT's 256 kB,
 #: shared by every file because ROOT's is a static.
 READAHEAD_SIZE = 256000
@@ -880,8 +910,6 @@ def _local(name: str) -> bool:
 
 def _fetched(name: str) -> Any:
     """What a file is read from: its path, or - for a URL - the bytes fetched from it."""
-    from ...remote import fetch, is_remote
-
     return io.BytesIO(fetch(name)) if is_remote(name) else name
 
 
@@ -911,6 +939,8 @@ class TFile(TDirectoryFile):
         compress: int = DEFAULT_COMPRESSION,
     ) -> None:
         name = str(fname)
+        if is_remote(name) and _write_mode(str(option)):  # ROOT's own refusal of this call
+            raise _refused_write(name, option)
         super().__init__(name, str(ftitle))
         self._option = MODES.get(str(option).upper().strip(), "READ")
         self._compress = int(compress)
@@ -979,10 +1009,15 @@ class TFile(TDirectoryFile):
     ) -> Any:
         """``TFile::Open``: the file, or ``None`` - a null pointer - if it would not open.
 
-        ``name`` may be what ``AsyncOpen`` gave, which opens now as it was asked to then."""
+        ``name`` may be what ``AsyncOpen`` gave, which opens now as it was asked to then,
+        and it may be an ``http`` or ``https`` URL, which is a :class:`TWebFile` here as it
+        is a web file in ROOT."""
         if isinstance(name, TFileOpenHandle):
             name, option, ftitle, compress = name._args
-        made = TFile(name, option, ftitle, compress)
+        if is_remote(str(name)):
+            made: TFile = TWebFile(name, option)
+        else:
+            made = TFile(name, option, ftitle, compress)
         return None if made.IsZombie() else made
 
     @staticmethod
@@ -1849,3 +1884,193 @@ def _generated(base: str) -> str:
             "",
         ]
     )
+
+
+# -- a file at a URL, read a range at a time ------------------------------------------------
+
+
+def _stored(buf: Any, data: bytes, where: str = "TWebFile::ReadBuffer") -> bool:
+    """Put ``data`` in ``buf`` - ROOT's ``char *buf``, filled in place - and say whether it failed.
+
+    Anything writable will do for a ``char *`` in Python: a ``bytearray``, a
+    ``memoryview``, an ``array`` of wider items, a ``ctypes`` buffer. What will
+    not take the bytes - a buffer that is too small, or read-only - is ROOT's
+    error rather than a ``TypeError`` out of the middle of a read, since a caller
+    of ROOT's ``ReadBuffer`` tests its answer.
+    """
+    try:
+        view = memoryview(buf)
+        into = view.cast("B") if view.format != "B" or view.itemsize != 1 else view
+        if into.nbytes < len(data):
+            raise ValueError(f"it holds {into.nbytes} bytes")
+        into[: len(data)] = data
+    except (TypeError, ValueError) as why:
+        message("Error", where, "the buffer cannot hold %d bytes: %s", len(data), why)
+        return True
+    return False
+
+
+class TWebFile(TFile):
+    """``TWebFile(url, option="")``: a ROOT file read over HTTP, and never written.
+
+    ``option`` is ROOT's - ``NOPROXY`` sends the requests straight to the host
+    however the environment and :meth:`SetProxy` are set - and a mode that would
+    write the file, ``RECREATE`` above all, is refused outright rather than
+    pretended at: a web server will not take back the bytes a ROOT file is.
+    """
+
+    #: ``TWebFile::fgProxy``: where every web file's requests go, while one is set.
+    _proxy = ""
+
+    def __init__(self, url: Any = "", option: Any = "") -> None:
+        name = str(url.GetUrl()) if hasattr(url, "GetUrl") else str(url)
+        said = str(option)
+        if _write_mode(said):
+            raise _refused_write(name, option)
+        self._transport: WebFile | None = None
+        self._noproxy = "NOPROXY" in said.upper()
+        super().__init__(name, "READ")
+
+    # -- opening --------------------------------------------------------------------------
+
+    def _open(self, name: str) -> None:
+        """Open the URL for reading, or leave a zombie with ROOT's error."""
+        if not is_remote(name):
+            message(
+                "Error", "TWebFile::TWebFile",
+                "%s is not a URL a web file reads: it needs http or https", name,
+            )  # fmt: skip
+            self._zombie = True
+            return
+        proxy = "" if self._noproxy else (TWebFile._proxy or None)
+        from ...file import open_root
+
+        try:
+            self._transport = WebFile(name, proxy=proxy)
+            self._reading = open_root(self._transport)
+        except FileNotFoundError:
+            self._zombify("%s does not exist", name)
+            return
+        except (OSError, ValueError, ROOTError) as why:
+            self._zombify("%s cannot be read: %s", name, why)
+            return
+        self.SetTitle(_file_title(self._reading))
+        self._keys_from(self._reading)
+        _note_layouts(self._reading)
+
+    def _zombify(self, text: str, *args: Any) -> None:
+        """Give up on the file with ROOT's error, letting go of the URL it did open."""
+        message("Error", "TWebFile::TWebFile", text, *args)
+        if self._transport is not None:
+            self._transport.close()
+            self._transport = None
+        self._zombie = True
+
+    def Close(self, option: str = "") -> None:
+        """``Close``: the file finished; nothing of the URL is kept open after it."""
+        held, self._transport = self._transport, None
+        if held is not None:
+            held.close()
+        super().Close(option)
+
+    def ReOpen(self, mode: Any = "") -> int:
+        """``ReOpen``: 1 - the mode did not change - because a web file is only ever read."""
+        settled = str(mode).upper()
+        if settled not in ("READ", "UPDATE"):
+            message(
+                "Error", "TWebFile::ReOpen", "mode must be either READ or UPDATE, not %s", settled
+            )
+        if settled == "UPDATE":
+            message("Error", "TWebFile::ReOpen", "update mode not allowed for a TWebFile")
+        return 1
+
+    # -- what it is -----------------------------------------------------------------------
+
+    def GetSize(self) -> int:
+        """``GetSize``: how many bytes the file holds, as the server said - or -1, as ROOT's."""
+        return -1 if self._transport is None else self._transport.size
+
+    def Seek(self, offset: Any, pos: Any = 0) -> None:
+        """``Seek``: where the next ``ReadBuffer`` reads - ``kBeg`` 0, ``kCur`` 1, ``kEnd`` 2."""
+        if self._transport is not None:
+            self._transport.seek(int(offset), int(pos))
+
+    # -- reading --------------------------------------------------------------------------
+
+    def _bytes_at(self, held: WebFile, pos: int, length: int) -> bytes | None:
+        """``length`` bytes from ``pos``, or ``None`` with ROOT's error when they would not come."""
+        try:
+            return held.read_at(pos, length)
+        except (OSError, ValueError, ROOTError) as why:
+            message("Error", "TWebFile::ReadBuffer", "%s", why)
+            return None
+
+    def ReadBuffer(self, buf: Any, *args: Any) -> bool:
+        """``ReadBuffer(buf, len)`` or ``(buf, pos, len)``: bytes of the file into ``buf``.
+
+        The answer is ROOT's: ``kTRUE`` - ``True`` - when the bytes could not be
+        read, ``kFALSE`` when they were. The read position ends up past them, as
+        ROOT's ``fOffset`` does, so the two-argument form reads on from there.
+        """
+        if len(args) not in (1, 2):
+            raise TypeError(
+                "ReadBuffer takes a buffer and a length, or a buffer, a position and a length"
+            )
+        held = self._transport
+        if held is None:
+            return True
+        if len(args) == 1:  # on from where the last read ended
+            pos, length = held.tell(), int(args[0])
+        else:
+            pos, length = int(args[0]), int(args[1])
+        data = self._bytes_at(held, pos, length)
+        if data is None or len(data) != length:
+            if data is not None:
+                message(
+                    "Error", "TWebFile::ReadBuffer", "%s ended before the %d bytes at %d",
+                    self.GetName(), length, pos,
+                )  # fmt: skip
+            return True
+        held.seek(pos + length)
+        return _stored(buf, data)
+
+    def ReadBuffers(self, buf: Any, pos: Any, length: Any, nbuf: Any = 0) -> bool:
+        """``ReadBuffers``: several ranges of the file into ``buf``, in the order they are named.
+
+        ``nbuf`` is how many of ``pos`` and ``length`` to read - all of them when it
+        is 0, as ROOT reads it - and the answer is ``kTRUE`` when any of them could
+        not be read. The ranges are answered in parts by a server that ranges in
+        parts, and one at a time otherwise, so a batch costs one request where it can.
+        """
+        count = int(nbuf) or len(pos)
+        spans = [(int(pos[at]), int(length[at])) for at in range(count)]
+        if self._transport is None:
+            return True
+        try:
+            data = self._transport.read_many(spans)
+        except (OSError, ValueError, ROOTError) as why:
+            message("Error", "TWebFile::ReadBuffers", "%s", why)
+            return True
+        return _stored(buf, data, "TWebFile::ReadBuffers")
+
+    # -- the proxy ------------------------------------------------------------------------
+
+    @staticmethod
+    def SetProxy(url: Any) -> None:
+        """``SetProxy``: send every web file's requests through ``url``, an ``http`` one.
+
+        ROOT's own test of the URL, and its own error: a proxy that is not HTTP is
+        refused and the proxy already set stays as it was.
+        """
+        said = str(url)
+        if not said:
+            return
+        if not said.startswith(("http://", "https://")):
+            message("Error", "TWebFile::SetProxy", "protocol must be HTTP in proxy URL %s", said)
+            return
+        TWebFile._proxy = said
+
+    @staticmethod
+    def GetProxy() -> str:
+        """``GetProxy``: the proxy web files go through, or ``""`` when there is none."""
+        return TWebFile._proxy
