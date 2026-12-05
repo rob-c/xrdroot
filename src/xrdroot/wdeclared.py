@@ -282,6 +282,12 @@ class Catalogue:
         self.enums = enums
         #: Each class described so far: its checksum, version and elements.
         self.infos: dict[str, tuple[int, int, tuple[Element, ...]]] = {}
+        #: The classes in the order they were first asked for, which is the order a file
+        #: lists them: the class whose record is written comes before the classes its
+        #: members reach, because asking for its layout is what reaches them - ROOT's
+        #: own list, where a class's streamer information is finished - its elements name
+        #: a member's class without describing it - before the member's is ever built.
+        self.asked: dict[str, None] = {}
         #: The classes ROOT has that a write reaches, for the file's streamer record.
         self.used: dict[str, None] = {}
         #: The classes being described just now, which a member may point back at.
@@ -349,10 +355,12 @@ class Catalogue:
         if declared is None:
             carried = CARRIED_LAYOUTS.get(name)
             if carried is not None:
+                self.asked.setdefault(name)
                 self.infos[name] = carried  # a file says it, without naming it to anyone
                 return carried
             self.used[name] = None
             return INFOS[name]
+        self.asked.setdefault(name)
         self._building.add(name)
         try:
             elements = self._elements(declared)
@@ -399,8 +407,9 @@ class Catalogue:
 
     def entries(self) -> dict[str, tuple[int, int, tuple[Element, ...]]]:
         """The descriptions this write made, for the file's streamer record: the program's
-        classes, and the ones of ROOT's an object of them holds a member of."""
-        return {name: self.infos[name] for name in self.infos}
+        classes, and the ones of ROOT's an object of them holds a member of, in the order
+        they were first asked for."""
+        return {name: self.infos[name] for name in self.asked if name in self.infos}
 
     # -- elements -----------------------------------------------------------------
 

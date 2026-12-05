@@ -178,8 +178,10 @@ class ClassEmitter(FunctionEmitter):
 
     def _class_body(self, info: ClassInfo) -> None:
         spellings = self.program.templates.spellings
+        qualified = self.program.qualified
         values = _enumerators(self._lineage(info))
-        self.out.line(f"_cxx_layout_ = {_layout(info, spellings, values)!r}", info.decl.where)
+        self.out.line(
+            f"_cxx_layout_ = {_layout(info, spellings, qualified, values)!r}", info.decl.where)
         self.out.line(
             f"_cxx_offsets_ = {member_offsets(info, self.program)!r}", info.decl.where
         )
@@ -535,15 +537,29 @@ def _declared_type(ctype: CType, spellings: dict[str, str]) -> str:
     return f"const {text}" if ctype.const and not text.startswith("const ") else text
 
 
-def _layout(info: ClassInfo, spellings: dict[str, str], values: dict[str, int]) -> Layout:
+def _layout(
+    info: ClassInfo, spellings: dict[str, str], qualified: dict[str, str],
+    values: dict[str, int],
+) -> Layout:
     """A class's data members as a reflection dictionary would describe them, for a library
-    that writes objects member by member - an instance of a template by its C++ name."""
-    bases = tuple(spellings.get(base.ctype.name, base.ctype.name) for base in info.decl.bases)
+    that writes objects member by member - an instance of a template by its C++ name.
+
+    The class's own name, and the names a member's type gives a class of the program's, are
+    the *qualified* ones: a class inside a namespace is that namespace's, and a member
+    written with the bare name resolves to it, which is what C++'s scope rules do and what
+    a file carries - ``namespace edm2 { struct A { B b; }; }`` is ``edm2::A`` with a member
+    of ``edm2::B``.
+    """
+    bases = tuple(
+        spellings.get(base.ctype.name, qualified.get(base.ctype.name, base.ctype.name))
+        for base in info.decl.bases
+    )
     members = tuple(
-        (name, _spelled(var.ctype, spellings), var.comment, _dimensions(var, values))
+        (name, _spelled(var.ctype, spellings, qualified), var.comment, _dimensions(var, values))
         for name, var in info.fields.items()
     )
-    return spellings.get(info.name, info.name), bases, members
+    name = spellings.get(info.name, info.name)
+    return qualified.get(name, name), bases, members
 
 
 def _dimensions(var: VarDecl, values: dict[str, int]) -> tuple[int | None, ...]:
@@ -590,18 +606,28 @@ def _counted_up(decl: EnumDecl, owner: str, found: dict[str, int]) -> None:
             found.setdefault(spelled, last)
 
 
-def _template_argument(arg: Any, spellings: dict[str, str]) -> str:
+def _template_argument(
+    arg: Any, spellings: dict[str, str], qualified: dict[str, str] | None = None
+) -> str:
     """One template argument as C++ writes it: a type, a number, or ``?`` when the argument is
     an expression the layout cannot say (``std::array<int, n>`` of a run-time length)."""
     if isinstance(arg, CType):
-        return _spelled(arg, spellings)
+        return _spelled(arg, spellings, qualified)
     number = _constant(arg)
     return "?" if number is None else str(number)
 
 
-def _spelled(ctype: CType, spellings: dict[str, str]) -> str:
-    """A member's type as C++ spells it: the typedef it was written as, its arguments, stars."""
-    args = ", ".join(_template_argument(arg, spellings) for arg in ctype.args)
+def _spelled(ctype: CType, spellings: dict[str, str], qualified: dict[str, str] | None = None) -> str:
+    """A member's type as C++ spells it: the typedef it was written as, its arguments, stars.
+
+    ``qualified`` resolves a class of the program's written by the bare name inside the
+    namespace it is declared in, as C++'s scope rules do - ``B`` to ``edm2::B`` - which is
+    given for a data layout and left out for a method's signature, whose spellings stay as
+    the program wrote them.
+    """
+    args = ", ".join(_template_argument(arg, spellings, qualified) for arg in ctype.args)
     name = ctype.written or spellings.get(ctype.name, ctype.name)
+    if qualified is not None:
+        name = qualified.get(name, name)
     return (f"{name}<{args}>" if ctype.args else name) + "*" * ctype.pointer
 

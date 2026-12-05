@@ -475,6 +475,10 @@ class ClassDecl(Stmt):
     specialises: list[Any] | None = None
     #: What ``alignas(...)`` gives the class: a type, or a number of bytes.
     aligned: Any = None
+    #: The namespaces the class is declared inside, ``("edm",)`` of ``namespace edm { class A
+    #: {...}; }``: what qualifies its name in a file, where C++'s scope rules give the class
+    #: the name a dictionary resolves the bare one to.
+    namespace: tuple[str, ...] = ()
 
 
 @dataclass(eq=False)

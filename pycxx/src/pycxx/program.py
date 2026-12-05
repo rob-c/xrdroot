@@ -227,6 +227,11 @@ class Program:
         self.function_aliases: dict[int, dict[str, CType]] = {}
         #: The declarations at namespace scope, namespaces flattened, in the order written.
         self.order: list[Stmt] = []
+        #: A class declared inside a namespace, by the name its members spell it with: the
+        #: bare name to the qualified one a file carries, ``B`` to ``edm2::B``. C++'s scope
+        #: rules resolve the name a member is declared with; a layout spelled without the
+        #: qualification is what a file would wrongly name the class.
+        self.qualified: dict[str, str] = {}
         #: For each function (by ``id``), the names in it whose address is taken.
         self.cells: dict[int, set[str]] = {}
         #: The globals whose address is taken somewhere.
@@ -278,6 +283,8 @@ class Program:
                 inner = (*where, *decl.name.split("::")) if decl.name else where
                 self._flatten(decl.body, inner)
                 continue
+            if isinstance(decl, ClassDecl):
+                decl.namespace = where
             if isinstance(decl, ClassDecl) and decl.specialises is not None and not decl.template:
                 decl = self.templates.explicit(decl)
             if isinstance(decl, ClassDecl) and _partial(decl):
@@ -386,6 +393,12 @@ class Program:
             self.templates.add_class(decl)
         info = self.classes.setdefault(decl.name, ClassInfo(decl))
         info.decl = decl
+        if decl.namespace:
+            # An instance is known by its mangled key and spelled by its use, both of
+            # which a member may name it by; the class itself by its bare name alone.
+            for name in (decl.name, self.templates.spellings.get(decl.name, "")):
+                if name and "::" not in name:
+                    self.qualified[name] = "::".join((*decl.namespace, name))
         for member in decl.members:
             self._member(info, member)
         for var in decl.declarators:
