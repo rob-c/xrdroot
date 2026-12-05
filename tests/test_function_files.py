@@ -18,6 +18,7 @@ import pathlib
 import numpy as np
 import pytest
 
+from support import as_root_640_writes
 from xrdroot import Function, Graph, Histogram, UnsupportedFeatureError, create, open_root
 from xrdroot.kinds import dress
 from xrdroot.writer import _payload
@@ -203,7 +204,8 @@ def test_a_tf1_root_wrote_is_written_back_byte_for_byte(name):
         # read as true, it is written as the one ROOT means by true.
         at = theirs.index(b"\x40\x34" + bytes(6) + b"\x99") + 8  # after 20.0, the last parameter
         theirs = theirs[:at] + b"\x01" + theirs[at + 1 :]
-    assert ours == theirs
+    # The donor is ROOT 6.24's; the bit word and TAttMarker's version are ROOT 6.40's.
+    assert ours == as_root_640_writes(theirs)
 
 
 def test_a_file_describes_the_function_classes_exactly_as_the_donor_does():

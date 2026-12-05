@@ -329,12 +329,11 @@ def test_each_container_of_histograms_round_trips_through_pyroot(tmp_path):
 def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
     histogram_keys, tmp_path
 ):
-    """The value half of an item is the bytes the item's own key would hold - nearly. The
-    oracle's first ``map<int,TH1F>`` item, after its four-byte key, is **569 of the 577
-    bytes** this kit writes for the same histogram as a key of its own, and the eight that
-    differ (24, 27, 62, 93, 206, 319, 535 and 537 - version and count words of the embedded
-    sub-records) are the gap ``W0-295``'s writer inherits: the stitching exists, the last
-    eight bytes of the copy's own record do not yet agree."""
+    """The value half of an item is the bytes the item's own key would hold, to the byte.
+    The oracle's first ``map<int,TH1F>`` item, after its four-byte key, is the 577 bytes
+    this kit writes for the same histogram as a key of its own - ``th1f-key-6.40.root`` is
+    ROOT 6.40's own file, and the record a ``TObject`` streams into it is the one this
+    kit streams, bit word and class versions and all."""
     mine_path = tmp_path / "ours.root"
     h1 = ROOT.TH1F("h1", "one", 2, 0.0, 1.0)
     h1.Fill(0.25, 3.0)
@@ -349,8 +348,7 @@ def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
         item = key.payload(root._source)
     theirs = item[8:585]  # the count and the int key, then the record both write
     assert len(written) == len(theirs) == 577
-    differing = [place for place in range(577) if theirs[place] != written[place]]
-    assert differing == [24, 27, 62, 93, 206, 319, 535, 537]
+    assert written == theirs
 
 
 def test_a_container_of_numbers_or_complexes_answers_get_unchanged():

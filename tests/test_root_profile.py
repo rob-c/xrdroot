@@ -174,6 +174,15 @@ def test_a_profile_draws_its_means_in_characters(profiles):
     assert lines[6].rstrip().endswith("13.2235")
 
 
+def test_a_profile_whose_squares_of_weights_are_not_in_its_members_reads_still(profiles):
+    """``fBinSumw2`` is only written when the profile keeps it, so a member set may lack it."""
+    members = copy.deepcopy(profiles[0].members)
+    del members["fBinSumw2"]
+    bare = Profile("TProfile", members)
+    assert not bare.weighted
+    assert "fBinSumw2" not in members  # an absent member is left absent
+
+
 def test_a_profile_without_its_weights_is_refused(profiles):
     members = copy.deepcopy(profiles[0].members)
     members["fBinEntries"] = np.zeros(3)

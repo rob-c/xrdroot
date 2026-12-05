@@ -180,9 +180,27 @@ class _DetailRDF:
         raise AttributeError(f"ROOT has Detail.RDF.{name}; xrdroot.pyroot does not yet")
 
 
+def HasBeenDeleted(obj: Any) -> bool:
+    """``ROOT::Detail::HasBeenDeleted(obj)``: whether the object the macro holds is gone.
+
+    ROOT asks whether the destructor has run, by looking at the marker ``~TObject``
+    leaves in the memory; here an object is a Python one, so what it asks is
+    ``IsDestructed``, which this kit answers ``False`` for every live object. A macro
+    that breaks out of its loop when the user closes a window therefore keeps going,
+    which is what a program with no window does.
+    """
+    return obj is None or bool(getattr(obj, "IsDestructed", _not_destructed)())
+
+
+def _not_destructed() -> bool:
+    """An object with no ``IsDestructed`` of its own: nothing here deletes memory in place."""
+    return False
+
+
 class Detail:
     """``ROOT::Detail::``: the namespace the range casts and RDF's action base are ROOT's under."""
 
     TRangeStaticCast = TRangeStaticCast
     TRangeDynCast = TRangeDynCast
+    HasBeenDeleted = staticmethod(HasBeenDeleted)
     RDF = _DetailRDF()

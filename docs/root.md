@@ -1876,6 +1876,40 @@ namespace, ROOT's classes in it - `addressof`, `bind_object`, `nullptr`,
 libc++ draws, number for number - with the multiply-adds clang fuses on an arm64
 Mac rounded once, as there - so a macro that fills from them fills what ROOT filled.
 
+**Sockets and messages.** `TServerSocket(port)` binds a TCP port (a port of `0`
+asks the system for a free one, `kInaddrLoopback` keeps it to `127.0.0.1`) and
+`Accept()` gives the next caller as a `TSocket`; `TSocket("host", port)` or
+`TSocket("/tmp/x")` connects. A caller that closed before its connection was
+accepted, with nothing left to read, is passed over and the wait goes on - ROOT
+hands that dead socket to its caller to find out about, and a wait for a client
+stays a wait for a client here. `Send` writes one message - a `TMessage` whole, or a
+string wrapped in one of the kind asked for - `SendObject` writes an object,
+`SendRaw`/`RecvRaw` move bytes with no framing at all, and `Recv()` answers the
+`TMessage` it read, as PyROOT's binding does, `Recv(max)` the string of a string
+message. `GetInetAddress` and `GetLocalInetAddress` are `TInetAddress`es,
+`GetBytesSent`/`GetBytesRecv` count what crossed, `IsValid` says whether a
+connection was ever made, and a socket given a compression level sends its messages
+compressed. A `TMonitor` watches any of them - `Add`, `Select(milliseconds)`, which
+answers the one with something waiting, `GetActive`, `DeActivateAll` - and a wait
+that ran out is `kNoSocket`, which compares equal to ROOT's `(TSocket *)-1`; a wait
+with nothing watched is still a wait, and answers when its timeout runs out.
+
+**What a message holds.** A `TMessage` is a length word, a word of its kind
+(`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),
+and a payload: a string as `TBufferFile::WriteString` writes one, or an object as
+`WriteObject` writes one - its class named in front of the bytes the file writer
+would put in a key - so `ReadObject` gives back the object a file of it would have,
+bins and all, and `GetClass` names it. `SetCompressionLevel` and
+`SetCompressionSettings` make the compressed copy ROOT sends, byte for byte as
+`TMessage::Compress` makes it. The bytes here are ROOT 6.40's own: a `TH1F` in a
+message is the message ROOT sends for it, and `hserv.C` with two `hclient.C`s, and
+`spyserv.C` answering a client's `"get hpx"`, run between xrdroot processes as they
+do between ROOT ones. The pre-2005 compression algorithm is refused by name.
+
+**An object ROOT asks about.** `ROOT::Detail::HasBeenDeleted(obj)` answers whether
+the object a macro holds has gone; nothing here destructs an object in place, so it
+is `False` for every live one, which keeps a server loop going.
+
 ## Ratio plots
 
 `TRatioPlot` is ROOT's plot of two histograms with their ratio beneath, or of

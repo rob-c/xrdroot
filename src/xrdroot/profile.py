@@ -50,6 +50,23 @@ def _divided(top: np.ndarray[Any, Any], bottom: np.ndarray[Any, Any]) -> np.ndar
     return np.divide(top, bottom, out=np.zeros_like(top), where=bottom != 0)
 
 
+def _numbers(value: Any) -> Any:
+    """The numbers of a member that is one of ROOT's arrays, in whichever shape it was read.
+
+    Read from a file the member is the numbers themselves, because the file describes the
+    array class; a message carries no such description, so the reader hands the two members
+    ``TArray`` is made of - the count and the values - and the values are what is wanted.
+    """
+    return value["fArray"] if isinstance(value, dict) and "fArray" in value else value
+
+
+def _reread(members: dict[str, Any], *names: str) -> None:
+    """Give each of ``names`` the numbers it holds, whichever shape the reader gave it."""
+    for name in names:
+        if name in members:
+            members[name] = _numbers(members[name])
+
+
 class Profile(Histogram):
     """A ``TProfile``, ``TProfile2D`` or ``TProfile3D``: the mean of ``y`` per bin.
 
@@ -71,6 +88,7 @@ class Profile(Histogram):
 
     def __init__(self, classname: str, members: dict[str, Any]) -> None:
         super().__init__(classname, members)
+        _reread(members, "fBinEntries", "fBinSumw2")
         cells = len(self._bins)
         weights = members.get("fBinEntries", ())
         if len(weights) < cells:

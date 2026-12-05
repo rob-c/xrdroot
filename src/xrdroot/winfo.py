@@ -4272,7 +4272,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
     ),
     "TAttMarker": (
         0x291D8BEC,
-        2,
+        3,
         (
             (
                 "TStreamerBasicType",

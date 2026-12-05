@@ -65,6 +65,17 @@ __all__ = ["create", "ObjString", "Record", "WritableFile", "WritableDirectory"]
 
 #: The bits a freshly made object carries: on the heap, and not deleted.
 BITS = 0x03000000
+#: ``TObject::kIsOnHeap`` and ``kNotDeleted``: the two private bits every live object
+#: has in memory and ``TObject::Streamer`` masks off before it writes the bit word, so
+#: that a reader - which knows how the object it made was allocated - sets them again
+#: by definition. ROOT 6.40 writes `fBits & (~kIsOnHeap & ~kNotDeleted)`.
+PRIVATE_BITS = 0x03000000
+#: ``TObject::kMustCleanup``: what a histogram carries, because ROOT adds every
+#: histogram it makes to ``gDirectory`` and ``TDirectory::Append`` marks what it holds.
+MUST_CLEANUP = 0x00000008
+#: ``TCollection::kIsOwner``: the list of functions a histogram keeps owns them, and
+#: ROOT's own ``TH1`` says so on the list.
+IS_OWNER = 1 << 14
 #: The most bytes ``TKey`` writes an object in raw whatever the compression setting.
 SMALL_OBJECT = 256
 #: The bits of an object's identifier that number it within its process.
@@ -304,11 +315,13 @@ class WBuffer:
 
         The referenced bit is cleared whatever came in: it promises two more
         bytes this writer does not write, and an object in a new file is not
-        on anyone's reference list anyway.
+        on anyone's reference list anyway. The two private bits go the same way,
+        as ``TObject::Streamer`` masks them: what the stream says is which of an
+        object's own status bits are set, not how it happened to be allocated.
         """
         self.u16(1)
         self.u32(unique)
-        self.u32(bits & ~IS_REFERENCED)
+        self.u32(bits & ~IS_REFERENCED & ~PRIVATE_BITS)
 
     def named(self, name: str, title: str, bits: int = BITS) -> None:
         """A ``TNamed`` base: a record holding the object bits and two strings."""
@@ -758,7 +771,7 @@ def _written_element(
     if kind == "base":
         _base_element(buf, name, stype, value, used, row)
     elif kind == "list" and "fNcells" in row:  # a histogram's fFunctions, which ROOT locks
-        _list(buf, "TList", value, used, BITS | USE_RWLOCK)
+        _list(buf, "TList", value, used, BITS | USE_RWLOCK | IS_OWNER)
     elif _array_element(stype, classname, element):
         _array_written(buf, stype, element, row, value, used)
     elif kind == "object" or kind == "list":
@@ -803,6 +816,16 @@ def _stl_element(buf: WBuffer, name: str, typename: str, value: Any) -> None:
     buf.end(index)
 
 
+def _own_bits(row: dict[str, Any]) -> int:
+    """The status bits the object a row describes carries, before the row adds any.
+
+    A histogram is the one that has any: ROOT registers every histogram it makes in
+    ``gDirectory``, and ``TDirectory::Append`` marks what it holds ``kMustCleanup``,
+    which is the bit word a ROOT 6.40 file or message holding one carries.
+    """
+    return MUST_CLEANUP if "fNcells" in row else 0
+
+
 def _base_element(
     buf: WBuffer,
     name: str,
@@ -818,7 +841,7 @@ def _base_element(
     if stype == 66:  # the TObject base, which streams itself
         _write_tobject(buf, value)
     elif stype == 67:  # the TNamed base, likewise
-        _write_tnamed(buf, value)
+        _write_tnamed(buf, value, BITS | _own_bits(row))
     elif stype == 0:  # any other base, written under its own name
         _write_base(buf, name, value, used)
     else:  # stype 65: a TString member, its bytes and no record - the only kind left
@@ -1007,10 +1030,10 @@ def _write_tobject(buf: WBuffer, value: Any) -> None:
     buf.u16(int(process))
 
 
-def _write_tnamed(buf: WBuffer, value: Any) -> None:
+def _write_tnamed(buf: WBuffer, value: Any, bits: int = BITS) -> None:
     named = value if isinstance(value, dict) else {}
     # The bits go out as they came in: a TEfficiency keeps its settings there.
-    bits = int(named.get("fBits", BITS))
+    bits = int(named.get("fBits", bits))
     if named.get("pidf") is None:
         buf.named(str(named.get("fName", "")), str(named.get("fTitle", "")), bits)
         return

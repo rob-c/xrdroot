@@ -68,7 +68,10 @@ def test_letting_a_server_socket_go_gives_its_port_back():
     expect((made.IsValid(), False))
     # the port is free again, which is what a second bind to it proves
     again = TServerSocket(port, True, None, -1, ESocketBindOption.kInaddrLoopback)
-    expect((again.GetLocalPort(), port))
+    try:
+        expect((again.GetLocalPort(), port))
+    finally:
+        again.Close()
 
 
 def test_an_address_is_the_number_its_port_and_what_it_compares_by():

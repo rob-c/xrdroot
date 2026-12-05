@@ -175,6 +175,14 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``ROOT::TMetaUtils::GetCppName(name, text)`` fills the string the macro hands it, which is
     # how ROOT's own unit test reads the name back.
     ("GetCppName", 2): (0,),
+    # ``TSocket::Recv(TMessage *&mess)`` and ``Recv(char *mess, Int_t max)`` fill what they are
+    # handed - the message, or the characters of a string message - as
+    # ``TSocket::GetOption(id, int &val)`` fills the number it was asked for. Without these the
+    # cell hserv.C reads is empty and the macro's ``strcmp`` would compare nothing.
+    ("Recv", 1): (0,),
+    ("Recv", 2): (0,),
+    ("ReadString", 2): (0,),
+    ("GetOption", 2): (1,),
     # ``SMatrix::Inverse(int &ifail)`` sets ``ifail`` to 0 where the inversion worked and to 1
     # where it did not (``Math/SMatrix.h``), so the macro's own local is a cell - and a macro
     # that never reads it is no worse off, since the matrix is handed back either way.
@@ -414,7 +422,11 @@ ROOT = Dialect(
     read_only=READ_ONLY,
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
-    buffer_methods=frozenset({"Branch", "SetBranchAddress", "DecodeNameCycle"}),
+    buffer_methods=frozenset(
+        # ``Recv`` and ``ReadString`` write a C string into the ``char`` array a macro hands
+        # them, which is memory to fill rather than text: ``char str[32]`` is a buffer here.
+        {"Branch", "SetBranchAddress", "DecodeNameCycle", "Recv", "ReadString"}
+    ),
     buffer_functions=frozenset({"memset", "memcpy"}),
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",

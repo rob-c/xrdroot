@@ -22,12 +22,12 @@ import pathlib
 import numpy as np
 import pytest
 
-from support import plain
+from support import as_root_640_writes, plain
 from xrdroot import Efficiency, Histogram, Profile, create, open_root
 from xrdroot.efficiency import USE_WEIGHTS
 from xrdroot.wclasses import checksum
 from xrdroot.winfo import INFOS
-from xrdroot.writer import _payload
+from xrdroot.writer import PRIVATE_BITS, _payload
 
 DATA = pathlib.Path(__file__).parent / "data"
 
@@ -111,7 +111,9 @@ def test_a_profile_root_wrote_is_written_back_byte_for_byte():
         with open_root(str(DATA / f"{donor}.root")) as handle:
             profile = handle[name]
             theirs = handle._key(name).payload(handle._source)
-        assert _payload(profile)[1] == theirs, name
+        # The donors are ROOT 6.22's and 6.24's; the bit word and TAttMarker's version
+        # are the ones ROOT 6.40 writes, which is what this kit writes now.
+        assert _payload(profile)[1] == as_root_640_writes(theirs), name
 
 
 @pytest.mark.parametrize("kind", "CSIFD")
@@ -174,7 +176,9 @@ def test_an_efficiency_keeps_the_priors_it_was_given_bin_by_bin():
     with read_back(written(eff=bare)) as back:
         again = back["eff"]
     assert plain(again.members["fBeta_bin_params"]) == plain(eff.members["fBeta_bin_params"])
-    assert again.members["TNamed"]["fBits"] == eff.members["TNamed"]["fBits"]
+    # The efficiency's own bits survive the round trip; the two private ones do not come
+    # back, because ``TObject::Streamer`` masks them and a reader sets them for itself.
+    assert again.members["TNamed"]["fBits"] == eff.members["TNamed"]["fBits"] & ~PRIVATE_BITS
     assert again.values(method="bayesian").tolist() == eff.values(method="bayesian").tolist()
 
 
