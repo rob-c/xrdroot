@@ -36,7 +36,6 @@ from .wbranch import (
     ELEMENT_BITS,
     NOT_A_MEMBER,
     TOP,
-    WHOLE_OBJECT,
     Branch,
     CollectionBranch,
     Described,
@@ -387,10 +386,12 @@ WRITTEN_WHOLE = frozenset({"TVector3", "TRef", "TRefArray"})
 
 
 def _declared_class(catalogue: Catalogue, element: Element) -> bool:
-    """Is ``element`` a class the program declared, held by value - the member a branch of its
-    own holds whole, as ROOT holds a class member at split level 1?"""
-    if element[0] not in WHOLE_OBJECT or _a_pointer(element):
-        return False
+    """Is the class of ``element`` one the program declared - the member a branch of its own
+    holds whole, as ROOT holds a class member at split level 1?
+
+    The stype gate that brings a call here - ``61`` or ``62``, ``kObject`` or ``kAny``, by
+    value - has already settled the element's kind and its not being a pointer, exactly as
+    the ``WRITTEN_WHOLE`` arm beside it trusts the same gate."""
     held = _class_of(element)
     return held is not None and catalogue.declared(held) is not None
 
@@ -549,21 +550,15 @@ class SplitDeclared(Spec):
         bit, the branch a level-1 split gives it. ``owner`` is the branch's own class - for
         the top the class it holds, for a member the class the member is - because ROOT asks
         ``CanSelfReference`` of the branch's class, not of the class that declared the member."""
-        if stype == ANY and not children and self._may_reference(owner):
+        if stype == ANY and not children:
+            # InitializeOffsets' law, whatever the class: every class that reaches here is a
+            # plain one that may point back at itself, because CanSelfReference's two
+            # exclusions live outside the callers - a ``TString`` member's ``kTString`` is not
+            # in SELF_REFERENCING, and a container member is refused a split before this.
             return ELEMENT_BITS | BRANCH_ANY
-        if stype not in SELF_REFERENCING or not self._may_reference(owner):
+        if stype not in SELF_REFERENCING:
             return ELEMENT_BITS
         return ELEMENT_BITS | (BRANCH_OBJECT if self.catalogue.tobject(owner) else BRANCH_ANY)
-
-    def _may_reference(self, owner: str) -> bool:
-        """ROOT's ``CanSelfReference``: a plain class may always point back at itself, a string
-        never, and a container when the class of its elements may."""
-        from .cppstd.containers import element_spelling
-
-        if owner in ("string", "TString"):
-            return False
-        held = element_spelling(owner)
-        return True if held is None else self._may_reference(held)
 
     def _branch(self, node: Node, size: int, holder: Any = None, count: Any = None) -> Branch:
         """One node's branch, and the branches under it."""

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import struct
 
+import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -204,6 +205,7 @@ def test_a_vector_of_strings_is_the_collection_branch_the_oracle_writes(tmp_path
     strings.push_back("d")
     tree.Branch("vstr", strings, 32000, 99)
     tree.Fill()
+    assert tree._store.slots["vstr"].dtype == np.dtype(object)
     assert tree.GetBranch("vstr").GetClassName() == "vector<string>"
     assert tree.GetLeaf("vstr").GetTypeName() == "vector<string>"
     assert tree.GetLeaf("vstr").ClassName() == "TLeafElement"
@@ -259,6 +261,34 @@ void holdarr() {}
     branches = tree.GetListOfBranches()
     assert [branch.GetName() for branch in branches] == ["h"]
     assert not branches[0].GetListOfBranches(), "the whole-branch fallback, as it always was"
+
+
+def test_a_class_with_a_base_is_macrosplits_whatever_it_holds() -> None:
+    """A class standing on a base - even ``TObject``, which the catalogue can always describe -
+    is :class:`MacroSplit`'s, never ``Macro``'s numbers-only split, because a base is a branch
+    of its own: `_splittable`'s docstring promised that before its code asked, and the arm
+    the numbers-only rewrite had left unasked is pinned here."""
+    source = r"""
+#include "TObject.h"
+class Mine : public TObject {
+public:
+   Mine() : fX(0) {}
+   int fX;
+   ClassDef(Mine, 1)
+};
+void mine() {}
+"""
+    run_source(source, "mine.C")
+    tree = ROOT.TTree("t", "base")
+    mine = DECLARED["Mine"]()
+    tree.Branch("m", mine, 32000, 99)
+    tree.Fill()
+    spec = tree._store.specs()["m"]
+    from xrdroot.wsplit import SplitDeclared
+
+    assert isinstance(spec, SplitDeclared), "MacroSplit's, not Macro's numbers-only crash"
+    built = spec.build("m", 32000)
+    assert "fX" in [child.name for child in built.children], "the class split, no crash"
 
 
 def test_the_bits_ask_the_class_the_member_is() -> None:
