@@ -27,5 +27,6 @@ sequenceDiagram
 ## What follows from it
 
 - `xrd.snapshot(width, height, format, ticket)` posts `{event: "picture", ok: false, ticket, reason}` for a missing plotly.js, an undrawn plot, a synchronous throw, a rejection, and an empty URL; success posts `ok: true`.
-- `GLView._snapshot` asks twice, 10 s each (`SNAPSHOT_TIMEOUT`), then prints `Error in <TGLViewer::SavePicture>: <reason>` and gives up with `False`. Two 30 s waits would outlast the harness's 120 s timeout, which is why the budget is per attempt.
+- `GLView._snapshot` gives the whole picture one 30 s budget (`PICTURE_TIMEOUT`): each asking gets `SNAPSHOT_TIMEOUT` (10 s) of it, clamped by `_budget`, then prints `Error in <TGLViewer::SavePicture>: <reason>` and gives up with `False`. Two 30 s waits would outlast the harness's 120 s timeout, which is why the budget is the picture's, not the asking's.
 - The asking is guarded in the script it sends: a page whose `xrd` has not appeared yet posts "the page has no script yet" instead of throwing where Python cannot hear it.
+- A page that says nothing at all is not asked the same question again: it is pinged, its plot is reloaded, and failing that it is rebuilt - see [A page that says nothing is revived, not asked the same question again](a-page-that-says-nothing-is-revived-not-asked-again.md).

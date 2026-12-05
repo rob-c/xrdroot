@@ -323,15 +323,30 @@ def test_a_picture_is_saved_in_each_format_the_page_writes(view: GLView, tmp_pat
         view.picture(tmp_path / "plain")
 
 
+@pytest.fixture
+def quick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page's waiting made short - a stalled asking, and a ping - but not the drawing of a
+    plot made again, which is real work and takes as long as it takes."""
+    monkeypatch.setattr(viewmodule, "SNAPSHOT_TIMEOUT", 2.0)
+    monkeypatch.setattr(viewmodule, "PING_TIMEOUT", 0.5)
+
+
 def test_a_picture_the_page_never_makes_is_not_saved(
-    view: GLView, tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(viewmodule, "wait_until", lambda ready, timeout=30.0: False)
-    assert not view.picture(tmp_path / "never.png")
-    assert not viewmodule._written_picture(tmp_path / "x.png", "", "png")
-    viewmodule._written_picture(tmp_path / "x.svg", "data:image/svg+xml,%3Csvg%3E", "svg")
-    assert (tmp_path / "x.svg").read_text() == "<svg>"
+    """Nothing answers at all, so nothing is waited on and nothing is written - on a view of
+    its own, since a page that answers nothing is a page this house makes again."""
+    application()
+    made = GLView(panel=False)
+    assert made.settle(60)
+    try:
+        monkeypatch.setattr(viewmodule, "wait_until", lambda ready, timeout=30.0: False)
+        assert not made.picture(tmp_path / "never.png")
+        assert not viewmodule._written_picture(tmp_path / "x.png", "", "png")
+        viewmodule._written_picture(tmp_path / "x.svg", "data:image/svg+xml,%3Csvg%3E", "svg")
+        assert (tmp_path / "x.svg").read_text() == "<svg>"
+    finally:
+        made.close()
 
 
 def test_an_answer_to_an_earlier_snapshot_is_left_alone(view: GLView) -> None:
@@ -379,6 +394,159 @@ def test_a_snapshot_that_fails_once_is_taken_again_and_the_picture_saved(
         assert made.size == (120, 90)
 
 
+def test_a_snapshot_that_never_settles_gets_a_reloaded_plot_and_the_picture_saved(
+    view: GLView, tmp_path: Path, quick: None,
+) -> None:
+    """The 3-D plot's picture that never settles: the page answers, so its plot - the WebGL
+    context that went quiet with it - is made again, and the picture of that is saved."""
+    from PIL import Image
+
+    after = view.summary()["camera"]
+    _page(view, "window.__toImage = Plotly.toImage; window.__reloads = 0;"
+               "window.__reload = xrd.reloadPlot;"
+               "xrd.reloadPlot = () => { window.__reloads += 1; return window.__reload(); };"
+               "(() => { let stuck = 1; const real = window.__toImage;"
+               "Plotly.toImage = (...args) => (stuck-- > 0)"
+               " ? new Promise(() => {}) : real.apply(Plotly, args);"
+               "return true; })()")  # fmt: skip
+    _page(view, "document.getElementById('plot').dataset.stale = 'old'; true")
+    try:
+        assert view.picture(tmp_path / "reloaded.png", 140, 100)
+    finally:
+        _page(view, "Plotly.toImage = window.__toImage; true")
+    with Image.open(tmp_path / "reloaded.png") as made:
+        assert made.size == (140, 100)
+    assert _page(view, "window.__reloads") == 1  # the plot made again, and only once
+    assert not _page(view, "document.getElementById('plot').dataset.stale")  # a new one
+    assert view.summary()["pieces"] == 3  # the same scene in it
+    assert view.summary()["camera"]["eye"] == after["eye"]  # and the camera it had
+
+
+def test_a_page_that_stops_answering_javascript_is_made_again_and_the_picture_saved(
+    view: GLView, tmp_path: Path, quick: None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other half of the macOS failure: a page that answers nothing, not even a ping, is
+    a page to throw away - the view and its page made again, its scene loaded back, the
+    picture taken of that."""
+    from PIL import Image
+
+    held = view.page
+    view.load(PIECES)
+    view.apply(style=1)
+    assert view.settle()
+    monkeypatch.setattr(held, "runJavaScript", lambda *args, **kwargs: None)  # fmt: skip
+    assert view.picture(tmp_path / "rebuilt.png", 120, 90)
+    with Image.open(tmp_path / "rebuilt.png") as made:
+        assert made.size == (120, 90)
+    assert view.page is not held and view.page.parent() is view.view  # fmt: skip
+    assert view.summary()["pieces"] == 3  # the scene was loaded back into it
+    assert view.summary()["style"] == 1  # and its settings kept
+    assert view.summary()["camera"] is not None  # and a camera to look through
+
+
+def test_a_page_that_answers_the_ping_and_cannot_reload_its_plot_is_made_again(
+    view: GLView, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pinged page whose reload does not draw either: rebuilding is all that is left."""
+    made: list[float] = []
+    monkeypatch.setattr(view, "_answers", lambda deadline: True)
+    monkeypatch.setattr(view, "_reload_plot", lambda deadline: False)
+    monkeypatch.setattr(view, "_rebuild", lambda deadline: made.append(deadline) or True)
+    assert view._revive(time.monotonic() + 5.0) and len(made) == 1  # fmt: skip
+
+
+def test_a_page_that_does_not_answer_the_ping_is_made_again_without_a_reload(
+    view: GLView, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page that cannot answer a ping cannot reload a plot, so it is not asked to."""
+    monkeypatch.setattr(view, "_answers", lambda deadline: False)
+    monkeypatch.setattr(view, "_reload_plot",
+                        lambda deadline: pytest.fail("a reload of a dead page"))  # fmt: skip
+    monkeypatch.setattr(view, "_rebuild", lambda deadline: True)
+    assert view._revive(time.monotonic() + 5.0)
+
+
+def test_a_page_that_reloads_its_plot_is_not_made_again(
+    view: GLView, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page that answers and redraws is the page that went quiet, mended: not thrown away."""
+    monkeypatch.setattr(view, "_answers", lambda deadline: True)
+    monkeypatch.setattr(view, "_reload_plot", lambda deadline: True)
+    monkeypatch.setattr(view, "_rebuild", lambda deadline: pytest.fail("a rebuilt page"))
+    assert view._revive(time.monotonic() + 5.0)
+
+
+def test_a_stalled_page_cannot_outlast_the_pictures_own_budget(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The steps share one budget: an asking told to wait 10 s waits only what is left of it.
+
+    On a view of its own, since a page given up on is a page made again."""
+    application()
+    made = GLView(panel=False)
+    assert made.settle(60)
+    try:
+        monkeypatch.setattr(viewmodule, "PICTURE_TIMEOUT", 0.6)
+        monkeypatch.setattr(viewmodule, "SNAPSHOT_TIMEOUT", 10.0)
+        monkeypatch.setattr(viewmodule, "PING_TIMEOUT", 0.2)
+        made.evaluate("window.__toImage = Plotly.toImage;"
+                      "Plotly.toImage = () => new Promise(() => {}); true")
+        started = time.monotonic()
+        assert not made.picture(tmp_path / "never.png")
+        assert time.monotonic() - started < 3.0  # 10 s of asking, were it not clamped
+        made.evaluate("Plotly.toImage = window.__toImage; true")
+    finally:
+        made.close()
+    assert "the page did not answer within 10 s" in capsys.readouterr().err
+
+
+def test_a_picture_waits_no_longer_than_its_own_budget_and_never_for_ever(
+    view: GLView, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Every step of a picture is given what is left of one 30 s, not a timeout of its own."""
+    assert viewmodule.PICTURE_TIMEOUT <= 30.0
+    assert viewmodule._budget(time.monotonic() + 0.5, 10.0) <= 0.5
+    assert viewmodule._budget(time.monotonic() - 1.0, 10.0) == 0.0
+    assert not view._revive(time.monotonic() - 1.0)  # no time left: none to ask again in
+    monkeypatch.setattr(view, "_one_snapshot", lambda *args: (None, False))
+    monkeypatch.setattr(view, "_revive", lambda deadline: False)
+    started = time.monotonic()
+    assert not view.picture(tmp_path / "lost.png")
+    assert time.monotonic() - started < 5.0 and not (tmp_path / "lost.png").exists()
+    assert "the page did not answer within" in capsys.readouterr().err
+
+
+def test_a_page_made_again_that_never_draws_is_given_up_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page made again that is not drawn either is no page to wait on: the picture is lost."""
+    application()
+    made = GLView(panel=False)
+    assert made.settle(60)
+    try:
+        monkeypatch.setattr(made, "settle", lambda timeout=30.0: False)
+        assert not made._rebuild(time.monotonic() + 5.0)
+    finally:
+        made.close()
+
+
+def test_a_page_made_again_with_no_scene_loaded_has_only_its_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A view that has drawn no scene has none to load back into the page made again."""
+    application()
+    made = GLView(panel=False)
+    assert made.settle(60)
+    try:
+        made.apply(style=1)
+        assert made._rebuild(time.monotonic() + 20.0)
+        said = made.summary()
+        assert (said["pieces"], said["style"]) == (0, 1)
+    finally:
+        made.close()
+
+
 def test_a_snapshot_asked_before_the_page_has_its_script_says_so_at_once(
     view: GLView, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -417,6 +585,9 @@ def test_the_page_tells_only_its_listener_and_only_what_it_says_for_python() -> 
     page.javaScriptConsoleMessage(0, "something else", 1, "x")
     del listener
     page.javaScriptConsoleMessage(0, 'xrd:{"event": "drawn", "count": 2}', 1, "x")
+    assert heard == [{"event": "drawn", "count": 1}]
+    page.silence()  # a page the viewer has replaced says nothing more to it
+    page.javaScriptConsoleMessage(0, 'xrd:{"event": "drawn", "count": 3}', 1, "x")
     assert heard == [{"event": "drawn", "count": 1}]
     page.deleteLater()
 

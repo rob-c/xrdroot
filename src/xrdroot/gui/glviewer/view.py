@@ -17,6 +17,7 @@ import base64
 import json
 import sys
 import tempfile
+import time
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -44,10 +45,25 @@ _OPEN: weakref.WeakSet[Any] = weakref.WeakSet()
 #: The picture files the page writes itself - plotly's own formats - by suffix.
 PICTURE_FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp", ".svg": "svg"}
 
-#: How long the page is given to draw what is shown, and then to answer each asking for a
-#: picture of it: a page that cannot make one says so at once, and one that says nothing at all
-#: is asked again - a viewer's own 30 s wait, twice over, would outlast the harness's timeout.
+#: How long a picture may take in all - every asking for one, every ping of the page and every
+#: plot or page made again after a page went quiet, together: ROOT's viewer gives a picture 30 s
+#: and waits no longer than it does.
+PICTURE_TIMEOUT = 30.0
+
+#: How long the page is given to answer one asking for a picture: one that cannot make it says
+#: so at once, and one that says nothing at all is not answered by waiting longer - it is pinged,
+#: and its plot or its page is made again, within what is left of ``PICTURE_TIMEOUT``.
 SNAPSHOT_TIMEOUT = 10.0
+
+#: How long the page is given to answer a trivial script: the one thing a page that has stopped
+#: running JavaScript cannot do, and a page that has - as the 3-D plot's WebGL context does when
+#: a picture of it never settles - answers it in milliseconds.
+PING_TIMEOUT = 5.0
+
+#: How long a plot made again, or a page made again, is given to draw what it is showing: a
+#: fresh WebGL context takes as long as the first one did, and the picture asked for after it
+#: is of that drawing.
+REVIVE_TIMEOUT = 10.0
 
 
 def _close_all() -> None:
@@ -92,6 +108,11 @@ class GLView:
         #: asking is ticketed, so that an answer to an earlier one is left alone.
         self._picture_ready, self._picture_reason, self._picture_ticket = False, "", 0
         self._serial = 0
+        #: The scene file the page is showing, so that a page made again can be given it back,
+        #: and the profiles of the pages made again - each a process of its own - which are let
+        #: go only once the views and pages they belong to have gone.
+        self._scene = ""
+        self._profiles: list[Any] = []
         self._directory = tempfile.TemporaryDirectory(prefix="xrdroot-gl-")
         self.widget = QtWidgets.QWidget(parent)
         self.view = engine.QWebEngineView(self.widget)
@@ -115,6 +136,8 @@ class GLView:
         layout = widgets.QHBoxLayout(self.widget)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        #: Held, so that a page made again can put its view where the one it replaces was.
+        self.box = layout
         self.panel_area = widgets.QScrollArea()
         self.panel_area.setFrameShape(widgets.QFrame.Shape.NoFrame)
         self.panel_area.setWidgetResizable(True)
@@ -216,6 +239,7 @@ class GLView:
         self.extent = (data["lo"], data["hi"])
         text = f"xrd.loading = xrd.load({json.dumps(data)}, {json.dumps(bool(reset))});"
         (Path(self._directory.name) / name).write_text(text, encoding="utf-8")
+        self._scene = name
         self.call(f"xrd.include({json.dumps(name)})")
 
     def apply(self, **changes: Any) -> None:
@@ -304,22 +328,103 @@ class GLView:
     def _snapshot(self, width: int, height: int, kind: str) -> str | None:
         """What the page shows as a data URL, or ``None``: asked twice, since a page still
         settling can fail the first - and a second failure is told on stderr with its reason.
+
+        A page that says why it cannot make the picture is asked again at once, since it has
+        answered. A page that says nothing at all is the WebGL plot that never settles: it is
+        pinged and its plot made again, or, if it does not answer even that, rebuilt - asking
+        it a second time the same question would only wait out the same silence.
         """
+        deadline = time.monotonic() + PICTURE_TIMEOUT
         reason = ""
-        for _attempt in (1, 2):
-            self._picture_ready, self._picture_reason = False, ""
-            self._picture_ticket += 1
-            self.settle(SNAPSHOT_TIMEOUT)
-            self.page.runJavaScript(_snapshot_script(width, height, kind, self._picture_ticket))
-            if not wait_until(lambda: self._picture_ready, SNAPSHOT_TIMEOUT):
-                reason = f"the page did not answer within {SNAPSHOT_TIMEOUT:.0f} s"
-            elif not self._picture_reason:
-                return str(self.evaluate(f"xrd.pictures[{self._picture_ticket}]",
-                                         SNAPSHOT_TIMEOUT) or "")  # fmt: skip
-            else:
-                reason = self._picture_reason
+        for _asking in (1, 2):
+            url, heard = self._one_snapshot(width, height, kind, deadline)
+            if url is not None:
+                return url
+            if heard:
+                reason = self._picture_reason  # the page said why: asking again costs nothing
+                continue
+            reason = f"the page did not answer within {SNAPSHOT_TIMEOUT:.0f} s"
+            if not self._revive(deadline):
+                break
         sys.stderr.write(f"Error in <TGLViewer::SavePicture>: {reason}\n")
         return None
+
+    def _one_snapshot(self, width: int, height: int, kind: str,
+                      deadline: float) -> tuple[str | None, bool]:  # fmt: skip
+        """One asking for a picture: the data URL the page made - or ``None`` - and whether the
+        page answered the asking at all, a refusal being an answer and a silence not one."""
+        self._picture_ready, self._picture_reason = False, ""
+        self._picture_ticket += 1
+        self.settle(_budget(deadline, SNAPSHOT_TIMEOUT))
+        self.page.runJavaScript(_snapshot_script(width, height, kind, self._picture_ticket))
+        if not wait_until(lambda: self._picture_ready, _budget(deadline, SNAPSHOT_TIMEOUT)):
+            return None, False
+        if self._picture_reason:
+            return None, True
+        return str(self.evaluate(f"xrd.pictures[{self._picture_ticket}]",
+                                 _budget(deadline, SNAPSHOT_TIMEOUT)) or ""), True  # fmt: skip
+
+    def _revive(self, deadline: float) -> bool:
+        """The page went quiet over the picture it was asked for: make it a page that answers,
+        and say whether it is one - a page that answers a trivial script has a dead WebGL
+        context and needs its plot made again, and one that does not answer even that has
+        stopped running JavaScript and needs its page made again. A picture with no time left
+        of its own is not revived: there would be none left to ask again in."""
+        if deadline <= time.monotonic():
+            return False
+        if self._answers(deadline) and self._reload_plot(deadline):
+            return True
+        return self._rebuild(deadline)
+
+    def _answers(self, deadline: float) -> bool:
+        """Whether the page runs a trivial script at all: what a page whose renderer has gone
+        quiet does not do, and the only question worth asking it before rebuilding it."""
+        heard: list[Any] = []
+        self.page.runJavaScript("1 + 1", 0, heard.append)
+        return wait_until(lambda: bool(heard), _budget(deadline, PING_TIMEOUT))
+
+    def _reload_plot(self, deadline: float) -> bool:
+        """The page's plot purged and the same scene drawn into a new one - a fresh WebGL
+        context, which is what a picture of a 3-D plot that never settled needs - and waited
+        for, since the picture that follows is of it."""
+        self.call("xrd.reloadPlot()")
+        return self.settle(_budget(deadline, REVIVE_TIMEOUT))
+
+    def _rebuild(self, deadline: float) -> bool:
+        """The view and its page made again, the page loaded, and the scene it was showing put
+        back into it with the settings and the camera: what a page that no longer runs
+        JavaScript needs, and the last thing tried before the picture is given up on. The new
+        page has a profile and so a process of its own - one for the wedged page to stop."""
+        from PySide6 import QtCore, QtWebEngineCore
+
+        held = self.view
+        self.page.silence()  # a page replaced has nothing left to say to this viewer
+        profile = QtWebEngineCore.QWebEngineProfile()
+        self._profiles.append(profile)
+        self.view = _engine().QWebEngineView(self.widget)
+        self.page = page_class()(self._event, self.view, profile)
+        self.view.setPage(self.page)
+        self.box.removeWidget(held)
+        self.box.addWidget(self.view, 1)
+        self._drawn, self._asked, self._done, self._waiting = 0, 0, 0, []
+        self.view.load(QtCore.QUrl.fromLocalFile(str(Path(self._directory.name) / "index.html")))
+        # asked of a page that has drawn nothing yet, these wait for its first drawing - and are
+        # asked of it whether or not this rebuild is waited out, so a slow page still gets its
+        # scene back
+        self._restored()
+        try:
+            return self.settle(_budget(deadline, REVIVE_TIMEOUT))
+        finally:
+            held.deleteLater()  # the page that went quiet, once the new one has been asked
+
+    def _restored(self) -> None:
+        """What a page made again would otherwise have lost: the scene, the settings and the
+        camera, asked of it in that order - a setting asked of a page with no scene asks it to
+        draw nothing at all."""
+        if self._scene:
+            self.call(f"xrd.include({json.dumps(self._scene)})")
+        self.apply(**self.settings)
+        self.camera(self.camera_type)
 
     def close(self) -> None:
         """Let the page go - with the view that holds it - and take its directory away."""
@@ -335,7 +440,14 @@ class GLView:
             self.widget.deleteLater()  # the view, and the page it holds, with it
             # a deletion waits for an event loop; there may be none running, so do it now
             QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        self._profiles.clear()  # their pages are gone; the profiles and their processes now
         self._directory.cleanup()
+
+
+def _budget(deadline: float, timeout: float) -> float:
+    """How long one step of a picture may still wait: its own timeout, or what is left of the
+    picture's - so that the steps together cannot outlast ``PICTURE_TIMEOUT``."""
+    return max(0.0, min(float(timeout), deadline - time.monotonic()))
 
 
 def _snapshot_script(width: int, height: int, kind: str, ticket: int) -> str:

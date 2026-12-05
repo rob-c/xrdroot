@@ -25,6 +25,10 @@ PREFIX = "xrd:"
 _PAGE: list[Any] = []
 
 
+def _nothing() -> None:
+    """What a silenced page hears its listener say: nothing at all."""
+
+
 def parsed(message: str) -> dict[str, Any] | None:
     """The event a console line carries, or ``None`` for any other line the page writes."""
     if not message.startswith(PREFIX):
@@ -44,9 +48,20 @@ def page_class() -> Any:
         class ViewerPage(QWebEnginePage):
             """The viewer's page, telling its listener each event the script writes."""
 
-            def __init__(self, listener: Callable[[dict[str, Any]], None], parent: Any) -> None:
-                super().__init__(parent)
-                self._listener = weakref.WeakMethod(listener)
+            def __init__(self, listener: Callable[[dict[str, Any]], None], parent: Any,
+                         profile: Any = None) -> None:  # fmt: skip
+                # a profile of its own is a process of its own: a page made again to replace
+                # one whose WebGL context wedged cannot be the wedged one's sibling.
+                if profile is None:
+                    super().__init__(parent)
+                else:
+                    super().__init__(profile, parent)
+                self._listener: Callable[[], Any] = weakref.WeakMethod(listener)
+
+            def silence(self) -> None:
+                """Stop hearing this page: the viewer has replaced it, so it has nothing to
+                say - and what it did say arrived after the page that replaced it began."""
+                self._listener = _nothing
 
             def javaScriptConsoleMessage(self, level: Any, message: str, line: int,
                                          source: str) -> None:  # fmt: skip

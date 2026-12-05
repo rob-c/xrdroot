@@ -1648,7 +1648,10 @@ what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
 (PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
 In batch nothing opens; a picture is drawn off the screen. A page that cannot make
 one says why on stderr in ROOT's `Error in <TGLViewer::SavePicture>: ...` line, and
-the asking is made again once before `SavePicture` returns false.
+the asking is made again once before `SavePicture` returns false. A page that answers
+nothing at all - the 3-D plot's WebGL context that never settles - is pinged, and its
+plot, or failing that its page, is made again before the picture is asked for once
+more: all of it inside ROOT's own 30 s wait.
 
 ```python
 geom = ROOT.TGeoManager.Import("aleph.root")

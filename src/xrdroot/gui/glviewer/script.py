@@ -487,6 +487,29 @@ SCRIPT = """
     if (on) spinner = setInterval(() => xrd.turn(state.spin, 0), 40);
   };
 
+  // A plot whose picture never settles is a WebGL context that has gone quiet: the plot is
+  // purged and a new one put in its place - its canvas and GL context with it - and the scene
+  // it was showing drawn into that, so the picture asked for next is of a page that is not the
+  // one that stopped answering. The camera is the one it had; resolved once the redraw is.
+  xrd.reloadPlot = function () {
+    const kept = currentCamera(), old = document.getElementById("plot");
+    if (!old || typeof Plotly === "undefined") return null;
+    const fresh = document.createElement("div");
+    fresh.id = "plot";
+    fresh.tabIndex = 0;
+    old.replaceWith(fresh);
+    Plotly.purge(old);
+    plot = fresh;
+    meshes = [];
+    xrd.drawn = 0;
+    xrd.ready = false;
+    pending = kept;
+    return Plotly.newPlot(plot, [], layout(), {displayModeBar: false}).then(() => {
+      listen();
+      return draw();
+    });
+  };
+
   // A picture the page cannot make is a 'picture' event too, carrying why: a program waiting
   // for one hears of the failure at once instead of waiting out its own timeout, and asking
   // again is then its own decision. Nothing an image can fail with is left unhandled. Each
