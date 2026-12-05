@@ -1,18 +1,21 @@
 """ROOT 7's canvas and its pads: the primitives drawn on each, in order, and the frame.
 
 ``RCanvas::Create(title)`` makes a canvas; ``canvas->Draw<RLine>(p1, p2)``
-makes a primitive, puts it on the pad and hands it back to be set up;
-``Divide(nx, ny)`` makes sub-pads, ``pads[x][y]``; ``AddFrame()`` the
-frame with its axes. ROOT shows a canvas in a web browser, through a
-window it serves; run in batch, as here, there is no window, so
-``Show`` and ``Update`` change nothing anyone sees and an update is
-never confirmed, as in ROOT's batch mode, and ``SaveAs`` - which ROOT
-renders through a headless browser - reports it made no image.
+makes a primitive, puts it on the pad and hands it back to be set up, and
+``canvas->Draw(drawable)`` puts a drawable already made on the pad itself;
+``Divide(nx, ny)`` makes sub-pads, ``pads[x][y]``; ``AddPad(pos, size)`` one
+sub-pad where it is put; ``AddFrame()`` the frame with its axes. ROOT shows a
+canvas in a web browser, through a window it serves; run in batch, as here,
+there is no window, so ``Show`` and ``Update`` change nothing anyone sees and
+an update is never confirmed, as in ROOT's batch mode. ``SaveAs`` needs no
+window: it draws the scene with matplotlib (:mod:`.paint`) and writes the
+picture the suffix names, as ROOT writes it in a headless browser.
 """
 
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any, ClassVar
 
 from ..core.messages import message
@@ -37,8 +40,11 @@ class RFrame(Primitive):
 
 
 def _made(kind: Any, args: tuple[Any, ...]) -> Primitive:
-    """The primitive ``Draw<kind>(args...)`` makes: by class, by name, or a ROOT 6 object's."""
+    """The primitive ``Draw<kind>(args...)`` makes: by class, by name, a drawable given whole,
+    or a ROOT 6 object's."""
     if kind is None:
+        if len(args) == 1 and isinstance(args[0], Primitive):
+            return args[0]  # Draw(drawable): the drawable itself, as RPadBase::Draw(RDrawable)
         return TObjectDrawable(*args)
     if isinstance(kind, type):
         return kind(*args)  # type: ignore[no-any-return]
@@ -73,6 +79,12 @@ class _Pad:
             found = RFrame()
             self._primitives.insert(0, found)
         return found
+
+    def AddPad(self, pos: Any = None, size: Any = None) -> RPad:
+        """``AddPad(pos, size)``: a sub-pad at ``pos`` of this pad and of ``size``."""
+        made = RPad(self, pos, size)
+        self._primitives.append(made)
+        return made
 
     def GetFrame(self) -> RFrame | None:
         return next((p for p in self._primitives if isinstance(p, RFrame)), None)
@@ -189,9 +201,21 @@ class RCanvas(_Pad):
             RCanvas._made.remove(self)
 
     def SaveAs(self, filename: Any) -> bool:
-        """``SaveAs``: ROOT 7 makes a canvas's image in a headless web browser, which xrdroot
-        does not drive; as ROOT does with no browser to hand, no file is made and the answer
-        is ``false``, with a warning saying why."""
-        message("Warning", "RCanvas::SaveAs", "the image %s of a ROOT 7 canvas is made by a "
-                "web browser, which xrdroot does not drive; no file was written", str(filename))
-        return False
+        """``SaveAs``: the canvas's image written to ``filename``, its suffix naming the format.
+
+        ROOT makes the image in a headless web browser; there is no browser here, so
+        the scene is drawn with matplotlib instead (:mod:`.paint`). What the picture
+        cannot hold - a ROOT 6 object, a frame's axes - is named in a warning, and a
+        suffix nothing writes is refused as ROOT refuses one.
+        """
+        from . import paint as painting
+
+        if Path(str(filename)).suffix.lower() not in painting.FORMATS:
+            message("Warning", "RCanvas::SaveAs", "the image %s cannot be written: a ROOT 7 "
+                    "canvas is written as %s", str(filename),
+                    ", ".join(sorted(painting.FORMATS)))
+            return False
+        size = painting.save(self, filename)
+        message("Info", "ProduceImages", "Image file %s size %d bytes has been created",
+                str(filename), size)
+        return True

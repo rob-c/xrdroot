@@ -15,8 +15,9 @@ from .axes import RAttrAxis
 from .kinds import RAttrBorder, RAttrFill, RAttrLine, RAttrMarker, RAttrText
 from .lengths import RPadLength, RPadPos, length, position
 
-__all__ = ["RLine", "RBox", "RText", "RMarker", "RPave", "RPaveText", "RFrameTitle",
-           "RAxisDrawable", "TObjectDrawable", "RFont", "Primitive"]  # fmt: skip
+__all__ = ["RLine", "RBox", "RText", "RMarker", "RPave", "RPaveText", "RLegend",
+           "RLegendEntry", "RLegendCustomDrawable", "RFrameTitle", "RAxisDrawable",
+           "TObjectDrawable", "RFont", "Primitive"]  # fmt: skip
 
 
 class Primitive(Attrs):
@@ -140,9 +141,10 @@ class RPave(Primitive):
     """``RPave``: a box placed by the corner of the frame it sits in, and its size."""
 
     MEMBERS = frozen({
-        "border": RAttrBorder, "fill": RAttrFill, "corner": lambda: 2,
+        "border": RAttrBorder, "fill": RAttrFill, "text": RAttrText, "corner": lambda: 2,
         "offsetX": lambda: RPadLength(0.02), "offsetY": lambda: RPadLength(0.02),
         "width": lambda: RPadLength(0.4), "height": lambda: RPadLength(0.2),
+        "onFrame": lambda: True,  # a pave is placed on the frame, not at the pad's corner
     })  # fmt: skip
     CSS_TYPE = "pave"
     kTopLeft, kTopRight, kBottomLeft, kBottomRight = 1, 2, 3, 4
@@ -151,7 +153,7 @@ class RPave(Primitive):
 class RPaveText(RPave):
     """``RPaveText``: a pave of lines of text."""
 
-    MEMBERS = frozen({"text": RAttrText, "lines": list})
+    MEMBERS = frozen({"lines": list})
     CSS_TYPE = "pavetext"
 
     def AddLine(self, line: Any) -> None:
@@ -160,11 +162,143 @@ class RPaveText(RPave):
     def GetLine(self, index: Any) -> str:
         return str(self.lines[int(index)])
 
+    def NumLines(self) -> int:
+        return len(self.lines)
+
     def GetNumLines(self) -> int:
         return len(self.lines)
 
     def ClearLines(self) -> None:
         self.lines.clear()
+
+
+#: The option letters ``RLegend::AddEntry`` reads, each the part of a sample it shows.
+_ENTRY_OPTIONS = {"l": "line", "f": "fill", "m": "marker", "e": "error"}
+
+
+class RLegendEntry(Attrs):
+    """``RLegend::REntry``: a label, the parts of a sample it shows, and the drawable it stands for.
+
+    The option letters ``AddEntry`` is given pick the parts - ``l`` the line,
+    ``f`` the fill, ``m`` the marker, ``e`` the error bars - and each part
+    stays on or off afterwards through its own setter, as in C++.
+    """
+
+    MEMBERS = frozen({"label": lambda: "", "line": lambda: True, "fill": lambda: False,
+                      "marker": lambda: False, "error": lambda: False,
+                      "drawable": lambda: None})  # fmt: skip
+
+    def __init__(self, label: Any = "", option: Any = "", drawable: Any = None) -> None:
+        super().__init__()
+        self.label, self.drawable = str(label), drawable
+        for letter, part in _ENTRY_OPTIONS.items():
+            if letter in str(option):
+                setattr(self, part, True)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # the drawable is what the pad holds, not a copy of it: a legend names it as C++ does
+        if name == "drawable":
+            object.__setattr__(self, name, value)
+            return
+        super().__setattr__(name, value)
+
+    def SetLabel(self, label: Any) -> RLegendEntry:
+        self.label = str(label)
+        return self
+
+    def GetLabel(self) -> str:
+        return str(self.label)
+
+    def SetLine(self, on: Any = True) -> RLegendEntry:
+        self.line = bool(on)
+        return self
+
+    def GetLine(self) -> bool:
+        return bool(self.line)
+
+    def SetFill(self, on: Any = True) -> RLegendEntry:
+        self.fill = bool(on)
+        return self
+
+    def GetFill(self) -> bool:
+        return bool(self.fill)
+
+    def SetMarker(self, on: Any = True) -> RLegendEntry:
+        self.marker = bool(on)
+        return self
+
+    def GetMarker(self) -> bool:
+        return bool(self.marker)
+
+    def SetError(self, on: Any = True) -> RLegendEntry:
+        self.error = bool(on)
+        return self
+
+    def GetError(self) -> bool:
+        return bool(self.error)
+
+    def GetDrawable(self) -> Any:
+        return self.drawable
+
+
+class RLegendCustomDrawable(Primitive):
+    """``RLegend::RCustomDrawable``: a sample of attributes alone, with no drawable behind it.
+
+    ``AddEntry(label, "lfm")`` makes one and hands it back, so a legend can
+    describe something that is not itself on the pad.
+    """
+
+    MEMBERS = frozen({"line": RAttrLine, "fill": RAttrFill, "marker": RAttrMarker})
+    CSS_TYPE = "lentry"
+
+
+class RLegend(RPave):
+    """``RLegend``: a pave naming the drawables beside samples of them, a title above both.
+
+    ``AddEntry(drawable, label, option)`` names a drawable the pad holds and
+    takes the sample's attributes from it; ``AddEntry(label, option)`` makes a
+    :class:`RLegendCustomDrawable` for a sample set up by hand.
+    """
+
+    MEMBERS = frozen({"title": lambda: "", "entries": list})
+    CSS_TYPE = "legend"
+
+    #: The names ROOT nests in ``RLegend``, reached as ``RLegend.REntry`` in C++.
+    REntry = RLegendEntry
+    RCustomDrawable = RLegendCustomDrawable
+
+    def __init__(self, pos: Any = None, size: Any = None, title: Any = "") -> None:
+        super().__init__()
+        if isinstance(pos, str):  # RLegend(title)
+            pos, title = None, pos
+        if pos is not None:
+            self.offsetX, self.offsetY = position(pos).x, position(pos).y
+        if size is not None:
+            self.width, self.height = position(size).x, position(size).y
+        self.title = str(title)
+
+    def SetTitle(self, title: Any) -> RLegend:
+        self.title = str(title)
+        return self
+
+    def GetTitle(self) -> str:
+        return str(self.title)
+
+    def AddEntry(self, entry: Any, label: Any = "", option: Any = "") -> Any:
+        """``AddEntry(drawable, label, option)``, or ``AddEntry(label, option)`` for a sample
+        alone."""
+        if not isinstance(entry, str):
+            self.entries.append(RLegendEntry(label, option, entry))
+            return None
+        made = RLegendCustomDrawable()
+        self.entries.append(RLegendEntry(entry, label, made))
+        return made
+
+    def GetEntry(self, index: Any) -> RLegendEntry:
+        return self.entries[int(index)]  # type: ignore[no-any-return]
+
+    def NumEntries(self) -> int:
+        return len(self.entries)
 
 
 class RFrameTitle(Primitive):
@@ -227,6 +361,11 @@ class TObjectDrawable(Primitive):
 
     def GetObject(self) -> Any:
         return self.object
+
+    def Set(self, obj: Any, option: Any = "") -> TObjectDrawable:
+        """``Set(obj, option)``: the object this draws, and ROOT 6's option for drawing it."""
+        self.object, self.option = obj, str(option)
+        return self
 
     def GetOption(self) -> str:
         return str(self.option)

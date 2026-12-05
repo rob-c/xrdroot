@@ -74,6 +74,17 @@ def test_a_group_given_a_value_whole_keeps_it_its_own_way() -> None:
     assert box.border.rx == 10 and box.border is not border
 
 
+def test_a_class_built_on_a_pave_adds_its_members_and_keeps_its_own_groups() -> None:
+    pave = ROOT.RPave()
+    assert (pave.onFrame, pave.corner) == (True, ROOT.RPave.kTopRight)
+    text, legend = ROOT.RPaveText(), ROOT.RLegend("titled")
+    assert hasattr(legend, "title") and not hasattr(pave, "title")  # what a legend adds
+    assert hasattr(text, "lines") and not hasattr(pave, "lines")
+    assert legend.text is not text.text  # each of them writes in a text group of its own
+    text.text.size = 0.1
+    assert legend.text.size == pave.text.size != text.text.size
+
+
 def test_an_axis_has_its_range_scale_title_ticks_and_ending() -> None:
     axis = ROOT.RAxisDrawable([0.1, 0.1], True, 0.8).axis
     axis.title = "vertical"

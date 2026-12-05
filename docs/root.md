@@ -1809,13 +1809,21 @@ or at the end of a `with` block.
 
 **ROOT 7's graphics.** `RCanvas`, its pads, frames and `Divide`, the
 primitives `Draw<T>` puts on them - `RLine`, `RBox`, `RText`, `RMarker`,
-`RPave`, `RPaveText`, `RFrameTitle`, `RAxisDrawable`, `TObjectDrawable` -
-with their attribute groups (`RAttrLine`, `RAttrText`, `RAttrAxis`...),
-`RColor`, pad lengths (`0.1_normal - 5_px`) and `RStyle` sheets. ROOT shows
-these in a web browser; run in batch there is none, so `Show` and `Update`
-show nothing, as in ROOT's batch mode, and `SaveAs` - which ROOT renders
-through a headless browser - writes no file and says so. `gEnv`, ROOT's
-resources from `.rootrc` files, is there for the settings macros read and set.
+`RPave`, `RPaveText`, `RLegend`, `RFrameTitle`, `RAxisDrawable`,
+`TObjectDrawable` - with their attribute groups (`RAttrLine`, `RAttrText`,
+`RAttrAxis`...), `RColor`, pad lengths (`0.1_normal - 5_px`) and `RStyle`
+sheets. A legend is a pave with a `title` and its entries: `AddEntry(drawable,
+label, option)` names a drawable the pad holds and takes the sample's
+attributes from it, `AddEntry(label, option)` makes an `RLegendCustomDrawable`
+for a sample set up by hand, and the option letters - `l`, `f`, `m`, `e` - say
+which parts of the sample an entry shows; `GetEntry` and `NumEntries` read the
+entries back. ROOT shows these in a web browser; run in batch there is none, so
+`Show` and `Update` show nothing, as in ROOT's batch mode, and `SaveAs` - which
+ROOT renders through a headless browser - draws the canvas with matplotlib
+instead and writes the image its suffix names (PNG, JPEG, SVG, PDF, EPS, PS),
+with a warning naming what it leaves out: a ROOT 6 object, and a frame's axes.
+`gEnv`, ROOT's resources from `.rootrc` files, is there for the settings macros
+read and set.
 
 **A server of published objects.** `THttpServer("http:8080")` publishes what a program registers with it to a browser: ROOT's own REST endpoints, answered in plain Python's `http.server` from a thread of their own, on the loopback unless the URL names another address. The URL is ROOT's — `http:port` or `http:host:port`, which `http://host:port` and a trailing slash name as well — and its options are ROOT's too: `top=` names the root of the hierarchy, `rw` lets a browser call the published objects' methods, and `thrds=` is accepted and changes nothing here, since every request is already a thread. `Register` publishes an object under its own name in a folder made on the way, `RegisterCommand` publishes a button — a C++ statement, which runs through the translator, or `/path/->Method(args)`, which calls that object's method — and `Hide`, `SetItemField`, `CreateItem`, `SetTopName`, `SetReadOnly`, `SetJSROOT` and `SetDefaultPage` are the rest of what a program says about it.
 

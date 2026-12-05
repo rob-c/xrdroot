@@ -34,6 +34,10 @@ def test_a_canvas_draws_primitives_by_class_by_name_and_of_root_6_objects() -> N
         canvas.Draw["Primitive"]()
     canvas.Wipe()
     assert canvas.NumPrimitives() == 0
+    pad = canvas.AddPad(ROOT.RPadPos(0, 0.5), ROOT.RPadExtent(1, 0.5))
+    assert canvas.GetPrimitives() == [pad] and pad.GetParent() is canvas
+    assert (pad.pos, pad.size) == (ROOT.RPadPos(0, 0.5), ROOT.RPadPos(1, 0.5))
+    assert canvas.AddPad().size == ROOT.RPadPos(1, 1)
 
 
 def test_a_primitive_has_its_id_class_and_place_on_the_frame() -> None:
@@ -48,13 +52,24 @@ def test_a_primitive_has_its_id_class_and_place_on_the_frame() -> None:
     assert canvas.FindPrimitive("found").GetText() == "x" and canvas.FindPrimitive("no") is None
 
 
+def test_a_drawable_given_to_draw_is_put_on_the_pad_itself() -> None:
+    """ROOT's ``Draw(shared_ptr<RDrawable>)`` adds the drawable; it does not wrap it in a
+    ``TObjectDrawable`` of a drawable, which nothing would then draw."""
+    canvas = ROOT.RCanvas.Create("given")
+    legend = ROOT.RLegend("Existing")
+    assert canvas.Draw(legend) is legend and canvas.GetPrimitives() == [legend]
+    pad = canvas.AddPad()
+    assert pad.Draw(legend) is legend and pad.GetPrimitives() == [legend]
+
+
 def test_paves_titles_axes_and_fonts_hold_what_they_are_given() -> None:
     pave = ROOT.RPaveText()
     pave.AddLine("one")
     pave.AddLine("two")
-    assert (pave.GetNumLines(), pave.GetLine(1), pave.corner) == (2, "two", ROOT.RPave.kTopRight)
+    assert (pave.NumLines(), pave.GetNumLines(), pave.GetLine(1)) == (2, 2, "two")
+    assert pave.corner == ROOT.RPave.kTopRight and pave.onFrame is True
     pave.ClearLines()
-    assert pave.GetNumLines() == 0
+    assert pave.NumLines() == 0
     title = ROOT.RFrameTitle("title")
     assert title.SetText("new").GetText() == "new"
     axis = ROOT.RAxisDrawable().SetLabels(["a", "b"])
@@ -81,7 +96,7 @@ def test_a_pad_has_a_frame_behind_its_primitives_and_divides_into_pads() -> None
     assert canvas.GetStyle() is sheet
 
 
-def test_in_batch_a_canvas_is_shown_nowhere_and_saves_no_image(capsys) -> None:
+def test_in_batch_a_canvas_is_shown_nowhere_and_never_confirms_an_update(capsys) -> None:
     canvas = ROOT.RCanvas.Create("batch")
     called = []
     canvas.Show()
@@ -95,12 +110,21 @@ def test_in_batch_a_canvas_is_shown_nowhere_and_saves_no_image(capsys) -> None:
     canvas.SetTitle("renamed")
     assert (canvas.GetSize(), canvas.GetTitle()) == ([900, 700], "renamed")
     canvas.ClearOnClose(object())
-    assert canvas.SaveAs("line.png") is False
-    assert "Warning in <RCanvas::SaveAs>: the image line.png" in capsys.readouterr().err
     assert canvas in ROOT.RCanvas.GetCanvases()
     canvas.Remove()
     canvas.Remove()
     assert canvas not in ROOT.RCanvas.GetCanvases()
+
+
+def test_a_canvas_saves_the_image_it_draws_but_no_suffix_it_cannot_write(capsys, tmp_path) -> None:
+    canvas = ROOT.RCanvas.Create("saved")
+    written = tmp_path / "canvas.png"
+    assert canvas.SaveAs(str(written)) is True
+    assert written.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "Info in <ProduceImages>: Image file" in capsys.readouterr().err
+    assert canvas.SaveAs("canvas.xyz") is False
+    assert "Warning in <RCanvas::SaveAs>: the image canvas.xyz cannot be written" \
+        in capsys.readouterr().err  # fmt: skip
 
 
 def test_a_style_gives_a_drawable_the_values_of_the_blocks_that_pick_it_out() -> None:
