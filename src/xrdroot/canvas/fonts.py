@@ -29,7 +29,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-__all__ = ["Extent", "draw_em", "extent", "face", "measure_em", "properties"]
+__all__ = ["Extent", "TTF_FILES", "add_ttf", "draw_em", "extent", "face", "measure_em",
+           "properties"]  # fmt: skip
 
 #: FreeType's scale in ``TTF::SetTextSize``: a size's pixels to an em's.
 TTF_SCALE = 0.93376068
@@ -75,6 +76,10 @@ FONTS: dict[int, tuple[tuple[str, ...], bool, bool]] = {
 }
 #: The files a face may be read from: TrueType, which every matplotlib embeds in a PDF.
 TRUETYPE = (".ttf", ".ttc")
+#: The TrueType file a font id is drawn from, by ``fTextFont // 10``: what
+#: ``TWebCanvas::AddFont`` loaded, which ROOT draws like a font of its own. A registered id
+#: takes the file it was given rather than the faces :data:`FONTS` would look for.
+TTF_FILES: dict[int, str] = {}
 #: The weights at and above which a face is bold, as matplotlib numbers them.
 BOLD = 600
 
@@ -121,6 +126,17 @@ def _matches(entry: Any, family: str, italic: bool, bold: bool) -> bool:
     )
 
 
+def add_ttf(code: int, path: str) -> None:
+    """Draw the font ``code`` from ``path``: a ``.ttf`` a script loaded, as ROOT's TTF does.
+
+    ROOT gives a loaded font an id of its own above the built-in ones, and draws every
+    ``fTextFont`` of that id from the file; ``face`` finds it here by the id's tens digit.
+    """
+    TTF_FILES[int(code) // 10] = str(path)
+    face.cache_clear()
+    face_of.cache_clear()  # a string already laid out in the font it replaced
+
+
 @functools.cache
 def face(code: int) -> str:
     """The file ``fTextFont`` ``code`` is drawn from: the first of its faces installed.
@@ -130,6 +146,9 @@ def face(code: int) -> str:
     """
     from matplotlib import font_manager
 
+    registered = TTF_FILES.get(int(code) // 10)
+    if registered is not None:
+        return registered
     faces, italic, bold = FONTS.get(int(code) // 10, FONTS[4])
     entries = font_manager.fontManager.ttflist
     for family in faces:

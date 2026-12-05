@@ -63,6 +63,7 @@ from .shapes import (
 from .style import TStyle, get_style, gStyle, set_style
 from .text import TAnnotation, TGaxis, TLatex, TMathText, TPaletteAxis, TText
 from .virtualx import TVirtualX, gVirtualX
+from .webcanvas import TWebCanvas
 
 __all__ = [
     "TVirtualX",
@@ -86,8 +87,8 @@ __all__ = [
     "TPolyLine", "TPolyMarker", "TPie", "TPieSlice",
     # a graph whose y errors come in a layer per kind of uncertainty
     "TGraphMultiErrors",
-    # the devices that write a pad to a file
-    "TVirtualPS", "TPostScript", "TPDF", "TSVG",
+    # the devices that write a pad to a file, and the web canvas's batch pictures
+    "TVirtualPS", "TPostScript", "TPDF", "TSVG", "TWebCanvas",
     # the palettes by name
     *PALETTE_NUMBERS,
     # for the harness and gROOT

@@ -1015,7 +1015,7 @@
  "visualisation/graphics/pstable.C": "PASS",
  "visualisation/graphics/psview.C": "SKIP",
  "visualisation/graphics/quarks.C": "PASS",
- "visualisation/graphics/save_batch.C": "UNSUPPORTED",
+ "visualisation/graphics/save_batch.C": "PASS",
  "visualisation/graphics/saveall.C": "DIFF",
  "visualisation/graphics/schroedinger_hydrogen.C": "PASS",
  "visualisation/graphics/splines_test.C": "FAIL",

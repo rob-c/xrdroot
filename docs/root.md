@@ -1418,7 +1418,7 @@ ROOT: a new label takes the next free bin, a full axis doubles, and
 | What | ROOT's names here |
 | --- | --- |
 | objects | `TObject` (`GetName`, `ClassName`, `IsA().GetName()`, `InheritsFrom`, `Clone`, `Copy`, `Draw`, `DrawClone`, `Print`, `ls`, `Write`, `SaveAs`, bits), `TNamed`, `TClass`, the `TAttLine`/`TAttFill`/`TAttMarker`/`TAttText` setters and getters - kept in the xrdroot object's own members - and every `EColor`, style, palette and `kTRUE`/`kFALSE` as ints, so `kRed + 2` is 634 |
-| the session | `gROOT` (`SetBatch`, `IsBatch`, `GetListOfFiles`/`Canvases`/`Functions`/`Styles`, `FindObject`, `GetFunction`, `SetStyle`, `ProcessLine` and `gInterpreter.Declare` through `xrdroot.pycint`, `Reset`, `GetVersion` as `6.40.04`, `GetTutorialDir` from `$ROOT_TUTORIAL_DIR`), `gDirectory`, `TDirectory.TContext`, `gSystem` (`Load` and `AddIncludePath` succeed and do nothing; `Getenv`, `Setenv`, `Exec`, `AccessPathName` - true when the path is **not** there, as ROOT's is - `mkdir`, `Which`, `BaseName`, `DirName`, `ProcessEvents`, `Sleep`...), `ROOT.ROOT.EnableImplicitMT`, `TSeqI`, `Float_t`/`Int_t` and the other number types as casts, `TDataType.GetType(typeid(T))` over `EDataType`'s codes, which are also the bare `kInt_t`, `kBool_t` and their kin, `Info`/`Warning`/`Error`, `SetOwnership`, `nullptr` |
+| the session | `gROOT` (`SetBatch`, `IsBatch`, `GetListOfFiles`/`Canvases`/`Functions`/`Styles`, `FindObject`, `GetFunction`, `SetStyle`, `ProcessLine` and `gInterpreter.Declare` through `xrdroot.pycint`, `Reset`, `GetVersion` as `6.40.04`, `GetTutorialDir` from `$ROOT_TUTORIAL_DIR`, `GetDataDir` as `$ROOTSYS` or `.`), `gDirectory`, `TDirectory.TContext`, `gSystem` (`Load` and `AddIncludePath` succeed and do nothing; `Getenv`, `Setenv`, `Exec`, `AccessPathName` - true when the path is **not** there, as ROOT's is - `mkdir`, `Which`, `BaseName`, `DirName`, `ProcessEvents`, `Sleep`...), `ROOT.ROOT.EnableImplicitMT`, `TSeqI`, `Float_t`/`Int_t` and the other number types as casts, `TDataType.GetType(typeid(T))` over `EDataType`'s codes, which are also the bare `kInt_t`, `kBool_t` and their kin, `Info`/`Warning`/`Error`, `SetOwnership`, `nullptr` |
 | ROOT's own utilities | `ROOT.TMetaUtils.GetCppName(out, text)` - a name made of the letters ROOT spells each character C++ would not take as, so `+` is `pL` and `<` `lE` - `GetRealPath(path)`, `ROOT.FoundationUtils.GetCurrentDir()` (the working directory with the separator on the end), `gCling` (null, there being no cling here - `gInterpreter` is the interpreter), POSIX's `symlink` from `<unistd.h>`, and `ROOT/StringUtils.hxx`'s `Split(text, delims[, skipEmpty])`, `Join(sep, strings)` and `Round(value, error[, cutoff[, delim]])` - the last printing a value and its uncertainty to the error's significant digits, `110.0#pm0.2` and `(1#pm2)*1e3` - with `CanConvertEnvValueToBool`/`ConvertEnvValueToBool` for an environment variable read as a flag |
 | text and time | `TString` (a string that changes in place: `ReplaceAll`, `Append`, `ToLower`, `Contains`, `Tokenize`, `Form`, `TString.Format`...), `Form` and `Printf` with `printf`'s formats, `TStopwatch`, `TBenchmark`/`gBenchmark`, `TDatime`, `TUUID` (made from the time, or at random by `UUIDv4`), `TEnv` (`gEnv`, and a named one reading `$ROOTENV_USER_PATH`'s or the home directory's file, then the working directory's, with `SaveLevel`) |
 | files | `TFile`, `TMemFile` (a file written in memory, `GetSize`, `CopyTo`, and read back from its bytes), `TDirectoryFile` (`Get`, `d["name"]` - kept in `_cached_items` once found - `GetListOfKeys`, `GetKey`, `mkdir`, `cd`, `GetDirectory`, `Write`, `WriteObject`, `ls`, `Close`, a context manager), `TKey` (`GetName`, `GetClassName`, `GetCycle`, `ReadObj`), `gFile` (the file of the directory last gone into, null once it closes); `TNamed`, `TObjString`, a bare `TObject` and a `TList` of them are written and read back; `RCompressionSetting` and `ROOT::CompressionSettings`, and `TBranch::SetCompressionSettings` for one branch's baskets |
@@ -1528,6 +1528,37 @@ and its picture, as in ROOT's batch mode, is that less the window's
 decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 472. A negative width asks for the picture itself to be that size.
 
+**Pictures without a window.** `TWebCanvas` is ROOT's canvas drawn in a web
+browser, and the browser window itself is refused in a full sentence; its batch
+API is here, and produces pictures with the renderer `SaveAs` uses —
+`TWebCanvas.ProduceImage(c, "x.png")` writes the bytes `c.SaveAs("x.png")`
+writes, and its `width` and `height` ask for those many pixels instead of the
+pad's size. `ProduceImages([c1, c2], "all.pdf")` writes a pad a page, and in a
+picture format a numbered file each — `pad0.png`, `pad1.png`, or where the name
+says `%d` or `%03d`, there; `BatchImageMode(n)` collects the pictures
+`ProduceImage` is asked for and produces them together — announced then, as ROOT
+announces them — as soon as the batch fills, or when a size no bigger than what
+it holds is set, which is what `BatchImageMode(0)` flushes with, and
+`BatchImageMode()` with no argument answers the size in force, which ROOT's own
+cannot be asked for. `CreateCanvasJSON`
+and `StoreCanvasJSON` write the canvas as ROOT's `TBufferJSON` writes a
+snapshot: the wrapper `TCanvasWebSnapshot` round the pad's members in the order
+ROOT streams them, the objects drawn listed in `fPrimitives` by class, name and
+title at the kind ROOT sends a client that can paint the class, a pad `Divide`
+made nested as the `TPadWebSnapshot` it is, and no painting commands anywhere —
+the picture here is the renderer's, not a list of commands a browser replays —
+at each of ROOT's four compact levels.
+`SetCustomScripts`, `AddCustomClass`, `AddFont` and `IsReadOnly` keep what a
+browser would be told and let in, and `AddFont`'s id is ROOT's own — the tens
+digit the next of its TrueType range, the units the precision, so the first font
+loaded is 232 — its text then drawn from the TrueType file, with ROOT's errors
+for a file that is not there, is empty or is not a `.ttf` or `.woff2`, and a
+refusal in a sentence for the precision 0 ROOT answers with a bare index. A
+font is read from wherever the name points, so the ROOT data `GetDataDir`
+names — `$ROOTSYS` — is where ROOT's own `fonts/trebuc.ttf` and its kin are
+found; an xrdroot with no `$ROOTSYS` has no such directory, and a macro that
+loads those fonts says so as ROOT does when they are missing.
+
 | What | ROOT's names here |
 | --- | --- |
 | canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
@@ -1536,6 +1567,7 @@ decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 | text | `TText`, `TLatex`, `TMathText`: `DrawText`, `DrawLatex`, `DrawLatexNDC`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
 | paves and legends | `TPave`, `TPaveText` (`AddText`, `AddLine`, `GetLine`, `SetAllWith`), `TPaveLabel` (`DrawPaveLabel`), `TPaveStats`, `TLegend` (`AddEntry(obj or name, label, "lpfe")`, `SetHeader`, `SetNColumns`, `SetBorderSize`, `SetMargin`), `TLegendEntry` |
 | shapes | `TLine`, `TArrow`, `TBox`, `TWbox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker`, `TGaxis`, and their `DrawLine`, `DrawBox`, `DrawArrow`, `DrawEllipse`, `DrawArc`, `DrawMarker`, `DrawPolyLine`, `DrawAxis` |
+| the web canvas | `TWebCanvas`: `ProduceImage`, `ProduceImages`, `BatchImageMode`/`SetBatchImageMode`, `CreatePadJSON`, `CreateCanvasJSON`, `StoreCanvasJSON`, `ProduceJSON`, `IsCustomScripts`/`SetCustomScripts`/`GetCustomScripts`, `AddCustomClass`/`IsCustomClass`, `AddFont`, `IsReadOnly`/`SetReadOnly` - the browser window itself is refused, saying what to use instead |
 
 Every drawing class takes its attributes from `gStyle` when it is made, as
 ROOT 6's do - text in font 62, fills in colour 19 - and has the

@@ -1,4 +1,4 @@
-"""``SaveAs`` and ``Print``: a pad as a picture, by the suffix of its name.
+"""``SaveAs``, ``Print`` and ``ProduceImage``: a pad as a picture, by the suffix of its name.
 
 ``.png``, ``.jpg``, ``.gif``, ``.svg``, ``.pdf``, ``.eps`` and ``.ps`` are
 written by matplotlib at the canvas's size in pixels; a ``.c``, ``.cxx`` or
@@ -10,6 +10,11 @@ nothing, ``Print("book.pdf")`` adds this pad as a page while it is open,
 adds the last page and closes it, and ``"book.pdf]"`` closes it - an
 option of ``Title:`` a page's title, its format the name's. Each picture is
 announced on the standard error, as ROOT announces it.
+
+The same picture without the line is :func:`produce`, which ``TWebCanvas::ProduceImage``
+reaches - one file, at the pad's size or at the width and height a browser could be asked
+for - and :func:`produce_pages`, the pages of one PDF that ``TWebCanvas::ProduceImages``
+writes.
 
 The pictures come out the same whichever matplotlib draws them: a GIF is
 drawn as a PNG and handed to Pillow, which matplotlib requires, because
@@ -26,7 +31,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-__all__ = ["BOOKS", "FORMATS", "save"]
+from ...errors import UnsupportedFeatureError
+
+__all__ = ["BOOKS", "FORMATS", "PICTURES", "produce", "produce_pages", "save"]
 
 #: The formats that would be a macro drawing the pad again, which ROOT's ``SaveAs`` writes.
 MACRO = ("c", "cxx", "cpp")
@@ -65,6 +72,8 @@ def _split(filename: str, option: str) -> tuple[str, str, str]:
 #: How each picture is written beyond its format: a JPEG as ``TASImage`` writes one, whose
 #: quantisation tables are libjpeg's standard ones doubled - libjpeg's quality 25.
 SAVED: dict[str, dict[str, Any]] = {"jpg": {"pil_kwargs": {"quality": 25}}}
+#: The formats a picture of a pad is written in, which is what a name without a bracket says.
+PICTURES = frozenset(FORMATS.values())
 
 
 def _announce(what: str) -> None:
@@ -88,12 +97,78 @@ def save(pad: Any, filename: str, option: str = "") -> None:
         if kind == "pdf" and (bracket or name in BOOKS):
             _book(pad, name, bracket)
             return
-        figure = _figure(pad)
-        if kind == "gif":
-            _gif(figure, name)
-        else:
-            figure.savefig(name, format=kind, dpi=figure.dpi, **SAVED.get(kind, {}))
+        _pictured(_figure(pad), name, kind)
     _announce(f"{kind} file {name} has been created")
+
+
+def produce(pad: Any, filename: str, width: int = 0, height: int = 0) -> None:
+    """``TWebCanvas::ProduceImage``: the pad as a picture, and nothing announced.
+
+    The picture is the one ``SaveAs`` writes - the same figure, the same format, the same
+    bytes - because it is the same code: ROOT reaches a picture through a headless browser
+    where this does through the renderer ``SaveAs`` uses. ``width`` and ``height`` ask for
+    those many pixels instead of the pad's own size, which a browser can be asked for and a
+    canvas's own ``SaveAs`` cannot. Announcing is ``SaveAs``'s: ROOT's line comes from
+    ``TCanvas::Print``, and ``ProduceImage`` is the level below it.
+    """
+    from matplotlib import rc_context
+
+    from ...canvas.styles import DRAWING
+
+    name, kind, bracket = _split(str(filename), "")
+    if bracket or kind not in PICTURES:
+        asked = "a page of a book" if bracket else "a macro"
+        raise UnsupportedFeatureError(
+            "TWebCanvas::ProduceImage writes one picture to one file - "
+            + ", ".join(sorted(PICTURES))
+            + f" - and {str(filename)!r} names {asked}; TCanvas::SaveAs and TCanvas::Print write "
+            "those, and ProduceImages writes the one document several pads are a page each of"
+        )
+    with rc_context(DRAWING):
+        figure = _figure(pad)
+        _sized(figure, int(width), int(height))
+        _pictured(figure, name, kind)
+
+
+def produce_pages(pads: Any, filename: str, width: int = 0, height: int = 0) -> None:
+    """``TWebCanvas::ProduceImages``: a page for each pad, in the one PDF a browser writes.
+
+    A picture format holds one picture, so several pads in one file are the pages of a PDF;
+    a name that asks for anything else is refused rather than each pad's page overwriting
+    the last.
+    """
+    from matplotlib import rc_context
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    from ...canvas.styles import DRAWING
+
+    name, kind, bracket = _split(str(filename), "")
+    if kind != "pdf" or bracket:
+        asked = "a page of a book" if bracket else "another format"
+        raise UnsupportedFeatureError(
+            "TWebCanvas::ProduceImages writes several pads as the pages of one PDF, and "
+            f"{str(filename)!r} names {asked}; name the file .pdf, or produce each pad's "
+            "picture with TWebCanvas::ProduceImage"
+        )
+    with rc_context(DRAWING), PdfPages(name) as book:
+        for pad in pads:
+            figure = _figure(pad)
+            _sized(figure, int(width), int(height))
+            book.savefig(figure)
+
+
+def _sized(figure: Any, width: int, height: int) -> None:
+    """``figure`` at ``width`` by ``height`` pixels, or at its own size unless both are given."""
+    if width > 0 and height > 0:
+        figure.set_size_inches(width / figure.dpi, height / figure.dpi)
+
+
+def _pictured(figure: Any, name: str, kind: str) -> None:
+    """``figure`` written to ``name`` as ``kind``: a GIF drawn as a PNG and handed to Pillow."""
+    if kind == "gif":
+        _gif(figure, name)
+    else:
+        figure.savefig(name, format=kind, dpi=figure.dpi, **SAVED.get(kind, {}))
 
 
 def png_bytes(pad: Any) -> bytes:

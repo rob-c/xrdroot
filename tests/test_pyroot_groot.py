@@ -64,6 +64,12 @@ def test_the_tutorial_directory_comes_from_the_environment(monkeypatch):
     monkeypatch.delenv("ROOT_TUTORIAL_DIR")
     monkeypatch.setenv("ROOTSYS", "/opt/root")
     assert ROOT.gROOT.GetTutorialDir() == "/opt/root/tutorials"
+    expect(
+        (ROOT.gROOT.GetDataDir(), "/opt/root"),
+        (ROOT.TROOT.GetDataDir(), "/opt/root"),  # what a macro calls: TROOT::GetDataDir()
+    )
+    monkeypatch.delenv("ROOTSYS")
+    assert ROOT.gROOT.GetDataDir() == "."
 
 
 def test_every_list_groot_keeps_is_a_tlist():

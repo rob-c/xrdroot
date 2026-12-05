@@ -716,6 +716,15 @@ class TROOT(TDirectory):
     def GetTutorialsDir(self) -> TString:
         return self.GetTutorialDir()
 
+    @staticmethod
+    def GetDataDir() -> TString:
+        """``GetDataDir``: ``$ROOTSYS``, where ROOT keeps the data its own classes read - the
+        fonts ``TWebCanvas::AddFont`` loads among them - and ``.`` when it is not set.
+
+        A static in ROOT, as ``TROOT::GetDataDir()`` is called by a macro.
+        """
+        return TString(os.environ.get("ROOTSYS", "."))
+
     def GetMacroPath(self) -> str:
         return self._macro_path
 
