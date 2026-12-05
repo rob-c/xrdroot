@@ -9,6 +9,7 @@ its neighbours - and the other endpoints with what that run was seen to answer.
 
 from __future__ import annotations
 
+import errno
 import gc
 import json
 import pathlib
@@ -745,7 +746,9 @@ def test_a_port_that_is_already_taken_leaves_the_program_running(
         try:
             said = capsys.readouterr().err
             assert f"Info in <THttpEngine::Create>: Starting HTTP server on port {port}" in said
-            assert f"Error in <THttpEngine::Log>: cannot bind to {port}: 48" in said
+            # The number ROOT prints there is the C library's EADDRINUSE, which is 48 on a Mac
+            # and 98 on Linux, so the platform's own is asserted rather than one machine's.
+            assert f"Error in <THttpEngine::Log>: cannot bind to {port}: {errno.EADDRINUSE}" in said
             assert "Address already in use" in said
             assert made.IsAnyEngine() is False
             assert made.GetPort() == 0

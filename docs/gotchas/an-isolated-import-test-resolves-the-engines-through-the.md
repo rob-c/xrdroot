@@ -1,10 +1,10 @@
 ---
 title: "An isolated-import test resolves the engines through the editable install"
 kind: "gotcha"
-summary: "An isolation test's child process resolves py_cppstd through the editable install (the shared checkout), so a worktree's new engine name fails it; give the child the checkout's own engine src on PYTHONPATH."
-tags: [engines, worktree, subprocess, editable-install, pythonpath, isolation-tests]
+summary: "Anything outside pytest that imports xrdroot's engine wrappers resolves pycppstd through the venv's editable install, so a worktree gets an older engine; give it the checkout's own engine src."
+tags: [engines, worktree, subprocess, editable-install, pythonpath, isolation-tests, components-gate]
 created: "2026-12-04T15:14:35.937Z"
-updated: "2026-12-04T15:14:35.937Z"
+updated: "2026-12-05T18:57:10.251Z"
 ---
 An isolated-import test that runs `sys.executable -c` with `PYTHONPATH` set to only the
 checkout's `src` still resolves the engine packages (`pycppstd`, `pycxx`) through the
@@ -49,3 +49,15 @@ Put the checkout's own engine sources on the subprocess path before it imports a
 `src` and `pycppstd/src` (and `pycxx/src` where the child reaches the translator's engine).
 CI never sees this — there the install and the checkout are the same tree — but every
 worktree-beside-a-checkout round does.
+
+## The same law for the components gate
+
+`python tools/components.py check` imports as well: `_defined_through` reads a re-exported
+registration function's `__module__` by importing the wrapper that assigns it, so a wrapper
+newer than the installed engine stops the gate at the very ImportError above, before any
+graph is reported. `tools/components.py` therefore calls `prefer_tree_engines`, which puts
+the `pythonpath` list `pyproject.toml` already gives pytest on `sys.path` ahead of the
+editable finder's copy. The suite's subprocess tests (`test_toplevel_api.py`,
+`test_engine_rootmath.py`, `test_rootsuite_running.py` and their neighbours) still fail in
+a worktree for the same reason, and pass once the same engine sources are exported as
+`PYTHONPATH`, which is what `pip install -e .` gives CI.

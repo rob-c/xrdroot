@@ -208,12 +208,41 @@ def _dynamic(raw: dict[str, Any]) -> Dynamic:
     return result
 
 
-def load_policy(root: Path) -> Policy:
-    """Use tomllib, or tomli supplied by the existing dev pytest dependency on 3.10."""
+def _toml(path: Path) -> Any:
+    """The parsed file, through tomllib or tomli supplied by the dev pytest dependency on 3.10."""
     parser = "tomllib" if sys.version_info >= (3, 11) else "tomli"
     try:
         module = importlib.import_module(parser)
     except ModuleNotFoundError as error:
         raise ContractError("Component tooling on Python 3.10 needs pip install tomli.") from error
-    raw = module.loads((root / "pyproject.toml").read_text())
-    return policy_from(root, raw["tool"]["xrdroot"]["components"])
+    return module.loads(path.read_text())
+
+
+def load_policy(root: Path) -> Policy:
+    """Use tomllib, or tomli supplied by the existing dev pytest dependency on 3.10."""
+    return policy_from(root, _toml(root / "pyproject.toml")["tool"]["xrdroot"]["components"])
+
+
+def tree_engine_paths(root: Path) -> list[Path]:
+    """The engine sources this tree carries, as ``pyproject.toml`` gives them to pytest."""
+    raw = _toml(root / "pyproject.toml")
+    entries = raw.get("tool", {}).get("pytest", {}).get("ini_options", {}).get("pythonpath", [])
+    return [root / entry for entry in entries if isinstance(entry, str) and entry not in ("", ".")]
+
+
+def prefer_tree_engines(root: Path) -> list[Path]:
+    """Put this tree's engines ahead of any copy an editable install still points at.
+
+    ``check`` reads a re-exported registration function's ``__module__`` by importing the
+    wrapper that assigns it, so the engine that wrapper names must be this tree's. In a
+    git worktree the venv's editable installs still point at the checkout they were made
+    from, and an engine newer than that checkout stops the check at an ImportError instead
+    of reporting the graph. These are the directories ``pyproject.toml`` already gives
+    pytest, so a checkout is checked with no install step of its own.
+    """
+    added: list[Path] = []
+    for path in reversed(tree_engine_paths(root)):
+        if path.is_dir() and str(path) not in sys.path:
+            sys.path.insert(0, str(path))
+            added.append(path)
+    return added

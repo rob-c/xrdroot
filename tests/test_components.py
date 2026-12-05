@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,13 @@ from tools.component_contract.analysis import graph, inspect
 from tools.component_contract.cli import main
 from tools.component_contract.imports import imports, modules
 from tools.component_contract.isolation import Boundary, isolate
-from tools.component_contract.model import ContractError, load_policy, policy_from
+from tools.component_contract.model import (
+    ContractError,
+    load_policy,
+    policy_from,
+    prefer_tree_engines,
+    tree_engine_paths,
+)
 from tools.component_contract.tables import facade_targets
 
 
@@ -516,6 +524,40 @@ def test_cli_check_fails_on_any_undeclared_import_and_passes_without_one(
     assert main(argv) == 0
     assert "0 undeclared imports." in capsys.readouterr().out
     assert main(["--root", str(tmp_path), "graph", "--dot"]) == 0
+
+
+def test_the_engines_a_check_imports_are_the_trees_own_not_an_installed_copy(
+    tmp_path: Path,
+) -> None:
+    """A worktree's venv still points at the checkout the engines were installed from, and a
+    wrapper re-exports a registration function by importing the engine: the check must read
+    this tree's engine, or it stops at an ImportError instead of reporting the graph."""
+    installed = tmp_path / "installed"
+    installed.mkdir()
+    (installed / "demoengine.py").write_text("WHERE = 'installed'\n")
+    tree = tmp_path / "tree"
+    (tree / "engines").mkdir(parents=True)
+    (tree / "engines/demoengine.py").write_text("WHERE = 'tree'\n")
+    (tree / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\npythonpath = [".", "engines", "absent"]\n'
+    )
+    assert tree_engine_paths(tree) == [tree / "engines", tree / "absent"]
+    kept = list(sys.path)
+    try:
+        sys.path.insert(0, str(installed))
+        assert prefer_tree_engines(tree) == [tree / "engines"]
+        assert (sys.path[0], sys.path[1]) == (str(tree / "engines"), str(installed))
+        assert prefer_tree_engines(tree) == []  # it is already first, and is not added twice
+        assert importlib.import_module("demoengine").WHERE == "tree"
+    finally:
+        sys.path[:] = kept
+        sys.modules.pop("demoengine", None)
+
+
+def test_a_tree_naming_no_pythonpath_leaves_the_interpreters_own_alone(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text('[tool.xrdroot.components]\nschema = 1\n')
+    assert tree_engine_paths(tmp_path) == []
+    assert prefer_tree_engines(tmp_path) == []
 
 
 def _scope(root: Path, source: str = "from demo.cppstd import value\n") -> dict:

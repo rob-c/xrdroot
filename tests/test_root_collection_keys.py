@@ -335,6 +335,13 @@ def test_the_record_a_map_item_holds_is_this_kit_s_own_key_payload(
     ROOT 6.40's own file, and the record a ``TObject`` streams into it is the one this
     kit streams, bit word and class versions and all."""
     mine_path = tmp_path / "ours.root"
+    # ROOT's own default style, whatever a test that ran before this one left gStyle as: a
+    # histogram takes its axes' label and title sizes, and the y axis's title offset, from
+    # the style as it is made, and the bytes below are the ones ROOT writes for those
+    # defaults. ``Reset`` is not enough, because it restores whichever style is current -
+    # a style a test named itself has that name's numbers - so a fresh ``Modern``, which is
+    # what a new ROOT session draws with, is made current for this write instead.
+    ROOT.TStyle("Modern").cd()
     h1 = ROOT.TH1F("h1", "one", 2, 0.0, 1.0)
     h1.Fill(0.25, 3.0)
     handle = ROOT.TFile(str(mine_path), "RECREATE")

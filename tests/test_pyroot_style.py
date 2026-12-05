@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import fresh_session  # noqa: F401
 from xrdroot.pyroot.graphics import colors, style
+
+
+@pytest.fixture(autouse=True)
+def style_is_left_as_it_was(request):
+    """Put the session's style back after every test in this file.
+
+    These are the suite's tests that set ``gStyle`` about, and a histogram copies its
+    axes' label and title sizes and the y axis's title offset from it as the histogram is
+    made: the 0.1 a test here writes would otherwise be in the bytes of the next file to
+    write one, in whichever worker ran the pair. Asking for ``fresh_session`` here makes
+    the order the suite depends on explicit - the style is made fresh, that style is
+    saved, and it is given its own numbers back and made current again as the test ends,
+    since a test here may have put a style of its own name in its place.
+    """
+    request.getfixturevalue("fresh_session")
+    was = style.current_style()
+    kept = copy.deepcopy(was)
+    yield
+    kept.Copy(was)
+    was.cd()
 
 
 def test_every_field_of_a_style_has_a_set_and_a_get():
