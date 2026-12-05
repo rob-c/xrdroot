@@ -2416,6 +2416,54 @@ beside the weight file as trees of cells. It also reads TMVA's own `_foams.root`
 answers as ROOT does. `RStandardScaler.Save` and `SaveXGBoost` write trees that
 xrdroot reads but ROOT does not. TMVA's standalone `.class.C` files are not written.
 
+## Neural networks
+
+`ROOT.TMultiLayerPerceptron` is ROOT's own network, and `ROOT.TMLPAnalyzer` the class that
+looks at one afterwards; `ROOT.TNeuron` and `ROOT.TSynapse` are the units it is built from.
+The layout string is ROOT's - the input expressions, then how many neurons each hidden layer
+has, then the output expressions, `"@msumf,@ptsumf,@acolin:5:3:type"` - and an `@`
+normalises that expression to mean 0 and RMS 1 over the tree, a trailing `!` makes the output
+layer a sigmoid (one output) or a set of softmaxes.
+
+```python
+import xrdroot.pyroot as ROOT
+
+net = ROOT.TMultiLayerPerceptron("@x,@y:5:3:f", tree, "Entry$%2", "(Entry$+1)%2")
+net.Train(100, "text,graph,update=10")
+print(net.Result(0), net.Evaluate(0, [0.4, -0.2]))
+net.Export("nn", "python")
+net.DumpWeights("weights.txt")
+
+ana = ROOT.TMLPAnalyzer(net)
+ana.GatherInformations()
+ana.CheckNetwork()
+ana.DrawDInputs()
+```
+
+**ROOT to xrdroot.**
+- **The training is ROOT's arithmetic**, operation for operation, from
+  `math/mlp/src/TMultiLayerPerceptron.cxx`: the summed derivatives divided by the sample's
+  length, the six learning methods (`kStochastic`, `kBatch`, `kSteepestDescent`,
+  `kRibierePolak`, `kFletcherReeves` and the default `kBFGS`), the parabolic line search with
+  its widening and narrowing, and the epoch loop that stops on `minErrorTrain`/`minErrorTest`.
+  Given the same starting weights, the epochs print ROOT's errors digit for digit.
+- **`Train`'s options** are ROOT's: `text`, `graph`, `update=N`, `+` to keep the weights the
+  network has instead of randomising them, `current` to draw in the canvas already there.
+  `Result`, `GetError(event)` and `GetError(kTraining|kTest)`, `Evaluate`, `DrawResult` (with
+  `test`, `train`, `comp` and `nocanv`) and `Draw` of the network itself are ROOT's too.
+- **`TNeuron`'s sigmoid** is evaluated as the logistic ROOT's table of it approximates, with
+  the same saturation at both ends and ROOT's own `exp(-|x|)` derivative past |x| = 5.
+- **`DumpWeights`** writes ROOT's three comments and one number per line, and `LoadWeights`
+  reads them back as ROOT reads them - the two normalisations as `Float_t`. The numbers are
+  written with more digits than ROOT's six, so a dump and a load give the same network back.
+  `Export` writes the `C++`, `FORTRAN` and `PYTHON` functions ROOT's does.
+- **`Randomize`** draws every weight from a `TRandom3` seeded from the clock, as ROOT's own
+  does, so no two runs agree - ROOT's included. `Randomize(seed)` fixes the seed for a test.
+- **`TMLPAnalyzer`** fills the two trees `GatherInformations` makes: the leverage of every
+  input, shifted up and down by a tenth of its RMS on every test entry, and an I/O tree of
+  the inputs, outputs and truths `DrawTruthDeviations`, `DrawTruthDeviationInOut`,
+  `DrawTruthDeviationInsOut` and the tutorial's own `Out.Out0-True.True0` draw read.
+
 ## Columns
 
 ```python

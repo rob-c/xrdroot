@@ -68,6 +68,7 @@ LATER = (
     "fitshdu",
     "graphics.images",
     "tmva",
+    "mlp",
     "histv7",
     "ntuple",
     "rcanvas",

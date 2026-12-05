@@ -217,6 +217,80 @@
     "draw": "a different file: ntpl014_framework.root: Runs.runId: entries differ in 390 of 400 places, first at 0: 100 and 0",
     "runs": 3
    }
+  ],
+  "legacy/mlp/mlpHiggs.C": [
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.123315 test=0.122071' where the other run has 'Epoch: 0 learn=0.12726 test=0.126444'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.129488 test=0.128766' where the other run has 'Epoch: 0 learn=0.12726 test=0.126444'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.128665 test=0.128005' where the other run has 'Epoch: 0 learn=0.12726 test=0.126444'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.126259 test=0.125298' where the other run has 'Epoch: 0 learn=0.12726 test=0.126444'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.125137 test=0.124139' where the other run has 'Epoch: 0 learn=0.126787 test=0.125899'",
+    "runs": 4
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.127612 test=0.126841' where the other run has 'Epoch: 0 learn=0.126787 test=0.125899'",
+    "runs": 4
+   },
+   {
+    "path": "legacy/mlp/mlpHiggs.C",
+    "draw": "'Epoch: 0 learn=0.126386 test=0.125442' where the other run has 'Epoch: 0 learn=0.126787 test=0.125899'",
+    "runs": 4
+   }
+  ],
+  "legacy/mlp/mlpRegression.C": [
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0836479 +/- 0.0449348' where the other run has 'x -> 0.0835724 +/- 0.0433994'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0830425 +/- 0.0441' where the other run has 'x -> 0.0835724 +/- 0.0433994'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0835832 +/- 0.0438246' where the other run has 'x -> 0.0835724 +/- 0.0433994'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0831987 +/- 0.0438185' where the other run has 'x -> 0.0835724 +/- 0.0433994'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0825579 +/- 0.0433235' where the other run has 'x -> 0.0831305 +/- 0.0438783'",
+    "runs": 4
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.0826308 +/- 0.0439668' where the other run has 'x -> 0.0831305 +/- 0.0438783'",
+    "runs": 4
+   },
+   {
+    "path": "legacy/mlp/mlpRegression.C",
+    "draw": "'x -> 0.082748 +/- 0.0445293' where the other run has 'x -> 0.0831305 +/- 0.0438783'",
+    "runs": 4
+   }
   ]
  }
 }
