@@ -301,7 +301,7 @@
  "io/tree/tree142_parallelcoordtrans.C": "PASS",
  "io/tree/tree143_drawsparse.C": "PASS",
  "io/tree/tree200_temperature.C": "PASS",
- "io/tree/tree201_histograms.C": "DIFF",
+ "io/tree/tree201_histograms.C": "PASS",
  "io/tree/tree202_benchmarks.C": "DIFF",
  "io/tree/tree500_cernbuild.C": "PASS",
  "io/tree/tree501_cernstaff.C": "PASS",

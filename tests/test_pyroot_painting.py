@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import Wrapped, fresh_session, gaussian, graph  # noqa: F401
 from xrdroot import Function, Histogram
+from xrdroot.canvas import fonts
 from xrdroot.pyroot.graphics import decorations, snapshot
 
 
@@ -304,3 +307,64 @@ def test_a_histogram_drawn_sames_in_a_pad_with_no_frame_still_has_its_stats_box(
     assert h.GetListOfFunctions().FindObject("stats") is not None
     assert [getattr(obj, "classname", "") for obj, _ in snapshot.prepare(pad)][-1] == "TPaveStats"
     del c
+
+
+#: Whether font 42 is a Helvetica here, as it was where ROOT drew the title these pixels
+#: come from.
+HELVETICA = (
+    Path(fonts.face(42)).stem.lower().replace(" ", "").startswith(
+        ("helvetica", "texgyreheros", "nimbussans", "arial")
+    )
+)
+
+
+def _title_ink(canvas, path):
+    """How many pixels across a pad's title its ink runs, once the canvas is printed."""
+    from matplotlib.image import imread
+
+    canvas.Print(str(path))
+    grey = np.asarray(imread(str(path)))[..., :3].mean(axis=2)
+    ink = grey < 0.8
+    top = next(row for row, wide in enumerate(ink.sum(axis=1)) if wide > ink.shape[1] / 2)
+    band = ink[: max(top - 2, 1), 100 : ink.shape[1] - 24]
+    columns = np.nonzero(band)[1]
+    return int(columns.max() - columns.min() + 1)
+
+
+@pytest.mark.skipif(not HELVETICA, reason="ROOT's pixels here were measured in its Helvetica")
+def test_a_title_is_drawn_a_size_bigger_on_a_pad_that_fills_its_canvas(tmp_path):
+    """io/tree/tree201_histograms.C: ROOT draws this title 264 pixels wide on a pad filling a
+
+    600x400 canvas and 208 on a third of a 600x1000 one. ``THistPainter``'s box is 1.2 times
+    ``TLatex::GetYsize``, measured in a bare ``TLatex`` - bold font 62 - while the title is
+    drawn in ``gStyle``'s regular 42. The bold face installed here is a pixel short above and
+    below ROOT's own, and drawing that ink gave 236 and a picture under the similarity.
+    """
+    title = "hpx.GetRMS():hprof.GetMean()"
+    ROOT.gStyle.SetOptStat(0)
+    whole = ROOT.TCanvas("c201", "c201", 600, 400)
+    ROOT.TH2F("hpxpy", title, 4, -4.0, 4.0, 4, -4.0, 4.0).Draw()
+    assert _title_ink(whole, tmp_path / "whole.png") == 264
+    divided = ROOT.TCanvas("d201", "d201", 600, 1000)
+    divided.Divide(1, 3)
+    divided.cd(1)
+    ROOT.TH2F("hpxpy3", title, 4, -4.0, 4.0, 4, -4.0, 4.0).Draw()
+    divided.cd(1).Update()
+    assert _title_ink(divided, tmp_path / "divided.png") == 208
+
+@pytest.mark.skipif(not HELVETICA, reason="ROOT's pixels here were measured in its Helvetica")
+def test_a_formula_or_a_clamped_title_is_boxed_without_the_plain_one_s_leading(tmp_path):
+    """roofit/roofit/rf710_roopoly and roofit/roostats/rs102_hypotestwithshapes: ROOT draws
+    the formula title 170 pixels wide on a 400x400 canvas and the clamped one 434 on a
+    700x500 canvas, and neither box has the plain title's two pixels of bold-face leading:
+    a formula's scripts reach past any plain line, and a title ``PaintTitle`` clamps to 0.7
+    of the pad is measured at ROOT's own size.
+    """
+    ROOT.gStyle.SetOptStat(0)
+    formula = ROOT.TCanvas("c710", "c710", 400, 400)
+    ROOT.TH2F("h710", "x^{4} - 5x^{3} + 5x^{2} + 5x - 6", 4, -4.0, 4.0, 4, -4.0, 4.0).Draw()
+    assert _title_ink(formula, tmp_path / "formula.png") == 170
+    clamped = ROOT.TCanvas("c102", "c102", 700, 500)
+    title = "An example fit to the background-only model"
+    ROOT.TH2F("h102", title, 4, -4.0, 4.0, 4, -4.0, 4.0).Draw()
+    assert _title_ink(clamped, tmp_path / "clamped.png") == 434

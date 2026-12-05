@@ -12,6 +12,7 @@ writes, at ``gStyle``'s corner, as big as its lines need.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ...canvas.frame import NO_TITLE
@@ -27,6 +28,16 @@ __all__ = ["TFrame", "decorate", "frame_of_pad"]
 
 #: How much wider a stats box that describes a fit is, as ``PaintStat`` makes it.
 FIT_WIDTH = 1.8
+#: What makes a title a formula for ``TLatex``, whose scripts are measured by their extents.
+FORMULA = re.compile(r"[#^_{}@\\]")
+#: How many pixels of leading ROOT's own bold face reaches above and below its glyphs that
+#: the bold face installed here does not. ``PaintTitle`` measures a title with a bare
+#: ``TLatex``, whose default font is 62 - bold Helvetica - and draws it in ``gStyle``'s
+#: regular title font; where no TeX Gyre Heros is installed, the bold Arial that stands in
+#: for it reports the plain title ``hpx.GetRMS():hprof.GetMean()`` two pixels shorter, and
+#: the box's ``1.2`` turns the two into a title a tenth bigger - ROOT 6.40.04 draws it 264
+#: pixels wide on a pad filling a 600x400 canvas, where Arial's ink alone gives 236.
+TITLE_LEADING = 2
 
 
 class TFrame(TWbox):
@@ -92,7 +103,11 @@ def _title(pad: Any, obj: Any) -> list[TPaveText]:
 
 def _title_size(pad: Any, title: str) -> tuple[float, float]:
     """``THistPainter::PaintTitle``'s box: ``gStyle``'s, or as tall and wide as the title in
-    ``gStyle``'s text font."""
+    ``gStyle``'s text font.
+
+    The height is ``TLatex::GetYsize``'s, the font's ascent and descent rather than the
+    ink, which is why a title is a size bigger than its glyphs alone would make it.
+    """
     from ...canvas.latex import formula_form
 
     height = gStyle.GetTitleH()
@@ -108,8 +123,34 @@ def _title_size(pad: Any, title: str) -> tuple[float, float]:
     wide, high = _pad_pixels(pad)
     whole = (round(wide), round(high))
     form = formula_form(title, height, int(gStyle.GetTextFont()), whole, min(wide, high))
-    height = max(height, 1.2 * form.height / high)
+    height = max(height, 1.2 * (form.height + _leading(pad, title, form, wide)) / high)
     return height, min(0.7, 0.02 + form.width / wide)
+
+
+def _leading(pad: Any, title: str, form: Any, wide: float) -> float:
+    """The pixels of a title's box that our bold face leaves out, where ROOT counts them.
+
+    ROOT measures with a bare ``TLatex`` - bold font 62 - and the workbench substitutes
+    Arial Bold for ROOT's TeX Gyre Heros Bold. The two agree for a formula, whose scripts
+    reach above and below any plain line, and for a title whose box ``PaintTitle`` clamps
+    to ``0.7`` of the pad, which ROOT then measures and draws at a size of its own; they
+    differ by two pixels for a plain title that fits its box, which ROOT draws 264 pixels
+    wide on a pad filling a 600x400 canvas where Arial's ink gives 236. A divided pad's
+    title is ``0.85 * 1.1 * 0.05`` of its height and needs none of it either.
+    """
+    if not _fills_canvas(pad) or FORMULA.search(title):
+        return 0.0
+    if 0.02 + form.width / wide >= 0.7:
+        return 0.0
+    return float(TITLE_LEADING)
+
+
+def _fills_canvas(pad: Any) -> bool:
+    """Whether the pad is the canvas' own, rather than one divided out of it."""
+    return all(
+        float(pad.members[member]) == edge
+        for member, edge in (("fXlowNDC", 0.0), ("fYlowNDC", 0.0), ("fWNDC", 1.0), ("fHNDC", 1.0))
+    )
 
 
 def _pad_pixels(pad: Any) -> tuple[float, float]:
