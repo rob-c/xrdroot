@@ -212,6 +212,9 @@ class _Reading(_TreeCore):
         if not 0 <= entry < self.GetEntries():
             return 0
         self._read_entry = entry
+        cache = getattr(self, "_cache", None)
+        if cache is not None:
+            cache._entry_read(entry)
         _being_read(self)
         wanted = self._columns() if columns is None else columns
         nbytes = 0

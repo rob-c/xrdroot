@@ -2420,6 +2420,41 @@ for batch in tree.iterate(["Muon_pt", "Muon_eta"], step=50_000):
 `tree.arrays()` is the same for one range, and takes every readable column
 when it is not told which.
 
+## A cache between the tree and the file
+
+Without a cache a basket is a read of the file, so walking a tree of five branches costs
+five reads for every cluster of entries. `SetCacheSize` makes a `TTreeCache`, which fetches
+the baskets of the cached branches for a whole cluster in one read and serves the rest of
+that cluster from memory:
+
+```python
+tree.SetCacheSize(10_000_000)       # bytes of baskets to keep; -1 is ROOT's 30 MB
+stats = TTreePerfStats("ioperf", tree)
+for entry in range(tree.GetEntries()):
+    tree.GetEntry(entry)
+stats.Print()                       # ReadCalls = how many reads the file really served
+stats.SaveAs("ioperf.root")         # a TGraph of each read, entry against offset
+```
+
+| call | what it does |
+|---|---|
+| `TTree::SetCacheSize(bytes)` | make the cache, or drop it at `0`; `-1` is ROOT's 30 MB default |
+| `TTree::GetCacheSize()` | the size the cache keeps, `0` when there is none |
+| `TTree::AddBranchToCache(name, sub)` | cache a branch by name, wildcard or `"*"`, and with `sub` the branches under it; 0, or -1 for a name no branch has |
+| `TTree::DropBranchFromCache(name, sub)` | stop caching them; `-1` for a name no branch has |
+| `TTree::SetCacheEntryRange(first, last)` | cache the baskets of those entries only |
+| `TTree::SetCacheLearnEntries(n)`, `TTreeCache::SetLearnEntries(n)` | the entries watched before the cache settles on the branches actually read |
+| `TTree::StopCacheLearningPhase()` | settle now: prefetch for the branches read so far and no others |
+| `TFile::GetCacheRead(tree)` | the cache this file reads `tree` through |
+| `TTreeCache::GetEfficiency()`, `GetEfficiencyRel()` | baskets found in the cache over those fetched, and over every basket read |
+| `TTreeCache::GetCachedBranches()`, `Print()`, `IsLearning()`, `GetBufferSize()` | what is cached, printed in ROOT's lines, and whether it is still watching |
+| `TTreeCache::SetEntryRange(first, last)`, `FillBuffer()`, `SetBufferSize(bytes)` | narrow the entries, bring the cluster being read home now, resize the buffer |
+| `TTreePerfStats(name, tree)` | count the reads the file serves, in `GetReadCalls`, `GetBytesRead`, `Print` and `SaveAs` |
+
+Baskets written into a file of their own (`TBranch::SetFile`) are not cached: their bytes
+are read through that file's own source. A tree still being filled reads nothing, so it
+keeps only the size it was given.
+
 ## Expressions
 
 A name `arrays` is given that is not a branch is a `TTree::Draw` expression —

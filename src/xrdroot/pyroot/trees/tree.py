@@ -19,8 +19,10 @@ from __future__ import annotations
 
 from typing import Any, NoReturn
 
+from ...objects import DEFAULT_CACHE
 from .addresses import address_of, members_of
 from .branches import TBranch, TBranchRef
+from .cache import TTreeCache
 from .copying import clone
 from .leaflist import Leaf, parse
 from .objects import object_slot
@@ -185,6 +187,13 @@ class TTree(_Player):
     kEntriesReshuffled = 1 << 19
     #: ``kSplitCollectionOfPointers``: the split level that splits a collection of pointers.
     kSplitCollectionOfPointers = 100
+
+    #: ``fCache``: the ``TTreeCache`` reads go through, made by ``SetCacheSize``.
+    _cache: Any = None
+    #: ``fCacheSize``: the bytes of baskets the cache keeps, as ``SetCacheSize`` was told.
+    _cache_size: int = 0
+    #: Whether ``SetCacheSize(0)`` turned the cache off, so that nothing makes one again.
+    _cache_off: bool = False
 
     def IsFolder(self) -> bool:
         """``IsFolder``: a tree is opened in a browser, to its branches."""
@@ -602,10 +611,90 @@ class TTree(_Player):
         """A branch's basket size in ROOT; this writer sizes its own baskets."""
 
     def SetCacheSize(self, size: int = -1) -> int:
-        """ROOT's read cache; reads here are a block of entries at a time anyway."""
+        """``SetCacheSize``: read this tree through a cache of ``size`` bytes; none at 0.
+
+        ``-1`` asks for ROOT's own default, thirty megabytes. A tree being filled reads
+        nothing from a file, so only the size is remembered there; on a tree that was read
+        the cache is made, and told to the file - ``TFile::GetCacheRead(tree)`` answers it -
+        with every branch cached until one is dropped.
+        """
+        given = int(size)
+        if given == 0:
+            self._drop_cache()
+            return 0
+        self._cache_size, self._cache_off = (DEFAULT_CACHE if given < 0 else given), False
+        cache = self._read_cache()
+        if cache is not None:
+            cache.SetBufferSize(self._cache_size)
         return 0
 
+    def GetCacheSize(self) -> int:
+        """``GetCacheSize``: the size of the cache this tree reads through, 0 for none."""
+        return int(self._cache_size)
+
+    def _read_cache(self, create: bool = True) -> Any:
+        """The cache this tree reads through - made, if asked for, for a tree with a file.
+
+        A chain has no one file until an entry of it is read, and its cache covers every
+        tree it will read, so it is made without a file to register it with.
+        """
+        if self._cache is not None:
+            return self._cache
+        if not create or self._cache_off or self._store is not None:
+            return None
+        if not hasattr(self._backing(), "spans") and self.GetCurrentFile() is None:
+            return None
+        self._cache_size = self._cache_size or DEFAULT_CACHE
+        self._cache = TTreeCache(self, self._cache_size)
+        return self._cache
+
+    def _drop_cache(self) -> None:
+        """Let the cache go: its wrappers off the branches, and its name out of the file."""
+        cache, self._cache = self._cache, None
+        self._cache_size, self._cache_off = 0, True
+        if cache is None:
+            return
+        cache._uninstall()
+        file = self.GetCurrentFile()
+        if file is not None:
+            file.SetCacheRead(None, self)
+
     def AddBranchToCache(self, name: str, subbranches: bool = False) -> int:
+        """``AddBranchToCache``: cache a branch's baskets - by name, wildcard or ``"*"``.
+
+        0 when they are cached - also for a tree with no file to cache - and -1 for a name
+        it has no branch of, as ROOT answers; ``subbranches`` takes the branches under it too.
+        """
+        cache = self._read_cache()
+        return 0 if cache is None else cache.AddBranch(str(name), bool(subbranches))
+
+    def DropBranchFromCache(self, name: str, subbranches: bool = False) -> int:
+        """``DropBranchFromCache``: read those baskets straight from the file again.
+
+        0 when they were dropped, -1 for a tree with no cache and for a name it has no
+        branch of, as ROOT answers.
+        """
+        cache = self._read_cache(create=False)
+        return -1 if cache is None else cache.DropBranch(str(name), bool(subbranches))
+
+    def SetCacheEntryRange(self, first: int, last: int) -> int:
+        """``SetCacheEntryRange``: cache the baskets of the entries ``first`` to ``last``."""
+        cache = self._read_cache()
+        if cache is None:
+            return -1
+        cache.SetEntryRange(int(first), int(last))
+        return 0
+
+    def SetCacheLearnEntries(self, n: int) -> None:
+        """``SetCacheLearnEntries``: the entries a cache watches before settling, one at least."""
+        TTreeCache.SetLearnEntries(n)
+
+    def StopCacheLearningPhase(self) -> int:
+        """``StopCacheLearningPhase``: prefetch for the branches read so far, and no others."""
+        cache = self._read_cache(create=False)
+        if cache is None:
+            return -1
+        cache.StopLearningPhase()
         return 0
 
     def SetCircular(self, maxentries: int) -> None:

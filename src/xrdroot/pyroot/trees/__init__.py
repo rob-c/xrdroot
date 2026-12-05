@@ -22,6 +22,7 @@ from typing import Any
 from ._base import hooks as hooks
 from .basket import TBasket
 from .branches import TBranch, TBranchElement, TBranchObject, TLeaf
+from .cache import TTreeCache, TTreePerfStats
 from .chain import TChain
 from .entrylist import TEntryList
 from .formula import TTreeFormula
@@ -53,6 +54,8 @@ __all__ = [
     "TTreeViewer",
     "TTreeProcessorMT",
     "TTreeProcessorMP",
+    "TTreeCache",
+    "TTreePerfStats",
     *_proxies,
 ]
 
