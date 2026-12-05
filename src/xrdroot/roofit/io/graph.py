@@ -8,17 +8,23 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ..arg import Proxy, RooAbsArg
+from ..formula import RooFormula
 from ..pdf import RooAbsPdf
 
 #: Allocation and graph-walk bookkeeping is rebuilt when ROOT reopens a model.
 ARG_TRANSIENT = frozenset({"_serial", "_configuration_version", "_walk_cache", "_dependents_cache"})
 #: ROOT declares its normalisation context and private generator configuration transient.
 PDF_TRANSIENT = frozenset({"_last_norm", "_norm_cache", "_norms_made", "_num_gen_config"})
+#: A formula's translation and compiled closures are made from its expression when it is built,
+#: as ROOT makes its own formula engine on first use, so only the expression and its variables
+#: are persisted state to compare.
+FORMULA_TRANSIENT = frozenset({"text", "used", "_compiled"})
 
 
 def transient(owner: Any, name: str) -> bool:
     return ((isinstance(owner, RooAbsArg) and name in ARG_TRANSIENT)
-            or (isinstance(owner, RooAbsPdf) and name in PDF_TRANSIENT))
+            or (isinstance(owner, RooAbsPdf) and name in PDF_TRANSIENT)
+            or (isinstance(owner, RooFormula) and name in FORMULA_TRANSIENT))
 
 
 def unsupported(value: Any) -> NoReturn:

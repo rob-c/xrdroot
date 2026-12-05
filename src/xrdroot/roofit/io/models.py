@@ -97,6 +97,61 @@ def _polynomial(builder: Builder, record: Streamed) -> Any:
                          int(record.get("_lowestOrder") or 0))  # fmt: skip
 
 
+@maker("RooBernstein")
+def _bernstein(builder: Builder, record: Streamed) -> Any:
+    """The observable, the coefficients, and the range the basis is mapped from - ROOT's
+    ``_refRangeName``, a string where its ``RooChebychev`` keeps a ``TNamed``."""
+    from ..pdfs.basic import RooBernstein
+
+    made = RooBernstein(name_of(record), title_of(record), builder.proxy(record, "_x"),
+                        builder.listed(record, "_coefList"))  # fmt: skip
+    reference = record.get("_refRangeName")
+    if reference:
+        made.selectNormalizationRange(str(reference), True)
+    return made
+
+
+@maker("RooFormulaVar")
+def _formula_var(builder: Builder, record: Streamed) -> Any:
+    """The expression, and the variables it was written with, in the order it names them.
+
+    ROOT writes a map of per-observable binnings next to them, empty unless the formula is
+    piecewise flat; one with entries in it is refused rather than read as a smoother
+    function than the file describes.
+    """
+    from ..functions import RooFormulaVar
+
+    if record.get("_binnings"):
+        raise UnsupportedFeatureError(
+            "Reading RooFormulaVar per-observable binnings is not implemented. "
+            "Use a workspace holding a formula without its own binnings instead of losing them."
+        )
+    return RooFormulaVar(name_of(record), title_of(record), str(record.get("_formExpr") or ""),
+                         builder.listed(record, "_actualVars"))  # fmt: skip
+
+
+@maker("RooWrapperPdf")
+def _wrapper_pdf(builder: Builder, record: Streamed) -> Any:
+    """The wrapped function and the flag that says whether it was already normalised."""
+    from ..pdfs.wrapper import RooWrapperPdf
+
+    return RooWrapperPdf(name_of(record), title_of(record), builder.proxy(record, "_func"),
+                         bool(record.get("_selfNormalized")))  # fmt: skip
+
+
+@maker("RooPolyFunc")
+def _polyfunc(builder: Builder, record: Streamed) -> Any:
+    """The variables, then each term's list of exponents and its coefficient, as ``addTerm`` made
+    them - the terms are ROOT's own list proxies, and ``_terms`` is the vector of them."""
+    from ..polyfunc import RooPolyFunc
+
+    made = RooPolyFunc(name_of(record), title_of(record), builder.listed(record, "_vars"))
+    for term in record.get("_terms") or ():
+        members = builder.nodes(term.get("_list"))
+        made.addTerm(float(members[-1].getVal()), members[:-1])
+    return made
+
+
 @maker("RooRecursiveFraction")
 def _recursive_fraction(builder: Builder, record: Streamed) -> Any:
     from ..pdfs.addpdf import RooRecursiveFraction

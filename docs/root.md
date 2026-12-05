@@ -2154,9 +2154,16 @@ initializes the available samplers.
 **What it has.**
 - **Variables and functions**: `RooRealVar` (named ranges, and ranges with functions for
   ends), `RooConstVar`, `RooCategory` and its derived kinds, `RooFormulaVar`,
-  `RooGenericPdf`, `RooPolyVar`, `RooProduct` and `RooAddition`.
-- **Densities**: the standard shapes (Gaussian, exponential, polynomial, Chebychev, ARGUS,
-  Crystal Ball, Breit-Wigner, Landau, Poisson, gamma, chi-square, non-central chi-square...).
+  `RooGenericPdf`, `RooPolyVar`, `RooProduct` and `RooAddition`. `RooPolyFunc` is a polynomial
+  in any number of variables built a term at a time (`addTerm`), and
+  `RooPolyFunc.taylorExpand` expands a function about a point to first or second order.
+- **Densities**: the standard shapes (Gaussian, exponential, polynomial, Chebychev, Bernstein,
+  ARGUS, Crystal Ball, Breit-Wigner, Landau, Poisson, gamma, chi-square, non-central
+  chi-square...). `RooBernstein`'s basis is mapped from `x`'s range, or from the one
+  `selectNormalizationRange` names, and its integral is analytic over any range the question
+  asks for. `RooWrapperPdf` makes a density of any function, dividing it by its integral -
+  or, with `selfNormalized`, only changing its type - and forwards the function's closed-form
+  integral, sampling hints and parameters.
 - **Compositions**: sums (`RooAddPdf`, recursive fractions too), products with conditional
   factors, `RooExtendPdf`, `RooSimultaneous`, `RooRealSumPdf`, `RooHistPdf`,
   `RooMultiVarGaussian`, `RooFFTConvPdf`, `RooKeysPdf`, and the resolution models and B
@@ -2185,7 +2192,8 @@ initializes the available samplers.
   and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
   reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
   `SIMUL`...). `writeToFile(filename)` writes native ROOT records for Gaussian,
-  Chebychev and polynomial models, sums and recursive fractions, real variables and
+  Chebychev, polynomial and Bernstein models, formulas, wrapped functions, polynomials in several
+  variables, sums and recursive fractions, real variables and
   categories, and unweighted datasets of real observables. Snapshots, named sets,
   errors, attributes, fixed binnings, named ranges and private integration settings
   are preserved. `writeToFile(filename, False)` appends file cycles, and `Write()`

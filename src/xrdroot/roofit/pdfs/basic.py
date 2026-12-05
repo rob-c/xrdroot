@@ -1,4 +1,4 @@
-"""The everyday densities: Gaussian, exponential, polynomial, Chebychev and uniform.
+"""The everyday densities: Gaussian, exponential, polynomial, Chebychev, Bernstein and uniform.
 
 Each is its formula (:meth:`compute`), the integrals it has in closed form,
 over which variables and with ROOT's formula (:meth:`analytic`), and - for
@@ -20,8 +20,8 @@ from ..pdf import RooAbsPdf, check_range
 from ..real import Context
 from ..variables import RooConstVar
 
-__all__ = ["RooChebychev", "RooExponential", "RooGaussian", "RooPolynomial", "RooPowerSum",
-           "RooUniform", "ref"]
+__all__ = ["RooBernstein", "RooChebychev", "RooExponential", "RooGaussian", "RooPolynomial",
+           "RooPowerSum", "RooUniform", "ref"]
 
 
 def ref(arg: Any) -> Any:
@@ -173,6 +173,56 @@ class RooChebychev(RooAbsPdf):
         coefs = [c.compute(ctx) for c in self.coefs]
         low, high = self.x.getMin(self._reference), self.x.getMax(self._reference)
         return mf.chebychev_integral(coefs, low, high, self.x.getMin(rng), self.x.getMax(rng))
+
+
+class RooBernstein(RooAbsPdf):
+    """``RooBernstein``: ``sum_i c_i B_{i,n}(x)``, the basis of degree ``n`` over ``x``'s range.
+
+    The ``n + 1`` Bernstein polynomials of degree ``n`` are ``C(n,i) t^i (1-t)^(n-i)``
+    of ``x`` mapped from the basis range onto [0, 1], and they sum to one, so
+    positive coefficients give a polynomial that is positive everywhere - the
+    reason RooStats corrects a model with one. The basis range is ``x``'s own
+    until :meth:`selectNormalizationRange` names another, and it is not where the
+    density is integrated: the integral is taken over the range of the question.
+    """
+
+    def __init__(self, name: Any, title: Any, x: Any, coefList: Any = ()) -> None:
+        super().__init__(name, title)
+        self.x = self._proxy("x", x)
+        self.coefs = self._list_proxy("coefList", [ref(c) for c in _items(coefList)])
+        self._reference: str | None = None
+
+    def selectNormalizationRange(self, rng: Any = None, force: bool = False) -> None:
+        """``selectNormalizationRange``: the range the basis is mapped from.
+
+        ROOT 6.40 replaces a range that is already set unless ``force`` is given,
+        and - unlike its other shapes - leaves an unset one unset, so a caller
+        that wants one has to say ``force=True``. That is what it does, so this
+        does too.
+        """
+        if rng and (force or self._reference):
+            self._reference = str(rng)
+
+    def _basis(self) -> tuple[float, float]:
+        """The ends of the range the basis is mapped from."""
+        return self.x.getMin(self._reference), self.x.getMax(self._reference)
+
+    def compute(self, ctx: Context) -> Any:
+        """``evaluate()``: the coefficients times the basis polynomials of ``x``."""
+        coefs = [c.compute(ctx) for c in self.coefs]
+        low, high = self._basis()
+        return mf.bernstein(coefs, np.asarray(self.x.compute(ctx), dtype=np.float64), low, high)
+
+    def analytic_names(self, names: frozenset[str], rng: Any) -> frozenset[str]:
+        return frozenset([self.x.GetName()]) & names
+
+    def analytic(self, names: frozenset[str], ctx: Context, rng: Any) -> Any:
+        """``analyticalIntegral``: the basis integrated over the question's range."""
+        coefs = [c.compute(ctx) for c in self.coefs]
+        low, high = self._basis()
+        return mf.bernstein_integral(
+            self.x.getMin(rng), self.x.getMax(rng), low, high, coefs
+        )
 
 
 class RooUniform(RooAbsPdf):

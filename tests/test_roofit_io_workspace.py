@@ -155,7 +155,16 @@ def test_the_histfactory_functions_print_their_proxies_twice_as_root_does(capsys
     )
 
 
-def test_a_log_normal_systematics_formula_is_refused_by_its_class() -> None:
-    """``alphaOfBeta_syst2`` is a ``RooFormulaVar``, a class the reader has no maker for."""
-    with pytest.raises(UnsupportedFeatureError, match="RooFormulaVar \\('alphaOfBeta_syst2'\\)"):
-        workspace("hf-lognorm-channel.root", "channel1")
+def test_a_log_normal_systematics_formula_reads_back_by_its_numbered_variables() -> None:
+    """``alphaOfBeta_syst2``: ``x[0]*(pow(x[1],x[2])-1.)``, ROOT's own formula and values.
+
+    ``pow`` is the C library's here and NumPy's there, so the tolerance is ULP-scale.
+    """
+    ws = workspace("hf-lognorm-channel.root", "channel1")
+    formula = ws.function("alphaOfBeta_syst2")
+    assert formula.expression() == "x[0]*(pow(x[1],x[2])-1.)"
+    names = [one.GetName() for one in formula.actual]
+    assert names == ["tau_syst2", "kappa_syst2", "alpha_syst2"]
+    for pull, value in ((1.5, 1.6074268420962645), (-0.7, -0.5592570547576211)):
+        ws.var("alpha_syst2").setVal(pull)
+        assert formula.getVal() == pytest.approx(value, rel=1e-12)

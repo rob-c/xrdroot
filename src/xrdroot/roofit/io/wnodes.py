@@ -68,6 +68,10 @@ class Nodes:
             "RooConstVar": self.constant,
             "RooCategory": self.category,
             "RooPolynomial": self.polynomial,
+            "RooBernstein": self.bernstein,
+            "RooFormulaVar": self.formula_var,
+            "RooWrapperPdf": self.wrapper_pdf,
+            "RooPolyFunc": self.poly_func,
             "RooRecursiveFraction": self.recursive_fraction,
         }
         method = methods.get(obj.ClassName())
@@ -210,6 +214,52 @@ class Nodes:
         put(made, "_coefList", self.proxy(made, "RooCollectionProxy<RooArgList>",
                                          "coefList", obj.coefs, True))
         put(made, "_lowestOrder", obj._lowest)
+
+    def bernstein(self, obj: Any, made: Streamed) -> None:
+        """``RooBernstein``: the observable, its coefficients, and the range the basis spans.
+
+        That range is ROOT's ``std::string`` ``_refRangeName`` here, a bare string where
+        ``RooChebychev`` keeps a ``TNamed``, so it goes in as one.
+        """
+        put(made, "_x", self.proxy(made, "RooTemplateProxy<RooAbsRealLValue>", "x", obj.x))
+        put(made, "_coefList", self.proxy(made, "RooCollectionProxy<RooArgList>",
+                                         "coefList", obj.coefs, True))
+        put(made, "_refRangeName", obj._reference or "")
+
+    def formula_var(self, obj: Any, made: Streamed) -> None:
+        """``RooFormulaVar``: the variables the expression names, then the expression itself.
+
+        ROOT also keeps per-observable binnings, for a formula that is piecewise flat, and
+        this engine's formula has none, so the empty map ROOT writes for one without them is
+        what goes in; :mod:`.models` refuses a file whose map is not empty.
+        """
+        put(made, "_actualVars", self.proxy(made, "RooCollectionProxy<RooArgList>",
+                                            "actualVars", obj.actual, True))
+        put(made, "_formExpr", obj.expression())
+        put(made, "_binnings", {})
+
+    def wrapper_pdf(self, obj: Any, made: Streamed) -> None:
+        """``RooWrapperPdf``: the wrapped function, and whether it is a density already.
+
+        The proxy is declared ``inputFunction`` where the member is ``_func``, and a member is
+        written by the streamer of its declared type - ``RooTemplateProxy<RooAbsReal>`` - not by
+        the ``RooRealProxy`` it is, which is what a file ROOT wrote holds too.
+        """
+        put(made, "_func", self.proxy(made, "RooTemplateProxy<RooAbsReal>",
+                                     "inputFunction", obj.func))
+        put(made, "_selfNormalized", obj.selfNormalized())
+
+    def poly_func(self, obj: Any, made: Streamed) -> None:
+        """``RooPolyFunc``: its variables, then one list proxy per term, in the order added.
+
+        ROOT keeps the terms as a vector of list proxies, so each term is written as the
+        proxy it is rather than as the plain list of its exponent and coefficient variables.
+        """
+        put(made, "_vars", self.proxy(made, "RooCollectionProxy<RooArgList>",
+                                     "vars", obj.vars, True))
+        terms = [proxy for proxy in obj._proxies if proxy.many and proxy.target is not obj.vars]
+        put(made, "_terms", [self.proxy(made, "RooCollectionProxy<RooArgList>", proxy.name,
+                                        proxy.target, True) for proxy in terms])
 
     def recursive_fraction(self, obj: Any, made: Streamed) -> None:
         put(made, "_list", self.proxy(made, "RooCollectionProxy<RooArgList>",

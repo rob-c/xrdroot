@@ -29,6 +29,27 @@ def harvest(filename: Path) -> tuple[dict[str, Any], dict[tuple[str, int], bytes
     return layouts, entries
 
 
+def harvest_all(
+    donors: list[Path],
+) -> tuple[dict[str, Any], dict[tuple[str, int], bytes]]:
+    """Every donor's descriptions together: the first donor's classes, then the later ones'.
+
+    A class two donors both describe must be described the same way in both, or the layout
+    would depend on the order the files were given. Its streamer entry is taken from the
+    first donor, since the bytes are relocated into each output file anyway.
+    """
+    layouts: dict[str, Any] = {}
+    entries: dict[tuple[str, int], bytes] = {}
+    for donor in donors:
+        found, raw = harvest(donor)
+        for name, layout in found.items():
+            if layouts.setdefault(name, layout) != layout:
+                raise ValueError(f"{donor.name} describes {name} differently from an earlier donor")
+        for key, description in raw.items():
+            entries.setdefault(key, description)
+    return layouts, entries
+
+
 def encoded(entries: dict[tuple[str, int], bytes]) -> str:
     rows = [[name, version, base64.b85encode(raw).decode()]
             for (name, version), raw in entries.items()]
@@ -36,8 +57,9 @@ def encoded(entries: dict[tuple[str, int], bytes]) -> str:
     return base64.b85encode(zlib.compress(raw)).decode()
 
 
-def render(filename: Path) -> str:
-    layouts, entries = harvest(filename)
+def render(donors: list[Path]) -> str:
+    """The layouts module the donors describe, as the committed file spells it."""
+    layouts, entries = harvest_all(donors)
     data = pprint.pformat(layouts, width=100, sort_dicts=False)
     blob = "".join("    " + repr(line) + "\n" for line in
                    textwrap.wrap(encoded(entries), 90, break_on_hyphens=False))
@@ -73,7 +95,7 @@ def descriptions() -> dict[tuple[str, int], bytes]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("donor", type=Path)
+    parser.add_argument("donor", type=Path, nargs="+")
     parser.add_argument("output", type=Path)
     args = parser.parse_args(argv)
     args.output.write_text(render(args.donor))

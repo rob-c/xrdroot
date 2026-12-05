@@ -25,6 +25,9 @@ __all__ = [
     "polynomial_integral",
     "chebychev",
     "chebychev_integral",
+    "bernstein",
+    "bernstein_integral",
+    "binomial",
     "cb_shape",
     "cb_shape_integral",
     "bifurgauss_integral",
@@ -144,6 +147,73 @@ def _chebychev_rest(coefs: list[Array], a: float, b: float, total: Array) -> Arr
         term1 = (bcurr - acurr) / (nminus1 + 1.0)
         total = 0.5 * (term1 - term2) * c + total
     return total
+
+
+def binomial(n: int, k: int) -> float:
+    """``binomial``: ``n`` over ``k``, by multiplying the shorter half's ratios out."""
+    if n < 0 or k < 0 or n < k:
+        return math.nan
+    if k == 0 or n == k:
+        return 1.0
+    k1 = min(k, n - k)
+    k2 = n - k1
+    fact = float(k2 + 1)
+    i = float(k1)
+    while i > 1.0:
+        fact *= (k2 + i) / i
+        i -= 1.0
+    return fact
+
+
+def bernstein(coefs: list[Array], x: Array, low: float, high: float) -> Array:
+    """``bernstein``: the coefficients times the Bernstein polynomials of ``x``, mapped onto [0, 1].
+
+    RooFit's own recurrence - Horner's rule for the general degree, and the
+    expanded quadratic for two - so a density's value is its bits.
+    """
+    scaled = (x - low) / (high - low)
+    degree = len(coefs) - 1
+    if degree < 0:
+        return np.full(np.shape(scaled), np.nan)  # no coefficients, no polynomial
+    if degree == 0:
+        return np.broadcast_to(coefs[0], np.shape(scaled))
+    if degree == 1:
+        a0 = coefs[0]
+        return (coefs[1] - a0) * scaled + a0
+    if degree == 2:
+        a0 = coefs[0]
+        a1 = 2 * (coefs[1] - a0)
+        a2 = coefs[2] - a1 - a0
+        return (a2 * scaled + a1) * scaled + a0
+    t = scaled
+    s = 1.0 - scaled
+    result = coefs[0] * s
+    for i in range(1, degree):
+        result = (result + t * binomial(degree, i) * coefs[i]) * s
+        t = t * scaled
+    return result + t * coefs[degree]
+
+
+def bernstein_integral(
+    low: float, high: float, basis_low: float, basis_high: float, coefs: list[Array]
+) -> Array:
+    """``bernsteinIntegral``: the integral from ``low`` to ``high`` of the series the basis spans.
+
+    Each basis polynomial is written in the power basis, where its integral is a
+    sum of powers, and scaled back by the basis range's width.
+    """
+    width = basis_high - basis_low
+    lo = (low - basis_low) / width
+    hi = (high - basis_low) / width
+    degree = len(coefs) - 1
+    total: Array = 0.0
+    for i in range(degree + 1):
+        term: Array = 0.0
+        for j in range(i, degree + 1):
+            weight = (-1.0) ** (j - i) * binomial(degree, j) * binomial(j, i)
+            term = term + weight * (hi ** (j + 1.0) - lo ** (j + 1.0)) / (j + 1.0)
+        total = total + term * coefs[i]
+    return total * width
 
 
 def cb_shape(m: Array, m0: Array, sigma: Array, alpha: Array, n: Array) -> Array:
