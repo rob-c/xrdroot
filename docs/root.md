@@ -1785,6 +1785,23 @@ show nothing, as in ROOT's batch mode, and `SaveAs` - which ROOT renders
 through a headless browser - writes no file and says so. `gEnv`, ROOT's
 resources from `.rootrc` files, is there for the settings macros read and set.
 
+**A server of published objects.** `THttpServer("http:8080")` publishes what a program registers with it to a browser: ROOT's own REST endpoints, answered in plain Python's `http.server` from a thread of their own, on the loopback unless the URL names another address. The URL is ROOT's — `http:port` or `http:host:port`, which `http://host:port` and a trailing slash name as well — and its options are ROOT's too: `top=` names the root of the hierarchy, `rw` lets a browser call the published objects' methods, and `thrds=` is accepted and changes nothing here, since every request is already a thread. `Register` publishes an object under its own name in a folder made on the way, `RegisterCommand` publishes a button — a C++ statement, which runs through the translator, or `/path/->Method(args)`, which calls that object's method — and `Hide`, `SetItemField`, `CreateItem`, `SetTopName`, `SetReadOnly`, `SetJSROOT` and `SetDefaultPage` are the rest of what a program says about it.
+
+```python
+serv = ROOT.THttpServer("http:127.0.0.1:8080?top=job1")
+serv.Register("/", hpx)                       # /hpx/root.json, /hpx/root.bin
+serv.RegisterCommand("/Reset", "/hpx/->Reset()", "button;rootsys/icons/ed_delete.png")
+serv.Hide("/Reset")                           # a button on the toolbar, not a line of the tree
+serv.SetItemField("/", "_monitoring", "5000")
+serv.SetItemField("/", "_drawopt", "col")
+serv.CreateItem("/Debug", "debug output")
+serv.SetItemField("/Debug", "_kind", "Text")
+```
+
+`/h.json` is the hierarchy the tree is drawn from, `/<path>/root.json` the object as ROOT's `TBufferJSON` writes it (at either of the four compact levels, `?compact=0` to `3`), `/<path>/root.bin` the object streamed as the file writer lays it out, `/<path>/exe.json?method=` the value one of its methods returns, `/<path>/cmd.json` a command — `0` when it ran and `false` when it could not, which is what ROOT answers — and `/<path>/item.json` one item without its children. A browser drawing the tree is told only the fields that decide how an item looks, the ones ROOT spells with a leading `_`; the item's own value, the text of a `Text` item say, comes with `item.json`. The page itself loads JSROOT from the CDN `SetJSROOT` names — ROOT's own by default — and `SetDefaultPage` serves a page of your own in its place.
+
+Nothing of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
+
 **Complex numbers and URLs.** `TComplex` keeps ROOT's names (`Re`, `Im`,
 `Rho`, `Theta`, static `Sqrt`, `Exp`, `Power`) and print, `(4,0i)`, and does
 its arithmetic with a real number on either side. `TUrl` takes a URL apart

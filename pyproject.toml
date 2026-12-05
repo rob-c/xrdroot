@@ -343,6 +343,9 @@ extensions = [
     { caller = "xrdroot.tmva.evaluating", point = "tmva.roc_canvas", provider = "pyroot", target = "xrdroot.pyroot.tmvaplot:roc_canvas" },
     # The ROOT namespace runs C++ through the interpreter built on it, never by importing it.
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
+    # A published command that is a C++ statement - `serv->RegisterCommand("/Seed", "gRandom->SetSeed(7);")`
+    # - is a line of C++, and ROOT has always run it through the interpreter.
+    { caller = "xrdroot.pyroot.web.httpserver", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
     { caller = "xrdroot.pyroot", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
     { caller = "xrdroot.pyroot.core.systemsession", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.process_line_fast", provider = "pycint", target = "xrdroot.pycint.execute:process_line_fast" },

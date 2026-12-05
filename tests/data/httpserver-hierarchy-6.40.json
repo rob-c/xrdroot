@@ -1,0 +1,81 @@
+{
+  "_name" : "job1",
+  "_root_version" : 403460,
+  "_kind" : "ROOT.Session",
+  "_title" : "ROOT http server",
+  "_monitoring" : "2000",
+  "_childs" : [
+    {
+      "_name" : "hpx",
+      "_kind" : "ROOT.TH1F",
+      "_title" : "px dist"
+    },
+    {
+      "_name" : "h2",
+      "_kind" : "ROOT.TH2F",
+      "_title" : "a 2-d histogram"
+    },
+    {
+      "_name" : "big",
+      "_kind" : "ROOT.TH1D",
+      "_title" : "twenty bins"
+    },
+    {
+      "_name" : "prof",
+      "_kind" : "ROOT.TProfile",
+      "_title" : "a profile"
+    },
+    {
+      "_name" : "named",
+      "_kind" : "ROOT.TNamed",
+      "_title" : "a named object"
+    },
+    {
+      "_name" : "Graph",
+      "_kind" : "ROOT.TGraph",
+      "_title" : "Graph"
+    },
+    {
+      "_name" : "sub",
+      "_kind" : "ROOT.TFolder",
+      "_title" : "sub-folder"
+    },
+    {
+      "_name" : "Start",
+      "_hidden" : "true",
+      "_kind" : "Command",
+      "_icon" : "button",
+      "_title" : "command \/hpx\/->Reset()"
+    },
+    {
+      "_name" : "Seed",
+      "_kind" : "Command",
+      "_fastcmd" : "true",
+      "_icon" : "rootsys\/icons\/ed_execute.png",
+      "_title" : "command gRandom->SetSeed(7);"
+    },
+    {
+      "_name" : "Debug",
+      "_kind" : "Text",
+      "_title" : "debug output"
+    },
+    {
+      "_name" : "StreamerInfo",
+      "_kind" : "ROOT.TStreamerInfoList",
+      "_title" : "List of streamer infos for binary I\/O",
+      "_hidden" : true,
+      "_module" : "hierarchy",
+      "_after_request" : "markAsStreamerInfo"
+    },
+    {
+      "_name" : "Canvases",
+      "_childs" : [
+        {
+          "_name" : "c1",
+          "_kind" : "ROOT.TCanvas",
+          "_title" : "a canvas"
+        }
+      ]
+    }
+  ]
+}

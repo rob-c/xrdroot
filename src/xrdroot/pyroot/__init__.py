@@ -85,6 +85,7 @@ LATER = (
     "uhi",
     "cmdlineutils",
     "sql",
+    "web",
 )
 
 #: The modules the namespace is made from, in order: a later one's name wins.
