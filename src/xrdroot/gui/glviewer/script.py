@@ -43,7 +43,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff;
 SCRIPT = """
 (function () {
   "use strict";
-  const xrd = {ready: false, picture: null, pictures: {}, drawn: 0};
+  const xrd = {ready: false, picture: null, drawn: 0};
   window.xrd = xrd;
   const state = {
     style: 0, background: "#ffffff", foreground: "#000000", axes: 0, reference: null,
@@ -487,59 +487,13 @@ SCRIPT = """
     if (on) spinner = setInterval(() => xrd.turn(state.spin, 0), 40);
   };
 
-  // A plot whose picture never settles is a WebGL context that has gone quiet: the plot is
-  // purged and a new one put in its place - its canvas and GL context with it - and the scene
-  // it was showing drawn into that, so the picture asked for next is of a page that is not the
-  // one that stopped answering. The camera is the one it had; resolved once the redraw is.
-  xrd.reloadPlot = function () {
-    const kept = currentCamera(), old = document.getElementById("plot");
-    if (!old || typeof Plotly === "undefined") return null;
-    const fresh = document.createElement("div");
-    fresh.id = "plot";
-    fresh.tabIndex = 0;
-    old.replaceWith(fresh);
-    Plotly.purge(old);
-    plot = fresh;
-    meshes = [];
-    xrd.drawn = 0;
-    xrd.ready = false;
-    pending = kept;
-    return Plotly.newPlot(plot, [], layout(), {displayModeBar: false}).then(() => {
-      listen();
-      return draw();
-    });
-  };
-
-  // A picture the page cannot make is a 'picture' event too, carrying why: a program waiting
-  // for one hears of the failure at once instead of waiting out its own timeout, and asking
-  // again is then its own decision. Nothing an image can fail with is left unhandled. Each
-  // asking is ticketed, and keeps its picture under that ticket, so that an answer to an
-  // earlier one - still in flight - cannot be mistaken for this one's.
-  xrd.snapshot = function (width, height, format, ticket) {
+  xrd.snapshot = function (width, height, format) {
     xrd.picture = null;
-    xrd.pictures = {};
     const asked = {format: format || "png", width: width, height: height};
-    const done = url => {
-      if (!url) return failed("the page made no picture");
+    return Plotly.toImage(plot, asked).then(url => {
       xrd.picture = url;
-      xrd.pictures[ticket] = url;
-      post("picture", {ok: true, ticket: ticket, size: url.length});
-      return url;
-    };
-    const failed = why => {
-      const said = why && (why.message || why);
-      post("picture", {ok: false, ticket: ticket, reason: String(said || "no reason given")});
-      return null;
-    };
-    if (typeof Plotly === "undefined" || !Plotly.toImage) return failed("plotly.js is not loaded");
-    if (!plot) return failed("the page has drawn nothing yet");
-    let made;
-    try {
-      made = Plotly.toImage(plot, asked);
-    } catch (err) {
-      return failed(err);
-    }
-    return Promise.resolve(made).then(done, failed);
+      post("picture", {size: url.length});
+    });
   };
 
   // What the page shows, for a program - and a test - to ask.
