@@ -9722,3 +9722,67 @@ distribution green; **macOS 3.12 success - 19193 passed, 0 failed** (the round's
 tests pass there); the four ubuntu jobs red with only the other session's two
 `test_gui_qtbench_plot.py` QImage tests (0 non-qtbench failures on any of them), the same
 pair as rounds 211-213, red identically at the trunk - their session owns the fix.
+
+## Round 215 (worktree `~/.cache/xrdroot-runs/ralph-round-202612060826/main`, base `e7cdf748`)
+
+**Target: `W0-323`'s remainder — `copy`/`read`, the last two of the thirteen lost
+`roottest/root/io/tree/*` PASSes.** Closed at its measured cause, and the same law buys a
+third: `tree/evolution/cloning` UNSUPPORTED→PASS.
+
+The law, measured with a recursive `GetListOfBranches` walk on the oracle's own `copy.root`
+and in ROOT's source (`TTree::CloneTree`): a clone does **not** copy a split object branch's
+leaves as flat columns — it shares the source's branch addresses and *re-streams the object
+at `Fill`*, through the class's own dictionary, so the clone's file carries the deep branch
+tree the source's did (`emcl` → `TPhysObj` → `TObject` → `fUniqueID`/`fBits`, beside `emcl.e`).
+The kit's clone had flattened the leaves into plain columns — one per leaf, the holders
+included — whose spellings collide (both families' `fUniqueID`/`fBits`/`e` bare, one nested
+`TObject` branch as `nonemcl.TObject`), which `wtree._require_name` refuses at the clone's
+`Fill` (`copy.C:17`).
+
+Three seams: the recogniser (`copying._declared_split`) — a `TBranchElement` top holding the
+whole class split as members carries `fID` -2 and sub-branches and the split level it was
+asked for (`BranchRecord.element[4]`/`.split`), and what says the clone can re-stream the
+class is the session's declaration of it (`find_class`); without a declaration it refuses in
+a full sentence rather than writing the flat garbage it wrote before. The slot
+(`objects.ClonedObject`) hands the writer the spec the writer splits the class with again
+(`_split_macro`, the same path `write.C` fills through) and reads each entry two ways round,
+in ROOT's own order: the object the source's `SetBranchAddress` bound (`MacroSplit.entry`, so a
+string or a collection member answers too), else each member's own column — a number straight
+from its column, `TObject::fBits` as the word with the process its identifier's byte names
+(`_bits_word`'s law; `_carried_records` carries the source's `ProcessID` records at the
+source's indices first). The pairing (`copying._paired`) matches the rebuilt spec's leafy
+nodes with the file's value leaves by name, in the order both walk the class — bases before
+members, the streamer information's — and a session whose declaration differs (a renamed
+member, a wider one) is refused with both spellings in the sentence, while a declaration that
+only widens a number (`float fVar` → `double fVar`, `tree/evolution`'s `cloning`) pairs by name
+and converts, which is ROOT's own answer and what makes `runcloning.C` pass.
+
+**Measurements** (jq set-diffs against the true base `e7cdf748`): the family
+`roottest/root/io/tree/*` whole is **18 PASS / 0 FAIL / 0 DIFF / 2 UNSUPPORTED of 20** (base
+16/2/0/2) — exactly `copy` and `read` FAIL→PASS, nothing else; the clone's baskets are
+byte-identical to the oracle's own `copy.root` (`fBits` `00 00 00 00`, `emcl.e`
+`00 00 00 02`, `nonemcl.e` `00 00 00 03`). The io kind whole **556/113/33/68 of 770** vs the
+base's 554/115/33/68 — the set-diff again exactly the two rows, **0 lost**. The tree kind whole
+**140/102/29/24/1 of 296** vs the base's 139/102/29/25/1 — exactly one row moved:
+`tree/evolution/cloning` UNSUPPORTED→PASS (the base's flat path refused "the column 'obj'
+holds float64 values and was handed Python objects"); the Event-family clones
+(`clone-split0/1/9`, `clone-streamed`, all of `fastcloning/`) and every other row untouched.
+
+**Gates**: ruff; mypy 1241 files (the one `pyntuple` error the other session's, identical at
+the base); maintainability 42919 functions (`_slots` split at `_one_slot` when cognitive
+named it at 16); components 1241 modules / 17723 imports / 0 undeclared; `mkdocs --strict`; the
+two-command coverage gate: part 1 **19169 passed, 0 failed**, part 2 44 passed, **`TOTAL
+146910 0 34352 0 100%`** — every statement and every branch covered.
+**+9 tests** (`test_pyroot_trees_cloned_objects.py`: the re-branched deep tree through the
+bound object, the whole-column copy, the entry-by-entry copy from columns, the referenced
+object's six-byte word with its carried records, the string member refused until the object
+is bound then re-streamed through it, the renamed-class refusal, the wider-class refusal, the
+unsplittable-redeclaration refusal, the undeclared refusal). Two docs pages
+(`docs/discoveries/a-clone-of-a-split-object-branch-is-rebran.md`,
+`docs/instructions/a-whole-kind-harness-run-speaks-whatever-the-source-tree.md`), both
+nav-wired.
+
+A lesson paid for twice this round: a whole-kind run imports the source tree live, so an edit
+mid-run leaves the run speaking two versions — the first io run straddled the
+`_slots`→`_one_slot` refactor and both runs had to be re-done at the final tip (now
+`docs/instructions/a-whole-kind-harness-run-speaks-whatever-the-source-tree.md`).
