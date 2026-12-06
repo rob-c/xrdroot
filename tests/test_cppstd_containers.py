@@ -807,3 +807,25 @@ def test_push_back_stores_a_copy_of_a_container_it_is_given() -> None:
     values.push_back(inner)
     inner.insert(2)
     assert list(values[0]) == [1]
+
+
+def test_push_back_stores_a_pair_as_c_copies_it_pointer_members_kept() -> None:
+    """A pair element copies member by member, as C++'s copy of one does: a pointer it
+    holds keeps naming its original object - roottest's ``readauto`` pushes pairs of a
+    branch and its ``TClonesArray``, and the read must fill the one the address was set
+    to - while a member held by value is its own copy."""
+    class Held:
+        def __init__(self, value: int = 0) -> None:
+            self.value = value
+
+    branch, array = object(), object()
+    pairs = containers.std.vector[containers.std.pair["TBranch*", "TClonesArray*"]]()
+    one = pairs.element(branch, array)
+    pairs.push_back(one)
+    assert pairs[0].first is branch and pairs[0].second is array  # pointers copied as pointers
+    assert pairs[0] is not one  # the pair itself is a copy
+    valued = containers.std.vector[containers.std.pair["int", "Held"]]()
+    two = valued.element(4, Held(1))
+    valued.push_back(two)
+    two.second.value = 2
+    assert (valued[0].first, valued[0].second.value) == (4, 1)  # and a value copied as a copy

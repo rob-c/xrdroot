@@ -980,12 +980,18 @@ class _ObjectVector(_Container):
         (roottest's cms-00 rename trio) - does not change the vector's items. A native
         element's conversion already copied it; a string, a class held by value and
         another container are copied here, the law a set and a map hold theirs with
-        (``_held``); a pointer keeps naming its original object."""
+        (``_held``); a pair copies as C++'s does, member by member, so a pointer it holds
+        keeps naming its original object - the pair ``readauto`` pushes of a branch and
+        its ``TClonesArray`` still says the one the address was set to; a pointer keeps
+        naming its original object."""
         kept = _vector_value(self.element, value, _converted)
         if self.element is string:
             return string(kept)
         if _native_vector_value(self.element):
             return kept
+        if issubclass(self.element, _Pair):
+            one, two = self.element.kinds
+            return self.element(_held(one, kept.first), _held(two, kept.second))
         return _held(self.element, kept)
 
     def __setitem__(self, index: Any, value: Any) -> None:
