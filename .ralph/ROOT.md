@@ -9522,14 +9522,14 @@ measure. `W0-320`/`W0-321` untouched.
   scope - and `Program.qualified_as(name, where)` answers a bare name for a use at namespace
   scope `where`: the qualified name inside the declaring namespace, the bare one anywhere else;
   `_layout` derives a class's own file-facing name from the namespace it is declared in
-  (`e2ffb16f`).
+  (`d262e359`).
 - **The four extra `LHCb::Node` warnings were the describe walk reaching through `//!` members.**
   `LHCb::Track` holds a `Node` by value and a `vector<Node*>` by pointer, and both are marked
   `///<!`. The oracle's own run of the split `ltrack.` branch warns only of the persistent
   `SMatrix` member, and its file's schema carries no `LHCb::Node` at all; the kit's gather
   walked every member, transient ones included, so the `Node` the transient members named was
   built and warned for. `_gather` now skips a field whose comment starts with `!`, as
-  `TStreamerInfo::Build` does (`188c07a6`). A first fix that also gated pointer *arguments* was
+  `TStreamerInfo::Build` does (`f490b0ff`). A first fix that also gated pointer *arguments* was
   **reverted the same round**: the cms-00 rows passed identically without it, and it broke the
   describe of any class holding a *persistent* pointer container - the schema absence came from
   the transience, not the pointer, and the persistent case was never measured
@@ -9537,7 +9537,7 @@ measure. `W0-320`/`W0-321` untouched.
 - **The reads moved past their refusal.** A file names a split branch's class by its qualified
   name - `ltrack.` holds an `LHCb::Track` - and the session knows the class by the bare name
   alone; `bind.py`'s `_class`/`_declared_class` now resolve through `find_class`, whose
-  qualified-to-bare suffix arm answers (`9e1e0775`). `cms-00/read_test1` and
+  qualified-to-bare suffix arm answers (`342ee9d6`). `cms-00/read_test1` and
   `read_reflex_test1` moved FAIL -> DIFF on the four laws the re-priced row carries: the
   container branch's trailing dot (`TestVectorDbl.` where the oracle's own file names the branch
   `TestVectorDbl`), the unstreamable member's own branch
@@ -9555,12 +9555,18 @@ measure. `W0-320`/`W0-321` untouched.
   other row in the kind moved either way*. `tools/rootsuite/baseline.json` records the two new
   PASSes (and `stl/ReadFile`'s round-209 PASS, measured again in this run) in the same commit as
   the improvement (`49c89797`).
-- **Gates at the tip `daeb9505`**: ruff; mypy 1241 files; maintainability **42862 functions in
-  2260 files**; components 1241 modules / 17698 imports / 0 undeclared; `mkdocs --strict`; the
-  two-command coverage gate - part 1 **19151 passed, 0 failed** (5 skipped, 42 xfailed), part 2
-  44 passed, the report reading **`TOTAL 146720 0 34296 0 100%`** - *no first-run gaps*: the
+- **Gates at the final tip `53aa7974`** (the other session's canvas-title commit `675e8990` rebased
+  under this round's seven, cleanly - disjoint files): ruff; mypy 1241 files; maintainability
+  **42867 functions in 2260 files**; components 1241 modules / 17699 imports / 0 undeclared;
+  `mkdocs --strict`; the two-command coverage gate - part 1 **19153 passed, 0 failed** (5 skipped,
+  42 xfailed), part 2 44 passed, the report reading **`TOTAL 146731 0 34300 0 100%`** - *no
+  first-run gaps*: the
   round's new arms are exercised by the pins. **+3 tests** (the engine's seventh namespace test
   - the two same-named classes each their own - the transient-member reach pin, and the
   qualified binding pin, which claims the resolution and not the split-99 fill). Four docs
   pages: the scope rule, the transient reach, the oracle probe's link step, and the
   one-property-at-a-time measurement rule.
+
+**Round 212's push** (`53aa7974` = origin/main, verified by `git ls-remote`): the first push was
+rejected - the other session had pushed `675e8990` (a canvas-title fix, disjoint files) - and the
+round's seven commits rebased cleanly under it, every gate re-run at the rebased tip.
