@@ -71,6 +71,7 @@ nav:
       - "A container written as a file's key is its length and then its items": gotchas/a-container-written-as-a-file-key-is-its-length-and-its-items-and.md
       - "A deselected gate test hides whatever it would have caught": instructions/a-deselected-gate-test-hides-whatever-it-would-have-caught.md
       - "A basket-byte diff against the oracle's own file names the wrong side": instructions/a-basket-byte-diff-against-the-oracle-s-own-file-names-the.md
+      - "A whole-kind harness run speaks whatever the source tree says at each test": instructions/a-whole-kind-harness-run-speaks-whatever-the-source-tree.md
       - "The error definition travels with the FCN, not with the minimiser": discoveries/the-error-definition-travels-with-the-fcn-not-with-the-minimiser.md
       - "A char literal becomes ord, so a string joined to it needs chr": discoveries/a-char-literal-becomes-ord-so-a-string-joined-to-it-needs-chr.md
       - "Bit-exact oracle pins mean reproducing the binary's fused multiply-adds": instructions/bit-exact-oracle-pins-mean-reproducing-the-binary-s-fused.md
