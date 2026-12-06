@@ -301,3 +301,36 @@ def test_a_reader_declared_for_a_container_over_a_classs_members_invents_nothing
         assert reader.Next()
         members = value.__deref__()
         assert isinstance(members, dict) and members["m_a"].tolist() == [0, 0, 0]
+
+
+class Namespaced:
+    """A macro's class a namespace declares: its file-facing name is the qualified one,
+    and the session knows it by its own name alone."""
+
+    _cxx_layout_ = ("LHCb::Trk", (), (("m_x", "int", "", ()),))
+
+    def __init__(self):
+        self.m_x = 0
+
+
+def test_a_split_branch_of_a_class_a_namespace_declares_binds_to_that_class(monkeypatch):
+    """A file names the class of a split branch by the name its namespace gives it, and the
+    read of the whole branch finds the class under the name the session declared it by - the
+    cms-00 read, whose ``ltrack.`` branch holds an ``LHCb::Track``, refused before the
+    qualified name was resolved to the bare one.  The object the address is made to point at
+    is of the declared class; whether the entry's members reach it is the split-99 read's
+    own question, which cms-00's ``read_test1`` measures."""
+    held = Cell(Namespaced())
+    out, _tree = _filled(
+        "nsq",
+        lambda t: t.Branch("nsq.", held, 32000, 99),
+        lambda i: setattr(held.value, "m_x", 5 + i),
+        entries=1,
+    )
+    out.Close()
+    monkeypatch.setitem(DECLARED, "Trk", Namespaced)
+    back = ROOT.TFile("nsq.root").Get("T")
+    read = Cell(0)
+    back.SetBranchAddress("nsq.", read)
+    back.GetEntry(0)
+    assert isinstance(read.value, Namespaced), "the qualified name found the declared class"

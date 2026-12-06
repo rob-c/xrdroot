@@ -60,11 +60,12 @@ def _class(classname: str) -> Any:
     """
     import importlib
 
-    from ...pycxx.runtime.namespace import DECLARED
+    from ..core.declared import find_class
     from ..core.reflection import _synthetic_pair
 
-    if classname in DECLARED:
-        return DECLARED[classname]
+    found = find_class(classname)
+    if found is not None:
+        return found
     if classname == LORENTZ:
         return importlib.import_module("xrdroot.pyroot.core.genvector").XYZTVector
     if _synthetic_pair(classname):
@@ -329,9 +330,9 @@ def _members_of(classname: str) -> dict[str, Any]:
 
 
 def _declared_class(classname: str) -> Any:
-    from ...pycxx.runtime.namespace import DECLARED
+    from ..core.declared import find_class
 
-    return DECLARED.get(classname)
+    return find_class(classname)
 
 
 def _bases_of(classname: str) -> tuple[str, ...]:
