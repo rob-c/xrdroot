@@ -215,6 +215,8 @@ nav:
   - "A fixed array of a program's classes is the childless branch the oracle names with its dimensions": instructions/a-fixed-array-of-a-program-s-classes-is-the-childless-branch.md
   - "A class a namespace declares is that namespace's in the file it is written to": instructions/a-class-a-namespace-declares-is-that-namespace-s-in-the-file-it.md
   - "A branch a split object's member is offers the members its records hold": instructions/a-branch-a-split-object-s-member-is-offers-the-members-its.md
+  - "An oracle rootcling probe links with the system clang, not the env's": instructions/an-oracle-rootcling-probe-links-with-the-system-clang-not-the.md
+  - "Separate the properties a schema absence could come from before writing its rule": instructions/separate-the-properties-a-schema-absence-could-come-from-before.md
   - "A pair's TClass answers the members its emulated description gives it": gotchas/a-pairs-tclass-answers-the-members-its-emulated.md
   - "kBranchObject on a non-TObject whole branch crashes ROOT's reader": gotchas/kbranchobject-on-a-non-tobject-whole-branch-crashes-root-s.md
   - "A member-wise record's checksum names the layout that wrote it": gotchas/a-member-wise-records-checksum-names-the-layout-that.md
