@@ -6,9 +6,6 @@ import os
 import subprocess
 import sys
 import textwrap
-from pathlib import Path
-
-import xrdroot
 
 
 def test_engine_operations_use_downward_providers_without_loading_root_adapters(tmp_path):
@@ -100,9 +97,13 @@ def test_engine_operations_use_downward_providers_without_loading_root_adapters(
                                         "xrdroot.canvas",
                                         "xrdroot.plot")) for name in sys.modules)
         """
-    source = str(Path(xrdroot.__file__).parent.parent)
+    # The subprocess must import the xrdroot this test imported, and its engines too:
+    # the tree's sources and engine projects sit on this process's sys.path, but an
+    # editable install points at whichever checkout it was made from, which may be
+    # another (stale) tree. Handing over the whole path keeps the child on this tree.
+    paths = [entry for entry in sys.path if isinstance(entry, str) and entry]
     environment = dict(os.environ)
-    environment["PYTHONPATH"] = os.pathsep.join((source, environment.get("PYTHONPATH", "")))
+    environment["PYTHONPATH"] = os.pathsep.join((*paths, environment.get("PYTHONPATH", "")))
     subprocess.run(
         [sys.executable, "-c", textwrap.dedent(program)],
         cwd=tmp_path,

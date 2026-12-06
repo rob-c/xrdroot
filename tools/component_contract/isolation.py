@@ -15,7 +15,7 @@ from types import FrameType
 from typing import Any
 
 from .imports import modules
-from .model import Policy, load_policy
+from .model import Policy, load_policy, prefer_tree_engines
 from .modulealiases import verify_alias, verify_origin
 from .testscope import Selection, select
 
@@ -124,7 +124,13 @@ def _guarded_import(boundary: Boundary, original: Any) -> Any:
 
 
 def child_main(root: str, component: str, tests: list[str]) -> int:
-    policy = load_policy(Path(root))
+    tree_root = Path(root)
+    # The child runs under ``python -I`` with no ``PYTHONPATH``, so an editable
+    # install would hand it the engines of whichever checkout that install was
+    # made from - not this tree's. Prefer this tree's own engines, as ``check``
+    # does, before any component source is loaded.
+    prefer_tree_engines(tree_root)
+    policy = load_policy(tree_root)
     known = modules(policy)
     selected = _selection(policy, known, component)
     selection = select(policy, component, tests)
