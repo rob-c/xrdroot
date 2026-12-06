@@ -32,6 +32,24 @@ def test_a_class_inside_a_namespace_is_that_namespace_s_in_the_layout() -> None:
     "('many', 'std::vector<edm2::B>', '', ())))" in python
 
 
+def test_a_global_class_of_the_same_bare_name_is_the_one_a_global_member_means() -> None:
+    """A namespace's class and a global one may share a bare name, and each is its own:
+    the member of a global class written with the bare name means the global class, as
+    C++'s scope rules resolve it - and as a dictionary's own description of the member
+    does, the file carrying the one class the member means."""
+    python = translate(
+        "namespace CMS { class ClassAIns { public: int m_a; }; }\n"
+        "class ClassAIns { public: int m_a; int m_c; };\n"
+        "class ClassA { public: ClassAIns m_d; };\n"
+        "void holder() {}\n",
+        "holder.C",
+    )
+    assert "_cxx_layout_ = ('CMS::ClassAIns', (), (('m_a', 'int', '', ()),))" in python
+    assert "_cxx_layout_ = ('ClassAIns', (), "
+    "(('m_a', 'int', '', ()), ('m_c', 'int', '', ())))" in python
+    assert "_cxx_layout_ = ('ClassA', (), (('m_d', 'ClassAIns', '', ()),))" in python
+
+
 def test_a_nested_namespace_s_path_joins_all_of_its_parts() -> None:
     """``namespace a { namespace b { ... } }`` and the one-line spelling of the same
     path give the class the same qualified name."""

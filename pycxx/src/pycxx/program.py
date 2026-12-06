@@ -232,6 +232,15 @@ class Program:
         #: rules resolve the name a member is declared with; a layout spelled without the
         #: qualification is what a file would wrongly name the class.
         self.qualified: dict[str, str] = {}
+        #: The namespace each of those bare names is declared in, so that a use outside it
+        #: can tell it is not the one C++'s scope rules would hand it: ``CMS::ClassAIns``
+        #: and a global ``ClassAIns`` are two classes, and a member of a global class
+        #: written ``ClassAIns m_d`` means the global one, never the namespace's.
+        self.qualified_where: dict[str, tuple[str, ...]] = {}
+        #: Every class by the scope it is declared in: ``(namespace, name)`` to its own
+        #: ``ClassInfo``, so two classes that share a bare name - one inside a namespace,
+        #: one at global scope - are each their own, with their own members.
+        self.declared_classes: dict[tuple[tuple[str, ...], str], ClassInfo] = {}
         #: For each function (by ``id``), the names in it whose address is taken.
         self.cells: dict[int, set[str]] = {}
         #: The globals whose address is taken somewhere.
@@ -391,19 +400,41 @@ class Program:
     def _class(self, decl: ClassDecl) -> ClassInfo:
         if decl.template is not None:
             self.templates.add_class(decl)
-        info = self.classes.setdefault(decl.name, ClassInfo(decl))
+        info = self.declared_classes.setdefault((decl.namespace, decl.name), ClassInfo(decl))
         info.decl = decl
+        # The name without its scope is how a use inside the namespace spells the class, and
+        # the scope-blind lookups of the translator's own - a base, a method's owner - take
+        # the last such class, the one the use a global name makes is the most likely to mean.
+        self.classes[decl.name] = info
         if decl.namespace:
             # An instance is known by its mangled key and spelled by its use, both of
             # which a member may name it by; the class itself by its bare name alone.
             for name in (decl.name, self.templates.spellings.get(decl.name, "")):
                 if name and "::" not in name:
                     self.qualified[name] = "::".join((*decl.namespace, name))
+                    self.qualified_where[name] = decl.namespace
         for member in decl.members:
             self._member(info, member)
         for var in decl.declarators:
             self.globals[var.name] = var
         return info
+
+    def info_of(self, decl: ClassDecl) -> ClassInfo:
+        """This declaration's own ``ClassInfo``, whichever scopes its name is also spelled in."""
+        return self.declared_classes[(decl.namespace, decl.name)]
+
+    def qualified_as(self, name: str, where: tuple[str, ...]) -> str:
+        """The file-facing name a use of ``name`` at namespace scope ``where`` means.
+
+        C++ resolves an unqualified name in the scope it is written in: a name declared in a
+        namespace belongs to a use inside that namespace, or one nested in it - never to a
+        use outside.  The bare spelling is what a use outside it keeps, and what the global
+        class of that name, when one is declared, is spelled by.
+        """
+        target = self.qualified_where.get(name)
+        if target is None or where[: len(target)] != target:
+            return name
+        return self.qualified[name]
 
     def _member(self, info: ClassInfo, member: Stmt) -> None:
         if isinstance(member, Function):
