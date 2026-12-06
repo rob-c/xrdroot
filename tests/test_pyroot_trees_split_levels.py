@@ -386,7 +386,7 @@ void metawrite() {}
         read = value.Get()
         held = list(read.m_a)
         assert len(held) == 3, "three elements, each the class the program declared"
-        assert [list(one.m_a)[0] for one in held] == [0, 1, 2], "each element's own members"
+        assert [one.m_a[0] for one in held] == [0, 1, 2], "each element's own members"
         assert [list(one.m_v) for one in held] == [[10.0, 11.0]] * 3
 
 
