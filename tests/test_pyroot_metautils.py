@@ -112,3 +112,8 @@ def test_an_std_array_s_properties_are_what_roots_own_test_prints():
             (True, "A<array<int,6> >", 2, [3, 4, 0, 0, 0])))
     expect((properties("array<array<array<array<array<c,18>,13>,16>,4>,3>"),
             (True, "c", 5, [3, 4, 16, 13, 18])))
+    expect((properties("array<array<array<array<array<array<int,2>,18>,13>,16>,4>,3>"),
+            # the cap: the sixth front's own name, the count one past it
+            (True, "array", 6, [3, 4, 16, 13, 18])))
+    plain = 0  # a caller's number is no int& of C++'s; the walk answers and writes nothing
+    assert ROOT.TClassEdit.GetStdArrayProperties("array<int,3>", buf, maxi, plain) is True

@@ -2864,3 +2864,27 @@ def test_a_member_a_row_does_not_name_is_read_from_the_object_itself():
 
     assert _member_value(Drawn(), "fAbsent") is None  # neither the row nor the object has it
     assert _member_value(Held(), "fAbsent") == 3.0  # the row does not name it; the object does
+
+
+def test_a_whole_tree_s_pointer_member_is_read_by_its_object_s_own_class() -> None:
+    """A whole branch's record is read as plain data, and a pointer member whose object is a
+    class the member's spelled type does not name - the `BaseABC *` holding a `Derived` -
+    is read by the object's own class: the catalogue the branch's class reached describes
+    the base alone, and the derived class's description is merged in when the member is
+    read, so its own members are in the record."""
+    run_source(POINTED_AT, "pointed.C", call=False)
+    holder = DECLARED["Holder"]()
+    holder.Set(4)
+    tree = ROOT.TTree("t", "pointed")
+    tree.Branch("whole", holder)
+    tree.Fill()
+    with ROOT.TFile.Open("pointed2.root", "RECREATE") as handle:
+        tree.SetDirectory(handle)
+        tree.Write()
+    with ROOT.TFile.Open("pointed2.root") as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[DECLARED["Holder"]](reader, "whole")
+        assert reader.Next()
+        read = value.Get()
+        assert read.fABC.abc == 5, "the base's member, read through the pointer"
+        assert read.fABC.derived == 4, "the derived class's own member, merged in"

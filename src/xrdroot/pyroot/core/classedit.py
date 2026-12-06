@@ -106,26 +106,28 @@ class TClassEdit:
         for a name that is not an ``array<...>``.
 
         An array nested in another holds an array of its own, so the walk takes each
-        front argument's spelling in turn until it is no array's: five nestings is where
-        it stops, as ROOT's own loop does, and the type named is the innermost one's with
-        its own arguments kept - ``array<array<A<array<int,6>>,4>,3>`` is two dimensions
-        of three and four holding ``A<array<int,6> >``.
+        front argument's spelling in turn until it is no array's - and the last
+        front's own ``GetName``, not its full spelling, is what sits in the buffer
+        while the walk goes on. Five nestings is where ROOT's own ``for`` stops: the
+        sixth front's name is left in the buffer and the count one past the cap, a
+        spelling the oracle answers ``array``/``6`` for - and the type named is
+        the innermost one's with its own arguments kept - ``array<array<A<array<int,6>>,4>,3>``
+        is two dimensions of three and four holding ``A<array<int,6> >``.
         """
         whole = str(typeName)
         if not whole.startswith("array<"):
             return False
         node = typenames.parse(whole)
-        dims = 0
-        while node.arguments and dims < 5:
-            dims += 1
+        for dims in range(1, 6):
             _index_into(maxIndices, dims - 1, _count_of(node.arguments[-1].name))
             front = typenames.render(node.arguments[0])
             if not front.startswith("array<"):
                 _written_into(typeNameBuf, front)
                 _count_into(ndim, dims)
                 return True
+            _written_into(typeNameBuf, front.partition("<")[0])
             node = typenames.parse(front)
-        _count_into(ndim, dims)
+        _count_into(ndim, 6)  # the loop's own increment, one past the cap
         return True
 
 

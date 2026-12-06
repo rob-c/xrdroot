@@ -159,3 +159,47 @@ def test_a_library_built_where_its_dictionary_is_adds_its_sources_to_it() -> Non
     assert main(["build", "library", "--name", "S", "S.cxx"]) == 0  # again: nothing twice
     library = read(Path("libS.xrdlib"))
     assert library is not None and len(library.sources) == 2
+
+
+def test_a_loaded_dictionary_s_bare_namespaced_member_resolves_by_suffix(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A dictionary's class is keyed by its qualified name, and the ask a pointer branch
+    makes of a member spelled bare inside the namespace - `roottest`'s `assert_twrite`
+    builds a dictionary of `mytypes::MyEntry`, whose member `Trajectory m_trajectory` is
+    spelled bare inside `namespace mytypes`, and the branch of the collection holding it
+    describes what its pointer reaches - resolves by suffix, the scope rule's other
+    side, as C++'s own name lookup does from inside the namespace."""
+    write("ns.h", "\n".join([
+        "#include <vector>",
+        "namespace edm {",
+        "class Trajectory { public: int fX = 3; };",
+        "class MyEntry { public: Trajectory m_trajectory; };",
+        "class Collection : std::vector<MyEntry> { public: std::vector<MyEntry> m_entries; };",
+        "}",
+    ]))
+    write("LinkDef.h", "\n".join([
+        "#ifdef __ROOTCLING__",
+        "#pragma link C++ class edm::Trajectory+;",
+        "#pragma link C++ class edm::MyEntry+;",
+        "#pragma link C++ class edm::Collection+;",
+        "#pragma link C++ class std::vector<edm::MyEntry>+;",
+        "#endif",
+    ]))
+    assert main(["build", "dictionary", "--name", "NS", "--linkdef", "LinkDef.h",
+                 "-I", ".", "ns.h"]) == 0  # fmt: skip
+    write("w.cxx", "\n".join([
+        '#include "TTree.h"',
+        '#include "ns.h"',
+        "int w() {",
+        '   TTree tree("t", "ns");',
+        "   edm::Collection* c = new edm::Collection;",
+        '   tree.Branch("col", &c, 32000, 99);',
+        "   c->m_entries.push_back(edm::MyEntry());",
+        "   tree.Fill();",
+        "   return tree.GetBranch(\"col\") != nullptr ? 0 : 1;",
+        "}",
+    ]))
+    out = main(["run", "--library", "libNS", "w.cxx"])
+    assert out == 0
+    capsys.readouterr()  # the tree's own print and the branch's answer are not asserted here
