@@ -22,6 +22,7 @@ and the columns many entries make. An :class:`ObjectSlot` is the
 from __future__ import annotations
 
 import contextlib
+import struct
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -29,8 +30,10 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...interp import PID_OFFSET
 from ...tree import Jagged
 from ...wbranch import (
+    BITS_TYPE,
     COLLECTION,
     MEMBER,
     NOT_A_MEMBER,
@@ -620,9 +623,16 @@ class SplitArray(Kind):
         offsets = np.concatenate([[0], np.cumsum(counts)])
         columns: dict[str, Any] = {keys[0]: counts}
         for at, (key, member) in enumerate(zip(keys[1:], self.members, strict=True)):
-            rows = [[values[at] for values in entry] for entry in entries]
-            columns[key] = _column_of(member, rows, offsets)
+            columns[key] = self._member_column(member, at, entries, offsets)
         return columns
+
+    def _member_column(self, member: Any, at: int, entries: list[Any], offsets: Any) -> Any:
+        """One member's rows as the column its branch fills - a referenced object's ``fBits``
+        as the word with the process's index after it, which the identifier beside it names."""
+        rows = [[values[at] for values in entry] for entry in entries]
+        if member.stype != BITS_TYPE:
+            return _column_of(member, rows, offsets)
+        return _bits_rows(rows, _uid_rows(entries, self.members))
 
     def written(self, keys: list[str], columns: dict[str, Any]) -> dict[str, Any]:
         """A member that is one whole object of its own arrives as that object's record.
@@ -759,6 +769,51 @@ OBJECT_TYPE = 61
 KEPT_ROWS = (TSTRING, OBJECT_TYPE)
 #: ``TObject::kIsOnHeap | kNotDeleted``, which a split ``TClonesArray`` leaves out of ``fBits``.
 HEAP_BITS = 0x03000000
+#: ``TObject::kIsReferenced``: an object a ``TRef`` names, whose split ``fBits`` word the file
+#: follows with the index of the process that numbered it.
+REFERENCED = 1 << 4
+
+
+def _uid_rows(entries: list[Any], members: Any) -> list[list[Any]]:
+    """Each object's identifier, whose byte names the process that numbered it: ``TObject``'s
+    ``fUniqueID`` stands beside its ``fBits`` in every member walk that reaches the one."""
+    uid_at = next(at for at, each in enumerate(members) if each.name == "fUniqueID")
+    return [[values[uid_at] for values in entry] for entry in entries]
+
+
+def _bits_rows(rows: list[list[Any]], uniques: list[list[Any]]) -> list[list[bytes]]:
+    """A split ``fBits`` column's rows as ``TStreamerInfo`` streams them: the word the object
+    holds, and - when a reference names the object - the index of the process that numbered it
+    after the word, which the ``kBits`` read takes back off the file (roottest's ``create-r``).
+
+    The identifier names the process because that is what numbers an object: a live fill's
+    objects carry the number alone, and a clone's read of them carries the process's byte on
+    it, which is the word ``TProcessID::GetProcessWithUID`` answers either way.
+    """
+    return [
+        [_bits_word(int(word) & ~HEAP_BITS, int(unique))
+         for word, unique in zip(row, uniques_row, strict=True)]
+        for row, uniques_row in zip(rows, uniques, strict=True)
+    ]
+
+
+def _bits_word(bits: int, unique: int) -> bytes:
+    """One object's ``fBits`` as the file holds it: the word, and the process's index when a
+    reference names the object - ``TStreamerInfoActions``' ``BitsMarker`` write.
+
+    The identifier says which: a clone's read of one carries the process's byte - the index
+    of the record the source file gave the process, plus ``PID_OFFSET``, the same byte the
+    writer folds back into the word it stores - so the byte minus the offset is the index the
+    new file has to hold that record at, which :func:`_carried_records` writes before any of
+    this. A live fill's objects carry no byte: the session numbered them, and the file being
+    written numbers that session's process itself.
+    """
+    if not bits & REFERENCED:
+        return struct.pack(">I", bits)
+    byte = int(unique) >> 24
+    if byte:
+        return struct.pack(">IH", bits, byte - PID_OFFSET)
+    return struct.pack(">IH", bits, _process_index(unique))
 
 
 def _member(obj: Any, name: str) -> Any:
@@ -1256,6 +1311,9 @@ class ClonedSlot:
         """How many objects each entry holds, and each member's rows, as ROOT writes them."""
         self.seal()
         rows = [row for chunk in self.chunks for row in chunk]
+        from .copying import _carried_records
+
+        _carried_records(self._source)  # the source's records, at the indices its own words name
         columns = self._kind.columns(self.keys, rows)
         _carried_processes(self.keys[1:], self._kind.members, columns, self._source)
         return self._kind.written(self.keys, columns)

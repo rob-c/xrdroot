@@ -134,6 +134,29 @@ class StringRows(_ElementColumn, _Variable):
         return b"".join(pieces), np.asarray([len(piece) for piece in pieces], dtype=np.int64)
 
 
+class BitsRows(_ElementColumn, _Variable):
+    """One ``TObject::fBits`` member of every object in a split collection: a row of them per
+    entry, each the word the object holds - and, for an object a ``TRef`` names, the index of
+    the process that numbered it after the word, as ``TStreamerInfo``'s ``kBits`` write does.
+
+    A row is already the bytes of each object's word, made where the objects are: the layer
+    that packs numbers cannot know which process numbered an object, and the two bytes are no
+    number the leaf's own type names.
+    """
+
+    __slots__ = ()
+
+    def __init__(self, name: str, basket_size: int) -> None:
+        super().__init__(name, "B", basket_size)
+
+    def pack(self, value: Any) -> bytes:
+        return b"".join(bytes(one) for one in value)
+
+    def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
+        pieces = [self.pack(value) for value in values]
+        return b"".join(pieces), np.asarray([len(piece) for piece in pieces], dtype=np.int64)
+
+
 def _tstring(text: str) -> bytes:
     raw = text.encode()
     if len(raw) < LONG_STRING:

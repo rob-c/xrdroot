@@ -40,6 +40,7 @@ from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
 from .wclasses import OBJECT, STL, Layout, Member, _mixed, harvested
 from .wcolumns import (
+    BitsRows,
     CountColumn,
     MemberColumn,
     MemberRows,
@@ -1221,6 +1222,8 @@ def _column(name: str, member: CloneMember, size: int) -> Any:
     """
     if member.stype == TSTRING:
         return StringRows(name, size)
+    if member.stype == BITS_TYPE:
+        return BitsRows(name, size)
     if member.stype == OBJECT:
         return WholeRows(name, member.typename, size)
     return MemberRows(name, _array_of(member.stype)[0], member.title, size)
