@@ -449,3 +449,33 @@ void holdbase() {}
     held = {child.name: child for child in built.children}
     assert held["fB"].bits == ELEMENT_BITS | BRANCH_OBJECT, "the member's own class"
     assert built.bits == ELEMENT_BITS | BRANCH_ANY, "the top's own class"
+
+
+def test_a_draw_names_the_members_of_the_records_a_split_array_holds() -> None:
+    """The column the fixed array of classes is - its branch childless, one record an
+    element - offers what its records hold to an expression, as a whole branch does:
+    the draw names the member without the array's dimensions, `arr.nt`, which is how
+    the tree itself resolves `arr` to the branch `arr[3]` - the dimensions belong to
+    the branch's own name, and an expression indexes with them instead. The
+    objArrayTest shape - a `Particle p[2]` inside a split collection's members -
+    resolves the same way, one crossing a collection more."""
+    source = r"""
+class B {
+public:
+   int nt = 7;
+};
+class Holder {
+public:
+   B arr[3];
+};
+void holddraw() {}
+"""
+    run_source(source, "holddraw.C")
+    tree = ROOT.TTree("t", "arrays")
+    tree.Branch("h", DECLARED["Holder"](), 32000, 1)
+    for _ in range(4):
+        tree.Fill()
+    tree.Draw("h.arr.nt>>drawn")
+    drawn = ROOT.gROOT.FindObject("drawn")
+    assert drawn.GetEntries() == 12, "one value per element of every entry"
+    assert drawn.GetMean() == 7.0, "the records' own member"
