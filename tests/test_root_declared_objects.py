@@ -35,6 +35,7 @@ from xrdroot.pyroot.core.declared import (
     _member_maker,
     _root_member,
     catalogue_for,
+    catalogue_of,
     converted,
     find_class,
     made_from,
@@ -2888,3 +2889,23 @@ def test_a_whole_tree_s_pointer_member_is_read_by_its_object_s_own_class() -> No
         read = value.Get()
         assert read.fABC.abc == 5, "the base's member, read through the pointer"
         assert read.fABC.derived == 4, "the derived class's own member, merged in"
+
+
+def test_a_class_only_a_transient_member_reaches_is_not_laid_out():
+    """The classes a write reaches are the ones ``TStreamerInfo::Build`` lays out, and a member
+    marked ``//!`` is never one of them.  Measured on the 6.40 oracle, whose run of a split
+    ``LHCb::Track`` - holding a transient ``LHCb::Node`` by value and a transient container of
+    them by pointer - warns of the matrix a persistent value member holds, never of the
+    ``Node`` the transient members name, and whose file carries no ``LHCb::Node`` either."""
+    run_source(
+        "class Inner { public: int m_x = 3; };\n"
+        "class TransientMember { public: Inner m_t; //! transi\n" "};\n"
+        "class ValueMember { public: Inner m_v; };\n"
+        "void holder() {}\n",
+        "reached.C",
+        (),
+    )
+    transient = catalogue_of(DECLARED["TransientMember"]).declarations
+    by_value = catalogue_of(DECLARED["ValueMember"]).declarations
+    assert "Inner" not in transient, "a transient member's class is not reached"
+    assert "Inner" in by_value, "a persistent value member's class is reached"

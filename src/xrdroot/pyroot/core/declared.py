@@ -344,7 +344,8 @@ def _gather(name: str, cls: type, found: dict[str, Declaration]) -> None:
     for base in declared.bases:
         _reach(base, found)
     for field in declared.fields:
-        _reach_type(parse_type(field.spelled), found)
+        if not field.comment.startswith("!"):
+            _reach_type(parse_type(field.spelled), found)
 
 
 def _reach_type(found: Spelled, into: dict[str, Declaration]) -> None:
