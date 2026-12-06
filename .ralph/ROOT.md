@@ -9504,3 +9504,63 @@ travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_
 there`), red identically at the trunk's own runs before this push (round 210 recorded the
 same pair at `47559302337` and `47564157815`) - their session owns that fix; this round
 touches no qtbench or GUI file, and every test it adds passes on every platform.
+
+## Round 212 - a name resolves by its scope, a transient member reaches nothing, and the cms-00 writes pass whole
+
+**Round 212 (branch `ralph-round-202612060307-main`, base `34e21bed`)** - `W0-313`'s fifteen lines
+closed at both of its measured halves, and the row re-priced onto the four laws its reads still
+measure. `W0-320`/`W0-321` untouched.
+
+- **The half the row called a printing gap was C++ scope resolution.** `cms-00`'s model declares
+  two classes named `ClassAIns` - `CMS::ClassAIns`, and a global `::ClassAIns` with an extra
+  `m_cache` - and `ClassA::m_d`'s bare spelling at global scope means the *global* one. Measured
+  on the oracle with the model's own `rootcling` dictionary: `GetTrueTypeName()` answers
+  `ClassAIns`, spelled, and the walked `TClass` is the global one. The kit's flat
+  bare-name-to-qualified rewrite handed every such member `CMS::ClassAIns`, and both classes'
+  layouts had collapsed into one emitted under the namespace's name. The engine now keys each
+  class by its scope - `Program.declared_classes[(namespace, name)]`, one `ClassInfo` per
+  scope - and `Program.qualified_as(name, where)` answers a bare name for a use at namespace
+  scope `where`: the qualified name inside the declaring namespace, the bare one anywhere else;
+  `_layout` derives a class's own file-facing name from the namespace it is declared in
+  (`e2ffb16f`).
+- **The four extra `LHCb::Node` warnings were the describe walk reaching through `//!` members.**
+  `LHCb::Track` holds a `Node` by value and a `vector<Node*>` by pointer, and both are marked
+  `///<!`. The oracle's own run of the split `ltrack.` branch warns only of the persistent
+  `SMatrix` member, and its file's schema carries no `LHCb::Node` at all; the kit's gather
+  walked every member, transient ones included, so the `Node` the transient members named was
+  built and warned for. `_gather` now skips a field whose comment starts with `!`, as
+  `TStreamerInfo::Build` does (`188c07a6`). A first fix that also gated pointer *arguments* was
+  **reverted the same round**: the cms-00 rows passed identically without it, and it broke the
+  describe of any class holding a *persistent* pointer container - the schema absence came from
+  the transience, not the pointer, and the persistent case was never measured
+  (`docs/instructions/separate-the-properties-a-schema-absence-could-come-from-before.md`).
+- **The reads moved past their refusal.** A file names a split branch's class by its qualified
+  name - `ltrack.` holds an `LHCb::Track` - and the session knows the class by the bare name
+  alone; `bind.py`'s `_class`/`_declared_class` now resolve through `find_class`, whose
+  qualified-to-bare suffix arm answers (`9e1e0775`). `cms-00/read_test1` and
+  `read_reflex_test1` moved FAIL -> DIFF on the four laws the re-priced row carries: the
+  container branch's trailing dot (`TestVectorDbl.` where the oracle's own file names the branch
+  `TestVectorDbl`), the unstreamable member's own branch
+  (`ltrack.m_projections_file.fRep.fArray[10]`, the emulated `MatRepStd` descended by the
+  splitter, its element kept `kAny` in the schema where the kit drops both), a split-99
+  whole-object `GetEntry` that fills nothing (a one-int class at split 99 reads back its default
+  at any namespace, while split 1 fills - measured on a minimal probe), and the read's own two
+  Build warnings that a read of a file carrying its schema does not print.
+- **Measurements**: the datamodelevolution family whole (44 tests, `dml-final/`) is **30 PASS /
+  5 FAIL / 7 DIFF / 2 UNSUPPORTED** against the base's **28/7/7/2** - exactly four rows moved,
+  all forward, none back: `cms-00/test1` and `reflex_test1` DIFF -> PASS,
+  `cms-00/read_test1` and `read_reflex_test1` FAIL -> DIFF. The io kind whole (770 tests,
+  `io212/`, 27m20s at `--jobs 2` under load 9-13) is **541 PASS / 126 FAIL / 35 DIFF / 68
+  UNSUPPORTED / 0 TIMEOUT** against round 211's 539/128/35/68 - the same four rows and *no
+  other row in the kind moved either way*. `tools/rootsuite/baseline.json` records the two new
+  PASSes (and `stl/ReadFile`'s round-209 PASS, measured again in this run) in the same commit as
+  the improvement (`49c89797`).
+- **Gates at the tip `daeb9505`**: ruff; mypy 1241 files; maintainability **42862 functions in
+  2260 files**; components 1241 modules / 17698 imports / 0 undeclared; `mkdocs --strict`; the
+  two-command coverage gate - part 1 **19151 passed, 0 failed** (5 skipped, 42 xfailed), part 2
+  44 passed, the report reading **`TOTAL 146720 0 34296 0 100%`** - *no first-run gaps*: the
+  round's new arms are exercised by the pins. **+3 tests** (the engine's seventh namespace test
+  - the two same-named classes each their own - the transient-member reach pin, and the
+  qualified binding pin, which claims the resolution and not the split-99 fill). Four docs
+  pages: the scope rule, the transient reach, the oracle probe's link step, and the
+  one-property-at-a-time measurement rule.
