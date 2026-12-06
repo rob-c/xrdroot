@@ -799,14 +799,16 @@ def test_push_back_stores_a_copy_of_a_string_it_is_given() -> None:
     assert str(values[0]) == "a"
 
 
-def test_push_back_stores_a_copy_of_a_container_it_is_given() -> None:
-    """A vector held inside another is copied the same way a class is: the inner container
-    the caller keeps is not the one the vector holds."""
+def test_push_back_keeps_the_reference_of_one_of_the_kits_own_containers() -> None:
+    """A container a factory of this kit made - a set held inside a vector - keeps the
+    reference it was given, the protocol the adapter classes measured (``vectorvalue``:
+    "subclass and object-dtype elements keep ordinary conversion"); only a class a
+    translation declares and a string copy."""
     inner = containers.std.set["int"]([1])
     values = containers.std.vector[containers.std.set["int"]]()
     values.push_back(inner)
     inner.insert(2)
-    assert list(values[0]) == [1]
+    assert list(values[0]) == [1, 2]  # the reference, not a copy
 
 
 def test_push_back_stores_a_pair_as_c_copies_it_pointer_members_kept() -> None:

@@ -20,6 +20,13 @@ caller hands it through the same holding, at each of the five storage points —
 - a **native** element (a number, a nested native vector) is already copied by
   its conversion, and is kept;
 - a **string** is copied — `std::string` is mutable here, and C++ copies it too;
+- a **class held by value** and anything else mutable is deep-copied,
+  `_held`'s own law — but a **subclass of one of the kit's own containers**
+  (a user's vector subclass, an object-storage vector, an adapter such as
+  `RVec`) keeps its reference: the protocol those adapters measured pins it
+  (`vectorvalue.native`'s docstring: "Pointer, user-class, subclass and
+  object-dtype elements keep ordinary conversion"), and a nested container a
+  factory of this kit made keeps the reference it always kept;
 - a **pair** copies member by member, as C++'s copy of one does — a pointer it
   holds keeps naming its original object, a member held by value is its own
   copy. The blast radius named this arm: roottest's `readauto` pushes pairs of
@@ -28,8 +35,6 @@ caller hands it through the same holding, at each of the five storage points —
   read filled the `TClonesArray` the address was set to while the loop
   iterated a copy, and `io/tree/test-rcrr123`'s `r3` references resolved to
   objects the `r1` pass had not renamed;
-- a **class held by value**, a set, a map — anything else mutable — is
-  deep-copied, `_held`'s own law;
 - a **pointer** keeps naming its original object, which is what copying a
   pointer means.
 

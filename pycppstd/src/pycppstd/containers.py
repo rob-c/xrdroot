@@ -978,12 +978,13 @@ class _ObjectVector(_Container):
         ``assign``, ``resize`` and ``operator=`` are given, so a caller that goes on
         changing its own object - one ``Electron e`` refilled between its ``push_back``es
         (roottest's cms-00 rename trio) - does not change the vector's items. A native
-        element's conversion already copied it; a string, a class held by value and
-        another container are copied here, the law a set and a map hold theirs with
-        (``_held``); a pair copies as C++'s does, member by member, so a pointer it holds
-        keeps naming its original object - the pair ``readauto`` pushes of a branch and
-        its ``TClonesArray`` still says the one the address was set to; a pointer keeps
-        naming its original object."""
+        element's conversion already copied it; a string and a class held by value are
+        copied here, the law a set and a map hold theirs with (``_held``); a pair copies
+        as C++'s does, member by member, so a pointer it holds keeps naming its original
+        object (roottest's ``readauto`` pushes a branch and its ``TClonesArray`` as one);
+        one of the kit's own containers - a user subclass, an object-storage vector, a
+        nested container a factory made - keeps the reference it was given, the protocol
+        those adapters measured."""
         kept = _vector_value(self.element, value, _converted)
         if self.element is string:
             return string(kept)
@@ -992,6 +993,8 @@ class _ObjectVector(_Container):
         if issubclass(self.element, _Pair):
             one, two = self.element.kinds
             return self.element(_held(one, kept.first), _held(two, kept.second))
+        if issubclass(self.element, _Container):
+            return kept  # one of the kit's own containers: its protocol keeps the reference
         return _held(self.element, kept)
 
     def __setitem__(self, index: Any, value: Any) -> None:

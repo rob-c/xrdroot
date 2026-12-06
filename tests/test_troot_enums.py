@@ -177,6 +177,9 @@ def test_a_lookup_finds_the_enumeration_a_library_for_its_scope_declares(
         return True
 
     monkeypatch.setitem(troot._PROVIDED, "autoload_enum", lambda: loader)
+    # a library an earlier test in this process loaded may have noted the enumeration; the
+    # lookup's question is this one's own, so the note is out of the table for the while
+    monkeypatch.delitem(troot._ENUMS, "Holder::Mode", raising=False)
     found = troot.TEnum.GetEnum("Holder::Mode")
     assert (asked, found) == (["Holder"], troot.find_enum("Holder::Mode"))
 
