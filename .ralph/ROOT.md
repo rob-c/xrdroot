@@ -9447,3 +9447,52 @@ to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_simpl
 identically at the trunk's own run before this push (`47559302337` at `12c9e536`) and at both of
 round 209's recorded runs - their session owns that fix; this round touches no qtbench file, and
 every test it adds passes on every platform.
+
+## Round 211 - namespaces travel, the fixed array of classes splits, and the draw offers its records
+
+**Round 211 (branch `r211-main`, base `e2035468`, tip `5c5f8993`)** - `W0-319` closed, `W0-320`
+and `W0-321` opened, ten commits:
+
+- **The namespace law (`62ce9ddd`)**: a class declared inside a namespace is that namespace's
+  in the file - the streamer list names `edm2::B` (the kit's bare `B` gave checksum 0x42
+  where the oracle's own file says 0x1a946), the `_cxx_layout_` is the seam (its own name,
+  its bases and its members' type spellings qualified through `Program.qualified`), the
+  runtime keeps bare-name findability, and the file's streamer list follows first-ask order
+  (`Catalogue.asked`): a class is named before the classes its members reach. Six engine
+  tests in `pycxx/tests/test_pycxx_namespaces.py`.
+- **W0-319 (`ac1cb107`)**: measured on the 6.40 oracle first - `CannotSplit` refuses
+  `kAny`/`kObject` with `kOffsetL`, so the fixed array of a program's classes is a branch
+  named with its dimensions, childless, one leaf typed the class, the whole array's records
+  one after another with no count between, `kBranchAny` by the first fill's
+  `InitializeOffsets` (the constructor's list never gives an array, even a `TObject`-derived
+  one). The read takes the count from the leaf's length, template instances read as the
+  instance (declared registry before the ROOT namespace walk), a nested `std::array`'s flat
+  run chunked by the element's own width, and `GetStdArrayProperties` answers ROOT's own
+  numbers - the round's coverage gate then caught the cap: the sixth front's own name and
+  the count one past it (`array`/`6`, the oracle measured), fixed in `5c5f8993`.
+- **Two regressions the tree whole caught, both fixed the same round**: `addresses/twrite`
+  (`KeyError: 'Trajectory'` - a pointer branch's spec asks the class a member spelled bare
+  inside its own namespace names, through a collection that *derives* from its
+  `std::vector`; the bare ask resolves by suffix, `3ee27a97`) and `array/objArrayTest`
+  (the split-2 draw `r.p.nt`: the learn-walk now samples record-holding branches, descending
+  collections one at a time, offering the member with the branch's dimensions left off,
+  `a1d5b4d7`).
+- **Measurements**: io whole **539 PASS / 128 FAIL / 35 DIFF / 68 UNSUPPORTED / 0 of 770** -
+  exactly 10 rows moved, all toward PASS, none lost; tree whole **137/103/30/25/1 of 296** -
+  identical to round 210's own run, zero rows moved either way (the two regressions undone,
+  nothing else disturbed; the first tree run was killed at the hour and rerun as three
+  glob runs `[a-f]*`, `[g-p]*`, `[q-z]*` whose results union to the full 296); `stdarray`
+  12 -> **22 PASS / 0 FAIL / 2 DIFF / 1 UNSUPPORTED**.
+- **Gates at the tip `5c5f8993`**: ruff; mypy 1241 files; maintainability 42864 functions
+  in 2260 files - the round's own first run red on five functions the round had grown, each
+  split at its natural seam (`3a29a61a`) rather than any limit raised; components 1241
+  modules / 17699 imports / 0 undeclared; `mkdocs --strict`; the two-command coverage gate:
+  part 1 **19151 passed, 0 failed** (5 skipped, 42 xfailed), part 2 44 passed, the report
+  reading `TOTAL 146739 0 34300 0 100%` - every statement and every branch covered, the four
+  the first run found pinned through their real seams (a whole-tree pointer member read by
+  its object's own derived class for the merge arm; a loaded dictionary's container-derived
+  bare member for the suffix ask; the six-nesting cap for the array-properties walk) rather
+  than excused. **+3 kit unit tests** beside the six engine ones and the metautils cap pin.
+  Six docs pages, `mkdocs` nav wired.
+- **W0-320** (aclic00's `kInterpreted` state and its no-streamer member warnings) and
+  **W0-321** (checkRealData's missing `ArrayHolder` listing) opened from the round's probes.
