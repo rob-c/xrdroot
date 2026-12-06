@@ -9578,3 +9578,79 @@ travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_
 there`), the same pair round 211 recorded at `47600207975` and red identically at the trunk's
 own runs before it - their session owns that fix; this round touches no qtbench or GUI file,
 and every test it adds passes on every platform.
+
+## Round 213 - a container's branch loses its dot, a split read fills, and the ratchet finds thirteen lost PASSes
+
+**Round 213's base**: `b306963b` (origin/main, round 212's pushed tip). The primary checkout's local `main` had
+diverged (another session's five cherry-picks on the Dec-4 line, 86 behind), so the round was built in a fresh
+worktree off origin/main directly.
+
+**W0-313 closed** - three of its four measured laws landed, and both `cms-00` read rows PASS whole:
+
+- **The naming law (a)**: `TBranchElement`'s collection arm strips the dot of `Branch("Name.", &v)`; only
+  `TBranchSTL` - a pointer collection split strictly above `kSplitCollectionOfPointers` - keeps it, and
+  object/pair/string/TClonesArray branches keep it. `GetBranch`/`FindBranch` answer *exact* on both spellings,
+  in memory and in file - measured with the oracle's own interpreted `test1.cxx` writing a real `testv1.root`.
+  `TTree::Branch` now names the root branch the way ROOT does (`_root_branch_name`/`_classified` in
+  `trees/tree.py`).
+- **The split-fill law (c)**: `bind.py::_member` had compared `parts[0]` against the *dotted* branch name, so a
+  split-99/1 read filled nothing and the constructor defaults came back - exactly the 155-line diff. The
+  prefix strip now compares against the branch name without its dot, and every member - base and nested - fills.
+- **The quiet-read law (d)**: the catalogue ask takes a `warn` flag (`declared.py`), and `TClass._layout` /
+  `_read_value` ask quietly - a read of a file that carries its own schema prints no `TStreamerInfo::Build`
+  warning, where a write still warns, as the oracle does.
+- **Law (b)** (the unstreamable member's own branch and its `kAny` schema element) stays measured and
+  unblocking: no row compares that schema. The family's three remaining rows are the *rename trio* - measured
+  and opened as `W0-322`: the oracle prints Electron #0 at the defaults (the renamed members' data does not
+  survive the rename) where the kit maps the old data through, and `ReadRename1/2` FAIL on that same fixture.
+
+**Measurements - every one a same-tree set-diff**:
+
+- io whole at the tip: **543 / 126 / 33 / 68 / 0 of 770** vs the base's own 541/126/35/68 - exactly the two read
+  rows (DIFF -> PASS), nothing else moved (R212's `io212` run agrees row for row).
+- tree whole at the tip: **139 / 102 / 29 / 25 / 1 of 296** vs the base's 137/103/30/25/1 (matching R211's union)
+  - exactly two rows forward (`tree/evolution/split/missingsplit` DIFF -> PASS, `tree/stl/simple` FAIL ->
+  PASS), none back. The write-path change (`_root_branch_name`) and the prefix-strip fix were worth a whole
+  kind of their own: no family run could have seen them.
+- `meta/evolution` measured both sides: **23/5/7/2 identical** - its gain over the ledger's 20/7/8/2 was already
+  in the trunk before this round.
+
+**The ratchet found what count-only comparisons cannot** - run for the first time here on whole-kind slices, it
+reported thirteen baseline PASSes in `roottest/root/io/tree/*` FAIL at the trunk: lost somewhere in rounds
+199-205 (round 198's io run has `copy` PASS, round 206's has it FAIL) and invisible since, because every
+whole-kind io run after carried them alike - a both-sides failure is invisible to a count diff. Deterministic
+at `--jobs 1` (5/13/2 of 20 alone), reproduced minimally, and opened as **`W0-323`**: the *write* of the split
+branches is fine; the *clone* is not - `CloneTree` over a read tree whose classes are declared re-branches the
+emulated split, and the re-branch of the `TNonEmcl` branch (whose intermediate base `TNonPhysObj` is ClassDef
+version 0, unstreamable) descends through it to `TObject` and passes the branch key `nonemcl.TObject` where a
+*column* name belongs - `wtree._require_name` refuses the dot, and `run.C`'s driver rows die the same death one
+shape over (`zip() argument 2 is shorter than argument 1`: `column_keys` walks a key the emulated split's
+`columns()` does not build). The write-side twin of round 212's law (b).
+
+**The hist isolation floor - the standing ask re-priced**: measured fresh at 629 unexercised statements over
+the component's owned modules, and **529 of it was the scope list missing two engine-test files written after
+it** - `test_ndhist_engine.py` and `test_fit_pureminuit.py`, both in-discipline (no fixture reads, imports only
+from core and hist). Two pyproject lines took the floor to **100**: the documented structural 50
+(`formula/select.py` 20, `formula/parser.py` 15, `formula/loops.py` 15) is the true floor, and 50 are
+fit/function tails - `fit/guesses.py` 26 (behind the fixture-reading `test_fit_two_variables.py`; whether a
+committed reference table counts as a fixture read needs its own decision), `fit/backends.py` 8,
+`function/numeric.py` 7, `function/mathformula.py` 4, `fit/fraction.py` 4, `ndhist.py` 1. `isolate hist
+--tests hist` passes **1041** over the 57-file scope.
+
+**The isolation tool unblocked on this machine**: `components.py isolate`'s `python -I` child scrubbed
+`PYTHONPATH` and resolved the engines through the venv's editable install - the other session's stale checkout,
+missing `element_spelling` - dying in the cppstd shim before any test ran (while `check` kept passing, because
+`check` already prefers this tree's engines). `child_main` now calls `prefer_tree_engines` as `check` does, and
+`test_statistical_engine_isolation.py` hands its own `sys.path` to its subprocess (it had rebuilt `PYTHONPATH`
+from `xrdroot.__file__` alone - the same trap one level down). `isolate cppstd core pycxx pycint` all green.
+
+**Gates at `28ad076e`** (the final content of all four commits): ruff; mypy 1241 files; maintainability
+**42873 functions in 2260 files**; components 1241 modules / 17703 imports / 0 undeclared; `mkdocs --strict`;
+the two-command coverage gate - part 1 **19156 passed, 0 failed** (5 skipped, 42 xfailed), part 2 44 passed,
+the report reading **`TOTAL 146749 0 34308 0 100%`** - no first-run gaps. **+3 tests** (the container-branch
+dot law over both spellings, the object branch keeping its dot, the quiet read) and one kit test corrected to
+the oracle's exact branch-naming behaviour. Three docs pages: the container-branch naming law, the isolate
+child's engine path, and the scope-list floor.
+
+**Round 213's commits**: `87f00a6d` (the read laws), `cb3accd8` (the isolate child + the test's subprocess),
+`7ce07a53` (the hist scope list), `28ad076e` (the docs), plus the ledger row and this close.
