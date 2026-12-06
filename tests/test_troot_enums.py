@@ -167,21 +167,22 @@ def test_a_lookup_finds_the_enumeration_a_library_for_its_scope_declares(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """ROOT asks for a library declaring the scope first, which is how a class's
-    ``Holder::Mode`` is found before ``Holder`` itself: the library's own load notes the
-    enumeration, and the lookup takes it without asking for the enumeration's name too."""
+    ``Autoloaded::Mode`` is found before ``Autoloaded`` itself: the library's own load notes
+    the enumeration, and the lookup takes it without asking for the enumeration's name too.
+    The scope's name is this test's own: a library another test in the same process loaded
+    may declare a class or note an enumeration, and the lookup's question is a scope nothing
+    else has made known - the `-n 4` split decides which tests share a worker.
+    """
     asked: list[str] = []
 
     def loader(name: str) -> bool:
         asked.append(name)
-        troot.note_enum("Holder::Mode", [("kOff", 0)])
+        troot.note_enum("Autoloaded::Mode", [("kOff", 0)])
         return True
 
     monkeypatch.setitem(troot._PROVIDED, "autoload_enum", lambda: loader)
-    # a library an earlier test in this process loaded may have noted the enumeration; the
-    # lookup's question is this one's own, so the note is out of the table for the while
-    monkeypatch.delitem(troot._ENUMS, "Holder::Mode", raising=False)
-    found = troot.TEnum.GetEnum("Holder::Mode")
-    assert (asked, found) == (["Holder"], troot.find_enum("Holder::Mode"))
+    found = troot.TEnum.GetEnum("Autoloaded::Mode")
+    assert (asked, found) == (["Autoloaded"], troot.find_enum("Autoloaded::Mode"))
 
 
 def test_the_scope_a_name_is_qualified_with_is_every_part_of_it() -> None:
