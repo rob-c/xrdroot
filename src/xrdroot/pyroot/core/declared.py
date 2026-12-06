@@ -1027,14 +1027,8 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
     member as the constructor left it, where that is a container or an object."""
     if value is None:
         return None
-    if found.stars and (found.name in TYPES or found.name in WIDTHS):
-        # A pointer to numbers is an array whose length the stream gives, not the shape the
-        # class's constructor happened to leave there: ROOT hands the member a new array of
-        # the count the file writes, so reading an entry with more or fewer than the one
-        # before it does not keep the first one's length.
-        return _array_of(value, found.name)
-    if found.stars and found.name not in TYPES:
-        return _pointed(value, found, current)
+    if found.stars:
+        return _pointed_at(value, found, current)
     if found.name in STL_KINDS:
         return _refilled(value, found, current)
     if found.name in ARRAY_TEMPLATES and found.args:
@@ -1043,6 +1037,20 @@ def converted(value: Any, found: Spelled, current: Any) -> Any:
     if width is not None:
         return _bitset_of(width, value)
     return _held(value, found, current)
+
+
+def _pointed_at(value: Any, found: Spelled, current: Any) -> Any:
+    """A member a pointer is, as the type it points at holds it.
+
+    A pointer to numbers is an array whose length the stream gives, not the shape the
+    class's constructor happened to leave there: ROOT hands the member a new array of
+    the count the file writes, so reading an entry with more or fewer than the one
+    before it does not keep the first one's length. Anything else is read as the
+    object it points at, into the member the constructor left.
+    """
+    if found.name in TYPES or found.name in WIDTHS:
+        return _array_of(value, found.name)
+    return _pointed(value, found, current)
 
 
 def _bitset_of(width: int, value: Any) -> Any:
@@ -1301,14 +1309,7 @@ def _object(value: Any, found: Spelled, current: Any) -> Any:
         return held
     cls = find_class(class_name(found))
     if isinstance(value, list) and hasattr(current, "clear"):
-        # A fixed array of the class - ``T m[N]`` - read as the list of its elements'
-        # records: each becomes an object of the class, into the array the constructor
-        # made, as ROOT reads the members a split branch holds into the object.
-        current.clear()
-        add = getattr(current, "push_back", None) or _appender(current)
-        for item in value:
-            add(converted(item, found, None))
-        return current
+        return _refilled_objects(value, found, current)
     if not isinstance(value, Mapping):
         return value
     if cls is None:  # one of ROOT's classes, held by value
@@ -1316,6 +1317,17 @@ def _object(value: Any, found: Spelled, current: Any) -> Any:
     target = current if isinstance(current, cls) else _new(cls)
     _fill(target, cls, value)
     return target
+
+
+def _refilled_objects(value: list[Any], found: Spelled, current: Any) -> Any:
+    """A fixed array of the class - ``T m[N]`` - read as the list of its elements' records:
+    each becomes an object of the class, into the array the constructor made, as ROOT
+    reads the members a split branch holds into the object."""
+    current.clear()
+    add = getattr(current, "push_back", None) or _appender(current)
+    for item in value:
+        add(converted(item, found, None))
+    return current
 
 
 def _text(value: Any, found: Spelled, current: Any) -> Any:
@@ -1417,15 +1429,24 @@ def _array_refilled(value: Any, found: Spelled, current: Any) -> Any:
         return value
     width = _flat_width(found.args[0])
     items = list(value.items()) if isinstance(value, Mapping) else list(value)
-    if width > 1 and len(items) % width == 0 and all(
-        not isinstance(item, (list, tuple, np.ndarray, Mapping)) for item in items
-    ):
-        items = [items[at : at + width] for at in range(0, len(items), width)]
+    items = _chunked_run(items, width)
     current.clear()
     add = getattr(current, "push_back", None) or _appender(current)
     for item in items:
         add(converted(item, found.args[0], None))
     return current
+
+
+def _chunked_run(items: list[Any], width: int) -> list[Any]:
+    """The flat run cut into the chunks one element takes - or the items themselves, when the
+    width is one or what came in is not a flat run: a record read hands a shaped array, whose
+    items are the elements already, and chunking it again would nest what is not nested.
+    """
+    if width > 1 and len(items) % width == 0 and all(
+        not isinstance(item, (list, tuple, np.ndarray, Mapping)) for item in items
+    ):
+        return [items[at : at + width] for at in range(0, len(items), width)]
+    return items
 
 
 def _flat_width(found: Spelled) -> int:

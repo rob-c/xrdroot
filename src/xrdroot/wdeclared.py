@@ -318,9 +318,7 @@ class Catalogue:
         if found is not None:
             return found
         if "::" not in unqualified:
-            found = next(
-                (one for key, one in self.declarations.items()
-                 if key.rsplit("::", 1)[-1] == unqualified), None)  # fmt: skip
+            found = self._by_suffix(unqualified)
             if found is not None:
                 return found
         absent = self._absent.get(unqualified)
@@ -333,6 +331,17 @@ class Catalogue:
         if found is None:
             self._absent[unqualified] = len(self.declarations)
         return found
+
+    def _by_suffix(self, unqualified: str) -> Declaration | None:
+        """The declaration a bare ask matches by the last part of its qualified name.
+
+        A bare ask cannot be answered by the declarations map, which keys by the
+        qualified name; every key whose own last part is the ask is a candidate, and
+        the first one declared is what C++'s name resolution would find.
+        """
+        return next(
+            (one for key, one in self.declarations.items()
+             if key.rsplit("::", 1)[-1] == unqualified), None)  # fmt: skip
 
     def known(self, name: str) -> bool:
         """Is ``name`` a class this write can describe - or one of ROOT's that streams itself

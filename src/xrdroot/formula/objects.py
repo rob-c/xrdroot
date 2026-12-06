@@ -213,14 +213,13 @@ def _learn(
     a collection of a few hundred objects costs a walk of their member names once a
     tree, which the reading of their values then dwarfs.
     """
-    if objects and all(isinstance(obj, (list, tuple)) for obj in objects):
+    rows = _collection_of(objects)
+    if rows is not None:
         # A branch a collection of records is - a fixed array of classes, one under every
         # object of a split collection - each entry holding a row of them: descend a
         # collection at a time, however many were crossed to reach the records.
-        rows = [item for value in objects for item in value]
-        if rows:
-            _learn(branch, rows, path, learned, dims + 1, True)
-            return
+        _learn(branch, rows, path, learned, dims + 1, True)
+        return
     found: dict[str, list[Any]] = {}
     for obj in objects:
         if not isinstance(obj, dict):
@@ -230,6 +229,16 @@ def _learn(
     for name, values in found.items():
         _offer(branch, (*path, name), values, learned, dims, crossed)
     _derive(branch, path, found, learned, crossed)
+
+
+def _collection_of(objects: Sequence[Any]) -> list[Any] | None:
+    """The records the objects of a level hold one row each of - or ``None`` if they are not
+    collections: an empty collection is nothing to descend into, and neither is an object
+    the level holds whole, a record whose members the level itself names.
+    """
+    if not objects or not all(isinstance(obj, (list, tuple)) for obj in objects):
+        return None
+    return [item for value in objects for item in value] or None
 
 
 def _derive(
