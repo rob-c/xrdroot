@@ -70,6 +70,7 @@ def _erf(x, step):
     return x * _horner(z, analytic.ERF_T, step) / denominator
 
 
+@FUSES
 def test_an_even_axis_gives_each_edge_as_the_sum_a_compiler_fuses():
     """``fXmin + (bin-1)*width`` with one rounding: the edge ROOT takes its integral over."""
     axis = Histogram.book("h", (1000, -3.0, 3.0)).axes[0]
@@ -79,6 +80,17 @@ def test_an_even_axis_gives_each_edge_as_the_sum_a_compiler_fuses():
     assert up.tolist() == contraction.fma(bins, width, axis.low).tolist()
     # Fused or not, the two roundings part company: the edge of bin 443 is one such place.
     assert low[2] != axis.low + (int(bins[2]) - 1) * float(width[0])
+
+
+def test_a_machine_that_does_not_fuse_rounds_each_edge_s_product_and_sum_apart(monkeypatch):
+    """Nothing fuses: each edge is the product rounded, then the sum rounded, as on x86_64."""
+    monkeypatch.setattr("xrdroot.fillrandom.fmuladd", _plain)
+    axis = Histogram.book("h", (1000, -3.0, 3.0)).axes[0]
+    bins = np.array([1, 2, 443, 445, 999])
+    low, up, width = bin_edges(axis, bins)
+    assert low.tolist() == _plain(bins - 1, width, axis.low).tolist()
+    assert up.tolist() == _plain(bins, width, axis.low).tolist()
+    assert low.tolist() != contraction.fma(bins - 1, width, axis.low).tolist()
 
 
 @FUSES
