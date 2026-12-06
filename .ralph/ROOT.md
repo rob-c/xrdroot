@@ -9786,3 +9786,11 @@ A lesson paid for twice this round: a whole-kind run imports the source tree liv
 mid-run leaves the run speaking two versions — the first io run straddled the
 `_slots`→`_one_slot` refactor and both runs had to be re-done at the final tip (now
 `docs/instructions/a-whole-kind-harness-run-speaks-whatever-the-source-tree.md`).
+
+**Round 215's CI** (run `47638786584`, the pushed tip `21496be5`): lint, docs and
+distribution green; **macOS 3.12 success — 19202 passed, 0 failed** (the round's nine new
+tests pass there); the four ubuntu jobs (3.10/3.11/3.12/3.13) red with only the other
+session's two `test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_
+unchanged_travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_
+is_simply_there`) — 0 non-qtbench failures on any of them, the same pair as rounds 211-214,
+red identically at the trunk's own runs. Their session owns the fix.
