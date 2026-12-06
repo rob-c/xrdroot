@@ -676,6 +676,8 @@ paths = [
     "tests/test_hist_reshape.py",
     "tests/test_roofit_branch_defaults.py",
     "tests/test_sparse_engine.py",
+    "tests/test_ndhist_engine.py",
+    "tests/test_fit_pureminuit.py",
     "tests/test_scatterplot_engine.py",
     "tests/test_ndtri_engine.py",
     "tests/test_formula_together_engine.py",
