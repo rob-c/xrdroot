@@ -1493,13 +1493,19 @@ class TClass(TNamed):
     # -- layout -----------------------------------------------------------------------------
 
     def _layout(self) -> tuple[int, int, tuple[Element, ...]] | None:
-        """The class's checksum, version and streamer elements, as it is in memory now."""
+        """The class's checksum, version and streamer elements, as it is in memory now.
+
+        Asked quietly: this is ``TClass``'s own introspection, and a read of a file that carries
+        its schema answers from the file's records without building anything - the 6.40 oracle's
+        ``cms-00/read_test1`` prints no ``TStreamerInfo::Build`` warning where the write that
+        made its file printed both.
+        """
         cls = self._declared()
         if cls is not None:
             from .declared import catalogue_of, declaration_of
 
             name = declaration_of(cls).name
-            return catalogue_of(cls).info(name)
+            return catalogue_of(cls, warn=False).info(name)
         return INFOS.get(self._name)
 
     def _file_layout(self) -> tuple[int, int, tuple[Element, ...]] | None:

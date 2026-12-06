@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
-from .addresses import address_of, members_of
+from .addresses import Collection, Map, Vector, address_of, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
 from .copying import clone
@@ -123,6 +123,38 @@ def _slot(branch: str, leaf: Leaf, address: Any, title: str | None) -> Slot:
         title=leaf.title if title is None else title,
         own=(leaf.name, leaf.title) if title is not None else None,
     )
+
+
+def _classified(given: Any) -> Any | None:
+    """The address a branch's argument makes, or ``None`` where it makes none - an object
+    the tree branches whole, which keeps the name it was given."""
+    try:
+        return address_of(given)
+    except TypeError:
+        return None
+
+
+def _root_branch_name(name: str, given: Any, splitlevel: int) -> str:
+    """The name ROOT gives a branch of a standard container: without its trailing dot.
+
+    ``TBranchElement::Init``'s collection arm removes it - the 6.40 oracle's own
+    ``cms-00/test1.cxx`` names ``Branch("TestVectorDbl.", &vd)`` as ``TestVectorDbl``, and
+    ``GetBranch("TestVectorDbl.")`` answers nothing on either side of such a file - and
+    only ``TBranchSTL`` keeps it: a collection *of pointers* at a split level above
+    ``kSplitCollectionOfPointers``, which is how ``Branch("TestVectorASS.", &vAS, 32000,
+    200)`` is named. A collection of values strips the dot at any split level, and an
+    object's, a pair's, a ``TClonesArray``'s, a string's or a leaf list's branch keeps the
+    name the macro gave it.
+    """
+    one = _classified(given)
+    if not name.endswith(".") or not isinstance(one, (Vector, Map, Collection)):
+        return name
+    from ...cppstd.containers import element_spelling
+
+    element = element_spelling(one.type_name) or ""
+    if splitlevel > TTree.kSplitCollectionOfPointers and element.endswith("*"):
+        return name  # a TBranchSTL, named as it was asked for
+    return name[:-1]
 
 
 def _arranged(address: Any, leaflist: Any, bufsize: int, splitlevel: int) -> tuple[Any, ...]:
@@ -255,6 +287,10 @@ class TTree(_Player):
         store = self._writable("Branch")
         before = set(store.slots)
         try:
+            if leaflist is None:
+                # The branch a container makes is named as ROOT names it - its dot gone -
+                # while an object's keeps the name the macro gave it.
+                name = _root_branch_name(name, address, splitlevel)
             made = object_slot(name, address, splitlevel, bufsize) if leaflist is None else None
             if made is not None:
                 store.add(made)

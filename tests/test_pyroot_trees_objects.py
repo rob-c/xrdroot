@@ -318,8 +318,10 @@ def test_a_split_branch_of_a_class_a_namespace_declares_binds_to_that_class(monk
     read of the whole branch finds the class under the name the session declared it by - the
     cms-00 read, whose ``ltrack.`` branch holds an ``LHCb::Track``, refused before the
     qualified name was resolved to the bare one.  The object the address is made to point at
-    is of the declared class; whether the entry's members reach it is the split-99 read's
-    own question, which cms-00's ``read_test1`` measures."""
+    is of the declared class, and the entry's members land in it: the split branch prefixes its
+    columns with its own name *without* the trailing dot an object branch keeps, which is what
+    round 213 measured on the cms-00 read - before the prefix was stripped, every column fell
+    to the member's own walk and the object came back with its constructor's defaults."""
     held = Cell(Namespaced())
     out, _tree = _filled(
         "nsq",
@@ -334,3 +336,4 @@ def test_a_split_branch_of_a_class_a_namespace_declares_binds_to_that_class(monk
     back.SetBranchAddress("nsq.", read)
     back.GetEntry(0)
     assert isinstance(read.value, Namespaced), "the qualified name found the declared class"
+    assert read.value.m_x == 5, "the split branch's column reached the member it names"

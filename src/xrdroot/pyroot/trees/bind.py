@@ -220,8 +220,11 @@ def _member(
     bases: tuple[str, ...] = (),
 ) -> Address:
     parts = column.split(".")
-    if parts[0] == branch and len(parts) > 1:
-        parts = parts[1:]  # a split branch prefixes its members' columns with its own name
+    if parts[0] == branch.rstrip(".") and len(parts) > 1:
+        # A split branch prefixes its members' columns with its own name - and an object
+        # branch keeps the trailing dot ROOT's `TBranchElement` gives it, so `TestA.`'s
+        # columns are `TestA.m_c`: the prefix is the branch's name without its dot.
+        parts = parts[1:]
     if getattr(obj, "SYSTEM", None) is not None and parts[-1] in COORDINATES:
         return _Coordinate(obj, COORDINATES[parts[-1]])  # an engine object: its last part names it
     return _class_member(obj, parts, members, bases)

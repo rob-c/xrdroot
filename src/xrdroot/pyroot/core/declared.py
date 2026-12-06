@@ -232,7 +232,7 @@ def _class_title(cls: type) -> str:
     return "" if "CLASS_TITLE" not in cls.__dict__ else str(title)
 
 
-def catalogue_of(cls: type) -> Catalogue:
+def catalogue_of(cls: type, warn: bool = True) -> Catalogue:
     """Every declared class an object of ``cls`` can reach, described as a write needs.
 
     Kept, because a description is a pure function of the class and the same one is asked for
@@ -240,35 +240,41 @@ def catalogue_of(cls: type) -> Catalogue:
     re-derived its class's elements - and their checksum - 10^7 times, which was most of the
     write. The class itself is the key, so a class declared again under the same name is
     described afresh.
+
+    ``warn`` says whether ``TStreamerInfo::Build``'s dropped-member warnings are printed:
+    they belong to a layout built for *writing*, and a read of a file that carries its own
+    schema prints none - the 6.40 oracle's ``cms-00/read_test1`` opens the file ``test1``
+    wrote without a word, where writing it printed both.
     """
-    return _described_by(cls)
+    return _described_by(cls, warn)
 
 
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)
-def _described_by(cls: type) -> Catalogue:
+def _described_by(cls: type, warn: bool = True) -> Catalogue:
     found: dict[str, Declaration] = {}
     _gather(declaration_of(cls).name, cls, found)
-    return _published(Catalogue(found), found)
+    return _published(Catalogue(found), found, warn)
 
 
-def catalogue_for(classname: str) -> Catalogue:
+def catalogue_for(classname: str, warn: bool = True) -> Catalogue:
     """Every declared class a value of the type ``classname`` can reach: a class's, or what a
     container holds.
 
     Kept for the reason :func:`catalogue_of` gives; the class the type names now is part of
-    the key, so a type whose class has been declared again is described again.
+    the key, so a type whose class has been declared again is described again. ``warn`` is
+    :func:`catalogue_of`'s: ``False`` for a layout asked at a read.
     """
-    return _described_for(classname, find_class(parse_type(classname).name))
+    return _described_for(classname, find_class(parse_type(classname).name), warn)
 
 
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)
-def _described_for(classname: str, cls: type | None) -> Catalogue:
+def _described_for(classname: str, cls: type | None, warn: bool = True) -> Catalogue:
     found: dict[str, Declaration] = {}
     _reach_type(parse_type(classname), found)
-    return _published(Catalogue(found), found)
+    return _published(Catalogue(found), found, warn)
 
 
-def _published(catalogue: Catalogue, found: dict[str, Declaration]) -> Catalogue:
+def _published(catalogue: Catalogue, found: dict[str, Declaration], warn: bool = True) -> Catalogue:
     """Say how each of these classes is laid out in memory, for a reader of another file.
 
     ROOT's ``TClass`` holds a class's description whether an object of it is being written or
@@ -278,13 +284,17 @@ def _published(catalogue: Catalogue, found: dict[str, Declaration]) -> Catalogue
 
     A member ROOT's ``TStreamerInfo::Build`` leaves out - a class it has a dictionary for and no
     streamer of what that class holds - is reported here in ROOT's own words: the catalogue records
-    it while the layout is worked out, and this is the layer that can print.
+    it while the layout is worked out, and this is the layer that can print. ``Build`` runs when a
+    layout is built for writing; a read that registers the file's own schema prints none, which is
+    what ``warn`` says - the layout is published either way, because the reader needs it.
     """
     from ...interp import declare
     from .messages import message
 
     for name in found:
         declare(name, catalogue.info(name))
+    if not warn:
+        return catalogue
     for owner, member, typename in catalogue.dropped:
         message(
             "Warning",

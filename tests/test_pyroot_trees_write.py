@@ -161,17 +161,93 @@ def test_what_cannot_be_read_in_place_is_refused_by_name():
 def test_a_collection_of_collections_is_written_whole_with_both_counts():
     """A leaf list counts one level, so a collection of collections cannot be laid out as
     rows: ROOT writes it whole, one entry the outer vector's record, and the branch says
-    the collection's class rather than an element's."""
+    the collection's class rather than an element's.
+
+    A container's branch is named without its trailing dot, as ``TBranchElement::Init``'s
+    collection arm has it: on the 6.40 oracle, ``Branch("myvec.", &vd)`` makes a branch
+    named ``myvec`` whose ``GetBranch("myvec.")`` answers nothing - the dotted ask finds
+    no branch on either side of such a file.
+    """
     t = TTree("t", "")
     inner = std.vector["double"]()
     inner.assign([3.0, 6.0])
     nested = std.vector["std::vector<double>"]()
     nested.push_back(inner)
     t.Branch("myvecvec.", nested)
-    assert t.GetBranch("myvecvec.").GetClassName() == "vector<vector<double> >"
+    assert t.GetBranch("myvecvec").GetClassName() == "vector<vector<double> >"
+    assert t.GetBranch("myvecvec.") is None
     t.Branch("myvec.", inner)  # one level of counting is what this writer lays out
-    assert t.GetBranch("myvec.").GetClassName() == "vector<double>"
+    assert t.GetBranch("myvec").GetClassName() == "vector<double>"
 
+
+def test_a_container_branch_loses_its_trailing_dot_except_a_pointer_collection_split(
+    tmp_path,
+):
+    """The name a container's branch carries follows ``TTree::Bronch``'s two classes.
+
+    ``TBranchElement`` strips the dot and ``TBranchSTL`` keeps it, and the two are decided
+    by one comparison - ``splitlevel > kSplitCollectionOfPointers`` *and* the collection
+    holds pointers - all measured on the 6.40 oracle: ``Branch("P99.", &vp, 32000, 99)``
+    writes a branch named ``P99``, ``P100`` likewise, and ``P101.`` and ``P200.`` keep their
+    dots as ``TBranchSTL`` - while a collection of *values* at 200 strips it too, because
+    only a collection of pointers is a ``TBranchSTL``. A map loses the dot at any level it
+    is branched at, and an object's, a pair's or a ``TClonesArray``'s branch keeps the name
+    it was given.
+    """
+    from xrdroot.pycint.runtime.root import DECLARED
+
+    class Item:
+        _cxx_layout_ = ("Item", (), (("m_x", "int", "", ()),))
+
+        def __init__(self):
+            self.m_x = 0
+
+    DECLARED["Item"] = Item
+    t = TTree("t", "")
+    pointers = std.vector["Item*"]()
+    values = std.vector["Item"]()
+    one = Item()
+    one.m_x = 3
+    pointers.push_back(one)
+    values.push_back(one)
+    mapping = std.map["int", "int"]()
+    t.Branch("P200.", pointers, 32000, 200)  # above the boundary, of pointers: a TBranchSTL
+    t.Branch("P99.", pointers, 32000, 99)  # a TBranchElement: stripped
+    t.Branch("V200.", values, 32000, 200)  # values, even at 200: a TBranchElement
+    t.Branch("M.", mapping)  # a map, like every container: a TBranchElement
+    mapping[2] = 4
+    t.Fill()
+    named = {branch.GetName() for branch in t.GetListOfBranches()}
+    assert named == {"P200.", "P99", "V200", "M"}, "the four names as the oracle writes them"
+    path = tmp_path / "out.root"
+    with xrdroot.create(str(path)) as handle:
+        t.SetDirectory(handle)
+        assert t.Write() > 0
+    with xrdroot.open_root(str(path)) as handle:
+        from xrdroot.pyroot.trees import wrap
+
+        back = wrap(handle["t"])
+        assert {branch.GetName() for branch in back.GetListOfBranches()} == named
+        read = Cell(None)
+        back.SetBranchAddress("P99", read)
+        back.GetEntry(0)
+        assert [item.m_x for item in read.value] == [3], "the stripped name is the one that binds"
+
+
+def test_an_object_branch_keeps_the_trailing_dot_the_macro_gave_it():
+    """An object is not a container: ``TBranchElement``'s object arm - the one a macro's
+    class, a ``TClonesArray`` or a ``std::pair`` takes - keeps the name as it was given, dot
+    and all, which is why ``cms-00``'s reads bind ``TestA.`` and ``ltrack.`` with their dots
+    while ``TestVectorP`` binds without one."""
+    from xrdroot.cppstd.cells import Cell as MacroCell
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pyroot.core.declared import find_class
+
+    run_source("class Dotted { public: int m_x; };\n", "dotted.C")
+    t = TTree("t", "")
+    t.Branch("obj.", MacroCell(find_class("Dotted")()), 32000, 99)
+    t.Branch("whole.", MacroCell(find_class("Dotted")()), 32000, 0)
+    assert [branch.GetName() for branch in t.GetListOfBranches()] == ["obj.", "whole."]
 
 def test_a_collection_of_collections_as_a_member_of_a_class_is_written_whole(
     tmp_path, monkeypatch
@@ -627,3 +703,45 @@ def test_a_declared_class_with_an_unstreamed_member_is_written_and_read_without_
         assert read.SetBranchAddress("h", back) == 0
         assert read.GetEntry(0) > 0
     assert (back.value.fBefore, back.value.fAfter) == (3, 4)
+
+
+def test_a_read_of_a_file_that_carries_its_own_schema_prints_no_build_warning(
+    tmp_path, capsys
+):
+    """`TStreamerInfo::Build`'s dropped-member warnings belong to a layout built for writing.
+
+    A read answers from the file's own schema and builds nothing, which is why the 6.40 oracle's
+    ``cms-00/read_test1`` opens the file ``test1`` wrote without a word - where writing it
+    printed both warnings, as that test's own reference shows. The class here stands in for
+    ``LHCb::Track``: the file is written with the warnings, and opening it again - with the
+    catalogue caches cleared, which is a read process's state, nothing published yet - prints
+    none, though the layout is published all the same because the reader needs it.
+    """
+    from xrdroot.cppstd.cells import Cell as MacroCell
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pyroot.core import declared
+    from xrdroot.pyroot.core.declared import find_class
+    from xrdroot.pyroot.trees import wrap
+
+    run_source(UNSTREAMED_SOURCE, "unstreamed.C")
+    made = find_class("Has")()
+    made.fBefore, made.fAfter = 3, 4
+    tree = TTree("t", "")
+    tree.Branch("h", MacroCell(made))
+    tree.Fill()
+    path = tmp_path / "out.root"
+    with xrdroot.create(str(path)) as handle:
+        tree.SetDirectory(handle)
+        assert tree.Write() > 0
+    warnings = capsys.readouterr().err
+    assert "will not be saved" in warnings, "the write published its layout with the warnings"
+
+    declared._described_by.cache_clear()
+    declared._described_for.cache_clear()
+    with xrdroot.open_root(str(path)) as handle:
+        read = wrap(handle["t"])
+        back = MacroCell(find_class("Has")())
+        assert read.SetBranchAddress("h", back) == 0
+        assert read.GetEntry(0) > 0
+    assert (back.value.fBefore, back.value.fAfter) == (3, 4)
+    assert "will not be saved" not in capsys.readouterr().err, "the read built nothing"

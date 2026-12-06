@@ -179,7 +179,7 @@ class TBuffer(TObject):
         """What was written as a ``written``, read into ``into`` - or a new ``wanted`` - as
         a member of that type is read, converted as schema evolution converts it."""
         buf = self._cursor()
-        catalogue: Catalogue = catalogue_for(written)
+        catalogue: Catalogue = catalogue_for(written, warn=False)  # a read: the file's schema says
         if into is not None and written == wanted:
             flat = _read_flat(buf, written, catalogue, into)
             if flat is not None:
