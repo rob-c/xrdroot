@@ -9667,3 +9667,52 @@ success; the four ubuntu jobs `2 failed, 19185 passed` - only the other session'
 recorded and red identically at the trunk's own runs before it - their session owns that fix; this round
 touches no qtbench or GUI file, and the +3 (19182 -> 19185 passed) are its own three tests, green on every
 platform.
+
+## Round 214 (worktree `~/.cache/xrdroot-runs/ralph-round-202612060632/main`, base `ec83bd38`)
+
+**Target: `W0-323` — the thirteen lost `roottest/root/io/tree/*` PASSes.** Closed at its
+measured cause for eleven of the thirteen (the whole `tref_test_pid` family); the `copy`/`read`
+pair is the priced remainder.
+
+The law, measured on the oracle's own `create-r` file and in ROOT's source
+(`TStreamerInfoActions.cxx`): `TObject::fBits` carries streamer type `kBits` (15), and a
+*referenced* object's split-branch word is **six bytes** — the masked word, then a `u16` naming
+the index of the file's `ProcessID` record that numbered it (`ConvertBasicType<BitsMarker>`'s
+write, `HandleReferencedTObject`'s read; the read folds the same index into the object's
+`fUniqueID` as the byte `index + PID_OFFSET`). The oracle's file holds 54-byte rows
+(`struct.pack(">IH", 0x18, 0)` per object); the kit had written 36-byte rows of bare words —
+so the kit's own reader, which already expected six, walked nine words as eight of garbage
+phase, and the clone over such a file died `zip() argument 2 is shorter than argument 1`
+(`create-rc`).
+
+Three seams: `wcolumns.py`'s new `BitsRows` (streaming the per-object bytes, as `StringRows`
+streams strings); `objects.py`'s `SplitArray._member_column`/`_bits_word` (building the bytes
+where the objects are: the word masked of the two memory bits, then the process's index taken
+from the identifier's own byte minus `PID_OFFSET` — which the clone's read folded there — or
+from the session for a live fill); and `ClonedSlot.columns` first carrying the source file's
+`ProcessID` records **at the source's own indices** (`copying.py`'s `_carried_records`), so the
+copied index still names the same process. Without that last one the session's own process
+took index 0 and every copied `TRef` answered `(!NULL!)` (`test-rc`, measured: two records
+where the oracle writes one).
+
+**Measurements** (same-tree set-diffs against round 213's `io-tip` at `543/126/33/68`):
+the family `roottest/root/io/tree/*` whole **16 PASS / 2 FAIL / 0 DIFF / 2 UNSUPPORTED of 20**
+(base: 5/13/0/2); the io kind whole **554/115/33/68 of 770** — exactly the eleven tref rows
+FAIL→PASS, nothing else moved (0 worse, 0 missing); `meta/evolution` 23/5/7/2 identical. The
+ratchet on the io slice: only `copy`/`read` remain (the standing remainder, FAIL at the base
+too). The written basket is byte-identical to the oracle's (588 bytes, offsets 71/125/179,
+`00000018 0000 0000 1800...`).
+
+The `copy`/`read` remainder, re-measured: the oracle's `write.C` writes `emcl`/`nonemcl` as a
+*deep* branch tree (`emcl.TPhysObj.TObject.fUniqueID`, `...fBits`, `emcl.e`, and the twin
+through the version-0 `TNonPhysObj`), and its clone reproduces the deep tree; the kit's clone
+flattens the leaves into columns whose low-level spellings collide (bare `fUniqueID` twice,
+one prefixed `nonemcl.TObject` — the spelling `_require_name` refuses). Two laws for a
+follow-up: the nested base-class sub-branch's column spelling, and a clone slot that
+re-branches a declared class's split object through its `SplitDeclared` spec.
+
+**Gates**: ruff; mypy 1241 files; maintainability 42887 functions (one npath split at the
+natural seam); components 1241 modules / 17708 imports / 0 undeclared; `mkdocs --strict`; the
+two-command coverage gate (see `gate214.sh`). **+4 tests**
+(`test_pyroot_trees_referenced_bits.py`) and one docs page (`docs/discoveries/a-referenced-
+objects-split-fbits-word-is-followed-by-its.md`).
