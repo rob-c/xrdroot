@@ -9794,3 +9794,86 @@ session's two `test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose
 unchanged_travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_
 is_simply_there`) — 0 non-qtbench failures on any of them, the same pair as rounds 211-214,
 red identically at the trunk's own runs. Their session owns the fix.
+## Round 216 (worktree `~/.cache/xrdroot-runs/ralph-round-202612061500/main`, base `fa49b90b`)
+
+**Target: `W0-322` — the cms-00 rename trio (`WriteRename`, `ReadRename1`, `ReadRename2`).
+Closed at two measured causes, one of them nothing to do with renaming.**
+
+**(a) The trio's fixture DIFF was an in-memory copy bug.** `execWriteRename.cxx`'s
+`Holder::Fill` pushes one `Electron e` by value into a `std::vector<Electron>` and refills
+`e` between pushes; the kit's `_ObjectVector.push_back` kept *the same Python object*
+(its `_converted` returns an instance as-is), so both items printed the last fill
+(10/101/102) where ROOT prints each turn's own (0/1/2 then 10/101/102) — and the two
+readers failed as the fixture's setup failures. `_ObjectVector._stored` now holds every
+caller's value through `_held` — the law a set and a map already held since round 203 —
+at each of the five storage points (`push_back`, `insert` through `assign`, `assign`,
+`resize`, `v[i] = value`). A string and a class a translation declares copy; a native
+element is already copied by its conversion; a pointer keeps naming its object.
+
+**(b) `ReadRename1` then needed the rename rule itself.** The file's `Flow` was written
+with `charged`/`neutral` and the session declares `sumCharged`/`sumNeutral`, and the
+by-name fill left the renamed members at their defaults. `#pragma read` is now parsed off
+the build's text (`translate.rename_rules`, the same pass `#pragma extra_include` reads, so
+`#ifdef __ROOTCLING__` is no bar), travels in the library's manifest (`Library.rules`, the
+manifest version bumped to 3 so a library written before the field rebuilds), registers at
+load (`loading._ruled` → `declared.note_renames`, keyed by the class's bare name), and is
+consulted by the by-name fill (`declared._moved_from`) when the row holds a member the
+class no longer names — the members themselves the guard, the same test ROOT makes of a
+rule; the `version=` range is not consulted, a row carrying no on-file version. **Only a
+rule that moves one member of one class and no more registers** (both classes the same,
+one `source` member, a `target` of its own, the `code` the move or empty); a rule that
+computes (`10*onfile.m_unit`), calls, moves several members, or reaches into a member of
+a member registers nothing and changes nothing, exactly as before — no PASS can rest on a
+rule that did not fire.
+
+**(c) The copy law's blast radius named a second law and its boundary.** The first form
+deep-copied a *pair* element and followed its members into fresh objects, and
+`io/tree/test-rcrr123` lost its PASS: `readauto` pushes `pair<TBranch*, TClonesArray*>`
+into a `std::list` (an `_ObjectVector` here), the read filled the `TClonesArray` the
+address was set to while the loop iterated the copy, and the `r3` references resolved to
+objects the `r1` pass had not renamed. A pair now copies member by member (`_held` per
+member kind), so a pointer it holds keeps naming its original object. And
+`test_vector_element_value` pins the boundary: a subclass of one of the kit's own
+containers — a user's vector subclass, an object-storage vector, an adapter like `RVec` —
+keeps the reference it is given (`vectorvalue`'s own words: pointer, user-class,
+subclass and object-dtype elements keep ordinary conversion), and a nested container a
+factory of this kit made keeps the reference it always kept. The bisect ran on a detached
+triage worktree: the base's `containers.py` over the tip's tree restored the PASS, and the
+pair arm did the same over the whole law.
+
+The `-n 4` split the round's nine new tests shifted put `test_pycint_library`'s
+`Holder::Mode`-noting load in one worker with the troot enum-lookup test that asks for
+that very name; the lookup now clears the one enumeration it exercises
+(`monkeypatch.delitem`) — a precondition made explicit, not an assertion loosened.
+
+**Measured, whole, at the frozen tip**: the family
+`roottest/root/io/datamodelevolution/cms-00` is **13 PASS of 13**; the datamodelevolution
+family is **35 / 3 / 4 / 2 of 44** (base `fa49b90b`: 32/5/5/2), the set-diff exactly the
+trio, 0 lost; the io kind whole is **559 PASS / 111 FAIL / 32 DIFF / 68 UNSUPPORTED of
+770** vs the base's 556/113/33/68 (R215's own run at the same commit), the set-diff moving
+**exactly the three rows, 0 lost**, 559 io-slice baseline PASSes, lost []; the tree kind
+whole is **140 / 102 / 29 / 24 / 1 of 296** — R215's own figures, 0 rows moved, 140
+tree-slice baseline PASSes, lost []. One fidelity gap measured and priced open: the
+oracle's own `electron.root` *splits* the vector member (`holder.obj` and a member-wise
+column per member of `Electron`) where the kit writes one whole record (`W0-324`); the
+rule engine's remainder is `W0-325`. The baseline merged from the runs' 17 PASSes — the
+trio and fourteen io rows rounds 208-213 had already won but no run had recorded.
+
+**Gates**: ruff; mypy 1241 files, 0 issues; maintainability 42944 functions in 2263
+files; components 1241 modules / 17725 imports / 0 undeclared; `mkdocs --strict`; the
+two-command coverage gate at the final tip: part 1 **19178 passed, 0 failed** (5 skipped,
+42 xfailed, 120 subtests), part 2 **44 passed**, and the report reads **`TOTAL 146974 0
+34380 0 100%`** — every statement and every branch covered (the gate's third run: the
+first two named the two boundary fixes above, each of which re-started it).
+
+**+9 tests** (`test_pyroot_rename_rules.py`: the read through a renamed schema moving the
+members the rules name with the library's manifest carrying both rules, the rule whose
+source the file does not hold leaving the member alone, the pragma guarded by the
+dictionary pass read off the text all the same, the rules a text declares being the moves
+its pragmas name, a rule that does more than move one member registering nothing — seven
+shapes; `test_cppstd_containers.py`: push_back stores a copy of a class value, of a
+string, a pair of pointers kept, one of the kit's own containers keeping its reference;
+`test_troot_enums.py`: the autoload lookup's precondition made explicit). Two docs pages
+(`docs/gotchas/a-vector-stores-a-copy-of-what-push-back-is-given.md`,
+`docs/instructions/a-renamed-member-is-read-through-the-rule-the-session-s-library-carries.md`),
+both nav-wired.
