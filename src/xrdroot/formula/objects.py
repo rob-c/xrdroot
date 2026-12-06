@@ -96,8 +96,16 @@ MISSING = _Absent()
 
 
 def _whole(branch: Any) -> bool:
-    """Does this branch hold an object whole - as its members, rather than one branch each?"""
-    return bool(branch.typename == "dict") and not branch.record.branches
+    """Does this branch hold objects - their members, rather than one number a branch each?
+
+    A branch a split object's class member is - one record a member by value, or the row
+    of them a fixed array of classes holds - offers what its records hold, as a whole
+    branch does: the members an expression may name are inside the records either way,
+    and the parser resolves the branch the same. Its own name carries a fixed array's
+    dimensions, ``r.p[2]``, which the names offered from it leave off, as the tree's own
+    resolution of ``r.p`` to the branch does.
+    """
+    return bool(branch.typename in ("dict", "list")) and not branch.record.branches
 
 
 def _is_base(name: str) -> bool:
@@ -205,6 +213,14 @@ def _learn(
     a collection of a few hundred objects costs a walk of their member names once a
     tree, which the reading of their values then dwarfs.
     """
+    if objects and all(isinstance(obj, (list, tuple)) for obj in objects):
+        # A branch a collection of records is - a fixed array of classes, one under every
+        # object of a split collection - each entry holding a row of them: descend a
+        # collection at a time, however many were crossed to reach the records.
+        rows = [item for value in objects for item in value]
+        if rows:
+            _learn(branch, rows, path, learned, dims + 1, True)
+            return
     found: dict[str, list[Any]] = {}
     for obj in objects:
         if not isinstance(obj, dict):
@@ -288,6 +304,9 @@ def _offer(
         return
     written = ".".join(path)
     names = [written, f"{branch}.{written}"]
+    bare = branch.partition("[")[0]
+    if bare != branch:
+        names.append(f"{bare}.{written}")  # the branch a fixed array is, its dimensions left off
     if crossed:
         names.append(path[-1])
     for name in names:
