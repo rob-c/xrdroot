@@ -9716,3 +9716,9 @@ natural seam); components 1241 modules / 17708 imports / 0 undeclared; `mkdocs -
 two-command coverage gate (see `gate214.sh`). **+4 tests**
 (`test_pyroot_trees_referenced_bits.py`) and one docs page (`docs/discoveries/a-referenced-
 objects-split-fbits-word-is-followed-by-its.md`).
+
+**Round 214's CI** (run `47626019953`, the pushed tip `dc55e18c`): lint, docs and
+distribution green; **macOS 3.12 success - 19193 passed, 0 failed** (the round's four new
+tests pass there); the four ubuntu jobs red with only the other session's two
+`test_gui_qtbench_plot.py` QImage tests (0 non-qtbench failures on any of them), the same
+pair as rounds 211-213, red identically at the trunk - their session owns the fix.
