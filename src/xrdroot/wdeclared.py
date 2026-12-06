@@ -308,12 +308,21 @@ class Catalogue:
 
         A name that is not the program's - every one of ROOT's own, asked once per object
         written - is remembered as absent, with how many classes the catalogue described
-        when it was asked: a class described later is looked for again.
+        when it was asked: a class described later is looked for again. A class declared
+        inside a namespace is keyed by its qualified name, and a bare ask for it is the
+        scope rule's other side: ``Trajectory`` is ``mytypes::Trajectory``, as a member
+        written with the bare name inside the namespace resolves to it.
         """
         unqualified = _unqualified(name)
         found = self.declarations.get(unqualified)
         if found is not None:
             return found
+        if "::" not in unqualified:
+            found = next(
+                (one for key, one in self.declarations.items()
+                 if key.rsplit("::", 1)[-1] == unqualified), None)  # fmt: skip
+            if found is not None:
+                return found
         absent = self._absent.get(unqualified)
         if absent is not None and absent == len(self.declarations):
             return None
