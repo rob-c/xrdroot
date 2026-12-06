@@ -351,11 +351,11 @@ class UpdatedFile(WritableFile):
         self.name = name
         self._version = header.version % WIDE_FILE
         self._file_uuid = header.uuid
+        self._out = _Output.resume(handle, source.read(0, at + DIRECTORY_BYTES), header.end)
         self._gaps, free = _read_free(source, header)
-        self._release(free)
+        self._release(free)  # whose length goes over its first four bytes as the new list goes
         self._sizes = (0.0, 0.0)  # ROOT lets the old free list go only as it writes a new one
         self._infos, self._info_at = _read_infos(source, header)
-        self._out = _Output.resume(handle, source.read(0, at + DIRECTORY_BYTES), header.end)
         self._walk_from = (source, header.begin, header.end)
         self._found_sizes: tuple[float, float] | None = None
 

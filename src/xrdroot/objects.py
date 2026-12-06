@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 
-from .buffer import Buffer
+from .buffer import BYTE_COUNT_MASK, Buffer
 from .errors import FormatError, UnsupportedFeatureError
 
 if TYPE_CHECKING:
@@ -284,12 +284,32 @@ def _branch_header(
     buf.i64() if modern else buf.i32()
     if version >= 13:
         buf.skip_record()  # TIOFeatures
+    else:
+        _branch_features(buf)  # a TBranchElement says its base's version, not its own
     buf.i32()
     max_baskets = buf.i32()
     if version > 6:
         branch.split = buf.i32()
     _branch_counts(buf, branch, version, modern)
     return write_basket, max_baskets
+
+
+def _branch_features(buf: Buffer) -> None:
+    """Step over an ``fIOFeatures`` record if one is here, and over nothing if none is.
+
+    ``TBranch`` is version 13 from ROOT 6.40 on and 12 in the files before it, and a
+    ``TBranchElement`` of version 10 carries its base's version rather than its own - so a
+    record's own version does not say whether the member is there. What stands in front of
+    ``fOffset`` is either the member, a byte-counted record of seven bytes, or ``fOffset``
+    itself, a small integer; the count word tells the two apart.
+    """
+    start = buf.pos
+    word = buf.u32()
+    if (word >> 24) == BYTE_COUNT_MASK >> 24 and (word & ~BYTE_COUNT_MASK) < 64:
+        buf.pos = start
+        buf.skip_record()
+    else:
+        buf.pos = start
 
 
 def _branch_counts(buf: Buffer, branch: BranchRecord, version: int, modern: bool) -> None:
@@ -485,6 +505,9 @@ class Clustering(NamedTuple):
     auto_flush: int = 0
     range_ends: tuple[int, ...] = ()
     sizes: tuple[int, ...] = ()
+    #: ``fAutoSave``: the entries between the tree's own saves, when positive, else the
+    #: compressed bytes after which it saves itself - what ``TTree::GetAutoSave`` answers.
+    auto_save: int = 0
 
     def ranges(self) -> list[tuple[int, int]]:
         """Each cluster's first entry and the entry after its last, as
@@ -607,9 +630,9 @@ def _tree_fields(buf: Buffer, version: int, modern: bool) -> Clustering:
     entries = buf.i64() if modern else int(buf.f64())
     zipped = _tree_counters(buf, version, modern)
     clusters = buf.i32() if version >= 19 else 0
-    auto_flush = _tree_limits(buf, version, modern)
+    auto_save, auto_flush = _tree_limits(buf, version, modern)
     ends, sizes = _tree_clusters(buf, version, clusters)
-    return Clustering(entries, zipped, auto_flush, ends, sizes)
+    return Clustering(entries, zipped, auto_flush, ends, sizes, auto_save)
 
 
 def _tree_counters(buf: Buffer, version: int, modern: bool) -> int:
@@ -625,15 +648,14 @@ def _tree_counters(buf: Buffer, version: int, modern: bool) -> int:
     return counters[1]
 
 
-def _tree_limits(buf: Buffer, version: int, modern: bool) -> int:
-    """The limits after the counters; ``fAutoFlush``, which only version 18 on has."""
+def _tree_limits(buf: Buffer, version: int, modern: bool) -> tuple[int, int]:
+    """The limits after the counters: ``fAutoSave`` and ``fAutoFlush``, which 18 on has."""
     if modern:
         buf.i64()
-    for _ in range(3):
-        buf.i64() if modern else buf.i32()
+    held = [buf.i64() if modern else buf.i32() for _ in range(3)]
     auto_flush = buf.i64() if version >= 18 else 0
     buf.i64() if modern else buf.i32()
-    return auto_flush
+    return (int(held[-1]) if version >= 18 else 0), auto_flush
 
 
 def _tree_clusters(buf: Buffer, version: int, clusters: int) -> tuple[tuple[int, ...], ...]:

@@ -79,7 +79,7 @@ OBJECT_VERSION = 1
 LEAF_OBJECT_VERSION = 4
 #: The versions of the records a leaf and a branch are built on, as :mod:`.wtree` writes them.
 LEAF_VERSION = 2
-BRANCH_VERSION = 12
+BRANCH_VERSION = 13
 OBJARRAY_VERSION = 3
 ATTRIBUTE_VERSION = 2
 #: How many basket slots a branch declares room for, as ROOT's does.
@@ -305,8 +305,7 @@ def _counts(buf: WBuffer, branch: Branch, refs: LeafRefs) -> None:
     for value in (refs.compress, baskets.basket_size, baskets.entry_offset_len, written):
         buf.i32(value)
     buf.i64(0 if node else refs.entries)  # fEntryNumber: a node fills nothing of its own
-    if isinstance(buf, Measuring):
-        buf.features()
+    buf.features()
     buf.i32(0)  # fOffset
     buf.i32(max(MIN_BASKETS, written + 1))  # fMaxBaskets
     buf.i32(branch.split)

@@ -69,10 +69,15 @@ def write_workspace(directory: Any, name: str, value: Any) -> tuple[str, str] | 
 
 
 def written_key(directory: Any, name: str, classname: str) -> Key:
-    """The encoded header retains the actual compression, cycle and committed byte count."""
+    """The encoded header retains the actual compression, cycle and committed byte count.
+
+    The newest cycle, whatever order the list keeps it in: ``TDirectory::WriteTObject``'s
+    ``kOverwrite`` leaves a newer cycle in front of the one it replaces.
+    """
     here, leaf = directory._place(name)
-    keys = (Key(Buffer(raw)) for raw in reversed(here._keys))
-    return next(key for key in keys if key.name == leaf and key.classname == classname)
+    keys = [Key(Buffer(raw)) for raw in here._keys]
+    found = [key for key in keys if key.name == leaf and key.classname == classname]
+    return max(found, key=lambda key: key.cycle)
 
 
 def output(filename: str, recreate: bool) -> Any:

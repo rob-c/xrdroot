@@ -16,9 +16,26 @@ import pytest
 import xrdroot.pyroot as ROOT
 from refmachine import PROFILE_REL, roots
 from roostatsmodels import counting
+from xrdroot.cppstd import contraction
 from xrdroot.roofit.messages import service
 from xrdroot.roostats import asymptotic
 from xrdroot.roostats.asympformulae import expected_p_values, p_values
+
+#: The normal tails whose last bit is the machine's: ROOT's Cephes is fused where the compiler
+#: fuses, so an arm64 Mac answers three of the x86-64 numbers below one bit along. Measured on
+#: the 6.40.04 oracle here, which prints ``0.5*erfc(2/sqrt 2)`` as ``0.022750131948179219``.
+FUSED = {
+    0.022750131948179216: 0.022750131948179219,
+    0.04550026389635843: 0.04550026389635844,
+    0.028959797273955354: 0.028959797273955357,
+}
+
+
+def _pin(*values: float) -> tuple[Any, ...]:
+    """ROOT's numbers for this machine: the x86-64 pins, and a fusing machine's three."""
+    if not contraction.CONTRACTS:
+        return values
+    return tuple(FUSED.get(value, value) for value in values)
 
 
 @pytest.fixture(autouse=True)
@@ -178,14 +195,18 @@ def test_a_one_sided_discovery_zeroes_q_below_the_fit(monkeypatch: Any, capsys: 
 def test_the_formulae_give_roots_p_values_one_and_two_sided_with_and_without_tilde() -> None:
     """``qmu = 4``, ``qmu_A = 1``: the four forms, ROOT's numbers."""
     tol = 2e-3
-    assert p_values(4.0, 1.0, True, False, False, tol) == (0.022750131948179216,
-                                                           0.15865525393145707)  # fmt: skip
-    assert p_values(4.0, 1.0, False, False, False, tol) == (0.04550026389635843,
-                                                            0.16000515196308718)  # fmt: skip
-    assert p_values(4.0, 1.0, True, False, True, tol) == (0.006209665325776138,
-                                                          0.06680720126885809)  # fmt: skip
-    assert p_values(4.0, 1.0, False, False, True, tol) == (0.028959797273955354,
-                                                           0.06815709930048817)  # fmt: skip
+    assert p_values(4.0, 1.0, True, False, False, tol) == _pin(
+        0.022750131948179216, 0.15865525393145707
+    )
+    assert p_values(4.0, 1.0, False, False, False, tol) == _pin(
+        0.04550026389635843, 0.16000515196308718
+    )
+    assert p_values(4.0, 1.0, True, False, True, tol) == _pin(
+        0.006209665325776138, 0.06680720126885809
+    )
+    assert p_values(4.0, 1.0, False, False, True, tol) == _pin(
+        0.028959797273955354, 0.06815709930048817
+    )
 
 
 def test_expected_p_values_come_from_the_observed_pair() -> None:

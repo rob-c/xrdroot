@@ -614,7 +614,13 @@ statement for statement, and are held draw for draw to them written out one
 number at a time; `dirs-6.14.00.root` and `embedded-tbox.root` hold
 histograms ROOT filled with `h->FillRandom("gaus", 5)` straight after
 starting, which filled here from `TRandom3()` are the same doubles —
-contents, entries and running sums. The integrals are `TF1::Integral`'s: in
+contents, entries and running sums. The two sums ROOT's own compiler contracts
+are contracted here too, where this machine's clang contracts them
+(`xrdroot.cppstd.contraction`): the edge `fXmin + (bin-1)*width` an integral is
+taken over, and every Horner step of Cephes's error function, are one fused
+multiply-add each. That is what makes the running sums ROOT's to the last bit —
+where they are not, a written `TH1F` key's statistics doubles differ in their
+last bits and the record's compressed size with them. The integrals are `TF1::Integral`'s: in
 closed form for `gaus`, `gausn`, `expo`, `landau`, `landaun` and `polN`, as
 ROOT's `AnalyticalIntegral` has them — Cephes's error function and CERNLIB's
 `DISLAN`, operation for operation — and numerically otherwise, where ROOT's
@@ -3781,6 +3787,24 @@ list are each a branch of their own (`a`, `b` and `c` above), and a
 (`nhits`), which ROOT reads as `hits[nhits]/F`. While the tree is being
 filled, `Print`, `GetListOfBranches` and `GetBranch` show it as it was
 declared.
+
+A tree saves itself part way the way ROOT's does, and writes itself part way too. ROOT
+sends a basket as soon as it is full, so a fill that has come near the autoflush's threshold
+is laid out in the file as it is filled - the entries handed to a tree in the file one at a
+time until its baskets pass the thirty million compressed bytes, then a cluster at a time -
+and `GetBytesWritten` says so before any `Write`. That first flush is ROOT's own moment:
+`TTree::Fill` flushes the baskets, calls `OptimizeBaskets`, writes the tree's record and the
+file's streamer info where the file stands, frees the key it replaces - whose length goes over
+its first four bytes, and is counted too - and sets `fAutoSave` and `fAutoFlush` to the
+entries it flushed at. From there the tree flushes and saves itself every as many entries
+again, and its newest record is the only key it lists between saves. `Write` writes the cycle
+after the last of them, and that saved cycle stays in the file as the backup - a tree of ten
+thousand `TH1F`s, uncompressed, leaves `T;2` and `T;1` with `GetBytesWritten()` at 45442825,
+and twenty thousand leave `T;4` and `T;3` with 90838067, both ROOT's own numbers.
+`GetAutoFlush()`, `GetAutoSave()` and `AutoSave()` answer as ROOT's do, `AutoSave()` writing
+the tree as it stands there and then. A compressed tree whose baskets never pass the
+threshold writes nothing until its `Write`, and keeps `fAutoFlush` and `fAutoSave` at ROOT's
+defaults.
 
 `Branch(collection)` is ROOT's other form, and names its branches ROOT's way: one
 branch per object the collection holds, called after the collection and the object - a

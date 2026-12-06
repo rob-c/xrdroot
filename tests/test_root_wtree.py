@@ -282,6 +282,7 @@ def at_branches(buf: Buffer) -> Buffer:
     buf.i64s(ranges)  # fClusterRangeEnd
     buf.u8()
     buf.i64s(ranges)  # fClusterSize
+    buf.skip_record()  # fIOFeatures, which ROOT 6.40 streams a tree at version 20
     return buf
 
 
@@ -297,6 +298,7 @@ def branch_fields(buf: Buffer) -> dict[str, int]:
         "entry_offset_len": buf.i32(),
         "write_basket": buf.i32(),
         "entry_number": buf.i64(),
+        "features": buf.skip_record(),  # fIOFeatures, at TBranch version 13
         "offset": buf.i32(),
         "max_baskets": buf.i32(),
         "split_level": buf.i32(),
@@ -320,7 +322,42 @@ def test_the_records_are_written_at_the_versions_the_donors_describe():
     assert version == TREE_VERSION
 
 
+#: The three titles ROOT 6.40 spells otherwise than the 6.08 donors do, measured on the
+#: oracle's own file: the writer keeps ROOT's words, so a donor's are the ones that differ.
+RETITLED = {
+    ("TLeaf", "fLen"): "Number of fixed length elements in the leaf's data.",
+    ("TLeaf", "fIsRange"): (
+        "(=true if leaf has a range, false otherwise).  This is equivalent to being a 'leafcount'."
+        "  For a TLeafElement the range information is actually store in the TBranchElement."
+    ),
+    ("TLeaf", "fIsUnsigned"): "(=true if unsigned, false otherwise)",
+}
+
+
+def _same_member(classname, name, member, other):
+    """The donor's word for one member - or ROOT 6.40's, for the three titles it spells
+    otherwise, and for the one member a 6.40 ``TTree`` and ``TBranch`` carry."""
+    if other is None:
+        assert classname in ("TTree", "TBranch"), name
+        assert (member.stype, member.typename) == (62, "ROOT::TIOFeatures")
+        assert member.title  # ROOT 6.40's own words, which the donor cannot have
+        return
+    if (classname, name) in RETITLED:
+        assert member.title == RETITLED[(classname, name)]
+    else:
+        assert member.title == other.title
+    assert (
+        member.name,
+        member.stype,
+        member.typename,
+        member.length,
+        member.count,
+    ) == (other.name, other.stype, other.typename, other.length, other.count)
+
+
 def test_a_written_tree_describes_its_classes_exactly_as_the_donors_do():
+    """What a file says about its classes is the donors' word - and ROOT 6.40's for the two
+    the writer streams at a newer version, which carry one member the 6.08 donors lack."""
     with open_root(str(DATA / "small-flat-tree.root")) as donor:
         theirs = dict(donor._source.streamers())
     with open_root(str(DATA / "leaves.root")) as donor:
@@ -335,15 +372,9 @@ def test_a_written_tree_describes_its_classes_exactly_as_the_donors_do():
         assert classname in ours, classname
     for classname, members in ours.items():
         for name, member in members.items():
-            other = theirs[classname][name]
-            assert (
-                member.name,
-                member.title,
-                member.stype,
-                member.typename,
-                member.length,
-                member.count,
-            ) == (other.name, other.title, other.stype, other.typename, other.length, other.count)
+            _same_member(classname, name, member, theirs[classname].get(name))
+    # and the two classes the writer streams a version on from the donors' own
+    assert (INFOS["TTree"][1], INFOS["TBranch"][1]) == (20, 13)
 
 
 def test_only_the_leaf_classes_a_tree_uses_are_described():

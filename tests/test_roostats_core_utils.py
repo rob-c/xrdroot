@@ -16,10 +16,14 @@ from typing import Any
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.cppstd import contraction
 from xrdroot.roofit.messages import service
 from xrdroot.roostats import utils
 
 RS = ROOT.RooStats
+#: ``SignificanceToPValue(2)``, one normal tail: ``0.5*erfc(2/sqrt 2)``. ROOT's Cephes is fused
+#: where the compiler fuses, so an arm64 Mac answers one bit along from darwin x86-64's.
+TAIL_TWO = 0.022750131948179216 if not contraction.CONTRACTS else 0.022750131948179219
 NO_OBSERVABLES = (
     "[#0] ERROR:InputArguments -- RooStats::MakeUnconstrainedPdf - invalid observable list "
     "passed (observables not found in original pdf) or invalid pdf passed (without "
@@ -66,7 +70,7 @@ def test_significances_and_p_values_are_the_normal_tails() -> None:
     assert RS.PValueToSignificance(1e-10) == pytest.approx(6.361340902404056, rel=1e-12)
     assert RS.PValueToSignificance(0.05) == pytest.approx(1.6448536269514729, rel=1e-12)
     assert RS.SignificanceToPValue(5.0) == pytest.approx(2.866515718791945e-07, rel=1e-12)
-    assert RS.SignificanceToPValue(2.0) == 0.022750131948179216
+    assert RS.SignificanceToPValue(2.0) == TAIL_TWO
 
 
 def test_the_asimov_significance_with_and_without_an_uncertainty() -> None:

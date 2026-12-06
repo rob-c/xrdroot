@@ -228,6 +228,7 @@ def _branch_and_leaf(buf):
     entry_offset_len = buf.i32()
     buf.i32()  # fWriteBasket
     buf.i64()  # fEntryNumber
+    buf.skip_record()  # fIOFeatures, at the branch version ROOT 6.40 writes
     buf.i32s(3)  # fOffset, fMaxBaskets, fSplitLevel
     buf.i64s(4)  # fEntries, fFirstEntry, fTotBytes, fZipBytes
     buf.skip_record()  # fBranches

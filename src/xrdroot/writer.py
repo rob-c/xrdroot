@@ -76,6 +76,12 @@ MUST_CLEANUP = 0x00000008
 #: ``TCollection::kIsOwner``: the list of functions a histogram keeps owns them, and
 #: ROOT's own ``TH1`` says so on the list.
 IS_OWNER = 1 << 14
+#: What a ROOT 6.40 ``TTree`` or ``TBranch`` streams as its ``fIOFeatures``: a record of
+#: version 0, so with the class's checksum, around its one byte of bits, none set.
+IO_FEATURES = bytes.fromhex("40000007" "0000" "1aa12f10" "00")
+#: ``fBits`` of every ``TStreamerInfo`` ROOT writes into a file's streamer record, which is
+#: not the word a live object carries: measured, and the same in every ROOT 6.40 file.
+DESCRIBED_BITS = 0x00010000
 #: The most bytes ``TKey`` writes an object in raw whatever the compression setting.
 SMALL_OBJECT = 256
 #: The bits of an object's identifier that number it within its process.
@@ -262,6 +268,10 @@ class WBuffer:
         """A NUL-terminated name, which is how class names are written."""
         self.data += text.encode("utf-8", "surrogateescape") + b"\x00"
 
+    def features(self) -> None:
+        """A ROOT 6.40 ``fIOFeatures``, which a tree and a branch stream after their counts."""
+        self.raw(IO_FEATURES)
+
     def start(self, version: int) -> int:
         """Open a record of ``version``; :meth:`end` closes what this returns."""
         index = len(self.data)
@@ -415,9 +425,14 @@ class _Output:
         handle.seek(end)
         return out
 
-    def patch(self, at: int, chunk: bytes) -> None:
-        """Write ``chunk`` over what is at ``at``, when the file is finished."""
-        self.written += len(chunk)
+    def patch(self, at: int, chunk: bytes, counted: bool = True) -> None:
+        """Write ``chunk`` over what is at ``at``, when the file is finished.
+
+        ``counted`` says whether these bytes are new ones - ROOT's ``TFile::GetBytesWritten``
+        counts every write - or a place already counted, written again with its final length.
+        """
+        if counted:
+            self.written += len(chunk)
         if at + len(chunk) <= len(self.head):
             self.head[at : at + len(chunk)] = chunk
         else:
@@ -1138,14 +1153,17 @@ def _container_element_class(typename: str) -> str | None:
 WRITTEN_ONLY = frozenset({"TVirtualIndex"})
 
 
-def _described(owner: str, name: str, stype: int) -> bool:
+def _described(owner: str, name: str, stype: int, arrays: bool = False) -> bool:
     """Whether :func:`_closure` takes ``name`` in along with ``owner``, the class it was
     found in.
 
     Any class ROOT describes is; an array is described only beside the class that keeps one -
     a ``TGraphMultiErrors``'s layers are ``vector<TArrayD>`` - or as the base of an array that
     already is. A ``TH1F``'s ``TArrayF`` base is neither, which is where the arrays stay out
-    of a histogram's file, as they do of ROOT's.
+    of a histogram's own file, as they do of ROOT's. ``arrays`` says ``owner`` is a tree's
+    branch element, or is reached under one: there ROOT names the whole ``TArray`` family the
+    class holds - measured on the 6.40 oracle, which describes a tree holding a ``TH1F``'s
+    ``TArrayF``, ``TArray`` and ``TArrayD`` and names none of them for a ``TH1F`` key.
     """
     if stype in STL_STYPES:
         return name in ARRAY_LAYOUTS
@@ -1153,30 +1171,56 @@ def _described(owner: str, name: str, stype: int) -> bool:
         return False
     if name in INFOS:
         return True
+    if arrays and name in ARRAY_LAYOUTS:
+        return True
     return owner in ARRAY_LAYOUTS and name in ARRAY_LAYOUTS
 
 
-def _closure(seeds: dict[str, None]) -> list[str]:
-    """Every class the seeds reach through bases and members, in met order."""
-    ordered = dict.fromkeys(seeds)
-    queue = list(ordered)
+def _closure(seeds: dict[str, None], branched: frozenset[str] = frozenset()) -> list[str]:
+    """Every class the seeds reach through bases and members, in met order.
+
+    One seed's classes all come before the next seed's, which is how ROOT's class map grows:
+    a tree's baskets are written before the tree's own record, so what they hold is
+    described first. ``branched`` are the classes a tree holds as branch elements, whose
+    arrays are described with them: :func:`_described` says which.
+    """
+    ordered: dict[str, None] = {}
+    for seed in seeds:
+        for name in _reached(seed, seed in branched, branched):
+            ordered.setdefault(name, None)
+    return list(ordered)
+
+
+def _reached(seed: str, arrays: bool, branched: frozenset[str]) -> list[str]:
+    """Every class one seed reaches, in met order: itself first, then its bases and members.
+
+    ``arrays`` says the seed is a tree's branch element, so the ``TArray`` family it keeps is
+    described with it - and so is every class reached under it.
+    """
+    found: dict[str, None] = {}
+    queue = [(seed, arrays)]
     while queue:
-        owner = queue.pop(0)
+        owner, under = queue.pop(0)
+        if owner in found:
+            continue
+        found[owner] = None
         info = layout_of(owner)
         if info is None:
-            continue
+            continue  # a class this file carries no description of: carried, or nobody's
         for kind, name, _t, stype, _s, _a, _d, _m, typename, _x in info[2]:
             held = _held(kind, name, stype, typename)
-            if held is not None and held not in ordered and _described(owner, held, stype):
-                ordered[held] = None
-                queue.append(held)
-    return list(ordered)
+            if held is None or held in found:
+                continue
+            if _described(owner, held, stype, under):
+                queue.append((held, under))
+    return list(found)
 
 
 def _streamers(
     used: dict[str, None],
     carried: Mapping[tuple[str, int], bytes] | None = None,
     keylen: int = 0,
+    branched: frozenset[str] = frozenset(),
 ) -> bytes:
     """The ``StreamerInfo`` record: what this file says its classes look like.
 
@@ -1188,26 +1232,88 @@ def _streamers(
     ``keylen`` is how long the key in front of this record turns out, which is
     what the references back to a class named a second time are counted from.
     """
-    names = _closure(used)
+    names = _closure(used, branched)
+    #: The classes it has a description of: a name no layout describes is a program's, and
+    #: its description is the one carried from the declaration, not one written here.
+    described = [name for name in names if layout_of(name) is not None]
     extra = carried_entries(names, carried)
+    rules = carried_rules(described)
     buf = WBuffer(keylen)
     buf.backrefs = True
     index = buf.start(5)
     buf.tobject()
     buf.string("")
-    buf.i32(len(names) + len(extra))
-    for name in names:
-        _entry_into(buf, name, *layout_of(name))  # type: ignore[misc]
+    buf.i32(len(described) + len(extra) + (1 if rules else 0))
+    for name in described:
+        info = layout_of(name)
+        assert info is not None  # by construction, just above
+        _entry_into(buf, name, *info)
     buf.raw(b"".join(extra))
+    if rules:
+        _rules_into(buf, rules)
     buf.end(index)
     return bytes(buf.data)
+
+
+def carried_rules(names: list[str]) -> tuple[str, ...]:
+    """The streamer rules of every class ``names`` holds, in the order the classes come."""
+    from .winfo import RULES
+
+    return tuple(rule for name in names for rule in RULES.get(name, ()))
+
+
+def _named_referenced(buf: WBuffer, name: str) -> None:
+    """A ``TNamed`` whose bit word is the one ROOT marks a description with."""
+    index = buf.start(1)
+    buf.u16(1)  # TObject's own version
+    buf.u32(0)  # fUniqueID
+    buf.u32(DESCRIBED_BITS)  # fBits
+    buf.string(name)
+    buf.string("")
+    buf.end(index)
+
+def _rules_into(buf: WBuffer, rules: tuple[str, ...]) -> None:
+    """ROOT's ``listOfRules``: the rules a file's classes carry for reading their older
+    versions, which ``TFile::WriteStreamerInfo`` puts after the classes themselves.
+
+    A named ``TList`` of ``TObjString``s, one string a rule - with no option byte after it,
+    which is how ROOT writes this one entry unlike every class entry in front of it.
+    """
+    outer = buf.tag("TList")
+    index = buf.start(LIST_VERSIONS["TList"])
+    buf.tobject(0)
+    buf.string("listOfRules")
+    buf.i32(len(rules))
+    for rule in rules:
+        _rule_into(buf, rule)
+    buf.end(index)
+    buf.end(outer)
+    buf.u8(0)  # the option string every one of these list entries ends with, empty
+
+
+def _rule_into(buf: WBuffer, rule: str) -> None:
+    """One streamer rule, as the ``TObjString`` ROOT keeps it in: no name, only the text.
+
+    The NUL a string goes out with is written past the record's own byte count rather than in
+    it, which is how ROOT writes these: measured, and a reader told otherwise says the record
+    is a byte longer than its count claims.
+    """
+    outer = buf.tag("TObjString")
+    index = buf.start(1)
+    buf.tobject(0)
+    buf.string(rule)
+    buf.end(index)
+    buf.end(outer)
+    buf.u8(0)
 
 
 def carried_entries(
     names: list[str], carried: Mapping[tuple[str, int], bytes] | None
 ) -> list[bytes]:
     """The carried descriptions of every class and version ``names`` leave out."""
-    known = {(name, layout_of(name)[1]) for name in names}  # type: ignore[index]
+    known = {
+        (name, info[1]) for name in names if (info := layout_of(name)) is not None
+    }
     return [entry for key, entry in (carried or {}).items() if key not in known]
 
 
@@ -1236,10 +1342,15 @@ def info_entry(name: str, checksum: int, version: int, elements: tuple[Element, 
 def _entry_into(
     buf: WBuffer, name: str, checksum: int, version: int, elements: tuple[Element, ...]
 ) -> None:
-    """One list entry written into ``buf``, which may be holding the entries before it."""
+    """One list entry written into ``buf``, which may be holding the entries before it.
+
+    ``TStreamerInfo``'s name is a ``TNamed``'s, and its object bits carry ``kIsReferenced``:
+    ROOT marks every description in the list with it, because the list holds them by
+    reference, and a file that says otherwise is not the file ROOT writes.
+    """
     tag = buf.tag("TStreamerInfo")
-    info = buf.start(9)
-    buf.named(name, "")
+    info = buf.start(10)
+    _named_referenced(buf, name)
     buf.u32(checksum)
     buf.i32(version)
     held = buf.tag("TObjArray")
@@ -2189,6 +2300,12 @@ class WritableDirectory:
             empty=empty, basket_sizes=basket_sizes, leaf_parts=leaf_parts,
         )  # fmt: skip
         self._file._trees.append(tree)
+        #: A tree's branch of objects is written into its baskets before the tree's own
+        #: record, so the classes a basket names are the first its file describes - which is
+        #: the order ROOT lists them in, and what a reader of either file walks.
+        for name in tree.held:
+            self._file._used.setdefault(name, None)
+            self._file._branched.add(name)
         self._file._used.update(dict.fromkeys(tree.classes))
         for layout in tree.declared:  # a macro's classes, described as they were declared
             entry = info_entry(layout.name, layout.checksum, layout.version, layout.elements())
@@ -2340,6 +2457,35 @@ class WritableDirectory:
         named = [key for key in found if key.name == name]
         return max(named, key=lambda key: key.cycle).classname if named else None
 
+    def _list_key(self, name: str, cycle: int, header: bytes) -> None:
+        """Put a key in this directory's list, in front of the cycles of its name there.
+
+        ROOT's ``kOverwrite`` leaves the newest cycle in the place the key it replaces held,
+        so a tree written twice lists its second cycle first - ``T;2`` then its backup ``T;1``
+        - and an object written once is listed where nothing of its name was, which is the
+        end: looking for its name costs nothing while no other cycle of it is there.
+        """
+        older = (at for at, held in enumerate(self._keys) if Key(Buffer(held)).name == name)
+        self._keys.insert(next(older, len(self._keys)), header)
+
+    def _drop(self, name: str, cycle: int, region: tuple[int, int, int]) -> None:
+        """Take one cycle of ``name`` out of this directory's list, its record given back.
+
+        Where the record went and how much of it there was comes with it, because a key
+        header has no room for how long its object was; this is what
+        ``TDirectory::WriteTObject``'s ``kOverwrite`` does with the cycle two saves back.
+        """
+        kept = []
+        for header in self._keys:
+            key = Key(Buffer(header))
+            if key.name == name and key.cycle == cycle:
+                seek, nbytes, unpacked = region
+                self._file._release((seek, nbytes), unpacked)
+                self._dirty = True
+                continue
+            kept.append(header)
+        self._keys = kept
+
     def _forget(self, name: str) -> None:
         """What is known of ``name`` here, brought in line with the keys left."""
         self._subdirs.pop(name, None)
@@ -2432,7 +2578,7 @@ class WritableDirectory:
         key.string(title)
         header = bytes(key.data) + extra
         if listed:
-            self._keys.append(header)
+            self._list_key(name, cycle, header)
             self._dirty = True
         file._out.append(header + body)
         file._sizes = add_record(file._sizes, keylen + len(body), keylen + objlen)
@@ -2557,11 +2703,17 @@ class WritableFile(WritableDirectory):
         #: The version of ROOT the header says wrote the file.
         self._version = WRITER_VERSION
         self._used: dict[str, None] = {}
+        #: The classes a tree holds as branch elements, whose ``TArray`` bases ROOT describes
+        #: with them where a class written on its own describes none.
+        self._branched: set[str] = set()
         self._trees: list[WritableTree] = []
         self._rntuples: list[WritableRNTuple] = []
         #: The gaps the file already had, and the records this session let go.
         self._gaps: list[tuple[int, int]] = []
         self._freed: list[tuple[int, int]] = []
+        #: Where a released record's length went over its first four bytes as it was let go -
+        #: ROOT's ``MakeFree`` - so that the free list does not count those bytes twice.
+        self._marked: set[int] = set()
         #: Descriptions of classes carried over from other files, by class
         #: and version, each a ``TStreamerInfo`` list entry that stands on its
         #: own: what a record copied as it was needs the file to say about it.
@@ -2608,11 +2760,16 @@ class WritableFile(WritableDirectory):
     def _release(self, region: tuple[int, int] | None, unpacked: int | None = None) -> None:
         """Give a replaced record's bytes, where and how many, to the free list.
 
-        ``unpacked`` is how long the record would be unpacked, when it was not stored raw."""
+        ``unpacked`` is how long the record would be unpacked, when it was not stored raw.
+        ``TFile::MakeFree`` writes the gap's own length, negated, over the record's first
+        four bytes there and then, and ``TFile::GetBytesWritten`` counts it; so does this.
+        """
         if region is not None:
             seek, nbytes = region
             self._freed.append((seek, seek + nbytes - 1))
             self._sizes = add_record(self._sizes, -nbytes, -(unpacked or nbytes))
+            self._out.patch(seek, struct.pack(">i", -min(nbytes, MAX_GAP)))
+            self._marked.add(seek)
 
     def _preceding(self) -> tuple[float, float]:
         """The sizes of the records the file held before this session wrote: none, when it
@@ -2653,10 +2810,12 @@ class WritableFile(WritableDirectory):
         """Give each tree and ntuple its own record, each one once.
 
         A record written twice is a second key, so a checkpoint and the close that follows it
-        write it once between them: what is in ``_finished`` has already been written.
+        write it once between them: what is in ``_finished`` has already been written - and so
+        has a tree that wrote its record when its ``Write`` was called, which is when ROOT
+        writes one.
         """
         for tree in self._trees:
-            if id(tree) not in self._finished:
+            if id(tree) not in self._finished and not tree.finished:
                 self._finished.add(id(tree))
                 tree._finish()  # its baskets are in; now it can say where they went
         for ntuple in self._rntuples:
@@ -2673,18 +2832,27 @@ class WritableFile(WritableDirectory):
         every time, each replacing the one before it, as ROOT's own ``WriteFree`` does.
         """
         self._finish_containers()
-        if self._streamer_record is None or self._streamers_for != len(self._used):
-            self._streamer_record = self._write_streamers()
-            self._streamers_for = len(self._used)
+        self.write_streamers()
         for directory in self._walk():
             if directory._dirty:
                 directory._write_keys()
+        assert self._streamer_record is not None  # write_streamers made it, just now
         self._write_header(*self._write_free(), self._streamer_record)
 
+    def write_streamers(self) -> None:
+        """``TFile::WriteStreamerInfo``: the classes this file describes so far, written now.
+
+        Only when a class new since the last record has been used, as ROOT writes one only
+        when it has something to add: a file that saves a tree part way - ``TTree::AutoSave``
+        does, and writes this behind the tree's own record - must not write it twice over.
+        """
+        if self._streamer_record is None or self._streamers_for != len(self._used):
+            self._streamer_record = self._write_streamers()
+            self._streamers_for = len(self._used)
     def _write_streamers(self) -> tuple[int, int]:
         """The file's ``StreamerInfo`` record, and where it went."""
         keylen = self._key_length("TList", "StreamerInfo", "Doubly linked list")
-        info = _streamers(self._used, self._carried, keylen)
+        info = _streamers(self._used, self._carried, keylen, frozenset(self._branched))
         return self._put("TList", "StreamerInfo", "Doubly linked list", info, 1, listed=False)
 
     def _write_free(self) -> tuple[int, tuple[int, int, int]]:
@@ -2700,7 +2868,10 @@ class WritableFile(WritableDirectory):
         gaps = _merged(self._gaps + self._freed)
         for first, last in gaps:
             if last - first >= 3:
-                self._out.patch(first, struct.pack(">i", -min(last - first + 1, MAX_GAP)))
+                marked = first in self._marked  # counted already, when the record was let go
+                self._out.patch(
+                    first, struct.pack(">i", -min(last - first + 1, MAX_GAP)), not marked
+                )
         classname, name, title = self._listed_as
         seek = self._out.size
         before = self._key_length(classname, name, title) + len(_free_entries(gaps))

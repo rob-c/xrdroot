@@ -51,11 +51,11 @@ __all__ = ["WritableTree", "BASKET_BYTES", "FixedText", "Filling"]
 
 #: The record versions written here, which are the ones :mod:`.winfo`
 #: describes: what the file says about its classes is what its records are.
-TREE_VERSION = 19
+TREE_VERSION = 20
 #: The classes a tree can be written as, and the version of the record each wraps round
 #: the tree's own - a ``TNtuple`` is a tree followed by how many variables it has.
 TREE_KINDS = {"TTree": None, "TNtuple": 2, "TNtupleD": 1}
-BRANCH_VERSION = 12
+BRANCH_VERSION = 13
 #: ``TTreeIndex``'s version: the one that keeps the minor values beside the major.
 TREE_INDEX_VERSION = 2
 LEAF_VERSION = 2
@@ -63,6 +63,8 @@ SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
 BASKET_VERSION = 3
 ATTRIBUTE_VERSION = 2
+#: ``TAttMarker``'s own version, which ROOT 6.40 streams a tree's marker base at.
+MARKER_VERSION = 3
 #: The fill style every ``TBranch`` ROOT makes carries in its ``TAttFill``.
 FILL_STYLE = 1001
 #: The bits ROOT's own trees and branches carry beyond every object's: a ``TTree``'s
@@ -915,7 +917,7 @@ def _attributes(buf: WBuffer) -> None:
     buf.i16(0)  # fFillColor
     buf.i16(1001)  # fFillStyle
     buf.end(index)
-    index = buf.start(version(buf, "TAttMarker", ATTRIBUTE_VERSION))
+    index = buf.start(version(buf, "TAttMarker", MARKER_VERSION))
     buf.i16(1)  # fMarkerColor
     buf.i16(1)  # fMarkerStyle
     buf.raw(struct.pack(">f", 1.0))  # fMarkerSize
@@ -985,8 +987,7 @@ def _branch(
     buf.i32(column.entry_offset_len)
     buf.i32(written)
     buf.i64(entries)  # fEntryNumber
-    if isinstance(buf, Measuring):
-        buf.features()
+    buf.features()
     buf.i32(0)  # fOffset
     buf.i32(width)  # fMaxBaskets
     buf.i32(0)  # fSplitLevel: nothing here is split, a column is a column
@@ -1161,6 +1162,15 @@ class WritableTree:
         #: ``fAutoFlush``: how many entries make a cluster when positive, else the compressed
         #: bytes that would - ROOT's own default until something sets it.
         self.auto_flush = AUTO_FLUSH
+        #: ``fAutoSave``: the entries between the saves ``TTree::AutoSave`` writes, when
+        #: positive, else the compressed bytes whose passing asks for one - ROOT's default.
+        self.auto_save = AUTO_SAVE
+        #: ``fSavedBytes`` and ``fFlushedBytes``: what the tree had written when it last saved
+        #: itself part way, which a reader uses to tell how far a saved header went.
+        self.saved_bytes = 0
+        self.flushed_bytes = 0
+        #: Whether this tree's own record is on file, which a ``Write`` or a close writes once.
+        self.finished = False
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends, however
         #: full they are - ROOT's one-basket-per-cluster mode.
         self.only_at_cluster = False
@@ -1178,6 +1188,8 @@ class WritableTree:
         self.basket_tree = name
         #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
         self.index: Any = None
+        #: Each cycle's key this tree has written, where it went and how much of it there is.
+        self._keys_written: list[tuple[int, int, int, int]] = []
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1269,8 +1281,29 @@ class WritableTree:
     def classes(self) -> tuple[str, ...]:
         """The classes this tree will be made of, for the file to describe."""
         leaves = [c.classname for c in self._branches if c.classname in LEAF_CLASSES]
-        objects = [name for spec in self._specs for name in spec.classes()]
-        return tuple(dict.fromkeys((self.classname, "TTree", "TBranch", *leaves, *objects)))
+        return tuple(dict.fromkeys((self.classname, "TTree", "TBranch", *leaves, *self.objects)))
+
+    @property
+    def objects(self) -> tuple[str, ...]:
+        """The classes of the tree's branches of objects: what a branch element holds."""
+        return tuple(dict.fromkeys(name for spec in self._specs for name in spec.classes()))
+
+    @property
+    def held(self) -> tuple[str, ...]:
+        """The classes the tree's baskets carry: the one each branch of objects is of.
+
+        These are the classes a file describes first, before the tree's own record names
+        ``TTree`` and its branches - the order ROOT's class map grows in, because a basket is
+        written before the record that says where it went. A class a program declared is not
+        one of them: its description comes from the declaration, not from this kit's table.
+        """
+        return tuple(
+            dict.fromkeys(
+                spec.classname
+                for spec in self._specs
+                if getattr(spec, "classname", None) is not None and not spec.declared()
+            )
+        )
 
     @property
     def declared(self) -> tuple[Any, ...]:
@@ -1608,9 +1641,43 @@ class WritableTree:
         """Flush what is left, then write the record that ties it all together."""
         for column in self._branches:
             self._flush(column)
+        self._write_key()
+        self.finished = True
+
+    def autosave(self) -> None:
+        """``TTree::AutoSave``: the tree's record written into its directory as it stands.
+
+        The cycles go on as ``Write`` takes them along: this record is the cycle the tree
+        holds, the key before it stays as the backup, and the write that follows is the next
+        one. The file's streamer info goes in behind it, as ``TFile::WriteStreamerInfo`` puts
+        it, because the record that just landed names classes a reader may not know.
+        """
+        self._flush_all()
+        self.saved_bytes = self.flushed_bytes = self.tot_bytes()
+        self._write_key(keep=1)  # AutoSave deletes the key it replaces as it writes the new one
+        self._file._file.write_streamers()
+        self._cycle = self._file._next_cycle(self.name)
+        self.autosaved = True
+
+    def _write_key(self, keep: int = 2) -> None:
+        """The tree's own record, at the cycle it holds, with ``keep`` cycles listed.
+
+        ROOT writes a tree's key with ``kOverwrite``, which leaves the key it replaces as the
+        backup cycle and lets go of the one before that: a tree written three times leaves
+        two keys in its directory and its first record given back to the free list. An
+        ``AutoSave`` is the other way round - it deletes the very key it replaces, after the
+        new one is written - so a tree that saves itself keeps its newest cycle alone, and the
+        ``Write`` behind the last save is what leaves the backup beside it.
+        """
         keylen = self._file._key_length(self.classname, self.name, self.title)
         payload = self._payload(keylen)
-        self._file._put(self.classname, self.name, self.title, payload, self._cycle, listed=True)
+        seek, nbytes = self._file._put(
+            self.classname, self.name, self.title, payload, self._cycle, listed=True
+        )
+        self._keys_written.append((self._cycle, seek, nbytes, keylen + len(payload)))
+        while len(self._keys_written) > keep:
+            cycle, gone_seek, gone_bytes, gone_unpacked = self._keys_written.pop(0)
+            self._file._drop(self.name, cycle, (gone_seek, gone_bytes, gone_unpacked))
 
     def _payload(self, origin: int) -> bytes:
         """The tree's own record: its fields, its branches, then its leaves.
@@ -1653,8 +1720,8 @@ class WritableTree:
         buf.i64(self._entries)
         buf.i64(sum(column.tot_bytes for column in columns))
         buf.i64(sum(column.zip_bytes for column in columns))
-        buf.i64(0)  # fSavedBytes: nothing was saved part way, this went in one go
-        buf.i64(0)  # fFlushedBytes
+        buf.i64(self.saved_bytes)  # fSavedBytes: what the last autosave had written
+        buf.i64(self.flushed_bytes)  # fFlushedBytes: and what its baskets took by then
         buf.raw(struct.pack(">d", WEIGHT))
         buf.i32(0)  # fTimerInterval
         buf.i32(SCAN_FIELD)
@@ -1665,12 +1732,11 @@ class WritableTree:
         buf.i64(MAX_ENTRIES)
         buf.i64(MAX_ENTRIES)  # fMaxEntryLoop
         buf.i64(0)  # fMaxVirtualSize
-        buf.i64(AUTO_SAVE)
-        buf.i64(self.auto_flush)
+        buf.i64(self.auto_save)  # fAutoSave
+        buf.i64(self.auto_flush)  # fAutoFlush
         buf.i64(ESTIMATE)
         _cluster_arrays(buf, ranges, self._cluster_sizes())
-        if isinstance(buf, Measuring):
-            buf.features()
+        buf.features()
         # The tree owns its branches - TCollection's kIsOwner, which ROOT's array carries.
         branches = _objarray(buf, len(self._tops) + len(self._counters), BITS | OWNER_BIT)
         every = self._write_branches(buf, origin)

@@ -24,6 +24,8 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 
+from ..cppstd.contraction import fmuladd
+
 __all__ = ["erf", "erfc", "gaussian_cdf", "landau_cdf", "integral"]
 
 #: Cephes's ``MAXLOG``, past which ``exp(-x*x)`` underflows and ``erfc`` is its limit.
@@ -130,10 +132,10 @@ DISLAN_A2 = (1.0, -0.4227843351e0, -0.2043403138e1)
 
 
 def _polevl(x: float, coefficients: Sequence[float]) -> float:
-    """Cephes's ``polevl``: highest power first."""
+    """Cephes's ``polevl``: highest power first, a step fused where clang fuses it."""
     total = coefficients[0]
     for coefficient in coefficients[1:]:
-        total = total * x + coefficient
+        total = fmuladd(total, x, coefficient)
     return total
 
 
@@ -141,7 +143,7 @@ def _p1evl(x: float, coefficients: Sequence[float]) -> float:
     """Cephes's ``p1evl``: the same, with a leading coefficient of one unwritten."""
     total = x + coefficients[0]
     for coefficient in coefficients[1:]:
-        total = total * x + coefficient
+        total = fmuladd(total, x, coefficient)
     return total
 
 

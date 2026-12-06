@@ -26,12 +26,14 @@ from collections.abc import Callable
 from typing import Any
 
 from .writer import BITS, WBuffer
+from .writer import IO_FEATURES as WRITER_IO_FEATURES
 
 __all__ = ["IO_FEATURES", "Measuring", "basket_slots", "version"]
 
 #: What a ROOT 6.40 ``TBranch`` or ``TTree`` streams as its ``fIOFeatures``: a record of
-#: version 0, so with the class's checksum, around its one byte of bits, none set.
-IO_FEATURES = bytes.fromhex("40000007" "0000" "1aa12f10" "00")
+#: version 0, so with the class's checksum, around its one byte of bits, none set. What the
+#: writer streams now, so this is the one definition of it: :data:`~.writer.IO_FEATURES`.
+IO_FEATURES = WRITER_IO_FEATURES
 #: The versions ROOT 6.40 streams the classes at that this writer streams at older ones.
 ROOT_VERSIONS = {"TTree": 20, "TBranch": 13, "TAttMarker": 3}
 #: ``TObject``'s ``kIsOnHeap`` and ``kNotDeleted``, which 6.40's streamer leaves out.
@@ -92,10 +94,6 @@ class Measuring(WBuffer):
 
     def tobject(self, bits: int = BITS, unique: int = 0) -> None:
         super().tobject(bits & ~TRANSIENT, unique)  # a TNamed's TObject comes through here too
-
-    def features(self) -> None:
-        """Where ROOT 6.40 streams an ``fIOFeatures`` this writer does not."""
-        self.raw(IO_FEATURES)
 
 
     def baskets(self, column: Any, slots: int) -> None:

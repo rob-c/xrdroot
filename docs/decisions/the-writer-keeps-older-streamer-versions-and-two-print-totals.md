@@ -44,3 +44,11 @@ stream at ROOT's versions when a *measurement* is being taken, and the reader ha
 
 Recorded so the next investigator does not re-derive it: the remaining difference in these
 two tutorials is the writer's version, measured, and not a defect in the accounting.
+
+## Superseded
+
+This decision was reversed in round 212: the writer streams ROOT 6.40's versions now
+(`TREE_VERSION` 20, `BRANCH_VERSION` 13, `TAttMarker` 3, and ROOT's streamer-record shapes),
+because `io/tree/tree202_benchmarks.C` prints the file size it wrote and only ROOT's own
+bytes make those numbers agree. See
+[the writer streams ROOT 6.40's TTree and TBranch versions](the-writer-streams-root-6-40-s-tree-and-branch-versions.md).

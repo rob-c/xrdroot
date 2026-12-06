@@ -2,6 +2,10 @@
 
 Every value below was printed by ROOT itself running exactly this code, with
 the same seed; the generator is ROOT's to the bit, so even the random draws agree.
+
+Two of them are the machine's as well as the code's: a ``gaus`` fill's sums are fused where the
+compiler fuses, so ROOT on an arm64 Mac prints the mean and the kurtosis a digit along from the
+x86-64 numbers below. :data:`FUSED` holds that machine's own, measured on the 6.40.04 oracle.
 """
 
 from __future__ import annotations
@@ -12,6 +16,7 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import fresh
+from xrdroot.cppstd import contraction
 
 #: What ROOT 6.40.04 printed, a line per ``show``.
 ROOTS = [
@@ -220,9 +225,24 @@ def workflow():
     return out
 
 
+#: The same two lines as ROOT 6.40.04 prints them on a machine whose clang fuses the fill's
+#: sums - the arm64 Mac this was measured on - where the list above is darwin x86-64's.
+FUSED = {
+    "mean=7.14488056813e-05": "mean=7.14488056817e-05",
+    "kurt=-0.0722616063784": "kurt=-0.0722616063785",
+}
+
+
+def expected() -> list[str]:
+    """What ROOT prints on this machine: the pinned list, and a fusing machine's two lines."""
+    if not contraction.CONTRACTS:
+        return list(ROOTS)
+    return [FUSED.get(value, value) for value in ROOTS]
+
+
 def test_the_workflow_gives_every_answer_root_gives(capsys):
     found = workflow()
-    for mine, roots in zip(found, ROOTS, strict=False):
+    for mine, roots in zip(found, expected(), strict=False):
         assert mine == roots
     assert len(found) == len(ROOTS)
     assert "Cannot UnZoom if gPad does not exist" in capsys.readouterr().err

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .cppstd.contraction import fmuladd
 from .errors import UnsupportedFeatureError
 from .filling import add_to_cells
 
@@ -83,12 +84,14 @@ def bin_edges(axis: Axis, bins: Any) -> tuple[Any, Any, Any]:
 
     An even axis works each out from its ends - the upper edge as the next
     bin's lower one, not as the lower edge plus the width - which is where
-    the last bit of each comes from in ROOT.
+    the last bit of each comes from in ROOT. That sum is a ``fXmin +
+    (bin-1)*width`` a compiler fuses, so it is fused here too wherever this
+    machine's clang fuses: the edge ROOT hands its integral is then this one.
     """
     bins = np.asarray(bins, dtype=np.int64)
     if axis.even:
         width = (axis.high - axis.low) / axis.nbins
-        low, up = axis.low + (bins - 1) * width, axis.low + bins * width
+        low, up = fmuladd(bins - 1, width, axis.low), fmuladd(bins, width, axis.low)
         return low, up, np.full(len(bins), width)
     edges = axis.edges()
     return edges[bins - 1], edges[bins], edges[bins] - edges[bins - 1]

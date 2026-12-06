@@ -27,7 +27,7 @@ from .copying import clone
 from .leaflist import Leaf, parse
 from .objects import object_slot
 from .player import MAX_ENTRIES, _Player
-from .store import AUTO_FLUSH, INTEGERS, Slot
+from .store import AUTO_FLUSH, AUTO_SAVE, INTEGERS, Slot
 
 __all__ = ["TTree"]
 
@@ -403,8 +403,16 @@ class TTree(_Player):
         nbytes = int(store.fill())
         if self._ref_branch is not None:
             self._ref_branch._account(store)  # every referenced object's branch, this entry
+        self._laid_out(store)
         self._changed()
         return nbytes
+
+    def _laid_out(self, store: Any) -> None:
+        """What ROOT's ``Fill`` leaves in the file: the baskets that are full, and the tree
+        saved at its first autoflush - so that the file counts them before any ``Write``."""
+        directory = getattr(self._directory, "_xrd", None)
+        if directory is not None and hasattr(directory, "tree"):
+            store.advance(directory, (self._name, self._title, self._classname))
 
     def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:
         """Write every entry so far into the tree's directory, as a new cycle of it.
@@ -432,6 +440,7 @@ class TTree(_Player):
             self._wrote.set_index(self._index.record())
         if self._ref_branch is not None:
             self._wrote._ref_table = self._ref_branch._described()
+        self._wrote._finish()  # its record, as ROOT writes one here rather than at the close
         self._written = True
         self._layout_cache = None
         return max(sum(branch.tot_bytes for branch in self._layout()), 1)
@@ -555,6 +564,21 @@ class TTree(_Player):
             return int(store.auto_flush)
         clustering = getattr(self._backing(), "clustering", None)  # a chain's trees each have one
         return AUTO_FLUSH if clustering is None else int(clustering.auto_flush)
+
+    def GetAutoSave(self) -> int:
+        """``GetAutoSave``: the entries between the tree's own saves when positive, else the
+        compressed bytes whose passing asks for one - ROOT's default, -300000000.
+
+        ``TTree::Fill`` sets it at the tree's first autoflush to the entries it flushed at, so
+        a written tree answers that count where a tree only declared answers ROOT's default.
+        """
+        store = self._store_if_writable("GetAutoSave")
+        if self._wrote is not None:
+            return int(self._wrote.auto_save)
+        if store is not None:
+            return int(store.auto_save)
+        clustering = getattr(self._backing(), "clustering", None)
+        return -AUTO_SAVE if clustering is None else int(clustering.auto_save)
 
     def SetBit(self, bit: int, value: bool = True) -> None:
         """``SetBit``: ``kOnlyFlushAtCluster`` also tells the writer how to lay its baskets."""

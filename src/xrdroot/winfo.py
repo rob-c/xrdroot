@@ -851,7 +851,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 689802220, 0, 0, 0),
                 "BASE",
-                (2,),
+                (3,),
             ),
             (
                 "TStreamerBasicType",
@@ -1656,7 +1656,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 689802220, 0, 0, 0),
                 "BASE",
-                (2,),
+                (3,),
             ),
             (
                 "TStreamerBasicType",
@@ -1818,7 +1818,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 689802220, 0, 0, 0),
                 "BASE",
-                (2,),
+                (3,),
             ),
             (
                 "TStreamerBasicType",
@@ -2251,7 +2251,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 689802220, 0, 0, 0),
                 "BASE",
-                (2,),
+                (3,),
             ),
             (
                 "TStreamerBasicType",
@@ -2949,8 +2949,8 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
     "TTree": (
-        0x58A396EB,
-        19,
+        0x7264E07F,
+        20,
         (
             (
                 "TStreamerBase",
@@ -2998,7 +2998,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 689802220, 0, 0, 0),
                 "BASE",
-                (2,),
+                (3,),
             ),
             (
                 "TStreamerBasicType",
@@ -3231,6 +3231,18 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 (19, "fNClusterRange", "TTree"),
             ),
             (
+                "TStreamerObjectAny",
+                "fIOFeatures",
+                "IO features to define for newly-written baskets and branches.",
+                62,
+                1,
+                0,
+                0,
+                (0, 0, 0, 0, 0),
+                "ROOT::TIOFeatures",
+                (),
+            ),
+            (
                 "TStreamerObject",
                 "fBranches",
                 "List of Branches",
@@ -3341,7 +3353,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
     "TNtuple": (
-        0xA5E66297,
+        0xB8A51CAB,
         2,
         (
             (
@@ -3352,9 +3364,9 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 0,
                 0,
-                (0, 1487116011, 0, 0, 0),
+                (0, 1919213695, 0, 0, 0),
                 "BASE",
-                (19,),
+                (20,),
             ),
             (
                 "TStreamerBasicType",
@@ -3371,7 +3383,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
     "TNtupleD": (
-        0x7B2A1E5F,
+        0x8DE8D873,
         1,
         (
             (
@@ -3382,9 +3394,9 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 0,
                 0,
-                (0, 1487116011, 0, 0, 0),
+                (0, 1919213695, 0, 0, 0),
                 "BASE",
-                (19,),
+                (20,),
             ),
             (
                 "TStreamerBasicType",
@@ -3401,8 +3413,8 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
     "TBranch": (
-        0x59108CB8,
-        12,
+        0x10978AAC,
+        13,
         (
             (
                 "TStreamerBase",
@@ -3486,6 +3498,18 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 (0, 0, 0, 0, 0),
                 "Long64_t",
+                (),
+            ),
+            (
+                "TStreamerObjectAny",
+                "fIOFeatures",
+                "IO features for newly-created baskets.",
+                62,
+                1,
+                0,
+                0,
+                (0, 0, 0, 0, 0),
+                "ROOT::TIOFeatures",
                 (),
             ),
             (
@@ -3677,7 +3701,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
             (
                 "TStreamerBasicType",
                 "fLen",
-                "Number of fixed length elements",
+                "Number of fixed length elements in the leaf's data.",
                 3,
                 4,
                 0,
@@ -3713,7 +3737,9 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
             (
                 "TStreamerBasicType",
                 "fIsRange",
-                "(=kTRUE if leaf has a range, kFALSE otherwise)",
+                "(=true if leaf has a range, false otherwise).  This is equivalent to being"
+                " a 'leafcount'.  For a TLeafElement the range information is actually store"
+                " in the TBranchElement.",
                 18,
                 1,
                 0,
@@ -3725,7 +3751,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
             (
                 "TStreamerBasicType",
                 "fIsUnsigned",
-                "(=kTRUE if unsigned, kFALSE otherwise)",
+                "(=true if unsigned, false otherwise)",
                 18,
                 1,
                 0,
@@ -4839,7 +4865,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
         ),
     ),
     "TBranchElement": (
-        0xE6037CAF,
+        0xE74F5E63,
         10,
         (
             (
@@ -4850,9 +4876,9 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 0,
                 0,
                 0,
-                (0, 1494256824, 0, 0, 0),
+                (0, 278366892, 0, 0, 0),
                 "BASE",
-                (12,),
+                (13,),
             ),
             (
                 "TStreamerString",
@@ -4881,7 +4907,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
             (
                 "TStreamerString",
                 "fClonesName",
-                "Name of class in TClonesArray (if any)",
+                "Name of class in TClonesArray or (STL) collection (if any)",
                 65,
                 24,
                 0,
@@ -4926,7 +4952,7 @@ INFOS: dict[str, tuple[int, int, tuple[Element, ...]]] = {
                 "int",
                 (),
             ),
-            ("TStreamerBasicType", "fType", "branch type", 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ()),
+            ("TStreamerBasicType", "fType", "Branch type", 3, 4, 0, 0, (0, 0, 0, 0, 0), "int", ()),
             (
                 "TStreamerBasicType",
                 "fStreamerType",
@@ -6422,7 +6448,7 @@ INFOS.update(
                     0,
                     (0, 689802220, 0, 0, 0),
                     'BASE',
-                    (2,),
+                    (3,),
                 ),
                 (
                     'TStreamerBase',
@@ -10576,3 +10602,33 @@ INFOS.update({
          8, 8, 0, 0, (0, 0, 0, 0, 0), 'double', ()),
     )),
 })
+
+#: A ``TTree``'s and a ``TBranch``'s ``fIOFeatures``, harvested from the ``TTree`` a ROOT 6.40.04
+#: wrote: ROOT streams the one byte of feature bits inside a record of its own, which is why a
+#: record that carries the member is longer than the class alone.
+INFOS.update(
+    {
+        "ROOT::TIOFeatures": (
+            0x1AA12F10,
+            1,
+            (
+                ("TStreamerBasicType", "fIOBits", "", 11, 1, 0, 0,
+                 (0, 0, 0, 0, 0), "unsigned char", ()),
+            ),
+        ),
+    }
+)
+
+#: The streamer rules ROOT 6.40.04 keeps for the classes a file describes, by class - what a
+#: file's ``listOfRules`` holds, and what reading an older version of that class goes by.
+#: Harvested from the ``listOfRules`` list of a tree the oracle wrote, whose two rules are
+#: ``TTree``'s: a tree of any version on reads with ``fDefaultEntryOffsetLen`` and
+#: ``fNClusterRange`` restored, because the versions before 16 and 18 did not write them.
+RULES: dict[str, tuple[str, ...]] = {
+    "TTree": (
+        'type=read sourceClass="TTree" targetClass="TTree" version="[-16]" source="" '
+        'target="fDefaultEntryOffsetLen" code="{ fDefaultEntryOffsetLen = 1000; }" ',
+        'type=read sourceClass="TTree" targetClass="TTree" version="[-18]" source="" '
+        'target="fNClusterRange" code="{ fNClusterRange = 0; }" ',
+    ),
+}

@@ -273,6 +273,9 @@ class Store:
         #: close where one ends; 0 or less leaves it to their size. ROOT's own default is
         #: the compressed bytes - thirty million - after which it chooses.
         self.auto_flush = AUTO_FLUSH
+        #: ``fAutoSave``: the compressed bytes whose passing makes the tree save itself, or -
+        #: once it has saved once - the entries between one save and the next. ROOT's default.
+        self.auto_save = -AUTO_SAVE
         #: ``TTree::kOnlyFlushAtCluster``: baskets close only where a cluster ends.
         self.only_at_cluster = False
         #: The name the tree had when its branches were made, when it has been renamed since:
@@ -280,6 +283,20 @@ class Store:
         self.basket_tree: str | None = None
         #: ``TBranch::SetBasketSize``: a branch's own basket size, by branch.
         self.basket_sizes: dict[str, int] = {}
+        #: What the entries have come to unpacked, summed as ``TTree::Fill`` sums it: the
+        #: measure of whether the fill can have reached the autoflush's thirty million yet.
+        self.raw = 0
+        #: The tree this store's entries are being laid out in as they are filled, and the
+        #: directory it is in - ROOT's own writing, baskets going out as they fill. ``None``
+        #: until the fill comes near enough an autoflush for ROOT to have written anything.
+        self.live: Any = None
+        self.live_dir: Any = None
+        #: How many entries ``live`` holds, and the entries the first autoflush came at -
+        #: ``None`` until the tree's own baskets have been seen to pass the threshold.
+        self.live_at = 0
+        self.live_first: int | None = None
+        #: Whether a ``Write`` finished the live tree, so that a later one is a new cycle.
+        self.live_done = False
 
     def add(self, slot: Slot) -> None:
         self.slots[slot.name] = slot
@@ -303,7 +320,9 @@ class Store:
         self.entries += 1
         if self.circular and self.entries > self.circular:
             self._keep_last(self.circular - self.circular // 10)
-        return sum(slot.takes(value) for slot, value in read)
+        taken = sum(slot.takes(value) for slot, value in read)
+        self.raw += taken
+        return taken
 
     def _keep_last(self, count: int) -> None:
         """``TTree::KeepCircular``: only the newest ``count`` entries stay.
@@ -319,8 +338,12 @@ class Store:
 
     def flush(self) -> None:
         """``FlushBaskets``: the entries filled since the last cluster end one here."""
+        if self.live is not None:
+            self._live_feed()  # so that the tree in the file holds every entry
         if self.entries > (self.clusters[-1] if self.clusters else 0):
             self.clusters.append(self.entries)
+            if self.live is not None:
+                self.live.flush()  # TTree::MarkEventCluster: a cluster of its own
 
     def _autoflushed(self, every: int) -> set[int]:
         """Where the autoflush's every ``every`` entries ended a cluster: none without one.
@@ -411,11 +434,21 @@ class Store:
         branches, which is otherwise refused. Without ``finish`` the baskets ROOT would still
         be filling are left so, as they are in a tree being filled: see
         :meth:`xrdroot.wtree.WritableTree.filling`."""
-        tree = self._made(directory, name, title, classname, empty)
+        live = self.live is not None and self.live_dir is _bare(directory)
+        live = live and name == self.live.name
+        if live:
+            self._live_feed()  # every entry filled, and whatever autosave that brings
+            tree, self.live, self.live_done = self.live, None, True
+        else:
+            tree = self._made(directory, name, title, classname, empty)
         if self.entries:
             columns = self.columns()
-            first = self._first_flush(directory, (name, title, classname), columns)
-            self._clustered(tree, columns, finish, first)
+            named = (name, title, classname)
+            first = self.live_first if live else self._first_flush(directory, named, columns)
+            if not live:
+                self._clustered(tree, columns, finish, first)
+            else:
+                self._clustered(tree, columns, finish, first, start=self.live_at)
         return tree
 
     def _made(self, directory: Any, name: str, title: str, classname: str, empty: bool) -> Any:
@@ -433,6 +466,78 @@ class Store:
         for joined in self.joined().keys() & self.titles.keys():
             tree.title_leaves(joined, self.titles[joined])
         return tree
+
+    def advance(self, directory: Any, named: tuple[str, str, str]) -> None:
+        """Lay out what the fill has come to in ``directory``, as ROOT's ``TTree::Fill`` does.
+
+        ROOT sends a basket as soon as it is full and saves the tree at its first autoflush,
+        so a program that asks the file mid-fill what it has written is told of the baskets
+        and the record already there. This does the same: once the entries come near the
+        autoflush's threshold they are fed to a tree in the file as they are filled - one at
+        a time until the tree finds the entry its own flush comes at, then a cluster at a
+        time - so that the file says what ROOT's says at every entry.
+        """
+        if self.live_done or self._live_off():
+            return
+        if self.live is None and self._live_now():
+            self.live = self._made(directory, *named, False)
+            self.live_dir = _bare(directory)
+            self._live_watched()
+        if self.live is not None:
+            self._live_feed()
+
+    def _live_watched(self) -> None:
+        """Tell the live tree to say at which entry its baskets pass the autoflush, or -
+        told how many entries to flush at - which entries they do from the start."""
+        if self.auto_flush > 0:
+            self.live_first = self.live.auto_flush = int(self.auto_flush)
+        else:
+            self.live.watched = -self.auto_flush
+
+    def _live_off(self) -> bool:
+        """Whether ROOT writes no part of this tree before its ``Write``: one flushing only
+        where a cluster ends, one whose ``FlushBaskets`` already ended one, one that drops
+        entries as it goes, and one told to flush at nothing at all."""
+        return bool(self.circular or self.only_at_cluster or self.clusters or self.auto_flush == 0)
+
+    def _live_now(self) -> bool:
+        """Whether the fill has come near enough the first autoflush for ROOT to write it.
+
+        Told how many entries to flush at, ROOT flushes at that entry and no sooner. Left to
+        its own thirty million compressed bytes it cannot have reached them until the entries
+        come to about that many unpacked, which is what ``Fill`` sums; the quarter more keeps
+        the entry the flush comes at ahead of this, since a basket is stored no larger than
+        the entries it holds.
+        """
+        if self.auto_flush > 0:
+            return self.entries >= self.auto_flush
+        return self.raw * RAW_MARGIN >= -self.auto_flush
+
+    def _live_feed(self) -> None:
+        """Hand the newest entries to the tree in the file, saving it where ROOT saves it."""
+        columns = self.columns()
+        if self.live_first is None:
+            self._live_crossed(columns)
+        if self.live_first is not None:
+            self._clustered(self.live, columns, False, self.live_first, start=self.live_at)
+        self.live_at = self.entries
+
+    def _live_crossed(self, columns: dict[str, Any]) -> None:
+        """Feed one entry at a time until the tree's own baskets pass the autoflush's bytes.
+
+        One at a time is what tells the entry: ROOT looks at the bytes on file after every
+        ``Fill``, and only a tree holding the entries one by one can say which of them made
+        the baskets that went out pass the threshold.
+        """
+        tree = self.live
+        while self.live_at < self.entries and tree.crossed is None:
+            rows = np.array([self.live_at])
+            tree.extend({key: take(values, rows) for key, values in columns.items()})
+            self.live_at += 1
+        if tree.crossed is not None:
+            self.live_first = tree.auto_flush = int(tree.crossed)
+            tree._flush_all()  # TTree::Fill flushes every basket before it resizes them
+            self._saved(tree, self.live_first, self.live_first, self.live_first)
 
     def _first_flush(
         self, directory: Any, named: tuple[str, str, str], columns: dict[str, Any]
@@ -470,7 +575,12 @@ class Store:
         return crossed
 
     def _clustered(
-        self, tree: Any, columns: dict[str, Any], finish: bool, first: int | None
+        self,
+        tree: Any,
+        columns: dict[str, Any],
+        finish: bool,
+        first: int | None,
+        start: int = 0,
     ) -> None:
         """The entries written cluster by cluster, each ended where a cluster does.
 
@@ -481,20 +591,43 @@ class Store:
         ``Write`` sends the last baskets out without marking anything - which, for a tree not
         to be ``finish``-ed, nothing does: those baskets are still filling. At the ``first``
         autoflush ``TTree::OptimizeBaskets`` resizes the baskets, and from there the tree
-        flushes every as many entries again.
+        flushes every as many entries again. The first ``start`` entries are already in the
+        tree - the fill handed them over as they came - so only what ends after them is done.
         """
         every = self.auto_flush if first is None else first
         if every > 0:
             tree.auto_flush = every
         ended = set(self.clusters) | self._autoflushed(every)
         stops = sorted(stop for stop in {*ended, self.entries} if stop > 0)
-        for start, stop in zip([0, *stops[:-1]], stops, strict=True):
-            rows = np.arange(start, stop)
+        for low, stop in zip([0, *stops[:-1]], stops, strict=True):
+            if stop <= start:
+                continue  # already in the tree, flush and save done with it
+            rows = np.arange(max(low, start), stop)
             tree.extend({key: take(values, rows) for key, values in columns.items()})
             self._ended(tree, stop, finish or stop in ended)
-            if stop == first:
-                tree.optimise_baskets(self.auto_flush)
-                tree.autosaved = _autosave(first, tree.zipped()) <= self.entries
+            self._saved(tree, stop, first, every)
+
+    def _saved(self, tree: Any, stop: int, first: int | None, every: int) -> None:
+        """The auto-save a cluster ending at ``stop`` makes, if it makes one.
+
+        The first autoflush sets ``fAutoSave`` to the entries it flushed at, and ``TTree::Fill``
+        saves the tree at every entry count divisible by it - the flush it set it at, and each
+        later one. ROOT sets it whether the flush came from its own thirty-million-byte rule or
+        from ``SetAutoFlush(n)``, and the multiple it works out is what decides: a tree flushed
+        every eight thousand entries at a few kilobytes apiece is told to save every twenty-four
+        thousand, so its first flush saves nothing and only its ``Write`` is in the file. The
+        oracle, measured both ways: ``SetAutoFlush(-4000)`` over 20000 ``Int_t`` entries saves
+        at 7983 and 15966 uncompressed and only ever at 7983 compressed - ``fAutoSave`` 23949
+        there - and ``SetAutoFlush(500)`` over 2000 entries writes one key, ``fAutoSave`` 145000.
+        ``fAutoSave`` itself holds that count, at ROOT's own three hundred million until the
+        first autoflush comes, which no entry count is a multiple of.
+        """
+        if stop == first:
+            tree.optimise_baskets(every)
+            tree.auto_save = self.auto_save = _autosave(first or 0, tree.zipped())
+        if tree.auto_save and stop % tree.auto_save == 0:
+            tree.autosave()
+
 
     def _ended(self, tree: Any, stop: int, flushed: bool) -> None:
         """What ends at ``stop``: a cluster ``FlushBaskets`` marked, or - when the baskets go
@@ -508,8 +641,11 @@ class Store:
         """Forget every entry, keeping the branches: ``TTree::Reset``."""
         for slot in self.slots.values():
             slot.pending, slot.chunks = [], []  # the branches and their titles stay
-        self.entries = 0
+        self.entries = self.raw = 0
         self.clusters = []
+        # A tree already laid out in the file cannot be rewound: what it wrote stays there,
+        # as ROOT's own baskets stay, and the entries filled from here are a tree of their own.
+        self.live, self.live_done = None, True
 
 
 def _autosave(first: int, zipped: int) -> int:
@@ -518,6 +654,16 @@ def _autosave(first: int, zipped: int) -> int:
     default three hundred million - at least one, so the tree is saved there and then when
     a cluster already passes them."""
     return max(first, first * ((AUTO_SAVE // max(zipped, 1)) // first))
+
+
+def _bare(directory: Any) -> Any:
+    """The writable directory itself, with no key-noting wrapper in front of it.
+
+    A pyroot directory hands out a new wrapper each time one asks where a tree goes - one
+    that notes the key in the directory's own list - so what says whether two of them are
+    the same place is the directory both wrap.
+    """
+    return getattr(directory, "_writable", directory)
 
 
 def _raw_bytes(columns: Mapping[str, Any]) -> float:
