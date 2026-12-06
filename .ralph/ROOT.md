@@ -9570,3 +9570,11 @@ measure. `W0-320`/`W0-321` untouched.
 **Round 212's push** (`53aa7974` = origin/main, verified by `git ls-remote`): the first push was
 rejected - the other session had pushed `675e8990` (a canvas-title fix, disjoint files) - and the
 round's seven commits rebased cleanly under it, every gate re-run at the rebased tip.
+
+**Round 212's CI** (run `47608956911` at `01025ce3`): **macOS 3.12 success**, lint, docs and
+distribution success; the four ubuntu jobs `2 failed, 19182 passed` - only the other session's
+two `test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_unchanged_
+travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_
+there`), the same pair round 211 recorded at `47600207975` and red identically at the trunk's
+own runs before it - their session owns that fix; this round touches no qtbench or GUI file,
+and every test it adds passes on every platform.
