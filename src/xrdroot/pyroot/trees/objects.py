@@ -25,7 +25,7 @@ import contextlib
 import struct
 import sys
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -160,8 +160,9 @@ class Members(Kind):
     because that is the streamer the member rows are read by.
     """
 
-    def __init__(self, element: Layout, container: str,
-                 members: tuple[tuple[str, str], ...]) -> None:
+    def __init__(
+        self, element: Layout, container: str, members: tuple[tuple[str, str], ...]
+    ) -> None:
         self.element, self.container = element, container
         self.members = tuple(members)
 
@@ -326,7 +327,8 @@ class PairWhole(_Whole):
         # The members with no record round them, as one entry of an unsplit branch of a class
         # holds them: the record belongs to a value inside a container, not to a branch.
         _Writer(buf, self.catalogue).members(
-            self.layout.name, {name: getattr(obj, name) for name, _code in self.members})
+            self.layout.name, {name: getattr(obj, name) for name, _code in self.members}
+        )
         return bytes(buf.data)
 
 
@@ -397,8 +399,12 @@ class MacroSplit(Kind):
 
         made = payload_of(obj)
         assert made is not None  # a macro's class is what made this kind
-        self.placed.append({name: [bool(item.__dict__.get("_placed")) for item in
-                                   _live(obj, path)] for name, path in self._split.placed_bits()})
+        self.placed.append(
+            {
+                name: [bool(item.__dict__.get("_placed")) for item in _live(obj, path)]
+                for name, path in self._split.placed_bits()
+            }
+        )
         return self._split.taken(made.instance)
 
     def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
@@ -791,8 +797,10 @@ def _bits_rows(rows: list[list[Any]], uniques: list[list[Any]]) -> list[list[byt
     it, which is the word ``TProcessID::GetProcessWithUID`` answers either way.
     """
     return [
-        [_bits_word(int(word) & ~HEAP_BITS, int(unique))
-         for word, unique in zip(row, uniques_row, strict=True)]
+        [
+            _bits_word(int(word) & ~HEAP_BITS, int(unique))
+            for word, unique in zip(row, uniques_row, strict=True)
+        ]
         for row, uniques_row in zip(rows, uniques, strict=True)
     ]
 
@@ -1330,6 +1338,157 @@ class ClonedSlot:
         return self.nbytes(value)
 
 
+class ClonedMember(NamedTuple):
+    """One member of a cloned split object: the columns its value is read from - two for
+    ``TObject::fBits``, whose word the identifier's byte names a process for - and how those
+    become the value the writer's branch holds."""
+
+    columns: tuple[str, ...]
+    make: Any
+
+
+def _plain_value(value: Any) -> Any:
+    """A number member's value is the column's own, as the entry was read into it."""
+    return value
+
+
+def _bits_value(word: Any, unique: Any) -> Any:
+    """The ``fBits`` member's value: the word, and the process its identifier's byte names
+    beside it - :func:`_bits_word`'s law, for an identifier a clone's read already folded."""
+    return _bits_word(int(word) & ~HEAP_BITS, int(unique))
+
+
+class ClonedObject:
+    """A split object branch of a class this session declares, which a clone re-branches.
+
+    ROOT's clone shares the source's branch addresses and re-streams the object at
+    ``Fill``, so the file it writes carries the deep branch tree the source's did: a
+    branch per member, and a base class's members under the base's own. The slot hands
+    the writer the spec the source branch was laid out by, rebuilt through the class the
+    session declares, and each entry's values: the object the source's
+    ``SetBranchAddress`` bound where it bound one - the same way round the writer streams a
+    live one - else each member's own column (roottest/root/io/tree/copy).
+    """
+
+    kind = OBJECT
+    counter = None
+    size = 1
+    code = ""
+
+    def __init__(
+        self,
+        name: str,
+        kind: Any,
+        members: tuple[ClonedMember, ...] | None,
+        follows: dict[str, Any],
+        tree: Any,
+        columns: tuple[str, ...],
+        source: Any,
+    ) -> None:
+        self.name = self.branch = self.title = name
+        self._kind = kind
+        self._spec = kind.spec(None, 0, None)
+        #: How one member's value is made of the columns it was read into, in the order
+        #: the spec's branches hold their columns - or ``None`` when the class holds a
+        #: member only the object it was bound to can answer, which only ``Fill`` of a
+        #: tree that was given the object then reads.
+        self.members = members
+        #: What each column is read through at ``Fill``, by its own name.
+        self._follows = follows
+        #: The tree the clone reads from, whose addresses hold the bound object.
+        self._tree = tree
+        #: The branch's leaf columns, in the order a read fills them - how the object a
+        #: ``SetBranchAddress`` bound is found, when one is.
+        self._columns = columns
+        #: The directory of the file these values were read from, whose ``ProcessID``
+        #: records an identifier's byte names, which the file being written has to hold.
+        self._source = source
+        self.keys = column_keys(name, self._spec.build(name, 32000))
+        self.pending: list[Any] = []
+        self.chunks: list[Any] = []
+
+    def __repr__(self) -> str:
+        return f"<ClonedObject {self.name!r} of {self._spec.classname}>"
+
+    def read(self, counts: Any = None) -> Any:
+        """One entry as ``Fill`` reads it: the bound object, else each member's column."""
+        from .copying import _carried_records
+
+        _carried_records(self._source)  # the source's records, at the indices its words name
+        live = self._live()
+        if live is not None:
+            return self._kind.entry(live)
+        if self.members is None:
+            raise UnsupportedFeatureError(self._unbound())
+        values = {column: follow.get() for column, follow in self._follows.items()}
+        return tuple(
+            member.make(*(values[name] for name in member.columns)) for member in self.members
+        )
+
+    def taken(self, read: Any) -> list[Any]:
+        """Every entry copied at once: each member's value, from the columns read."""
+        from .copying import _carried_records
+
+        _carried_records(self._source)
+        if self.members is None:
+            raise UnsupportedFeatureError(self._unbound())
+        wanted = {name: read[name] for member in self.members for name in member.columns}
+        count = len(next(iter(wanted.values()))) if wanted else 0
+        return [
+            tuple(
+                member.make(*(wanted[name][at] for name in member.columns))
+                for member in self.members
+            )
+            for at in range(count)
+        ]
+
+    def _unbound(self) -> str:
+        """Why a member only the bound object answers stops a copy of the entries."""
+        return (
+            f"the branch {self.name!r} of {self._spec.classname!r} holds members only the object "
+            f"a SetBranchAddress bound to the tree can answer, and none is; bind the "
+            f"address before the clone reads an entry of it"
+        )
+
+    def _live(self) -> Any:
+        """The object the branch's columns were last read into, if the tree was given one.
+
+        A split branch binds one address per member, each holding the same object
+        (:meth:`.bind.bind_object`'s), so the first of them that answers names it.
+        """
+        for column in self._columns:
+            address = getattr(self._tree, "_addresses", {}).get(column)
+            obj = getattr(address, "obj", None)
+            if obj is not None and not isinstance(obj, (int, float)):
+                return obj
+        return None
+
+    def keep(self, value: Any) -> None:
+        self.pending.append(value)
+
+    def seal(self) -> None:
+        if self.pending:
+            self.chunks.append(self.pending)
+            self.pending = []
+
+    def columns(self) -> dict[str, Any]:
+        """Each member's column, keyed as the writer's branch keeps it."""
+        self.seal()
+        rows = [row for chunk in self.chunks for row in chunk]
+        return {key: [row[at] for row in rows] for at, key in enumerate(self.keys)}
+
+    def spec(self) -> Any:
+        return self._spec
+
+    def nbytes(self, value: Any) -> int:
+        """What ``Fill`` says this entry took: the size of what each member's value is."""
+        return 8 * sum(int(np.size(one)) for one in value)
+
+    def takes(self, value: Any) -> int:
+        """How many bytes of a basket one entry took, as a store's slot counts."""
+        return self.nbytes(value)
+
+
 def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> ObjectSlot | None:
     """The slot for a branch given an object, or ``None`` when ``address`` holds no object."""
     obj = _held(address)
@@ -1342,6 +1501,7 @@ def object_slot(name: str, address: Any, split: int, bufsize: int | None) -> Obj
     if isinstance(kind, Macro) and not _splittable(obj, split):
         kind = (_split_macro(name, obj, split, bufsize) if split > 0 else None) or MacroWhole()
     return ObjectSlot(name, address, kind, kind.spec(obj, split, bufsize))
+
 
 def row_object(row: dict[str, Any], classname: str) -> Any:
     """``row`` as an instance of the class ``classname`` names, if it can be made into one.

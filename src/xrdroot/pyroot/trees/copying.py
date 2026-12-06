@@ -19,8 +19,9 @@ from ...errors import UnsupportedFeatureError
 from ...interp import IS_REFERENCED, PID_OFFSET, UID_MASK, Each, Values
 from ...streamers import read_infos
 from ...tree import Jagged
-from ...wbranch import DeclaredWhole, Described, clones_members
+from ...wbranch import BITS_TYPE, CLONES, CLONES_MEMBER, DeclaredWhole, Described, clones_members
 from ...winfo import INFOS
+from ...wsplit import _number, _walk
 from .addresses import Address
 from .objects import ClonedSlot, _source_uuid
 from .store import OBJECT, Slot, memory_tree
@@ -33,6 +34,10 @@ PLATFORM = {"l": "q", "L": "Q"}
 #: The members of a split collection's objects that a file does not read out of the entry:
 #: ``TObject``'s identifier, and the bits that say a reference may point at the object.
 NUMBERED_MEMBERS = ("fUniqueID", "fBits")
+
+#: Where a ``TBranchElement``'s element tuple keeps its ``fID``: ``-2`` names the top of
+#: a branch holding the whole class it names, split as members under it.
+FID = 4
 
 
 class Follow(Address):
@@ -450,8 +455,7 @@ def _slot(tree: Any, leaf: Any, backing: Any) -> Any:
         return Streamed(name, name, spec, Raw(tree, leaf.column), leaf.column)
     sample = branch.array(0, 0)
     code = "C" if leaf.text else _code(sample)
-    follow = Follow(tree, leaf.column, leaf.vector, leaf.text,
-                    leaf.typename if leaf.vector else "")
+    follow = Follow(tree, leaf.column, leaf.vector, leaf.text, leaf.typename if leaf.vector else "")
     name = leaf.column if "." not in leaf.column else leaf.name
     slot = Copied(
         name,
@@ -533,18 +537,167 @@ def _slots(tree: Any, leaves: list[Any], backing: Any) -> tuple[list[Any], set[s
     for leaf in leaves:
         if leaf.column in inside:
             continue
-        found = elements[leaf.column]
-        if found is None:
-            slots.append(_slot(tree, leaf, backing))
-            continue
-        element, split = found
-        members = _members(leaf.column, element, by_column)
-        follows = [_follower(leaf.column, one, tree, source) for one in members]
-        sources = [one.column for one in members]
-        slots.append(ClonedSlot(leaf.column, element, split, sources, follows, source))
-        grouped.add(leaf.column)
-        inside |= {one.column for one in members}
+        slot, top, consumed = _one_slot(tree, leaf, backing, elements, source, by_column)
+        slots.append(slot)
+        inside |= consumed
+        if top is not None:
+            grouped.add(top)
     return _count_slots(slots) + slots, grouped
+
+
+def _one_slot(
+    tree: Any, leaf: Any, backing: Any, elements: dict[str, Any], source: Any,
+    by_column: dict[str, Any],
+) -> tuple[Any, str | None, set[str]]:  # fmt: skip
+    """The slot one leaf makes, its branch's own name where the slot reads its members for it,
+    and the columns those members live in - which no other leaf then makes a slot of.
+
+    A leaf of a plain branch, or of one the flat columns answer, is its own slot; the top of
+    a split collection or of a split object a declared class makes one branch of the whole,
+    and every leaf under it is that branch's to read.
+    """
+    found = elements[leaf.column]
+    if found is None:
+        declared = _declared_split(leaf, backing)
+        if declared is None:
+            return _slot(tree, leaf, backing), None, set()
+        slot, consumed = _declared_slot(tree, leaf, backing, *declared, source)
+        return slot, leaf.column, consumed | {leaf.column}
+    element, split = found
+    members = _members(leaf.column, element, by_column)
+    follows = [_follower(leaf.column, one, tree, source) for one in members]
+    sources = [one.column for one in members]
+    return (
+        ClonedSlot(leaf.column, element, split, sources, follows, source),
+        leaf.column,
+        {one.column for one in members},
+    )
+
+
+def _declared_split(leaf: Any, backing: Any) -> tuple[str, int] | None:
+    """The (class, split level) of a split object branch of a class this session declares,
+    whose top leaf ``leaf`` is - or ``None`` for any other leaf of any other branch.
+
+    ROOT gives such a top ``fID`` -2, sub-branches for the class's members, and the split
+    level it was asked for, all in the file's own record of the branch; whether the class
+    is one this session declares is what says a clone can re-stream the object through it,
+    as ROOT's own clone does through the dictionary it has.
+    """
+    record = getattr(backing[leaf.column], "record", None)
+    if record is None or record.collection or record.element is None:
+        return None
+    if record.element[FID] != -2:
+        return None
+    from ..core.declared import find_class
+
+    if find_class(record.classname) is None:
+        raise UnsupportedFeatureError(
+            f"the branch {leaf.column!r} holds {record.classname} split member by member, and "
+            f"this session declares no {record.classname} to re-stream it with; run the macro "
+            f"that declares the class before cloning the tree"
+        )
+    return record.classname, record.split
+
+
+def _under(tree: Any, column: str) -> tuple[Any, list[Any]]:
+    """The top of the split object branch named ``column``, and its children's leaves.
+
+    A base class's branch holds its members' branches under it, and its own leaf is
+    the branch's alone, so the walk is of the top's children - which is how the read
+    binds one address per member (:meth:`.bind.bind_object`), and where the clone's
+    own values come from.
+    """
+    top = next(info for info in tree._layout() if info.name == column and info.fid == -2)
+    leaves = [leaf for child in top.children for below in child.walk() for leaf in below.leaves]
+    return top, leaves
+
+
+def _declared_slot(tree: Any, leaf: Any, backing: Any, classname: str, split: int,
+                   source: Any) -> tuple[Any, set[str]]:  # fmt: skip
+    """The slot re-branching one split object branch of a class this session declares, and
+    every column of the leaves under the branch, which the slot reads in the object's place.
+
+    The spec is the one the writer splits the class with again - rebuilt through the
+    declaration this session has, as ROOT's clone re-streams the object through the
+    dictionary it has - so the clone's file carries the deep branch tree the source's
+    did: a branch per member, and a base class's members under the base's own.
+    """
+    from ..core.declared import find_class
+    from .objects import ClonedObject, _split_macro
+
+    declared = find_class(classname)
+    assert declared is not None  # _declared_split asked first, and refused without one
+    kind = _split_macro(leaf.column, declared(), split, None)
+    if kind is None:
+        raise UnsupportedFeatureError(
+            f"the branch {leaf.column!r} holds {classname} split member by member, and this "
+            f"writer cannot split the class the session declares for it again; write the tree "
+            f"anew from an object of the class instead of cloning this one"
+        )
+    _top, leaves = _under(tree, leaf.column)
+    readable = set(backing.readable())
+    values = [one for one in leaves if one.column in readable]
+    pairs = _paired(kind, leaf.column, values)
+    members = _declared_members(pairs)
+    follows = {one.column: Follow(tree, one.column, one.vector, one.text, "") for one in values}
+    columns = tuple(one.column for one in leaves)
+    slot = ClonedObject(leaf.column, kind, members, follows, tree, columns, source)
+    return slot, {leaf.column, *columns}
+
+
+def _paired(kind: Any, branch: str, leaves: list[Any]) -> list[tuple[Any, Any]]:
+    """The leafy nodes of the rebuilt spec with the value leaves that read them.
+
+    Both walk the class the same way - bases before members, in the order the streamer
+    information lists them - so they pair one to one; a class whose declared members
+    are not the leaves the file's tree carries cannot be re-streamed, and the clone
+    says so rather than guessing what a leaf was named for.
+    """
+    spec = kind.spec(None, 0, None)
+    nodes = _walk(spec.nodes)
+    if len(nodes) != len(leaves):
+        raise UnsupportedFeatureError(
+            f"the branch {branch!r} of {spec.classname!r} is split, and the class this "
+            f"session declares lays out {len(nodes)} members where the file's tree carries "
+            f"{len(leaves)} of them; a clone re-streams a class through the declaration the "
+            f"session has, so load the declaration the file was written with first"
+        )
+    for node, leaf in zip(nodes, leaves, strict=True):
+        if node.name.partition("[")[0] != leaf.name.partition("[")[0]:
+            raise UnsupportedFeatureError(
+                f"the branch {branch!r} of {spec.classname!r} is split, and the class this "
+                f"session declares names a member {node.name!r} where the file's tree carries "
+                f"a leaf {leaf.name!r}; a clone re-streams a class through the declaration "
+                f"the session has, so load the declaration the file was written with first"
+            )
+    return list(zip(nodes, leaves, strict=True))
+
+
+def _declared_members(pairs: list[tuple[Any, Any]]) -> tuple[Any, ...] | None:
+    """How each leafy node's value is made of the columns it was read into, or ``None``
+    for a member only the object a branch was given can answer.
+
+    A number member's value is its column's own, and ``TObject::fBits`` is its word with
+    the process the identifier beside it names - :func:`.objects._bits_word`'s law, for
+    an identifier a clone's read already folded the byte into. A member deeper than
+    that - a class, a collection, a string - is streamed from the object the source's
+    ``SetBranchAddress`` bound, which is the same way round the writer streams a live one;
+    without such an object nothing can answer it, and the slot says so when it is read.
+    """
+    from .objects import ClonedMember, _bits_value, _plain_value
+
+    members = []
+    for node, leaf in pairs:
+        if node.btype in (CLONES, CLONES_MEMBER) or not (
+            _number(node.stype) or node.stype == BITS_TYPE
+        ):
+            return None
+        if node.stype == BITS_TYPE:
+            uid = next(each for one, each in pairs if str(one.name) == "fUniqueID")
+            members.append(ClonedMember((leaf.column, uid.column), _bits_value))
+        else:
+            members.append(ClonedMember((leaf.column,), _plain_value))
+    return tuple(members)
 
 
 def _follower(branch: str, leaf: Any, tree: Any, source: Any) -> Follow:
@@ -557,8 +710,7 @@ def _follower(branch: str, leaf: Any, tree: Any, source: Any) -> Follow:
     name = leaf.column.rpartition(".")[2]
     if name in NUMBERED_MEMBERS:
         return Live(tree, leaf.column, name, branch, source)
-    return Follow(tree, leaf.column, leaf.vector, leaf.text,
-                  leaf.typename if leaf.vector else "")
+    return Follow(tree, leaf.column, leaf.vector, leaf.text, leaf.typename if leaf.vector else "")
 
 
 def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
