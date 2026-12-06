@@ -9654,3 +9654,16 @@ child's engine path, and the scope-list floor.
 
 **Round 213's commits**: `87f00a6d` (the read laws), `cb3accd8` (the isolate child + the test's subprocess),
 `7ce07a53` (the hist scope list), `28ad076e` (the docs), plus the ledger row and this close.
+
+**Round 213's push** (`36e69c6a` = origin/main, verified by `git ls-remote`): five commits - the read laws
+(`87f00a6d`), the isolate child and the test's subprocess (`cb3accd8`), the hist scope list (`7ce07a53`), the
+three docs pages (`28ad076e`), the ledger row and the baselines (`36e69c6a`). No rebase needed: no other session
+pushed under the round.
+
+**Round 213's CI** (run `47617076655` at `36e69c6a`): **macOS 3.12 success**, lint, docs and distribution
+success; the four ubuntu jobs `2 failed, 19185 passed` - only the other session's two
+`test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_unchanged_travels_to_its_heights`,
+`test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_there`), the same pair rounds 211 and 212
+recorded and red identically at the trunk's own runs before it - their session owns that fix; this round
+touches no qtbench or GUI file, and the +3 (19182 -> 19185 passed) are its own three tests, green on every
+platform.
