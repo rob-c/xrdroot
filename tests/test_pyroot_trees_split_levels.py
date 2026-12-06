@@ -479,3 +479,37 @@ void holddraw() {}
     drawn = ROOT.gROOT.FindObject("drawn")
     assert drawn.GetEntries() == 12, "one value per element of every entry"
     assert drawn.GetMean() == 7.0, "the records' own member"
+
+
+def test_a_whole_branch_s_member_of_a_template_instance_is_read_by_its_own_class() -> None:
+    """A member whose declared type is an alias - `using Holder = HolderT<int>` - reads
+    back whole with its values: whatever class the read builds the record by, the alias
+    and the instance it names are the one class, and the member's own value comes through
+    the whole branch the fixed array of classes keeps as its fallback."""
+    source = r"""
+template <class T = int>
+class HolderT {
+public:
+   T m_v = 9;
+};
+using Holder = HolderT<int>;
+class Outer {
+public:
+   Holder m_h;
+};
+void aliaswrite() {}
+"""
+    run_source(source, "aliaswrite.C")
+    with ROOT.TFile.Open("alias.root", "RECREATE") as handle:
+        tree = ROOT.TTree("t", "alias")
+        outer = DECLARED["Outer"]()
+        outer.m_h.m_v = 5
+        tree.Branch("whole", outer)
+        tree.Fill()
+        tree.SetDirectory(handle)
+        tree.Write()
+    with ROOT.TFile.Open("alias.root") as opened:
+        reader = ROOT.TTreeReader("t", opened)
+        value = ROOT.TTreeReaderValue[DECLARED["Outer"]](reader, "whole")
+        assert reader.Next()
+        assert value.Get().m_h.m_v == 5, "the member read by the instance's own description"
