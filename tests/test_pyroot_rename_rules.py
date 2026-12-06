@@ -233,5 +233,7 @@ def test_a_rule_that_does_more_than_move_one_member_registers_nothing() -> None:
         'source="float charged" code="{ sumCharged = onfile.charged; }"\n',
         '#pragma read sourceClass="Flow" targetClass="Flow" version="[2]" '
         'target="sumCharged" code="{ sumCharged = onfile.charged; }"\n',
+        '#pragma read sourceClass="Flow" targetClass="Flow" version="[2]" '
+        'source="float charged" target="sumCharged" code="sumCharged = onfile.charged;"\n',
     ):
         assert rename_rules(text) == [], text
