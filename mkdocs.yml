@@ -222,6 +222,8 @@ nav:
   - "The class resolver asks the declared registry before the ROOT namespace": gotchas/the-class-resolver-asks-the-declared-registry-before-the-root.md
   - "A nested std::array's flat run is chunked by its element's width": gotchas/a-nested-std-array-s-flat-run-is-chunked-by-its-element-s-width.md
   - "A bare catalogue ask resolves to a namespaced declaration": discoveries/a-bare-catalogue-ask-resolves-to-a-namespaced-declaration.md
+  - "A bare name resolves by the scope it is written in": discoveries/a-bare-name-resolves-by-the-scope-it-is-written-in.md
+  - "A write reaches no class through a transient member": discoveries/a-write-reaches-no-class-through-a-transient-member.md
   - "An isolated-import test resolves the engines through the editable install": gotchas/an-isolated-import-test-resolves-the-engines-through-the.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
