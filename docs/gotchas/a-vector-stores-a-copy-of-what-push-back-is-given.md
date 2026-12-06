@@ -1,0 +1,35 @@
+# A vector stores a copy of what `push_back` is given
+
+`std::vector<Electron>::push_back(e)` in C++ **copies** `e` into the vector: the
+caller's object is the caller's own afterwards, and the item the vector holds is
+its own copy at the state `e` had at the push. The kit kept the *same Python
+object*, so a caller that went on changing its own object changed the vector's
+items too — roottest's cms-00 rename trio (`execWriteRename.cxx`) filled one
+`Electron e` in a loop, and every item printed the **last** loop's members
+(`fValue: 10, charged: 101, neutral: 102`) where ROOT prints each turn's own
+(`0/1/2` then `10/101/102`).
+
+The law a set and a map already held (`pycppstd.containers._held`, measured in
+round 203: "C++ stores a *copy* of what `insert` and `m[k] = v` are given, so a
+caller that goes on changing its own object does not change what the container
+holds") is the vector's law as well: `_ObjectVector._stored` runs every value a
+caller hands it through the same holding, at each of the five storage points —
+`push_back`, `insert` (through `assign`), `assign`, `resize` and
+`v[i] = value`:
+
+- a **native** element (a number, a nested native vector) is already copied by
+  its conversion, and is kept;
+- a **string** is copied — `std::string` is mutable here, and C++ copies it too;
+- a **class held by value**, a pair, a set, a map — anything mutable — is
+  deep-copied, `_held`'s own law;
+- a **pointer** keeps naming its original object, which is what copying a
+  pointer means.
+
+`emplace_back` constructs its element from the arguments, so the object it
+stores is fresh already; the one-argument fall-through goes through
+`push_back` and copies like any other.
+
+The measure of the fix is the trio's own print: `Electron #0` answers
+`fValue: 0, charged: 1, neutral: 2` again, `WriteRename` and both of its
+readers PASS, and nothing else in the io or tree kinds moves — a rule worth
+keeping in mind when a container's items print the *last* state of anything.
