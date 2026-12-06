@@ -214,12 +214,14 @@ nav:
   - "A class member at split level one is a branch of its own": instructions/a-class-member-at-split-level-one-is-a-branch-of-its.md
   - "A fixed array of a program's classes is the childless branch the oracle names with its dimensions": instructions/a-fixed-array-of-a-program-s-classes-is-the-childless-branch.md
   - "A class a namespace declares is that namespace's in the file it is written to": instructions/a-class-a-namespace-declares-is-that-namespace-s-in-the-file-it.md
+  - "A branch a split object's member is offers the members its records hold": instructions/a-branch-a-split-object-s-member-is-offers-the-members-its.md
   - "A pair's TClass answers the members its emulated description gives it": gotchas/a-pairs-tclass-answers-the-members-its-emulated.md
   - "kBranchObject on a non-TObject whole branch crashes ROOT's reader": gotchas/kbranchobject-on-a-non-tobject-whole-branch-crashes-root-s.md
   - "A member-wise record's checksum names the layout that wrote it": gotchas/a-member-wise-records-checksum-names-the-layout-that.md
   - "A vector of strings is the collection the oracle writes, not a column of text": gotchas/a-vector-of-strings-is-the-collection-the-oracle-w.md
   - "The class resolver asks the declared registry before the ROOT namespace": gotchas/the-class-resolver-asks-the-declared-registry-before-the-root.md
   - "A nested std::array's flat run is chunked by its element's width": gotchas/a-nested-std-array-s-flat-run-is-chunked-by-its-element-s-width.md
+  - "A bare catalogue ask resolves to a namespaced declaration": discoveries/a-bare-catalogue-ask-resolves-to-a-namespaced-declaration.md
   - "An isolated-import test resolves the engines through the editable install": gotchas/an-isolated-import-test-resolves-the-engines-through-the.md
   - Instructions:
       - Triage merge conflicts before delegating: instructions/triage-merge-conflicts-mechanically-before-delegating-and-never.md
