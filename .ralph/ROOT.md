@@ -9886,3 +9886,23 @@ distribution green; **macOS 3.12 success — 19211 passed, 16 skipped, 42 xfaile
 travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_
 simply_there`), 19207 passed on every one of them — the same pair as rounds 211-215,
 red identically at the trunk's own runs. Their session owns the fix.
+
+**Round 216's final verification** — the exact command an external monitor reruns from
+a fresh worktree at the pushed tip, and its measured answer:
+
+```bash
+R=$HOME/.cache/xrdroot-runs/ralph-round-202612061500
+cd /Users/rcurrie/src/xrdroot && git worktree add --detach $R/verify216 055f9d98
+cd $R/verify216 && export PYTHONPATH=$PWD/src:$PWD/pycppstd/src:$PWD/pycxx/src:$PWD/pyrntuple/src
+/Users/rcurrie/src/xrdroot/.venv/bin/python -m tools.rootsuite run \
+    --root /Users/rcurrie/src/.xrdroot-scratch/rootsrc --jobs 2 --xrdroot-src $PWD/src \
+    --out $R/verify216-run --kind roottest \
+    --only 'roottest/root/io/datamodelevolution/cms-00/*Rename*'
+```
+
+answers `{"roottest": {"PASS": 3, "FAIL": 0, "DIFF": 0, "UNSUPPORTED": 0, ...}}` —
+`WriteRename`, `ReadRename1` and `ReadRename2` all PASS, verified at the pushed tip
+`055f9d98` (21.9 s; the worktree removed after). And the CI note's own run
+(`47666968180`, at `055f9d98`) answers the same shape the code tip's did: lint, docs
+and distribution green, **macOS 3.12 success**, the four ubuntus red with exactly the
+other session's two `test_gui_qtbench_plot.py` QImage failures each and nothing else.
