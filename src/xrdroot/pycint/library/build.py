@@ -26,7 +26,7 @@ from ..dialect import LIBRARY as DIALECT
 from . import checks
 from .manifest import SUFFIX, Library, read, write
 from .selection import requested, selected
-from .translate import Declared, digest, translated_unit
+from .translate import Declared, digest, rename_rules, translated_unit
 
 __all__ = [
     "BuildError",
@@ -84,6 +84,7 @@ def _unit(
         headers=headers, digest=digest(inputs + headers),
         translator=translator_version(), names=found.top, namespaces=found.namespaces,
         classes=found.classes, enums=[note.as_stored() for note in found.enums],
+        rules=rename_rules(source),
     ), found  # fmt: skip
 
 
@@ -247,7 +248,7 @@ def build_aclic(
         made.returns, sources=inputs, headers=headers, digest=digest(inputs + headers),
         translator=translator_version(),
         names=found.top, namespaces=found.namespaces, classes=found.classes, rootmap=False,
-        enums=[note.as_stored() for note in found.enums],
+        enums=[note.as_stored() for note in found.enums], rules=rename_rules(text),
     )  # fmt: skip
     write(library, out)
     return library

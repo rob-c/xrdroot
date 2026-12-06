@@ -890,15 +890,54 @@ def _new(cls: type) -> Any:
 
 
 def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
-    """``obj`` given the members of ``row``, by the declaration of ``cls``."""
+    """``obj`` given the members of ``row``, by the declaration of ``cls``.
+
+    A member the row does not hold under the class's own name comes from a rename rule
+    the session declared, which is how a file an older model wrote fills the class the
+    session declares now.
+    """
     _own, bases, _fields = cls.__dict__["_cxx_layout_"]
     for base in bases:
         _fill_base(obj, cls, str(base), row.get(str(base)))
     for name, attribute, made in _fills_of(cls):
         if name not in row:
             name = _dimensioned(name, row)
+        if name not in row:
+            name = _moved_from(cls, name, row) or name
         if name in row:
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
+
+
+#: The rename rules the session's dictionaries declared, by the bare name of the class a
+#: rule moves a member into: each entry the target member and the member on file it came
+#: from. Only a rule that moves one member of one class registers (``rename_rules``); a
+#: rule that does more is not one this kit can apply, and changes nothing.
+_RENAMES: dict[str, list[tuple[str, str]]] = {}
+
+
+def note_renames(rules: list[dict[str, Any]]) -> None:
+    """The rename rules a translated library declared, kept for every read that fills a
+    class they name - the same reason ROOT's dictionary carries them.
+    """
+    for rule in rules:
+        _RENAMES.setdefault(str(rule["targetClass"]), []).append(
+            (str(rule["target"]), str(rule["source"]))
+        )
+
+
+def _moved_from(cls: type, member: str, row: Mapping[str, Any]) -> str | None:
+    """The member on file a rename rule moves into ``member`` of ``cls``, that the row
+    holds - or ``None`` when no rule the session declared moves it.
+
+    The rule's own members are its guard: it fires only where the row holds the member the
+    file was written with and does not hold the one the class declares now, which is the
+    same test ROOT makes of a rule at the members themselves. The on-file version a
+    rule's ``version=`` names is not carried by a row, so the range is not consulted.
+    """
+    for target, source in _RENAMES.get(cls.__name__, ()):
+        if target == member and source in row:
+            return source
+    return None
 
 
 def _dimensioned(name: str, row: Mapping[str, Any]) -> str:

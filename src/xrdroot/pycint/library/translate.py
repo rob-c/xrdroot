@@ -44,11 +44,13 @@ from ..dialect import LIBRARY as DIALECT
 __all__ = [
     "Declared",
     "EnumNote",
+    "RenameNote",
     "translated_unit",
     "declared",
     "declared_in",
     "enums_of",
     "with_extra_includes",
+    "rename_rules",
     "digest",
 ]
 
@@ -123,6 +125,18 @@ class Declared:
 #: so the pragma is read off the text itself.
 EXTRA_INCLUDE = re.compile(r'^[ \t]*#[ \t]*pragma[ \t]+extra_include[ \t]*"([^"]+)"', re.M)
 
+#: ``#pragma read sourceClass="Flow" targetClass="Flow" version="[2]" source="float charged"
+#: target="sumCharged" code="{ sumCharged = onfile.charged; }"``: the schema-evolution rule
+#: rootcling reads off a header or a macro, its fields in any order and each in quotes. It is
+#: read off the text for the same reason ``extra_include`` is: the one pass a dictionary and a
+#: compile share is the pass that defines ``__ROOTCLING__``, which is what guards the pragma.
+READ_PRAGMA = re.compile(
+    r"^[ \t]*#[ \t]*pragma[ \t]+read[ \t]+(?P<fields>(?:\w+[ \t]*=[ \t]*\"[^\"]*\"[ \t]*)+)$",
+    re.M,
+)
+#: One field of a rule: its name, and its value without the quotes.
+RULE_FIELD = re.compile(r"(\w+)[ \t]*=[ \t]*\"([^\"]*)\"")
+
 
 def with_extra_includes(source: str) -> str:
     """``source`` with every header a ``#pragma extra_include`` names included before it.
@@ -135,6 +149,103 @@ def with_extra_includes(source: str) -> str:
     if not named:
         return source
     return "".join(f'#include "{each}"\n' for each in named) + source
+
+
+@dataclass
+class RenameNote:
+    """A schema-evolution rule a unit declares, as a library keeps it: the member on file
+    a rule's ``source`` names moves into the member its ``target`` names, of the class the
+    rule spells.
+
+    A dictionary carries these beside the classes it describes because a read consults
+    them by name when it fills the class the session declares from a file an older model
+    wrote - a member the file holds under another name is what a rule is for
+    (roottest/root/io/datamodelevolution/cms-00's rename trio).
+    """
+
+    #: The class the moved member belongs to, as its rule's ``targetClass`` spells it.
+    targetClass: str
+    #: The member on file the value comes from.
+    source: str
+    #: The member of the class the value moves into.
+    target: str
+
+    def as_stored(self) -> dict[str, Any]:
+        """The note as a library's file keeps it, which is plain JSON."""
+        return {"targetClass": self.targetClass, "source": self.source, "target": self.target}
+
+    @staticmethod
+    def of_stored(stored: dict[str, Any]) -> RenameNote:
+        """The note a library's file kept."""
+        return RenameNote(str(stored["targetClass"]), str(stored["source"]), str(stored["target"]))
+
+
+def rename_rules(source: str) -> list[dict[str, Any]]:
+    """The rename rules ``source`` declares with ``#pragma read``: a member that moved to
+    another name between the schema a file was written with and the class the session
+    declares, which is the one shape of a rule this kit honours. A rule that does more
+    than move one member of one class - code with arithmetic or calls, a source of several
+    members, a member of another class - is not one it can apply, so it registers nothing
+    and the read leaves the member where the class's constructor had it, as it did before."""
+    found: list[dict[str, Any]] = []
+    for pragma in READ_PRAGMA.finditer(source):
+        fields = dict(RULE_FIELD.findall(pragma.group("fields")))
+        rule = _renamed_of(fields)
+        if rule is not None:
+            found.append(rule.as_stored())
+    return found
+
+
+def _renamed_of(fields: dict[str, str]) -> RenameNote | None:
+    """The rule the fields declare, when it moves one member of one class and no more.
+
+    Both classes must be the same one - a member renamed inside its own class - because
+    the read that consults the rule knows the class it fills, not the class the file was
+    written with. The target is a member of its own: a rule whose target is a member of a
+    member (``m_d.m_punit``) moves a value somewhere this fill does not reach.
+    """
+    spelled = [fields.get(name, "") for name in ("sourceClass", "targetClass", "source", "target")]
+    if not all(spelled):
+        return None
+    if _bare(spelled[0]) != _bare(spelled[1]):
+        return None
+    source = _one_member(spelled[2])
+    target = spelled[3].strip()
+    if source is None or not target or "." in target:
+        return None
+    if not _moves(fields.get("code", ""), target, source):
+        return None
+    return RenameNote(_bare(spelled[1]), source, target)
+
+
+def _bare(classname: str) -> str:
+    """A class's bare name - ``LHCb::Track`` is ``Track`` - which is the name a read finds
+    the declared class by, the same name a translation gives the class."""
+    return classname.strip().split("::")[-1].strip()
+
+
+def _one_member(source: str) -> str | None:
+    """The one member a rule's ``source`` names, when it names exactly one: ``float
+    charged`` is ``charged``, with or without the type; ``int m_unit; ClassAIns m_d;``
+    names two, and a rule that moves two members is not one move."""
+    declarations = [each for each in source.split(";") if each.strip()]
+    if len(declarations) != 1:
+        return None
+    tokens = declarations[0].split()
+    return tokens[-1] if tokens else None
+
+
+def _moves(code: str, target: str, source: str) -> bool:
+    """Whether the rule's code is the move itself - ``{ sumCharged = onfile.charged; }``,
+    or no code at all, which is the same move - and nothing more: code with arithmetic or
+    a call (``m_unit = 10*onfile.m_unit``) is a rule this kit cannot run."""
+    if not code.strip():
+        return True
+    body = re.fullmatch(r"\s*\{(.*)\}\s*", code, re.S)
+    if body is None:
+        return False
+    move = r"\s*" + re.escape(target) + r"\s*=\s*onfile\." + re.escape(source) + r"\s*;\s*"
+    return re.fullmatch(move, body[1]) is not None
 
 
 def translated_unit(

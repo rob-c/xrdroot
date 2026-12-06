@@ -761,3 +761,49 @@ def test_a_single_kind_container_names_its_one_element_in_its_own_name() -> None
         "vector<>",
     ):
         assert containers.element_spelling(not_one) is None, not_one
+
+
+def test_push_back_stores_a_copy_of_the_value_it_is_given() -> None:
+    """C++'s ``push_back``, ``assign``, ``resize`` and ``v[i] = x`` copy the value they are
+    given, so a caller that goes on changing its own object does not change the vector's
+    items - roottest's cms-00 rename trio fills one ``Electron e`` in a loop, and the first
+    item printed the last one's members until this law held here too."""
+    class Held:
+        def __init__(self, value: int = 0) -> None:
+            self.value = value
+
+    values = containers.std.vector["Held"]()
+    one = Held(1)
+    values.push_back(one)
+    one.value = 2
+    assert values[0].value == 1  # the caller's object is the caller's own
+    fresh_value = Held(4)
+    values.resize(2, fresh_value)
+    fresh_value.value = 5
+    assert [each.value for each in values] == [1, 4]
+    values.assign([fresh_value])
+    fresh_value.value = 6
+    assert [each.value for each in values] == [5]
+    values[0] = one
+    one.value = 7
+    assert [each.value for each in values] == [2]
+
+
+def test_push_back_stores_a_copy_of_a_string_it_is_given() -> None:
+    """A ``std::string`` is as copyable as a class is: the vector's item is its own text,
+    not the one the caller goes on changing."""
+    values = containers.std.vector["string"]()
+    one = containers.string("a")
+    values.push_back(one)
+    one += "b"
+    assert str(values[0]) == "a"
+
+
+def test_push_back_stores_a_copy_of_a_container_it_is_given() -> None:
+    """A vector held inside another is copied the same way a class is: the inner container
+    the caller keeps is not the one the vector holds."""
+    inner = containers.std.set["int"]([1])
+    values = containers.std.vector[containers.std.set["int"]]()
+    values.push_back(inner)
+    inner.insert(2)
+    assert list(values[0]) == [1]

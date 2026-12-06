@@ -973,6 +973,21 @@ class _ObjectVector(_Container):
     def __getitem__(self, index: Any) -> Any:
         return self._items[index]
 
+    def _stored(self, value: Any) -> Any:
+        """The element the vector keeps: C++ copies what ``push_back``, ``insert``,
+        ``assign``, ``resize`` and ``operator=`` are given, so a caller that goes on
+        changing its own object - one ``Electron e`` refilled between its ``push_back``es
+        (roottest's cms-00 rename trio) - does not change the vector's items. A native
+        element's conversion already copied it; a string, a class held by value and
+        another container are copied here, the law a set and a map hold theirs with
+        (``_held``); a pointer keeps naming its original object."""
+        kept = _vector_value(self.element, value, _converted)
+        if self.element is string:
+            return string(kept)
+        if _native_vector_value(self.element):
+            return kept
+        return _held(self.element, kept)
+
     def __setitem__(self, index: Any, value: Any) -> None:
         if isinstance(index, slice):
             # ``std::sort`` writes its sorted range back with a whole slice, and each of the
@@ -980,13 +995,11 @@ class _ObjectVector(_Container):
             # pair of pairs - a vector of two ``pair<int, TH1F>`` read as one
             # ``pair<pair<...>, pair<...>>`` - and then fail converting an element that is no
             # number.
-            self._items[index] = [
-                _vector_value(self.element, one, _converted) for one in value
-            ]
+            self._items[index] = [self._stored(one) for one in value]
             return
         if self._assign_element(index, value):
             return
-        self._items[index] = _vector_value(self.element, value, _converted)
+        self._items[index] = self._stored(value)
 
     def _assign_element(self, index: int, value: Any) -> bool:
         if (type(index) is not int or type(value) is not self.element
@@ -1009,7 +1022,7 @@ class _ObjectVector(_Container):
         return hash(tuple(self._items))
 
     def push_back(self, value: Any) -> None:
-        self._items.append(_vector_value(self.element, value, _converted))
+        self._items.append(self._stored(value))
 
     def __iadd__(self, values: Any) -> Any:
         """``v += values``: PyROOT's ``insert`` of each of them at the end."""
@@ -1051,10 +1064,10 @@ class _ObjectVector(_Container):
         del self._items[size:]
         while len(self._items) < size:
             self._items.append(_default(self.element) if value is None else
-                               _vector_value(self.element, value, _converted))  # fmt: skip
+                               self._stored(value))  # fmt: skip
 
     def assign(self, values: Iterable[Any]) -> None:
-        self._items = [_vector_value(self.element, value, _converted) for value in values]
+        self._items = [self._stored(value) for value in values]
 
     def data(self) -> list[Any]:
         return self._items

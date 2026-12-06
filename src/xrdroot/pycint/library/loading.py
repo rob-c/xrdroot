@@ -260,6 +260,7 @@ def _declare(loaded: Loaded) -> None:
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _dictionaried(loaded)
     _enumerated(loaded)
+    _ruled(loaded)
 
 
 def _enumerated(loaded: Loaded) -> None:
@@ -283,6 +284,22 @@ def _enumerated(loaded: Loaded) -> None:
         owner = note.qualified.rpartition("::")[0]
         note_enum(note.qualified, note.items, "" if owner in classes else owner,
                   note.underlying, note.scoped)  # fmt: skip
+
+
+def _ruled(loaded: Loaded) -> None:
+    """Tell the schema evolution which rename rules this library's text declared.
+
+    A ``#pragma read`` rule is rootcling's: the dictionary the library stands for carries
+    it, and a read that fills the class the session declares consults it when the file
+    holds a member under a name the class no longer uses - roottest's cms-00 rename trio
+    reads a ``Flow`` written with ``charged`` and ``neutral`` through one that declares
+    ``sumCharged`` and ``sumNeutral``.
+    """
+    if not loaded.library.rules:
+        return
+    from ...pyroot.core.declared import note_renames
+
+    note_renames(loaded.library.rules)
 
 
 def _dictionaried(loaded: Loaded) -> None:

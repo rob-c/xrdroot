@@ -29,7 +29,7 @@ __all__ = ["FORMAT", "SUFFIX", "LIBRARY_SUFFIXES", "Library", "read", "write", "
 #: What a library file says it is in its ``format`` field.
 FORMAT = "xrdroot-library"
 #: The version of the layout below; a different one is rebuilt, never misread.
-VERSION = 2
+VERSION = 3
 #: The extension of a translated library, where a compiler would write ``.so``.
 SUFFIX = ".xrdlib"
 #: The extensions ROOT accepts after a library's name, every one meaning the same library.
@@ -64,6 +64,10 @@ class Library:
     #: The enumerations it declares, as ROOT's interpreter knows them once it is loaded: each
     #: by its qualified name, with its constants' values (:class:`.translate.EnumNote`).
     enums: list[dict[str, Any]] = field(default_factory=list)
+    #: The schema-evolution rename rules its macros and headers declared, read off their text
+    #: (:class:`.translate.RenameNote`): the members a ``#pragma read`` moves to another name,
+    #: which a read of an older model's file consults when a member is not where it was.
+    rules: list[dict[str, Any]] = field(default_factory=list)
     #: What a dictionary was asked to select - a LinkDef's ``#pragma link`` lines, a genreflex
     #: selection file's classes - which are the classes it gives a dictionary to. A header's
     #: other classes are translated with it but have none, as ROOT's dictionary has none of
