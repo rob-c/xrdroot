@@ -9496,3 +9496,11 @@ and `W0-321` opened, ten commits:
   Six docs pages, `mkdocs` nav wired.
 - **W0-320** (aclic00's `kInterpreted` state and its no-streamer member warnings) and
   **W0-321** (checkRealData's missing `ArrayHolder` listing) opened from the round's probes.
+
+**Round 211's CI** (run `47600207975` at `f9105b21`): **macOS 3.12 green**, lint, docs and
+distribution green; the four ubuntu jobs `2 failed, 19180 passed` - only the other session's
+two `test_gui_qtbench_plot.py` QImage tests (`test_a_new_picture_whose_binning_is_unchanged_
+travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_simply_
+there`), red identically at the trunk's own runs before this push (round 210 recorded the
+same pair at `47559302337` and `47564157815`) - their session owns that fix; this round
+touches no qtbench or GUI file, and every test it adds passes on every platform.
