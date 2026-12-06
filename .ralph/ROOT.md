@@ -9877,3 +9877,12 @@ string, a pair of pointers kept, one of the kit's own containers keeping its ref
 (`docs/gotchas/a-vector-stores-a-copy-of-what-push-back-is-given.md`,
 `docs/instructions/a-renamed-member-is-read-through-the-rule-the-session-s-library-carries.md`),
 both nav-wired.
+
+**Round 216's CI** (run `47659857161`, the pushed tip `9821365c`): lint, docs and
+distribution green; **macOS 3.12 success — 19211 passed, 16 skipped, 42 xfailed,
+0 failed** (the round's nine new tests pass there); the four ubuntu jobs
+(3.10/3.11/3.12/3.13) red with exactly **two failures each** — the other session's
+`test_gui_qtbench_plot.py` QImage pair (`test_a_new_picture_whose_binning_is_unchanged_
+travels_to_its_heights`, `test_a_morph_can_be_switched_off_and_then_the_picture_is_
+simply_there`), 19207 passed on every one of them — the same pair as rounds 211-215,
+red identically at the trunk's own runs. Their session owns the fix.
