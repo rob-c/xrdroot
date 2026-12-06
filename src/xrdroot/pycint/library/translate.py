@@ -174,11 +174,6 @@ class RenameNote:
         """The note as a library's file keeps it, which is plain JSON."""
         return {"targetClass": self.targetClass, "source": self.source, "target": self.target}
 
-    @staticmethod
-    def of_stored(stored: dict[str, Any]) -> RenameNote:
-        """The note a library's file kept."""
-        return RenameNote(str(stored["targetClass"]), str(stored["source"]), str(stored["target"]))
-
 
 def rename_rules(source: str) -> list[dict[str, Any]]:
     """The rename rules ``source`` declares with ``#pragma read``: a member that moved to
