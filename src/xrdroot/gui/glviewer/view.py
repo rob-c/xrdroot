@@ -297,6 +297,7 @@ class GLView:
         self.closed = True
         _OPEN.discard(self)
         if shiboken6.isValid(self.widget):  # Qt may have taken it down already, at exit
+            self.view.setUrl(QtCore.QUrl("about:blank"))
             self.widget.hide()
             self.widget.deleteLater()  # the view, and the page it holds, with it
             # a deletion waits for an event loop; there may be none running, so do it now

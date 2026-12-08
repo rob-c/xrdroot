@@ -490,16 +490,26 @@ SCRIPT = """
   xrd.snapshot = function (width, height, format) {
     xrd.picture = null;
     const asked = {format: format || "png", width: width, height: height};
-    const attempt = left => Plotly.toImage(plot, asked).then(url => {
+    const once = () => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("snapshot timed out")), 12000);
+      Plotly.toImage(plot, asked).then(url => {
+        clearTimeout(timer);
+        resolve(url);
+      }, failure => {
+        clearTimeout(timer);
+        reject(failure);
+      });
+    });
+    const attempt = left => once().then(url => {
       xrd.picture = url;
       post("picture", {size: url.length});
     }, failure => {
-      if (left > 0) return new Promise(done => setTimeout(done, 100)).then(() => attempt(left - 1));
+      if (left > 0) return draw().then(() => attempt(left - 1));
       console.error(failure);
       xrd.picture = "";
       post("picture", {size: 0});
     });
-    return chain.then(() => attempt(2));
+    return chain.then(() => attempt(1));
   };
 
   // What the page shows, for a program - and a test - to ask.
