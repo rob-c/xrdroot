@@ -170,7 +170,7 @@ class GLView:
         else:
             self._waiting.append(ticketed)
 
-    def settle(self, timeout: float = 30.0) -> bool:
+    def settle(self, timeout: float = 60.0) -> bool:
         """Wait until the page has drawn its first scene and finished everything asked of it."""
         return wait_until(lambda: bool(self._drawn) and self._done >= self._asked, timeout)
 
