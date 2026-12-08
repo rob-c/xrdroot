@@ -38,7 +38,7 @@ import numpy as np
 from ..cppstd.contraction import fmuladd
 from . import gauss, histogram, landau, libm, poisson
 
-__all__ = ["Sampler", "TRandom", "nonzero", "pin_clock_seed", "uuid_bytes"]
+__all__ = ["Sampler", "TRandom", "nonzero", "pin_clock_seed", "pinned_seed", "uuid_bytes"]
 
 #: The fewest draws made at a time, so that drawing one number at a time
 #: costs a slice of an array rather than a trip to the generator.
@@ -102,6 +102,16 @@ def pin_clock_seed(seed: Any) -> None:
     """
     global _PINNED
     _PINNED = seed_value(seed) % UINT or None
+
+
+def pinned_seed() -> int | None:
+    """The seed a pinned run reads instead of the clock, or ``None`` for the clock itself.
+
+    What a run given ``--seed`` answers ``time(0)`` with: a macro that seeds a generator
+    from the clock asks the same question as one that asks ``gRandom->SetSeed()`` with
+    no argument, and a run that has to be compared with another needs both repeated.
+    """
+    return _PINNED
 
 
 def _with_pin(seed: int) -> int:

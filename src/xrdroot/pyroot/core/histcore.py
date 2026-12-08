@@ -186,7 +186,7 @@ class Booked:
             if auto == {0} and self.DIM == 1:  # buffered, as ROOT's own axis of no range is
                 from .histgrowth import DEFAULT_BUFFER, growing
 
-                growing(self, DEFAULT_BUFFER[0])
+                growing(self, DEFAULT_BUFFER[0], unranged=True)
         return [
             (spec[0], 0.0, float(spec[0])) if at in auto else spec for at, spec in enumerate(specs)
         ]

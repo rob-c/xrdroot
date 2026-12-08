@@ -22,9 +22,17 @@ from __future__ import annotations
 from .mersenne import TRandom3
 from .ranlux import TRandom1
 from .tausworthe import TRandom2
-from .trandom import TRandom, pin_clock_seed
+from .trandom import TRandom, pin_clock_seed, pinned_seed
 
-__all__ = ["TRandom", "TRandom1", "TRandom2", "TRandom3", "gRandom", "pin_clock_seed"]
+__all__ = [
+    "TRandom",
+    "TRandom1",
+    "TRandom2",
+    "TRandom3",
+    "gRandom",
+    "pin_clock_seed",
+    "pinned_seed",
+]
 
 #: ROOT's global generator: a ``TRandom3`` at its default seed of 4357, as
 #: ``TRandom3.cxx`` makes it when ROOT starts.

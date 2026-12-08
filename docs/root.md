@@ -1751,6 +1751,14 @@ what is written into them is rounded to 32 bits; `TMatrixT<float>` is
 `TMatrixF`. `GetSub`, `SetSub`, `RowNorm` and `ColNorm` are the rest of
 `TMatrixTBase`'s members the macros use.
 
+**A run's own statistics.** `TStatistic` is ROOT's running mean and variance:
+`Fill(val, w)` keeps the second moment as `TStatistic::Fill` updates it, so
+`GetMean()`, `GetVar()`, `GetRMS()`, `GetMeanErr()`, `GetNeff()`, `GetMin()` and
+`GetMax()` answer what ROOT answers - one fill being one entry whatever its
+weight, and a spread of `-1` for nothing filled - `Merge` pools two of them, or a
+`TList` of them, as though one pass had filled both, and `Print` prints ROOT's
+line, `OBJ: TStatistic ... Mean = 3.005 +- 0.01145 ...`.
+
 **XML.** `TXMLEngine` makes, walks, changes, reads and writes documents as
 ROOT's does: nodes, attributes and namespaces by pointer, `nullptr` being
 `None`, and a document written byte for byte as `SaveDoc` lays one out.
@@ -3884,7 +3892,18 @@ branch whole. A one-dimensional histogram booked with no range,
 `TH1F("h", "h", 100, 0, 0)`, buffers its first thousand entries and takes the
 range `THLimitsFinder` finds for them when the buffer is full or the histogram is
 read, and an axis that may grow (`SetCanExtend`) doubles to take a value past it
-(`TH1::ExtendAxis`), as ROOT's do.
+(`TH1::ExtendAxis`), as ROOT's do. The buffer is ROOT's to ask about and to set:
+`TH1D::SetDefaultBufferSize(n)` changes the thousand a histogram booked from then
+on gets, `h.SetBuffer(n)` gives this one its own (a hundred at least, as ROOT's
+does, and none at all for `0`), and `h.GetBuffer()`, `GetBufferLength()` and
+`GetBufferSize()` say whether it has one, how many entries are waiting in it and
+how many cells it is. `h.SetBit(TH1.kAutoBinPTwo)` takes the axis of no range from
+`TH1::AutoP2FindLimits` instead, whose ends are a power of two apart and whose
+bins a power of two, with a twentieth of them left free at either end
+(`Hist.Binning.Auto.Side` says how much): such axes are what makes two histograms
+that filled different entries mergeable, as `hist/hist101_TH1_autobinning.C`
+shows. The one thing not modelled is ROOT's `GetEntries()` answering a buffered
+histogram's count without emptying the buffer first - here a read empties it.
 
 `ROOT::TTreeProcessorMT` and `ROOT::TTreeProcessorMP` hand a function a
 `TTreeReader` over one piece of a dataset at a time - a file of it, or a range
@@ -4129,7 +4148,7 @@ how many entries were read and written the slow way.
 
 | What | Merged as | ROOT's |
 | --- | --- | --- |
-| `TH1`, `TH2`, `TH3` of every storage | bins, squares of weights, running sums and entries added; the same binning required | `TH1::Merge` |
+| `TH1`, `TH2`, `TH3` of every storage | bins, squares of weights, running sums and entries added; the same binning required - but for those autobinned by powers of two, whose cells go into the axis they all have, each at its bin centre (`TH1Merger::AutoP2Merge`, which takes the first histogram's running sums twice, as ROOT does) | `TH1::Merge` |
 | `TProfile`, `TProfile2D`, `TProfile3D` | the sums of each bin, its weights and their squares added | `TProfile::Merge` |
 | `TEfficiency` | passed added to passed, total to total | `TEfficiency::Merge` |
 | `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` | the points of each after the last's, error bars of the first graph's kind | `TGraph::Merge` |
@@ -4583,11 +4602,14 @@ gROOT.macro("hsimple.C")                   # .x at the prompt
 
 `gRandom->SetSeed()` with no argument asks ROOT for a stream no run repeats:
 ROOT takes the seed from a fresh `TUUID`, out of the clock and the process id.
-`xrdroot run --seed N` gives a zero seed `N` instead, for every generator, so a
-run that seeds itself from the clock can be repeated - which is what a comparison
-with ROOT's own run of the same macro needs; the tutorial harness
-(`tools/tutorials/clock_seeds.json`) does it for the tutorials that seed so, and
-tells ROOT's run the same seed.
+`xrdroot run --seed N` gives a zero seed `N` instead, for every generator - and
+makes `time(0)` answer `N` too, for a macro that seeds its generator with the clock
+itself, `TRandom3 rndm((Long64_t)time(0))` - so a run that seeds itself from the
+clock can be repeated, which is what a comparison with ROOT's own run of the same
+macro needs. The tutorial harness (`tools/tutorials/clock_seeds.json`) does it for
+the tutorials that seed so: ROOT's own run is told the same number, by a `TRandom3`
+whose zero seed is it or by a `#define` standing in for its `time()` call, and its
+output is cached under a key naming both.
 
 A macro runs as ROOT runs it: the function named like the file is called
 with the arguments `.x` gave, an unnamed macro — a file that is a single

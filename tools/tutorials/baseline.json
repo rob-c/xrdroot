@@ -187,7 +187,7 @@
  "hist/hist061_TH1_timeonaxis.C": "PASS",
  "hist/hist062_TH1_timeonaxis2.C": "PASS",
  "hist/hist063_TH1_seism.C": "PASS",
- "hist/hist101_TH1_autobinning.C": "FAIL",
+ "hist/hist101_TH1_autobinning.C": "PASS",
  "hist/hist102_TH2_contour_list.C": "DIFF",
  "hist/hist103_THnSparse_hist.C": "PASS",
  "hist/hist104_TH2Poly_fibonacci.C": "PASS",

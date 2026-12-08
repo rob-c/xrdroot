@@ -16,8 +16,11 @@ from typing import Any, cast
 
 import numpy as np
 
+from ...arithmetic import copied, put_statistics
 from ...errors import UnsupportedFeatureError
+from ...moments import statistics
 from .directories import current_directory
+from .histgrowth import rebooked
 from .messages import message
 from .randoms import current_generator
 from .refs import store
@@ -209,8 +212,17 @@ class Operations:
     def Merge(self, li: Any, option: str = "") -> int:
         """``TH1::Merge``: every histogram of ``li`` added into this one - bins, squared
         weights, running sums and entries, as ``TH1Merger`` adds those binned alike - and the
-        entries this then holds. Histograms binned otherwise are refused, by the merge."""
-        others = [unwrap(one) for one in li]
+        entries this then holds. Histograms binned otherwise are refused, by the merge, but
+        for those autobinned by powers of two, whose ranges differ by design and which
+        therefore merge onto an axis made of them all (:func:`_merged`)."""
+        given = list(li)
+        autobinned = self.TestBit(self.kAutoBinPTwo)  # type: ignore[attr-defined]
+        if autobinned:
+            made = _merged(self, given)
+            if made is not None:
+                self._replace(made)
+            return int(self._xrd.entries)
+        others = [unwrap(one) for one in given]
         replaced: Any = self  # a histogram, whose xrdroot one the merged one stands in for
         replaced._replace(type(self._xrd).merge([self._xrd, *others]))
         return int(self._xrd.entries)
@@ -629,3 +641,167 @@ class Operations:
         store(x, px)
         store(y, py)
         return px, py
+
+
+# ``TH1Merger``'s power-of-two branch: histograms autobinned that way added into one.
+#
+# Histograms booked with ``SetBit(TH1::kAutoBinPTwo)`` and filled with different entries
+# end up with different ranges - each took the range of its own buffer - but their ends
+# are powers of two apart and their bins a power of two, so a bin of one is a whole
+# number of bins of another and the two can be added. ``TH1Merger`` builds one axis out
+# of all of them, ``AutoP2BuildAxes`` - the ends the two ranges have in common, the width
+# the larger bin's, both ends then rounded to a whole number of bins - and every
+# histogram's cells are added into it at the bin of their *centres*, as ROOT does it, so
+# a bin wider than one of the axis lands in exactly one of its bins.
+#
+# ``TH1Merger::AutoP2Merge`` takes the first histogram's running sums twice: it takes
+# them into the merged sums, then adds a clone of that histogram to the list it walks
+# and takes them again. A merged histogram's ``GetMean`` is ROOT's answer only if that
+# is repeated here, which is what ``_totals`` does.
+
+#: How far a ratio is from a whole number and still counts as one - ROOT's comparison
+#: against ``std::numeric_limits<Double_t>::epsilon``.
+_EPSILON = float(np.finfo(np.float64).eps)
+
+
+class _Axes:
+    """One histogram's axis as the merger reads it: its bins, its ends, and whether
+    nothing fell off either end of it - which is what lets a range be stretched."""
+
+    __slots__ = ("free", "high", "low", "nbins")
+
+    def __init__(self, histogram: Any) -> None:
+        axis = histogram.axes[0]
+        cells = histogram._bins
+        self.nbins = int(axis.nbins)
+        self.low, self.high = float(axis.low), float(axis.high)
+        #: ROOT asks whether *nothing at all* is in the flow bins, with ``> 0``: a negative
+        #: content there leaves the range free to stretch, as ROOT's ``canextend`` does.
+        self.free = not (cells[0] > 0 or cells[-1] > 0)
+
+    @property
+    def width(self) -> float:
+        """How wide one of its bins is."""
+        return (self.high - self.low) / self.nbins
+
+
+def _merged(histogram: Any, others: list[Any]) -> Any | None:
+    """The xrdroot histogram the power-of-two histograms merge into, ``histogram`` first.
+
+    ``histogram`` is the one ``Merge`` was called on and ``others`` the list it was
+    given, as ROOT's merger walks them. ``None`` is ROOT's answer of ``kFALSE`` for a
+    merge of empty histograms, whose axes say nothing about the one to make.
+    """
+    if histogram.DIM != 1:
+        raise ValueError(
+            f"{histogram.GetName()!r} is autobinned by powers of two and has {histogram.DIM} "
+            f"axes, and only one-dimensional histograms of that binning are merged here - "
+            f"merge them a projection at a time instead"
+        )
+    hists = [histogram, *others]
+    for one in hists:  # ROOT empties a buffer of entries into its bins before merging
+        _ = one._xrd
+    seed = _seed(hists)
+    if seed is None:
+        return None
+    count, low, high = _union([_Axes(one._xrd) for one in hists], seed)
+    made = rebooked(copied(histogram._xrd), count, low, high)
+    _added(made, [one._xrd for one in hists])
+    put_statistics(made, _totals(hists))
+    made._core["fEntries"] = float(sum(one._xrd.entries for one in hists))
+    return made
+
+
+def _seed(hists: list[Any]) -> int | None:
+    """Which histogram's axis the union starts from: ROOT's first one that is not empty."""
+    found = [at for at, one in enumerate(hists) if not one.IsEmpty()]
+    return found[0] if found else None
+
+
+def _union(axes: list[_Axes], seed: int) -> tuple[int, float, float]:
+    """``AutoP2BuildAxes`` over every histogram's axis: the merged bins and ends.
+
+    ROOT starts from the first histogram that is not empty, and each axis widens the
+    one before it - in the order ``Merge`` was given them - so the order decides the
+    result.
+    """
+    first = axes[seed]
+    count, low, high, free = first.nbins, first.low, first.high, first.free
+    for axis in axes:
+        if axis is not first:
+            count, low, high, free = _widened(count, low, high, free, axis)
+    return count, low, high
+
+
+def _widened(count: int, low: float, high: float, free: bool,
+             axis: _Axes) -> tuple[int, float, float, bool]:  # fmt: skip
+    """``AutoP2BuildAxes`` for one more axis: the two ranges in the wider of their bins.
+
+    Two power-of-two axes merge only when their bin edges are on one grid - the wider
+    bin's - which is what lets ``TH1Merger`` add a bin of one into exactly one bin of
+    the other. ROOT asks it of ``TH1::RecomputeAxisLimits`` first, and refuses the
+    histograms whose edges are a fraction of a bin apart.
+    """
+    theirs = (high - low) / count
+    width = max(theirs, axis.width)
+    if not min(theirs, axis.width) > 0:
+        raise ValueError(
+            f"a power-of-two axis of {count} bins from {low:g} to {high:g} or one of "
+            f"{axis.nbins} from {axis.low:g} to {axis.high:g} has bins of no width, so the "
+            f"histograms cannot be merged"
+        )
+    _whole(width / min(theirs, axis.width), "bin widths are not in integer ratio")
+    _whole((low - axis.low) / width, "the bin edges of the two axes do not meet")
+    low, high, free = _crossed(low, high, free, axis)
+    # Both ends being on the wider bin's grid, the range between them is a whole number
+    # of those bins: this is ROOT's ``Int_t`` of the count, which cannot cut a bin off.
+    return int((high - low) / width), low, high, free
+
+
+def _whole(ratio: float, complaint: str) -> None:
+    """Refuse a ratio that is not a whole number, as ROOT's ``modf`` test refuses it."""
+    if abs(math.modf(ratio)[0]) > _EPSILON:
+        raise ValueError(f"the histograms cannot be merged: {complaint}")
+
+
+def _crossed(low: float, high: float, free: bool, axis: _Axes) -> tuple[float, float, bool]:
+    """The range the two axes' taken together: what both cover, or - not meeting - both.
+
+    A range may stretch to take in one that does not meet it only while nothing fell
+    beyond either end; ROOT's third answer is whether that is still true.
+    """
+    if high < axis.low or axis.high < low:
+        if not (free and axis.free):
+            raise ValueError(
+                f"a power-of-two axis from {low:g} to {high:g} and one from {axis.low:g} to "
+                f"{axis.high:g} do not meet, and entries fell beyond the ends of one of them, "
+                f"so the histograms cannot be merged"
+            )
+        return min(low, axis.low), max(high, axis.high), True
+    return max(low, axis.low), min(high, axis.high), free or axis.free
+
+
+def _added(made: Any, hists: list[Any]) -> None:
+    """Every histogram's cells added into ``made``, each at the bin of its centre."""
+    squares = made._sumw2()
+    for histogram in hists:
+        cells = histogram._bins.astype(np.float64)
+        targets = made.axes[0].find_bin(histogram.axes[0].root_centers())
+        np.add.at(made._cells(), targets, cells)
+        spread = histogram._sumw2()
+        if squares is not None:
+            np.add.at(squares, targets, np.abs(cells) if spread is None else spread)
+
+
+def _totals(hists: list[Any]) -> list[float]:
+    """The merged running sums, as ``AutoP2Merge`` makes them: the first histogram's twice.
+
+    ROOT takes the first histogram's sums, then adds a clone of it to the list it walks
+    and takes them again, so a merged power-of-two histogram's mean and spread are
+    ROOT's only when that is repeated - the bins themselves are counted once.
+    """
+    totals = statistics(hists[0]._xrd)
+    for one in [*(one._xrd for one in hists[1:]), hists[0]._xrd]:
+        if one.entries:
+            totals = [a + b for a, b in zip(totals, statistics(one), strict=False)]
+    return totals

@@ -278,7 +278,7 @@ def test_a_draw_replaces_the_histogram_it_made_last_time_and_says_nothing(tmp_pa
         assert capsys.readouterr().err == ""
         ROOT.TH1D("hand", "", 10, 0, 10)
         hooks.registry()["hand"] = hooks.wrap(ROOT.TH1D("hand", "", 10, 0, 10))
-        assert "Replacing existing TH1D: hand (Potential memory leak)." in capsys.readouterr().err
+        assert "Replacing existing TH1: hand (Potential memory leak)." in capsys.readouterr().err
 
 
 def test_a_member_of_one_string_per_object_is_printed_as_the_names_it_holds():

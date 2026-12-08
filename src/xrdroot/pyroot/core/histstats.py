@@ -94,6 +94,17 @@ class Stats:
         squares = float(np.sum(self._errors()[bins] ** 2))
         return total * total / squares if squares else abs(total)
 
+    def IsEmpty(self) -> bool:
+        """``TH1::IsEmpty``: nothing was filled - no running sum, no entry, no bin content.
+
+        ROOT asks all three, because a histogram whose bins were set by hand can have
+        neither of the first two and still hold something.
+        """
+        home = self._xrd._moment_homes().get("fTsumw", {})
+        if float(home.get("fTsumw", 0.0)) != 0 or self.GetEntries() != 0:
+            return False
+        return not bool(np.any(self._xrd._bins))
+
     def GetSumOfWeights(self) -> float:
         """``GetSumOfWeights``: every bin on the axes, flow left out, range or no range."""
         return float(np.sum(self._xrd.values().astype(np.float64)))

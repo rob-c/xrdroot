@@ -314,7 +314,7 @@ def test_a_directory_keeps_what_is_made_in_it_and_replaces_by_name(capsys):
         (bool(ROOT.gROOT.Get("d/h") is second), True),
         (bool(ROOT.gROOT.Get("zz/h") is None), True),
         (
-            bool("Replacing existing TH1D: h (Potential memory leak)." in capsys.readouterr().err),
+            bool("Replacing existing TH1: h (Potential memory leak)." in capsys.readouterr().err),
             True,
         ),
         (bool(first.GetDirectory() is None), True),

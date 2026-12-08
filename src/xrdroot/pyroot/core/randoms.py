@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from ... import random as xrandom
+from .messages import message
 from .objects import TNamed
 from .refs import store, store_many
 
@@ -324,78 +325,142 @@ class TRandomEngine:
 
 
 class TStatistic:
-    """ROOT's running mean and variance over weighted samples.
+    """ROOT's running mean and variance over weighted samples, ``math/mathcore``'s.
 
-    A macro fills it in a loop and reads the summary afterwards, so the sums are kept as they
-    arrive rather than the samples: that is ROOT's arithmetic, and it survives ``Merge``.
+    A macro fills it in a loop and reads the summary afterwards, so what is kept is the
+    second moment as ROOT's ``Fill`` updates it - not the samples, and not their squares -
+    which is what makes a ``Merge`` of two of them add up to what one filled with both
+    would say. ``GetN`` counts fills, weights and all, so a single fill of weight two is
+    one sample: ``GetNeff`` is the number the weight is worth.
     """
 
     ClassName = "TStatistic"
+    #: ``TMath::Limits<Double_t>::Max()``: what the least and the greatest start at.
+    LARGEST = 1.7976931348623157e308
 
     def __init__(self, name: str = "", title: str = "") -> None:
         #: The ``TNamed`` half ROOT's statistics carry.
         self.fName, self.fTitle = name, title
-        #: Total weight, and the weighted sums of x and x squared.
-        self._w = 0.0
-        self._sum = 0.0
-        self._sum2 = 0.0
+        #: How many fills there were, the sum of the weights, and of their squares.
+        self.fN = 0
+        self.fW = 0.0
+        self.fW2 = 0.0
+        #: The weighted sum of the samples, and their second moment about the mean.
+        self.fM = 0.0
+        self.fM2 = 0.0
+        #: The least and the greatest sample filled.
+        self.fMin = TStatistic.LARGEST
+        self.fMax = -TStatistic.LARGEST
 
     def Fill(self, x: float, w: float = 1.0) -> None:
-        """Add one sample of value ``x`` with weight ``w``."""
-        self._w += w
-        self._sum += w * x
-        self._sum2 += w * x * x
+        """``Fill(val, w)``: one more sample, of weight ``w`` - a zero weight adds nothing."""
+        value, weight = float(x), float(w)
+        if weight == 0:
+            return
+        self.fN += 1
+        weight_total = self.fW + weight
+        self.fM += weight * value
+        self.fMin = min(value, self.fMin)
+        self.fMax = max(value, self.fMax)
+        if weight_total == 0:
+            message(
+                "Warning", "TStatistic::Fill",
+                "Sum of weights is zero - ignore current data point",
+            )  # fmt: skip
+            self.fN -= 1
+            return
+        if self.fW != 0:  # from the second fill on, ROOT's running second moment
+            gap = weight_total * value - self.fM
+            self.fM2 += weight * gap * gap / (weight_total * self.fW)
+        self.fW = weight_total
+        self.fW2 += weight * weight
 
     def GetN(self) -> int:
-        """The number of samples filled."""
-        return int(self._w)
+        """How many fills there were, whatever their weights."""
+        return self.fN
 
     def GetW(self) -> float:
         """The total weight."""
-        return self._w
+        return self.fW
 
-    def GetSum(self) -> float:
-        """The weighted sum of the samples."""
-        return self._sum
+    def GetW2(self) -> float:
+        """The sum of the squares of the weights."""
+        return self.fW2
 
-    def GetSum2(self) -> float:
-        """The weighted sum of the samples' squares."""
-        return self._sum2
+    def GetM2(self) -> float:
+        """The weighted second moment about the mean."""
+        return self.fM2
+
+    def GetNeff(self) -> int:
+        """The effective number of entries, ``W^2 / W2``, cut to a whole number."""
+        return int(self.fW * self.fW / self.fW2) if self.fW2 else 0
 
     def GetMean(self) -> float:
         """The weighted mean, or 0 before anything is filled."""
-        return float(self._sum / self._w) if self._w else 0.0
+        return float(self.fM / self.fW) if self.fW > 0 else 0.0
 
-    def GetVariance(self) -> float:
-        """The weighted variance about the mean, zero for a single sample."""
-        if self._w <= 0:
+    def GetVar(self) -> float:
+        """The variance over the fills less one - ``-1`` for nothing filled, as ROOT answers."""
+        if not self.fW > 0:
+            return -1.0
+        if self.fN <= 1:
             return 0.0
-        return float(max(self._sum2 / self._w - self.GetMean() ** 2, 0.0))
+        return float(self.fM2 / self.fW * (self.fN / (self.fN - 1.0)))
 
     def GetRMS(self) -> float:
-        """The square root of the variance."""
-        return float(float(self.GetVariance()) ** 0.5)
-
-    def GetStandardDeviation(self) -> float:
-        """The sample standard deviation, ``sqrt(n/(n-1))`` times the RMS."""
-        n = self._w
-        if n <= 1:
-            return 0.0
-        return float(self.GetRMS() * (n / (n - 1.0)) ** 0.5)
+        """The square root of that, or ``-1`` where there is none to take."""
+        spread = self.GetVar()
+        return float(spread**0.5) if spread > 0 else -1.0
 
     def GetMeanErr(self) -> float:
-        """The standard error of the mean."""
-        n = self._w
-        if n <= 0:
+        """The standard error of the mean, over the effective number of entries."""
+        if not self.fW > 0:
             return 0.0
-        return float(self.GetStandardDeviation() / n ** 0.5)
+        effective = self.GetNeff()
+        return float((self.GetVar() / effective) ** 0.5) if effective else 0.0
 
-    def Merge(self, other: TStatistic) -> None:
-        """Add another accumulator's samples to this one."""
-        self._w += other._w
-        self._sum += other._sum
-        self._sum2 += other._sum2
+    def GetMin(self) -> float:
+        return self.fMin
+
+    def GetMax(self) -> float:
+        return self.fMax
+
+    def GetName(self) -> str:
+        return self.fName
+
+    def Merge(self, others: Any) -> int:
+        """``Merge``: the statistics ``others`` holds pooled into this one, and how many.
+
+        ROOT's ``Merge`` takes a ``TCollection`` and pools the second moments rather than
+        the sums, so the merged spread is the one a single pass over both would give. One
+        statistic handed over is taken as well as a list of them, which is what a macro
+        that merges two of them asks for.
+        """
+        given = [others] if isinstance(others, TStatistic) else list(others)
+        filled = [self] if self.fN else []
+        filled.extend(one for one in given if isinstance(one, TStatistic) and one.fN)
+        if not filled:
+            return 0
+        first, *rest = filled
+        count, weight, weight2 = first.fN, first.fW, first.fW2
+        moment, second = first.fM, first.fM2
+        low, high = first.fMin, first.fMax
+        for one in rest:
+            gap = one.fW / weight * moment - one.fM
+            second += one.fM2 + weight / (one.fW * (one.fW + weight)) * gap * gap
+            moment += one.fM
+            weight += one.fW
+            weight2 += one.fW2
+            count += one.fN
+            low, high = min(one.fMin, low), max(one.fMax, high)
+        self.fN, self.fW, self.fW2 = count, weight, weight2
+        self.fM, self.fM2, self.fMin, self.fMax = moment, second, low, high
+        return len(filled)
 
     def Print(self, option: str = "") -> None:
-        """Print the summary, as ``TStatistic::Print`` does."""
-        print(f"TStatistic {self.fName}: n={self.GetN()} mean={self.GetMean()} rms={self.GetRMS()}")
+        """``Print``: ROOT's one line - the mean and its error, the spread, the count, the range."""
+        print(
+            f" OBJ: TStatistic\t {self.fName} \t Mean = {self.GetMean():.5g} +- "
+            f"{self.GetMeanErr():.4g} \t RMS = {self.GetRMS():.5g} \t Count = {self.GetN()} "
+            f"\t Min = {self.GetMin():.5g} \t Max = {self.GetMax():.5g}"
+        )

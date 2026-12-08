@@ -61,8 +61,8 @@ FLAKY = Path(__file__).resolve().parent / "flaky.json"
 PINNED = Path(__file__).resolve().parent / "machine.json"
 
 #: The tutorials whose own seed comes from the clock - a zero seed, which ROOT makes
-#: from a fresh ``TUUID`` so that no run repeats - each with the seed both sides are
-#: given instead, and a sentence saying why.
+#: from a fresh ``TUUID``, or a ``time(0)`` a generator is seeded with - each with the
+#: seed both sides are given instead, and a sentence saying why.
 CLOCK_SEEDS = Path(__file__).resolve().parent / "clock_seeds.json"
 
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
@@ -187,12 +187,29 @@ def oracle_key(
     seed = clock_seed(tutorial.path)
     if seed is not None:
         parts.append(f"seed={seed}")
+        parts.append(f"clock={clock_pinned(tutorial.path)}")
     for part in parts:
         digest.update(part.encode() + b"\0")
     return digest.hexdigest()
 
 
 # --- commands --------------------------------------------------------------
+
+
+def clock_pinned(path: str) -> bool:
+    """Whether this tutorial seeds itself from ``time()``, which the seed must answer too.
+
+    A macro that reads the clock asks the same question as one that calls
+    ``gRandom->SetSeed()`` with no argument: which stream to fill from, answerable only
+    from the clock. ROOT is told what ``time(0)`` answers by a macro definition run before
+    the tutorial's own line, and xrdroot answers it with the seed it was given.
+    """
+    try:
+        rows = json.loads(CLOCK_SEEDS.read_text()).get("seeds", {})
+    except (OSError, ValueError):
+        return False
+    found = rows.get(path)
+    return bool(found and found.get("clock"))
 
 
 def clock_seed(path: str) -> int | None:
@@ -225,6 +242,12 @@ PINNED_SEED = (
 )
 
 
+#: How ROOT's run is told what ``time(0)`` answers, for a tutorial that seeds a generator
+#: from the clock: a macro definition run before the tutorial's own line stands in for the
+#: call, so ROOT's run of such a tutorial is one it repeats, as xrdroot's is with ``--seed``.
+PINNED_CLOCK = "#define time(timer) {seed}"
+
+
 def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) -> list[str]:
     """How ROOT runs the tutorial, given the seed its zero seed stands for if it has one."""
     name = PurePosixPath(tutorial.path).name
@@ -237,7 +260,11 @@ def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) 
             )
         return [oracle.python or "python3", name]
     flags = list(tutorial.flags) or ["-b", "-q"]
-    prelude = [] if seed is None else ["-e", PINNED_SEED.format(seed=seed)]
+    prelude: list[str] = []
+    if seed is not None and clock_pinned(tutorial.path):
+        prelude += ["-e", PINNED_CLOCK.format(seed=seed)]
+    if seed is not None:
+        prelude += ["-e", PINNED_SEED.format(seed=seed)]
     return [
         oracle.root,
         *flags,

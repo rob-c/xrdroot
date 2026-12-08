@@ -20,7 +20,18 @@ import math
 from collections.abc import Sequence
 from typing import NamedTuple
 
-__all__ = ["Limits", "find_good_limits", "optimize", "optimize_limits"]
+__all__ = [
+    "AUTO_SIDE",
+    "Limits",
+    "auto_p2_limits",
+    "find_good_limits",
+    "optimize",
+    "optimize_limits",
+]
+
+#: ``Hist.Binning.Auto.Side``'s default: the fraction of the bins kept free on each side of the
+#: values a power-of-two axis is given, so that a run of entries does not touch the axis's end.
+AUTO_SIDE = 0.05
 
 #: ``FLT_MAX``: a bin wider than this is not rounded, as ``Optimize`` has it.
 FLT_MAX = 3.4028234663852886e38
@@ -248,6 +259,76 @@ def find_good_limits(
     if xmin >= xmax:
         xmin, xmax = xmin - 1, xmax + 1
     return optimize_limits(nbins, xmin, xmax, integer)
+
+
+def _power_of_two(x: float, upward: bool = True) -> float:
+    """``TH1::AutoP2GetPower2``: the power of two next above ``x``, or next below it.
+
+    A zero and a negative number count as below every power of two, so the next one
+    under them is taken; the sign is kept, as ``copysign`` keeps it.
+    """
+    mantissa, exponent = math.frexp(x)
+    reaches = (upward and x > 0.0) or (not upward and x <= 0.0)
+    return math.ldexp(math.copysign(1.0, mantissa), exponent if reaches else exponent - 1)
+
+
+def _power_of_two_bins(n: int) -> int:
+    """``TH1::AutoP2GetBins``: ``n`` bins already a power of two, else the next one up."""
+    mantissa, exponent = math.frexp(n)
+    if abs(mantissa - 0.5) > 0.001:
+        return int(math.ldexp(1.0, exponent))
+    return n
+
+
+def _sided(count: int, width: float, spare: int, low: float, high: float,
+           xmax: float, xmin: float) -> tuple[int, float, float]:  # fmt: skip
+    """``AutoP2FindLimits``'s last step: the ends brought in to leave ``spare`` bins free each.
+
+    The counts are whole bins, made even, and taken off the end that has more of them
+    than the side asks for - or added back, which is what a negative difference does.
+    """
+    above = int((high - xmax) / width)
+    if above % 2:
+        above += 1
+    if above != spare:
+        high -= width * (above - spare)
+        count -= above - spare
+    below = int((xmin - low) / width)
+    if below % 2:
+        below += 1
+    if below != spare:
+        low += width * (below - spare)
+        count -= below - spare
+    return count, low, high
+
+
+def auto_p2_limits(nbins: int, xmin: float, xmax: float, side: float = AUTO_SIDE) -> Limits | None:
+    """``TH1::AutoP2FindLimits``: the power-of-two axis a ``kAutoBinPTwo`` histogram takes.
+
+        >>> auto_p2_limits(50, -0.22303399092314002, 6.581476130332648)
+        Limits(nbins=66, low=-1.0, high=7.25)
+
+    The limits finder's own answer first, then both ends moved out to a power of
+    two and the bins rounded up to one, and at last the ends brought in so that
+    the values keep clear of them by a twentieth of the bins each - which is
+    what makes such an axis mergeable with another that took different values.
+    ``None`` is ROOT's ``-1``: the values have no range to bin.
+    """
+    if xmin >= xmax:
+        return None
+    found = find_good_limits(nbins, xmin, xmax)
+    low, high = found.low, found.high
+    if abs(high) > abs(low):
+        high = _power_of_two(high)
+        low = high - _power_of_two(high - low)
+    else:
+        low = _power_of_two(low, upward=False)
+        high = low + _power_of_two(high - low)
+    count = _power_of_two_bins(int((high - low) / (xmax - xmin) * found.nbins))
+    width = (high - low) / count
+    spare = int(count * side)
+    count, low, high = _sided(count, width, spare, low, high, xmax, xmin)
+    return Limits(count, low, high)
 
 
 def good_axes(

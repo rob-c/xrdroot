@@ -20,6 +20,7 @@ import numpy as np
 from ...cppstd import cformat as _cformat
 from ...cppstd import cmath as _cmath
 from ...cppstd.units import duration_literal
+from ...pycxx.runtime import c_time as _unpinned_time
 from ...pycxx.runtime import callrefs as _callrefs
 from ...pycxx.runtime import objects as _objects
 from ...pycxx.runtime import references as _references
@@ -32,6 +33,7 @@ from ...pyroot.core.rangecast import elements_of
 from .root import ROOT
 
 __all__ = [
+    "c_time",
     "delete",
     "iterate",
     "fscanf",
@@ -52,6 +54,20 @@ __all__ = [
 
 #: ROOT 7's suffixes, as the ``RPadLength`` member class each makes.
 PAD_LENGTHS = {"_normal": "Normal", "_px": "Pixel", "_user": "User"}
+
+
+def c_time(timer: Any = None) -> float:
+    """``time(0)``: the clock - or, in a run told ``--seed``, the number it was told.
+
+    A macro that seeds a generator from the clock asks ROOT for a stream no run can
+    repeat, so a run that is to be compared with another is given one number for both
+    what ``gRandom->SetSeed()`` takes and what ``time(0)`` answers
+    (:func:`xrdroot.random.pin_clock_seed`).
+    """
+    from ...random import pinned_seed
+
+    pinned = pinned_seed()
+    return float(pinned) if pinned is not None else _unpinned_time(timer)
 
 
 def delete(obj: Any) -> None:

@@ -50,6 +50,77 @@ def test_a_full_buffer_is_binned_for_good_and_an_axis_that_may_grow_doubles(caps
     assert "ExtendAxis" not in capsys.readouterr().err
 
 
+def test_a_buffer_the_default_size_makes_holds_that_many_entries_and_says_so():
+    """ROOT's numbers, asked of the oracle: a buffer of a thousand entries is 2001 cells,
+    and a histogram asked about it - ``GetBufferLength`` - has taken nothing in yet."""
+    assert ROOT.TH1D.GetDefaultBufferSize() == 1000
+    h = ROOT.TH1D("a", "a", 10, 0.0, -1.0)
+    assert (h.GetBufferSize(), h.GetBufferLength()) == (2001, 0)
+    assert bool(h.GetBuffer())  # ROOT's pointer, true from the moment the buffer is made
+    h.Fill(1.0)
+    h.Fill(2.0)
+    assert (h.GetBufferLength(), h.GetEntries(), len(h.GetBuffer())) == (2, 2.0, 2)
+
+
+def test_the_default_buffer_size_is_read_back_and_a_bound_of_no_entries_means_none():
+    ROOT.TH1D.SetDefaultBufferSize(400)
+    assert ROOT.TH1D.GetDefaultBufferSize() == 400
+    assert ROOT.TH1D("b", "b", 10, 0.0, -1.0).GetBufferSize() == 801
+    ROOT.TH1D.SetDefaultBufferSize(0)
+    assert ROOT.TH1D.GetDefaultBufferSize() == 0
+    bare = ROOT.TH1D("c", "c", 10, 0.0, -1.0)
+    assert (bare.GetBuffer(), bare.GetBufferSize(), bare.GetBufferLength()) == (None, 0, 0)
+    ROOT.TH1D.SetDefaultBufferSize(-5)  # ROOT keeps nothing of a size below zero
+    assert ROOT.TH1D.GetDefaultBufferSize() == 0
+
+
+def test_a_buffer_of_fewer_than_a_hundred_entries_is_made_a_hundred_of():
+    """``SetBuffer`` raises a small size to a hundred, as ROOT's own does: 20 is 201 cells."""
+    h = ROOT.TH1D("d", "d", 10, 0.0, -1.0)
+    h.SetBuffer(20)
+    assert (h.GetBufferSize(), bool(h.GetBuffer())) == (201, True)
+    h.SetBuffer(0)
+    assert (h.GetBufferSize(), h.GetBuffer()) == (0, None)
+
+
+def test_a_histogram_of_a_range_buffers_the_entries_set_buffer_asks_it_to():
+    h = ROOT.TH1D("e", "e", 10, 0.0, 10.0)
+    h.SetBuffer(200)
+    assert (h.GetBufferSize(), h.GetBufferLength()) == (401, 0)
+    h.Fill(2.0)
+    h.Fill(3.0)
+    assert (h.GetBufferLength(), h.GetEntries()) == (2, 2.0)
+    h.Fill(4.0)  # a read binned the first two, so this one bins them all again
+    assert (h.GetBufferLength(), h.GetEntries(), h.GetBinContent(3)) == (3, 3.0, 1.0)
+    assert h.GetXaxis().GetXmax() == 10.0  # a range it was booked with is not found again
+
+
+def test_a_buffer_set_again_bins_what_it_held_and_keeps_the_new_size():
+    h = ROOT.TH1D("f", "f", 10, 0.0, -1.0)
+    h.Fill(1.0)
+    h.Fill(2.0)
+    h.SetBuffer(150)
+    assert (h.GetBufferSize(), h.GetBufferLength(), h.GetEntries()) == (301, 0, 2.0)
+    assert h.GetBinContent(h.FindBin(1.0)) == 1.0
+
+
+def test_a_histogram_of_a_range_with_no_buffer_asked_for_keeps_none():
+    """``SetBuffer(0)`` on a histogram booked with its range leaves nothing to buffer with."""
+    h = ROOT.TH1D("g", "g", 10, 0.0, 1.0)
+    h.SetBuffer(0)
+    assert (h.GetBuffer(), h.GetBufferSize(), "_growth" in h.__dict__) == (None, 0, False)
+    h.Fill(0.5)
+    assert (h.GetEntries(), h.GetBinContent(6)) == (1.0, 1.0)
+
+
+def test_a_buffer_of_more_axes_than_one_is_refused():
+    from xrdroot.errors import UnsupportedFeatureError
+
+    plane = ROOT.TH2D("plane", "plane", 4, 0, 1, 4, 0, 1)
+    with pytest.raises(UnsupportedFeatureError, match="only a one-dimensional histogram"):
+        plane.SetBuffer(200)
+
+
 def test_a_ranged_axis_that_may_grow_takes_its_squares_of_weights_along():
     e = ROOT.TH1F("e", "e", 4, 0, 4)
     e.Sumw2()
@@ -67,6 +138,7 @@ def test_a_ranged_axis_that_may_grow_takes_its_squares_of_weights_along():
 
 def test_a_full_buffer_read_just_before_is_binned_from_what_it_holds(monkeypatch):
     monkeypatch.setattr(histgrowth, "DEFAULT_BUFFER", [3])
+    monkeypatch.setattr(histgrowth, "MIN_BUFFER", 3)  # ROOT makes a smaller buffer a hundred
     h = ROOT.TH1D("h", "h", 10, 0, 0)
     for x in (1.0, 2.0, 3.0):
         h.Fill(x)

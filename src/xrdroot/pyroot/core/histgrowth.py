@@ -1,4 +1,4 @@
-"""A histogram axis that its entries shape: ROOT's buffer, and ``TH1::ExtendAxis``.
+"""A histogram's buffer and the axis its entries shape: ROOT's ``TH1::BufferEmpty``.
 
 A one-dimensional histogram booked with no range - ``TH1F("h", "h", 100, 0, 0)``,
 the ``htemp`` a proxy's ``TTree::Draw`` fills - keeps its first thousand entries
@@ -8,6 +8,11 @@ is full, or anything asks the histogram what it holds, the buffer is emptied
 those entries and they are filled into it. An axis that may grow
 (``SetCanExtend``) takes a later entry past either end by doubling its range
 until the entry falls inside it, the bins it had refilled at their centres.
+
+A histogram whose ``kAutoBinPTwo`` bit is set takes its range from
+``TH1::AutoP2FindLimits`` instead: both ends a power of two apart, so that another
+histogram binned the same way can be merged with it (see
+:func:`.histops._merged`).
 
 While entries wait in the buffer the histogram's xrdroot object is put aside, so
 that whatever reads the histogram - its mean, a bin, a draw, a write - empties
@@ -23,7 +28,9 @@ from typing import Any
 
 import numpy as np
 
-from ...limits import find_good_limits
+from ...errors import UnsupportedFeatureError
+from ...limits import AUTO_SIDE, auto_p2_limits, find_good_limits
+from .environ import gEnv
 from .messages import message
 
 __all__: list[str] = []
@@ -31,8 +38,24 @@ __all__: list[str] = []
 #: ``TH1::fgBufferSize``: how many entries a histogram with no range keeps before binning them.
 DEFAULT_BUFFER = [1000]
 
+#: ``TH1::kMinBufferSize``: ``SetBuffer`` makes a smaller buffer this many entries.
+MIN_BUFFER = 100
+
 #: Where the histogram's xrdroot object waits while the buffer holds entries.
 ASIDE = "_unbuffered"
+
+
+class Buffer(list[Any]):
+    """The entries a buffer holds, standing for ROOT's ``Double_t *fBuffer``.
+
+    ROOT hands a macro the pointer, which is true from the moment the buffer is
+    made - before a single entry is in it - and null once the buffer is let go, so
+    ``if (h->GetBuffer())`` asks whether there is a buffer at all. A list would be
+    false while it is empty, which is the one thing this class does differently.
+    """
+
+    def __bool__(self) -> bool:
+        return True
 
 
 class Growth:
@@ -41,15 +64,15 @@ class Growth:
 
     __slots__ = ("buffer", "emptied", "unranged", "size")
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, unranged: bool = True) -> None:
         #: How many entries the buffer holds before it is emptied for good.
         self.size = size
         #: ``(x, w)`` of each entry not binned yet, or ``None`` once the buffer is let go.
-        self.buffer: list[tuple[float, float]] | None = [] if size > 0 else None
+        self.buffer: Buffer | None = Buffer() if size > 0 else None
         #: Has the histogram been filled from the buffer, which it still keeps?
         self.emptied = False
         #: Is the axis still without the range its entries give it?
-        self.unranged = size > 0
+        self.unranged = unranged and size > 0
 
     def fill(self, histogram: Any, args: tuple[Any, ...]) -> int | None:
         """One entry: ``-2`` if the buffer took it, else ``None`` for the fill to go on - into
@@ -82,7 +105,7 @@ class Growth:
         held = histogram.__dict__.pop(ASIDE, None)
         if held is not None:  # not when a read emptied it just before the fill that fills it
             histogram.__dict__["_xrd"] = held
-        entries = self.buffer or []
+        entries: list[tuple[float, float]] = self.buffer or []
         if final:
             self.buffer = None
         self._ranged(histogram, [x for x, _ in entries if math.isfinite(x)])
@@ -102,11 +125,28 @@ class Growth:
         axis = histogram._xrd.axes[0]
         # An axis filled by label has the range of its labels, as ROOT's has once one is filled.
         if unranged and not histogram.GetXaxis()._labels():
-            found = find_good_limits(axis.nbins, low, high)
-            _reaxed(histogram, found.nbins, found.low, found.high)
+            _reaxed(histogram, *_found_limits(histogram, axis.nbins, low, high))
             return
         extend(histogram, low)
         extend(histogram, high)
+
+
+def _found_limits(histogram: Any, nbins: int, low: float, high: float) -> tuple[int, float, float]:
+    """The axis ``BufferEmpty`` gives a histogram of no range: ``THLimitsFinder``'s, or the
+    power-of-two one when the histogram asked for autobinning that way.
+
+    ROOT falls back to the limits finder, with a warning, when the power-of-two one
+    cannot place the values - which is when they have no range at all.
+    """
+    if histogram.TestBit(histogram.kAutoBinPTwo):
+        side = gEnv.GetValue("Hist.Binning.Auto.Side", AUTO_SIDE)
+        found = auto_p2_limits(nbins, low, high, float(side))
+        if found is not None:
+            return found.nbins, found.low, found.high
+        message("Warning", f"{histogram.ClassName()}::BufferEmpty",
+                "inconsistency found by power-of-2 autobin algorithm: fallback to standard method")
+    good = find_good_limits(nbins, low, high)
+    return good.nbins, good.low, good.high
 
 
 def _aside(histogram: Any) -> None:
@@ -126,10 +166,74 @@ def buffered(histogram: Any) -> Any:
     return histogram.__dict__["_xrd"]
 
 
-def growing(histogram: Any, size: int) -> None:
-    """Make ``histogram`` buffer its first ``size`` entries, or - ``0`` - only grow."""
+def _bounded(size: int) -> int:
+    """``TH1::SetBuffer``'s size: none for a size of zero or less, a hundred for anything less."""
+    return 0 if size <= 0 else max(MIN_BUFFER, int(size))
+
+
+def growing(histogram: Any, size: int, unranged: bool = False) -> None:
+    """Make ``histogram`` buffer its first ``size`` entries, or - ``0`` - only grow, and see
+    whether its axis is still to learn its range from those entries."""
     if histogram.DIM == 1 and "_growth" not in histogram.__dict__:
-        histogram.__dict__["_growth"] = Growth(size)
+        histogram.__dict__["_growth"] = Growth(_bounded(size), unranged)
+
+
+def set_default_buffer(size: Any = 1000) -> None:
+    """``TH1::SetDefaultBufferSize``: how many entries a histogram booked from now on buffers.
+
+    Zero - or anything below it - is ROOT's answer for histograms with no buffer at
+    all, which then bin their entries into the axis they were booked with.
+    """
+    wanted = int(size)
+    DEFAULT_BUFFER[0] = wanted if wanted > 0 else 0
+
+
+def set_buffer(histogram: Any, bufsize: Any, option: str = "") -> None:
+    """``TH1::SetBuffer``: the entries this histogram keeps before it bins them.
+
+    ROOT empties the buffer it has and lets it go first, makes a buffer under a
+    hundred entries a hundred, and with no size at all leaves none - the opens
+    ``option`` takes no part in it.
+    """
+    if histogram.DIM != 1:
+        raise UnsupportedFeatureError(
+            f"{histogram.ClassName()} is a histogram of {histogram.DIM} axes, and only a "
+            f"one-dimensional histogram's buffer is modelled here; book it with the range it "
+            f"is to have instead of buffering its first entries"
+        )
+    growth = histogram.__dict__.get("_growth")
+    if growth is not None and growth.buffer is not None:
+        growth.empty(histogram)  # ROOT empties, and keeps, the buffer that was there
+    size = _bounded(int(bufsize))
+    unranged = 0 in histogram.__dict__.get("_auto_axes", ())
+    if not size and not unranged:
+        histogram.__dict__.pop("_growth", None)
+        return
+    histogram.__dict__["_growth"] = Growth(size, unranged)
+
+
+def get_buffer(histogram: Any) -> Buffer | None:
+    """``TH1::GetBuffer``: the entries waiting to be binned, or ``None`` for no buffer."""
+    growth = histogram.__dict__.get("_growth")
+    return None if growth is None else growth.buffer
+
+
+def get_buffer_size(histogram: Any) -> int:
+    """``TH1::GetBufferSize``: the cells of the buffer ROOT would have made here.
+
+    A buffer of ``n`` entries holds the count, then a weight and a value for each -
+    ``1 + n * (fDimension + 1)`` cells - and answers ``0`` once it is let go.
+    """
+    growth = histogram.__dict__.get("_growth")
+    if growth is None or growth.buffer is None:
+        return 0
+    return int(1 + growth.size * (histogram.DIM + 1))
+
+
+def get_buffer_length(histogram: Any) -> int:
+    """``TH1::GetBufferLength``: how many entries are waiting to be binned."""
+    held = get_buffer(histogram)
+    return 0 if held is None else len(held)
 
 
 def new_limits(low: float, high: float, x: float) -> tuple[float, float] | None:
@@ -188,10 +292,15 @@ def _refilled(histogram: Any, made: Any, contents: Any, squares: Any, centres: A
                 "content will be lost", histogram.GetName())  # fmt: skip
 
 
-def _reaxed(histogram: Any, nbins: int, low: float, high: float) -> Any:
-    """``axis->Set(nbins, low, high)`` of the x axis: the bins emptied, everything else of the
-    axis - its title, whether it may grow - kept, and the histogram standing for the result."""
-    xrd = histogram._xrd
+def rebooked(xrd: Any, nbins: int, low: float, high: float) -> Any:
+    """``axis->Set(nbins, low, high)`` of an xrdroot histogram's x axis, and the histogram
+    that stands for it once the axis has said what it is.
+
+    Everything else of the axis - its title, whether it may grow - is kept, the bins
+    are made empty, and the squares of the weights are kept only if they were: what a
+    caller fills in afterwards is the merged content
+    (:func:`.histops._merged`).
+    """
     squared = xrd._sumw2() is not None
     row = xrd._core["fXaxis"]
     row.update(fNbins=int(nbins), fXmin=float(low), fXmax=float(high), fXbins=np.zeros(0))
@@ -200,6 +309,11 @@ def _reaxed(histogram: Any, nbins: int, low: float, high: float) -> Any:
     xrd._home[xrd._key] = np.zeros(cells, dtype=xrd._cells().dtype)
     if squared:
         xrd._core["fSumw2"] = np.zeros(cells)
-    made = type(xrd)(xrd.classname, xrd.members)
+    return type(xrd)(xrd.classname, xrd.members)
+
+
+def _reaxed(histogram: Any, nbins: int, low: float, high: float) -> Any:
+    """The same axis for a histogram a caller stands for, which stands for the result."""
+    made = rebooked(histogram._xrd, nbins, low, high)
     histogram._replace(made)
     return made

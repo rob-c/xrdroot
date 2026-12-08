@@ -770,6 +770,42 @@ def test_a_tutorial_that_seeds_from_the_clock_is_given_one_seed_on_both_sides(tr
     assert made.xrdroot_command(tutorial)[-3:] == ["--seed", "12345", "tree121_hvector.C"]
 
 
+def test_a_tutorial_that_seeds_itself_from_time_is_told_what_the_clock_answers(tree):
+    """A macro seeded from ``time(0)`` reads the clock rather than ``gRandom``'s zero seed, so
+    ROOT's line before it stands in for the call, and xrdroot's ``--seed`` answers it too."""
+    tutorial = cat.Tutorial("hist/hist101_TH1_autobinning.C")
+    seed = harnessing.clock_seed(tutorial.path)
+    assert seed == 1234567 and harnessing.clock_pinned(tutorial.path)
+    told = oracle_command(tutorial, Oracle(root="/opt/root/bin/root", version="v"), seed)
+    quiet = [told[at + 1] for at, word in enumerate(told) if word == "-e"]
+    assert quiet[0] == "#define time(timer) 1234567"
+    assert quiet[1] == harnessing.PINNED_SEED.format(seed=seed)
+    made = Harness(Settings(tutorials=tree), {}, None, log=lambda line: None)
+    made.has_run = True
+    assert made.xrdroot_command(tutorial)[-3:] == ["--seed", "1234567", "hist101_TH1_autobinning.C"]
+
+
+def test_a_tutorial_seeded_from_g_random_s_zero_seed_is_not_told_about_the_clock():
+    assert not harnessing.clock_pinned("io/tree/tree121_hvector.C")
+    assert not harnessing.clock_pinned("hist/writer.C")
+    assert not harnessing.clock_pinned("hist/nowhere.C")
+
+
+def test_whether_the_clock_is_pinned_is_part_of_roots_cached_run(tmp_path, monkeypatch):
+    """A tutorial told what ``time()`` answers is another run, so the key it is cached under
+    names that as well as the seed."""
+    (tmp_path / "hist").mkdir()
+    (tmp_path / "hist" / "writer.C").write_text("void writer() {}")
+    ledger = tmp_path / "clock_seeds.json"
+    monkeypatch.setattr(harnessing, "CLOCK_SEEDS", ledger)
+    tutorial = cat.Tutorial("hist/writer.C")
+    ledger.write_text(json.dumps({"seeds": {"hist/writer.C": {"seed": 1, "why": ""}}}))
+    plain = oracle_key(tutorial, tmp_path, "a", [])
+    pinned = {"seeds": {"hist/writer.C": {"seed": 1, "clock": True, "why": ""}}}
+    ledger.write_text(json.dumps(pinned))
+    assert oracle_key(tutorial, tmp_path, "a", []) != plain
+
+
 def test_a_tutorial_that_names_its_own_seed_is_run_as_it_is(tree):
     tutorial = cat.Tutorial("hist/writer.C")
     assert harnessing.clock_seed(tutorial.path) is None
@@ -806,6 +842,7 @@ def test_a_ledger_that_is_missing_or_unreadable_leaves_every_seed_alone(tmp_path
     broken.write_text("{not json")
     monkeypatch.setattr(harnessing, "CLOCK_SEEDS", broken)
     assert harnessing.clock_seed("io/tree/tree121_hvector.C") is None
+    assert not harnessing.clock_pinned("io/tree/tree121_hvector.C")
     empty = tmp_path / "empty.json"
     empty.write_text(json.dumps({"seeds": {}}))
     monkeypatch.setattr(harnessing, "CLOCK_SEEDS", empty)

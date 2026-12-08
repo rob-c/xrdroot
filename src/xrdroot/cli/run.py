@@ -108,17 +108,19 @@ def add_parser(subparsers: Any) -> None:
         metavar="SEED",
         help=(
             "give a zero seed - gRandom->SetSeed()'s unrepeatable one, from a fresh TUUID - "
-            "this seed instead, so a run that seeds itself from the clock repeats"
+            "and time() this seed instead, so a run that seeds itself from the clock repeats"
         ),
     )
 
 
 def _pinned(seed: int | None) -> None:
-    """Give this run a zero seed's seed, when it was told one.
+    """Give this run a zero seed's seed, when it was told one - and its clock.
 
     ROOT answers ``gRandom->SetSeed()`` - a zero - with a seed from a ``TUUID``, so
     no two runs agree; ``--seed`` is how a run that has to be compared with another is
-    made to agree with it, and both sides of a comparison are told the same number.
+    made to agree with it, and both sides of a comparison are told the same number. A
+    macro that seeds a generator from ``time(0)`` is the same request, so the clock a
+    run reads is that number too while one is pinned (:mod:`xrdroot.pycint.runtime`).
     """
     if seed is not None:
         from ..random import pin_clock_seed

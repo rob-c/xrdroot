@@ -656,6 +656,28 @@ def test_the_limits_of_whole_numbers_below_zero_end_at_one(simple):
     ]
 
 
+def test_a_power_of_two_axis_is_root_s_autobin_findlimits_of_the_values():
+    """``TH1::AutoP2FindLimits``: the limits finder's answer, both ends moved out to a power of
+    two and the bins up to one, and a twentieth of the bins then left free at either end.
+
+    ROOT's own answers, asked of the oracle: the ramp of 1.0 to 10.9 that a 50-bin histogram
+    of no range finds, -0.5 to 0.5, and values with no range at all - which have none.
+    """
+    from xrdroot.limits import Limits, auto_p2_limits
+
+    assert auto_p2_limits(50, 1.0, 10.900000000000002) == Limits(92, 0.25, 11.75)
+    assert auto_p2_limits(50, -0.5, 0.5) == Limits(76, -0.59375, 0.59375)
+    assert auto_p2_limits(50, -0.5, -0.5) is None
+    assert auto_p2_limits(50, 1.0, 1.0) is None
+    # The values leaving room enough at one end take no bins off it: 76 bins from -0.75 to
+    # 4.0, and from 0 to 9.5 - ROOT's own answers for a buffer holding these two values.
+    assert auto_p2_limits(50, -0.34611579780552626, 3.562864148997576) == Limits(76, -0.75, 4.0)
+    assert auto_p2_limits(50, 0.8243964067758016, 8.708033778076143) == Limits(76, 0.0, 9.5)
+    # A side of a fifth of the bins leaves more of them free at either end - ROOT's answer
+    # with Hist.Binning.Auto.Side at 0.2: 114 bins, 0.015625 a bin, from -0.890625.
+    assert auto_p2_limits(50, -0.5, 0.5, 0.2) == Limits(114, -0.890625, 0.890625)
+
+
 def test_a_draw_of_no_entries_still_books_its_axes(simple, flat):
     assert simple.draw("x", entries=0).axes[0].nbins == 100
     assert len(flat.draw("Float64:Int64", "", "p", entries=0)) == 0

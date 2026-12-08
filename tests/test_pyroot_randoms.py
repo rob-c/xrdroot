@@ -269,6 +269,31 @@ def test_asking_a_named_generator_for_the_same_numbers_twice_gives_the_same_numb
 
 
 
+def test_run_gives_the_clock_the_seed_it_was_told(tmp_path, capsys, monkeypatch):
+    """``xrdroot run --seed N``: a macro that seeds its generator from ``time(0)`` - the clock
+    itself, not ``gRandom``'s zero seed - runs from the seed it was told instead, so two runs
+    of it print the same numbers, which is what the tutorial harness compares."""
+    monkeypatch.setenv("XRDROOT_CINT_CACHE", str(tmp_path / "translations"))
+    drawing = (
+        '#include "TRandom3.h"\n#include <ctime>\n'
+        'void %s() { TRandom3 rndm(%s); printf("%%.17g\\n", rndm.Gaus(3, 1)); }'
+    )
+    clock, spoken = tmp_path / "seeded_clock.C", tmp_path / "spoken_clock.C"
+    clock.write_text(drawing % ("seeded_clock", "(Long64_t)time(0)"))
+    spoken.write_text(drawing % ("spoken_clock", "1234567"))  # the same seed, written down
+    try:
+        assert main(["run", "--seed", "1234567", str(clock)]) == 0
+        told = capsys.readouterr().out
+        assert main(["run", "--seed", "1234567", str(clock)]) == 0
+        assert capsys.readouterr().out == told
+    finally:
+        xrandom.pin_clock_seed(0)
+    # ROOT's own TRandom3(1234567) draws this one first, as the oracle prints it.
+    assert told.strip() == "2.9303501243703067"
+    assert main(["run", str(spoken)]) == 0
+    assert capsys.readouterr().out == told
+
+
 def test_run_gives_a_zero_seed_the_seed_it_was_told(tmp_path, capsys, monkeypatch):
     """``xrdroot run --seed N``: a macro whose ``gRandom->SetSeed()`` takes its seed from the
     clock runs from the seed it was told instead, so two runs of it write the same numbers -

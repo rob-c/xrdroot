@@ -76,6 +76,10 @@ class TH1(
     kIsAverage = 1 << 18
     kIsNotW = 1 << 19
     kIsHighlight = 1 << 21
+    #: ``TH1::EStatusBits``: take the axis of no range from ``TH1::AutoP2FindLimits``, whose
+    #: ends are a power of two apart and whose bins a power of two, so that histograms that
+    #: filled different entries still merge (:func:`.histops._merged`).
+    kAutoBinPTwo = 1 << 20
     #: ``EStatusBits`` for ``SetCanExtend``: the axes that may grow.
     kNoAxis, kXaxis, kYaxis, kZaxis, kAllAxes = 0, 1, 2, 4, 7
     #: ``TH1::EStatOverflows``: whether the statistics count the under- and overflow bins.
@@ -115,9 +119,54 @@ class TH1(
         target[: len(values)] = values
 
     @staticmethod
-    def StatOverflows(value: Any) -> None:
-        """``TH1::StatOverflows(on)``: the global flag, which a ``kNeutral`` histogram asks."""
+    def StatOverflows(value: Any = True) -> None:
+        """``TH1::StatOverflows(on)``: the global flag, which a ``kNeutral`` histogram asks,
+        and which asking with nothing means to turn on, as ROOT's default argument does."""
         TH1._stat_overflows = bool(value)
+
+    @staticmethod
+    def SetDefaultBufferSize(bufsize: Any = 1000) -> None:
+        """``TH1::SetDefaultBufferSize(n)``: how many entries a histogram booked from now on
+        keeps before it bins them, which is what a histogram of no range does."""
+        from .histgrowth import set_default_buffer
+
+        set_default_buffer(bufsize)
+
+    @staticmethod
+    def GetDefaultBufferSize() -> int:
+        """``TH1::GetDefaultBufferSize``: that number of entries - a thousand unless set."""
+        from .histgrowth import DEFAULT_BUFFER
+
+        return int(DEFAULT_BUFFER[0])
+
+    def SetBuffer(self, bufsize: Any = 0, option: str = "") -> None:
+        """``SetBuffer(n)``: this histogram's own buffer, over the booked range too.
+
+        The first ``n`` entries after it wait in the buffer and are binned when it
+        fills - which is when ``GetBuffer`` starts answering nothing again - so a
+        macro can watch how its histogram learnt its range.
+        """
+        from .histgrowth import set_buffer
+
+        set_buffer(self, bufsize, option)
+
+    def GetBuffer(self) -> Any:
+        """``GetBuffer``: the entries waiting to be binned, or nothing without a buffer."""
+        from .histgrowth import get_buffer
+
+        return get_buffer(self)
+
+    def GetBufferSize(self) -> int:
+        """``GetBufferSize``: how many cells the buffer has - ``0`` once it is let go."""
+        from .histgrowth import get_buffer_size
+
+        return get_buffer_size(self)
+
+    def GetBufferLength(self) -> int:
+        """``GetBufferLength``: how many entries are waiting in it."""
+        from .histgrowth import get_buffer_length
+
+        return get_buffer_length(self)
 
     def SetHighlight(self, set: bool = True) -> None:
         """``SetHighlight``: mark the histogram for highlighting its bin under the mouse - which,

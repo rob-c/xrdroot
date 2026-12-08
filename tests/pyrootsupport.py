@@ -59,6 +59,7 @@ def _reset() -> None:
     hooks.DRAWN.clear()
     ROOT.TH1.AddDirectory(True)
     ROOT.TH1.SetDefaultSumw2(False)
+    ROOT.TH1.SetDefaultBufferSize(1000)  # TH1::fgBufferSize, which a test may have changed
     ROOT.gRandom.SetSeed(4357)
     # The include path is the process's: a relative ``-Iinc`` a ``.I inc`` left behind would
     # find the next test's own ``inc/`` files through its working directory.

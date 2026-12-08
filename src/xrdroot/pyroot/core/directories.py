@@ -96,6 +96,18 @@ def forget(obj: Any) -> None:
         home.Remove(obj)
 
 
+
+def _booked_as(obj: Any) -> str:
+    """The class name ROOT's message gives an object booked into a directory.
+
+    A histogram is appended from ``TH1::Build``, which ``TH1``'s own constructor calls,
+    so its dynamic type is still ``TH1`` at that moment: ROOT says ``TH1`` for a
+    ``TH2D`` or a ``TProfile`` too, and the name of the class a script wrote only
+    afterwards.
+    """
+    return "TH1" if obj.InheritsFrom("TH1") else obj.ClassName()
+
+
 class TDirectory(TNamed):
     """``TDirectory``: a named list of objects, and the directories below it."""
 
@@ -141,7 +153,7 @@ class TDirectory(TNamed):
                     "Warning",
                     f"{self.ClassName()}::Append",
                     "Replacing existing %s: %s (Potential memory leak).",
-                    obj.ClassName(),
+                    _booked_as(obj),
                     obj.GetName(),
                 )
             self.Remove(old)
