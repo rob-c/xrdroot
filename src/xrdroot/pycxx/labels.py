@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import labels as _engine
 from pycxx.labels import (
     OWNING as OWNING,
 )
@@ -86,6 +85,8 @@ from pycxx.labels import (
 from pycxx.labels import (
     lower as lower,
 )
+
+from pycxx import labels as _engine
 
 __all__ = [
     "Block",

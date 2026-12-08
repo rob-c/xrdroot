@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import nrvo as _engine
 from pycxx.nrvo import (
     _CONTAINERS as _CONTAINERS,
 )
@@ -116,6 +115,8 @@ from pycxx.nrvo import (
 from pycxx.nrvo import (
     walk as walk,
 )
+
+from pycxx import nrvo as _engine
 
 __all__ = [
     "Assign",

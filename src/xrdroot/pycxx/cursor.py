@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import cursor as _engine
 from pycxx.cursor import (
     BUILTIN_WORDS as BUILTIN_WORDS,
 )
@@ -62,6 +61,8 @@ from pycxx.cursor import (
 from pycxx.cursor import (
     looks_like_type as looks_like_type,
 )
+
+from pycxx import cursor as _engine
 
 __all__ = [
     "BUILTIN_WORDS",

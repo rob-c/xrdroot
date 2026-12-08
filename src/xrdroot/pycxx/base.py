@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import base as _engine
 from pycxx.base import (
     CType as CType,
 )
@@ -65,6 +64,8 @@ from pycxx.base import (
 from pycxx.base import (
     taken as taken,
 )
+
+from pycxx import base as _engine
 
 __all__ = [
     "CType",

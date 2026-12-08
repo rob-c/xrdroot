@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_module as _engine
 from pycxx.emit_module import (
     HEADER as HEADER,
 )
@@ -77,6 +76,8 @@ from pycxx.emit_module import (
 from pycxx.emit_module import (
     written_type as written_type,
 )
+
+from pycxx import emit_module as _engine
 
 __all__ = [
     "CType",

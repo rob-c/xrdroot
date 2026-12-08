@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import describe as _engine
 from pycxx.describe import (
     POINTER as POINTER,
 )
@@ -83,6 +82,8 @@ from pycxx.describe import (
 from pycxx.describe import (
     using as using,
 )
+
+from pycxx import describe as _engine
 
 __all__ = [
     "BaseClass",

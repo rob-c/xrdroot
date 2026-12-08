@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,26 +68,43 @@ def _names_hard_package(policy: Policy, name: str, target: str) -> bool:
     return target.partition(".")[0] in hard
 
 
+def _installed_under(module: Any, origin: Path, engines: Sequence[str]) -> bool:
+    """Whether ``module`` came from an installed hard engine package declared in ``engines``."""
+    mod_name = getattr(module, "__name__", "")
+    if not isinstance(mod_name, str) or not mod_name:
+        return False
+    top = mod_name.partition(".")[0]
+    if top not in engines:
+        return False
+    pkg_file = getattr(sys.modules.get(top), "__file__", None)
+    if not isinstance(pkg_file, str):
+        return False
+    pkg_path = Path(pkg_file).resolve()
+    return origin == pkg_path or pkg_path.parent in origin.parents
+
+
 def verify_origin(
     module: Any, source: Path, name: str, root: Path | None = None, engines: Sequence[str] = ()
 ) -> None:  # fmt: skip
     """The loaded module must come from this checkout, or from an engine it declares.
 
     A wrapper module assigns the engine's module over its own name, so what a deep
-    import loaded is the engine's module and its origin is the engine's tree - the
-    sibling project the owner's hard dependencies declare, as a moved-out module's
-    installed hard package is vouched for the same way. The identity of the loaded
-    module is the rest of the guarantee, and every other origin is another tree's.
+    import loaded is the engine's module and its origin is the engine's tree - either
+    a sibling source tree in this checkout or an installed hard package the owner's
+    dependencies declare. The identity of the loaded module is the rest of the
+    guarantee, and every other origin is another tree's.
     """
     origin = getattr(module, "__file__", None)
     if isinstance(origin, str):
-        if Path(origin).resolve() == source.resolve():
+        resolved = Path(origin).resolve()
+        if resolved == source.resolve():
             return
         if root is not None:
             for engine in engines:
-                under = (root / engine / "src").resolve()
-                if under in Path(origin).resolve().parents:
+                if (root / engine / "src").resolve() in resolved.parents:
                     return
+        if _installed_under(module, resolved, engines):
+            return
     raise ImportError(f"Component isolation loaded {name} from another source tree.")
 
 

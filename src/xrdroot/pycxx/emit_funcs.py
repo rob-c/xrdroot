@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_funcs as _engine
 from pycxx.emit_funcs import (
     KINDS as KINDS,
 )
@@ -113,6 +112,8 @@ from pycxx.emit_funcs import (
 from pycxx.emit_vars import (
     _spelling as _spelling,
 )
+
+from pycxx import emit_funcs as _engine
 
 __all__ = [
     "CType",

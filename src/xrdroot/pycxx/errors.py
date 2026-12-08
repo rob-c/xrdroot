@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import errors as _engine
 from pycxx.errors import (
     CxxError as CxxError,
 )
@@ -26,6 +25,8 @@ from pycxx.errors import (
 from pycxx.errors import (
     Where as Where,
 )
+
+from pycxx import errors as _engine
 
 __all__ = [
     "CxxError",

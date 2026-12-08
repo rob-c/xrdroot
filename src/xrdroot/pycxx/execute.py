@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import execute as _engine
 from pycxx.execute import (
     DECLARED as DECLARED,
 )
@@ -113,6 +112,8 @@ from pycxx.execute import (
 from pycxx.execute import (
     translation as translation,
 )
+
+from pycxx import execute as _engine
 
 __all__ = [
     "DECLARED",

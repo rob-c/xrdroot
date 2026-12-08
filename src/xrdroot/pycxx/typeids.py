@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import typeids as _engine
 from pycxx.typeids import (
     ClassDecl as ClassDecl,
 )
@@ -41,6 +40,8 @@ from pycxx.typeids import (
 from pycxx.typeids import (
     spelled as spelled,
 )
+
+from pycxx import typeids as _engine
 
 __all__ = [
     "CType",

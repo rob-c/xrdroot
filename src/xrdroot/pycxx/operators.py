@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import operators as _engine
 from pycxx.operators import (
     DUNDERS as DUNDERS,
 )
@@ -32,6 +31,8 @@ from pycxx.operators import (
 from pycxx.operators import (
     python_operator as python_operator,
 )
+
+from pycxx import operators as _engine
 
 __all__ = [
     "DUNDERS",

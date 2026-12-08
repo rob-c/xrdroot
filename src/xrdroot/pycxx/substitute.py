@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import substitute as _engine
 from pycxx.substitute import (
     MEMBER_TYPES as MEMBER_TYPES,
 )
@@ -86,6 +85,8 @@ from pycxx.substitute import (
 from pycxx.substitute import (
     substituted as substituted,
 )
+
+from pycxx import substitute as _engine
 
 __all__ = [
     "Bindings",

@@ -61,10 +61,8 @@ assert not any(name.startswith("xrdroot.") and not name.startswith("xrdroot.cpps
                for name in sys.modules)
 """
     env = dict(os.environ)
-    # This checkout's own engine, not whatever an editable install points at: a worktree
-    # beside another checkout must not see that one's pycppstd.
     root = Path(__file__).resolve().parents[1]
-    env["PYTHONPATH"] = os.pathsep.join(str(root / part) for part in ("src", "pycppstd/src"))
+    env["PYTHONPATH"] = str(root / "src")
     result = subprocess.run(
         [sys.executable, "-c", source], env=env, capture_output=True, text=True, check=False
     )

@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import tokens as _engine
 from pycxx.tokens import (
     ESCAPE as ESCAPE,
 )
@@ -53,6 +52,8 @@ from pycxx.tokens import (
 from pycxx.tokens import (
     unescape as unescape,
 )
+
+from pycxx import tokens as _engine
 
 __all__ = [
     "ESCAPE",

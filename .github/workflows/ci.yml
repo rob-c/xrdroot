@@ -23,9 +23,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - name: ruff
-        run: >-
-          ruff check src tests tools
-          pycppstd pycxx pyfoam pyformula pygeom pymaths pyquaf pyrandom pyrntuple pyspectrum
+        run: ruff check src tests tools
       - name: mypy --strict
         run: mypy
       - name: maintainability burn-down (must reach zero)
@@ -82,11 +80,6 @@ jobs:
         run: python tools/components.py isolate core --tests core
       - name: histogram component tests
         run: python tools/components.py isolate hist --tests hist
-      - name: extracted engine tests
-        run: >-
-          pytest -q -p no:cacheprovider -n auto
-          pycppstd/tests pycxx/tests pyfoam/tests pyformula/tests pygeom/tests
-          pymaths/tests pyquaf/tests pyrandom/tests pyrntuple/tests pyspectrum/tests
       # pytest-cov rather than `coverage run`, because the workers xdist
       # spawns are separate processes and only pytest-cov collects them all.
       # `fail_under = 100` comes from pyproject.toml, so the gate lives with

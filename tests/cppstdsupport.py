@@ -24,10 +24,8 @@ sys.meta_path.insert(0, Boundary())
 def isolated(program: str) -> None:
     """Run real generic behavior while rejecting imports outside the C++ component."""
     env = dict(os.environ)
-    # This checkout's own engine, not whatever an editable install points at: a worktree
-    # beside another checkout must not see that one's pycppstd.
     root = Path(__file__).resolve().parents[1]
-    env["PYTHONPATH"] = os.pathsep.join(str(root / part) for part in ("src", "pycppstd/src"))
+    env["PYTHONPATH"] = str(root / "src")
     result = subprocess.run(
         [sys.executable, "-c", BOUNDARY + program], env=env,
         capture_output=True, text=True, check=False,

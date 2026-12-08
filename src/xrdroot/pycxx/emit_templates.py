@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_templates as _engine
 from pycxx.emit_templates import (
     Call as Call,
 )
@@ -83,6 +82,8 @@ from pycxx.emit_templates import (
 from pycxx.emit_templates import (
     substituted as substituted,
 )
+
+from pycxx import emit_templates as _engine
 
 __all__ = [
     "CType",

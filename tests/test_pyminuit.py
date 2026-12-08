@@ -18,11 +18,10 @@ from __future__ import annotations
 import math
 from typing import Any
 
-import pytest
-
 import pyfumili
 import pyminuit
 import pyminuit2
+import pytest
 from pyminuit2.migrad import migrad as port_migrad
 from pyminuit2.migrad import squeezed
 

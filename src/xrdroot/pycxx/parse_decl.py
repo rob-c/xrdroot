@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import parse_decl as _engine
 from pycxx.parse_decl import (
     ACCESS as ACCESS,
 )
@@ -113,6 +112,8 @@ from pycxx.parse_decl import (
 from pycxx.parse_decl import (
     parse as parse,
 )
+
+from pycxx import parse_decl as _engine
 
 __all__ = [
     "ACCESS",

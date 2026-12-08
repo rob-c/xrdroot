@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import writer as _engine
 from pycxx.writer import (
     INDENT as INDENT,
 )
@@ -23,6 +22,8 @@ from pycxx.writer import (
 from pycxx.writer import (
     contextmanager as contextmanager,
 )
+
+from pycxx import writer as _engine
 
 __all__ = [
     "INDENT",

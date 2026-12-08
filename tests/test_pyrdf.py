@@ -13,11 +13,11 @@ from typing import Any
 
 import numpy as np
 import pandas
+import pyrdf
 import pytest
+from pyrdf import RDataFrame
 
 import pyntuple
-import pyrdf
-from pyrdf import RDataFrame
 
 
 def torch_is_installed() -> bool:

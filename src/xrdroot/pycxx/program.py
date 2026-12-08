@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import program as _engine
 from pycxx.program import (
     Binary as Binary,
 )
@@ -149,6 +148,8 @@ from pycxx.program import (
 from pycxx.program import (
     walk as walk,
 )
+
+from pycxx import program as _engine
 
 __all__ = [
     "Binary",

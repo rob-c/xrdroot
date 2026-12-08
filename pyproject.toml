@@ -39,6 +39,22 @@ dependencies = [
   "xrdclient @ git+https://github.com/rob-c/xrdclient@80677788959a18e392576e938b6a943d0fbeb95a ; python_version < '3.11'",
   # Every column, histogram and graph comes back as an array, decoded in C.
   "numpy>=1.22",
+  # Standalone pure-Python engines broken out into their own repositories,
+  # pinned at tagged releases until their wheels reach PyPI.
+  "pyquaf @ git+https://github.com/rob-c/pyquaf@v1.0.0",
+  "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.0.0",
+  "pycppstd @ git+https://github.com/rob-c/pycppstd@v1.0.0",
+  "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
+  "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.0.0",
+  "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.0.0",
+  "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.0.0",
+  "pyfumili @ git+https://github.com/rob-c/pyfumili@v1.0.0",
+  "pyformula @ git+https://github.com/rob-c/pyformula@v1.0.0",
+  "pymaths @ git+https://github.com/rob-c/pymaths@v1.0.0",
+  "pycxx @ git+https://github.com/rob-c/pycxx@v1.0.0",
+  "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
+  "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.0",
+  "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.1",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
@@ -141,49 +157,20 @@ docs = ["mkdocs>=1.6", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.25"]
 allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
-# The engines are separate projects with their own pyproject and their own tests, and
-# until they are installed from their own tags one wheel carries all of them, so that
-# `pip install -e .` - the documented setup - puts every import on the path.
+# The standalone engines are installed from their own tagged repositories; this wheel
+# ships xrdroot itself alongside its two compatibility wrappers.
 packages = [
   "src/xrdroot",
   "src/pyntuple",
-  "src/pyminuit",
-  "src/pyminuit2",
-  "src/pyfumili",
   "src/iminuit2",
-  "src/pyrdf",
-  "pyfoam/src/pyfoam",
-  "pyrandom/src/pyrandom",
-  "pyquaf/src/pyquaf",
-  "pyformula/src/pyformula",
-  "pycppstd/src/pycppstd",
-  "pycxx/src/pycxx",
-  "pyspectrum/src/pyspectrum",
-  "pymaths/src/pymaths",
-  "pygeom/src/pygeom",
-  "pyrntuple/src/pyrntuple",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # ``tests/test_maintainability.py`` imports ``tools.maintainability``, and a
 # bare ``pytest`` - which is what CI runs - does not put the working directory
-# on the path the way ``python -m pytest`` does. The three engine projects are
-# on it for the same reason: a checkout is enough to run the suite, with no
-# install step beyond the one Setup names.
-pythonpath = [
-  ".",
-  "pyfoam/src",
-  "pyrandom/src",
-  "pyquaf/src",
-  "pyformula/src",
-  "pycppstd/src",
-  "pycxx/src",
-  "pyspectrum/src",
-  "pymaths/src",
-  "pygeom/src",
-  "pyrntuple/src",
-]
+# on the path the way ``python -m pytest`` does.
+pythonpath = ["."]
 timeout = 120
 # A test that outlasts its time is stopped from a thread of pytest-timeout's
 # own, which prints every thread's stack and ends the worker; xdist reports
@@ -217,8 +204,7 @@ skip_covered = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "pyfoam/src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
-  "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "C4", "RUF"]
@@ -233,10 +219,7 @@ ignore = ["E741", "RUF022", "RUF023"]
 python_version = "3.10"
 strict = true
 packages = ["xrdroot"]
-# The engines are separate projects in the same checkout, so their sources are where
-# mypy looks for them - and being strict-checked as the libraries they are.
-mypy_path = ["src", "pyfoam/src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
-  "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
+mypy_path = ["src"]
 
 # The Qt window and the Dash adapter ship no stubs; both are imported inside the
 # function that opens a window or serves a page, behind a refusal naming the extra.

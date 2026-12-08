@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_stmt as _engine
 from pycxx.emit_stmt import (
     _INHERITED_READ as _INHERITED_READ,
 )
@@ -233,6 +232,8 @@ from pycxx.emit_stmt import (
 from pycxx.emit_stmt import (
     without_break as without_break,
 )
+
+from pycxx import emit_stmt as _engine
 
 __all__ = [
     "Assign",

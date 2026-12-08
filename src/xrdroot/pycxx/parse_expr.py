@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import parse_expr as _engine
 from pycxx.parse_expr import (
     ALTERNATIVES as ALTERNATIVES,
 )
@@ -149,6 +148,8 @@ from pycxx.parse_expr import (
 from pycxx.parse_expr import (
     user_literal as user_literal,
 )
+
+from pycxx import parse_expr as _engine
 
 __all__ = [
     "ALTERNATIVES",

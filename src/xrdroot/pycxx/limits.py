@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import limits as _engine
 from pycxx.limits import (
     FLAGS as FLAGS,
 )
@@ -32,6 +31,8 @@ from pycxx.limits import (
 from pycxx.limits import (
     limit_type as limit_type,
 )
+
+from pycxx import limits as _engine
 
 __all__ = [
     "CType",

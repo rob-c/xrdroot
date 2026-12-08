@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import parse_types as _engine
 from pycxx.parse_types import (
     BUILTIN_WORDS as BUILTIN_WORDS,
 )
@@ -68,6 +67,8 @@ from pycxx.parse_types import (
 from pycxx.parse_types import (
     replace as replace,
 )
+
+from pycxx import parse_types as _engine
 
 __all__ = [
     "BUILTIN_WORDS",

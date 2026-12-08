@@ -12,8 +12,9 @@ from __future__ import annotations
 
 from importlib import import_module as _import_module
 
-import pycxx as _engine
 from pycxx.translation import translation as _translation_value
+
+import pycxx as _engine
 
 from . import (
     base,

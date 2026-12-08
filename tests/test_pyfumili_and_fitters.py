@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+import pyfumili
 import pytest
 
-import pyfumili
 from xrdroot.pyroot.core.fitters_extra import (
     TBinomialEfficiencyFitter,
     TFitEditor,

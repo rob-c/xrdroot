@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import infer as _engine
 from pycxx.infer import (
     BOOL as BOOL,
 )
@@ -146,6 +145,8 @@ from pycxx.infer import (
 from pycxx.infer import (
     replace as replace,
 )
+
+from pycxx import infer as _engine
 
 __all__ = [
     "Assign",

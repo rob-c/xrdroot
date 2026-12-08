@@ -10,9 +10,8 @@ from __future__ import annotations
 
 import math
 
-import pytest
-
 import pyminuit2.fma
+import pytest
 from pyminuit2 import migrad
 
 #: The step and gradient of fit2dHist's fifth line search, where the port first left ROOT.

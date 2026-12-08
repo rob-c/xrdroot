@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import preprocessor as _engine
 from pycxx.preprocessor import (
     MAXIMUM_DEPTH as MAXIMUM_DEPTH,
 )
@@ -95,6 +94,8 @@ from pycxx.preprocessor import (
 from pycxx.preprocessor import (
     tokenize as tokenize,
 )
+
+from pycxx import preprocessor as _engine
 
 __all__ = [
     "MAXIMUM_DEPTH",

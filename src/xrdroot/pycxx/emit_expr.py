@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_expr as _engine
 from pycxx.emit_expr import (
     _VECTOR_NUMBERS as _VECTOR_NUMBERS,
 )
@@ -221,6 +220,8 @@ from pycxx.emit_expr import (
 from pycxx.emit_expr import (
     zero as zero,
 )
+
+from pycxx import emit_expr as _engine
 
 __all__ = [
     "Assign",

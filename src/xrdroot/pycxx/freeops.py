@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import freeops as _engine
 from pycxx.freeops import (
     BASE as BASE,
 )
@@ -98,6 +97,8 @@ from pycxx.freeops import (
 from pycxx.freeops import (
     written_type as written_type,
 )
+
+from pycxx import freeops as _engine
 
 __all__ = [
     "BASE",

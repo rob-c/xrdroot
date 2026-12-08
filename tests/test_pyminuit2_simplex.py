@@ -11,10 +11,9 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 
-import pytest
-
 import pyminuit
 import pyminuit2
+import pytest
 from pyminuit2 import simplex as module
 from pyminuit2.migrad import EPS2
 from pyminuit2.printing import MnPrint

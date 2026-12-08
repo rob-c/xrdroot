@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import loops as _engine
 from pycxx.loops import (
     LOOPS as LOOPS,
 )
@@ -134,6 +133,8 @@ from pycxx.loops import (
 from pycxx.loops import (
     without_break as without_break,
 )
+
+from pycxx import loops as _engine
 
 __all__ = [
     "Assign",

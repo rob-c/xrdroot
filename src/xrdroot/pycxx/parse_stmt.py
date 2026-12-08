@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import parse_stmt as _engine
 from pycxx.parse_stmt import (
     DECLARATOR_ENDS as DECLARATOR_ENDS,
 )
@@ -116,6 +115,8 @@ from pycxx.parse_stmt import (
 from pycxx.parse_stmt import (
     _decayed as _decayed,
 )
+
+from pycxx import parse_stmt as _engine
 
 __all__ = [
     "Block",

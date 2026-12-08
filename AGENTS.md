@@ -69,17 +69,19 @@ boundaries. Keep those boundaries clean (see "Components").
 | Linear algebra | — | `pyroot/linalg` |
 | Test harnesses (dev only) | `tools/rootsuite/` (all five kinds), `tools/tutorials/` (oracle comparison), `tools/cint_survey.py` | — |
 
-Nine engines are out: `pyrandom`, `pyquaf`, `pyformula`, `pycppstd`, `pycxx`,
-`pymaths`, `pyspectrum`, `pygeom` and `pyrntuple` are top-level projects with
-their own `pyproject.toml`, `README.md`, `src/` and `tests/`, and the modules
+Fourteen standalone engines live in their own repositories under `rob-c`:
+`pyquaf`, `pyrandom`, `pyformula`, `pycppstd`, `pycxx`, `pymaths`,
+`pyspectrum`, `pygeom`, `pyrntuple`, `pyfoam`, `pyminuit2`, `pyminuit`,
+`pyfumili` and `pyrdf`. Each has its own `pyproject.toml`, `README.md`, tests
+and CI, and is pinned as a tagged dependency in `pyproject.toml`; the modules
 of the same name in `src/xrdroot/` (and `src/pyntuple/`) are wrappers that put
 ROOT's face back on them. They import nothing of xrdroot and name no ROOT
 class; what a ROOT-facing layer needs is installed through documented seams
 (refusal types, `functions.register`, `jagged.convert_with`, the `Whole`
 protocol, and the writer's `use_compression` and streamer-info registration).
-Adding to one of those areas means changing the project, not its wrapper.
-`pip install -e .` installs all the source trees, and the pytest `pythonpath`
-names the engine trees, so a fresh clone needs no extra step.
+Adding to one of those areas means changing that project's repository and
+bumping its tag, not its wrapper. `pip install -e .` installs all fourteen
+tagged engine dependencies automatically.
 
 New PyROOT modules must be added to `SUBMODULES` in
 `src/xrdroot/pyroot/__init__.py`. Follow how existing areas split an engine

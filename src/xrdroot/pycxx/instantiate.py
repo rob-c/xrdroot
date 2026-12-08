@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import instantiate as _engine
 from pycxx.instantiate import (
     TYPED as TYPED,
 )
@@ -191,6 +190,8 @@ from pycxx.instantiate import (
 from pycxx.instantiate import (
     valued as valued,
 )
+
+from pycxx import instantiate as _engine
 
 __all__ = [
     "Bindings",

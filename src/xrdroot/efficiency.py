@@ -25,7 +25,6 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-
 from pymaths import beta_quantile, regularized_beta
 
 from .arithmetic import compatible

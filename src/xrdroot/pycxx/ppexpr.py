@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import ppexpr as _engine
 from pycxx.ppexpr import (
     LEVELS as LEVELS,
 )
@@ -56,6 +55,8 @@ from pycxx.ppexpr import (
 from pycxx.ppexpr import (
     unescape as unescape,
 )
+
+from pycxx import ppexpr as _engine
 
 __all__ = [
     "LEVELS",

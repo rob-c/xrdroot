@@ -18,9 +18,9 @@ import time
 from collections.abc import Iterator
 
 import pytest
+from pycppstd.cells import Cell, pointer_at
 
 import xrdroot.pyroot as ROOT
-from pycppstd.cells import Cell, pointer_at
 from pyrootsupport import expect
 from xrdroot.buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG
 from xrdroot.errors import FormatError, UnsupportedFeatureError

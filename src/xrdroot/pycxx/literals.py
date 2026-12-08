@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import literals as _engine
 from pycxx.literals import (
     FLOATING as FLOATING,
 )
@@ -50,6 +49,8 @@ from pycxx.literals import (
 from pycxx.literals import (
     user_literal as user_literal,
 )
+
+from pycxx import literals as _engine
 
 __all__ = [
     "FLOATING",

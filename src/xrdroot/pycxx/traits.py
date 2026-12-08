@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import traits as _engine
 from pycxx.traits import (
     BINARY as BINARY,
 )
@@ -62,6 +61,8 @@ from pycxx.traits import (
 from pycxx.traits import (
     trait as trait,
 )
+
+from pycxx import traits as _engine
 
 __all__ = [
     "BINARY",

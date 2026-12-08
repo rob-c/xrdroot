@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import gtest_macros as _engine
 from pycxx.gtest_macros import (
     CHECKS as CHECKS,
 )
@@ -32,6 +31,8 @@ from pycxx.gtest_macros import (
 from pycxx.gtest_macros import (
     _assertions as _assertions,
 )
+
+from pycxx import gtest_macros as _engine
 
 __all__ = [
     "CHECKS",

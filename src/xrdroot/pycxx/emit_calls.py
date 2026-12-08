@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_calls as _engine
 from pycxx.emit_calls import (
     EXTREMES as EXTREMES,
 )
@@ -143,6 +142,8 @@ from pycxx.emit_calls import (
 from pycxx.emit_calls import (
     zero as zero,
 )
+
+from pycxx import emit_calls as _engine
 
 __all__ = [
     "Assign",

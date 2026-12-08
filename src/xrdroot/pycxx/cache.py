@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import cache as _engine
 from pycxx.cache import (
     ENVIRONMENT as ENVIRONMENT,
 )
@@ -53,6 +52,8 @@ from pycxx.cache import (
 from pycxx.cache import (
     save as save,
 )
+
+from pycxx import cache as _engine
 
 __all__ = [
     "Dialect",

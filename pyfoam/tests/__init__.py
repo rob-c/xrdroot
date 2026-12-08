@@ -1,1 +1,0 @@
-"""PyFoam own tests."""

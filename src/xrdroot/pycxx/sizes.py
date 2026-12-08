@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import sizes as _engine
 from pycxx.sizes import (
     _LAID_OUT as _LAID_OUT,
 )
@@ -170,6 +169,8 @@ from pycxx.sizes import (
 from pycxx.sizes import (
     size_of as size_of,
 )
+
+from pycxx import sizes as _engine
 
 __all__ = [
     "AGGREGATES",

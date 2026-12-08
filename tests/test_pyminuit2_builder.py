@@ -1,7 +1,6 @@
 """Minuit2's builder primitives, each checked against the formula it comes from."""
 
 import pytest
-
 from pyminuit2 import builder
 
 

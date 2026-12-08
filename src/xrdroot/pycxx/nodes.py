@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import nodes as _engine
 from pycxx.nodes import (
     Assign as Assign,
 )
@@ -176,6 +175,8 @@ from pycxx.nodes import (
 from pycxx.nodes import (
     field as field,
 )
+
+from pycxx import nodes as _engine
 
 __all__ = [
     "Assign",

@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import ctype as _engine
 from pycxx.ctype import (
     BUILTIN_WORDS as BUILTIN_WORDS,
 )
@@ -65,6 +64,8 @@ from pycxx.ctype import (
 from pycxx.ctype import (
     replace as replace,
 )
+
+from pycxx import ctype as _engine
 
 __all__ = [
     "BUILTIN_WORDS",

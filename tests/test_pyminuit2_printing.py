@@ -17,9 +17,8 @@ import io
 import math
 from contextlib import redirect_stdout
 
-import pytest
-
 import pyminuit2 as m2
+import pytest
 from pyminuit2 import migrad
 from pyminuit2.migrad import (
     EPS2,

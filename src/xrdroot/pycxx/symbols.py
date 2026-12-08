@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import symbols as _engine
 from pycxx.symbols import (
     RESERVED as RESERVED,
 )
@@ -38,6 +37,8 @@ from pycxx.symbols import (
 from pycxx.symbols import (
     python_name as python_name,
 )
+
+from pycxx import symbols as _engine
 
 __all__ = [
     "CType",

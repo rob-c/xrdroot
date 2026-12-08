@@ -14,9 +14,8 @@ from __future__ import annotations
 
 import math
 
-import pytest
-
 import pyminuit2 as m2
+import pytest
 
 LINE = [(0.0, 1.1), (1.0, 2.9), (2.0, 5.2), (3.0, 6.8), (4.0, 9.1)]
 CURVED = [(0.0, 2.0), (1.0, 1.35), (2.0, 0.92), (3.0, 0.62), (4.0, 0.42)]

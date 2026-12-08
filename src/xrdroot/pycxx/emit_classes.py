@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_classes as _engine
 from pycxx.emit_classes import (
     DUNDERS as DUNDERS,
 )
@@ -128,6 +127,8 @@ from pycxx.emit_classes import (
 from pycxx.emit_classes import (
     python_name as python_name,
 )
+
+from pycxx import emit_classes as _engine
 
 __all__ = [
     "CType",

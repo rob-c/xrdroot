@@ -9,9 +9,10 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycxx import runtime as _engine
 from pycxx.runtime.contraction import fmuladd as fmuladd
 from pycxx.runtime.contraction import fmuladdf as fmuladdf
+
+from pycxx import runtime as _engine
 
 __all__ = ["fmuladd", "fmuladdf"]
 

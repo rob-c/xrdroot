@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import dialect as _engine
 from pycxx.dialect import (
     _ACTIVE as _ACTIVE,
 )
@@ -83,6 +82,8 @@ from pycxx.dialect import (
 from pycxx.dialect import (
     using as using,
 )
+
+from pycxx import dialect as _engine
 
 __all__ = [
     "AbstractContextManager",

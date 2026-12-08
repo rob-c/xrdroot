@@ -10,7 +10,6 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pycxx import emit_names as _engine
 from pycxx.emit_names import (
     _CONSTANTS as _CONSTANTS,
 )
@@ -113,6 +112,8 @@ from pycxx.emit_names import (
 from pycxx.emit_names import (
     type_text as type_text,
 )
+
+from pycxx import emit_names as _engine
 
 __all__ = [
     "Binary",
