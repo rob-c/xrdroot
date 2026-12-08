@@ -58,6 +58,8 @@ class Pythonizor:
 
 #: The pythonizors, in the order they were registered.
 PYTHONIZORS: list[Pythonizor] = []
+#: External hooks notified whenever a class is looked up (used by ``cppyy.py``).
+HOOKS: list[Callable[[type, str, str], None]] = []
 #: The classes looked up so far, by namespace and name, as cppyy keeps those it bound.
 SEEN: dict[tuple[str, str], type] = {}
 
@@ -111,6 +113,15 @@ def _parameters(function: Callable[..., Any]) -> int:
     return count
 
 
+def _notify(klass: type, name: str, space: str) -> None:
+    """Run every registered pythonizor and external hook on ``klass``."""
+    for each in PYTHONIZORS:
+        if each.space == space:
+            each.apply(klass, name)
+    for hook in HOOKS:
+        hook(klass, name, space)
+
+
 def looked_up(klass: Any, name: str, space: str = "") -> Any:
     """``klass``, looked up by ``name`` in namespace ``space``: given its C++ name, and the
     template brackets if a translation declared it, then pythonized."""
@@ -123,9 +134,7 @@ def looked_up(klass: Any, name: str, space: str = "") -> Any:
             klass.__class_getitem__ = classmethod(_instance)  # type: ignore[attr-defined]
         char_arrays(klass)
     SEEN[(space, name)] = klass
-    for each in PYTHONIZORS:
-        if each.space == space:
-            each.apply(klass, name)
+    _notify(klass, name, space)
     return klass
 
 

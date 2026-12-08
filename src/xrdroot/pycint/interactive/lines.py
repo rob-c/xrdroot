@@ -82,7 +82,7 @@ def _line(where: str) -> int:
 
 
 #: The prompt's commands ``ProcessLine`` does not run: leaving, and those of the terminal.
-NOT_RUN = frozenset({"q", "qqq", "qqqqq", "qqqqqqq", "exit", "quit", "@", ">"})
+NOT_RUN = frozenset({"q", "qqq", "qqqqq", "qqqqqqq", "exit", "quit", "@"})
 
 
 def command(text: str) -> int | None:
@@ -118,8 +118,17 @@ class _Holder:
 
     def __init__(self, unit: Unit) -> None:
         self.unit = unit
+        self.redirected: Any = None
+        self.saved: Any = None
         self.level = 2
         self.raw = False
         self.loaded: dict[str, list[str]] = {}
         self.last_status = 0
         self.failed = False
+
+    def restore(self) -> None:
+        """Close any open ``.>`` redirect file and restore ``sys.stdout``."""
+        if self.redirected is not None:
+            sys.stdout = self.saved
+            self.redirected.close()
+            self.redirected = None

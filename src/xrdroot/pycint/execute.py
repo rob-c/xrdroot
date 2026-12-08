@@ -94,18 +94,54 @@ def running(given: Any) -> Iterator[None]:
         MACROS.pop()
 
 
-#: ``file.C+(1, "a")``: a macro, ACLiC's ``+`` or ``++``, and its arguments.
-CALL = re.compile(
-    r"^\s*(?P<path>[^(]+?)(?P<plus>(?:\+{1,2}[gOkfcs]*)?)\s*(?:\((?P<args>.*)\))?\s*$", re.S
-)
+#: Trailing ACLiC options on a macro path: ``+``, ``++g``, ``+k``, etc.
+_PLUS = re.compile(r"^(?P<path>.*?)(?P<plus>\+{1,2}[gOkfcs]*)$")
+
+
+def _split_macro_spec(text: str) -> tuple[str, str, str]:
+    """Split ``dir-with(paren)/file.C+g(1, ")")`` into ``(path, plus, args)``."""
+    stripped = text.strip()
+    if stripped.endswith(";"):
+        stripped = stripped[:-1].rstrip()
+    args = ""
+    if stripped.endswith(")"):
+        open_idx = _matching_open_paren(stripped)
+        if open_idx is not None and open_idx > 0 and stripped[open_idx - 1] != "/":
+            args = stripped[open_idx + 1 : -1].strip()
+            stripped = stripped[:open_idx].rstrip()
+    if not stripped:
+        raise ValueError(f"{text!r} does not name a macro, as file.C or file.C(arguments)")
+    match = _PLUS.match(stripped)
+    if match is not None and match["path"].strip():
+        return match["path"].strip(), match["plus"], args
+    return stripped, "", args
+
+
+def _matching_open_paren(text: str) -> int | None:
+    """Index of the ``(`` matching ``text``'s closing ``)``, ignoring quoted strings."""
+    depth, quote = 0, ""
+    idx = len(text) - 1
+    while idx >= 0:
+        ch = text[idx]
+        if quote:
+            if ch == quote and (idx == 0 or text[idx - 1] != "\\"):
+                quote = ""
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                return idx
+        idx -= 1
+    return None
 
 
 def split_call(text: str) -> tuple[str, str]:
     """``hsimple.C+(1)`` as the path ``hsimple.C`` and the argument text ``1``."""
-    found = CALL.match(text)
-    if found is None:
-        raise ValueError(f"{text!r} does not name a macro, as file.C or file.C(arguments)")
-    return found["path"].strip(), (found["args"] or "").strip()
+    path, _plus, args = _split_macro_spec(text)
+    return path, args
 
 
 def arguments(text: str) -> tuple[Any, ...]:
@@ -451,10 +487,8 @@ def _declared_at_top(text: str, root: Any) -> bool:
 
 def called(text: str) -> str:
     """``file.C+g(1, 2)`` without its arguments: the file and ACLiC's options."""
-    found = CALL.match(text)
-    if found is None:
-        raise ValueError(f"{text!r} does not name a macro, as file.C or file.C(arguments)")
-    return found["path"].strip() + found["plus"]
+    path, plus, _args = _split_macro_spec(text)
+    return path + plus
 
 
 def _executed(text: str, root: Any) -> Any:

@@ -19,7 +19,8 @@ from .core.objects import TObject
 
 __all__ = [
     "TArray",
-    "TArrayD", "TArrayF", "TArrayI", "TArrayL", "TArrayS", "TArrayC", "TVectorD", "TVectorT"
+    "TArrayD", "TArrayF", "TArrayI", "TArrayL", "TArrayS", "TArrayC",
+    "TVectorD", "TVectorF", "TVectorT",
 ]
 
 
@@ -340,4 +341,7 @@ class _TVectorT:
 
 
 #: ``TVectorT``.
+#: ``TVectorF``: single-precision ROOT vector, backed by :class:`TVectorD`.
+TVectorF = TVectorD
+
 TVectorT = _TVectorT()

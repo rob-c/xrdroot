@@ -24,7 +24,7 @@ from .basket import TBasket
 from .branches import TBranch, TBranchElement, TBranchObject, TLeaf
 from .cache import TTreeCache, TTreePerfStats
 from .chain import TChain
-from .entrylist import TEntryList
+from .entrylist import TEntryList, TEntryListArray
 from .formula import TTreeFormula
 from .ntuple import TNtuple, TNtupleD
 from .processors import TTreeProcessorMP, TTreeProcessorMT
@@ -45,6 +45,7 @@ __all__ = [
     "TBranchObject",
     "TLeaf",
     "TEntryList",
+    "TEntryListArray",
     "TTreeFormula",
     "TTreeReader",
     "TTreeReaderValue",

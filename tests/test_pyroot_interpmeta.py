@@ -1,0 +1,519 @@
+"""Tests for interpreter reflection handles, dictionary attributes, TMethodCall, TMethodArg,
+typedef lookup, error handlers, TPython C-API helpers, macro path parsing, and cppyy regex
+method composition.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+
+import xrdroot.cppyy as cppyy
+import xrdroot.pyroot as ROOT
+from xrdroot.cppstd.cells import Cell
+from xrdroot.cppstd.stdlib import getenv
+from xrdroot.pycint.execute import _matching_open_paren, _split_macro_spec
+from xrdroot.pycint.library import build_dictionary, load, read
+from xrdroot.pycint.library.loading import forget_all
+from xrdroot.pycint.library.selection import xml_attributes
+from xrdroot.pycxx.runtime.cstdio import getenv as cstdio_getenv
+from xrdroot.pycxx.runtime.namespace import DECLARED
+from xrdroot.pyroot.core.interpmeta import (
+    CLASS_ATTRIBUTES,
+    CLASS_SHARED_LIBS,
+    DECLARED_SOURCES,
+    CallFunc,
+    TDictAttributeMap,
+    TInterpreterValue,
+    TMethodCall,
+    _clean_stl_type,
+    _eval_arg,
+    _find_global,
+    _parse_arg_string,
+    _resolve_callable,
+    _resolve_typedef,
+    _write_out,
+    class_attributes,
+    evaluate_into,
+    get_class_shared_libs,
+    make_types_list,
+    note_class_attributes,
+    record_declared_sources,
+    set_class_shared_libs,
+)
+from xrdroot.pyroot.core.messages import (
+    DefaultErrorHandler,
+    GetErrorHandler,
+    SetErrorHandler,
+    message,
+)
+from xrdroot.pyroot.core.reflection import (
+    ClassInfo,
+    TClass,
+    TClassTable,
+    TDataType,
+    TMethod,
+    TMethodArg,
+)
+from xrdroot.pyroot.core.tpython import TPython
+
+_FRAME_VISIBLE_FN_RESULT = 123
+
+
+def _frame_visible_fn(x: int) -> int:
+    return x + _FRAME_VISIBLE_FN_RESULT
+
+
+def test_dict_attribute_map_stores_and_queries_properties() -> None:
+    attrs = TDictAttributeMap()
+    assert attrs.GetPropertySize() == 0
+    assert not attrs.HasKey("id")
+    assert attrs.GetPropertyAsString("id") == ""
+    attrs.AddProperty("id", "MyID")
+    attrs.AddProperty("count", 42)
+    assert attrs.HasKey("id")
+    assert attrs.GetPropertyAsString("id") == "MyID"
+    assert attrs.GetPropertyAsString("count") == "42"
+    assert attrs.GetPropertySize() == 2
+
+
+def test_dict_attribute_map_removes_and_clears_properties() -> None:
+    attrs = TDictAttributeMap()
+    attrs.AddProperty("id", "MyID")
+    assert attrs.RemovePropertyString("id") == "MyID"
+    assert attrs.RemovePropertyString("missing") == ""
+    attrs.AddProperty("k", "v")
+    attrs.Clear()
+    assert attrs.GetPropertySize() == 0
+
+
+def test_class_attribute_registry_handles_empty_and_created_maps() -> None:
+    name = "_TestAttrClass"
+    CLASS_ATTRIBUTES.pop(name, None)
+    try:
+        assert class_attributes(name) is None
+        note_class_attributes({name: {}})
+        assert class_attributes(name) is None
+        note_class_attributes({name: {"k": "v"}})
+        found = class_attributes(name)
+        assert found is not None and found.GetPropertyAsString("k") == "v"
+        created = class_attributes("_TestAttrCreated", create=True)
+        assert created is not None and class_attributes("_TestAttrCreated") is created
+    finally:
+        CLASS_ATTRIBUTES.pop(name, None)
+        CLASS_ATTRIBUTES.pop("_TestAttrCreated", None)
+
+
+def test_tinterpreter_value_holds_scalar_values() -> None:
+    val = TInterpreterValue()
+    assert not val.IsValid()
+    val.set_value(42)
+    assert val.IsValid() and val.GetAsPointer() == 42
+    assert val.GetAsLong() == 42 and val.GetAsDouble() == 42.0
+    assert val.ToString() == "42" and val.GetTypeName() == "int"
+    assert val.ToTypeAndValueString() == "(int) 42"
+    val._destruct()
+    assert not val.IsValid()
+
+
+def test_tinterpreter_value_runs_destructor_for_owned_objects() -> None:
+    destroyed: list[str] = []
+
+    class _Owned:
+        def _destruct(self) -> None:
+            destroyed.append("gone")
+
+    owned = TInterpreterValue()
+    owned.set_value(_Owned(), text="owned", type_name="Owned")
+    assert owned.ToTypeAndValueString() == "(Owned) owned"
+    owned._destruct()
+    assert destroyed == ["gone"]
+    del owned
+
+
+def test_arg_parser_evaluator_and_out_writer_cover_cpp_literals() -> None:
+    assert _parse_arg_string("") == ()
+    assert _parse_arg_string("true, false, nullptr, NULL, 7, 'a,b', (1, 2)") == (
+        True,
+        False,
+        None,
+        None,
+        7,
+        "a,b",
+        (1, 2),
+    )
+    assert _eval_arg("TH1F") is ROOT.TH1F
+    assert _eval_arg("unknown_symbol_xyz") == "unknown_symbol_xyz"
+    box = Cell(0, "int")
+    _write_out(box, 99)
+    assert box.value == 99
+    _write_out(object(), 99)
+
+
+def test_find_global_and_resolve_callable_search_scopes() -> None:
+    assert _find_global("TH1F") is ROOT.TH1F
+    DECLARED["_tmp_declared_fn"] = lambda: 7
+    try:
+        assert _find_global("_tmp_declared_fn")() == 7
+    finally:
+        DECLARED.pop("_tmp_declared_fn", None)
+    assert _find_global("_frame_visible_fn") is _frame_visible_fn
+    assert _find_global("_definitely_missing_xyz_999") is None
+    assert _resolve_callable(None, "_frame_visible_fn") is _frame_visible_fn
+    assert _resolve_callable(TClass.GetClass("TNamed"), "GetName") is ROOT.TNamed.GetName
+    assert _resolve_callable(ROOT.TNamed, "GetName") is ROOT.TNamed.GetName
+    assert _resolve_callable(TClass.GetClass("_UnknownClassXyz"), "Foo") is None
+
+
+def test_callfunc_executes_global_bound_and_cell_targets() -> None:
+    cf = CallFunc()
+    cf.set_func(ClassInfo(None), "_frame_visible_fn", "7")
+    assert cf.valid
+    out_val = TInterpreterValue()
+    assert cf.exec_on(None, out_val) == 130 and out_val.GetAsLong() == 130
+    out_cell = Cell(0, "int")
+    cf.set_args("10")
+    assert cf.exec_on(0, out_cell) == 133 and out_cell.value == 133
+    cf.reset_arg()
+    cf.set_arg(1)
+    assert cf.exec_on(None) == 124
+
+
+def test_callfunc_executes_on_instance_and_rejects_missing_symbol() -> None:
+    named = ROOT.TNamed("orig", "title")
+    cf_inst = CallFunc()
+    cf_inst.set_func(None, "SetName", '"renamed"')
+    cf_inst.exec_on(named)
+    assert named.GetName() == "renamed"
+
+    cf_bad = CallFunc()
+    cf_bad.set_func(ClassInfo(None), "_missing_fn_xyz", "")
+    assert not cf_bad.valid
+    with pytest.raises(AttributeError):
+        cf_bad.exec_on()
+
+
+def test_tmethodcall_executes_static_and_instance_overloads() -> None:
+    mc_static = TMethodCall(TClass.GetClass("TH1F"), "Class_Name", "")
+    assert mc_static.GetMethodName() == "Class_Name"
+    txt = Cell("", "char*")
+    assert mc_static.Execute(txt) == "TH1F" and txt.value == "TH1F"
+    assert mc_static.Execute() == "TH1F"
+
+    named = ROOT.TNamed("renamed", "title")
+    mc_inst = TMethodCall()
+    mc_inst.InitWithPrototype(TClass.GetClass("TNamed"), "GetName", "")
+    assert mc_inst.IsValid() and mc_inst.GetMethod() is not None
+    assert mc_inst.Execute(named) == "renamed"
+    assert mc_inst.Execute(named, "") == "renamed"
+    ret = Cell("", "char*")
+    mc_inst.Execute(named, "", ret)
+    assert ret.value == "renamed"
+
+
+def test_tmethodcall_falls_back_to_tclass_and_rejects_missing() -> None:
+    mc_tclass = TMethodCall(TClass.GetClass("_UnknownFallbackXyz"), "GetName", "")
+    assert mc_tclass.Execute() == "_UnknownFallbackXyz"
+
+    mc_none = TMethodCall(None, "_missing_method_xyz", "")
+    assert mc_none.GetMethod() is None and not mc_none.IsValid()
+    with pytest.raises(AttributeError):
+        mc_none.Execute()
+
+
+def test_declared_source_recording_and_evaluate_into() -> None:
+    DECLARED_SOURCES.pop("_sample_body_fn", None)
+    try:
+        record_declared_sources("int _sample_body_fn(int x) { return x + 1; }")
+        val = ROOT.gInterpreter.CreateTemporary()
+        assert evaluate_into("_sample_body_fn", val)
+        assert "_sample_body_fn" in val.ToString()
+        assert "return x + 1;" in val.ToString()
+
+        val2 = ROOT.gInterpreter.CreateTemporary()
+        assert ROOT.gInterpreter.Evaluate("2 + 3", val2)
+        assert val2.GetAsLong() == 5
+    finally:
+        DECLARED_SOURCES.pop("_sample_body_fn", None)
+
+
+def test_typedef_resolution_handles_fundamentals_and_stl_members() -> None:
+    assert _clean_stl_type("std::string") == "string"
+    assert _clean_stl_type("string") == "string"
+    assert _clean_stl_type("std::vector<int>") == "vector<int>"
+    assert _resolve_typedef("int").GetTypeName() == "int"
+    assert _resolve_typedef("Int_t").GetTypeName() == "int"
+    assert _resolve_typedef("KeySym_t").GetTypeName() == "unsigned long"
+    assert _resolve_typedef("TBuffer::CacheList_t").GetTypeName() == "vector<TVirtualArray*>"
+
+
+def test_typedef_resolution_handles_container_member_typedefs() -> None:
+    assert _resolve_typedef("vector<int>::value_type").GetTypeName() == "int"
+    assert _resolve_typedef("std::vector<std::string>::reference").GetTypeName() == "string"
+    assert _resolve_typedef("std::map<std::string, int>::key_type").GetTypeName() == "string"
+    val_t = _resolve_typedef("std::map<std::string, int>::value_type")
+    assert val_t.GetTypeName() == "pair<const string,int>"
+    assert _resolve_typedef("TBuffer::CacheList_notAtype") is None
+
+
+def test_groot_list_of_types_and_get_global() -> None:
+    types = make_types_list()
+    assert types.FindObject("int").GetTypeName() == "int"
+    assert types.FindObject("Int_t").GetTypeName() == "int"
+    assert types.FindObject("Int_t").GetName() == "Int_t"
+    assert types.FindObject(123) is None and types.FindObject("NotARealTypedef") is None
+
+    gtypes = ROOT.gROOT.GetListOfTypes()
+    assert gtypes.FindObject("UInt_t").GetTypeName() == "unsigned int"
+    assert ROOT.gROOT.GetListOfTypes() is gtypes
+
+    ROOT.gTestCustomGlobal = 3.14
+    try:
+        found = ROOT.gROOT.GetGlobal("gTestCustomGlobal", True)
+        assert found is not None and found.GetName() == "gTestCustomGlobal"
+        assert ROOT.gROOT.GetGlobal("gTestCustomGlobal") is found
+        assert ROOT.gROOT.GetGlobal("_no_such_global_xyz") is None
+    finally:
+        del ROOT.__dict__["gTestCustomGlobal"]
+
+
+def test_tinterpreter_shared_libs_and_classinfo_api() -> None:
+    interp = ROOT.gInterpreter
+    set_class_shared_libs("SomeCls", "libSomeCls")
+    assert get_class_shared_libs("SomeCls") == "libSomeCls"
+    interp.SetClassSharedLibs("SomeCls2", "libSomeCls2")
+    assert interp.GetClassSharedLibs("SomeCls2") == "libSomeCls2"
+    assert interp.GetClassSharedLibs("_NoSuchCls") == ""
+    CLASS_SHARED_LIBS.pop("SomeCls", None)
+    CLASS_SHARED_LIBS.pop("SomeCls2", None)
+
+    ci_global = interp.ClassInfo_Factory("")
+    assert interp.ClassInfo_IsValid(ci_global) and not interp.ClassInfo_IsValid(None)
+    assert interp.ClassInfo_Name(ci_global) == "" and interp.ClassInfo_FullName(ci_global) == ""
+    assert interp.ClassInfo_Size(ci_global) == 0 and interp.ClassInfo_Size(None) == 0
+    ci_named = interp.ClassInfo_Factory("TNamed")
+    assert interp.ClassInfo_Name(ci_named) == "TNamed" and interp.ClassInfo_Factory("int") is None
+    interp.ClassInfo_Delete(ci_named)
+
+
+def test_tinterpreter_callfunc_and_diagnostics_api() -> None:
+    interp = ROOT.gInterpreter
+    ci_global = interp.ClassInfo_Factory("")
+    cf = interp.CallFunc_Factory()
+    interp.CallFunc_SetFunc(cf, ci_global, "_frame_visible_fn", "5")
+    assert interp.CallFunc_IsValid(cf) and not interp.CallFunc_IsValid(None)
+    assert interp.CallFunc_ExecInt(cf) == 128 and interp.CallFunc_ExecDouble(cf) == 128.0
+    interp.CallFunc_SetFuncProto(cf, ci_global, "_frame_visible_fn", "int")
+    interp.CallFunc_ResetArg(cf)
+    interp.CallFunc_SetArg(cf, 2)
+    assert interp.CallFunc_Exec(cf) == 125
+    interp.CallFunc_SetArgs(cf, "3")
+    assert interp.CallFunc_ExecInt(cf) == 126
+    interp.CallFunc_Delete(cf)
+    interp.ReportDiagnosticsToErrorHandler(True)
+    interp.ReportDiagnosticsToErrorHandler(False)
+
+
+def test_tclass_custom_streamer_tstring_drawn_and_proto() -> None:
+    assert TClass.kForwardDeclared == 1
+    assert TClass.GetClass("TObject").HasCustomStreamerMember()
+    assert not TClass.GetClass("TNamed").HasCustomStreamerMember()
+    assert TClass.GetClass("TEntryList").HasCustomStreamerMember()
+    assert not TClass.GetClass("TEntryListArray").HasCustomStreamerMember()
+    assert ROOT.TString.Class().HasCustomStreamerMember()
+    assert ROOT.TString("hi").IsA().GetName() == "TString"
+    assert ROOT.TArrow.Class().GetName() == "TArrow"
+    assert ROOT.TArrow().IsA().GetName() == "TArrow"
+
+
+def test_tclass_attributes_autoload_and_proto_table() -> None:
+    cl = TClass.GetClass("_AttrTestCls2")
+    CLASS_ATTRIBUTES.pop("_AttrTestCls2", None)
+    try:
+        assert cl.GetAttributeMap() is None
+        created = cl.CreateAttributeMap()
+        created.AddProperty("a", "b")
+        assert cl.GetAttributeMap() is created
+    finally:
+        CLASS_ATTRIBUTES.pop("_AttrTestCls2", None)
+
+    assert TClassTable.GetProto("TNamed") is not None
+    assert TClassTable.GetProtoNorm("TNamed") is not None
+    CLASS_SHARED_LIBS["_AutoLoadProbe"] = "_nonexistent_lib_xyz"
+    try:
+        assert TClass.GetClass("_AutoLoadProbe", load=True) is not None
+    finally:
+        CLASS_SHARED_LIBS.pop("_AutoLoadProbe", None)
+
+
+def test_tmethod_arg_and_property_bits() -> None:
+    arg = TMethodArg("const char*")
+    assert arg == "const char*" and arg.GetFullTypeName() == "const char*"
+    assert arg.GetTypeName() == "char" and arg.GetName() == ""
+
+    assert TMethod("bare").Property() == ROOT.kIsPublic
+    plain = TMethod("p", None, ("p", "void", (), False, False, False, False, False, "method"))
+    assert plain.Property() == ROOT.kIsPublic
+    sig = ("cs", "int", ("const int&",), True, True, False, False, False, "method")
+    const_static = TMethod("cs", None, sig)
+    assert const_static.Property() & ROOT.kIsConstMethod
+    assert const_static.Property() & ROOT.kIsStatic
+    args = const_static.GetListOfMethodArgs()
+    assert args == ["const int&"] and args[0].GetFullTypeName() == "const int&"
+
+
+def test_datamember_accessors_and_tdatatype_typedef_names() -> None:
+    dm = TClass.GetClass("TNamed").GetDataMember("fName")
+    assert dm is not None and dm.SetterMethod(TClass.GetClass("TNamed")) is not None
+    assert dm.GetterMethod(TClass.GetClass("TNamed")) is not None
+    assert dm.SetterMethod() is not None and dm.GetterMethod() is not None
+
+    dt = TDataType("Int_t", 3, 4, type_name="int")
+    assert dt.GetName() == "Int_t" and dt.GetTypeName() == "int" and dt.GetFullTypeName() == "int"
+
+
+def test_error_handler_registration_and_dispatch(capsys: pytest.CaptureFixture[str]) -> None:
+    captured: list[tuple[int, bool, str, str]] = []
+
+    def custom(level: int, abort: bool, location: str, msg: str) -> None:
+        captured.append((level, abort, location, msg))
+
+    prev = GetErrorHandler()
+    assert prev is DefaultErrorHandler
+    try:
+        assert SetErrorHandler(custom) is DefaultErrorHandler
+        assert GetErrorHandler() is custom
+        message("Warning", "Loc", "hello %s", "world")
+        assert captured == [(ROOT.kWarning, False, "Loc", "hello world")]
+        DefaultErrorHandler(ROOT.kWarning, False, "Direct", "hi")
+        assert "Warning in <Direct>: hi" in capsys.readouterr().err
+        DefaultErrorHandler(ROOT.kInfo, False, "", "bare")
+        assert "Info: bare" in capsys.readouterr().err
+        with pytest.raises(SystemExit):
+            DefaultErrorHandler(ROOT.kFatal, True, "Fatal", "boom")
+    finally:
+        SetErrorHandler(prev)
+
+
+def test_tpython_execscript_and_capi_helpers(tmp_path: Path) -> None:
+    script = tmp_path / "echo_argv.py"
+    script.write_text("import sys\nCAPTURED_ARGV = list(sys.argv)\n", encoding="utf-8")
+    TPython.ExecScript(str(script))
+    TPython.ExecScript(str(script), 2, ["a", "b"])
+
+    obj = ROOT.TNamed("n", "t")
+    ptr = TPython.CPPInstance_AsVoidPtr(obj)
+    assert ptr is obj and TPython.CPPInstance_FromVoidPtr(ptr, "TNamed") is obj
+    assert not TPython.CPPInstance_FromVoidPtr(0, "TNamed")
+    assert not TPython.CPPInstance_FromVoidPtr(None)
+    assert TPython.CPPInstance_Check(obj) and not TPython.CPPInstance_Check(42)
+    assert not TPython.CPPInstance_CheckExact(obj)
+
+
+def test_pyroot_pointer_helpers_and_new_exports() -> None:
+    obj = ROOT.TNamed("n", "t")
+    addr = ROOT.AddressOf(obj)
+    assert isinstance(addr, int) and addr > 0 and ROOT.AsCObject(obj) == addr
+    assert ROOT.BindObject(addr, "TNamed") is obj
+    assert ROOT.BindObject(addr, ROOT.TNamed) is obj
+    assert not ROOT.BindObject(0, "TNamed")
+    assert ROOT.TVectorF is ROOT.TVectorD
+    assert ROOT.gApplication is not None
+    assert ROOT.TEntryListArray().ClassName() == "TEntryListArray"
+
+
+def test_cppyy_regex_compose_method_and_lookup_hook() -> None:
+    cppyy.cppdef(
+        """
+        namespace pyz_ns {
+            struct Buf {
+                int n = 3;
+                int GetX() { return 2; }
+                int GetY() { return 5; }
+                int Other() { return 9; }
+            };
+            struct Unmatched { int GetX() { return 1; } };
+        }
+        """
+    )
+    composer = cppyy.py.compose_method("pyz_ns::Buf$", "Get[XY]$", lambda self, v: v * self.n)
+    global_composer = cppyy.py.compose_method("NoNsClass$", "GetX$", lambda self, v: v)
+    cppyy.py.add_pythonization(composer)
+    cppyy.py.add_pythonization(global_composer)
+    try:
+        buf = cppyy.gbl.pyz_ns.Buf()
+        assert buf.GetX() == 6 and buf.GetY() == 15 and buf.Other() == 9
+        assert cppyy.gbl.pyz_ns.Unmatched().GetX() == 1
+    finally:
+        assert cppyy.py.remove_pythonization(composer)
+        assert cppyy.py.remove_pythonization(global_composer)
+
+
+def test_macro_spec_with_parentheses_and_process_line_redirection(tmp_path: Path) -> None:
+    assert _split_macro_spec('dir-with(paren)//run.C(42, ")")') == (
+        "dir-with(paren)//run.C",
+        "",
+        '42, ")"',
+    )
+    assert _split_macro_spec('runscript.C("a/b/c.script", false);') == (
+        "runscript.C",
+        "",
+        '"a/b/c.script", false',
+    )
+    assert _split_macro_spec("dir-with(paren)//run.C+g") == ("dir-with(paren)//run.C", "+g", "")
+    assert _split_macro_spec("dir-with(paren)//run.C") == ("dir-with(paren)//run.C", "", "")
+    assert _split_macro_spec("bad)") == ("bad)", "", "")
+    assert _matching_open_paren("no_open)") is None and _matching_open_paren('f("unclosed)') is None
+    assert _matching_open_paren('f("a\\"b")') == 1 and _matching_open_paren("f((1))") == 1
+    with pytest.raises(ValueError):
+        _split_macro_spec("   ")
+
+    out_file = tmp_path / "redir.txt"
+    ROOT.gROOT.ProcessLine(f".> {out_file}")
+    print("line1")
+    ROOT.gROOT.ProcessLine(".>")
+    ROOT.gROOT.ProcessLine(".>")
+    assert out_file.read_text(encoding="utf-8").splitlines() == ["line1"]
+
+
+def test_genreflex_xml_attributes_roundtrip_through_dictionary_build_and_load(
+    tmp_path: Path,
+) -> None:
+    assert xml_attributes("not valid xml <<<") == {}
+    header = tmp_path / "Props.h"
+    header.write_text("struct PropsCls { int x = 1; };\n", encoding="utf-8")
+    sel = tmp_path / "selection.xml"
+    sel.write_text(
+        '<lcgdict><class name="PropsCls" id="ID1" extra="42"/>'
+        '<class name="NoExtra"/><enum name="IgnoredEnum" id="9"/><function name="f"/></lcgdict>',
+        encoding="utf-8",
+    )
+    parsed = xml_attributes(sel.read_text(encoding="utf-8"))
+    assert parsed == {"PropsCls": {"id": "ID1", "extra": "42"}}
+
+    CLASS_ATTRIBUTES.pop("PropsCls", None)
+    forget_all()
+    try:
+        lib_path = build_dictionary("PropsDict", [header], selection=sel, out=tmp_path)
+        manifest = read(lib_path)
+        assert manifest.attributes == {"PropsCls": {"id": "ID1", "extra": "42"}}
+        assert load(str(lib_path)) == 0
+        amap = TClass.GetClass("PropsCls").GetAttributeMap()
+        assert amap is not None
+        assert amap.GetPropertyAsString("id") == "ID1"
+        assert amap.GetPropertyAsString("extra") == "42"
+    finally:
+        CLASS_ATTRIBUTES.pop("PropsCls", None)
+        forget_all()
+
+
+def test_getenv_exports_from_cppstd_and_pycxx_runtime() -> None:
+    os.environ["_XRDROOT_TEST_ENV"] = "ok"
+    try:
+        assert getenv("_XRDROOT_TEST_ENV") == "ok"
+        assert cstdio_getenv("_XRDROOT_TEST_ENV") == "ok"
+        assert getenv("_XRDROOT_MISSING_ENV_XYZ") is None
+    finally:
+        os.environ.pop("_XRDROOT_TEST_ENV", None)

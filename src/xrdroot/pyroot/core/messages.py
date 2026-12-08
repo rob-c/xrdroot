@@ -38,6 +38,9 @@ __all__ = [
     "kSysError",
     "kFatal",
     "gErrorIgnoreLevel",
+    "DefaultErrorHandler",
+    "SetErrorHandler",
+    "GetErrorHandler",
 ]
 
 kUnset = -1
@@ -87,20 +90,43 @@ def ignore_level() -> int:
     return int(getattr(namespace, "__dict__", {}).get("gErrorIgnoreLevel", kUnset))
 
 
+#: Active error handler callable: ``handler(level, abort, location, message)``.
+_ERROR_HANDLER: Any = None
+
+
+def DefaultErrorHandler(level: int, abort: bool, location: Any, text: Any) -> None:
+    """``DefaultErrorHandler``: ROOT's standard error message sink to ``stderr``."""
+    kind = next((name for name, value in LEVELS.items() if value == level), "Error")
+    if level == kWarning and PYROOT_SCRIPT:
+        warnings.warn_explicit(str(text), RuntimeWarning, str(location or ""), 0)
+        return
+    where = f" in <{location}>" if location else ""
+    sys.stdout.flush()  # what was printed before comes before, as ROOT's own does
+    print(f"{kind}{where}: {text}", file=sys.stderr)
+    if abort:
+        raise SystemExit(1)
+
+
+def SetErrorHandler(handler: Any) -> Any:
+    """``SetErrorHandler(fn)``: replace the active error handler and return the previous one."""
+    global _ERROR_HANDLER
+    previous = _ERROR_HANDLER if _ERROR_HANDLER is not None else DefaultErrorHandler
+    _ERROR_HANDLER = None if handler is None or handler is DefaultErrorHandler else handler
+    return previous
+
+
+def GetErrorHandler() -> Any:
+    """``GetErrorHandler()``: the active error handler callable."""
+    return _ERROR_HANDLER if _ERROR_HANDLER is not None else DefaultErrorHandler
+
+
 def message(kind: str, location: Any, fmt: Any, *args: Any) -> None:
     """One of ROOT's messages, unless its level is below the one ignored."""
     level = LEVELS[kind]
     if level < ignore_level():
         return
     text = c_format(str(fmt), *args) if args else str(fmt)
-    if level == kWarning and PYROOT_SCRIPT:
-        warnings.warn_explicit(text, RuntimeWarning, str(location or ""), 0)
-        return
-    where = f" in <{location}>" if location else ""
-    sys.stdout.flush()  # what was printed before comes before, as ROOT's own does
-    print(f"{kind}{where}: {text}", file=sys.stderr)
-    if level >= kFatal:
-        raise SystemExit(1)
+    GetErrorHandler()(level, level >= kFatal, location, text)
 
 
 def from_script(depth: int = 2) -> bool:

@@ -259,8 +259,18 @@ def _declare(loaded: Loaded) -> None:
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _dictionaried(loaded)
+    _attributed(loaded)
     _enumerated(loaded)
     _ruled(loaded)
+
+
+def _attributed(loaded: Loaded) -> None:
+    """Install genreflex XML class attributes onto each class's ``TDictAttributeMap``."""
+    if not loaded.library.attributes:
+        return
+    from ...pyroot.core.interpmeta import note_class_attributes
+
+    note_class_attributes(loaded.library.attributes)
 
 
 def _enumerated(loaded: Loaded) -> None:

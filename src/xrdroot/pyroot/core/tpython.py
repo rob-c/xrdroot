@@ -66,7 +66,42 @@ class TPython:
             TPython.Exec(reading.read())
 
     @staticmethod
-    def ExecScript(path: Any) -> None:
-        """``TPython::ExecScript``: the named file run as Python in the session's namespace."""
-        with open(str(path), encoding="utf-8") as reading:
-            TPython.Exec(reading.read())
+    def ExecScript(path: Any, argc: Any = 0, argv: Any = None) -> None:
+        """``TPython::ExecScript``: run a Python script, optionally binding ``sys.argv``."""
+        import sys
+
+        saved = list(sys.argv)
+        count = int(argc) if argc else 0
+        extra = [str(argv[i]) for i in range(count)] if argv is not None and count > 0 else []
+        sys.argv = [str(path), *extra]
+        try:
+            with open(str(path), encoding="utf-8") as reading:
+                TPython.Exec(reading.read())
+        finally:
+            sys.argv = saved
+
+    @staticmethod
+    def CPPInstance_FromVoidPtr(ptr: Any, classname: Any = "") -> Any:
+        """``TPython::CPPInstance_FromVoidPtr``: expose a C++ object pointer to Python."""
+        if ptr is None or (isinstance(ptr, int) and ptr == 0):
+            from .objects import MakeNullPointer
+
+            return MakeNullPointer(str(classname) or "TObject")
+        return ptr
+
+    @staticmethod
+    def CPPInstance_AsVoidPtr(obj: Any) -> Any:
+        """``TPython::CPPInstance_AsVoidPtr``: recover the underlying C++ object from Python."""
+        return obj
+
+    @staticmethod
+    def CPPInstance_Check(obj: Any) -> bool:
+        """``TPython::CPPInstance_Check``: whether ``obj`` is a bound C++/ROOT object."""
+        return obj is not None and not isinstance(
+            obj, (bool, int, float, str, bytes, list, tuple, dict, set)
+        )
+
+    @staticmethod
+    def CPPInstance_CheckExact(obj: Any) -> bool:
+        """``TPython::CPPInstance_CheckExact``: concrete C++ classes subclass ``CPPInstance``."""
+        return False

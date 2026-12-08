@@ -50,6 +50,7 @@ FAMILIES = (
     "structs",
     "guirecords",
     "plumbing",
+    "interpmeta",
     "folders",
     "systemsession",
     "tpython",

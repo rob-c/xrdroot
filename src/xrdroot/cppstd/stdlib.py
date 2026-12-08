@@ -221,6 +221,9 @@ from pycppstd.stdlib import (
     forward_iterator_tag as forward_iterator_tag,
 )
 from pycppstd.stdlib import (
+    getenv as getenv,
+)
+from pycppstd.stdlib import (
     hash as hash,
 )
 from pycppstd.stdlib import (
@@ -354,6 +357,7 @@ __all__ = [
     "false_type",
     "forward_as_tuple",
     "forward_iterator_tag",
+    "getenv",
     "hash",
     "initializer_list",
     "input_iterator_tag",

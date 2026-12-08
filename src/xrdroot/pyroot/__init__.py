@@ -179,14 +179,23 @@ def _interpreter() -> _typing.Any:
 __version__: str = globals()["gROOT"].GetVersion()
 
 
+def _session_member(name: str) -> _typing.Any:
+    """Lazy ``TRint``, ``TApplication``, and ``gApplication`` bindings."""
+    if name == "gApplication":
+        app = _session_class("TApplication")("PyROOT", 0, None)
+        globals()["gApplication"] = app
+        return app
+    return _session_class(name)
+
+
 def __getattr__(name: str) -> _typing.Any:
     """A name one of the modules the namespace has not gathered yet exports; an object
     ``gROOT`` finds by that name, as PyROOT falls back to - ``ROOT.h1``, a geometry's
     ``ROOT.YK01`` - or else a name ROOT has and this namespace does not yet."""
     if name in _LAZY:
         return _interpreter()
-    if name in ("TRint", "TApplication"):
-        return _session_class(name)
+    if name in ("TRint", "TApplication", "gApplication"):
+        return _session_member(name)
     if name == "__all__":
         _gather_later()
         globals()["__all__"] = _EXPORTED  # asked for once, and an attribute from now on

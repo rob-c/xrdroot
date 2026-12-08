@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-__all__ = ["requested", "patterned", "selected", "linkdef_rules", "xml_rules"]
+__all__ = ["requested", "patterned", "selected", "linkdef_rules", "xml_rules", "xml_attributes"]
 
 #: ``#pragma link C++ class Foo+;``: the kind of thing selected and its name.
 LINK = re.compile(
@@ -44,6 +44,24 @@ ELEMENT = re.compile(
 
 #: An element's ``name`` attribute.
 NAME = re.compile(r"""\bname\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)')""")
+
+
+#: Any XML attribute key="value" pair on a genreflex selection element.
+ATTR = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def xml_attributes(text: str) -> dict[str, dict[str, str]]:
+    """Extra attributes (``id``, custom properties) on each genreflex ``<class>`` element."""
+    found: dict[str, dict[str, str]] = {}
+    for element in ELEMENT.finditer(IGNORED.sub("", text)):
+        if element["tag"] not in ("class", "struct"):
+            continue
+        pairs = {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
+                 for m in ATTR.finditer(element["attributes"])}
+        name = pairs.pop("name", None)
+        if name and pairs:
+            found[name] = pairs
+    return found
 
 
 def xml_rules(text: str) -> list[str]:

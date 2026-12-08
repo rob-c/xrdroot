@@ -55,6 +55,17 @@ class TString:
         """``TString``, which ROOT asks of anything it writes."""
         return "TString"
 
+    @classmethod
+    def Class(cls) -> Any:
+        """``TString::Class()``: the ``TClass`` describing ``TString``."""
+        from .reflection import TClass
+
+        return TClass.GetClass("TString")
+
+    def IsA(self) -> Any:
+        """``IsA()``: the ``TClass`` describing ``TString``."""
+        return type(self).Class()
+
     def GetName(self) -> str:
         """A ``TString`` holds no name of its own: ROOT answers nothing."""
         return ""

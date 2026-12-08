@@ -63,6 +63,9 @@ from pycxx.runtime.cstdio import (
     fwrite as fwrite,
 )
 from pycxx.runtime.cstdio import (
+    getenv as getenv,
+)
+from pycxx.runtime.cstdio import (
     rand as rand,
 )
 from pycxx.runtime.cstdio import (
@@ -99,6 +102,7 @@ __all__ = [
     "fseek",
     "ftell",
     "fwrite",
+    "getenv",
     "rand",
     "rewind",
     "srand",

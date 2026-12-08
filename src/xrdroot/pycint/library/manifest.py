@@ -74,6 +74,8 @@ class Library:
     #: them. Empty when the selection names classes by pattern, and so selects whatever of the
     #: header matches: then every class the dictionary was built from has one.
     selected: list[str] = field(default_factory=list)
+    #: Extra key-value attributes from genreflex XML ``<class .../>`` tags.
+    attributes: dict[str, dict[str, str]] = field(default_factory=dict)
     #: Whether autoloading finds it by the names it provides, as ROOT's rootmap file does.
     rootmap: bool = True
     #: The libraries to load before it.

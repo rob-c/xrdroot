@@ -71,6 +71,9 @@ __all__ = [
     "TAtt3D",
     "SetOwnership",
     "addressof",
+    "AddressOf",
+    "AsCObject",
+    "BindObject",
     "nullptr",
 ]
 
@@ -219,15 +222,46 @@ def MakeNullPointer(t: Any = None) -> Any:
     return _NullPointer(named)
 
 
+#: Objects remembered by ``id`` so ``BindObject(addressof(x), cls)`` recovers ``x``.
+_ADDRESSED_WEAK: dict[int, Any] = {}
+
+
+def _remember_addressed(obj: Any) -> int:
+    address = id(obj)
+    _ADDRESSED_WEAK[address] = obj
+    return address
+
+
 def addressof(obj: Any, field: Any = None) -> Any:
     """``ROOT.addressof``: a number standing for the object, unique while it lives - or, with
     a member's name, that member's place: a cell reading and writing it, which is what a tree
     handed ``addressof(s, "x")`` reads at ``Fill`` and writes at ``GetEntry``."""
     if field is None:
-        return id(obj)
+        return _remember_addressed(obj)
     from ...cppstd.cells import AttrRef
 
     return AttrRef(obj, str(field))
+
+
+#: Legacy PyROOT spelling of :func:`addressof`.
+AddressOf = addressof
+
+
+def AsCObject(obj: Any) -> int:
+    """``ROOT.AsCObject``: opaque integer handle for ``obj`` accepted by :func:`BindObject`."""
+    return int(addressof(obj))
+
+
+def BindObject(address: Any, kind: Any = "TObject") -> Any:
+    """``ROOT.BindObject``: recover an object from its address, or return a null pointer."""
+    if address is None or (isinstance(address, int) and address == 0):
+        return MakeNullPointer(kind)
+    if isinstance(address, int):
+        found = _ADDRESSED_WEAK.get(address)
+        if found is not None:
+            return found
+        raise TypeError(f"no object is known at address {address:#x}")
+    return address
 
 
 #: How many times an object's name has been set since the process started: a collection's

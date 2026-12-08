@@ -530,8 +530,28 @@ class TROOT(TDirectory):
     def GetListOfColors(self) -> TList:
         return self._listed("Colors")
 
+    def GetGlobal(self, name: Any, load: bool = False) -> Any:
+        """``GetGlobal(name)``: a ``TGlobal`` for a global constant or namespace attribute."""
+        key = str(name)
+        found = self.GetListOfGlobals().FindObject(key)
+        if found is not None:
+            return found
+        namespace = sys.modules.get("xrdroot.pyroot")
+        if namespace is not None and key in namespace.__dict__:
+            value = namespace.__dict__[key]
+            made = TGlobal(key, "", type(value).__name__, value)
+            self._listed("Globals").Add(made)
+            return made
+        return None
+
     def GetListOfTypes(self, load: bool = False) -> TList:
-        return self._listed("Types")
+        """``GetListOfTypes``: built-in fundamental ``TDataType``s and registered typedefs."""
+        types = self._lists["Types"]
+        if len(types) == 0:
+            from .interpmeta import make_types_list
+
+            types = self._lists["Types"] = make_types_list()
+        return types
 
     def GetListOfEnums(self, load: bool = False) -> TList:
         """``GetListOfEnums``: every enumeration the interpreter has declared.
@@ -862,6 +882,9 @@ class TInterpreter:
         if running is None:
             _processor("gInterpreter.Declare")(str(code))
             return True
+        from .interpmeta import record_declared_sources
+
+        record_declared_sources(str(code))
         declared = running(str(code), "<Declare>", call=False)
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
@@ -994,6 +1017,99 @@ class TInterpreter:
     def UnloadLibraryMap(self, library: Any) -> int:
         """``UnloadLibraryMap``: nothing is autoloaded that a macro has not asked for by name."""
         return 0
+
+    def CreateTemporary(self) -> Any:
+        """``CreateTemporary()``: a fresh :class:`TInterpreterValue` for ``Evaluate``."""
+        from .interpmeta import TInterpreterValue
+
+        return TInterpreterValue()
+
+    def Evaluate(self, expr: Any, value: Any) -> bool:
+        """``Evaluate(expr, val)``: evaluate ``expr`` into ``value``."""
+        from .interpmeta import evaluate_into
+
+        return evaluate_into(expr, value)
+
+    def SetClassSharedLibs(self, classname: Any, libs: Any) -> None:
+        """``SetClassSharedLibs``: register which library provides ``classname`` for autoloading."""
+        from .interpmeta import set_class_shared_libs
+
+        set_class_shared_libs(classname, libs)
+
+    def GetClassSharedLibs(self, classname: Any) -> str:
+        """``GetClassSharedLibs``: the registered library for ``classname``, or empty string."""
+        from .interpmeta import get_class_shared_libs
+
+        return get_class_shared_libs(classname) or ""
+
+    def ClassInfo_Factory(self, name: Any = "") -> Any:
+        """``ClassInfo_Factory(name)``: a ``ClassInfo_t`` for ``name`` (empty = global scope)."""
+        from .reflection import ClassInfo, TClass
+
+        text = str(name).strip()
+        if not text:
+            return ClassInfo(None)
+        found = TClass.GetClass(text)
+        return ClassInfo(found) if found is not None else None
+
+    def ClassInfo_Delete(self, ci: Any) -> None:
+        """``ClassInfo_Delete``: Python garbage-collects the handle."""
+
+    def ClassInfo_IsValid(self, ci: Any) -> bool:
+        return ci is not None and bool(ci.IsValid())
+
+    def ClassInfo_Name(self, ci: Any) -> str:
+        return "" if ci is None else str(ci.GetName())
+
+    def ClassInfo_FullName(self, ci: Any) -> str:
+        return self.ClassInfo_Name(ci)
+
+    def ClassInfo_Size(self, ci: Any) -> int:
+        return 0 if ci is None else int(ci.Size())
+
+    def CallFunc_Factory(self) -> Any:
+        """``CallFunc_Factory()``: a fresh ``CallFunc_t`` handle."""
+        from .interpmeta import CallFunc
+
+        return CallFunc()
+
+    def CallFunc_Delete(self, cf: Any) -> None:
+        """``CallFunc_Delete``: Python garbage-collects the handle."""
+
+    def CallFunc_IsValid(self, cf: Any) -> bool:
+        return cf is not None and bool(cf.valid)
+
+    def CallFunc_SetFunc(
+        self, cf: Any, ci: Any, method: Any, params: Any = "", offset: Any = None
+    ) -> None:
+        cf.set_func(ci, method, params)
+
+    def CallFunc_SetFuncProto(
+        self, cf: Any, ci: Any, method: Any, proto: Any = "", offset: Any = None
+    ) -> None:
+        cf.set_func(ci, method, "")
+
+    def CallFunc_SetArgs(self, cf: Any, params: Any) -> None:
+        cf.set_args(params)
+
+    def CallFunc_ResetArg(self, cf: Any) -> None:
+        cf.reset_arg()
+
+    def CallFunc_SetArg(self, cf: Any, value: Any) -> None:
+        cf.set_arg(value)
+
+    def CallFunc_Exec(self, cf: Any, address: Any = None, result: Any = None) -> Any:
+        return cf.exec_on(address, result)
+
+    def CallFunc_ExecInt(self, cf: Any, address: Any = None) -> int:
+        return int(cf.exec_on(address))
+
+    def CallFunc_ExecDouble(self, cf: Any, address: Any = None) -> float:
+        return float(cf.exec_on(address))
+
+    def ReportDiagnosticsToErrorHandler(self, enable: bool = True) -> None:
+        """``ReportDiagnosticsToErrorHandler``: toggle routing diagnostics to ``Error``."""
+        self._report_diagnostics = bool(enable)
 
 
 #: ``gInterpreter``.

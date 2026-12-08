@@ -25,7 +25,7 @@ from ...pycxx.errors import CxxError
 from ..dialect import LIBRARY as DIALECT
 from . import checks
 from .manifest import SUFFIX, Library, read, write
-from .selection import requested, selected
+from .selection import requested, selected, xml_attributes
 from .translate import Declared, digest, rename_rules, translated_unit
 
 __all__ = [
@@ -119,6 +119,13 @@ def _elsewhere(rule: str) -> bool:
     return hasattr(pyroot, head)
 
 
+def _selection_attributes(selection: Path | None) -> dict[str, dict[str, str]]:
+    """Extract genreflex XML class attributes when a selection file is supplied."""
+    if selection is None:
+        return {}
+    return xml_attributes(selection.read_text(encoding="utf-8", errors="replace"))
+
+
 def build_dictionary(
     name: str,
     files: Sequence[Path],
@@ -149,6 +156,7 @@ def build_dictionary(
     _warned(warnings + checks.io_targets(parsed, found.members), strict.fail_on_warnings)
     library.kind, library.rootmap = "dictionary", rootmap
     library.selected = selected(linkdef, selection)
+    library.attributes = _selection_attributes(selection)
     library.libraries = _joined(existing, libraries)
     return write(library, place)
 

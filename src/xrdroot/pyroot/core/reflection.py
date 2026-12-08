@@ -56,6 +56,7 @@ __all__ = [
     "TDataMember",
     "TBaseClass",
     "TMethod",
+    "TMethodArg",
     "TFunctionTemplate",
     "kIsClass",
     "kIsStruct",
@@ -1129,22 +1130,23 @@ class ClassInfo:
     which is what those questions are about.
     """
 
-    def __init__(self, klass: TClass) -> None:
+    def __init__(self, klass: TClass | None) -> None:
         self._klass = klass
 
     def __repr__(self) -> str:
-        return f"<ClassInfo_t of {self._klass.GetName()}>"
+        name = self._klass.GetName() if self._klass is not None else "<global>"
+        return f"<ClassInfo_t of {name}>"
 
     def IsValid(self) -> bool:
         return True
 
     def GetName(self) -> str:
         """``ClassInfo_Name``: the class's name, as C++ spells it."""
-        return self._klass.GetName()
+        return self._klass.GetName() if self._klass is not None else ""
 
     def Size(self) -> int:
         """``ClassInfo_Size``: how many bytes one object of the class takes."""
-        return self._klass.Size()
+        return self._klass.Size() if self._klass is not None else 0
 
     def Tagnum(self) -> int:
         """``ClassInfo_Tagnum``: the interpreter's own number for the class, which is 0 here
@@ -1162,10 +1164,13 @@ class TDataType(TNamed):
     code ROOT keeps for it, which is how a branch, a leaf and a streamer name what they hold.
     """
 
-    def __init__(self, name: str = "", code: int = 0, size: int = 0) -> None:
+    def __init__(
+        self, name: str = "", code: int = 0, size: int = 0, type_name: str = ""
+    ) -> None:
         super().__init__(str(name), str(name))
         self._code = int(code)
         self._size = int(size)
+        self._type_name = str(type_name) or str(name)
 
     def GetType(self, info: Any = None) -> int:
         """``GetType``: ROOT declares this twice, and Python has the one name for both.
@@ -1189,11 +1194,11 @@ class TDataType(TNamed):
 
     def GetTypeName(self) -> str:
         """``GetTypeName``: the type's name, as ROOT's ``TString`` gives it."""
-        return self.GetName()
+        return self._type_name
 
     def GetFullTypeName(self) -> str:
         """``GetFullTypeName``: the type's name, which for a fundamental type is its name."""
-        return self.GetName()
+        return self._type_name
 
     @staticmethod
     def GetDataType(code: Any) -> TDataType | None:
@@ -1236,6 +1241,16 @@ class TClassTable(TObject):
         return TClassTable.GetDict(name, False)
 
     @staticmethod
+    def GetProto(name: Any) -> TClass | None:
+        """``GetProto(name)``: the class's proto-class descriptor when in the dictionary table."""
+        return TClassTable.GetDict(name, False)
+
+    @staticmethod
+    def GetProtoNorm(name: Any) -> TClass | None:
+        """``GetProtoNorm(name)``: ``GetProto`` for an already-normalised name."""
+        return TClassTable.GetProto(name)
+
+    @staticmethod
     def Add(name: Any, version: Any = 0, factory: Any = None) -> None:
         """``Add``: a dictionary's class, noted as one from now on."""
         GENERATED.add(_last(_known_as(str(name))))
@@ -1276,6 +1291,15 @@ def _with_dictionary() -> list[str]:
 gClassTable = TClassTable("TClassTable", "")
 
 
+#: ROOT classes that declare a custom ``Streamer`` member (``HasCustomStreamerMember()``).
+CUSTOM_STREAMER_CLASSES = frozenset({
+    "TObject", "TString", "TTree", "TBranch", "TBranchElement", "TEntryList", "TBasket",
+    "TClonesArray", "TObjArray", "TList", "THashList", "TMap", "TRef", "TRefArray",
+    "TDirectoryFile", "TFile", "TStreamerInfo", "TFormula", "TF1", "TGraph", "TH1",
+    "TH1C", "TH1S", "TH1I", "TH1F", "TH1D", "TH2", "TH2C", "TH2S", "TH2I", "TH2F", "TH2D",
+    "TH3", "TH3C", "TH3S", "TH3I", "TH3F", "TH3D", "TProfile", "TProfile2D", "TProfile3D",
+})
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1285,6 +1309,7 @@ class TClass(TNamed):
     kHasTClassInit = K_HAS_TCLASS_INIT
     kInterpreted = K_INTERPRETED
     kEmulated = 2
+    kForwardDeclared = 1
     kNoInfo = 0
     kLoaded = K_HAS_TCLASS_INIT
 
@@ -1324,7 +1349,17 @@ class TClass(TNamed):
         # and GetClass("basic_string<char,char_traits<char> >") are the one class, called
         # "string" - so the same shortening is what this is called by.
         text = _known_as(str(spelled if spelled is not None else name))
-        return None if text in FUNDAMENTAL else TClass(text)
+        if text in FUNDAMENTAL:
+            return None
+        if load and _declared(text) is None and _class_named(text) is None:
+            from .interpmeta import get_class_shared_libs
+
+            lib = get_class_shared_libs(text)
+            if lib:
+                from .system import gSystem
+
+                gSystem.Load(lib)
+        return TClass(text)
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -1370,6 +1405,22 @@ class TClass(TNamed):
 
     def IsLoaded(self) -> bool:
         return self.HasDictionary()
+
+    def GetAttributeMap(self) -> Any:
+        """``GetAttributeMap()``: genreflex/dictionary metadata attached to this class."""
+        from .interpmeta import class_attributes
+
+        return class_attributes(self._name)
+
+    def CreateAttributeMap(self) -> Any:
+        """``CreateAttributeMap()``: ensure and return this class's :class:`TDictAttributeMap`."""
+        from .interpmeta import class_attributes
+
+        return class_attributes(self._name, create=True)
+
+    def HasCustomStreamerMember(self) -> bool:
+        """``HasCustomStreamerMember()``: whether the class defines its own custom ``Streamer``."""
+        return self._name in CUSTOM_STREAMER_CLASSES
 
     def GetState(self) -> int:
         """``GetState``: how much is known of the class.
@@ -2272,6 +2323,22 @@ class TDataMember(TNamed):
     def IsEnum(self) -> bool:
         return False
 
+    def SetterMethod(self, klass: Any = None) -> Any:
+        """``SetterMethod(cl)``: a :class:`TMethodCall` bound to ``Set<Member>``."""
+        from .interpmeta import TMethodCall
+
+        stem = self._name[1:] if len(self._name) > 1 and self._name[0] == "f" else self._name
+        owner = klass if klass is not None else self._owner
+        return TMethodCall(owner, f"Set{stem}")
+
+    def GetterMethod(self, klass: Any = None) -> Any:
+        """``GetterMethod(cl)``: a :class:`TMethodCall` bound to ``Get<Member>``."""
+        from .interpmeta import TMethodCall
+
+        stem = self._name[1:] if len(self._name) > 1 and self._name[0] == "f" else self._name
+        owner = klass if klass is not None else self._owner
+        return TMethodCall(owner, f"Get{stem}")
+
     def IsSTLContainer(self) -> int:
         from ...wdeclared import STL_KINDS, parse_type
 
@@ -2957,6 +3024,26 @@ def _code_of_type(info: Any) -> int:
     return _datatypes.BY_MANGLED.get(str(info.name()), _datatypes.kOther_t)
 
 
+class TMethodArg(str):
+    """``TMethodArg``: one parameter in a ``TMethod`` signature.
+
+    Subclasses ``str`` so equality with type-name strings stays intact while ROOT callers can
+    read ``GetFullTypeName()``, ``GetTypeName()``, and ``GetName()``.
+    """
+
+    def GetFullTypeName(self) -> str:
+        """``GetFullTypeName``: the parameter type with qualifiers (e.g. ``const char*``)."""
+        return str(self)
+
+    def GetTypeName(self) -> str:
+        """``GetTypeName``: the base type stripped of ``const`` and pointer/reference sigils."""
+        return str(self).replace("const ", "").rstrip("&* ").strip()
+
+    def GetName(self) -> str:
+        """``GetName``: parameter name (signatures store types only)."""
+        return ""
+
+
 class TMethod(TNamed):
     """``TMethod``: one function of a class, as ``GetListOfMethods`` lists it.
 
@@ -2997,15 +3084,25 @@ class TMethod(TNamed):
             return 0
         return len(self._signature[2])
 
-    def GetListOfMethodArgs(self) -> list[str]:
+    def GetListOfMethodArgs(self) -> list[TMethodArg]:
         """``GetListOfMethodArgs``: the parameter types in ROOT's order.
 
-        ROOT hands back a ``TList`` of ``TMethodArg``; the type names are all a caller reads from
-        it, so this is the list of those names.
+        Each item is a :class:`TMethodArg` subclassing ``str``, so both string equality and
+        ``GetFullTypeName()``/``GetTypeName()`` work as ROOT callers expect.
         """
         if self._signature is None:
             return []
-        return list(self._signature[2])
+        return [TMethodArg(param) for param in self._signature[2]]
+
+    def Property(self) -> int:
+        """``Property()``: ROOT's ``EProperty`` bitmask (public, const, static)."""
+        bits = kIsPublic
+        if self._signature is not None:
+            if self._signature[3]:
+                bits |= kIsConstMethod
+            if self._signature[4]:
+                bits |= kIsStatic
+        return bits
 
     def ExtraProperty(self) -> int:
         """``ExtraProperty``: the ``EFunctionProperty`` bits the function is - an inlined one,

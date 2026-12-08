@@ -23,7 +23,7 @@ import numpy as np
 
 from ._base import _TObjectLike
 
-__all__ = ["TEntryList"]
+__all__ = ["TEntryList", "TEntryListArray"]
 
 #: An empty run of entries.
 _NONE = np.zeros(0, dtype=np.int64)
@@ -296,3 +296,9 @@ class TEntryList(_TObjectLike):
         if "all" in str(option).lower():
             for entry in self._entries().tolist():
                 print(entry)
+
+
+class TEntryListArray(TEntryList):
+    """``TEntryListArray``: a ``TEntryList`` extended for sub-entry selections within arrays."""
+
+    _classname = "TEntryListArray"

@@ -1,0 +1,419 @@
+"""C++ interpreter reflection handles: ``TInterpreterValue``, ``CallFunc_t``, ``TDictAttributeMap``,
+and ``TMethodCall``.
+
+ROOT exposes Cling's runtime reflection through ``gInterpreter``'s factory functions
+(``ClassInfo_Factory``, ``CallFunc_Factory``, ``CreateTemporary``, ``Evaluate``),
+class dictionary properties (``TDictAttributeMap``), and bound method invokers
+(``TMethodCall``). Keeping these cohesive types and registries in one module keeps
+:mod:`.troot` and :mod:`.reflection` small and avoids circular imports.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import sys
+from types import FrameType
+from typing import Any
+
+from .objects import TNamed, TObject
+
+__all__ = [
+    "TInterpreterValue",
+    "TDictAttributeMap",
+    "TMethodCall",
+    "CallFunc",
+]
+
+#: Raw C++ source recorded from ``gInterpreter->Declare`` keyed by function name, so
+#: ``gInterpreter->Evaluate(fname, val)`` and ``val.ToString()`` can hand the body back.
+DECLARED_SOURCES: dict[str, str] = {}
+
+#: Manual ``classname -> shared-library`` entries installed by ``SetClassSharedLibs``.
+CLASS_SHARED_LIBS: dict[str, str] = {}
+
+#: Dictionary attribute maps attached to classes (from genreflex XML or ``CreateAttributeMap``).
+CLASS_ATTRIBUTES: dict[str, TDictAttributeMap] = {}
+
+#: Matches a top-level C++ function definition head: ``ret name(params) { ...``.
+_FUNC_DEF = re.compile(
+    r"^\s*(?:[\w:*&<>]+\s+)+(?P<name>[A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:const\s*)?\{",
+    re.M,
+)
+
+
+def _namespace() -> dict[str, Any]:
+    """The active ``xrdroot.pyroot`` namespace dictionary."""
+    return sys.modules["xrdroot.pyroot"].__dict__
+
+
+def record_declared_sources(code: str) -> None:
+    """Remember C++ function source strings declared via ``gInterpreter->Declare``."""
+    stripped = code.strip()
+    for match in _FUNC_DEF.finditer(stripped):
+        DECLARED_SOURCES[match.group("name")] = stripped
+
+
+def set_class_shared_libs(classname: Any, libs: Any) -> None:
+    """``gInterpreter->SetClassSharedLibs``: record the library providing ``classname``."""
+    CLASS_SHARED_LIBS[str(classname).strip()] = str(libs).strip()
+
+
+def get_class_shared_libs(classname: Any) -> str | None:
+    """``gInterpreter->GetClassSharedLibs``: the recorded library name, or ``None``."""
+    return CLASS_SHARED_LIBS.get(str(classname).strip())
+
+
+def note_class_attributes(attributes: dict[str, dict[str, str]]) -> None:
+    """Install genreflex XML class attributes onto each class's :class:`TDictAttributeMap`."""
+    for classname, mapping in attributes.items():
+        if not mapping:
+            continue
+        target = CLASS_ATTRIBUTES.setdefault(classname, TDictAttributeMap())
+        for key, value in mapping.items():
+            target.AddProperty(key, value)
+
+
+def class_attributes(classname: str, *, create: bool = False) -> TDictAttributeMap | None:
+    """Return a class's :class:`TDictAttributeMap`, creating one if ``create`` is set."""
+    found = CLASS_ATTRIBUTES.get(classname)
+    if found is None and create:
+        found = CLASS_ATTRIBUTES[classname] = TDictAttributeMap()
+    return found
+
+
+class TDictAttributeMap(TObject):
+    """``TDictAttributeMap``: key-value metadata attached to a class or member dictionary."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._properties: dict[str, str] = {}
+
+    def AddProperty(self, key: Any, value: Any) -> None:
+        self._properties[str(key)] = str(value)
+
+    def HasKey(self, key: Any) -> bool:
+        return str(key) in self._properties
+
+    def GetPropertyAsString(self, key: Any) -> str:
+        return self._properties.get(str(key), "")
+
+    def RemovePropertyString(self, key: Any) -> str:
+        return self._properties.pop(str(key), "")
+
+    def GetPropertySize(self) -> int:
+        return len(self._properties)
+
+    def Clear(self, option: Any = "") -> None:
+        self._properties.clear()
+
+
+class TInterpreterValue:
+    """``TInterpreterValue``: a value held by the interpreter from ``Evaluate`` or ``CallFunc``."""
+
+    def __init__(self) -> None:
+        self._valid = False
+        self._value: Any = None
+        self._text = ""
+        self._type_name = ""
+
+    def set_value(self, value: Any, *, text: str = "", type_name: str = "") -> None:
+        self._valid = True
+        self._value = value
+        self._text = text or str(value)
+        self._type_name = type_name or type(value).__name__
+
+    def IsValid(self) -> bool:
+        return self._valid
+
+    def GetAsPointer(self) -> Any:
+        return self._value
+
+    def GetAsLong(self) -> int:
+        return int(self._value)
+
+    def GetAsDouble(self) -> float:
+        return float(self._value)
+
+    def ToString(self) -> str:
+        return self._text
+
+    def ToTypeAndValueString(self) -> str:
+        return f"({self._type_name}) {self._text}"
+
+    def GetTypeName(self) -> str:
+        return self._type_name
+
+    def _destruct(self) -> None:
+        """Destroy an owned C++ value when ``delete val`` runs in translated C++."""
+        held = self._value
+        self._value = None
+        self._valid = False
+        destruct = getattr(held, "_destruct", None)
+        if callable(destruct):
+            destruct()
+
+    def __del__(self) -> None:
+        self._destruct()
+
+
+#: Tokenises a C++ argument list preserving quoted strings and nested brackets.
+_ARG_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[()\[\]{},]|[^"\'()\[\]{},]+')
+
+
+def _parse_arg_string(text: str) -> tuple[Any, ...]:
+    """Parse a C++ call argument string such as ``'"hello", 42'`` into Python values."""
+    stripped = text.strip()
+    if not stripped:
+        return ()
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for token in _ARG_TOKEN.findall(stripped):
+        if token == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            depth += (token in "([{") - (token in ")]}")
+            current.append(token)
+    parts.append("".join(current).strip())
+    return tuple(_eval_arg(part) for part in parts if part)
+
+
+def _eval_arg(token: str) -> Any:
+    """Convert one C++ argument token into a Python literal or looked-up symbol."""
+    if token == "true":
+        return True
+    if token == "false":
+        return False
+    if token in ("nullptr", "NULL"):
+        return None
+    try:
+        return ast.literal_eval(token)
+    except (SyntaxError, ValueError):
+        return _namespace().get(token, token)
+
+
+def _write_out(target: Any, value: Any) -> None:
+    """Store a call result into a translated C++ ``Cell`` or reference box."""
+    if hasattr(target, "value"):
+        target.value = value
+
+
+def _find_global(name: str) -> Any:
+    """Locate a C++ function or variable in ``pyroot``, ``DECLARED``, or a caller frame."""
+    found = _namespace().get(name)
+    if found is not None:
+        return found
+    from ...pycxx.runtime.namespace import DECLARED
+
+    found = DECLARED.get(name)
+    if found is not None:
+        return found
+    frame: FrameType | None = sys._getframe(1)
+    while frame is not None:
+        found = frame.f_globals.get(name)
+        if found is not None:
+            return found
+        frame = frame.f_back
+    return None
+
+
+def _resolve_callable(klass: Any, method_name: str) -> Any:
+    """Locate ``method_name`` on ``klass`` (a ``TClass`` or Python class) or the global scope."""
+    if klass is None:
+        return _find_global(method_name)
+    py_cls = klass._class() if hasattr(klass, "_class") else klass
+    return getattr(py_cls, method_name, None) if py_cls is not None else None
+
+
+class CallFunc:
+    """``CallFunc_t``: an interpreter handle for calling a C++ function or method."""
+
+    def __init__(self) -> None:
+        self.klass: Any = None
+        self.method_name = ""
+        self.args: list[Any] = []
+        self.valid = False
+
+    def set_func(self, class_info: Any, method: Any, params: Any = "") -> None:
+        self.klass = class_info._klass if hasattr(class_info, "_klass") else None
+        self.method_name = str(method).strip()
+        self.args = list(_parse_arg_string(str(params)))
+        self.valid = _resolve_callable(self.klass, self.method_name) is not None
+
+    def set_args(self, params: Any) -> None:
+        self.args = list(_parse_arg_string(str(params)))
+
+    def reset_arg(self) -> None:
+        self.args.clear()
+
+    def set_arg(self, value: Any) -> None:
+        self.args.append(value)
+
+    def exec_on(self, address: Any = None, result: Any = None) -> Any:
+        target = (
+            getattr(address, self.method_name, None)
+            if address is not None and address != 0
+            else _resolve_callable(self.klass, self.method_name)
+        )
+        if not callable(target):
+            raise AttributeError(f"CallFunc cannot resolve {self.method_name!r}")
+        returned = target(*self.args)
+        if isinstance(result, TInterpreterValue):
+            result.set_value(returned)
+        elif result is not None:
+            _write_out(result, returned)
+        return returned
+
+
+class TMethodCall(TNamed):
+    """``TMethodCall``: a bound method call invoked through ROOT's reflection API."""
+
+    def __init__(self, klass: Any = None, method: Any = "", params: Any = "") -> None:
+        super().__init__(str(method), str(params))
+        self._klass = klass
+        self._params = str(params)
+
+    def InitWithPrototype(self, klass: Any, method: Any, proto: Any = "") -> None:
+        self._klass = klass
+        self._name = str(method)
+        self._params = str(proto)
+
+    def IsValid(self) -> bool:
+        return bool(self._name) and _resolve_callable(self._klass, self._name) is not None
+
+    def GetMethodName(self) -> str:
+        return self._name
+
+    def GetMethod(self) -> Any:
+        if self._klass is not None and hasattr(self._klass, "GetMethodAny"):
+            return self._klass.GetMethodAny(self._name)
+        return None
+
+    def Execute(self, *args: Any) -> Any:
+        """Invoke the method across ROOT's ``Execute`` overloads.
+
+        - ``Execute()``: call a static/class method with stored params.
+        - ``Execute(ret_cell)``: call a static/class method and store its return value.
+        - ``Execute(obj)``: call ``obj.<method>()``.
+        - ``Execute(obj, params)``: parse C++ argument string ``params`` and call on ``obj``.
+        - ``Execute(obj, params, ret_cell)``: call on ``obj`` and store the return value.
+        """
+        if not args:
+            return self._call_target(None, self._params, None)
+        if len(args) == 1:
+            if hasattr(args[0], "value") and not hasattr(args[0], self._name):
+                return self._call_target(None, self._params, args[0])
+            return self._call_target(args[0], self._params, None)
+        ret = args[2] if len(args) >= 3 else None
+        return self._call_target(args[0], str(args[1]), ret)
+
+    def _call_target(self, obj: Any, params: str, ret: Any) -> Any:
+        parsed = _parse_arg_string(params)
+        if obj is not None:
+            bound = getattr(obj, self._name)
+            returned = bound(*parsed)
+        elif (
+            self._name == "Class_Name"
+            and self._klass is not None
+            and hasattr(self._klass, "GetName")
+        ):
+            returned = self._klass.GetName()
+        else:
+            func = _resolve_callable(self._klass, self._name)
+            if func is None and self._klass is not None:
+                func = getattr(self._klass, self._name, None)
+            if not callable(func):
+                raise AttributeError(f"TMethodCall cannot resolve {self._name!r}")
+            returned = func(*parsed)
+        if ret is not None:
+            _write_out(ret, returned)
+        return returned
+
+
+def evaluate_into(expr: Any, value: TInterpreterValue) -> bool:
+    """``gInterpreter->Evaluate(expr, val)``: populate ``value`` from a function or expression."""
+    text = str(expr).strip()
+    source = DECLARED_SOURCES.get(text)
+    if source is not None:
+        header = f"Function {text}\nCompiled at <Declare>:\n{source}\n"
+        value.set_value(_namespace().get(text), text=header, type_name="function")
+        return True
+    from .troot import gInterpreter
+
+    result = gInterpreter.Calc(text)
+    value.set_value(result)
+    return True
+
+
+#: Extra ROOT typedefs outside ``wdeclared.ROOT_TYPEDEFS`` queried via ``GetListOfTypes``.
+_EXTRA_TYPEDEFS: dict[str, str] = {
+    "KeySym_t": "unsigned long",
+    "TBuffer::CacheList_t": "vector<TVirtualArray*>",
+}
+
+#: Matches ``[std::]vector<T>::(value_type|reference)``.
+_VEC_TYPEDEF = re.compile(r"^(?:std::)?vector<(.+)>::(value_type|reference)$")
+
+#: Matches ``[std::]map<K, V>::(key_type|value_type)``.
+_MAP_TYPEDEF = re.compile(r"^(?:std::)?map<([^,]+),(.+)>::(key_type|value_type)$")
+
+
+def _clean_stl_type(name: str) -> str:
+    """Normalise an STL element type to ROOT's short spelling (``std::string`` -> ``string``)."""
+    text = name.strip()
+    if text in ("std::string", "string"):
+        return "string"
+    return text.removeprefix("std::")
+
+
+def _resolve_typedef(name: str) -> Any:
+    """Resolve a fundamental type, ROOT typedef, or STL member typedef to a ``TDataType``."""
+    from ...wdeclared import ROOT_TYPEDEFS
+    from .reflection import DATA_TYPES, TDataType
+
+    by_name = {tname: (code, size) for code, (tname, size) in DATA_TYPES.items()}
+    if name in by_name:
+        code, size = by_name[name]
+        return TDataType(name, code, size)
+    target = ROOT_TYPEDEFS.get(name) or _EXTRA_TYPEDEFS.get(name)
+    if target is not None:
+        code, size = by_name.get(target, (0, 0))
+        return TDataType(name, code, size, type_name=target)
+    vec = _VEC_TYPEDEF.match(name)
+    if vec:
+        elem = _clean_stl_type(vec.group(1))
+        code, size = by_name.get(elem, (0, 0))
+        return TDataType(name, code, size, type_name=elem)
+    mapped = _MAP_TYPEDEF.match(name)
+    if mapped:
+        key = _clean_stl_type(mapped.group(1))
+        val = _clean_stl_type(mapped.group(2))
+        resolved = key if mapped.group(3) == "key_type" else f"pair<const {key},{val}>"
+        return TDataType(name, 0, 0, type_name=resolved)
+    return None
+
+
+def make_types_list() -> Any:
+    """Construct the ``gROOT->GetListOfTypes()`` collection with lazy typedef resolution."""
+    from .collections import TList
+    from .reflection import DATA_TYPES, TDataType
+
+    class _TListOfTypes(TList):
+        def FindObject(self, name: Any) -> Any:
+            found = super().FindObject(name)
+            if found is not None or not isinstance(name, str):
+                return found
+            resolved = _resolve_typedef(name.strip())
+            if resolved is not None:
+                self.Add(resolved)
+            return resolved
+
+    types = _TListOfTypes()
+    seen: set[str] = set()
+    for code, (tname, size) in DATA_TYPES.items():
+        if tname and tname not in seen:
+            seen.add(tname)
+            types.Add(TDataType(tname, code, size))
+    return types

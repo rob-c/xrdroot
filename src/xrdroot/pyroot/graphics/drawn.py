@@ -162,6 +162,17 @@ class Drawn:
     def ClassName(self) -> str:
         return self.classname
 
+    @classmethod
+    def Class(cls) -> Any:
+        """``Class()``: the ``TClass`` describing this drawing primitive."""
+        from ..core.reflection import TClass
+
+        return TClass.GetClass(cls.classname)
+
+    def IsA(self) -> Any:
+        """``IsA()``: the ``TClass`` describing this drawing primitive."""
+        return type(self).Class()
+
     def InheritsFrom(self, classname: Any) -> bool:
         wanted = classname if isinstance(classname, str) else getattr(classname, "classname", "")
         return any(getattr(kind, "classname", "") == wanted for kind in type(self).__mro__)
