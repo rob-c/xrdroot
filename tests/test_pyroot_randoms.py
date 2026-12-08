@@ -10,6 +10,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot import random as xrandom
+from xrdroot.cli import main
 
 
 @pytest.fixture(autouse=True)
@@ -265,3 +266,24 @@ def test_asking_a_named_generator_for_the_same_numbers_twice_gives_the_same_numb
     second = ROOT.TRandom3(11)
     assert [first.Gaus(1.0, 2.0) for _ in range(50)] == [second.Gaus(1.0, 2.0) for _ in range(50)]
     assert [first.Rndm() for _ in range(50)] == [second.Rndm() for _ in range(50)]
+
+
+
+def test_run_gives_a_zero_seed_the_seed_it_was_told(tmp_path, capsys, monkeypatch):
+    """``xrdroot run --seed N``: a macro whose ``gRandom->SetSeed()`` takes its seed from the
+    clock runs from the seed it was told instead, so two runs of it write the same numbers -
+    which is what the tutorial harness compares, ROOT being told the same seed."""
+    monkeypatch.setenv("XRDROOT_CINT_CACHE", str(tmp_path / "translations"))
+    drawing = 'void %s() { gRandom->SetSeed(%s); printf("%%.17g\\n", gRandom->Rndm(1)); }'
+    clock, spoken = tmp_path / "clock.C", tmp_path / "spoken.C"
+    clock.write_text(drawing % ("clock", ""))  # what a tutorial that seeds itself writes
+    spoken.write_text(drawing % ("spoken", "12345"))  # the same seed, written down
+    try:
+        assert main(["run", "--seed", "12345", str(clock)]) == 0
+        told = capsys.readouterr().out
+        assert main(["run", "--seed", "12345", str(clock)]) == 0
+        assert capsys.readouterr().out == told
+    finally:
+        xrandom.pin_clock_seed(0)  # the pin is the module's, and only this run was told one
+    assert main(["run", str(spoken)]) == 0
+    assert capsys.readouterr().out == told

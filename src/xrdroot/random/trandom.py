@@ -38,7 +38,7 @@ import numpy as np
 from ..cppstd.contraction import fmuladd
 from . import gauss, histogram, landau, libm, poisson
 
-__all__ = ["Sampler", "TRandom", "nonzero", "uuid_bytes"]
+__all__ = ["Sampler", "TRandom", "nonzero", "pin_clock_seed", "uuid_bytes"]
 
 #: The fewest draws made at a time, so that drawing one number at a time
 #: costs a slice of an array rather than a trip to the generator.
@@ -81,6 +81,32 @@ def uuid_bytes() -> bytes:
     reproducible here either, and cannot be expected to give ROOT's numbers.
     """
     return uuid.uuid4().bytes
+
+
+#: The seed a zero seed is taken to mean while one is pinned (:func:`pin_clock_seed`).
+#: ``None`` is ROOT's own answer: a zero seed comes from a fresh UUID, every run.
+_PINNED: int | None = None
+
+
+def pin_clock_seed(seed: Any) -> None:
+    """Make a zero seed this seed, until another call pins one or none.
+
+    A zero seed - ``gRandom->SetSeed()`` with no argument - is ROOT's request for a
+    stream no run repeats: ROOT takes it from a fresh ``TUUID``, made from the clock
+    and the process id, and reads nothing that could fix it. So a tutorial that seeds
+    itself so cannot be compared with ROOT's own run at all, and a run that has to be
+    is given the same seed on both sides: ``--seed`` on ``xrdroot run`` pins
+    this one, and the tutorial harness tells ROOT's run the same number before the
+    macro starts. What a non-zero seed means is untouched, and zero clears the pin,
+    being the request the pin replaces.
+    """
+    global _PINNED
+    _PINNED = seed_value(seed) % UINT or None
+
+
+def _with_pin(seed: int) -> int:
+    """The seed to start the stream from: the pinned one where ROOT would take the clock's."""
+    return _PINNED if seed == 0 and _PINNED is not None else seed
 
 
 def nonzero(draw: Callable[[int], Any], count: int) -> Any:
@@ -349,7 +375,7 @@ class TRandom:
         value = seed_value(seed)
         self._fast = None
         self._held = Sampler()
-        self._engine_seed(value)
+        self._engine_seed(_with_pin(value))
 
     def get_seed(self) -> int:
         """``GetSeed()``, whatever ROOT's class reports; for ``TRandom3``, a word of its state."""

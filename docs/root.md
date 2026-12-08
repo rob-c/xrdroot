@@ -4570,6 +4570,14 @@ pycint.load("helpers.C")                   # .L: what it defines, nothing called
 gROOT.macro("hsimple.C")                   # .x at the prompt
 ```
 
+`gRandom->SetSeed()` with no argument asks ROOT for a stream no run repeats:
+ROOT takes the seed from a fresh `TUUID`, out of the clock and the process id.
+`xrdroot run --seed N` gives a zero seed `N` instead, for every generator, so a
+run that seeds itself from the clock can be repeated - which is what a comparison
+with ROOT's own run of the same macro needs; the tutorial harness
+(`tools/tutorials/clock_seeds.json`) does it for the tutorials that seed so, and
+tells ROOT's run the same seed.
+
 A macro runs as ROOT runs it: the function named like the file is called
 with the arguments `.x` gave, an unnamed macro — a file that is a single
 `{ ... }` block — runs its block, and a file with neither just defines what

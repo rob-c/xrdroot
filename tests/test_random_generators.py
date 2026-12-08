@@ -136,6 +136,14 @@ def test_the_lcg_passing_through_zero_skips_it_as_root_does():
 # -- seeds ------------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _unpinned():
+    """A pinned seed is the module's, so no test here starts with one or leaves one behind."""
+    trandom.pin_clock_seed(0)
+    yield
+    trandom.pin_clock_seed(0)
+
+
 def test_zero_seed_entropy_is_a_version_four_uuid_in_binary_form():
     raw = trandom.uuid_bytes()
     assert isinstance(raw, bytes)
@@ -196,6 +204,36 @@ def test_a_seed_restarts_the_stream_and_is_cut_to_roots_widths():
     oracle = rootrandom.MT(0)
     assert np.array_equal(generator.rndm(10), rootrandom.draws(oracle, 10))
     assert np.array_equal(TRandom1(2**32 + 7).rndm(30), TRandom1(7).rndm(30))
+
+
+@pytest.mark.parametrize("made", [TRandom, TRandom1, TRandom2, TRandom3])
+def test_a_pinned_clock_seed_is_the_stream_a_zero_seed_repeats(made):
+    """``--seed``: the seed ROOT would take the clock for is the one the run was told, for
+    every generator, so a macro that seeds itself with no argument repeats."""
+    trandom.pin_clock_seed(12345)
+    assert np.array_equal(made(0).rndm(20), made(12345).rndm(20))
+    assert np.array_equal(made(0).rndm(20), made(0).rndm(20))
+
+
+def test_a_pinned_clock_seed_leaves_a_seed_it_is_given_alone():
+    without = TRandom3(7).rndm(10)
+    trandom.pin_clock_seed(12345)
+    assert np.array_equal(TRandom3(7).rndm(10), without)
+
+
+def test_a_pinned_clock_seed_is_cut_to_roots_width():
+    trandom.pin_clock_seed(2**32 + 5)
+    assert np.array_equal(TRandom3(0).rndm(10), TRandom3(5).rndm(10))
+
+
+def test_pinning_a_zero_seed_clears_the_pin_and_the_uuid_answers_again(monkeypatch):
+    raw = bytes(range(1, 17))
+    monkeypatch.setattr(trandom, "uuid_bytes", lambda: raw)
+    monkeypatch.setattr(tausworthe, "uuid_bytes", lambda: raw)
+    trandom.pin_clock_seed(12345)
+    trandom.pin_clock_seed(0)  # a zero pin is no pin: it asks for the clock, as ROOT's does
+    assert np.array_equal(TRandom3(0).rndm(10), TRandom3(0).rndm(10))
+    assert not np.array_equal(TRandom3(0).rndm(10), TRandom3(12345).rndm(10))
 
 
 @pytest.mark.parametrize("seed", [-1, 2**64])

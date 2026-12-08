@@ -23,7 +23,7 @@ from typing import Any
 from .catalog import Tutorial
 from .compare import Tolerance, compare_files, normalise
 from .environment import Oracle
-from .harness import FLAKY, Settings, oracle_command, oracle_environment
+from .harness import FLAKY, Settings, clock_seed, oracle_command, oracle_environment
 from .runner import RunResult, Sandbox, run_in_sandbox
 
 __all__ = [
@@ -96,7 +96,9 @@ def distinctive_line(one: RunResult, other: RunResult, places: Places | None = N
 def _one(tutorial: Tutorial, settings: Settings, oracle: Oracle, keep: Path) -> RunResult:
     sandbox = Sandbox((settings.tutorials / tutorial.path).parent, (), keep / "files")
     env = oracle_environment(tutorial, oracle, settings.tutorials)
-    return run_in_sandbox(sandbox, oracle_command(tutorial, oracle), env, settings.timeout)
+    return run_in_sandbox(
+        sandbox, oracle_command(tutorial, oracle, clock_seed(tutorial.path)), env, settings.timeout
+    )
 
 
 def file_difference(one: RunResult, other: RunResult, places: Places) -> str | None:
@@ -188,7 +190,12 @@ def _runs(
         keep = work / tutorial.path / str(number)
         sandbox = Sandbox((settings.tutorials / tutorial.path).parent, (), keep / "files")
         env = oracle_environment(tutorial, oracle, settings.tutorials)
-        run = run_in_sandbox(sandbox, oracle_command(tutorial, oracle), env, settings.timeout)
+        run = run_in_sandbox(
+            sandbox,
+            oracle_command(tutorial, oracle, clock_seed(tutorial.path)),
+            env,
+            settings.timeout,
+        )
         found.append((run, keep / "files"))
     return found
 

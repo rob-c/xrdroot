@@ -291,7 +291,7 @@
  "io/tree/tree113_getval.C": "PASS",
  "io/tree/tree114_circular.C": "PASS",
  "io/tree/tree120_ntuple.C": "PASS",
- "io/tree/tree121_hvector.C": "DIFF",
+ "io/tree/tree121_hvector.C": "PASS",
  "io/tree/tree122_vector3.C": "PASS",
  "io/tree/tree123_clonesarray.C": "PASS",
  "io/tree/tree130_jets.C": "PASS",

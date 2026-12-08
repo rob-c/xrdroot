@@ -1,0 +1,8 @@
+{
+ "seeds": {
+  "io/tree/tree121_hvector.C": {
+   "seed": 12345,
+   "why": "write_vector() calls gRandom->SetSeed() with no argument, and a zero seed is ROOT's request for a stream no run repeats - it is taken from a fresh TUUID, out of the clock and the process id - so ROOT's own two runs of this tutorial fill hpx and tvec with different numbers, and neither of them can be compared with anything. Both sides are given this seed instead: ROOT by a line run before its macro (a TRandom3 whose SetSeed(0) is this seed), xrdroot by run --seed, and ROOT's run is cached under a key that names the seed."
+  }
+ }
+}

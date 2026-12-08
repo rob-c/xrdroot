@@ -57,6 +57,11 @@ FLAKY = Path(__file__).resolve().parent / "flaky.json"
 #: own data and not to be chased - each with what was measured and why.
 PINNED = Path(__file__).resolve().parent / "machine.json"
 
+#: The tutorials whose own seed comes from the clock - a zero seed, which ROOT makes
+#: from a fresh ``TUUID`` so that no run repeats - each with the seed both sides are
+#: given instead, and a sentence saying why.
+CLOCK_SEEDS = Path(__file__).resolve().parent / "clock_seeds.json"
+
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
 ORACLE_ONLY = "xrdroot not run (--oracle-only)"
 
@@ -176,6 +181,9 @@ def oracle_key(
     digest = hashlib.sha256()
     parts = [ORACLE_SCHEMA, version, tutorial.path, " ".join(tutorial.flags), tutorial.suffix]
     parts += [*tutorial.environment, directory_sum(source.parent), *dependency_keys]
+    seed = clock_seed(tutorial.path)
+    if seed is not None:
+        parts.append(f"seed={seed}")
     for part in parts:
         digest.update(part.encode() + b"\0")
     return digest.hexdigest()
@@ -184,12 +192,56 @@ def oracle_key(
 # --- commands --------------------------------------------------------------
 
 
-def oracle_command(tutorial: Tutorial, oracle: Oracle) -> list[str]:
+def clock_seed(path: str) -> int | None:
+    """The seed this tutorial's zero seed stands for, or ``None`` if it seeds itself as it likes.
+
+    The ledger (``clock_seeds.json``) holds the tutorials that ask ROOT for a zero seed -
+    ``gRandom->SetSeed()`` with no argument - which ROOT answers with one made from a
+    fresh ``TUUID``, out of the clock and the process id: ROOT's own two runs of such a
+    tutorial fill different numbers, so comparing xrdroot's with ROOT's compares nothing.
+    Each is given one seed instead, both sides alike: ROOT by a line run before the
+    macro, xrdroot by ``--seed``. A tutorial that seeds itself with a number it names
+    derives its stream from its own code and is not in the ledger.
+    """
+    try:
+        rows = json.loads(CLOCK_SEEDS.read_text()).get("seeds", {})
+    except (OSError, ValueError):
+        return None
+    found = rows.get(path)
+    return None if not found else int(found["seed"])
+
+
+#: How ROOT's run is told the seed a zero seed stands for: ``gRandom`` becomes a
+#: ``TRandom3`` whose ``SetSeed(0)`` is that seed rather than one from a ``TUUID``. It is
+#: a ``-e`` line, run before the macro, so that ROOT prints nothing extra and leaves
+#: nothing in the working directory for the comparison to trip over.
+PINNED_SEED = (
+    "class XrdrootPinnedRandom3 : public TRandom3 {{ public: using TRandom3::TRandom3; "
+    "void SetSeed(ULong_t seed = 0) override {{ TRandom3::SetSeed(seed ? seed : {seed}); }} }}; "
+    "gRandom = new XrdrootPinnedRandom3({seed});"
+)
+
+
+def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) -> list[str]:
+    """How ROOT runs the tutorial, given the seed its zero seed stands for if it has one."""
     name = PurePosixPath(tutorial.path).name
     if tutorial.language == "py":
+        if seed is not None:
+            raise ValueError(
+                "The seed a clock-seeded tutorial is given is installed by a C++ line run "
+                f"before its macro, which {tutorial.path} has none of: a Python tutorial needs "
+                "a PyROOT one, and this harness has none to give it."
+            )
         return [oracle.python or "python3", name]
     flags = list(tutorial.flags) or ["-b", "-q"]
-    return [oracle.root, *flags, *([] if "-l" in flags else ["-l"]), name + tutorial.suffix]
+    prelude = [] if seed is None else ["-e", PINNED_SEED.format(seed=seed)]
+    return [
+        oracle.root,
+        *flags,
+        *([] if "-l" in flags else ["-l"]),
+        *prelude,
+        name + tutorial.suffix,
+    ]
 
 
 def ci_environment(tutorial: Tutorial) -> dict[str, str]:
@@ -341,7 +393,9 @@ class Harness:
         python = self.settings.xrdroot_python
         if self.has_run:  # ROOT's -n, no logon macros, is the one flag a run can differ by
             quiet = ["-n"] if tutorial.language == "cxx" and "-n" in tutorial.flags else []
-            return [python, "-m", "xrdroot", "run", *quiet, name]
+            seed = clock_seed(tutorial.path)
+            pinned = [] if seed is None else ["--seed", str(seed)]
+            return [python, "-m", "xrdroot", "run", *quiet, *pinned, name]
         if tutorial.language == "py" and self.has_pyroot:
             return [python, "-c", _PY_SHIM, name]
         return None
@@ -379,7 +433,10 @@ class Harness:
         )
         env = oracle_environment(tutorial, self.oracle, self.settings.tutorials)
         result = run_in_sandbox(
-            sandbox, oracle_command(tutorial, self.oracle), env, self._timeout(tutorial)
+            sandbox,
+            oracle_command(tutorial, self.oracle, clock_seed(tutorial.path)),
+            env,
+            self._timeout(tutorial),
         )
         result.save(entry / "result.json")
         self.oracles[path] = Outcome(result, entry / "files", False, key)

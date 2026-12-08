@@ -170,6 +170,7 @@ nav:
       - A leaf list of several leaves is one branch and one basket: architecture/a-leaf-list-of-several-leaves-is-one-branch-and-one-basket.md
       - Both roads numeric makes an integral test pass: gotchas/a-test-that-compares-an-analytic-integral-with-a-numeric-one.md
       - docs_record and mkdocs --strict: gotchas/docs-record-s-docs-readme-md-and-unlisted-notes-break-mkdocs.md
+      - "ROOT's zero seed is a TUUID, so a clock-seeded tutorial needs both runs told": gotchas/root-s-zero-seed-is-a-tuuid-so-a-clock-seeded-tutorial-is-give.md
       - Delaunay2D takes no zout and its diagonal is CDT's: gotchas/root-math-delaunay2d-takes-no-zout-and-its-diagonal-comes-from-cdt.md
       - Tutorial work is 2-for-1 on twin pairs: discoveries/tutorial-work-is-2-for-1-on-twin-pairs-roofit-s-text-diffs-have.md
       - TPrincipal and ROOT's LAPACK basis: discoveries/tprincipal-is-implemented-but-principal-s-pca-c-needs-root-s.md

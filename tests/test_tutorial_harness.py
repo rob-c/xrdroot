@@ -16,7 +16,7 @@ from tools.tutorials import harness as harnessing
 from tools.tutorials import variance as variances
 from tools.tutorials.cmake import Interpreter, Token, commands, glob_regex, tokens
 from tools.tutorials.environment import Oracle, cmake_variables, targets
-from tools.tutorials.harness import Harness, Settings, oracle_key, selected
+from tools.tutorials.harness import Harness, Settings, oracle_command, oracle_key, selected
 
 from xrdroot import Histogram, create
 
@@ -699,6 +699,63 @@ def test_xrdroot_runs_a_macro_without_logon_macros_when_root_does(tree, tmp_path
     assert quiet is not None and quiet[-2:] == ["-n", "hsimple.C"]
     loud = made.xrdroot_command(cat.Tutorial("demoshelp.C"))
     assert loud is not None and loud[-2:] == ["run", "demoshelp.C"]
+
+
+def test_a_tutorial_that_seeds_from_the_clock_is_given_one_seed_on_both_sides(tree, tmp_path):
+    """``gRandom->SetSeed()`` with no argument takes ROOT's seed from the clock, so ROOT's
+    own run and xrdroot's are told one number, as a line before the macro and as ``--seed``."""
+    tutorial = cat.Tutorial("io/tree/tree121_hvector.C")
+    seed = harnessing.clock_seed(tutorial.path)
+    assert seed == 12345
+    oracle = Oracle(root="/opt/root/bin/root", version="v")
+    told = oracle_command(tutorial, oracle, seed)
+    assert told[told.index("-e") + 1] == harnessing.PINNED_SEED.format(seed=seed)
+    assert told[:3] == ["/opt/root/bin/root", "-b", "-q"] and told[-1] == "tree121_hvector.C"
+    made = Harness(Settings(tutorials=tree), {}, None, log=lambda line: None)
+    made.has_run = True
+    assert made.xrdroot_command(tutorial)[-3:] == ["--seed", "12345", "tree121_hvector.C"]
+
+
+def test_a_tutorial_that_names_its_own_seed_is_run_as_it_is(tree):
+    tutorial = cat.Tutorial("hist/writer.C")
+    assert harnessing.clock_seed(tutorial.path) is None
+    assert "-e" not in oracle_command(tutorial, Oracle(root="root", version="v"))
+    made = Harness(Settings(tutorials=tree), {}, None, log=lambda line: None)
+    made.has_run = True
+    assert "--seed" not in made.xrdroot_command(tutorial)
+
+
+def test_the_seed_a_tutorial_is_given_is_part_of_roots_cached_run(tmp_path, monkeypatch):
+    """ROOT's run of a clock-seeded tutorial is a different run by another seed, so the
+    ledger's seed is part of the key its output is cached under."""
+    (tmp_path / "hist").mkdir()
+    (tmp_path / "hist" / "writer.C").write_text("void writer() {}")
+    ledger = tmp_path / "clock_seeds.json"
+    monkeypatch.setattr(harnessing, "CLOCK_SEEDS", ledger)
+    tutorial = cat.Tutorial("hist/writer.C")
+    clock = oracle_key(tutorial, tmp_path, "a", [])
+    ledger.write_text(json.dumps({"seeds": {"hist/writer.C": {"seed": 12345, "why": ""}}}))
+    picked = oracle_key(tutorial, tmp_path, "a", [])
+    ledger.write_text(json.dumps({"seeds": {"hist/writer.C": {"seed": 999, "why": ""}}}))
+    assert clock != picked and picked != oracle_key(tutorial, tmp_path, "a", [])
+
+
+def test_a_python_tutorial_cannot_be_given_a_clock_seed(tmp_path):
+    with pytest.raises(ValueError, match="needs a PyROOT one"):
+        oracle_command(cat.Tutorial("hist/helper.py"), Oracle(root="root", version="v"), 12345)
+
+
+def test_a_ledger_that_is_missing_or_unreadable_leaves_every_seed_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(harnessing, "CLOCK_SEEDS", tmp_path / "nothing.json")
+    assert harnessing.clock_seed("io/tree/tree121_hvector.C") is None
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not json")
+    monkeypatch.setattr(harnessing, "CLOCK_SEEDS", broken)
+    assert harnessing.clock_seed("io/tree/tree121_hvector.C") is None
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"seeds": {}}))
+    monkeypatch.setattr(harnessing, "CLOCK_SEEDS", empty)
+    assert harnessing.clock_seed("io/tree/tree121_hvector.C") is None
 
 
 def test_a_pyroot_scripts_plotted_variables_are_compared_whatever_their_order():

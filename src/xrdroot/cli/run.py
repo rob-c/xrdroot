@@ -7,6 +7,7 @@
     $ xrdroot run stressVector.cxx -- 500 # a program's main(argc, argv)
     $ xrdroot run testTH1.cxx -- --gtest_filter='TH1.*'   # a GoogleTest program
     $ xrdroot run a.cxx b.cxx             # several files, one program
+    $ xrdroot run --seed 12345 clock.C    # a run whose gRandom->SetSeed() is given 12345
 
 A C++ macro is translated into Python by :mod:`xrdroot.pycint` and run, and the
 function named like its file called with the arguments given in brackets, as
@@ -100,6 +101,29 @@ def add_parser(subparsers: Any) -> None:
         help="a library to load first, as gSystem->Load does (libFoo, or its .xrdlib file)",
     )
     parser.add_argument("--argv0", help="the program's own name, argv[0]: its source's stem")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        metavar="SEED",
+        help=(
+            "give a zero seed - gRandom->SetSeed()'s unrepeatable one, from a fresh TUUID - "
+            "this seed instead, so a run that seeds itself from the clock repeats"
+        ),
+    )
+
+
+def _pinned(seed: int | None) -> None:
+    """Give this run a zero seed's seed, when it was told one.
+
+    ROOT answers ``gRandom->SetSeed()`` - a zero - with a seed from a ``TUUID``, so
+    no two runs agree; ``--seed`` is how a run that has to be compared with another is
+    made to agree with it, and both sides of a comparison are told the same number.
+    """
+    if seed is not None:
+        from ..random import pin_clock_seed
+
+        pin_clock_seed(seed)
 
 
 def _script(path: Path, argv: list[str]) -> int:
@@ -170,6 +194,8 @@ def run(args: argparse.Namespace) -> int:
     from ..pycint.execute import called, split_call
     from ..pycint.library.aclic import split as split_aclic
     from ..pycint.runtime.application import started
+
+    _pinned(getattr(args, "seed", None))
 
     first, *more = args.macro
     argv = list(getattr(args, "argv", []))
