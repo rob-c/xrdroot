@@ -333,6 +333,19 @@ def test_a_picture_the_page_never_makes_is_not_saved(
     assert (tmp_path / "x.svg").read_text() == "<svg>"
 
 
+def test_a_page_that_has_not_drawn_yet_reloads_once_when_settle_times_out(
+    view: GLView,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reloaded: list[Any] = []
+    answers = iter((False, True))
+    monkeypatch.setattr(view, "_drawn", 0)
+    monkeypatch.setattr(view.view, "load", reloaded.append)
+    monkeypatch.setattr(viewmodule, "wait_until", lambda ready, timeout=30.0: next(answers))
+    assert view.settle(1.0)
+    assert reloaded == [view._index]
+
+
 def test_what_the_page_cannot_answer_is_no_summary(
     view: GLView,
     monkeypatch: pytest.MonkeyPatch,

@@ -90,7 +90,8 @@ class GLView:
         self.panel: Any = None
         self.panel = self._panel() if panel else None
         self._lay_out(QtWidgets)
-        self.view.load(QtCore.QUrl.fromLocalFile(str(self._written())))
+        self._index = QtCore.QUrl.fromLocalFile(str(self._written()))
+        self.view.load(self._index)
         self.closed = False
         _OPEN.add(self)
 
@@ -170,9 +171,21 @@ class GLView:
         else:
             self._waiting.append(ticketed)
 
-    def settle(self, timeout: float = 60.0) -> bool:
-        """Wait until the page has drawn its first scene and finished everything asked of it."""
-        return wait_until(lambda: bool(self._drawn) and self._done >= self._asked, timeout)
+    def settle(self, timeout: float = 30.0) -> bool:
+        """Wait until the page has drawn its first scene and finished everything asked of it.
+
+        On a fresh offscreen QtWebEngine boot, the first navigation can be dropped while the
+        renderer is still initialising; reloading once when nothing has drawn yet recovers it.
+        """
+        def _ready() -> bool:
+            return bool(self._drawn) and self._done >= self._asked
+
+        if wait_until(_ready, timeout):
+            return True
+        if not self._drawn:
+            self.view.load(self._index)
+            return wait_until(_ready, timeout)
+        return False
 
     def evaluate(self, script: str, timeout: float = 30.0) -> Any:
         """What ``script`` comes to on the page, once everything asked is drawn."""
