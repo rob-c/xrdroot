@@ -19,7 +19,7 @@ import numpy as np
 from .. import copies
 from ..cmdargs import Commands, commands
 from ..collections import as_list
-from ..messages import ERROR, INFO, WARNING, log
+from ..messages import ERROR, INFO, SERVICE, TOPICS, WARNING, log
 from .binned import binned_part
 from .minimizer import RooMinimizer
 from .nll import RooNLLVar
@@ -28,6 +28,19 @@ __all__ = ["fit_to", "nll_options"]
 
 #: Whether the "which CPU library" line has been printed: RooFit says it once a session.
 _SAID_LIBRARY = [False]
+
+
+def _say_library(pdf: Any) -> None:
+    """``using generic CPU library...``: said once, by the first fit whose messages are heard.
+
+    ROOT says it as its computation library is set up, and a fit silenced by
+    ``Print``/``PrintLevel(-1)`` never sets it up - so a study of many quiet fits says
+    it once, at the fit that plots the study's pulls.
+    """
+    if _SAID_LIBRARY[0] or not SERVICE.isActive(pdf, TOPICS["Fitting"], INFO):
+        return
+    _SAID_LIBRARY[0] = True
+    log(pdf, INFO, "Fitting", "using generic CPU library compiled with no vectorizations")
 
 
 def _extended(pdf: Any, options: Commands) -> bool:
@@ -194,9 +207,7 @@ def nll_options(pdf: Any, data: Any, options: Commands) -> RooNLLVar:
         f"RooAbsPdf::fitTo({normalized}) fixing normalization set for "
         "coefficient determination to observables in data",
     )
-    if not _SAID_LIBRARY[0]:
-        _SAID_LIBRARY[0] = True
-        log(pdf, INFO, "Fitting", "using generic CPU library compiled with no vectorizations")
+    _say_library(pdf)
     nll = RooNLLVar(
         pdf,
         data,

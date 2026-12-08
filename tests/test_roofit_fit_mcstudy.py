@@ -15,7 +15,9 @@ import pytest
 from refmachine import FIT_REL, ROOTS_MACHINE, roots
 from xrdroot.roofit.cmdargs import RooCmdArg
 from xrdroot.roofit.mcstudy import RooMCStudy
-from xrdroot.roofit.pdfs.basic import RooGaussian
+from xrdroot.roofit.pdfs.addpdf import RooAddPdf
+from xrdroot.roofit.pdfs.basic import RooGaussian, RooPolynomial
+from xrdroot.roofit.pdfs.prodpdf import RooProdPdf
 from xrdroot.roofit.rng import generator
 from xrdroot.roofit.variables import RooRealVar
 
@@ -120,7 +122,6 @@ def test_a_study_keeps_roots_samples_and_leaves_the_last_fit_in_place() -> None:
     assert generator().Rndm() == 0.49709826125763357
 
 
-@pytest.mark.xfail(strict=True, reason="the columns are ordered parameters, errors, then NLL")
 def test_the_parameter_dataset_has_roots_columns_in_roots_order() -> None:
     """ROOT's columns are the parameters, NLL, ngen, then each parameter's error and pull."""
     g, x, _, _ = _gauss()
@@ -387,3 +388,182 @@ def test_a_fit_that_fails_keeps_its_result_but_gives_no_row() -> None:
     (result,) = study.results
     assert (result.statusCodeHistory(0), result.status() != 0) == (-1, True)
     assert study.fitParDataSet().numEntries() == 0
+
+
+def test_a_silenced_fit_leaves_the_library_line_to_the_first_fit_that_is_heard(
+    capsys: Any, monkeypatch: Any
+) -> None:
+    """ROOT says which CPU library it uses at the first fit whose messages are heard, so a study
+    says it once - at the fit that plots the study's pulls, not at any of its own."""
+    from xrdroot.roofit.fitting import fit
+
+    monkeypatch.setattr(fit, "_SAID_LIBRARY", [False])
+    g, x, _, _ = _gauss()
+    data = g.generate([x], 40)  # its own messages are not what this counts
+    study = RooMCStudy(g, [x], RooCmdArg("Silence", True), QUIET)
+    capsys.readouterr()
+    study.generateAndFit(1, 40)
+    assert "using generic CPU library" not in capsys.readouterr().out
+    g.fitTo(data)
+    assert capsys.readouterr().out.count("using generic CPU library") == 1
+
+
+def _constrained() -> tuple[Any, Any, Any]:
+    """ROOT's rf804: a Gaussian and a polynomial added, and a Gaussian constraint on their
+    fraction - the model carries the constraint, and ``Constrain`` names it."""
+    generator().SetSeed(4357)
+    x = RooRealVar("x", "x", -10, 10)
+    m = RooRealVar("m", "m", 0, -10, 10)
+    s = RooRealVar("s", "s", 2, 0.1, 10)
+    f = RooRealVar("f", "f", 0.4, 0.0, 1.0)
+    added = RooAddPdf(
+        "sum", "sum", [RooGaussian("g", "g", x, m, s), RooPolynomial("p", "p", x)], [f]
+    )
+    constraint = RooGaussian("fconstraint", "fconstraint", f, 0.7, 0.1)
+    return RooProdPdf("sumc", "sum with constraint", [added, constraint]), x, f
+
+
+#: ROOT's columns of rf804's study: the parameters, then the values each sample was generated
+#: with, then the errors and pulls - the order ``calcPulls`` leaves them in.
+CONSTRAINED_NAMES = [
+    "f", "m", "s", "NLL", "ngen", "f_gen", "m_gen", "s_gen",
+    "ferr", "fpull", "merr", "mpull", "serr", "spull",
+]  # fmt: skip
+
+#: ROOT's three fits of 2000 binned events of that model, a constraint drawing ``f`` first.
+CONSTRAINED = [
+    [
+        0.8119676156028159,
+        0.005363303715351098,
+        2.0561093268302084,
+        4956.757928612471,
+        2000.0,
+        0.7998932717609398,
+        0.0,
+        2.0,
+        0.014798136072911194,
+        0.8159368032828719,
+        0.05871694819656048,
+        0.09134166335411262,
+        0.05330406263271015,
+        1.0526275870720745,
+    ],
+    [
+        0.48524272282462766,
+        -0.06740824916057875,
+        1.8146274878054423,
+        5579.006398715826,
+        2000.0,
+        0.48584389179781123,
+        0.0,
+        2.0,
+        0.019474975036190945,
+        -0.030868793005711367,
+        0.08241418509317144,
+        -0.8179204718747376,
+        0.08244437264303717,
+        -2.2484556101502866,
+    ],
+    [
+        0.7572061323418608,
+        -0.002441266546717724,
+        2.0345202710381787,
+        5089.173012155972,
+        2000.0,
+        0.7410708305101799,
+        0.0,
+        2.0,
+        0.016184262182290965,
+        0.9969748172602181,
+        0.06220439147888668,
+        -0.03924588744745353,
+        0.05712357993896189,
+        0.6043086073223095,
+    ],
+]
+
+
+def test_a_constrained_parameter_is_drawn_from_the_constraint_for_each_sample() -> None:
+    """``Constrain(f)`` draws a value of ``f`` from the model's constraint before each sample,
+    generates that sample with it, and keeps it as ``f_gen`` - the value its pull is against."""
+    model, x, f = _constrained()
+    study = RooMCStudy(
+        model, [x], Constrain=f, Silence=True, Binned=True, FitOptions={"PrintLevel": -1}
+    )
+    study.generateAndFit(3, 2000)
+    data = study.fitParDataSet()
+    assert data.get().names() == CONSTRAINED_NAMES
+    for found, expected in zip(_rows(data, CONSTRAINED_NAMES), CONSTRAINED, strict=False):
+        assert found == pytest.approx(expected, rel=1e-7)
+
+
+def test_a_models_constraints_draw_its_parameters_without_the_constrain_option() -> None:
+    """Without ``Constrain`` ROOT still finds the model's constraints - the parameters they are
+    made of are drawn, and every other parameter keeps the value generation started from."""
+    model, x, _ = _constrained()
+    study = RooMCStudy(model, [x], Silence=True, Binned=True, FitOptions={"PrintLevel": -1})
+    study.generateAndFit(1, 2000)
+    data = study.fitParDataSet()
+    assert data.get().names() == CONSTRAINED_NAMES
+    assert data.column("f_gen")[0] == pytest.approx(0.7998932717609398, rel=1e-12)
+    assert (data.column("m_gen")[0], data.column("s_gen")[0]) == (0.0, 2.0)
+
+
+def test_two_constraints_are_drawn_from_one_product_of_both() -> None:
+    """A second constrained parameter is drawn from ``mcs_constr_prod``, ROOT's product of the
+    constraints, in the order they were given: ROOT's two draws and its two fits."""
+    generator().SetSeed(4357)
+    x = RooRealVar("x", "x", 0, 10)
+    a = RooRealVar("a", "a", 0.5, 0.0, 1.0)
+    b = RooRealVar("b", "b", 0.5, 0.1, 1.0)
+    both = RooProdPdf(
+        "both",
+        "both",
+        [
+            RooGaussian("g", "g", x, a, b),
+            RooGaussian("ca", "ca", a, 0.7, 0.1),
+            RooGaussian("cb", "cb", b, 0.3, 0.1),
+        ],
+    )
+    study = RooMCStudy(
+        both, [x], Constrain=[a, b], Silence=True, Binned=True, FitOptions={"PrintLevel": -1}
+    )
+    assert study.constraint_generator.pdf.GetName() == "mcs_constr_prod"
+    study.generateAndFit(2, 1000)
+    data = study.fitParDataSet()
+    names = ["a", "b", "NLL", "ngen", "a_gen", "b_gen", "aerr", "apull", "berr", "bpull"]
+    assert data.get().names() == names
+    expected = [
+        [
+            0.8071379862501293,
+            0.2544744024019232,
+            None,
+            1000.0,
+            0.7998932717609398,
+            0.25652356105856594,
+            0.008056382390581152,
+            0.8992515670134305,
+            0.005821988062510872,
+            -0.3519688866828399,
+        ],
+        [
+            0.5577832612495132,
+            0.10254242370873097,
+            None,
+            1000.0,
+            0.555807956540957,
+            0.10413365877623375,
+            0.003240974920166506,
+            0.6094785542044959,
+            0.0023030486108060536,
+            -0.6909255236891655,
+        ],
+    ]
+    rows = _rows(data, names)
+    # the two draws are ROOT's to the bit; each fit is Minuit's, so its errors agree to a fit's
+    # tolerance only - HESSE's second derivative of this model is the harder one
+    for found, wanted in zip(rows, expected, strict=False):
+        assert (found[4], found[5]) == pytest.approx((wanted[4], wanted[5]), rel=1e-12)
+        assert [found[i] for i in (0, 1, 6, 7, 8, 9)] == pytest.approx(
+            [wanted[i] for i in (0, 1, 6, 7, 8, 9)], rel=1e-6
+        )

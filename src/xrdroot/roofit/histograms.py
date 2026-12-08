@@ -56,12 +56,64 @@ def _axes(
     """Each variable and its binning command: ``x, Binning, YVar(y, Binning)``, or ``"x,y"`` and
     bins."""
     options = commands([a for a in args if isinstance(a, RooCmdArg)], kwargs)
-    binnings = options.every("Binning") or options.every("AutoBinning")
+    binnings = _binnings(options)
     if isinstance(first, str):
         names = [one for one in first.split(",") if one]
         padded = binnings + [None] * len(names)
         return [(known(name), padded[i]) for i, name in enumerate(names)]
     return [(first, binnings[0] if binnings else None), *_extra_axes(options)]
+
+
+#: The commands that say how an axis is binned, by the name they carry: a bin count, or a range
+#: taken from the data.
+BINNINGS = ("Binning", "AutoBinning", "AutoSymBinning")
+
+
+def _binnings(options: Any) -> list[Any]:
+    """The binning commands given, one per axis - ``Binning`` or an automatic range's."""
+    for name in BINNINGS:
+        found: list[Any] = options.every(name)
+        if found:
+            return found
+    return []
+
+
+#: The commands whose range is the data's: its bars, and whether they are drawn about the mean.
+AUTOMATIC = {"AutoBinning": False, "AutoSymBinning": True}
+
+#: ``AutoBinning``'s margin, from ``RooGlobalFunc.h``: a tenth of the values' extent.
+MARGIN = 0.1
+
+
+def _automatic(values: Any, var: Any, command: Any) -> Any:
+    """``RooAbsData::createHistogram``'s swap of ``Auto(Sym)Binning`` for a ``Binning``.
+
+    The bins are those asked for; the range is the values' own extent, widened by
+    ``margin`` of it - a tenth unless the command names one - and held within the
+    variable's range. Only a histogram of a dataset knows its values, so a command that
+    asks for neither range is left as it is.
+    """
+    if command is None or command.name not in AUTOMATIC:
+        return command
+    margin = command.value(1, MARGIN)
+    low, high = auto_range(values, var, float(margin), AUTOMATIC[command.name])
+    return RooCmdArg("Binning", int(command.value(0)), low, high)
+
+
+def auto_range(
+    values: Any, var: Any, margin: float, symmetric: bool
+) -> tuple[float, float]:
+    """``RooAbsData::getRange``: the values' extent and a margin, symmetric about the mean if
+    asked, within the variable's own range."""
+    low, high = float(np.min(values)), float(np.max(values))
+    if symmetric:
+        mean = float(np.mean(values))
+        delta = max(high - mean, mean - low) * (1 + margin)
+        low, high = mean - delta, mean + delta
+    else:
+        delta = margin * (high - low)
+        low, high = low - delta, high + delta
+    return max(low, var.getMin()), min(high, var.getMax())
 
 
 def _extra_axes(options: Any) -> list[tuple[Any, Any]]:
@@ -105,11 +157,6 @@ def _width(var: Any, edges: Any) -> str:
     return f"{width} {unit}" if unit else width
 
 
-def _own_name(first: Any, args: tuple[Any, ...]) -> Any:
-    """``createHistogram("x")`` alone names the histogram after the variable; else the data does."""
-    return str(first) if isinstance(first, str) and "," not in first and not args else None
-
-
 def _grid(edges: list[Any]) -> tuple[Any, Any]:
     """Every bin's centre, the first variable slowest, and every bin's volume."""
     centres = [0.5 * (e[1:] + e[:-1]) for e in edges]
@@ -122,12 +169,13 @@ def _named_first(first: Any, args: tuple[Any, ...]) -> tuple[Any, Any, tuple[Any
     """The histogram's own name, if the call gave one, its first variable and the rest.
 
     ``createHistogram("x,y", x, ...)`` is the overload that takes a name and
-    then a variable - ROOT's ``x,y__x_y`` - where ``createHistogram("x,y")``
-    alone is the one that takes the variables' names.
+    then a variable - ROOT's ``x,y__x_y`` - where ``createHistogram("x")`` and
+    ``createHistogram("x,y")`` are the one that takes the variables' names and
+    leaves the histogram's name to the data - ROOT's ``ds__x``.
     """
     if isinstance(first, str) and args and hasattr(args[0], "getMin"):
         return first, args[0], args[1:]
-    return _own_name(first, args), first, args
+    return None, first, args
 
 
 def data_histogram(data: Any, first: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
@@ -135,8 +183,12 @@ def data_histogram(data: Any, first: Any, args: tuple[Any, ...], kwargs: dict[st
     name, first, args = _named_first(first, args)
     axes = _axes(first, tuple(a for a in args if not isinstance(a, str)), kwargs, data.variable)
     options = commands([a for a in args if isinstance(a, RooCmdArg)], kwargs)
-    made = _book(name or data.GetName(), axes)
     keep = data.mask(options.get("Cut"), options.get("CutRange"))
+    axes = [
+        (var, _automatic(data.column(var.GetName())[keep], var, command)) for var, command in axes
+    ]
+    made = _book(name or data.GetName(), axes)
+    made._ensure_sumw2()  # RooAbsData::fillHistogram keeps the squares of the weights
     columns = [data.column(var.GetName())[keep] for var, _ in axes]
     made.fill(*columns, weight=data.weights()[keep])
     return WRAP[0](made)

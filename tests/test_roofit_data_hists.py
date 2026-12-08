@@ -438,6 +438,59 @@ def test_a_third_variable_makes_a_three_dimensional_histogram() -> None:
     assert (h.values()[0, 0, 1], h.values()[4, 1, 1]) == (1.0, 1.0)
 
 
+def _inside() -> tuple[RooDataSet, RooRealVar]:
+    """Events on ``x`` from 2 to 8, in a variable spanning ``[0, 10]``."""
+    x = RooRealVar("x", "x", 0, 10)
+    d = RooDataSet("d", "d", RooArgSet([x]))
+    d.add_columns({"x": [2.0, 4.0, 6.0, 8.0]})
+    return d, x
+
+
+def test_a_histogram_of_the_variables_names_is_named_after_the_data() -> None:
+    """``createHistogram("x")`` is ROOT's overload that takes the variables' names: the
+    histogram is named after the data it was made from - ``d__x``, ``d__x_y``."""
+    d, *_ = ten_weighted()
+    assert d.createHistogram("x").name == "d__x"
+    assert d.createHistogram("x,y").name == "d__x_y"
+
+
+def test_a_histogram_of_data_keeps_the_squares_of_its_weights() -> None:
+    """``RooAbsData::fillHistogram`` calls ``Sumw2()``, so a bin's variance is the squares of
+    the weights that went into it - ROOT draws such a histogram with its errors, not as an
+    outline - where a plain count's variance is the count itself."""
+    d, x, _ = ten_weighted()
+    h = d.createHistogram("h1", x)
+    assert (h.weighted, float(h.variances().ravel()[0])) == (True, pytest.approx(1.25))
+    assert float(h.variances().ravel()[1]) == pytest.approx(6.25)
+
+
+def test_auto_binning_takes_its_range_from_the_data_and_a_tenth_either_side() -> None:
+    """``AutoBinning(3)``: three bins over the values' own extent widened by a tenth of it -
+    ROOT's 1.4 to 8.6 for values from 2 to 8."""
+    d, _ = _inside()
+    h = d.createHistogram("x", RooCmdArg("AutoBinning", 3))
+    assert (h.name, len(h.edges()) - 1) == ("d__x", 3)
+    assert list(h.edges()) == pytest.approx([1.4, 3.8, 6.2, 8.6])
+
+
+def test_auto_binning_holds_its_range_within_the_variables_own() -> None:
+    """A tenth either side of values from 0.5 to 9.5 leaves the variable's ``[0, 10]``, and
+    ROOT holds the range at its own ends instead."""
+    d, *_ = ten_weighted()
+    h = d.createHistogram("x", RooCmdArg("AutoBinning", 5))
+    assert list(h.edges()) == pytest.approx([0.0, 2.0, 4.0, 6.0, 8.0, 10.0])
+
+
+def test_auto_sym_binning_is_centred_on_the_mean_of_the_values() -> None:
+    """``AutoSymBinning``: the range about the values' mean, wide enough for either end and a
+    tenth more - 1.7 to 8.3 - or as much more as it is told."""
+    d, _ = _inside()
+    wide = d.createHistogram("x", RooCmdArg("AutoSymBinning", 2))
+    exact = d.createHistogram("x", RooCmdArg("AutoSymBinning", 2, 0.0))
+    assert list(wide.edges()) == pytest.approx([1.7, 5.0, 8.3])
+    assert list(exact.edges()) == pytest.approx([2.0, 5.0, 8.0])
+
+
 def test_a_histogram_of_a_density_is_its_probability_in_each_bin() -> None:
     """``pdf.createHistogram``: the normalised density times each bin's width, ROOT's values."""
     x = RooRealVar("x", "x", 0, 10)

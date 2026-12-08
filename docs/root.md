@@ -2180,13 +2180,17 @@ initializes the available samplers.
   density's integral over that set with one - so an expected count can be a term in an
   expression or a parameterisation.
 - **Data**: `RooDataSet` and `RooDataHist` (imported from trees, histograms or slices;
-  reduced, appended, binned, tabulated; with global observables) and `createHistogram`.
+  reduced, appended, binned, tabulated; with global observables) and `createHistogram`, whose
+  `AutoBinning`/`AutoSymBinning` take the range from the data and whose histogram keeps the
+  squares of its weights, as ROOT's does.
 - **Generation**: `generate` and `generateBinned`, prototype data (`ProtoData`) included.
 - **Fitting**: `fitTo` and its options, `createNLL`, `RooMinimizer` (MIGRAD, HESSE, MINOS)
   and `RooFitResult`, including `createHessePdf`, `randomizePars` and `correlation`.
   Constraint terms are found in products, or given, and normalised over the global
   observables, as RooFit does.
-- **Studies and plots**: `RooMCStudy`; `RooPlot` with components, ranges, projection
+- **Studies and plots**: `RooMCStudy`, with `Constrain` drawing each sample's parameter values
+  from the model's constraints and keeping them as the `<p>_gen` columns a pull is measured
+  against; `RooPlot` with components, ranges, projection
   ranges, slices, projections over data, error bands, `chiSquare`, `residHist`, `pullHist`
   and `paramOn`.
 - **The workspace**: `RooWorkspace` with its factory language (`SUM`, `PROD`, `EXPR`,

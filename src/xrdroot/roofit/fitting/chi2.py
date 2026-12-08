@@ -82,7 +82,7 @@ class RooChi2Var(RooAbsReal):
 
 def create_chi2(pdf: Any, data: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> RooChi2Var:
     """``createChi2(data, DataError(...), Extended(...))``, said as RooFit says it."""
-    from .fit import _SAID_LIBRARY
+    from .fit import _say_library
 
     options = commands(args, kwargs)
     etype = int(options.get("DataError", 0, AUTO))
@@ -91,9 +91,7 @@ def create_chi2(pdf: Any, data: Any, args: tuple[Any, ...], kwargs: dict[str, An
     extended = bool(options.get("Extended", 0, False)) and pdf.canBeExtended()
     log(pdf, INFO, "Fitting", f"createChi2({pdf.GetName()}) fixing normalization set for "
         "coefficient determination to observables in data", flush=False)  # fmt: skip
-    if not _SAID_LIBRARY[0]:
-        _SAID_LIBRARY[0] = True
-        log(pdf, INFO, "Fitting", "using generic CPU library compiled with no vectorizations")
+    _say_library(pdf)
     return RooChi2Var(pdf, data, etype, extended)
 
 

@@ -1,10 +1,12 @@
 """What a :class:`~.mcstudy.RooMCStudy` found, as a dataset, and its plots.
 
-The dataset has a column per fitted parameter, ``<p>err`` for its error,
-``<p>pull`` for ``(fitted - generated) / error`` (``RooPullVar``), ``NLL``
-and ``ngen``. A plot of one column is framed round its values -
-``AutoRange(data, 0.2)``, symmetric about the mean for a pull - and a pull
-plot may carry a Gaussian fitted to it, as ``fitGaussToPulls`` does.
+The dataset has a column per fitted parameter, ``NLL``, ``ngen``, what each
+sample was generated with when the model constrains a parameter, and
+``<p>err`` for a parameter's error and ``<p>pull`` for
+``(fitted - generated) / error`` (``RooPullVar``). A plot of one column is
+framed round its values - ``AutoRange(data, 0.2)``, symmetric about the mean
+for a pull - and a pull plot may carry a Gaussian fitted to it, as
+``fitGaussToPulls`` does.
 """
 
 from __future__ import annotations
@@ -24,23 +26,41 @@ def _pull(value: float, error: float, generated: float) -> float:
 
 
 def _variables(study: Any, pulled: list[Any]) -> list[Any]:
-    """The dataset's variables: each parameter, then its error and pull, then NLL and ngen."""
-    variables = [
-        RooRealVar(p.GetName(), p.GetTitle(), p.getMin(), p.getMax()) for p in study.fit_params
-    ]
-    for par in study.fit_params:
-        variables.append(RooRealVar(f"{par.GetName()}err", f"{par.GetTitle()} Error", -1e30, 1e30))
-        if par in pulled:
-            variables.append(
-                RooRealVar(f"{par.GetName()}pull", f"{par.GetTitle()} Pull", -1e30, 1e30)
-            )
+    """The dataset's variables, in ROOT's order: each parameter, ``NLL``, ``ngen``, what each
+    sample was generated with when the model constrains a parameter, then each parameter's error
+    and pull."""
     found = [
-        *variables,
+        *[
+            RooRealVar(p.GetName(), p.GetTitle(), p.getMin(), p.getMax())
+            for p in study.fit_params
+        ],
         RooRealVar("NLL", "-log(Likelihood)", -1e30, 1e30),
         RooRealVar("ngen", "number of generated events", -1e30, 1e30),
+        *[
+            RooRealVar(name, p.GetTitle(), p.getMin(), p.getMax())
+            for name, p in _generated(study)
+        ],
     ]
-    # what the study's modules measured is a column of its own, as ROOT keeps it:
-    # the chi-square module's chi2/chi2red/prob, the randomisation module's truths
+    for par in study.fit_params:
+        found.append(RooRealVar(f"{par.GetName()}err", f"{par.GetTitle()} Error", -1e30, 1e30))
+        if par in pulled:
+            found.append(
+                RooRealVar(f"{par.GetName()}pull", f"{par.GetTitle()} Pull", -1e30, 1e30)
+            )
+    return _module_variables(study, found)
+
+
+def _generated(study: Any) -> list[tuple[str, Any]]:
+    """The ``<p>_gen`` columns, and the parameter each is drawn from: ROOT keeps what each
+    sample was generated with only when the model carries a constraint to draw it from."""
+    if not study.constraints:
+        return []
+    return [(f"{p.GetName()}_gen", p) for p in study.gen_params]
+
+
+def _module_variables(study: Any, found: list[Any]) -> list[Any]:
+    """What the study's modules measured is a column of its own, as ROOT keeps it: the chi-square
+    module's chi2/chi2red/prob, the randomisation module's truths."""
     known = {one.GetName() for one in found}
     for row in study.rows:
         for name in row:
@@ -51,12 +71,17 @@ def _variables(study: Any, pulled: list[Any]) -> list[Any]:
 
 
 def _columns(study: Any, variables: list[Any], pulled: list[Any]) -> dict[str, list[float]]:
-    """Each fit's row, and the pulls of the parameters that have errors."""
-    generated = {p.GetName(): v for p, v in study.gen_init}
+    """Each fit's row, the values its sample was generated with, and the pulls of the parameters
+    that have errors - each pull against its own sample's generated value, as ``RooPullVar``."""
     columns: dict[str, list[float]] = {v.GetName(): [] for v in variables}
-    for row in study.rows:
+    kept = {name for name, _ in _generated(study)}
+    for index, row in enumerate(study.rows):
+        generated = study.generated(index)
         for key, value in row.items():
             columns[key].append(value)
+        for name, value in generated.items():
+            if f"{name}_gen" in kept:  # a module may measure a column of the same name
+                columns[f"{name}_gen"].append(value)
         for par in pulled:
             name = par.GetName()
             columns[f"{name}pull"].append(
@@ -78,20 +103,23 @@ def parameter_data(study: Any) -> Any:
     return data
 
 
-def _auto(
-    values: np.ndarray[Any, Any], var: Any, margin: float, symmetric: bool
-) -> tuple[float, float]:
-    """``RooAbsData::getRange``: the values' extent and a margin, symmetric about the mean if
-    asked."""
+def _frame_range(values: Any, var: Any, margin: float, symmetric: bool) -> tuple[float, float]:
+    """``RooAbsRealLValue::frame``'s ``Auto(Sym)Range``: the values' extent widened by ``margin``.
+
+    It widens differently from ``RooAbsData::getRange``, the one ``AutoBinning`` uses: ROOT
+    computes this margin after the extent, and holds only the lower end within the variable's
+    own range - its test of the higher end tests the lower one again - so a frame's axis runs
+    past the variable's maximum rather than stopping at it.
+    """
     low, high = float(values.min()), float(values.max())
     if symmetric:
-        mean = float(np.mean(values))
+        mean = float(values.mean())
         delta = max(high - mean, mean - low) * (1 + margin)
         low, high = mean - delta, mean + delta
     else:
         delta = margin * (high - low)
         low, high = low - delta, high + delta
-    return max(low, var.getMin()), min(high, var.getMax())
+    return max(low, var.getMin()), high
 
 
 def plot_column(
@@ -107,7 +135,7 @@ def plot_column(
     if "Range" in options:
         low, high = float(options.get("Range", 0)), float(options.get("Range", 1))
     else:
-        low, high = _auto(data.column(name), var, 0.2, symmetric)
+        low, high = _frame_range(data.column(name), var, 0.2, symmetric)
     bins = int(options.get("Bins", 0, var.getBins()))
     frame = var.frame(low, high, bins)
     rest = [one for one in options.given if one.name not in ("Bins", "Range", "FitGauss")]
@@ -129,7 +157,7 @@ def _fit_gauss(frame: Any, data: Any) -> None:
     from .workspace import RooWorkspace
 
     w = RooWorkspace("")
-    w.Import(frame.getPlotVar(), Silence=True)
+    w.Import(frame.getPlotVar())
     name = frame.getPlotVar().GetName()
     w.factory(f"Gaussian::pullGauss({name}, pullMean[0.0, -10.0, 10.0], pullSigma[1.0, 0.1, 5.0])")
     mean, sigma, gauss = w.var("pullMean"), w.var("pullSigma"), w.pdf("pullGauss")
