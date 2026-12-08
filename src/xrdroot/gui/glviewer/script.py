@@ -491,7 +491,7 @@ SCRIPT = """
     xrd.picture = null;
     const asked = {format: format || "png", width: width, height: height};
     const once = () => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("snapshot timed out")), 12000);
+      const timer = setTimeout(() => reject(new Error("snapshot timed out")), 25000);
       Plotly.toImage(plot, asked).then(url => {
         clearTimeout(timer);
         resolve(url);

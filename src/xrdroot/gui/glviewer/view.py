@@ -295,7 +295,7 @@ class GLView:
         self._picture_ready = False
         self.settle()
         self.page.runJavaScript(f"xrd.snapshot({int(width)}, {int(height)}, {json.dumps(kind)})")
-        if not wait_until(lambda: self._picture_ready):
+        if not wait_until(lambda: self._picture_ready, 60.0):
             return False
         url = self.evaluate("xrd.picture")
         return _written_picture(target, str(url or ""), kind)
