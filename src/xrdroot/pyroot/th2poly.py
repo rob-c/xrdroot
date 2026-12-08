@@ -167,6 +167,16 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             self.SetBinName(number, name)
         return number
 
+    def SetFloat(self, flag: Any = True) -> None:
+        """``SetFloat``: whether a bin added outside the axes widens them.
+
+        ROOT's float bins are the ones a ``TH2Poly`` given no range of its own starts with:
+        a bin that reaches past the frame widens it, so no bin is booked before the data it
+        will hold is known. A histogram whose frame was chosen up front keeps it instead,
+        as ROOT's ``TH2Poly(name, title, xlow, xup, ylow, yup)`` does.
+        """
+        self._xrd_bins.floating = bool(flag)
+
     def Honeycomb(self, xstart: float, ystart: float, a: float, k: int, s: int,
                   option: str = "v") -> None:  # fmt: skip
         """``Honeycomb``: ``s`` rows of hexagons of side ``a``, ``k`` and ``k - 1`` by turns."""
@@ -199,6 +209,14 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         if self._xrd_bins.squares is not None:
             self._xrd_bins.squares[self._xrd_bins.slot(int(found))] += w * w
         return int(found)
+
+    def FindBin(self, x: Any, y: Any, z: Any = 0.0) -> int:
+        """``FindBin(x, y)``: the bin holding the point, or the region it fell in.
+
+        A point outside every polygon is on ROOT's "sea" and answers the same region
+        numbers a ``Fill`` there would: -5 inside the frame and -1 to -9 round it.
+        """
+        return self._xrd_bins.find(float(x), float(y))
 
     def Add(self, other: Any, c: float = 1.0) -> bool:
         """``Add(h, c)``: ``c`` times a ``TH2Poly`` of the same bins added, bin by bin.

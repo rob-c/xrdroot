@@ -151,3 +151,27 @@ def test_a_polygon_histogram_draws_on_a_fixed_grid_of_its_own() -> None:
             found.GetXaxis().GetLast()) == (100, 1, 100)  # fmt: skip
     assert (found.GetYaxis().GetNbins(), found.GetZaxis().GetNbins()) == (100, 1)
     assert found.GetXaxis().TestBit(ROOT.TAxis.kAxisRange) is False
+
+
+def test_find_bin_names_the_bin_the_point_is_in_or_the_region_round_the_range() -> None:
+    """ROOT's ``TH2Poly::FindBin`` has no bin 0: a point outside every polygon is on its
+    "sea" and answers -5, and one past the axes answers the region a fill there would."""
+    found = ROOT.TH2Poly("poly", "poly", 0.0, 1.0, 0.0, 1.0)
+    found.AddBin(0.0, 0.0, 1.0, 1.0)
+    expect((found.FindBin(0.5, 0.5), 1), (found.FindBin(3.0, 0.5), -6),
+           (found.FindBin(3.0, 3.0), -3), (found.FindBin(-1.0, -1.0), -7))  # fmt: skip
+
+
+def test_a_histogram_told_to_float_widens_its_axes_to_hold_a_bin_added_outside() -> None:
+    """``SetFloat`` is what a ``TH2Poly`` given no range starts with: a bin that reaches past
+    the frame widens it. One whose frame was chosen up front keeps it, as ROOT does."""
+    floating = ROOT.TH2Poly("floating", "floating", 0.0, 1.0, 0.0, 1.0)
+    floating.SetFloat()
+    floating.AddBin(5.0, 5.0, 6.0, 6.0)
+    expect((floating.GetXaxis().GetXmin(), 0.0), (floating.GetXaxis().GetXmax(), 6.0))
+    expect((floating.GetYaxis().GetXmin(), 0.0), (floating.GetYaxis().GetXmax(), 6.0))
+    expect((floating.GetNumberOfBins(), 1), (floating.FindBin(5.5, 5.5), 1),
+           (floating.FindBin(3.0, 0.5), -5))  # fmt: skip
+    kept = ROOT.TH2Poly("kept", "kept", 0.0, 1.0, 0.0, 1.0)
+    kept.AddBin(5.0, 5.0, 6.0, 6.0)
+    expect((kept.GetXaxis().GetXmax(), 1.0), (kept.GetYaxis().GetXmax(), 1.0))

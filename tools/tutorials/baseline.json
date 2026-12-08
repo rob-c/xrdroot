@@ -526,7 +526,7 @@
  "math/foam/foam_kanwa.C": "FAIL",
  "math/goftest.C": "FAIL",
  "math/hlquantiles.C": "PASS",
- "math/kdTreeBinning.C": "FAIL",
+ "math/kdTreeBinning.C": "PASS",
  "math/limit.C": "UNSUPPORTED",
  "math/mathcoreGenVector.C": "UNSUPPORTED",
  "math/mathcoreGenVectorSYCL.C": "SKIP",

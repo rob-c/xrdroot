@@ -253,19 +253,26 @@ THnIter(hs, True).Next(coord)  # the bins in range, one at a time
 
 A `TH2Poly` and a `TKDTreeBinning` are there too, for bins that are not a
 grid: a poly's bins are the polygons a program adds, and a k-d binning is
-the leaves of a tree over a data set, each leaf a box and the count of the
-points in it - the two together are ROOT's data-driven binning with no empty
-bin.
+the leaves of ROOT's own tree over a data set, each leaf a box and the count of
+the points in it - the two together are ROOT's data-driven binning with no empty
+bin. The bins are the tree's leaves, so `GetNBins` answers the tree and can
+exceed the number asked for: the bucket is `size // bins`, and 50 points over
+7 bins make eight leaves.
 
 ```python
 poly = TH2Poly("pt", "pt", 0.0, 200.0, 0.0, 5.0)
 poly.AddBin(0.0, 0.0, 10.0, 5.0)  # x1, y1, x2, y2 - or a TGraph's polygon
 poly.GetNumberOfBins(), poly.GetNcells()  # the bins, then the nine regions
 poly.GetXaxis().GetNbins()  # 100: the grid it is drawn on, not its bins
+poly.FindBin(5.0, 2.0)  # the bin there, or the region it fell in: -1 to -9
+poly.SetFloat()  # a bin added outside the axes widens them, as ROOT's float bins do
 
 bins = TKDTreeBinning(points.size, 2, points, 1000)
 bins.GetBinContent(0)  # the points of that leaf
 bins.GetBinsMinEdges(), bins.GetBinsMaxEdges()  # each leaf's box
+bins.GetBinMinDensity(), bins.GetBinMaxDensity()  # the emptiest and the densest
+bins.SortBinsByDensity()  # by density, each box moving with its count
+one_dim.SortOneDimBinEdges()  # one dimension is sorted along its axis instead
 ```
 
 `THistRange` walks a histogram's bins the way ROOT's does - the global bin
