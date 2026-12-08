@@ -96,6 +96,34 @@ def test_a_datime_is_a_date_and_time_to_the_second(capsys):
     assert stamp.AsDouble() == float(stamp.GetSec())
 
 
+def test_a_datime_is_read_from_an_sql_string_as_root_reads_one(capsys):
+    """ROOT reads ``TDatime("2017-07-03 01:00:00")`` as ``sscanf``'s ``%d-%d-%d %d:%d:%d``.
+
+    A macro that cuts a line of a CSV to eighteen characters hands ``TDatime`` a seconds
+    field of one digit, which ``sscanf`` takes as it stands; and one in another format
+    leaves ROOT's error and the current moment, which is what gr108_timeSeriesFromCSV.C
+    and every other reader of ROOT's SQL time rely on.
+    """
+    when = ROOT.TDatime("2017-07-03 01:00:00")
+    expect(
+        (when, ROOT.TDatime(2017, 7, 3, 1, 0, 0)),
+        ((when.GetDate(), when.GetTime()), (20170703, 10000)),
+        (ROOT.TDatime("2017-7-3 1:2:3").GetTime(), 10203),
+        (ROOT.TDatime("2017-07-03 01:00:0").Convert(), when.Convert()),
+        (ROOT.TDatime("2017-07-03 01:00:00 and then some").Convert(), when.Convert()),
+    )
+    set_later = ROOT.TDatime()
+    set_later.Set("2017-07-03 01:00:00")
+    assert set_later == when
+    wrong = ROOT.TDatime("2017-07-03")
+    expect(
+        (capsys.readouterr().err,
+         "Error in <TDatime(sqlDatTime)>: input string not in right format, set to current "
+         "date/time\n"),
+        (bool(abs(wrong.Convert() - time.time()) < 5), True),
+    )
+
+
 def test_gsystem_says_a_path_is_missing_the_way_root_does(tmp_path):
     (tmp_path / "there.txt").write_text("x")
     expect(

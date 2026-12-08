@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 from .cformat import c_format
+from .messages import Error
 from .objects import TNamed, TObject
 
 __all__ = ["TStopwatch", "TBenchmark", "gBenchmark", "TDatime", "TTimeStamp", "TTimer"]
@@ -143,6 +145,11 @@ gBenchmark = TBenchmark()
 #: ``EDayOfWeek``'s names as ``ctime`` spells them.
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
+#: The SQL date and time ``TDatime`` reads a string as, which is ROOT's own ``sscanf``
+#: format ``"%d-%d-%d %d:%d:%d"``: the ``-`` and ``:`` literal, the space any whitespace
+#: or none, each field a signed integer, and whatever follows the seconds passed over.
+_SQL_TIME = re.compile(r"\s*([-+]?\d+)-([-+]?\d+)-([-+]?\d+)\s*([-+]?\d+):([-+]?\d+):([-+]?\d+)")
+
 
 class TDatime(TObject):
     """``TDatime``: a date and time to the second, local, as ROOT keeps it."""
@@ -172,17 +179,31 @@ class TDatime(TObject):
         self.Set(*args)
 
     def Set(self, *args: Any) -> None:
-        """``Set()``: now; ``Set(date, time)`` as ``YYYYMMDD`` and ``HHMMSS``; or six numbers."""
+        """``Set()``: now; ``Set(date, time)`` as ``YYYYMMDD`` and ``HHMMSS``; six numbers;
+        a moment in seconds; or ROOT's SQL date and time, ``"2017-07-03 01:00:00"``."""
         if not args:
             self._t = time.localtime()
         elif len(args) == 2:
             date, clock = int(args[0]), int(args[1])
             self._set_parts(date // 10000, date // 100 % 100, date % 100, clock // 10000,
                             clock // 100 % 100, clock % 100)  # fmt: skip
+        elif len(args) == 1 and isinstance(args[0], str):
+            self._set_sql(args[0])
         elif len(args) == 1:
             self._t = time.localtime(int(args[0]))
         else:
             self._set_parts(*(int(value) for value in args))
+
+    def _set_sql(self, text: str) -> None:
+        """The moment an SQL date and time stands for; one in another format is now, with
+        ROOT's error, as ``TDatime`` says so rather than refusing."""
+        found = _SQL_TIME.match(text)
+        if found is None:
+            Error("TDatime(sqlDatTime)",
+                  "input string not in right format, set to current date/time")
+            self._t = time.localtime()
+            return
+        self._set_parts(*(int(field) for field in found.groups()))
 
     def _set_parts(self, *parts: int) -> None:
         full = (*parts, 0, 0, 0, 0, 0, 0)[:6]
