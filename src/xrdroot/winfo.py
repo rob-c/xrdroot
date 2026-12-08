@@ -121,10 +121,38 @@ guess, and a guess about layout is how physics data gets misread.
 
 from __future__ import annotations
 
-__all__ = ["ARRAY_LAYOUTS", "INFOS", "SUBVERSIONS", "UNSTREAMED", "WRITER_VERSION"]
+__all__ = [
+    "ARRAY_LAYOUTS",
+    "INFOS",
+    "SUBVERSIONS",
+    "UNSTREAMED",
+    "WRITER",
+    "WRITER_VERSION",
+]
 
-#: The ROOT version the donor descriptions came from, written into the header.
+#: The ROOT version the donor descriptions came from, written into the header. It is a
+#: format number, not a name: ROOT reads a file's layout by it, so it stays the vintage
+#: these descriptions were harvested from and not this library's release.
 WRITER_VERSION = 60806
+
+
+def _release() -> str:
+    """The version this library is installed as, or ``unknown`` from a bare source tree.
+
+    A caller that was given the sources on ``PYTHONPATH`` and never installed them has
+    no metadata to read, and a file should still say what wrote it.
+    """
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("xrdroot")
+    except PackageNotFoundError:
+        return "unknown"
+
+
+#: How this library names itself wherever a file records the program that wrote it, as
+#: ROOT writes ``"ROOT v6.40.04"`` in an RNTuple header: the one place to change it.
+WRITER = f"xrdroot {_release()}"
 
 #: The record version each ``TStreamerElement`` subclass wrote itself with.
 SUBVERSIONS = {

@@ -26,6 +26,7 @@ from xrdroot.rntuple.columns import ENCODINGS, encode
 from xrdroot.rntuple.schema import COLLECTION, LEAF, RECORD, REPETITIVE
 from xrdroot.rntuple.writer import CollectionSpec, LowPrecisionSpec, RecordSpec, spec_of
 from xrdroot.streamers import read_streamers
+from xrdroot.winfo import WRITER
 
 DATA = pathlib.Path(__file__).parent / "data" / "rntuple"
 
@@ -683,8 +684,22 @@ def test_the_file_describes_the_anchor_exactly_as_root_does():
 def test_the_anchor_header_and_footer_say_what_root_would():
     found = roundtrip({"x": float}, [{"x": [1.0]}], name="nt")
     assert found.version == (1, 0, 0, 0)
-    assert found.writer == "xrdroot" and found.name == "nt"
+    assert found.writer == WRITER and found.name == "nt"
     assert found._store.anchor.max_key == 1 << 30
+
+
+def test_the_header_names_the_program_that_wrote_the_file_and_not_root():
+    """ROOT writes ``"ROOT v6.40.04"`` into a header; a file from here writes its own name and
+    release there, which the reader gives back as the RNTuple's ``writer``."""
+    assert WRITER.startswith("xrdroot ")
+    buf = io.BytesIO()
+    with create(buf, compression=None) as f:
+        f.rntuple("nt", {"x": float}).fill(x=1.0)
+    stored = buf.getvalue()
+    assert WRITER.encode() in stored and b"ROOT v6" not in stored
+    buf.seek(0)
+    with open_root(buf) as f:
+        assert f["nt"].writer == WRITER
 
 
 def test_several_rntuples_and_a_tree_share_a_file():

@@ -376,6 +376,60 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
     assert compare.normalise(one) != compare.normalise(two.replace("20260827", "20250417"))
 
 
+#: The program each side says wrote the file: ROOT names itself in 13 bytes, and xrdroot's own
+#: name and version happen to take 13 as well, so a file's header measures the same either way.
+WRITERS = compare.Writers(ours="xrdroot 0.1.0", theirs="ROOT v6.40.04")
+
+#: The pair ntpl005_introspection was measured with, before xrdroot's name carried a version:
+#: thirteen bytes of ROOT's name against seven, which is what moved its header by ten bytes.
+BEFORE = compare.Writers(ours="xrdroot", theirs="ROOT v6.40.04")
+
+
+def test_the_program_a_file_says_wrote_it_is_masked_on_both_sides():
+    """ntpl005_introspection prints the writer a reader finds in the file's header."""
+    root = "writer: ROOT v6.40.04"
+    mine = "writer: xrdroot 0.1.0"
+    assert compare.normalise(root, (), WRITERS) == compare.normalise(mine, (), WRITERS)
+    assert compare.compare_streams(root, mine, ({}, {}), TOLERANCE, False, WRITERS) is None
+    # Without the writers there is nothing to mask, and the two names are a difference.
+    assert compare.compare_streams(root, mine, ({}, {}), TOLERANCE) is not None
+
+
+def test_a_header_size_moved_by_the_writer_names_length_is_the_same_header():
+    """The header counts the writer's name's bytes, so ROOT's 159 B and xrdroot's 149 B are one.
+
+    149 is what xrdroot printed while it called itself ``"xrdroot"``: thirteen bytes of ROOT's
+    name against seven, and ten bytes of header once the block was compressed.
+    """
+    assert BEFORE.shift == len("ROOT v6.40.04") - len("xrdroot")
+    assert compare.compare_streams(
+        "  Header size:      159 B", "  Header size:      149 B", ({}, {}), TOLERANCE, False, BEFORE
+    ) is None
+    assert compare.compare_streams(  # a header size further out than the name can move it
+        "  Header size:      159 B", "  Header size:      145 B", ({}, {}), TOLERANCE, False, BEFORE
+    ) is not None
+
+
+@pytest.mark.parametrize("root,mine", [
+    ("  Footer size:      286 B", "  Footer size:      275 B"),  # a footer holds no name
+    ("  # Fields:         5", "  # Fields:         6"),
+    ("  # Entries:        500000", "  # Entries:        499999"),
+    ("  Size on storage:  9993918 B", "  Size on storage:  9993000 B"),  # not the header
+    ("  Header size:      159.5 B", "  Header size:      158.5 B"),  # a header, but not bytes
+])
+def test_a_line_that_differs_in_anything_but_the_writer_is_still_a_difference(root, mine):
+    assert compare.compare_streams(root, mine, ({}, {}), TOLERANCE, False, BEFORE) is not None
+    assert compare.compare_streams(root, mine, ({}, {}), TOLERANCE, False, WRITERS) is not None
+
+
+def test_two_names_of_one_length_shift_nothing_so_a_moved_header_size_is_another_header():
+    assert WRITERS.shift == 0
+    assert compare.compare_streams(
+        "  Header size:      159 B", "  Header size:      158 B", ({}, {}), TOLERANCE, False,
+        WRITERS,
+    ) is not None  # fmt: skip
+
+
 def test_the_first_differing_line_is_reported_with_both_sides():
     found = compare.first_difference(["a 1", "b 2"], ["a 1", "b 3"], TOLERANCE)
     assert found == "line 2: ROOT 'b 2', xrdroot 'b 3'"
@@ -770,6 +824,18 @@ def test_a_pyroot_scripts_plotted_variables_are_compared_whatever_their_order():
     assert compare.compare_streams(root, mine, paths, TOLERANCE) is not None
     other = mine.replace("tagFlav", "dt")
     assert compare.compare_streams(root, other, paths, TOLERANCE, python=True) is not None
+
+
+def test_the_writer_each_side_names_is_taken_from_the_oracle_and_this_library(harness, monkeypatch):
+    from xrdroot.winfo import WRITER
+
+    harness.oracle = Oracle(root="root", version="6.40.04", rootsys="/opt/root")
+    assert harness.writers == compare.Writers(ours=WRITER, theirs="ROOT v6.40.04")
+    harness.oracle = None
+    assert harness.writers is None  # nothing to compare against, so nothing masked
+    harness.oracle = Oracle(root="root", version="6.40.04", rootsys="/opt/root")
+    monkeypatch.setitem(sys.modules, "xrdroot.winfo", None)  # a harness without this library
+    assert harness.writers is None
 
 
 def test_roots_own_tutorial_directory_is_masked_as_the_tutorials(harness):

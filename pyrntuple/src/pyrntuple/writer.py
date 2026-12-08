@@ -153,8 +153,10 @@ MAX_KEY = 1 << 30
 #: The format version written into the anchor: the first public release,
 #: whose footer ends at the cluster groups, which is what is written.
 VERSION = (1, 0, 0, 0)
-#: What the header says wrote it.
-WRITER = "xrdroot"
+#: What the header says wrote it. A bare writer names itself; a library that stands in
+#: for ROOT, and so records its own name and version in the files it writes, installs
+#: its name over this one with :func:`use_writer`.
+WRITER = "pyrntuple"
 
 #: How ROOT describes the anchor's class, harvested from the streamer
 #: information of ``test_int_float_rntuple_v1-0-0-0.root``, which ROOT 6.35
@@ -193,6 +195,18 @@ def use_compression(compress: Callable[[bytes, str, int], bytes]) -> None:
     """
     global _compressor
     _compressor = compress
+
+
+def use_writer(name: str) -> None:
+    """Install the program name a header written here says wrote the RNTuple.
+
+    ROOT names itself ``"ROOT v6.40.04"`` there, and a library that replaces ROOT
+    names itself instead, so the name is the host's to give: its ROOT-facing wrapper
+    calls this once, and the slot is the same one through either of this module's
+    two names.
+    """
+    global WRITER
+    WRITER = name
 
 
 #: The column type each number is written as: split and plain.
@@ -1550,7 +1564,7 @@ class WritableRNTuple:
         self._flush()
         header = Builder()
         header.pack("Q", 0)  # feature flags: nothing an older reader would misread
-        for text in (self.name, self._schema.description, WRITER):
+        for text in (self.name, self._schema.description, self._schema.writer):
             header.string(text)
         write_description(header, self._schema)
         header_link, whole = self._envelope(HEADER, bytes(header.data))

@@ -7,6 +7,11 @@ the tutorial, lines reporting how long something took differ run to run, and
 is compared line by line, text exactly (runs of blanks as one) and numbers
 within a relative tolerance, and the first line that differs is reported.
 
+One difference is not one: a file says which program wrote it - ROOT writes
+``"ROOT v6.40.04"`` into an RNTuple's header, and xrdroot writes its own name and
+release there - so :class:`Writers` masks that name on both sides, and lets the
+header's size move by what the name's length moves it, and nothing else.
+
 Files are compared by kind: ROOT files key by key and value by value with
 ``xrdroot diff``'s own comparison, in process; images by a similarity score
 against a threshold; text files as standard output is; anything else by
@@ -26,6 +31,7 @@ from typing import Any, NamedTuple
 
 __all__ = [
     "Tolerance",
+    "Writers",
     "normalise",
     "first_difference",
     "compare_streams",
@@ -45,6 +51,35 @@ class Tolerance:
     last_digit_rtol: float = 1e-5
     edm_rtol: float = 1e-2
     image_threshold: float = 0.95
+
+
+#: What a writer name becomes before lines are compared.
+WRITER_PLACEHOLDER = "<writer>"
+
+
+@dataclass(frozen=True)
+class Writers:
+    """What each side calls the program that wrote a file, where a file records it.
+
+    An RNTuple header says which program wrote the RNTuple - ROOT writes
+    ``"ROOT v6.40.04"`` there, and xrdroot writes ``"xrdroot 0.1.0"`` - so the two
+    runs' files name different programs, as they should. Only that name may differ:
+    the string itself, and the header's size, which counts the name's bytes.
+    """
+
+    ours: str
+    theirs: str
+
+    @property
+    def shift(self) -> int:
+        """How many bytes longer ROOT's name is than xrdroot's, for one mention of it."""
+        return len(self.theirs) - len(self.ours)
+
+    def mask(self, line: str) -> str:
+        """``line`` with either program's name replaced by one placeholder."""
+        for name in sorted((self.theirs, self.ours), key=len, reverse=True):
+            line = line.replace(name, WRITER_PLACEHOLDER)
+        return line
 
 
 #: Rewrites applied to every line before comparison, in order.
@@ -93,17 +128,24 @@ SPLIT_TIMING = re.compile(
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|nan|inf)")
 
 
-def normalise(text: str, paths: Mapping[str, str] = ()) -> list[str]:  # type: ignore[assignment]
+def normalise(
+    text: str,
+    paths: Mapping[str, str] = (),  # type: ignore[assignment]
+    writers: Writers | None = None,
+) -> list[str]:
     """The lines worth comparing: rewritten, stripped, the run's own lines dropped.
 
     ``paths`` maps directories that differ between runs (the working directory,
-    the tutorials) to the placeholder each becomes.
+    the tutorials) to the placeholder each becomes. ``writers`` names the program
+    each side says wrote its files, so that a line naming it compares equal.
     """
     lines = []
     for line in SPLIT_TIMING.sub(r"\1<time>", text).splitlines():
         for path, placeholder in sorted(dict(paths).items(), key=lambda item: -len(item[0])):
             if path:
                 line = line.replace(path, placeholder)
+        if writers is not None:
+            line = writers.mask(line)
         for pattern, replacement in REWRITES:
             line = pattern.sub(replacement, line)
         line = line.strip()
@@ -153,31 +195,63 @@ def _last_unit(text: str) -> float:
 EDM_LABEL = re.compile(r"(?i)(\bedm|estimated distance to minimum)\s*[=:]\s*$")
 
 
-def same_line(one: str, two: str, tolerance: Tolerance) -> bool:
-    """Equal text between the numbers, and numbers equal within the tolerance."""
+def same_line(one: str, two: str, tolerance: Tolerance, shift: int = 0) -> bool:
+    """Equal text between the numbers, and numbers equal within the tolerance.
+
+    ``shift`` is how many bytes longer ROOT's name for the program that wrote a file
+    is than xrdroot's: the one number that name moves - the header's size - may be
+    that far out on either side, as :func:`_a_writer_apart` reads it.
+    """
     if one == two:
         return True
     if NUMBER.split(one) != NUMBER.split(two):
         return False
     first, second = list(NUMBER.finditer(one)), NUMBER.findall(two)
     return len(first) == len(second) and all(
-        _close_at(one, a, b, tolerance) for a, b in zip(first, second, strict=False)
+        _close_at(one, a, b, tolerance, shift) for a, b in zip(first, second, strict=False)
     )
 
 
-def _close_at(line: str, found: re.Match[str], other: str, tolerance: Tolerance) -> bool:
+def _close_at(line: str, found: re.Match[str], other: str, tolerance: Tolerance,
+              shift: int = 0) -> bool:  # fmt: skip
     if EDM_LABEL.search(line[: found.start()]):
         loose = Tolerance(tolerance.edm_rtol, tolerance.atol, tolerance.edm_rtol)
         return _close(found.group(), other, loose)
-    return _close(found.group(), other, tolerance)
+    return _close(found.group(), other, tolerance) or _a_writer_apart(line, found, other, shift)
+
+
+#: The label on the one number a writer's name moves: the size of the block that holds it.
+#: Only an RNTuple header says which program wrote the file, so only its size moves.
+WRITER_SIZED = re.compile(r"(?i)\bheader\b[^:=]*[:=]\s*$")
+
+
+def _a_writer_apart(line: str, found: re.Match[str], other: str, shift: int) -> bool:
+    """A header's size, moved by no more than the writer's name inside it can move it.
+
+    ROOT's header says ``"ROOT v6.40.04"`` wrote the file and xrdroot's says
+    ``"xrdroot 0.1.0"``, so the two blocks hold names of different lengths and
+    measure differently: a byte per byte of name, and, the block being compressed,
+    up to that again. No other number counts those bytes - a footer holds no name,
+    and a count of fields, entries or columns is about the data - so no other number
+    may move, and a line whose header size is further out is still a difference.
+    """
+    if not shift or not (found.group().isdigit() and other.isdigit()):
+        return False
+    if not WRITER_SIZED.search(line[: found.start()]):
+        return False
+    return abs(int(found.group()) - int(other)) <= 2 * abs(shift)
 
 
 def first_difference(
-    expected: Sequence[str], actual: Sequence[str], tolerance: Tolerance
+    expected: Sequence[str], actual: Sequence[str], tolerance: Tolerance, shift: int = 0
 ) -> str | None:
-    """The first line that differs, said with its number and both sides; None if none."""
+    """The first line that differs, said with its number and both sides; None if none.
+
+    ``shift`` is what a writer name's length moves a size by, as :func:`same_line`
+    reads it.
+    """
     for number, (one, two) in enumerate(zip(expected, actual, strict=False), start=1):
-        if not same_line(one, two, tolerance):
+        if not same_line(one, two, tolerance, shift):
             return f"line {number}: ROOT {one!r}, xrdroot {two!r}"
     if len(expected) != len(actual):
         shorter = min(len(expected), len(actual))
@@ -210,38 +284,46 @@ def compare_streams(
     paths: tuple[Mapping[str, str], Mapping[str, str]],
     tolerance: Tolerance,
     python: bool = False,
+    writers: Writers | None = None,
 ) -> str | None:
     """The first difference between two runs' output, each normalised by its own paths.
 
-    ``python`` says the runs were a PyROOT script's, whose sets have no order.
+    ``python`` says the runs were a PyROOT script's, whose sets have no order;
+    ``writers`` names the program each side says wrote its files, which only a
+    line that prints that name, or a size its length moves, may differ by.
     """
     if ELIDED.search(expected) or ELIDED.search(actual):
-        return _clipped_difference((expected, actual), paths, tolerance, python)
-    return first_difference(_lines(expected, paths[0], python), _lines(actual, paths[1], python),
-                            tolerance)  # fmt: skip
+        return _clipped_difference((expected, actual), paths, tolerance, python, writers)
+    return first_difference(_lines(expected, paths[0], python, writers),
+                            _lines(actual, paths[1], python, writers),
+                            tolerance, writers.shift if writers else 0)  # fmt: skip
 
 
 #: What a run keeps of a long stream in place of its middle (``runner``'s clipping).
 ELIDED = re.compile(r"\n\[\.\.\. \d+ characters elided \.\.\.\]\n")
 
 
-def _lines(text: str, paths: Mapping[str, str], python: bool) -> list[str]:
-    lines = normalise(text, paths)
+def _lines(text: str, paths: Mapping[str, str], python: bool,
+           writers: Writers | None = None) -> list[str]:  # fmt: skip
+    lines = normalise(text, paths, writers)
     return [_sorted_sets(line) for line in lines] if python else lines
 
 
-def _kept(text: str, paths: Mapping[str, str], python: bool) -> tuple[list[str], list[str]]:
+def _kept(text: str, paths: Mapping[str, str], python: bool,
+          writers: Writers | None = None) -> tuple[list[str], list[str]]:  # fmt: skip
     """The whole lines a stream kept at its start and at its end: a clipped one's head without
     the line it was cut in, and its tail likewise; all of one that was not clipped, twice."""
     parts = ELIDED.split(text, maxsplit=1)
     if len(parts) == 1:
-        lines = _lines(text, paths, python)
+        lines = _lines(text, paths, python, writers)
         return lines, lines
-    return _lines(parts[0], paths, python)[:-1], _lines(parts[1], paths, python)[1:]
+    return (_lines(parts[0], paths, python, writers)[:-1],
+            _lines(parts[1], paths, python, writers)[1:])  # fmt: skip
 
 
 def _clipped_difference(texts: tuple[str, str], paths: tuple[Mapping[str, str], Mapping[str, str]],
-                        tolerance: Tolerance, python: bool) -> str | None:  # fmt: skip
+                        tolerance: Tolerance, python: bool,
+                        writers: Writers | None = None) -> str | None:  # fmt: skip
     """Streams one of which was clipped, compared on what both kept of their starts and ends.
 
     Two runs' streams are clipped at the same length, not at the same line -
@@ -249,15 +331,16 @@ def _clipped_difference(texts: tuple[str, str], paths: tuple[Mapping[str, str], 
     both kept whole are compared: the heads' first, the tails' last.
     """
     pairs = zip(texts, paths, strict=False)
-    (head_one, tail_one), (head_two, tail_two) = (_kept(text, where, python)
+    (head_one, tail_one), (head_two, tail_two) = (_kept(text, where, python, writers)
                                                   for text, where in pairs)  # fmt: skip
+    shift = writers.shift if writers is not None else 0
     size = min(len(head_one), len(head_two))
-    found = first_difference(head_one[:size], head_two[:size], tolerance)
+    found = first_difference(head_one[:size], head_two[:size], tolerance, shift)
     if found is not None:
         return found
     size = min(len(tail_one), len(tail_two))
     found = first_difference(tail_one[len(tail_one) - size:], tail_two[len(tail_two) - size:],
-                             tolerance)  # fmt: skip
+                             tolerance, shift)  # fmt: skip
     return None if found is None else f"in the last {size} lines kept, {found}"
 
 
@@ -394,9 +477,12 @@ class FileComparison(NamedTuple):
     score: float | None = None
 
 
-def _text_file(expected: Path, actual: Path, tolerance: Tolerance) -> list[str]:
+def _text_file(expected: Path, actual: Path, tolerance: Tolerance,
+               writers: Writers | None = None) -> list[str]:  # fmt: skip
     read = [path.read_text(encoding="utf-8", errors="replace") for path in (expected, actual)]
-    found = first_difference(normalise(read[0]), normalise(read[1]), tolerance)
+    shift = writers.shift if writers is not None else 0
+    found = first_difference(normalise(read[0], (), writers), normalise(read[1], (), writers),
+                             tolerance, shift)  # fmt: skip
     return [] if found is None else [found]
 
 
@@ -420,20 +506,29 @@ def compare_file(
     sums: tuple[str, str],
     tolerance: Tolerance,
     paths: PathMasks = ({}, {}),
+    writers: Writers | None = None,
 ) -> FileComparison:
-    """One output both runs made, compared the way its kind is."""
+    """One output both runs made, compared the way its kind is.
+
+    ``writers`` is what each run says wrote a file, as :func:`compare_streams` takes it.
+    """
     kind = _kind(name)
     if sums[0] == sums[1] or kind == "presence":
         return FileComparison(name, kind, [])
     if not (expected.is_file() and actual.is_file()):
         return FileComparison(name, kind, [f"{name}: too large to keep, and checksums differ"])
     if kind == "root":
-        return _root_file(name, expected, actual, tolerance, paths)
-    return _BY_KIND[kind](name, expected, actual, tolerance)
+        return _root_file(name, expected, actual, tolerance, writers, paths)
+    return _BY_KIND[kind](name, expected, actual, tolerance, writers)
 
 
 def _root_file(
-    name: str, expected: Path, actual: Path, tolerance: Tolerance, paths: PathMasks = ({}, {})
+    name: str,
+    expected: Path,
+    actual: Path,
+    tolerance: Tolerance,
+    writers: Writers | None = None,
+    paths: PathMasks = ({}, {}),
 ) -> FileComparison:
     found = [
         line
@@ -469,7 +564,8 @@ def same_once_masked(line: str, paths: PathMasks) -> bool:
     return bool(paths[0] or paths[1]) and masked(one, paths[0]) == masked(two, paths[1])
 
 
-def _image(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
+def _image(name: str, expected: Path, actual: Path, tolerance: Tolerance,
+           writers: Writers | None = None) -> FileComparison:  # fmt: skip
     score = image_similarity(expected, actual)
     low = score.score < tolerance.image_threshold
     said = f"{name}: similarity {score.score} < {tolerance.image_threshold}"
@@ -477,23 +573,28 @@ def _image(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> Fil
     return FileComparison(name, "image", [said + note] if low else [], score.score)
 
 
-def _text(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
-    found = _text_file(expected, actual, tolerance)
+def _text(name: str, expected: Path, actual: Path, tolerance: Tolerance,
+          writers: Writers | None = None) -> FileComparison:  # fmt: skip
+    found = _text_file(expected, actual, tolerance, writers)
     return FileComparison(name, "text", [f"{name}: {line}" for line in found])
 
 
-def _unordered(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
+def _unordered(name: str, expected: Path, actual: Path, tolerance: Tolerance,
+               writers: Writers | None = None) -> FileComparison:  # fmt: skip
     read = [path.read_text(encoding="utf-8", errors="replace") for path in (expected, actual)]
-    found = first_difference(sorted(normalise(read[0])), sorted(normalise(read[1])), tolerance)
+    shift = writers.shift if writers is not None else 0
+    found = first_difference(sorted(normalise(read[0], (), writers)),
+                             sorted(normalise(read[1], (), writers)), tolerance, shift)  # fmt: skip
     return FileComparison(name, "unordered", [] if found is None else [f"{name}: {found}"])
 
 
-def _bytes(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
+def _bytes(name: str, expected: Path, actual: Path, tolerance: Tolerance,
+           writers: Writers | None = None) -> FileComparison:  # fmt: skip
     return FileComparison(name, "bytes", [f"{name}: contents differ"])
 
 
 #: How each kind of output with differing checksums is compared.
-_BY_KIND: dict[str, Callable[[str, Path, Path, Tolerance], FileComparison]] = {
+_BY_KIND: dict[str, Callable[[str, Path, Path, Tolerance, Writers | None], FileComparison]] = {
     "root": _root_file,
     "image": _image,
     "text": _text,
@@ -508,6 +609,7 @@ def compare_files(
     dirs: tuple[Path, Path],
     tolerance: Tolerance,
     paths: PathMasks = ({}, {}),
+    writers: Writers | None = None,
 ) -> Iterator[FileComparison]:
     """Every output ROOT made, compared with xrdroot's; one ROOT made and it did not, said."""
     for name in sorted(expected):
@@ -515,7 +617,7 @@ def compare_files(
             yield FileComparison(name, _kind(name), [f"{name}: ROOT wrote it, xrdroot did not"])
             continue
         sums = (expected[name], actual[name])
-        yield compare_file(name, dirs[0] / name, dirs[1] / name, sums, tolerance, paths)
+        yield compare_file(name, dirs[0] / name, dirs[1] / name, sums, tolerance, paths, writers)
 
 
 def extra_files(expected: Iterable[str], actual: Iterable[str]) -> list[str]:

@@ -297,6 +297,9 @@ from pyrntuple.writer import (
     use_compression as use_compression,
 )
 from pyrntuple.writer import (
+    use_writer as use_writer,
+)
+from pyrntuple.writer import (
     write_description as write_description,
 )
 from pyrntuple.writer import (
@@ -349,6 +352,7 @@ __all__ = [
     "envelope",
     "spec_of",
     "use_compression",
+    "use_writer",
     "write_description",
     "write_table",
     "CARDINALITY",

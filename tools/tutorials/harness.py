@@ -28,7 +28,7 @@ from typing import Any
 
 from . import classify
 from .catalog import Tutorial, closure, levels
-from .compare import Tolerance, compare_files, compare_streams, extra_files
+from .compare import Tolerance, Writers, compare_files, compare_streams, extra_files
 from .environment import Oracle
 from .runner import RunResult, Sandbox, run_in_sandbox
 
@@ -300,6 +300,22 @@ class Harness:
         self._total = 0
         self.has_run = self._probe(_HAS_RUN)
         self.has_pyroot = self._probe(_HAS_PYROOT)
+
+    @property
+    def writers(self) -> Writers | None:
+        """What each side says wrote a file it wrote, when both names are known.
+
+        ROOT names itself ``"ROOT v6.40.04"`` where a file records its writer, and
+        xrdroot writes the one name and version its own constant holds. Without an
+        oracle run there is nothing to compare against, so nothing is masked.
+        """
+        if self.oracle is None or not self.oracle.version:
+            return None
+        try:
+            from xrdroot.winfo import WRITER
+        except Exception:  # a harness without xrdroot on its path compares as it did
+            return None
+        return Writers(ours=WRITER, theirs=f"ROOT v{self.oracle.version}")
 
     # probing
 
@@ -640,12 +656,14 @@ class Harness:
             found.append(("exit code", f"exit code {ours.exit_code}, ROOT {theirs.exit_code}"))
         paths = (self._paths(theirs), self._paths(ours))
         python = tutorial.language == "py"
-        stdout = compare_streams(theirs.stdout, ours.stdout, paths, self.settings.tolerance, python)
+        stdout = compare_streams(theirs.stdout, ours.stdout, paths, self.settings.tolerance,
+                                 python, self.writers)  # fmt: skip
         if stdout is not None:
             found.append(("stdout", f"stdout {stdout}"))
         for compared in compare_files(
-            theirs.files, ours.files, (theirs_files, mine.files), self.settings.tolerance, paths
-        ):
+            theirs.files, ours.files, (theirs_files, mine.files), self.settings.tolerance,
+            paths, self.writers,
+        ):  # fmt: skip
             if compared.score is not None:
                 images.append({"file": compared.name, "score": compared.score})
             found.extend((_diff_kind(compared.kind, line), line) for line in compared.differences)
