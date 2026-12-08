@@ -109,7 +109,7 @@ class TRandom3:
 
     def Rndm(self) -> float:
         """ROOT's own spelling of one draw."""
-        return self.rndm()
+        return float(self.rndm())
 
     def RndmArray(self, n: int) -> Any:
         """ROOT's own spelling of ``n`` draws."""

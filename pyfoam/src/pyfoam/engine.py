@@ -124,7 +124,8 @@ def _init_worker(settings: _Settings, density: Density) -> None:
 
 
 def _explore_worker(task: tuple[Any, Any, float, int, int]) -> Any:
-    settings, density = _WORKER  # set by _init_worker, in this process only
+    assert _WORKER is not None  # set by _init_worker, in this process only
+    settings, density = _WORKER
     posi, size, volume, entropy, serial = task
     return _explore_core(settings, density, _cell_stream(entropy, serial), posi, size, volume)
 

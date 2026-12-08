@@ -20,6 +20,7 @@ import tempfile
 
 import numpy as np
 import pytest
+
 from pyfoam import Foam, TRandom3
 
 #: Where the project keeps the ROOT 6.40.04 oracle.

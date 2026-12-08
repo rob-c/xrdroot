@@ -23,7 +23,9 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - name: ruff
-        run: ruff check src tests tools
+        run: >-
+          ruff check src tests tools
+          pycppstd pycxx pyfoam pyformula pygeom pymaths pyquaf pyrandom pyrntuple pyspectrum
       - name: mypy --strict
         run: mypy
       - name: maintainability burn-down (must reach zero)
@@ -80,6 +82,11 @@ jobs:
         run: python tools/components.py isolate core --tests core
       - name: histogram component tests
         run: python tools/components.py isolate hist --tests hist
+      - name: extracted engine tests
+        run: >-
+          pytest -q -p no:cacheprovider -n auto
+          pycppstd/tests pycxx/tests pyfoam/tests pyformula/tests pygeom/tests
+          pymaths/tests pyquaf/tests pyrandom/tests pyrntuple/tests pyspectrum/tests
       # pytest-cov rather than `coverage run`, because the workers xdist
       # spawns are separate processes and only pytest-cov collects them all.
       # `fail_under = 100` comes from pyproject.toml, so the gate lives with
@@ -125,11 +132,17 @@ jobs:
           cd /tmp
           /tmp/wheel-check/bin/python - <<'PY'
           import numpy as np
+          import pyfoam
+          import pyfumili
+          import pyminuit
+          import pyminuit2
+          import pyrdf
 
           import xrdroot
 
-          edges = np.linspace(0.0, 1.0, 51)
-          values = np.linspace(0.5, 4.5, 50)
+          edges = np.linspace(-3.0, 3.0, 61)
+          centres = 0.5 * (edges[:-1] + edges[1:])
+          values = 100.0 * np.exp(-0.5 * (centres / 0.8) ** 2)
           with xrdroot.create("wheel-check.root") as made:
               made["counts"] = xrdroot.Histogram.new("counts", edges, values)
               made["note"] = "written by the installed wheel"
@@ -137,6 +150,9 @@ jobs:
           assert back.keys() == ["counts", "note"]
           assert back["counts"].values().sum() == values.sum()
           assert back["note"] == "written by the installed wheel"
-          print("wheel check:", len(back), "object(s),", back["counts"].values().sum(), "counts")
+          fitted = back["counts"].fit("gaus")
+          assert fitted.valid and abs(fitted.parameters[2] - 0.8) < 0.05
+          assert all(mod is not None for mod in (pyfoam, pyfumili, pyminuit, pyminuit2, pyrdf))
+          print("wheel check:", len(back), "object(s), sigma=", round(fitted.parameters[2], 4))
           PY
           /tmp/wheel-check/bin/python -m xrdroot --help > /dev/null

@@ -147,6 +147,12 @@ allow-direct-references = true
 packages = [
   "src/xrdroot",
   "src/pyntuple",
+  "src/pyminuit",
+  "src/pyminuit2",
+  "src/pyfumili",
+  "src/iminuit2",
+  "src/pyrdf",
+  "pyfoam/src/pyfoam",
   "pyrandom/src/pyrandom",
   "pyquaf/src/pyquaf",
   "pyformula/src/pyformula",
@@ -167,6 +173,7 @@ testpaths = ["tests"]
 # install step beyond the one Setup names.
 pythonpath = [
   ".",
+  "pyfoam/src",
   "pyrandom/src",
   "pyquaf/src",
   "pyformula/src",
@@ -210,7 +217,7 @@ skip_covered = true
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
+src = ["src", "tests", "pyfoam/src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
   "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
 
 [tool.ruff.lint]
@@ -228,7 +235,7 @@ strict = true
 packages = ["xrdroot"]
 # The engines are separate projects in the same checkout, so their sources are where
 # mypy looks for them - and being strict-checked as the libraries they are.
-mypy_path = ["src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
+mypy_path = ["src", "pyfoam/src", "pyrandom/src", "pyquaf/src", "pyformula/src", "pycppstd/src",
   "pycxx/src", "pyspectrum/src", "pymaths/src", "pygeom/src", "pyrntuple/src"]
 
 # The Qt window and the Dash adapter ship no stubs; both are imported inside the

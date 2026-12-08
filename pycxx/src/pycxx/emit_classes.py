@@ -23,14 +23,13 @@ from .nodes import EnumDecl as EnumDecl
 from .nodes import Expr as Expr
 from .nodes import Function as Function
 from .nodes import Literal as Literal
-from .program import ClassInfo as ClassInfo
-from .program import Program as Program
 from .nodes import Name as Name
 from .nodes import Unary as Unary
 from .nodes import VarDecl as VarDecl
 from .operators import DUNDERS as DUNDERS
 from .operators import conversion as conversion
 from .program import ClassInfo as ClassInfo
+from .program import Program as Program
 from .sizes import member_offsets as member_offsets
 from .symbols import Scope as Scope
 from .symbols import Symbol as Symbol
@@ -560,7 +559,12 @@ def _layout(
         for base in info.decl.bases
     )
     members = tuple(
-        (name, _spelled(var.ctype, spellings, program, where), var.comment, _dimensions(var, values))
+        (
+            name,
+            _spelled(var.ctype, spellings, program, where),
+            var.comment,
+            _dimensions(var, values),
+        )
         for name, var in info.fields.items()
     )
     name = spellings.get(info.name, info.name)

@@ -28,8 +28,10 @@ def test_a_class_inside_a_namespace_is_that_namespace_s_in_the_layout() -> None:
         "holder.C",
     )
     assert "_cxx_layout_ = ('edm2::B', (), (('x', 'int', '', ()),))" in python
-    assert "_cxx_layout_ = ('edm2::A', (), (('b', 'edm2::B', '', ()), "
-    "('many', 'std::vector<edm2::B>', '', ())))" in python
+    assert (
+        "_cxx_layout_ = ('edm2::A', (), (('b', 'edm2::B', '', ()), "
+        "('many', 'std::vector<edm2::B>', '', ())))"
+    ) in python
 
 
 def test_a_global_class_of_the_same_bare_name_is_the_one_a_global_member_means() -> None:
@@ -45,8 +47,10 @@ def test_a_global_class_of_the_same_bare_name_is_the_one_a_global_member_means()
         "holder.C",
     )
     assert "_cxx_layout_ = ('CMS::ClassAIns', (), (('m_a', 'int', '', ()),))" in python
-    assert "_cxx_layout_ = ('ClassAIns', (), "
-    "(('m_a', 'int', '', ()), ('m_c', 'int', '', ())))" in python
+    assert (
+        "_cxx_layout_ = ('ClassAIns', (), "
+        "(('m_a', 'int', '', ()), ('m_c', 'int', '', ())))"
+    ) in python
     assert "_cxx_layout_ = ('ClassA', (), (('m_d', 'ClassAIns', '', ()),))" in python
 
 
@@ -92,8 +96,10 @@ def test_a_class_template_inside_a_namespace_names_its_instances_qualified() -> 
     )
     assert "_cxx_layout_ = ('edm2::Box<int>', (), (('value', 'int', '', ()),))" in python
     assert "_cxx_layout_ = ('edm2::Box<double>', (), (('value', 'double', '', ()),))" in python
-    assert "_cxx_layout_ = ('edm2::User', (), "
-    "(('inner', 'edm2::Box<int>', '', ()),))" in python
+    assert (
+        "_cxx_layout_ = ('edm2::User', (), "
+        "(('inner', 'edm2::Box<int>', '', ()),))"
+    ) in python
 
 
 def test_a_method_s_signature_keeps_the_name_the_program_wrote() -> None:

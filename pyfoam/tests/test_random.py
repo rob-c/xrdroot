@@ -4,6 +4,7 @@ import pickle
 
 import numpy as np
 import pytest
+
 from pyfoam import TRandom3
 
 from .reference_mt import stream

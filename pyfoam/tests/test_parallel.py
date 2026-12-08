@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+
 from pyfoam import Foam, TRandom3
 from pyfoam.densities import GaussianMixture
 
