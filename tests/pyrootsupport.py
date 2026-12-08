@@ -13,6 +13,7 @@ from typing import Any
 
 import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.core import directories, files, fitters, hooks, reflection
+from xrdroot.pyroot.graphics import pads
 from xrdroot.pyroot.trees.branches import TRefTable
 
 
@@ -47,6 +48,16 @@ def _reset() -> None:
     for opened in list(files._OPEN):
         opened.Close()
     reflection.FILE_INFOS.clear()  # the layouts the session's files described
+    # What ROOT's lists hold past its memory: a canvas another test left open - and gPad on
+    # it - answers gROOT->FindObject for whatever it drew, a geometry for its volumes, and
+    # thread safety makes the current directory one per thread for the rest of the process.
+    for canvas in list(pads.CANVASES):
+        canvas.Close()
+    pads.CANVASES.clear()
+    pads.set_current(None)
+    ROOT.gROOT.GetListOfGeometries().Clear()
+    ROOT.gROOT.GetListOfSpecials().Clear()
+    directories._THREADED.clear()
     ROOT.gROOT.Reset()
     ROOT.gROOT.GetListOfFunctions().Clear()
     ROOT.gROOT.GetListOfFiles().Clear()

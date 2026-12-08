@@ -8,6 +8,8 @@ that asked "is this a ``vector``?" by the spelling now asks the question it mean
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -82,13 +84,14 @@ void nullp() {
 
 
 def test_a_null_container_pointer_is_made_the_container_the_leaf_names(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A null container pointer bound to a container's branch is given the container the
     leaf names - a list for a list branch, which each entry is read into, where it was
     once given a vector whatever the branch held."""
     from xrdroot.pycint.execute import run_source
 
+    monkeypatch.chdir(tmp_path)  # the macro writes nullp.root where it runs
     run_source(NULL_POINTER, "nullp.C")
     out = capsys.readouterr()
     assert out.out.strip().endswith("e0: 2.5 20.5 (2 of them)")
