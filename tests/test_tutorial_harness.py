@@ -782,6 +782,28 @@ def test_roots_own_tutorial_directory_is_masked_as_the_tutorials(harness):
     assert compare.normalise("/opt/root/lib", paths) == ["<rootsys>/lib"]
 
 
+def test_a_cached_result_is_masked_by_the_clean_copies_of_the_run_that_made_it(harness):
+    """Each run makes its own clean copies, so ROOT's output kept from an earlier run names
+    that run's: it is masked by them, as this run's own are by this run's."""
+    harness.oracle = Oracle(root="root", version="v", rootsys="/run2/clean/root")
+    kept = runner.RunResult(
+        [], 0, False, 0.0, "", "", workdir="/w", rootsys="/run1/clean/root",
+        tutorials="/run1/clean/xrdroot/tutorials",
+    )
+    paths = harness._paths(kept)
+    assert compare.normalise("processing dir /run1/clean/root/tutorials/io", paths) == [
+        "processing dir <tutorials>/io"
+    ]
+    assert compare.normalise("/run1/clean/xrdroot/tutorials/hsimple.root", paths) == [
+        "<tutorials>/hsimple.root"
+    ]
+    assert compare.normalise("/run1/clean/root/lib/libCore.so", paths) == [
+        "<rootsys>/lib/libCore.so"
+    ]
+    again = runner.RunResult.from_json(kept.to_json())
+    assert (again.rootsys, again.tutorials) == (kept.rootsys, kept.tutorials)
+
+
 def test_without_run_or_oracle_the_reasons_say_so(tree, tmp_path):
     found = cat.catalog(tree, {})
     settings = Settings(

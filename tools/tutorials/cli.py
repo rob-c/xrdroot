@@ -24,9 +24,18 @@ from typing import Any
 
 from . import api_coverage, ratchet, report, unsupported
 from .catalog import catalog
+from .clean import clean_copy, oracle_prefix
 from .compare import Tolerance
 from .environment import cmake_variables, find_oracle, root_config, targets
-from .harness import DEFAULT_CACHE, FLAKY, KNOWN_ORDERS, Harness, Settings, selected
+from .harness import (
+    BUILT_TUTORIAL_FILES,
+    DEFAULT_CACHE,
+    FLAKY,
+    KNOWN_ORDERS,
+    Harness,
+    Settings,
+    selected,
+)
 
 __all__ = ["main", "parser"]
 
@@ -48,6 +57,11 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--timeout", type=float, default=300.0, help="seconds per run (300)")
     run.add_argument("--refresh-oracle", action="store_true", help="rerun ROOT, ignoring the cache")
     run.add_argument("--network", action="store_true", help="run tutorials that need the network")
+    run.add_argument(
+        "--in-place",
+        action="store_true",
+        help="run in --tutorials and in ROOT's own installation, not in clean copies of them",
+    )
     run.add_argument("--oracle-only", action="store_true", help="run ROOT only: fill the cache")
     run.add_argument("--no-oracle", action="store_true", help="run xrdroot only, uncompared")
     run.add_argument("--out", type=Path, help="where results go (CACHE/results)")
@@ -151,7 +165,31 @@ def _catalogue(args: argparse.Namespace) -> tuple[dict[str, Any], Any]:
     return found, oracle
 
 
+def _clean(args: argparse.Namespace) -> None:
+    """Point the run at two fresh, clean copies of the tutorials (see :mod:`.clean`).
+
+    xrdroot runs in the first; ROOT is installed again around the second, so that its
+    ``GetTutorialDir`` - which it takes from where it is installed - names the same files
+    xrdroot's does. Both are made under the run's results, afresh each run.
+    """
+    source = args.tutorials.resolve()
+    args.tutorials_source = source
+    oracle = find_oracle(root_config(args.oracle_prefix), args.root_python)
+    base = (args.out or args.cache.expanduser() / "results") / "clean"
+    rootsys = Path(oracle.rootsys) if oracle is not None and oracle.rootsys else None
+    built = [rootsys / "tutorials" / name for name in BUILT_TUTORIAL_FILES] if rootsys else []
+    args.tutorials = clean_copy(source, base / "xrdroot", built)
+    if rootsys is None:
+        return
+    prefix = oracle_prefix(rootsys, base / "root", source, BUILT_TUTORIAL_FILES)
+    args.oracle_prefix = prefix
+    if args.root_python and Path(args.root_python).is_relative_to(rootsys):
+        args.root_python = str(prefix / Path(args.root_python).relative_to(rootsys))
+
+
 def _run(args: argparse.Namespace) -> int:
+    if not args.in_place:
+        _clean(args)
     found, oracle = _catalogue(args)
     if oracle is None:
         print("no ROOT found: xrdroot is run uncompared", file=sys.stderr)
@@ -181,6 +219,7 @@ def _run(args: argparse.Namespace) -> int:
         "cache": str(settings.cache),
         "network": settings.network,
         "tutorials_dir": str(settings.tutorials),
+        "tutorials_source": str(getattr(args, "tutorials_source", settings.tutorials)),
         "xrdroot_python": settings.xrdroot_python,
         "xrdroot_src": str(settings.xrdroot_src),
         "xrdroot_commit": harness.xrdroot_commit(),

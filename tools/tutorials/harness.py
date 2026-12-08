@@ -41,8 +41,11 @@ DEFAULT_CACHE = Path(os.environ.get("XRDROOT_TUTORIALS_CACHE", "~/.cache/xrdroot
 #: from ``gROOT->GetTutorialDir()``: ``hsimple.root``, made by ``hsimple.C``.
 BUILT_TUTORIAL_FILES = ("hsimple.root",)
 
-#: Bumped whenever how an oracle run is made changes, so old cache entries stop matching.
-ORACLE_SCHEMA = "oracle/1"
+#: Bumped whenever how an oracle run is made changes, so old cache entries stop matching:
+#: ``oracle/3`` is ROOT run from a clean copy of its tutorials (see :mod:`.clean`), not
+#: from its installation's, which ``importCode.C`` and its kind print the contents of
+#: (``oracle/2`` was taken by an earlier attempt that still ran in the installation).
+ORACLE_SCHEMA = "oracle/3"
 
 #: ROOT's own runs of tutorials whose output depends on which way a Python set's
 #: iteration order fell in that process: the cached oracle holds one draw, and this
@@ -438,6 +441,7 @@ class Harness:
             env,
             self._timeout(tutorial),
         )
+        result.rootsys, result.tutorials = self.oracle.rootsys, str(self.settings.tutorials)
         result.save(entry / "result.json")
         self.oracles[path] = Outcome(result, entry / "files", False, key)
         self._progress("ROOT", path, result, False)
@@ -640,7 +644,7 @@ class Harness:
         if stdout is not None:
             found.append(("stdout", f"stdout {stdout}"))
         for compared in compare_files(
-            theirs.files, ours.files, (theirs_files, mine.files), self.settings.tolerance
+            theirs.files, ours.files, (theirs_files, mine.files), self.settings.tolerance, paths
         ):
             if compared.score is not None:
                 images.append({"file": compared.name, "score": compared.score})
@@ -659,6 +663,12 @@ class Harness:
         if self.oracle is not None and self.oracle.rootsys:
             paths[self.oracle.rootsys] = "<rootsys>"
             paths[str(Path(self.oracle.rootsys) / "tutorials")] = "<tutorials>"
+        # A result the cache kept names the clean copies of the run that made it.
+        if result.rootsys:
+            paths[result.rootsys] = "<rootsys>"
+            paths[str(Path(result.rootsys) / "tutorials")] = "<tutorials>"
+        if result.tutorials:
+            paths[result.tutorials] = "<tutorials>"
         return paths
 
 

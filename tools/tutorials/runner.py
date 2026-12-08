@@ -66,6 +66,10 @@ class RunResult:
     files: dict[str, str] = field(default_factory=dict)
     workdir: str = ""
     note: str = ""
+    #: The ROOT the run was made with and the tutorials it was given - each run's own
+    #: clean copies, which a result kept in the cache names and a later run must mask.
+    rootsys: str = ""
+    tutorials: str = ""
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

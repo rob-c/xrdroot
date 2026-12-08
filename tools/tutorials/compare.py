@@ -15,6 +15,7 @@ checksum.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import math
 import re
@@ -413,7 +414,12 @@ def _kind(name: str) -> str:
 
 
 def compare_file(
-    name: str, expected: Path, actual: Path, sums: tuple[str, str], tolerance: Tolerance
+    name: str,
+    expected: Path,
+    actual: Path,
+    sums: tuple[str, str],
+    tolerance: Tolerance,
+    paths: PathMasks = ({}, {}),
 ) -> FileComparison:
     """One output both runs made, compared the way its kind is."""
     kind = _kind(name)
@@ -421,12 +427,46 @@ def compare_file(
         return FileComparison(name, kind, [])
     if not (expected.is_file() and actual.is_file()):
         return FileComparison(name, kind, [f"{name}: too large to keep, and checksums differ"])
+    if kind == "root":
+        return _root_file(name, expected, actual, tolerance, paths)
     return _BY_KIND[kind](name, expected, actual, tolerance)
 
 
-def _root_file(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
-    found = compare_root_files(expected, actual, tolerance)
+def _root_file(
+    name: str, expected: Path, actual: Path, tolerance: Tolerance, paths: PathMasks = ({}, {})
+) -> FileComparison:
+    found = [
+        line
+        for line in compare_root_files(expected, actual, tolerance)
+        if not same_once_masked(line, paths)
+    ]
     return FileComparison(name, "root", [f"{name}: {line}" for line in found[:20]])
+
+
+#: Each run's directories and what they are masked as: ROOT's run's, then xrdroot's.
+PathMasks = tuple[Mapping[str, str], Mapping[str, str]]
+
+#: A string ``xrdroot diff`` says differs: where, then the two values as Python writes them.
+_STRING = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\""
+_TWO_STRINGS = re.compile(rf"(?P<where>.*?): (?P<one>{_STRING}) and (?P<two>{_STRING})")
+
+
+def masked(text: str, paths: Mapping[str, str]) -> str:
+    """``text`` with each run's directories written as what they are, the longest first."""
+    for path, placeholder in sorted(paths.items(), key=lambda item: -len(item[0])):
+        text = text.replace(path, placeholder)
+    return text
+
+
+def same_once_masked(line: str, paths: PathMasks) -> bool:
+    """Whether a difference is only two runs' directories: a string a file holds that names
+    a path under each run's own tutorials or working directory - ``importCode.C`` titles
+    every file it stores with its full path - and is the same once each is masked."""
+    found = _TWO_STRINGS.fullmatch(line)
+    if found is None:
+        return False
+    one, two = (ast.literal_eval(found[part]) for part in ("one", "two"))
+    return bool(paths[0] or paths[1]) and masked(one, paths[0]) == masked(two, paths[1])
 
 
 def _image(name: str, expected: Path, actual: Path, tolerance: Tolerance) -> FileComparison:
@@ -467,15 +507,15 @@ def compare_files(
     actual: Mapping[str, str],
     dirs: tuple[Path, Path],
     tolerance: Tolerance,
+    paths: PathMasks = ({}, {}),
 ) -> Iterator[FileComparison]:
     """Every output ROOT made, compared with xrdroot's; one ROOT made and it did not, said."""
     for name in sorted(expected):
         if name not in actual:
             yield FileComparison(name, _kind(name), [f"{name}: ROOT wrote it, xrdroot did not"])
             continue
-        yield compare_file(
-            name, dirs[0] / name, dirs[1] / name, (expected[name], actual[name]), tolerance
-        )
+        sums = (expected[name], actual[name])
+        yield compare_file(name, dirs[0] / name, dirs[1] / name, sums, tolerance, paths)
 
 
 def extra_files(expected: Iterable[str], actual: Iterable[str]) -> list[str]:
