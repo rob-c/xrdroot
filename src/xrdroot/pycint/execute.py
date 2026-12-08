@@ -19,7 +19,8 @@ import hashlib
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
@@ -48,6 +49,9 @@ __all__ = [
     "define",
     "session_dialect",
     "arguments",
+    "current_macro",
+    "running",
+    "MACROS",
     "EXTENSIONS",
     "MacroError",
     "Refusal",
@@ -55,6 +59,40 @@ __all__ = [
 
 #: The file extensions of a C++ macro.
 EXTENSIONS = (".C", ".c", ".cxx", ".cpp", ".cc", ".h", ".hxx")
+
+#: The macros the interpreter is running, innermost last - cling's ``fMacroNameStack``, which
+#: ``gInterpreter->GetCurrentMacroName()`` reads back. A macro that runs another with ``.x``
+#: sees its own name again once the inner one returns, as ROOT's stack does.
+MACROS: list[str] = []
+
+
+def current_macro() -> str | None:
+    """``gInterpreter->GetCurrentMacroName()``: the macro running now, else ``nullptr``.
+
+    A line typed at the prompt, or one given with ``-e``, runs no macro: ROOT answers
+    ``nullptr`` there, and a macro that names the file it sits beside is only ever run as one.
+    """
+    return MACROS[-1] if MACROS else None
+
+
+def _named(given: str) -> str:
+    """The name ROOT keeps for the macro ``given``: cling is handed ``./who.C`` and records
+    ``getcwd()/./who.C``, so a relative path keeps the directory it was read from in front.
+
+    An absolute path is already that - ROOT records it as it stands, never resolved.
+    """
+    return given if os.path.isabs(given) else os.path.join(os.getcwd(), ".", given)
+
+
+@contextmanager
+def running(given: Any) -> Iterator[None]:
+    """``given`` as the macro running while the block runs, as cling pushes one on its stack."""
+    MACROS.append(_named(str(given)))
+    try:
+        yield
+    finally:
+        MACROS.pop()
+
 
 #: ``file.C+(1, "a")``: a macro, ACLiC's ``+`` or ``++``, and its arguments.
 CALL = re.compile(
@@ -240,12 +278,13 @@ def run(
 ) -> Any:
     """``.x path(args)``: translate the macro at ``path`` and run it, as ROOT would - or, for
     ``path+``, build its library, load it and call its function from there."""
-    if aclic.is_compiled(str(path)):
-        _preread(_path(path))
-        return aclic.call(str(path), tuple(args))[0]
-    where = _path(path)
-    source = where.read_text(encoding="utf-8", errors="replace")
-    return run_source(source, str(where), tuple(args), root=root, use_cache=use_cache)
+    with running(path):
+        if aclic.is_compiled(str(path)):
+            _preread(_path(path))
+            return aclic.call(str(path), tuple(args))[0]
+        where = _path(path)
+        source = where.read_text(encoding="utf-8", errors="replace")
+        return run_source(source, str(where), tuple(args), root=root, use_cache=use_cache)
 
 
 def run_and_quit(path: str | Path, args: tuple[Any, ...] = (), *, use_cache: bool = True) -> int:
@@ -293,8 +332,11 @@ def run_program(
             # above is that before-state.
             define(_read(where))
     if aclic.is_compiled(str(paths[0])):
-        return _compiled(str(paths[0]), tuple(args))
-    with named(session):
+        with running(paths[0]):
+            return _compiled(str(paths[0]), tuple(args))
+    # The files are loaded and then started from the first one, and it is that macro which runs:
+    # a ``.x`` inside it pushes its own name and finds this one again when it returns.
+    with named(session), running(paths[0]):
         return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
 
 
@@ -420,23 +462,29 @@ def _executed(text: str, root: Any) -> Any:
     ``.x`` prints it - then handed back, as ``ProcessLine`` returns it."""
     given = split_call(text)[1]
     spec = called(text)
-    if aclic.is_compiled(spec):
-        _preread(_path(spec))
-        value, made = aclic.call(spec, arguments(given))
-        spelled = made.returns
-    else:
-        where = _path(spec)
-        source = _read(where)
-        # Cling finishes the preprocessor pass over a macro before its statements run, so a
-        # `#define` in the macro is kept for the `.x` it runs itself; the run's dialect is the
-        # one taken before that, or the nested read would take the same branch for ever.
-        dialect = session_dialect()
-        spelled = _cxx.translated(source, str(where), dialect, True).returns
-        define(source)
-        value = run_source(
-            source, str(where), arguments(given), root=root, use_cache=True, dialect=dialect
-        )
+    with running(spec):
+        value, spelled = _x_ran(spec, given, root)
     line = DIALECT.shown(value, spelled)
     if line is not None:
         sys.stdout.write(line + "\n")
     return value
+
+
+def _x_ran(spec: str, given: str, root: Any) -> tuple[Any, Any]:
+    """The macro ``spec`` run with the arguments ``given``, and what its function returns."""
+    if aclic.is_compiled(spec):
+        _preread(_path(spec))
+        value, made = aclic.call(spec, arguments(given))
+        return value, made.returns
+    where = _path(spec)
+    source = _read(where)
+    # Cling finishes the preprocessor pass over a macro before its statements run, so a
+    # `#define` in the macro is kept for the `.x` it runs itself; the run's dialect is the
+    # one taken before that, or the nested read would take the same branch for ever.
+    dialect = session_dialect()
+    spelled = _cxx.translated(source, str(where), dialect, True).returns
+    define(source)
+    value = run_source(
+        source, str(where), arguments(given), root=root, use_cache=True, dialect=dialect
+    )
+    return value, spelled

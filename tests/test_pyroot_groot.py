@@ -137,6 +137,13 @@ def test_the_small_session_questions_have_roots_answers():
     )
     ROOT.gROOT.Time()
     ROOT.gROOT.RefreshBrowsers()
+    ROOT.gROOT.SaveContext()  # ROOT's batch run writes nothing and prints nothing for it
+
+
+def test_a_kit_without_the_translator_is_running_no_macro(monkeypatch):
+    """``GetCurrentMacroName`` is cling's, so without cling nothing is running, as at the prompt."""
+    monkeypatch.setitem(sys.modules, "xrdroot.pycint.execute", None)  # not installed
+    assert ROOT.gInterpreter.GetCurrentMacroName() is None
 
 
 def test_cpp_is_refused_by_name_without_the_translator(monkeypatch):

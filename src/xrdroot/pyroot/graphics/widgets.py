@@ -4,13 +4,14 @@ A ``TButton`` is a small raised pad with its title in the middle and a
 line of C++ it would run when clicked. In a picture it is only the pad and
 the title, drawn as ROOT draws them - and a picture is all there is here,
 as in ROOT's batch mode - so the button is kept, its method is kept, and
-nothing ever clicks it. The widgets that are nothing but interaction - a
-bar of buttons in a window of its own (``TControlBar``), a slider dragged
-along a pad (``TSlider``) - are refused, saying why, since a script that
-builds one is waiting on a person to use it. ``TBrowser`` is neither: it is a
-window too, but ROOT's own batch run answers ``new TBrowser`` with a warning and
-carries on, and the geometry export macros of ROOT's tests open one as their
-first line.
+nothing ever clicks it. The widgets that are nothing but interaction - a bar
+of buttons in a window of its own (``TControlBar``), a slider dragged along a
+pad (``TSlider``) - are recorded instead of drawn: a macro builds one and a
+batch run never presses it, so what it was given is kept and read back, and the
+macro's real work goes on and is compared with ROOT's. ``TBrowser`` is neither:
+it is a window too, but ROOT's own batch run answers ``new TBrowser`` with a
+warning and carries on, and the geometry export macros of ROOT's tests open one
+as their first line.
 """
 
 from __future__ import annotations
@@ -68,6 +69,8 @@ class TControlBar:
         self.position = (int(x), int(y))
         #: Every button as ``(label, action, hint)``, the way ROOT keeps them.
         self.buttons: list[tuple[str, str, str]] = []
+        #: ``SetButtonWidth``: how wide a button is, in pixels - ``0``, ROOT's own default.
+        self.button_width = 0
 
     def AddButton(self, label: Any, action: Any = "", hint: Any = "") -> None:
         """One button: what it says, the macro it runs, the hint under the pointer."""
@@ -75,6 +78,10 @@ class TControlBar:
 
     def AddSeparator(self, *_: Any) -> None:
         """A gap between groups of buttons, which a bar without a window does not need."""
+
+    def SetButtonWidth(self, width: int = 0) -> None:
+        """How wide one button is: a bar drawn in a window sizes itself to it."""
+        self.button_width = int(width)
 
     def Show(self) -> None:
         """ROOT pops the bar up; with no display there is nothing to pop up."""

@@ -76,6 +76,7 @@ _PROVIDED: dict[str, Callable[[], Any]] = {
     "process_line": lambda: plugins.lookup("interpreter.process_line"),
     "process_line_fast": lambda: plugins.lookup("interpreter.process_line_fast"),
     "run_source": lambda: plugins.lookup("interpreter.run_source"),
+    "current_macro": lambda: plugins.lookup("interpreter.current_macro"),
     "load_library": lambda: plugins.lookup("interpreter.load_library"),
     "loaded_libraries": lambda: plugins.lookup("interpreter.loaded_libraries"),
     "unload_library": lambda: plugins.lookup("interpreter.unload_library"),
@@ -762,6 +763,15 @@ class TROOT(TDirectory):
     def RefreshBrowsers(self) -> None:
         """``RefreshBrowsers``: there are none."""
 
+    def SaveContext(self) -> None:
+        """``SaveContext``: keep the session's state for the session that comes back to it.
+
+        What ROOT saves is cling's context - the globals and the objects a later
+        ``root`` would read back - and a batch run that ends leaves nothing to restore:
+        ROOT's own ``root -b -q`` writes no file and prints nothing for it, which is
+        what this is here for. Nothing of a macro's survives this process either.
+        """
+
     def CloseFiles(self) -> None:
         """``CloseFiles``: close every file still open."""
         for opened in list(self.GetListOfFiles()):
@@ -954,6 +964,18 @@ class TInterpreter:
         already checks for and skips, as roottest's ``libraryLister.h`` does.
         """
         return None
+
+    def GetCurrentMacroName(self) -> str | None:
+        """``GetCurrentMacroName``: the macro being run, as ``.x`` named it - ``nullptr`` when no
+        macro is running, as at the prompt.
+
+        A macro reads it to find the files beside itself: ``demos.C`` puts its own directory
+        on the macro path. The answer is therefore the whole path, with the working directory
+        in front of a relative one, which is the name cling records. A macro that runs another
+        with ``.x`` sees the inner name while it runs and gets its own back when it returns.
+        """
+        found = _translator("current_macro")
+        return None if found is None else found()
 
     def GetInterpreterTypeName(self, name: Any, output: Any = None, quiet: bool = False) -> str:
         """``GetInterpreterTypeName(name, output, quiet)``: the type ``name`` as the interpreter

@@ -188,3 +188,52 @@ def test_the_name_a_program_runs_under_is_put_back_when_the_program_raises() -> 
             assert ROOT.gROOT.GetName() == PROGRAM
             raise RuntimeError("boom")
     assert ROOT.gROOT.GetName() == "PyROOT"
+
+
+def test_a_macro_reads_the_path_it_runs_under_and_the_prompt_has_none(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ROOT's cling keeps ``getcwd()/./who.C`` for the macro it runs, which is how
+    ``demos.C`` finds the tutorials beside it, and ``nullptr`` when no macro is running."""
+    from xrdroot.pycint.execute import run_program
+
+    _write("who.C", 'void who() { printf("[%s]\\n", gInterpreter->GetCurrentMacroName()); }')
+    assert ROOT.gInterpreter.GetCurrentMacroName() is None  # a line typed at the prompt
+    assert run_program([Path("who.C")]) == 0
+    assert capsys.readouterr().out == f"[{Path.cwd()}/./who.C]\n"
+    assert ROOT.gInterpreter.GetCurrentMacroName() is None  # and nothing once it has returned
+
+
+def test_an_absolute_name_is_kept_as_the_path_it_was_run_from(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from xrdroot.pycint.execute import run_program
+
+    where = _write(
+        "abs.C", 'void abs() { printf("[%s]\\n", gInterpreter->GetCurrentMacroName()); }'
+    )
+    assert run_program([where.resolve()]) == 0
+    assert capsys.readouterr().out == f"[{where.resolve()}]\n"
+
+
+def test_an_inner_macro_is_named_while_it_runs_and_the_outer_one_comes_back(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``.x inner.C`` from a macro pushes cling's name stack; ``demos.C`` and the macros it
+    starts each see their own file, and the outer one again when the inner one returns."""
+    from xrdroot.pycint.execute import run_program
+
+    _write(
+        "inner.C", 'void inner() { printf("inner=[%s]\\n", gInterpreter->GetCurrentMacroName()); }'
+    )
+    _write(
+        "outer.C",
+        'void outer() { printf("outer=[%s]\\n", gInterpreter->GetCurrentMacroName());\n'
+        '   gROOT->ProcessLine(".x inner.C");\n'
+        '   printf("again=[%s]\\n", gInterpreter->GetCurrentMacroName()); }',
+    )
+    assert run_program([Path("outer.C")]) == 0
+    here = Path.cwd()
+    assert capsys.readouterr().out == (
+        f"outer=[{here}/./outer.C]\ninner=[{here}/./inner.C]\nagain=[{here}/./outer.C]\n"
+    )

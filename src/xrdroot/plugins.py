@@ -230,6 +230,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ),
     ('interpreter.run_source', 'default'): ('pycint', 'xrdroot.pycint.execute', 'run_source'),
     ('interpreter.run', 'default'): ('pycint', 'xrdroot.pycint.execute', 'run'),
+    ('interpreter.current_macro', 'default'): (
+        'pycint', 'xrdroot.pycint.execute', 'current_macro',
+    ),
     ('interpreter.dialect', 'default'): ('pycint', 'xrdroot.pycint.dialect', 'dialect'),
     ('interpreter.load_library', 'default'): (
         'pycint', 'xrdroot.pycint.library.loading', 'load',

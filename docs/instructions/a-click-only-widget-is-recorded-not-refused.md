@@ -1,18 +1,18 @@
 ---
 title: "A click-only widget is recorded, not refused"
 kind: "instruction"
-summary: "TControlBar/TSlider should be recording objects (AddButton/SetRange, Show/Draw no-ops) rather than refused refusals: five tutorials pass against ROOT once they are, and landing needs four small edits plus the gate."
+summary: "TControlBar/TSlider are recording objects (AddButton/SetRange/SetButtonWidth, Show/Draw no-ops) and gROOT.SaveContext is a no-op, so demos.C and geom/geodemo.C pass against ROOT; never refuse a widget a batch run never clicks."
 tags: [gui, widgets, tcontrolbar, tslider, tutorials]
 created: "2026-11-29T12:02:36.117Z"
-updated: "2026-11-29T12:02:36.117Z"
+updated: "2026-12-08T20:10:00.000Z"
 ---
-`TControlBar` and `TSlider` are refused today (`src/xrdroot/pyroot/graphics/widgets.py:73` raises *"TControlBar is a window of buttons waiting to be pressed …"*), and that refusal is wrong for these two: a macro **builds** them, and a batch run never shows or clicks them, so recording the buttons and the range is enough for the macro's real work to run and compare against ROOT. Done that way, five tutorials pass.
+A macro **builds** a `TControlBar` or a `TSlider`, and a batch run never shows or clicks it, so recording the buttons and the range is enough for the macro's real work to run and be compared against ROOT. That is what `src/xrdroot/pyroot/graphics/widgets.py` does, and `tutorials/demos.C` and `tutorials/geom/geodemo.C` pass against ROOT's own output because of it.
 
 ```bash
-python -c "import xrdroot.pyroot as R; R.TControlBar()"      # today: UnsupportedFeatureError
-python -m tools.tutorials run --tutorials ~/src/.xrdroot-scratch/rootsrc/tutorials --jobs 1 \
-  --oracle-prefix ~/.local/root-oracle --xrdroot-src $PWD/src --out DIR --only geom/geodemo.C
-rg -n "TControlBar|TSlider" src/xrdroot/pyroot/graphics/widgets.py tests/test_pyroot_views3d.py
+python -m tools.tutorials run --tutorials ~/src/.xrdroot-scratch/rootsrc/tutorials --jobs 2 \
+  --oracle-prefix ~/.local/root-oracle --xrdroot-src $PWD/src --out DIR \
+  --only demos.C --only geom/geodemo.C
+rg -n "TControlBar|TSlider" src/xrdroot/pyroot/graphics/widgets.py tests/test_canvas_draw.py
 ```
 
 ```mermaid
@@ -25,11 +25,11 @@ flowchart LR
 
 ## What the implementation is, and what it unlocks
 
-`TControlBar(orientation, title, x, y)` with `AddButton(label, action, hint)`, `AddSeparator`, `Show`, `Hide`, `Draw`; `TSlider(name, title, x1, y1, x2, y2, option)` with `SetRange`, `GetPosition`, `GetMinimum`, `GetMaximum`, `SetFillColor`, `Draw`; and `gROOT.SaveContext()`, which geodemo calls after `bar->Show()`. With those, **`geom/geodemo.C`, `visualisation/geom/csgdemo.C`, `visualisation/gl/gldemos.C`, `hist/hist007_TH1_liveupdate.C` and `legacy/hist/hsumTimer.C` go `UNSUPPORTED → PASS`** against ROOT's own output.
+`TControlBar(orientation, title, x, y)` with `AddButton(label, action, hint)`, `AddSeparator`, `SetButtonWidth`, `Show`, `Hide`, `Draw`; `TSlider(name, title, x1, y1, x2, y2, option)` with `SetRange`, `GetPosition`, `GetMinimum`, `GetMaximum`, `SetFillColor`, `Draw`; and `gROOT.SaveContext()`, which `demos.C` and `geodemo.C` both call after `bar->Show()`. ROOT's own `root -b -q` writes no file and prints nothing for `SaveContext` - cling's saved context is what a session that comes back to it restores - so `TROOT.SaveContext` there is a documented no-op, and it is the last thing standing between either macro and PASS.
 
-## Why it is not in the tree
+## What it is not
 
-The working version was written and verified, then lost in a cleanup revert; the committed file is the refusal stub. Landing it needs four small edits and one gate run: replace the stub, export both names from `pyroot/graphics/__init__.py`, drop the two `test_pyroot_views3d.py` parameters that assert the refusals (`("TControlBar", "window of buttons")`, `("TSlider", "slider waiting to be dragged")`), and call `GetMinimum`/`GetMaximum` in a test so the module is fully covered. The other two failures in that file (`TButton`, `TBrowser`) fail on a clean tree too and are unrelated.
+The widget itself is not refused and the drawing is not faked: a bar or a slider has no window to live in here, so `Show`, `Hide` and `Draw` do nothing rather than pretend. A macro that only constructs one is a macro whose *analysis* matters to the suite.
 
 ## The rule
 
