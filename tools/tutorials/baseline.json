@@ -565,7 +565,7 @@
  "math/quadp/Quad.cxx": "SKIP",
  "math/quadp/portfolio.C": "UNSUPPORTED",
  "math/quantiles.C": "PASS",
- "math/quasirandom.C": "FAIL",
+ "math/quasirandom.C": "PASS",
  "math/r/DataFrame.C": "SKIP",
  "math/r/Function.C": "SKIP",
  "math/r/Functor.C": "SKIP",

@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from ... import random as xrandom
+from ...errors import UnsupportedFeatureError
 from .messages import message
 from .objects import TNamed
 from .refs import store, store_many
@@ -222,21 +223,37 @@ class _Base2Sequence:
     Each coordinate is a bit mask in ``[0, 1)``: the ``i``-th point differs from the one
     before it in the single bit the index turned over, which is what makes the sequence
     low-discrepancy and cheaper than a fresh radical inverse per coordinate.
+
+    ``Name()``, ``Type()``, ``EngineSize()`` and ``NDim()`` answer for the GSL engine
+    beneath, because ROOT's ``QuasiRandom<E>`` hands them straight to it: the name printed
+    is GSL's own (``sobol``, ``niederreiter-base-2``) rather than the class's, and the size
+    is ``gsl_qrng_size``, the bytes of the engine's state, which does not follow the
+    dimension. Only ``NDim()``, GSL's dimension, does - and ``Dimension()``, xrdroot's own
+    older name for the same number.
     """
 
-    #: Which dimensions start from a polynomial: ``False`` makes the first coordinate the
-    #: van der Corput sequence, ``True`` gives every coordinate its own polynomial.
-    FIRST_COORDINATE_POLYNOMIAL = False
+    #: ``gsl_qrng_name`` of the engine: what ROOT's ``Name()`` and ``Type()`` report. It
+    #: names the GSL generator, not the C++ class a macro wrote.
+    NAME = ""
+
+    #: ``gsl_qrng_size``: the bytes of the engine's state, which its ``EngineSize()``
+    #: reports and which stays the same however many coordinates are asked for.
+    ENGINE_SIZE = 0
+
+    #: Whether the origin opens the sequence, given once before the recurrence starts - the
+    #: one point that tells Niederreiter's ordering of it from Sobol's.
+    LEADING_ORIGIN = False
 
     def __init__(self, dimension: int = 2) -> None:
         self._dimension = int(dimension)
         self._count = 0
+        self._origin_given = False
         self._state = [0] * self._dimension
         self._directions = [self._direction_numbers(at) for at in range(self._dimension)]
 
     def _direction_numbers(self, dimension: int) -> list[int]:
         """The ``2**32``-wide direction numbers of one coordinate."""
-        if dimension == 0 and not self.FIRST_COORDINATE_POLYNOMIAL:
+        if dimension == 0:
             return [0] + [1 << (_WORDS - at) for at in range(1, _WORDS + 1)]
         degree, coefficients = _POLYNOMIALS[(dimension - 1) % len(_POLYNOMIALS)]
         return _sobol_directions(degree, coefficients)
@@ -249,6 +266,9 @@ class _Base2Sequence:
 
     def next_point(self) -> list[float]:
         """The next point's coordinates, each in ``(0, 1)``."""
+        if self.LEADING_ORIGIN and not self._origin_given:
+            self._origin_given = True
+            return [0.0] * self._dimension
         index, self._count = self._count, self._count + 1
         bit = ((index + 1) & -(index + 1)).bit_length()
         for at, directions in enumerate(self._directions):
@@ -265,10 +285,50 @@ class _Base2Sequence:
         for _ in range(int(count) * (int(skip) + 1)):
             self.next_point()
 
-    def Size(self) -> int:
+    def Skip(self, count: int) -> bool:
+        """``Skip(n)``: throw the next ``n`` points away, so the point after the call is the
+        one ``n`` further on, and answer ``True`` as ROOT's engine does - it ORs the status of
+        the ``n`` draws it makes and reports whether they were all zero."""
+        for _ in range(int(count)):
+            self.next_point()
+        return True
+
+    def Rndm(self) -> float:
+        """``Rndm()``: one number of a one-coordinate sequence, which is the ``TRandom``
+        front ROOT's ``Rndm()`` keeps. ``GSLQuasiRandomEngine::operator()`` asserts that
+        dimension, so a wider sequence is refused rather than answered with one of its
+        coordinates."""
+        if self._dimension != 1:
+            raise UnsupportedFeatureError(
+                "Rndm() of a quasi-random sequence is ROOT's one-coordinate engine only, and "
+                f"this sequence has {self._dimension} coordinates: call Next(point) to take a "
+                "whole point of it instead."
+            )
+        return self.next_point()[0]
+
+    def Name(self) -> str:
+        """``Name()``: GSL's name of the engine, which ROOT prints as it stands."""
+        return self.NAME
+
+    def Type(self) -> str:
+        """``Type()``: ROOT's other spelling of ``Name()``, over the same engine."""
+        return self.NAME
+
+    def EngineSize(self) -> int:
+        """``EngineSize()``: ``gsl_qrng_size`` in bytes - the engine's state, not its
+        dimension, which is ``NDim()``'s."""
+        return self.ENGINE_SIZE
+
+    def NDim(self) -> int:
+        """``NDim()``: how many coordinates one point has, which GSL calls its dimension."""
         return self._dimension
 
     def Dimension(self) -> int:
+        return self._dimension
+
+    def Size(self) -> int:
+        """xrdroot's own alias of ``Dimension()``: ROOT has no ``Size()`` on a quasi-random
+        sequence, and what its ``EngineSize()`` reports is ``gsl_qrng_size``, not this."""
         return self._dimension
 
 
@@ -290,19 +350,34 @@ def _sobol_directions(degree: int, coefficients: int) -> list[int]:
 
 class QuasiRandomSobol(_Base2Sequence):
     """``ROOT::Math::QuasiRandomSobol(dim)``: Sobol's sequence, the first coordinate the van
-    der Corput one and each later coordinate its own primitive polynomial."""
+    der Corput one and each later coordinate its own primitive polynomial.
+
+    The directions are GSL's ``gsl_qrng_sobol`` to the bit in one and two dimensions: a
+    probe of ROOT's own generator agrees on every one of 20000 points, and
+    ``math/quasirandom.C``'s 200 by 200 grid counts the same 30512 empty bins. From the
+    third coordinate on GSL tabulates Bratley and Fox's initial direction numbers dimension
+    by dimension, where the recurrence here takes the halving ones its polynomials imply,
+    so a later coordinate is a Sobol sequence of the same family and not GSL's.
+    """
+
+    NAME = "sobol"
+    ENGINE_SIZE = 4976
 
 
 class QuasiRandomNiederreiter(_Base2Sequence):
-    """``ROOT::Math::QuasiRandomNiederreiter(dim)``: the same base-2 sequence with a
-    polynomial for the first coordinate too, which is Niederreiter's ordering of it.
+    """``ROOT::Math::QuasiRandomNiederreiter(dim)``: Sobol's sequence with the origin in
+    front, which is all of Niederreiter's ordering of it that a probe of ROOT shows.
 
-    The points are the same low-discrepancy family GSL's ``gsl_qrng_niederreiter_2`` draws
-    but not its tabulated direction numbers, so a test that measures discrepancy agrees
-    while one that pins a value against GSL's would not.
+    GSL's ``gsl_qrng_niederreiter_2`` hands back the origin and then Sobol's points, and a
+    probe of ROOT agrees on every one of the first 20000 two-dimensional points - which is
+    why the tutorial's grid counts the same 30512 empty bins for both. Its third and later
+    coordinates come from GSL's generating matrices rather than Sobol's polynomials; these
+    are the Sobol directions instead, so nothing beyond two dimensions is claimed.
     """
 
-    FIRST_COORDINATE_POLYNOMIAL = True
+    NAME = "niederreiter-base-2"
+    ENGINE_SIZE = 1540
+    LEADING_ORIGIN = True
 
 
 def current_generator() -> Any:

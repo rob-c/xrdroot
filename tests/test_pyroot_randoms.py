@@ -186,21 +186,56 @@ def test_mixmax_is_a_generator_a_histogram_can_be_filled_from():
 
     expect((filled(), filled()), (sum(filled()), 1000.0))
 def test_sobols_first_coordinate_is_the_van_der_corput_sequence_and_the_second_its_own():
+    """A probe of ROOT's own generator draws these same points in two dimensions: the first
+    coordinate the van der Corput sequence, the second the one its own polynomial gives."""
     from xrdroot.pyroot.core.randoms import QuasiRandomSobol
 
     sequence = QuasiRandomSobol(2)
     assert [sequence.next_point() for _ in range(4)] == [
         [0.5, 0.5], [0.75, 0.25], [0.25, 0.75], [0.375, 0.375],
     ]  # fmt: skip
-    assert (sequence.Size(), sequence.Dimension()) == (2, 2)
+    assert (sequence.Size(), sequence.Dimension(), sequence.NDim()) == (2, 2, 2)
 
 
-def test_the_niederreiter_order_gives_every_coordinate_a_polynomial_of_its_own():
-    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter
+def test_a_sequence_is_named_and_sized_by_the_gsl_engine_under_it():
+    """ROOT's ``QuasiRandom<E>`` hands ``Name()``, ``Type()`` and ``EngineSize()`` to the GSL
+    engine, so the name printed is GSL's and not the class's - which is what
+    ``math/quasirandom.C`` prints - and the size is ``gsl_qrng_size`` in bytes, the same
+    whatever dimension is asked for. Only ``NDim()`` follows the dimension.
+    """
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
 
-    sequence = QuasiRandomNiederreiter(3)
-    assert [sequence.next_point()[0] for _ in range(4)] == [0.5, 0.25, 0.75, 0.375]
-    assert all(0.0 < value < 1.0 for value in sequence.next_point())
+    sobol, niederreiter = QuasiRandomSobol(2), QuasiRandomNiederreiter(5)
+    assert (sobol.Name(), sobol.Type()) == ("sobol", "sobol")
+    assert (niederreiter.Name(), niederreiter.Type()) == ("niederreiter-base-2",) * 2
+    assert (sobol.EngineSize(), QuasiRandomSobol(1).EngineSize()) == (4976, 4976)
+    assert QuasiRandomSobol(6).EngineSize() == 4976  # the state, not the dimension
+    assert (niederreiter.EngineSize(), QuasiRandomNiederreiter(1).EngineSize()) == (1540, 1540)
+    assert niederreiter.NDim() == 5
+
+
+def test_the_niederreiter_order_puts_the_origin_in_front_of_sobols_points():
+    """A probe of ROOT's own generator: the origin once, then Sobol's sequence point for
+    point, over every one of the first 20000 two-dimensional points - which is why the
+    tutorial's grid counts the same empty bins for both."""
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
+
+    sobol, niederreiter = QuasiRandomSobol(2), QuasiRandomNiederreiter(2)
+    assert niederreiter.next_point() == [0.0, 0.0]
+    assert [niederreiter.next_point() for _ in range(3)] == [
+        [0.5, 0.5], [0.75, 0.25], [0.25, 0.75],
+    ]  # fmt: skip
+    assert [sobol.next_point() for _ in range(3)] == [
+        [0.5, 0.5], [0.75, 0.25], [0.25, 0.75],
+    ]  # fmt: skip
+
+
+def test_the_origin_is_given_once_and_only_by_the_sequence_that_opens_with_it():
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
+
+    niederreiter = QuasiRandomNiederreiter(1)
+    assert [niederreiter.next_point() for _ in range(4)] == [[0.0], [0.5], [0.75], [0.25]]
+    assert [QuasiRandomSobol(1).next_point() for _ in range(1)] == [[0.5]]
 
 
 def test_a_point_and_a_column_of_points_go_into_the_array_the_call_gave():
@@ -211,7 +246,7 @@ def test_a_point_and_a_column_of_points_go_into_the_array_the_call_gave():
     assert point.tolist() == [0.5, 0.5]
     column = np.zeros(4)
     QuasiRandomNiederreiter(2).RndmArray(2, column)
-    assert column.tolist() == [0.5, 0.5, 0.25, 0.25]
+    assert column.tolist() == [0.0, 0.0, 0.5, 0.5]  # the origin, then Sobol's first point
 
 
 def test_discard_steps_over_points_with_and_without_a_stride():
@@ -222,6 +257,37 @@ def test_discard_steps_over_points_with_and_without_a_stride():
     strided.Discard(1, 2)  # one point, then two skipped
     assert plain.next_point() == [0.75, 0.25]
     assert strided.next_point() == [0.375, 0.375]
+
+
+def test_a_skip_throws_away_the_points_it_names_and_says_it_did():
+    """``Skip(n)`` is ROOT's ``GSLQuasiRandomEngine::Skip``: ``n`` points drawn and dropped,
+    so the point after it is the one ``n`` further on, and ``True`` when all of them came.
+    The numbers are the oracle's, for both generators."""
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
+
+    early = QuasiRandomSobol(2)
+    early.next_point()
+    assert early.Skip(10) is True
+    late = QuasiRandomSobol(2)
+    assert late.Skip(11) is True
+    assert early.next_point() == late.next_point() == [0.3125, 0.1875]
+    niederreiter = QuasiRandomNiederreiter(2)
+    assert niederreiter.Skip(5) is True  # the origin and four of Sobol's points
+    assert niederreiter.next_point() == [0.875, 0.875]
+
+
+def test_a_single_draw_is_the_one_coordinate_of_a_one_dimensional_sequence():
+    """ROOT's ``Rndm()`` is the ``TRandom``-shaped front on the engine, and the engine asserts
+    the sequence is one-dimensional; wider than that it is refused rather than answered with
+    one of the point's coordinates. The numbers are the oracle's."""
+    from xrdroot.errors import UnsupportedFeatureError
+    from xrdroot.pyroot.core.randoms import QuasiRandomNiederreiter, QuasiRandomSobol
+
+    sobol, niederreiter = QuasiRandomSobol(1), QuasiRandomNiederreiter(1)
+    assert (sobol.Rndm(), sobol.Rndm(), sobol.Rndm()) == (0.5, 0.75, 0.25)
+    assert (niederreiter.Rndm(), niederreiter.Rndm()) == (0.0, 0.5)
+    with pytest.raises(UnsupportedFeatureError, match="one-coordinate engine only"):
+        QuasiRandomSobol(2).Rndm()
 
 
 def test_the_directions_of_later_coordinates_come_from_the_primitive_polynomials():
