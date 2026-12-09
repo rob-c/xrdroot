@@ -47,7 +47,7 @@ dependencies = [
   "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
   "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.1.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.0.0",
-  "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.0.0",
+  "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.1.0",
   "pyfumili @ git+https://github.com/rob-c/pyfumili@v1.0.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.0.0",
   "pymaths @ git+https://github.com/rob-c/pymaths@v1.0.0",
@@ -387,8 +387,8 @@ modules = ["xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrd
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
-hard = ["numpy", "pymaths", "pyinterp"]
-optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
+hard = ["numpy", "pymaths", "pyinterp", "pyminuit2"]
+optional = ["pyminuit", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]

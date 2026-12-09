@@ -22,10 +22,33 @@ points at all. Each graph's points are taken in order of ``x``.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from pyminuit2.cost.data import (
+    ASYM_ERROR as ASYM_ERROR,
+)
+from pyminuit2.cost.data import (
+    COORD_ERROR as COORD_ERROR,
+)
+from pyminuit2.cost.data import (
+    NO_ERROR as NO_ERROR,
+)
+from pyminuit2.cost.data import (
+    VALUE_ERROR as VALUE_ERROR,
+)
+from pyminuit2.cost.data import (
+    DataOptions as DataOptions,
+)
+from pyminuit2.cost.data import (
+    FitData as FitData,
+)
+from pyminuit2.cost.data import (
+    _adjusted as _adjusted,
+)
+from pyminuit2.cost.data import (
+    _sums as _sums,
+)
 
 from ..errors import UnsupportedFeatureError
 from ..fillrandom import bin_edges, first_last
@@ -36,83 +59,8 @@ if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
 __all__ = ["DataOptions", "FitData", "from_histogram", "from_graphs", "from_graph2d", "NO_ERROR",
            "VALUE_ERROR"]  # fmt: skip
 
-#: ``BinData::ErrorType``, in ROOT's order, which a multigraph takes the largest of.
-NO_ERROR, VALUE_ERROR, COORD_ERROR, ASYM_ERROR = 0, 1, 2, 3
 #: The graph classes a fit reads, and the members their bars are in.
 SYMMETRIC, ASYMMETRIC = "TGraphErrors", "TGraphAsymmErrors"
-
-
-@dataclass
-class DataOptions:
-    """``ROOT::Fit::DataOptions``: how the points are chosen and weighed."""
-
-    integral: bool = False
-    bin_volume: bool = False
-    norm_bin_volume: bool = False
-    use_empty: bool = False
-    errors1: bool = False
-    exp_errors: bool = False
-    coord_errors: bool = True
-    asym_errors: bool = True
-
-
-@dataclass
-class FitData:
-    """The points: coordinates ``(n, ndim)``, values and whichever errors the kind has."""
-
-    x: Any
-    y: Any
-    error: Any
-    kind: int
-    options: DataOptions
-    upper: Any = None
-    xerr: Any = None
-    ylow: Any = None
-    yhigh: Any = None
-    sum_content: float = 0.0
-    sum_error2: float = 0.0
-    weighted: bool = False
-    ref_volume: float = 1.0
-
-    @property
-    def size(self) -> int:
-        """``Size``: how many points there are."""
-        return len(self.y)
-
-    @property
-    def ndim(self) -> int:
-        """``NDim``: how many coordinates each point has."""
-        return int(self.x.shape[1])
-
-    def coordinates(self) -> Any:
-        """The points as a function takes them: ``(n,)`` in one dimension, ``(n, ndim)`` else."""
-        return self.x[:, 0] if self.ndim == 1 else self.x
-
-
-def _adjusted(options: DataOptions, error: Any, value: Any) -> tuple[Any, Any]:
-    """``AdjustError``: which points are kept, and the error each is kept with.
-
-    A point of no error is kept, with an error of one, only for a fit that
-    uses the empty bins, or one setting every error to one when the point
-    has a value; with ``W`` every error is one.
-    """
-    empty = error <= 0
-    keep = ~empty | options.use_empty | (options.errors1 & (np.abs(value) > 0))
-    adjusted = np.where(empty | options.errors1, 1.0, error)
-    return keep, adjusted
-
-
-def _sums(data: FitData) -> None:
-    """``BinData``'s running totals: of the values, of the errors squared, and whether weighted."""
-    if data.error is None:
-        data.sum_content = float(np.add.accumulate(np.concatenate(([0.0], data.y)))[-1])
-        return
-    y, e = data.y, data.error
-    squares = np.where((y != 0) | (e != 1.0), e * e, 0.0)
-    data.sum_content = float(np.add.accumulate(np.concatenate(([0.0], y)))[-1])
-    data.sum_error2 = float(np.add.accumulate(np.concatenate(([0.0], squares)))[-1])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        data.weighted = bool(np.any((y != 0) & (np.abs(e * e / y - 1.0) > 1e-12)))
 
 
 # -- histograms --------------------------------------------------------------------------
