@@ -32,7 +32,7 @@ MIMES = (
     ("TFile TNetFile TWebFile TMemFile", "rootdb", "->Browse()"),
     ("TH1[CSFDIK]", "h1", "->Draw()"),
     ("TH2[CSFDI]", "h2", "->Draw()"),
-    ("TH3[CSFDI]", "h3", "->Draw()"),
+    ("TH3[CSFDI]", "h3", "->Browse()"),
     ("TF1", "f1", "->Draw()"),
     ("TF2", "f2", "->Draw()"),
     ("TProfile", "profile", "->Draw()"),

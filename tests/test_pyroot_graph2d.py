@@ -160,3 +160,46 @@ def test_the_options_say_what_the_graph_draws_of_its_own():
     assert _flags("TRI1 SAME")["tri"] == "1" and _flags("tri1 same")["same"]
     assert not _flags("pol")["markers"] and _flags("P0")["p0"] and _flags("PCOL")["pcol"]
     assert _flags("E0 same")["err"] and not _flags("surf1")["err"]
+
+
+def test_a_graph2d_written_to_a_file_is_read_back_and_browsed_as_a_tgraph2d(tmp_path):
+    """Reading back a written ``TGraph2D`` yields a drawable ``TGraph2D``, not raw members."""
+    import warnings
+
+    pytest.importorskip("matplotlib")
+    from xrdroot.pyroot.core.wrapping import from_members
+
+    path = tmp_path / "wave.root"
+    out = ROOT.TFile.Open(str(path), "RECREATE")
+    graph = ROOT.TGraph2D("g2_wave", "Wave;x;y;z")
+    for idx, (x, y) in enumerate([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]):
+        graph.SetPoint(idx, x, y, x + y)
+    graph.Write()
+    out.Close()
+
+    opened = ROOT.TFile.Open(str(path))
+    try:
+        read = opened.Get("g2_wave")
+        assert isinstance(read, ROOT.TGraph2D)
+        assert (read.GetName(), read.GetTitle(), read.GetN()) == ("g2_wave", "Wave;x;y;z", 4)
+        assert read.Interpolate(0.5, 0.5) == pytest.approx(1.0)
+        canvas = ROOT.TCanvas("c_read_g2", "c_read_g2", 240, 200)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            read.Browse()
+            canvas.SaveAs(str(tmp_path / "read_g2.png"))
+        assert (tmp_path / "read_g2.png").stat().st_size > 1000
+    finally:
+        opened.Close()
+
+    errors = from_members(
+        "TGraph2DErrors",
+        {
+            "TNamed": {"fName": "ge", "fTitle": "e"},
+            "fNpoints": 1,
+            "fX": [1.0], "fY": [2.0], "fZ": [3.0],
+            "fEX": [0.1], "fEY": [0.2], "fEZ": [0.3],
+        },
+    )
+    assert isinstance(errors, ROOT.TGraph2DErrors)
+    assert errors.GetErrorZ(0) == pytest.approx(0.3)

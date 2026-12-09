@@ -17,7 +17,7 @@ from ...graph2d import GRAPHS2D, UNSET, Graph2D, members
 from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store
-from .wrapping import adopt, register, wrap
+from .wrapping import adopt, register, register_members, wrap
 
 __all__ = ["TGraph2D", "TGraph2DErrors"]
 
@@ -311,5 +311,17 @@ class TGraph2DErrors(TGraph2D):
         return self._error("fEZ", i)
 
 
+def _from_members(cls: type[TGraph2D], raw: dict[str, Any]) -> Any:
+    """Reconstruct a ``TGraph2D`` or ``TGraph2DErrors`` from a file record's members."""
+    classname = cls.__name__
+    row = members(classname=classname)
+    row.update(raw)
+    row["fHistogram"] = None
+    for key in ("fX", "fY", "fZ", *GRAPHS2D[classname]):
+        row[key] = np.asarray(row[key], dtype=np.float64).reshape(-1)
+    return adopt(cls, Graph2D(classname, row))
+
+
 for _cls in (TGraph2D, TGraph2DErrors):
     register(_cls.__name__, factory=partial(adopt, _cls))
+    register_members(_cls.__name__, partial(_from_members, _cls))

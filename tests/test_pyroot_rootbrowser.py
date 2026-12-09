@@ -1223,3 +1223,46 @@ def test_double_clicking_an_unbrowsable_object_reports_error_instead_of_raising(
         assert "whole objects or maps" in capsys.readouterr().err
     finally:
         opened.Close()
+
+
+def test_double_clicking_th3_and_tgraph2d_renders_both_without_warnings(
+    live: Any, tmp_path: Path,
+) -> None:
+    """Double-clicking a ``TH3F`` or ``TGraph2D`` in ``TBrowser`` paints 3-D output cleanly."""
+    import warnings
+
+    pytest.importorskip("matplotlib")
+    _browser, _window, files = live
+    path = tmp_path / "three_d.root"
+    out = ROOT.TFile.Open(str(path), "RECREATE")
+    h3 = ROOT.TH3F("h3_sphere", "3-D Gaussian;x;y;z", 6, -2, 2, 6, -2, 2, 6, -2, 2)
+    for x, y, z in [(-0.5, 0.0, 0.5), (0.0, 0.0, 0.0), (0.5, 0.5, -0.5)]:
+        h3.Fill(x, y, z)
+    g2 = ROOT.TGraph2D("g2_wave", "2-D Wave;x;y;z")
+    for idx, (x, y) in enumerate([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]):
+        g2.SetPoint(idx, x, y, x - y)
+    h3.Write()
+    g2.Write()
+    out.Close()
+
+    opened = ROOT.TFile.Open(str(path))
+    try:
+        file_item = files.fListTree.AddItem(files.fListTree.GetFirstItem(), path.name, opened)
+        files.DoubleClicked(file_item, 1)
+        for key_name in ("h3_sphere;1", "g2_wave;1"):
+            item = files.fListTree.FindChildByName(file_item, key_name)
+            assert item is not None
+            png = tmp_path / f"{key_name.split(';')[0]}.png"
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                files.DoubleClicked(item, 1)
+                ROOT.gPad.SaveAs(str(png))
+            assert png.stat().st_size > 1000
+        read_h3 = opened.Get("h3_sphere")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            read_h3.Browse()
+            ROOT.gPad.SaveAs(str(tmp_path / "h3_default.png"))
+        assert (tmp_path / "h3_default.png").stat().st_size > 1000
+    finally:
+        opened.Close()

@@ -447,6 +447,12 @@ class TH3(TH1, TAtt3D):
     CLASS_TITLE = "3-Dim histogram base class"
     DIM = 3
 
+    def Browse(self, b: Any = None) -> None:
+        """``TH3::Browse``: default empty browser draw options to ``BOX`` so 3-D histograms draw."""
+        option = b.GetDrawOption() if b is not None else ""
+        self.Draw(option or "BOX")
+        update_pad()
+
     def FillRandom(self, fname: Any, ntimes: int = 5000, rng: Any = None) -> None:
         """``TH3::FillRandom``: sample ``ntimes`` entries from a ``TF3`` or 3-D histogram."""
         from .randoms import current_generator
