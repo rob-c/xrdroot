@@ -47,8 +47,10 @@ SHAPES = [
 def pure(monkeypatch):
     """The reading module with its accelerators taken away, as if the extra were absent."""
     monkeypatch.setattr(reader, "_lz4_fast", None)
+    monkeypatch.setattr(codec, "_lz4_fast", None)
     monkeypatch.setattr(codec, "_lz4_fast_pack", None)
     monkeypatch.setattr(reader, "_xxh64_fast", None)
+    monkeypatch.setattr(codec, "_xxh64_fast", None)
 
 
 def framed(body: bytes, size: int, checksum: int | None = None) -> bytes:

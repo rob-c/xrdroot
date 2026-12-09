@@ -53,10 +53,10 @@ dependencies = [
   "pymaths @ git+https://github.com/rob-c/pymaths@v1.0.0",
   "pycxx @ git+https://github.com/rob-c/pycxx@v1.1.1",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
-  "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.0",
+  "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.1",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
   "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
-  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.1",
+  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.2",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
