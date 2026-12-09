@@ -127,6 +127,7 @@ jobs:
           import numpy as np
           import pyfoam
           import pyfumili
+          import pyinterp
           import pyminuit
           import pyminuit2
           import pyrdf
@@ -145,7 +146,7 @@ jobs:
           assert back["note"] == "written by the installed wheel"
           fitted = back["counts"].fit("gaus")
           assert fitted.valid and abs(fitted.parameters[2] - 0.8) < 0.05
-          assert all(mod is not None for mod in (pyfoam, pyfumili, pyminuit, pyminuit2, pyrdf))
+          assert all(mod is not None for mod in (pyfoam, pyfumili, pyinterp, pyminuit, pyminuit2, pyrdf))
           print("wheel check:", len(back), "object(s), sigma=", round(fitted.parameters[2], 4))
           PY
           /tmp/wheel-check/bin/python -m xrdroot --help > /dev/null

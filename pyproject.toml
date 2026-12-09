@@ -55,6 +55,7 @@ dependencies = [
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.0",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
+  "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
@@ -378,7 +379,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple"]
+hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyinterp"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -386,7 +387,7 @@ modules = ["xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrd
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
-hard = ["numpy", "pymaths"]
+hard = ["numpy", "pymaths", "pyinterp"]
 optional = ["pyminuit", "pyminuit2", "pyfumili", "scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
