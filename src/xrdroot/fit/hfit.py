@@ -24,7 +24,7 @@ the histogram is one ROOT reads as fitted.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -92,7 +92,7 @@ def _model(obj: Any, kind: str, model: Any, npar: int | None) -> Function:
     span = _extent(obj, kind)
     if isinstance(model, str):
         if model in STANDARD:
-            return standard_function(model)
+            return cast("Function", standard_function(model))
         return Function(model, model, range=span)
     if callable(model):
         if npar is None:
