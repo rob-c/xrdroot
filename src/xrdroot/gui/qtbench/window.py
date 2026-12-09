@@ -828,6 +828,7 @@ class BenchWindow:
         self.settings.setValue(COLUMNS, [self.branches.width(), self.inspector.width()])
         self.shut()
         qtapp.closed(self)
+        self.window.deleteLater()
 
     def shut(self) -> None:
         """Close every file this window opened, and stop listening to its workbench.

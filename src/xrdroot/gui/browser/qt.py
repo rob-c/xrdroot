@@ -87,7 +87,20 @@ def run() -> int:
     """``TApplication::Run``: serve the windows until the last one closes."""
     if not OPEN:
         return 0
-    return int(application().exec())
+    app = application()
+    code = int(app.exec())
+    _drain(app)
+    return code
+
+
+def _drain(app: Any) -> None:
+    """Flush deferred Qt widget deletions while ``QApplication`` is still alive."""
+    import gc
+
+    core = qt_modules()[0]
+    gc.collect()
+    core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    app.processEvents()
 
 
 def opened(window: Any) -> None:

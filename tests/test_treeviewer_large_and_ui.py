@@ -370,3 +370,23 @@ def test_fixed_size_array_branch_draws_and_failed_job_never_locks_workbench(
     finally:
         win.close()
         support.close_windows()
+
+
+def test_view_graphs_root_exits_cleanly_without_qt_shutdown_segfault() -> None:
+    import os
+    import subprocess
+    import sys
+
+    graphs = Path(__file__).parent / "data" / "graphs.root"
+    code = (
+        "from PySide6.QtCore import QTimer;"
+        "from xrdroot.gui import qtbench;"
+        "from xrdroot.gui.browser import qt;"
+        "app = qt.application();"
+        f"qtbench.open_window(paths=[{str(graphs)!r}]);"
+        "QTimer.singleShot(50, app.closeAllWindows);"
+        "raise SystemExit(qt.run())"
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    done = subprocess.run([sys.executable, "-c", code], env=env, check=False, timeout=30)
+    assert done.returncode == 0
