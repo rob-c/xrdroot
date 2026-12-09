@@ -963,6 +963,16 @@ class TInterpreter:
 
     SetClassAutoLoading = SetClassAutoloading
 
+    def FindSym(self, symbol: Any) -> Any:
+        """``FindSym(name)``: resolve well-known ROOT C symbols (such as IMT hooks)."""
+        from .rootns import DisableImplicitMT, EnableImplicitMT
+
+        table = {
+            "ROOT_TImplicitMT_EnableImplicitMT": EnableImplicitMT,
+            "ROOT_TImplicitMT_DisableImplicitMT": DisableImplicitMT,
+        }
+        return table.get(str(symbol))
+
     def SetClassAutoparsing(self, autoparse: Any = 1) -> int:
         """``SetClassAutoparsing``: headers are read when a library is built, not parsed late."""
         return 1

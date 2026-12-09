@@ -428,11 +428,42 @@ def _cell_integrals(function: Any, xedges: Any, yedges: Any, order: int) -> Any:
     return (summed * 0.25 * np.multiply.outer(yhigh - ylow, xhigh - xlow)).ravel()
 
 
+def _th3_weights(hist: Any, source: Any) -> tuple[np.ndarray[Any, Any], Any, Any, Any]:
+    """Evaluate a 3-D function or histogram across ``hist``'s bin centres."""
+    xs = hist._xrd.axes[0].centers()
+    ys = hist._xrd.axes[1].centers()
+    zs = hist._xrd.axes[2].centers()
+    gx, gy, gz = np.meshgrid(xs, ys, zs, indexing="ij")
+    if isinstance(source, TH1):
+        weights = np.asarray(source._xrd.values(), dtype=np.float64).ravel()
+    else:
+        weights = np.asarray(source.Eval(gx.ravel(), gy.ravel(), gz.ravel()), dtype=np.float64)
+    return np.maximum(weights.ravel(), 0.0), gx.ravel(), gy.ravel(), gz.ravel()
+
+
 class TH3(TH1, TAtt3D):
     """``TH3``: a histogram of three axes."""
 
     CLASS_TITLE = "3-Dim histogram base class"
     DIM = 3
+
+    def FillRandom(self, fname: Any, ntimes: int = 5000, rng: Any = None) -> None:
+        """``TH3::FillRandom``: sample ``ntimes`` entries from a ``TF3`` or 3-D histogram."""
+        from .randoms import current_generator
+        from .troot import gROOT
+        from .wrapping import unwrap
+
+        source = gROOT.GetFunction(fname) if isinstance(fname, str) else fname
+        generator = unwrap(rng) if rng is not None else current_generator()
+        if source is None or int(ntimes) <= 0:
+            return
+        weights, gx, gy, gz = _th3_weights(self, source)
+        cdf = np.cumsum(weights)
+        if cdf.size == 0 or cdf[-1] <= 0.0:
+            return
+        draws = np.asarray(generator.rndm(int(ntimes)), dtype=np.float64) * cdf[-1]
+        picked = np.minimum(np.searchsorted(cdf, draws, side="right"), cdf.size - 1)
+        self._xrd.fill(gx[picked], gy[picked], gz[picked])
 
 
 def _kind(base: type, letter: str, title: str) -> type:

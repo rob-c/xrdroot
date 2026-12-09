@@ -16,11 +16,13 @@ from ...rdf.frame import DisableImplicitMT, EnableImplicitMT, GetThreadPoolSize,
 
 __all__ = [
     "ROOT",
+    "Internal",
     "EnableImplicitMT",
     "DisableImplicitMT",
     "IsImplicitMTEnabled",
     "GetThreadPoolSize",
     "EnableThreadSafety",
+    "TSeq",
     "TSeqI",
     "TSeqL",
     "TSeqU",
@@ -79,6 +81,11 @@ class TSeqI:
     def end(self) -> _TSeqIterator:
         """``end``: one past the last value, which a walk compares against and never reads."""
         return _TSeqIterator(self, len(self._range))
+
+    @classmethod
+    def __class_getitem__(cls, _item: Any) -> type[TSeqI]:
+        """``ROOT::TSeq<T>``: every integer specialisation behaves like ``TSeqI``."""
+        return cls
 
 
 class _TSeqIterator:
@@ -161,7 +168,17 @@ class _TSeqIterator:
 
 #: ROOT's names for a sequence of its integer types: ``TSeqI`` is of ``int``, and a walk over
 #: one of the others walks numbers as ``TSeqI`` does.
-TSeqL = TSeqU = TSeqUL = TSeqI
+TSeq = TSeqL = TSeqU = TSeqUL = TSeqI
+
+
+class Internal:
+    """``ROOT::Internal`` namespace (policy-dispatching ``TExecutor``)."""
+
+    @staticmethod
+    def TExecutor(*args: Any) -> Any:
+        from .parallel import InternalExecutor
+
+        return InternalExecutor(*args)
 
 
 class _Namespace:
@@ -172,6 +189,7 @@ class _Namespace:
     IsImplicitMTEnabled = staticmethod(IsImplicitMTEnabled)
     GetThreadPoolSize = staticmethod(GetThreadPoolSize)
     EnableThreadSafety = staticmethod(EnableThreadSafety)
+    Internal = Internal
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):

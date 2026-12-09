@@ -39,7 +39,7 @@ __all__ = ["BOOKS", "FORMATS", "PICTURES", "produce", "produce_pages", "save"]
 MACRO = ("c", "cxx", "cpp")
 #: The pictures written, by suffix, and the format matplotlib writes each in.
 FORMATS = {
-    "png": "png", "jpg": "jpg", "jpeg": "jpg", "gif": "gif", "svg": "svg",
+    "png": "png", "jpg": "jpg", "jpeg": "jpg", "gif": "gif", "bmp": "bmp", "svg": "svg",
     "pdf": "pdf", "eps": "eps", "ps": "ps", "tiff": "tiff", "tif": "tiff",
 }  # fmt: skip
 #: The PDF books open, by file name: ``None`` until a first page is added to one.
@@ -164,9 +164,9 @@ def _sized(figure: Any, width: int, height: int) -> None:
 
 
 def _pictured(figure: Any, name: str, kind: str) -> None:
-    """``figure`` written to ``name`` as ``kind``: a GIF drawn as a PNG and handed to Pillow."""
-    if kind == "gif":
-        _gif(figure, name)
+    """``figure`` written to ``name`` as ``kind``: GIF/BMP via PNG and Pillow."""
+    if kind in ("gif", "bmp"):
+        _pil(figure, name, kind.upper())
     else:
         figure.savefig(name, format=kind, dpi=figure.dpi, **SAVED.get(kind, {}))
 
@@ -188,15 +188,15 @@ def png_bytes(pad: Any) -> bytes:
     return written.getvalue()
 
 
-def _gif(figure: Any, name: str) -> None:
-    """``figure`` as a GIF: drawn as a PNG, and written by Pillow, as matplotlib 3.11 writes one."""
+def _pil(figure: Any, name: str, pil_format: str) -> None:
+    """Write ``figure`` via Pillow (``GIF`` or ``BMP``) from an in-memory PNG."""
     from PIL import Image
 
     drawn = io.BytesIO()
     figure.savefig(drawn, format="png", dpi=figure.dpi)
     drawn.seek(0)
     with Image.open(drawn) as image:
-        image.save(name, format="GIF")
+        image.save(name, format=pil_format)
 
 
 def _book(pad: Any, name: str, bracket: str) -> None:

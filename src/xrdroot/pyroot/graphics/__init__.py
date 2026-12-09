@@ -25,6 +25,7 @@ from .compare import compare_images
 from .contextmenu import TContextMenu
 from .curly import TCurlyArc, TCurlyLine
 from .decorations import TFrame
+from .globjects import TGLParametricEquation, TGLTH3Composition, TGLVertex3
 from .glviewer import (
     TGLAutoRotator,
     TGLCamera,
@@ -73,6 +74,7 @@ __all__ = [
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
     "TGLClipSet", "TGLCamera", "TGLAutoRotator", "TViewer3DPad",
+    "TGLTH3Composition", "TGLParametricEquation", "TGLVertex3",
     # pads
     "TCanvas", "TPad", "gPad", "TFrame",
     # styles and colours

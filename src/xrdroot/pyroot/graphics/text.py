@@ -29,6 +29,10 @@ class TText(Drawn):
     def SetText(self, x: float, y: float, text: str) -> None:
         self.members.update(fX=float(x), fY=float(y), fTitle=str(text))
 
+    def Copy(self, other: Any) -> None:
+        """``TText::Copy(other)``: copy text, position, and attributes into ``other``."""
+        other.members.update(dict(self.members))
+
     def _draw_at(self, x: float, y: float, text: str, ndc: bool) -> Any:
         made = self.Clone()
         made.SetText(x, y, text)

@@ -526,6 +526,32 @@ class TSystem(TNamed):
         path = ACLIC_MODE.sub("", bare)
         return path, bare[len(path) :]
 
+    def RedirectOutput(
+        self,
+        name: Any = None,
+        mode: Any = "a",
+        redirect_info: Any = None,
+    ) -> int:
+        """``TSystem::RedirectOutput(file, mode)``: redirect or restore stdout/stderr."""
+        del redirect_info
+        saved = self.__dict__.get("_redirect")
+        if not name:
+            if saved is not None:
+                sys.stdout, sys.stderr, fh = saved
+                fh.close()
+                self.__dict__["_redirect"] = None
+            return 0
+        if saved is None:
+            orig_out, orig_err = sys.stdout, sys.stderr
+        else:
+            orig_out, orig_err, prev_fh = saved
+            prev_fh.close()
+        fh = open(str(name), str(mode or "a"), encoding="utf-8")
+        self.__dict__["_redirect"] = (orig_out, orig_err, fh)
+        sys.stdout = fh
+        sys.stderr = fh
+        return 0
+
 
 def _filled(stat: FileStat_t, info: os.stat_result, link: bool) -> None:
     """A ``FileStat_t`` given what ``os.stat`` found."""

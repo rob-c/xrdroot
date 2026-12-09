@@ -24,16 +24,27 @@ from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
 
 __all__ = [
+    "EExecutionPolicy",
     "TExecutor",
+    "TSequentialExecutor",
     "TThreadExecutor",
     "TProcessExecutor",
     "TThreadedObject",
+    "TSemaphore",
     "TThread",
     "TThreadPool",
     "TTask",
     "TThreadPoolTaskImp",
     "ExecutorUtils",
 ]
+
+
+class EExecutionPolicy:
+    """``ROOT::EExecutionPolicy``: sequential, multi-thread, or multi-process execution."""
+
+    kSequential = 0
+    kMultiThread = 1
+    kMultiProcess = 2
 
 
 def _items(args: Any) -> list[Any]:
@@ -60,6 +71,20 @@ def _is_single(fn: Callable[..., Any]) -> bool:
     return len(positional) <= 1
 
 
+def _is_nullary(fn: Callable[..., Any]) -> bool:
+    """Whether ``fn`` can be called with zero arguments (e.g. ``std::bind`` or ``[](){}``)."""
+    try:
+        import inspect
+
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return not any(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD) and p.default is p.empty
+        for p in params
+    )
+
+
 def _call(fn: Callable[..., Any], item: Any) -> Any:
     """ROOT calls the work with the element; a tuple element is its arguments."""
     if isinstance(item, tuple) and not _is_single(fn):
@@ -67,10 +92,30 @@ def _call(fn: Callable[..., Any], item: Any) -> Any:
     return fn(item)
 
 
-def _reduce(red: Callable[[Any, Any], Any], values: Sequence[Any]) -> Any:
-    """Fold the answers in order with the reducer, as ROOT's ``MapReduce`` does."""
+def _is_repeat_count(fn: Callable[..., Any], args: Any) -> bool:
+    """Whether ``(fn, args)`` is ROOT's ``nTimes`` form (integer count and nullary callable)."""
+    return isinstance(args, int) and not isinstance(args, bool) and _is_nullary(fn)
+
+
+def _foreach_mutable(fn: Callable[..., Any], args: Any) -> None:
+    """Apply ``fn`` to a mutable sequence, supplying an ``ItemRef`` on ``.value`` writes."""
+    from ...cppstd.cells import ItemRef
+
+    for idx in range(len(args)):
+        try:
+            fn(args[idx])
+        except AttributeError:
+            fn(ItemRef(args, idx))
+
+
+def _reduce(red: Callable[..., Any], values: Sequence[Any]) -> Any:
+    """Fold ``values`` via 2-arg ``red(a, b)`` or 1-arg ROOT vector reducer ``red(vec)``."""
     if not values:
         return None
+    if _is_single(red):
+        from ...cppstd.containers import std
+
+        return red(std.vector(values))
     total = values[0]
     for value in values[1:]:
         total = red(total, value)
@@ -113,34 +158,61 @@ class TExecutor:
             self._pool = self._make_pool(self._workers)
         return self._pool
 
+    def GetPoolSize(self) -> int:
+        """``GetPoolSize()``: number of worker threads/processes configured for this executor."""
+        return self._workers
+
+    def Policy(self) -> int:
+        """``Policy()``: execution policy enum value."""
+        return EExecutionPolicy.kSequential
+
     def Map(self, fn: Callable[..., Any], args: Any) -> list[Any]:
         """``Map``: every answer, in the order the arguments were given."""
+        if _is_repeat_count(fn, args):
+            return [fn() for _ in range(args)]
         items = _items(args)
         pool = self._ensure()
         if self._workers == 1 or len(items) <= 1:
             return [_call(fn, item) for item in items]
         return list(pool.map(lambda item: _call(fn, item), items))
 
+    def Reduce(self, objects: Any, red: Callable[..., Any] | None = None) -> Any:
+        """``Reduce(objs[, red])``: fold a sequence with ``red`` or default object merging."""
+        values = _items(objects)
+        if red is not None:
+            return _reduce(red, values)
+        return _reduce(_Reducer(), values)
+
     def MapReduce(
         self,
         fn: Callable[..., Any],
         args: Any,
         red: Callable[[Any, Any], Any],
-        red2: Callable[[Any, Any], Any] | None = None,
+        red2: Callable[[Any, Any], Any] | int | None = None,
     ) -> Any:
         """``MapReduce``: ``Map`` then fold with ``red``, or with ``red`` and ``red2`` in turn.
 
         ``red2`` is ROOT's two-stage form: the first folds each worker's answers,
         the second folds those - with one worker's answers that is the same fold.
+        An integer fourth argument is ROOT's ``nChunks`` hint.
         """
         values = self.Map(fn, args)
         first = _reduce(red, values)
-        if red2 is None:
+        if red2 is None or not callable(red2):
             return first
         return _reduce(red2, [first])
 
-    def Foreach(self, fn: Callable[..., Any], args: Any) -> None:
-        """``Foreach``: the work, its answers thrown away."""
+    def Foreach(self, fn: Callable[..., Any], args: Any, n_chunks: int = 0) -> None:
+        """``Foreach``: run ``fn`` ``n`` times or over ``args`` (in-place for references)."""
+        del n_chunks
+        if _is_repeat_count(fn, args):
+            for _ in range(args):
+                fn()
+            return None
+        mutable = hasattr(args, "__len__") and hasattr(args, "__setitem__")
+        if mutable and not isinstance(args, (str, bytes)):
+            _foreach_mutable(fn, args)
+            return None
         self.Map(fn, args)
         return None
 
@@ -165,8 +237,23 @@ class TExecutor:
             self._pool.shutdown(wait=True)
             self._pool = None
 
+class TSequentialExecutor(TExecutor):
+    """``ROOT::TSequentialExecutor``: single-threaded sequential executor."""
+
+    def __init__(self, nWorkers: int = 1) -> None:
+        del nWorkers
+        super().__init__(1)
+
+    def _make_pool(self, workers: int) -> Any:
+        del workers
+        return None
+
+
 class TThreadExecutor(TExecutor):
     """``TThreadExecutor``: the work runs on threads of this process, sharing its memory."""
+
+    def Policy(self) -> int:
+        return EExecutionPolicy.kMultiThread
 
     def _make_pool(self, workers: int) -> Any:
         return _futures.ThreadPoolExecutor(max_workers=workers)
@@ -189,16 +276,84 @@ class TProcessExecutor(TExecutor):
     refuse such a call outright.
     """
 
+    def Policy(self) -> int:
+        return EExecutionPolicy.kMultiProcess
+
     def _make_pool(self, workers: int) -> Any:
         return _futures.ThreadPoolExecutor(max_workers=workers)
 
     def Map(self, fn: Callable[..., Any], args: Any) -> list[Any]:
+        if _is_repeat_count(fn, args):
+            return [fn() for _ in range(args)]
         items = _items(args)
         if self._workers == 1 or len(items) <= 1 or not _picklable(fn, items):
             return super().Map(fn, items)
         context = _multiprocessing.get_context("fork" if hasattr(os, "fork") else "spawn")
         with _futures.ProcessPoolExecutor(max_workers=self._workers, mp_context=context) as pool:
             return list(pool.map(_spawn_call, [(fn, item) for item in items]))
+
+
+class InternalExecutor:
+    """``ROOT::Internal::TExecutor``: policy-dispatching executor facade."""
+
+    def __init__(self, *args: Any) -> None:
+        policy, workers = _parse_internal_args(args)
+        self._policy = policy
+        if policy == EExecutionPolicy.kMultiProcess:
+            self._inner: TExecutor = TProcessExecutor(workers)
+        elif policy == EExecutionPolicy.kMultiThread:
+            self._inner = TThreadExecutor(workers)
+        else:
+            self._inner = TSequentialExecutor()
+
+    def Policy(self) -> int:
+        return self._policy
+
+    def GetPoolSize(self) -> int:
+        return self._inner.GetPoolSize()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _parse_internal_args(args: tuple[Any, ...]) -> tuple[int, int]:
+    """Decode ``Internal::TExecutor([policy[, nWorkers]] | [nWorkers])`` arguments."""
+    if not args:
+        return EExecutionPolicy.kSequential, 1
+    if len(args) == 1:
+        return (
+            int(args[0]) if int(args[0]) in (0, 1, 2) else EExecutionPolicy.kSequential
+        ), 0
+    return int(args[0]), int(args[1])
+
+
+class TSemaphore:
+    """``TSemaphore``: counting semaphore wrapping ``threading.Semaphore``."""
+
+    def __init__(self, initial: int = 1) -> None:
+        import threading
+
+        self._sem = threading.Semaphore(int(initial))
+
+    def Wait(self, millisec: int = 0) -> int:
+        """``Wait([millisec])``: acquire semaphore; returns 0 on success, 1 on timeout."""
+        ms = int(millisec)
+        if ms <= 0:
+            self._sem.acquire()
+            return 0
+        return 0 if self._sem.acquire(timeout=ms / 1000.0) else 1
+
+    def TryWait(self) -> int:
+        """``TryWait()``: non-blocking acquire; returns 0 on success, 1 otherwise."""
+        return 0 if self._sem.acquire(blocking=False) else 1
+
+    def Post(self) -> int:
+        """``Post()``: release one permit; returns 0."""
+        self._sem.release()
+        return 0
+
+    def ClassName(self) -> str:
+        return "TSemaphore"
 
 
 def _spawn_call(pair: tuple[Callable[..., Any], Any]) -> Any:
@@ -291,6 +446,19 @@ class TThreadedObject:
         self._arguments = arguments
         self._per_thread: dict[int, Any] = {}
         self._merged: Any = None
+        if len(arguments) == 1:
+            target = getattr(type(self), "_target_cls", None)
+            arg = arguments[0]
+            if target is not None and isinstance(arg, target):
+                self._arguments = (target(arg),)
+            elif hasattr(type(arg), "_cxx_methods_"):
+                self._arguments = (type(arg)(arg),)
+
+    def __getattr__(self, name: str) -> Any:
+        """``operator->()``: forward attribute access to this thread's instance."""
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return getattr(self.Get(), name)
 
     def _make(self) -> Any:
         raise AttributeError(
@@ -342,8 +510,18 @@ class TThreadedObject:
         return f"<TThreadedObject of {len(self._per_thread)} thread(s)>"
 
     @classmethod
-    def __class_getitem__(cls, type_name: str) -> Any:
+    def __class_getitem__(cls, type_name: Any) -> Any:
         """``TThreadedObject<TH1F>``: the same machinery for the class named there."""
+        if isinstance(type_name, type):
+            return type(
+                f"TThreadedObject[{type_name.__name__}]",
+                (cls,),
+                {
+                    "_target_cls": type_name,
+                    "_make": lambda self: type_name(*self._arguments),
+                    "__doc__": TThreadedObject.__doc__,
+                },
+            )
         if not isinstance(type_name, str):
             return cls
         return type(
