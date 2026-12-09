@@ -25,6 +25,7 @@ from .plotparts import (
     Look,
     cell_ends,
     mount,
+    pen_of,
     stroke,
     text_at,
     tint,
@@ -53,10 +54,11 @@ SIDE_DARK, FACE_DARK, EDGE_WIDTH, EDGE_ALPHA = 125, 150, 0.5, 0.67
 #: power below one, so that its low structure is not all one shade of dark blue.
 PALETTE_POWER = 0.6
 
-#: A cloud of points: how small the farthest dot is, how much bigger the nearest, and how
-#: see-through either end is, so that a crowd far away reads as a haze and a near point as a dot.
-DOT_SMALL, DOT_GROWTH = 0.9, 1.3
-DOT_ALPHA_LOW, DOT_ALPHA_HIGH = 90.0, 240.0
+#: A cloud of points: how small the farthest dot is, how much bigger the nearest, its opacity
+#: range, and the dark rim that keeps bright palette colours readable on a solid white background.
+DOT_SMALL, DOT_GROWTH = 2.0, 1.8
+DOT_ALPHA_LOW, DOT_ALPHA_HIGH = 185.0, 255.0
+DOT_EDGE_DARK, DOT_EDGE_WIDTH = 165, 0.75
 
 #: How far outside the floor's front edges its numbers and its axis names are written, and how
 #: long a tick of the height axis runs inwards.
@@ -538,7 +540,7 @@ def _clipped(values: Any, span: tuple[float, float]) -> np.ndarray:
     return np.clip(_normalised(values, span), 0.0, 1.0)
 
 
-def _cloud(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
+def _cloud(painter: Any, plot: PlotData, frame: Frame, _look: Look) -> None:
     """The entries themselves in the box, each dot larger and more solid the nearer it is."""
     qt = tools()
     points = plot.points
@@ -548,18 +550,10 @@ def _cloud(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
     along = _normalised(points.y, frame.y_span)
     up = _normalised(points.z, frame.z_span)
     inside = _inside(across, along, up)
-    painter.setPen(qt.core.Qt.PenStyle.NoPen)
-    for index in _cloud_order(frame, across[inside], along[inside], look):
-        _dot(painter, frame, (across[inside][index], along[inside][index], up[inside][index]),
-             plot.chart == "PCOL", qt)  # fmt: skip
-
-
-def _cloud_order(frame: Frame, across: np.ndarray, along: np.ndarray,
-                 look: Look) -> np.ndarray:  # fmt: skip
-    """Which dots to draw and in what order: every other one of them while the hand waits."""
-    if not look.coarse:
-        return frame.view.order(across, along)
-    return frame.view.order(across[::2], along[::2])
+    xs, ys, zs = across[inside], along[inside], up[inside]
+    coloured = plot.chart == "PCOL"
+    for index in frame.view.order(xs, ys):
+        _dot(painter, frame, (float(xs[index]), float(ys[index]), float(zs[index])), coloured, qt)
 
 
 def _inside(across: np.ndarray, along: np.ndarray, up: np.ndarray) -> np.ndarray:
@@ -570,10 +564,11 @@ def _inside(across: np.ndarray, along: np.ndarray, up: np.ndarray) -> np.ndarray
 
 def _dot(painter: Any, frame: Frame, at: tuple[float, float, float], coloured: bool,
          qt: Any) -> None:  # fmt: skip
-    """One entry of a cloud: nearness is its radius and its opacity, colour is its height."""
+    """One entry of a cloud: nearness is its radius and opacity, colour is its height."""
     near = min(max((1.5 - frame.view.depth(at[0], at[1])) / 3.0, 0.0), 1.0)
     colour = tint_of_kbird(_shade(at[2])) if coloured else tint("data")
     colour.setAlphaF((DOT_ALPHA_LOW + (DOT_ALPHA_HIGH - DOT_ALPHA_LOW) * near) / 255.0)
+    painter.setPen(pen_of(colour.darker(DOT_EDGE_DARK), DOT_EDGE_WIDTH))
     painter.setBrush(colour)
     radius = DOT_SMALL + DOT_GROWTH * near
     painter.drawEllipse(qt.core.QPointF(*frame.pixel(*at)), radius, radius)

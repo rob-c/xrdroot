@@ -580,3 +580,39 @@ def test_viewer_renders_thstack_and_reports_empty_stack() -> None:
     assert "no 1-D histograms" in empty_stack.message
     found_stack = _Found("histogram", "gallery.root:hs", "hs", unwrap(hs), "THStack")
     assert Explorer()._object_detail(found_stack) == "THStack · 2 histograms"
+
+
+def test_dragging_a_3d_cloud_keeps_every_dot_visible_and_high_contrast(tmp_path: Path) -> None:
+    """Click-dragging a 3-D cloud never drops half the points and renders crisp dots on white."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from xrdroot.gui.qtbench.plot import PlotWidget
+
+    qt.application()
+    path = tmp_path / "sphere.root"
+    _write_gallery_file(path)
+    bench = Workbench()
+    bench.open(path)
+    widget = PlotWidget()
+    widget.resize(400, 300)
+    try:
+        bench.activate("sphere.root:h3_sphere")
+        widget.set_data(bench.plot_data)
+        idle = widget.render_image(400, 300)
+        assert _nonwhite_pixels(idle) > 3000
+
+        box = widget._frame()
+        mid = QPoint(int((box.left + box.right) / 2), int((box.top + box.bottom) / 2))
+        moved = QPoint(mid.x() + 20, mid.y() + 8)
+        QTest.mousePress(widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, mid)
+        assert widget.render_image(400, 300) == idle
+        QTest.mouseMove(widget, moved)
+        turned = widget.render_image(400, 300)
+        assert turned != idle
+        QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, moved)
+        assert widget.render_image(400, 300) == turned
+    finally:
+        bench.close_file()
+        widget.close()
+        support.close_windows()
