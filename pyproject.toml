@@ -337,6 +337,7 @@ extensions = [
     # - is a line of C++, and ROOT has always run it through the interpreter.
     { caller = "xrdroot.pyroot.web.httpserver", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
     { caller = "xrdroot.pyroot", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
+    { caller = "xrdroot.pyroot", point = "interpreter.application", provider = "pycint", target = "xrdroot.pycint.runtime.application:gApplication" },
     { caller = "xrdroot.pyroot.core.systemsession", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.process_line_fast", provider = "pycint", target = "xrdroot.pycint.execute:process_line_fast" },
     # The namespace brings in this binding on the first touch of the interpreter, as ROOT does.

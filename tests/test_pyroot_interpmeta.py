@@ -419,6 +419,9 @@ def test_pyroot_pointer_helpers_and_new_exports() -> None:
     assert ROOT.BindObject(addr, "TNamed") is obj
     assert ROOT.BindObject(addr, ROOT.TNamed) is obj
     assert not ROOT.BindObject(0, "TNamed")
+    assert ROOT.BindObject(obj, "TNamed") is obj  # an object, not an address, is itself
+    with pytest.raises(TypeError, match="no object is known at address"):
+        ROOT.BindObject(addr + 1, "TNamed")  # an address nothing was taken of
     assert ROOT.TVectorF is ROOT.TVectorD
     assert ROOT.gApplication is not None
     assert ROOT.TEntryListArray().ClassName() == "TEntryListArray"

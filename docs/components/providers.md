@@ -51,6 +51,7 @@ existing extras and helpful refusals.
 | `workspace.maker` | RooFit workspace reader | RooStats `workspaceio.make_model_config` |
 | `session.preloaded` | ROOT-facing `session` | app `apinamespace.preloaded`, preserving live public facade overrides |
 | `interpreter.process_line`, `interpreter.process_line_fast`, `interpreter.run_source`, `interpreter.current_macro` | pyroot `core.troot` (`ProcessLine`, `ProcessLineFast`, `Macro`, `LoadMacro`, `gInterpreter.Declare`, `gInterpreter.GetCurrentMacroName`) | pycint `execute`; without pycint each is refused by name, and no macro is running |
+| `interpreter.application_class`, `interpreter.application` | pyroot namespace (`ROOT.TRint`, `ROOT.TApplication`, `ROOT.gApplication`) | pycint `runtime.application`: the host's `TApplication` class and its one `gApplication`, the object a `root` session restarts as `TRint` |
 | `interpreter.run`, `interpreter.process_line` | ROOT-facing `session` (`.x` of a C++ macro, `ProcessLine`) | pycint `execute` |
 | `interpreter.run_source`, `interpreter.dialect` | pyroot `rdf.jitted`, `rdf.batched` (C++ expressions of a frame) | pycint `execute.run_source` and `dialect.dialect`, ROOT's dialect to parse in |
 

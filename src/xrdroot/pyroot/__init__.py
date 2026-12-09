@@ -180,11 +180,18 @@ __version__: str = globals()["gROOT"].GetVersion()
 
 
 def _session_member(name: str) -> _typing.Any:
-    """Lazy ``TRint``, ``TApplication``, and ``gApplication`` bindings."""
+    """Lazy ``TRint``, ``TApplication`` and ``gApplication`` bindings.
+
+    ``gApplication`` is the host's one application - the object a ``root`` session
+    restarts as its ``TRint`` and hands every macro - not one made here: a second
+    application would be the one a script saw, and not the one ``root`` runs.
+    """
     if name == "gApplication":
-        app = _session_class("TApplication")("PyROOT", 0, None)
-        globals()["gApplication"] = app
-        return app
+        from .. import plugins
+
+        application = plugins.require("interpreter.application")
+        globals()["gApplication"] = application
+        return application
     return _session_class(name)
 
 

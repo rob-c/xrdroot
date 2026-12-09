@@ -225,6 +225,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('interpreter.application_class', 'default'): (
         'pycint', 'xrdroot.pycint.runtime.application', 'TApplication',
     ),
+    ('interpreter.application', 'default'): (
+        'pycint', 'xrdroot.pycint.runtime.application', 'gApplication',
+    ),
     ('interpreter.process_line_fast', 'default'): (
         'pycint', 'xrdroot.pycint.execute', 'process_line_fast',
     ),

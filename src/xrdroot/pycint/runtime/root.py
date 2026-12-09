@@ -50,13 +50,6 @@ def _std() -> Any:
     return importlib.import_module(f"{DEFAULT}.stl").std
 
 
-def _application() -> Any:
-    """``gApplication``, the ``root`` program a macro runs in."""
-    from .application import gApplication
-
-    return gApplication
-
-
 def _test_support() -> Any:
     """``ROOT::TestSupport``, which ROOT's unit tests are written against."""
     from .diags import TestSupport
@@ -94,10 +87,10 @@ class RootProxy(HostNamespace):
         #: ``gCling`` is ROOT's cling interpreter, which this kit does not have - its interpreter is
         #: ``gInterpreter`` - so it answers with nothing, which is what ROOT's own unit test asserts
         #: before an interpreter is started.
-        #: ``TApplication`` and ``TRint`` are not here: pyroot's namespace answers both itself, as
-        #: the host's one session class, and it is looked in before anything provided.
-        provided = {**casts, **state, "TestSupport": _test_support, "gApplication": _application,
-                    "gCling": _no_cling}  # fmt: skip
+        #: ``TApplication``, ``TRint`` and ``gApplication`` are not here: pyroot's namespace
+        #: answers all three itself - the host's one session class and its one application - and
+        #: it is looked in before anything provided.
+        provided = {**casts, **state, "TestSupport": _test_support, "gCling": _no_cling}
         super().__init__(_pyroot, USED, provided, _std)
 
 
