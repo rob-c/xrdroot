@@ -102,6 +102,7 @@ def test_tmemfile_copy_to_and_file_merger_staging(tmp_path: Path) -> None:
     assert merger.Merge()
     merger.Reset()
     assert not os.path.exists(staged[0])
+    mem.Close()
     # Exercise _cleanup_staged when a staged path was already removed before __del__.
     merger._staged.append(staged[0])
     del merger
@@ -154,6 +155,8 @@ def test_leaf_extrema_and_chain_file(tmp_path: Path) -> None:
     assert chain.GetFile() is None
     chain.GetEntry(0)
     assert chain.GetFile() is not None
+    chain._destruct()
+    chain._xrd.close()
 
 
 def test_leaf_extrema_on_empty_tree(tmp_path: Path) -> None:
