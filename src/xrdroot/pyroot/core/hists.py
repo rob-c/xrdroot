@@ -53,6 +53,19 @@ class TH1(
         self.Draw(b.GetDrawOption() if b is not None else "")
         update_pad()
 
+    def FFT(self, h_output: Any = None, option: Any = "MAG") -> Any:
+        """``TH1::FFT(h_output, option)``: compute the 1-D FFT of this histogram."""
+        from .fft import fft_histogram
+
+        return fft_histogram(self, h_output, option)
+
+    @staticmethod
+    def TransformHisto(fft: Any, h_output: Any = None, option: Any = "RE") -> Any:
+        """``TH1::TransformHisto``: convert a ``TVirtualFFT`` into a ``TH1``."""
+        from .fft import transform_histo
+
+        return transform_histo(fft, h_output, option)
+
     def _one_content(self, bin: int) -> float:
         """One bin's content straight out of the storage: a fit walks every bin of a
         histogram on every turn of its minimiser, and the array of them is not remade."""

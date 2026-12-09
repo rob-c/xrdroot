@@ -626,14 +626,52 @@ class TKDE(TNamed):
         made.SetTitle(f"KDE {self.GetTitle()}")
         return made
 
+    #: Closed-form L2 norms ``int K(u)^2 du`` for Gaussian, Epanechnikov, Biweight, CosineArch.
+    _KERNEL_L2: ClassVar[tuple[float, ...]] = (
+        0.28209479177387814,
+        0.6,
+        5.0 / 7.0,
+        0.6168502750680849,
+    )
+
+    def _band_function(self, sign: float, npx: int = 100) -> Any:
+        """Build a ``TF1`` for ``KDE +/- sigma`` using the kernel's closed-form L2 variance."""
+        from .funcs import TF1, EAddToList
+
+        l2 = self._KERNEL_L2[min(max(int(self._kernel_type), 0), 3)]
+        n_eff = max(float(self._sum_of_counts), 1.0)
+        h = float(np.mean(self._ensure_kernel())) if self._ensure_kernel().size else 1.0
+        scale = l2 / max(n_eff * h, 1e-15)
+
+        def eval_band(x: Any, _p: Any = None) -> float:
+            val = float(self(float(x[0])))
+            return float(val + sign * np.sqrt(max(val, 0.0) * scale))
+
+        tag = "Upper" if sign > 0 else "Lower"
+        made = TF1(
+            f"KDE{tag}_{self.GetName()}", eval_band, self._x_min, self._x_max, 0, 1, EAddToList.kNo
+        )
+        made.SetNpx(int(npx))
+        return made
+
     def Draw(self, option: str = "") -> None:
         """``Draw``: the estimate's function on the current pad, kept for ``GetDrawnFunction``."""
         self._drawn = self.GetFunction()
+        self._drawn_lower = self._band_function(-1.0)
+        self._drawn_upper = self._band_function(1.0)
         self._drawn.Draw(str(option))
 
     def GetDrawnFunction(self) -> Any:
         """``GetDrawnFunction``: the ``TF1`` last drawn, whose style can still be changed."""
         return self._drawn
+
+    def GetDrawnLowerFunction(self) -> Any:
+        """``GetDrawnLowerFunction``: lower ``-sigma`` confidence-band ``TF1`` from ``Draw``."""
+        return getattr(self, "_drawn_lower", None)
+
+    def GetDrawnUpperFunction(self) -> Any:
+        """``GetDrawnUpperFunction``: upper ``+sigma`` confidence-band ``TF1`` from ``Draw``."""
+        return getattr(self, "_drawn_upper", None)
 
     def GetError(self, x: float) -> float:
         """``GetError``: the pointwise standard deviation of the estimate, refused.

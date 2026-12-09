@@ -1807,7 +1807,7 @@
   "roottest/root/io/xml/enginexml": "FAIL",
   "roottest/root/io/xml/filexml": "UNSUPPORTED",
   "roottest/root/io/xml/libXmlTestDictionaries-build": "PASS",
-  "roottest/root/math/mathmore/testLoadLibMathMore": "FAIL",
+  "roottest/root/math/mathmore/testLoadLibMathMore": "PASS",
   "roottest/root/math/smatrix/Inversion": "FAIL",
   "roottest/root/math/smatrix/Kalman": "UNSUPPORTED",
   "roottest/root/math/smatrix/Operations": "FAIL",

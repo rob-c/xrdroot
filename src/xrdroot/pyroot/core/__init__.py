@@ -80,6 +80,7 @@ FAMILIES = (
     "graphsmooth",
     "splines",
     "tkde",
+    "fft",
     "normsum",
     "scatters",
     "efficiencies",

@@ -163,7 +163,11 @@ class _Rotation:
         return value(*_applied(self._matrix(), float(x), float(y), float(z)))
 
     def _assign(self, other: Any) -> Any:
-        self._m = other._matrix()
+        matrix = other._matrix()
+        if hasattr(self, "SetComponents") and not isinstance(self, Rotation3D):
+            self.SetComponents(*matrix)
+        else:
+            self._m = matrix
         return self
 
     def _destruct(self) -> None:
@@ -231,7 +235,10 @@ class Rotation3D(_Rotation):
     """``Rotation3D``: the nine components, as kept - the rotation every other one writes."""
 
     def __init__(self, *values: Any) -> None:
-        self._m = _nine(values) if values else IDENTITY
+        if len(values) == 1 and isinstance(values[0], _Rotation):
+            self._m = values[0]._matrix()
+        else:
+            self._m = _nine(values) if values else IDENTITY
 
     def Rectify(self) -> Any:
         return super().Rectify()
@@ -338,8 +345,11 @@ class RotationZ(_AxisRotation):
 class RotationZYX(_Rotation):
     """``RotationZYX``/``EulerAngles``: phi about z, then theta about y, then psi about x."""
 
-    def __init__(self, phi: float = 0.0, theta: float = 0.0, psi: float = 0.0) -> None:
-        self._angles: tuple[float, ...] = (float(phi), float(theta), float(psi))
+    def __init__(self, phi: Any = 0.0, theta: float = 0.0, psi: float = 0.0) -> None:
+        if isinstance(phi, _Rotation):
+            self._angles: tuple[float, ...] = self._from_matrix(phi._matrix())
+        else:
+            self._angles = (float(phi), float(theta), float(psi))
 
     def _matrix(self) -> Matrix:
         phi, theta, psi = self._angles
@@ -409,7 +419,9 @@ class AxisAngle(_Rotation):
     def __init__(self, axis: Any = None, angle: float = 0.0) -> None:
         self._axis: tuple[float, ...] = (0.0, 0.0, 1.0)
         self._angle = float(angle)
-        if axis is not None:
+        if isinstance(axis, _Rotation):
+            self._axis, self._angle = _axis_angle(axis._matrix())
+        elif axis is not None:
             self._axis = _unit(tuple(float(value) for value in axis))
 
     def _matrix(self) -> Matrix:
@@ -464,8 +476,12 @@ def _templated(cls: Any) -> Any:
 class Quaternion(_Rotation):
     """``Quaternion``: ROOT's (u, i, j, k), with u the scalar part."""
 
-    def __init__(self, u: float = 1.0, i: float = 0.0, j: float = 0.0, k: float = 0.0) -> None:
-        self._q: tuple[float, ...] = (float(u), float(i), float(j), float(k))
+    def __init__(self, u: Any = 1.0, i: float = 0.0, j: float = 0.0, k: float = 0.0) -> None:
+        if isinstance(u, _Rotation):
+            self._q: tuple[float, ...] = (1.0, 0.0, 0.0, 0.0)
+            self.SetComponents(*u._matrix())
+        else:
+            self._q = (float(u), float(i), float(j), float(k))
 
     def U(self) -> float:
         return self._q[0]

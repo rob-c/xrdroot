@@ -284,6 +284,15 @@ class TFormula(TNamed):
     def GetFormula(self) -> Any:
         return self
 
+    def GetLinearPart(self, i: int) -> Any:
+        """``TFormula::GetLinearPart(i)``: the ``i``-th ``++``-separated linear basis term."""
+        raw = str(self.GetTitle() or self.GetExpFormula() or "")
+        parts = [p.strip() for p in raw.split("++") if p.strip()]
+        idx = int(i)
+        if not 0 <= idx < len(parts):
+            return None
+        return TFormula(f"{self.GetName()}_lin_{idx}", parts[idx])
+
     def Eval(self, x: Any, y: Any = 0.0, z: Any = 0.0, t: Any = 0.0) -> Any:
         """``Eval(x[, y[, z]])``: the value at a point, or at each of arrays of points.
 

@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 
 from ...efficiency import regularized_beta
-from ...function import densities, special
+from ...function import analytic, densities, special, vavilov
 from ...function import distributions as dist
 from ...stats import chisquare_quantile, incomplete_gamma, kolmogorov_prob, prob
 from .messages import message
@@ -367,6 +367,24 @@ def _number_or_array(found: Any, x: Any) -> Any:
 
 def Landau(x: Any, mpv: float = 0.0, sigma: float = 1.0, norm: bool = False) -> Any:
     return _number_or_array(special.landau(x, mpv, sigma, norm), x)
+
+
+def LandauI(x: Any) -> Any:
+    """``TMath::LandauI(x)``: standard Landau cumulative distribution function."""
+    if np.ndim(x):
+        vals = np.fromiter((analytic.landau_cdf(float(v)) for v in np.ravel(x)), dtype=np.float64)
+        return vals.reshape(np.shape(x))
+    return float(analytic.landau_cdf(float(x)))
+
+
+def Vavilov(x: Any, kappa: float, beta2: float) -> Any:
+    """``TMath::Vavilov(x, kappa, beta2)``: Vavilov energy-loss density."""
+    return _number_or_array(vavilov.vavilov_pdf(x, kappa, beta2), x)
+
+
+def VavilovI(x: Any, kappa: float, beta2: float) -> Any:
+    """``TMath::VavilovI(x, kappa, beta2)``: Vavilov cumulative distribution."""
+    return _number_or_array(vavilov.vavilov_cdf(x, kappa, beta2), x)
 
 
 def BreitWigner(x: Any, mean: float = 0.0, gamma: float = 1.0) -> Any:

@@ -20,6 +20,7 @@ from ...delaunay import Delaunay
 from ...fit.defaults import DEFAULTS, minimizer_algo, minimizer_type, set_minimizer
 from ...function.rootmath import *  # noqa: F403 - scalar ROOT::Math compatibility exports
 from ...function.rootmath import __all__ as _scalars
+from ...function.vavilov import noncentral_chisquared_pdf  # noqa: F401 - MathMore PDF
 from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors and matrices
 from ..linalg.smatrix import __all__ as _linear
 from .coordinates import *  # noqa: F403 - the coordinate systems a vector is built on
@@ -30,6 +31,7 @@ from .funcbase import IGenFunction
 from .funcbase import __all__ as _interfaces
 from .genvector import *  # noqa: F403
 from .genvector import __all__ as _vectors
+from .goftest import GoFTest  # noqa: F401 - ROOT::Math::GoFTest
 from .kahan import KahanSum  # noqa: F401 - ROOT::Math::KahanSum, by name
 from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by name
     assoc_legendre,
@@ -54,9 +56,12 @@ from .mathstools import (  # noqa: F401 - ROOT::Math's function objects and tool
     Minimizer,
     RootFinder,
     Roots,
+    WrappedFunction,
 )
 from .mathstools import Integrator as _Integrator
 from .randoms import (  # noqa: F401 - ROOT::Math's generators, by name
+    GSLRandomEngine,
+    GSLRngMT,
     QuasiRandomNiederreiter,
     QuasiRandomSobol,
     RandomMT,
@@ -566,7 +571,10 @@ class MathMoreLibrary:
 
     @staticmethod
     def Load() -> None:
-        """``Load()``: nothing to load."""
+        """``Load()``: report MathMore ready, matching ROOT's info message."""
+        from .messages import message
+
+        message("Info", "ROOT::Math::MathMoreLibrary", "libMathMore has been loaded.")
 
 
 class Delaunay2D:
@@ -678,6 +686,9 @@ __all__ = sorted(
     + list(_linear)
     + [
         "Factory",
+        "GoFTest",
+        "GSLRandomEngine",
+        "GSLRngMT",
         "Minimizer",
         "Functor",
         "Functor1D",
@@ -687,9 +698,11 @@ __all__ = sorted(
         "GradFunctor1D",
         "IntegratorOneDim",
         "LFSR",
+        "noncentral_chisquared_pdf",
         "QuasiRandomNiederreiter",
         "QuasiRandomSobol",
         "RandomMT",
+        "WrappedFunction",
         "WrappedMultiTF1",
         "RootFinder",
     ]

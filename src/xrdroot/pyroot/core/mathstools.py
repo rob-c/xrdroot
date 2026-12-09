@@ -28,6 +28,7 @@ from .refs import store
 
 __all__ = [
     "Functor1D",
+    "WrappedFunction",
     "Functor",
     "GradFunctor1D",
     "GradFunctor",
@@ -63,6 +64,13 @@ class Functor1D(IBaseFunctionOneDim):
     def Clone(self) -> Any:
         """``Clone()``: another functor over the same Python function."""
         return type(self)(self._fn)
+
+
+class WrappedFunction(Functor1D):
+    """``ROOT::Math::WrappedFunction<Func>``: template adapter wrapping a 1-D callable."""
+
+    def __class_getitem__(cls, _item: Any) -> type[WrappedFunction]:
+        return cls
 
 
 class Functor(IBaseFunctionMultiDim):

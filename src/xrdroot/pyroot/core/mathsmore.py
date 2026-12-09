@@ -21,6 +21,7 @@ __all__ = [
     "GSLMCIntegrator",
     "GSLMinimizer",
     "GSLMultiRootFinder",
+    "MultiRootFinder",
     "GSLNLSMinimizer",
     "GSLSimAnFunc",
     "GSLSimAnMinimizer",
@@ -438,28 +439,120 @@ class GSLNLSMinimizer(GSLMinimizer):
     """``GSLNLSMinimizer``: the least-squares GSL minimiser, the same interface."""
 
 
+def _eval_system(funcs: list[Any], x: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """Evaluate a vector of N-D scalar functions at point ``x``."""
+    return np.array([float(fn(x)) for fn in funcs], dtype=np.float64)
+
+
+def _fd_jacobian(
+    funcs: list[Any], x: np.ndarray[Any, Any], fx: np.ndarray[Any, Any]
+) -> np.ndarray[Any, Any]:
+    """Forward finite-difference Jacobian matrix for ``funcs`` at ``x``."""
+    n = x.size
+    jac = np.empty((len(funcs), n), dtype=np.float64)
+    for j in range(n):
+        h = 1e-7 * max(1.0, abs(float(x[j])))
+        xp = x.copy()
+        xp[j] += h
+        jac[:, j] = (_eval_system(funcs, xp) - fx) / h
+    return jac
+
+
+def _newton_step(
+    funcs: list[Any], x: np.ndarray[Any, Any], fx: np.ndarray[Any, Any]
+) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], bool]:
+    """One damped Newton step with backtracking line search; returns ``(x_new, f_new, ok)``."""
+    jac = _fd_jacobian(funcs, x, fx)
+    try:
+        step = np.linalg.solve(jac, -fx)
+    except np.linalg.LinAlgError:
+        return x, fx, False
+    norm0 = float(np.linalg.norm(fx))
+    alpha = 1.0
+    for _ in range(8):
+        cand = x + alpha * step
+        fc = _eval_system(funcs, cand)
+        if float(np.linalg.norm(fc)) < norm0:
+            return cand, fc, True
+        alpha *= 0.5
+    return cand, fc, True
+
+
 class GSLMultiRootFinder:
-    """``GSLMultiRootFinder``: GSL's solver for several equations, over MathCore's root finder."""
+    """``GSLMultiRootFinder`` / ``MultiRootFinder``: 1-D or N-D nonlinear system solver."""
 
     def __init__(self, algorithm: Any = "") -> None:
         from .mathstools import RootFinder
 
         self._solver = RootFinder()
-        self._algorithm = str(algorithm or "")
+        self._algorithm = str(algorithm or "hybrids")
+        self._functions: list[Any] = []
+        self._print_level = 0
+        self._x: np.ndarray[Any, Any] = np.empty(0, dtype=np.float64)
+        self._status = -1
+        self._iterations = 0
 
     def AddFunction(self, function: Any) -> Any:
-        """``AddFunction(f)``: one more equation of the system, which is what the solver takes."""
-        self._functions = [*getattr(self, "_functions", []), function]
+        """``AddFunction(f)``: append one scalar equation to the system."""
+        self._functions.append(function)
         self._solver.SetFunction(function)
         return self
 
-    def Solve(self) -> bool:
-        """``Solve()``: find the root of the first equation, which is what one variable has."""
-        return bool(self._solver.Solve())
+    def SetPrintLevel(self, level: int) -> None:
+        """``SetPrintLevel(level)``: control diagnostic output during ``Solve``."""
+        self._print_level = int(level)
+
+    def X(self) -> np.ndarray[Any, Any]:
+        """``X()``: the latest solution vector."""
+        return self._x
+
+    def Status(self) -> int:
+        """``Status()``: 0 on convergence, non-zero otherwise."""
+        return self._status
+
+    def Iterations(self) -> int:
+        """``Iterations()``: number of iterations executed by the last ``Solve``."""
+        return self._iterations
+
+    def Name(self) -> str:
+        """``Name()``: the configured algorithm name."""
+        return self._algorithm
+
+    def Solve(
+        self,
+        x0: Any = None,
+        max_iter: int = 100,
+        abs_tol: float = 1e-6,
+        rel_tol: float = 1e-6,
+    ) -> bool:
+        """``Solve([x0, maxIter, absTol, relTol])``: solve 1-D bracketed or N-D system."""
+        if x0 is None:
+            return bool(self._solver.Solve())
+        x = np.asarray(x0, dtype=np.float64).reshape(-1).copy()
+        fx = _eval_system(self._functions, x)
+        self._status, self._iterations = -1, 0
+        for it in range(1, int(max_iter) + 1):
+            self._iterations = it
+            if float(np.max(np.abs(fx))) <= float(abs_tol):
+                self._status = 0
+                break
+            x_next, fx_next, ok = _newton_step(self._functions, x, fx)
+            if not ok:
+                break
+            moved = float(np.max(np.abs(x_next - x)))
+            x, fx = x_next, fx_next
+            if moved <= float(abs_tol) + float(rel_tol) * float(np.max(np.abs(x))):
+                self._status = 0
+                break
+        self._x = x
+        return self._status == 0
 
     def __getattr__(self, name: str) -> Any:
         """Every other member is the root finder's, under ROOT's name for it."""
         return getattr(self.__dict__["_solver"], name)
+
+
+MultiRootFinder = GSLMultiRootFinder
 
 
 class _Parameters:

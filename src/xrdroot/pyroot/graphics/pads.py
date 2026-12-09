@@ -182,6 +182,14 @@ class TPad(Drawn):
     def SetGrid(self, valuex: int = 1, valuey: int = 1) -> None:
         self.members.update(fGridx=int(valuex), fGridy=int(valuey))
 
+    def SetHighLightColor(self, color: int = 2) -> None:
+        """``SetHighLightColor(color)``: store the pad's highlight colour index."""
+        self.members["fHighLightColor"] = int(color)
+
+    def GetHighLightColor(self) -> int:
+        """``GetHighLightColor()``: the pad's highlight colour index."""
+        return int(self.members.get("fHighLightColor", 2))
+
     def SetTicks(self, valuex: int = 1, valuey: int = 1) -> None:
         self.members.update(fTickx=int(valuex), fTicky=int(valuey))
 

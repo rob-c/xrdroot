@@ -36,11 +36,20 @@ __all__ = [
     "XYZVector",
     "XYZVectorF",
     "XYZPoint",
+    "XYZPointF",
     "Polar3DVector",
+    "Polar3DPoint",
+    "Polar3DPointF",
     "RhoEtaPhiVector",
+    "RhoEtaPhiPoint",
+    "RhoEtaPhiPointF",
     "RhoZPhiVector",
+    "RhoZPhiPoint",
+    "RhoZPhiPointF",
     "XYVector",
+    "XYPoint",
     "Polar2DVector",
+    "Polar2DPoint",
     "DisplacementVector2D",
     "PositionVector2D",
     "VectorUtil",
@@ -679,9 +688,49 @@ class XYZVector(DisplacementVector3D):
 class PositionVector3D(DisplacementVector3D):
     """``ROOT::Math::PositionVector3D``: a point in space, which here is a vector."""
 
+    def __class_getitem__(cls, system: Any) -> Any:
+        wanted = str(getattr(system, "__name__", system))
+        found = {
+            "Polar3D": Polar3DPoint,
+            "CylindricalEta3D": RhoEtaPhiPoint,
+            "Cylindrical3D": RhoZPhiPoint,
+            "Cartesian3D": XYZPoint,
+        }
+        for key in ("CylindricalEta3D", "Cylindrical3D", "Polar3D", "Cartesian3D"):
+            if key in wanted:
+                return found[key]
+        raise TypeError(f"ROOT::Math has no point coordinates {wanted!r}")
+
 
 class XYZPoint(PositionVector3D):
     """``XYZPoint``: a point, in Cartesian components."""
+
+
+class Polar3DPoint(PositionVector3D):
+    """``Polar3DPoint``: a point in spherical coordinates ``(R, Theta, Phi)``."""
+
+    SYSTEM = "Polar3D"
+    NAMES = SYSTEMS_3D["Polar3D"][0]
+
+
+class RhoEtaPhiPoint(PositionVector3D):
+    """``RhoEtaPhiPoint``: a point in cylindrical-eta coordinates ``(Rho, Eta, Phi)``."""
+
+    SYSTEM = "CylindricalEta3D"
+    NAMES = SYSTEMS_3D["CylindricalEta3D"][0]
+
+
+class RhoZPhiPoint(PositionVector3D):
+    """``RhoZPhiPoint``: a point in cylindrical coordinates ``(Rho, Z, Phi)``."""
+
+    SYSTEM = "Cylindrical3D"
+    NAMES = SYSTEMS_3D["Cylindrical3D"][0]
+
+
+XYZPointF = XYZPoint
+Polar3DPointF = Polar3DPoint
+RhoEtaPhiPointF = RhoEtaPhiPoint
+RhoZPhiPointF = RhoZPhiPoint
 
 
 class Polar3DVector(DisplacementVector3D):
@@ -756,6 +805,10 @@ class Polar2DVector(XYVector):
     NAMES = SYSTEMS_2D["Polar2D"][0]
 
 
+XYPoint = XYVector
+Polar2DPoint = Polar2DVector
+
+
 class DisplacementVector2D(XYVector):
     """``DisplacementVector2D``: a vector in the plane, in the coordinates a template names."""
 
@@ -781,8 +834,8 @@ class PositionVector2D(XYVector):
 
 
 for _kind in (DisplacementVector3D, XYZVector, PositionVector3D, XYZPoint, Polar3DVector,
-              RhoEtaPhiVector, RhoZPhiVector, XYVector, Polar2DVector,
-              DisplacementVector2D, PositionVector2D):  # fmt: skip
+              Polar3DPoint, RhoEtaPhiVector, RhoEtaPhiPoint, RhoZPhiVector, RhoZPhiPoint,
+              XYVector, Polar2DVector, DisplacementVector2D, PositionVector2D):  # fmt: skip
     _dress(_kind)
 
 

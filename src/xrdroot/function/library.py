@@ -27,7 +27,7 @@ from ..formula.functions import CASTS
 from ..formula.functions import FUNCTIONS as TREE_FUNCTIONS
 from ..formula.ops import cast
 from ..random import libm
-from . import bessel, densities, special
+from . import bessel, densities, special, vavilov
 
 __all__ = ["Call", "CALLS", "CONSTANTS", "PHYSICAL"]
 
@@ -172,6 +172,9 @@ _ROOT: dict[str, Call] = {
     "TMath::LaplaceDist": Call(1, 3, densities.laplace_dist),
     "TMath::LaplaceDistI": Call(1, 3, densities.laplace_dist_i),
     "TMath::BreitWignerRelativistic": Call(1, 3, densities.breit_wigner_relativistic),
+    "TMath::Vavilov": Call(3, 3, vavilov.vavilov_pdf),
+    "TMath::VavilovI": Call(3, 3, vavilov.vavilov_cdf),
+    "ROOT::Math::noncentral_chisquared_pdf": Call(3, 3, vavilov.noncentral_chisquared_pdf),
     "ROOT::Math::crystalball_cdf": Call(4, 5, densities.crystalball_cdf),
     "ROOT::Math::crystalball_cdf_c": Call(4, 5, densities.crystalball_cdf_c),
     "ROOT::Math::cyl_bessel_j": Call(2, 2, bessel.cyl_bessel_j),

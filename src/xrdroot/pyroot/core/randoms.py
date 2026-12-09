@@ -34,6 +34,8 @@ __all__ = [
     "TRandom3",
     "TRandomMixMax",
     "RandomMT",
+    "GSLRandomEngine",
+    "GSLRngMT",
     "QuasiRandomSobol",
     "QuasiRandomNiederreiter",
     "gRandom",
@@ -539,3 +541,44 @@ class TStatistic:
             f"{self.GetMeanErr():.4g} \t RMS = {self.GetRMS():.5g} \t Count = {self.GetN()} "
             f"\t Min = {self.GetMin():.5g} \t Max = {self.GetMax():.5g}"
         )
+
+
+class GSLRandomEngine:
+    """``ROOT::Math::GSLRandomEngine``: GSL-compatible random engine with ``GaussianND``."""
+
+    def __init__(self, seed: int = 0) -> None:
+        import numpy as np
+
+        self._rng = np.random.default_rng(int(seed) if seed else 111)
+
+    def Initialize(self) -> None:
+        """``Initialize()``: ensure the underlying generator is ready."""
+
+    def SetSeed(self, seed: int) -> None:
+        """``SetSeed(seed)``: reseed the generator."""
+        import numpy as np
+
+        self._rng = np.random.default_rng(int(seed))
+
+    def Uniform(self) -> float:
+        """``Uniform()``: uniform variate in ``(0, 1)``."""
+        return float(self._rng.random())
+
+    def Gaussian(self, sigma: float = 1.0) -> float:
+        """``Gaussian(sigma)``: zero-mean normal variate with standard deviation ``sigma``."""
+        return float(self._rng.normal(0.0, float(sigma)))
+
+    def GaussianND(self, dim: int, pars: Any, cov: Any, genpars: Any) -> None:
+        """``GaussianND(dim, pars, cov, genpars)``: multivariate normal draw into ``genpars``."""
+        import numpy as np
+
+        d = int(dim)
+        mean = np.asarray(pars, dtype=np.float64).reshape(-1)[:d]
+        mat = np.asarray(cov, dtype=np.float64).reshape(d, d)
+        chol = np.linalg.cholesky(mat)
+        sample = mean + chol @ self._rng.standard_normal(d)
+        for i in range(d):
+            genpars[i] = float(sample[i])
+
+
+GSLRngMT = GSLRandomEngine
