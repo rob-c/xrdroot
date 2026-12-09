@@ -45,6 +45,28 @@ class _Index:
     def find(self, major: Any, minor: Any) -> int:
         return self.entries.get((int(major), int(minor)), -1)
 
+    def GetMajorName(self) -> str:
+        return self.major
+
+    def GetMinorName(self) -> str:
+        return self.minor
+
+    def GetN(self) -> int:
+        return len(self.keys)
+
+    def ClassName(self) -> str:
+        return "TTreeIndex"
+
+    def Print(self, option: Any = "") -> None:
+        """``TTreeIndex::Print``: print the index header and (with ``all``) sorted entries."""
+        print(f"Majorname={self.major} Minorname={self.minor}")
+        if "all" in str(option).lower():
+            rec = self.record()
+            for major, minor, entry in zip(
+                rec.majors.tolist(), rec.minors.tolist(), rec.entries.tolist(), strict=True
+            ):
+                print(f"({major}, {minor}) -> {entry}")
+
 
 def index_of(tree: Any) -> _Index | None:
     """The index a tree read from a file was written with - what ``BuildIndex`` made before
@@ -164,6 +186,10 @@ class _Friends(_Reading):
         if name in self._columns():
             return np.asarray(self._batch.value(name, entry)).reshape(-1)[0]
         return float(name) if _is_number(name) else entry
+
+    def GetTreeIndex(self) -> Any:
+        """``GetTreeIndex()``: the index built by ``BuildIndex`` or read from file, or ``None``."""
+        return self._index
 
     def BuildIndex(self, major: str, minor: str = "0") -> int:
         """Index the entries by ``major`` and ``minor``; how many were indexed comes back."""

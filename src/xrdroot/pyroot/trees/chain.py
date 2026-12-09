@@ -63,6 +63,10 @@ class TChain(TTree):
     #: The ``TFile`` of the entry read last, while ``gROOT`` still lists it: ROOT's chain
     #: opens the file it reads, and holds no file at all once that one is deleted.
     _file: Any = None
+
+    def GetFile(self) -> Any:
+        """``TChain::GetFile()``: the file of the currently loaded tree, or ``None``."""
+        return self.GetCurrentFile()
     #: Which of :attr:`_files` that file is, or ``-1`` for none.
     _file_number = -1
 

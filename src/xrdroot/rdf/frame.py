@@ -743,7 +743,7 @@ class RDataFrame:
         return self._graph.book(action)
 
     def _single(self, column: str | None, what: str) -> list[Definition]:
-        if column is None:
+        if column is None or column == "":
             column = self._default_columns(1, what)[0]
         if not isinstance(column, str):
             raise TypeError(f"{what} takes the name of one column, not {type(column).__name__}")
@@ -930,8 +930,10 @@ class RDataFrame:
     def to_polars(self, columns: Sequence[str] | str | None = None) -> Any:
         return self._library("pl", columns)
 
-    def Reduce(self, function: Callable[[Any, Any], Any], column: str, init: Any = 0) -> Result:
+    def Reduce(self, function: Callable[[Any, Any], Any], column: Any, init: Any = 0) -> Result:
         """Every value folded together by ``function``: ``np.add``, ``max``, any of two."""
+        if isinstance(column, (list, tuple)) and len(column) == 1:
+            column = column[0]
         return self._book(
             actions.Reduce(self._node, self._single(column, "Reduce"), function, init)
         )

@@ -213,18 +213,27 @@ def objects_of(classname: str) -> Any:
     return None if found is None else found(classname)
 
 
-def objects_from(values: Any) -> Any:
-    """The column of collections of objects that these per-entry values make, or ``None``.
+def _declared_classname(items: list[Any]) -> str | None:
+    """The C++ class name when every item in ``items`` is an instance of one declared C++ class."""
+    first_cls = type(items[0])
+    if hasattr(first_cls, "_cxx_layout_") and all(type(each) is first_cls for each in items):
+        return str(getattr(first_cls, "__cpp_name__", first_cls.__name__))
+    return None
 
-    A callable of a batch gives back one collection an entry, each a translated
-    ``std::vector`` - whose ``value_type`` is the class it holds - or a list of
-    the objects themselves, which says nothing of its class, so is not one.
-    """
-    if not isinstance(values, list) or not values:
+
+def objects_from(values: Any) -> Any:
+    """The column of objects or object collections that these per-entry values make, or ``None``."""
+    if isinstance(values, np.ndarray) and values.dtype == object and values.ndim == 1:
+        items = values.tolist()
+    elif isinstance(values, list):
+        items = values
+    else:
         return None
-    classname = collection_class(values)
+    if not items:
+        return None
+    classname = collection_class(items) or _declared_classname(items)
     kind = objects_of(classname) if classname is not None else None
-    return None if kind is None else Objects(kind, values)
+    return None if kind is None else Objects(kind, items)
 
 
 def objects_column(table: Any, name: str) -> Any:
@@ -239,8 +248,19 @@ def objects_column(table: Any, name: str) -> Any:
     branch = table[name]
     if not hasattr(branch, "record"):  # a chain's: its first file's tree says what it holds
         branch = table.tree(0)[name]
-    classname = getattr(branch.record, "classname", "") or ""
+    record = branch.record
+    if not (getattr(record, "whole", False) or getattr(record, "collection", False)):
+        return None
+    classname = getattr(record, "classname", "") or ""
     return objects_of(classname)
+
+
+def _scalar_objects(rows: Sequence[Any]) -> Array:
+    """One scalar object per entry, as a 1-D object array."""
+    data = np.empty(len(rows), dtype=object)
+    for at, row in enumerate(rows):
+        data[at] = row
+    return data
 
 
 def _object_rows(rows: Sequence[Sequence[Any]]) -> Value:
@@ -260,6 +280,8 @@ def _object_rows(rows: Sequence[Sequence[Any]]) -> Value:
 def from_column(name: str, values: Any) -> Value:
     """A column, as reading or defining it gave it, as a value to compute with."""
     if isinstance(values, Objects):
+        if getattr(values.kind, "scalar", False):
+            return Value(_scalar_objects(values.rows))
         return _object_rows(values.rows)
     if isinstance(values, Jagged):
         return _jagged_rows(values)

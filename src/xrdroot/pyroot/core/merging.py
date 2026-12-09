@@ -71,6 +71,7 @@ class TFileMerger:
         self._is_local = bool(is_local)
         self._histo_one_go = bool(histo_one_go)
         self._inputs: list[str] = []
+        self._staged: list[str] = []
         self._names: list[str] = []
         self._output: str | None = None
         self._fast = True
@@ -78,8 +79,10 @@ class TFileMerger:
 
     # --- what to merge -------------------------------------------------------
 
-    def OutputFile(self, name: Any, xrootd: bool = False) -> bool:
-        """``OutputFile``: where the merged file goes."""
+    def OutputFile(
+        self, name: Any, xrootd: Any = False, compression: Any = None
+    ) -> bool:
+        """``OutputFile``: where the merged file goes (2- or 3-argument ROOT overloads)."""
         self._output = str(name)
         return True
 
@@ -88,7 +91,16 @@ class TFileMerger:
         return None if self._output is None else TFileMergerOutput(self._output)
 
     def AddFile(self, source: Any, adopt: bool = True) -> bool:
-        """``AddFile``: one more input, named or already open."""
+        """``AddFile``: one more input, named, open ``TFile``, or in-memory ``TMemFile``."""
+        memory = getattr(source, "_memory", None)
+        if memory is not None:
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(suffix=".root", delete=False) as tmp:
+                tmp.write(memory.getvalue())
+                self._staged.append(tmp.name)
+                self._inputs.append(tmp.name)
+            return True
         opened = getattr(source, "GetName", None)
         self._inputs.append(str(opened() if callable(opened) else source))
         return True
@@ -156,6 +168,18 @@ class TFileMerger:
     def Reset(self) -> None:
         """``Reset``: forget the inputs, keeping the output, as the tutorial's loop does."""
         self._inputs.clear()
+        self._cleanup_staged()
+
+    def _cleanup_staged(self) -> None:
+        import os
+
+        for path in self._staged:
+            if os.path.exists(path):
+                os.unlink(path)
+        self._staged.clear()
+
+    def __del__(self) -> None:
+        self._cleanup_staged()
 
     def __enter__(self) -> TFileMerger:
         return self

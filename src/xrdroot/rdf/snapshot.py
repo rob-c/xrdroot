@@ -102,12 +102,13 @@ class Snapshot(Action):
         return _Writing(create(self.filename, compression=self.compression))
 
     def _declare(self, writing: _Writing, part: dict[str, Any]) -> None:
+        target_dir, leaf_name = _target_dir(writing.file, self.tree_name)
         if self.rntuple:
             fields = {name: field_of(name, values) for name, values in part.items()}
-            writing.table = writing.file.rntuple(self.tree_name, fields)
+            writing.table = target_dir.rntuple(leaf_name, fields)
         else:
             columns = {name: _tree_spec(name, values) for name, values in part.items()}
-            writing.table = writing.file.tree(self.tree_name, columns)
+            writing.table = target_dir.tree(leaf_name, columns)
 
     def merge(self, acc: Any, part: Any) -> Any:
         writing = self._open() if acc is None else acc
@@ -148,10 +149,18 @@ class Snapshot(Action):
             acc.file.__exit__(RuntimeError, None, None)
 
 
+def _target_dir(file: Any, tree_name: str) -> tuple[Any, str]:
+    """Resolve subdirectory paths in ``tree_name`` (e.g. ``'dir/sub/t'``), creating them."""
+    parent, sep, leaf = tree_name.strip("/").rpartition("/")
+    if not sep:
+        return file, leaf
+    return file.mkdir(parent), leaf
+
+
 def _tree_spec(name: str, values: Any) -> Any:
     """A column's branch: a collection of numbers per entry - an ``RVec`` - is the
     ``std::vector`` branch ROOT's ``Snapshot`` writes it as, not a counted array, and a
-    collection of objects a ``std::vector`` of their class, split as ROOT splits it."""
+    collection of objects or declared C++ class is written through its object kind."""
     if isinstance(values, Objects):
         return values.kind.spec(name)
     spec = column_of(name, values)

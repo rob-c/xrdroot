@@ -224,17 +224,34 @@ def _undeclared(kind: FieldType) -> bool:
     return kind.record and isinstance(kind.holder(), dict)
 
 
+def _load_record(held: Any, value: Any, kind: FieldType) -> None:
+    """Populate a record holder, skipping fields absent from an older file (schema evolution)."""
+    members = {
+        name: member.value(value[key])
+        for name, member in (kind.members or ())
+        if (key := data_key(name, member)) in value
+    }
+    _put_members(held, kind, members)
+
+
+def _load_array(held: Any, value: Any, item: FieldType) -> None:
+    """Populate a fixed-size ``std::array<T, N>`` holder element by element."""
+    for idx, elem in enumerate(value):
+        held[idx] = item.value(elem)
+
+
 def _load(held: Any, value: Any, kind: FieldType | None = None) -> None:
     """Put one entry's value in its holder: a number or string, a vector's items, or - for a
     record, whose field type ``kind`` names its members - each member's value."""
     if isinstance(held, RFieldPtr):
         held.value = held.kind.value(value)
     elif kind is not None and kind.members is not None:
-        members = {name: member.value(value[data_key(name, member)])
-                   for name, member in kind.members}  # fmt: skip
-        _put_members(held, kind, members)
-    elif kind is not None and kind.item is not None and kind.item.record:
-        _fill(held, RField("", kind), value)
+        _load_record(held, value, kind)
+    elif kind is not None and kind.item is not None:
+        if kind.array_size:
+            _load_array(held, value, kind.item)
+        else:
+            _fill(held, RField("", kind), value)
     else:
         held.assign(value)
 

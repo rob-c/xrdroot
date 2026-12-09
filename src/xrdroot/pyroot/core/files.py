@@ -481,7 +481,7 @@ class TDirectoryFile(TDirectory):
     def WriteTObject(self, obj: Any, name: Any = None, option: Any = "", bufsize: int = 0) -> int:
         """``WriteTObject``: ``obj`` written here under ``name`` or its own, as the next cycle."""
         writer = self._writable()
-        called = str(name) if name else obj.GetName()
+        called = str(name) if name else (obj.GetName() or obj.ClassName())
         if writer is None:
             message(
                 "Error",
@@ -1186,6 +1186,10 @@ class TFile(TDirectoryFile):
     def Flush(self) -> None:
         """``Flush``: records go out as they are written."""
 
+    def GetStreamerInfoList(self) -> Any:
+        """``GetStreamerInfoList()``: ``TStreamerInfo`` entries read or written by this file."""
+        return _streamer_info_list(self)
+
     def ls(self, option: str = "") -> None:
         """``TFile::ls``: the file, and what it holds; a file that would not open lists nothing."""
         if self._zombie:
@@ -1598,13 +1602,52 @@ class TMemFile(TFile):
         """``GetSize``: the bytes written into memory so far."""
         return self._memory.getbuffer().nbytes
 
-    def CopyTo(self, target: Any) -> int:
-        """``CopyTo(buffer)``: the file's bytes, as many as fit, into a ``bytearray`` or array."""
+    def CopyTo(self, target: Any, maxsize: Any = None) -> int:
+        """``CopyTo(buffer[, maxsize])``: the file's bytes, as many as fit, into a buffer."""
         data = self._memory.getvalue()
         view = memoryview(target).cast("B")
-        count = min(len(view), len(data))
+        limit = len(view) if maxsize is None else min(len(view), int(maxsize))
+        count = min(limit, len(data))
         view[:count] = data[:count]
         return count
+
+
+def _streamer_info_list(tfile: TFile) -> Any:
+    """Build ``TFile::GetStreamerInfoList()`` from read and/or written streamer infos."""
+    from ...streamers import read_infos
+    from ...writer import _closure, layout_of
+    from .collections import TList
+    from .reflection import TStreamerInfo
+
+    made = TList()
+    seen: set[str] = set()
+    if tfile._reading is not None:
+        try:
+            for name, desc in read_infos(tfile._reading._source):
+                seen.add(name)
+                made.Add(TStreamerInfo(name, desc, from_file=True))
+        except Exception:
+            pass
+    if tfile._writing is not None:
+        _append_written_infos(tfile._writing, made, seen, _closure, layout_of, TStreamerInfo)
+    return made
+
+
+def _append_written_infos(
+    writing: Any, made: Any, seen: set[str], closure: Any, layout_of: Any, cls: Any
+) -> None:
+    """Append streamer infos recorded by an open writer (and carried declared classes)."""
+    used = getattr(writing, "_used", {})
+    carried = getattr(writing, "_carried", {})
+    branched = frozenset(getattr(writing, "_branched", ()))
+    for name in closure(used, branched):
+        if name not in seen:
+            seen.add(name)
+            made.Add(cls(name, layout_of(name), from_file=True))
+    for name, version in carried:
+        if name not in seen:
+            seen.add(name)
+            made.Add(cls(name, (0, version, ()), from_file=True))
 
 
 # -- `TFile::MakeProject`: the file's classes written out as a project a reader includes ------

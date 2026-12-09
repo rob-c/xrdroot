@@ -25,10 +25,57 @@ from ..trees.rebuild import rebuilt
 __all__ = ["kinds"]
 
 
-def kinds(classname: str) -> FourVectors | None:
-    """How a collection of ``classname`` is read and written, or ``None`` for a class this
-    layer makes no objects of."""
-    return FourVectors(classname) if _four_vectors(classname) else None
+def kinds(classname: str) -> FourVectors | DeclaredObjects | None:
+    """How a collection of ``classname`` or a declared C++ class is read and written."""
+    if _four_vectors(classname):
+        return FourVectors(classname)
+    cls = _declared_class(classname)
+    return DeclaredObjects(classname, cls) if cls is not None else None
+
+
+def _declared_class(classname: str) -> type | None:
+    """Locate a C++ class declared via ``pycint`` (carrying ``_cxx_layout_``) by name."""
+    from ...pycxx.runtime.namespace import DECLARED
+
+    found = DECLARED.get(classname)
+    if isinstance(found, type) and hasattr(found, "_cxx_layout_"):
+        return found
+    return None
+
+
+class DeclaredObjects:
+    """A single-object column of a declared C++ class: written via ``MacroWhole`` and rebuilt."""
+
+    #: Marks one scalar object per entry (not a collection of objects).
+    scalar = True
+    __slots__ = ("classname", "_cls")
+
+    def __init__(self, classname: str, cls: type | None = None) -> None:
+        self.classname = classname
+        self._cls = cls
+
+    def _target_cls(self) -> type | None:
+        return self._cls if self._cls is not None else _declared_class(self.classname)
+
+    def column_type(self) -> str:
+        return self.classname
+
+    def read(self, rows: Any) -> list[Any]:
+        cls = self._target_cls()
+        return [rebuilt(self.classname, row, cls) if isinstance(row, dict) else row for row in rows]
+
+    def spec(self, name: str) -> Any:
+        from ..trees.objects import MacroWhole
+
+        cls = self._target_cls()
+        sample = cls() if cls is not None else None
+        return MacroWhole().spec(sample, 0, None)
+
+    def columns(self, name: str, values: Any) -> dict[str, Any]:
+        from ..trees.objects import MacroWhole
+
+        packer = MacroWhole()
+        return {name: [packer.entry(each) for each in values]}
 
 
 def _four_vectors(classname: str) -> bool:

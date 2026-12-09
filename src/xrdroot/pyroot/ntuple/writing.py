@@ -91,24 +91,25 @@ def _packs_zstd() -> bool:
     return True
 
 
-def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
-    """A holder's value as it is now, copied so that refilling the holder leaves it be.
+def _array_snapshot(held: Any, kind: FieldType) -> list[Any]:
+    """Copy a fixed-size ``std::array<T, N>`` holder into plain element snapshots."""
+    assert kind.item is not None
+    return [
+        _record(each, kind.item) if kind.item.record else _item(each)
+        for each in cast(Any, held)
+    ]
 
-    A record's holder is an object of its class, or a mapping of member to holder,
-    which is copied member by member, so that a value of a class is its members'
-    values and nothing else; ``kind`` is the field's type, which names an object's
-    members. A set's or a map's is the C++ container itself, given as the row of
-    items it holds - a map's each a key with its value - which is what the
-    collection field's writer takes; a vector of a class's, its objects' members.
-    A value bound by address - a cell, or a member or an element referred to - is
-    what it holds now.
-    """
+
+def _snapshot(held: Any, kind: FieldType | None = None) -> Any:
+    """A holder's value as it is now, copied so that refilling the holder leaves it be."""
     if isinstance(held, RFieldPtr):
         return held.value
     if isinstance(held, (Cell, AttrRef, ItemRef)):
         return _snapshot(held.value, kind)
     if isinstance(held, Mapping) or (kind is not None and kind.members is not None):
         return _record(held, kind)
+    if kind is not None and kind.array_size:
+        return _array_snapshot(held, kind)
     if isinstance(held, _Container):
         return _items(held, kind)
     return np.array(held)
@@ -141,7 +142,7 @@ def _member(value: Any, kind: FieldType) -> Any:
     ``float`` member written as a float, whatever the macro assigned - and a bitset
     is the bitset itself, as a bitset field's holder gives it.
     """
-    if kind.record or kind.vector or kind.collection:
+    if kind.record or kind.vector or kind.collection or kind.array:
         return _snapshot(value, kind)
     return value if kind.bits else kind.value(value)
 

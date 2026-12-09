@@ -503,6 +503,28 @@ class TTree(_Player):
         self._writable("Reset").reset()
         self._changed()
 
+    def GetNbranches(self) -> int:
+        """``GetNbranches()``: how many top-level branches this tree holds."""
+        return len(self.GetListOfBranches())
+
+    def SetMakeClass(self, make: Any = 1) -> None:
+        """``SetMakeClass(make)``: toggle decomposed (MakeClass) branch reading mode."""
+        self._make_class = int(make)
+
+    def GetMakeClass(self) -> int:
+        """``GetMakeClass()``: whether decomposed (MakeClass) branch reading mode is on."""
+        return int(getattr(self, "_make_class", 0))
+
+    def _destruct(self) -> None:
+        """Reset transient ``MakeClass`` state when ``delete tree`` runs in translated C++."""
+        self._make_class = 0
+
+    def CopyEntries(self, tree: Any, nentries: int = -1, option: str = "") -> int:
+        """``CopyEntries(tree[, nentries, option])``: copy entries from ``tree`` into this tree."""
+        from .copying import copy_entries
+
+        return copy_entries(self, tree, int(nentries), str(option))
+
     def CloneTree(self, nentries: int = -1, option: str = "") -> TTree:
         """A tree of the same branches, reading this one's, with its first ``nentries`` entries."""
         total = self.GetEntries()

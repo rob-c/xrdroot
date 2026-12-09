@@ -125,6 +125,7 @@ class _TreeCore(_TObjectLike):
         self._entry_list: Any = None
         self._aliases: dict[str, str] = {}
         self._index: Any = None
+        self._make_class = 0
         self._weight = 1.0
         self._estimate = 1_000_000
         # ``TTree()``, ROOT's default constructor, belongs to no directory; a named one to

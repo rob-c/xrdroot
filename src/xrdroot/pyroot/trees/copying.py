@@ -730,6 +730,31 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
     return made
 
 
+def _ensure_slots(dest: Any, slots: list[Any]) -> None:
+    """Populate ``dest._store`` with ``slots`` when ``dest`` has no branches yet."""
+    if not dest._store.slots:
+        for slot in slots:
+            dest._store.add(slot)
+
+
+def copy_entries(dest: Any, src: Any, nentries: int = -1, option: str = "") -> int:
+    """``TTree::CopyEntries(src[, nentries, option])``: append entries from ``src`` to ``dest``."""
+    total = int(src.GetEntries())
+    stop = total if nentries < 0 else min(int(nentries), total)
+    if stop <= 0:
+        return 0
+    backing = src._backing()
+    leaves = _wanted(src)
+    slots, grouped = _slots(src, leaves, backing)
+    _ensure_slots(dest, slots)
+    wanted = [leaf for leaf in leaves if leaf.column not in grouped]
+    read = _read(backing, wanted, 0, stop, None, None)
+    count = len(next(iter(read.values()))) if read else 0
+    dest._store.extend({slot.name: slot.taken(read) for slot in slots}, count)
+    dest._changed()
+    return count
+
+
 def subset(backing: Any, rows: Any, name: str) -> Any:
     """The entries ``rows`` names of a tree, as a tree of their own, read from memory."""
     own = [label for label in backing.readable() if "." not in label]

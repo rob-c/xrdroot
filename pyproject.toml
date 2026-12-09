@@ -43,9 +43,9 @@ dependencies = [
   # pinned at tagged releases until their wheels reach PyPI.
   "pyquaf @ git+https://github.com/rob-c/pyquaf@v1.0.0",
   "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.0.0",
-  "pycppstd @ git+https://github.com/rob-c/pycppstd@v1.1.0",
+  "pycppstd @ git+https://github.com/rob-c/pycppstd@v1.2.0",
   "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
-  "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.0.0",
+  "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.1.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.0.0",
   "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.0.0",
   "pyfumili @ git+https://github.com/rob-c/pyfumili@v1.0.0",

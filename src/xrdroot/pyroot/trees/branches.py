@@ -110,6 +110,18 @@ class TLeaf(_TObjectLike):
         """What the entry last read holds for this leaf, as ROOT's buffer would."""
         return self._current()
 
+    def GetMaximum(self) -> Any:
+        """``GetMaximum()``: maximum numeric value stored in this leaf across all entries."""
+        backing = self._tree._backing()
+        arr = np.asarray(backing[self._info.column].array())
+        return arr.max().item() if arr.size else 0
+
+    def GetMinimum(self) -> Any:
+        """``GetMinimum()``: minimum numeric value stored in this leaf across all entries."""
+        backing = self._tree._backing()
+        arr = np.asarray(backing[self._info.column].array())
+        return arr.min().item() if arr.size else 0
+
 
 class TBranch(_TObjectLike):
     """``TBranch``: a column of a tree, its leaves, and what its baskets hold."""
@@ -132,6 +144,20 @@ class TBranch(_TObjectLike):
             self._classname = "TBranchElement"
         self._leaves = ListOf(TLeaf(tree, leaf) for leaf in info.leaves)
         self._compress: int | None = None
+        self._file_name = ""
+
+    def SetFile(self, file_or_name: Any = "") -> None:
+        """``SetFile(file)``: record an external file target for this branch."""
+        getter = getattr(file_or_name, "GetName", None)
+        self._file_name = str(getter() if callable(getter) else file_or_name)
+
+    def GetFileName(self) -> str:
+        """``GetFileName()``: the external file name set by ``SetFile``, or empty string."""
+        return self._file_name
+
+    def GetMakeClass(self) -> int:
+        """``GetMakeClass()``: decomposed reading mode flag for this branch."""
+        return 0
 
     @property
     def _info(self) -> BranchInfo:

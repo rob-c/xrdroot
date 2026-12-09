@@ -96,6 +96,9 @@ from pyrntuple.writer import (
     Anchor as Anchor,
 )
 from pyrntuple.writer import (
+    ArraySpec as ArraySpec,
+)
+from pyrntuple.writer import (
     Builder as Builder,
 )
 from pyrntuple.writer import (
@@ -308,6 +311,7 @@ from pyrntuple.writer import (
 
 __all__ = [
     "ANCHOR_INFO",
+    "ArraySpec",
     "Anchor",
     "BITSETS",
     "Builder",

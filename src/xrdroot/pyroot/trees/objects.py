@@ -204,26 +204,46 @@ class PairObject(Kind):
                      basket_size=bufsize)  # fmt: skip
 
     def entry(self, obj: Any) -> Any:
-        return tuple(getattr(obj, member) for member, _code in self.members)
+        return tuple(_pair_field(obj, member) for member, _code in self.members)
 
     def columns(self, keys: list[str], entries: list[Any]) -> dict[str, Any]:
         return {key: [entry[at] for entry in entries] for at, key in enumerate(keys)}
 
 
-def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
-    """The kind of a ``std::pair`` the address names, when its members are numbers.
+def _pair_field(obj: Any, member: str) -> Any:
+    """Read a ``std::pair`` or ``std::complex`` member (first/second/_real/_imag)."""
+    if member == "_real" and hasattr(obj, "real"):
+        found = obj.real
+        return found() if callable(found) else found
+    if member == "_imag" and hasattr(obj, "imag"):
+        found = obj.imag
+        return found() if callable(found) else found
+    return getattr(obj, member)
 
-    The declared spelling is the honest source - a cell that carries the whole
-    ``pair<int,double>`` says which two numbers it holds before any entry exists - but a
-    ``new pair<int,double>(...)`` reaches ``Branch`` with the template's head alone, so the
-    values the pair holds now say the two, which is the same source the leaf list's pair arm
-    reads. An address that spells no pair and holds no two numbers answers ``None``, and the
-    branch falls to the leaf list's answer. The split level picks the kind: one or above splits
-    the pair as ROOT splits one, below that is the whole branch ROOT writes there.
-    """
+
+def _pair_kind_for(members: tuple[tuple[str, str], ...], split: int) -> Kind | None:
+    """Build a split or whole pair kind when ``members`` has both parts."""
+    if len(members) != 2:
+        return None
+    return PairObject(members) if split >= 1 else PairWhole(members)
+
+
+def _complex_kind(obj: Any, split: int) -> Kind | None:
+    """The kind for a bare ``std::complex<T>`` object, or ``None``."""
+    from .addresses import _complex_members
+
+    if not str(getattr(type(obj), "__cpp_name__", "")).startswith("complex<"):
+        return None
+    return _pair_kind_for(_complex_members(type(obj)), split)
+
+
+def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
+    """The kind of a ``std::pair`` or ``std::complex`` the address names."""
     from ...cppstd.objects import Pair as APair
     from .addresses import Member, _pair_members
 
+    if (complex_found := _complex_kind(obj, split)) is not None:
+        return complex_found
     if not isinstance(obj, APair):
         return None
     spelled = str(getattr(address, "ctype", "") or "").replace("std::", "")
@@ -231,9 +251,7 @@ def _pair_kind(address: Any, obj: Any, split: int) -> Kind | None:
     if not members:
         found = tuple((name, Member(obj, name).dtype) for name in ("first", "second"))
         members = tuple((name, dtype.char) for name, dtype in found if dtype is not None)
-    if len(members) != 2:
-        return None
-    return PairObject(members) if split >= 1 else PairWhole(members)
+    return _pair_kind_for(members, split)
 
 
 def _membered(obj: Any) -> Members | None:
@@ -305,6 +323,12 @@ class PairWhole(_Whole):
         self.members = tuple(members)
         self.layout = element_of(self.members)
         self.catalogue = Catalogue({})
+        self.catalogue.asked.setdefault(self.layout.name)
+        self.catalogue.infos[self.layout.name] = (
+            self.layout.checksum,
+            self.layout.version,
+            self.layout.elements(),
+        )
 
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
         from ...wbranch import DeclaredWhole, Described
@@ -327,7 +351,7 @@ class PairWhole(_Whole):
         # The members with no record round them, as one entry of an unsplit branch of a class
         # holds them: the record belongs to a value inside a container, not to a branch.
         _Writer(buf, self.catalogue).members(
-            self.layout.name, {name: getattr(obj, name) for name, _code in self.members}
+            self.layout.name, {name: _pair_field(obj, name) for name, _code in self.members}
         )
         return bytes(buf.data)
 

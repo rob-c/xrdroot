@@ -16,7 +16,7 @@ from typing import Any, cast
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
-from ...rntuple.writer import CXX, CollectionSpec, LowPrecisionSpec, RecordSpec
+from ...rntuple.writer import CXX, ArraySpec, CollectionSpec, LowPrecisionSpec, RecordSpec
 from ..stl import _spelled, _split_arguments, element_type, std, string
 
 __all__ = ["FieldType", "RFieldPtr", "field_type"]
@@ -43,8 +43,10 @@ class FieldType:
         bits: int = 0,
         item: FieldType | None = None,
         precision: LowPrecisionSpec | None = None,
+        array_size: int = 0,
     ) -> None:
         self.cxx, self.dtype, self.vector = cxx, dtype, vector
+        self.array_size = int(array_size)
         #: For a float or a double told to be stored in fewer bits, how it is stored;
         #: ``None`` for every other field, which keeps its own type's precision.
         self.precision = precision
@@ -68,7 +70,12 @@ class FieldType:
     @property
     def collection(self) -> bool:
         """Whether this is a set or a map: a field whose value is its items'."""
-        return self.item is not None
+        return self.item is not None and not self.array_size
+
+    @property
+    def array(self) -> bool:
+        """Whether this is a fixed-size ``std::array<T, N>``."""
+        return self.array_size > 0
 
     @property
     def record(self) -> bool:
@@ -79,56 +86,16 @@ class FieldType:
     def width(self) -> int | None:
         """The bytes every value of this type adds to its columns, or ``None`` where that
         varies - a string, a vector, a set or a map, or a record holding one."""
-        if self.members is not None:
-            widths = [member.width for _name, member in self.members]
-            return None if None in widths else sum(cast(list[int], widths))
-        if self.item is not None or self.vector or self.dtype is None:
-            return self.bits or None
-        return int(self.dtype.itemsize)
+        return _field_width(self)
 
     @property
     def spec(self) -> Any:
-        """What :meth:`xrdroot.WritableFile.rntuple` declares a field of this type with.
-
-        A record is declared as a :class:`~xrdroot.rntuple.writer.RecordSpec`: the
-        class's name, and each member's own declaration under it; a set or a map as
-        a :class:`~xrdroot.rntuple.writer.CollectionSpec` of the item under it.
-        """
-        if self.precision is not None:
-            return self.precision
-        if self.record:
-            assert self.members is not None
-            members = [(name, member.spec) for name, member in self.members]
-            return RecordSpec(self.cxx, members, self.stamp)
-        if self.item is not None:
-            return CollectionSpec(self.cxx, self.item.spec)
-        if self.bits:
-            return self.cxx
-        if self.leaf is not None and self.leaf.precision is not None:
-            return [self.leaf.precision]  # a vector of floats each kept in fewer bits
-        return self.cxx if self.dtype is not None else str
+        """What :meth:`xrdroot.WritableFile.rntuple` declares a field of this type with."""
+        return _field_spec(self)
 
     def holder(self) -> Any:
-        """A fresh value for an entry of this field: zero, empty, or an empty vector.
-
-        A record's is an object of its class default-constructed, which is what
-        ``MakeField<T>(name)`` hands out - a macro sets ``p->fX`` or calls ``p->SetXYZ``
-        on it - and what a ``Fill()`` with nothing set writes: a class's default member
-        initialisers are part of the value the file gets. Where no class here keeps the
-        members as attributes of those names, the holder is a ``dict`` of the members'
-        holders instead, which is what the Python layer's ``entry[name] = {...}`` fills.
-        """
-        if self.record:
-            assert self.members is not None
-            made = _default_object(self.cxx)
-            if made is not None and all(_has(made, name) for name, _ in self.members):
-                return made
-            return {name: _member_holder(name, member, made) for name, member in self.members}
-        if self.item is not None:
-            return _container_class(self.cxx)()
-        if self.vector:
-            return std.vector[CPP_ITEMS[str(self.dtype)]]()
-        return RFieldPtr(self)
+        """A fresh value for an entry of this field: zero, empty, or an empty vector."""
+        return _field_holder(self)
 
     def value(self, data: Any) -> Any:
         """A value as the file gives it, held as C++ holds this type.
@@ -139,6 +106,8 @@ class FieldType:
         """
         if self.record:
             return _record_value(self, data)
+        if self.array_size and self.item is not None:
+            return _array_value(self, data)
         if self.item is not None:
             return _collection_value(self, data)
         if self.vector:
@@ -220,7 +189,11 @@ def _record_value(kind: FieldType, data: Any) -> Any:
     dictionary here declares the class, the members' values alone, as a ``dict``. A base
     class's members are the object's own, as C++ lays a derived object out."""
     assert kind.members is not None
-    members = {name: member.value(data[data_key(name, member)]) for name, member in kind.members}
+    members = {
+        name: member.value(data[key])
+        for name, member in kind.members
+        if (key := data_key(name, member)) in data
+    }
     made = _default_object(kind.cxx)
     if made is None:
         return members
@@ -341,6 +314,91 @@ def _bitset(text: str) -> int | None:
 VECTORS = ("vector<", "ROOT::VecOps::RVec<", "ROOT::RVec<", "RVec<")
 
 
+def _record_width(members: tuple[tuple[str, FieldType], ...]) -> int | None:
+    """Total fixed byte width of a record's members, or ``None`` if any varies."""
+    widths = [member.width for _name, member in members]
+    return None if None in widths else sum(cast(list[int], widths))
+
+
+def _field_width(kind: FieldType) -> int | None:
+    """Fixed byte width of ``kind``, or ``None`` for variable-length fields."""
+    if kind.members is not None:
+        return _record_width(kind.members)
+    if kind.array_size and kind.item is not None:
+        inner = kind.item.width
+        return None if inner is None else inner * kind.array_size
+    if kind.item is not None or kind.vector or kind.dtype is None:
+        return kind.bits or None
+    return int(kind.dtype.itemsize)
+
+
+def _item_spec(kind: FieldType) -> Any:
+    """Writer spec for a fixed-size array or variable-length collection field."""
+    assert kind.item is not None
+    if kind.array_size:
+        return ArraySpec(kind.cxx, kind.item.spec, kind.array_size)
+    return CollectionSpec(kind.cxx, kind.item.spec)
+
+
+def _field_spec(kind: FieldType) -> Any:
+    """Convert a :class:`FieldType` into the declaration ``WritableFile.rntuple`` takes."""
+    if kind.precision is not None:
+        return kind.precision
+    if kind.record:
+        assert kind.members is not None
+        return RecordSpec(kind.cxx, [(n, m.spec) for n, m in kind.members], kind.stamp)
+    if kind.item is not None:
+        return _item_spec(kind)
+    if kind.leaf is not None and kind.leaf.precision is not None:
+        return [kind.leaf.precision]
+    return kind.cxx if (kind.bits or kind.dtype is not None) else str
+
+
+def _field_holder(kind: FieldType) -> Any:
+    """Construct a fresh default entry holder for ``kind``."""
+    if kind.record:
+        assert kind.members is not None
+        made = _default_object(kind.cxx)
+        if made is not None and all(_has(made, name) for name, _ in kind.members):
+            return made
+        return {name: _member_holder(name, member, made) for name, member in kind.members}
+    if kind.item is not None:
+        return (
+            _array_holder(kind.item, kind.array_size)
+            if kind.array_size
+            else _container_class(kind.cxx)()
+        )
+    if kind.vector:
+        return std.vector[CPP_ITEMS[str(kind.dtype)]]()
+    return RFieldPtr(kind)
+
+
+def _array_holder(item: FieldType, size: int) -> Any:
+    """A fresh ``std::array<T, N>`` holder for a fixed-size array field."""
+    if item.dtype is not None and not item.vector:
+        return std.array[CPP_ITEMS[str(item.dtype)], size]()
+    return [item.holder() for _ in range(size)]
+
+
+def _array_value(kind: FieldType, data: Any) -> Any:
+    """A fixed-size ``std::array<T, N>`` populated from the file's entry row."""
+    assert kind.item is not None
+    held = _array_holder(kind.item, kind.array_size)
+    for idx, elem in enumerate(data):
+        held[idx] = kind.item.value(elem)
+    return held
+
+
+def _fixed_array(text: str) -> tuple[str, int] | None:
+    """Parse ``array<T, N>`` (after stripping ``std::``) into ``(T, N)`` or ``None``."""
+    if not text.startswith("array<") or not text.endswith(">"):
+        return None
+    args = _split_arguments(text[len("array<") : -1])
+    if len(args) != 2 or not args[1].strip().isdigit():
+        return None
+    return args[0].strip(), int(args[1].strip())
+
+
 def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     """The field type a C++ type name declares: ``int`` is ROOT's ``std::int32_t``.
 
@@ -352,6 +410,12 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
     bits = _bitset(text)
     if bits is not None:
         return FieldType(f"std::{BITSETS}{bits}>", None, False, bits=bits)
+    fixed = _fixed_array(text)
+    if fixed is not None:
+        item = field_type(fixed[0], seen)
+        return FieldType(
+            f"std::array<{item.cxx},{fixed[1]}>", None, False, item=item, array_size=fixed[1]
+        )
     found = _collection(text)
     if found is not None:
         return _collection_type(*found, str(cxx), seen)
