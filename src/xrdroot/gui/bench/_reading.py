@@ -165,7 +165,10 @@ class Reading:
         """
         low, read = self._rows, self._viewer.chunk(self.expressions, self._rows, stop)
         if not self._stores and not self._buffered(read, stop - low):
-            self._abandoned()
+            if self.painter is not None:
+                self._painted(read, low, stop)
+                self._rows = stop
+                self._abandoned()
             self._cancelled = True
             return
         for text, found in read.items():

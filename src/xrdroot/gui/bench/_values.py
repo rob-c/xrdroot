@@ -83,6 +83,19 @@ def read(
     return {name: np.asarray(held[name], dtype=float) for name in names}
 
 
+#: Maximum sample size passed to ``np.percentile`` in :func:`robust`. Multi-GB arrays above this
+#: count are stride-sampled deterministically so axis estimation stays in a few megabytes.
+ROBUST_SAMPLE = 2_000_000
+
+
+def _robust_sample(values: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    """Subsample very large arrays deterministically before percentile estimation."""
+    if values.size <= ROBUST_SAMPLE:
+        return values
+    stride = max(1, values.size // ROBUST_SAMPLE)
+    return values[::stride]
+
+
 def robust(values: np.ndarray[Any, Any], target: int = RANGE_STEPS) -> tuple[float, float]:
     """The ends to draw ``values`` between: the middle 99.4% of them, widened to round numbers.
 
@@ -92,7 +105,8 @@ def robust(values: np.ndarray[Any, Any], target: int = RANGE_STEPS) -> tuple[flo
     that are not numbers are left out, and a set with none of them - or with one value in it -
     still gets a range with two ends, since an axis is drawn whatever the data does.
     """
-    kept = values[np.isfinite(values)]
+    sample = _robust_sample(values)
+    kept = sample[np.isfinite(sample)]
     if kept.size == 0:
         return (0.0, 1.0)
     low, high = (float(one) for one in np.percentile(kept, [OUTLIER, 100.0 - OUTLIER]))
@@ -109,13 +123,14 @@ def sampled(total: int, limit: int) -> np.ndarray[Any, Any]:
     """Which of ``total`` entries a scatter draws: all of them, or ``limit`` of them.
 
     A sample rather than the first entries, because the first nine thousand entries of a tree
-    are not a picture of the tree - a file is often ordered by whatever wrote it. The indices
-    are sorted so the sample keeps the tree's own order and the same entries are drawn every
-    time, which is what makes two pictures of two cuts comparable.
+    are not a picture of the tree - a file is often ordered by whatever wrote it. Uses
+    O(``limit``) sampling without replacement rather than permuting all ``total`` indices, so
+    multi-hundred-million-entry trees take kilobytes instead of gigabytes.
     """
     if total <= limit:
         return np.arange(total)
-    drawn = np.random.default_rng(SAMPLE_SEED).permutation(total)[: max(int(limit), 0)]
+    keep = max(int(limit), 0)
+    drawn = np.random.default_rng(SAMPLE_SEED).choice(total, size=keep, replace=False)
     return np.sort(drawn)
 
 

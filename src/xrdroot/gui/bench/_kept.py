@@ -31,6 +31,7 @@ gesture that wanted it is answered by the engine instead: slower, and never wron
 from __future__ import annotations
 
 import copy
+import os
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -59,6 +60,7 @@ from ._format import count
 
 __all__ = [
     "BUDGET",
+    "BUDGET_ENV",
     "SELECT",
     "SLICE",
     "Column",
@@ -67,6 +69,7 @@ __all__ = [
     "Painting",
     "Slices",
     "Sweeping",
+    "default_budget",
     "histogram",
     "keepable",
 ]
@@ -78,6 +81,17 @@ _Held = TypeVar("_Held", "Column", "Mask")
 #: ten million doubles is eighty megabytes, so this is a dozen of them - more branches than a
 #: picture of one tree ever shows at once, and a ceiling on what a long session can grow to.
 BUDGET = 1 << 30
+
+#: Environment variable overriding :data:`BUDGET` in mebibytes for multi-GB files.
+BUDGET_ENV = "XRDROOT_VIEWER_BUDGET_MB"
+
+
+def default_budget() -> int:
+    """The default byte budget for kept columns and masks, honouring :data:`BUDGET_ENV`."""
+    raw = os.environ.get(BUDGET_ENV, "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw) << 20
+    return BUDGET
 
 #: How many entries one chunk of a read covers: the first slice, and every chunk after it. A
 #: picture drawn from the first chunk answers in under a second on a file behind an XRootD door,
@@ -243,6 +257,15 @@ class Column:
         )
 
 
+def _is_whole(passing: np.ndarray[Any, Any]) -> bool:
+    """Whether ``passing`` is the zero-allocation stride-0 all-True view."""
+    return (
+        passing.ndim == 1
+        and passing.strides == (0,)
+        and (passing.size == 0 or bool(passing[0]))
+    )
+
+
 @dataclass(frozen=True)
 class Mask:
     """One cut's answer over the entries: which of them it passes, one boolean each.
@@ -261,8 +284,8 @@ class Mask:
 
     @classmethod
     def whole(cls, entries: int) -> Mask:
-        """The mask of a selection that cuts nothing, which is every entry there is."""
-        return cls(np.ones(int(entries), dtype=bool))
+        """The mask of a selection that cuts nothing: a 1-byte stride-0 view over ``entries``."""
+        return cls(np.broadcast_to(np.True_, (int(entries),)))
 
     @property
     def rows(self) -> int:
@@ -272,16 +295,20 @@ class Mask:
     @property
     def count(self) -> int:
         """How many entries the cut keeps."""
+        if _is_whole(self.passing):
+            return self.rows
         return int(np.count_nonzero(self.passing))
 
     @property
     def everything(self) -> bool:
         """Whether the cut keeps every entry, which is when a picture needs no copy of them."""
+        if _is_whole(self.passing):
+            return True
         return bool(self.passing.all())
 
     @property
     def nbytes(self) -> int:
-        """How much memory this mask takes, which is what the budget is spent on."""
+        """How much memory this mask stands for in the budget."""
         return int(self.passing.nbytes)
 
     def numbers(self, upto: int) -> np.ndarray[Any, Any]:
@@ -292,6 +319,8 @@ class Mask:
         hundred reads a hundred of them - a window of the mask at a time, so that no array here is
         the size of the tree.
         """
+        if _is_whole(self.passing):
+            return np.arange(min(max(int(upto), 0), self.rows), dtype=np.int64)
         return _first_true(self.passing, int(upto))
 
 
@@ -442,6 +471,8 @@ class Slices:
                 self._kept_entries(low, high, keeps, values.offsets)
             return
         if self._passing is None:
+            if not self._collect and self._rows > self._held.budget:
+                return
             self._passing = np.zeros(self._rows, dtype=bool)
         self._passing[low:high] = keeps
 
@@ -488,9 +519,9 @@ class Held:
     the slow way rather than trading the rest of the session for it.
     """
 
-    def __init__(self, budget: int = BUDGET) -> None:
+    def __init__(self, budget: int | None = None) -> None:
         #: The bytes of values and masks this session may hold at once.
-        self.budget = int(budget)
+        self.budget = default_budget() if budget is None else int(budget)
         self._held: OrderedDict[tuple[Any, ...], Column | Mask] = OrderedDict()
         self._spent = 0
         #: What each selection's count came to, when a count of it has been made: a number, and
@@ -554,8 +585,11 @@ class Held:
     def _conjunction(self, viewer: Any, found: list[Mask]) -> Mask:
         """Masks anded over the entries they all reach, which is what their cuts spell."""
         rows = min((one.rows for one in found), default=int(viewer.entries))
-        together = np.ones(rows, dtype=bool) if not found else found[0].passing[:rows]
-        for one in found[1:]:
+        active = [one for one in found if not _is_whole(one.passing)]
+        if not active:
+            return Mask.whole(rows)
+        together = active[0].passing[:rows]
+        for one in active[1:]:
             together = together & one.passing[:rows]
         # Two cuts joined with ``&&`` are a condition whatever they are made of: C's ``&&`` answers
         # nought or one, so a weight of one for every entry that passes both.
@@ -1141,7 +1175,7 @@ class Sweeping:
     """
 
     def __init__(self, viewer: Any, held: Held, painting: Painting, text: str | None,
-                 chunk: int = SLICE) -> None:  # fmt: skip
+                 chunk: int = SLICE, start: int = 0) -> None:  # fmt: skip
         self._viewer, self._held = viewer, held
         #: The picture the slices are filled into, which the workbench hands a face between steps.
         self.painting = painting
@@ -1154,7 +1188,7 @@ class Sweeping:
             dict.fromkeys((*self._formula.branches, *painting.parts)))  # fmt: skip
         self._rows = int(viewer.entries)
         self._chunk = _slice_of(self._rows, chunk)
-        self._at = 0
+        self._at = max(0, int(start))
         #: Whether the picture was given up on: a selection that weighs each entry by its own
         #: value is no fill of weight one, and the workbench then draws it the engine's way.
         self.abandoned = False

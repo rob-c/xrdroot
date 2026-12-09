@@ -486,12 +486,29 @@ class Showing(_Reading[PlotData]):
         self._bins, self._low, self._high = bins, low, high
         self._record, self._chart = bool(record), str(chart)
         self._refusal, self._announce = str(refusal), bool(announce)
+        self._sweep: Any = None
         super().__init__(f"Drawing {self._expression or 'a picture'}", bench,
                          expressions=bench._read_for_the_picture)
 
     @property
+    def fraction(self) -> float | None:
+        """The share read, or the share streamed when the column exceeds the cache budget."""
+        if self._sweep is not None and not self._done:
+            return float(self._sweep.fraction)
+        return super().fraction
+
+    @property
+    def detail(self) -> str:
+        """How far the read or bounded-RAM stream has reached."""
+        if self._sweep is not None and not self._done:
+            return str(self._sweep.detail)
+        return super().detail
+
+    @property
     def label(self) -> str:
         """What is happening: the read of the picture's values, and then the picture."""
+        if self._sweep is not None and not self._done:
+            return self._label
         reading = self._reading
         if reading is not None and not reading.done:
             return reading.label
@@ -503,11 +520,27 @@ class Showing(_Reading[PlotData]):
             self._result = answered
             return
         yield from _chunks(self)
+        if self._bench._needs_stream():
+            yield from self._stream()
         # The outline behind the picture is a pass over the column, so it is painted after the
         # read that filled the bars and a slice of it a step: a picture of a column under a cut
         # used to end with four seconds of one step, filling the shape the cut took away.
         yield from self._bench._outline_steps()
         self._result = self._made()
+
+    def _stream(self) -> Iterator[None]:
+        """Stream an oversized column in bounded slices from where the read stopped."""
+        start = 0 if self._reading is None else self._reading.entries_read
+        try:
+            sweep = self._bench._streaming_wanted(start=start)
+            self._sweep = sweep
+            while sweep.step():
+                yield
+        except _MISTAKES:
+            assert self._bench._painting is not None
+            self._bench._painting.abandoned = True
+        finally:
+            self._sweep = None
 
     def _painter(self) -> Any:
         """The picture this read is filling, kept on the workbench while the job runs.
@@ -521,6 +554,7 @@ class Showing(_Reading[PlotData]):
 
     def _released(self) -> None:
         """Let go of the read, and of the picture and outline it was filling."""
+        self._sweep = None
         self._bench._painting, self._bench._outline = None, None
         super()._released()
 

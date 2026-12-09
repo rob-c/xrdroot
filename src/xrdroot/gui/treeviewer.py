@@ -22,6 +22,7 @@ headless CI never needs it.
 
 from __future__ import annotations
 
+import html
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -100,15 +101,18 @@ def _array(value: Any) -> str:
 
 def grid_html(viewer: TTreeViewer, start: int = 0, rows: int = ROWS,
               columns: Any = None) -> str:
-    """One page of the grid as an HTML table, each column's type in its header."""
+    """One page of the grid as an HTML table, each column's type escaped in its header."""
     page = viewer.page(start, start + int(rows), columns)
+    types = {column.name: column.type for column in viewer.columns()}
     head = "".join(
-        f'<th>{name}<span class="t">{_type_of(viewer, name)}</span></th>' for name in page
+        f'<th>{html.escape(str(name))}'
+        f'<span class="t">{html.escape(types.get(name, "?"))}</span></th>'
+        for name in page
     )
     counts = [len(values) for values in page.values()]
     body = "".join(
         "<tr>"
-        + "".join(f"<td>{_cell(values[at])}</td>" for values in page.values())
+        + "".join(f"<td>{html.escape(_cell(values[at]))}</td>" for values in page.values())
         + "</tr>"
         for at in range(min(counts) if counts else 0)
     )
@@ -197,11 +201,11 @@ def _plot_pane(dash: _Dash, viewer: TTreeViewer) -> Any:
     the region itself kept where every study reads its window from."""
     return dash.html.Div([
         dash.html.Div("plot", className="title"),
-        dash.dcc.Input(id="expression", value=_first(viewer), type="text",
+        dash.dcc.Input(id="expression", value=_first(viewer), type="text", debounce=True,
                        placeholder="expression"),
-        dash.dcc.Input(id="bins", value="", type="text", placeholder="bins"),
-        dash.dcc.Input(id="low", value="", type="text", placeholder="low"),
-        dash.dcc.Input(id="high", value="", type="text", placeholder="high"),
+        dash.dcc.Input(id="bins", value="", type="text", debounce=True, placeholder="bins"),
+        dash.dcc.Input(id="low", value="", type="text", debounce=True, placeholder="low"),
+        dash.dcc.Input(id="high", value="", type="text", debounce=True, placeholder="high"),
         dash.html.Button("plot", id="record-plot", n_clicks=0),
         dash.dcc.Graph(id="plot", figure=plot_figure(viewer, _first(viewer))),
         dash.dcc.Store(id="region", data=None),

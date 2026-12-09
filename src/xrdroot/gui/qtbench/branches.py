@@ -479,13 +479,35 @@ def _column_class() -> Any:
             else:
                 self.timer.stop()
 
+        def _visible_keys(self) -> set[str]:
+            """Item keys currently inside the list's viewport, for prioritising sparklines."""
+            rect = self.list.viewport().rect()
+            top = self.list.indexAt(rect.topLeft()).row()
+            if top < 0:
+                return set()
+            bottom = self.list.indexAt(rect.bottomLeft()).row()
+            stop = self.list.count() if bottom < 0 else min(bottom + 1, self.list.count())
+            return {
+                self.list.item(row).data(ITEM_ROLE).key
+                for row in range(top, stop)
+            }
+
+        def _next_pending(self) -> Item:
+            """Pop the first visible pending branch, or the oldest pending branch."""
+            visible = self._visible_keys()
+            for idx, item in enumerate(self._pending):
+                if item.key in visible:
+                    return self._pending.pop(idx)
+            return self._pending.pop(0)
+
         def _one_spark(self) -> None:
             """Read one branch's distribution and let the next turn read the next one."""
             if not self._pending:
                 self.timer.stop()
                 return
-            item = self._pending.pop(0)
-            self._sparks[item.key] = self.workbench.sparkline(item.name)
+            item = self._next_pending()
+            if item.key not in self._sparks:
+                self._sparks[item.key] = self.workbench.sparkline(item.name)
             self.list.viewport().update()
             if not self._pending:
                 self.timer.stop()

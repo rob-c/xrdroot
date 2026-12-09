@@ -72,6 +72,10 @@ def add_parser(subparsers: Any) -> None:
         "--port", type=int, default=PORT, metavar="N",
         help=f"the port --web serves on ({PORT} unless told)",
     )
+    parser.add_argument(
+        "--budget", type=int, default=None, metavar="MB",
+        help="memory budget in MiB for cached columns and masks (default 1024)",
+    )
 
 
 def run(args: argparse.Namespace) -> int:
@@ -86,7 +90,14 @@ def _opened(args: argparse.Namespace) -> int:
 
     if not qt.has_display():
         raise UnsupportedFeatureError(NO_DISPLAY)
-    qtbench.open_window(paths=list(args.files), tree=args.tree, session=args.session)
+    budget_mb = getattr(args, "budget", None)
+    if budget_mb is not None and int(budget_mb) > 0:
+        qtbench.open_window(
+            paths=list(args.files), tree=args.tree, session=args.session,
+            budget=int(budget_mb) << 20,
+        )
+    else:
+        qtbench.open_window(paths=list(args.files), tree=args.tree, session=args.session)
     return int(qt.run())
 
 

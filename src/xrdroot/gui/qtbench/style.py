@@ -80,6 +80,8 @@ QPushButton:hover, QToolButton:hover { border-color: $accent; }
 QPushButton:disabled, QToolButton:disabled { color: $faint; }
 QPushButton#primary { background: $accent; border: 1px solid $accent; color: $card;
     font-weight: 600; }
+QPushButton#primary:hover { background: $data; border-color: $data; }
+QPushButton#primary:pressed { background: $text; border-color: $text; }
 QPushButton#link { background: transparent; border: none; color: $accent; padding: 2px 4px;
     text-align: left; }
 QPushButton#link:hover { text-decoration: underline; }
@@ -115,8 +117,9 @@ QProgressBar { background: $line; border: none; border-radius: 2px; max-height: 
 QProgressBar::chunk { background: $accent; border-radius: 2px; }
 QScrollArea, #inner { border: none; background: transparent; }
 QSplitter::handle { background: $line; }
-QSplitter::handle:horizontal { width: 1px; }
-QSplitter::handle:vertical { height: 1px; }
+QSplitter::handle:hover { background: $accent; }
+QSplitter::handle:horizontal { width: 4px; }
+QSplitter::handle:vertical { height: 4px; }
 QMenuBar { background: $panel; border-bottom: 1px solid $line; color: $text; }
 QMenuBar::item { padding: 4px 8px; background: transparent; }
 QMenuBar::item:selected { background: $card; }

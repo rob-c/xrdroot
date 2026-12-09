@@ -112,14 +112,31 @@ URL_PROMPT = "root:// for an XRootD door, https:// for a web server"
 URL_SCHEMES = ("root://", "https://", "http://")
 
 
+def _format_bytes(size: int) -> str:
+    """Compact human-readable byte count for the footer cache readout."""
+    value = float(max(0, int(size)))
+    for unit in ("B", "KiB", "MiB"):
+        if value < 1024.0:
+            return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.1f} GiB"
+
+
 class BenchWindow:
     """The workbench's window: the shell's panels, the menus, the footer, and the keys."""
 
-    def __init__(self, workbench: Workbench | None = None, settings: Any = None) -> None:
+    def __init__(
+        self,
+        workbench: Workbench | None = None,
+        settings: Any = None,
+        budget: int | None = None,
+    ) -> None:
         qtapp.application()
         self._core, self._gui, self._widgets = qt_modules()
         apply_style(self._widgets.QApplication.instance())
         self.workbench = Workbench() if workbench is None else workbench
+        if budget is not None:
+            self.workbench.budget = int(budget)
         self.settings = self._settings() if settings is None else settings
         self.window = self._widgets.QMainWindow()
         self.window.setWindowTitle("xrdroot · the workbench")
@@ -260,7 +277,14 @@ class BenchWindow:
         self.pass_bar.setFixedWidth(160)
         self.pass_bar.setAccessibleName("The share of the entries that pass")
         self.pass_bar.setToolTip("the share of the tree the kept cuts pass, drawn to scale")
+        self.cache_label = self._widgets.QLabel()
+        self.cache_label.setObjectName("dim")
+        self.cache_label.setAccessibleName("Cached column memory")
+        self.cache_label.setToolTip(
+            "memory held by cached columns and cut masks · use View -> Clear cache to release it"
+        )
         across.addWidget(self.status_label, 1)
+        across.addWidget(self.cache_label)
         across.addWidget(self.pass_bar)
         return made
 
@@ -313,6 +337,8 @@ class BenchWindow:
                             ("before", "Before cuts")):  # fmt: skip
             self._toggling(menu, label, self.padpane.switches[name])
         self._margins(menu)
+        menu.addSeparator()
+        self._action(menu, "Clear cache", self.workbench.clear_cache)
 
     def _margins(self, menu: Any) -> None:
         """*Margins*: whether a flat picture draws the projections its regions are read against.
@@ -368,6 +394,7 @@ class BenchWindow:
         """The keys no menu carries: the drawer's four tabs, and letting the regions go."""
         for sequence, which in TAB_KEYS.items():
             self._bound(sequence, lambda one=which: self.drawer.show_tab(one))
+        self._bound("Ctrl+K", self.header.focus_draw)
         self._bound("Esc", self._escape)
 
     def _escape(self) -> None:
@@ -484,6 +511,12 @@ class BenchWindow:
         if self.workbench.messages:
             self.drawer.show_tab(TABS[3])
 
+    def _refresh_cache(self) -> None:
+        """Update the footer cache usage label."""
+        used = _format_bytes(self.workbench.cache_bytes)
+        limit = _format_bytes(self.workbench.budget)
+        self.cache_label.setText(f"Cache {used} / {limit}")
+
     def _refresh_status(self) -> None:
         """The footer's sentence and its bar of the share that passes.
 
@@ -492,6 +525,7 @@ class BenchWindow:
         refusal it would write into Messages - a window opened on its welcome page must not have
         one message in it already.
         """
+        self._refresh_cache()
         if self.workbench.viewer is None:
             self.status_label.setText(NO_FILE)
             self.pass_bar.setVisible(False)
@@ -812,13 +846,14 @@ class BenchWindow:
 
 
 def open_window(paths: Sequence[Any] = (), tree: str | None = None,
-                session: str | None = None, settings: Any = None) -> BenchWindow:  # fmt: skip
+                session: str | None = None, settings: Any = None,
+                budget: int | None = None) -> BenchWindow:  # fmt: skip
     """The window ``xrdroot view`` opens: the files, the tree, the session, and the loop.
 
     ``settings`` is the one thing a test has to say differently - a ``QSettings`` pointed at a
     temporary directory - and everything else about the window is the window's own business.
     """
-    window = BenchWindow(settings=settings)
+    window = BenchWindow(settings=settings, budget=budget)
     window.open_paths(paths, tree)
     if session is not None:
         window.workbench.open_session(session)

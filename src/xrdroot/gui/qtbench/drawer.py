@@ -105,15 +105,24 @@ def _rows_class() -> Any:
             self._workbench = workbench
             self._columns: list[str] = []
             self._rows: list[list[str]] = []
+            self._offset = 0
             self._total = 0
 
         def reload(self) -> None:
             """Read the first page again, which is what a new selection or a new tree means."""
+            self.jump_to(0)
+
+        def jump_to(self, offset: int) -> int:
+            """Jump directly to passing entry ``offset``, loading one bounded page from there."""
+            target = max(0, int(offset))
             self.beginResetModel()
-            page = self._workbench.rows(0, PAGE)
-            self._columns, self._rows, self._total = list(page.columns), [
-                list(one) for one in page.rows], page.passing  # fmt: skip
+            page = self._read(target)
+            self._columns = list(page.columns)
+            self._rows = [list(one) for one in page.rows]
+            self._offset = int(page.start)
+            self._total = int(page.passing)
             self.endResetModel()
+            return self._offset
 
         def rowCount(self, parent: Any = None) -> int:
             """How many rows have been read so far, which is not how many there are."""
@@ -140,19 +149,19 @@ def _rows_class() -> Any:
                 return None
             if orientation == core.Qt.Orientation.Horizontal:
                 return self._columns[int(section)] if int(section) < len(self._columns) else None
-            return str(int(section) + 1)
+            return str(self._offset + int(section) + 1)
 
         def canFetchMore(self, parent: Any = None) -> bool:
             """Whether there are passing entries past the ones already read."""
             holder = parent if parent is not None else core.QModelIndex()
-            return not holder.isValid() and len(self._rows) < self._total
+            return not holder.isValid() and (self._offset + len(self._rows)) < self._total
 
         def fetchMore(self, parent: Any = None) -> None:
             """Read the next page of the entries that pass."""
             holder = parent if parent is not None else core.QModelIndex()
             if holder.isValid():
                 return
-            page = self._read(len(self._rows))
+            page = self._read(self._offset + len(self._rows))
             if not page.rows:
                 return
             self.beginInsertRows(core.QModelIndex(), len(self._rows),
@@ -186,9 +195,9 @@ def _drawer_class() -> Any:
             self.tabs = widgets.QTabWidget()
             self.tabs.setAccessibleName("The macro, the entries, the steps and the messages")
             self.macro_page = self._macro_tab(widgets)
-            self.rows = self._rows_tab(widgets)
+            self.rows_page = self._rows_tab(widgets)
             self.tabs.addTab(self.macro_page, TABS[0])
-            self.tabs.addTab(self.rows, TABS[1])
+            self.tabs.addTab(self.rows_page, TABS[1])
             self.tabs.addTab(self._steps_tab(widgets), TABS[2])
             self.tabs.addTab(self._messages_tab(widgets), TABS[3])
             down = widgets.QVBoxLayout(self)
@@ -196,16 +205,50 @@ def _drawer_class() -> Any:
             down.addWidget(self.tabs)
             self.tabs.currentChanged.connect(self._front)
 
+        def _row_jump_bar(self, widgets: Any) -> Any:
+            """Compact jump-to-row bar for navigating multi-million-entry trees."""
+            bar = widgets.QHBoxLayout()
+            label = widgets.QLabel("Go to row")
+            label.setObjectName("dim")
+            self.row_input = widgets.QLineEdit()
+            self.row_input.setObjectName("rowjump")
+            self.row_input.setFixedWidth(120)
+            self.row_input.setPlaceholderText("0")
+            self.row_input.setAccessibleName("Go to row")
+            self.jump_button = widgets.QPushButton("Go")
+            self.jump_button.setAccessibleName("Jump to row")
+            self.row_input.returnPressed.connect(self._jumped)
+            self.jump_button.clicked.connect(self._jumped)
+            bar.addWidget(label)
+            bar.addWidget(self.row_input)
+            bar.addWidget(self.jump_button)
+            bar.addStretch(1)
+            return bar
+
         def _rows_tab(self, widgets: Any) -> Any:
-            """The entries that pass, a table that reads its next page when it is scrolled to."""
-            page = widgets.QTableView()
-            page.setModel(self.model)
-            page.setAccessibleName("The entries that pass")
-            page.setToolTip("the rows of the tree the kept cuts pass, read a page at a time")
-            page.setAlternatingRowColors(True)
-            page.setEditTriggers(widgets.QAbstractItemView.EditTrigger.NoEditTriggers)
-            page.horizontalHeader().setStretchLastSection(True)
-            return page
+            """The entries that pass, with a jump-to-row bar for multi-million-entry trees."""
+            container = widgets.QWidget()
+            down = widgets.QVBoxLayout(container)
+            down.setContentsMargins(4, 4, 4, 4)
+            down.setSpacing(4)
+            table = widgets.QTableView()
+            table.setModel(self.model)
+            table.setAccessibleName("The entries that pass")
+            table.setToolTip("the rows of the tree the kept cuts pass, read a page at a time")
+            table.setAlternatingRowColors(True)
+            table.setEditTriggers(widgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+            table.horizontalHeader().setStretchLastSection(True)
+            self.rows = table
+            down.addLayout(self._row_jump_bar(widgets))
+            down.addWidget(table, 1)
+            return container
+
+        def _jumped(self) -> None:
+            """Jump the Entries table to the 0-based passing row typed in ``row_input``."""
+            raw = self.row_input.text().strip().replace(",", "").replace("_", "")
+            if raw.isdigit():
+                self.model.jump_to(int(raw))
+                self.rows.scrollToTop()
 
         def _macro_tab(self, widgets: Any) -> Any:
             """The session as ROOT C++, read-only, with *Copy* and *Export…* beside it."""

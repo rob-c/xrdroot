@@ -843,6 +843,19 @@ class Workbench:
     def budget(self, size: Any) -> None:
         self._keep.budget = int(size)
 
+    @property
+    def cache_bytes(self) -> int:
+        """Bytes currently held in the session's column and mask cache."""
+        return self._keep.bytes
+
+    def clear_cache(self) -> None:
+        """Release all cached columns and masks to reclaim memory on large files."""
+        self._keep.forget()
+        self._paint = None
+        self._before_kept = None
+        self._page_kept = None
+        self._notify("status")
+
     # -- files -----------------------------------------------------------------------------
 
     def open(self, path: Any) -> Item | None:
@@ -1136,6 +1149,21 @@ class Workbench:
         if self._low is None or self._bins is None:
             return self._bins
         return (self._bins, self._low, self._high)
+
+    def _needs_stream(self) -> bool:
+        """Whether the read abandoned caching (e.g. a multi-GB column) and should stream."""
+        return self._painting is not None and self._painting.abandoned
+
+    def _streaming_wanted(self, start: int = 0) -> _kept.Sweeping:
+        """Bounded-RAM progressive sweep continuing an abandoned read from ``start``."""
+        viewer = self.viewer
+        cut = self._live_cut() or None
+        painting = self._painting
+        assert painting is not None
+        painting.abandoned = False
+        return _kept.Sweeping(
+            viewer, self._keep, painting, cut, chunk=self._slice(), start=start,
+        )
 
     def _painting_wanted(self) -> _kept.Sweeping | None:
         """The picture the next step is fitted to, as slices of work, or nothing when it is up.
