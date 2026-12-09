@@ -336,3 +336,37 @@ def test_left_tree_paints_folders_trees_histograms_graphs_and_empty_file(tmp_pat
     finally:
         win.close()
         support.close_windows()
+
+
+def test_fixed_size_array_branch_draws_and_failed_job_never_locks_workbench(
+    tmp_path: Path,
+) -> None:
+    cutg = Path(__file__).parent / "data" / "cutg-selection-6.40.root"
+    graphs = Path(__file__).parent / "data" / "graphs.root"
+    qt.application()
+    win = open_window([graphs, cutg], settings=support.settings_at(tmp_path / "s3"))
+    try:
+        win.padpane.choose_x("vs")
+        assert win.workbench.plot_data.bars and win.workbench.plot_data.entries == 12000
+        col = win.workbench._keep.column(win.workbench.viewer, "vs")
+        assert col is not None and col.take(None).shape == (12000,)
+        assert col.count(None) == 12000
+        win.workbench.try_cut("pt > 0")
+        win.workbench.keep("pos")
+        win.padpane.choose_x("vs")
+        assert win.workbench.plot_data.bars
+
+        def _boom() -> None:
+            raise RuntimeError("unexpected job failure")
+
+        from xrdroot.gui.bench._jobs import Making
+
+        job = win.workbench._starting(Making("Boom", win.workbench, _boom))
+        with pytest.raises(RuntimeError, match="unexpected job failure"):
+            job.run()
+        assert job.cancelled is True
+        win.workbench.show("m")
+        assert win.workbench.plot_data.bars
+    finally:
+        win.close()
+        support.close_windows()

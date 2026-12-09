@@ -115,8 +115,8 @@ def _rows_class() -> Any:
         def jump_to(self, offset: int) -> int:
             """Jump directly to passing entry ``offset``, loading one bounded page from there."""
             target = max(0, int(offset))
-            self.beginResetModel()
             page = self._read(target)
+            self.beginResetModel()
             self._columns = list(page.columns)
             self._rows = [list(one) for one in page.rows]
             self._offset = int(page.start)

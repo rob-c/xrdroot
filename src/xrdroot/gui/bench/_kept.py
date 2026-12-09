@@ -188,7 +188,7 @@ class Column:
         another exactly as the engine's own loop pairs them.
         """
         if passing is None:
-            return self.content
+            return self.content.ravel() if self.content.ndim > 1 else self.content
         return self.slice(0, self.rows, passing)
 
     def slice(self, low: int, high: int, passing: Any = None) -> np.ndarray[Any, Any]:
@@ -200,7 +200,9 @@ class Column:
         """
         if self.offsets is None:
             part = self.content[low:high]
-            return part if passing is None else part[_kept_of(passing, low, high)]
+            if passing is not None:
+                part = part[_kept_of(passing, low, high)]
+            return part.ravel() if part.ndim > 1 else part
         part = self.content[int(self.offsets[low]) : int(self.offsets[high])]
         if passing is None:
             return part
@@ -230,9 +232,10 @@ class Column:
         gigabyte of ``int64`` for a count that is one number, and a picture asks for it.
         """
         if self.offsets is None:
+            width = int(np.prod(self.content.shape[1:]))
             if passing is None:
-                return self.rows
-            return int(np.count_nonzero(_kept_of(passing, 0, self.rows)))
+                return self.rows * width
+            return int(np.count_nonzero(_kept_of(passing, 0, self.rows))) * width
         if passing is None:
             return int(self.offsets[self.rows]) - int(self.offsets[0])
         runs = np.diff(self.offsets[: self.rows + 1])

@@ -261,6 +261,9 @@ class _Stepped(Generic[_Answer]):
             self._released()
             self._finished()
             return False
+        except BaseException:
+            self.cancel()
+            raise
         finally:
             bench._left()
         return True
