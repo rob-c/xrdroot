@@ -20,6 +20,7 @@ import numpy as np
 from ...buffer import Listed as _Listed
 from ...stacks import MultiGraph, Stack
 from .collections import TList, TObjArray
+from .hooks import update_pad
 from .objects import TNamed
 from .wrapping import adopt, register, unwrap, wrap
 
@@ -265,6 +266,12 @@ class TMultiGraph(_Holder):
         if self._histogram is None:
             self._histogram = self._frame()
         return self._histogram
+
+    def Browse(self, b: Any = None) -> None:
+        """``TMultiGraph::Browse``: draw with the browser's option (default ``A``) and update."""
+        option = b.GetDrawOption() if b is not None else ""
+        self.Draw(option or "A")
+        update_pad()
 
     def _frame(self) -> Any:
         """The frame as ROOT books it: a hundred bins at least, one per point of the graph

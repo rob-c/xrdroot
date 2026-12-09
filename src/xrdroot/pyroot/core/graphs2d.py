@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ...graph2d import GRAPHS2D, UNSET, Graph2D, members
+from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store
 from .wrapping import adopt, register, wrap
@@ -255,6 +256,12 @@ class TGraph2D(TNamed, TAttLine, TAttFill, TAttMarker):
 
     def GetFunction(self, name: Any) -> Any:
         return self.FindObject(name)
+
+    def Browse(self, b: Any = None) -> None:
+        """``TGraph2D::Browse``: draw with the browser's draw option (default ``P0``) and update."""
+        option = b.GetDrawOption() if b is not None else ""
+        self.Draw(option or "P0")
+        update_pad()
 
     def Clone(self, newname: str = "") -> Any:
         import copy

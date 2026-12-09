@@ -891,11 +891,19 @@ class Workbench:
             self._say(_sentence(why))
             return None
         search = self.explorer.trees(item.key)
-        chosen = self._choose(search.keys()[0]) if search.trees else ()
+        chosen = self._choose(search.keys()[0]) if search.trees else self._first_stored(item.key)
         for said in _tree_news(search):
             self._say(said)
         self._notify("files", "status", *chosen)
         return item
+
+    def _first_stored(self, file_key: str) -> tuple[Topic, ...]:
+        """Auto-display the first stored histogram or graph when a file has no tree."""
+        for child in self.explorer.children(file_key):
+            if child.kind in ("histogram", "graph"):
+                self._stored(child)
+                return ("plot",)
+        return ()
 
     def open_demo(self, folder: Any) -> Item | None:
         """Write the demo file (a peak on a falling background in ``m``, with ``pt``, ``eta``,

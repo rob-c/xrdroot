@@ -24,6 +24,7 @@ from ...graph import TEXT_ORDERS, Graph, text_delimiter, text_lines
 from ...graph import read_text as read_graph_text
 from .cformat import c_format
 from .hists import _cpp_text, _number
+from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
 from .refs import store
 from .wrapping import adopt, register, remember, unwrap, wrap
@@ -796,6 +797,12 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
 
     def SetEditable(self, editable: bool = True) -> None:
         """``SetEditable``: whether a pad lets the points be dragged; there is no pad to drag in."""
+
+    def Browse(self, b: Any = None) -> None:
+        """``TGraph::Browse``: draw with the browser's draw option (default ``ALP``) and update."""
+        option = b.GetDrawOption() if b is not None else ""
+        self.Draw(option or "ALP")
+        update_pad()
 
     def Clone(self, newname: str = "") -> Any:
         import copy

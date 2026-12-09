@@ -97,12 +97,117 @@ def paint_spark(painter: Any, counts: Any, box: Any) -> None:
         painter.drawRect(_core.QRectF(left, float(box.bottom()) - height, width, height))
 
 
+#: Width of the kind icon drawn beside each row's label, and gap after it.
+ICON_SIZE, ICON_GAP = 14, 6
+
+
+def _visual_level(item: Item, depth: int) -> int:
+    """Visual indent level: files at 0, folders/trees/objects at depth+1, branches at depth+2."""
+    if item.kind == "file":
+        return 0
+    if item.kind == "branch":
+        return depth + 2
+    return depth + 1
+
+
+def _paint_guides(painter: Any, rect: Any, level: int, gui: Any, core: Any) -> None:
+    """Draw thin vertical tree guide lines and a horizontal branch tick for nested rows."""
+    if level <= 0:
+        return
+    painter.setPen(gui.QPen(gui.QColor(PAPER["line"]), 1.0))
+    top, bottom, mid = rect.top(), rect.bottom(), rect.center().y()
+    for step in range(level):
+        x = rect.left() + SPARK_PAD + step * INDENT + INDENT // 2
+        painter.drawLine(x, top, x, bottom)
+    last_x = rect.left() + SPARK_PAD + (level - 1) * INDENT + INDENT // 2
+    painter.drawLine(last_x, mid, last_x + INDENT // 2, mid)
+
+
+def _icon_file(painter: Any, box: Any, gui: Any) -> None:
+    """Small rounded file icon for ROOT file roots."""
+    painter.setPen(gui.QPen(gui.QColor(PAPER["accent"]), 1.3))
+    painter.setBrush(gui.QBrush(gui.QColor(PAPER["card"])))
+    painter.drawRoundedRect(box.adjusted(1, 0, -2, 0), 2, 2)
+    painter.drawLine(box.left() + 4, box.center().y(), box.right() - 4, box.center().y())
+
+
+def _icon_folder(painter: Any, box: Any, opened: bool, gui: Any, core: Any) -> None:
+    """Small folder icon, warm-tinted when open and outlined when shut."""
+    colour = gui.QColor(PAPER["region"])
+    painter.setPen(gui.QPen(colour, 1.3))
+    fill = gui.QColor(colour)
+    fill.setAlpha(60 if opened else 0)
+    painter.setBrush(gui.QBrush(fill))
+    painter.drawRect(core.QRect(box.left() + 1, box.top() + 2, 5, 3))
+    painter.drawRoundedRect(box.adjusted(1, 4, -1, -1), 1, 1)
+
+
+def _icon_tree(painter: Any, box: Any, active: bool, gui: Any) -> None:
+    """Small table/tree icon, accented when this tree is active."""
+    colour = gui.QColor(PAPER["accent"] if active else PAPER["data"])
+    painter.setPen(gui.QPen(colour, 1.3))
+    fill = gui.QColor(colour)
+    fill.setAlpha(45 if active else 0)
+    painter.setBrush(gui.QBrush(fill))
+    painter.drawRoundedRect(box.adjusted(1, 1, -1, -1), 2, 2)
+    y = box.top() + 5
+    painter.drawLine(box.left() + 2, y, box.right() - 2, y)
+    painter.drawLine(box.center().x(), y, box.center().x(), box.bottom() - 2)
+
+
+def _icon_hist(painter: Any, box: Any, gui: Any, core: Any) -> None:
+    """Three-bar mini histogram icon."""
+    painter.setPen(gui.QPen(gui.QColor(PAPER["data"]), 1.0))
+    painter.setBrush(gui.QBrush(gui.QColor(PAPER["fill"])))
+    heights = (5, 11, 8)
+    for i, h in enumerate(heights):
+        painter.drawRect(core.QRect(box.left() + 1 + i * 4, box.bottom() - h, 3, h))
+
+
+def _icon_graph(painter: Any, box: Any, gui: Any, core: Any) -> None:
+    """Connected 3-point graph icon."""
+    colour = gui.QColor(PAPER["fit"])
+    painter.setPen(gui.QPen(colour, 1.4))
+    painter.setBrush(gui.QBrush(colour))
+    pts = [
+        core.QPoint(box.left() + 2, box.bottom() - 3),
+        core.QPoint(box.center().x(), box.top() + 4),
+        core.QPoint(box.right() - 2, box.top() + 7),
+    ]
+    painter.drawLine(pts[0], pts[1])
+    painter.drawLine(pts[1], pts[2])
+    for pt in pts:
+        painter.drawEllipse(pt, 1.8, 1.8)
+
+
+def _paint_icon(
+    painter: Any, box: Any, held: Item, opened: bool, active: bool, gui: Any, core: Any,
+) -> None:
+    """Draw a crisp vector icon matching ``held.kind``."""
+    kind = held.kind
+    if kind == "file":
+        _icon_file(painter, box, gui)
+    elif kind == "directory":
+        _icon_folder(painter, box, opened, gui, core)
+    elif kind == "tree":
+        _icon_tree(painter, box, active, gui)
+    elif kind == "histogram":
+        _icon_hist(painter, box, gui, core)
+    elif kind == "graph":
+        _icon_graph(painter, box, gui, core)
+    else:
+        colour = gui.QColor(PAPER["accent"] if held.expandable else PAPER["faint"])
+        painter.setPen(core.Qt.PenStyle.NoPen)
+        painter.setBrush(gui.QBrush(colour))
+        painter.drawEllipse(box.center(), 2.5, 2.5)
+
+
 def _row_class() -> Any:
     """The list's painter, built the first time a column is made."""
     _core, _gui, _widgets = qt_modules()
 
     class _Rows(_widgets.QStyledItemDelegate):  # type: ignore[misc, name-defined]
-        """One row: the picture of its kind, its name, its type, and its sparkline."""
+        """One row: tree guides, kind icon, name, type in monospace, and sparkline."""
 
         def __init__(self, owner: Any) -> None:
             super().__init__(owner)
@@ -110,40 +215,79 @@ def _row_class() -> Any:
             self._core, self._gui, self._widgets = qt_modules()
 
         def paint(self, painter: Any, option: Any, index: Any) -> None:
-            """Draw what the row is: a heading, or a branch with the shape of its column."""
+            """Draw what the row is: a file/folder/tree heading or a branch with its sparkline."""
             held = index.data(ITEM_ROLE)
             if held is None:
                 return
             chosen = bool(option.state & self._widgets.QStyle.StateFlag.State_Selected)
-            said = str(index.data(SHOWN_ROLE) or held.name)
-            room = option.rect.adjusted(SPARK_PAD + _indent(index), 3, -SPARK_PAD, -3)
+            depth = int(index.data(DEPTH_ROLE) or 0)
+            level = _visual_level(held, depth)
+            said = self._display_text(held, str(index.data(SHOWN_ROLE) or held.name))
+            left = SPARK_PAD + level * INDENT
+            room = option.rect.adjusted(left, 3, -SPARK_PAD, -3)
             painter.save()
+            painter.setRenderHint(self._gui.QPainter.RenderHint.Antialiasing, True)
             if chosen:
                 painter.fillRect(option.rect, option.palette.highlight())
             if index.data(SECTION_ROLE):
-                self._heading(painter, option, held, chosen, said, room)
+                self._heading(painter, option, held, chosen, said, room, level)
             else:
-                self._branch(painter, held, said, room, chosen)
+                self._branch(painter, option, held, said, room, chosen, level)
             painter.restore()
 
-        def _heading(self, painter: Any, option: Any, held: Item, chosen: bool, said: str,
-                    room: Any) -> None:  # fmt: skip
-            """A file, a folder or a tree: its name, and what it holds in smaller grey under it.
+        def _display_text(self, held: Item, said: str) -> str:
+            """Add fold chevrons visually on files and trees without changing ``SHOWN_ROLE``."""
+            if held.kind == "file":
+                mark = SHUT if held.key in self._owner._collapsed_files else OPEN
+                return f"{mark} {said}"
+            if held.kind == "tree":
+                mark = OPEN if held.key == self._owner.workbench.current else SHUT
+                return f"{mark} {said}"
+            return said
 
-            A chosen heading keeps the highlight the row was filled with, because a heading
-            filled in the paper's own white and lettered in white is a row that is not there:
-            a reader who clicks a folder would see the folder vanish.
-            """
+        def _heading(
+            self, painter: Any, option: Any, held: Item, chosen: bool, said: str,
+            room: Any, level: int,
+        ) -> None:
+            """A file, a folder or a tree: tinted row, guides, kind icon, and semibold/bold text."""
+            active = held.kind == "tree" and held.key == self._owner.workbench.current
             if not chosen:
-                painter.fillRect(option.rect, self._gui.QColor(PAPER["panel"]))
-            self._written(painter, room, held, said, chosen)
+                self._paint_heading_bg(painter, option.rect, held, active)
+            _paint_guides(painter, option.rect, level, self._gui, self._core)
+            icon_box = self._core.QRect(room.left(), room.top() + 2, ICON_SIZE, ICON_SIZE)
+            opened = self._owner.is_open(held.key)
+            _paint_icon(painter, icon_box, held, opened, active, self._gui, self._core)
+            text_room = room.adjusted(ICON_SIZE + ICON_GAP, 0, 0, 0)
+            self._written(painter, text_room, held, said, chosen)
 
-        def _branch(self, painter: Any, held: Item, said: str, room: Any, chosen: bool) -> None:
-            """A branch or an object: its name, its type in monospace beneath, its sparkline."""
+        def _paint_heading_bg(self, painter: Any, rect: Any, held: Item, active: bool) -> None:
+            """Subtle surface tint and left accent stripe for files and active trees."""
+            if active:
+                tint = self._gui.QColor(PAPER["accent"])
+                tint.setAlpha(24)
+                painter.fillRect(rect, tint)
+                painter.fillRect(
+                    self._core.QRect(rect.left(), rect.top(), 3, rect.height()),
+                    self._gui.QColor(PAPER["accent"]),
+                )
+            else:
+                painter.fillRect(rect, self._gui.QColor(PAPER["panel"]))
+            if held.kind == "file":
+                painter.setPen(self._gui.QPen(self._gui.QColor(PAPER["line"]), 1.0))
+                painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
+
+        def _branch(
+            self, painter: Any, option: Any, held: Item, said: str,
+            room: Any, chosen: bool, level: int,
+        ) -> None:
+            """A branch, histogram, or graph: guides, icon, name, type, and optional sparkline."""
+            _paint_guides(painter, option.rect, level, self._gui, self._core)
+            icon_box = self._core.QRect(room.left(), room.top() + 2, ICON_SIZE, ICON_SIZE)
+            _paint_icon(painter, icon_box, held, False, False, self._gui, self._core)
+            wide = room.adjusted(ICON_SIZE + ICON_GAP, 0, 0, 0)
             counts = self._owner.spark(held)
-            wide = room
             if counts is not None:
-                wide = room.adjusted(0, 0, -(SPARK_WIDTH + SPARK_PAD), 0)
+                wide = wide.adjusted(0, 0, -(SPARK_WIDTH + SPARK_PAD), 0)
                 spark = self._core.QRect(room.right() - SPARK_WIDTH, room.top() + 1,
                                          SPARK_WIDTH, min(SPARK_HEIGHT, room.height() - 2))
                 paint_spark(painter, counts, spark)
@@ -151,7 +295,13 @@ def _row_class() -> Any:
 
         def _written(self, painter: Any, room: Any, held: Item, said: str,
                      chosen: bool) -> None:  # fmt: skip
-            """The two lines of text, in the ink the row's state asks for."""
+            """The two lines of text, weighted by kind and in the ink the row's state asks for."""
+            title_font = self._gui.QFont(painter.font())
+            if held.kind == "file":
+                title_font.setWeight(self._gui.QFont.Weight.Bold)
+            elif held.kind in ("directory", "tree"):
+                title_font.setWeight(self._gui.QFont.Weight.DemiBold)
+            painter.setFont(title_font)
             ink = PAPER["card"] if chosen else PAPER["text"]
             elided = painter.fontMetrics().elidedText(
                 said, self._core.Qt.TextElideMode.ElideRight, room.width())
@@ -161,6 +311,7 @@ def _row_class() -> Any:
             painter.setPen(self._gui.QPen(self._gui.QColor(
                 PAPER["card"] if chosen else PAPER["faint"])))  # fmt: skip
             small = self._gui.QFont(painter.font())
+            small.setWeight(self._gui.QFont.Weight.Normal)
             small.setPixelSize(11)
             small.setFamily("Menlo")
             painter.setFont(small)
@@ -174,12 +325,6 @@ def _row_class() -> Any:
             return self._core.QSize(BRANCHES_WIDTH, tall)
 
     return _Rows
-
-
-def _indent(index: Any) -> int:
-    """How far in a row is drawn: one step for each folder it is inside, which is what says
-    where in a file it came from."""
-    return INDENT * int(index.data(DEPTH_ROLE) or 0)
 
 
 #: What a drag out of the column carries: the branch it started on, so that dropping it in an
@@ -255,6 +400,8 @@ def _column_class() -> Any:
             #: shuts it, and the folders above the current tree are added on every refresh, so
             #: that the way to the tree the window is showing is always open.
             self._opened: set[str] = set()
+            #: File roots the reader has folded shut (files start expanded).
+            self._collapsed_files: set[str] = set()
             self.heading, self.count = self._titled(widgets)
             self.filter = self._filter_box(widgets)
             self.list = self._listed(widgets)
@@ -330,6 +477,7 @@ def _column_class() -> Any:
             that file's, and a closed file has nothing open in it."""
             files = {one.key for one in self.workbench.explorer.roots()}
             self._opened = {one for one in self._opened if one.partition(":")[0] in files}
+            self._collapsed_files &= files
 
         def _above_current(self) -> None:
             """Open every folder above the current tree: the reader can always see where they
@@ -351,7 +499,8 @@ def _column_class() -> Any:
             made: list[Row] = []
             for opened in self.workbench.explorer.roots():
                 made.append(Row(opened))
-                made.extend(self._below(opened.key, 0))
+                if opened.key not in self._collapsed_files:
+                    made.extend(self._below(opened.key, 0))
             return made
 
         def _below(self, key: str, depth: int) -> list[Row]:
@@ -539,7 +688,9 @@ def _column_class() -> Any:
             its members as the branches under it. A branch that is neither - an object written
             whole, a column of words - goes to the workbench, which answers in the file's terms.
             """
-            if item.kind == "directory":
+            if item.kind == "file":
+                self._toggle_file(item.key)
+            elif item.kind == "directory":
                 self.toggle(item.key)
             elif item.kind == "branch" and item.plottable:
                 for hear in self.on_pick:
@@ -550,6 +701,14 @@ def _column_class() -> Any:
                 self.workbench.activate(item.key)
 
         # -- the folders, opened and shut --------------------------------------------------
+
+        def _toggle_file(self, key: str) -> None:
+            """Fold or unfold a file root row without closing the file."""
+            if key in self._collapsed_files:
+                self._collapsed_files.discard(key)
+            else:
+                self._collapsed_files.add(key)
+            self.refresh()
 
         def is_open(self, key: str) -> bool:
             """Whether a folder is showing what it holds: what its disclosure mark says."""

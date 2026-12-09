@@ -117,10 +117,9 @@ def test_the_five_menus_keep_every_action_for_the_keyboard(window: Any) -> None:
         window.actions)
 
 
-def test_the_welcome_page_stands_until_a_tree_is_current(demo: Path, tmp_path: Path) -> None:
-    """The page stands while there is nothing to draw. A file of two trees used to leave none
-    current and keep the page up; it now opens on the larger of them, so the file that keeps the
-    page up is one holding no tree at all."""
+def test_the_welcome_page_stands_until_a_file_is_open(demo: Path, tmp_path: Path) -> None:
+    """The welcome page stands while no file is open; opening a histogram-only file opens the
+    workbench and displays its histogram, and closing it returns to the welcome page."""
     bare = tmp_path / "bare.root"
     with create(str(bare)) as held:
         held["h"] = np.histogram(np.linspace(0.0, 10.0, 20), bins=5)
@@ -128,8 +127,10 @@ def test_the_welcome_page_stands_until_a_tree_is_current(demo: Path, tmp_path: P
     assert window.stack.currentIndex() == 0
     assert window.status_label.text() == bench_window.NO_FILE
     assert window.workbench.messages == []  # an empty window has nothing to apologise for
-    window.open_paths([bare])  # a file of no trees: nothing to stand the pad on
-    assert window.stack.currentIndex() == 0
+    window.open_paths([bare])  # histogram-only file opens the workbench and draws its histogram
+    assert window.stack.currentIndex() == 1
+    assert window.workbench.plot_data.bars
+    assert "bare.root" in window.status_label.text()
     window.open_paths([demo])
     assert window.stack.currentIndex() == 1
 

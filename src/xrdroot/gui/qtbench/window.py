@@ -458,7 +458,7 @@ class BenchWindow:
         the drawer too, because an empty Branches column, an empty inspector and an empty macro
         around a page that says "open a file" are three panels a newcomer has to rule out.
         """
-        open_now = self.workbench.current is not None
+        open_now = self.workbench.current is not None or bool(self.workbench.explorer.roots())
         self.stack.setCurrentIndex(1 if open_now else 0)
         for name in self.panels:
             self._column(name, open_now and self._wanted[name], remember=False)
@@ -527,7 +527,10 @@ class BenchWindow:
         """
         self._refresh_cache()
         if self.workbench.viewer is None:
-            self.status_label.setText(NO_FILE)
+            roots = self.workbench.explorer.roots()
+            self.status_label.setText(
+                f"{roots[0].name} · {roots[0].detail}" if roots else NO_FILE
+            )
             self.pass_bar.setVisible(False)
             return
         self.status_label.setText(self.workbench.status())

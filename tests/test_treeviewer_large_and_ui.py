@@ -250,3 +250,89 @@ def test_dash_grid_html_escapes_template_types_and_debounces_inputs(tmp_path: Pa
         assert treeviewer._type_of(viewer, "x") == "float64"
         rendered = treeviewer.grid_html(viewer, 0, 2)
         assert "a&lt;b&gt;c" in rendered and "d&amp;e" in rendered
+
+
+def test_graphs_root_displays_in_tbrowser_and_graph_browse_methods() -> None:
+    import xrdroot.pyroot as ROOT
+
+    class _BrowserOpt:
+        def GetDrawOption(self) -> str:
+            return "AP"
+
+    graphs = Path(__file__).parent / "data" / "graphs.root"
+    opened = ROOT.TFile.Open(str(graphs))
+    canvas = ROOT.TCanvas("c_graph_browse", "graphs", 240, 180)
+    try:
+        for key in opened.GetListOfKeys():
+            canvas.Clear()
+            key.ReadObj().Browse(None)
+            assert len(canvas.primitives) >= 1
+        opened.Get("tg").Browse(_BrowserOpt())
+        g2 = ROOT.TGraph2D(3)
+        for i in range(3):
+            g2.SetPoint(i, float(i), float(i * 2), float(i * 3))
+        canvas.Clear()
+        g2.Browse(None)
+        g2.Browse(_BrowserOpt())
+        assert len(canvas.primitives) >= 1
+        mg = ROOT.TMultiGraph("mg_browse", "mg")
+        mg.Add(opened.Get("tg"))
+        canvas.Clear()
+        mg.Browse(None)
+        mg.Browse(_BrowserOpt())
+        assert len(canvas.primitives) >= 1
+    finally:
+        canvas.Close()
+        opened.Close()
+
+
+def test_graphs_root_opens_and_draws_in_ttreeviewer_window(tmp_path: Path) -> None:
+    qt.application()
+    graphs = Path(__file__).parent / "data" / "graphs.root"
+    win = open_window([graphs], settings=support.settings_at(tmp_path / "s1"))
+    try:
+        assert win.stack.currentIndex() == 1
+        assert len(win.workbench.plot_data.curves) == 1
+        assert "graphs.root" in win.status_label.text()
+        names = [
+            win.branches.list.item(i).data(0x0100).name
+            for i in range(win.branches.list.count())
+        ]
+        assert names == ["graphs.root", "tg", "tge", "tgae"]
+        win.branches._picked(win.branches.list.item(0).data(0x0100))
+        assert win.branches.list.count() == 1
+        win.branches._picked(win.branches.list.item(0).data(0x0100))
+        assert win.branches.list.count() == 4
+    finally:
+        win.close()
+        support.close_windows()
+
+
+def test_left_tree_paints_folders_trees_histograms_graphs_and_empty_file(tmp_path: Path) -> None:
+    from xrdroot.graph import Graph
+
+    empty = tmp_path / "empty.root"
+    with create(str(empty)):
+        pass
+    rich = tmp_path / "rich.root"
+    with create(str(rich)) as fh:
+        fh["dir1/t1"] = {"a": np.arange(10, dtype=float)}
+        fh["dir1/t2"] = {"b": np.arange(5, dtype=float)}
+        fh["dir2/h1"] = np.histogram(np.arange(10.0), bins=4)
+        fh["dir2/g1"] = Graph.new("g1", np.arange(3.0), np.arange(3.0))
+    qt.application()
+    win = open_window([empty, rich], settings=support.settings_at(tmp_path / "s2"))
+    try:
+        col = win.branches
+        for row in range(col.list.count()):
+            item = col.list.item(row).data(0x0100)
+            if item.kind == "directory":
+                col.open_folder(item.key)
+        col.resize(260, 500)
+        col.show()
+        support.pump()
+        pix = col.grab()
+        assert pix.width() > 0 and pix.height() > 0
+    finally:
+        win.close()
+        support.close_windows()
