@@ -1199,3 +1199,27 @@ def test_a_tab_emptied_before_anything_was_put_in_it_is_removed(live: Any) -> No
     before = window.frame.GetNumberOfTabs(kRight)
     window.RemoveTab(position, index)
     assert window.frame.GetNumberOfTabs(kRight) == before - 1
+
+
+def test_double_clicking_an_unbrowsable_object_reports_error_instead_of_raising(
+    live: Any, capsys: pytest.CaptureFixture[str],
+) -> None:
+    _browser, window, files = live
+    chain = Path(__file__).parent / "data" / "chain.1.root"
+    opened = ROOT.TFile.Open(str(chain))
+    try:
+        file_item = files.fListTree.AddItem(files.fListTree.GetFirstItem(), chain.name, opened)
+        files.DoubleClicked(file_item, 1)
+        tree_item = files.fListTree.FindChildByName(file_item, "tree;1")
+        assert tree_item is not None
+        files.DoubleClicked(tree_item, 1)
+        evt_item = files.fListTree.FindChildByName(tree_item, "evt")
+        assert evt_item is not None
+        files.DoubleClicked(evt_item, 1)
+        assert "TGFileBrowser::DoubleClicked" in capsys.readouterr().err
+        assert "whole objects or maps" in window.frame.GetStatusText(0)
+        files.fNewBrowser = None
+        files.DoubleClicked(evt_item, 1)
+        assert "whole objects or maps" in capsys.readouterr().err
+    finally:
+        opened.Close()

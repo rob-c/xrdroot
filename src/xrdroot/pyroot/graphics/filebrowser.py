@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from ...errors import ROOTError
 from ...gui.browser.filepanel import FILE_TYPES, FilePanel
 from ...gui.browser.icons import icon
 from ...gui.browser.listtree import ListTreeItem, kButton3
@@ -311,11 +312,20 @@ class TGFileBrowser:
         self.fDblClick = True
         try:
             self._act(obj)
+        except ROOTError as why:
+            self._report_error(why)
+            return
         finally:
             self.fDblClick = False
             self.fNKeys = self.fCnt = 0
         if self.fNewBrowser is not None:
             self.fNewBrowser.PadModified()
+
+    def _report_error(self, why: ROOTError) -> None:
+        """Report an unbrowsable object cleanly instead of raising out of the Qt click slot."""
+        Error("TGFileBrowser::DoubleClicked", "%s", str(why))
+        if self.fNewBrowser is not None:
+            self.fNewBrowser.SetStatusText(str(why), 0)
 
     def _act(self, obj: Any) -> None:
         act = mimes.action(mimes.icon_name(obj) if _inherits(obj, "TKey") else _class(obj))
