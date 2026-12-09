@@ -66,6 +66,10 @@ class Curve:
     #: the curve as ROOT's ``P`` option marks a ``TSpline``'s, so that a reader sees how many
     #: there are and where the curve was free to bend. ``None`` for a function of a formula.
     knots: tuple[np.ndarray, np.ndarray] | None = None
+    #: Optional per-point error bars for a stored graph: ``((x_low, x_high), (y_low, y_high))``.
+    errors: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
+    #: Whether to draw data markers at each point (stored graphs), rather than a fit curve alone.
+    markers: bool = False
 
 
 @dataclass(frozen=True)
@@ -216,5 +220,5 @@ class PlotData:
     @property
     def empty(self) -> bool:
         """Nothing to draw: the face shows ``message`` instead."""
-        return (not self.bars and self.cells is None and self.points is None
-                and self.profile is None)  # fmt: skip
+        return (not self.bars and not self.curves and self.cells is None
+                and self.points is None and self.profile is None)  # fmt: skip

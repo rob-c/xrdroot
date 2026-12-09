@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from typing import Any
 
 from .plotdata import PlotData
 
@@ -171,12 +172,18 @@ def y_range(plot: PlotData) -> tuple[float, float]:
     """The vertical span to draw ``plot`` in, from the heights it holds.
 
     A linear axis starts at zero and leaves a tenth of the tallest bar above it, so the top
-    of the picture is not a line the data touches. A log axis cannot start at zero, so it
-    starts at half the smallest positive content - a bar half the height of the shortest one
-    still reads - and reaches twice the tallest, which is the same tenth of the picture's
+    of the picture is not a line the data touches; a standalone graph reaching below zero
+    keeps its negative span with a tenth's margin either side. A log axis cannot start at zero,
+    so it starts at half the smallest positive content - a bar half the height of the shortest
+    one still reads - and reaches twice the tallest, which is the same tenth of the picture's
     height said as a factor. With nothing to draw, or nothing with a height, the span is the
     unit interval every empty plot is drawn in.
     """
+    if not plot.bars and plot.curves and not plot.log_y:
+        span = _curve_span(plot.curves)
+        if span is not None and span[0] < 0.0:
+            margin = (span[1] - span[0]) * 0.1 or 1.0
+            return (span[0] - margin, span[1] + margin)
     top = max(_bar_heights(plot) + _curve_heights(plot), default=0.0)
     if top <= 0.0:
         return (0.0, 1.0)
@@ -184,6 +191,26 @@ def y_range(plot: PlotData) -> tuple[float, float]:
         return (0.0, top * 1.1)
     lowest = min(_positive_heights(plot), default=0.0)
     return (lowest / 2.0 if lowest > 0.0 else top / 100.0, top * 2.0)
+
+
+def _curve_bounds(curve: Any) -> tuple[list[float], list[float]]:
+    """Finite lower and upper y positions for a curve, including error bars when present."""
+    if curve.errors is None:
+        finite = _finite(curve.y)
+        return finite, finite
+    low_err, high_err = curve.errors[1]
+    return _finite(curve.y - low_err), _finite(curve.y + high_err)
+
+
+def _curve_span(curves: Iterable[Any]) -> tuple[float, float] | None:
+    """Overall vertical extent across ``curves``, or ``None`` when none has finite points."""
+    lows: list[float] = []
+    highs: list[float] = []
+    for curve in curves:
+        low, high = _curve_bounds(curve)
+        lows.extend(low)
+        highs.extend(high)
+    return (min(lows), max(highs)) if lows else None
 
 
 def _bar_heights(plot: PlotData) -> list[float]:
@@ -194,8 +221,8 @@ def _bar_heights(plot: PlotData) -> list[float]:
 
 
 def _curve_heights(plot: PlotData) -> list[float]:
-    """The highest point of each function drawn over the plot."""
-    return [max(_finite(curve.y), default=0.0) for curve in plot.curves]
+    """The highest point of each function or graph drawn over the plot."""
+    return [max(_curve_bounds(curve)[1], default=0.0) for curve in plot.curves]
 
 
 def _positive_heights(plot: PlotData) -> list[float]:

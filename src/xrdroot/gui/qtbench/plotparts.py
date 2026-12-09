@@ -464,8 +464,29 @@ def x_range(plot: PlotData) -> tuple[float, float]:
     if plot.profile is not None and len(plot.profile.x):
         return _profile_x(plot.profile)
     if plot.curves:
-        return float(np.min(plot.curves[0].x)), float(np.max(plot.curves[0].x))
+        return _curve_x(plot.curves)
     return 0.0, 1.0
+
+
+def _curve_x(curves: tuple[Any, ...]) -> tuple[float, float]:
+    """Horizontal span across ``curves``, including error bars and padding for marked graphs."""
+    lows, highs = [], []
+    padded = False
+    for curve in curves:
+        if not len(curve.x):
+            continue
+        padded = padded or curve.markers
+        x_low = curve.x - curve.errors[0][0] if curve.errors is not None else curve.x
+        x_high = curve.x + curve.errors[0][1] if curve.errors is not None else curve.x
+        lows.append(float(np.min(x_low)))
+        highs.append(float(np.max(x_high)))
+    if not lows:
+        return 0.0, 1.0
+    low, high = min(lows), max(highs)
+    if not padded:
+        return low, high
+    margin = (high - low) * 0.05 or 1.0
+    return low - margin, high + margin
 
 
 def _profile_x(profile: Profile) -> tuple[float, float]:

@@ -163,12 +163,15 @@ def _xy_span(plot: PlotData, axis: int) -> tuple[float, float]:
 
 
 def _z_span(plot: PlotData) -> tuple[float, float]:
-    """What the box's height means: the third expression's range, else the greatest bin."""
+    """What the box's height means: the third expression's range, else the cell contents."""
     points = plot.points
     if plot.chart in CLOUD and points is not None and len(points.ranges) == 3:
         return (float(points.ranges[2][0]), float(points.ranges[2][1]))
     cells = plot.cells
-    return (0.0, cell_ends(cells)[1] if cells is not None else 1.0)
+    if cells is None:
+        return (0.0, 1.0)
+    low, high = cell_ends(cells)
+    return (low if low < 0.0 else 0.0, high)
 
 
 def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:

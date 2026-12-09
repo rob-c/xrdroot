@@ -39,6 +39,9 @@ DISC_RADIUS, CAP_WIDTH = 2.0, 3.0
 #: The radius of a fitted spline's knot and the width of its ring: small and open, ROOT's ``P``.
 KNOT_RADIUS, KNOT_WIDTH = 3.0, 1.2
 
+#: Palette tokens cycled when several stored graphs share one frame (``TMultiGraph``).
+GRAPH_TOKENS = ("data", "fit", "good", "region")
+
 #: How solid the entries inside the regions are drawn over everything shown: enough to be read
 #: as a second distribution over the first, little enough that the outline below it still does.
 REGION_FILL, REGION_WIDTH = 0.45, 1.7
@@ -67,8 +70,8 @@ def paint(painter: Any, plot: PlotData, box: Box, look: Look) -> None:
     ghost = scaled_before(plot)
     for bars in plot.bars:
         _layer(painter, plot, bars, ghost, xs, ys, box, look)
-    for curve in plot.curves:
-        paint_curve(painter, curve, xs, ys, box, look)
+    for index, curve in enumerate(plot.curves):
+        paint_curve(painter, curve, xs, ys, box, look, index)
 
 
 def _layer(painter: Any, plot: PlotData, bars: Bars, ghost: np.ndarray | None, xs: Any,
@@ -186,7 +189,7 @@ def _traced(painter: Any, bars: Bars, values: np.ndarray, xs: Any, ys: Any) -> N
 
 
 def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box,
-                look: Look) -> None:  # fmt: skip
+                look: Look, index: int = 0) -> None:  # fmt: skip
     """A function over the bars: solid where it was fitted, dashed where it only predicts.
 
     Fitted in two side bands, the background is a fit inside them and a *guess* between them -
@@ -194,6 +197,9 @@ def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box,
     curve being tried from the function explorer is dashed everywhere, and a thumbnail keeps
     no knots: they are a note about how the curve was made, and a card is the data alone.
     """
+    if curve.markers:
+        _paint_graph(painter, curve, xs, ys, look, index)
+        return
     qt = tools()
     heights = np.nan_to_num(curve.y, nan=0.0, posinf=0.0, neginf=0.0)
     points = [qt.core.QPointF(xs.to_pixel(float(x)), ys.to_pixel(float(y)))
@@ -210,6 +216,46 @@ def paint_curve(painter: Any, curve: Curve, xs: Any, ys: Any, box: Box,
             _within(painter, points, (low, high), xs, box)
     if not look.mini:
         paint_knots(painter, curve, xs, ys)
+
+
+def _paint_graph(painter: Any, curve: Curve, xs: Any, ys: Any, look: Look, index: int) -> None:
+    """A stored graph: connected polyline, optional x/y error bars, and a disc at each point."""
+    qt = tools()
+    heights = np.nan_to_num(curve.y, nan=0.0, posinf=0.0, neginf=0.0)
+    coords = [(xs.to_pixel(float(x)), ys.to_pixel(float(y)))
+              for x, y in zip(curve.x, heights, strict=False)]  # fmt: skip
+    token = GRAPH_TOKENS[index % len(GRAPH_TOKENS)]
+    if len(coords) >= 2:
+        painter.setBrush(qt.core.Qt.BrushStyle.NoBrush)
+        painter.setPen(stroke(token, OUTLINE_WIDTH))
+        painter.drawPolyline([qt.core.QPointF(px, py) for px, py in coords])
+    if curve.errors is not None:
+        _paint_graph_errors(painter, curve, heights, xs, ys, look, token)
+    painter.setPen(stroke(token, THUMB_BAR if look.mini else 1.0))
+    painter.setBrush(tint(token))
+    for px, py in coords:
+        paint_marker(painter, (px, py), DISC_RADIUS, look.mini)
+
+
+def _paint_graph_errors(painter: Any, curve: Curve, heights: np.ndarray, xs: Any, ys: Any,
+                        look: Look, token: str) -> None:  # fmt: skip
+    """Draw horizontal and vertical error bars for a stored ``TGraphErrors``/``AsymmErrors``."""
+    qt = tools()
+    assert curve.errors is not None
+    (x_low, x_high), (y_low, y_high) = curve.errors
+    painter.setPen(stroke(token, THUMB_BAR if look.mini else 1.0))
+    for x, y, xl, xh, yl, yh in zip(curve.x, heights, x_low, x_high, y_low, y_high, strict=False):
+        px, py = xs.to_pixel(float(x)), ys.to_pixel(float(y))
+        if yl > 0.0 or yh > 0.0:
+            paint_bar(painter, px, ys.to_pixel(float(y + yh)), ys.to_pixel(float(y - yl)),
+                      CAP_WIDTH, look.mini)  # fmt: skip
+        if xl > 0.0 or xh > 0.0:
+            left, right = xs.to_pixel(float(x - xl)), xs.to_pixel(float(x + xh))
+            painter.drawLine(qt.core.QPointF(left, py), qt.core.QPointF(right, py))
+            if not look.mini:
+                for end in (left, right):
+                    painter.drawLine(qt.core.QPointF(end, py - CAP_WIDTH),
+                                     qt.core.QPointF(end, py + CAP_WIDTH))  # fmt: skip
 
 
 def paint_knots(painter: Any, curve: Curve, xs: Any, ys: Any) -> None:

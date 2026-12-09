@@ -74,10 +74,10 @@ from ._picture import (
     comparison_plot,
     counted,
     curve_of,
-    graph_curve,
     profile_of,
     pulls_of,
     side_bands,
+    stored_plot,
 )
 from ._reading import Reading
 from ._values import (
@@ -4801,17 +4801,8 @@ class Workbench:
         self._paint = None  # nor are these bars that tree's bars
 
     def _stored(self, item: Item) -> None:
-        """Show a histogram or a graph as the file stores it, with nothing cut and nothing
-        fitted."""
-        held = self.explorer.object(item.key)
-        if item.kind == "graph":
-            self._shown = PlotData(title=item.name, x_label=item.name,
-                                   curves=(graph_curve(held, item.name),),
-                                   log_y=self._log_y, entries=len(held))
-            return
-        self._shown = PlotData(title=item.detail, x_label=held.axes[0].label,
-                               bars=(bars_of(held, "data", item.name),), log_y=self._log_y,
-                               entries=int(held.entries))
+        """Show a histogram, stack or graph as the file stores it, with nothing cut or fitted."""
+        self._shown = stored_plot(self.explorer.object(item.key), item, self._log_y)
 
     def _snapshot(self) -> _Snapshot:
         """What the workbench holds now, as the plain data undo puts back."""

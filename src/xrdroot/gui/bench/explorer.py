@@ -12,9 +12,14 @@ import pathlib
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import numpy as np
+
 from ...errors import UnsupportedFeatureError
 from ...file import open_root
+from ...graph2d import GRAPHS2D, Graph2D
+from ...graph2d import members as graph2d_members
 from ...objects import TREE_CLASSES
+from ...stacks import MultiGraph, Stack
 from ...tree import Group
 from ._format import sized
 
@@ -129,6 +134,18 @@ class _Open:
     file: Any
 
 
+def _dressed_object(classname: str, value: Any) -> Any:
+    """Turn a raw ``TGraph2D``/``TGraph2DErrors`` record into a :class:`Graph2D`."""
+    if classname not in GRAPHS2D or not isinstance(value, dict):
+        return value
+    row = graph2d_members(classname=classname)
+    row.update(value)
+    row["fHistogram"] = None
+    for key in ("fX", "fY", "fZ", *GRAPHS2D[classname]):
+        row[key] = np.asarray(row[key], dtype=np.float64).reshape(-1)
+    return Graph2D(classname, row)
+
+
 def _kind_of(classname: str) -> Kind:
     """What an item is, from ROOT's class name alone.
 
@@ -142,7 +159,7 @@ def _kind_of(classname: str) -> Kind:
         return "directory"
     if classname.startswith(_HISTOGRAMS):
         return "histogram"
-    if classname.startswith("TGraph"):
+    if classname.startswith("TGraph") or classname == "TMultiGraph":
         return "graph"
     return "object"
 
@@ -552,8 +569,12 @@ class Explorer:
         return found.classname
 
     def _object_detail(self, found: _Found) -> str:
-        """A histogram's or a graph's size, in the word for what that kind counts."""
+        """A histogram's, stack's or graph's size, in the word for what that kind counts."""
         held = found.holder
+        if isinstance(held, MultiGraph):
+            return f"{found.classname} · {sized(len(held), 'graph', 'graphs')}"
+        if isinstance(held, Stack):
+            return f"{found.classname} · {sized(len(held), 'histogram', 'histograms')}"
         size, what = ((len(held), ("point", "points")) if found.kind == "graph"
                       else (held.entries, ("entry", "entries")))
         return f"{found.classname} · {sized(size, *what)}"
@@ -576,7 +597,7 @@ class Explorer:
         """The object an item names, read once: a tree read for its entry count is the tree the
         viewer opens, so a listing costs one read and not one per row."""
         if key not in self._read:
-            self._read[key] = holder[name]
+            self._read[key] = _dressed_object(holder.classnames().get(name, ""), holder[name])
         return self._read[key]
 
     def _lookup(self, key: str) -> _Found:

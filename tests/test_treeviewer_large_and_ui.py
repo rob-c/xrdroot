@@ -390,3 +390,193 @@ def test_view_graphs_root_exits_cleanly_without_qt_shutdown_segfault() -> None:
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     done = subprocess.run([sys.executable, "-c", code], env=env, check=False, timeout=30)
     assert done.returncode == 0
+
+
+def _nonwhite_pixels(image: Any) -> int:
+    """Count non-white pixels in an RGBA ``QImage``."""
+    arr = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), image.width(), 4)
+    return int(np.any(arr[:, :, :3] != 255, axis=-1).sum())
+
+
+def test_viewer_renders_stored_graphs_from_file() -> None:
+    """Stored 1-D graphs paint markers and error bars instead of an empty frame."""
+    from xrdroot.gui.qtbench.plot import PlotWidget, thumbnail
+
+    qt.application()
+    graphs = Path(__file__).parent / "data" / "graphs.root"
+    bench = Workbench()
+    bench.open(graphs)
+    widget = PlotWidget()
+    try:
+        for key in ("graphs.root:tg", "graphs.root:tge", "graphs.root:tgae"):
+            bench.activate(key)
+            data = bench.plot_data
+            assert not data.empty
+            assert data.curves[0].markers
+            widget.set_data(data)
+            assert _nonwhite_pixels(widget.render_image(320, 220)) > 2000
+            assert thumbnail(data, 108, 66).width() == 108
+    finally:
+        bench.close_file()
+        widget.close()
+        support.close_windows()
+
+
+def test_viewer_scales_negative_single_point_and_empty_graph_curves() -> None:
+    """Marked graphs handle negative y ranges, single points, empty curves, and y-only errors."""
+    from xrdroot.gui.bench import axes
+    from xrdroot.gui.bench._picture import graph_curve
+    from xrdroot.gui.bench.plotdata import Curve, PlotData
+    from xrdroot.gui.qtbench import plotparts
+    from xrdroot.gui.qtbench.plot import PlotWidget
+
+    qt.application()
+    single = Curve(
+        x=np.array([2.0]), y=np.array([-3.0]), label="one", markers=True,
+        errors=((np.array([0.0]), np.array([0.0])), (np.array([0.0]), np.array([0.0]))),
+    )
+    assert plotparts.x_range(PlotData(curves=(single,))) == (1.0, 3.0)
+    assert axes.y_range(PlotData(curves=(single,))) == (-4.0, -2.0)
+    widget = PlotWidget()
+    try:
+        widget.set_data(PlotData(curves=(single,)))
+        assert _nonwhite_pixels(widget.render_image(200, 140)) > 100
+    finally:
+        widget.close()
+        support.close_windows()
+
+    empty_curve = Curve(x=np.zeros(0), y=np.zeros(0), label="empty", markers=True)
+    assert plotparts.x_range(PlotData(curves=(empty_curve,))) == (0.0, 1.0)
+    assert axes.y_range(PlotData(curves=(empty_curve,))) == (0.0, 1.0)
+
+    class _OnlyYErr:
+        x = np.array([0.0, 1.0])
+        y = np.array([-2.0, 1.0])
+        yerr = (np.array([0.5, 0.5]), np.array([0.5, 0.5]))
+
+    curved = graph_curve(_OnlyYErr(), "yonly")
+    assert curved.errors is not None
+    assert np.all(curved.errors[0][0] == 0.0)
+    low, high = axes.y_range(PlotData(curves=(curved,)))
+    assert low < -2.5
+    assert high > 1.5
+
+
+def _write_gallery_file(path: Path) -> None:
+    """Write TH2, TH3, TGraph2D (surface + tiny cloud) and TMultiGraph objects to ``path``."""
+    import xrdroot.pyroot as ROOT
+
+    out = ROOT.TFile.Open(str(path), "RECREATE")
+    h2 = ROOT.TH2F("h2_gauss", "2-D;x;y", 10, -2, 2, 10, -2, 2)
+    h3 = ROOT.TH3F("h3_sphere", "3-D;x;y;z", 6, -2, 2, 6, -2, 2, 6, -2, 2)
+    coords = (-1.0, 0.0, 1.0)
+    for x in coords:
+        for y in coords:
+            h2.Fill(x, y)
+            for z in coords:
+                h3.Fill(x, y, z)
+    g2 = ROOT.TGraph2D("g2_wave", "Wave;x;y;z")
+    pts = [
+        (-1.0, -1.0, -1.0), (1.0, -1.0, 0.5), (-1.0, 1.0, 0.5),
+        (1.0, 1.0, 1.0), (0.0, 0.0, -0.5),
+    ]
+    for idx, (x, y, z) in enumerate(pts):
+        g2.SetPoint(idx, x, y, z)
+    g2_tiny = ROOT.TGraph2D("g2_tiny", "Tiny;x;y;z")
+    g2_tiny.SetPoint(0, 1.0, 2.0, 3.0)
+    mg = ROOT.TMultiGraph("mg", "Multi;x;y")
+    mg.Add(ROOT.TGraph(2, np.array([0.0, 2.0]), np.array([1.0, 3.0])))
+    mg.Add(ROOT.TGraph(2, np.array([1.0, 3.0]), np.array([2.0, 4.0])))
+    mg_empty = ROOT.TMultiGraph("mg_empty", "Empty")
+    for obj in (h2, h3, g2, g2_tiny, mg, mg_empty):
+        obj.Write()
+    out.Close()
+
+
+def test_viewer_renders_2d_3d_histograms_graph2d_and_multigraph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stored TH2, TH3, TGraph2D and TMultiGraph render cleanly in the viewer."""
+    from xrdroot.gui.bench import _picture
+    from xrdroot.gui.qtbench.plot import PlotWidget
+
+    qt.application()
+    path = tmp_path / "gallery.root"
+    _write_gallery_file(path)
+    bench = Workbench()
+    bench.open(path)
+    widget = PlotWidget()
+    try:
+        expected = {
+            "gallery.root:h2_gauss": "COLZ",
+            "gallery.root:h3_sphere": "PCOL",
+            "gallery.root:g2_wave": "SURF1",
+            "gallery.root:g2_tiny": "PCOL",
+            "gallery.root:mg": "HIST",
+        }
+        for key, chart in expected.items():
+            bench.activate(key)
+            data = bench.plot_data
+            assert not data.empty
+            assert data.chart == chart
+            widget.set_data(data)
+            assert _nonwhite_pixels(widget.render_image(360, 240)) > 1500
+
+        monkeypatch.setattr(_picture, "VOXEL_LIMIT", 5)
+        bench.activate("gallery.root:h3_sphere")
+        assert bench.plot_data.points is not None
+        assert len(bench.plot_data.points.x) == 5
+        _assert_gallery_metadata(bench)
+    finally:
+        bench.close_file()
+        widget.close()
+        support.close_windows()
+
+
+def _assert_gallery_metadata(bench: Workbench) -> None:
+    """Verify empty MultiGraph messaging and Explorer counts for stored graphs."""
+    bench.activate("gallery.root:mg_empty")
+    assert bench.plot_data.empty
+    assert "no points" in bench.plot_data.message
+    assert "5 points" in bench.explorer.item("gallery.root:g2_wave").detail
+    assert "2 graphs" in bench.explorer.item("gallery.root:mg").detail
+
+
+def test_viewer_renders_thstack_and_reports_empty_stack() -> None:
+    """Stored ``THStack`` objects overlay 1-D histograms and report empty stacks cleanly."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.gui.bench import _picture
+    from xrdroot.gui.bench.explorer import Explorer, Item, _Found
+    from xrdroot.gui.qtbench.plot import PlotWidget
+    from xrdroot.pyroot.core.wrapping import unwrap
+
+    qt.application()
+    hs = ROOT.THStack("hs", "Stack")
+    h1a = ROOT.TH1F("h1a", "a;x", 4, 0, 4)
+    h1b = ROOT.TH1F("h1b", "b;x", 4, 0, 4)
+    h1a.Fill(1.0)
+    h1b.Fill(2.0)
+    hs.Add(h1a)
+    hs.Add(h1b)
+    hs_empty = ROOT.THStack("hs_empty", "EmptyStack")
+
+    stack_item = Item(
+        "histogram", "hs", "gallery.root:hs", "THStack · 2 histograms", False, True,
+    )
+    stack_plot = _picture.stored_plot(unwrap(hs), stack_item)
+    assert not stack_plot.empty
+    assert len(stack_plot.bars) == 2
+
+    widget = PlotWidget()
+    try:
+        widget.set_data(stack_plot)
+        assert _nonwhite_pixels(widget.render_image(360, 240)) > 1500
+    finally:
+        widget.close()
+        support.close_windows()
+
+    empty_stack = _picture.stored_plot(unwrap(hs_empty), stack_item)
+    assert empty_stack.empty
+    assert "no 1-D histograms" in empty_stack.message
+    found_stack = _Found("histogram", "gallery.root:hs", "hs", unwrap(hs), "THStack")
+    assert Explorer()._object_detail(found_stack) == "THStack · 2 histograms"

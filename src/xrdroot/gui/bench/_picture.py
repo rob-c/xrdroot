@@ -14,14 +14,18 @@ from typing import Any
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...graph2d import Graph2D
+from ...stacks import MultiGraph, Stack
 from ...treeview import Comparison
 from ..workbench import numeric
 from .charts import PROFILE_MINIMUM
-from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData, Profile, Pulls
+from .plotdata import Band, Bars, BarsStyle, Cells, Curve, PlotData, Points, Profile, Pulls
 
 #: How many points a fitted curve is sampled at across its range: enough that a peak a hundred
 #: bins wide still looks like a curve, few enough that a drag can be answered as it happens.
 SAMPLES = 400
+#: Maximum non-empty voxels shown for a stored 3-D histogram so turning stays responsive.
+VOXEL_LIMIT = 5_000
 
 
 def counted(viewer: Any, cut: str | None = None) -> tuple[int, int]:
@@ -112,10 +116,195 @@ def curve_of(function: Any, ends: tuple[float, float], label: str,
                  ranges=ranges, preview=preview)
 
 
+def _axis_bars(bars: Any, count: int) -> tuple[np.ndarray, np.ndarray]:
+    """One axis's error bars as ``(low, high)`` float arrays, or zeros when absent."""
+    if bars is None:
+        zeros = np.zeros(count, dtype=float)
+        return (zeros, zeros)
+    return (np.asarray(bars[0], dtype=float), np.asarray(bars[1], dtype=float))
+
+
+def _graph_errors(
+    graph: Any,
+) -> tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None:
+    """Per-point error bars ``((x_low, x_high), (y_low, y_high))``, or ``None`` when absent."""
+    xerr = getattr(graph, "xerr", None)
+    yerr = getattr(graph, "yerr", None)
+    if xerr is None and yerr is None:
+        return None
+    count = len(graph.x)
+    return (_axis_bars(xerr, count), _axis_bars(yerr, count))
+
+
 def graph_curve(graph: Any, label: str) -> Curve:
-    """A stored graph as a line: its points, in the order the file wrote them."""
-    return Curve(x=np.asarray(graph.x, dtype=float), y=np.asarray(graph.y, dtype=float),
-                 label=label)
+    """A stored graph as marked points with optional error bars, in the order the file wrote."""
+    return Curve(
+        x=np.asarray(graph.x, dtype=float),
+        y=np.asarray(graph.y, dtype=float),
+        label=label,
+        errors=_graph_errors(graph),
+        markers=True,
+    )
+
+
+def _title_parts(title: str) -> tuple[str, str, str, str]:
+    """Split a ROOT ``title;x;y;z`` string into four trimmed labels."""
+    parts = [part.strip() for part in str(title).split(";")]
+    while len(parts) < 4:
+        parts.append("")
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def _padded_axis(span: tuple[float, float]) -> tuple[float, float]:
+    """Ensure a 3-D axis has non-zero width when points collapse to a single value."""
+    low, high = span
+    return (low - 1.0, high + 1.0) if abs(high - low) < 1e-9 else (low, high)
+
+
+def _axis_label(preferred: str, fallback: str) -> str:
+    """Return ``preferred`` when non-empty, else ``fallback``."""
+    return preferred if preferred else fallback
+
+
+def _graph2d_surface(held: Graph2D, item: Any, labels: tuple[str, str, str]) -> PlotData:
+    """A stored ``TGraph2D`` of 3+ points rendered as a rotatable 3-D ``SURF1`` surface."""
+    hist = held.histogram()
+    x_lab, y_lab, z_lab = labels
+    return PlotData(
+        title=item.detail,
+        x_label=_axis_label(x_lab, _axis_label(hist.axes[0].label, "x")),
+        y_label=_axis_label(y_lab, _axis_label(hist.axes[1].label, "y")),
+        z_label=_axis_label(z_lab, "z"),
+        cells=cells_of(hist),
+        chart="SURF1",
+        entries=len(held),
+    )
+
+
+def _graph2d_cloud(held: Graph2D, item: Any, labels: tuple[str, str, str]) -> PlotData:
+    """A stored ``TGraph2D`` with fewer than 3 points rendered as a 3-D point cloud."""
+    x_lab, y_lab, z_lab = labels
+    ranges = tuple(_padded_axis(held.extent(axis)) for axis in (0, 1, 2))
+    return PlotData(
+        title=item.detail,
+        x_label=_axis_label(x_lab, "x"),
+        y_label=_axis_label(y_lab, "y"),
+        z_label=_axis_label(z_lab, "z"),
+        points=Points(x=held.x, y=held.y, z=held.z, ranges=ranges, total=len(held)),
+        chart="PCOL",
+        entries=len(held),
+    )
+
+
+def _graph2d_plot(held: Graph2D, item: Any) -> PlotData:
+    """A stored ``TGraph2D``: Delaunay surface (``SURF1``) for 3+ points, else 3-D points."""
+    _head, x_lab, y_lab, z_lab = _title_parts(held.title)
+    labels = (x_lab, y_lab, z_lab)
+    if len(held) >= 3:
+        return _graph2d_surface(held, item, labels)
+    return _graph2d_cloud(held, item, labels)
+
+
+def _multi_graph_plot(held: MultiGraph, item: Any, log_y: bool) -> PlotData:
+    """A stored ``TMultiGraph``: all non-empty graphs overlaid in one frame."""
+    _head, x_lab, y_lab, _z = _title_parts(held.title)
+    curves = tuple(graph_curve(one, one.name) for one in held if len(one))
+    return PlotData(
+        title=item.name,
+        x_label=_axis_label(x_lab, item.name),
+        y_label=_axis_label(y_lab, "y"),
+        curves=curves,
+        log_y=log_y,
+        entries=sum(len(one) for one in held),
+        message="" if curves else f"{item.name} holds no points to draw",
+    )
+
+
+def _graph_plot(held: Any, item: Any, log_y: bool) -> PlotData:
+    """A stored 1-D graph, multi-graph, or 2-D graph as a :class:`PlotData`."""
+    if isinstance(held, Graph2D):
+        return _graph2d_plot(held, item)
+    if isinstance(held, MultiGraph):
+        return _multi_graph_plot(held, item, log_y)
+    _head, x_lab, y_lab, _z = _title_parts(held.title)
+    return PlotData(
+        title=item.name,
+        x_label=_axis_label(x_lab, item.name),
+        y_label=_axis_label(y_lab, "y"),
+        curves=(graph_curve(held, item.name),),
+        log_y=log_y,
+        entries=len(held),
+    )
+
+
+def _th3_plot(held: Any, item: Any) -> PlotData:
+    """A stored 3-D histogram as a rotatable 3-D cloud of its non-empty voxel centres."""
+    values = np.asarray(held.values(), dtype=float)
+    nonempty = np.argwhere(np.isfinite(values) & (values != 0.0))
+    if len(nonempty) > VOXEL_LIMIT:
+        weights = np.abs(values[nonempty[:, 0], nonempty[:, 1], nonempty[:, 2]])
+        nonempty = nonempty[np.argpartition(weights, -VOXEL_LIMIT)[-VOXEL_LIMIT:]]
+    centres = [0.5 * (np.asarray(held.edges(i), dtype=float)[:-1]
+                      + np.asarray(held.edges(i), dtype=float)[1:]) for i in range(3)]
+    ranges = tuple((float(axis.low), float(axis.high)) for axis in held.axes)
+    return PlotData(
+        title=item.detail,
+        x_label=held.axes[0].label or "x",
+        y_label=held.axes[1].label or "y",
+        z_label=held.axes[2].label or "z",
+        points=Points(
+            x=centres[0][nonempty[:, 0]],
+            y=centres[1][nonempty[:, 1]],
+            z=centres[2][nonempty[:, 2]],
+            ranges=ranges,
+            total=int(held.entries),
+        ),
+        chart="PCOL",
+        entries=int(held.entries),
+    )
+
+
+def _stack_plot(held: Stack, item: Any, log_y: bool) -> PlotData:
+    """A stored ``THStack``: its 1-D histograms overlaid on one frame."""
+    hists = [one for one in held if len(one.axes) == 1]
+    if not hists:
+        return PlotData(title=item.detail, message=f"{item.name} holds no 1-D histograms to draw")
+    bars = tuple(bars_of(one, "data" if idx == 0 else "subtracted", one.name)
+                 for idx, one in enumerate(hists))
+    return PlotData(
+        title=item.detail,
+        x_label=hists[0].axes[0].label,
+        bars=bars,
+        log_y=log_y,
+        entries=sum(int(one.entries) for one in hists),
+    )
+
+
+def stored_plot(held: Any, item: Any, log_y: bool = False) -> PlotData:
+    """Show any stored 1-D/2-D/3-D histogram, stack, or graph from a ROOT file."""
+    if item.kind == "graph":
+        return _graph_plot(held, item, log_y)
+    if isinstance(held, Stack):
+        return _stack_plot(held, item, log_y)
+    dim = len(held.axes)
+    if dim == 2:
+        return PlotData(
+            title=item.detail,
+            x_label=held.axes[0].label or "x",
+            y_label=held.axes[1].label or "y",
+            cells=cells_of(held),
+            chart="COLZ",
+            entries=int(held.entries),
+        )
+    if dim == 3:
+        return _th3_plot(held, item)
+    return PlotData(
+        title=item.detail,
+        x_label=held.axes[0].label,
+        bars=(bars_of(held, "data", item.name),),
+        log_y=log_y,
+        entries=int(held.entries),
+    )
 
 
 def side_bands(window: tuple[float, float], span: tuple[float, float],
