@@ -1,1 +1,4 @@
-"""RooFit's datasets: unbinned (:mod:`.dataset`) and binned (:mod:`.datahist`)."""
+"""Compatibility shim backed by standalone ``pyroofit.data``."""
+
+from __future__ import annotations
+

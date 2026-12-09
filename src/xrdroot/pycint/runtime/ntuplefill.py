@@ -46,7 +46,7 @@ def _axis(axis: Any) -> bool:
     if not all(type(value) is Traits or hfnative._attribute(value)
                for value in Axis.__dict__.values()):
         return False
-    return all(_canonical(axis, name, ('xrdroot.hist', 'Axis.' + name))
+    return all(_canonical(axis, name, ('pyhist.hist', 'Axis.' + name))
                for name in ('find_bin', 'edges', 'even'))
 
 
@@ -55,7 +55,7 @@ def _definitions(tree: Any, histogram: Any) -> bool:
                 (tree, 'GetEntry', ('xrdroot.pyroot.trees.reading', '_Reading.GetEntry')),
                 (histogram, 'Fill', ('xrdroot.pyroot.core.histbins', 'Bins.Fill')),
                 (histogram, '_fill_arrays', ('xrdroot.pyroot.core.histbins', 'Bins._fill_arrays')),
-                (histogram._xrd, 'fill', ('xrdroot.hist', 'Histogram.fill')))
+                (histogram._xrd, 'fill', ('pyhist.hist', 'Histogram.fill')))
     return all(_canonical(node, name, definition) for node, name, definition in expected)
 
 
@@ -198,7 +198,7 @@ def _reader_column(reader: Any, value: Any) -> str | None:
 def _filled_alike(histogram: Any) -> bool:
     expected = ((histogram, 'Fill', ('xrdroot.pyroot.core.histbins', 'Bins.Fill')),
                 (histogram, '_fill_arrays', ('xrdroot.pyroot.core.histbins', 'Bins._fill_arrays')),
-                (histogram._xrd, 'fill', ('xrdroot.hist', 'Histogram.fill')))
+                (histogram._xrd, 'fill', ('pyhist.hist', 'Histogram.fill')))
     return all(_canonical(node, name, definition) for node, name, definition in expected)
 
 

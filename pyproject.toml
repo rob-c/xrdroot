@@ -58,6 +58,7 @@ dependencies = [
   "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.2",
   "pyhist @ git+https://github.com/rob-c/pyhist@v1.0.0",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.3",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
@@ -429,7 +430,7 @@ optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "shibok
 [tool.xrdroot.components.ownership.roofit]
 modules = ["xrdroot.roofit"]
 depends = ["core", "hist", "cppstd", "io"]
-hard = ["numpy"]
+hard = ["numpy", "pyformula", "pyroofit"]
 # numba compiles the likelihood's compensated sum when it is installed; without it the sum
 # runs in the interpreter, so it is an accelerator, not a requirement.
 optional = ["pyminuit", "numba"]
@@ -437,13 +438,13 @@ optional = ["pyminuit", "numba"]
 [tool.xrdroot.components.ownership.roostats]
 modules = ["xrdroot.roostats"]
 depends = ["core", "hist", "roofit"]
-hard = ["numpy"]
+hard = ["numpy", "pyroofit"]
 optional = ["pyminuit"]
 
 [tool.xrdroot.components.ownership.histfactory]
 modules = ["xrdroot.histfactory"]
 depends = ["core", "hist", "io", "roofit", "roostats"]
-hard = ["numpy"]
+hard = ["numpy", "pyroofit"]
 
 [tool.xrdroot.components.ownership.tmva]
 modules = ["xrdroot.tmva"]
@@ -575,27 +576,6 @@ scope = "_submodule"
 statement = "importlib.import_module(name)"
 prefixes = ["xrdroot.pyroot.graphics"]
 reason = "_graphics alone delegates namespace descent to this private helper."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.roofit.io.models"
-scope = "_simple.make"
-statement = "importlib.import_module(f'xrdroot.roofit.{module}')"
-prefixes = ["xrdroot.roofit"]
-reason = "The fixed simple-model maker table selects RooFit implementation modules."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.roofit.registry"
-scope = "classes"
-statement = "importlib.import_module(f'xrdroot.roofit.{module}')"
-prefixes = ["xrdroot.roofit"]
-reason = "MODULES enumerates classes owned by the RooFit engine."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.roostats.registry"
-scope = "members"
-statement = "importlib.import_module(f'xrdroot.roostats.{module}')"
-prefixes = ["xrdroot.roostats"]
-reason = "MODULES enumerates members owned by the RooStats engine."
 
 [[tool.xrdroot.components.dynamic]]
 caller = "xrdroot.tmva.methods.pymva"

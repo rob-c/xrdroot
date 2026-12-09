@@ -1,1 +1,4 @@
-"""RooFit's densities, by family."""
+"""Compatibility shim backed by standalone ``pyroofit.pdfs``."""
+
+from __future__ import annotations
+

@@ -1,1 +1,4 @@
-"""Generating events from a density, as RooFit generates them: see :mod:`.generate`."""
+"""Compatibility shim backed by standalone ``pyroofit.generation``."""
+
+from __future__ import annotations
+

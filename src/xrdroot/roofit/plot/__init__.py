@@ -1,1 +1,4 @@
-"""RooFit's plots: frames (:mod:`.frame`), data on them (:mod:`.data`), curves (:mod:`.curves`)."""
+"""Compatibility shim backed by standalone ``pyroofit.plot``."""
+
+from __future__ import annotations
+
