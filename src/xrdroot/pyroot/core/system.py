@@ -125,6 +125,13 @@ class _Internal:
             buffer[at] = byte
         return len(made)
 
+    @staticmethod
+    def TExecutor(*args: Any) -> Any:
+        """``ROOT::Internal::TExecutor``: policy-dispatching executor facade."""
+        from .parallel import InternalExecutor
+
+        return InternalExecutor(*args)
+
     def __getattr__(self, name: str) -> Any:
         raise AttributeError(f"ROOT has Internal.{name}; xrdroot.pyroot does not yet")
 

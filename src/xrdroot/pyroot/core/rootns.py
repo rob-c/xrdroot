@@ -16,7 +16,6 @@ from ...rdf.frame import DisableImplicitMT, EnableImplicitMT, GetThreadPoolSize,
 
 __all__ = [
     "ROOT",
-    "Internal",
     "EnableImplicitMT",
     "DisableImplicitMT",
     "IsImplicitMTEnabled",
@@ -171,16 +170,6 @@ class _TSeqIterator:
 TSeq = TSeqL = TSeqU = TSeqUL = TSeqI
 
 
-class Internal:
-    """``ROOT::Internal`` namespace (policy-dispatching ``TExecutor``)."""
-
-    @staticmethod
-    def TExecutor(*args: Any) -> Any:
-        from .parallel import InternalExecutor
-
-        return InternalExecutor(*args)
-
-
 class _Namespace:
     """``ROOT::``: its own few functions, then whatever the namespace's top has by that name."""
 
@@ -189,7 +178,6 @@ class _Namespace:
     IsImplicitMTEnabled = staticmethod(IsImplicitMTEnabled)
     GetThreadPoolSize = staticmethod(GetThreadPoolSize)
     EnableThreadSafety = staticmethod(EnableThreadSafety)
-    Internal = Internal
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
