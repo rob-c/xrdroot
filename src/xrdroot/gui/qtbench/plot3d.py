@@ -395,6 +395,12 @@ def _binned(plot: PlotData, look: Look) -> Cells | None:
     return coarsened(cells)
 
 
+def _heights(cells: Cells, plot: PlotData, look: Look) -> np.ndarray:
+    """Cell heights as 0..1 of the box: a coarsened 2x2 block sums four cells, so divide by four."""
+    values = cells.values / 4.0 if look.coarse else cells.values
+    return _normalised(values, _z_span(plot))
+
+
 def _lego(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
     """A column per bin, painted back to front, and an empty bin as a tile of the floor.
 
@@ -408,7 +414,7 @@ def _lego(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
     if cells is None:
         return
     floors = (_edges_unit(cells.x_edges), _edges_unit(cells.y_edges))
-    heights = _normalised(cells.values, _z_span(plot))
+    heights = _heights(cells, plot, look)
     grid = np.meshgrid(_midpoints(floors[0]), _midpoints(floors[1]), indexing="ij")
     sides = sides_of(frame.view)
     painter.save()
@@ -469,7 +475,7 @@ def _surface(painter: Any, plot: PlotData, frame: Frame, look: Look) -> None:
         return
     across = _midpoints(_edges_unit(cells.x_edges))
     along = _midpoints(_edges_unit(cells.y_edges))
-    heights = _normalised(cells.values, _z_span(plot))
+    heights = _heights(cells, plot, look)
     grid = np.meshgrid(_midpoints(across), _midpoints(along), indexing="ij")
     painter.save()
     painter.setRenderHint(qt.gui.QPainter.RenderHint.Antialiasing, False)

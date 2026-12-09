@@ -1584,3 +1584,41 @@ def test_a_profile_or_a_sample_of_entries_takes_its_box_away_from_its_own_points
                        stats=(("Entries", "20"),), entries=20)  # fmt: skip
     corner = box_top_left(sampled, frame_box(sampled, *SIZE))
     assert corner[0] == pytest.approx(frame_box(sampled, *SIZE).left + plotparts.STATS_INSET)
+
+
+def _wave_surface() -> PlotData:
+    """A 2-D wave spanning negative to positive z, like ``TGraph2D``'s ``sin(x) * cos(y)``."""
+    xs = np.linspace(-3.0, 3.0, 20)
+    grid_x, grid_y = np.meshgrid(xs, xs, indexing="ij")
+    edges = np.linspace(-3.0, 3.0, 21)
+    cells = Cells(x_edges=edges, y_edges=edges, values=np.sin(grid_x) * np.cos(grid_y))
+    return PlotData(chart="SURF1", title="2-D Wave", x_label="x", y_label="y",
+                    z_label="z", cells=cells)  # fmt: skip
+
+
+def test_dragging_a_surface_or_lego_keeps_its_z_scale_inside_the_box() -> None:
+    """Coarsening sums 2x2 cells, so drag heights divide by four instead of amplifying z by 4x."""
+    surface = _wave_surface()
+    assert surface.cells is not None
+    idle = plotparts.Look(width=SIZE[0], height=SIZE[1], coarse=False)
+    turning = plotparts.Look(width=SIZE[0], height=SIZE[1], coarse=True)
+    coarse_cells = plot3d._binned(surface, turning)
+    assert coarse_cells is not None
+    heights = plot3d._heights(coarse_cells, surface, turning)
+    assert 0.0 <= float(heights.min()) <= float(heights.max()) <= 1.0
+    assert float(plot3d._heights(surface.cells, surface, idle).max()) <= 1.0
+
+    # Drag the real widget: no surface polygon should burst outside the 3-D box's top edge.
+    made = widget(surface)
+    box = made._frame()
+    row = int((box.top + box.bottom) / 2.0)
+    QTest.mousePress(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(box.left + 200.0), row))  # fmt: skip
+    QTest.mouseMove(made, QPoint(int(box.left + 225.0), row + 8))
+    assert made._look(*SIZE).coarse is True
+    turning_img = made.render_image(*SIZE)
+    frame = plot3d.frame_of(surface, box, made._look(*SIZE))
+    top_corner = min(frame.pixel(x, y, 1.0)[1] for x in (0.0, 1.0) for y in (0.0, 1.0))
+    QTest.mouseRelease(made, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       QPoint(int(box.left + 225.0), row + 8))  # fmt: skip
+    assert not inked_in(turning_img, box.left, box.right, 30.0, max(top_corner - 24.0, 31.0))
