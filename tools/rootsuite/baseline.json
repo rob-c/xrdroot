@@ -247,7 +247,7 @@
   "gtest/tree/dataframe/dataframe_snapshot_ntuple": "FAIL",
   "gtest/tree/dataframe/dataframe_splitcoll_arrayview": "FAIL",
   "gtest/tree/dataframe/dataframe_take": "PASS",
-  "gtest/tree/dataframe/dataframe_unified_constructor": "FAIL",
+  "gtest/tree/dataframe/dataframe_unified_constructor": "PASS",
   "gtest/tree/dataframe/dataframe_utils": "FAIL",
   "gtest/tree/dataframe/dataframe_vary": "FAIL",
   "gtest/tree/dataframe/dataframe_vecops": "FAIL",

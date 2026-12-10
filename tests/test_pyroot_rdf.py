@@ -138,6 +138,19 @@ def test_a_frame_is_made_from_a_file_empty_entries_and_run_together(tmp_path):
     df.close()
 
 
+def test_a_cxx_string_given_for_a_frames_file_is_one_name_and_not_its_letters(tmp_path):
+    """``ROOT::RDataFrame df{name, files[0]}``, as ROOT's unified-constructor test makes a
+    frame: an element of a ``std::vector<std::string>`` is a ``std::string``."""
+    from xrdroot.cppstd.containers import std
+
+    path = tmp_path / "data.root"
+    with xrdroot.create(path) as out:
+        out["tree"] = {"pt": np.asarray([22.0], dtype=np.float32)}
+    frame = ROOT.RDataFrame(std.string("tree"), std.string(str(path)))
+    assert list(frame.Take["float"](std.string("pt")).GetValue()) == [22.0]
+    frame.close()
+
+
 def test_rdf_models_are_the_tuples_xrdroot_books_from_and_the_rest_is_refused():
     assert ROOT.RDF.TH2DModel("h", "", 2, 0, 1, np.array([0.0, 1.0])) == ("h", "", 2, 0, 1, [0, 1])
     assert ROOT.RDF.TProfile1DModel("p", "", 2, 0.0, 1.0) == ("p", "", 2, 0.0, 1.0)

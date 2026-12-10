@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 
 from ... import rdf as _rdf
+from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
 from ...rdf.tabular import Columns
@@ -47,6 +48,8 @@ def _unwrapped(value: Any) -> Any:
         return value._xrd
     if is_vector(value):
         return [str(each) for each in value]
+    if isinstance(value, StdString):
+        return str(value)  # one name - a tree's, a file's, a column's - and not its letters
     return value
 
 
