@@ -1232,8 +1232,13 @@ class RDataFrame:
         return self._book(actions.DisplayAction(self._node, inputs, rows, elements))
 
     def Report(self) -> Result:
-        """The cut flow of the named filters above here, or of all of them at the head."""
-        every = (lambda: list(self._graph.filters)) if isinstance(self._node, Root) else None
+        """The cut flow of the named filters above here, or of all of them at the head.
+
+        The head is the frame as it was made: with a column defined on it, it is to ROOT a
+        node of its own, which has no named filter above it and so reports none.
+        """
+        whole = isinstance(self._node, Root) and not self._defined
+        every = (lambda: list(self._graph.filters)) if whole else None
         return self._book(actions.Report(self._node, every))
 
     def Snapshot(

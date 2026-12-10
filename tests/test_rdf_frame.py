@@ -522,6 +522,12 @@ def test_a_report_at_the_head_lists_every_named_filter(xyn):
     with pytest.raises(KeyError, match=r"no filter called 'c'.*'a', 'b'"):
         report["c"]
     assert str(RDataFrame(1).Report().GetValue()) == ""
+    # ROOT 6.40: with a column defined on it the head is a node as any other, and no named
+    # filter is above it - as none is above a filter with no name that follows.
+    defined = xyn.Define("z", "x + 1")
+    assert len(defined.Report().GetValue()) == len(xyn.Alias("w", "x").Report().GetValue()) == 0
+    assert len(defined.Filter("z > 3").Report().GetValue()) == 0
+    assert [cut.name for cut in defined.Filter("z > 3", "c").Report().GetValue()] == ["c"]
     with pytest.raises(KeyError, match="none"):
         RDataFrame(1).Report().GetValue().At("x")
 

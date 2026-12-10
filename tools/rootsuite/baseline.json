@@ -976,7 +976,7 @@
   "roottest/root/dataframe/regression_snapshot": "PASS",
   "roottest/root/dataframe/regression_zeroentries": "PASS",
   "roottest/root/dataframe/regression_zeroentries-build": "PASS",
-  "roottest/root/dataframe/reports": "UNSUPPORTED",
+  "roottest/root/dataframe/reports": "PASS",
   "roottest/root/dataframe/reports-build": "PASS",
   "roottest/root/dataframe/templateRecursionLimit": "PASS",
   "roottest/root/dataframe/testIMT": "PASS",
