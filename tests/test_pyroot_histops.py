@@ -502,3 +502,29 @@ def test_a_3d_profile_of_one_axis_says_what_it_needs() -> None:
     found = ROOT.TH3F("cube", "c", 2, 0.0, 2.0, 2, 0.0, 2.0, 2, 0.0, 2.0)
     with pytest.raises(ValueError, match="names 1: give two letters"):
         found.Project3DProfile("x")
+
+
+def test_a_histogram_deleted_is_out_of_its_directory_and_its_name_is_free(capsys: Any) -> None:
+    """``delete h`` runs ``TH1::~TH1``, which takes the histogram out of the directory that
+    keeps it: one booked under its name afterwards replaces nothing, and ROOT says nothing."""
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        """
+        void again() {
+           for (int round = 0; round < 2; ++round) {
+              TH3F *h3 = new TH3F("h3", "h3", 2, 0, 1, 2, 0, 1, 2, 0, 1);
+              TH1D *h1 = new TH1D("h1", "h1", 2, 0, 1);
+              int kept = gDirectory->GetList()->GetSize();
+              printf("kept %d %d\\n", kept, h1->GetDirectory() != nullptr);
+              delete h3;
+              delete h1;
+              printf("left %d\\n", gDirectory->GetList()->GetSize());
+           }
+        }
+        """,
+        "again.C",
+    )
+    said = capsys.readouterr()
+    assert said.out.splitlines() == ["kept 2 1", "left 0", "kept 2 1", "left 0"]
+    assert "Replacing existing" not in said.err

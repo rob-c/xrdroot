@@ -291,6 +291,12 @@ class Booked:
     def GetDirectory(self) -> Any:
         return self._directory
 
+    def _destruct(self) -> None:
+        """``delete h``: out of the directory that keeps it, as ``TH1::~TH1`` takes it - so
+        that a histogram booked under its name afterwards replaces nothing, and is booked
+        without ROOT's warning of a leak."""
+        self.SetDirectory(None)
+
     # -- the axes ---------------------------------------------------------------------------
 
     def _axis(self, letter: str) -> Any:
