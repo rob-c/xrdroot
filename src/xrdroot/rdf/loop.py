@@ -116,6 +116,27 @@ def _sized(name: str, out: Any, count: int) -> Any:
     )
 
 
+class Block:
+    """The entries a loop reads of one file before it turns to another: ROOT's data block.
+
+    ROOT runs every ``DefinePerSample`` function when a block starts, whether a result reads
+    its column or not - a function that counts its calls shows it - and what the function
+    gave is the column's value at every entry of the block.
+    """
+
+    __slots__ = ("info", "values")
+
+    def __init__(self, info: SampleInfo) -> None:
+        self.info = info
+        self.values: dict[int, Any] = {}
+
+    def value(self, definition: PerSample) -> Any:
+        key = id(definition)
+        if key not in self.values:
+            self.values[key] = np.asarray(definition.compute(self.info))
+        return self.values[key]
+
+
 class Batch:
     """One task's entries, and everything worked out for them so far."""
 
@@ -124,7 +145,7 @@ class Batch:
         source: Source,
         span: tuple[int, int],
         slot: int,
-        sample: SampleInfo | None,
+        block: Block | None,
         ranges: dict[int, int],
         required: set[int] | None = None,
     ) -> None:
@@ -132,7 +153,7 @@ class Batch:
         self.start, self.stop = span
         self.count = self.stop - self.start
         self.slot = slot
-        self.sample = sample
+        self.block = block
         #: How many entries each ``Range`` has seen, carried from one batch to the next.
         self.ranges = ranges
         self.required = required
@@ -244,15 +265,15 @@ class Batch:
         return self._per_sample(definition, count)
 
     def _per_sample(self, definition: PerSample, count: int) -> Any:
-        """One value for every entry of the batch, from what its file is.
+        """One value for every entry of the batch: its block's.
 
         A batch of no entries is of no file, so nothing is asked: ROOT calls a
         ``DefinePerSample`` function when its loop gets to a file, and a loop over nothing
         gets to none - a function that reads its sample's metadata has none to read.
         """
-        if self.sample is None:
+        if self.block is None:
             return np.zeros(0)
-        value = np.asarray(definition.compute(self.sample))
+        value = self.block.value(definition)
         return np.full(count, value, dtype=value.dtype)
 
     def _source(self, name: str, node: Selector, count: int) -> Any:
@@ -358,9 +379,13 @@ class Plan:
         filters: Sequence[Filter],
         step: int,
         workers: int,
+        sampled: Sequence[PerSample] = (),
     ) -> None:
         self.source = source
         self.actions = list(actions)
+        #: Every ``DefinePerSample`` column of the graph, whose function a block runs when
+        #: it starts - the ones no result reads too.
+        self.sampled = list(sampled)
         #: The named filters, counted for ``Report`` whether a result needs them or not.
         self.filters = list(filters)
         self.step = step
@@ -376,12 +401,15 @@ class Plan:
             "actions": self.actions,
             "filters": self.filters,
             "step": self.step,
+            "sampled": self.sampled,
+            "implicit": self.implicit,
         }
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__init__(  # type: ignore[misc]
-            state["source"], state["actions"], state["filters"], state["step"], 1
+            state["source"], state["actions"], state["filters"], state["step"], 1, state["sampled"]
         )
+        self.implicit = state["implicit"]
 
     def leaves(self) -> list[Selector]:
         return [action.node for action in self.actions] + list(self.filters)
@@ -398,14 +426,24 @@ class Plan:
         return max(bounds, default=None)
 
     def tasks(self) -> list[tuple[int, int, int]]:
-        """Every task's first entry, one past its last, and the file it is in."""
+        """Every task's first entry, one past its last, and the file it is in: cut as ROOT
+        cuts them for its threads, when the workers are ``EnableImplicitMT``'s."""
+        return self._cut(self.workers if self.implicit else 1)
+
+    def several(self) -> bool:
+        """Is there more than a batch to read - work worth sending to other processes?
+        Counted in batches whatever the tasks are: the two tasks a slot that ROOT makes of
+        a frame of a few entries are run here, as its one batch always was."""
+        return len(self._cut(1)) > 1
+
+    def _cut(self, slots: int) -> list[tuple[int, int, int]]:
         bounds = self.source.boundaries()
         limit = self.limit()
         stop = bounds[-1] if limit is None else min(bounds[-1], limit)
         found = []
         for index, (low, high) in enumerate(itertools.pairwise(bounds)):
-            for at in range(low, min(high, stop), self.step):
-                found.append((at, min(at + self.step, high, stop), index))
+            for start, end in self.source.spans(low, min(high, stop), self.step, slots):
+                found.append((start, end, index))
         return found or [(0, 0, 0)]
 
     def ranges(self) -> list[Range]:
@@ -432,13 +470,55 @@ def _required(actions: Sequence[Any], leaves: list[Selector]) -> set[int]:
     return found
 
 
+def started(plan: Plan, index: int, span: tuple[int, int], slot: int = 0) -> Block | None:
+    """The block of the entries ``span`` of the file at ``index``, every ``DefinePerSample``
+    function run for it and every action told of it: none, where there are no entries - a
+    loop over nothing gets to no file, and ROOT asks nothing of a function then."""
+    if span[1] <= span[0]:
+        return None
+    block = Block(plan.source.told(index, *span))
+    for definition in plan.sampled:
+        block.value(definition)
+    for action in plan.actions:
+        action.told(slot, block.info)
+    return block
+
+
+class Files:
+    """The blocks of a loop that runs here, one task after another: a file is one block,
+    however many batches it is read in, as it is to ROOT's loop of one thread."""
+
+    def __init__(self, plan: Plan) -> None:
+        self.plan = plan
+        self.bounds = plan.source.boundaries()
+        self.at = -1
+        self.block: Block | None = None
+
+    def of(self, task: tuple[int, int, int]) -> Block | None:
+        start, stop, index = task
+        if stop <= start:
+            return None
+        if index != self.at:
+            span = (self.bounds[index], self.bounds[index + 1])
+            self.at, self.block = index, started(self.plan, index, span)
+        return self.block
+
+
 def run_task(
-    plan: Plan, task: tuple[int, int, int], slot: int = 0, ranges: dict[int, int] | None = None
+    plan: Plan,
+    task: tuple[int, int, int],
+    slot: int = 0,
+    ranges: dict[int, int] | None = None,
+    files: Files | None = None,
 ) -> tuple[list[Any], list[tuple[int, int]]]:
-    """One batch: each result's partial, and each named filter's counts."""
+    """One batch: each result's partial, and each named filter's counts.
+
+    Without ``files`` the task is a block of its own, as each of ROOT's threads' tasks is:
+    it is told the entries it reads, and every ``DefinePerSample`` function is run for it.
+    """
     start, stop, index = task
-    sample = plan.source.told(index) if stop > start else None
-    batch = Batch(plan.source, (start, stop), slot, sample, {} if ranges is None else ranges,
+    block = started(plan, index, (start, stop), slot) if files is None else files.of(task)
+    batch = Batch(plan.source, (start, stop), slot, block, {} if ranges is None else ranges,
                   plan.required)
     for node in plan.filters:
         batch.rows(node)
@@ -459,8 +539,9 @@ def _exhausted(plan: Plan, ranges: dict[int, int], accs: list[Any]) -> bool:
 
 def _serial(plan: Plan, tasks: list[tuple[int, int, int]], accs: list[Any]) -> Iterator[Any]:
     ranges: dict[int, int] = {}
+    files = Files(plan) if plan.workers == 1 else None
     for task in tasks:
-        yield run_task(plan, task, 0, ranges)
+        yield run_task(plan, task, 0, ranges, files)
         if _exhausted(plan, ranges, accs):
             return
 
@@ -576,7 +657,7 @@ def accumulate(plan: Plan) -> tuple[list[Any], dict[int, tuple[int, int]]]:
 def _fold(plan: Plan, accs: list[Any], totals: list[list[int]]) -> None:
     """Every task's partials, added up in task order into ``accs``, in place."""
     tasks = plan.tasks()
-    parallel = plan.workers > 1 and len(tasks) > 1 and _sendable(plan)
+    parallel = plan.workers > 1 and plan.several() and _sendable(plan)
     for parts, counts in _parallel(plan, tasks) if parallel else _serial(plan, tasks, accs):
         for at, (action, part) in enumerate(zip(plan.actions, parts, strict=False)):
             accs[at] = action.merge(accs[at], part)

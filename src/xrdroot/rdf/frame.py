@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import Any, cast
 
@@ -222,6 +223,16 @@ class _Graph:
         #: and the named filters made again there, which the loop counts with ``filters``.
         self.universes: dict[tuple[int, int], Universe] = {}
         self.varied_filters: list[Filter] = []
+        #: Every ``DefinePerSample`` column, in the order they were made, for as long as a
+        #: frame or a result still has it: ROOT runs each one's function whenever a loop
+        #: gets to a file, whether a result of that loop reads the column or not.
+        self.per_sample: list[weakref.ref[PerSample]] = []
+
+    def sampled(self) -> list[PerSample]:
+        """The ``DefinePerSample`` columns still had by something."""
+        alive = [(made, made()) for made in self.per_sample]
+        self.per_sample = [made for made, found in alive if found is not None]
+        return [found for _, found in alive if found is not None]
 
     def universe(self, variation: Variation, tag: int) -> Universe:
         """The one universe of a variation's tag, which every result varied by it shares."""
@@ -271,7 +282,8 @@ def _plan_of(graphs: Sequence[_Graph], pending: list[Result]) -> Plan:
     first = graphs[0]
     filters = [node for graph in graphs for node in graph.counted()]
     work = [result._action for result in pending]
-    plan = Plan(first.source, work, filters, first.step, first.workers)
+    sampled = [made for graph in graphs for made in graph.sampled()]
+    plan = Plan(first.source, work, filters, first.step, first.workers, sampled)
     plan.implicit = all(graph.implicit for graph in graphs)
     return plan
 
@@ -673,8 +685,11 @@ class RDataFrame:
         """A column of one value per file, from what ``function`` makes of the file.
 
         ``function`` is given a :class:`~.sources.SampleInfo` - ``id``,
-        ``Contains(text)``, ``EntryRange()`` - once per batch, and every
-        batch lies within one file, and gives back a number.
+        ``Contains(text)``, ``EntryRange()`` - and gives back a number. It is run as
+        ROOT runs it: whenever a loop gets to a file, once for the file however many
+        batches that is read in, and whether or not a result of that loop reads the
+        column. With workers each task is told of its own entries instead, as each of
+        ROOT's threads' tasks is.
         """
         self._check_new(name, "DefinePerSample")
         if not callable(function) or isinstance(function, str):
@@ -683,6 +698,7 @@ class RDataFrame:
                 "expression is not given the sample to look at"
             )
         made = PerSample(name, function)
+        self._graph.per_sample.append(weakref.ref(made))
         return self._derived(columns={**self._columns, name: made}, defined=[*self._defined, name])
 
     def Alias(self, alias: str, column: str) -> RDataFrame:
@@ -814,6 +830,7 @@ class RDataFrame:
     # -- actions ---------------------------------------------------------------------
 
     def _book(self, action: actions.Action) -> Result:
+        action.kept = [made for made in self._columns.values() if isinstance(made, PerSample)]
         return self._graph.book(action)
 
     def _single(self, column: str | None, what: str) -> list[Definition]:
@@ -1151,7 +1168,7 @@ class RDataFrame:
         action = Snapshot(
             writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush
         )
-        result = _Reopened(self._graph.book(action), self._graph, names)
+        result = _Reopened(self._book(action), self._graph, names)
         return result if lazy else result.GetValue()
 
     def _with_variations(self, names: list[str]) -> tuple[RDataFrame, list[str]]:

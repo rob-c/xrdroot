@@ -3823,6 +3823,18 @@ this machine. Asked of data that was given no samples, they are ROOT's
 `std::logic_error`, as are a spec's and a JSON file's mistakes, in ROOT's
 words.
 
+A `DefinePerSample` function is run as ROOT runs it: whenever a loop gets
+to a file - once for the file, however its entries are batched, and whether
+or not a result of that loop reads the column. `EntryRange()` is the
+entries the loop is about to read of the file, counted from the file's own
+first, so each file of a chain read whole is `(0, its entries)`. A frame
+told to read a range (`ChangeBeginAndEndEntries`, a spec's
+`WithGlobalRange`) says that range of every file, as ROOT's reader does. A
+frame of no data is named `Empty source, range: {0, 5}`, and with
+`EnableImplicitMT` is cut into ROOT's two tasks a slot, each told its own
+entries. Columns in memory - a CSV file's, `Cache`'s - are of no sample, as
+a data source's are to ROOT: no name, and the range `(0, 0)`.
+
 ## Writing
 
 `create` makes a new ROOT file anywhere this library can put bytes — a local

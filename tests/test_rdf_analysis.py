@@ -172,9 +172,11 @@ def test_sample_information_says_where_entries_are_from():
         (10, 20),
     )
     assert repr(info) == "<SampleInfo 'a.root/Events' entries 10 to 20>"
+    # what has no file ROOT names by the entries it makes
+    named = "Empty source, range: {0, 4}"
     assert (
         RDataFrame(4)
-        .DefinePerSample("s", lambda sample: sample.AsString() == "")
+        .DefinePerSample("s", lambda sample: sample.AsString() == named)
         .Sum("s")
         .GetValue()
         == 4

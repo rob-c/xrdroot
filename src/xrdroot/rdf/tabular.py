@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from ..remote import REMOTE, fetch
-from .sources import Source
+from .sources import SampleInfo, Source
 
 __all__ = ["Columns", "REMOTE", "fetch"]
 
@@ -41,6 +41,25 @@ class Columns(Source):
 
     def cxx_type(self, name: str) -> str | None:
         return self.types.get(name)
+
+    def told(
+        self, index: int, start: int, stop: int, window: tuple[int, int] | None = None
+    ) -> SampleInfo:
+        """What a ``DefinePerSample`` function is told of columns in memory is what ROOT
+        tells one of a data source: nothing, whichever entries are about to be read."""
+        return self.sample(index)
+
+    def spans(self, low: int, high: int, step: int, slots: int) -> list[tuple[int, int]]:
+        """With threads ROOT's data sources give each slot a range of the entries, whatever
+        a batch is: the entries divided by the slots, and what is left over to the last
+        (``RTrivialDS::GetEntryRanges``, and ``RCsvDS``'s and ``RLazyDS``'s the same). Fewer
+        entries than slots are the one range that is not empty."""
+        each = (high - low) // slots
+        if slots == 1 or each == 0:
+            return super().spans(low, high, step, slots)
+        found = [(low + number * each, low + (number + 1) * each) for number in range(slots)]
+        found[-1] = (found[-1][0], high)
+        return found
 
     def describe(self) -> str:
         return self.label

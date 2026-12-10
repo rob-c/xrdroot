@@ -112,6 +112,15 @@ class Window(Source):
     def sample(self, index: int) -> SampleInfo:
         return self.inner.sample(index)
 
+    def told(
+        self, index: int, start: int, stop: int, window: tuple[int, int] | None = None
+    ) -> SampleInfo:
+        """What the data tells of a file, given that the frame reads only this window."""
+        return self.inner.told(index, start, stop, (self.start, self.stop))
+
+    def spans(self, low: int, high: int, step: int, slots: int) -> list[tuple[int, int]]:
+        return self.inner.spans(low, high, step, slots)
+
     def cxx_type(self, name: str) -> str | None:
         return self.inner.cxx_type(name)
 
@@ -251,7 +260,7 @@ def point_empty_at(frame: RDataFrame, start: int, stop: int) -> None:
 def _triggered(graph: Any) -> None:
     pending, graph.pending = graph.pending, []
     plan = Plan(graph.source, [result._action for result in pending], graph.counted(),
-                graph.step, 1)  # fmt: skip
+                graph.step, 1, graph.sampled())  # fmt: skip
     accs, flow = accumulate(plan)
     graph.runs += 1
     for result, acc in zip(pending, accs, strict=True):

@@ -344,8 +344,11 @@ def test_define_per_sample_is_one_value_per_file_of_a_chain():
     with RDataFrame("tree", files, step=3) as df:
         tagged = df.DefinePerSample("second", lambda info: info.Contains("flat.2"))
         assert tagged.Take("second").GetValue().tolist() == [False] * 5 + [True] * 5
+        # ROOT counts a file's entries from the file's own first: (0, 5) for each of the two
         ranges = df.DefinePerSample("first", lambda info: info.EntryRange()[0]).Take("first")
-        assert ranges.GetValue().tolist() == [0] * 5 + [5] * 5
+        assert ranges.GetValue().tolist() == [0] * 10
+        ends = df.DefinePerSample("end", lambda info: info.EntryRange()[1]).Take("end")
+        assert ends.GetValue().tolist() == [5] * 10
     with pytest.raises(UnsupportedFeatureError, match="callable of the sample"):
         RDataFrame(3).DefinePerSample("s", "1")
 

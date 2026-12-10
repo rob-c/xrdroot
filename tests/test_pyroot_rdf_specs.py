@@ -189,8 +189,9 @@ def test_a_cxx_function_reads_its_samples_entries_as_a_pair(files):
     first.__module__ = "__cint__"
     frame = ROOT.RDataFrame("t", ["sp0.root", "sp00.root"]).DefinePerSample("first", first)
     assert _taken(frame, "first") == [True, True, False, False, False]
-    assert [tuple(each.EntryRange()) for each in seen] == [(0, 2), (2, 5)]
-    assert (seen[0].EntryRange().first, seen[1].EntryRange().second) == (0, 5)
+    # ROOT counts each file's entries from the file's own first
+    assert [tuple(each.EntryRange()) for each in seen] == [(0, 2), (0, 3)]
+    assert (seen[0].EntryRange().first, seen[1].EntryRange().second) == (0, 3)
     assert seen[0] == seen[0] and seen[0] != seen[1] and seen[0] != "sp0.root/t"
     assert len({seen[0], seen[0], seen[1]}) == 2 and seen[1].AsString() == "sp00.root/t"
 

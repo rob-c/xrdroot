@@ -37,10 +37,12 @@ class SampleInfo:
 
     What a ``DefinePerSample`` callable is given: ``id`` is the file and the
     tree, ``"file.root/Events"``, as ROOT spells it, and ``entries`` the range
-    of entry numbers the file holds in the data as a whole. ``sample`` is the
-    named sample the file is part of, when the data was made from a
-    specification of samples (:attr:`Source.samples`): whatever says its
-    name, its number and its metadata as ROOT's ``RSample`` does.
+    of entries the loop is about to read of it - counted within the file, as
+    ROOT's ``EntryRange()`` counts them, so that every file of a chain read
+    whole is ``(0, its entries)``. ``sample`` is the named sample the file is
+    part of, when the data was made from a specification of samples
+    (:attr:`Source.samples`): whatever says its name, its number and its
+    metadata as ROOT's ``RSample`` does.
     """
 
     __slots__ = ("id", "entries", "sample")
@@ -137,17 +139,38 @@ class Source:
         return [0, len(self)]
 
     def sample(self, index: int) -> SampleInfo:
-        """What the file at ``index`` of :meth:`boundaries` is: nothing, when there is none."""
-        bounds = self.boundaries()
-        return SampleInfo("", (bounds[index], bounds[index + 1]))
+        """What the file at ``index`` of :meth:`boundaries` is, and the entries it holds
+        counted from its own first. Data of no file is of no sample to ROOT, which says
+        nothing of it: no name, and no entries."""
+        return SampleInfo("", (0, 0))
 
-    def told(self, index: int) -> SampleInfo:
-        """:meth:`sample` with the named sample the file is part of, which a loop hands a
-        ``DefinePerSample`` callable for its metadata."""
+    def held(self, index: int) -> tuple[int, int]:
+        """The entries of the file at ``index``, numbered within the file."""
+        bounds = self.boundaries()
+        return 0, bounds[index + 1] - bounds[index]
+
+    def told(
+        self, index: int, start: int, stop: int, window: tuple[int, int] | None = None
+    ) -> SampleInfo:
+        """:meth:`sample` as a loop tells a ``DefinePerSample`` callable of the entries from
+        ``start`` up to ``stop`` it is about to read of that file: those entries counted
+        within the file, and the named sample the file is part of, for its metadata.
+
+        ``window`` is the range of the data a frame was told to read, when it was told
+        one. ROOT gives a tree's reader that range, and what the reader says of every file
+        it gets to is the range itself - the same two numbers, whatever the file holds.
+        """
+        low = self.boundaries()[index]
         found = self.sample(index)
+        found.entries = (start - low, stop - low) if window is None else window
         if index < len(self.samples):
             found.sample = self.samples[index]
         return found
+
+    def spans(self, low: int, high: int, step: int, slots: int) -> list[tuple[int, int]]:
+        """The tasks the entries from ``low`` up to ``high`` of one file are read in:
+        ``step`` entries each, however many ``slots`` there are to read them."""
+        return [(at, min(at + step, high)) for at in range(low, high, step)]
 
     def cxx_type(self, name: str) -> str | None:
         """The C++ type the data declares a column as, when it says so itself."""
@@ -213,9 +236,8 @@ class Table(Source):
         return [0, len(self.table)]
 
     def sample(self, index: int) -> SampleInfo:
-        bounds = self.boundaries()
         where = self.table.files[index] if isinstance(self.table, Chain) else self._file()
-        return SampleInfo(f"{where}/{self.table.name}", (bounds[index], bounds[index + 1]))
+        return SampleInfo(f"{where}/{self.table.name}", self.held(index))
 
     def _file(self) -> str:
         if isinstance(self.table, TTree):
@@ -274,6 +296,30 @@ class Empty(Source):
     def root_description(self) -> str:
         return f"Empty dataframe filling {self.entries} row{'' if self.entries == 1 else 's'}"
 
+    def sample(self, index: int) -> SampleInfo:
+        return self.told(index, 0, self.entries)
+
+    def told(
+        self, index: int, start: int, stop: int, window: tuple[int, int] | None = None
+    ) -> SampleInfo:
+        """What has no file ROOT names by the entries made: ``Empty source, range: {0, 5}``.
+        No reader is given a window on them, so a task is told its own entries always."""
+        return SampleInfo(f"Empty source, range: {{{start}, {stop}}}", (start, stop))
+
+    def spans(self, low: int, high: int, step: int, slots: int) -> list[tuple[int, int]]:
+        """With threads ROOT makes the entries in about two tasks a slot, whatever a batch
+        is (``RLoopManager::RunEmptySourceMT``): the end divided by twice the slots, and
+        the remainder an entry more to each of the first tasks."""
+        if slots == 1:
+            return super().spans(low, high, step, slots)
+        each, extra = divmod(high, slots * 2)
+        found, begin = [], low
+        while begin < high:
+            end = min(begin + each + (extra > 0), high)
+            found.append((begin, end))
+            begin, extra = end, extra - 1
+        return found
+
 
 class Joined(Source):
     """RNTuples of one name in several files, read end to end as a chain reads trees."""
@@ -325,8 +371,7 @@ class Joined(Source):
         return concatenate(pieces) if pieces else self.parts()[0].read(name, 0, 0)
 
     def sample(self, index: int) -> SampleInfo:
-        bounds = self.boundaries()
-        return SampleInfo(f"{self.targets[index]}/{self.name}", (bounds[index], bounds[index + 1]))
+        return SampleInfo(f"{self.targets[index]}/{self.name}", self.held(index))
 
     def describe(self) -> str:
         return f"RNTuple {self.name!r} of " + ", ".join(self.targets)

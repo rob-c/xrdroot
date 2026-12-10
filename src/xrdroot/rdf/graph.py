@@ -137,7 +137,9 @@ class Defined(Definition):
 class PerSample(Definition):
     """``DefinePerSample``: one value per file of the data, from what the file is."""
 
-    __slots__ = ("compute",)
+    #: Weakly referred to by the graph, which runs every such column's function while some
+    #: frame still has the column.
+    __slots__ = ("__weakref__", "compute")
 
     def __init__(self, name: str, compute: Callable[[Any], Any]) -> None:
         super().__init__(name)

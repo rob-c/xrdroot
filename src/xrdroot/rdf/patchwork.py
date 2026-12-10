@@ -101,9 +101,8 @@ class Patched(Source):
         return np.concatenate(pieces) if pieces else np.zeros(0, np.bool_)
 
     def sample(self, index: int) -> SampleInfo:
-        bounds = self.boundaries()
         path, tree = self.parts[index]
-        return SampleInfo(f"{path}/{tree}", (bounds[index], bounds[index + 1]))
+        return SampleInfo(f"{path}/{tree}", self.held(index))
 
     def cxx_type(self, name: str) -> str | None:
         return None

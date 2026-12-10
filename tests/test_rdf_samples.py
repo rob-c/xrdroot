@@ -98,8 +98,12 @@ def test_a_file_past_the_samples_given_is_of_none(tmp_path: Any) -> None:
     with RDataFrame("t", paths) as frame:
         source = source_of(frame)
         source.samples = [_Sample("signal", 0)]
-        assert source.told(0).GetSampleName() == "signal" and source.told(0).AsString() != ""
-        assert source.told(1).sample is None and source.told(2).EntryRange() == (5, 9)
+        first = source.told(0, 0, 2)
+        assert first.GetSampleName() == "signal" and first.AsString() != ""
+        assert source.told(1, 2, 5).sample is None
+        # the entries a task reads of a file are counted within the file, as ROOT counts them
+        assert source.told(2, 5, 9).EntryRange() == (0, 4) == source.sample(2).EntryRange()
+        assert source.told(2, 6, 8).EntryRange() == (1, 3)
 
 
 def test_a_window_on_the_data_shows_the_samples_the_data_has(tmp_path: Any) -> None:
@@ -108,9 +112,13 @@ def test_a_window_on_the_data_shows_the_samples_the_data_has(tmp_path: Any) -> N
         inner, signal = source_of(whole), _Sample("signal", 0)
         inner.samples = [signal] * 3
         window = Window(inner, 1, 6)
-        assert list(window.samples) == [signal] * 3 and window.told(2).GetSampleName() == "signal"
+        last = window.told(2, 5, 6)
+        assert list(window.samples) == [signal] * 3 and last.GetSampleName() == "signal"
+        # ROOT's reader is given the window, and says that range of every file it gets to
+        assert last.EntryRange() == (1, 6) == window.told(0, 1, 2).EntryRange()
+        assert window.sample(2).EntryRange() == (0, 4)  # the file itself is as it was
         window.change(source_of(other), 0, 2)  # other data, which was given no samples
-        assert list(window.samples) == [] and window.told(0).sample is None
+        assert list(window.samples) == [] and window.told(0, 0, 2).sample is None
 
 
 def test_a_batch_of_no_entries_asks_nothing_of_a_per_sample_function(tmp_path: Any) -> None:

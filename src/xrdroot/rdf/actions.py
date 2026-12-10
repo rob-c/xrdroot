@@ -110,6 +110,10 @@ class Action:
     def __init__(self, node: Selector, inputs: Sequence[Definition]) -> None:
         self.node = node
         self.inputs = list(inputs)
+        #: The ``DefinePerSample`` columns of the frame this was booked on, kept for as long
+        #: as the result is: ROOT's action keeps the columns of its node, so their functions
+        #: run in its loop though no frame is left that has them.
+        self.kept: list[Definition] = []
 
     def columns(self, batch: Batch) -> list[Any]:
         return [batch.column(each, self.node) for each in self.inputs]
@@ -146,6 +150,11 @@ class Action:
 
     def abort(self, acc: Any) -> None:
         """The loop failed: let go of anything the result holds on to."""
+        return None
+
+    def told(self, slot: int, info: Any) -> None:
+        """The loop has got to a file, or to a task's entries of one, and ``info`` says
+        which: only an action a program wrote itself asks to hear of it."""
         return None
 
 
