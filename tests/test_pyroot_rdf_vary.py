@@ -200,8 +200,12 @@ def test_a_varied_column_is_not_redefined():
         "systematic variations and re-defining varied columns is not supported."
     )
     assert varied.Redefine("y", "25").Sum("y").GetValue() == 250
-    with pytest.raises(ValueError, match="this frame has none called 'nowhere'"):
+    with pytest.raises(RuntimeError) as told:  # as ROOT refuses a column that is not there
         varied.Redefine("nowhere", "25")
+    assert str(told.value) == (
+        'RDataFrame::Redefine: cannot redefine or vary column "nowhere". No column with that '
+        "name was found in the dataset. Use Define to create a new column."
+    )
     with pytest.raises(TypeError):
         varied.Redefine()
 

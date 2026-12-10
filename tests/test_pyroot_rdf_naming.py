@@ -1,0 +1,166 @@
+"""A column's name that ROOT refuses, in ROOT's words.
+
+Every sentence asserted is the ``std::runtime_error`` ROOT 6.40.04 throws for the same
+call on a tree of one branch ``x`` - or, where it says so, on entries with no data - read
+from the oracle. Where ROOT takes what xrdroot refuses, the frame's own sentence stands.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import numpy as np
+import pytest
+
+import xrdroot
+import xrdroot.pyroot as ROOT
+from xrdroot.cppstd.containers import std
+from xrdroot.formula.errors import FormulaError
+from xrdroot.pyroot.rdf import naming
+from xrdroot.rdf import RDataFrame
+from xrdroot.rdf.values import UnknownColumns
+
+DEFINED = "A column with that name has already been Define'd. Use Redefine to force redefinition."
+IN_DATA = (
+    "A column with that name is already present in the input data source. Use Redefine to "
+    "force redefinition."
+)
+
+
+@pytest.fixture
+def frame(tmp_path: Any) -> Any:
+    """A tree of one branch ``x``, a column ``y`` made of it, and ``z``, an alias of ``y``."""
+    path = tmp_path / "main.root"
+    with xrdroot.create(path) as out:
+        out["m"] = {"x": np.arange(5, dtype=np.uint64)}
+    made = ROOT.RDataFrame("m", str(path)).Define("y", "x + 1").Alias("z", "y")
+    yield made
+    made.close()
+
+
+def _refused(call: Any, *arguments: Any) -> str:
+    with pytest.raises(RuntimeError) as told:
+        call(*arguments)
+    return str(told.value)
+
+
+def test_a_new_column_of_a_taken_name_is_refused_in_roots_words(frame: Any) -> None:
+    aliased = (
+        'An alias with that name, pointing to column "y", already exists in this branch of '
+        "the computation graph."
+    )
+    sampled = "RDataFrame::DefinePerSample"
+    assert {
+        (where, name): _refused(getattr(frame, where), name, *rest)
+        for where, name, rest in [
+            ("Define", "x", ["1"]), ("Define", "y", ["2"]), ("Define", "z", ["2"]),
+            ("Define", "rdfentry_", ["1"]), ("Define", std.string("rdfslot_"), ["1"]),
+            ("DefinePerSample", "x", ["1"]), ("DefinePerSample", "y", ["1"]),
+            ("Alias", "x", ["x"]), ("Alias", "y", ["x"]), ("Alias", "z", ["x"]),
+        ]
+    } == {
+        ("Define", "x"): f'RDataFrame::Define: cannot define column "x". {IN_DATA}',
+        ("Define", "y"): f'RDataFrame::Define: cannot define column "y". {DEFINED}',
+        ("Define", "z"): f'RDataFrame::Define: cannot define column "z". {aliased}',
+        ("Define", "rdfentry_"): f'RDataFrame::Define: cannot define column "rdfentry_". {DEFINED}',
+        ("Define", "rdfslot_"): f'RDataFrame::Define: cannot define column "rdfslot_". {DEFINED}',
+        ("DefinePerSample", "x"): f'{sampled}: cannot define column "x". {IN_DATA}',
+        ("DefinePerSample", "y"): f'{sampled}: cannot define column "y". {DEFINED}',
+        ("Alias", "x"): f'RDataFrame::Alias: cannot define column "x". {IN_DATA}',
+        ("Alias", "y"): f'RDataFrame::Alias: cannot define column "y". {DEFINED}',
+        ("Alias", "z"): f'RDataFrame::Alias: cannot define column "z". {aliased}',
+    }  # fmt: skip
+    assert frame.Define("w", "x * 2").Sum("w").GetValue() == 20  # a name that is free
+
+
+def test_a_name_that_is_no_cxx_variables_is_refused_in_roots_words(frame: Any) -> None:
+    """To ``Define`` it is a column that cannot be defined and to every other method a
+    variation: ROOT's slip, and so the sentence a program reads."""
+    ending = "Not a valid C++ variable name."
+    assert _refused(frame.Define, "a.b", "1") == (
+        f'RDataFrame::Define: cannot define column "a.b". {ending}'
+    )
+    assert _refused(frame.Define, "", "1") == (
+        f'RDataFrame::Define: cannot define column "". {ending}'
+    )
+    assert _refused(frame.DefinePerSample, "1x", "1") == (
+        f'RDataFrame::DefinePerSample: cannot define variation "1x". {ending}'
+    )
+    assert _refused(frame.Alias, "1x", "x") == (
+        f'RDataFrame::Alias: cannot define variation "1x". {ending}'
+    )
+    # what ROOT takes and xrdroot does not is refused in the frame's own sentence
+    with pytest.raises(ValueError, match="which is not a C\\+\\+ name"):
+        frame.Define("int", "1")
+    with pytest.raises(ValueError, match="which is not a C\\+\\+ name"):
+        frame.Define(3, "1")  # no name at all
+
+
+def test_a_column_to_replace_is_to_be_there_and_no_alias(frame: Any) -> None:
+    assert _refused(frame.Redefine, "nope", "1") == (
+        'RDataFrame::Redefine: cannot redefine or vary column "nope". No column with that '
+        "name was found in the dataset. Use Define to create a new column."
+    )
+    assert _refused(frame.Redefine, "z", "1") == (
+        'RDataFrame::Redefine: cannot redefine or vary column "z". An alias with that name, '
+        'pointing to column "y", already exists. Aliases cannot be Redefined or Varied.'
+    )
+    assert frame.Redefine("x", "x + 10").Sum("x").GetValue() == 60
+    with pytest.raises(ValueError, match="this frame has none called 'rdfentry_'"):
+        frame.Redefine("rdfentry_", "1")  # ROOT's own: the frame's to refuse
+    assert naming.NOT_THERE.format("Vary", "q").startswith("RDataFrame::Vary: cannot redefine")
+
+
+def test_an_unknown_column_is_named_as_root_names_it(frame: Any, tmp_path: Any) -> None:
+    assert _refused(frame.Sum, "nope") == 'Unknown column: "nope"'
+    assert _refused(frame.Take["ULong64_t"], "gone") == 'Unknown column: "gone"'
+    assert _refused(frame.Alias, "w", "nope") == 'Unknown column: "nope"'
+    assert _refused(frame.Snapshot, "t", str(tmp_path / "out.root"), ["gone"]) == (
+        'Unknown column: "gone"'
+    )
+    model = ("h", "h", 2, 0.0, 1.0, 2, 0.0, 1.0)
+    assert _refused(frame.Histo2D, model, "nope", "nada") == 'Unknown columns: "nada", "nope"'
+    assert _refused(frame.Histo1D, ("h", "h", 2, 0.0, 1.0), "x", "fr.w") == (
+        'Unknown column: "fr.w"'
+    )
+    with pytest.raises(TypeError):
+        frame.Alias("w")  # no column named: the frame's to refuse
+    assert frame.Alias("w", "x").Sum("w").GetValue() == 10
+
+
+def test_every_unknown_name_of_a_call_is_refused_together_and_an_expression_alone() -> None:
+    frame = RDataFrame(3).Define("x", "1.0")
+    with pytest.raises(UnknownColumns) as told:
+        frame.Histo2D(("h", "h", 2, 0.0, 1.0, 2, 0.0, 1.0), "nope", "nada")
+    assert told.value.names == ["nada", "nope"] and told.value.name == "nada"
+    assert isinstance(told.value, FormulaError) and str(told.value).startswith(
+        "'nope' in 'nope' is not a column of this frame"
+    )
+    with pytest.raises(FormulaError, match="'nope' in 'nope \\+ 1' is not a column") as other:
+        frame.Sum("nope + 1")  # an expression is wrong as an expression is
+    assert not isinstance(other.value, UnknownColumns)
+    assert frame.Sum("x + 1").GetValue() == 6.0
+
+
+def test_entries_with_no_data_have_no_column_to_be_missing(frame: Any) -> None:
+    """ROOT knows no column of an ``EmptyDS`` by any name - not one a ``Define`` made - and
+    gives a default only to a column that is there; of data it asks neither, since a later
+    file may have the column, and there the frame's own refusals stand."""
+    empty = ROOT.RDataFrame(2).Define("q", "1")
+    assert _refused(empty.FilterAvailable, "rndm") == 'Unknown column: "rndm"'
+    assert _refused(empty.FilterMissing, "q") == 'Unknown column: "q"'
+    assert _refused(empty.DefaultValueFor["double"], "nothing", 1.5) == (
+        'RDataFrame::DefaultValueFor: cannot provide default values for column "nothing". No '
+        "column with that name was found in the dataset. Use Define to create a new column."
+    )
+    with pytest.raises(ValueError, match="is one made here"):
+        empty.DefaultValueFor("q", 0)
+    for method in (frame.FilterAvailable, frame.FilterMissing):
+        with pytest.raises(KeyError, match="names a column this frame has none called"):
+            method("nothing")
+        with pytest.raises(TypeError):
+            method()
+    with pytest.raises(KeyError, match="names a column this frame has none called"):
+        frame.DefaultValueFor("nothing", 1.5)
+    with pytest.raises(TypeError):
+        frame.DefaultValueFor()

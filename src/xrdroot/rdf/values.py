@@ -28,6 +28,7 @@ from typing import Any
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
+from ..formula.errors import FormulaError
 from ..tree import Jagged
 from . import kernels
 
@@ -40,6 +41,7 @@ __all__ = [
     "objects_column",
     "Mismatch",
     "Undefined",
+    "UnknownColumns",
     "from_column",
     "to_column",
     "align",
@@ -64,6 +66,16 @@ class Mismatch(ValueError):
         self.what = what
         self.row = row
         self.sizes = sizes
+
+
+class UnknownColumns(FormulaError):
+    """Names given for columns that a frame has no column called, refused together: ROOT
+    names every unknown column of a call at once. ``names`` are they, sorted, for a layer
+    above to word as it likes; the sentence is the first one's own refusal."""
+
+    def __init__(self, names: Sequence[str], refusal: str) -> None:
+        super().__init__(refusal, min(names))
+        self.names = sorted(names)
 
 
 class Undefined(ValueError):

@@ -3730,6 +3730,15 @@ What differs from ROOT, and why:
   ROOT rounds the range out to "nice" numbers.
 - A loop that fails fails every result it was computing; results booked after
   it compute as usual.
+- A column's name that cannot be taken - no C++ name, one a column has
+  already, one no column has - is refused by `xrdroot.rdf`'s frame in a
+  sentence of its own (a `ValueError`, a `KeyError`, or a `FormulaError` that
+  names every unknown column of the call), and by `xrdroot.pyroot`'s in
+  ROOT's, as the `RuntimeError` a translated program's
+  `catch (const std::runtime_error &)` catches: `RDataFrame::Define: cannot
+  define column "x". A column with that name is already present in the input
+  data source. Use Redefine to force redefinition.`, `Unknown column: "x"`,
+  `Unknown columns: "x", "y"`.
 - `DefineSlot`, `FilterAvailable` and string lambdas are not here.
 
 ### From CSV files and SQLite

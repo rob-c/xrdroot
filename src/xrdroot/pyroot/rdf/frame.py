@@ -26,6 +26,7 @@ from ...rdf.tabular import Columns
 from ...tree import Jagged
 from ..stl import is_vector
 from ..trees import hooks
+from . import naming
 from .asnumpy import AsNumpyResult, column
 from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
 from .entrywise import per_entry
@@ -262,6 +263,7 @@ class _Method:
         try:
             return self._result(self.found(*given, **keywords))
         except Exception as why:  # C++ the batch evaluator refuses: translated, if it can be
+            naming.refused(why)
             again = retried(self.name, getattr(self.found, "__self__", None), given, why)
             if again is None:
                 raise
@@ -278,17 +280,21 @@ class _Method:
     def __getitem__(self, types: Any) -> _Method:
         """``m['double']``: the same method, remembering the type a macro asked for."""
         given = types if isinstance(types, tuple) else (types,)
-        return _Method(self.name, self.found, tuple(str(each) for each in given))
+        return type(self)(self.name, self.found, tuple(str(each) for each in given))
 
 
-class _Redefine(_Method):
-    """``Redefine``, which ROOT refuses - in words its tests read - for a column that a
-    variation reaches (see :mod:`.vary`)."""
+class _Named(_Method):
+    """A method ROOT refuses a column's name to - in words its tests read - for a name that
+    is no C++ name, that is taken, or that no column has (see :mod:`.naming`); and
+    ``Redefine``, which it refuses a column that a variation reaches too (see :mod:`.vary`)."""
 
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         from .vary import unvaried
 
-        unvaried(self.found.__self__, arguments[0] if arguments else None)  # type: ignore[attr-defined]
+        inner = self.found.__self__  # type: ignore[attr-defined]
+        naming.CHECKS[self.name](inner, self.name, arguments)
+        if self.name == "Redefine":
+            unvaried(inner, arguments[0] if arguments else None)
         return super().__call__(*arguments, **options)
 
 
@@ -363,7 +369,7 @@ class RDataFrame:
         if not callable(found):
             return found
 
-        return (_Redefine if name == "Redefine" else _Method)(name, found)
+        return (_Named if name in naming.CHECKS else _Method)(name, found)
 
     def Snapshot(
         self, treename: Any, filename: Any, columnNameRegexp: Any = "", options: Any = None,

@@ -31,6 +31,7 @@ from typing import Any, cast
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
+from ..formula.errors import FormulaError
 from ..hist import Histogram
 from ..library import convert
 from . import actions
@@ -56,6 +57,7 @@ from .models import is_model, many_axes, model_of, split_arguments, unranged
 from .parallel import configured_workers
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
+from .values import UnknownColumns
 from .variations import Universe, Variation, reaching
 
 __all__ = [
@@ -77,6 +79,9 @@ SPECIAL = {"rdfentry_": EntryColumn("rdfentry_"), "rdfslot_": SlotColumn("rdfslo
 
 #: What a name ``Define`` makes may look like: C++'s identifiers.
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: A column's name as it may be given for one that is not there: a C++ name, or names
+#: joined by dots as a friend's and a member's are. Anything else given is an expression.
+DOTTED = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
 #: C++'s reserved words, which no column may be called; Python's - ``def``, ``lambda`` - may.
 CPP_KEYWORDS = frozenset("""alignas alignof and and_eq asm auto bitand bitor bool break case catch
 char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast
@@ -483,6 +488,23 @@ class RDataFrame:
         compiled = Expression(name, list(self._columns))
         return Defined(name, compiled, self._inputs(compiled), self._node)
 
+    def _columns_of(self, names: Sequence[str], what: str) -> list[Definition]:
+        """Each of ``names`` as :meth:`_column` finds it. The names among them that are
+        no column's - names, and not expressions - are refused together, as ROOT refuses
+        every unknown column of a call at once."""
+        found: list[Definition] = []
+        unknown: dict[str, str] = {}
+        for name in names:
+            try:
+                found.append(self._column(name, what))
+            except FormulaError as why:
+                if not DOTTED.fullmatch(name):
+                    raise
+                unknown.setdefault(name, str(why))
+        if unknown:
+            raise UnknownColumns(list(unknown), next(iter(unknown.values())))
+        return found
+
     def _inputs(self, expression: Expression) -> dict[str, Definition]:
         return {name: self._columns[name] for name in expression.columns}
 
@@ -838,7 +860,7 @@ class RDataFrame:
             column = self._default_columns(1, what)[0]
         if not isinstance(column, str):
             raise TypeError(f"{what} takes the name of one column, not {type(column).__name__}")
-        return [self._column(column, what)]
+        return self._columns_of([column], what)
 
     def _default_columns(self, count: int, what: str) -> list[str]:
         """The first ``count`` default columns, for an action given no column."""
@@ -896,9 +918,7 @@ class RDataFrame:
         model, names, weighted = split_arguments(self._or_defaults(args, model, count, what),
                                                  model, count, what)  # fmt: skip
         weight = weighted if weight is None else weight
-        inputs = [self._column(name, what) for name in names]
-        if weight is not None:
-            inputs.append(self._column(weight, what))
+        inputs = self._columns_of([*names, *([] if weight is None else [weight])], what)
         if model is None and what == "Histo1D":
             return self._book(actions.AutoHisto(self._node, inputs, weight is not None))
         if model is None:
@@ -955,7 +975,7 @@ class RDataFrame:
     def _many_axes(self, model: Any, columns: Any, weight: str | None, what: str) -> Result:
         booked = many_axes(model, what)
         names = _weighted_names(_as_names(columns), booked.dimensions, weight, what)
-        inputs = [self._column(name, what) for name in names]
+        inputs = self._columns_of(names, what)
         return self._book(actions.HistoND(self._node, inputs, booked, what))
 
     def Graph(self, x: str, y: str) -> Result:
@@ -993,7 +1013,7 @@ class RDataFrame:
         its ``Fill`` called with each entry's values, in order.
         """
         names = _as_names(columns)
-        inputs = [self._column(name, "Fill") for name in names]
+        inputs = self._columns_of(names, "Fill")
         if isinstance(target, Histogram):
             weighted = len(names) > len(target.shape)
             return self._book(actions.Histo(self._node, inputs, target, weighted, "Fill"))
@@ -1029,7 +1049,7 @@ class RDataFrame:
         matched against; ``exclude`` names columns to leave out.
         """
         names = self._names(columns, exclude, "AsNumpy")
-        inputs = [self._column(name, "AsNumpy") for name in names]
+        inputs = self._columns_of(names, "AsNumpy")
         return self._book(actions.AsNumpy(self._node, inputs))
 
     def Cache(
@@ -1098,7 +1118,7 @@ class RDataFrame:
         information, called whenever the loop gets to a file; ``shown`` makes of that
         information what the function is to be given, where it is not the frame's own.
         """
-        inputs = [self._column(name, "Book") for name in _as_names(columns)]
+        inputs = self._columns_of(_as_names(columns), "Book")
         # A program's own ``RActionImpl`` is told each entry (``Exec``); anything else is
         # filled a whole column at a time, as RooFit's helpers are (``fill_columns``). The
         # batch path is asked first, since a RooFit helper may inherit an ``Exec`` it never
@@ -1113,7 +1133,7 @@ class RDataFrame:
             names = self._read_by(function, what, 1 if slot else 0)
         else:
             names = _as_names(columns)
-        inputs = [self._column(name, what) for name in names]
+        inputs = self._columns_of(names, what)
         self._book(actions.Foreach(self._node, inputs, function, slot)).GetValue()
 
     def Foreach(self, function: Callable[..., Any], columns: Sequence[str] | None = None) -> None:
@@ -1170,7 +1190,7 @@ class RDataFrame:
         if not names:
             raise ValueError("Snapshot has no columns to write: name at least one")
         writing, names = self._with_variations(names) if include_variations else (self, names)
-        inputs = [writing._column(name, "Snapshot") for name in names]
+        inputs = writing._columns_of(names, "Snapshot")
         action = Snapshot(
             writing._node, inputs, (tree_name, filename), rntuple, compression, mode, auto_flush
         )

@@ -27,21 +27,16 @@ from ...errors import UnsupportedFeatureError
 from ...rdf.actions import Unvariable
 from ...rdf.variations import NOMINAL, variations_for
 from ..stl import _Container, _Vector
+from . import naming
 from .entrywise import ENTRY, _entries, is_macros
 from .jitted import jitted, translatable
 
 __all__ = ["RResultMap", "RVariationsDescription", "described", "unvaried", "vary", "varied"]
 
 #: ROOT's ``std::runtime_error`` for a column that is not there to vary.
-NOT_FOUND = (
-    'RDataFrame::Vary: cannot redefine or vary column "{}". No column with that name was '
-    "found in the dataset. Use Define to create a new column."
-)
+NOT_FOUND = naming.NOT_THERE.format("Vary", "{}")
 #: ROOT's ``std::runtime_error`` for a name that is an alias of the column to vary.
-ALIASED = (
-    'RDataFrame::Vary: cannot redefine or vary column "{}". An alias with that name, pointing '
-    'to column "{}", already exists. Aliases cannot be Redefined or Varied.'
-)
+ALIASED = naming.ALIASED.format("Vary", "{}", "{}")
 #: ROOT's ``std::runtime_error`` for a string that makes one value and not a collection.
 NOT_RVEC = (
     "Jitted Vary expressions must return an RVec object. The following expression return "
