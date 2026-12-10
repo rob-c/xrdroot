@@ -946,6 +946,24 @@ class RDataFrame:
         inputs = self._single(x, "Graph") + self._single(y, "Graph")
         return self._book(actions.GraphAction(self._node, inputs))
 
+    def GraphAsymmErrors(
+        self, x: str = "", y: str = "", exl: str = "", exh: str = "",
+        eyl: str = "", eyh: str = "",
+    ) -> Result:  # fmt: skip
+        """A ``TGraphAsymmErrors`` of ``y`` against ``x``, a point per entry (or element),
+        its bars from four more columns: the low and the high one along x, then along y.
+
+        With any of the six left out the frame's first six default columns are the six, as
+        ROOT has it. A graph with bars along one axis only is given a column of zeros for
+        the other's.
+        """
+        what = "GraphAsymmErrors"
+        names = [x, y, exl, exh, eyl, eyh]
+        if not all(names):
+            names = self._default_columns(6, what)
+        inputs = [found for name in names for found in self._single(name, what)]
+        return self._book(actions.GraphAsymmErrors(self._node, inputs))
+
     def Take(self, column: str | None = None) -> Result:
         """A column's values, as one array, ``Jagged`` or list, in the order of the entries."""
         return self._book(actions.Take(self._node, self._single(column, "Take")))

@@ -3501,6 +3501,7 @@ df.Define("xy", lambda x, y: x * y, extra_args={"y": 0.5})
 | `Profile1D(model, x, y, w)`, `Profile2D(model, x, y, z, w)` | a `Profile` |
 | `HistoND(model, columns, w)`, `HistoNSparseD(model, columns, w)` | a histogram of many axes, a column an axis: dense, or keeping only the bins filled |
 | `Graph(x, y)` | a `Graph` of a point per entry, in entry order |
+| `GraphAsymmErrors(x, y, exl, exh, eyl, eyh)` | the same with a bar of its own each side of a point along each axis: ROOT's `TGraphAsymmErrors` |
 | `Take(c)`, `AsNumpy(columns, exclude)` | the values: an array, a `Jagged`, a list; a dict of them |
 | `Reduce(f, c, init)` | the values folded by `f` — a NumPy ufunc reduces a batch in C |
 | `Aggregate(aggregator, merger, c, init)` | `aggregator(acc, batch_values)` per batch, `merger(a, b)` across |

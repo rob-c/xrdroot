@@ -50,6 +50,7 @@ __all__ = [
     "AutoHisto",
     "HistoND",
     "GraphAction",
+    "GraphAsymmErrors",
     "Take",
     "AsNumpy",
     "Reduce",
@@ -605,6 +606,27 @@ class GraphAction(Action):
         ys = np.concatenate([part[1] for part in acc])
         across, up = (column.name for column in self.inputs)
         return TGraph.new(f"{up}_vs_{across}", xs, ys, title=f"{up} vs {across}")
+
+
+class GraphAsymmErrors(GraphAction):
+    """``GraphAsymmErrors``: a point per entry - per element, of collections - with a bar
+    of its own on each side of it along each axis, in the order the entries came.
+
+    The columns are the point's x and y, then the low and the high bar along x, then those
+    along y. The graph is a ``TGraphAsymmErrors`` however even its bars turn out to be.
+    """
+
+    kind = "GraphAsymmErrors"
+
+    def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
+        xs, ys, left, right, down, above = (
+            np.concatenate([part[at] for part in acc]) for at in range(6)
+        )
+        across, up = (column.name for column in self.inputs[:2])
+        return TGraph.new(
+            f"{up}_vs_{across}", xs, ys, title=f"{up} vs {across}",
+            xerr=(left, right), yerr=(down, above),
+        )  # fmt: skip
 
 
 class Take(Action):
