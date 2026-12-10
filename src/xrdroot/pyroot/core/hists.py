@@ -89,6 +89,9 @@ class TH1(
     kIsAverage = 1 << 18
     kIsNotW = 1 << 19
     kIsHighlight = 1 << 21
+    #: ``TH1::kNstat``: how long an array ``GetStats`` fills must be, whatever the histogram -
+    #: the eleven sums of a ``TH3`` and two to spare (``Double_t stats[TH1::kNstat]``).
+    kNstat = 13
     #: ``TH1::EStatusBits``: take the axis of no range from ``TH1::AutoP2FindLimits``, whose
     #: ends are a power of two apart and whose bins a power of two, so that histograms that
     #: filled different entries still merge (:func:`.histops._merged`).

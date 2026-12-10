@@ -528,3 +528,13 @@ def test_a_histogram_deleted_is_out_of_its_directory_and_its_name_is_free(capsys
     said = capsys.readouterr()
     assert said.out.splitlines() == ["kept 2 1", "left 0", "kept 2 1", "left 0"]
     assert "Replacing existing" not in said.err
+
+
+def test_th1_says_how_long_an_array_for_its_sums_must_be() -> None:
+    """``Double_t stats[TH1::kNstat]`` is how a macro makes room for ``GetStats``."""
+    assert ROOT.TH1.kNstat == ROOT.TH3D.kNstat == 13
+    h3 = ROOT.TH3D("h3", "", 2, 0, 2, 2, 0, 2, 2, 0, 2)
+    h3.Fill(0.5, 0.5, 1.5)
+    stats = [-1.0] * ROOT.TH1.kNstat
+    h3.GetStats(stats)
+    assert stats[0] == 1 and stats[11:] == [0.0, 0.0]
