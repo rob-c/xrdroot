@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 import xrdroot
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import FormatError, UnsupportedFeatureError
+
+DATA = Path(__file__).parent / "data"
 
 
 @pytest.mark.parametrize(
@@ -599,6 +603,24 @@ def test_a_vector_d_names_itself_the_class_root_writes_and_lists_its_elements():
     vector[0], vector[1], vector[2] = 1.5, 2.5, -0.5
     assert vector.ClassName() == "TVectorT<double>"
     assert vector.members == {"fNrows": 3, "fRowLwb": 0, "fElements": [1.5, 2.5, -0.5]}
+
+
+def test_a_vector_d_is_written_byte_for_byte_as_root_writes_it(tmp_path):
+    """``vector-6.40.root`` is ROOT 6.40.04's ``TVectorD`` of 1.5, 2.5 and -0.5 under ``v``:
+    its class buffer - the rows, their lower bound, and the elements behind the byte that
+    says they are there."""
+    path = tmp_path / "vector.root"
+    opened = ROOT.TFile(str(path), "RECREATE")
+    vector = ROOT.TVectorD(3)
+    vector[0], vector[1], vector[2] = 1.5, 2.5, -0.5
+    assert vector.Write("v") == 1
+    opened.Close()
+    with xrdroot.open_root(str(path)) as mine:
+        ours = mine.key("v").payload(mine._source)
+        assert mine.classnames() == {"v": "TVectorT<double>"}
+        assert list(mine["v"]["fElements"]) == [1.5, 2.5, -0.5]
+    with xrdroot.open_root(str(DATA / "vector-6.40.root")) as theirs:
+        assert ours == theirs.key("v").payload(theirs._source)
 
 
 def test_a_minuit_takes_the_legacy_command_line_and_reports_its_state():

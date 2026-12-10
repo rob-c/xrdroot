@@ -72,6 +72,7 @@ The layouts it writes trees with were harvested the same way — from
 | `foam-unbuilt-6.40.root` | a `TFoam` ROOT 6.40.04 wrote before `Initialize`: settings and no arrays, which is what a foam written here is held to, to the byte |
 | `foam_donor.C` | not a ROOT file: the macro ROOT ran to write the two foams |
 | `foam_report.C`, `foam-report-6.40.txt` | not ROOT files: a macro that builds, samples and finalizes a foam, and what ROOT 6.40.04 printed for it |
+| `vector-6.40.root` | a `TVectorD` of three elements, written by ROOT 6.40.04 with `TVectorD v(3); v[0] = 1.5; v[1] = 2.5; v[2] = -0.5; v.Write("v");` |
 | `parallel-canvas-6.40.root` | a `TCanvas` of two pads written by ROOT 6.40.04 from `parallel_canvas.C`: parallel coordinates of a twelve-entry tree with a range on one axis in the first, a `TH3D` drawn `lego1` in the second - the donor of `TPad`, `TVirtualPad`, `TAttPad`, `TAttCanvas`, `TFrame`, `TWbox`, the `TParallelCoord` classes and `TEntryList` with its blocks |
 | `parallel_canvas.C` | not a ROOT file: the macro ROOT ran to write `parallel-canvas-6.40.root` |
 | `map-branches-6.40.root` | one branch of every associative container and complex sequence this kit writes, both ways ROOT writes one, made by ROOT 6.40.04 through the dictionary `map_branches.h` carries the commands for - the donor of the split map's branch fields and the whole column's member-wise head |
