@@ -103,6 +103,9 @@ def per_entry(name: str, arguments: list[Any]) -> list[Any]:
         return _aggregating(list(arguments))
     if name == "DefinePerSample":
         return _per_sample(list(arguments))
+    if name == "Book" and len(arguments) == BOOKED:
+        # the helper's sample callback is a C++ function, and reads C++'s ``RSampleInfo``
+        return [*arguments, _Told]
     return _each_entry(name, arguments)
 
 
@@ -126,6 +129,10 @@ def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
     return arguments
 
 
+#: How many arguments ``Book`` is given: the helper, and the columns its ``Exec`` reads.
+BOOKED = 2
+
+
 class _Told:
     """``const ROOT::RDF::RSampleInfo &`` as a C++ function reads it: the frame's own
     information, with the range of entries as the ``std::pair`` C++ compares with another -
@@ -140,6 +147,9 @@ class _Told:
         return Pair(*self._sample.EntryRange())
 
     def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            # asked of a copy being made, which has no sample yet to ask in its turn
+            raise AttributeError(name)
         return getattr(self._sample, name)
 
     def __eq__(self, other: object) -> bool:

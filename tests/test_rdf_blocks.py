@@ -180,3 +180,39 @@ def test_a_plan_sent_to_a_worker_takes_its_per_sample_columns_with_it() -> None:
     assert arrived.sampled[0] is arrived.actions[0].inputs[0]  # the one column, not a copy
     parts, _ = loop.run_task(arrived, (2, 4, 0))
     assert arrived.actions[0].finish(parts[0], {}) == 4  # entries 2 and 3, each told (2, 4)
+
+
+class Heard:
+    """A ``Book`` helper that counts no entries and keeps what its sample callback is told."""
+
+    def __init__(self) -> None:
+        self.told: list[Any] = []
+
+    def GetResultPtr(self) -> list[Any]:
+        return self.told
+
+    def Initialize(self) -> None:
+        return None
+
+    def Exec(self, slot: int) -> None:
+        return None
+
+    def Finalize(self) -> None:
+        return None
+
+    def GetSampleCallback(self) -> Any:
+        return lambda slot, sample: self.told.append((slot, sample))
+
+
+def test_a_booked_helpers_callback_is_given_the_frames_own_sample_or_a_view_of_it(
+    tmp_path: Any,
+) -> None:
+    """ROOT's ``AddSampleCallback``: asked for once when the helper is booked, and called
+    at each file. A layer with a view of its own to give - C++'s - says how it is made."""
+    with RDataFrame("t", _chain(tmp_path), step=1) as frame:
+        plain = frame.Book(Heard(), []).GetValue()
+        viewed = frame.Book(Heard(), [], lambda sample: sample.NEntries()).GetValue()
+    assert [(slot, sample.EntryRange()) for slot, sample in plain] == [
+        (0, (0, 2)), (0, (0, 3)), (0, (0, 4)),
+    ]  # fmt: skip
+    assert viewed == [(0, 2), (0, 3), (0, 4)]

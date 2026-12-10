@@ -1083,7 +1083,9 @@ class RDataFrame:
         inputs = self._single(column, "Aggregate")
         return self._book(actions.Aggregate(self._node, inputs, aggregator, merger, init))
 
-    def Book(self, target: Any, columns: Sequence[str]) -> Result:
+    def Book(
+        self, target: Any, columns: Sequence[str], shown: Callable[[Any], Any] | None = None
+    ) -> Result:
         """Fill ``target`` with the entries of ``columns``, lazily.
 
         A RooFit helper is filled a batch at a time, in the order of the entries, as the
@@ -1091,15 +1093,19 @@ class RDataFrame:
         told each entry in turn, between its own ``Initialize`` and ``Finalize``. Either
         way the booked result is what the object holds once the loop is done, so several
         ``Book``s of one frame cost one loop.
+
+        Such a helper's ``GetSampleCallback`` gives a function of a slot and a sample's
+        information, called whenever the loop gets to a file; ``shown`` makes of that
+        information what the function is to be given, where it is not the frame's own.
         """
         inputs = [self._column(name, "Book") for name in _as_names(columns)]
         # A program's own ``RActionImpl`` is told each entry (``Exec``); anything else is
         # filled a whole column at a time, as RooFit's helpers are (``fill_columns``). The
         # batch path is asked first, since a RooFit helper may inherit an ``Exec`` it never
         # uses.
-        told_each_entry = hasattr(target, "Exec") and not hasattr(target, "fill_columns")
-        chosen = actions.Custom if told_each_entry else actions.Book
-        return self._book(chosen(self._node, inputs, target))
+        if hasattr(target, "Exec") and not hasattr(target, "fill_columns"):
+            return self._book(actions.Custom(self._node, inputs, target, shown))
+        return self._book(actions.Book(self._node, inputs, target))
 
     def _foreach(self, function: Callable[..., Any], columns: Any, slot: bool) -> None:
         what = "ForeachSlot" if slot else "Foreach"

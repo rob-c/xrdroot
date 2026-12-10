@@ -237,7 +237,7 @@
   "gtest/tree/dataframe/dataframe_regression": "FAIL",
   "gtest/tree/dataframe/dataframe_report": "FAIL",
   "gtest/tree/dataframe/dataframe_resptr": "FAIL",
-  "gtest/tree/dataframe/dataframe_samplecallback": "FAIL",
+  "gtest/tree/dataframe/dataframe_samplecallback": "PASS",
   "gtest/tree/dataframe/dataframe_simple": "FAIL",
   "gtest/tree/dataframe/dataframe_snapshot": "UNSUPPORTED",
   "gtest/tree/dataframe/dataframe_snapshotWithVariations": "FAIL",

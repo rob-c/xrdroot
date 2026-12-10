@@ -182,9 +182,20 @@ class Custom(Action):
     kind = "Book"
     parallel = False
 
-    def __init__(self, node: Selector, inputs: Sequence[Definition], helper: Any) -> None:
+    def __init__(
+        self,
+        node: Selector,
+        inputs: Sequence[Definition],
+        helper: Any,
+        shown: Callable[[Any], Any] | None = None,
+    ) -> None:
         super().__init__(node, inputs)
         self.helper = helper
+        #: How a sample's information is put to the helper's callback, where a layer above
+        #: has a view of its own to give - C++'s ``RSampleInfo`` - and not the frame's.
+        self.shown = shown
+        #: The function to tell of each file a loop gets to, when the helper has one.
+        self.heard = _sample_callback(helper)
 
     def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
         """Another helper for another result: the helper's own ``MakeNew`` of a copy of the
@@ -195,7 +206,14 @@ class Custom(Action):
             raise Unvariable(str(named()) if named else type(self.helper).__name__)
         made = super().anew(node, inputs, key)
         made.helper = again(copy.copy(self.helper.GetResultPtr()), key)  # type: ignore[attr-defined]
+        made.heard = _sample_callback(made.helper)  # type: ignore[attr-defined]
         return made
+
+    def told(self, slot: int, info: Any) -> None:
+        """ROOT's ``AddSampleCallback``: the helper's function is called whenever a loop
+        gets to a file - or, with threads, to a task's entries - before any of its entries."""
+        if self.heard:
+            self.heard(slot, info if self.shown is None else self.shown(info))
 
     def start(self) -> Any:
         self.helper.Initialize()
@@ -214,6 +232,13 @@ class Custom(Action):
         # cell because ``Finalize`` writes through it: the value is what the cell carries.
         result = self.helper.GetResultPtr()
         return getattr(result, "value", result)  # a cell, or the value itself
+
+
+def _sample_callback(helper: Any) -> Any:
+    """What a helper's ``GetSampleCallback`` gives, asked once, as ROOT asks it when the
+    action is booked: nothing, of a helper that has no such member."""
+    asked = getattr(helper, "GetSampleCallback", None)
+    return asked() if asked is not None else None
 
 
 def _exact_sum(data: Array) -> int | float:

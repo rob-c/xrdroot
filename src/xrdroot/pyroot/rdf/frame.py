@@ -22,6 +22,7 @@ import numpy as np
 from ... import rdf as _rdf
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
+from ...rdf.tabular import Columns
 from ...tree import Jagged
 from ..stl import is_vector
 from ..trees import hooks
@@ -500,7 +501,9 @@ def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
     numbers = np.arange(int(size), dtype=np.uint64)
-    return _from_numpy({"col0": numbers[1::2] if skipEvenEntries else numbers})
+    held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
+    # a data source of its own, as it is ROOT's: of no file, and a range of entries a slot
+    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "datasource TrivialDS"))
 
 
 def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
