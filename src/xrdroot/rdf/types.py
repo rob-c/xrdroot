@@ -105,13 +105,20 @@ class Description(str):
         return self.AsString()
 
     def Print(self, shortFormat: bool = False) -> None:
-        print(self.AsString(shortFormat))
+        """The text and no more, as ROOT writes it: the tables end their own last line,
+        and the line about the data alone is left without an end."""
+        print(self.AsString(shortFormat), end="")
 
 
-#: ``Describe``'s table of the frame's numbers: each value ends this many characters in.
-PROPERTY_WIDTH = 29
-#: How far each column of the table of columns is past its longest entry.
-COLUMN_GAP = 5
+#: ``Describe`` makes each column of a table the next multiple of this past its longest
+#: entry (ROOT's ``GetColumnWidth``): a name of seven characters has eight, one of eight
+#: has sixteen. The heading is not measured.
+COLUMN_STEP = 8
+
+
+def _width(entries: list[str]) -> int:
+    longest = max(map(len, entries), default=0)
+    return (longest // COLUMN_STEP + 1) * COLUMN_STEP
 
 
 def describe(frame: RDataFrame) -> Description:
@@ -123,11 +130,13 @@ def describe(frame: RDataFrame) -> Description:
         ("Event loops run", frame.GetNRuns()),
         ("Processing slots", frame.GetNSlots()),
     ]
-    lines = [f"{'Property':<24}Value", f"{'--------':<24}-----"]
-    lines += [f"{label}{value:>{PROPERTY_WIDTH - len(label)}}" for label, value in numbers]
+    labels = _width([label for label, _ in numbers])
+    # ROOT measures the greatest of the numbers as text - "9" is past "10" - and "Value"
+    across = max(len(max(str(value) for _, value in numbers)), len("Value"))
+    lines = [f"{'Property':<{labels}}Value", f"{'--------':<{labels}}-----"]
+    lines += [f"{label:<{labels}}{value:>{across}}" for label, value in numbers]
     types = [frame.GetColumnType(name) for name in names]
-    width = max([len("Column"), *map(len, names)]) + COLUMN_GAP
-    wide = max([len("Type"), *map(len, types)]) + COLUMN_GAP
+    width, wide = _width(names), _width(types)
     lines += [
         "",
         f"{'Column':<{width}}{'Type':<{wide}}Origin",
@@ -135,4 +144,4 @@ def describe(frame: RDataFrame) -> Description:
     ]
     for name, kind in zip(names, types, strict=False):
         lines.append(f"{name:<{width}}{kind:<{wide}}{frame._columns[name].origin}")
-    return Description(frame._graph.source.root_description(), "\n".join(lines))
+    return Description(frame._graph.source.root_description(), "\n".join(lines) + "\n")

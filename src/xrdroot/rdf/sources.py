@@ -189,6 +189,11 @@ class Source:
         raise NotImplementedError
 
 
+#: ``Describe``'s first line of RNTuples, in one file or several: ROOT reads them through a
+#: data source, and names that and not the data.
+NTUPLES = "Dataframe from datasource RNTupleDS"
+
+
 def _tree_file(tree: TTree) -> str:
     return str(tree._source.name)
 
@@ -261,7 +266,7 @@ class Table(Source):
         of its own - as ROOT says it of a tree, which a frame of a name and files reads as
         a ``TChain``."""
         if isinstance(self.table, RNTuple):
-            return super().root_description()
+            return NTUPLES
         chain = isinstance(self.table, Chain)
         files = list(self.table.files) if chain else [self._file()]
         where = f" in file {files[0]}" if len(files) == 1 else " in files\n" + "\n".join(
@@ -375,6 +380,9 @@ class Joined(Source):
 
     def describe(self) -> str:
         return f"RNTuple {self.name!r} of " + ", ".join(self.targets)
+
+    def root_description(self) -> str:
+        return NTUPLES
 
     def close(self) -> None:
         for part in self._parts:

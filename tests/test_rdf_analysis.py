@@ -123,7 +123,9 @@ def test_the_dimuon_spectrum_of_an_rntuple_split_across_files_and_workers(tmp_pa
         assert one.mean() == two.mean()
         assert serial.Count().GetValue() == 6000
         assert serial.GetColumnType("Muon_pt") == "std::vector<float>"  # as this writer declares it
-        assert "RNTuple 'Events' of " in serial.Describe().splitlines()[0]
+        # ROOT reads RNTuples through a data source, and names that and not the files
+        assert serial.Describe().splitlines()[0] == "Dataframe from datasource RNTupleDS"
+        assert "RNTuple 'Events' of " in repr(serial)
 
 
 def test_roots_own_open_data_dimuons(tmp_path):
@@ -138,7 +140,8 @@ def test_roots_own_open_data_dimuons(tmp_path):
         assert len(masses) > 100
         assert df.GetColumnType("nMuon") == "ROOT::RNTupleCardinality<std::uint32_t>"
         assert df.GetColumnType("Muon_charge") == "ROOT::VecOps::RVec<std::int32_t>"
-        assert df.Describe().splitlines()[0] == f"Dataframe from RNTuple 'Events' in {NANOAOD}"
+        assert df.Describe().splitlines()[0] == "Dataframe from datasource RNTupleDS"
+        assert f"RNTuple 'Events' in {NANOAOD}" in repr(df)
 
 
 def test_an_rntuple_by_name_and_its_samples(tmp_path):

@@ -100,12 +100,15 @@ def test_a_description_prints_itself() -> None:
     assert ROOT.RDataFrame(1).Describe().brief == "Empty dataframe filling 1 row"
 
 
-def test_a_description_print_writes_the_text(capsys: Any) -> None:
+def test_a_description_print_writes_the_text_and_no_more(capsys: Any) -> None:
+    """ROOT's ``Print`` is ``std::cout << AsString()``: the tables end their own last line,
+    and the line about the data alone is written with no end to it."""
     described = ROOT.RDataFrame(2).Describe()
     described.Print()
-    assert capsys.readouterr().out == f"{described}\n"
+    assert capsys.readouterr().out == str(described)
+    assert str(described).endswith("------  ----    ------\n")
     described.Print(shortFormat=True)
-    assert capsys.readouterr().out == "Empty dataframe filling 2 rows\n"
+    assert capsys.readouterr().out == "Empty dataframe filling 2 rows"
 
 
 def test_get_class_names_an_objects_class() -> None:

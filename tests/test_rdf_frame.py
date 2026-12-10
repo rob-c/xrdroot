@@ -529,6 +529,40 @@ def test_describe_lists_every_column_and_where_it_comes_from(flat):
     )
 
 
+#: ``RDataFrame(3).Define("x", "1.0").Describe()`` as ROOT 6.40.04 prints it.
+DESCRIBED = """Empty dataframe filling 3 rows
+
+Property                Value
+--------                -----
+Columns in total            1
+Columns from defines        1
+Event loops run             0
+Processing slots            1
+
+Column  Type    Origin
+------  ----    ------
+x       double  Define
+"""
+
+
+def test_describes_tables_are_as_wide_as_root_makes_them():
+    """ROOT pads a column to the next multiple of eight past its longest entry, the heading
+    not counted: a name of seven characters has eight, and one of eight has sixteen."""
+    frame = RDataFrame(3)
+    assert str(frame.Define("x", "1.0").Describe()) == DESCRIBED
+    longer = frame.Define("sevench", "1").Define("eight_ch", "2").Describe().splitlines()
+    assert longer[-4:] == [
+        "Column          Type    Origin",
+        "------          ----    ------",
+        "eight_ch        int     Define",
+        "sevench         int     Define",
+    ]
+    assert frame.Describe().splitlines()[-2:] == [
+        "Column  Type    Origin",
+        "------  ----    ------",
+    ]
+
+
 def test_results_are_promises_that_behave_like_what_they_promise(xyn):
     count = xyn.Count()
     assert repr(count) == "<Result of Count, not yet computed>" and not count.IsReady()
