@@ -47,11 +47,15 @@ def _expanded(source: Any) -> list[Any]:
     url = parse(text)
     if not url.is_local or not any(mark in url.path for mark in "*?["):
         return [text]
-    # A path given plainly is globbed as given: a relative one matches relative names, as
-    # ROOT's ``TChain::Add`` keeps them; a ``file:`` URL is globbed by its path.
+    # A path given plainly is globbed as given: one with a folder in it matches names with
+    # that folder, as ROOT's ``TChain::Add`` keeps them; a ``file:`` URL is globbed by its path.
     found = sorted(glob.glob(url.path if ":" in text.split("/")[0] else text))
     if not found:
         raise FileNotFoundError(f"{text!r} matches no file, and a chain of it would be empty")
+    if "/" not in text:
+        # A bare name is looked for in the working folder, and ROOT names what it finds
+        # there in full: ``sp0*.root`` is ``/where/it/ran/sp0.root``.
+        return [os.path.join(os.getcwd(), each) for each in found]
     return found
 
 

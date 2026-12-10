@@ -208,8 +208,18 @@ def test_an_rntuple_snapshot_keeps_its_own_clusters(tmp_path):
     assert entries == 25 and starts[0] == 0 and starts[-1] == 25
 
 
-def test_a_relative_glob_matches_relative_names_and_a_file_url_its_path(tmp_path, monkeypatch):
+def test_a_glob_names_its_files_as_roots_chain_names_them(tmp_path, monkeypatch):
+    """ROOT 6.40.04's ``TChain::Add``: a glob with a folder in it keeps the folder as it was
+    written - ``./a*.root`` is ``./a1.root``, ``sub/a*.root`` is ``sub/a1.root`` - and a
+    bare one is named in full, by the folder the program is running in."""
     monkeypatch.chdir(tmp_path)
+    here = os.getcwd()
     _write(tmp_path / "a1.root")
-    assert _expanded("a*.root") == ["a1.root"]
+    os.mkdir(tmp_path / "sub")
+    _write(tmp_path / "sub" / "a2.root")
+    assert _expanded("a*.root") == [os.path.join(here, "a1.root")]
+    assert _expanded("./a*.root") == ["./a1.root"]
+    assert _expanded("sub/a*.root") == ["sub/a2.root"]
+    assert _expanded("sub/../a*.root") == ["sub/../a1.root"]
+    assert _expanded("a1.root") == ["a1.root"]  # no glob: the name as it was given
     assert _expanded(f"file://{tmp_path}/a*.root") == [os.path.join(str(tmp_path), "a1.root")]
