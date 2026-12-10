@@ -350,6 +350,14 @@ class TProfile2D(_Profiled, TH2):  # type: ignore[misc]  # ProjectionX takes a p
         """
         return float(np.asarray(self._xrd.members["fBinEntries"]).size)
 
+    def GetZmin(self) -> float:
+        """``GetZmin``: the least z that is averaged - with ``GetZmax`` the range the
+        constructor was given, two equal numbers when it was given none."""
+        return float(self._xrd.members.get("fZmin", 0.0))
+
+    def GetZmax(self) -> float:
+        return float(self._xrd.members.get("fZmax", 0.0))
+
 
 class TProfile3D(_Profiled, TH3):  # type: ignore[misc]  # ProjectionX takes a profile's arguments
     """``TProfile3D``: the mean of t in bins of x, y and z."""
@@ -357,6 +365,13 @@ class TProfile3D(_Profiled, TH3):  # type: ignore[misc]  # ProjectionX takes a p
     CLASS_TITLE = "Profile3D histogram class"
     DIM = 3
     KIND = "D"
+
+    def GetTmin(self) -> float:
+        """``GetTmin``: the least t that is averaged, as ``GetZmin`` is a ``TProfile2D``'s."""
+        return float(self._xrd.members.get("fTmin", 0.0))
+
+    def GetTmax(self) -> float:
+        return float(self._xrd.members.get("fTmax", 0.0))
 
 
 for _cls in (TProfile, TProfile2D, TProfile3D):

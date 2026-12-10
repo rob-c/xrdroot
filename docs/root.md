@@ -3515,6 +3515,10 @@ A histogram's model is ROOT's `TH1DModel` as a tuple — `("name", "title",
 nbins, low, high)`, or a number of bins and a list of edges per axis, a
 profile's followed by the range of values it averages and its error option —
 or a `Histogram` or `Profile` already booked, whose binning and kind are used.
+In `xrdroot.pyroot` a histogram given as the model is ROOT's `TH1DModel` of
+it - its name, its title and its bins, a profile's range and error option
+with them - so that, as in ROOT, the titles of its axes, a range set on one,
+its squared weights and its line's colour are none of them the result's.
 Without one, `Histo1D` books 128 bins spanning every value it is filled with.
 `HistoND`'s model is a histogram of many axes already booked - a
 `DenseHistogram`, or the `SparseHistogram` of `HistoNSparseD` - whose bins and

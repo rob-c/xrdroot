@@ -57,9 +57,9 @@ dependencies = [
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
   "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.3",
-  "pyhist @ git+https://github.com/rob-c/pyhist@v1.1.0",
-  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.6",
-  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.3",
+  "pyhist @ git+https://github.com/rob-c/pyhist@v1.1.1",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.7",
+  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.4",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``

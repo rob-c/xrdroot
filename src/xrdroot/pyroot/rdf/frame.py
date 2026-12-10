@@ -21,6 +21,7 @@ import numpy as np
 
 from ... import rdf as _rdf
 from ...errors import UnsupportedFeatureError
+from ...hist import Histogram
 from ...tree import Jagged
 from ..stl import is_vector
 from ..trees import hooks
@@ -29,6 +30,7 @@ from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
+from .histmodels import MODELLED, of_histogram
 from .jitted import retried
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
@@ -253,7 +255,7 @@ class _Method:
 
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
-        given = per_entry(self.name, [_unwrapped(each) for each in arguments])
+        given = per_entry(self.name, _given(self.name, arguments))
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:
@@ -287,6 +289,15 @@ class _Redefine(_Method):
 
         unvaried(self.found.__self__, arguments[0] if arguments else None)  # type: ignore[attr-defined]
         return super().__call__(*arguments, **options)
+
+
+def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
+    """A method's arguments as xrdroot takes them - a histogram that is its model as the
+    model ROOT makes of one, which is its name, title and bins (see :mod:`.histmodels`)."""
+    given = [_unwrapped(each) for each in arguments]
+    if name in MODELLED and given and isinstance(given[0], Histogram):
+        given[0] = of_histogram(given[0])
+    return given
 
 
 def _bound_extra(arguments: tuple[Any, ...], extra: Any) -> tuple[Any, ...]:
