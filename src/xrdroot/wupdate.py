@@ -369,8 +369,7 @@ class UpdatedFile(WritableFile):
     def _write_streamers(self) -> tuple[int, int]:
         """The streamer information, rewritten only if new classes need describing."""
         known = self._infos.known
-        versions = {name: layout_of(name) for name in _closure(self._used)}
-        names = [name for name, laid in versions.items() if (name, laid[1]) not in known]  # type: ignore[index]
+        names = _undescribed(self._used, known)
         unknown = {key: entry for key, entry in self._carried.items() if key not in known}
         extra = carried_entries(names, unknown)
         if not names and not extra:
@@ -381,6 +380,17 @@ class UpdatedFile(WritableFile):
         payload = self._infos.merged(entries, len(names) + len(extra), keylen)
         self._release(self._info_at)
         return self._put("TList", "StreamerInfo", title, payload, 1, listed=False)
+
+
+def _undescribed(used: dict[str, None], known: set[tuple[str, int]]) -> list[str]:
+    """The classes written whose layouts the file's streamer information does not hold yet.
+
+    A name no layout describes is a container's or a program's class - ``list<double>``, a
+    branch's own struct: its description, if it has one, is carried from its declaration and
+    not written from a table here.
+    """
+    laid = {name: layout_of(name) for name in _closure(used)}
+    return [name for name, found in laid.items() if found and (name, found[1]) not in known]
 
 
 def _require_whole(handle: IO[bytes], header: _Header, name: str) -> None:
