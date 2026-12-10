@@ -129,20 +129,32 @@ class RDatasetSpec:
     def GetFriendInfo(self) -> RFriendInfo:
         return self._friends
 
-    def frame(self, **options: Any) -> Any:
-        """xrdroot's frame of the samples' trees, chained, through the range of entries."""
-        from ... import rdf as _rdf
-        from ...rdf.distributed import Window, source_of
+    def shown(self, **options: Any) -> tuple[Any, int, int]:
+        """xrdroot's frame of all the samples' trees, chained, and the range of its entries
+        the spec asks for: where it begins, and where it ends in the data there is."""
+        from ...rdf.distributed import source_of
+        from ...rdf.sources import Table
         from .frame import RDataFrame
 
         chain = chain_of(self.GetTreeNames(), self.GetFileNameGlobs(), self._friends)
         whole = RDataFrame(chain, **options)._inner
-        begin, end = self._range
-        if (begin, end) == (0, None):
-            return whole
         source = source_of(whole)
-        stop = len(source) if end is None else min(end, len(source))
-        return _rdf.RDataFrame(Window(source, begin, stop), **options)
+        if isinstance(source, Table):
+            # The chain was made for this frame alone, which is therefore the one to close it.
+            source.owned = True
+        begin, end = self._range
+        entries = len(source)
+        return whole, begin, entries if end is None else min(end, entries)
+
+    def frame(self, **options: Any) -> Any:
+        """xrdroot's frame of the samples' trees, chained, through the range of entries."""
+        from ... import rdf as _rdf
+        from ...rdf.distributed import Window, source_of
+
+        whole, begin, stop = self.shown(**options)
+        if self._range == (0, None):
+            return whole
+        return _rdf.RDataFrame(Window(source_of(whole), begin, stop), **options)
 
 
 class _Experimental:

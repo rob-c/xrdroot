@@ -35,7 +35,8 @@ from .graph import Definition
 from .loop import Plan, accumulate
 from .report import CutFlowReport, CutInfo
 from .snapshot import Snapshot
-from .sources import SampleInfo, Source
+from .sources import Empty, SampleInfo, Source
+from .variations import ResultMap
 
 __all__ = [
     "Window",
@@ -43,6 +44,9 @@ __all__ = [
     "trigger",
     "partial_of",
     "mergeable",
+    "run",
+    "point_at",
+    "point_empty_at",
     "rebook",
     "source_of",
     "clusters_and_entries",
@@ -68,6 +72,9 @@ class Window(Source):
         self.inner = inner
         self.start = start
         self.stop = stop
+        #: What the data beneath opened is the window's to close, so a frame over a window
+        #: closes with it the files a frame over the data itself would have.
+        self.owned = inner.owned
 
     def change(self, inner: Source, start: int, stop: int) -> None:
         """Show another range, of the same data or of other data with the same columns.
@@ -80,6 +87,7 @@ class Window(Source):
         if inner is not self.inner and self.inner.owned:
             self.inner.close()
         self.inner, self.start, self.stop = inner, start, stop
+        self.owned = inner.owned
 
     def __len__(self) -> int:
         return len(self.inner)
@@ -196,12 +204,46 @@ def trigger(frame: RDataFrame) -> None:
     _triggered(frame._graph)
 
 
+def run(frame: RDataFrame) -> None:
+    """``TriggerRun`` in a program of its own: the loop of ``frame``'s graph over what has
+    been booked since the last, each result left with its value as well as its partial -
+    to be read, and to be added to another's (:func:`mergeable`), without a second loop."""
+    _run(frame._graph)
+
+
 def _run(graph: Any) -> None:
     waiting = list(graph.pending)
     _triggered(graph)
     for each in waiting:
         # A copy is finished: the value is the program's to change, the partial is not.
         each._set(copy.deepcopy(each._partial).GetValue())
+
+
+def point_at(frame: RDataFrame, start: int, stop: int, inner: Source | None = None) -> None:
+    """``ChangeBeginAndEndEntries`` and ``ChangeSpec``: ``frame``'s whole graph reads the
+    entries from ``start`` up to ``stop`` from now on - of ``inner``, when other data with
+    the same columns is given.
+
+    What has its value keeps it. What is booked afterwards - or booked again, by
+    :func:`rebook` - is computed over the new range, in a loop of its own.
+    """
+    graph = frame._graph
+    if not isinstance(graph.source, Window):
+        graph.source = Window(graph.source, 0, len(graph.source))
+    window = graph.source
+    window.change(window.inner if inner is None else inner, start, stop)
+
+
+def point_empty_at(frame: RDataFrame, start: int, stop: int) -> None:
+    """``ChangeEmptyEntryRange``: a frame of no data makes the entries from ``start`` up to
+    ``stop`` from now on - as many as that takes, not only those it was made with.
+
+    A frame of data is left as it is, as ROOT's is: the range is what its loop makes when
+    there is nothing to read, and is not looked at when there is.
+    """
+    shown = frame._graph.source
+    if isinstance(shown.inner if isinstance(shown, Window) else shown, Empty):
+        point_at(frame, start, stop, Empty(stop))
 
 
 def _triggered(graph: Any) -> None:
@@ -251,7 +293,10 @@ def partial_of(result: Any) -> Partial:
 
 def rebook(result: Any, filename: str | None = None) -> Any:
     """``CloneResultAndAction``: the same result booked again on the same frame - a
-    ``Snapshot``'s to write into ``filename`` this time."""
+    ``Snapshot``'s to write into ``filename`` this time, and the results of
+    :func:`~.variations.variations_for` each booked again under its key."""
+    if isinstance(result, ResultMap):
+        return ResultMap({key: rebook(each) for key, each in result.results.items()})
     if isinstance(result, _Reopened):
         written = rebook(result._written, filename)
         return _Reopened(written, result._graph, result._columns)

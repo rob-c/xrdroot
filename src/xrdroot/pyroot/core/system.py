@@ -102,12 +102,23 @@ class _TestingNamespace:
         raise AttributeError(f"ROOT has Internal.RDF.Testing.{name}; xrdroot.pyroot does not yet")
 
 
+#: ``ROOT::Internal::RDF``'s functions for running a graph again, which :mod:`..rdf.cloning` has.
+CLONING = frozenset({
+    "CloneResultAndAction", "ChangeEmptyEntryRange", "ChangeBeginAndEndEntries", "ChangeSpec",
+    "TriggerRun",
+})  # fmt: skip
+
+
 class _RDFNamespace:
-    """``ROOT::Internal::RDF``: its ``Testing`` globals, and nothing else yet."""
+    """``ROOT::Internal::RDF``: its ``Testing`` globals, and what runs a graph again."""
 
     Testing = _TestingNamespace()
 
     def __getattr__(self, name: str) -> Any:
+        if name in CLONING:
+            from ..rdf import cloning
+
+            return getattr(cloning, name)
         raise AttributeError(f"ROOT has Internal.RDF.{name}; xrdroot.pyroot does not yet")
 
 

@@ -48,8 +48,10 @@ class SampleInfo:
     def AsString(self) -> str:
         return self.id
 
-    def Contains(self, text: str) -> bool:
-        return text in self.id
+    def Contains(self, text: Any) -> bool:
+        """Is ``text`` part of the file's and tree's name? Whatever spells a string is
+        taken - a translated C++ program's ``std::string`` is not Python's ``str``."""
+        return str(text) in self.id
 
     def EntryRange(self) -> tuple[int, int]:
         return self.entries

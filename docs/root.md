@@ -3598,6 +3598,19 @@ not added to a `Max`, nor two cut flows of different cuts. The engine's
 `xrdroot.rdf.distributed.mergeable(result)` is the partial itself, with
 `Merge` and `GetValue`.
 
+One graph is run again over other entries as ROOT's distributed tasks run
+theirs: `ROOT.Internal.RDF.ChangeEmptyEntryRange(df, (begin, end))` says
+which entries a frame of no data makes, `ChangeBeginAndEndEntries(df, begin,
+end)` which entries of its data a frame reads, and `ChangeSpec(df, spec)`
+gives it another `RDatasetSpec`'s samples and range to read - the columns,
+filters and variations built on it staying as they are.
+`CloneResultAndAction(result)` books a result again on the same graph - a
+`Snapshot`'s into the file named, a result map's under every key - and
+`TriggerRun(df)` runs the loop now. What has its value keeps it: only what
+is booked, or booked again, after a change is computed over the new entries.
+The engine's names are `point_empty_at`, `point_at`, `rebook` and `run` in
+`xrdroot.rdf.distributed`.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the
@@ -3669,6 +3682,7 @@ with four workers, process start-up included.
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
 | `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
 | `ROOT::Detail::RDF::GetMergeableValue(r)` | `xrdroot.rdf.distributed.mergeable(r)` |
+| `ROOT::Internal::RDF::CloneResultAndAction(r)` | `xrdroot.rdf.distributed.rebook(r)` |
 | `ROOT.RDataFrame(...).AsNumpy(["x"])` | `df.AsNumpy(["x"]).GetValue()` |
 | `ROOT::VecOps::Sum(v)` in C++ | `vecops.Sum(v)` in Python, `Sum(v)` in a string |
 
