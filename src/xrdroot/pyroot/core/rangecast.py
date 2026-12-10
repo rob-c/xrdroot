@@ -171,12 +171,23 @@ class RActionImpl:
         pass
 
 
+#: ``ROOT::Detail::RDF``'s mergeable values, which :mod:`..rdf.mergeable` has.
+MERGEABLE = frozenset({
+    "GetMergeableValue", "MergeValues", "RMergeableValue", "RMergeableVariations",
+})  # fmt: skip
+
+
 class _DetailRDF:
-    """``ROOT::Detail::RDF::``: the one class of it a program derives from here."""
+    """``ROOT::Detail::RDF::``: the class a program derives its own action from, and the
+    mergeable values results are added up as."""
 
     RActionImpl = RActionImpl
 
     def __getattr__(self, name: str) -> Any:
+        if name in MERGEABLE:
+            from ..rdf import mergeable
+
+            return getattr(mergeable, name)
         raise AttributeError(f"ROOT has Detail.RDF.{name}; xrdroot.pyroot does not yet")
 
 

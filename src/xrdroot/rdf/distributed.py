@@ -42,13 +42,14 @@ __all__ = [
     "Partial",
     "trigger",
     "partial_of",
+    "mergeable",
     "rebook",
     "source_of",
     "clusters_and_entries",
 ]
 
 #: The actions whose partials are lists of batches, added up by putting the lists end to end.
-LISTED = (actions.Take, actions.AsNumpy, actions.FillObject)
+LISTED = (actions.Take, actions.AsNumpy, actions.FillObject, actions.HistoND)
 
 #: The actions a task finishes itself: what a ``Snapshot`` writes is closed where it was
 #: written, and a ``Report`` counts the filters that task's loop saw.
@@ -192,7 +193,18 @@ def source_of(frame: RDataFrame) -> Source:
 def trigger(frame: RDataFrame) -> None:
     """Run the loop of ``frame``'s graph over every result booked since the last, once, in this
     process, leaving each result's :class:`Partial` on it for :func:`partial_of`."""
-    graph = frame._graph
+    _triggered(frame._graph)
+
+
+def _run(graph: Any) -> None:
+    waiting = list(graph.pending)
+    _triggered(graph)
+    for each in waiting:
+        # A copy is finished: the value is the program's to change, the partial is not.
+        each._set(copy.deepcopy(each._partial).GetValue())
+
+
+def _triggered(graph: Any) -> None:
     pending, graph.pending = graph.pending, []
     plan = Plan(graph.source, [result._action for result in pending], graph.counted(),
                 graph.step, 1)  # fmt: skip
@@ -200,6 +212,28 @@ def trigger(frame: RDataFrame) -> None:
     graph.runs += 1
     for result, acc in zip(pending, accs, strict=True):
         result._partial = Partial(result._action, acc, flow)
+
+
+def mergeable(result: Any) -> Partial:
+    """``GetMergeableValue`` of a result that no task ran: a partial of its own, to add
+    others to.
+
+    A result whose loop has not run has it run now, once, for everything booked with it -
+    each given its value as well as its partial, so that asking for the value afterwards
+    runs nothing. One that has its value already and no partial is made again by a loop
+    of its own, the accumulator a finished value was made from being gone. The partial
+    handed out is a copy: adding into it changes neither the result nor the next one
+    asked for.
+    """
+    booked = result._written if isinstance(result, _Reopened) else result
+    graph = booked._graph
+    if booked._partial is None and not booked.IsReady():
+        _run(graph)
+    if booked._partial is None:
+        plan = Plan(graph.source, [booked._action], graph.counted(), graph.step, 1)
+        accs, flow = accumulate(plan)
+        booked._partial = Partial(booked._action, accs[0], flow)
+    return copy.deepcopy(booked._partial)  # type: ignore[no-any-return]
 
 
 def partial_of(result: Any) -> Partial:

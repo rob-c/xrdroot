@@ -3584,6 +3584,20 @@ varied histogram or graph is named `NAME_pt_up` after the nominal one, and
 are ROOT's, word for word. A variation of a column a C++ lambda defines needs
 the column's type, which is known only where the lambda's own return type is.
 
+Results of two frames are added up by hand as ROOT's distributed frames add
+their tasks': `ROOT.Detail.RDF.GetMergeableValue(result)` gives a booked
+result's `RMergeableValue` - running the loop for it first, once, with
+everything else booked - and `MergeValues(a, b, ...)` adds the others into
+the first and gives it back, the ones passed in left null as the
+`unique_ptr` a C++ program moves in are. What is kept is what the value is
+finished from, not the value: a `Mean` adds its sums and counts, a `StdDev`
+its moments, a histogram of many axes its entries in their order. The result
+maps of `VariationsFor` are merged key by key, in place (`GetKeys()`,
+`GetVariation("pt:up")`). ROOT's refusals are kept, in its words: a `Min` is
+not added to a `Max`, nor two cut flows of different cuts. The engine's
+`xrdroot.rdf.distributed.mergeable(result)` is the partial itself, with
+`Merge` and `GetValue`.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the
@@ -3654,6 +3668,7 @@ with four workers, process start-up included.
 | `ROOT::EnableImplicitMT(4)` | `xrdroot.EnableImplicitMT(4)` |
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
 | `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
+| `ROOT::Detail::RDF::GetMergeableValue(r)` | `xrdroot.rdf.distributed.mergeable(r)` |
 | `ROOT.RDataFrame(...).AsNumpy(["x"])` | `df.AsNumpy(["x"]).GetValue()` |
 | `ROOT::VecOps::Sum(v)` in C++ | `vecops.Sum(v)` in Python, `Sum(v)` in a string |
 
