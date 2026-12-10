@@ -18,7 +18,7 @@ from ...cppstd.containers import string as StdString
 from ...rdf.distributed import source_of
 from ...rdf.frame import IsImplicitMTEnabled
 from ...rdf.sources import Empty
-from ...rdf.values import UnknownColumns
+from ...rdf.values import NoDefaultColumns, UnknownColumns
 
 __all__ = ["CHECKS", "refused", "unknown"]
 
@@ -46,6 +46,12 @@ DEFINED_THERE = (
 DATA_THERE = (
     "A column with that name is already present in the input data source. Use Redefine to "
     "force redefinition."
+)
+#: ROOT's ``std::runtime_error`` for columns left unnamed that the default columns are too
+#: few for: how many are wanted, "column name is" or "column names are", and how many
+#: default columns the frame has.
+NO_DEFAULTS = (
+    "{} column name{} {} required but none were provided and the default list has size {}"
 )
 #: ROOT's ``std::runtime_error`` for a column that is not there to replace or to vary.
 NOT_THERE = (
@@ -78,9 +84,15 @@ def unknown(names: Sequence[str]) -> str:
 
 def refused(why: Exception) -> None:
     """Say in ROOT's words what the frame refused in its own, where ROOT has words for it:
-    names given for columns that it has no column called."""
+    names given for columns that it has no column called, and no names given where the
+    frame has too few default columns."""
     if isinstance(why, UnknownColumns):
         raise RuntimeError(unknown(why.names)) from why
+    if isinstance(why, NoDefaultColumns):
+        one = why.wanted == 1
+        raise RuntimeError(
+            NO_DEFAULTS.format(why.wanted, "" if one else "s", "is" if one else "are", why.have)
+        ) from why
 
 
 def _name(arguments: tuple[Any, ...], at: int) -> str | None:

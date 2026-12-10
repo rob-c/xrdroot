@@ -3733,6 +3733,16 @@ What differs from ROOT, and why:
   type - `Max<int>("i")`, `df.Max["int"]("i")` - as ROOT's results are, so
   the `Max` of an `int` column prints as `2.55968e+08`; `xrdroot.rdf`'s own
   are in the column's type.
+- A frame's default columns - `RDataFrame(tree, file, {"x", "y"})` - are the
+  columns of an action given none and, as in ROOT, of a histogram, a profile
+  or a graph given fewer names than it has axes, or an empty one:
+  `Histo2D(model, "x")` is `Histo2D(model)`, and a weight's place given a
+  name makes the weight the default column after them. Through
+  `xrdroot.pyroot` they are also the columns of a function given `{}` for
+  its own - `Filter(cut, {}, "name")` - and of `Histo2D<int, int,
+  double>(model)`, whose type more than its axes is a weight's. Too few are
+  refused in ROOT's words: "2 column names are required but none were
+  provided and the default list has size 1".
 - `Histo1D` without a model spans exactly the values it was filled with, where
   ROOT rounds the range out to "nice" numbers.
 - A loop that fails fails every result it was computing; results booked after

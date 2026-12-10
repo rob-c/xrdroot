@@ -34,7 +34,7 @@ from .datasources import RCsvDS, csv_source, lazy_source, sqlite_source
 from .entrywise import per_entry
 from .experimental import Experimental
 from .helpers import Not, PassAsVec
-from .histmodels import MODELLED, of_histogram
+from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
@@ -284,7 +284,8 @@ class _Method:
 
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
-        given = per_entry(self.name, _given(self.name, arguments))
+        given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        given = per_entry(self.name, given)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
         try:

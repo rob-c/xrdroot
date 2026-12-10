@@ -53,11 +53,11 @@ from .graph import (
     plain,
 )
 from .loop import DEFAULT_STEP, Batch, Plan, execute
-from .models import is_model, many_axes, model_of, split_arguments, unranged
+from .models import is_model, many_axes, model_of, split_arguments, unbraced, unranged
 from .parallel import configured_workers
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
-from .values import UnknownColumns
+from .values import NoDefaultColumns, UnknownColumns
 from .variations import Universe, Variation, reaching
 
 __all__ = [
@@ -931,17 +931,25 @@ class RDataFrame:
     def _default_columns(self, count: int, what: str) -> list[str]:
         """The first ``count`` default columns, for an action given no column."""
         if len(self._graph.defaults) < count:
-            raise TypeError(
+            raise NoDefaultColumns(
                 f"{what} was given no column, and the frame has no default column for it: "
-                f"name one, or make the frame with RDataFrame(tree, files, ['column'])"
-            )
+                f"name one, or make the frame with RDataFrame(tree, files, ['column'])",
+                count, len(self._graph.defaults),
+            )  # fmt: skip
         return self._graph.defaults[:count]
 
     def _or_defaults(self, args: tuple[Any, ...], model: Any, count: int, what: str) -> Any:
-        """A histogram's arguments, the default columns after the model if it names none."""
-        if not args or (len(args) == 1 and model is None and is_model(args[0])):
-            return (*args, *self._default_columns(count, what))
-        return args
+        """A histogram's arguments, the default columns after the model where ROOT takes
+        them: when a column's name is left out or empty every column is the frame's, its
+        first in turn - and the weight the one after, when its place was given a name."""
+        first = list(args[:1]) if args and model is None and is_model(args[0]) else []
+        names = unbraced(list(args[len(first):]))
+        if len(names) > count + 1 or (len(names) >= count and all(names)):
+            return args
+        wanted = count + (len(names) > count)
+        if any(names) and len(self._graph.defaults) < wanted:
+            return args  # too few names and no default columns to be them: refused as given
+        return (*first, *self._default_columns(wanted, what))
 
     def Count(self) -> Result:
         """How many entries reach here."""
@@ -1045,9 +1053,11 @@ class RDataFrame:
         inputs = self._columns_of(names, what)
         return self._book(actions.HistoND(self._node, inputs, booked, what))
 
-    def Graph(self, x: str, y: str) -> Result:
-        """A ``TGraph`` of one column against another, a point per entry (or element)."""
-        inputs = self._single(x, "Graph") + self._single(y, "Graph")
+    def Graph(self, x: str = "", y: str = "") -> Result:
+        """A ``TGraph`` of one column against another, a point per entry (or element): of
+        the frame's first two default columns, as ROOT has it, with either left out."""
+        names = [x, y] if x and y else self._default_columns(2, "Graph")
+        inputs = [found for name in names for found in self._single(name, "Graph")]
         return self._book(actions.GraphAction(self._node, inputs))
 
     def GraphAsymmErrors(

@@ -16,10 +16,22 @@ from typing import Any
 from ...hist import Histogram
 from ...profile import Profile
 
-__all__ = ["MODELLED", "of_histogram"]
+__all__ = ["MODELLED", "of_histogram", "weighted_by_type"]
 
-#: The frame's methods whose first argument is a model.
-MODELLED = frozenset({"Histo1D", "Histo2D", "Histo3D", "Profile1D", "Profile2D"})
+#: The frame's methods whose first argument is a model, and how many columns each fills
+#: its axes from - a weight is one more.
+MODELLED = {"Histo1D": 1, "Histo2D": 2, "Histo3D": 3, "Profile1D": 2, "Profile2D": 3}
+
+
+def weighted_by_type(name: str, given: list[Any], types: tuple[str, ...]) -> list[Any]:
+    """``Histo2D<int, int, double>(model)``: a type more than the axes is the weight's, and
+    with no column named ROOT takes them all - the weight too - from the default columns.
+    The frame does when each place is given an empty name; ``Histo1D<double, int>()``,
+    which has no model either, is the same of a histogram that finds its own bins."""
+    count = MODELLED.get(name)
+    if count is None or len(types) != count + 1 or len(given) > 1:
+        return given
+    return [*given, *[""] * len(types)]
 
 
 def of_histogram(hist: Histogram) -> tuple[Any, ...]:

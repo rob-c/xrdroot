@@ -78,6 +78,16 @@ class UnknownColumns(FormulaError):
         self.names = sorted(names)
 
 
+class NoDefaultColumns(TypeError):
+    """An action was given no column and the frame has too few default columns for it:
+    ``wanted`` of them, of the ``have`` there are - for a layer above to word as it likes."""
+
+    def __init__(self, refusal: str, wanted: int, have: int) -> None:
+        super().__init__(refusal)
+        self.wanted = wanted
+        self.have = have
+
+
 class Undefined(ValueError):
     """Something C++ leaves undefined happened, in this row of the batch."""
 

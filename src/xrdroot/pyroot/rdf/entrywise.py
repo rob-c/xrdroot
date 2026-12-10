@@ -225,6 +225,8 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     given[at] = entrywise(given[at], slot, counted)
     if counted:
         given[at + 1:at + 2] = [[ENTRY]]
+    elif not columns and len(given) > at + 1:
+        given[at + 1] = None  # ``{}``: to ROOT no list at all, so the frame's default columns
     return given
 
 

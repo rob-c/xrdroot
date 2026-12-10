@@ -18,6 +18,7 @@ import pytest
 import xrdroot
 from xrdroot.hist import Histogram
 from xrdroot.rdf import RDataFrame
+from xrdroot.rdf.values import NoDefaultColumns
 from xrdroot.tree import Jagged
 
 
@@ -71,6 +72,51 @@ def test_an_action_given_no_column_of_a_frame_without_defaults_is_refused(
             frame.Sum()
         with pytest.raises(KeyError, match="'x'"):
             frame.Filter(lambda x: x > 1).Count()
+
+
+def test_a_histogram_with_a_column_left_out_is_of_the_default_columns(tmp_path: Path) -> None:
+    """ROOT 6.40: ``Histo2D(model, "b2")`` - one name of two - is ``Histo2D(model)``, as it
+    is with a name left empty, and a weighted one's weight is then a default column too."""
+    with RDataFrame("t", str(_file(tmp_path)), ["b1", "b2", "b1"]) as frame:
+        _check_histogram_defaults(frame)
+
+
+def _check_histogram_defaults(frame: RDataFrame) -> None:
+    model = ("h", "h", 6, 0.0, 6.0, 2, 0.0, 2.0)
+    whole = frame.Histo2D(model).GetValue().values().tolist()
+    assert whole == [[1.0, 0.0], [0.0, 1.0]] * 3
+    assert frame.Histo2D(model, "b2").GetValue().values().tolist() == whole
+    assert frame.Histo2D(model, "b2", "").GetValue().values().tolist() == whole
+    turned = frame.Histo2D(("s", "s", 2, 0.0, 2.0, 6, 0.0, 6.0), "b2", "b1").GetValue()
+    assert turned.values().T.tolist() == whole  # both named: filled as named
+    weighted = frame.Histo2D(model, "b1", "", "b2").GetValue()  # b1 against b2, weighted by b1
+    assert weighted.values().sum() == 15.0
+    one = frame.Histo1D(("o", "o", 6, 0.0, 6.0), "", "b2").GetValue()  # b1, weighted by b2
+    assert one.values().tolist() == [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+
+
+def test_a_graph_with_a_column_left_out_is_of_the_first_two_default_columns(
+    tmp_path: Path,
+) -> None:
+    with RDataFrame("t", str(_file(tmp_path)), ["b1", "b2"]) as frame:
+        graphs = [frame.Graph(), frame.Graph("b2"), frame.Graph("b2", "b1")]
+        first, second, turned = (each.GetValue() for each in graphs)
+    assert first.x.tolist() == second.x.tolist() == turned.y.tolist() == np.arange(6.0).tolist()
+    assert first.y.tolist() == second.y.tolist() == turned.x.tolist() == [0, 1, 0, 1, 0, 1]
+
+
+def test_default_columns_that_are_too_few_say_how_many_were_wanted(tmp_path: Path) -> None:
+    """A layer above words it as it likes - ROOT's "2 column names are required but none
+    were provided" - from the two numbers. A name given, with none to go with it, is the
+    histogram's own refusal of too few names."""
+    model = ("h", "h", 6, 0.0, 6.0, 2, 0.0, 2.0)
+    with RDataFrame("t", str(_file(tmp_path)), ["b1"]) as frame:
+        for given in ((model,), (model, "", "")):
+            with pytest.raises(NoDefaultColumns, match="no default column") as refusal:
+                frame.Histo2D(*given)
+            assert (refusal.value.wanted, refusal.value.have) == (2, 1)
+        with pytest.raises(TypeError, match="2 column names"):
+            frame.Histo2D(model, "b2")
 
 
 def test_a_sum_starts_at_the_value_it_is_given(tmp_path: Path) -> None:
