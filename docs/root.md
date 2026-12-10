@@ -4789,7 +4789,12 @@ Loading is ROOT's:
 - What a library defines is found by every later macro, line and Python
   script by its C++ name, a namespace's members included (`ROOT.geo.Shape`),
   and a name a library on the search path provides is loaded the first time
-  it is used, as a rootmap lets ROOT autoload it.
+  it is used, as a rootmap lets ROOT autoload it. A library built with
+  `--no-rootmap`, or by `library`, says nothing of itself: it is autoloaded
+  only for a name a `.rootmap` file on the search path lists under it -
+  `[ libEvent ]`, then `class ns::Event`, `namespace ns`, `typedef` and
+  `enum` lines - found by the name's outermost part, a template's without
+  its arguments.
 - A macro that `#include`s a header a library was built from translates it
   again - the translator needs its types - and then uses the library's own
   classes and functions, loaded before or after: there is one `Shape`, with

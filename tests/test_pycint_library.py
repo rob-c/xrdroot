@@ -438,6 +438,53 @@ def test_autoloading_reads_a_library_once_while_it_is_unchanged() -> None:
     assert not loading.autoload("CountShapes")
 
 
+#: A rootmap as roottest writes one by hand: forward declarations, then what a library has.
+HELD_ROOTMAP = """\
+{ decls }
+namespace held { }
+template <class T> class Kept ;
+
+[ libHeld ]
+# List of selected classes
+class held::deep::Thing
+class Kept<double>
+header Held.h
+# List of selected namespaces
+namespace held
+
+[libGone libHeld]
+class Lost
+typedef Mislaid
+"""
+
+
+def test_a_library_with_no_rootmap_is_autoloaded_for_what_a_rootmap_file_beside_it_lists() -> None:
+    """roottest builds a dictionary with ``NO_ROOTMAP`` and copies a rootmap written by hand
+    beside it: ROOT finds the library through the file, and so does this."""
+    write("Held.h", "namespace held { int Five() { return 5; } }\nint Kept() { return 7; }")
+    build_library("Held", [Path("Held.h")])  # no rootmap of its own: nobody finds it yet
+    assert not loading.autoload("held")
+    write("held.rootmap", HELD_ROOTMAP)
+    assert not loading.autoload("Lost")  # the file names a library that is not there
+    assert not loading.autoload("Thing")  # a name is asked for by its outermost part
+    assert loading.autoload("held") and ours() == ["libHeld"]
+    assert ROOT.held.Five() == 5
+    assert not loading.autoload("Kept")  # its library is loaded already
+
+
+def test_a_rootmap_file_says_which_library_each_outermost_name_is_in() -> None:
+    said = loading.parse_rootmap(HELD_ROOTMAP + "[]\nclass Nobodys\n")
+    assert said == {"held": "libHeld", "Kept": "libHeld", "Lost": "libGone", "Mislaid": "libGone"}
+    assert loading.parse_rootmap("class Early\nheader h.h\n") == {}  # before any section
+
+
+def test_a_rootmap_file_is_read_once_while_it_is_unchanged_and_a_missing_one_says_nothing() -> None:
+    path = write("held.rootmap", HELD_ROOTMAP)
+    first = loading._rootmap(path)
+    assert first["held"] == "libHeld" and loading._rootmap(path) is first
+    assert loading._rootmap(Path("gone.rootmap")) == {}
+
+
 def test_a_name_no_library_provides_is_still_not_found() -> None:
     with pytest.raises(AttributeError, match="ROOT has Nowhere"):
         _ = ROOT.Nowhere

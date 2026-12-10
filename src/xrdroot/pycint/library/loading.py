@@ -23,7 +23,9 @@ of static members, whichever side made the object.
 
 What a library declares is also found by name without loading it first,
 as ROOT's rootmap files let it autoload: :func:`autoload` loads the library
-on the search path that provides a name nothing else does.
+on the search path that provides a name nothing else does. A library built
+with a rootmap says so itself; one built without is found only through a
+``.rootmap`` file beside it that lists the name, as ROOT finds it.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import ast
 import hashlib
 import os
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -414,6 +417,7 @@ def forget_all() -> None:
     WATCHED.clear()
     ROOT_LOADED.clear()
     INDEX.clear()
+    ROOTMAPS.clear()
 
 
 # -- one class Foo: a macro's copy of a library's header bound back to the library ----------
@@ -581,12 +585,85 @@ def _providing_loaded(name: str) -> bool:
     for path in _candidates():
         key = str(path.resolve())
         library = None if key in LOADED or key in AUTOLOADING else _indexed(path)
-        if library is None or not provides(library, name):
-            continue
-        AUTOLOADING.add(key)
-        try:
-            load_library(library)
-        finally:
-            AUTOLOADING.discard(key)
-        return True
+        if library is not None and provides(library, name):
+            return _autoloaded(key, library)
+    return _mapped_loaded(name)
+
+
+def _autoloaded(key: str, library: Library) -> bool:
+    """Load ``library`` as autoloading does: a name its own Python looks up finds no other."""
+    AUTOLOADING.add(key)
+    try:
+        load_library(library)
+    finally:
+        AUTOLOADING.discard(key)
+    return True
+
+
+# -- rootmap files: what a directory says of its libraries, written by hand ----------------
+
+#: The suffix of ROOT's rootmap files, which sit on the dynamic path beside the libraries.
+ROOTMAP_SUFFIX = ".rootmap"
+
+#: What a rootmap section lists a library's names as. Its ``header`` lines, its comments and
+#: the forward declarations before the first section say nothing of where a name is.
+MAPPED = ("class", "namespace", "typedef", "enum")
+
+#: Each rootmap file seen on the search path: when it was read, and the library it says each
+#: name is in.
+ROOTMAPS: dict[str, tuple[int, dict[str, str]]] = {}
+
+
+def parse_rootmap(text: str) -> dict[str, str]:
+    """What a rootmap file says: for each name a program may ask for, the library it is in.
+
+    A section opens with its library in brackets - ``[ libFoo ]``, the first one named when
+    it names the libraries that one needs too - and lists what the library provides a line
+    each. A name is asked for by its outermost part: ``ns1::ns2::A`` and ``namespace ns1``
+    are both found as ``ns1``, and ``myClass<double>`` as the template ``myClass``.
+    """
+    found: dict[str, str] = {}
+    library = ""
+    for line in map(str.strip, text.splitlines()):
+        kind, _, listed = line.partition(" ")
+        if line.startswith("["):
+            library = "".join(line[1:].partition("]")[0].split()[:1])
+        elif library and kind in MAPPED:
+            found.setdefault(listed.split("<")[0].split("::")[0].strip(), library)
+    return found
+
+
+def _rootmap(path: Path) -> dict[str, str]:
+    """What the rootmap file at ``path`` says, read once while it is unchanged."""
+    try:
+        stamp = path.stat().st_mtime_ns
+        kept = ROOTMAPS.get(str(path))
+        if kept is None or kept[0] != stamp:
+            kept = ROOTMAPS[str(path)] = stamp, parse_rootmap(path.read_text(errors="replace"))
+    except OSError:
+        return {}
+    return kept[1]
+
+
+def _mapped(name: str) -> Iterator[Path]:
+    """The libraries the rootmap files on the search path say ``name`` is in, that are there."""
+    for place in search_directories():
+        for file in sorted(place.glob(f"*{ROOTMAP_SUFFIX}")):
+            said = _rootmap(file).get(name)
+            path = find(said) if said else None
+            if path is not None:
+                yield path
+
+
+def _mapped_loaded(name: str) -> bool:
+    """Load the library a rootmap file on the search path says ``name`` is in; whether one was.
+
+    This is what makes a dictionary built with no rootmap of its own loadable for a class:
+    roottest builds several that way and puts a rootmap written by hand beside them.
+    """
+    for path in _mapped(name):
+        key = str(path.resolve())
+        library = None if key in LOADED or key in AUTOLOADING else read(path)
+        if library is not None:
+            return _autoloaded(key, library)
     return False
