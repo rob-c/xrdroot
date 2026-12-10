@@ -177,3 +177,23 @@ def test_a_null_pointer_is_null_to_every_question_and_refuses_its_value():
         with pytest.raises(RuntimeError) as why:
             method()
         assert str(why.value) == "Trying to access the contents of a null RResultPtr."
+
+
+def test_what_a_pointer_points_at_is_written_through_it(capsys):
+    """``std::sort(taken->begin(), taken->end())`` sorts the ``Take``'s own vector, as it
+    does in C++ - ROOT 6.40.04 prints ``04 0`` for this macro."""
+    from xrdroot.pycint.execute import run_source
+
+    macro = """
+    void sorted() {
+       ROOT::RDataFrame df(5);
+       auto taken = df.Define("x", "4 - rdfentry_").Take<ULong64_t>("x");
+       std::sort(taken->begin(), taken->end());
+       std::cout << (*taken)[0] << taken->at(4) << " " << taken.GetValue()[0] << std::endl;
+    }
+    """
+    run_source(macro, "sorted.C")
+    assert capsys.readouterr().out == "04 0\n"
+    taken = ROOT.RDataFrame(3).Define("x", "rdfentry_").Take("x")
+    taken[1] = 7
+    assert list(taken) == list(taken.GetValue()) == [0, 7, 2]

@@ -180,6 +180,11 @@ class RResultPtr:
     def __getitem__(self, key: Any) -> Any:
         return self.GetValue()[key]
 
+    def __setitem__(self, key: Any, value: Any) -> None:
+        """``(*result)[i] = v``, and what an algorithm given ``result->begin()`` writes -
+        ``std::sort`` of a ``Take``'s vector: into the value, which the pointer points at."""
+        self.GetValue()[key] = value
+
     def __str__(self) -> str:
         return str(self.GetValue())
 
