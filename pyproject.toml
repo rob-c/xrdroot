@@ -60,6 +60,7 @@ dependencies = [
   "pyhist @ git+https://github.com/rob-c/pyhist@v1.1.1",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.7",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.4",
+  "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
@@ -402,7 +403,7 @@ hard = ["numpy", "pyspectrum", "pyrandom"]
 [tool.xrdroot.components.ownership.fits]
 modules = ["xrdroot.fitsio"]
 depends = ["core"]
-hard = ["numpy"]
+hard = ["numpy", "pyfitslite"]
 
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
