@@ -89,9 +89,9 @@ def test_the_report_counts_what_each_named_filter_saw_and_kept(xyn):
     ]
     assert cuts[0].GetEff() == 50.0 and count.GetValue() == 10
     assert str(report.GetValue()).splitlines() == [
-        "half      : pass=50         all=100        -- eff=50.00 % cumulative eff=50.00 %",
-        "narrow    : pass=10         all=50         -- eff=20.00 % cumulative eff=10.00 %",
-    ]
+        f"{'half':<20}: pass=50         all=100        -- eff=50.00 % cumulative eff=50.00 %",
+        f"{'narrow':<20}: pass=10         all=50         -- eff=20.00 % cumulative eff=10.00 %",
+    ]  # ROOT 6.40 gives a name twenty columns
 
 
 def test_frames_are_immutable_so_one_tree_feeds_several_branches(xyn):

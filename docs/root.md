@@ -3509,7 +3509,7 @@ df.Define("xy", lambda x, y: x * y, extra_args={"y": 0.5})
 | `Aggregate(aggregator, merger, c, init)` | `aggregator(acc, batch_values)` per batch, `merger(a, b)` across |
 | `Foreach(f, columns)`, `ForeachSlot` | `f` called on every batch, now |
 | `Display(columns, rows, elements)` | ROOT's box of the first entries |
-| `Report()` | the cut flow of the named filters, printed as ROOT prints it |
+| `Report()` | the cut flow of the named filters, printed as ROOT 6.40 prints it: each name in twenty columns |
 | `Snapshot(tree, file, columns)` | the entries and columns written to a file, and a frame over it |
 | `Book(helper, columns)` | the RooFit data object a helper filled, once the loop is done |
 

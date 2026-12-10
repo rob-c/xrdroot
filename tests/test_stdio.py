@@ -92,7 +92,8 @@ def test_a_histograms_print_is_printf_and_follows_the_scripts_lines(
 def test_a_cut_flow_report_is_printed_after_the_scripts_lines(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """df004_cutFlowReport.py: ROOT's ``Printf`` lines come after ``All stats:``."""
+    """df004_cutFlowReport.py: the lines ROOT writes to ``std::cout`` come after ``All
+    stats:``, each name in the twenty columns ROOT 6.40 gives one."""
     from xrdroot.rdf.report import CutFlowReport, CutInfo
 
     def script() -> None:
@@ -102,7 +103,7 @@ def test_a_cut_flow_report_is_printed_after_the_scripts_lines(
 
     assert split_run(monkeypatch, script) == (
         "All stats:\n"
-        "Cut1      : pass=24         all=50         -- eff=48.00 % cumulative eff=48.00 %\n"
+        f"{'Cut1':<20}: pass=24         all=50         -- eff=48.00 % cumulative eff=48.00 %\n"
     )
 
 

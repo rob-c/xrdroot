@@ -59,7 +59,7 @@ class CutFlowReport:
     """``RCutFlowReport``: every named filter's counts, in the order the entries meet them.
 
     >>> print(df.Report().GetValue())                  # doctest: +SKIP
-    pt_cut    : pass=39         all=100        -- eff=39.00 % cumulative eff=39.00 %
+    pt_cut              : pass=39         all=100        -- eff=39.00 % cumulative eff=39.00 %
     """
 
     def __init__(self, cuts: Sequence[CutInfo]) -> None:
@@ -86,28 +86,30 @@ class CutFlowReport:
             + (", ".join(repr(cut.name) for cut in self.cuts) or "none")
         )
 
-    def __str__(self) -> str:
+    def _lines(self) -> list[str]:
+        """A line for each filter, as ROOT 6.40 writes one: the name in twenty columns -
+        ten, before ``AsString`` was what ``Print`` prints."""
         first = self.cuts[0].all if self.cuts else 0
         lines = []
         for cut in self.cuts:
             cumulative = 100.0 * cut.passed / first if first else float("nan")
             lines.append(
-                f"{cut.name:<10}: pass={cut.passed:<10} all={cut.all:<10} -- "
+                f"{cut.name:<20}: pass={cut.passed:<10} all={cut.all:<10} -- "
                 f"eff={_percent(cut.efficiency)} % cumulative eff={_percent(cumulative)} %"
             )
-        return "\n".join(lines)
+        return lines
+
+    def __str__(self) -> str:
+        return "\n".join(self._lines())
 
     def AsString(self) -> str:
-        """``AsString``: every line as ROOT 6.40 gives them - each name in twenty columns,
-        each line ended."""
-        return "".join(
-            line.replace(f"{cut.name:<10}:", f"{cut.name:<20}:", 1) + "\n"
-            for cut, line in zip(self.cuts, str(self).splitlines(), strict=True)
-        )
+        """``AsString``: every line, each ended."""
+        return "".join(line + "\n" for line in self._lines())
 
     def Print(self) -> None:
-        """Every line, with ``printf`` as ROOT prints them: unflushed, after a script's own."""
-        printf("".join(line + "\n" for line in str(self).splitlines()))
+        """``std::cout << AsString()``, which reaches the terminal as C's ``printf`` does:
+        unflushed, after a script's own lines."""
+        printf(self.AsString())
 
     at = At
     as_string = AsString
