@@ -368,3 +368,57 @@ def test_a_fixed_array_members_column_is_named_for_its_dimensions() -> None:
         "fTimes": [7, 8],
     }
     assert _by_base(Hit, {"fNumber": 3}) == {"fNumber": 3}  # the column the entry never held
+
+
+#: ROOT's own helper of its SetBranchAddress tests, renamed: a class whose one member is a fixed
+#: array, on a branch of its own, filled twice.
+ARRAY_MEMBER = """
+class BoundArray {
+public:
+   double foo[2];
+   BoundArray() { foo[0] = 0; foo[1] = 0; }
+   virtual ~BoundArray() {}
+};
+void WriteBoundArray() {
+   TFile f("ba.root", "RECREATE");
+   TTree t("T", "a class with an array member");
+   BoundArray held;
+   t.Branch("clarrmember", &held);
+   for (int i = 0; i < 2; ++i) {
+      held.foo[0] = i;
+      held.foo[1] = i + 1;
+      t.Fill();
+   }
+   f.Write();
+}
+"""
+
+
+def test_a_fixed_array_member_is_bound_by_its_name_and_not_its_branch_s_dimensions() -> None:
+    """ROOT names the branch of ``double foo[2]`` ``foo[2]``, and the member the numbers are
+    read into is ``foo`` - alone, or under the name of the branch that was split."""
+    from types import SimpleNamespace
+
+    held = SimpleNamespace(foo=[0.0, 0.0])
+    _member(held, "foo[2]").put([1.0, 2.0])
+    assert vars(held) == {"foo": [1.0, 2.0]}
+    _member(held, "c.foo[2]", branch="c").put([3.0, 4.0])
+    assert vars(held) == {"foo": [3.0, 4.0]}
+
+
+def test_a_branch_of_a_class_with_an_array_member_is_read_into_the_object_bound() -> None:
+    """ROOT's issue 6468, as its PyROOT test asks it: ``SetBranchAddress`` given the object,
+    each entry's two numbers in its array - of a tree and of a chain of the file twice."""
+    ROOT.gInterpreter.Declare(ARRAY_MEMBER)
+    ROOT.WriteBoundArray()
+    file = ROOT.TFile("ba.root")
+    chain = ROOT.TChain("T")
+    chain.Add("ba.root")
+    chain.Add("ba.root")
+    for source in (file.Get("T"), chain):
+        held = ROOT.BoundArray()
+        source.SetBranchAddress("clarrmember", held)
+        source.GetEntry(0)
+        assert list(held.foo) == [0.0, 1.0]
+        source.GetEntry(1)
+        assert list(held.foo) == [1.0, 2.0]

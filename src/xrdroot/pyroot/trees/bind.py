@@ -219,7 +219,9 @@ def _member(
     branch: str = "",
     bases: tuple[str, ...] = (),
 ) -> Address:
-    parts = column.split(".")
+    # ROOT names the branch of a member that is a fixed array with its dimensions - `foo[2]` -
+    # and the member the numbers go to is `foo`.
+    parts = [part.partition("[")[0] for part in column.split(".")]
     if parts[0] == branch.rstrip(".") and len(parts) > 1:
         # A split branch prefixes its members' columns with its own name - and an object
         # branch keeps the trailing dot ROOT's `TBranchElement` gives it, so `TestA.`'s
