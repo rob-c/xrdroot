@@ -3744,7 +3744,11 @@ What differs from ROOT, and why:
 - `DefineSlot` and `DefineSlotEntry` give a callable the slot once for a
   batch, then - the second - the entries' numbers, then its columns as
   `Define` gives them; a macro's lambda is called once an entry with the
-  slot, the entry and the values, as ROOT calls it.
+  slot, the entry and the values, as ROOT calls it. `RedefineSlot` and
+  `RedefineSlotEntry` are the two of a column that is there already, and
+  refuse what `Redefine` refuses - in ROOT's words through `xrdroot.pyroot`,
+  where a column a variation reaches is "this operation cannot work with
+  columns that depend on systematic variations".
 - `Range` counts entries in the order they come. `xrdroot.rdf`'s frame
   refuses one when its loop would be shared among workers; `xrdroot.pyroot`'s
   refuses it when it is asked, as ROOT does, whenever `EnableImplicitMT` is

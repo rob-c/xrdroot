@@ -399,6 +399,29 @@ def test_define_slot_tells_a_callable_the_slot_and_define_slot_entry_the_entries
             method("n", with_slot)
 
 
+def _down_and_up(values):
+    """A variation's two tags of a column: each value less one, and plus one."""
+    return np.stack([values - 1, values + 1], axis=1)
+
+
+def test_redefine_slot_and_redefine_slot_entry_replace_a_column_that_is_there(xyn):
+    replaced = xyn.RedefineSlot("n", lambda slot, n: n + slot + 1, ["n"])
+    assert replaced.Sum("n").GetValue() == 4950 + 100
+    assert replaced.GetColumnNames() == ["n", "x", "y"]
+    numbered = xyn.RedefineSlotEntry("n", lambda slot, entries, n: entries * 1000 + n, ["n"])
+    assert numbered.Take("n").GetValue()[:3].tolist() == [0, 1001, 2002]
+    assert xyn.redefine_slot("n", lambda slot, n: n * 0).Sum("n").GetValue() == 0
+    assert xyn.redefine_slot_entry("n", lambda slot, entries: entries).Max("n").GetValue() == 99
+    varied = xyn.Vary("n", _down_and_up, ["down", "up"], columns=["n"])
+    for name in ("RedefineSlot", "RedefineSlotEntry"):
+        with pytest.raises(ValueError, match=f"{name} replaces a column, and this frame has none"):
+            getattr(xyn, name)("q", lambda slot: 1)
+        with pytest.raises(TypeError, match="takes a callable, which is given the slot"):
+            getattr(xyn, name)("n", "rdfslot_")
+        with pytest.raises(ValueError, match=f"{name} cannot replace 'n', which depends on"):
+            getattr(varied, name)("n", lambda slot: 1)
+
+
 def test_the_names_roots_own_columns_once_had_are_aliases_of_them():
     """``tdfentry_`` and ``tdfslot_``, from when ROOT's frame was TDataFrame: ROOT 6.40 reads
     them still - its own range tests do - and lists neither. The numbers are its own."""

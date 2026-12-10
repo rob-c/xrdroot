@@ -188,6 +188,20 @@ def test_the_older_names_of_roots_own_columns_are_refused_as_the_aliases_they_ar
     assert frame.Max("tdfentry_").GetValue() == 9
 
 
+def test_a_varied_column_is_replaced_by_no_method_and_each_says_so_in_its_own_words() -> None:
+    made = ROOT.RDataFrame(10).Define("x", "1.0")
+    varied = made.Vary("x", "ROOT::RVecD{x - 1, x + 1}", ["down", "up"])
+    assert _refused(varied.Redefine, "x", "2.0") == (
+        'RDataFrame::Redefine: cannot redefine column "x". The column depends on one or more '
+        "systematic variations and re-defining varied columns is not supported."
+    )
+    for where in ("RedefineSlot", "RedefineSlotEntry"):
+        assert _refused(getattr(varied, where), "x", lambda slot: 2.0) == (
+            f"RDataFrame::{where}: this operation cannot work with columns that depend on "
+            "systematic variations."
+        )
+
+
 def test_a_range_is_refused_as_root_refuses_one() -> None:
     """A stride of nothing or an end before the beginning; and then any range at all while
     ROOT's threads are on - of a frame made before they were, too, since ROOT asks whether

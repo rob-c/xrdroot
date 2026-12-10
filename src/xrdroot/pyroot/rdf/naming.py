@@ -121,8 +121,8 @@ def _alias(inner: Any, where: str, arguments: tuple[Any, ...]) -> None:
 
 
 def _replaced(inner: Any, where: str, arguments: tuple[Any, ...]) -> None:
-    """``Redefine``: the name of a column that is there, and no alias. ROOT's own columns
-    are left to the frame, which does not replace them."""
+    """``Redefine`` and its like: the name of a column that is there, and no alias. ROOT's
+    own columns are left to the frame, which does not replace them."""
     name = _name(arguments, 0)
     if name is None or name in OWN:
         return
@@ -176,6 +176,8 @@ CHECKS: dict[str, Callable[[Any, str, tuple[Any, ...]], None]] = {
     "DefineSlotEntry": _new,
     "Alias": _alias,
     "Redefine": _replaced,
+    "RedefineSlot": _replaced,
+    "RedefineSlotEntry": _replaced,
     "Range": _span,
     "FilterAvailable": _present,
     "FilterMissing": _present,

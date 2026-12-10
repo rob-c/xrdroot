@@ -738,14 +738,31 @@ class RDataFrame:
         self, name: str, expression: str | Callable[..., Any], columns: Sequence[str] | None = None
     ) -> RDataFrame:
         """``Define`` of a column that is there already, which nodes after this see instead."""
+        self._check_replaced(name, "Redefine")
+        return self._defining(name, expression, columns, "Redefine")
+
+    def RedefineSlot(
+        self, name: str, function: Callable[..., Any], columns: Sequence[str] | None = None
+    ) -> RDataFrame:
+        """:meth:`DefineSlot` of a column that is there already."""
+        self._check_replaced(name, "RedefineSlot")
+        return self._slotted(name, function, columns, [], "RedefineSlot")
+
+    def RedefineSlotEntry(
+        self, name: str, function: Callable[..., Any], columns: Sequence[str] | None = None
+    ) -> RDataFrame:
+        """:meth:`DefineSlotEntry` of a column that is there already."""
+        self._check_replaced(name, "RedefineSlotEntry")
+        return self._slotted(name, function, columns, ["rdfentry_"], "RedefineSlotEntry")
+
+    def _check_replaced(self, name: str, what: str) -> None:
         if name not in self._columns or name in SPECIAL:
-            raise ValueError(f"Redefine replaces a column, and this frame has none called {name!r}")
+            raise ValueError(f"{what} replaces a column, and this frame has none called {name!r}")
         if self.varying(name):
             raise ValueError(
-                f"Redefine cannot replace {name!r}, which depends on the variations "
+                f"{what} cannot replace {name!r}, which depends on the variations "
                 f"{', '.join(self.varying(name))}: redefine the column before it is varied"
             )
-        return self._defining(name, expression, columns, "Redefine")
 
     def varying(self, name: str) -> list[str]:
         """The keys of the variations the column ``name`` depends on: its own, and those of
@@ -1264,6 +1281,8 @@ class RDataFrame:
     define_slot = DefineSlot
     define_slot_entry = DefineSlotEntry
     redefine = Redefine
+    redefine_slot = RedefineSlot
+    redefine_slot_entry = RedefineSlotEntry
     vary = Vary
     define_per_sample = DefinePerSample
     alias = Alias

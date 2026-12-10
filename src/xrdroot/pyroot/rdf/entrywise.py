@@ -29,6 +29,7 @@ __all__ = ["ENTRYWISE", "entrywise", "per_entry"]
 #: their arguments, and whether it is given the slot first.
 ENTRYWISE = {"Filter": (0, False), "Define": (1, False), "Redefine": (1, False),
              "Foreach": (0, False), "DefineSlot": (1, True), "DefineSlotEntry": (1, True),
+             "RedefineSlot": (1, True), "RedefineSlotEntry": (1, True),
              "ForeachSlot": (0, True)}  # fmt: skip
 
 #: The column a function of no columns is given, so that it is called once for each entry.

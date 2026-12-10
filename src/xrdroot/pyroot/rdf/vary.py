@@ -59,6 +59,12 @@ REDEFINED = (
     'RDataFrame::Redefine: cannot redefine column "{}". The column depends on one or more '
     "systematic variations and re-defining varied columns is not supported."
 )
+#: ... and for replacing one with ``RedefineSlot`` or ``RedefineSlotEntry``, which ROOT says
+#: of the method and not of the column.
+NOT_OF_VARIED = (
+    "RDataFrame::{}: this operation cannot work with columns that depend on systematic "
+    "variations."
+)
 #: ROOT's ``std::runtime_error`` for a key a result map has no result under.
 NO_KEY = 'RResultMap: no result with key "{}".'
 
@@ -115,10 +121,11 @@ def _checked(inner: Any, names: list[str]) -> None:
         raise RuntimeError(TWICE)
 
 
-def unvaried(inner: Any, name: Any) -> None:
-    """Refuse, as ROOT's ``Redefine`` does, a column that depends on a variation."""
+def unvaried(inner: Any, name: Any, where: str = "Redefine") -> None:
+    """Refuse, as ROOT's ``Redefine`` and its like do, a column that depends on a variation."""
     if isinstance(name, str) and inner.HasColumn(name) and inner.varying(name):
-        raise RuntimeError(REDEFINED.format(name))
+        words = REDEFINED.format(name) if where == "Redefine" else NOT_OF_VARIED.format(where)
+        raise RuntimeError(words)
 
 
 def _plain(value: Any) -> Any:
