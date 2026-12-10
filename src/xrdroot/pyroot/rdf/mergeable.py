@@ -21,7 +21,13 @@ from .._distrdf.PythonMergeables import MergeableValue
 from .frame import presented
 from .vary import RResultMap
 
-__all__ = ["GetMergeableValue", "MergeValues", "RMergeableValue", "RMergeableVariations"]
+__all__ = [
+    "GetMergeableValue",
+    "MergeValues",
+    "RMergeableValue",
+    "RMergeableVariations",
+    "DifferentActions",
+]
 
 #: ROOT's ``std::invalid_argument`` for values that were not made by the same action.
 DIFFERENT = "Results from different actions cannot be merged together."
@@ -31,11 +37,33 @@ OTHER_CUTS = "Cutflow report with different cut names cannot be merged."
 NO_VARIATION = 'RMergeableVariations: no result with key "{}".'
 
 
+class DifferentActions(ValueError, TypeError):
+    """ROOT's ``std::invalid_argument`` for values that different actions made.
+
+    A C++ program catches it as that, which is a ``ValueError`` here. A PyROOT script sees
+    a ``TypeError`` - the exception came out of an overloaded template, none of whose
+    overloads then succeeded, which is how cppyy reports it - and ROOT's own Python test
+    expects one, so it is both.
+    """
+
+
 class RMergeableValue(MergeableValue):
-    """``RMergeableValue<T>``: what a booked result is added to others' as."""
+    """``RMergeableValue<T>``: what a booked result is added to others' as.
+
+    The one ``GetMergeableValue`` gives stands for the ``std::unique_ptr`` C++ is given:
+    ``MergeValues`` empties those it is passed and gives the sum back in a new one. A
+    pickled one comes back as the value itself, as PyROOT unpickles it, and ``MergeValues``
+    of values adds into the first where it is.
+    """
 
     def __init__(self, result: Any) -> None:
         super().__init__(mergeable(result._inner), presented)
+        #: Whether this is the ``unique_ptr`` a value arrived in rather than the value.
+        self._held = True
+
+    def __getstate__(self) -> dict[str, Any]:
+        """What travels is the value: the pointer it was in stays where it was."""
+        return {**self.__dict__, "_held": False}
 
     def __bool__(self) -> bool:
         """Does it still hold a value? One given to ``MergeValues`` does not: C++ moves
@@ -61,7 +89,7 @@ class RMergeableValue(MergeableValue):
 
     def Merge(self, other: Any) -> None:
         if not isinstance(other, RMergeableValue) or other._made_by() != self._made_by():
-            raise ValueError(DIFFERENT)
+            raise DifferentActions(DIFFERENT)
         if other._cuts() != self._cuts():
             raise RuntimeError(OTHER_CUTS)
         super().Merge(other)
@@ -89,7 +117,7 @@ class RMergeableVariations:
 
     def Merge(self, other: Any) -> None:
         if not isinstance(other, RMergeableVariations) or list(other._values) != list(self._values):
-            raise ValueError(DIFFERENT)
+            raise DifferentActions(DIFFERENT)
         for key, mine in self._values.items():
             mine.Merge(other._values[key])
 
@@ -103,14 +131,17 @@ def GetMergeableValue(result: Any) -> Any:
 
 
 def MergeValues(first: Any, *others: Any) -> Any:
-    """``MergeValues(a, b, ...)``: every other value added into the first, which is given
-    back in a pointer of its own - the ones passed in are left null, as the ``unique_ptr``
-    a C++ program moves in are. Varied values are added in place, by reference, as ROOT's
-    overload for them takes them."""
+    """``MergeValues(a, b, ...)``: every other value added into the first.
+
+    Given the pointers ``GetMergeableValue`` made, the sum comes back in a pointer of its
+    own and those passed in are left null, as the ``unique_ptr`` a C++ program moves in
+    are. Given values - unpickled ones, or a varied result's - the first is added to where
+    it is and nothing comes back: ROOT's overloads taking references.
+    """
     for other in others:
         first.Merge(other)
-    if isinstance(first, RMergeableVariations):
-        return first
+    if not getattr(first, "_held", False):
+        return None
     for other in others:
         other._moved()
     return first._moved()

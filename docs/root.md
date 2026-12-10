@@ -3594,8 +3594,12 @@ the first and gives it back, the ones passed in left null as the
 finished from, not the value: a `Mean` adds its sums and counts, a `StdDev`
 its moments, a histogram of many axes its entries in their order. The result
 maps of `VariationsFor` are merged key by key, in place (`GetKeys()`,
-`GetVariation("pt:up")`). ROOT's refusals are kept, in its words: a `Min` is
-not added to a `Max`, nor two cut flows of different cuts. The engine's
+`GetVariation("pt:up")`). A pickled `RMergeableValue` comes back as the
+value itself, as PyROOT's does, and `MergeValues` of those adds into the
+first where it is and gives nothing back. ROOT's refusals are kept, in its
+words: a `Min` is not added to a `Max`, nor two cut flows of different cuts
+(a `TypeError` to a script, as cppyy reports it, and a `ValueError` too, as
+a C++ program catches `std::invalid_argument`). The engine's
 `xrdroot.rdf.distributed.mergeable(result)` is the partial itself, with
 `Merge` and `GetValue`.
 

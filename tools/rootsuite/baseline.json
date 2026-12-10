@@ -581,7 +581,7 @@
   "pyunittest/tree/dataframe/dataframe_datasetspec": "FAIL",
   "pyunittest/tree/dataframe/dataframe_hist": "PASS",
   "pyunittest/tree/dataframe/dataframe_histograms": "PASS",
-  "pyunittest/tree/dataframe/dataframe_merge_results": "FAIL",
+  "pyunittest/tree/dataframe/dataframe_merge_results": "PASS",
   "pyunittest/tree/dataframe/dataframe_misc": "PASS",
   "pyunittest/tree/dataframe/dataframe_snapshot_py": "PASS",
   "pyunittest/tree/dataframe/datasource_py_csv": "PASS",
