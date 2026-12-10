@@ -129,6 +129,19 @@ def message(kind: str, location: Any, fmt: Any, *args: Any) -> None:
     GetErrorHandler()(level, level >= kFatal, location, text)
 
 
+def muffled(kind: str, location: Any, text: Any) -> None:
+    """A message ROOT makes with ``gErrorIgnoreLevel`` raised over it, as ``RDataFrame``
+    makes its own inside an ``RIgnoreErrorLevelRAII``.
+
+    ROOT gives every message to the handler, and it is its own handler that leaves out
+    those below the level: so of this one nothing is printed, and a handler put in the
+    default's place - a test's, checking the diagnostics a statement makes - is given it.
+    """
+    handler = GetErrorHandler()
+    if handler is not DefaultErrorHandler:
+        handler(LEVELS[kind], False, location, str(text))
+
+
 def from_script(depth: int = 2) -> bool:
     """Was the caller ``depth`` frames up a PyROOT script's Python, not C++ translated?
 

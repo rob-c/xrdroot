@@ -49,7 +49,7 @@ from .graph import (
     named_filters,
 )
 from .loop import DEFAULT_STEP, Batch, Plan, execute
-from .models import is_model, model_of, split_arguments, unranged
+from .models import is_model, many_axes, model_of, split_arguments, unranged
 from .parallel import configured_workers
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
@@ -325,6 +325,21 @@ def _as_names(columns: Any) -> list[str]:
     if isinstance(columns, str):
         return [columns]
     return list(columns)
+
+
+def _weighted_names(names: list[str], axes: int, weight: str | None, what: str) -> list[str]:
+    """The columns a histogram of ``axes`` axes is filled from, its weight's last when it
+    has one - refused in ROOT's words, which are its ``std::invalid_argument``'s."""
+    extra = len(names) - axes
+    if weight and extra == 1:
+        raise ValueError(
+            "The weight column was passed as an argument and at the same time the list of "
+            "input columns contains one column more than the number of dimensions of the "
+            f"histogram. Call as '{what}(model, cols, weightCol)'."
+        )
+    if extra not in (0, 1):
+        raise ValueError("Wrong number of columns for the specified number of histogram axes.")
+    return [*names, weight] if weight else names
 
 
 class Variation(NamedTuple):
@@ -842,6 +857,33 @@ class RDataFrame:
         """``Profile2D(model, x, y, value, weight)``."""
         return self._histogram(args, model, weight, (2, True), "Profile2D")
 
+    def HistoND(
+        self, model: Any, columns: Sequence[str], weight: str | None = None
+    ) -> Result:
+        """``HistoND(model, columns, weight)``: a histogram of many axes, a column an axis.
+
+        The model is a histogram of many axes already booked, whose bins and titles
+        are used and whose contents are not. A weight is a column named apart - or, as
+        ROOT still takes it, one more column in the list than the model has axes - and
+        with one the histogram keeps its squared weights, as ROOT's does.
+        """
+        return self._many_axes(model, columns, weight, "HistoND")
+
+    def HistoNSparseD(
+        self, model: Any, columns: Sequence[str], weight: str | None = None
+    ) -> Result:
+        """``HistoNSparseD(model, columns, weight)``: :meth:`HistoND` of a sparse model,
+        which keeps only the bins the entries fill."""
+        return self._many_axes(model, columns, weight, "HistoNSparseD")
+
+    def _many_axes(self, model: Any, columns: Any, weight: str | None, what: str) -> Result:
+        booked = many_axes(model, what)
+        names = _weighted_names(_as_names(columns), booked.dimensions, weight, what)
+        if len(names) > booked.dimensions:
+            booked.enable_errors()
+        inputs = [self._column(name, what) for name in names]
+        return self._book(actions.HistoND(self._node, inputs, booked, what))
+
     def Graph(self, x: str, y: str) -> Result:
         """A ``TGraph`` of one column against another, a point per entry (or element)."""
         inputs = self._single(x, "Graph") + self._single(y, "Graph")
@@ -1069,6 +1111,8 @@ class RDataFrame:
     histo1d = Histo1D
     histo2d = Histo2D
     histo3d = Histo3D
+    histo_nd = HistoND
+    histo_n_sparse_d = HistoNSparseD
     profile1d = Profile1D
     profile2d = Profile2D
     graph = Graph

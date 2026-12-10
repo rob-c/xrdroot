@@ -3499,6 +3499,7 @@ df.Define("xy", lambda x, y: x * y, extra_args={"y": 0.5})
 | `Histo1D(model, x, w)`, `Histo1D(x)` | a `Histogram`, filled with ROOT's bookkeeping |
 | `Histo2D(model, x, y, w)`, `Histo3D(model, x, y, z, w)` | the same, of more axes |
 | `Profile1D(model, x, y, w)`, `Profile2D(model, x, y, z, w)` | a `Profile` |
+| `HistoND(model, columns, w)`, `HistoNSparseD(model, columns, w)` | a histogram of many axes, a column an axis: dense, or keeping only the bins filled |
 | `Graph(x, y)` | a `Graph` of a point per entry, in entry order |
 | `Take(c)`, `AsNumpy(columns, exclude)` | the values: an array, a `Jagged`, a list; a dict of them |
 | `Reduce(f, c, init)` | the values folded by `f` — a NumPy ufunc reduces a batch in C |
@@ -3514,6 +3515,13 @@ nbins, low, high)`, or a number of bins and a list of edges per axis, a
 profile's followed by the range of values it averages and its error option —
 or a `Histogram` or `Profile` already booked, whose binning and kind are used.
 Without one, `Histo1D` books 128 bins spanning every value it is filled with.
+`HistoND`'s model is a histogram of many axes already booked - a
+`DenseHistogram`, or the `SparseHistogram` of `HistoNSparseD` - whose bins and
+titles are used; in `xrdroot.pyroot` it is ROOT's `THnDModel`, the arguments
+of `THnD`'s constructor or a `THnD`, of which ROOT keeps the name, the title
+and the bins. A weight is a column named apart; one more column in the list
+than there are axes is still taken for it, with ROOT's warning, which - as in
+ROOT - only an error handler put in the default one's place is given.
 Any column an action names may be an expression instead, as ROOT's actions do
 not allow: `df.Sum("x * 2")`.
 

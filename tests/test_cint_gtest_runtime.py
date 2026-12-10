@@ -261,6 +261,38 @@ def test_a_diagnostic_read_after_its_checks_ended_is_let_through(
     assert not diags.ACTIVE
 
 
+def test_a_message_made_with_the_ignore_level_raised_is_heard_by_a_check(
+    running: Result, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ROOT's ``CheckDiagsRAII`` is a handler in the default one's place, so it is given the
+    warning ``HistoND`` makes inside an ``RIgnoreErrorLevelRAII`` - which is printed for
+    nobody else - and the default handler is back when the check ends."""
+    from xrdroot.pyroot.core import messages
+
+    messages.muffled("Warning", "HistoND", "said")
+    check = TestSupport.CheckDiagsRAII(2000, "HistoND", "said")
+    messages.muffled("Warning", "HistoND", "said")
+    check.close()
+    assert capsys.readouterr().err == ""
+    assert running.failures == 0
+    assert messages.GetErrorHandler() is messages.DefaultErrorHandler
+
+
+def test_a_handler_a_test_put_in_place_during_a_check_stays_when_the_check_ends() -> None:
+    from xrdroot.pyroot.core import messages
+
+    def mine(*message: Any) -> None:
+        return None
+
+    check = TestSupport.CheckDiagsRAII()
+    messages.SetErrorHandler(mine)
+    check.close()
+    try:
+        assert messages.GetErrorHandler() is mine
+    finally:
+        messages.SetErrorHandler(None)
+
+
 def test_a_filter_sees_a_diagnostic_its_test_means_to_read_instead_of_printing(
     running: Result, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -9,6 +9,13 @@ expects is taken, and is not printed, as ROOT's handler takes it; any other
 line goes through. A warning or worse that no check expects is a failure,
 as in ROOT; an unexpected ``Info`` is printed and let be.
 
+While standard error is read, ROOT's messages have a handler of this module's
+in the default one's place, as a test of ROOT's has ``CheckDiagsRAII``'s. It
+prints as the default does, onto the stream being read; what it changes is
+that a message ROOT makes with ``gErrorIgnoreLevel`` raised over it - which
+the default handler leaves out, and any other is given - is printed too, and
+so can be the diagnostic a check expects.
+
 ROOT's check ends with its scope, and the translation has none: one made
 by ``ROOT_EXPECT_ERROR`` ends with the statement it wraps, and one the test
 declares ends with the test.
@@ -86,6 +93,8 @@ class Diagnostic:
 ACTIVE: list[CheckDiagsRAII] = []
 #: The filters alive, innermost last: a diagnostic one accepts is not printed at all.
 FILTERS: list[FilterDiagsRAII] = []
+#: The handler ROOT's messages had before the first check or filter alive, to be put back.
+HANDLER: list[Any] = []
 
 
 class CheckDiagsRAII:
@@ -206,14 +215,36 @@ def _taken(level: int, where: str, message: str) -> bool:
     return any(check.take(level, where, message) for check in reversed(ACTIVE))
 
 
+def _messages() -> Any:
+    """ROOT's message handling, imported when standard error is first read: the runtime is
+    imported by programs that never check a diagnostic, and loads no pyroot for them."""
+    from ...pyroot.core import messages
+
+    return messages
+
+
+def _heard(level: int, abort: bool, where: Any, message: Any) -> None:
+    """ROOT's messages while standard error is read: printed as the default handler prints
+    them, by a handler that is not the default - so one made with the ignore level raised
+    over it is printed as well (see :func:`xrdroot.pyroot.core.messages.muffled`)."""
+    _messages().DefaultErrorHandler(level, abort, where, message)
+
+
 def _watch() -> None:
-    """Standard error is read while a filter or a check lives."""
+    """Standard error is read while a filter or a check lives, and ROOT's messages have this
+    module's handler from the first of them to the last."""
+    if not (ACTIVE or FILTERS):
+        HANDLER[:] = [_messages().SetErrorHandler(_heard)]
     if not isinstance(sys.stderr, _Reader):
         sys.stderr = _Reader(sys.stderr)
 
 
 def _unwatch() -> None:
-    if not ACTIVE and not FILTERS and isinstance(sys.stderr, _Reader):
+    if ACTIVE or FILTERS:
+        return
+    if _messages().GetErrorHandler() is _heard:  # else the test's own, which stays
+        _messages().SetErrorHandler(HANDLER.pop())
+    if isinstance(sys.stderr, _Reader):
         sys.stderr = sys.stderr.finish()
 
 

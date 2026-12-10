@@ -45,6 +45,7 @@ __all__ = [
     "Stats",
     "Histo",
     "AutoHisto",
+    "HistoND",
     "GraphAction",
     "Take",
     "AsNumpy",
@@ -504,6 +505,38 @@ class AutoHisto(Action):
         core["fYaxis"]["TNamed"]["fTitle"] = f"count{weight}"
         made.fill(values, weight=weights)
         return made
+
+
+class HistoND(Action):
+    """``HistoND`` and ``HistoNSparseD``: a booked histogram of many axes, filled.
+
+    The entries are kept as they are read, and fill it one at a time in their order once
+    the loop is done: its sums along each axis round in the order it is filled, and a sparse
+    one numbers its bins in the order they are first filled, so the entries' own order is
+    the one that gives ROOT's histogram.
+    """
+
+    def __init__(
+        self, node: Selector, inputs: Sequence[Definition], target: Any, kind: str
+    ) -> None:
+        super().__init__(node, inputs)
+        self.target = target
+        self.kind = kind
+
+    def partial(self, batch: Batch) -> Any:
+        return _aligned(self, batch)
+
+    def merge(self, acc: Any, part: Any) -> Any:
+        return [part] if acc is None else [*acc, part]
+
+    def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
+        axes = self.target.dimensions
+        for part in acc:
+            for row in zip(*part, strict=True):
+                values = [float(each) for each in row]
+                # One value more than there are axes is the entry's weight.
+                self.target.fill(values[:axes], *values[axes:])
+        return self.target
 
 
 class GraphAction(Action):

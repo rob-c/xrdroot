@@ -14,6 +14,10 @@ tuple may leave out the name and title and start from the binning, and then
 takes the column's name. A :class:`~xrdroot.Histogram` or
 :class:`~xrdroot.Profile` already booked is a model too: its binning, kind
 and title are used, and whatever it holds is not.
+
+A histogram of many axes - ``HistoND``'s, and the sparse one of
+``HistoNSparseD`` - has one kind of model, a histogram of many axes already
+booked: its class, bins and titles are used, and whatever it holds is not.
 """
 
 from __future__ import annotations
@@ -24,9 +28,11 @@ from typing import Any
 import numpy as np
 
 from ..hist import Histogram
+from ..ndhist import NDHistogram, booked_axis
 from ..profile import Profile
+from ..sparse import SparseHistogram
 
-__all__ = ["model_of", "is_model", "unranged"]
+__all__ = ["model_of", "is_model", "unranged", "many_axes"]
 
 
 def is_model(given: Any) -> bool:
@@ -117,6 +123,31 @@ def _template(given: Histogram, dimensions: int, profile: bool, what: str) -> An
     made = given.copy()
     made.reset()
     return made
+
+
+def many_axes(given: Any, what: str, titled: bool = True) -> Any:
+    """A booked, empty histogram of many axes from one already booked, dense or sparse.
+
+    What is kept is its class, its name and title, each axis's bins and title - and a
+    sparse one's chunk size - and nothing it holds. ``titled=False`` leaves the axes
+    untitled, which is all ROOT's ``THnDModel`` keeps of a histogram it is made from.
+    """
+    if not isinstance(given, NDHistogram):
+        raise TypeError(
+            f"{what} takes a histogram of many axes already booked as its model - an "
+            f"xrdroot.ndhist.DenseHistogram or an xrdroot.sparse.SparseHistogram - and was "
+            f"given {given!r}"
+        )
+    rows = [
+        booked_axis(at, row["fNbins"], row["fXmin"], row["fXmax"], row["fXbins"])
+        for at, row in enumerate(given.rows)
+    ]
+    if titled:
+        for row, old in zip(rows, given.rows, strict=True):
+            row["TNamed"]["fTitle"] = old["TNamed"]["fTitle"]
+    named = {"fName": given.name, "fTitle": given.title}
+    chunk = (given.chunk_size,) if isinstance(given, SparseHistogram) else ()
+    return type(given).booked(given.held, named, rows, *chunk)
 
 
 def _unbraced(rest: list[Any]) -> list[Any]:

@@ -305,6 +305,21 @@ class RDataFrame:
         return _Method("Snapshot", self._inner.Snapshot)(str(treename), str(filename), columns,
                                                          **given)  # fmt: skip
 
+    @property
+    def HistoND(self) -> _Method:
+        """``HistoND(model, columns, weight)``: a ``THnD`` of the columns, its model a
+        ``THnD`` or what the constructor of one takes (see :mod:`.manyaxes`)."""
+        from .manyaxes import book
+
+        return _Method("HistoND", functools.partial(book, self._inner, "HistoND"))
+
+    @property
+    def HistoNSparseD(self) -> _Method:
+        """``HistoNSparseD(model, columns, weight)``: a ``THnSparseD`` of the columns."""
+        from .manyaxes import book
+
+        return _Method("HistoNSparseD", functools.partial(book, self._inner, "HistoNSparseD"))
+
     def Hist(self, *arguments: Any) -> Any:
         """``Hist``: a ROOT 7 ``RHist`` of columns, booked (see :mod:`..histv7.frames`)."""
         from ..histv7.frames import book
@@ -413,8 +428,11 @@ def _from_results(*pairs: Any) -> RDataFrame:
     return RDataFrame(lazy_source(*pairs))
 
 
-def _model(*parts: Any) -> tuple[Any, ...]:
-    """``TH1DModel`` and its kin: the tuple xrdroot books from, in the constructor's order."""
+def _model(*parts: Any) -> Any:
+    """``TH1DModel`` and its kin: the tuple xrdroot books from, in the constructor's order -
+    or the histogram itself, for ``TH1DModel(h)``, whose bins and title are the model."""
+    if len(parts) == 1 and hasattr(parts[0], "_xrd"):
+        return parts[0]
     return tuple(list(part) if isinstance(part, np.ndarray) else part for part in parts)
 
 
