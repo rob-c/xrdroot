@@ -387,3 +387,39 @@ def test_an_objects_address_is_stepped_as_the_object() -> None:
     byte_offset(ObjectAddress(made), 8)[0] = 2.5
     assert made.b == 2.5
 
+
+
+#: A weight worked out from an integer of the macro's own, and again from what a histogram
+#: answers - whose type the translation is not told.
+LIBRARY_SUM = r"""
+void library_sum() {
+   TH1D h("h_library_sum", "", 20, 0, 20);
+   int agree = 0;
+   for (int i = 0; i < 20; i++) {
+      h.SetBinContent(i + 1, i);
+      double typed = 0.1 + i * 0.03;
+      if (typed == 0.1 + h.GetBinContent(i + 1) * 0.03) agree++;
+   }
+   printf("%d\n", agree);
+   h.SetDirectory(0);
+}
+"""
+
+
+@pytest.mark.parametrize("fuses", [True, False])
+def test_a_librarys_call_in_a_multiply_add_is_fused_as_a_number_of_the_macros_own(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fuses: bool
+) -> None:
+    """Compiled, both sums are one fused multiply-add on arm64 and neither is on x86-64, so
+    they agree on each; the translation does not know what ``GetBinContent`` returns, and
+    fused the one it could type alone - 0.43 one way and 0.42999999999999994 the other."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd import contraction
+    from xrdroot.pycint.execute import run_source
+
+    monkeypatch.setattr(contraction, "CONTRACTS", fuses)
+    assert 'fmuladd_any(h.GetBinContent(i + 1), 0.03, 0.1, "c+a*b")' in translate(
+        LIBRARY_SUM, "library_sum.C"
+    )
+    run_source(LIBRARY_SUM, "library_sum.C", root=ROOT)
+    assert capsys.readouterr().out == "20\n"

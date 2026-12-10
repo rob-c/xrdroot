@@ -140,7 +140,7 @@ def test_declarations_are_read_as_cpp_declares_them(source: str, fragment: str) 
         ("const auto &r = h; auto *p = new TH1F(); decltype(p) q = p;", "q = p"),
         ("int x = (int)3.7 + (Int_t)(2.5) + int(1.5) + int{2} + (double)1;", "x = int("),
         ("double d = (TH1F *)0 == nullptr; TObject *o = (TObject *)h;", "o = ROOT.h"),
-        ("int y = (x) * 2 + (z);", "y = int(ROOT.x * 2 + ROOT.z)"),
+        ("int y = (x) * 2 + (z);", "y = int(fmuladd_any(ROOT.x, 2, ROOT.z))"),
         ("Float_t f = (Float_t)-1;", "f = f32("),
         ("int n = sizeof(double); int m = sizeof n; int k = sizeof(int[4]);", "k = 16"),
         ("TH1F *h = new TH1F; double *d = new double[3]; int *i = new int(4);", "d = array("),

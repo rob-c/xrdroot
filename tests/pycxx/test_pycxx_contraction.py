@@ -100,3 +100,38 @@ def test_a_class_with_its_own_operators_is_multiplied_and_added_by_them() -> Non
         "void f() { V a{2}, b{3}, c{1}; V x = a*b + c; }\n"
     )
     assert "fmuladd" not in translate(source, "f.C")
+
+
+#: ROOT's test of ``RHistEngine::Convert``, in small: a weight worked out where the index is an
+#: integer the translation knows, and again where it is whatever a template's parameter gives.
+UNTYPED = r"""
+#include <cstdio>
+struct Index { unsigned long v; unsigned long get() const { return v; } };
+template <class T> double weight(T index) { return 0.1 + index.get() * 0.03; }
+void agreeing() {
+   int agree = 0;
+   for (unsigned long i = 0; i < 20; i++) {
+      double filled = 0.1 + i * 0.03;
+      if (filled == weight(Index{i})) agree++;
+   }
+   printf("%d\n", agree);
+}
+"""
+
+
+@pytest.mark.parametrize("fuses", [True, False])
+def test_a_multiply_add_the_translation_cannot_type_is_fused_as_one_it_can(
+    monkeypatch, capsys, fuses: bool
+) -> None:
+    """Clang knows every operand's type and fuses both sums; fused in one place only, eleven
+    hundredths of thirty differ in the last bit and ROOT's own test of its histograms fails."""
+    monkeypatch.setattr(contraction, "CONTRACTS", fuses)
+    run_source(UNTYPED, "agreeing.C")
+    assert capsys.readouterr().out == "20\n"
+
+
+def test_an_untyped_multiply_add_is_one_call_told_the_shape_it_was_written_in() -> None:
+    source = "template <class T> double f(T x, double c) {{ return {}; }}\n"
+    assert "fmuladd_any(x.get(), 0.03, c)" in translate(source.format("x.get() * 0.03 + c"), "f.C")
+    told = translate(source.format("c - x.get() * 0.03"), "f.C")
+    assert 'fmuladd_any(x.get(), 0.03, c, "c-a*b")' in told

@@ -191,6 +191,9 @@ from pycxx.runtime.objects import (
 from pycxx.runtime.objects import (
     value_copy as value_copy,
 )
+from pycxx.runtime.objects import (
+    what_of as what_of,
+)
 
 __all__ = [
     "AN_OBJECT",
@@ -242,6 +245,7 @@ __all__ = [
     "throw",
     "uninstantiated",
     "value_copy",
+    "what_of",
     "STATIC",
     "exiting",
     "sizeof_value",

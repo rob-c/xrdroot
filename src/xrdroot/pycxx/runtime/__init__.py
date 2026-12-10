@@ -365,6 +365,7 @@ user_literal = _engine.user_literal
 usleep = _engine.usleep
 value_copy = _engine.value_copy
 waitpid = _engine.waitpid
+what_of = _engine.what_of
 with_char = _engine.with_char
 wrap = _engine.wrap
 arith = _import_module("pycxx.runtime.arith")  # the engine's own object  # noqa: F811 - the engine's own binding
@@ -524,6 +525,7 @@ __all__ = [
     "floor",
     "flush",
     "fmuladd",
+    "fmuladd_any",
     "fmuladdf",
     "fmax",
     "fmin",
@@ -682,6 +684,7 @@ __all__ = [
     "usleep",
     "value_copy",
     "waitpid",
+    "what_of",
     "with_char",
     "wrap",
     "written_after",
