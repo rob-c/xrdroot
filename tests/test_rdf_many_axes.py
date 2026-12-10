@@ -15,6 +15,7 @@ import pytest
 
 from xrdroot.ndhist import DenseHistogram, booked_axis
 from xrdroot.rdf import RDataFrame
+from xrdroot.rdf.distributed import rebook
 from xrdroot.sparse import SparseHistogram
 
 #: The columns the histogram's axes are filled from.
@@ -142,6 +143,20 @@ def test_a_sparse_histogram_numbers_its_bins_in_the_order_the_entries_fill_them(
         (1, 1, 2), (2, 2, 2), (3, 3, 2), (3, 3, 1), (4, 4, 1), (5, 5, 1)]  # fmt: skip
     assert contents.tolist() == [1.25, 2.25, 1.5, 1.75, 4.25, 5.25]
     assert squares.tolist() == [0.8125, 2.5625, 2.25, 3.0625, 9.0625, 13.8125]
+
+
+def test_a_histogram_booked_again_is_filled_apart_from_the_first() -> None:
+    """ROOT's ``CloneResultAndAction`` makes the booking again with a histogram of its own,
+    so the two - dense or sparse, weighted or not - come from one loop each filled once."""
+    frame = _frame()
+    for what, weight in (("HistoND", None), ("HistoNSparseD", "w")):
+        first = getattr(frame, what)(_dense(), ["x0", "x1", "x2"], weight)
+        second = rebook(first)
+        filled, again = first.GetValue(), second.GetValue()
+        assert filled is not again
+        assert (filled.entries, again.entries) == (10.0, 10.0)
+        assert (filled.errors, again.errors) == (bool(weight), bool(weight))
+        assert _bins(filled) == _bins(again)
 
 
 def test_the_snake_case_names_book_the_same_histograms() -> None:

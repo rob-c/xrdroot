@@ -879,8 +879,6 @@ class RDataFrame:
     def _many_axes(self, model: Any, columns: Any, weight: str | None, what: str) -> Result:
         booked = many_axes(model, what)
         names = _weighted_names(_as_names(columns), booked.dimensions, weight, what)
-        if len(names) > booked.dimensions:
-            booked.enable_errors()
         inputs = [self._column(name, what) for name in names]
         return self._book(actions.HistoND(self._node, inputs, booked, what))
 

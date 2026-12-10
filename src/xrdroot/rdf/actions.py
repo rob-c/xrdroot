@@ -29,6 +29,7 @@ from ..hist import Histogram
 from ..limits import find_good_limits
 from ..tree import concatenate, take
 from .graph import Definition, Selector, chain_of, named_filters
+from .models import many_axes
 from .report import CutFlowReport, CutInfo, Display
 from .values import align, from_column, no_text
 
@@ -514,13 +515,17 @@ class HistoND(Action):
     the loop is done: its sums along each axis round in the order it is filled, and a sparse
     one numbers its bins in the order they are first filled, so the entries' own order is
     the one that gives ROOT's histogram.
+
+    What is filled is a histogram booked afresh from the model each time, so the same
+    booking run again - for another task's range, or with a column's other values - has a
+    histogram of its own, as ROOT's helper makes a new one for each.
     """
 
     def __init__(
-        self, node: Selector, inputs: Sequence[Definition], target: Any, kind: str
+        self, node: Selector, inputs: Sequence[Definition], model: Any, kind: str
     ) -> None:
         super().__init__(node, inputs)
-        self.target = target
+        self.model = model
         self.kind = kind
 
     def partial(self, batch: Batch) -> Any:
@@ -530,13 +535,16 @@ class HistoND(Action):
         return [part] if acc is None else [*acc, part]
 
     def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
-        axes = self.target.dimensions
+        filled = many_axes(self.model, self.kind)
+        axes = filled.dimensions
+        if len(self.inputs) > axes:
+            filled.enable_errors()  # ROOT's Sumw2 of a histogram filled with weights
         for part in acc:
             for row in zip(*part, strict=True):
                 values = [float(each) for each in row]
                 # One value more than there are axes is the entry's weight.
-                self.target.fill(values[:axes], *values[axes:])
-        return self.target
+                filled.fill(values[:axes], *values[axes:])
+        return filled
 
 
 class GraphAction(Action):
