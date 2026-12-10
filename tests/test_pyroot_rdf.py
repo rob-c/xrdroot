@@ -55,6 +55,21 @@ def test_a_vector_of_result_pointers_holds_the_results_assigned_to_it():
     assert ROOT.RDF.RResultPtr["double"] is ROOT.RDF.RResultPtr
 
 
+def test_a_result_pointer_hands_out_the_one_object_every_time_it_is_asked():
+    """ROOT's pointer is at one object: what a program changes through it stays changed,
+    whether the object is a histogram, a graph or the vector ``Take`` gives."""
+    frame = _frame()
+    histogram = frame.Histo1D(("h", "h", 4, 0.0, 10.0), "x")
+    histogram.SetName("renamed")
+    assert histogram.GetValue() is histogram.GetValue() and histogram.GetName() == "renamed"
+    graph = frame.Graph("x", "x")
+    graph.SetName("drawn")
+    assert graph.GetValue() is graph.GetPtr() and graph.GetName() == "drawn"
+    taken = frame.Take["double"]("x")
+    taken.push_back(99.0)
+    assert (taken.size(), taken.back()) == (11, 99.0)
+
+
 def test_a_display_quotes_strings_and_spells_booleans_as_cpp_does():
     words = np.array(["hi", "yo"])
     df = ROOT.RDF.FromNumpy({"s": words, "b": np.array([True, False]), "f": np.array([1e20, 0])})

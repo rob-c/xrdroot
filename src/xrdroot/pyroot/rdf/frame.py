@@ -90,7 +90,10 @@ class RResultPtr:
         self, inner: Any = None, taken: bool = False, kinds: tuple[str, ...] = ()
     ) -> None:
         self._inner = inner
-        self._styled = False
+        #: The value as it was first handed out, once it has been: the one object every
+        #: later asking gives too. ROOT's pointer is at one object, so what a program
+        #: changes through it - a histogram's name, a vector's elements - stays changed.
+        self._given: list[Any] = []
         self._taken = taken
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
@@ -116,16 +119,15 @@ class RResultPtr:
         return repr(self._inner)
 
     def GetValue(self) -> Any:
-        """The value; a histogram the first time in ``gStyle``'s attributes, as ``TH1``'s
-        constructor gives the one ROOT fills. A null pointer has none, and says so in
-        the words of ROOT's ``std::runtime_error``."""
+        """The value, the same object every time it is asked for; a histogram in
+        ``gStyle``'s attributes, as ``TH1``'s constructor gives the one ROOT fills. A null
+        pointer has none, and says so in the words of ROOT's ``std::runtime_error``."""
         if self._inner is None:
             raise RuntimeError("Trying to access the contents of a null RResultPtr.")
-        found = self._inner.GetValue()
-        taken = _vector_of(found, self._kinds) if self._taken else found
-        found = presented(taken, style=not self._styled)
-        self._styled = True
-        return found
+        if not self._given:
+            found = self._inner.GetValue()
+            self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
+        return self._given[0]
 
     GetPtr = GetValue
     GetSharedPtr = GetValue
