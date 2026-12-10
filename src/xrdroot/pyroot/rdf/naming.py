@@ -150,6 +150,8 @@ def _defaulted(inner: Any, where: str, arguments: tuple[Any, ...]) -> None:
 CHECKS: dict[str, Callable[[Any, str, tuple[Any, ...]], None]] = {
     "Define": _new,
     "DefinePerSample": _new,
+    "DefineSlot": _new,
+    "DefineSlotEntry": _new,
     "Alias": _alias,
     "Redefine": _replaced,
     "FilterAvailable": _present,

@@ -575,6 +575,52 @@ class RDataFrame:
         self._check_new(name, "Define")
         return self._defining(name, expression, columns, "Define")
 
+    def DefineSlot(
+        self, name: str, function: Callable[..., Any], columns: Sequence[str] | None = None
+    ) -> RDataFrame:
+        """A new column made by a callable that is told which slot is at work.
+
+            >>> df.DefineSlot("r", lambda slot, x: drawn[slot].random(len(x)))  # doctest: +SKIP
+
+        ``function`` is given the slot - the worker's number, one for a whole batch and
+        zero where there is one worker - and then its columns a batch at a time, as
+        :meth:`Define` gives them: for a callable that keeps something of its own for each
+        worker. Given no ``columns`` it reads those its parameters after the first name.
+        """
+        self._check_new(name, "DefineSlot")
+        return self._slotted(name, function, columns, [], "DefineSlot")
+
+    def DefineSlotEntry(
+        self, name: str, function: Callable[..., Any], columns: Sequence[str] | None = None
+    ) -> RDataFrame:
+        """:meth:`DefineSlot`, with the entries' numbers given after the slot:
+        ``function(slot, entries, *columns)``."""
+        self._check_new(name, "DefineSlotEntry")
+        return self._slotted(name, function, columns, ["rdfentry_"], "DefineSlotEntry")
+
+    def _slotted(
+        self,
+        name: str,
+        function: Callable[..., Any],
+        columns: Sequence[str] | None,
+        first: list[str],
+        what: str,
+    ) -> RDataFrame:
+        """A column of a callable given the slot, then the columns ``first``, then its own."""
+        if isinstance(function, str) or not callable(function):
+            raise TypeError(
+                f"{what} takes a callable, which is given the slot, and not "
+                f"{type(function).__name__}: an expression reads the slot as rdfslot_"
+            )
+        if columns is None:
+            columns = self._read_by(function, what, 1 + len(first))
+
+        def compute(slots: Any, *given: Any) -> Any:
+            # one slot reads a whole batch; of no entries there is none to say which
+            return function(int(slots[0]) if len(slots) else 0, *given)
+
+        return self._defining(name, compute, ["rdfslot_", *first, *_as_names(columns)], what)
+
     def _defining(
         self,
         name: str,
@@ -1212,6 +1258,8 @@ class RDataFrame:
     # -- the snake_case spellings ----------------------------------------------------
 
     define = Define
+    define_slot = DefineSlot
+    define_slot_entry = DefineSlotEntry
     redefine = Redefine
     vary = Vary
     define_per_sample = DefinePerSample

@@ -3739,7 +3739,11 @@ What differs from ROOT, and why:
   define column "x". A column with that name is already present in the input
   data source. Use Redefine to force redefinition.`, `Unknown column: "x"`,
   `Unknown columns: "x", "y"`.
-- `DefineSlot`, `FilterAvailable` and string lambdas are not here.
+- `DefineSlot` and `DefineSlotEntry` give a callable the slot once for a
+  batch, then - the second - the entries' numbers, then its columns as
+  `Define` gives them; a macro's lambda is called once an entry with the
+  slot, the entry and the values, as ROOT calls it.
+- String lambdas are not here.
 
 ### From CSV files and SQLite
 

@@ -376,6 +376,29 @@ def test_reduce_aggregate_and_foreach(xyn):
     assert seen[-1] == 4950
 
 
+def test_define_slot_tells_a_callable_the_slot_and_define_slot_entry_the_entries_too(xyn):
+    given = []
+
+    def with_slot(slot, n):
+        given.append(slot)
+        return n + slot + 1
+
+    assert xyn.DefineSlot("a", with_slot).Sum("a").GetValue() == 4950 + 100
+    assert given == [0]  # one worker is slot nought, and a batch is told it once
+    by_name = xyn.DefineSlot("a", lambda slot, values: values * 2, ["n"])
+    assert by_name.GetDefinedColumnNames() == ["a"] and by_name.Sum("a").GetValue() == 9900
+    numbered = xyn.DefineSlotEntry("c", lambda slot, entries, n: entries * 1000 + n + slot, ["n"])
+    assert numbered.Take("c").GetValue()[:3].tolist() == [0, 1001, 2002]
+    counted = xyn.define_slot_entry("e", lambda slot, entries: entries + slot)
+    assert counted.Max("e").GetValue() == 99
+    assert xyn.define_slot("z", with_slot).Filter("n > 1000").Sum("z").GetValue() == 0
+    for method in (xyn.DefineSlot, xyn.DefineSlotEntry):
+        with pytest.raises(TypeError, match="takes a callable, which is given the slot"):
+            method("a", "n + rdfslot_")
+        with pytest.raises(ValueError, match="has a column called that already"):
+            method("n", with_slot)
+
+
 def _collect(acc: list, values: np.ndarray) -> list:
     return [*acc, float(values.sum())]
 

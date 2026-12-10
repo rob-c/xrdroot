@@ -28,7 +28,8 @@ __all__ = ["ENTRYWISE", "entrywise", "per_entry"]
 #: The frame's methods ROOT calls a function of once per entry: where the function is among
 #: their arguments, and whether it is given the slot first.
 ENTRYWISE = {"Filter": (0, False), "Define": (1, False), "Redefine": (1, False),
-             "Foreach": (0, False), "DefineSlot": (1, True), "ForeachSlot": (0, True)}  # fmt: skip
+             "Foreach": (0, False), "DefineSlot": (1, True), "DefineSlotEntry": (1, True),
+             "ForeachSlot": (0, True)}  # fmt: skip
 
 #: The column a function of no columns is given, so that it is called once for each entry.
 ENTRY = "rdfentry_"
