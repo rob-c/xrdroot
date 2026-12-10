@@ -176,6 +176,7 @@ cerr = _engine.cerr
 cformat = _engine.cformat
 char_array = _engine.char_array
 char_at = _engine.char_at
+char_joined = _engine.char_joined
 char_pointer = _engine.char_pointer
 
 clog = _engine.clog
@@ -192,6 +193,7 @@ cref = _engine.cref
 cround = _engine.cround
 cstr = _engine.cstr
 dec = _engine.dec
+default_filled = _engine.default_filled
 defaultfloat = _engine.defaultfloat
 delete = _engine.delete
 deref = _engine.deref
@@ -464,6 +466,7 @@ __all__ = [
     "cformat",
     "char_array",
     "char_at",
+    "char_joined",
     "char_pointer",
     "chrono",
     "clog",
@@ -483,6 +486,7 @@ __all__ = [
     "cstdio",
     "cstr",
     "dec",
+    "default_filled",
     "defaultfloat",
     "delete",
     "deref",

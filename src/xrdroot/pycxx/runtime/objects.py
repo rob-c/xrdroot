@@ -87,6 +87,9 @@ from pycxx.runtime.objects import (
     char_array as char_array,
 )
 from pycxx.runtime.objects import (
+    char_joined as char_joined,
+)
+from pycxx.runtime.objects import (
     construct_at as construct_at,
 )
 from pycxx.runtime.objects import (
@@ -94,6 +97,9 @@ from pycxx.runtime.objects import (
 )
 from pycxx.runtime.objects import (
     count_if_range as count_if_range,
+)
+from pycxx.runtime.objects import (
+    default_filled as default_filled,
 )
 from pycxx.runtime.objects import (
     delete as delete,
@@ -213,9 +219,11 @@ __all__ = [
     "array",
     "base_member",
     "char_array",
+    "char_joined",
     "construct_at",
     "convertible",
     "count_if_range",
+    "default_filled",
     "delete",
     "deref",
     "dynamic_cast",

@@ -215,7 +215,7 @@
   "gtest/tmva/tmva/rtensor-utils": "PASS",
   "gtest/tree/dataframe/dataframe_cache": "FAIL",
   "gtest/tree/dataframe/dataframe_callbacks": "UNSUPPORTED",
-  "gtest/tree/dataframe/dataframe_cloning": "FAIL",
+  "gtest/tree/dataframe/dataframe_cloning": "PASS",
   "gtest/tree/dataframe/dataframe_colnames": "PASS",
   "gtest/tree/dataframe/dataframe_compgraph": "PASS",
   "gtest/tree/dataframe/dataframe_concurrency": "PASS",
