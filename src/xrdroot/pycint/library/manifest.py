@@ -61,6 +61,11 @@ class Library:
     namespaces: dict[str, Any] = field(default_factory=dict)
     #: The classes it provides, qualified: what a rootmap lists, and autoloading looks up.
     classes: list[str] = field(default_factory=list)
+    #: Its typedefs that are a type by another name, each with the type's qualified name -
+    #: or, for a template's instantiation, the name of the class it is translated as: those
+    #: of its own classes are bound to the class at loading, since its Python holds no
+    #: typedef.
+    aliases: dict[str, str] = field(default_factory=dict)
     #: The enumerations it declares, as ROOT's interpreter knows them once it is loaded: each
     #: by its qualified name, with its constants' values (:class:`.translate.EnumNote`).
     enums: list[dict[str, Any]] = field(default_factory=list)

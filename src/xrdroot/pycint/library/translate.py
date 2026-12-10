@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from ...pycxx.ctype import SIZES
+from ...pycxx.ctype import SIZES, CType
 from ...pycxx.dialect import using
 from ...pycxx.emit_module import Translator
+from ...pycxx.instantiate import mangled
 from ...pycxx.nodes import (
     Binary,
     ClassDecl,
@@ -39,6 +40,7 @@ from ...pycxx.parse_decl import parse
 from ...pycxx.preprocessor import preprocess
 from ...pycxx.program import Program
 from ...pycxx.translation import Translation
+from ...pycxx.typeids import spelled
 from ..dialect import LIBRARY as DIALECT
 
 __all__ = [
@@ -102,6 +104,10 @@ class Declared:
     members: dict[str, list[str]] = field(default_factory=dict)
     #: Every enumeration declared, in the order met, each once by its qualified name.
     enums: list[EnumNote] = field(default_factory=list)
+    #: Each typedef that is a type by another name - no pointer - by its qualified name, with
+    #: the type's, or the class an instantiation is translated as:
+    #: ``{"ns::Alias": "ns::Class", "Boxed": "Box__int"}``.
+    aliases: dict[str, str] = field(default_factory=dict)
 
     def knows(self, name: str) -> bool:
         """Whether ``name`` - ``ns::A``, ``A<int>`` - is a class or namespace declared here."""
@@ -282,8 +288,31 @@ def _walk(decls: list[Stmt], scope: list[str], found: Declared, members: dict[st
             continue
         for name, is_class in _names(decl):
             _record(found, members, scope, name, is_class)
+        if isinstance(decl, Typedef):
+            _alias(decl, scope, found)
         if isinstance(decl, ClassDecl):
             _nested(decl, [*scope, decl.name], found)
+
+
+def _alias(decl: Typedef, scope: list[str], found: Declared) -> None:
+    """Note a typedef that is a type by another name, and the type it is.
+
+    A translation keeps no typedef: the translator reads each one through as it parses, so
+    ``ctype`` is already the type at the end of a chain of them. A library has to say what
+    each is, or a program naming one without its header finds nothing by that name.
+    """
+    ctype = decl.ctype
+    changed = ctype.pointer or ctype.reference or ctype.dims or ctype.callable
+    qualified = "::".join([*scope, decl.name])
+    if not changed and ctype.name != qualified:  # ``typedef struct S S;`` is S already
+        found.aliases[qualified] = _instance(ctype) if ctype.args else ctype.name
+
+
+def _instance(ctype: CType) -> str:
+    """The class an instantiation is translated as: ``ns::Box<ns::K>`` is ``Box__ns_K``, which
+    the translator names by the template's own name and its arguments as C++ spells them."""
+    bare = replace(ctype, name=ctype.name.rpartition("::")[2], const=False)
+    return mangled(spelled(bare, {}) or "")
 
 
 def _namespace(decl: Namespace, scope: list[str], found: Declared, members: Any) -> None:

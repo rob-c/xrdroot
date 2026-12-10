@@ -4795,6 +4795,11 @@ Loading is ROOT's:
   `[ libEvent ]`, then `class ns::Event`, `namespace ns`, `typedef` and
   `enum` lines - found by the name's outermost part, a template's without
   its arguments.
+- A typedef that is a class by another name - `typedef kept::Id Label;`,
+  through a chain of them, in a namespace, or of a template's instantiation
+  (`typedef Box<Id, 4> Boxed;`) - is the class itself to a program that names
+  it with only the library loaded. One of a pointer, or of a type the library
+  does not define, is not bound.
 - A global a line given to `gROOT->ProcessLine` declares (`Marker m;`) is the
   session's: its destructor runs as the session ends, as ROOT's does.
 - A macro that `#include`s a header a library was built from translates it

@@ -485,6 +485,46 @@ def test_a_rootmap_file_is_read_once_while_it_is_unchanged_and_a_missing_one_say
     assert loading._rootmap(Path("gone.rootmap")) == {}
 
 
+#: Typedefs of every kind a header has: a class by other names, at the top and in a
+#: namespace, through a chain; and those that are no class as it is.
+ALIASES_H = """\
+namespace kept { class Id { public: int v = 3; }; }
+namespace other { typedef kept::Id Label; }
+namespace kept { typedef other::Label Label; namespace deep { typedef Label Inner; } }
+typedef kept::Id Top;
+typedef Top Again;
+typedef kept::Id *Pointer;
+typedef double Real;
+typedef struct Self Self;
+namespace kept { template <class T, int N> struct Box { int size() const { return N; } }; }
+typedef const kept::Box<kept::Id ***, 4> Boxed;
+Boxed made;
+"""
+
+
+def test_a_typedef_of_a_class_in_a_library_is_the_class_to_a_program_without_the_header() -> None:
+    """A translation holds no typedef - the translator reads each through as it parses - so
+    the library says what each is: roottest's complexTypedefs names ``GaudiAlg::HistoID``,
+    a typedef of a typedef in another namespace, with only the dictionary loaded."""
+    write("Aliases.h", ALIASES_H)
+    where = build_dictionary("Aliases", [Path("Aliases.h")])
+    stored = read(where)
+    assert stored is not None and stored.aliases == {
+        "other::Label": "kept::Id", "kept::Label": "kept::Id", "kept::deep::Inner": "kept::Id",
+        "Top": "kept::Id", "Again": "kept::Id", "Real": "double",
+        "Boxed": "Box__kept_Id_p_p_p_4",
+    }  # fmt: skip
+    body = "kept::Label a; Again b; Boxed c; return a.v + b.v + c.size();"
+    write("aliased.C", f"int aliased() {{ {body} }}")
+    assert run("aliased.C") == 10 and ours() == ["libAliases"]
+    assert ROOT.Boxed is type(ROOT.made)
+    made = ROOT.kept.Id
+    assert (ROOT.Top, ROOT.other.Label, ROOT.kept.deep.Inner) == (made, made, made)
+    assert not hasattr(ROOT.kept, "Real")
+    with pytest.raises(AttributeError):
+        _ = ROOT.Pointer
+
+
 def test_a_name_no_library_provides_is_still_not_found() -> None:
     with pytest.raises(AttributeError, match="ROOT has Nowhere"):
         _ = ROOT.Nowhere

@@ -261,10 +261,34 @@ def _declare(loaded: Loaded) -> None:
             DECLARED[name] = value
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
+    _aliased(loaded)
     _dictionaried(loaded)
     _attributed(loaded)
     _enumerated(loaded)
     _ruled(loaded)
+
+
+def _aliased(loaded: Loaded) -> None:
+    """Bind each typedef that is a class by another name to the class: ``ns::Alias a;`` in a
+    program that never read the header makes the object ``ns::Class a;`` makes.
+
+    The class is looked for by its own name - an instantiation's by the name it was
+    translated under - among what the library's Python defines, which is one flat module; a
+    typedef of anything else - ``double``, another library's class - is left unbound, as it
+    was.
+    """
+    for alias, target in loaded.library.aliases.items():
+        named = loaded.module.get(target.rpartition("::")[2])
+        if named is None:
+            continue
+        *scope, name = alias.split("::")
+        holder: Any = DECLARED
+        for depth, part in enumerate(scope):
+            holder = holder[part] if depth == 0 else vars(holder)[part]
+        if scope:
+            setattr(holder, name, named)
+        else:
+            DECLARED[name] = named
 
 
 def _attributed(loaded: Loaded) -> None:

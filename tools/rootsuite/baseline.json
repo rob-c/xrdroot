@@ -1870,7 +1870,7 @@
   "roottest/root/meta/autoloading/execTriggerTypedefs": "PASS",
   "roottest/root/meta/autoloading/headerParsingOnDemand/FullheaderParsingOnDemand-libgen-build": "UNSUPPORTED",
   "roottest/root/meta/autoloading/headerParsingOnDemand/complexTypedefs-libgen-build": "PASS",
-  "roottest/root/meta/autoloading/headerParsingOnDemand/execCheckComplexTypedefs": "FAIL",
+  "roottest/root/meta/autoloading/headerParsingOnDemand/execCheckComplexTypedefs": "PASS",
   "roottest/root/meta/autoloading/headerParsingOnDemand/execLDAPAttribute": "PASS",
   "roottest/root/meta/autoloading/headerParsingOnDemand/libno_autoparse_v10-build": "PASS",
   "roottest/root/meta/autoloading/headerParsingOnDemand/libno_autoparse_v11-build": "PASS",
