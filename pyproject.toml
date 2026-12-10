@@ -58,7 +58,8 @@ dependencies = [
   "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.2",
   "pyhist @ git+https://github.com/rob-c/pyhist@v1.0.0",
-  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.3",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.4",
+  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.1",
 ]
 
 # ``xrdroot`` is ROOT's prompt and its command-line kit: ``xrdroot f.root``
@@ -386,7 +387,7 @@ hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "py
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.arithmetic", "xrdroot.compare", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks"]
+modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks"]
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
@@ -406,7 +407,7 @@ hard = ["numpy"]
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
 depends = ["core", "hist", "cppstd"]
-hard = ["numpy", "xrdclient", "pyntuple", "pyrntuple", "pyrootfile"]
+hard = ["numpy", "xrdclient", "pyntuple", "pyrntuple", "pyrootfile", "pydatabrowse"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 
 [tool.xrdroot.components.ownership.rdf]
@@ -424,13 +425,13 @@ optional = ["pyvista", "plotly"]
 modules = ["xrdroot.canvas", "xrdroot.plot", "xrdroot.gui"]
 exact = ["xrdroot.geom.paint"]
 depends = ["core", "hist", "geom", "io"]  # io: the tree viewer's grid reads treeview
-hard = ["numpy"]
+hard = ["numpy", "pydatabrowse"]
 optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "shiboken6", "dash"]
 
 [tool.xrdroot.components.ownership.roofit]
 modules = ["xrdroot.roofit"]
 depends = ["core", "hist", "cppstd", "io"]
-hard = ["numpy", "pyformula", "pyroofit"]
+hard = ["numpy", "pyformula", "pyhist", "pyroofit"]
 # numba compiles the likelihood's compensated sum when it is installed; without it the sum
 # runs in the interpreter, so it is an accelerator, not a requirement.
 optional = ["pyminuit", "numba"]

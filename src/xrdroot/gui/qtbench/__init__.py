@@ -1,19 +1,8 @@
-"""``xrdroot.gui.qtbench``: the workbench's window, in Qt.
-
-The toolkit-free half of the workbench - what is open, what is plotted, which cuts are kept, what
-a study found - is :mod:`xrdroot.gui.bench`, and it returns plain data. This half is the window
-that shows it and turns the mouse into workbench calls, and nothing else: the shell's six panels -
-a header, the Branches column, the pad with its axis wells, the gallery, the inspector and the
-drawer - and the ``QMainWindow`` that holds them, with a footer and no docks.
-
-See ``docs/architecture/the-workbench-looks-like-root-and-moves-like-a-modern-tool.md``. Qt is
-imported where a widget is made rather than here, so importing this package costs nothing and
-needs no display; :func:`xrdroot.gui.window.qt_modules` is the one place it is reached from,
-and its refusal names the extra to install when PySide6 is missing.
-"""
+"""``xrdroot.gui.qtbench``: the workbench's window in Qt, backed by ``pydatabrowse.qt``."""
 
 from __future__ import annotations
 
+from .. import bench as _bench  # noqa: F401 - installs pydatabrowse backend and Qt hooks
 from .branches import Branches
 from .drawer import Drawer
 from .explorer import Comparison, Explorer

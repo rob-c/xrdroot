@@ -1556,7 +1556,7 @@ def _own_classes(obj: Any) -> bool:
 def _engine_own(obj: Any) -> bool:
     """Whether ``obj`` is one of the RooFit or RooStats engine's objects - a workspace read from
     the file - which speak ROOT's API themselves."""
-    return type(obj).__module__.startswith(("xrdroot.roofit", "xrdroot.roostats"))
+    return type(obj).__module__.startswith(("xrdroot.roofit", "xrdroot.roostats", "pyroofit."))
 
 
 class TMemFile(TFile):

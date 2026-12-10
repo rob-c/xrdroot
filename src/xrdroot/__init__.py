@@ -151,7 +151,6 @@ _SUBMODULES = frozenset({
     "chain",
     "cint",
     "cli",
-    "compare",
     "compression",
     "cxx",
     "delaunay",
