@@ -19,7 +19,8 @@ import xrdroot.pyroot as ROOT
 from xrdroot.cppstd.containers import std
 from xrdroot.cppstd.objects import Pair
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.rdf.experimental import MISMATCH, NO_SAMPLES
+from xrdroot.pyroot.rdf.experimental import MISMATCH, NO_SAMPLES, SEVERAL_NTUPLES
+from xrdroot.rdf.sources import holds_ntuple
 
 RDatasetSpec = ROOT.RDF.Experimental.RDatasetSpec
 RSample = ROOT.RDF.Experimental.RSample
@@ -336,3 +337,64 @@ def test_a_json_specification_is_refused_in_roots_words(files):
         "The input specification does not contain any samples. Please provide the samples "
         'in the specification like:\n{\n   "samples": {\n      "sampleA": {\n'
     ) and NO_SAMPLES.endswith("      ...\n   },\n})")
+
+
+@pytest.fixture
+def ntuples(tmp_path, monkeypatch):
+    """Four files of an RNTuple ``ntuple`` of five entries each - file ``i`` holds ``i``
+    times the entry's number - and one of an RNTuple of another name."""
+    monkeypatch.chdir(tmp_path)
+    for number in range(4):
+        with xrdroot.create(f"nt{number}.root") as out:
+            out.write("ntuple", {"x": number * np.arange(5, dtype=np.int32)}, rntuple=True)
+    with xrdroot.create("wrong.root") as out:
+        out.write("other", {"x": np.asarray([2], dtype=np.int32)}, rntuple=True)
+    return tmp_path
+
+
+def _ntuple_samples():
+    spec = RDatasetSpec()
+    spec.AddSample(RSample("mysample", "ntuple", ["nt0.root", "nt3.root"], _metadata(lum=10.0)))
+    spec.AddSample(RSample("mysample1", "ntuple", "nt1.root", _metadata(lum=20.0)))
+    spec.AddSample(RSample("mysample2", "ntuple", "nt2.root", _metadata(lum=30.0)))
+    return spec
+
+
+def test_samples_of_rntuples_are_read_as_one_data_source(ntuples):
+    """What the first file calls the first name says what the data is: an RNTuple there
+    makes the whole spec RNTuples of that name, read end to end in the samples' order."""
+    assert holds_ntuple("ntuple", ["nt1.root", "nt2.root"])
+    frame = ROOT.RDataFrame(_ntuple_samples())
+    assert frame.Describe().AsString(True) == "Dataframe from datasource RNTupleDS"
+    assert frame.Filter("x > 3").Count().GetValue() == 7
+    lum = frame.DefinePerSample("lum", 'rdfsampleinfo_.GetD("lum")')
+    assert lum.Filter("lum == 10.").Count().GetValue() == 10
+    told = frame.DefinePerSample("id", "rdfsampleinfo_.AsString()")
+    assert sorted({str(each) for each in told.Take("id").GetValue()}) == [
+        "nt0.root/ntuple", "nt1.root/ntuple", "nt2.root/ntuple", "nt3.root/ntuple",
+    ]  # fmt: skip
+    frame.close()
+    ranged = ROOT.RDataFrame(_ntuple_samples().WithGlobalRange((6, 19)))
+    assert ranged.Count().GetValue() == 13
+    assert _taken(ranged.Filter("rdfentry_ == 8"), "x") == [9]  # the fourth entry of nt3
+
+
+def test_a_glob_of_rntuples_is_every_file_it_matches(ntuples):
+    spec = RDatasetSpec()
+    spec.AddSample(RSample("all", "ntuple", "nt*.root"))
+    frame = ROOT.RDataFrame(spec)
+    assert frame.Count().GetValue() == 20
+    frame.close()
+
+
+def test_rntuples_of_two_names_are_refused_in_roots_words(ntuples):
+    spec = RDatasetSpec()
+    spec.AddSample(RSample("a", "ntuple", "nt1.root"))
+    spec.AddSample(RSample("b", "other", "wrong.root"))
+    with pytest.raises(RuntimeError) as told:
+        ROOT.RDataFrame(spec)
+    assert str(told.value) == SEVERAL_NTUPLES == (
+        "More than one RNTuple name was found, please make sure to use RNTuples with the "
+        "same name."
+    )
+    assert not holds_ntuple("t", "wrong.root")  # nothing of that name: not an RNTuple

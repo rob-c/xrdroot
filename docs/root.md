@@ -3806,6 +3806,9 @@ and the range of entries to go through
 `RDF.Experimental.FromSpec("spec.json")` reads one from ROOT's JSON -
 `"samples"` with their `"trees"`, `"files"` and `"metadata"`, `"friends"`
 and `"range"` - and, given `executor=`, makes the distributed frame of it.
+The samples may be RNTuples instead of trees: what the first file holds
+under the first name decides, as in ROOT, and the RNTuples must then all be
+of that one name ("More than one RNTuple name was found…" otherwise).
 
 ```python
 df = ROOT.RDF.Experimental.FromSpec("spec.json")

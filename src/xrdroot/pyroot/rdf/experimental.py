@@ -295,8 +295,7 @@ class RDatasetSpec:
         from ...rdf.distributed import source_of
         from .frame import RDataFrame
 
-        chain = chain_of(self.GetTreeNames(), self.GetFileNameGlobs(), self._friends)
-        whole = RDataFrame(chain, **options)._inner
+        whole = RDataFrame(self._data(), **options)._inner
         source = source_of(whole)
         _own(source)
         # Which sample each file of the chain is of: ``rdfsampleinfo_``'s name and metadata.
@@ -304,6 +303,20 @@ class RDatasetSpec:
         begin, end = self._range
         entries = len(source)
         return whole, begin, entries if end is None else min(end, entries)
+
+    def _data(self) -> Any:
+        """What the samples are read from: a chain of each one's trees - or, when what the
+        first file calls the first name is an RNTuple, the RNTuples of that one name in
+        every file, as ``RLoopManager::ChangeSpec`` tells the two apart and refuses
+        RNTuples of more names than one."""
+        from ...rdf.sources import Joined, holds_ntuple
+
+        trees, files = self.GetTreeNames(), self.GetFileNameGlobs()
+        if not trees or not holds_ntuple(trees[0], files[0]):
+            return chain_of(trees, files, self._friends)
+        if len(set(trees)) > 1:
+            raise RuntimeError(SEVERAL_NTUPLES)
+        return Joined(trees[0], files)
 
     def frame(self, **options: Any) -> Any:
         """xrdroot's frame of the samples' trees, chained, through the range of entries."""
@@ -315,6 +328,11 @@ class RDatasetSpec:
             return whole
         return _rdf.RDataFrame(Window(source_of(whole), begin, stop), **options)
 
+
+#: ROOT's ``std::runtime_error`` for samples whose RNTuples are not all of one name.
+SEVERAL_NTUPLES = (
+    "More than one RNTuple name was found, please make sure to use RNTuples with the same name."
+)
 
 #: ROOT's ``std::runtime_error`` for a specification that names no sample.
 NO_SAMPLES = """The input specification does not contain any samples. Please provide the \

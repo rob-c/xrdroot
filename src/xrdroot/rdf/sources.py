@@ -25,7 +25,9 @@ from ..rntuple import RNTuple
 from ..tree import TTree, concatenate
 from .values import Objects, objects_column
 
-__all__ = ["Source", "Table", "Empty", "Joined", "SampleInfo", "open_named", "wrap"]
+__all__ = [
+    "Source", "Table", "Empty", "Joined", "SampleInfo", "open_named", "holds_ntuple", "wrap",
+]  # fmt: skip
 
 
 #: ROOT's ``std::logic_error`` for a sample's name or metadata asked of data without samples.
@@ -399,14 +401,24 @@ def _targets(files: Any) -> list[str]:
     return found
 
 
+def _is_ntuple(name: str, file: ROOTFile) -> bool:
+    return file.classnames().get(name.rpartition(";")[0] or name) == "ROOT::RNTuple"
+
+
+def holds_ntuple(name: str, files: Any) -> bool:
+    """Is what the first of ``files`` calls ``name`` an RNTuple? ROOT looks no further to
+    tell data that is RNTuples from data that is trees, and takes the rest to be the same."""
+    with open_root(_targets(files)[0]) as first:
+        return _is_ntuple(name, first)
+
+
 def open_named(name: str, files: Any) -> Source:
     """The tree or RNTuple called ``name`` in ``files``: a path, a URL, a glob, or several."""
     targets = _targets(files)
     first = open_root(targets[0])
     source: Table | None = None
     try:
-        kind = first.classnames().get(name.rpartition(";")[0] or name)
-        if kind != "ROOT::RNTuple":
+        if not _is_ntuple(name, first):
             source = _tree_source(name, targets, first)
     finally:
         if source is None:
