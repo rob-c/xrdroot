@@ -25,7 +25,7 @@ from ..wbranch import Vector
 from ..writer import create
 from ..wtree import spec_of as column_of
 from ..wupdate import update
-from .actions import Action
+from .actions import Action, Unvariable
 from .graph import Definition, Selector
 from .values import Objects
 
@@ -89,6 +89,11 @@ class Snapshot(Action):
         self.mode = mode
         #: ``RSnapshotOptions::fAutoFlush``: entries per cluster of a tree, when positive.
         self.auto_flush = auto_flush
+
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        """A file is written once: its variations are branches of it, which the options ask
+        for (``fIncludeVariations``), and not other files."""
+        raise Unvariable("Snapshot")
 
     def partial(self, batch: Batch) -> Any:
         return {

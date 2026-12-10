@@ -160,6 +160,14 @@ class _Experimental:
         interactive, so the call is accepted and does nothing.
         """
 
+    @staticmethod
+    def VariationsFor(result: Any) -> Any:
+        """``Experimental::VariationsFor``: a booked result with each variation of the
+        columns it depends on, by key (see :mod:`.vary`)."""
+        from .vary import varied
+
+        return varied(result)
+
     def __getattr__(self, name: str) -> Any:
         if name == "Distributed":
             from .. import _distrdf

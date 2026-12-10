@@ -1,0 +1,326 @@
+"""``Vary`` and ``VariationsFor`` as a ROOT program calls them.
+
+The frame beneath varies a column from an expression or a function of whole batches, and
+books a result again in each universe (:mod:`xrdroot.rdf.variations`). ROOT's faces of that
+are put on it here:
+
+- ``Vary``'s overloads - one column or several, a C++ function with the columns it reads or
+  a string, the tags by name or by number, the variation's name last - read into the one
+  call the frame takes;
+- a function a macro wrote, which ROOT calls once an entry and which answers with an
+  ``RVec`` of the tags' values - an ``RVec`` of those, of several columns - called so;
+- a string of C++ the batch evaluator has no words for, translated as ROOT compiles it,
+  the braces of ``"{x * 0.9, x * 1.1}"`` given the ``RVec`` ROOT gives them;
+- ROOT's refusals, in its words, which its own tests read;
+- :class:`RResultMap`, the results by key, a varied histogram named after the nominal one
+  and its key as ROOT names it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import numpy as np
+
+from ...errors import UnsupportedFeatureError
+from ...rdf.actions import Unvariable
+from ...rdf.variations import NOMINAL, variations_for
+from ..stl import _Container, _Vector
+from .entrywise import ENTRY, _entries, is_macros
+from .jitted import jitted, translatable
+
+__all__ = ["RResultMap", "RVariationsDescription", "described", "unvaried", "vary", "varied"]
+
+#: ROOT's ``std::runtime_error`` for a column that is not there to vary.
+NOT_FOUND = (
+    'RDataFrame::Vary: cannot redefine or vary column "{}". No column with that name was '
+    "found in the dataset. Use Define to create a new column."
+)
+#: ROOT's ``std::runtime_error`` for a name that is an alias of the column to vary.
+ALIASED = (
+    'RDataFrame::Vary: cannot redefine or vary column "{}". An alias with that name, pointing '
+    'to column "{}", already exists. Aliases cannot be Redefined or Varied.'
+)
+#: ROOT's ``std::runtime_error`` for a string that makes one value and not a collection.
+NOT_RVEC = (
+    "Jitted Vary expressions must return an RVec object. The following expression return "
+    "type is '{}' instead:\n{}"
+)
+#: ROOT's ``std::logic_error`` for a result whose helper cannot be made again.
+NO_MAKE_NEW = (
+    "The MakeNew method is not implemented for this action helper ({}). Cannot Vary its result."
+)
+#: ROOT's ``std::runtime_error`` for an object given to ``Fill`` that cannot be emptied.
+NO_RESET = (
+    "A systematic variation was requested for a custom Fill action, but the type of the "
+    "object to be filled does not implement a Reset method, so we cannot safely "
+    "re-initialize variations of the result. Aborting."
+)
+#: ROOT's ``std::logic_error`` for one column named twice in a ``Vary``.
+TWICE = "A column name was passed to the same Vary invocation multiple times."
+#: ROOT's ``std::runtime_error`` for redefining a column that a variation reaches.
+REDEFINED = (
+    'RDataFrame::Redefine: cannot redefine column "{}". The column depends on one or more '
+    "systematic variations and re-defining varied columns is not supported."
+)
+#: ROOT's ``std::runtime_error`` for a key a result map has no result under.
+NO_KEY = 'RResultMap: no result with key "{}".'
+
+
+def _taken(given: list[Any], keywords: dict[str, Any], *names: str) -> Any:
+    """The next argument: by one of the names C++ gives it, else the next in order, else
+    ``None``."""
+    for name in names:
+        if name in keywords:
+            return keywords.pop(name)
+    return given.pop(0) if given else None
+
+
+def _listed(names: Any) -> list[str]:
+    """One name or several, as several."""
+    return [names] if isinstance(names, str) else [str(each) for each in names]
+
+
+def _tagged(tags: Any) -> tuple[list[str] | None, int]:
+    """The tags as they were given: by name, or - a number - how many there are of them."""
+    if isinstance(tags, (int, np.integer)):
+        return None, int(tags)
+    return (None if tags is None else [str(each) for each in tags]), 0
+
+
+def _read(arguments: tuple[Any, ...], keywords: dict[str, Any]) -> dict[str, Any]:
+    """``Vary``'s arguments by what they are: a function's are followed by the columns it
+    reads, a string's are not, and the tags are names or how many of them there are."""
+    given, named = list(arguments), dict(keywords)
+    names = _taken(given, named, "colNames", "colName")
+    expression = _taken(given, named, "expression")
+    columns = None if isinstance(expression, str) else _taken(given, named, "inputColumns")
+    tags, count = _tagged(_taken(given, named, "variationTags", "nVariations"))
+    called = _taken(given, named, "variationName")
+    return {
+        "names": _listed(names),
+        "expression": expression,
+        "columns": _listed(columns or []),
+        "tags": tags,
+        "count": count,
+        "called": str(called or ""),
+    }
+
+
+def _checked(inner: Any, names: list[str]) -> None:
+    """Refuse, as ROOT does and in its order, a column that is not there, a name that is
+    an alias, and a column named twice."""
+    for name in names:
+        if not inner.HasColumn(name):
+            raise RuntimeError(NOT_FOUND.format(name))
+        if inner.alias_of(name):
+            raise RuntimeError(ALIASED.format(name, inner.alias_of(name)))
+    if len(set(names)) != len(names):
+        raise RuntimeError(TWICE)
+
+
+def unvaried(inner: Any, name: Any) -> None:
+    """Refuse, as ROOT's ``Redefine`` does, a column that depends on a variation."""
+    if isinstance(name, str) and inner.HasColumn(name) and inner.varying(name):
+        raise RuntimeError(REDEFINED.format(name))
+
+
+def _plain(value: Any) -> Any:
+    """What a macro's function answered for an entry, as the frame reads it: an ``RVec`` of
+    numbers an array, one of ``RVec`` - a vector for each column - a list of them."""
+    if isinstance(value, _Vector):
+        return np.asarray(value.data())
+    if not isinstance(value, _Container):
+        raise TypeError(
+            "the function given to Vary must return an RVec holding a value for each tag, "
+            f"which is all ROOT compiles; it returned {type(value).__name__}"
+        )
+    rows: Any = value  # a vector of vectors: one for each column
+    return [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in rows]
+
+
+def _each_entry(function: Callable[..., Any], counted: bool) -> Callable[..., Any]:
+    """``function`` called once an entry of a batch - with nothing, when it reads no column
+    and is ``counted`` by the entries - its answers the batch's, entry by entry."""
+
+    def batch(*given: Any) -> list[Any]:
+        rows = zip(*(_entries(column) for column in given), strict=False)
+        return [_plain(function(*([] if counted else values))) for values in rows]
+
+    return batch
+
+
+def _of_function(inner: Any, read: dict[str, Any]) -> Any:
+    """A function's variations: a macro's called an entry at a time, counted by the entry
+    number when it reads no column; any other given whole batches, as the frame's are."""
+    function, columns = read["expression"], read["columns"]
+    if is_macros(function):
+        function = _each_entry(function, counted=not columns)
+        columns = columns or [ENTRY]
+    return _booked(inner, read, function, columns or None)
+
+
+def _braced(inner: Any, names: list[str], text: str) -> str:
+    """A string that is only the braces of its values, given the type ROOT gives it: an
+    ``RVec`` of the column's type - an ``RVec`` of those, of several columns."""
+    if not text.lstrip().startswith("{"):
+        return text
+    kind = f"ROOT::RVec<{inner.GetColumnType(names[0])}>"
+    return f"{kind if len(names) == 1 else f'ROOT::RVec<{kind}>'}{text.strip()}"
+
+
+#: A column no program names, which a string's type is asked of.
+PROBE = "varied_values_"
+
+
+def _returned(inner: Any, text: str) -> str:
+    """The C++ type of what a string makes - ``void`` of nothing at all - when the frame's
+    own language can say; ``RVec`` itself when only compiling it would tell."""
+    from ...formula.errors import FormulaError
+
+    if not text.strip():
+        return "void"
+    try:
+        return str(inner.Define(PROBE, text).GetColumnType(PROBE))
+    except (FormulaError, UnsupportedFeatureError):
+        return "ROOT::VecOps::RVec"
+
+
+def _of_text(inner: Any, read: dict[str, Any]) -> Any:
+    """A string's variations: evaluated a batch at a time if the frame's own language has
+    the words for it, else translated as the C++ function of its columns ROOT compiles."""
+    text = _braced(inner, read["names"], read["expression"])
+    kind = _returned(inner, text)
+    if not kind.startswith("ROOT::VecOps::RVec"):
+        raise RuntimeError(NOT_RVEC.format(kind, read["expression"]))
+    try:
+        return _booked(inner, read, text, None)
+    except Exception as why:
+        if not translatable(why):
+            raise
+    function, used = jitted(inner, text)
+    made = getattr(function, "batched", None) or _each_entry(function, counted=not used)
+    return _booked(inner, read, made, used or [ENTRY])
+
+
+def _booked(inner: Any, read: dict[str, Any], expression: Any, columns: Any) -> Any:
+    names = read["names"]
+    return inner.Vary(
+        names if len(names) > 1 else names[0],
+        expression,
+        read["tags"],
+        read["called"],
+        read["count"],
+        columns=columns,
+    )
+
+
+def vary(inner: Any, arguments: tuple[Any, ...], keywords: dict[str, Any]) -> Any:
+    """``RDataFrame::Vary`` of the frame ``inner``: the frame with the columns varied."""
+    read = _read(arguments, keywords)
+    _checked(inner, read["names"])
+    if isinstance(read["expression"], str):
+        return _of_text(inner, read)
+    return _of_function(inner, read)
+
+
+class RVariationsDescription:
+    """``RVariationsDescription``: what ``GetVariations`` says of a frame's variations, a
+    line for each ``Vary``."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def AsString(self) -> str:
+        return self._text
+
+    def Print(self) -> None:
+        print(self._text, end="")
+
+    def __str__(self) -> str:
+        return self._text
+
+
+def described(inner: Any) -> RVariationsDescription:
+    """``GetVariations``: ``Variations {x:0, x:1} affect column x``, one line a ``Vary``."""
+    lines = []
+    for variation in inner.variations():
+        columns = variation.columns
+        several = f"columns {{{', '.join(columns)}}}"
+        affected = f"column {columns[0]}" if len(columns) == 1 else several
+        lines.append(f"Variations {{{', '.join(variation.keys())}}} affect {affected}\n")
+    return RVariationsDescription("".join(lines))
+
+
+class _Pair:
+    """A key and the pointer to its result, as iterating ROOT's map gives them."""
+
+    def __init__(self, first: str, second: Any) -> None:
+        self.first = first
+        self.second = second
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter((self.first, self.second))
+
+
+class RResultMap:
+    """``ROOT::RDF::Experimental::RResultMap``: a result under ``nominal`` and under each
+    variation it depends on - ``map["pt:up"]`` the value, which the loop is run for once.
+
+    ROOT copies the nominal result for each variation and, when it is a named object, calls
+    the copy ``<name>_<variation>`` with the colon an underscore; so are these.
+    """
+
+    def __init__(self, inner: Any, nominal: Any) -> None:
+        from .frame import RResultPtr
+
+        self._inner = inner
+        self._pointers: dict[str, Any] = {NOMINAL: nominal}
+        self._renamed: set[str] = {NOMINAL}
+        for key, result in inner.results.items():
+            if key != NOMINAL:
+                self._pointers[key] = RResultPtr(result, nominal._taken, nominal._kinds)
+
+    def __repr__(self) -> str:
+        return f"<RResultMap of {', '.join(self._pointers)}>"
+
+    def GetKeys(self) -> Any:
+        from ..stl import std
+
+        return std.vector["std::string"](list(self._pointers))
+
+    def _value(self, key: str) -> Any:
+        found = self._pointers[key].GetValue()
+        if key not in self._renamed:
+            self._renamed.add(key)
+            if hasattr(found, "SetName") and hasattr(found, "GetName"):
+                found.SetName(f"{found.GetName()}_{key.replace(':', '_')}")
+        return found
+
+    def __getitem__(self, key: Any) -> Any:
+        key = str(key)
+        if key not in self._pointers:
+            raise RuntimeError(NO_KEY.format(key))
+        return self._value(key)
+
+    def __len__(self) -> int:
+        return len(self._pointers)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._pointers
+
+    def __iter__(self) -> Iterator[_Pair]:
+        for key, pointer in self._pointers.items():
+            self._value(key)  # the loop run, and a varied result named, before it is read
+            yield _Pair(key, pointer)
+
+
+def varied(pointer: Any) -> RResultMap:
+    """``ROOT::RDF::Experimental::VariationsFor(result)``: the result map of a booked result.
+    Nothing is run until one of its values is asked for."""
+    try:
+        return RResultMap(variations_for(pointer._inner), pointer)
+    except Unvariable as why:
+        refusal = NO_RESET if why.lacking == "Reset" else NO_MAKE_NEW.format(why.helper)
+        raise RuntimeError(refusal) from None

@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..tree import Jagged
-from .graph import Definition, EntryColumn, SlotColumn, SourceColumn
+from .graph import Definition, EntryColumn, SlotColumn, SourceColumn, plain
 
 if TYPE_CHECKING:
     from .frame import RDataFrame
@@ -79,6 +79,7 @@ def _shaped(empty: Any, names: dict[str, str]) -> str:
 
 def cxx_type(definition: Definition, empty: Any) -> str:
     """The C++ type of a column, from its values for no entries."""
+    definition = plain(definition)  # a varied column is of the type it was
     special = SPECIAL.get(type(definition))
     if special is not None:
         return special

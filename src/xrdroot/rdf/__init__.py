@@ -33,6 +33,7 @@ from .frame import (
 )
 from .report import CutFlowReport, CutInfo, Display
 from .sources import SampleInfo
+from .variations import ResultMap, variations_for
 
 __all__ = [
     "RDataFrame",
@@ -47,5 +48,7 @@ __all__ = [
     "CutInfo",
     "Display",
     "SampleInfo",
+    "ResultMap",
+    "variations_for",
     "vecops",
 ]

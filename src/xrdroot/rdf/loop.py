@@ -47,12 +47,14 @@ from .graph import (
     Selector,
     SlotColumn,
     SourceColumn,
+    Varied,
     chain_of,
+    read_by,
 )
 from .sources import SampleInfo, Source
 from .values import from_column, objects_from, to_column, truth
 
-__all__ = ["Batch", "Plan", "execute", "accumulate", "run_task"]
+__all__ = ["Batch", "Plan", "execute", "accumulate", "run_task", "column_of"]
 
 Array = Any
 
@@ -68,7 +70,7 @@ def _positions(inner: Array | None, outer: Array | None) -> Array | None:
     return np.searchsorted(outer, inner)
 
 
-def _column_of(values: Any, count: int) -> Any:
+def column_of(values: Any, count: int) -> Any:
     """One value an entry, as a column: an array of numbers, a collection of objects or of
     numbers, or a list of anything else."""
     if isinstance(values, np.ndarray):
@@ -224,6 +226,8 @@ class Batch:
     def _compute(self, definition: Definition, node: Selector) -> Any:
         if isinstance(definition, Defined):
             return self._defined(definition, node)
+        if isinstance(definition, Varied):
+            return self.column(definition.nominal, node)
         count = self.size(node)
         if isinstance(definition, SourceColumn):
             values = self._source(definition.name, node, count)
@@ -303,7 +307,7 @@ class Batch:
                    and (self.required is None or id(d) in self.required)]
         made = _called_in_turn(waiting, count)
         for d in waiting:
-            self._values[(id(d), id(home))] = _column_of(made[id(d)], count)
+            self._values[(id(d), id(home))] = column_of(made[id(d)], count)
         return self._values[(id(definition), id(home))]
 
 
@@ -413,8 +417,7 @@ def _required(actions: Sequence[Any], leaves: list[Selector]) -> set[int]:
         if key in found:
             continue
         found.add(key)
-        if isinstance(definition, Defined):
-            pending.extend(definition.inputs.values())
+        pending.extend(read_by(definition))
     return found
 
 

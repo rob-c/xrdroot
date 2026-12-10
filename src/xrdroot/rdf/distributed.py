@@ -194,7 +194,7 @@ def trigger(frame: RDataFrame) -> None:
     process, leaving each result's :class:`Partial` on it for :func:`partial_of`."""
     graph = frame._graph
     pending, graph.pending = graph.pending, []
-    plan = Plan(graph.source, [result._action for result in pending], graph.filters,
+    plan = Plan(graph.source, [result._action for result in pending], graph.counted(),
                 graph.step, 1)  # fmt: skip
     accs, flow = accumulate(plan)
     graph.runs += 1

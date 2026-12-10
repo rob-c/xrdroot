@@ -99,6 +99,14 @@ def per_entry(name: str, arguments: list[Any]) -> list[Any]:
     given the entry number to be counted by, when it reads no column."""
     if name == "Aggregate" and len(arguments) >= 2:
         return _aggregating(list(arguments))
+    if name == "DefinePerSample":
+        return _per_sample(list(arguments))
+    return _each_entry(name, arguments)
+
+
+def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
+    """The arguments of a method ROOT calls a function of once an entry - ``Filter``,
+    ``Define``, ``Foreach`` - with that function made to take whole batches."""
     at, slot = ENTRYWISE.get(name, (-1, False))
     if at < 0 or at >= len(arguments):
         return arguments
@@ -114,6 +122,20 @@ def per_entry(name: str, arguments: list[Any]) -> list[Any]:
         named[at] = _arrays_given(named[at])
         return _made_entrywise(name, named, at, slot)
     return arguments
+
+
+def _per_sample(given: list[Any]) -> list[Any]:
+    """``DefinePerSample``'s function as a macro writes it - of the slot and the sample's
+    information - given the sample alone, which is what the frame hands one."""
+    if len(given) < 2 or not is_macros(given[1]):
+        return given
+    function = given[1]
+
+    @functools.wraps(function)
+    def of_sample(sample: Any) -> Any:
+        return function(0, sample)
+
+    return [given[0], of_sample, *given[2:]]
 
 
 def _arrays_given(function: Callable[..., Any]) -> Callable[..., Any]:

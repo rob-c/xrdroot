@@ -3548,6 +3548,42 @@ booked = df.Book(ROOT.std.move(ROOT.RooDataSetHelper("data", "a dataset", ROOT.R
 data = booked.GetValue()          # a RooDataSet, filled at GetValue, not before
 ```
 
+`Vary` gives a column other values, one for each tag of a systematic
+variation, and `variations_for` - ROOT's `RDF::Experimental::VariationsFor` -
+books a result again for each of them. Nothing changes until it is asked for:
+the column keeps its nominal values, and the one loop that fills the result
+fills its variations too.
+
+```python
+from xrdroot.rdf import variations_for
+
+varied = df.Vary("pt", "ROOT::RVecD{pt * 0.9, pt * 1.1}", ["down", "up"])   # xrdroot.pyroot
+histos = variations_for(varied.Filter("pt > 30").Histo1D(model, "pt"))
+histos.keys()                     # ['nominal', 'pt:down', 'pt:up']
+histos["pt:up"]                   # the histogram of pt * 1.1 where that passes 30
+```
+
+The expression makes a collection per entry with a value for each tag - of
+several columns varied together (`Vary(["pt", "eta"], ..., "scale")`, which
+then needs the variation's name) a collection for each column of them, ROOT's
+`RVec<RVec<T>>`. As in ROOT, only what is defined or filtered *after* the
+`Vary` follows it, a varied column is not redefined and an alias is not
+varied, and an entry given another number of values than there are tags stops
+the loop with ROOT's error. The keys are `nominal` and `<name>:<tag>`, named
+by the column when the variation has no name of its own and by `0`, `1`, ...
+when only `nVariations` is given, in ROOT's order: the variations of the
+filters, the nearest first, then those of the columns, each lot sorted. Every
+action but `Display`, `Snapshot` and a `Book` or `Fill` of an object that
+cannot be made again (ROOT's `MakeNew`, an object's `Reset`) can be varied. In
+`xrdroot.pyroot` the call takes ROOT's overloads - a C++ function with the
+columns it reads, or a string, which may be only the braces of its values
+(`"{pt * 0.9, pt * 1.1}"`) - `VariationsFor` gives ROOT's `RResultMap`
+(`GetKeys()`, `map["pt:up"]`, pairs of `first` and `second` when iterated), a
+varied histogram or graph is named `NAME_pt_up` after the nominal one, and
+`GetVariations()` describes a frame's variations as ROOT does. Its refusals
+are ROOT's, word for word. A variation of a column a C++ lambda defines needs
+the column's type, which is known only where the lambda's own return type is.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the
@@ -3617,6 +3653,7 @@ with four workers, process start-up included.
 | `ROOT::RDF::RSnapshotOptions opts; opts.fLazy = true` | `df.Snapshot(..., lazy=True)` |
 | `ROOT::EnableImplicitMT(4)` | `xrdroot.EnableImplicitMT(4)` |
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
+| `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
 | `ROOT.RDataFrame(...).AsNumpy(["x"])` | `df.AsNumpy(["x"]).GetValue()` |
 | `ROOT::VecOps::Sum(v)` in C++ | `vecops.Sum(v)` in Python, `Sum(v)` in a string |
 
@@ -3640,7 +3677,7 @@ What differs from ROOT, and why:
   ROOT rounds the range out to "nice" numbers.
 - A loop that fails fails every result it was computing; results booked after
   it compute as usual.
-- `Vary`, `DefineSlot`, `FilterAvailable` and string lambdas are not here.
+- `DefineSlot`, `FilterAvailable` and string lambdas are not here.
 
 ### From CSV files and SQLite
 

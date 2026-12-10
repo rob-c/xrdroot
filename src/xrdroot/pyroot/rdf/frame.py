@@ -248,6 +248,17 @@ class _Method:
         return _Method(self.name, self.found, tuple(str(each) for each in given))
 
 
+class _Redefine(_Method):
+    """``Redefine``, which ROOT refuses - in words its tests read - for a column that a
+    variation reaches (see :mod:`.vary`)."""
+
+    def __call__(self, *arguments: Any, **options: Any) -> Any:
+        from .vary import unvaried
+
+        unvaried(self.found.__self__, arguments[0] if arguments else None)  # type: ignore[attr-defined]
+        return super().__call__(*arguments, **options)
+
+
 def _bound_extra(arguments: tuple[Any, ...], extra: Any) -> tuple[Any, ...]:
     """``Define("xy", f, extra_args={"y": 0.5})``: ``f`` given ``y`` itself, reading only
     the columns its other parameters name."""
@@ -310,7 +321,7 @@ class RDataFrame:
         if not callable(found):
             return found
 
-        return _Method(name, found)
+        return (_Redefine if name == "Redefine" else _Method)(name, found)
 
     def Snapshot(
         self, treename: Any, filename: Any, columnNameRegexp: Any = "", options: Any = None,
@@ -327,6 +338,21 @@ class RDataFrame:
         given = {**keywords_of(options), **keywords}
         return _Method("Snapshot", self._inner.Snapshot)(str(treename), str(filename), columns,
                                                          **given)  # fmt: skip
+
+    def Vary(self, *arguments: Any, **keywords: Any) -> RDataFrame:
+        """``Vary(column, expression, ...)``: other values for a column, one for each tag,
+        which ``RDF.Experimental.VariationsFor`` books a result's variations from - by any
+        of ROOT's overloads (see :mod:`.vary`)."""
+        from .vary import vary
+
+        given = tuple(_unwrapped(each) for each in arguments)
+        return RDataFrame._of(vary(self._inner, given, keywords))
+
+    def GetVariations(self) -> Any:
+        """``GetVariations``: the variations of this frame's columns, described."""
+        from .vary import described
+
+        return described(self._inner)
 
     @property
     def HistoND(self) -> _Method:

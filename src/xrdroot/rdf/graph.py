@@ -12,6 +12,10 @@ number, or a :class:`Defined` one, made by an expression or a callable from
 other columns. A defined column belongs to the node it was defined at, and
 is computed for exactly the entries that reach that node - never for one a
 filter above it rejected, as ROOT has it.
+
+``Vary`` puts a :class:`Varied` in a column's place: the same values to the
+loop, and the mark by which what is defined from the column *afterwards* is
+known to follow its variations (see :mod:`.variations`).
 """
 
 from __future__ import annotations
@@ -30,6 +34,9 @@ __all__ = [
     "SlotColumn",
     "Defined",
     "PerSample",
+    "Varied",
+    "plain",
+    "read_by",
     "Selector",
     "Root",
     "Filter",
@@ -139,6 +146,47 @@ class PerSample(Definition):
     @property
     def origin(self) -> str:
         return "DefinePerSample"
+
+
+class Varied(Definition):
+    """A column ``Vary`` gave other values to, as everything made from it afterwards reads it.
+
+    To the loop it is the values the column had - ``nominal`` - so varying a column changes
+    no result by itself. ``variation`` is the ``Vary`` that put it there and ``column`` the
+    name that one varies it by: in a universe of that variation the column is one of its
+    tags' values instead (see :mod:`.variations`). A column defined before the ``Vary``
+    holds the nominal definition itself, not this, and so stays as it is in every universe
+    - which is how ROOT has it.
+    """
+
+    __slots__ = ("nominal", "variation", "column")
+
+    def __init__(self, nominal: Definition, variation: Any, column: str) -> None:
+        super().__init__(nominal.name)
+        self.nominal = nominal
+        self.variation = variation
+        self.column = column
+
+    @property
+    def origin(self) -> str:
+        return self.nominal.origin
+
+
+def plain(definition: Definition) -> Definition:
+    """How a column's own values are made, whatever variations ``Vary`` laid over it."""
+    while isinstance(definition, Varied):
+        definition = definition.nominal
+    return definition
+
+
+def read_by(definition: Definition) -> Sequence[Definition]:
+    """The definitions one's values are made from: a defined column's inputs, a varied
+    one's nominal, and none of a column that is the data's."""
+    if isinstance(definition, Defined):
+        return list(definition.inputs.values())
+    if isinstance(definition, Varied):
+        return [definition.nominal]
+    return []
 
 
 class Selector:

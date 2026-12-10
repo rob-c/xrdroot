@@ -25,7 +25,7 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 
 import numpy as np
 
@@ -45,14 +45,17 @@ from .graph import (
     Selector,
     SlotColumn,
     SourceColumn,
+    Varied,
     chain_of,
     named_filters,
+    plain,
 )
 from .loop import DEFAULT_STEP, Batch, Plan, execute
 from .models import is_model, many_axes, model_of, split_arguments, unranged
 from .parallel import configured_workers
 from .snapshot import MODES, Snapshot
 from .sources import Empty, Source, open_named, wrap
+from .variations import Universe, Variation, reaching
 
 __all__ = [
     "RDataFrame",
@@ -215,6 +218,22 @@ class _Graph:
         #: The columns an action or a callable reads when given none: ``RDataFrame``'s last
         #: argument, ``defaultColumns``.
         self.defaults: list[str] = []
+        #: The graph as it is with each tag of each variation a result was asked for under,
+        #: and the named filters made again there, which the loop counts with ``filters``.
+        self.universes: dict[tuple[int, int], Universe] = {}
+        self.varied_filters: list[Filter] = []
+
+    def universe(self, variation: Variation, tag: int) -> Universe:
+        """The one universe of a variation's tag, which every result varied by it shares."""
+        key = (id(variation), tag)
+        if key not in self.universes:
+            self.universes[key] = Universe(variation, tag, self.varied_filters)
+        return self.universes[key]
+
+    def counted(self) -> list[Filter]:
+        """Every filter the loop keeps the counts of: the named ones, and those of them
+        made again in a universe."""
+        return [*self.filters, *self.varied_filters]
 
     def book(self, action: actions.Action) -> Result:
         result = Result(self, action)
@@ -250,7 +269,7 @@ def _computed(graphs: Sequence[_Graph], pending: list[Result]) -> list[Any]:
 
 def _plan_of(graphs: Sequence[_Graph], pending: list[Result]) -> Plan:
     first = graphs[0]
-    filters = [node for graph in graphs for node in graph.filters]
+    filters = [node for graph in graphs for node in graph.counted()]
     work = [result._action for result in pending]
     plan = Plan(first.source, work, filters, first.step, first.workers)
     plan.implicit = all(graph.implicit for graph in graphs)
@@ -342,24 +361,6 @@ def _weighted_names(names: list[str], axes: int, weight: str | None, what: str) 
     return [*names, weight] if weight else names
 
 
-class Variation(NamedTuple):
-    """``Vary``'s record of one column: the expression its variations come from, their tags,
-    and the name they go under - ``<column>:<name>:<tag>`` is the branch a ``Snapshot`` writes.
-    """
-
-    #: The definition the variation's expression compiles to: one collection per entry.
-    definition: Any
-    #: The tags, in the order the expression's elements are in.
-    tags: tuple[str, ...]
-    #: ROOT's ``variationName``: groups the variations, and stands in the branch's name.
-    name: str
-
-    def branches(self, column: str) -> list[str]:
-        """The branch name of each tag: ``<column>:<name>:<tag>``, or ``<column>:<tag>`` unnamed."""
-        middle = f":{self.name}" if self.name else ""
-        return [f"{column}{middle}:{tag}" for tag in self.tags]
-
-
 def _histogram_action(node: Any, inputs: list[Any], booking: Any, what: str) -> actions.Action:
     """What fills a histogram from a model - ``booking`` is the model, its shape, the first
     column and whether it is weighted: the model's own bins, or, for a ``Histo1D`` model
@@ -422,8 +423,9 @@ class RDataFrame:
         self._node = node
         self._columns = columns
         self._defined = defined
-        #: The columns ``Vary`` gave variations to, by column name.
+        #: The columns ``Vary`` gave variations to, by column name, and every ``Vary`` made.
         self._varied: dict[str, Variation] = {}
+        self._variations: list[Variation] = []
 
     def _derived(
         self,
@@ -439,6 +441,7 @@ class RDataFrame:
             self._defined if defined is None else defined,
         )
         made._varied = dict(self._varied)
+        made._variations = list(self._variations)
         return made
 
     def __repr__(self) -> str:
@@ -554,25 +557,29 @@ class RDataFrame:
 
     def Vary(
         self,
-        name: str,
-        expression: str,
+        name: str | Sequence[str],
+        expression: str | Callable[..., Any],
         variationTags: Sequence[str] | None = None,
         variationName: str = "",
         nVariations: int = 0,
+        columns: Sequence[str] | None = None,
     ) -> RDataFrame:
         """Systematic variations of a column: one value per tag, from ``expression``.
 
-        ``expression`` makes a collection per entry with one element per tag, in the tags' order,
-        and the column keeps the values it had as the nominal. A ``Snapshot`` asked to include
-        variations (``RSnapshotOptions.fIncludeVariations``) writes each tag as its own branch,
-        ``<column>:<name>:<tag>``; the tagged results themselves
-        (``ROOT.RDF.Experimental.VariationsFor``) are not this kit's yet and say so.
+            >>> varied = df.Vary("pt", scaled, ["down", "up"], columns=["pt"])  # doctest: +SKIP
+            >>> variations_for(varied.Histo1D("pt")).keys()                     # doctest: +SKIP
+            ['nominal', 'pt:down', 'pt:up']
+
+        ``expression`` makes a collection per entry with one element per tag, in the tags'
+        order - or, of several columns varied together, a collection per column of them -
+        and the column keeps the values it had as the nominal. What is defined from it, or
+        filtered on it, after this follows each tag in the results
+        :func:`~.variations.variations_for` books; those are called ``<variationName>:<tag>``,
+        by the column's name when the variation is given none. A ``Snapshot`` asked to include
+        variations (``RSnapshotOptions.fIncludeVariations``) writes each tag as a branch of
+        its own, ``<column>:<name>:<tag>``.
         """
-        if name not in self._columns:
-            raise ValueError(
-                f"Vary varies a column this frame has, and it has none called {name!r}: Define "
-                "it before varying it"
-            )
+        names = self._to_vary(name, variationName)
         tags = (
             tuple(str(tag) for tag in variationTags)
             if variationTags
@@ -583,24 +590,65 @@ class RDataFrame:
                 "Vary needs the tags of its variations - variationTags=['down', 'up'] - or "
                 "nVariations, and it was given neither"
             )
-        columns = getattr(expression, "columns", None)  # a translated function's, if it is one
         compute, inputs = self._compute(expression, columns, f"Vary({name!r})")
-        variation = Variation(Defined(name, compute, inputs, self._node), tags, str(variationName))
-        made = self._derived()
-        made._varied = {**self._varied, name: variation}
+        made = Defined(names[0], compute, inputs, self._node)
+        return self._varying(Variation(str(variationName), names, tags, made))
+
+    def _to_vary(self, name: str | Sequence[str], called: str) -> list[str]:
+        """The columns a ``Vary`` names, each one this frame has and named once."""
+        names = [name] if isinstance(name, str) else [str(each) for each in name]
+        for each in names:
+            if each not in self._columns:
+                raise ValueError(
+                    f"Vary varies a column this frame has, and it has none called {each!r}: "
+                    "Define it before varying it"
+                )
+            if self.alias_of(each):
+                raise ValueError(
+                    f"Vary cannot vary {each!r}, which is another name for the column "
+                    f"{self.alias_of(each)!r}: vary the column itself"
+                )
+        if len(set(names)) != len(names):
+            raise ValueError(f"Vary was given a column more than once: {', '.join(names)}")
+        if len(names) > 1 and not called:
+            raise ValueError(
+                f"Vary of several columns together - {', '.join(names)} - needs a name for "
+                "the variation, which its results are called by: give variationName"
+            )
+        return names
+
+    def _varying(self, variation: Variation) -> RDataFrame:
+        """This frame with ``variation``'s columns marked as varied - under every name they
+        go by, an alias being the column itself - for what is made from them after this."""
+        columns = dict(self._columns)
+        for name in variation.columns:
+            nominal = self._columns[name]
+            marked = Varied(nominal, variation, name)
+            for known, definition in self._columns.items():
+                if definition is nominal:
+                    columns[known] = marked
+        made = self._derived(columns=columns)
+        made._varied = {**self._varied, **dict.fromkeys(variation.columns, variation)}
+        made._variations = [*self._variations, variation]
         return made
 
-    def _varied_branch(self, name: str, variation: Variation, index: int) -> RDataFrame:
+    def alias_of(self, name: str) -> str | None:
+        """The column ``name`` is another name for - what ``Alias`` gave it to - or ``None``
+        for a column's own name."""
+        found = self._columns[name].name
+        return None if found == name else found
+
+    def variations(self) -> list[Variation]:
+        """Every ``Vary`` this frame's columns are under, in the order they were made."""
+        return list(self._variations)
+
+    def _varied_branch(self, name: str, column: str, variation: Variation, tag: int) -> RDataFrame:
         """A column a ``Vary`` writes but nobody names: ROOT's ``<column>:<name>:<tag>``.
 
-        Its value is element ``index`` of what the variation's expression makes for that entry -
-        one number for a scalar column, one collection for a collection of them.
+        Its value is what the variation's expression makes of ``column`` for tag number
+        ``tag`` - one number for a scalar column, one collection for a collection of them.
         """
-
-        def picked(collections: Any) -> Any:
-            return [row[index] for row in collections]
-
-        made = Defined(name, picked, {"0": variation.definition}, self._node)
+        made = variation.picked(column, tag, called=name)
         return self._derived(columns={**self._columns, name: made})
 
     def Redefine(
@@ -609,7 +657,17 @@ class RDataFrame:
         """``Define`` of a column that is there already, which nodes after this see instead."""
         if name not in self._columns or name in SPECIAL:
             raise ValueError(f"Redefine replaces a column, and this frame has none called {name!r}")
+        if self.varying(name):
+            raise ValueError(
+                f"Redefine cannot replace {name!r}, which depends on the variations "
+                f"{', '.join(self.varying(name))}: redefine the column before it is varied"
+            )
         return self._defining(name, expression, columns, "Redefine")
+
+    def varying(self, name: str) -> list[str]:
+        """The keys of the variations the column ``name`` depends on: its own, and those of
+        the columns it is made from."""
+        return sorted(reaching([self._columns[name]]))
 
     def DefinePerSample(self, name: str, function: Callable[[Any], Any]) -> RDataFrame:
         """A column of one value per file, from what ``function`` makes of the file.
@@ -733,9 +791,10 @@ class RDataFrame:
         """A column's C++ type, as ROOT names it: ``Float_t``, ``ROOT::VecOps::RVec<double>``."""
         from .types import cxx_type
 
-        definition = self._columns.get(name)
-        if definition is None:
+        found = self._columns.get(name)
+        if found is None:
             raise KeyError(f"this frame has no column called {name!r}")
+        definition = plain(found)  # a varied column is of the type it was
         result_type: str | None = getattr(
             getattr(definition, "compute", None), "_rdf_return_type", None
         )
@@ -1085,7 +1144,7 @@ class RDataFrame:
             if variation is None:
                 continue
             for index, branch in enumerate(variation.branches(column)):
-                writing = writing._varied_branch(branch, variation, index)
+                writing = writing._varied_branch(branch, column, variation, index)
                 written.append(branch)
         return writing, written
 
@@ -1146,6 +1205,11 @@ class _Reopened:
         self._graph = graph
         self._columns = columns
         self._frame: RDataFrame | None = None
+
+    @property
+    def _action(self) -> actions.Action:
+        """The action that writes the file, which is what is booked for this result."""
+        return self._written._action
 
     def IsReady(self) -> bool:
         return self._written.IsReady()

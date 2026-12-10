@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..errors import UnsupportedFeatureError
 from ..graph import Graph as TGraph
 from ..hist import Histogram
 from ..limits import find_good_limits
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Action",
+    "Unvariable",
     "Count",
     "Sum",
     "Mean",
@@ -78,6 +80,24 @@ def joined(pieces: Sequence[Any]) -> Any:
     return concatenate(pieces)
 
 
+class Unvariable(UnsupportedFeatureError):
+    """A booked result that cannot be booked again for each variation of its columns.
+
+    ``helper`` is what ROOT calls the action that makes the result, and ``lacking`` the
+    method it would need of the program's object - ``MakeNew`` of a helper given to
+    ``Book``, ``Reset`` of an object given to ``Fill`` - which ROOT's own refusal names.
+    """
+
+    def __init__(self, helper: str, lacking: str = "MakeNew") -> None:
+        super().__init__(
+            f"the result of {helper} cannot be varied: making it again for each variation "
+            f"needs a {lacking} method, which it has none of; book the action on each "
+            "variation's values instead"
+        )
+        self.helper = helper
+        self.lacking = lacking
+
+
 class Action:
     """One booked result."""
 
@@ -92,6 +112,17 @@ class Action:
 
     def columns(self, batch: Batch) -> list[Any]:
         return [batch.column(each, self.node) for each in self.inputs]
+
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        """This booking made again at ``node`` of ``inputs``, for a result of its own beside
+        this one's - the one called ``key`` among a varied result's: ROOT's ``MakeNew`` of an
+        action's helper. An action keeps nothing of a loop, so what is made again is the
+        same action reading other columns; one that fills an object of the program's is
+        given another object to fill, or says it cannot be (:class:`Unvariable`)."""
+        made = copy.copy(self)
+        made.node = node
+        made.inputs = list(inputs)
+        return made
 
     def start(self) -> Any:
         return None
@@ -144,6 +175,17 @@ class Custom(Action):
     def __init__(self, node: Selector, inputs: Sequence[Definition], helper: Any) -> None:
         super().__init__(node, inputs)
         self.helper = helper
+
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        """Another helper for another result: the helper's own ``MakeNew`` of a copy of the
+        result it points at, which is how ROOT asks a helper for one of a variation."""
+        again = getattr(self.helper, "MakeNew", None)
+        if again is None:
+            named = getattr(self.helper, "GetActionName", None)
+            raise Unvariable(str(named()) if named else type(self.helper).__name__)
+        made = super().anew(node, inputs, key)
+        made.helper = again(copy.copy(self.helper.GetResultPtr()), key)  # type: ignore[attr-defined]
+        return made
 
     def start(self) -> Any:
         self.helper.Initialize()
@@ -677,6 +719,9 @@ class Book(Action):
         super().__init__(node, inputs)
         self.target = target
 
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        raise Unvariable(type(self.target).__name__)
+
     def start(self) -> Any:
         return self.target
 
@@ -725,6 +770,16 @@ class FillObject(Action):
         super().__init__(node, inputs)
         self.target = target
 
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        """Another object to fill: a copy of this one's, emptied by its own ``Reset`` - which
+        ROOT asks of it too, since the copy may be of an object already filled."""
+        if not hasattr(self.target, "Reset"):
+            raise Unvariable("Fill", "Reset")
+        made = super().anew(node, inputs, key)
+        made.target = copy.deepcopy(self.target)  # type: ignore[attr-defined]
+        made.target.Reset()  # type: ignore[attr-defined]
+        return made
+
     def partial(self, batch: Batch) -> Any:
         return self.columns(batch)
 
@@ -755,6 +810,9 @@ class DisplayAction(Action):
         super().__init__(node, inputs)
         self.rows = rows
         self.elements = elements
+
+    def anew(self, node: Selector, inputs: Sequence[Definition], key: str) -> Action:
+        raise Unvariable("Display")
 
     def partial(self, batch: Batch) -> Any:
         wanted = np.arange(min(batch.size(self.node), self.rows + 1))

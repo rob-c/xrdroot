@@ -82,8 +82,14 @@ def test_n_variations_tags_them_by_number_as_root_does():
 
 
 def test_vary_refuses_a_column_that_is_not_there_and_a_call_with_no_tags():
+    """A program is told of a missing column in ROOT's own words - the frame beneath says
+    it in xrdroot's, which ``test_rdf_variations`` reads - and of missing tags in xrdroot's,
+    since C++ has no such call for ROOT to refuse."""
     frame = ROOT.RDataFrame(1).Define("x", "1")
-    with pytest.raises(ValueError, match="it has none called 'y': Define it before varying it"):
+    missing = 'cannot redefine or vary column "y". No column with that name was found'
+    with pytest.raises(RuntimeError, match=missing):
         frame.Vary("y", "ROOT::RVecI{-1, 2}", ["down", "up"])
+    with pytest.raises(ValueError, match="it has none called 'y': Define it before varying it"):
+        frame._inner.Vary("y", "ROOT::RVecI{-1, 2}", ["down", "up"])
     with pytest.raises(ValueError, match="needs the tags of its variations"):
         frame.Vary("x", "ROOT::RVecI{-1, 2}")
