@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from xrdroot.rdf import RDataFrame
+from xrdroot.tree import Jagged
 
 
 def _counting():
@@ -58,6 +59,27 @@ def test_a_callable_after_one_that_reads_columns_or_at_another_node_is_called_on
     assert apart.AsNumpy(["b2"])["b2"].tolist() == [0.0, 1.0, 4.0, 9.0, 16.0]
     words = RDataFrame(3).Define("word", lambda: "entry")
     assert words.Take("word").GetValue() == ["entry"] * 3  # not numbers: kept as a list
+
+
+def test_a_callable_of_no_columns_giving_numbers_an_entry_defines_a_column_of_collections():
+    """ROOT, of ``Define("x", [] { return ROOT::RVec<bool>{true, false}; })`` over ten entries
+    and ``Histo1D({"h", "h", 2, -0.5, 1.5}, "x")``: 0, 10, 10 and 0 - a fill an element."""
+    frame = RDataFrame(10).Define("x", lambda: np.array([True, False]))
+    filled = frame.Histo1D(("h", "h", 2, -0.5, 1.5), "x").GetValue()
+    assert filled.values(flow=True).tolist() == [0.0, 10.0, 10.0, 0.0]
+    lengths = iter(range(1, 4))
+    growing = RDataFrame(3).Define("x", lambda: np.arange(next(lengths), dtype=np.float64))
+    taken = growing.Take("x").GetValue()
+    assert isinstance(taken, Jagged)
+    assert taken.tolist() == [[0.0], [0.0, 1.0], [0.0, 1.0, 2.0]]
+
+
+def test_what_a_callable_gives_an_entry_that_is_no_run_of_numbers_stays_a_list():
+    grids = RDataFrame(2).Define("m", lambda: np.zeros((2, 2))).Take("m").GetValue()
+    assert isinstance(grids, list) and grids[0].shape == (2, 2)
+    words = RDataFrame(2).Define("m", lambda: np.array(["a", "b"])).Take("m").GetValue()
+    assert isinstance(words, list) and words[1].tolist() == ["a", "b"]
+    assert RDataFrame(0).Define("m", lambda: np.zeros(2)).Take("m").GetValue() == []
 
 
 def test_a_macros_filter_of_no_columns_is_still_counted_by_the_entry_number():

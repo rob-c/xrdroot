@@ -69,13 +69,29 @@ def _positions(inner: Array | None, outer: Array | None) -> Array | None:
 
 
 def _column_of(values: Any, count: int) -> Any:
-    """One value an entry, as a column: an array of numbers, a collection of objects, or a
-    list of anything else."""
+    """One value an entry, as a column: an array of numbers, a collection of objects or of
+    numbers, or a list of anything else."""
     if isinstance(values, np.ndarray):
         return values
     if count and all(isinstance(v, (int, float, np.number, np.bool_)) for v in values):
         return np.asarray(values)
-    return objects_from(list(values)) or list(values)
+    listed = list(values)
+    found = objects_from(listed) or _collections(listed)
+    return listed if found is None else found
+
+
+def _collections(values: list[Any]) -> Jagged | None:
+    """A run of numbers an entry - the ``RVec`` a callable gives back for each - as the
+    collections a column of them is, or ``None`` for anything else. What is a run of numbers
+    says so by NumPy's array interface, as an array does and a vector of ROOT's layer."""
+    if not values or not all(hasattr(value, "__array_interface__") for value in values):
+        return None
+    rows = [np.asarray(value) for value in values]
+    if any(row.ndim != 1 or row.dtype.kind not in "biuf" for row in rows):
+        return None
+    offsets = np.zeros(len(rows) + 1, dtype=np.int64)
+    np.cumsum([len(row) for row in rows], out=offsets[1:])
+    return Jagged(np.concatenate(rows), offsets)
 
 
 def _checked(name: str, out: Any, count: int) -> Any:
