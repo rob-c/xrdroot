@@ -979,7 +979,7 @@
   "roottest/root/dataframe/reports": "UNSUPPORTED",
   "roottest/root/dataframe/reports-build": "PASS",
   "roottest/root/dataframe/templateRecursionLimit": "PASS",
-  "roottest/root/dataframe/testIMT": "DIFF",
+  "roottest/root/dataframe/testIMT": "PASS",
   "roottest/root/dataframe/testIMT-build": "PASS",
   "roottest/root/dataframe/test_ROOT9975": "FAIL",
   "roottest/root/dataframe/test_callables": "PASS",

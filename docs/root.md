@@ -3727,7 +3727,11 @@ What differs from ROOT, and why:
 - `Sum` adds integers exactly and anything else in `double`, batch by batch,
   with the batches' sums added by `math.fsum`; `StdDev` of fewer than two
   values is zero, as go-hep has it; a `Graph`'s points are in entry order
-  however many workers there were.
+  however many workers there were. Through `xrdroot.pyroot` a `Sum`, a
+  `Min` and a `Max` are a `double` unless the booking names a type -
+  `Max<int>("i")`, `df.Max["int"]("i")` - as ROOT's results are, so the
+  `Max` of an `int` column prints as `2.55968e+08`; `xrdroot.rdf`'s own are
+  in the column's type.
 - `Histo1D` without a model spans exactly the values it was filled with, where
   ROOT rounds the range out to "nice" numbers.
 - A loop that fails fails every result it was computing; results booked after

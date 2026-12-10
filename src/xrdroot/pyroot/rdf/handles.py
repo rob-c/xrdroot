@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...rdf.variations import NOMINAL
-from .frame import OfResults, RResultPtr
+from .frame import NAMED, OfResults, RResultPtr
 from .vary import RResultMap
 
 __all__ = ["RResultHandle"]
@@ -38,10 +38,6 @@ NAMED_AS = {
 
 #: The C++ type of an action's result where ROOT fixes it, whatever the column's is.
 FIXED = {"Count": "ULong64_t", "Mean": "double", "StdDev": "double", "Histo1D": "TH1D"}
-
-#: The actions whose result is of the type their template names - ``Sum<float>`` is a
-#: ``float`` - and a ``double`` when they name none and ROOT reads the column's type itself.
-NAMED = frozenset({"Sum", "Min", "Max"})
 
 
 def _spelt(name: str) -> str:

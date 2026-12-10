@@ -14,6 +14,7 @@ from __future__ import annotations
 import functools
 import inspect
 import io
+import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
@@ -142,7 +143,7 @@ class RResultPtr:
         if self._inner is None:
             raise RuntimeError("Trying to access the contents of a null RResultPtr.")
         if not self._given:
-            found = self._inner.GetValue()
+            found = _as_named(self._inner, self._kinds, self._inner.GetValue())
             self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
         return self._given[0]
 
@@ -223,6 +224,24 @@ class RResultPtr:
         return bool(self.GetValue() >= other)
 
     __hash__ = None  # type: ignore[assignment]
+
+
+#: The actions whose result is of the type their template names - ``Sum<float>`` is a
+#: ``float`` - and a ``double`` when they name none and ROOT reads the column's type itself.
+NAMED = frozenset({"Sum", "Min", "Max"})
+
+#: The C++ types of a real number, as a booking names one - or names a collection of.
+REAL = re.compile(r"\b(double|float|Double_t|Float_t|Double32_t|Float16_t)\b")
+
+
+def _as_named(inner: Any, kinds: tuple[str, ...], found: Any) -> Any:
+    """A ``Min``, ``Max`` or ``Sum`` as the number ROOT's is: a ``double`` when the booking
+    named no type - whatever the column holds, so a ``Max`` of ``int`` prints as
+    ``2.55968e+08`` - and when the type it named is one, or a collection of them."""
+    kind = str(getattr(getattr(inner, "_action", None), "kind", ""))
+    if kind not in NAMED or not isinstance(found, int):
+        return found
+    return float(found) if not kinds or REAL.search(kinds[0]) else found
 
 
 def presented(found: Any, style: bool = True) -> Any:
