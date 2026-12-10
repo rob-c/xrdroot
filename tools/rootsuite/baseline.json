@@ -1032,7 +1032,7 @@
   "roottest/root/hist/misc/runownership": "FAIL",
   "roottest/root/hist/misc/testSparse": "UNSUPPORTED",
   "roottest/root/hist/operator/run": "PASS",
-  "roottest/root/hist/operator/runProjections": "FAIL",
+  "roottest/root/hist/operator/runProjections": "PASS",
   "roottest/root/hist/operator/runcopy": "PASS",
   "roottest/root/hist/operator/runsparse": "UNSUPPORTED",
   "roottest/root/hist/profile/runcopy": "PASS",

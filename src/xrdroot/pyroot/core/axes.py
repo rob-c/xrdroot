@@ -38,6 +38,17 @@ MORE_LOG_LABELS = 1 << 16
 ALPHANUMERIC, CAN_EXTEND, NOT_ALPHA = 1, 2, 4
 
 
+def range_set(nbins: int, first: int, last: int) -> tuple[int, int] | None:
+    """The range ``TAxis::SetRange(first, last)`` sets on an axis of ``nbins`` bins, a flow
+    bin allowed at either end - or None where ROOT takes the two as no range at all: the
+    last before the first, both below the axis, both past its overflow, or both zero."""
+    cells = nbins + 1
+    reset = last < first or (first < 0 and last < 0) or (first > cells and last > cells)
+    if reset or (first == 0 and last == 0):
+        return None
+    return max(int(first), 0), min(int(last), cells)
+
+
 def _axis_setter(member: str) -> Any:
     def setter(self: Any, value: Any = AXIS_ATTRIBUTES[member], *rest: Any) -> None:
         kind = float if isinstance(AXIS_ATTRIBUTES[member], float) else int
@@ -281,14 +292,9 @@ class TAxis(TNamed, TAttAxis):
 
     def SetRange(self, first: int = 0, last: int = 0) -> None:
         """``SetRange``: bins ``first`` to ``last``, flow bins allowed; ``(0, 0)`` is every bin."""
-        cells = self.GetNbins() + 1
-        reset = last < first or (first < 0 and last < 0) or (first > cells and last > cells)
-        if reset or (first == 0 and last == 0):
-            self._row["fFirst"], self._row["fLast"] = 1, self.GetNbins()
-            self.SetBit(AXIS_RANGE, False)
-            return
-        self._row["fFirst"], self._row["fLast"] = max(int(first), 0), min(int(last), cells)
-        self.SetBit(AXIS_RANGE, True)
+        found = range_set(self.GetNbins(), first, last)
+        self._row["fFirst"], self._row["fLast"] = found or (1, self.GetNbins())
+        self.SetBit(AXIS_RANGE, found is not None)
 
     def SetRangeUser(self, ufirst: float, ulast: float) -> None:
         """``SetRangeUser``: the bins holding ``ufirst`` and ``ulast`` - or, on the axis

@@ -368,6 +368,17 @@ new edges refuses an edge the old axis does not have, since merging bins can
 never split one. `projection("xy")` keeps the axes in the order named, which
 is the reverse of ROOT's `Project3D` letters.
 
+A range set on an axis - `h.axes[0].set_range(2, 4)`, ROOT's `TAxis::SetRange`,
+which `h.axes[0].range` reads back - is kept to as ROOT keeps to it. The
+running sums of the histogram are then those of the bins in range
+(`TH1::GetStats`). A projection bins an axis it keeps over that axis's range
+alone and fills nothing outside it (`original=True` keeps the whole axis,
+ROOT's option `o`), and sums an axis over its range unless `ranges` names the
+bins; `flow=(False, True)` leaves the underflow out of what is summed, ROOT's
+`NUF`, and `errors=True` keeps the squared errors, its `e`. A label stays with
+its bin when an axis is cut to a range - ROOT numbers the labels again from the
+first, which misnames the bins.
+
 ### Comparing two histograms
 
 ROOT's two tests of whether two histograms show the same thing are here as
@@ -1466,10 +1477,14 @@ messages go to standard error as `Warning in <TROOT::Append>: ...`,
 **Numbers ROOT's way.** `gRandom` is `xrdroot.random.gRandom`, so the same
 seed gives ROOT's draws, and `FillRandom` and `GetRandom` take theirs from it
 as ROOT does. Statistics honour an axis's range as ROOT's do - after
-`GetXaxis().SetRangeUser(a, b)`, `GetMean` and `Integral` are of the bins in
-it - and `UnZoom`, like ROOT's, needs a pad. `delete h` takes a histogram out
-of its directory, as `TH1::~TH1` does, so the next one booked under its name
-replaces nothing and draws no warning. `TMath` is the whole of ROOT's
+`GetXaxis().SetRangeUser(a, b)`, `GetMean`, `GetStats` and `Integral` are of
+the bins in it - and `UnZoom`, like ROOT's, needs a pad. A projection is of
+the bins selected, too: `TH2::ProjectionX`/`Y`, `TH3::Project3D` and
+`TH3::ProjectionX`/`Y`/`Z` keep an axis over its range and sum one over its
+range, with ROOT's `e`, `o`, `NUF` and `NOF`, and their bins, entries and sums
+were checked against ROOT 6.40.04 with and without ranges and weights.
+`delete h` takes a histogram out of its directory, as `TH1::~TH1` does, so the
+next one booked under its name replaces nothing and draws no warning. `TMath` is the whole of ROOT's
 commonly used set (`Prob`, `Gaus`, `Landau`, `Poisson`, `BinomialI`,
 `StudentQuantile` by Hill's algorithm as ROOT's, `KolmogorovTest`, `Median`,
 `RMS` with ROOT's `n - 1`, `Sort`, `BinarySearch`, `Nint` rounding halves to

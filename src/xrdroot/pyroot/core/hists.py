@@ -444,6 +444,31 @@ def _th3_weights(hist: Any, source: Any) -> tuple[np.ndarray[Any, Any], Any, Any
     return np.maximum(weights.ravel(), 0.0), gx.ravel(), gy.ravel(), gz.ravel()
 
 
+def _projected_axis(
+    histogram: Any, axis: str, name: Any, ranges: dict[str, Any], option: Any
+) -> Any:
+    """One axis of a ``TH3`` kept and the other two summed over the bins asked for.
+
+    This is ROOT's ``TH3::DoProject1D``, which sets each first and last bin as a range on a
+    copy of the axis summed: two that ``SetRange`` takes as no range - the last before the
+    first, as by default - are every bin of that axis and its flow, whatever range the
+    histogram's own axis has. The kept axis keeps to its range. The histogram is named
+    ``<name>_p<axis>`` when no name is given and titled ``<title> ( Projection X )``.
+    """
+    from .axes import range_set
+    from .histops import _kept, _projection_words
+
+    called = f"{histogram.GetName()}{name}" if name == f"_p{axis}" else str(name)
+    bounds = {}
+    for letter, given in ranges.items():
+        nbins = histogram._xrd.axes["xyz".index(letter)].nbins
+        bounds[letter] = range_set(nbins, *given) or (0, nbins + 1)
+    engine = histogram._xrd.projection(axis, called, bounds, **_projection_words(option))
+    made = _kept(engine)
+    made.SetTitle(f"{histogram.GetTitle()} ( Projection {axis.upper()} )")
+    return made
+
+
 class TH3(TH1, TAtt3D):
     """``TH3``: a histogram of three axes."""
 
@@ -455,6 +480,30 @@ class TH3(TH1, TAtt3D):
         option = b.GetDrawOption() if b is not None else ""
         self.Draw(option or "BOX")
         update_pad()
+
+    def ProjectionX(  # type: ignore[override]  # two axes' bins, where a TH2's takes one's
+        self, name: str = "_px", iymin: int = 0, iymax: int = -1, izmin: int = 0,
+        izmax: int = -1, option: str = "",
+    ) -> Any:  # fmt: skip
+        """``TH3::ProjectionX``: y and z summed over the bins given - all, flow too, if none."""
+        summed = {"y": (iymin, iymax), "z": (izmin, izmax)}
+        return _projected_axis(self, "x", name, summed, option)
+
+    def ProjectionY(  # type: ignore[override]  # two axes' bins, where a TH2's takes one's
+        self, name: str = "_py", ixmin: int = 0, ixmax: int = -1, izmin: int = 0,
+        izmax: int = -1, option: str = "",
+    ) -> Any:  # fmt: skip
+        """``TH3::ProjectionY``: x and z summed over the bins given."""
+        summed = {"x": (ixmin, ixmax), "z": (izmin, izmax)}
+        return _projected_axis(self, "y", name, summed, option)
+
+    def ProjectionZ(
+        self, name: str = "_pz", ixmin: int = 0, ixmax: int = -1, iymin: int = 0,
+        iymax: int = -1, option: str = "",
+    ) -> Any:  # fmt: skip
+        """``TH3::ProjectionZ``: x and y summed over the bins given."""
+        summed = {"x": (ixmin, ixmax), "y": (iymin, iymax)}
+        return _projected_axis(self, "z", name, summed, option)
 
     def FillRandom(self, fname: Any, ntimes: int = 5000, rng: Any = None) -> None:
         """``TH3::FillRandom``: sample ``ntimes`` entries from a ``TF3`` or 3-D histogram."""

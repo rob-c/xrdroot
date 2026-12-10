@@ -101,15 +101,31 @@ def _cumulated(
     view[tuple(reversed(cut))] = block
 
 
-def _projection_option(option: str) -> tuple[str, str]:
+def _projection_option(option: str) -> tuple[str, str, dict[str, Any]]:
     """``Project3D``'s option split as ROOT splits it: ``_`` and what comes before its last
-    ``_``, and after it the option lowered, ``nuf``, ``nof``, ``e`` and ``o`` taken out."""
+    ``_``; after it the option lowered and less its first ``e``, ``nuf``, ``nof`` and first
+    ``o``, taken out in that order, which is how the projection's name ends; and what those
+    four ask for - the errors kept, the underflow or the overflow left out of what is summed,
+    the kept axes whole whatever range is set on them."""
     cut = option.rfind("_")
     extra, opt = ("_" + option[:cut], option[cut + 1:]) if cut > 0 else ("", option)
     opt = opt.lower()
-    for word in ("nuf", "nof", "e", "o"):
-        opt = opt.replace(word, "")
-    return extra, opt
+    said = {}
+    for word in ("e", "nuf", "nof", "o"):
+        said[word] = word in opt
+        opt = opt.replace(word, "", 1)
+    asked = {"errors": said["e"], "flow": (not said["nuf"], not said["nof"]), "original": said["o"]}
+    return extra, opt, asked
+
+
+def _projection_words(option: Any) -> dict[str, Any]:
+    """What ``ProjectionX``'s option asks of the projection: ``e`` that the errors are kept,
+    ``o`` that the kept axis stays whole whatever range is set on it. The name of a cut,
+    between brackets, is not read for either."""
+    opt = str(option)
+    cut = opt[opt.find("["): opt.find("]") + 1] if "[" in opt else ""
+    opt = opt.replace(cut, "", 1).lower()
+    return {"errors": "e" in opt, "original": "o" in opt}
 
 
 class Operations:
@@ -366,15 +382,19 @@ class Operations:
     def ProjectionX(
         self, name: str = "_px", firstybin: int = 0, lastybin: int = -1, option: str = ""
     ) -> Any:
-        """``ProjectionX``: y summed over bins ``firstybin`` to ``lastybin``, all by default."""
+        """``ProjectionX``: y summed over bins ``firstybin`` to ``lastybin`` - by default the
+        range set on the y axis, and with none all of it, flow too. A range set on the x axis
+        is kept to, and the new axis is those bins alone unless the option has ``o``."""
         called = f"{self.GetName()}{name}" if name == "_px" else str(name)
-        return _kept(self._xrd.projection_x(called, _range(firstybin, lastybin)))
+        summed = {"y": _range(firstybin, lastybin)}
+        return _kept(self._xrd.projection("x", called, summed, **_projection_words(option)))
 
     def ProjectionY(
         self, name: str = "_py", firstxbin: int = 0, lastxbin: int = -1, option: str = ""
     ) -> Any:
         called = f"{self.GetName()}{name}" if name == "_py" else str(name)
-        return _kept(self._xrd.projection_y(called, _range(firstxbin, lastxbin)))
+        summed = {"x": _range(firstxbin, lastxbin)}
+        return _kept(self._xrd.projection("y", called, summed, **_projection_words(option)))
 
     def FitSlicesX(
         self,
@@ -410,12 +430,15 @@ class Operations:
 
         Anything before the option's last ``_`` goes into the projection's name
         (``"Projection_xy"`` makes ``h3_Projection_xy``), and the rest, less ROOT's
-        option words, is the name's end.
+        option words, is the name's end. The projection is of the bins selected, as ROOT
+        says: an axis with a range set on it (``SetRange``) is summed over that range, or
+        kept over it.
         """
-        extra, opt = _projection_option(str(option))
+        extra, opt, asked = _projection_option(str(option))
         axes = "".join(letter for letter in opt if letter in "xyz")
         ordered = axes[::-1] if len(axes) == 2 else axes
-        made = _kept(self._xrd.projection(ordered, f"{self.GetName()}{extra}_{opt}"))
+        called = f"{self.GetName()}{extra}_{opt}"
+        made = _kept(self._xrd.projection(ordered, called, None, **asked))
         made.SetTitle(f"{self.GetTitle()} {axes} projection")
         return made
 
