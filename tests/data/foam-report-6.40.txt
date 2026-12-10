@@ -1,0 +1,66 @@
+version 1.02M, General purpose self-adapting Monte Carlo event generator
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+F                                                                              F
+F                   ****************************************                   F
+F                    ******      TFoam::Initialize    ******                   F
+F                   ****************************************                   F
+F                                                      FoamX                   F
+F    Version =           1.02M   =                   Release date:  2005.04.10 F
+F       kDim =          2 =  Dimension of the hyper-cubical space              F
+F     nCells =        200 =  Requested number of Cells (half of them active)   F
+F     nSampl =        200 =  No of MC events in exploration of a cell          F
+F       nBin =          8 =  No of bins in histograms, MC exploration of cell  F
+F   EvPerBin =         25 =  Maximum No effective_events/bin, MC exploration   F
+F   OptDrive =          2 =  Type of Driver   =1,2 for Sigma,WtMax             F
+F     OptRej =          1 =  MC rejection on/off for OptRej=0,1                F
+F   MaxWtRej =             1.1   =       Maximum wt in rejection for wt=1 evts F
+F                                                                              F
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+2222222222222222222
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+F                                                                              F
+F                    ***  TFoam::Initialize FINISHED!!!  ***                   F
+F     nCalls =      39800 =            Total number of function calls          F
+F     XPrime =      0.20652323   =     Primary total integral                  F
+F     XDiver =     0.039900385   =     Driver  total integral                  F
+F   mcResult =      0.16662285   =     Estimate of the true MC Integral        F
+F                                                                              F
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+(x,y) =  ( 0.98613565, 0.63318624 )
+(x,y) =  ( 0.67698525, 0.55056392 )
+(x,y) =  ( 0.95385918, 0.36562382 )
+(x,y) =  ( 0.74698213, 0.47616729 )
+(x,y) =  ( 0.51217021, 0.81806701 )
+TH1.Print Name  = TFoamMaxwt_hst_Wt1, Entries= 2705, Total sum= 2705
+TH1.Print Name  = TFoamMaxwt_hst_Wt2, Entries= 2705, Total sum= 2189.92
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+F                                                                              F
+F                   ****************************************                   F
+F                    ******     TFoam::Finalize       ******                   F
+F                   ****************************************                   F
+F     NevGen =       2705 = Number of generated events in the MC generation    F
+F     nCalls =      42505 = Total number of function calls                     F
+F                   ----------------------------------------                   F
+F      AveWt =       0.8095817   =     Average MC weight                       F
+F      WtMin =    0.0039976889   =     Minimum MC weight (absolute)            F
+F      WtMax =       1.0735795   =     Maximum MC weight (absolute)            F
+F                   ----------------------------------------                   F
+F     XPrime =      0.20652323   =     Primary total integral, R_prime         F
+F     XDiver =     0.039900385   =     Driver  total integral, R_loss          F
+F                   ----------------------------------------                   F
+F      IntMC =      0.16719743 +-    0.0005773641  = Result of the MC Integral F
+F   mCerelat =    0.0034531877   =     Relative error of the MC integral       F
+F  <w>/WtMax =      0.83034021   =              MC efficiency, acceptance rate F
+F  Sigma/<w> =      0.17959896   =              MC efficiency, variance/ave_wt F
+F      WtMax =           0.975   =              WtMax(esp= 0.0005)             F
+F      Sigma =      0.14540003   =              variance of MC weight          F
+F <OveW>/<W> =               0   =              Contrib. of events wt>MaxWtRej F
+F                                                                              F
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+TH1.Print Name  = TFoamMaxwt_hst_Wt1, Entries= 2705, Total sum= 2705
+TH1.Print Name  = TFoamMaxwt_hst_Wt2, Entries= 2705, Total sum= 2189.92
+ IntNorm= 0.16719743 +- 0.0005773641
+ MCresult= 0.16719743 +- 0.0005773641
+ AveWt= 0.8095817 WtMax= 0.975 Sigma= 0.14540003
+ MCwt= 1 Prime= 0.20652323 nCalls= 42505
+0.16719742825074474 0.00057736409574372959 0.14540003051284717

@@ -54,6 +54,7 @@ boundaries. Keep those boundaries clean (see "Components").
 | C++ → Python translator (no library past the standard) | `pycxx/` (its own project: lexer to emitter, `runtime/` that translated code calls, `runtime/gtest/`) | `src/xrdroot/pycxx/` — the wrappers `pycint` fills in through `dialect.py` |
 | Statistical tails and special functions | `pymaths/` (its own project: chi-square/Kolmogorov tails, elliptic integrals, zeta, `Ei`, Lambert W, Beta, and `ROOT::Math`'s free functions) | `src/xrdroot/stats.py`, `mathsmore.py`, `function/{rootmath,bessel,legendres,shapes,distributions,densities}.py`, and `efficiency.py`'s two Beta functions |
 | Spectra (TSpectrum) | `pyspectrum/` (its own project: Morhac's backgrounds, Markov, Gold and Lucy, search, fits, transforms) | `src/xrdroot/spectrum/` — and `pyroot/spectra` |
+| FOAM (TFoam) | `pyfoam/` (its own project: cells, exploration, events, the weight monitor, ROOT's banners) | `src/xrdroot/foam.py` — and `pyroot/foam` |
 | Geometry (TGeo) | `pygeom/` (its own project: matrices, shapes, meshes, GDML, projection, scene) | `src/xrdroot/geom/` — and `pyroot/geom` |
 | RNTuple (read and written) | `pyrntuple/` (its own project: the reader, the writer, `Jagged` as tree I/O keeps it) | `src/xrdroot/rntuple/` and `src/pyntuple/` — and `pyroot/ntuple` |
 | File I/O, trees, streamers | `src/xrdroot/{file,tree,streamers,writer,wtree,wbranch,…}.py` | `pyroot/trees`, `pyroot/core` |
@@ -320,7 +321,9 @@ blocks. Work from the top. Known items:
    HybridInstructional (factory `PROJ`); writing a `HypoTestInverterResult`; SPlot (rs301).
 8. **Tree and ntuple output DIFFs.** tree107, tree121, tree123, tree201; ntpl007
    and ntpl009 written files; RNTuple fields of records, nested collections and
-   low-precision floats; `RNTupleImporter`.
+   low-precision floats; `RNTupleImporter`. A written `TFoam` lacks its cells,
+   monitor, histograms and generator, and one read back is not yet a foam to make
+   events from (foam_demo's file, foam_demopers).
 9. **Graphics fidelity.** Most image DIFFs are line widths, font metrics and
    text placement in `canvas/`. Fix them against ROOT's PNGs, pixel by pixel
    where a test already does, as in `test_canvas_draw.py`.

@@ -523,7 +523,7 @@
  "math/fit/vectorizedFit.C": "DIFF",
  "math/foam/foam_demo.C": "DIFF",
  "math/foam/foam_demopers.C": "FAIL",
- "math/foam/foam_kanwa.C": "FAIL",
+ "math/foam/foam_kanwa.C": "PASS",
  "math/goftest.C": "FAIL",
  "math/hlquantiles.C": "PASS",
  "math/kdTreeBinning.C": "PASS",

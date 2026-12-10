@@ -230,6 +230,16 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("Det", 2): (0, 1),
     ("Determinant", 2): (0, 1),
     ("Solve", 2): (1,),
+    # ``TFoam`` reports through references: ``GetIntegMC(MCresult, MCerror)``,
+    # ``Finalize(IntNorm, Errel)`` and ``GetWtParams(eps, AveWt, WtMax, Sigma)`` are how
+    # ``foam_demo.C`` and ``foam_kanwa.C`` read what a generation amounted to, and the
+    # one-reference forms of ``GetMCwt`` and ``GetPrimary`` are the header's own.
+    ("GetIntegMC", 2): (0, 1),
+    ("GetIntNorm", 2): (0, 1),
+    ("Finalize", 2): (0, 1),
+    ("GetWtParams", 4): (1, 2, 3),
+    ("GetMCwt", 1): (0,),
+    ("GetPrimary", 1): (0,),
 }
 
 

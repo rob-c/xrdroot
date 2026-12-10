@@ -2216,7 +2216,10 @@ def _loop_step(
 
     def step(buf: Buffer, row: dict[str, Any]) -> list[Any]:
         _version, end = buf.header()
-        items = [one(buf) for _ in range(int(_counted(row, where)))]
+        #: An array that was null when it was written is the record with nothing in it,
+        #: whatever its counter says: ``TFoam::fCells`` before ``Initialize`` made any.
+        null = end is not None and buf.pos >= end
+        items = [one(buf) for _ in range(0 if null else int(_counted(row, where)))]
         buf.resume(end)
         return items
 

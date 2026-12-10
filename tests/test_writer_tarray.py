@@ -359,28 +359,6 @@ def test_the_convolution_integrates_with_whichever_trapezoid_rule_numpy_names():
     assert _TRAPEZOID([0.0, 1.0, 0.0], [0.0, 1.0, 2.0]) == 1.0
 
 
-def test_a_foam_samples_the_box_in_as_many_dimensions_as_it_was_given():
-    """``TFoam`` samples ``kDim`` dimensions, each in the box ``Initialize`` was built over."""
-
-    class Flat(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0
-
-    foam = ROOT.TFoam()
-    foam.SetkDim(2)
-    foam.SetnCells(100)
-    foam.SetPseRan(ROOT.TRandom3(7))
-    foam.Initialize(None, Flat())
-    vector = [0.0, 0.0]
-    foam.MakeEvent()
-    foam.GetMCvect(vector)
-    assert len(vector) == 2
-    assert all(-1.0 <= value <= 1.0 for value in vector)
-    assert foam.GetMCwt() > 0.0
-    assert foam.GetnCalls() == 1
-    assert foam.GetVersion() == "xrdroot-FOAM"
-
-
 def test_a_linear_fitter_answers_before_it_is_fitted_and_after():
     """Every getter of ``TLinearFitter`` has an answer before ``Fit`` - ROOT's has too."""
     fitter = ROOT.TLinearFitter(1, "1++x")
@@ -415,34 +393,6 @@ def test_a_convolution_needs_two_functions_and_keeps_the_range_it_is_given():
     made.SetRange(0.0, 2.0)
     assert made.GetRange() == (0.0, 2.0)
     assert made.Eval(1.0) > 0.0
-
-
-def test_a_foam_keeps_every_setting_the_tutorials_give_it():
-    """The optional setters are all called by ``foam_demo.C``; each must be answerable."""
-
-    class Peak(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0 + x[0]
-
-    foam = ROOT.TFoam()
-    foam.SetkDim(1)
-    foam.SetnCells(50)
-    foam.SetnSampl(200)
-    foam.SetnBin(8)
-    foam.SetOptRej(1)
-    foam.SetOptDrive(2)
-    foam.SetEvPerBin(10)
-    foam.SetChat(0)
-    foam.SetRho(0.5)
-    foam.SetRange(-1.0, 1.0)
-    foam.SetPseRan(ROOT.TRandom3(3))
-    foam.Initialize(None, Peak())
-    foam.MakeEvent()
-    assert foam.GetX() is not None
-    held = [0.0]
-    foam.GetMCvect(held)
-    assert -1.0 <= held[0] <= 1.0
-    assert foam.GetMCwt() > 0.0
 
 
 def test_an_annotation_draws_a_copy_at_a_new_point():
@@ -494,35 +444,6 @@ def test_a_minuit_finds_the_bottom_of_an_off_centre_parabola():
     minuit.DefineParameter(0, "a", 4.0, 0.5, -20.0, 20.0)
     minuit.Migrad()
     assert abs(minuit.GetParameterValue(0) - 5.0) < 1e-3
-
-
-def test_a_foam_can_be_initialised_with_its_random_and_its_integrand_at_once():
-    """ROOT's older ``Initialize(random, integrand)`` form must build the same grid."""
-
-    class Flat(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0
-
-    foam = ROOT.TFoam()
-    foam.SetkDim(1)
-    foam.SetnCells(8)
-    foam.Initialize(ROOT.TRandom3(11), Flat())
-    foam.MakeEvent()
-    assert foam.GetMCwt() > 0.0
-
-
-def test_a_foam_keeps_the_integrand_it_was_made_with():
-    """``TFoam(integrand)`` already has one, so ``Initialize(random)`` need not name it."""
-
-    class Flat(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0
-
-    foam = ROOT.TFoam(Flat())
-    foam.SetkDim(1)
-    foam.Initialize(ROOT.TRandom3(5))
-    foam.MakeEvent()
-    assert foam.GetMCwt() > 0.0
 
 
 def test_a_minuit_shrinks_towards_a_kink_it_cannot_pass():
@@ -650,102 +571,6 @@ def test_a_fitter_without_a_constant_answers_one_error_more_than_it_names():
     assert len(fitter.GetErrors()) == len(fitter.GetParameters())
 
 
-def test_a_foam_takes_its_density_under_the_older_set_rho_name():
-    """ROOT's older ``SetRho(TFoamIntegrand*)`` passes the density, not a weight."""
-
-    class Flat(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0
-
-    foam = ROOT.TFoam()
-    foam.SetkDim(1)
-    foam.SetRho(Flat())
-    foam.Initialize(ROOT.TRandom3(2))
-    foam.MakeEvent()
-    assert foam.GetMCwt() > 0.0
-
-
-def test_a_foam_reports_the_integral_and_the_weight_moments_of_its_samples():
-    """``Finalize``/``GetIntegMC``/``GetWtParams`` are what foam_demo.C prints at the end."""
-
-    class Flat(ROOT.TFoamIntegrand):
-        def Density(self, ndim, x):
-            return 1.0
-
-    foam = ROOT.TFoam("FoamX")
-    foam.SetkDim(2)
-    foam.SetRho(Flat())
-    foam.SetPseRan(ROOT.TRandom3(4357))
-    foam.Initialize()
-    for _ in range(20):
-        foam.MakeEvent()
-    total, relative = foam.Finalize()
-    assert total > 0.0 and 0.0 <= relative < 1.0
-    assert foam.GetIntegMC() == (total, relative)
-    freedom, average, largest, spread = foam.GetWtParams()
-    assert freedom > 0.0 and 0.0 < average <= largest and spread >= 0.0
-
-
-def test_a_foam_is_written_into_the_open_file_and_read_back(tmp_path):
-    """``TFoam::Write`` goes through ``gDirectory``; the file carries the foam's own members."""
-    path = tmp_path / "foam.root"
-    with xrdroot.create(str(path)) as handle:
-        foam = ROOT.TFoam("FoamX")
-        foam.SetkDim(2)
-        foam.SetnCells(50)
-        handle["FoamX"] = foam
-    with xrdroot.open_root(str(path)) as handle:
-        #: the reader names what the file holds; a foam's own members come back through
-        #: tools/io_matrix, which asks ROOT rather than the reader
-        assert "FoamX" in handle.classnames()
-
-def test_a_foam_that_never_initialised_has_no_weights_to_report():
-    """Before ``Initialize`` there are no samples, so the moments are all zero."""
-    assert ROOT.TFoam("FoamX").GetWtParams() == (0.0, 0.0, 0.0, 0.0)
-
-
-def test_a_foam_with_no_density_refuses_to_initialize():
-    """Sampling needs something to sample: ``Initialize`` with no integrand says so."""
-    foam = ROOT.TFoam("FoamX")
-    foam.SetkDim(1)
-    with pytest.raises(ValueError, match="needs a TFoamIntegrand"):
-        foam.Initialize()
-
-
-def test_a_foam_answers_the_object_questions_a_directory_asks():
-    """``ClassName``/``GetName``/``GetTitle`` and ``SetName`` are what ``gDirectory`` reads."""
-    foam = ROOT.TFoam("FoamX")
-    assert foam.ClassName() == "TFoam"
-    assert (foam.GetName(), foam.GetTitle()) == ("FoamX", "FoamX")
-    foam.SetName("Other")
-    assert foam.GetName() == "Other"
-
-
-def test_a_counted_array_falls_back_to_the_list_it_was_given_and_refuses_a_foreign_type():
-    """No counter in the title means the list decides; a type the writer cannot pack refuses."""
-    from xrdroot.errors import UnsupportedFeatureError
-    from xrdroot.writer import _number_array, _pointer_count
-
-    plain = ("TStreamerBasicPointer", "fA", "no counter here", 48, 8, 0, 0, (0,) * 5, "double*", ())
-    assert _pointer_count(plain, {}, [1.0, 2.0]) == 2
-    assert _pointer_count(plain, {}, None) == 0
-    foreign = (*plain[:8], "TString*", ())
-    with pytest.raises(UnsupportedFeatureError, match="does not lay out"):
-        _number_array(None, foreign, {}, [])
-
-
-def test_a_foam_writes_itself_through_the_current_directory(tmp_path):
-    """``FoamX->Write("FoamX")`` puts the foam in whatever file is open, as ROOT's does."""
-    path = tmp_path / "foam-write.root"
-    opened = ROOT.TFile(str(path), "RECREATE")
-    foam = ROOT.TFoam("FoamX")
-    foam.SetkDim(2)
-    assert foam.Write("FoamX") == 1
-    opened.Close()
-    with xrdroot.open_root(str(path)) as handle:
-        assert "FoamX" in handle.classnames()
-
-
 def test_a_legend_and_a_stat_box_are_written_by_their_members(tmp_path):
     """``TLegend`` and ``TPaveStats`` keep their members flat, so the writer carries them."""
     for name in ("TLegend", "TPaveStats"):
@@ -855,15 +680,3 @@ def test_a_minuit_contour_before_a_fit_and_with_a_singular_cost_is_empty():
     flat.Migrad()
     assert flat.Contour(10, 0, 1).GetN() == 0
 
-
-def test_a_foam_reads_back_into_xrdroot_as_well_as_into_root(tmp_path):
-    """``fCells`` is a ``TStreamerLoop``: its count is the member its title names."""
-    path = tmp_path / "foam-roundtrip.root"
-    with xrdroot.create(str(path)) as handle:
-        foam = ROOT.TFoam("FoamX")
-        foam.SetkDim(2)
-        foam.SetnCells(50)
-        handle["FoamX"] = foam
-    with xrdroot.open_root(str(path)) as handle:
-        read = handle["FoamX"]
-    assert _find(read, "fNCells") == 50 and _find(read, "fDim") == 2

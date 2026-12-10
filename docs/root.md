@@ -647,6 +647,58 @@ and one with a negative bin is refused, where ROOT would draw from a NaN
 integral. ROOT's newer engines — `TRandomMixMax`, `TRandomRanluxpp`,
 `TRandomMT64` — are not here.
 
+### Events from a density: FOAM
+
+`TFoam` is S. Jadach's self-adapting cellular generator, on the `pyfoam`
+engine: the unit hypercube divided into cells where the density varies most,
+and events made from them. With ROOT's `TRandom3` in the same state the cells,
+the events and the two banners are ROOT's — `foam_kanwa.C` prints here what it
+prints there.
+
+```python
+class Camel(ROOT.TFoamIntegrand):
+    def Density(self, ndim, x):
+        return x[0] * x[0] * x[1]
+
+foam = ROOT.TFoam("FoamX")
+foam.SetkDim(2)
+foam.SetnCells(500)
+foam.SetRho(Camel())                    # or SetRhoInt(function) from a macro
+foam.SetPseRan(ROOT.TRandom3(4357))
+foam.Initialize()
+point = np.zeros(2)
+for _ in range(1000):
+    foam.MakeEvent()
+    foam.GetMCvect(point)
+integral, error = foam.GetIntegMC()
+```
+
+| | |
+| --- | --- |
+| settings | `SetkDim`, `SetnCells`, `SetnSampl`, `SetnBin`, `SetEvPerBin`, `SetOptDrive`, `SetOptRej`, `SetMaxWtRej`, `SetChat`, `SetRho`, `SetRhoInt`, `SetPseRan` |
+| building and sampling | `Initialize()` and the older `Initialize(random, integrand)`, `MakeEvent`, `GetMCvect`, `GetMCwt`, `MCgenerate`, `GetnCalls`, `GetPrimary`, `GetTotDim`, `GetVersion`, `GetRho`, `GetPseRan`, `LinkCells` |
+| what it amounted to | `Finalize(IntNorm, Errel)`, `GetIntegMC(result, error)`, `GetIntNorm(norm, error)`, `GetWtParams(eps, aveWt, wtMax, sigma)` |
+
+Each getter that fills references in C++ fills them here — a translated macro's
+`Double_t`s, or a `ctypes.c_double` — and hands the same numbers back. The
+banners leave `cout` at eight significant digits, as ROOT's leave it, and the
+weight monitor behind `Finalize` and `GetWtParams` is ROOT's `TFoamMaxwt`, its
+two fused multiply-adds included where this machine's clang fuses them. A foam
+is a `TObject` and no `TNamed`: `GetName()` is `"TFoam"`, which is the key a
+bare `Write()` makes.
+
+`Write` lays the foam out as ROOT does — one never built is ROOT 6.40's bytes
+but for the version number of the record round `fCellsAct`, and ROOT
+complains reading it as it does reading its own, since `fNCells` is written
+and no cell is — with its settings, its sums, the active cells and their
+shares. The
+cells themselves, the weight monitor, the exploration histograms and the
+generator are not written yet: their pointers are null, so ROOT reading the
+file has to `Initialize` again. ROOT's own foams are read whole, as their
+members; a foam read back is not yet one to make events from, so `ResetRho`
+and `ResetPseRan` are not here, nor `GetnEffev`, `SetInhiDiv`, `SetXdivPRD`,
+`CheckAll`, `PrintCells` and `RootPlot2dim`.
+
 ## Graphs
 
 A `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` or `TGraphMultiErrors` comes

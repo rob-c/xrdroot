@@ -46,7 +46,7 @@ dependencies = [
   "pycppstd @ git+https://github.com/rob-c/pycppstd@v1.2.0",
   "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
   "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.1.0",
-  "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.0.0",
+  "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.1.0",
   "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.1.0",
   "pyfumili @ git+https://github.com/rob-c/pyfumili@v1.0.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.0.0",
@@ -56,7 +56,7 @@ dependencies = [
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.1",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
   "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
-  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.2",
+  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.3",
   "pyhist @ git+https://github.com/rob-c/pyhist@v1.0.0",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.4",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.1",
@@ -373,7 +373,7 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy", "pycppstd"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.foam", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
 depends = ["cppstd"]
 # The three engines are separate projects in this checkout - each with its own
 # pyproject, README and tests, installed from its own tag once it is on PyPI - and
@@ -383,7 +383,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyinterp", "pyrootfile", "pyhist"]
+hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyinterp", "pyrootfile", "pyhist", "pyfoam"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]

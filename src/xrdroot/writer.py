@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import array
 import datetime
-import re
 import struct
 import uuid
 from collections.abc import Callable, Iterator, Mapping
@@ -621,60 +620,35 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
     buf.end(index)
 
 
-#: An array of pointers - ROOT's ``kStreamer`` on a ``T**`` member: ``TFoamCell **fCells``.
+#: An array of pointers - ROOT's ``kStreamLoop`` on a ``T**`` member: ``TFoamCell **fCells``.
 OBJECT_ARRAY_STYPE = 501
 
 #: A basic array whose length another member holds: ``double *fAlpha`` with ``[fDim]``.
 COUNTED_ARRAY_STYPE = 48
 
-#: An element a class describes but does not write out: ``vector<Long_t> fCellsAct``.
-ARTIFICIAL_STYPE = 300
+#: The version of the record ROOT wraps a streamer loop in: ``TStreamerInfo``'s own class
+#: version, which is 10 in ROOT 6.40 - read off the ``fCells`` of a ``TFoam`` ROOT wrote.
+LOOP_VERSION = 10
 
-#: The classes whose array and artificial members the flat-member cast leaves alone.
-SKIPPED_IN_CAST = frozenset({"TFoam", "TVectorT<double>"})
-
-#: The classes that describe an element and do not write it, each proven by io_matrix.
-ARTIFICIAL_SKIPPED = frozenset({"TFoam"})
-
-#: The classes whose counted arrays are written from the row, each proven by io_matrix.
-COUNTED_ARRAYS = frozenset({"TFoam", "TVectorT<double>"})
-
-#: The member an element's title counts itself by: ``"[fDim] Internal parameters..."``.
-_COUNTED_BY = re.compile(r"\[([A-Za-z_][A-Za-z0-9_]*)\]")
-
-#: The C type a counted array holds, as the packing each of its numbers takes.
-TYPE_FORMS = {"double": "d", "float": "f", "int": "i", "long": "q", "long long": "q",
-              "short": "h", "char": "b", "unsigned int": "I", "bool": "?"}
-
-
-def _pointer_count(element: Element, row: dict[str, Any], value: Any) -> int:
-    """How many slots the array holds: the member its title names, else the list given."""
-    named = _COUNTED_BY.search(str(element[2]))
-    if named is not None and named.group(1) in row:
-        return int(row[named.group(1)])
-    return len(value) if isinstance(value, (list, tuple)) else 0
-
-
-def _number_array(buf: WBuffer, element: Element, row: dict[str, Any], value: Any) -> None:
-    """A counted array of numbers: ``fAlpha[fDim]``, ``fMCvect[fDim]``, ``fRvec[fRNmax]``."""
-    form = TYPE_FORMS.get(str(element[8]).rstrip("*").strip())
-    if form is None:
-        raise UnsupportedFeatureError(
-            f"{element[1]} is an array of {element[8]}, which this writer does not lay out"
-        )
-    held = list(value) if isinstance(value, (list, tuple)) else []
-    for index in range(_pointer_count(element, row, value)):
-        buf.raw(struct.pack(">" + form, held[index] if index < len(held) else 0.0))
+#: The classes whose counted arrays may be null while their counters are not. A foam's are
+#: made by ``Initialize``, so one written before it has a dimension and no arrays, and ROOT
+#: writes of each only the byte that says it is not there.
+NULLABLE_ARRAYS = frozenset({"TFoam"})
 
 
 def _pointed_array(
     buf: WBuffer, element: Element, row: dict[str, Any], value: Any, used: dict[str, None]
 ) -> None:
-    """An array of pointers: each slot null, or an object that names its class."""
+    """An array of pointers, in the one record ROOT wraps a streamer loop in: as many slots
+    as the member that counts it says, each null or an object that names its class. An array
+    that is itself null is the record with nothing in it, whatever its counter says - which
+    is what ROOT writes of a foam that was never built."""
     typename = str(element[8]).rstrip("*")
-    held = value if isinstance(value, (list, tuple)) else []
-    for index in range(_pointer_count(element, row, value)):
-        _pointed(buf, f"{typename}*", held[index] if index < len(held) else None, used)
+    index = buf.start(LOOP_VERSION)
+    if isinstance(value, (list, tuple)):
+        for slot in range(int(_find(row, str(element[9][1])))):
+            _pointed(buf, f"{typename}*", value[slot] if slot < len(value) else None, used)
+    buf.end(index)
 
 
 def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> None:
@@ -787,7 +761,7 @@ def _written_element(
         _base_element(buf, name, stype, value, used, row)
     elif kind == "list" and "fNcells" in row:  # a histogram's fFunctions, which ROOT locks
         _list(buf, "TList", value, used, BITS | USE_RWLOCK | IS_OWNER)
-    elif _array_element(stype, classname, element):
+    elif _array_element(stype, classname, value):
         _array_written(buf, stype, element, row, value, used)
     elif kind == "object" or kind == "list":
         _object_element(buf, stype, typename, value, used)
@@ -801,24 +775,23 @@ def _written_element(
         )
 
 
-def _array_element(stype: int, classname: str, element: Element) -> bool:
-    """Whether this element is an array the writer lays out from the row, or one it skips."""
-    if stype == ARTIFICIAL_STYPE:
-        return classname in ARTIFICIAL_SKIPPED
+def _array_element(stype: int, classname: str, value: Any) -> bool:
+    """Whether this element is an array written apart from the numbers: a loop over objects,
+    or a counted array that is not there."""
     if stype == OBJECT_ARRAY_STYPE:
         return True
-    return stype == COUNTED_ARRAY_STYPE and classname in COUNTED_ARRAYS
+    return value is None and stype == COUNTED_ARRAY_STYPE and classname in NULLABLE_ARRAYS
 
 
 def _array_written(
     buf: WBuffer, stype: int, element: Element, row: dict[str, Any], value: Any,
     used: dict[str, None],
 ) -> None:
-    """The array element's write: an array of pointers, a counted array, or nothing at all."""
+    """The array element's write: a loop's record, or ROOT's mark of an array that is null."""
     if stype == OBJECT_ARRAY_STYPE:
         _pointed_array(buf, element, row, value, used)
-    elif stype == COUNTED_ARRAY_STYPE:
-        _number_array(buf, element, row, value)
+    else:
+        buf.u8(0)
 
 
 def _stl_element(buf: WBuffer, name: str, typename: str, value: Any) -> None:
@@ -1023,7 +996,8 @@ def _numbers_of(typecode: str) -> Callable[[WBuffer, str, Any], None]:
 
 
 #: The vectors of numbers a ``TNDArrayT`` keeps its cells and sizes in, by NumPy's code.
-NUMBER_VECTORS = {"float": "f", "Long64_t": "q", "int": "i", "short": "h", "char": "b"}
+NUMBER_VECTORS = {"float": "f", "Long64_t": "q", "long": "q", "int": "i", "short": "h",
+                  "char": "b"}
 STL_WRITERS.update(
     {f"vector<{kind}>": _numbers_of(code) for kind, code in NUMBER_VECTORS.items()}
 )
@@ -1867,10 +1841,8 @@ def _text_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
         info = layout_of(owner)
         assert info is not None
         for _kind, name, _title, stype, _s, _a, _d, _m, _t, _x in info[2]:
-            if stype in (COUNTED_ARRAY_STYPE, ARTIFICIAL_STYPE) and classname in SKIPPED_IN_CAST:
-                continue  # an array or an unwritten element: no single number to cast
-            if stype not in NUMBER_STYPES:
-                continue
+            if stype not in FORMS:
+                continue  # an array, an object or a string: no single number to cast
             integer = FORMS[stype] in "bBhHiIlLqQ"
             held = row.get(name)
             row[name] = int(held or 0) if integer else float(held or 0.0)

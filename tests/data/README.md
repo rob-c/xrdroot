@@ -68,6 +68,10 @@ The layouts it writes trees with were harvested the same way — from
 | `vector_of_class.h` | not a ROOT file: the class that macro writes, and the `#pragma link` lines `rootcling` needs before ROOT can branch a container of one |
 | `sparse-6.40.root` | a `THnSparse` of each of the six content types over three axes - one with weights and one with a range on an axis - and a `THn` of each, filled with twenty points by ROOT 6.40.04 from `sparse_donor.C`: the donor of `THnBase`, `THnSparse`, `THnSparseArrayChunk`, the `THnT` classes and their `TNDArrayT`s, and of ROOT's bin numbers, rounding and sums the engine is held to |
 | `sparse_donor.C` | not a ROOT file: the macro ROOT ran to write `sparse-6.40.root` |
+| `foam-6.40.root` | a `TFoam` of six cells that ROOT 6.40.04 built, sampled five events from and wrote: its `TFoamCell`s in the loop `fNCells` counts, its `TFoamMaxwt`, the edge histograms and its `TRandom3` |
+| `foam-unbuilt-6.40.root` | a `TFoam` ROOT 6.40.04 wrote before `Initialize`: settings and no arrays, which is what a foam written here is held to, to the byte |
+| `foam_donor.C` | not a ROOT file: the macro ROOT ran to write the two foams |
+| `foam_report.C`, `foam-report-6.40.txt` | not ROOT files: a macro that builds, samples and finalizes a foam, and what ROOT 6.40.04 printed for it |
 | `parallel-canvas-6.40.root` | a `TCanvas` of two pads written by ROOT 6.40.04 from `parallel_canvas.C`: parallel coordinates of a twelve-entry tree with a range on one axis in the first, a `TH3D` drawn `lego1` in the second - the donor of `TPad`, `TVirtualPad`, `TAttPad`, `TAttCanvas`, `TFrame`, `TWbox`, the `TParallelCoord` classes and `TEntryList` with its blocks |
 | `parallel_canvas.C` | not a ROOT file: the macro ROOT ran to write `parallel-canvas-6.40.root` |
 | `map-branches-6.40.root` | one branch of every associative container and complex sequence this kit writes, both ways ROOT writes one, made by ROOT 6.40.04 through the dictionary `map_branches.h` carries the commands for - the donor of the split map's branch fields and the whole column's member-wise head |

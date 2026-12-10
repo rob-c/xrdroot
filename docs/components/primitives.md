@@ -47,6 +47,7 @@ re-exports that put this library's names back on them:
 | `random/` | `pyrandom/` | the generators (`MersenneTwister`, `Ranlux`, `Tausworthe`, `Random`), the distributions, `chain`, `histogram`, and `libm` |
 | `numerics/` | `pyquaf/` | QAGS, the 21-point Gauss-Kronrod rule, Wynn's epsilon table, the workspace, Brent's root solver and minimiser |
 | `jagged` | `pyformula/` | the rows type, `Jagged` |
+| `foam` | `pyfoam/` | FOAM: the cells and their exploration, the events, the weight monitor and ROOT's two banners |
 
 `random/` keeps ROOT's face: `TRandom`, `TRandom1`, `TRandom2`, `TRandom3` and
 `gRandom` are subclasses of the engine's classes that add `Rndm`, `Rannor` and
