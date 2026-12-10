@@ -114,6 +114,10 @@ def _with_args(files: list[str], args: tuple[str, ...]) -> list[str]:
     return [*files, "--", *args] if args else files
 
 
+#: A header's suffixes. CMake lets one be listed among a program's sources and compiles none
+#: of them - ``ROOT_ADD_GTEST(t t.cxx Helper.h)`` - since the source that includes it has it.
+HEADERS = frozenset({".h", ".hh", ".hpp", ".hxx"})
+
 #: A command line made runnable: its argv and the xrdroot subcommands it uses.
 Line = tuple[tuple[str, ...], frozenset[str]]
 
@@ -261,10 +265,10 @@ def _program(test: Test, context: Context, logs: Path) -> Line | Unrunnable:
     """A built executable run as itself; else a program's sources through ``xrdroot run``."""
     if test.launch:
         return (_rewrite(test.launch, context), *test.args), frozenset()
-    if not test.files:
+    files = [str(context.work / name) for name in test.files if Path(name).suffix not in HEADERS]
+    if not files:
         return Unrunnable("SKIP", f"runs {test.program or 'a program'} with no sources the "
                                   "harness can find")
-    files = [str(context.work / name) for name in test.files]
     return _xrdroot(context, "run", *_with_args(files, test.args)), frozenset({"run"})
 
 

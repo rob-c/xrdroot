@@ -114,6 +114,17 @@ def test_a_program_runs_all_its_sources_with_its_arguments_after_a_double_dash(t
 
 def test_a_program_with_no_sources_is_a_skip(tmp_path):
     assert unrunnable(tmp_path, runner="program", files=()).status == "SKIP"
+    assert unrunnable(tmp_path, runner="program", files=("t/only.h",)).status == "SKIP"
+
+
+def test_a_header_cmake_lists_among_a_programs_sources_is_not_run_as_one(tmp_path):
+    """``ROOT_ADD_GTEST(t t.cxx Helper.h)``: CMake compiles ``t.cxx``, which includes the
+    header as it means to - after a ``#define`` of its own, in ROOT's sample-callback test."""
+    files = ("t/t.cxx", "t/Helper.h", "t/more.hxx", "t/u.cxx")
+    made = planned(tmp_path, runner="program", files=files, args=())
+    work = tmp_path / "work"
+    assert made.argv == ("py", "-m", "xrdroot", "run", f"{work}/t/t.cxx", f"{work}/t/u.cxx")
+    assert planned(tmp_path, runner="gtest", files=files, args=()).argv == made.argv
 
 
 def test_a_root_command_line_is_xrdroot_root_with_the_same_words(tmp_path):
