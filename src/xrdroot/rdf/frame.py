@@ -948,9 +948,10 @@ class RDataFrame:
         return self._book(actions.Count(self._node, []))
 
 
-    def Sum(self, column: str | None = None) -> Result:
-        """Every value of a column added up; every element, of a collection."""
-        return self._book(actions.Sum(self._node, self._single(column, "Sum")))
+    def Sum(self, column: str | None = None, initial: Any = 0) -> Result:
+        """Every value of a column added up; every element, of a collection - and
+        ``initial`` with them, which is what ROOT's ``Sum<T>(column, initValue)`` starts at."""
+        return self._book(actions.Sum(self._node, self._single(column, "Sum"), initial))
 
     def Mean(self, column: str | None = None) -> Result:
         return self._book(actions.Mean(self._node, self._single(column, "Mean")))

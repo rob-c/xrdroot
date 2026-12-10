@@ -259,6 +259,11 @@ class Sum(Action):
 
     kind = "Sum"
 
+    def __init__(self, node: Selector, inputs: Sequence[Definition], initial: Any = 0) -> None:
+        super().__init__(node, inputs)
+        #: What the sum starts at - ROOT's ``initValue`` - added once, to the whole.
+        self.initial = initial
+
     def partial(self, batch: Batch) -> Any:
         (values,) = self.columns(batch)
         return [_exact_sum(elements(self.inputs[0].name, values, self.kind))]
@@ -267,9 +272,10 @@ class Sum(Action):
         return acc + part
 
     def finish(self, acc: Any, flow: dict[int, tuple[int, int]]) -> Any:
-        if all(isinstance(each, int) for each in acc):
-            return sum(acc)
-        return math.fsum(acc)
+        parts = [*acc, self.initial]
+        if all(isinstance(each, int) for each in parts):
+            return sum(parts)
+        return math.fsum(parts)
 
 
 class Mean(Action):

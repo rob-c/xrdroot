@@ -73,6 +73,17 @@ def test_an_action_given_no_column_of_a_frame_without_defaults_is_refused(
             frame.Filter(lambda x: x > 1).Count()
 
 
+def test_a_sum_starts_at_the_value_it_is_given(tmp_path: Path) -> None:
+    """ROOT's ``Sum<T>(column, initValue)``: added once, to the whole - of integers still
+    an integer, and nothing but the value when no entry is left."""
+    with RDataFrame("t", str(_file(tmp_path)), ["b2"], step=2) as frame:
+        sums = [frame.Sum("b2", 1), frame.Sum(initial=2), frame.Sum("b1", 0.5),
+                frame.Sum("b2", 1.5), frame.Filter("b1 > 99").Sum("b2", 7)]  # fmt: skip
+        values = [each.GetValue() for each in sums]
+    assert values == [4, 5, 15.5, 4.5, 7]
+    assert [type(each) for each in values] == [int, int, float, float, int]
+
+
 def test_a_frame_of_a_tree_takes_its_default_columns_after_it(tmp_path: Path) -> None:
     with xrdroot.open_root(_file(tmp_path)) as read:
         assert RDataFrame(read["t"], ["b2"]).Sum().GetValue() == 3
