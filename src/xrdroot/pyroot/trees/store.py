@@ -203,6 +203,22 @@ class Slot:
             self.chunks = [concatenate(self.chunks)]
         return self.chunks[0]
 
+    def newest(self, count: int) -> dict[str, Any]:
+        """The last ``count`` entries, as the one column a leaf is: joined from the rows they
+        were filled in and from no others. A tree written as it is filled asks for the
+        entry just filled at every one, and :meth:`column` would join the whole fill again
+        for each - every vector of every entry copied once an entry."""
+        self.seal()
+        kept: list[Any] = []
+        held = 0
+        for chunk in reversed(self.chunks):
+            if held >= count:
+                break
+            kept.insert(0, chunk)
+            held += len(chunk)
+        tail = kept[0] if len(kept) == 1 else concatenate(kept)
+        return {self.name: take(tail, np.arange(held - count, held))}
+
     def spec(self) -> Any:
         """What :meth:`xrdroot.WritableDirectory.tree` is told this column is."""
         if self.kind == TEXT:
@@ -244,6 +260,19 @@ def _kind(code: str, address: Address, size: int, counter: str | None) -> str:
     if counter is not None:
         return COUNTED
     return FIXED if size > 1 else SCALAR
+
+
+def _newest(slot: Any, last: int | None) -> dict[str, Any]:
+    """A slot's columns of its ``last`` entries - of every entry, told no number. A slot
+    that cannot say which rows the newest are in is asked for all of them."""
+    if last is None:
+        return dict(slot.columns())
+    own = getattr(slot, "newest", None)
+    if own is not None:
+        return dict(own(last))
+    whole = slot.columns()
+    return {key: take(values, np.arange(len(values) - last, len(values)))
+            for key, values in whole.items()}  # fmt: skip
 
 
 def _jagged(rows: list[Any], dtype: np.dtype[Any]) -> Jagged:
@@ -383,17 +412,18 @@ class Store:
         """Is every leaf of this list of one type, as ROOT's one-basket layout needs?"""
         return len(group) > 1 and len({(slot.code, slot.kind) for slot in group}) == 1
 
-    def columns(self) -> dict[str, Any]:
-        """Every column to write: all but the counters, which are written from the rows."""
+    def columns(self, last: int | None = None) -> dict[str, Any]:
+        """Every column to write: all but the counters, which are written from the rows -
+        of the ``last`` entries alone, for a tree that is written as it is filled."""
         counted = self.counters()
         joined = self.joined()
         found: dict[str, Any] = {}
         for name, group in joined.items():  # one column for a leaf list: a row of its leaves
-            found[name] = np.column_stack([leaf.column() for leaf in group])
+            found[name] = np.column_stack([_newest(leaf, last)[leaf.name] for leaf in group])
         for name, slot in self.slots.items():
             if name in counted or (slot.branch in joined and name != slot.branch):
                 continue  # a leaf of a leaf list is in that list's own column
-            found.update(slot.columns())
+            found.update(_newest(slot, last))
         return found
 
     def specs(self) -> dict[str, Any]:
@@ -441,14 +471,10 @@ class Store:
             tree, self.live, self.live_done = self.live, None, True
         else:
             tree = self._made(directory, name, title, classname, empty)
-        if self.entries:
+        if self.entries and not live:  # a tree fed as it was filled holds every entry already
             columns = self.columns()
-            named = (name, title, classname)
-            first = self.live_first if live else self._first_flush(directory, named, columns)
-            if not live:
-                self._clustered(tree, columns, finish, first)
-            else:
-                self._clustered(tree, columns, finish, first, start=self.live_at)
+            first = self._first_flush(directory, (name, title, classname), columns)
+            self._clustered(tree, columns, finish, first)
         return tree
 
     def _made(self, directory: Any, name: str, title: str, classname: str, empty: bool) -> Any:
@@ -514,24 +540,31 @@ class Store:
         return self.raw * RAW_MARGIN >= -self.auto_flush
 
     def _live_feed(self) -> None:
-        """Hand the newest entries to the tree in the file, saving it where ROOT saves it."""
-        columns = self.columns()
+        """Hand the newest entries to the tree in the file, saving it where ROOT saves it.
+
+        Only those entries' columns are made: the tree holds the ones before them already.
+        """
+        base = self.live_at
+        if base >= self.entries:
+            return  # nothing filled since the tree was last fed
+        columns = self.columns(self.entries - base)
         if self.live_first is None:
-            self._live_crossed(columns)
+            self._live_crossed(columns, base)
         if self.live_first is not None:
-            self._clustered(self.live, columns, False, self.live_first, start=self.live_at)
+            self._clustered(self.live, columns, False, self.live_first, self.live_at, base)
         self.live_at = self.entries
 
-    def _live_crossed(self, columns: dict[str, Any]) -> None:
+    def _live_crossed(self, columns: dict[str, Any], base: int) -> None:
         """Feed one entry at a time until the tree's own baskets pass the autoflush's bytes.
 
         One at a time is what tells the entry: ROOT looks at the bytes on file after every
         ``Fill``, and only a tree holding the entries one by one can say which of them made
-        the baskets that went out pass the threshold.
+        the baskets that went out pass the threshold. ``columns`` hold the entries from
+        ``base`` on.
         """
         tree = self.live
         while self.live_at < self.entries and tree.crossed is None:
-            rows = np.array([self.live_at])
+            rows = np.array([self.live_at - base])
             tree.extend({key: take(values, rows) for key, values in columns.items()})
             self.live_at += 1
         if tree.crossed is not None:
@@ -581,6 +614,7 @@ class Store:
         finish: bool,
         first: int | None,
         start: int = 0,
+        base: int = 0,
     ) -> None:
         """The entries written cluster by cluster, each ended where a cluster does.
 
@@ -592,7 +626,9 @@ class Store:
         to be ``finish``-ed, nothing does: those baskets are still filling. At the ``first``
         autoflush ``TTree::OptimizeBaskets`` resizes the baskets, and from there the tree
         flushes every as many entries again. The first ``start`` entries are already in the
-        tree - the fill handed them over as they came - so only what ends after them is done.
+        tree - the fill handed them over as they came - so only what ends after them is done;
+        ``columns`` hold the entries from ``base`` on, which a tree fed as it is filled is
+        given no more than.
         """
         every = self.auto_flush if first is None else first
         if every > 0:
@@ -602,7 +638,7 @@ class Store:
         for low, stop in zip([0, *stops[:-1]], stops, strict=True):
             if stop <= start:
                 continue  # already in the tree, flush and save done with it
-            rows = np.arange(max(low, start), stop)
+            rows = np.arange(max(low, start), stop) - base
             tree.extend({key: take(values, rows) for key, values in columns.items()})
             self._ended(tree, stop, finish or stop in ended)
             self._saved(tree, stop, first, every)
