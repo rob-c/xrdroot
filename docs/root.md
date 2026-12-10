@@ -4795,6 +4795,8 @@ Loading is ROOT's:
   `[ libEvent ]`, then `class ns::Event`, `namespace ns`, `typedef` and
   `enum` lines - found by the name's outermost part, a template's without
   its arguments.
+- A global a line given to `gROOT->ProcessLine` declares (`Marker m;`) is the
+  session's: its destructor runs as the session ends, as ROOT's does.
 - A macro that `#include`s a header a library was built from translates it
   again - the translator needs its types - and then uses the library's own
   classes and functions, loaded before or after: there is one `Shape`, with

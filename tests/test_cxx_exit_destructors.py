@@ -23,3 +23,25 @@ def test_objects_alive_as_a_program_exits_keep_their_destructors_but_a_globals(
     runtime.exiting()
     assert len(runtime.STATIC) == 1
     assert leaked._cxx_released and not held._cxx_released
+
+
+def test_a_global_a_processed_line_declares_is_destroyed_as_the_session_ends(
+    monkeypatch: Any,
+) -> None:
+    """``gROOT->ProcessLine("Marker m1;")`` in a macro makes a global of the interpreter, and
+    ROOT runs its destructor on the way out: roottest's cmsUnload scripts print ``dest`` for
+    each one so declared."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.pycint.execute import process_line
+
+    monkeypatch.setattr(runtime, "STATIC", [])
+    process_line("struct ExitMarker { int kept = 0; ~ExitMarker() { kept = 1; } };")
+    process_line("ExitMarker exit_marker_one;")
+    try:
+        assert any(space is vars(ROOT) for space in runtime.STATIC)
+        runtime.exiting()
+        assert ROOT.exit_marker_one._cxx_released is False
+        assert type(ROOT.exit_marker_one)._cxx_released is True
+    finally:
+        type.__setattr__(type(ROOT.exit_marker_one), "_cxx_released", False)
+        del ROOT.exit_marker_one

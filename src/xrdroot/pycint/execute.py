@@ -29,6 +29,7 @@ from typing import Any
 from ..pycxx import execute as _cxx
 from ..pycxx.errors import MacroError, Refusal
 from ..pycxx.runtime.namespace import DECLARED
+from ..pycxx.runtime.objects import static_storage
 from ..pycxx.translation import translation
 from .dialect import ROOT as DIALECT
 from .library import aclic
@@ -472,6 +473,8 @@ def _global(text: str, root: Any) -> bool:
     for name, value in made.items():
         if name not in before and not name.startswith("_"):
             setattr(namespace, name, value)
+    # What the session keeps there is its static storage: C++ destroys it as the session ends.
+    static_storage(vars(namespace))
     return True
 
 
