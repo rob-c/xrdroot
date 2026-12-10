@@ -40,6 +40,21 @@ def test_a_display_prints_every_column_by_name_with_roots_digits(capsys):
     )
 
 
+def test_a_vector_of_result_pointers_holds_the_results_assigned_to_it():
+    """``std::vector<ROOT::RDF::RResultPtr<double>> vals(64)``, as ROOT's test of frames run
+    side by side makes one: null pointers, each then assigned a booked result."""
+    results = ROOT.std.vector["ROOT::RDF::RResultPtr<double>"](3)
+    assert [(bool(each), each.IsReady()) for each in results] == [(False, False)] * 3
+    with pytest.raises(RuntimeError, match="Trying to access the contents of a null RResultPtr"):
+        results[0].GetValue()
+    booked = _frame().Mean("x")
+    results[1] = booked
+    assert results[1] is booked  # a copy of the pointer, which is the one result
+    assert (bool(booked), booked.IsReady()) == (True, False)
+    assert (results[1].GetValue(), booked.IsReady()) == (4.5, True)
+    assert ROOT.RDF.RResultPtr["double"] is ROOT.RDF.RResultPtr
+
+
 def test_a_display_quotes_strings_and_spells_booleans_as_cpp_does():
     words = np.array(["hi", "yo"])
     df = ROOT.RDF.FromNumpy({"s": words, "b": np.array([True, False]), "f": np.array([1e20, 0])})

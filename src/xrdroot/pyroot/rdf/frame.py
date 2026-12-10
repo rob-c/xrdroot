@@ -79,9 +79,16 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
 
 
 class RResultPtr:
-    """``RResultPtr``: a booked result; its value, when asked for, as a PyROOT object."""
+    """``RResultPtr``: a booked result; its value, when asked for, as a PyROOT object.
 
-    def __init__(self, inner: Any, taken: bool = False, kinds: tuple[str, ...] = ()) -> None:
+    ``RResultPtr<double>`` is this class whatever the result is - a result says its own
+    type - and one made of nothing is ROOT's null pointer, which a
+    ``std::vector<RResultPtr<double>> results(64)`` is full of until each is assigned.
+    """
+
+    def __init__(
+        self, inner: Any = None, taken: bool = False, kinds: tuple[str, ...] = ()
+    ) -> None:
         self._inner = inner
         self._styled = False
         self._taken = taken
@@ -92,6 +99,15 @@ class RResultPtr:
     #: C++'s ``*booked`` reads its value through the macro runtime's cell protocol.
     _cint_cell = True
 
+    def __class_getitem__(cls, kind: Any) -> type[RResultPtr]:
+        return cls
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
+        """A copy points at the same result, as a copied ``RResultPtr`` shares ROOT's: a
+        container holding its elements by value - ``results[i] = frame.Mean("x")`` - keeps
+        the booked result, and not a second frame that would run its own loop."""
+        return self
+
     @property
     def value(self) -> Any:
         return self.GetValue()
@@ -101,7 +117,10 @@ class RResultPtr:
 
     def GetValue(self) -> Any:
         """The value; a histogram the first time in ``gStyle``'s attributes, as ``TH1``'s
-        constructor gives the one ROOT fills."""
+        constructor gives the one ROOT fills. A null pointer has none, and says so in
+        the words of ROOT's ``std::runtime_error``."""
+        if self._inner is None:
+            raise RuntimeError("Trying to access the contents of a null RResultPtr.")
         found = self._inner.GetValue()
         taken = _vector_of(found, self._kinds) if self._taken else found
         found = presented(taken, style=not self._styled)
@@ -112,7 +131,11 @@ class RResultPtr:
     GetSharedPtr = GetValue
 
     def IsReady(self) -> bool:
-        return bool(self._inner.IsReady())
+        return self._inner is not None and bool(self._inner.IsReady())
+
+    def __bool__(self) -> bool:
+        """``explicit operator bool``: does it point at a result?"""
+        return self._inner is not None
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
