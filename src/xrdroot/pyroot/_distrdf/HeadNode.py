@@ -338,6 +338,7 @@ def _tree_rdf_from_range(current_range: Ranges.TreeRangePerc) -> TaskObjects:
         return TaskObjects(None, entries)
     chain = treeutils.chain_of(clustered.treenames, clustered.filenames, clustered.friendinfo)
     inner = source_of(RDataFrame(chain)._inner)
+    inner.samples = clustered.samples or ()  # a spec's samples, a file each: its metadata
     made = _cached_frame(current_range.exec_id, inner, clustered.globalstart, clustered.globalend)
     return TaskObjects(made, entries)
 
@@ -361,6 +362,20 @@ class RDatasetSpecHeadNode(TreeHeadNode):
         self.subtreenames = spec.GetTreeNames()
         self.inputfiles = spec.GetFileNameGlobs()
         self.maintreename = self.subtreenames[0] if self.subtreenames else ""
+        #: The sample each tree of each file is part of, by ``file/tree``: what a task's
+        #: frame tells a ``DefinePerSample`` of the files it reads.
+        self.sampleMap = {
+            f"{file}/{tree}": sample
+            for sample in spec.GetSamples()
+            for tree, file in zip(sample.GetTreeNames(), sample.GetFileNameGlobs(), strict=True)
+        }
+
+    def _build_ranges(self) -> list[Any]:
+        assert self.npartitions is not None, "the backend says how many partitions there are"
+        return Ranges.get_percentage_ranges(
+            self.subtreenames, self.inputfiles, self.npartitions, self.friendinfo, self.exec_id,
+            self.sampleMap,
+        )  # fmt: skip
 
 
 class RNTupleHeadNode(HeadNode):

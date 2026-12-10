@@ -74,22 +74,47 @@ def test_the_rdf_namespace_has_the_models_and_namespaces_distributed_rdf_needs()
         ROOT.RDF.Experimental.Vary  # noqa: B018
 
 
-def test_metadata_gives_each_value_as_asked_or_a_default():
+def test_metadata_gives_each_value_as_what_it_was_added_as_or_a_default():
+    """ROOT 6.40.04 keeps the values as JSON: a value is read back only as the type it was
+    added as, and these are the oracle's dumps and the texts of its ``std::logic_error``."""
     meta = RMetaData()
-    meta.Add("lumi", "2.5")
-    meta.Add("n", 3)
-    assert (meta.GetD("lumi"), meta.GetI("n"), meta.GetS("n")) == (2.5, 3, "3")
-    assert meta.GetI("missing", 7) == 7 and meta.Dump("n") == "3"
-    with pytest.raises(RuntimeError, match="No key with name missing"):
-        meta.GetS("missing")
+    for key, value in [("n", 3), ("lumi", 2.5), ("name", "x"), ("whole", 1.0), ("big", 1e22),
+                       ("uni", 'é"q'), ("seen", np.int32(4)), ("scale", np.float32(0.5)),
+                       ("flag", True)]:  # fmt: skip
+        meta.Add(key, value)
+    assert (meta.GetI("n"), meta.GetD("lumi"), meta.GetS("name")) == (3, 2.5, "x")
+    assert (meta.GetI("seen"), meta.GetD("scale"), meta.GetI("flag")) == (4, 0.5, 1)
+    assert [meta.Dump(key) for key in ("n", "lumi", "name", "whole", "big", "uni")] == [
+        "3", "2.5", '"x"', "1.0", "1e+22", '"é\\"q"',
+    ]  # fmt: skip
+    refused = {}
+    for asked, key in [(meta.GetS, "n"), (meta.GetD, "n"), (meta.GetI, "lumi"),
+                       (meta.GetI, "absent")]:  # fmt: skip
+        with pytest.raises(RuntimeError) as told:
+            asked(key)
+        refused[asked.__name__, key] = str(told.value)
+    assert refused == {
+        ("GetS", "n"): "Metadata value found at key 'n' is not of type string.",
+        ("GetD", "n"): "Metadata value found at key 'n' is not of type double.",
+        ("GetI", "lumi"): "Metadata value found at key 'lumi' is not of type int.",
+        ("GetI", "absent"): "No key with name absent in the metadata object.",
+    }
+    assert (meta.GetI("gone", 7), meta.GetD("gone", 2), meta.GetS("gone", "d")) == (7, 2.0, "d")
+    # A key that is dumped without being there is there from then on, holding nothing.
+    assert meta.Dump("missing") == "null"
+    with pytest.raises(RuntimeError, match="at key 'missing' is not of type int"):
+        meta.GetI("missing")
+    meta.Add("n", "three")  # adding again is overwriting, with whatever type
+    assert meta.GetS("n") == "three"
 
 
 def test_a_sample_names_its_tree_once_for_every_file_or_once_each():
     sample = RSample("s", "t", ["a.root", "b.root"])
     assert sample.GetTreeNames() == ["t", "t"] and sample.GetSampleName() == "s"
     assert isinstance(sample.GetMetaData(), RMetaData)
-    with pytest.raises(ValueError, match="2 tree names for 3 files"):
+    with pytest.raises(RuntimeError) as told:  # ROOT's std::logic_error, in its words
         RSample("s", ["t", "u"], ["a", "b", "c"])
+    assert str(told.value) == "Mismatch between number of trees and file globs."
 
 
 def test_a_dataset_spec_is_read_as_a_chain_of_its_samples(tmp_path):
@@ -104,6 +129,34 @@ def test_a_dataset_spec_is_read_as_a_chain_of_its_samples(tmp_path):
     assert list(ROOT.RDataFrame(spec).Take["int"]("x").GetValue()) == [2, 3, 4, 5, 6]
     spec.WithGlobalRange((8, None))
     assert ROOT.RDataFrame(spec).Count().GetValue() == 2
+
+
+def test_a_spec_is_given_roots_range_of_entries_made_as_its_constructors_make_it(tmp_path):
+    """``RDatasetSpec::REntryRange()``, ``(end)`` and ``(begin, end)``, and the braces C++
+    makes one of; ROOT's ``dataframe_datasetspec.py`` builds its specs with these."""
+    REntryRange = ROOT.RDF.Experimental.RDatasetSpec.REntryRange
+    whole, before, between = REntryRange(), REntryRange(4), REntryRange(1, 4)
+    assert (whole.fBegin, whole.fEnd) == (0, 2**63 - 1)
+    assert (before.fBegin, before.fEnd, between.fBegin, between.fEnd) == (0, 4, 1, 4)
+    assert (repr(whole), repr(between)) == ("<REntryRange 0 to the end>", "<REntryRange 1 to 4>")
+    with pytest.raises(RuntimeError) as told:
+        REntryRange(100, 7)
+    assert str(told.value) == (
+        "The starting entry cannot be larger than the ending entry in the creation of a "
+        "dataset specification."
+    )
+    spec = RDatasetSpec().AddSample(("", "t", _write(tmp_path / "a.root", "t", range(10))))
+    taken = {}
+    for name, given in [("whole", whole), ("before", before), ("between", between),
+                        ("none", None), ("braces", [7]), ("empty", REntryRange(2, 2))]:  # fmt: skip
+        frame = ROOT.RDataFrame(spec.WithGlobalRange(given))
+        taken[name] = list(frame.Take["int"]("x").GetValue())
+        frame.close()
+    assert taken == {
+        "whole": list(range(10)), "before": [0, 1, 2, 3], "between": [1, 2, 3],
+        "none": list(range(10)), "braces": list(range(7)), "empty": [],
+    }  # fmt: skip
+    assert spec.WithGlobalRange().GetEntryRangeEnd() == 2**63 - 1  # ROOT's largest Long64_t
 
 
 def test_a_dataset_spec_reads_its_friends_beside_it(tmp_path):

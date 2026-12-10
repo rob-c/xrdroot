@@ -9,66 +9,140 @@ ROOT 6.36 gave up, warning as ROOT does when it is used.
 
 from __future__ import annotations
 
+import copy
+import json
 from collections.abc import Iterable
 from typing import Any
 
-from .treeutils import RFriendInfo, chain_of
+import numpy as np
 
-__all__ = ["RMetaData", "RSample", "RDatasetSpec", "Experimental"]
+from ...cppstd.containers import string as StdString
+from .treeutils import RFriendInfo, chain_of, file_names, tree_names
+
+__all__ = [
+    "RMetaData",
+    "RSample",
+    "REntryRange",
+    "RDatasetSpec",
+    "RetrieveSpecFromJson",
+    "MoveOutSamples",
+    "Experimental",
+]
+
+
+#: What ``RMetaData::GetI``, ``GetD`` and ``GetS`` each take a value to be: the Python type
+#: ROOT's JSON holds it as, and the name ROOT's error gives the type.
+KINDS = {"I": (int, "int"), "D": (float, "double"), "S": (str, "string")}
+
+#: A getter given no default: ROOT's overload of one argument, which refuses a missing key.
+_REQUIRED: Any = object()
 
 
 class RMetaData:
-    """``RMetaData``: a sample's metadata, a value for each key."""
+    """``RMetaData``: a sample's metadata, a value for each key.
+
+    ROOT keeps the values as JSON, so each is an integer, a floating-point number or a
+    string - whichever it was added as - and is read back only as what it is: ``GetD`` of
+    an integer is ROOT's ``std::logic_error``, as is any key that is not there when no
+    default was given.
+    """
 
     def __init__(self) -> None:
         self._values: dict[str, Any] = {}
 
-    def Add(self, key: str, value: Any) -> None:
-        self._values[str(key)] = value
+    def Add(self, key: Any, value: Any) -> None:
+        """``Add(key, value)``: the value under ``key``, in place of any other there."""
+        self._values[str(key)] = _json_value(value)
 
-    def _get(self, key: str, default: Any, kind: type) -> Any:
-        if str(key) in self._values:
-            return kind(self._values[str(key)])
-        if default is None:
-            raise RuntimeError(f"No key with name {key} in the metadata object.")
-        return kind(default)
+    def _get(self, key: Any, default: Any, letter: str) -> Any:
+        kind, named = KINDS[letter]
+        if str(key) not in self._values:
+            if default is _REQUIRED:
+                raise RuntimeError(f"No key with name {key} in the metadata object.")
+            return kind(default)
+        found = self._values[str(key)]
+        if type(found) is not kind:
+            raise RuntimeError(f"Metadata value found at key '{key}' is not of type {named}.")
+        return found
 
-    def GetI(self, key: str, default: Any = None) -> int:
-        return int(self._get(key, default, int))
+    def GetI(self, key: Any, defaultVal: Any = _REQUIRED) -> int:
+        return int(self._get(key, defaultVal, "I"))
 
-    def GetD(self, key: str, default: Any = None) -> float:
-        return float(self._get(key, default, float))
+    def GetD(self, key: Any, defaultVal: Any = _REQUIRED) -> float:
+        return float(self._get(key, defaultVal, "D"))
 
-    def GetS(self, key: str, default: Any = None) -> str:
-        return str(self._get(key, default, str))
+    def GetS(self, key: Any, defaultVal: Any = _REQUIRED) -> str:
+        return str(self._get(key, defaultVal, "S"))
 
-    def Dump(self, key: str) -> str:
-        return repr(self._values[str(key)])
+    def Dump(self, key: Any) -> str:
+        """``Dump(key)``: the value as JSON spells it - a string in its quotes - and
+        ``null`` for a key that is not there, which ROOT's JSON then has, as nothing."""
+        return json.dumps(self._values.setdefault(str(key), None), ensure_ascii=False)
+
+
+def _json_value(value: Any) -> Any:
+    """A value as ROOT's three ``Add`` overloads keep it: an ``int``, a ``double`` or a
+    string - a C++ string, or a NumPy number, as Python's own."""
+    if isinstance(value, (bool, int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return float(value)
+    return str(value)
+
+
+#: ROOT's ``std::logic_error`` for tree names that are neither one nor one for each file.
+MISMATCH = "Mismatch between number of trees and file globs."
+
+
+def _is_text(given: Any) -> bool:
+    """Is this one string - Python's, or the ``std::string`` a C++ program passes?"""
+    return isinstance(given, (str, StdString))
 
 
 def _names(given: Any) -> list[str]:
     """One name, or several - a list, a tuple or a vector of them - as a list."""
-    if isinstance(given, str):
-        return [given]
+    if _is_text(given):
+        return [str(given)]
     return [str(each) for each in given]
 
 
+def _is_pairs(given: Any) -> bool:
+    """Is this ROOT's ``vector<pair<string, string>>`` - each a tree's name with where its
+    file is - rather than a name or a list of names?"""
+    return not _is_text(given) and not any(_is_text(each) for each in given)
+
+
+def _trees_and_files(treeNames: Any, fileNameGlobs: Any) -> tuple[list[str], list[str]]:
+    """The tree to read in each file: one name for all of them, or one each."""
+    trees, files = _names(treeNames), _names(fileNameGlobs)
+    if len(trees) != 1 and len(trees) != len(files):
+        raise RuntimeError(MISMATCH)
+    return (trees * len(files) if len(trees) == 1 else trees), files
+
+
 class RSample:
-    """``RSample``: trees of a name, or of a name each, in files, with metadata."""
+    """``RSample``: trees of a name, or of a name each, in files, with metadata.
+
+    ROOT's four constructors are taken: a tree in a file, a tree in several files, pairs
+    of a tree and its file, and trees with their files. A file's name may be a glob, and
+    - as in ROOT, which adds each to a ``TChain`` to find out - what the sample then
+    names is the files the glob matches, in a chain's order.
+    """
 
     def __init__(
-        self, sampleName: str, treeNames: Any, fileNameGlobs: Any, metaData: Any = None
+        self, sampleName: Any, treeNames: Any, fileNameGlobs: Any = None, metaData: Any = None
     ) -> None:
         self._name = str(sampleName)
-        self._files = _names(fileNameGlobs)
-        trees = _names(treeNames)
-        self._trees = trees * len(self._files) if len(trees) == 1 else trees
-        if len(self._trees) != len(self._files):
-            raise ValueError(
-                f"the sample {self._name!r} has {len(self._trees)} tree names for "
-                f"{len(self._files)} files; give one name, or one for each file"
-            )
+        if fileNameGlobs is None or isinstance(fileNameGlobs, RMetaData):
+            metaData = fileNameGlobs
+            pairs = [_names(pair) for pair in treeNames]
+            trees, files = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
+        else:
+            trees, files = _trees_and_files(treeNames, fileNameGlobs)
+        chain = chain_of(trees, files, None)
+        self._trees, self._files = tree_names(chain), file_names(chain)
         self._meta = RMetaData() if metaData is None else metaData
+        self._id = 0
 
     def GetSampleName(self) -> str:
         return self._name
@@ -82,9 +156,78 @@ class RSample:
     def GetMetaData(self) -> RMetaData:
         return self._meta
 
+    def GetSampleId(self) -> int:
+        """Which of its specification's samples this is, counting from zero."""
+        return self._id
+
+    def SetSampleId(self, id: int) -> None:
+        self._id = int(id)
+
+    def __eq__(self, other: object) -> bool:
+        """Samples of the same name are the same sample, as ROOT compares them."""
+        return isinstance(other, RSample) and other._name == self._name
+
+    def __hash__(self) -> int:
+        return hash(self._name)
+
+
+#: ROOT's ``std::numeric_limits<Long64_t>::max()``: where a range with no end ends.
+NO_END = 2**63 - 1
+
+
+class REntryRange:
+    """``RDatasetSpec::REntryRange``: the entries of the dataset as a whole that a frame goes
+    through, from ``fBegin`` up to ``fEnd`` - ROOT's largest ``Long64_t`` when it has no end.
+
+    Made of nothing it is every entry, of one number the entries before it, and of two
+    those from the first up to the second, as ROOT's three constructors make it.
+    """
+
+    def __init__(self, first: Any = None, second: Any = None) -> None:
+        self.fBegin = 0
+        self.fEnd = NO_END
+        if second is not None:
+            self.fBegin, self.fEnd = int(first), int(second)
+        elif first is not None:
+            self.fEnd = int(first)
+        if self.fBegin > self.fEnd:
+            raise RuntimeError(
+                "The starting entry cannot be larger than the ending entry in the "
+                "creation of a dataset specification."
+            )
+
+    def __repr__(self) -> str:
+        return f"<REntryRange {self.fBegin} to {'the end' if self.fEnd == NO_END else self.fEnd}>"
+
+
+def _entry_range(given: Any) -> REntryRange:
+    """The range a spec is given: ROOT's own, the braces C++ makes one of, or xrdroot's
+    ``(begin, None)`` for one with no end."""
+    if isinstance(given, REntryRange):
+        return given
+    bounds = [] if given is None else list(given)
+    if len(bounds) == 2 and bounds[1] is None:
+        return REntryRange(bounds[0], NO_END)
+    return REntryRange(*bounds)
+
+
+def _own(source: Any) -> None:
+    """A spec's chain was made for its frame alone, which is therefore the one to close it:
+    the files of the samples and, read beside them, those of every friend."""
+    from ...rdf.patchwork import Befriended
+    from ...rdf.sources import Table
+
+    if isinstance(source, Befriended):
+        for part in [source.main, *(friend.source for friend in source.friends)]:
+            _own(part)
+    if isinstance(source, (Table, Befriended)):
+        source.owned = True
+
 
 class RDatasetSpec:
     """``RDatasetSpec``: the samples a frame reads, their friends and the range of entries."""
+
+    REntryRange = REntryRange
 
     def __init__(self) -> None:
         self._samples: list[RSample] = []
@@ -92,20 +235,31 @@ class RDatasetSpec:
         self._range: tuple[int, int | None] = (0, None)
 
     def AddSample(self, sample: Any) -> RDatasetSpec:
-        self._samples.append(sample if isinstance(sample, RSample) else RSample(*sample))
+        """``AddSample(sample)``: a copy of the sample - or one made of the braces a C++
+        program gives - numbered by where it is among the spec's."""
+        added = copy.copy(sample) if isinstance(sample, RSample) else RSample(*sample)
+        added.SetSampleId(len(self._samples))
+        self._samples.append(added)
         return self
 
-    def WithGlobalRange(self, entries: Any) -> RDatasetSpec:
-        begin, end = entries
-        self._range = (int(begin), None if end is None else int(end))
+    def WithGlobalRange(self, entryRange: Any = None) -> RDatasetSpec:
+        given = _entry_range(entryRange)
+        self._range = (given.fBegin, None if given.fEnd == NO_END else given.fEnd)
         return self
 
     def WithGlobalFriends(
-        self, treeNames: Any, fileNameGlobs: Any, alias: str = ""
+        self, treeNames: Any, fileNameGlobs: Any = "", alias: Any = ""
     ) -> RDatasetSpec:
-        trees, files = _names(treeNames), _names(fileNameGlobs)
-        trees = trees * len(files) if len(trees) == 1 else trees
-        self._friends.add(trees[0], str(alias or trees[0]), files, trees)
+        """``WithGlobalFriends``: a friend of the whole dataset, under ``alias`` - a tree in
+        a file or in several, trees with their files, or pairs of a tree and its file,
+        which then come with the alias alone."""
+        if _is_pairs(treeNames):
+            alias = fileNameGlobs
+            pairs = [_names(pair) for pair in treeNames]
+            trees, files = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
+        else:
+            trees, files = _trees_and_files(treeNames, fileNameGlobs)
+        self._friends.add(trees[0], str(alias) or trees[0], files, trees)
         return self
 
     def GetSampleNames(self) -> list[str]:
@@ -120,11 +274,17 @@ class RDatasetSpec:
     def GetSamples(self) -> list[RSample]:
         return list(self._samples)
 
+    def MoveOutSamples(self) -> list[RSample]:
+        """The samples, moved out as C++ moves them: the spec is left with none."""
+        moved, self._samples = self._samples, []
+        return moved
+
     def GetEntryRangeBegin(self) -> int:
         return self._range[0]
 
-    def GetEntryRangeEnd(self) -> int | None:
-        return self._range[1]
+    def GetEntryRangeEnd(self) -> int:
+        """Where the range ends: ROOT's largest ``Long64_t`` when it has no end."""
+        return NO_END if self._range[1] is None else self._range[1]
 
     def GetFriendInfo(self) -> RFriendInfo:
         return self._friends
@@ -133,15 +293,14 @@ class RDatasetSpec:
         """xrdroot's frame of all the samples' trees, chained, and the range of its entries
         the spec asks for: where it begins, and where it ends in the data there is."""
         from ...rdf.distributed import source_of
-        from ...rdf.sources import Table
         from .frame import RDataFrame
 
         chain = chain_of(self.GetTreeNames(), self.GetFileNameGlobs(), self._friends)
         whole = RDataFrame(chain, **options)._inner
         source = source_of(whole)
-        if isinstance(source, Table):
-            # The chain was made for this frame alone, which is therefore the one to close it.
-            source.owned = True
+        _own(source)
+        # Which sample each file of the chain is of: ``rdfsampleinfo_``'s name and metadata.
+        source.samples = [each for each in self._samples for _ in each.GetFileNameGlobs()]
         begin, end = self._range
         entries = len(source)
         return whole, begin, entries if end is None else min(end, entries)
@@ -155,6 +314,78 @@ class RDatasetSpec:
         if self._range == (0, None):
             return whole
         return _rdf.RDataFrame(Window(source_of(whole), begin, stop), **options)
+
+
+#: ROOT's ``std::runtime_error`` for a specification that names no sample.
+NO_SAMPLES = """The input specification does not contain any samples. Please provide the \
+samples in the specification like:
+{
+   "samples": {
+      "sampleA": {
+         "trees": ["tree1", "tree2"],
+         "files": ["file1.root", "file2.root"],
+         "metadata": {"lumi": 1.0, }
+      },
+      "sampleB": {
+         "trees": ["tree3", "tree4"],
+         "files": ["file3.root", "file4.root"],
+         "metadata": {"lumi": 0.5, }
+      },
+      ...
+   },
+})"""
+
+#: What a sample of a JSON specification must say, and ROOT's name for each in its error.
+REQUIRED = {"trees": "tree names", "files": "files"}
+
+
+def _json_metadata(given: dict[str, Any]) -> RMetaData:
+    """A sample's ``"metadata"``: strings, integers and floating-point numbers by key."""
+    made = RMetaData()
+    for key, value in given.items():
+        if type(value) not in (str, int, float):
+            raise RuntimeError("The metadata keys can only be of type [string|int|double].")
+        made.Add(key, value)
+    return made
+
+
+def _json_sample(name: str, given: dict[str, Any]) -> RSample:
+    for key, called in REQUIRED.items():
+        if key not in given:
+            raise RuntimeError(f"A list of {called} must be provided for sample {name}.")
+    metadata = _json_metadata(given["metadata"]) if "metadata" in given else None
+    return RSample(name, list(given["trees"]), list(given["files"]), metadata)
+
+
+def MoveOutSamples(spec: RDatasetSpec) -> list[RSample]:
+    """``ROOT::Internal::RDF::MoveOutSamples``: the spec's samples, which it then has not."""
+    return spec.MoveOutSamples()
+
+
+def RetrieveSpecFromJson(jsonFile: Any) -> RDatasetSpec:
+    """``ROOT::Internal::RDF::RetrieveSpecFromJson``: the specification a JSON file describes.
+
+    ``"samples"`` gives each sample by name - its ``"trees"``, its ``"files"`` and, when it
+    has any, its ``"metadata"`` - ``"friends"`` the trees and files of each friend by its
+    alias, and ``"range"`` the entries to go through: where they end, or where they begin
+    and end. The samples are added in the file's order, and the refusals are ROOT's.
+    """
+    with open(str(jsonFile), encoding="utf-8") as file:
+        full = json.load(file)
+    if not full.get("samples"):
+        raise RuntimeError(NO_SAMPLES)
+    spec = RDatasetSpec()
+    for name, sample in full["samples"].items():
+        spec.AddSample(_json_sample(name, sample))
+    for alias, friend in full.get("friends", {}).items():
+        trees, files = list(friend["trees"]), list(friend["files"])
+        if len(files) != len(trees) and len(trees) > 1:
+            raise RuntimeError("Mismatch between trees and files in a friend.")
+        spec.WithGlobalFriends(trees, files, alias)
+    bounds = list(full.get("range", []))
+    if len(bounds) in (1, 2):
+        spec.WithGlobalRange(REntryRange(*bounds))
+    return spec
 
 
 class _Experimental:
@@ -171,6 +402,19 @@ class _Experimental:
         The bar is drawn on stderr while an event loop runs; xrdroot's loops are not
         interactive, so the call is accepted and does nothing.
         """
+
+    @staticmethod
+    def FromSpec(jsonFile: Any, executor: Any = None) -> Any:
+        """``Experimental::FromSpec``: a frame of the dataset a JSON file specifies - its
+        samples with their metadata, its friends and its range of entries. Given an
+        ``executor``, as PyROOT takes one, the frame is a distributed one of that cluster."""
+        if executor is not None:
+            from .. import _distrdf
+
+            return _distrdf.FromSpec(jsonFile, executor=executor)
+        from .frame import RDataFrame
+
+        return RDataFrame(RetrieveSpecFromJson(jsonFile))
 
     @staticmethod
     def VariationsFor(result: Any) -> Any:

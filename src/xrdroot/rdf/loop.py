@@ -241,6 +241,17 @@ class Batch:
         if isinstance(definition, SlotColumn):
             return np.full(count, self.slot, np.uint32)
         assert isinstance(definition, PerSample)
+        return self._per_sample(definition, count)
+
+    def _per_sample(self, definition: PerSample, count: int) -> Any:
+        """One value for every entry of the batch, from what its file is.
+
+        A batch of no entries is of no file, so nothing is asked: ROOT calls a
+        ``DefinePerSample`` function when its loop gets to a file, and a loop over nothing
+        gets to none - a function that reads its sample's metadata has none to read.
+        """
+        if self.sample is None:
+            return np.zeros(0)
         value = np.asarray(definition.compute(self.sample))
         return np.full(count, value, dtype=value.dtype)
 
@@ -426,7 +437,7 @@ def run_task(
 ) -> tuple[list[Any], list[tuple[int, int]]]:
     """One batch: each result's partial, and each named filter's counts."""
     start, stop, index = task
-    sample = plan.source.sample(index) if stop > start else None
+    sample = plan.source.told(index) if stop > start else None
     batch = Batch(plan.source, (start, stop), slot, sample, {} if ranges is None else ranges,
                   plan.required)
     for node in plan.filters:

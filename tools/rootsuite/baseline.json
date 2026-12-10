@@ -578,7 +578,7 @@
   "pyunittest/roottest/root/ntuple/atlas-datavector/template_instantiation": "FAIL",
   "pyunittest/tmva/tmva/rbdt_xgboost": "PASS",
   "pyunittest/tree/dataframe/dataframe_cache": "PASS",
-  "pyunittest/tree/dataframe/dataframe_datasetspec": "FAIL",
+  "pyunittest/tree/dataframe/dataframe_datasetspec": "PASS",
   "pyunittest/tree/dataframe/dataframe_hist": "PASS",
   "pyunittest/tree/dataframe/dataframe_histograms": "PASS",
   "pyunittest/tree/dataframe/dataframe_merge_results": "PASS",

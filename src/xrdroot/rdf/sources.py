@@ -28,22 +28,37 @@ from .values import Objects, objects_column
 __all__ = ["Source", "Table", "Empty", "Joined", "SampleInfo", "open_named", "wrap"]
 
 
+#: ROOT's ``std::logic_error`` for a sample's name or metadata asked of data without samples.
+NO_SAMPLE = "RSampleInfo: sample data was requested but no samples are available."
+
+
 class SampleInfo:
     """``rdfsampleinfo_``: which file of the data a batch of entries is from.
 
     What a ``DefinePerSample`` callable is given: ``id`` is the file and the
     tree, ``"file.root/Events"``, as ROOT spells it, and ``entries`` the range
-    of entry numbers the file holds in the data as a whole.
+    of entry numbers the file holds in the data as a whole. ``sample`` is the
+    named sample the file is part of, when the data was made from a
+    specification of samples (:attr:`Source.samples`): whatever says its
+    name, its number and its metadata as ROOT's ``RSample`` does.
     """
 
-    __slots__ = ("id", "entries")
+    __slots__ = ("id", "entries", "sample")
 
-    def __init__(self, id: str, entries: tuple[int, int]) -> None:
+    def __init__(self, id: str, entries: tuple[int, int], sample: Any = None) -> None:
         self.id = id
         self.entries = entries
+        self.sample = sample
 
     def __repr__(self) -> str:
         return f"<SampleInfo {self.id!r} entries {self.entries[0]} to {self.entries[1]}>"
+
+    def __eq__(self, other: object) -> bool:
+        """Two are the same when they are of the same file and tree, as ROOT compares them."""
+        return isinstance(other, SampleInfo) and other.id == self.id
+
+    def __hash__(self) -> int:
+        return hash(self.id)
 
     def AsString(self) -> str:
         return self.id
@@ -53,8 +68,34 @@ class SampleInfo:
         taken - a translated C++ program's ``std::string`` is not Python's ``str``."""
         return str(text) in self.id
 
+    def Empty(self) -> bool:
+        return not self.id
+
     def EntryRange(self) -> tuple[int, int]:
         return self.entries
+
+    def NEntries(self) -> int:
+        return self.entries[1] - self.entries[0]
+
+    def _sampled(self) -> Any:
+        if self.sample is None:
+            raise RuntimeError(NO_SAMPLE)
+        return self.sample
+
+    def GetSampleName(self) -> str:
+        return str(self._sampled().GetSampleName())
+
+    def GetSampleId(self) -> int:
+        return int(self._sampled().GetSampleId())
+
+    def GetI(self, key: Any) -> int:
+        return int(self._sampled().GetMetaData().GetI(key))
+
+    def GetD(self, key: Any) -> float:
+        return float(self._sampled().GetMetaData().GetD(key))
+
+    def GetS(self, key: Any) -> str:
+        return str(self._sampled().GetMetaData().GetS(key))
 
     as_string = AsString
     contains = Contains
@@ -66,6 +107,10 @@ class Source:
 
     #: Whether closing the frame closes this: true for files the frame opened.
     owned = False
+
+    #: The named sample each file of the data is part of, in the files' order, when the
+    #: data was made from a specification of samples; none when it was not.
+    samples: Sequence[Any] = ()
 
     def __len__(self) -> int:
         raise NotImplementedError
@@ -95,6 +140,14 @@ class Source:
         """What the file at ``index`` of :meth:`boundaries` is: nothing, when there is none."""
         bounds = self.boundaries()
         return SampleInfo("", (bounds[index], bounds[index + 1]))
+
+    def told(self, index: int) -> SampleInfo:
+        """:meth:`sample` with the named sample the file is part of, which a loop hands a
+        ``DefinePerSample`` callable for its metadata."""
+        found = self.sample(index)
+        if index < len(self.samples):
+            found.sample = self.samples[index]
+        return found
 
     def cxx_type(self, name: str) -> str | None:
         """The C++ type the data declares a column as, when it says so itself."""

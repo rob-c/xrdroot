@@ -334,6 +334,35 @@ def test_a_dataset_spec_is_cut_like_a_chain_of_its_samples(tmp_path):
     assert len(said) == 1 and "global range is not supported" in said[0]
 
 
+def test_a_specs_samples_tell_every_task_their_name_and_metadata(tmp_path):
+    """ROOT's ``check_fromspec`` and ``check_definepersample``: a distributed task chains
+    the files of its range again, and is told which sample each of them is part of."""
+    first = _write(tmp_path / "a.root", count=10, flush_every=5)
+    second = _write(tmp_path / "b.root", "u", count=10, flush_every=5)
+    third = _write(tmp_path / "c.root", "u", count=6, flush_every=3)
+    signal, data = ROOT.RDF.Experimental.RMetaData(), ROOT.RDF.Experimental.RMetaData()
+    signal.Add("lumi", 1.5)
+    data.Add("lumi", 0.5)
+    spec = ROOT.RDF.Experimental.RDatasetSpec()
+    spec.AddSample(("one", "t", first, signal)).AddSample(("two", "u", [second, third], data))
+    head = get_headnode(Here(), 3, spec)
+    assert {key: sample.GetSampleName() for key, sample in head.sampleMap.items()} == {
+        f"{first}/t": "one", f"{second}/u": "two", f"{third}/u": "two",
+    }  # fmt: skip
+    df = RDataFrame(head).DefinePerSample("lumi", 'rdfsampleinfo_.GetD("lumi")')
+    numbered = df.DefinePerSample("number", "rdfsampleinfo_.GetSampleId()")
+    assert df.Sum("lumi").GetValue() == 10 * 1.5 + 16 * 0.5
+    assert df.Filter("lumi == 0.5").Count().GetValue() == 16
+    assert numbered.Sum("number").GetValue() == 16
+    # With a friend every task is given every file, and so every file's sample.
+    spec.WithGlobalFriends("t", [first, first, first], "fr")
+    befriended = _frame(spec, npartitions=2).DefinePerSample(
+        "lumi", 'rdfsampleinfo_.GetD("lumi")'
+    )
+    assert befriended.Filter("lumi == 1.5").Sum("fr.x").GetValue() == 45
+    assert befriended.Sum("lumi").GetValue() == 23
+
+
 def test_rntuples_are_cut_into_ranges_and_their_graph_built_for_each(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     frame = xrdroot.RDataFrame(30).Define("x", "rdfentry_")

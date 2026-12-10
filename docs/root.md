@@ -3771,11 +3771,38 @@ ROOT.RDF.Distributed.DistributeFiles(["weights.txt"])   # into each worker's dir
 as in ROOT. The operations are ROOT's distributed ones: a `Histo*D` needs
 its model, so that every task books the same bins. `DistributeSharedLibs`
 loads the `.xrdlib` libraries `xrdroot build library` makes, not compiled
-ones; `VariationsFor`, `LiveVisualize`, `FromSpec` and Spark are refused.
-`RDF.Experimental.RDatasetSpec` describes a dataset sample by sample, with
-friends and a range of entries, for a local or a distributed frame, and
+ones; `VariationsFor`, `LiveVisualize` and Spark are refused.
 `RDF.RSnapshotOptions` is `Snapshot`'s fourth argument - `fAutoFlush`
 ending a cluster every so many entries.
+
+`RDF.Experimental.RDatasetSpec` describes a dataset sample by sample, for a
+local or a distributed frame: each sample an `RSample` - made as any of
+ROOT's four constructors makes one, of a tree in a file or in several, of
+trees with their files, or of pairs of the two, a file's name a glob if it
+likes - with an `RMetaData` of its own, whose values are read back only as
+the type they were added as (`GetI`, `GetD`, `GetS`, `Dump`). The spec adds
+friends of the whole dataset (`WithGlobalFriends`, in the same four ways)
+and the range of entries to go through
+(`WithGlobalRange(RDatasetSpec.REntryRange(begin, end))`).
+`RDF.Experimental.FromSpec("spec.json")` reads one from ROOT's JSON -
+`"samples"` with their `"trees"`, `"files"` and `"metadata"`, `"friends"`
+and `"range"` - and, given `executor=`, makes the distributed frame of it.
+
+```python
+df = ROOT.RDF.Experimental.FromSpec("spec.json")
+df = df.DefinePerSample("lumi", 'rdfsampleinfo_.GetD("lumi")')
+df = df.DefinePerSample("sample", "rdfsampleinfo_.GetSampleName()")
+```
+
+A string given to `DefinePerSample` is compiled as ROOT compiles it, as the
+body of a C++ function of `rdfslot_` and `rdfsampleinfo_`. The sample's
+information says the file and tree an entry is from (`AsString()`,
+`Contains(text)`, `EntryRange()`, `NEntries()`) and, for a frame made from
+a spec, the sample that file is part of: `GetSampleName()`, `GetSampleId()`
+and the metadata's `GetI`, `GetD` and `GetS` - on a distributed task as on
+this machine. Asked of data that was given no samples, they are ROOT's
+`std::logic_error`, as are a spec's and a JSON file's mistakes, in ROOT's
+words.
 
 ## Writing
 

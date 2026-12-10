@@ -75,6 +75,7 @@ class Window(Source):
         #: What the data beneath opened is the window's to close, so a frame over a window
         #: closes with it the files a frame over the data itself would have.
         self.owned = inner.owned
+        self.samples = inner.samples
 
     def change(self, inner: Source, start: int, stop: int) -> None:
         """Show another range, of the same data or of other data with the same columns.
@@ -88,6 +89,7 @@ class Window(Source):
             self.inner.close()
         self.inner, self.start, self.stop = inner, start, stop
         self.owned = inner.owned
+        self.samples = inner.samples
 
     def __len__(self) -> int:
         return len(self.inner)

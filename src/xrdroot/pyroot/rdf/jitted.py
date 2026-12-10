@@ -19,7 +19,7 @@ from typing import Any
 from ... import plugins
 from ...errors import UnsupportedFeatureError
 
-__all__ = ["JIT_METHODS", "jitted", "retried", "translatable"]
+__all__ = ["JIT_METHODS", "jitted", "retried", "sampled", "translatable"]
 
 #: The frame methods whose string a translation stands in for: where the string is.
 #: ``Vary``'s strings are read where its other arguments are (see :mod:`.vary`).
@@ -64,6 +64,24 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     function = made["rdf_jitted"]
     batched = compiled(source, used, function)
     return (batched, batched.columns) if batched is not None else (function, used)
+
+
+def sampled(text: str) -> Any:
+    """``DefinePerSample``'s string as ROOT compiles it: the body of a C++ function of the
+    slot and of the sample's information, under the names ROOT gives the two."""
+    run_source = plugins.require("interpreter.run_source")
+    source = (
+        "auto rdf_per_sample(unsigned int rdfslot_, "
+        f"const ROOT::RDF::RSampleInfo &rdfsampleinfo_) {{\n{_body(text)}\n}}\n"
+    )
+    try:
+        made = run_source(source, "<RDataFrame>", call=False)
+    except Exception as why:
+        raise UnsupportedFeatureError(
+            f"the DefinePerSample expression {text!r} is not supported: as a C++ function "
+            f"of rdfslot_ and rdfsampleinfo_ it could not be translated - {why}"
+        ) from why
+    return made["rdf_per_sample"]
 
 
 def retried(name: str, frame: Any, given: list[Any], why: Exception) -> list[Any] | None:

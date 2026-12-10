@@ -17,6 +17,8 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.containers import string as StdString
+from ...cppstd.objects import Pair
 from ...tree import Jagged
 from ..stl import _Vector
 from .rvec import _made
@@ -124,16 +126,45 @@ def _each_entry(name: str, arguments: list[Any]) -> list[Any]:
     return arguments
 
 
+class _Told:
+    """``const ROOT::RDF::RSampleInfo &`` as a C++ function reads it: the frame's own
+    information, with the range of entries as the ``std::pair`` C++ compares with another -
+    ``EXPECT_EQ(id.EntryRange(), std::make_pair(0ull, 1ull))``."""
+
+    __slots__ = ("_sample",)
+
+    def __init__(self, sample: Any) -> None:
+        self._sample = sample
+
+    def EntryRange(self) -> Pair:
+        return Pair(*self._sample.EntryRange())
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sample, name)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Told) and other._sample == self._sample
+
+    def __hash__(self) -> int:
+        return hash(self._sample)
+
+
 def _per_sample(given: list[Any]) -> list[Any]:
     """``DefinePerSample``'s function as a macro writes it - of the slot and the sample's
-    information - given the sample alone, which is what the frame hands one."""
+    information - given the sample alone, which is what the frame hands one. A string is
+    the body of such a function, as ROOT compiles it."""
+    if len(given) >= 2 and isinstance(given[1], (str, StdString)):
+        from .jitted import sampled
+
+        given[1] = sampled(str(given[1]))
     if len(given) < 2 or not is_macros(given[1]):
         return given
     function = given[1]
 
     @functools.wraps(function)
     def of_sample(sample: Any) -> Any:
-        return function(0, sample)
+        found = function(0, _Told(sample))
+        return str(found) if isinstance(found, StdString) else found
 
     return [given[0], of_sample, *given[2:]]
 

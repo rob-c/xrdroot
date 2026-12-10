@@ -109,8 +109,13 @@ CLONING = frozenset({
 })  # fmt: skip
 
 
+#: ``ROOT::Internal::RDF``'s functions of a dataset's specification, in :mod:`..rdf.experimental`.
+SPECS = frozenset({"RetrieveSpecFromJson", "MoveOutSamples"})
+
+
 class _RDFNamespace:
-    """``ROOT::Internal::RDF``: its ``Testing`` globals, and what runs a graph again."""
+    """``ROOT::Internal::RDF``: its ``Testing`` globals, what runs a graph again, and what
+    distributed frames ask of a dataset's specification."""
 
     Testing = _TestingNamespace()
 
@@ -119,6 +124,10 @@ class _RDFNamespace:
             from ..rdf import cloning
 
             return getattr(cloning, name)
+        if name in SPECS:
+            from ..rdf import experimental
+
+            return getattr(experimental, name)
         raise AttributeError(f"ROOT has Internal.RDF.{name}; xrdroot.pyroot does not yet")
 
 

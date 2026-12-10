@@ -105,12 +105,12 @@ def VariationsFor(actionproxy: Any) -> Any:
 
 
 def FromSpec(jsonfile: str, *args: Any, **kwargs: Any) -> Any:
-    """``FromSpec`` with an executor: refused, as xrdroot reads no dataset specification
-    from JSON yet."""
-    raise UnsupportedFeatureError(
-        "RDF.Experimental.FromSpec reads a dataset's specification from JSON, which xrdroot "
-        "does not yet; build an RDF.Experimental.RDatasetSpec and pass it to RDataFrame"
-    )
+    """``FromSpec`` with an executor: a distributed frame of the dataset a JSON file
+    specifies. The file is read first, as ROOT reads it, so a specification that cannot
+    be read is what is reported before a missing executor is."""
+    from ..rdf.experimental import RetrieveSpecFromJson
+
+    return RDataFrame(RetrieveSpecFromJson(jsonfile), *args, **kwargs)
 
 
 def LiveVisualize(drawables: Any, callback: Any = None) -> None:

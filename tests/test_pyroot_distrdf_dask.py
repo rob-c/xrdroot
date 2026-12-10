@@ -8,13 +8,16 @@ on every worker before its tasks start.
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import types
 import warnings
 
+import numpy as np
 import pytest
 
+import xrdroot
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot import _distrdf
@@ -103,8 +106,7 @@ def test_what_rdf_distributed_has_and_what_it_refuses(client):
     assert module is _distrdf.distributed_module()
     assert module.Dask.__package__ == "ROOT.RDF.Distributed" and module.__package__ == "ROOT.RDF"
     assert module.Spark.RDataFrame is not None and module.initialize is _distrdf.initialize
-    with pytest.raises(UnsupportedFeatureError, match="from JSON"):
-        module.FromSpec("spec.json", executor=None)
+    assert module.FromSpec is _distrdf.FromSpec
     with pytest.raises(UnsupportedFeatureError, match="LiveVisualize draws partial results"):
         module.LiveVisualize({})
     with pytest.raises(UnsupportedFeatureError, match="no Vary"):
@@ -116,6 +118,32 @@ class _FakeClient:
 
     def ncores(self):
         return {"worker": 1}
+
+
+def test_a_json_specification_makes_a_distributed_frame_of_its_samples(client, tmp_path):
+    """``FromSpec(json, executor=client)``: the samples' metadata reaches every task."""
+    paths = []
+    for name, tree, count in [("a.root", "t", 6), ("b.root", "u", 4)]:
+        paths.append(str(tmp_path / name))
+        with xrdroot.create(paths[-1]) as out:
+            out[tree] = {"x": np.arange(count, dtype=np.float64)}
+    samples = {
+        "one": {"trees": ["t"], "files": [paths[0]], "metadata": {"lumi": 1.5}},
+        "two": {"trees": ["u"], "files": [paths[1]], "metadata": {"lumi": 0.5}},
+    }
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"samples": samples}))
+    df = ROOT.RDF.Experimental.FromSpec(str(spec), executor=client)
+    lumi = df.DefinePerSample("lumi", 'rdfsampleinfo_.GetD("lumi")')
+    assert lumi.Sum("lumi").GetValue() == 6 * 1.5 + 4 * 0.5
+    assert lumi.Filter("lumi == 1.5").Count().GetValue() == 6
+    local = ROOT.RDF.Experimental.FromSpec(str(spec), executor=None)
+    assert local.DefinePerSample("lumi", 'rdfsampleinfo_.GetD("lumi")').Sum("lumi").GetValue() == 11
+    local.close()
+    with pytest.raises(ValueError, match="Missing keyword argument 'executor'"):
+        _distrdf.FromSpec(str(spec))
+    with pytest.raises(FileNotFoundError):  # the file is read first, as ROOT reads it
+        _distrdf.FromSpec(str(tmp_path / "none.json"))
 
 
 def test_a_frame_needs_no_cluster_until_a_result_is_asked_for(monkeypatch):
