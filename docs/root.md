@@ -3616,6 +3616,21 @@ is booked, or booked again, after a change is computed over the new entries.
 The engine's names are `point_empty_at`, `point_at`, `rebook` and `run` in
 `xrdroot.rdf.distributed`.
 
+`ROOT.RDF.RResultHandle(result)` holds a booked result without saying its
+type, so a list of them is what `RunGraphs` takes for results of any kind;
+one is made of an `RResultPtr`, of an `RResultMap` (whose nominal result it
+then is) or of nothing, and making it runs no loop. `GetValue['double']()`
+and `GetPtr['double']()` run the loop and, as ROOT's do, refuse a type the
+result is not of - "Got the type float but the RResultHandle refers to a
+result of type ULong64_t." - where the booking fixes the type: a `Count`, a
+`Mean`, a `StdDev`, a `Histo1D`, and a `Sum`, `Min` or `Max`, which are of
+the type their template names and a `double` without one. `IsReady()`, and
+`==` between handles of one result. Result pointers compare as ROOT's do,
+without running the loop: with `None` - is it the null pointer
+`RResultPtr()` is? - and with another pointer - are they at one result? A
+null pointer's `GetPtr()` is `None`, and its value is refused in ROOT's
+words.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the

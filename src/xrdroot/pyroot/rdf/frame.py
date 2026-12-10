@@ -78,6 +78,12 @@ def _vector_of(values: Any, kinds: tuple[str, ...] = ()) -> Any:
     return values
 
 
+class OfResults:
+    """What compares with a result pointer as one thing at a result does with another, and
+    never with the pointer's value: an ``RResultHandle`` (see :mod:`.handles`), which C++
+    makes of the pointer before it compares the two."""
+
+
 class RResultPtr:
     """``RResultPtr``: a booked result; its value, when asked for, as a PyROOT object.
 
@@ -89,15 +95,19 @@ class RResultPtr:
     def __init__(
         self, inner: Any = None, taken: bool = False, kinds: tuple[str, ...] = ()
     ) -> None:
-        self._inner = inner
+        self._inner: Any = inner
         #: The value as it was first handed out, once it has been: the one object every
         #: later asking gives too. ROOT's pointer is at one object, so what a program
         #: changes through it - a histogram's name, a vector's elements - stays changed.
         self._given: list[Any] = []
-        self._taken = taken
+        self._taken: bool = taken
         #: The C++ template arguments the booking named - ``Take['std::vector<bool>']`` - which
         #: say what shape the value is where the data alone would not.
-        self._kinds = kinds
+        self._kinds: tuple[str, ...] = kinds
+        if isinstance(inner, RResultPtr):
+            # ``RResultPtr<TH1>(pointer)``: another pointer at the same result and object
+            self._inner, self._given = inner._inner, inner._given
+            self._taken, self._kinds = inner._taken, inner._kinds
 
     #: C++'s ``*booked`` reads its value through the macro runtime's cell protocol.
     _cint_cell = True
@@ -129,8 +139,12 @@ class RResultPtr:
             self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
         return self._given[0]
 
-    GetPtr = GetValue
-    GetSharedPtr = GetValue
+    def GetPtr(self) -> Any:
+        """The pointer to the value, the loop run for it first; a null pointer's is null,
+        and asking for it is no error - ``EXPECT_EQ(r.GetPtr(), nullptr)``."""
+        return None if self._inner is None else self.GetValue()
+
+    GetSharedPtr = GetPtr
 
     def IsReady(self) -> bool:
         return self._inner is not None and bool(self._inner.IsReady())
@@ -165,11 +179,23 @@ class RResultPtr:
     def __str__(self) -> str:
         return str(self.GetValue())
 
-    # ``*count == n`` in a macro: the value compared, as C++ compares what it points at
     def __eq__(self, other: object) -> bool:
+        """ROOT's two ``operator==``: with ``nullptr`` - is it null? - and with another
+        pointer - are they at one result? Neither runs the loop. With anything else it is
+        ``*count == n`` in a macro: the value compared, as C++ compares what it points at."""
+        if other is None:
+            return self._inner is None
+        if isinstance(other, RResultPtr):
+            return self._inner is other._inner
+        if isinstance(other, OfResults):
+            return NotImplemented
         return bool(self.GetValue() == other)
 
     def __ne__(self, other: object) -> bool:
+        if other is None or isinstance(other, RResultPtr):
+            return not self == other
+        if isinstance(other, OfResults):
+            return NotImplemented
         return bool(self.GetValue() != other)
 
     def __lt__(self, other: Any) -> bool:
@@ -239,9 +265,11 @@ class _Method:
         return self._result(self.found(*again, **keywords))
 
     def _result(self, found: Any) -> Any:
-        """What the method gave, as PyROOT gives it: ``Take``'s value a ``std::vector``."""
-        if self.name == "Take" and isinstance(found, _rdf.Result):
-            return RResultPtr(found, taken=True, kinds=self.types)
+        """What the method gave, as PyROOT gives it: ``Take``'s value a ``std::vector``, and
+        any result knowing the type its booking named - ``Sum<float>`` - which is the type
+        an ``RResultHandle`` of it has to be asked for as."""
+        if isinstance(found, _rdf.Result):
+            return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
     def __getitem__(self, types: Any) -> _Method:
@@ -546,6 +574,10 @@ class _RDF:
             from .. import _distrdf
 
             return _distrdf.distributed_module()
+        if name == "RResultHandle":  # built on the result pointer, so found after it
+            from .handles import RResultHandle
+
+            return RResultHandle
         raise AttributeError(f"ROOT has RDF.{name}; xrdroot.pyroot does not yet")
 
     def __repr__(self) -> str:
