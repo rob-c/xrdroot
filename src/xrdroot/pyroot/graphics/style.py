@@ -176,9 +176,9 @@ def _bird() -> list[int]:
     from ...plot.colors import PALETTES
 
     if 57 not in colors.LAID:
-        colors.LAID[57] = [
-            colors.TColor(-1, *colors._hex_rgb(shade)).GetNumber() for shade in PALETTES["bird"]
-        ]
+        colors.LAID[57] = colors.laid_at_start(
+            [colors._hex_rgb(shade) for shade in PALETTES["bird"]]
+        )
     return list(colors.LAID[57])
 
 

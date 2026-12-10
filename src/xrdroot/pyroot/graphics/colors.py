@@ -41,6 +41,20 @@ ALPHA: dict[int, float] = {}
 OBJECTS: dict[int, TColor] = {}
 #: The palettes laid so far, by ROOT's number, so a second ``SetPalette`` reuses them.
 LAID: dict[int, list[int]] = {}
+#: ROOT's ``gLastDefinedColors`` as a session starts: what its authors took the making of
+#: ROOT's own colours to count.
+EXPECTED = 649
+#: How far the count must have moved since ``TColor::DefinedColors`` last asked for it to say
+#: that colours have been defined.
+MANY = 50
+#: The two counts of :data:`DEFINED` as a session starts. ROOT's own colours take its count
+#: further than ``MANY`` past ``EXPECTED``, which is why the first asking of a session says
+#: yes; by how much cannot be asked of ROOT and never shows, so this is the least that does.
+STARTED = {"count": EXPECTED + MANY + 1, "asked": EXPECTED}
+#: ROOT's ``gDefinedColors`` and ``gLastDefinedColors``: how many times a colour has been made
+#: or had its RGB set, and that count when ``TColor::DefinedColors`` last asked - below zero
+#: once it has been told to say yes always.
+DEFINED = dict(STARTED)
 
 #: ROOT's ``EColorPalette``: every palette a macro may ask for by name.
 PALETTE_NUMBERS = {
@@ -141,7 +155,16 @@ def gradient(
                 float(c[at - 1] + step * (c[at] - c[at - 1]) / between) for c in (red, green, blue)
             )
             made.append(_register(first + len(made), channels, alpha))  # type: ignore[arg-type]
+    # ROOT makes these with the constructor that sets no RGB, which counts each one once.
+    DEFINED["count"] += len(made)
     return made
+
+
+def laid_at_start(shades: Sequence[RGB]) -> list[int]:
+    """Colours ROOT has from the start of a session and this one makes when first asked for
+    them - its default palette: in the table like any made, and counted by nothing, since to
+    ``TColor::DefinedColors`` they are not new."""
+    return [_register(free_index(), shade) for shade in shades]
 
 
 def transparent_palette(number: int, alpha: float) -> list[int]:
@@ -256,6 +279,9 @@ class TColor:
         number = free_index() if index < 0 else int(index)
         self._number = number
         self._name = name or f"Color{number}"
+        # ROOT counts a colour twice as it is made: once for its constructor, and once for
+        # the SetRGB in it, which is all there is to making one over a colour there is.
+        DEFINED["count"] += 1 if number in MADE or number in COLORS else 2
         _register(number, (float(r), float(g), float(b)), float(a))
         OBJECTS[number] = self
 
@@ -284,6 +310,7 @@ class TColor:
         return ALPHA.get(self._number, 1.0)
 
     def SetRGB(self, r: float, g: float, b: float) -> None:
+        DEFINED["count"] += 1
         _register(self._number, (float(r), float(g), float(b)), self.GetAlpha())
 
     def SetAlpha(self, a: float) -> None:
@@ -308,6 +335,27 @@ class TColor:
     @staticmethod
     def GetFreeColorIndex() -> int:
         return free_index()
+
+    @staticmethod
+    def DefinedColors(set_always_on: int = 0) -> bool:
+        """``TColor::DefinedColors``: whether colours have been defined since this was last
+        asked - whether, as ROOT counts, one has been made or had its RGB set more than
+        fifty times. ``1`` makes it say yes from then on, and ``-1`` ends that and counts
+        from now.
+
+        ROOT asks it as it writes a canvas, to leave the table of colours out of one drawn in
+        ROOT's own, and telling it ``1`` is how a session has them written always. A canvas
+        written here carries every colour the session made, so nothing here asks.
+        """
+        if set_always_on > 0:
+            DEFINED["asked"] = -1
+        elif set_always_on < 0:
+            DEFINED["asked"] = DEFINED["count"]
+        if DEFINED["asked"] < 0:
+            return True
+        changed = DEFINED["count"] - DEFINED["asked"] > MANY
+        DEFINED["asked"] = DEFINED["count"]
+        return changed
 
     @staticmethod
     def GetLinearGradient(angle: float, colors: Any, positions: Any = ()) -> int:

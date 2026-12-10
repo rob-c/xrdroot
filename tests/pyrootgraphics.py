@@ -58,6 +58,7 @@ def fresh_session():
     gradients.GRADIENTS.clear()
     colors.OBJECTS.clear()
     colors.LAID.clear()
+    colors.DEFINED.update(colors.STARTED)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         yield
