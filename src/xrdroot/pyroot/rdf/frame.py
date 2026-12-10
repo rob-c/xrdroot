@@ -289,9 +289,10 @@ class _Method:
 
 
 class _Named(_Method):
-    """A method ROOT refuses a column's name to - in words its tests read - for a name that
-    is no C++ name, that is taken, or that no column has (see :mod:`.naming`); and
-    ``Redefine``, which it refuses a column that a variation reaches too (see :mod:`.vary`)."""
+    """A method ROOT refuses before it does anything, in words its tests read: a column's
+    name that is no C++ name, that is taken, or that no column has, and a ``Range`` that
+    is no span or is asked with threads (see :mod:`.naming`); and ``Redefine``, which it
+    refuses a column that a variation reaches too (see :mod:`.vary`)."""
 
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         from .vary import unvaried

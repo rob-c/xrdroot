@@ -74,8 +74,11 @@ __all__ = [
 #: The number of worker processes a frame uses when it is not told: ``EnableImplicitMT`` sets it.
 _IMPLICIT = [0]
 
-#: The columns every frame has, that ROOT's ``GetColumnNames`` leaves out.
+#: The columns every frame has, that ROOT's ``GetColumnNames`` leaves out: the entry's
+#: number and the slot at work - and the names they had when ROOT's frame was TDataFrame,
+#: which it keeps as aliases of them.
 SPECIAL = {"rdfentry_": EntryColumn("rdfentry_"), "rdfslot_": SlotColumn("rdfslot_")}
+SPECIAL.update(tdfentry_=SPECIAL["rdfentry_"], tdfslot_=SPECIAL["rdfslot_"])
 
 #: What a name ``Define`` makes may look like: C++'s identifiers.
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

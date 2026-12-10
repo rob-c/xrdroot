@@ -232,7 +232,7 @@
   "gtest/tree/dataframe/dataframe_leaves": "FAIL",
   "gtest/tree/dataframe/dataframe_merge_results": "PASS",
   "gtest/tree/dataframe/dataframe_nodes": "FAIL",
-  "gtest/tree/dataframe/dataframe_ranges": "FAIL",
+  "gtest/tree/dataframe/dataframe_ranges": "PASS",
   "gtest/tree/dataframe/dataframe_redefine": "FAIL",
   "gtest/tree/dataframe/dataframe_regression": "FAIL",
   "gtest/tree/dataframe/dataframe_report": "FAIL",

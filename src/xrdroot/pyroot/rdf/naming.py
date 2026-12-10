@@ -4,7 +4,8 @@ xrdroot's frame refuses each of these in a sentence of its own. ROOT's tests - a
 program that catches ``std::runtime_error`` and prints what it says - read ROOT's, so the
 methods of PyROOT's frame that take such a name are asked here first, in ROOT's order:
 ``CheckValidCppVarName``, ``CheckForRedefinition``, ``CheckForDefinition`` and
-``GetValidatedColumnNames``. Every sentence is as ROOT 6.40.04 throws it.
+``GetValidatedColumnNames``. ``Range`` is asked here too, of its numbers and of ROOT's
+threads, which ROOT asks as early. Every sentence is as ROOT 6.40.04 throws it.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from typing import Any
 
 from ...cppstd.containers import string as StdString
 from ...rdf.distributed import source_of
+from ...rdf.frame import IsImplicitMTEnabled
 from ...rdf.sources import Empty
 from ...rdf.values import UnknownColumns
 
@@ -61,6 +63,11 @@ NO_DEFAULT = (
     'RDataFrame::DefaultValueFor: cannot provide default values for column "{}". No column '
     "with that name was found in the dataset. Use Define to create a new column."
 )
+#: ROOT's ``std::runtime_error`` for a ``Range`` that is no span of entries.
+NOT_A_SPAN = "Range: stride must be strictly greater than 0 and end must be greater than begin."
+#: ... and for any ``Range`` asked while ROOT's threads are on - of any frame, since ROOT
+#: asks whether they are and not how many slots the frame has.
+THREADED = "Range was called with ImplicitMT enabled, but multi-thread is not supported."
 
 
 def unknown(names: Sequence[str]) -> str:
@@ -146,6 +153,21 @@ def _defaulted(inner: Any, where: str, arguments: tuple[Any, ...]) -> None:
         raise RuntimeError(NO_DEFAULT.format(name))
 
 
+def _span(inner: Any, where: str, arguments: tuple[Any, ...]) -> None:
+    """``Range(end)`` or ``Range(begin, end, stride)``: ROOT refuses a stride of nothing
+    and an end before the beginning - an end of 0 is no end - and then every range while
+    its threads are on, since they would not count the entries in the order they come."""
+    if not arguments:
+        return
+    given = [int(each) for each in arguments]
+    begin, end = (0, given[0]) if len(given) == 1 else given[:2]
+    stride = given[2] if len(given) > 2 else 1
+    if stride == 0 or 0 < end < begin:
+        raise RuntimeError(NOT_A_SPAN)
+    if IsImplicitMTEnabled():
+        raise RuntimeError(THREADED)
+
+
 #: The methods ROOT refuses a name to, and what asks: the frame, the method, its arguments.
 CHECKS: dict[str, Callable[[Any, str, tuple[Any, ...]], None]] = {
     "Define": _new,
@@ -154,6 +176,7 @@ CHECKS: dict[str, Callable[[Any, str, tuple[Any, ...]], None]] = {
     "DefineSlotEntry": _new,
     "Alias": _alias,
     "Redefine": _replaced,
+    "Range": _span,
     "FilterAvailable": _present,
     "FilterMissing": _present,
     "DefaultValueFor": _defaulted,

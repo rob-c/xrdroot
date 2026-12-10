@@ -399,6 +399,25 @@ def test_define_slot_tells_a_callable_the_slot_and_define_slot_entry_the_entries
             method("n", with_slot)
 
 
+def test_the_names_roots_own_columns_once_had_are_aliases_of_them():
+    """``tdfentry_`` and ``tdfslot_``, from when ROOT's frame was TDataFrame: ROOT 6.40 reads
+    them still - its own range tests do - and lists neither. The numbers are its own."""
+    frame = RDataFrame(10)
+    assert (frame.Max("tdfentry_").GetValue(), frame.Max("tdfslot_").GetValue()) == (9, 0)
+    assert frame.HasColumn("tdfentry_") and frame.HasColumn("tdfslot_")
+    assert frame.GetColumnNames() == [] and frame.GetDefinedColumnNames() == []
+    assert frame.GetColumnType("tdfentry_") == "ULong64_t"
+    assert frame.GetColumnType("tdfslot_") == "unsigned int"
+    assert frame.alias_of("tdfentry_") == "rdfentry_" and frame.alias_of("rdfentry_") is None
+    assert frame.Filter("tdfentry_ > 6").Count().GetValue() == 3
+    assert frame.Define("z", "tdfentry_ * 2").Sum("z").GetValue() == 90
+    for method, given in (frame.Define, ("tdfentry_", "1")), (frame.Alias, ("tdfslot_", "z")):
+        with pytest.raises(ValueError, match="names beginning rdf are ROOT's own"):
+            method(*given)
+    with pytest.raises(ValueError, match="this frame has none called 'tdfentry_'"):
+        frame.Redefine("tdfentry_", "1")
+
+
 def _collect(acc: list, values: np.ndarray) -> list:
     return [*acc, float(values.sum())]
 

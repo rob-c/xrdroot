@@ -3452,7 +3452,9 @@ first or last `n`, padded with a default), `Nonzero`, `Where`, `Argsort`,
 `InvariantMasses`; so are `<cmath>` and `TMath`, element by element over
 collections, casts in all three spellings, and an `RVec`'s `size()`,
 `empty()`, `front()`, `back()` and `at(i)`. `rdfentry_` and `rdfslot_` are
-columns of every frame. A C++ lambda is refused, naming a Python callable —
+columns of every frame, and so, as in ROOT, are the names they had when its
+frame was `TDataFrame` - `tdfentry_` and `tdfslot_`, aliases that no list of
+columns shows. A C++ lambda is refused, naming a Python callable —
 which does the same job — as the alternative.
 
 ### Python callables
@@ -3743,6 +3745,12 @@ What differs from ROOT, and why:
   batch, then - the second - the entries' numbers, then its columns as
   `Define` gives them; a macro's lambda is called once an entry with the
   slot, the entry and the values, as ROOT calls it.
+- `Range` counts entries in the order they come. `xrdroot.rdf`'s frame
+  refuses one when its loop would be shared among workers; `xrdroot.pyroot`'s
+  refuses it when it is asked, as ROOT does, whenever `EnableImplicitMT` is
+  on ("Range was called with ImplicitMT enabled, but multi-thread is not
+  supported."), and a stride of nothing or an end before the beginning in
+  ROOT's sentence too.
 - String lambdas are not here.
 
 ### From CSV files and SQLite

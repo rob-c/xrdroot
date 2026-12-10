@@ -164,3 +164,47 @@ def test_entries_with_no_data_have_no_column_to_be_missing(frame: Any) -> None:
         frame.DefaultValueFor("nothing", 1.5)
     with pytest.raises(TypeError):
         frame.DefaultValueFor()
+
+
+def test_the_older_names_of_roots_own_columns_are_refused_as_the_aliases_they_are() -> None:
+    """``tdfentry_`` and ``tdfslot_`` are aliases to ROOT, so it says of each what it says
+    of any alias."""
+    frame = ROOT.RDataFrame(10)
+    there = (
+        'An alias with that name, pointing to column "rdfentry_", already exists in this '
+        "branch of the computation graph."
+    )
+    assert _refused(frame.Alias, "tdfentry_", "rdfentry_") == (
+        f'RDataFrame::Alias: cannot define column "tdfentry_". {there}'
+    )
+    assert _refused(frame.Define, "tdfentry_", "1") == (
+        f'RDataFrame::Define: cannot define column "tdfentry_". {there}'
+    )
+    assert _refused(frame.Redefine, "tdfentry_", "1") == (
+        'RDataFrame::Redefine: cannot redefine or vary column "tdfentry_". An alias with '
+        'that name, pointing to column "rdfentry_", already exists. Aliases cannot be '
+        "Redefined or Varied."
+    )
+    assert frame.Max("tdfentry_").GetValue() == 9
+
+
+def test_a_range_is_refused_as_root_refuses_one() -> None:
+    """A stride of nothing or an end before the beginning; and then any range at all while
+    ROOT's threads are on - of a frame made before they were, too, since ROOT asks whether
+    they are on and not how many slots the frame has."""
+    frame = ROOT.RDataFrame(10)
+    span = "Range: stride must be strictly greater than 0 and end must be greater than begin."
+    assert _refused(frame.Range, 5, 2) == span == _refused(frame.Range, 0, 5, 0)
+    assert frame.Range(5, 0).Count().GetValue() == 5  # an end of 0 is no end
+    assert frame.Range(3, 3).Count().GetValue() == 0
+    assert frame.Range(1, 5, 2).Count().GetValue() == 2
+    assert frame.Range(0).Count().GetValue() == 10
+    with pytest.raises(TypeError):
+        frame.Range()  # no numbers at all: the frame's to refuse
+    threaded = "Range was called with ImplicitMT enabled, but multi-thread is not supported."
+    ROOT.EnableImplicitMT(4)
+    try:
+        assert _refused(frame.Range, 1, 5, 2) == threaded == _refused(ROOT.RDataFrame(0).Range, 0)
+        assert _refused(frame.Range, 5, 2) == span  # asked first, as ROOT asks it
+    finally:
+        ROOT.DisableImplicitMT()
