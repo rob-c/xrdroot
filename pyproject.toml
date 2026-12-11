@@ -52,7 +52,9 @@ dependencies = [
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.1.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.0.0",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
-  "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.0",
+  "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.1",
+  "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.0.0",
+  "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.0.0",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
@@ -379,7 +381,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "pyrootfile", "pyhist", "pyfoam"]
+hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "pyrootfile", "pyhist", "pyfoam", "pymultiplot", "pycanvas"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -421,7 +423,7 @@ optional = ["pyvista", "plotly"]
 modules = ["xrdroot.canvas", "xrdroot.plot", "xrdroot.gui"]
 exact = ["xrdroot.geom.paint"]
 depends = ["core", "hist", "geom", "io"]  # io: the tree viewer's grid reads treeview
-hard = ["numpy", "pydatabrowse"]
+hard = ["numpy", "pydatabrowse", "pymultiplot", "pycanvas"]
 optional = ["matplotlib", "plotly", "bokeh", "mplhep", "PIL", "PySide6", "shiboken6", "dash"]
 
 [tool.xrdroot.components.ownership.roofit]
@@ -510,20 +512,6 @@ scope = "library"
 statement = "importlib.import_module('plotly.graph_objects' if name == 'plotly' else name)"
 targets = ["plotly.graph_objects", "pyvista"]
 reason = "Existing geometry backend callers request plotly or pyvista from PACKAGES."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.plot.backends"
-scope = "backend"
-statement = "importlib.import_module(needs)"
-targets = ["matplotlib", "plotly", "bokeh"]
-reason = "BACKENDS supplies the guarded optional backend requirement."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.plot.backends"
-scope = "backend"
-statement = "importlib.import_module(f'{__name__}.{module}')"
-prefixes = ["xrdroot.plot.backends"]
-reason = "The fixed BACKENDS table names only modules beneath this backend package."
 
 [[tool.xrdroot.components.dynamic]]
 caller = "xrdroot.pyroot"

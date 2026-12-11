@@ -1,37 +1,16 @@
-"""Compatibility names for the shared geometry projection arithmetic.
-
-Canvas and geometry keep one implementation so both paths use the same
-rounding and the same view objects.
-"""
+"""Compatibility alias to standalone ``pycanvas.view3d``."""
 
 from __future__ import annotations
 
-from ..geom.projection import (
-    AXIS_ENDS as AXIS_ENDS,
-)
-from ..geom.projection import (
-    CORNER_ORDER as CORNER_ORDER,
-)
-from ..geom.projection import (
-    RAD as RAD,
-)
-from ..geom.projection import (
-    Angles as Angles,
-)
-from ..geom.projection import (
-    Corners as Corners,
-)
-from ..geom.projection import (
+import importlib as _importlib
+import sys as _sys
+
+from pycanvas.view3d import (
     View3D as View3D,
 )
-from ..geom.projection import (
-    _direction as _direction,
-)
-from ..geom.projection import (
-    _rotation as _rotation,
-)
-from ..geom.projection import (
-    _translation as _translation,
-)
+
+from . import Canvas as _wired  # noqa: F401 - wires pycanvas error hooks
 
 __all__ = ["View3D"]
+
+_sys.modules[__name__] = _importlib.import_module("pycanvas.view3d")
