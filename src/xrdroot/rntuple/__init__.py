@@ -1,6 +1,6 @@
 """The RNTuple, ROOT 7's columnar successor to the ``TTree``: read, and written.
 
-Both halves of the format live in :mod:`pyrntuple`, a standalone project that reads
+Both halves of the format live in :mod:`pyrootfile.rntuple`, a standalone project that reads
 and writes an RNTuple with nothing but NumPy under it; this is the door to it
 from the rest of the library, where a ``ROOT::RNTuple`` key in a file hands
 back an :class:`RNTuple`. What stays here is the wiring: the anchor's streamer

@@ -43,15 +43,14 @@ dependencies = [
   # pinned at tagged releases until their wheels reach PyPI.
   "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.0.0",
   "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
-  "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.1.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.1.0",
-  "pyformula @ git+https://github.com/rob-c/pyformula@v1.0.0",
+  "pyformula @ git+https://github.com/rob-c/pyformula@v1.1.0",
   "pymaths @ git+https://github.com/rob-c/pymaths@v2.0.0",
   "pycxx @ git+https://github.com/rob-c/pycxx@v2.0.1",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.0.0",
-  "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
-  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.3",
+  "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.1.0",
+  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.0.0",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
@@ -379,7 +378,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyrootfile", "pyhist", "pyfoam"]
+hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "pyrootfile", "pyhist", "pyfoam"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -403,7 +402,7 @@ hard = ["numpy", "pyfitslite"]
 [tool.xrdroot.components.ownership.io]
 modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
 depends = ["core", "hist", "cppstd"]
-hard = ["numpy", "xrdclient", "pyntuple", "pyrntuple", "pyrootfile", "pydatabrowse"]
+hard = ["numpy", "xrdclient", "pyntuple", "pyrootfile", "pydatabrowse"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 
 [tool.xrdroot.components.ownership.rdf]

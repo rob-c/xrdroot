@@ -1,6 +1,6 @@
 """How each kind of field turns the columns under it into values.
 
-The implementation is the pyrntuple project - ROOT 7 RNTuple format, read and written, over NumPy
+The implementation is pyrootfile.rntuple - ROOT 7 RNTuple format, read and written over NumPy
 - which knows nothing of ROOT the program; this module re-exports it name by name and then aliases
 itself to it, so a caller here and a caller there share one module object and one set of globals.
 
@@ -10,134 +10,134 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pyrntuple import fields as _engine
-from pyrntuple.fields import (
+from pyrootfile.rntuple import fields as _engine
+from pyrootfile.rntuple.fields import (
     CARDINALITY as CARDINALITY,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     COLLECTION as COLLECTION,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     ENCODINGS as ENCODINGS,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     FUNDAMENTALS as FUNDAMENTALS,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     MAPS as MAPS,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     OPTIONALS as OPTIONALS,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     RECORD as RECORD,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     REPETITIVE as REPETITIVE,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     STREAMER as STREAMER,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     TUPLES as TUPLES,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     TYPE_CHECKING as TYPE_CHECKING,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     VARIANT as VARIANT,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Array as Array,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Bitset as Bitset,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Cardinality as Cardinality,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Collection as Collection,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Field as Field,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Jagged as Jagged,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Leaf as Leaf,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Map as Map,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Node as Node,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Optional as Optional,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Record as Record,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Refused as Refused,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Schema as Schema,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     String as String,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Tuple as Tuple,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Variant as Variant,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     Wrapper as Wrapper,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _check_columns as _check_columns,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _children as _children,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _collection as _collection,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _dtype as _dtype,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _member_name as _member_name,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _node as _node,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _only_child as _only_child,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _plain as _plain,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _record as _record,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _Refusal as _Refusal,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     _repetitive as _repetitive,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     build as build,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     join as join,
 )
-from pyrntuple.fields import (
+from pyrootfile.rntuple.fields import (
     rows as rows,
 )
 

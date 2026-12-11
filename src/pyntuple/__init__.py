@@ -1,6 +1,6 @@
 """``pyntuple``: ROOT 7's RNTuple read in pure Python, with nothing else attached.
 
-The implementation is the pyrntuple project - ROOT 7 RNTuple format, read and written, over NumPy
+The implementation is pyrootfile.rntuple - ROOT 7 RNTuple format, read and written over NumPy
 - which knows nothing of ROOT the program; this module re-exports it name by name and then aliases
 itself to it, so a caller here and a caller there share one module object and one set of globals.
 
@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from importlib import import_module as _import_module
 
-import pyrntuple as _engine
-from pyrntuple.convert import convert as _convert_value
+from pyrootfile import rntuple as _engine
+from pyrootfile.rntuple.convert import convert as _convert_value
 
 from . import (
     buffer,
@@ -46,18 +46,18 @@ convert = _engine.convert  # noqa: F811 - the engine's own binding
 locate = _engine.locate
 open = _engine.open
 read = _engine.read
-buffer = _import_module("pyrntuple.buffer")  # the engine's own object  # noqa: F811 - the engine's own binding
-checksum = _import_module("pyrntuple.checksum")  # the engine's own object  # noqa: F811 - the engine's own binding
-columns = _import_module("pyrntuple.columns")  # the engine's own object  # noqa: F811 - the engine's own binding
-compress = _import_module("pyrntuple.compress")  # the engine's own object  # noqa: F811 - the engine's own binding
-envelope = _import_module("pyrntuple.envelope")  # the engine's own object  # noqa: F811 - the engine's own binding
-errors = _import_module("pyrntuple.errors")  # the engine's own object  # noqa: F811 - the engine's own binding
-fields = _import_module("pyrntuple.fields")  # the engine's own object  # noqa: F811 - the engine's own binding
-file = _import_module("pyrntuple.file")  # the engine's own object  # noqa: F811 - the engine's own binding
-jagged = _import_module("pyrntuple.jagged")  # the engine's own object  # noqa: F811 - the engine's own binding
-reader = _import_module("pyrntuple.reader")  # the engine's own object  # noqa: F811 - the engine's own binding
-schema = _import_module("pyrntuple.schema")  # the engine's own object  # noqa: F811 - the engine's own binding
-writer = _import_module("pyrntuple.writer")  # the engine's own object  # noqa: F811 - the engine's own binding
+buffer = _import_module("pyrootfile.rntuple.buffer")  # the engine's own object  # noqa: F811 - the engine's own binding
+checksum = _import_module("pyrootfile.rntuple.checksum")  # the engine's own object  # noqa: F811 - the engine's own binding
+columns = _import_module("pyrootfile.rntuple.columns")  # the engine's own object  # noqa: F811 - the engine's own binding
+compress = _import_module("pyrootfile.rntuple.compress")  # the engine's own object  # noqa: F811 - the engine's own binding
+envelope = _import_module("pyrootfile.rntuple.envelope")  # the engine's own object  # noqa: F811 - the engine's own binding
+errors = _import_module("pyrootfile.rntuple.errors")  # the engine's own object  # noqa: F811 - the engine's own binding
+fields = _import_module("pyrootfile.rntuple.fields")  # the engine's own object  # noqa: F811 - the engine's own binding
+file = _import_module("pyrootfile.rntuple.file")  # the engine's own object  # noqa: F811 - the engine's own binding
+jagged = _import_module("pyrootfile.jagged")  # the engine's own object  # noqa: F811 - the engine's own binding
+reader = _import_module("pyrootfile.rntuple.reader")  # the engine's own object  # noqa: F811 - the engine's own binding
+schema = _import_module("pyrootfile.rntuple.schema")  # the engine's own object  # noqa: F811 - the engine's own binding
+writer = _import_module("pyrootfile.rntuple.writer")  # the engine's own object  # noqa: F811 - the engine's own binding
 
 __all__ = [
     "FormatError",

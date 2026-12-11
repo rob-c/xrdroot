@@ -1,6 +1,6 @@
 """Rows and entry selections shared by column readers and numerical analysis.
 
-The implementation is the pyrntuple project - ROOT 7 RNTuple format, read and written, over NumPy
+The implementation is the pyrootfile project - ROOT 7 RNTuple format, read and written, over NumPy
 - which knows nothing of ROOT the program; this module re-exports it name by name and then aliases
 itself to it, so a caller here and a caller there share one module object and one set of globals.
 
@@ -10,20 +10,20 @@ and a type checker sees a definition; the alias at the end is what a caller gets
 
 from __future__ import annotations
 
-from pyrntuple import jagged as _engine
-from pyrntuple.jagged import (
+from pyrootfile import jagged as _engine
+from pyrootfile.jagged import (
     Jagged as Jagged,
 )
-from pyrntuple.jagged import (
+from pyrootfile.jagged import (
     _bounds as _bounds,
 )
-from pyrntuple.jagged import (
+from pyrootfile.jagged import (
     concatenate as concatenate,
 )
-from pyrntuple.jagged import (
+from pyrootfile.jagged import (
     scattered as scattered,
 )
-from pyrntuple.jagged import (
+from pyrootfile.jagged import (
     take as take,
 )
 

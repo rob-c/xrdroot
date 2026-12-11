@@ -10,7 +10,7 @@ a URL is opened and read, and is not what a reader of a local file pays for.
 
 from __future__ import annotations
 
-from pyntuple import errors as _pyntuple
+from pyrootfile import errors as _pyrootfile
 
 __all__ = ["ROOTError", "FormatError", "UnsupportedFeatureError"]
 
@@ -19,11 +19,11 @@ class ROOTError(Exception):
     """Base of everything :mod:`xrdroot` raises."""
 
 
-class FormatError(ROOTError, _pyntuple.FormatError):
+class FormatError(ROOTError, _pyrootfile.FormatError):
     """The bytes are not the ROOT format they claim to be."""
 
 
-class UnsupportedFeatureError(ROOTError, _pyntuple.UnsupportedFeatureError):
+class UnsupportedFeatureError(ROOTError, _pyrootfile.UnsupportedFeatureError):
     """A valid ROOT file using something this reader does not do.
 
     Raised by name, with the class or algorithm in the message, rather than
@@ -34,4 +34,4 @@ class UnsupportedFeatureError(ROOTError, _pyntuple.UnsupportedFeatureError):
 
 #: The reader beneath this library raises these two, not its own, so a catch
 #: here catches what it raises there and the other way round.
-_pyntuple.use(FormatError, UnsupportedFeatureError)
+_pyrootfile.use_error_types(FormatError, UnsupportedFeatureError)
