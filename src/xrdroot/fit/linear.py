@@ -1,27 +1,19 @@
-"""The linear fitter: least squares solved exactly, for a function linear in its parameters.
-
-The implementation lives in :mod:`pyminuit.minuit2.cost.linear`; this module re-exports its public
-names and aliases itself to the engine module.
-"""
+"""Compatibility alias to standalone ``pyfit.fit.linear``."""
 
 from __future__ import annotations
 
 import importlib as _importlib
 import sys as _sys
 
-from pyminuit.minuit2.cost.linear import (
-    TOLERANCE as TOLERANCE,
-)
-from pyminuit.minuit2.cost.linear import (
+from pyfit.fit.linear import (
     design as design,
 )
-from pyminuit.minuit2.cost.linear import (
+from pyfit.fit.linear import (
     solve as solve,
 )
-from pyminuit.minuit2.cost.linear import (
-    trimmed as trimmed,
-)
 
-__all__ = ["design", "solve", "trimmed"]
+from .. import function as _wired  # noqa: F401 - wires xrdroot error/RNG/formula hooks
 
-_sys.modules[__name__] = _importlib.import_module("pyminuit.minuit2.cost.linear")
+__all__ = ['design', 'solve']
+
+_sys.modules[__name__] = _importlib.import_module("pyfit.fit.linear")

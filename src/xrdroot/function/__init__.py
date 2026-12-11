@@ -1,18 +1,28 @@
-"""ROOT's ``TF1``, ``TF2``, ``TF3`` and ``TFormula``: functions to evaluate, fit and write.
-
-    >>> from xrdroot import Function
-    >>> f = Function("g", "gaus", range=(-5, 5), parameters=[1.0, 0.0, 1.0])
-    >>> float(f(0.0))
-    1.0
-
-A :class:`Function` is built from ROOT's formula language, from a Python
-function, or read from a file - on its own, or among the fits a histogram
-or graph carries - and it evaluates over whole arrays, differentiates in
-its parameters, integrates, and writes back as the ``TF1`` ROOT reads.
-"""
+"""ROOT's ``TF1``, ``TF2``, ``TF3`` and ``TFormula`` backed by standalone ``pyfit.function``."""
 
 from __future__ import annotations
 
-from .function import FUNCTIONS, Function
+from typing import Any
+
+from pyfit import errors as _pyfit_errors
+from pyfit.function import FUNCTIONS, Function
+from pyfit.function import library as _pyfit_library
+from pyfit.function import sampling as _pyfit_sampling
+
+from .. import display as _display  # noqa: F401 - installs display.plot / display.html hooks
+from .. import random as _random
+from ..errors import FormatError, UnsupportedFeatureError
+from ..formula.errors import FormulaError
+from ..formula.functions import CASTS
+from ..formula.functions import FUNCTIONS as _TREE_FUNCTIONS
+
+
+def _get_random() -> Any:
+    return _random.gRandom
+
+
+_pyfit_errors.use_error_types(FormatError, UnsupportedFeatureError, FormulaError)
+_pyfit_sampling.use_default_rng(_get_random)
+_pyfit_library.register_extra(_TREE_FUNCTIONS, CASTS)
 
 __all__ = ["Function", "FUNCTIONS"]

@@ -1,21 +1,16 @@
-"""The functions a histogram or graph carries: its fits, in ``fFunctions``.
-
-ROOT hangs a fit on what was fitted - ``TH1::Fit`` adds the function to the
-histogram's list of functions, and it is written and read back with it.
-The list is the members' own, so a function added to it is one written
-with the histogram.
-"""
+"""Compatibility alias to standalone ``pyfit.function.attached``."""
 
 from __future__ import annotations
 
-from typing import Any
+import importlib as _importlib
+import sys as _sys
 
-__all__ = ["listed"]
+from pyfit.function.attached import (
+    listed as listed,
+)
 
+from . import Function as _wired  # noqa: F401 - wires xrdroot error/RNG/formula hooks
 
-def listed(core: dict[str, Any]) -> list[Any]:
-    """``GetListOfFunctions``: the list ``core`` keeps its functions in, made if it had none."""
-    held = core.get("fFunctions")
-    if not isinstance(held, list):
-        held = core["fFunctions"] = list(held or ())
-    return held
+__all__ = ['listed']
+
+_sys.modules[__name__] = _importlib.import_module("pyfit.function.attached")

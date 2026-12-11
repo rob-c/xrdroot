@@ -52,6 +52,7 @@ dependencies = [
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.1.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.0.0",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
+  "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.0",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
@@ -386,7 +387,7 @@ modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
-hard = ["numpy", "pymaths", "pyminuit", "pyhist"]
+hard = ["numpy", "pymaths", "pyminuit", "pyhist", "pyfit"]
 optional = ["scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
@@ -509,13 +510,6 @@ scope = "library"
 statement = "importlib.import_module('plotly.graph_objects' if name == 'plotly' else name)"
 targets = ["plotly.graph_objects", "pyvista"]
 reason = "Existing geometry backend callers request plotly or pyvista from PACKAGES."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.fit.backends"
-scope = "_first"
-statement = "importlib.import_module(name)"
-targets = ["pyminuit.minuit2", "pyminuit.fumili"]
-reason = "The fitting families are the project's own pure-Python engines, named in FAMILIES."
 
 [[tool.xrdroot.components.dynamic]]
 caller = "xrdroot.plot.backends"
