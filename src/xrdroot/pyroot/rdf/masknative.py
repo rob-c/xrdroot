@@ -66,7 +66,7 @@ def _mask_kernel() -> bool:
     functions = ('masked', 'rows_of', 'offsets_of')
     names = ('asarray', 'zeros', 'bincount', 'repeat', 'arange', 'diff', 'cumsum', 'array_equal')
     return (vars(kernels).get('np') is np
-            and all(_function(vars(kernels).get(name), 'xrdroot.rdf.kernels', name)
+            and all(_function(vars(kernels).get(name), 'pyrdf.engine.kernels', name)
                     for name in functions)
             and all(_numpy_function(name) for name in names))
 

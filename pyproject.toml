@@ -49,7 +49,7 @@ dependencies = [
   "pycxx @ git+https://github.com/rob-c/pycxx@v2.0.1",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
   "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.0.0",
-  "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.1.0",
+  "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.0.1",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.0.0",
   "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
   "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.1",
@@ -412,7 +412,7 @@ optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
 [tool.xrdroot.components.ownership.rdf]
 modules = ["xrdroot.rdf"]
 depends = ["core", "hist", "io"]
-hard = ["numpy"]
+hard = ["numpy", "pyrdf"]
 
 [tool.xrdroot.components.ownership.geom]
 modules = ["xrdroot.geom"]
