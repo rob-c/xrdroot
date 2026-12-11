@@ -1,7 +1,7 @@
 """Minuit2's builder primitives, each checked against the formula it comes from."""
 
 import pytest
-from pyminuit2 import builder
+from pyminuit.minuit2 import builder
 
 
 def test_the_seed_metric_is_two_up_times_the_step_squared():
@@ -96,7 +96,7 @@ def test_the_fused_multiply_add_rounds_once_and_its_fallback_rounds_twice():
     ``0.1 * 10 - 1`` is above zero only when the product is kept exact inside the
     rounding: the separate operators round ``0.1 * 10`` to exactly one first.
     """
-    from pyminuit2 import fma as fma_module
+    from pyminuit.minuit2 import fma as fma_module
 
     assert fma_module.fma(0.1, 10.0, -1.0) == 5.551115123125783e-17
     assert fma_module._separate_fma(0.1, 10.0, -1.0) == 0.0

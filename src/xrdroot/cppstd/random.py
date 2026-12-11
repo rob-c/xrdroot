@@ -1,6 +1,6 @@
 """``std::mt19937`` and the distributions a macro draws from it, number for number as libc++'s.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,65 +9,65 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import random as _engine
-from pycppstd.random import (
+from pycxx.std import random as _engine
+from pycxx.std.random import (
     DEFAULT_SEED as DEFAULT_SEED,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     FACTORIALS as FACTORIALS,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     LOWER as LOWER,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     MATRIX_A as MATRIX_A,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     POISSON_SERIES as POISSON_SERIES,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     UPPER as UPPER,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     M as M,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     N as N,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     _clamped as _clamped,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     _FloatUniform as _FloatUniform,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     _tempered as _tempered,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     canonical as canonical,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     canonical_float as canonical_float,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     default_random_engine as default_random_engine,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     exponential_distribution as exponential_distribution,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     mt19937 as mt19937,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     normal_distribution as normal_distribution,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     poisson_distribution as poisson_distribution,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     uniform_int_distribution as uniform_int_distribution,
 )
-from pycppstd.random import (
+from pycxx.std.random import (
     uniform_real_distribution as uniform_real_distribution,
 )
 

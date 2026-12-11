@@ -10,7 +10,7 @@ Minuit1 module, and a family that is listed before it exists makes :func:`missin
 report an engine nobody can install and every refusal read as if the whole
 programme were broken.
 
-A family may be supplied by more than one importable module (``pyminuit2`` was
+A family may be supplied by more than one importable module (``pyminuit.minuit2`` was
 called ``iminuit2`` while it was being written), and the first one that imports
 wins. Asking for a family the table does not carry, or that is not installed, is
 a refusal in a full sentence naming the ``pip install`` that fixes it, never
@@ -30,8 +30,12 @@ __all__ = ["FAMILIES", "installed", "missing", "require"]
 #: family name -> ``(module names, what ROOT calls it, the pip package)``, in
 #: the order the loader tries them. Only families whose module exists appear.
 FAMILIES: dict[str, tuple[tuple[str, ...], str, str]] = {
-    "minuit2": (("pyminuit2", "iminuit2"), "Minuit2: Minuit2Minimizer, ROOT::Minuit2", "pyminuit2"),
-    "fumili": (("pyfumili",), "Fumili: TFumili", "pyfumili"),
+    "minuit2": (
+        ("pyminuit.minuit2", "iminuit2"),
+        "Minuit2: Minuit2Minimizer, ROOT::Minuit2",
+        "pyminuit",
+    ),
+    "fumili": (("pyminuit.fumili",), "Fumili: TFumili", "pyminuit"),
 }
 
 

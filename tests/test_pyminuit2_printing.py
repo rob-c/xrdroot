@@ -17,10 +17,10 @@ import io
 import math
 from contextlib import redirect_stdout
 
-import pyminuit2 as m2
 import pytest
-from pyminuit2 import migrad
-from pyminuit2.migrad import (
+from pyminuit import minuit2 as m2
+from pyminuit.minuit2 import migrad
+from pyminuit.minuit2.migrad import (
     EPS2,
     _Counted,
     _davidon,
@@ -30,7 +30,7 @@ from pyminuit2.migrad import (
     _strategy,
     _Trafo,
 )
-from pyminuit2.printing import MnPrint
+from pyminuit.minuit2.printing import MnPrint
 
 
 def run(function, start, werr=0.1, tolerance=0.1) -> list[str]:

@@ -1,6 +1,6 @@
 """``std::cout << x`` in Python, printing what C++'s iostreams print.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,161 +9,161 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import streams as _engine
-from pycppstd.streams import (
+from pycxx.std import streams as _engine
+from pycxx.std.streams import (
     FORMATTERS as FORMATTERS,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     IOS_MODES as IOS_MODES,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     TEXTLESS as TEXTLESS,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     Manipulator as Manipulator,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _dereferenced as _dereferenced,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _formatter as _formatter,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _is_floating as _is_floating,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _is_integer as _is_integer,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _object_text as _object_text,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _OpenMode as _OpenMode,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _OpenMode2 as _OpenMode2,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _StandardInput as _StandardInput,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     _stream_text as _stream_text,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     boolalpha as boolalpha,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     cerr as cerr,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     cin as cin,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     clog as clog,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     cout as cout,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     dec as dec,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     defaultfloat as defaultfloat,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     endl as endl,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ends as ends,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     fixed as fixed,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     flush as flush,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     fstream as fstream,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     hex as hex,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     hexfloat as hexfloat,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ios as ios,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ios_base as ios_base,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     iostream as iostream,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     istreambuf_iterator as istreambuf_iterator,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     left as left,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     noboolalpha as noboolalpha,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     noshowpos as noshowpos,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     oct as oct,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ofstream as ofstream,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ostream as ostream,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ostringstream as ostringstream,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     quoted as quoted,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     quoted_type as quoted_type,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     right as right,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     scientific as scientific,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     setfill as setfill,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     setprecision as setprecision,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     setw as setw,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     showpos as showpos,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     stream_formatter as stream_formatter,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     streambuf as streambuf,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     streampos as streampos,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     streamsize as streamsize,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ws as ws,
 )
-from pycppstd.streams import (
+from pycxx.std.streams import (
     ws_type as ws_type,
 )
 

@@ -1,6 +1,6 @@
 """Fitting the fractions of Monte Carlo templates to a data histogram - ROOT's ``TFractionFitter``.
 
-The Barlow-Beeston profile likelihood engine lives in :mod:`pyminuit2.cost.fraction`; this
+The Barlow-Beeston profile likelihood engine lives in :mod:`pyminuit.minuit2.cost.fraction`; this
 wrapper wires xrdroot's C-library logarithm and fused multiply-add contraction for exact ROOT
 parity, and provides :meth:`FractionFit.solve` over :func:`xrdroot.fit.minuit.minimize`.
 """
@@ -11,33 +11,33 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     ERRORDEF as ERRORDEF,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     NEWTON_STEP as NEWTON_STEP,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     NEWTON_TURNS as NEWTON_TURNS,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     SOLVED as SOLVED,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     STEP as STEP,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     STOPPED as STOPPED,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     FractionCost,
     use_fma,
     use_log,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     _ln as _ln,
 )
-from pyminuit2.cost.fraction import (
+from pyminuit.minuit2.cost.fraction import (
     _solved_bin as _solved_bin,
 )
 
@@ -53,7 +53,7 @@ __all__ = ["FractionFit"]
 
 
 class FractionFit(FractionCost):
-    """ROOT's ``TFractionFitter`` over :class:`pyminuit2.cost.FractionCost`."""
+    """ROOT's ``TFractionFitter`` over :class:`pyminuit.minuit2.cost.FractionCost`."""
 
     __slots__ = ()
 

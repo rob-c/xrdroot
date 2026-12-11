@@ -1,6 +1,6 @@
 """``<thread>``, ``<mutex>``, ``<atomic>`` and ``<condition_variable>`` over Python's threading.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,44 +9,44 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import threads as _engine
-from pycppstd.threads import (
+from pycxx.std import threads as _engine
+from pycxx.std.threads import (
     _processors as _processors,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     _ThisThread as _ThisThread,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     atomic as atomic,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     condition_variable as condition_variable,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     cref as cref,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     lock_guard as lock_guard,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     mutex as mutex,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     recursive_mutex as recursive_mutex,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     ref as ref,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     scoped_lock as scoped_lock,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     this_thread as this_thread,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     thread as thread,
 )
-from pycppstd.threads import (
+from pycxx.std.threads import (
     unique_lock as unique_lock,
 )
 

@@ -231,7 +231,7 @@ def test_the_engine_is_refused_by_name_when_it_lacks_the_minuit2_classes(
 ) -> None:
     import types
 
-    bare = types.ModuleType("pyminuit2")
+    bare = types.ModuleType("pyminuit.minuit2")
     monkeypatch.setattr(pureminuit, "_engine", lambda: bare)
     with pytest.raises(UnsupportedFeatureError, match="MnMigrad, MnUserParameters"):
         pureminuit.normalize(bare, ("MnMigrad",))

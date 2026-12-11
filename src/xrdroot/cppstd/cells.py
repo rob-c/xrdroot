@@ -1,6 +1,6 @@
 """Addresses across the Python boundary: what ``&x`` becomes when ``x`` is a number.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,65 +9,65 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import cells as _engine
-from pycppstd.cells import (
+from pycxx.std import cells as _engine
+from pycxx.std.cells import (
     NUMBERS as NUMBERS,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     SEEN as SEEN,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     AttrRef as AttrRef,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     Cell as Cell,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     Dangling as Dangling,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     ItemRef as ItemRef,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     ObjectAddress as ObjectAddress,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     ObjectBytes as ObjectBytes,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     Static as Static,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     _further as _further,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     _member_at as _member_at,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     _member_starts as _member_starts,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     _only_zero as _only_zero,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     address_of as address_of,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     byte_offset as byte_offset,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     integer_cast as integer_cast,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     load as load,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     pointer_at as pointer_at,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     pointer_now as pointer_now,
 )
-from pycppstd.cells import (
+from pycxx.std.cells import (
     store as store,
 )
 

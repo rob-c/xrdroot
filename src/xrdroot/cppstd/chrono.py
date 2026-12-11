@@ -1,6 +1,6 @@
 """``std::chrono``: durations that count in their units, and the clocks that time things.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,65 +9,65 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import chrono as _engine
-from pycppstd.chrono import (
+from pycxx.std import chrono as _engine
+from pycxx.std.chrono import (
     NAMED as NAMED,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     RATIOS as RATIOS,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     Duration as Duration,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     TimePoint as TimePoint,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _Casts as _Casts,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _Chrono as _Chrono,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _Clock as _Clock,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _Durations as _Durations,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _Kind as _Kind,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _kind as _kind,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _seconds as _seconds,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _struct_of as _struct_of,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     _when as _when,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     c_time as c_time,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     chrono as chrono,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     formatted_time as formatted_time,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     gmtime as gmtime,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     localtime as localtime,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     strftime as strftime,
 )
-from pycppstd.chrono import (
+from pycxx.std.chrono import (
     tm as tm,
 )
 

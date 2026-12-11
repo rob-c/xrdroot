@@ -1,6 +1,6 @@
 """C strings and ``std::string`` as Python ``str``, with C's functions over them.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,122 +9,122 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import strings as _engine
-from pycppstd.strings import (
+from pycxx.std import strings as _engine
+from pycxx.std.strings import (
     CharBuffer as CharBuffer,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     _compare as _compare,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     _first as _first,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     _last as _last,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     _leading as _leading,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     _same as _same,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     atof as atof,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     atoi as atoi,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     atol as atol,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     char_at as char_at,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     char_pointer as char_pointer,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     cstr as cstr,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     find as find,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     find_first_not_of as find_first_not_of,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     find_first_of as find_first_of,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     find_last_not_of as find_last_not_of,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     find_last_of as find_last_of,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     npos as npos,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     pointer_diff as pointer_diff,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     put_char as put_char,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     resize as resize,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     rfind as rfind,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     std_member as std_member,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     stod as stod,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     stoi as stoi,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strcasecmp as strcasecmp,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strchr as strchr,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strcmp as strcmp,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strlen as strlen,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strncmp as strncmp,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strrchr as strrchr,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     strstr as strstr,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     substr as substr,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     text_into as text_into,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     to_string as to_string,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     tolower as tolower,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     toupper as toupper,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     transformed as transformed,
 )
-from pycppstd.strings import (
+from pycxx.std.strings import (
     with_char as with_char,
 )
 

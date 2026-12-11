@@ -1,13 +1,13 @@
-"""``TFumili`` and ``TFumiliMinimizer``: ROOT's Fumili, over the pure-Python ``pyfumili``.
+"""``TFumili`` and ``TFumiliMinimizer``: ROOT's Fumili, over the pure-Python ``pyminuit.fumili``.
 
 ``TFumili`` is a ``TVirtualFitter``, so a macro drives it the way it drives Minuit -
 ``SetFCN``, ``SetParameter``, ``Fit``/``Minimize``, then ``GetParameter``,
 ``GetParError`` and ``GetCovarianceMatrixElement`` - and the answers come from
-``pyfumili``'s Gauss-Newton fit rather than from Minuit's variable metric.
+``pyminuit.fumili``'s Gauss-Newton fit rather than from Minuit's variable metric.
 ``TFumiliMinimizer`` is the same engine behind ``ROOT::Math::Minimizer``, which is
 what ``Factory::CreateMinimizer("Fumili")`` hands back.
 
-Nothing here loads a compiled extension: ``pyfumili`` is pure Python and part of
+Nothing here loads a compiled extension: ``pyminuit.fumili`` is pure Python and part of
 this tree, so ``backends.FAMILIES`` no longer needs to advertise a Fumili family
 that cannot be installed.
 """
@@ -25,7 +25,7 @@ __all__ = ["TFumili", "TFumiliMinimizer"]
 
 
 def _engine() -> Any:
-    """``pyfumili``, imported when a fit asks for it: it is an optional dependency."""
+    """``pyminuit.fumili``, imported when a fit asks for it: it is an optional dependency."""
     from ...fit import backends
 
     return backends.require("fumili")
@@ -119,7 +119,7 @@ class TFumili:
         return self.Minimize()
 
     def _objective(self, order: list[int]) -> Any:
-        """The user's function as ``pyfumili`` wants it: a callable of a NumPy array."""
+        """The user's function as ``pyminuit.fumili`` wants it: a callable of a NumPy array."""
         if self._fcn is None:
             raise ValueError("TFumili: SetFCN must be given a function before a fit.")
         return lambda values: float(self._fcn(np.asarray(values, dtype=np.float64)))
@@ -230,7 +230,7 @@ class TFumiliMinimizer(Minimizer):
         return self._algorithm
 
     def Minimize(self) -> bool:
-        """``Minimize()``: the variables set on this minimiser, through ``pyfumili``."""
+        """``Minimize()``: the variables set on this minimiser, through ``pyminuit.fumili``."""
         order = sorted(self._variables)
         found = _engine().minimize(
             lambda values: float(self._fcn(np.asarray(values, dtype=np.float64))),
@@ -244,7 +244,7 @@ class TFumiliMinimizer(Minimizer):
 
 
 class _FumiliFound:
-    """``pyfumili``'s result wearing the names ``Minimizer`` reads off a ``Minuit``."""
+    """``pyminuit.fumili``'s result wearing the names ``Minimizer`` reads off a ``Minuit``."""
 
     def __init__(self, found: Any) -> None:
         self._found = found

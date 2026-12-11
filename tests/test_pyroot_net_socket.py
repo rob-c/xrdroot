@@ -18,7 +18,7 @@ import time
 from collections.abc import Iterator
 
 import pytest
-from pycppstd.cells import Cell, pointer_at
+from pycxx.std.cells import Cell, pointer_at
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect

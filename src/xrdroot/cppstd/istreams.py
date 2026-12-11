@@ -1,6 +1,6 @@
 """``std::ifstream`` and ``std::istringstream``: reading numbers and words as ``>>`` does.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,35 +9,35 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import istreams as _engine
-from pycppstd.istreams import (
+from pycxx.std import istreams as _engine
+from pycxx.std.istreams import (
     KINDS as KINDS,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     PATTERNS as PATTERNS,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     Path as Path,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     extracted as extracted,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     find_if as find_if,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     ifstream as ifstream,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     istream as istream,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     istringstream as istringstream,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     stream_after as stream_after,
 )
-from pycppstd.istreams import (
+from pycxx.std.istreams import (
     stream_rest as stream_rest,
 )
 

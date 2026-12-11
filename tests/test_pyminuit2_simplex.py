@@ -12,11 +12,11 @@ import math
 from collections.abc import Iterator
 
 import pyminuit
-import pyminuit2
 import pytest
-from pyminuit2 import simplex as module
-from pyminuit2.migrad import EPS2
-from pyminuit2.printing import MnPrint
+from pyminuit import minuit2 as pyminuit2
+from pyminuit.minuit2 import simplex as module
+from pyminuit.minuit2.migrad import EPS2
+from pyminuit.minuit2.printing import MnPrint
 
 
 def _one(value: float = 0.0, error: float = 1.0) -> pyminuit2.MnUserParameters:

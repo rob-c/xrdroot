@@ -11,8 +11,8 @@ from __future__ import annotations
 
 from typing import Any
 
-import pyminuit2
 import pytest
+from pyminuit import minuit2 as pyminuit2
 
 
 class _Bowl(pyminuit2.FCNBase):

@@ -1,6 +1,6 @@
 """C++ type names, taken apart and put back together the way ROOT spells them.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,59 +9,59 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import typenames as _engine
-from pycppstd.typenames import (
+from pycxx.std import typenames as _engine
+from pycxx.std.typenames import (
     DEFAULT_ARGUMENTS as DEFAULT_ARGUMENTS,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     DROP_STD as DROP_STD,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     STRING_TEMPLATES as STRING_TEMPLATES,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     TypeName as TypeName,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _arguments as _arguments,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _const_hoisted as _const_hoisted,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _converted as _converted,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _is_standard as _is_standard,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _matching as _matching,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _own_const as _own_const,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     _shortened as _shortened,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     dataclass as dataclass,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     field as field,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     name_for_io as name_for_io,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     normalize_name as normalize_name,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     parse as parse,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     render as render,
 )
-from pycppstd.typenames import (
+from pycxx.std.typenames import (
     short_type as short_type,
 )
 

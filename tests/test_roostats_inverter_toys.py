@@ -25,9 +25,9 @@ def _arm64_roundings(fused: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The toys and their fits rounded as on the arm64 machine these scans were set up on -
     TRandom's draws and Minuit2's steps fused - so a scan that sits near a point with no
     error to measure lands on the same side of it whichever machine runs it."""
-    import pyminuit2.fma
+    from pyminuit.minuit2 import fma as _fma
 
-    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", True)
+    monkeypatch.setattr(_fma, "CONTRACTS", True)
 
 
 @pytest.fixture(autouse=True)

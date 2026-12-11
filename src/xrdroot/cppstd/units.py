@@ -1,6 +1,6 @@
 """Standard chrono literals keep the existing timedelta units and rounding.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,11 +9,11 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import units as _engine
-from pycppstd.units import (
+from pycxx.std import units as _engine
+from pycxx.std.units import (
     DURATIONS as DURATIONS,
 )
-from pycppstd.units import (
+from pycxx.std.units import (
     duration_literal as duration_literal,
 )
 

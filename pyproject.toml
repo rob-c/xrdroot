@@ -41,25 +41,20 @@ dependencies = [
   "numpy>=1.22",
   # Standalone pure-Python engines broken out into their own repositories,
   # pinned at tagged releases until their wheels reach PyPI.
-  "pyquaf @ git+https://github.com/rob-c/pyquaf@v1.0.0",
   "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.0.0",
-  "pycppstd @ git+https://github.com/rob-c/pycppstd@v1.2.0",
   "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
   "pyrntuple @ git+https://github.com/rob-c/pyrntuple@v1.1.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.1.0",
-  "pyminuit2 @ git+https://github.com/rob-c/pyminuit2@v1.1.0",
-  "pyfumili @ git+https://github.com/rob-c/pyfumili@v1.0.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.0.0",
-  "pymaths @ git+https://github.com/rob-c/pymaths@v1.0.0",
-  "pycxx @ git+https://github.com/rob-c/pycxx@v1.3.0",
+  "pymaths @ git+https://github.com/rob-c/pymaths@v2.0.0",
+  "pycxx @ git+https://github.com/rob-c/pycxx@v2.0.1",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
-  "pyminuit @ git+https://github.com/rob-c/pyminuit@v1.0.1",
+  "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.0.0",
   "pyrdf @ git+https://github.com/rob-c/pyrdf@v1.0.2",
-  "pyinterp @ git+https://github.com/rob-c/pyinterp@v1.0.0",
   "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v1.0.3",
-  "pyhist @ git+https://github.com/rob-c/pyhist@v1.1.1",
-  "pyroofit @ git+https://github.com/rob-c/pyroofit@v1.0.7",
-  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.0.4",
+  "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
+  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
 ]
 
@@ -371,7 +366,7 @@ facade = ["cppstd", "core", "hist", "spectrum", "fits", "io", "rdf", "geom", "gr
 
 [tool.xrdroot.components.ownership.cppstd]
 modules = ["xrdroot.cppstd"]
-hard = ["numpy", "pycppstd"]
+hard = ["numpy", "pycxx", "pymaths"]
 
 [tool.xrdroot.components.ownership.core]
 modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.foam", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
@@ -384,7 +379,7 @@ depends = ["cppstd"]
 # thing by a row. `pyntuple` is the RNTuple reader that moved out of core: the file
 # header, the compression decoders and the rows, one layer beneath this library like
 # the transport.
-hard = ["numpy", "xrdclient", "pyformula", "pyquaf", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyinterp", "pyrootfile", "pyhist", "pyfoam"]
+hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "pyrntuple", "pyrootfile", "pyhist", "pyfoam"]
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
@@ -392,8 +387,8 @@ modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
-hard = ["numpy", "pymaths", "pyinterp", "pyminuit2", "pyhist"]
-optional = ["pyminuit", "pyfumili", "scipy", "hist"]
+hard = ["numpy", "pymaths", "pyminuit", "pyhist"]
+optional = ["scipy", "hist"]
 
 [tool.xrdroot.components.ownership.spectrum]
 modules = ["xrdroot.spectrum"]
@@ -458,12 +453,12 @@ optional = ["sklearn", "scipy", "xgboost", "torch", "tensorflow", "pandas"]
 [tool.xrdroot.components.ownership.pycxx]
 modules = ["xrdroot.pycxx"]
 depends = ["cppstd"]
-hard = ["numpy", "pycxx", "pycppstd"]
+hard = ["numpy", "pycxx"]
 
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
-hard = ["numpy", "pycxx", "pycppstd"]
+hard = ["numpy", "pycxx"]
 optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
@@ -520,7 +515,7 @@ reason = "Existing geometry backend callers request plotly or pyvista from PACKA
 caller = "xrdroot.fit.backends"
 scope = "_first"
 statement = "importlib.import_module(name)"
-targets = ["pyminuit2", "pyfumili"]
+targets = ["pyminuit.minuit2", "pyminuit.fumili"]
 reason = "The fitting families are the project's own pure-Python engines, named in FAMILIES."
 
 [[tool.xrdroot.components.dynamic]]

@@ -1,6 +1,6 @@
 """``<unistd.h>``: the POSIX calls a C++ program makes that this kit has.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,38 +9,38 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import unistd as _engine
-from pycppstd.unistd import (
+from pycxx.std import unistd as _engine
+from pycxx.std.unistd import (
     IN_CHILD as IN_CHILD,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     _mkstemp as _mkstemp,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     exit_process as exit_process,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     fork as fork,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     getpid as getpid,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     mark_child as mark_child,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     mkstemp as mkstemp,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     mkstemp_name as mkstemp_name,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     symlink as symlink,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     usleep as usleep,
 )
-from pycppstd.unistd import (
+from pycxx.std.unistd import (
     waitpid as waitpid,
 )
 

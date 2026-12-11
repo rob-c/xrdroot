@@ -25,28 +25,28 @@ import warnings
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     ASYM_ERROR as ASYM_ERROR,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     COORD_ERROR as COORD_ERROR,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     NO_ERROR as NO_ERROR,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     VALUE_ERROR as VALUE_ERROR,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     DataOptions as DataOptions,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     FitData as FitData,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     _adjusted as _adjusted,
 )
-from pyminuit2.cost.data import (
+from pyminuit.minuit2.cost.data import (
     _sums as _sums,
 )
 

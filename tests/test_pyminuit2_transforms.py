@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from pyminuit2 import migrad
+from pyminuit.minuit2 import migrad
 
 
 def test_the_transformations_compute_in_the_platform_s_own_long_double() -> None:

@@ -1,6 +1,6 @@
 """C++ vector elements are values; a copied pointer still names its original object.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,38 +9,38 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import vectorvalue as _engine
-from pycppstd.vectorvalue import (
+from pycxx.std import vectorvalue as _engine
+from pycxx.std.vectorvalue import (
     _KINDS as _KINDS,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     _assign_nested as _assign_nested,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     _Kind as _Kind,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     _numeric_storage as _numeric_storage,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     _original_readers as _original_readers,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     assigned as assigned,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     converted as converted,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     dataclass as dataclass,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     native as native,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     numeric_input as numeric_input,
 )
-from pycppstd.vectorvalue import (
+from pycxx.std.vectorvalue import (
     register as register,
 )
 

@@ -64,9 +64,9 @@ LINE_NAN = (
 def minuit2_fused(monkeypatch: pytest.MonkeyPatch) -> None:
     """Minuit2's steps as ROOT's arm64 build takes them, its multiply-adds fused, whichever
     machine runs the test: the calls and the values below are that build's."""
-    import pyminuit2.fma
+    from pyminuit.minuit2 import fma as _fma
 
-    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", True)
+    monkeypatch.setattr(_fma, "CONTRACTS", True)
 
 
 def _gauss(n: int = 50, width: tuple[float, float, float] = (2, 0.1, 10)) -> tuple[Any, ...]:

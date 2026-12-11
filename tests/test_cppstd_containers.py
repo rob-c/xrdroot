@@ -95,7 +95,7 @@ mapping = std.map['string', 'int']()
 mapping['answer'] = 42
 assert mapping['answer'] == 42
 assert std.numeric_limits['int'].min() == -(2**31)
-assert std.ofstream.__module__ == 'pycppstd.streams'  # the class is the engine's; the
+assert std.ofstream.__module__ == 'pycxx.std.streams'  # the class is the engine's; the
     # wrapper is the same module object, so a hook set here is seen there
 assert not any(name.startswith('xrdclient') for name in sys.modules)
 assert not any(name.startswith('xrdroot.') and not name.startswith('xrdroot.cppstd')

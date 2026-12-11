@@ -1,9 +1,9 @@
-"""C++ standard-library behaviour shared by engines and translated programs, over :mod:`pycppstd`.
+"""C++ standard-library behaviour shared by engines and translated programs, over :mod:`pycxx.std`.
 
 ROOT namespaces and adapters stay in the callers, so these facilities can be used
 without loading the interpreter or the analysis engines.
 
-The library itself is the `pycppstd` project - containers with value semantics,
+The library itself is the `pycxx.std` project - containers with value semantics,
 streams, `printf`, filesystem, chrono, cmath - and every module here is a wrapper
 that re-exports the names it had, so `from xrdroot.cppstd.containers import std`
 and a translated program's `ROOT.std` are the same objects.

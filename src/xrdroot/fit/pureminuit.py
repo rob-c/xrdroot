@@ -54,7 +54,7 @@ def normalize(module: Any, names: tuple[str, ...]) -> Any:
         raise UnsupportedFeatureError(
             f"{module.__name__} answers for Minuit2 but does not provide "
             f"{', '.join(missing)}; xrdroot's fits need a pure-Python Minuit2 "
-            "such as ``pyminuit2``: pip install pyminuit2."
+            "such as ``pyminuit.minuit2``: pip install pyminuit.minuit2."
         )
     return module
 

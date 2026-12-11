@@ -17,7 +17,7 @@ fitted with the members ROOT's ``TF1`` records (:mod:`.hfit`).
 :func:`minimize` is Minuit itself, for any function of the parameters, and
 :func:`unbinned` an unbinned likelihood fit to arrays.
 
-Minuit comes from a pure-Python implementation of it - ``pyminuit2`` for
+Minuit comes from a pure-Python implementation of it - ``pyminuit.minuit2`` for
 Minuit2's MIGRAD, HESSE and MINOS - and never from a compiled extension. Which
 family a fit may run on, and what to install when none is present, is
 :mod:`.backends`; Minuit1 and Fumili join that table when their pure-Python

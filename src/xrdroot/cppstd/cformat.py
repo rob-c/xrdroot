@@ -1,6 +1,6 @@
 """``sscanf``: C's reading of a text by a format - the mirror of the ``printf`` family.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,83 +9,83 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import cformat as _engine
-from pycppstd.cformat import (
+from pycxx.std import cformat as _engine
+from pycxx.std.cformat import (
     _NO_TARGET as _NO_TARGET,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _STEPS as _STEPS,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     BASES as BASES,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     EOF as EOF,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     EXHAUSTED as EXHAUSTED,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     INTEGERS as INTEGERS,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     MATCHED as MATCHED,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     MISMATCH as MISMATCH,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     REAL as REAL,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     REALS as REALS,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     SPACES as SPACES,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     SPEC as SPEC,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _base_of as _base_of,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _conversion as _conversion,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _field as _field,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _literal as _literal,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _Scan as _Scan,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _store as _store,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _store_chars as _store_chars,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _store_text as _store_text,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _text as _text,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _tokens as _tokens,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _value as _value,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     _whitespace as _whitespace,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     sscanf as sscanf,
 )
-from pycppstd.cformat import (
+from pycxx.std.cformat import (
     text_into as text_into,
 )
 

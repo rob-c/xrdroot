@@ -1,6 +1,6 @@
 """C++ value construction preserves payloads while making independent object values.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,11 +9,11 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import valuecopy as _engine
-from pycppstd.valuecopy import (
+from pycxx.std import valuecopy as _engine
+from pycxx.std.valuecopy import (
     copy_sharing as copy_sharing,
 )
-from pycppstd.valuecopy import (
+from pycxx.std.valuecopy import (
     value_copy as value_copy,
 )
 

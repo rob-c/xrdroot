@@ -17,6 +17,8 @@ from pyroofit.fitting import hfnative as _pr_hfnative
 from .. import library as _library
 from .. import plugins as _plugins
 from .. import stdio as _stdio
+from ..cppstd.objects import CppInvalidArgument as _CppInvalidArgument
+from ..cppstd.objects import CppRuntimeError as _CppRuntimeError
 from ..errors import FormatError, UnsupportedFeatureError
 from ..fit import defaults as _fit_defaults
 from ..formula import functions as _formula_functions
@@ -39,6 +41,7 @@ def _writer(name: str) -> Any:
 
 _pf_functions.FUNCTIONS.update(cast("Any", _formula_functions.FUNCTIONS))
 _pr_errors.use_error_types(FormatError, UnsupportedFeatureError)
+_pr_errors.use_cpp_error_types(_CppInvalidArgument, _CppRuntimeError)
 _pr_hooks.use_plugin_hooks(_plugins.lookup, _plugins.require)
 _pr_hooks.use_stdio(_stdio)
 _pr_hooks.use_graph_cls(_Graph)

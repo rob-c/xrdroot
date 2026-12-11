@@ -1,6 +1,6 @@
 """``<cmath>`` with C's answers at the edges: ``nan`` and ``inf`` rather than exceptions.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,230 +9,230 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import cmath as _engine
-from pycppstd.cmath import (
+from pycxx.std import cmath as _engine
+from pycxx.std.cmath import (
     INF as INF,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_1_PI as M_1_PI,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_2_PI as M_2_PI,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_2_SQRTPI as M_2_SQRTPI,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_E as M_E,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_LN2 as M_LN2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_LN10 as M_LN10,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_LOG2E as M_LOG2E,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_LOG10E as M_LOG10E,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_PI as M_PI,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_PI_2 as M_PI_2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_PI_4 as M_PI_4,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_SQRT1_2 as M_SQRT1_2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     M_SQRT2 as M_SQRT2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     NAN as NAN,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     NUMBERS as NUMBERS,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     VECTOR_RESULT as VECTOR_RESULT,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _c as _c,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _complex_c as _complex_c,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _elementwise as _elementwise,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _logarithm as _logarithm,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _numbers as _numbers,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _plain_c as _plain_c,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _pow as _pow,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     _promoted as _promoted,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     acos as acos,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     acosh as acosh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     asin as asin,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     asinh as asinh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     atan as atan,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     atan2 as atan2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     atanh as atanh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     cabs as cabs,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     cbrt as cbrt,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     ceil as ceil,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     copysign as copysign,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     cos as cos,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     cosh as cosh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     cround as cround,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     erf as erf,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     erfc as erfc,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     exp as exp,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     exp2 as exp2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     expm1 as expm1,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fabs as fabs,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_acos as fast_acos,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_asin as fast_asin,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_atan as fast_atan,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_cos as fast_cos,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_exp as fast_exp,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_log as fast_log,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_sin as fast_sin,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fast_tan as fast_tan,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     floor as floor,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fmax as fmax,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fmin as fmin,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     fmod as fmod,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     hypot as hypot,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     isfinite as isfinite,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     isinf as isinf,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     isnan as isnan,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     lgamma as lgamma,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     log as log,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     log1p as log1p,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     log2 as log2,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     log10 as log10,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     pow as pow,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     set_vector_result as set_vector_result,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     sin as sin,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     sinh as sinh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     sqrt as sqrt,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     tan as tan,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     tanh as tanh,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     tgamma as tgamma,
 )
-from pycppstd.cmath import (
+from pycxx.std.cmath import (
     trunc as trunc,
 )
 

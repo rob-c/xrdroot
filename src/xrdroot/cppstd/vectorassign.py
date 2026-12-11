@@ -1,6 +1,6 @@
 """Whole numeric vector copy-assignment keeps the destination object and reserved storage.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,44 +9,44 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import vectorassign as _engine
-from pycppstd.vectorassign import (
+from pycxx.std import vectorassign as _engine
+from pycxx.std.vectorassign import (
     _CAPACITIES as _CAPACITIES,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _LAYOUTS as _LAYOUTS,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _array as _array,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _capacity as _capacity,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _layout as _layout,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _original_readers as _original_readers,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _standard_capacity as _standard_capacity,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _storage as _storage,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     _writable as _writable,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     assigned as assigned,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     native as native,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     register as register,
 )
-from pycppstd.vectorassign import (
+from pycxx.std.vectorassign import (
     register_capacity as register_capacity,
 )
 

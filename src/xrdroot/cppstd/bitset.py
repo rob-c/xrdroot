@@ -1,6 +1,6 @@
 """``std::bitset<N>``: ``N`` bits held as an integer, bit 0 the lowest, as C++ holds them.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,14 +9,14 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import bitset as _engine
-from pycppstd.bitset import (
+from pycxx.std import bitset as _engine
+from pycxx.std.bitset import (
     Bitset as Bitset,
 )
-from pycppstd.bitset import (
+from pycxx.std.bitset import (
     _BitsetTemplate as _BitsetTemplate,
 )
-from pycppstd.bitset import (
+from pycxx.std.bitset import (
     bitset as bitset,
 )
 

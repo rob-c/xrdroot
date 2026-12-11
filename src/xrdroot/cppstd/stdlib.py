@@ -1,6 +1,6 @@
 """``std::numeric_limits``, the smart pointers and ``std::remove``, for ``ROOT.std``.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,320 +9,320 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import stdlib as _engine
-from pycppstd.stdlib import (
+from pycxx.std import stdlib as _engine
+from pycxx.std.stdlib import (
     _ATOMIC_CLASSES as _ATOMIC_CLASSES,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _COMPLEX_CLASSES as _COMPLEX_CLASSES,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _EMPTY as _EMPTY,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _KINDS as _KINDS,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _RAND_STATE as _RAND_STATE,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _TYPE_CONVERTERS as _TYPE_CONVERTERS,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     ATOMIC_VALUES as ATOMIC_VALUES,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     COMPLEX_MATH as COMPLEX_MATH,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     COMPLEX_NAMES as COMPLEX_NAMES,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     COMPLEX_NAMES_HYPERBOLIC as COMPLEX_NAMES_HYPERBOLIC,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     COMPLEX_NAMES_SINE as COMPLEX_NAMES_SINE,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     COMPLEX_PARTS as COMPLEX_PARTS,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     FUNCTIONS as FUNCTIONS,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     NUMPY_NAMES as NUMPY_NAMES,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     RAND_MAX as RAND_MAX,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     AnyValue as AnyValue,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _AnyCast as _AnyCast,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _argument as _argument,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Atomic as _Atomic,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _builtin_hash as _builtin_hash,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _compiled as _compiled,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Complex as _Complex,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _conjugate as _conjugate,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _cxx_name as _cxx_name,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _exponential as _exponential,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _floating as _floating,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Forwarded as _Forwarded,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _FunctorBase as _FunctorBase,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _hyperbolic as _hyperbolic,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _integral as _integral,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _IteratorTag as _IteratorTag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Limits as _Limits,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _logarithm as _logarithm,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _logarithm_ten as _logarithm_ten,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _magnitude as _magnitude,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _MakeAny as _MakeAny,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Namespace as _Namespace,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _norm as _norm,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _number as _number,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _NumericLimits as _NumericLimits,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _parts as _parts,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Placeholder as _Placeholder,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Placeholders as _Placeholders,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _power as _power,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _SmartPointer as _SmartPointer,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _square_root as _square_root,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _Tag as _Tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _tangent as _tangent,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _TemplateAlias as _TemplateAlias,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     _trigonometry as _trigonometry,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     align_val_t as align_val_t,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     allocator as allocator,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     any_cast as any_cast,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     atomic_type as atomic_type,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     auto_ptr as auto_ptr,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     bad_alloc as bad_alloc,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     basic_string as basic_string,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     bidirectional_iterator_tag as bidirectional_iterator_tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     binary_function as binary_function,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     bind as bind,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     char_traits as char_traits,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     chrono_literals as chrono_literals,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     complex_math as complex_math,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     complex_type as complex_type,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     cv_status as cv_status,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     enable_shared_from_this as enable_shared_from_this,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     experimental as experimental,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     false_type as false_type,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     forward_as_tuple as forward_as_tuple,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     forward_iterator_tag as forward_iterator_tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     getenv as getenv,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     hash as hash,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     initializer_list as initializer_list,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     input_iterator_tag as input_iterator_tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     integral_constant as integral_constant,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     iterator as iterator,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     kilo as kilo,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     kind_of as kind_of,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     limit as limit,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     limits_of as limits_of,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     make_any as make_any,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     max_align_t as max_align_t,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     micro as micro,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     milli as milli,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     nano as nano,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     numeric_limits as numeric_limits,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     output_iterator_tag as output_iterator_tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     placeholders as placeholders,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     rand as rand,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     random_access_iterator as random_access_iterator,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     random_access_iterator_tag as random_access_iterator_tag,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     regex as regex,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     regex_match as regex_match,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     regex_replace as regex_replace,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     regex_search as regex_search,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     remove as remove,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     reverse_iterator as reverse_iterator,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     smart_pointer as smart_pointer,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     srand as srand,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     strerror as strerror,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     terminate as terminate,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     true_type as true_type,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     tuple_type as tuple_type,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     unary_function as unary_function,
 )
-from pycppstd.stdlib import (
+from pycxx.std.stdlib import (
     underlying_type_t as underlying_type_t,
 )
 

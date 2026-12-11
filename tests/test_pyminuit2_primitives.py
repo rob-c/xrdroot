@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import math
 
-import pyminuit2.fma
 import pytest
-from pyminuit2 import migrad
+from pyminuit.minuit2 import fma as _fma
+from pyminuit.minuit2 import migrad
 
 #: The step and gradient of fit2dHist's fifth line search, where the port first left ROOT.
 STEP = [
@@ -45,20 +45,20 @@ def _floats(texts):
 
 @pytest.fixture
 def arm64(monkeypatch):
-    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", True)
+    monkeypatch.setattr(_fma, "CONTRACTS", True)
 
 
 @pytest.mark.usefixtures("arm64")
 def test_a_dot_product_rounds_its_whole_blocks_apart_and_fuses_its_tail():
     step, gradient = _floats(STEP), _floats(GRADIENT)
     assert migrad._dot(step, gradient) == float.fromhex("-0x1.54e467141dd03p+16")
-    assert migrad._dot(step[:3], gradient[:3]) == pyminuit2.fma.fma(
-        step[2], gradient[2], pyminuit2.fma.fma(step[1], gradient[1], step[0] * gradient[0])
+    assert migrad._dot(step[:3], gradient[:3]) == _fma.fma(
+        step[2], gradient[2], _fma.fma(step[1], gradient[1], step[0] * gradient[0])
     )
 
 
 def test_where_nothing_fuses_a_dot_product_is_the_plain_running_sum(monkeypatch):
-    monkeypatch.setattr(pyminuit2.fma, "CONTRACTS", False)
+    monkeypatch.setattr(_fma, "CONTRACTS", False)
     step, gradient = _floats(STEP), _floats(GRADIENT)
     total = 0.0
     for one, other in zip(step, gradient, strict=True):

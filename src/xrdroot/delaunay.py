@@ -1,16 +1,16 @@
 """``ROOT::Math::Delaunay2D``: the triangles through scattered points, and a surface over them.
 
-The implementation lives in the standalone :mod:`pyinterp` project; this module installs
+The implementation lives in the standalone :mod:`pymaths.interp` project; this module installs
 xrdroot's refusal type, re-exports :class:`Delaunay`, and aliases itself to
-:mod:`pyinterp.delaunay`.
+:mod:`pymaths.interp.delaunay`.
 """
 
 from __future__ import annotations
 
 import sys as _sys
 
-from pyinterp import delaunay as _engine
-from pyinterp.delaunay import (
+from pymaths.interp import delaunay as _engine
+from pymaths.interp.delaunay import (
     Delaunay as Delaunay,
 )
 

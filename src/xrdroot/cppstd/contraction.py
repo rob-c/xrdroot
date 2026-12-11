@@ -1,6 +1,6 @@
 """Floating-point contraction: ``a * b + c`` rounded once where a C++ compiler fuses it.
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,71 +9,71 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import contraction as _engine
-from pycppstd.contraction import (
+from pycxx.std import contraction as _engine
+from pycxx.std.contraction import (
     _HUGE as _HUGE,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _SPLIT as _SPLIT,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _TINY as _TINY,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _WINDOW as _WINDOW,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     CONTRACTS as CONTRACTS,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     FUSING as FUSING,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _array_fma as _array_fma,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _array_fmaf as _array_fmaf,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _c_fma as _c_fma,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _exact_fma as _exact_fma,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _numeric as _numeric,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _odd_sum as _odd_sum,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _scalar as _scalar,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _two_product as _two_product,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     _two_sum as _two_sum,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     accumulate as accumulate,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     accumulate_at as accumulate_at,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     contracts as contracts,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     fma as fma,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     fmaf as fmaf,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     fmuladd as fmuladd,
 )
-from pycppstd.contraction import (
+from pycxx.std.contraction import (
     fmuladdf as fmuladdf,
 )
 

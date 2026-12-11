@@ -1,6 +1,6 @@
 """C's ``<cstdio>`` files: ``fopen`` and ``fclose``, ``fwrite``, ``fread``, ``fgets``,
 
-The implementation is the pycppstd project, which knows nothing of ROOT.
+The implementation is the pycxx.std project, which knows nothing of ROOT.
 
 Each name is read off the engine's module of the same name and assigned here, so a
 re-export is exact - the object a caller here had is the object the engine has, private
@@ -9,74 +9,74 @@ helpers included - and a type checker sees a definition rather than an unchecked
 
 from __future__ import annotations
 
-from pycppstd import cstdio as _engine
-from pycppstd.cstdio import (
+from pycxx.std import cstdio as _engine
+from pycxx.std.cstdio import (
     EOF as EOF,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     FILE as FILE,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     SEEK_CUR as SEEK_CUR,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     SEEK_END as SEEK_END,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     SEEK_SET as SEEK_SET,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     _bytes as _bytes,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     _mode as _mode,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fclose as fclose,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     feof as feof,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fflush as fflush,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fgetc as fgetc,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fgets as fgets,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fopen as fopen,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fputs as fputs,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fread as fread,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fseek as fseek,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     ftell as ftell,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     fwrite as fwrite,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     rewind as rewind,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     sscanf as sscanf,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     standard as standard,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     text_into as text_into,
 )
-from pycppstd.cstdio import (
+from pycxx.std.cstdio import (
     written_after as written_after,
 )
 

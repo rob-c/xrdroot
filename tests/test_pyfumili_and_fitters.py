@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pyfumili
 import pytest
+from pyminuit import fumili as pyfumili
 
 from xrdroot.pyroot.core.fitters_extra import (
     TBinomialEfficiencyFitter,
@@ -235,7 +235,7 @@ def test_backends_now_lists_fumili_because_its_module_exists() -> None:
     from xrdroot.fit import backends
 
     assert "fumili" in backends.FAMILIES
-    assert "pyfumili" in backends.FAMILIES["fumili"][0]
+    assert "pyminuit.fumili" in backends.FAMILIES["fumili"][0]
 
 
 def test_the_binomial_fitter_reports_a_coefficient_error() -> None:
