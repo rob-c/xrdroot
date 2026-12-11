@@ -55,6 +55,7 @@ dependencies = [
   "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.1",
   "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.0.0",
   "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.0.0",
+  "pytmva @ git+https://github.com/rob-c/pytmva@v1.0.1",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
   "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
@@ -448,7 +449,7 @@ hard = ["numpy", "pyroofit"]
 [tool.xrdroot.components.ownership.tmva]
 modules = ["xrdroot.tmva"]
 depends = ["core", "hist", "io"]
-hard = ["numpy"]
+hard = ["numpy", "pytmva"]
 optional = ["sklearn", "scipy", "xgboost", "torch", "tensorflow", "pandas"]
 
 # The C++ translator, which knows the language and its standard library and no library past it.
@@ -554,13 +555,6 @@ scope = "_submodule"
 statement = "importlib.import_module(name)"
 prefixes = ["xrdroot.pyroot.graphics"]
 reason = "_graphics alone delegates namespace descent to this private helper."
-
-[[tool.xrdroot.components.dynamic]]
-caller = "xrdroot.tmva.methods.pymva"
-scope = "_PyMethod._made"
-statement = "importlib.import_module(module)"
-targets = ["sklearn.ensemble"]
-reason = "The three supported concrete estimators all select sklearn.ensemble."
 
 # Focused pure tests deliberately exclude the integration fixture tree.
 [tool.xrdroot.components.tests.cppstd]

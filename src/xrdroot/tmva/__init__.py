@@ -1,41 +1,94 @@
-"""TMVA - ROOT's Toolkit for MultiVariate Analysis - over NumPy, scikit-learn, XGBoost and PyTorch.
-
-    >>> import xrdroot.pyroot as ROOT                                   # doctest: +SKIP
-    >>> loader = ROOT.TMVA.DataLoader("dataset")                         # doctest: +SKIP
-    >>> loader.AddVariable("var1", "F")                                  # doctest: +SKIP
-    >>> factory = ROOT.TMVA.Factory("job", output, "AnalysisType=Classification")  # doctest: +SKIP
-    >>> factory.BookMethod(loader, ROOT.TMVA.Types.kBDT, "BDT", "NTrees=200")      # doctest: +SKIP
-
-The classes are TMVA's, by TMVA's names, taking TMVA's option strings: a
-``DataLoader`` of variables and trees, a ``Factory`` that books, trains,
-tests and evaluates methods and writes TMVA's output file and weight
-files, and a ``Reader`` that applies them. What TMVA works out in closed
-form - the data set's split, the transformations, the linear discriminants,
-the projective likelihood, the efficiencies and ROC integrals - is worked
-out here the same way, to TMVA's numbers; what it trains iteratively is
-trained by scikit-learn, XGBoost or PyTorch, to results as good but not
-bit for bit the same. See ``docs/root.md``, "TMVA", for which is which.
-"""
+"""TMVA multivariate analysis engine backed by standalone ``pytmva``."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from .crossval import CrossValidation
-from .envelope import Classification
-from .experimental import Compute, RReader, RStandardScaler
-from .factory import Factory
-from .genetic import GeneticAlgorithm, GeneticFitter, IFitterTarget, Interval
-from .loader import DataLoader
-from .log import Config, TMVAError
-from .methods.category import MethodCategory
-from .methods.cuts import MethodCuts
-from .pyapi import PyMethodBase, Python_Executable
-from .rbdt import RBDT, SaveXGBoost
-from .reader import Reader
-from .tensor import AsRTensor, AsTensor, MemoryLayout, RTensor
-from .tools import Tools, gConfig, gTools
-from .types import Types
+from pytmva import (
+    EXPERIMENTAL as EXPERIMENTAL,
+)
+from pytmva import (
+    Config,
+    CrossValidation,
+    DataLoader,
+    Factory,
+    GeneticAlgorithm,
+    GeneticFitter,
+    IFitterTarget,
+    Interval,
+    MethodCategory,
+    MethodCuts,
+    PyMethodBase,
+    Python_Executable,
+    Reader,
+    Tools,
+    Types,
+    gConfig,
+    gTools,
+    pyapi,
+)
+from pytmva import hooks as _pt_hooks
+from pytmva import log as _pt_log
+
+from .. import plugins as _plugins
+from ..errors import ROOTError, UnsupportedFeatureError
+from ..formula import compile_formula as _compile_formula
+from ..formula import functions as _formula_functions
+from ..formula import ops as _formula_ops
+
+
+class TMVAError(ROOTError, _pt_log.TMVAError):
+    """What TMVA's ``kFATAL`` throws: the message it printed last."""
+
+
+class TMVAUnsupported(TMVAError, _pt_log.TMVAUnsupported, UnsupportedFeatureError):
+    """A ``kFATAL`` of xrdroot's own: something TMVA does that xrdroot does not."""
+
+
+def _open_root(*args: Any, **kwargs: Any) -> Any:
+    from ..file import open_root
+
+    return open_root(*args, **kwargs)
+
+
+def _create(*args: Any, **kwargs: Any) -> Any:
+    from ..writer import create
+
+    return create(*args, **kwargs)
+
+
+def _update(*args: Any, **kwargs: Any) -> Any:
+    from ..wupdate import update
+
+    return update(*args, **kwargs)
+
+
+def _spec_of(*args: Any, **kwargs: Any) -> Any:
+    from ..wtree import spec_of
+
+    return spec_of(*args, **kwargs)
+
+
+def _obj_string(*args: Any, **kwargs: Any) -> Any:
+    from ..writer import ObjString
+
+    return ObjString(*args, **kwargs)
+
+
+_pt_log.use_error_types(TMVAError, TMVAUnsupported, ROOTError)
+_pt_hooks.use_plugin_require(_plugins.require)
+_pt_hooks.use_io_hooks(
+    open_root=_open_root,
+    create=_create,
+    update=_update,
+    spec_of=_spec_of,
+    obj_string=_obj_string,
+)
+_pt_hooks.use_formula_hooks(
+    compile_formula=_compile_formula,
+    casts=_formula_functions.CASTS,
+    cast=_formula_ops.cast,
+)
 
 __all__ = [
     "Config",
@@ -56,18 +109,5 @@ __all__ = [
     "Types",
     "gConfig",
     "gTools",
+    "pyapi",
 ]
-
-#: ``TMVA::Experimental``'s classes, by name.
-EXPERIMENTAL: dict[str, Any] = {
-    "RTensor": RTensor,
-    "AsTensor": AsTensor,
-    "AsRTensor": AsRTensor,
-    "MemoryLayout": MemoryLayout,
-    "RReader": RReader,
-    "RStandardScaler": RStandardScaler,
-    "Compute": Compute,
-    "RBDT": RBDT,
-    "SaveXGBoost": SaveXGBoost,
-    "Classification": Classification,
-}

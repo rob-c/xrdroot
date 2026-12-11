@@ -136,6 +136,7 @@ jobs:
           import pyrdf
           import pyroofit
           import pyrootfile
+          import pytmva
 
           import xrdroot
 
@@ -151,7 +152,7 @@ jobs:
           assert back["note"] == "written by the installed wheel"
           fitted = back["counts"].fit("gaus")
           assert fitted.valid and abs(fitted.parameters[2] - 0.8) < 0.05
-          assert all(mod is not None for mod in (pycanvas, pydatabrowse, pyfit, pyfitslite, pyfoam, pyhist, pyminuit, pymultiplot, pyrdf, pyroofit, pyrootfile))
+          assert all(mod is not None for mod in (pycanvas, pydatabrowse, pyfit, pyfitslite, pyfoam, pyhist, pyminuit, pymultiplot, pyrdf, pyroofit, pyrootfile, pytmva))
           print("wheel check:", len(back), "object(s), sigma=", round(fitted.parameters[2], 4))
           PY
           /tmp/wheel-check/bin/python -m xrdroot --help > /dev/null
