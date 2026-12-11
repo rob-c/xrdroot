@@ -1,14 +1,33 @@
-"""The 3-D viewer: placed meshes shown in a page that turns, picks, cuts and pulls apart.
-
-This is the engine under ROOT's ``TGLViewer`` (:mod:`xrdroot.pyroot.graphics.glviewer`):
-:class:`Piece` and :func:`scene_data` are the scene as plain data, :class:`GLView` the
-Qt widget that shows it. It knows nothing of ROOT's classes, which build the pieces.
-"""
+"""Interactive 3-D GL viewer backed by standalone ``pydatabrowse.gl``."""
 
 from __future__ import annotations
 
-from .scene import CAMERAS, Piece, camera_data, scene_data
-from .view import DEFAULTS, PICTURE_FORMATS, GLView
+from pydatabrowse import errors as _pdb_errors
+from pydatabrowse import qtbridge as _pdb_qt
+from pydatabrowse.gl import (
+    CAMERAS,
+    DEFAULTS,
+    PICTURE_FORMATS,
+    GLView,
+    Piece,
+    camera_data,
+    scene_data,
+)
 
-__all__ = ["CAMERAS", "DEFAULTS", "PICTURE_FORMATS", "GLView", "Piece", "camera_data",
-           "scene_data"]  # fmt: skip
+from ...errors import FormatError, UnsupportedFeatureError
+from ..browser import qt as _qt
+from ..window import qt_modules as _qt_modules
+from ..window import web_engine as _web_engine
+
+_pdb_errors.use_error_types(FormatError, UnsupportedFeatureError)
+_pdb_qt.use_qt_backend(_qt_modules, _qt, _web_engine)
+
+__all__ = [
+    "CAMERAS",
+    "DEFAULTS",
+    "GLView",
+    "PICTURE_FORMATS",
+    "Piece",
+    "camera_data",
+    "scene_data",
+]

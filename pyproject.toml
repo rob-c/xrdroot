@@ -57,7 +57,7 @@ dependencies = [
   "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.0.0",
   "pytmva @ git+https://github.com/rob-c/pytmva@v1.0.1",
   "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.0",
-  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v1.1.0",
+  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v2.0.0",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
 ]
 
