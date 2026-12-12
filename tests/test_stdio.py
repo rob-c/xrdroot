@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -158,3 +159,22 @@ def test_on_a_terminal_or_a_stream_with_no_file_nothing_is_split(
             assert not stdio.active()
         monkeypatch.undo()
     os.close(read)
+
+
+def test_a_script_run_into_a_pipe_prints_its_own_lines_after_roots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """rs301_splot.py: ``xrdroot run`` leaves print's lines in Python's buffer until the end, as
+    PyROOT does, though what RooFit says between them is out at once."""
+    from xrdroot.cli import main
+
+    script = tmp_path / "said.py"
+    script.write_text(
+        "from xrdroot.roofit import cout\n"
+        "print('the script, first')\n"
+        "cout.line('RooFit, between')\n"
+        "print('the script, last')\n"
+    )
+    with piped(monkeypatch) as out:
+        assert main(["run", str(script)]) == 0
+    assert out[0].splitlines() == ["RooFit, between", "the script, first", "the script, last"]
