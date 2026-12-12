@@ -470,11 +470,12 @@ def test_a_binned_dataset_is_drawn_in_its_own_bins_as_root_draws_it() -> None:
 
 def test_the_graphics_layer_may_install_its_own_axes_and_paves() -> None:
     """``set_axis`` and ``set_pave`` are the hooks the pyroot layer puts its classes in by."""
-    from xrdroot.roofit.plot import frame as frames
-    from xrdroot.roofit.plot import params
+    from pyroofit.plot import frame as frames
+    from pyroofit.plot import params
 
     x, _ = generated()
     made: list[Any] = []
+    installed = (frames.AXIS[0], params.PAVE[0])
 
     def axis(row: Any, owner: Any) -> str:
         made.append(row)
@@ -491,8 +492,8 @@ def test_the_graphics_layer_may_install_its_own_axes_and_paves() -> None:
         assert frame.GetXaxis() == "axis"
         RooGaussian("g", "g", x, 0.0, 1.0).paramOn(frame)
     finally:
-        frames.set_axis(frames.Axis)
-        params.set_pave(params.Pave)
+        frames.set_axis(installed[0])
+        params.set_pave(installed[1])
     assert made[0] is frame.axis("x")
     assert made[1][4] == "BRNDC"
 
