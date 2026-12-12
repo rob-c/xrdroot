@@ -35,6 +35,7 @@ def test_a_solid_drawn_with_no_line_is_not_drawn(tmp_path) -> None:
 
 def test_the_old_shapes_answer_their_numbers_and_their_sections() -> None:
     ROOT.TGeometry("g", "g")
+    iron = ROOT.TMaterial("iron", "IRON", 55.85, 26, 7.87)
     ctub = ROOT.TCTUB("C", "C", "iron", 0, 1, 1, 0, 360, 0, -0.5, -1, 0, 0.5, 1)
     pcon = ROOT.TPCON("P", "P", "void", 0, 360, 2)
     pcon.DefineSection(0, -1, 0, 1)
@@ -46,7 +47,8 @@ def test_the_old_shapes_answer_their_numbers_and_their_sections() -> None:
     for i, (x, y) in enumerate([(0, 0), (1, 0), (0, 1)]):
         xtru.DefineVertex(i, x, y)
     xtru.DefineSection(1, 2.0)
-    expect((ctub.GetNumber(), 0), (ctub.GetMaterial(), "iron"), (ctub.GetRmax(), 1.0),
+    expect((ctub.GetNumber(), 0), (ctub.GetMaterial(), iron), (pcon.GetMaterial(), None),
+           (ctub.GetRmax(), 1.0),
            (len(ctub.mesh().points) > 0, True), (len(pcon.mesh().points), 80),
            (len(pgon.mesh().points), 4 * 6), (len(xtru.mesh().points), 6),
            (ROOT.TELTU("E", "E", "void", 1, 2, 3).GetRy(), 2.0),

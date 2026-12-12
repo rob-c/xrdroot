@@ -1701,7 +1701,8 @@ GEANT3's, and back), `TGeoCombiTrans`, `TGeoHMatrix`; `TGeoVolume`,
 visible depth and the visualisation options (`SetVisLevel`,
 `SetVisOption`, `SetTopVisible`, `VisibleDaughters`); and the old package's
 `TGeometry`, `TNode` with its seven visibility codes and `SetBomb`'s
-exploded view, `TBRIK` and its kin, `TMaterial`, `TRotMatrix`. A pad's 3-D
+exploded view, `TBRIK` and its kin, `TMaterial`, `TMixture`, `TRotMatrix`,
+written to a file and read back as ROOT does both. A pad's 3-D
 view - `TView::CreateView`, `SetRange`, `RotateView`, `Front`/`Top`/`Side`
 - is shared with `TPolyLine3D` and `TPolyMarker3D`.
 
@@ -1772,9 +1773,8 @@ asking for one that is not installed says so.
 **What is refused.** Whatever needs ROOT's navigator - where a point is,
 where a ray goes (`RandomRays`), which volumes overlap (`CheckOverlaps`),
 parallel worlds, physical nodes - is refused by name, as are GDML import
-and export, `TGeoVolume::Divide`, the table of radionuclides (read from a
-data file ROOT installs), and writing a `TGeometry`, whose streamer is
-ROOT's own code. The widgets that exist only to be clicked - `TControlBar`
+and export, `TGeoVolume::Divide` and the table of radionuclides (read from a
+data file ROOT installs). The widgets that exist only to be clicked - `TControlBar`
 and `TSlider` - are refused too; a `TButton` is drawn, as a picture shows
 it.
 

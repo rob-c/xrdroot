@@ -1527,6 +1527,32 @@ CANVAS_WINDOW = (("fWindowTopX", "i"), ("fWindowTopY", "i"), ("fWindowWidth", "I
 CANVAS_FLAGS = ("fBatch", "kShowEventStatus", "kAutoExec", "kMenuBar")
 
 
+def _tmaterial(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
+    """``TMaterial::Streamer``: its fill after its density, where its members have it before
+    its number. ROOT describes the fill and the name in the file, and not the material."""
+    index = buf.start(3)
+    used: dict[str, None] = {}
+    _record(buf, "TNamed", members["TNamed"], used)
+    buf.i32(int(members["fNumber"]))
+    _numbers(buf, "f", [members[name] for name in ("fA", "fZ", "fDensity")])
+    _record(buf, "TAttFill", members["TAttFill"], used)
+    _numbers(buf, "f", [members[name] for name in ("fRadLength", "fInterLength")])
+    buf.end(index)
+    return tuple(used)
+
+
+def _tmixture(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
+    """``TMixture::Streamer``: its ``TMaterial``, how many elements it is of - its sign is
+    ROOT's way of saying how they were given - and three arrays that say how long they are."""
+    index = buf.start(1)
+    described = _tmaterial(buf, members["TMaterial"])
+    buf.i32(int(members["fNmixt"]))
+    for name in ("fAmixt", "fZmixt", "fWmixt"):
+        _array(buf, "TArrayF", members[name])
+    buf.end(index)
+    return described
+
+
 def _tcanvas(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     """``TCanvas::Streamer``: the pad by its description, then the canvas's own members a
     member at a time in an order of its own - which the file describes nowhere."""
@@ -1557,6 +1583,8 @@ BY_HAND: dict[str, Callable[[WBuffer, dict[str, Any]], tuple[str, ...]]] = {
     "TProcessID": _tprocessid,
     "TBits": _tbits,
     "TCanvas": _tcanvas,
+    "TMaterial": _tmaterial,
+    "TMixture": _tmixture,
 }
 
 
