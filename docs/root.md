@@ -798,6 +798,23 @@ Reading one back takes the columns the extension names, skips a line of fewer
 than two numbers - a header - and leaves a column a line does not have at zero,
 which is how ROOT reads a file it wrote.
 
+### Species told apart by weights: `TSPlot`
+
+`TSPlot` gives every event of a tree a weight for each species, from densities
+that are columns of the tree too, so that a histogram with those weights is of
+one species alone:
+
+```python
+splot = ROOT.TSPlot(0, 3, 5420, 2, tree)         # control and discriminating variables, events, species
+splot.SetTreeSelection("Mes:dE:F:MesSignal:dESignal:FSignal:MesBackground:dEBackground:FBackground")
+splot.SetInitialNumbersOfSpecies([500, 5000])
+splot.MakeSPlot()                                # the fits: "Q" quietly, "VV" with Minuit's print-out
+splot.GetSWeightsHist(-1, 0, 2).Draw("e")        # F for the first species, by the fit without F
+```
+
+The fits are Minuit's own, step for step, so the numbers they print are ROOT's.
+For a `RooDataSet` and a RooFit model there is `RooStats.SPlot`.
+
 ### Several at once
 
 A `TMultiGraph` comes back as a `MultiGraph`, which is the sequence of the

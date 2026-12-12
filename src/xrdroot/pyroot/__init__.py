@@ -68,6 +68,7 @@ LATER = (
     "minuit2",
     "foam",
     "limits",
+    "splots",
     "fitshdu",
     "graphics.images",
     "tmva",
