@@ -8,6 +8,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.rdf import jitted
+from xrdroot.pyroot.rdf.entrywise import entrywise
 
 
 def _frame():
@@ -60,3 +61,34 @@ def test_a_function_of_code_giving_ragged_collections_makes_a_column_of_objects(
 
     ragged = [[[1], [2, 3]], [[4]]]
     assert _column(ragged) is ragged
+
+
+def test_strings_that_draw_take_turns_for_each_entry_whatever_columns_they_read() -> None:
+    """As many numbers as another column drew, then one more: entry by entry from one
+    generator, as ROOT 6.40.04 drew them from seed 4357."""
+    fill = (
+        "ROOT::RVecD {0}(len); std::transform({0}.begin(), {0}.end(), {0}.begin(), "
+        "[](double){{ return gRandom->Uniform(-1.0, 1.0); }}); return {0};"
+    )
+    ROOT.gRandom.SetSeed(4357)
+    frame = ROOT.RDataFrame(4).Define("len", "gRandom->Uniform(0, 4)")
+    frame = frame.Define("x", fill.format("x")).Define("r", "x * x")
+    frame = frame.Define("y", fill.format("y")).Define("last", "len / 2 + gRandom->Rndm()")
+    found = frame.AsNumpy(["len", "x", "r", "y", "last"])
+    ROOT.gRandom.SetSeed(4357)
+    draw = ROOT.gRandom.Uniform
+    for at in range(4):
+        length = draw(0, 4)
+        assert found["len"][at] == length
+        x = [draw(-1, 1) for _ in range(int(length))]
+        assert list(found["x"][at]) == x and list(found["r"][at]) == [v * v for v in x]
+        assert list(found["y"][at]) == [draw(-1, 1) for _ in range(int(length))]
+        assert found["last"][at] == length / 2 + ROOT.gRandom.Rndm()
+
+
+def test_a_function_of_no_columns_for_each_entry_takes_its_turn_too() -> None:
+    """One that is counted by the entry number, which it is not given."""
+    calls: list[int] = []
+    batch = entrywise(lambda: len(calls) or calls.append(1) or 0, counted=True)
+    call, rows, column = batch._rdf_by_entry
+    assert column([call(entry) for entry in rows(np.arange(3))]).tolist() == [0, 1, 1]
