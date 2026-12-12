@@ -94,8 +94,8 @@ def read_text(written: str) -> Geometry:
 
 def test_a_shape_gdml_has_no_element_for_is_refused_by_name() -> None:
     geometry = _geometry()
-    geometry.solids["ODD"] = Solid(name="ODD", shape="torus", params=(1.0, 2.0, 3.0))
-    with pytest.raises(GdmlError, match="'torus'"):
+    geometry.solids["ODD"] = Solid(name="ODD", shape="ellipsoid", params=(1.0, 2.0, 3.0))
+    with pytest.raises(GdmlError, match="'ellipsoid'"):
         text(geometry)
 
 
@@ -121,10 +121,11 @@ def test_export_writes_the_geometry_as_gdml_which_reads_back(tmp_path: Path) -> 
     assert manager.Export(str(target)) == 1
     back = read(target)
     assert sorted(back.volumes) == ["BAR", "TUBE", "WORLD"]
-    assert back.solids["TUBE"].params == (0.0, 20.0, 30.0, 0.0, 90.0)
-    assert back.solids["BAR"].params == (1.0, 2.0, 3.0, 4.0, 5.0)
+    # ROOT numbers a solid that has its volume's name, which the volume is given first.
+    assert back.solids["TUBE0x1"].params == (0.0, 20.0, 60.0, 0.0, 90.0)
+    assert back.solids["BAR0x1"].params == (2.0, 4.0, 6.0, 8.0, 10.0)
     assert back.volumes["WORLD"].placements[0].position == (10.0, 0.0, -5.0)
-    assert back.setup == "exported"
+    assert back.setup == "default"  # as ROOT writes it, whatever the geometry is called
 
 
 def test_export_states_a_mixtures_elements_by_weight(tmp_path: Path) -> None:
@@ -139,16 +140,17 @@ def test_export_states_a_mixtures_elements_by_weight(tmp_path: Path) -> None:
 
 
 def test_a_solid_gdml_cannot_state_is_refused_by_name() -> None:
-    manager = ROOT.TGeoManager("odd", "a torus")
+    manager = ROOT.TGeoManager("odd", "a twisted trapezoid")
     medium = ROOT.TGeoMedium("Air", 1, ROOT.TGeoMaterial("Air", 14.0, 7.0, 0.0012))
     world = manager.MakeBox("WORLD", medium, 100.0, 100.0, 100.0)
     manager.SetTopVolume(world)
-    world.AddNode(manager.MakeTorus("RING", medium, 10.0, 2.0, 1.0), 1)
-    with pytest.raises(UnsupportedFeatureError, match=r"TGeoBBox|torus|no solid for"):
+    twisted = ROOT.TGeoGtra(5, 0, 0, 30, 4, 3, 5, 0, 4, 3, 5, 0)
+    world.AddNode(ROOT.TGeoVolume("TWIST", twisted, medium), 1)
+    with pytest.raises(UnsupportedFeatureError, match="no solid for ROOT's TGeoGtra"):
         manager.Export("/dev/null.gdml")
 
 
-def test_a_node_placed_by_a_reflection_is_refused() -> None:
+def test_a_node_placed_by_a_reflection_is_written_with_a_scale(tmp_path: Path) -> None:
     manager = ROOT.TGeoManager("mirrored", "a reflection")
     medium = ROOT.TGeoMedium("Air", 1, ROOT.TGeoMaterial("Air", 14.0, 7.0, 0.0012))
     world = manager.MakeBox("WORLD", medium, 100.0, 100.0, 100.0)
@@ -156,8 +158,9 @@ def test_a_node_placed_by_a_reflection_is_refused() -> None:
     mirrored = ROOT.TGeoHMatrix("mirrored")
     mirrored.ReflectX(True)
     world.AddNode(manager.MakeBox("MIRROR", medium, 1.0, 1.0, 1.0), 1, mirrored)
-    with pytest.raises(UnsupportedFeatureError, match="reflection"):
-        manager.Export("/dev/null.gdml")
+    manager.Export(str(tmp_path / "mirrored.gdml"))
+    placed = read(tmp_path / "mirrored.gdml").volumes["WORLD"].placements[0]
+    assert placed.scale == (-1.0, 1.0, 1.0) and placed.rotation == (0.0, 0.0, 0.0)
 
 
 def test_exporting_a_geometry_with_no_top_volume_is_refused() -> None:

@@ -26,6 +26,7 @@ from ..core.collections import TObjArray
 from ..core.messages import Fatal
 from ..core.objects import TAttFill, TNamed
 from .elements import TGeoElement, coulomb
+from .optical import Propertied
 from .units import AMU, AVOGADRO, GRAM_PER_CM2
 
 __all__ = ["TGeoMaterial", "TGeoMixture", "TGeoMedium"]
@@ -64,10 +65,11 @@ def _target(density: float, element: Any) -> float:
     return float(AVOGADRO * density / element.A() * math.pow(element.Neff(), 0.6666667))
 
 
-class TGeoMaterial(TNamed, TAttFill):
+class TGeoMaterial(Propertied, TAttFill):
     """``TGeoMaterial(name, a, z, rho[, radlen, intlen])``, ``(name, element, rho)``, or
     ``(name, a, z, rho, state, temperature, pressure)``."""
 
+    KIND = "material"
     #: ``EGeoMaterialState``.
     kMatStateUndefined, kMatStateSolid, kMatStateLiquid, kMatStateGas = range(4)
 

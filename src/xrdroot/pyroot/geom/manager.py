@@ -21,6 +21,7 @@ from ..core.collections import TList
 from ..core.messages import Info
 from ..core.objects import TNamed
 from .makers import Makers
+from .optical import OpticalTables
 from .painting import walk
 
 __all__ = ["TGeoManager", "gGeoManager", "current_manager", "TVirtualGeoPainter"]
@@ -67,7 +68,7 @@ class TVirtualGeoPainter(TNamed):
         """``SetRaytracing``: ROOT's ray-traced picture is not drawn here; the wireframe stays."""
 
 
-class TGeoManager(Makers, TNamed):
+class TGeoManager(Makers, OpticalTables):
     """``TGeoManager(name, title)``: a geometry, made current as it is made."""
 
     def __init__(self, name: Any = "Geometry", title: Any = "default geometry",
@@ -419,14 +420,13 @@ class TGeoManager(Makers, TNamed):
         script - both are refused by name, since writing a file ROOT would misread is worse
         than saying so.
         """
-        from ...geom.gdml import write
-        from .gdmlwrite import geometry_of
+        from .gdmlwrite import to_gdml
 
         target = str(filename)
         if target.endswith(".gdml"):
             _said("TGeoManager::Export", f"Exporting {self.GetName()} {self.GetTitle()} as "
                                          f"gdml code")
-            write(target, geometry_of(self))
+            to_gdml(self, target, _SETTINGS["precision"])
             return 1
         if target.endswith(".C"):
             raise UnsupportedFeatureError(
