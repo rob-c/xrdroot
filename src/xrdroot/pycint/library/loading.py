@@ -372,17 +372,27 @@ def _namespace(
     """The namespace ``name`` with ``members`` - added to one already declared, if there is."""
     qualified = f"{outer}::{name}" if outer else name
     space = existing if isinstance(existing, CxxNamespace) else CxxNamespace(name, qualified)
+    _fill(space, members, module, qualified)
+    return space
+
+
+def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified: str) -> None:
+    """What a block declares, put in the namespace ``space`` that it opens."""
     for member, inner in members.items():
         if isinstance(inner, dict):
             within = vars(space).get(member)
             setattr(space, member, _namespace(within, member, inner, module, qualified))
         elif member in module:
             setattr(space, member, module[member])
-    return space
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.
 OPEN_NAMESPACES = frozenset({"std", "ROOT"})
+
+
+#: The namespaces that are ROOT's own, which a program's block of the same name opens again: what
+#: it declares there joins what ROOT has, where a namespace made for it would hide ROOT's.
+ROOT_NAMESPACES = frozenset({"RooFit", "RooStats", "TMVA", "TMath"})
 
 
 def declare_namespaces(
@@ -400,6 +410,11 @@ def declare_namespaces(
     found = declared_in(source)
     made: dict[str, CxxNamespace] = {}
     for name, members in found.namespaces.items():
+        if name in ROOT_NAMESPACES:
+            from ... import pyroot
+
+            _fill(getattr(pyroot, name), members, DECLARED, name)
+            continue
         existing = DECLARED.get(name)
         if name in OPEN_NAMESPACES or not isinstance(existing, (CxxNamespace, type(None))):
             continue
