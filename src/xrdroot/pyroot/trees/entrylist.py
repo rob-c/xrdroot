@@ -123,6 +123,25 @@ class TEntryList(_TObjectLike):
             self._tree_name, self._file_name = _names_of(tree, False)
         self._tree_number = -1
         self._next = 0
+        self._directory: Any = None
+
+    def GetDirectory(self) -> Any:
+        return self._directory
+
+    def SetDirectory(self, directory: Any) -> None:
+        from ..core.objects import SetOwnership
+
+        if self._directory is not None and hasattr(self._directory, "Remove"):
+            self._directory.Remove(self)
+        if directory is not None and directory != 0 and bool(directory):
+            real = directory.__real__() if hasattr(directory, "__real__") else directory
+            if hasattr(real, "Append"):
+                real.Append(self, True)
+            self._directory = real
+            SetOwnership(self, False)
+        else:
+            self._directory = None
+            SetOwnership(self, True)
 
     def __repr__(self) -> str:
         return f"<TEntryList {self._name!r} of {self.GetN()} entries>"

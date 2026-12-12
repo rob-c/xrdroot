@@ -163,9 +163,20 @@ K_UINT = 13
 #: 11, ``short`` 2, ``unsigned short`` 12, ``int`` 3, ``unsigned int`` 13, ``long`` 4,
 #: ``unsigned long`` 14, ``long long`` 16, ``unsigned long long`` 17, ``bool`` 18.
 UNDERLYING_TYPES = {
-    "bool": 18, "char": 1, "unsigned char": 11, "short": 2, "unsigned short": 12,
-    "int": 3, "unsigned int": 13, "long": 4, "unsigned long": 14,
-    "long long": 16, "unsigned long long": 17,
+    "bool": 18, "Bool_t": 18,
+    "char": 1, "signed char": 1, "Char_t": 1, "int8_t": 1,
+    "unsigned char": 11, "UChar_t": 11, "uint8_t": 11,
+    "short": 2, "signed short": 2, "short int": 2, "signed short int": 2,
+    "Short_t": 2, "int16_t": 2,
+    "unsigned short": 12, "unsigned short int": 12, "UShort_t": 12, "uint16_t": 12,
+    "int": 3, "signed int": 3, "signed": 3, "Int_t": 3, "int32_t": 3,
+    "unsigned int": 13, "unsigned": 13, "UInt_t": 13, "uint32_t": 13,
+    "long": 4, "signed long": 4, "long int": 4, "signed long int": 4, "Long_t": 4,
+    "unsigned long": 14, "unsigned long int": 14, "ULong_t": 14,
+    "long long": 16, "signed long long": 16, "long long int": 16,
+    "Long64_t": 16, "int64_t": 16,
+    "unsigned long long": 17, "unsigned long long int": 17,
+    "ULong64_t": 17, "uint64_t": 17,
 }  # fmt: skip
 
 
@@ -901,6 +912,7 @@ class TInterpreter:
 
     #: ``TInterpreter::EErrorCode``: what a declaration or a call reports back, which a macro
     #: compares ``gInterpreter->Declare(...)`` with.
+    EErrorCode = int
     kNoError, kRecoverable, kDangerous, kFatal, kProcessing = 0, 1, 2, 3, 99
 
     def Declare(self, code: Any) -> bool:

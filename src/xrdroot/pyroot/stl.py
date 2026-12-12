@@ -171,6 +171,50 @@ vars(_generic).update({
     "_rvec_of": _rvec_of,
 })
 _generic.STRINGS = STRINGS
+
+
+class _UnderlyingTag:
+    """Type tag returned by ``std::underlying_type<E>::type`` for ``typeid(...)`` lookup."""
+
+    def __init__(self, cpp_type: str) -> None:
+        self._cpp_type = cpp_type
+
+    def ClassName(self) -> str:
+        return self._cpp_type
+
+
+def _underlying_tag(kind: Any) -> _UnderlyingTag:
+    """Resolve the underlying integer type name for ``std::underlying_type<E>::type``."""
+    from .core.reflection import DATA_TYPES
+    from .core.troot import find_enum
+
+    name = str(kind).strip()
+    found = find_enum(name)
+    if found is not None:
+        entry = DATA_TYPES.get(found.GetUnderlyingType())
+        if entry is not None:
+            return _UnderlyingTag(entry[0])
+    return _UnderlyingTag("unsigned int" if name == "int" else name)
+
+
+class _UnderlyingTypeAttr:
+    """``std::underlying_type::type[T]`` as emitted when ``::type`` is indexed directly."""
+
+    def __getitem__(self, kind: Any) -> _UnderlyingTag:
+        return _underlying_tag(kind)
+
+
+class _UnderlyingTypeTrait:
+    """``std::underlying_type<E>::type`` supporting both ``[E].type`` and ``.type[E]`` forms."""
+
+    type = _UnderlyingTypeAttr()
+
+    def __getitem__(self, kind: Any) -> Any:
+        tag = _underlying_tag(kind)
+        return type("_UnderlyingResult", (), {"type": tag})
+
+
+std.underlying_type = _UnderlyingTypeTrait()  # type: ignore[attr-defined]
 # ``ROOT.vector``: cppyy resolves a bare ``vector`` in the ROOT namespace to ``std::vector``,
 # so a script writes ``ROOT.vector[float]()`` as readily as ``ROOT.std.vector('float')``.
 _generic.__dict__["vector"] = TEMPLATES["vector"]
