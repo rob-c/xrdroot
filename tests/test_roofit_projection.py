@@ -43,10 +43,10 @@ def test_the_projection_of_a_correlated_density_integrates_it_out() -> None:
     f = RooGenericPdf("f", "f", "1 + x*y", [x, y])
     projected = f.createProjection(RooArgSet(y))
     assert projected.value({"x": 0.25}, {"x"}) == pytest.approx((1 + 0.125) / 1.25, rel=1e-6)
-    # Unnormalised it is the integral over y, and its integral over x all of f's; it
-    # normalises itself, as RooProjectedPdf does.
-    assert projected.compute({"x": 0.25}) == pytest.approx(1 + 0.125, rel=1e-6)
-    assert projected.analytic(frozenset({"x"}), {}, None) == pytest.approx(1.25, rel=1e-6)
+    # Asked of no observables it is normalised over y alone, and its integral over x over
+    # both: 1 and 1, which ROOT 6.40's getVal() and createIntegral(x) print for this density.
+    assert projected.compute({"x": 0.25}) == pytest.approx(1.0, rel=1e-6)
+    assert projected.analytic(frozenset({"x"}), {}, None) == pytest.approx(1.0, rel=1e-6)
     assert projected.selfNormalized()
 
 
