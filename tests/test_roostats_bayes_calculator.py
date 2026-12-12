@@ -191,7 +191,8 @@ def test_nuisance_parameters_are_integrated_by_qags_at_each_scanned_point(capfd)
     bc.SetScanOfPosterior(10)
     assert limits(bc.GetInterval()) == pytest.approx((0.276314564847608, 5.624255838055471),
                                                      rel=1e-13)  # fmt: skip
-    assert bc.GetPosteriorFunction().GetName() == "posteriorfunction_from_nll_model_data_approx"
+    assert (bc.GetPosteriorFunction().GetName()
+            == "posteriorfunction_from_RooEvaluatorWrapper_approx")  # fmt: skip
     assert ("RooRealBinding: The function prior_s does not depend on the parameter b. Note that "
             "passing copies of the parameters is not supported.") in capfd.readouterr().out
     short = with_nuisance()

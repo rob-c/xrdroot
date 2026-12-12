@@ -128,11 +128,12 @@ def test_offset_likelihoods_keep_the_original_first_value_and_reset_for_new_data
     nll, signal, _, _ = _counting()
     nll.offset = True
     original = _same(nll)
-    assert nll.getVal() == 0.
+    assert nll.evaluate_nll() == 0.  # what Minuit is given; ROOT's getVal hides the offset
+    assert nll.getVal() == original
     signal.setVal(75.)
-    assert nll.getVal() == _same(nll) - original
+    assert nll.evaluate_nll() == _same(nll) - original
     nll.setData(nll.data)
-    assert nll.getVal() == 0.
+    assert nll.evaluate_nll() == 0.
 
 
 def test_raw_products_keep_factors_that_a_normalized_product_omits():
