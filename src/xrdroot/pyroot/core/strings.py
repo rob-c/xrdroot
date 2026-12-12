@@ -29,6 +29,13 @@ def _text(value: Any) -> str:
     return str(value)
 
 
+def _compared(other: object) -> str:
+    """What a string is compared with: a text, or the one character a C++ ``char`` is here."""
+    if isinstance(other, int) and not isinstance(other, bool) and 0 <= other < 256:
+        return chr(other)
+    return _text(other)
+
+
 def _cased(text: str, case: int) -> str:
     return text.lower() if case == TString.kIgnoreCase else text
 
@@ -99,10 +106,10 @@ class TString:
         return len(self._s)
 
     def __eq__(self, other: object) -> bool:
-        return self._s == _text(other)
+        return self._s == _compared(other)
 
     def __ne__(self, other: object) -> bool:
-        return self._s != _text(other)
+        return self._s != _compared(other)
 
     def __lt__(self, other: object) -> bool:
         return self._s < _text(other)

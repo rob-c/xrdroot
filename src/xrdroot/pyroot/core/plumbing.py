@@ -31,7 +31,7 @@ NAMES = (
 "TRedirectOutputGuard", "TRefArrayIter", "TRefCnt", "TRefTable", "TRegexp", "TRemoteObject",
 "TRootIOCtor", "TSignalHandler", "TStdExceptionHandler", "TStorage",
 "TStreamerArtificial", "TStringLong", "TStringToken", "TSysEvtHandler", "TTime", "TToggle",
-"TToggleGroup", "TUnixSystem", "TUri", "TVersionCheck",
+"TToggleGroup", "TUnixSystem", "TVersionCheck",
 "TVirtualArray", "TVirtualGLManip", "TVirtualGLPainter", "TVirtualIsAProxy",
 "TVirtualMapFile", "TVirtualMonitoringReader", "TVirtualMonitoringWriter", "TVirtualMutex",
 "TVirtualObject", "TVirtualPad", "TVirtualPadEditor", "TVirtualPadPainter", "TVirtualPerfStats",
