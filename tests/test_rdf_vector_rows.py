@@ -70,6 +70,20 @@ def test_custom_vector_constructors_keep_their_original_calls(monkeypatch, name,
     assert calls == [[1., 2.], [3.]]
 
 
+def test_an_rvec_construction_a_program_replaced_keeps_its_calls(monkeypatch):
+    calls = []
+    original = rvec._RVec._construct
+    def callback(self, *args):
+        calls.append(np.asarray(args[0]).tolist())
+        return original(self, *args)
+    column = Jagged(np.array([1., 2., 3.], dtype='f4'), [0, 2, 3])
+    assert vectorrows.rows(column, rvec._made) is not None
+    monkeypatch.setattr(rvec._RVec, '_construct', callback)
+    assert vectorrows.rows(column, rvec._made) is None
+    assert [list(v) for v in entrywise._entries(column)] == [[1., 2.], [3.]]
+    assert calls == [[1., 2.], [3.]]
+
+
 def test_custom_jagged_indexing_keeps_its_call_order(monkeypatch):
     calls = []
     original = Jagged.__getitem__
