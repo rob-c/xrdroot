@@ -37,6 +37,7 @@ __all__ = [
     "TClonesArray",
     "TOrdCollection",
     "TIter",
+    "TIterCategory",
     "TIterator",
     "TCollectionIter",
     "TListIter",
@@ -962,6 +963,36 @@ class TIter:
         if not getattr(self, "_cxx_released", False) and not getattr(self, "_torn", False):
             self._torn = True
             self._destruct()
+
+
+class TIterCategory(TIter):
+    """``TIterCategory<TList>``: a ``TIter`` the standard algorithms can be handed.
+
+    ROOT's adds the ``iterator_traits`` an algorithm asks for, and the two ends: ``Begin``
+    puts the walk *at* the first object, where a plain ``TIter`` stands before it, and
+    ``End`` is the walk over nothing that every walk past its last object compares equal to.
+    An algorithm therefore starts with the object the walk is at.
+    """
+
+    def Begin(self) -> TIterCategory:
+        """``Begin``: the walk, moved to its first object."""
+        self.Reset()
+        self.Next()
+        return self
+
+    @staticmethod
+    def End() -> TIterCategory:
+        return TIterCategory(None)
+
+    def __iter__(self) -> Iterator[Any]:
+        held = None if self._iterator is None else self._iterator()
+        while held is not None:
+            yield held
+            held = self.Next()
+
+    def __class_getitem__(cls, collection: Any) -> type[TIterCategory]:
+        """``TIterCategory<TList>``: one walk serves every collection's iterator."""
+        return cls
 
 
 def _held_iterator(collection: Any, dir: bool = True) -> TIterator | None:

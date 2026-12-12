@@ -35,6 +35,7 @@ __all__ = [
     "TThreadPool",
     "TTask",
     "TThreadPoolTaskImp",
+    "TTaskGroup",
     "ExecutorUtils",
 ]
 
@@ -760,3 +761,44 @@ class TThreadPool:
 
     def __repr__(self) -> str:
         return f"<TThreadPool of {self._threads} thread(s), {len(self._queued)} queued>"
+
+
+class TTaskGroup:
+    """``ROOT::Experimental::TTaskGroup``: work items run together and waited for.
+
+    ROOT's is a ``tbb::task_group``: ``Run`` puts an item on the calling thread's own stack
+    of work, and ``Wait`` has that thread take items off it - the last put on first - until
+    none is left. That is what is done here, on the calling thread, so the items of a group
+    run in the order ROOT's own thread runs them; an item may add others to its group.
+    """
+
+    def __init__(self, other: TTaskGroup | None = None) -> None:
+        from ...rdf.frame import IsImplicitMTEnabled
+
+        if not IsImplicitMTEnabled():
+            raise RuntimeError(
+                "Implicit parallelism not enabled. Cannot instantiate a TTaskGroup."
+            )
+        self._waiting: list[Callable[[], Any]] = []
+        if other is not None:  # the move constructor: the items go with it
+            self._waiting, other._waiting = other._waiting, []
+
+    def Run(self, closure: Callable[[], Any]) -> None:
+        """``Run``: add one item to the group; it has run by the end of ``Wait``."""
+        self._waiting.append(closure)
+
+    def Wait(self) -> None:
+        """``Wait``: return once every item, and every item those added, has run."""
+        while self._waiting:
+            self._waiting.pop()()
+
+    def Cancel(self) -> None:
+        """``Cancel``: forget the items that have not begun."""
+        self._waiting.clear()
+
+    def _destruct(self) -> None:
+        """``~TTaskGroup``: ROOT waits for the items before the group goes."""
+        self.Wait()
+
+    def __repr__(self) -> str:
+        return f"<TTaskGroup of {len(self._waiting)} waiting item(s)>"
