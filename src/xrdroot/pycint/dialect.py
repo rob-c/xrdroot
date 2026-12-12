@@ -166,6 +166,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetRange", 6): (0, 1, 2, 3, 4, 5),
     ("GetParLimits", 3): (1, 2),
     ("GetParameter", 3): (1, 2),
+    ("GetParameter", 6): (1, 2, 3, 4, 5),
     ("GetBinXYZ", 4): (1, 2, 3),
     ("GetObject", 2): (1,),
     # ``ranluxpp``'s ``to_ranlux(lcg, ranlux, unsigned &c)`` fills the carry the macro hands
@@ -215,6 +216,15 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetMinimumAndMaximum", 2): (0, 1),
     ("mnstat", 6): (0, 1, 2, 3, 4, 5),
     ("GetStats", 4): (0, 1, 2, 3),
+    # Minuit's: ``TVirtualFitter::GetStats(amin, edm, errdef, nvpar, nparx)`` and ``TMinuit``'s
+    # commands, which hand back an error flag, a parameter or its errors through references.
+    ("GetStats", 5): (0, 1, 2, 3, 4),
+    ("GetErrors", 5): (1, 2, 3, 4),
+    ("mnexcm", 4): (3,),
+    ("mncomd", 2): (1,),
+    ("mnparm", 7): (6,),
+    ("mnpout", 7): (1, 2, 3, 4, 5, 6),
+    ("mnerrs", 5): (1, 2, 3, 4),
     ("GetMinosError", 3): (1, 2),
     ("GetSigma", 2): (0, 1),
     ("GetSigmaX", 2): (0, 1),

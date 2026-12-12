@@ -16,7 +16,7 @@ import numpy as np
 from ..linalg.matrices import TMatrixD, TMatrixDSym  # noqa: F401 - what fits hand back
 from .messages import message
 from .objects import TNamed
-from .wrapping import unwrap
+from .wrapping import unwrap, wrap
 
 __all__ = ["TFitResult", "TFitResultPtr"]
 
@@ -193,8 +193,8 @@ def fit(
     except ValueError as why:
         message("Warning", "Fit", "Fit data is empty (%s)", str(why))
         return TFitResultPtr(None, -1)
-    from .fitters import LATEST
+    from .fitters import remember
 
-    LATEST["result"] = found
+    remember(found, target, wrap(found.function) if isinstance(f1, str) else f1)
     name = f"TFitResult-{target.GetName()}-{getattr(unwrap(f1), 'name', f1)}"
     return TFitResultPtr(TFitResult(found, name))

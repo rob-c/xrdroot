@@ -80,6 +80,15 @@ def _histogram(obj: Any) -> bool:
     return isinstance(unwrap(obj), Histogram)
 
 
+def _observed(histogram: Any) -> tuple[list[float], list[float]]:
+    """The centres and contents of the bins ``ROOT::Fit::FillData`` takes: those in the axis'
+    range whose error is positive, an empty bin having seen nothing."""
+    axis = histogram.GetXaxis()
+    bins = [b for b in range(axis.GetFirst(), axis.GetLast() + 1) if histogram.GetBinError(b) > 0]
+    contents = [float(histogram.GetBinContent(b)) for b in bins]
+    return [float(axis.GetBinCenter(b)) for b in bins], contents
+
+
 def _range(first: int, last: int) -> Any:
     """ROOT's ``(first, last)`` bin arguments: all of them, flow included, when ``last < first``."""
     return None if last < first else (int(first), int(last))
@@ -496,6 +505,30 @@ class Operations:
 
     def KolmogorovTest(self, h2: Any, option: str = "") -> float:
         return float(self._xrd.kolmogorov_test(unwrap(h2), str(option), rng=current_generator()))
+
+    def AndersonDarlingTest(self, h2: Any, option: Any = "") -> float:
+        """``AndersonDarlingTest(h2, option)``: whether both came of one distribution, binned.
+
+        Each bin that has an error counts as its content's worth of observations at its centre.
+        The probability is answered, or with ``T`` the statistic, and ``D`` prints the two; a
+        reference in the option's place is ROOT's other overload, and is given the statistic.
+        """
+        from ...numerics import goodness
+
+        histogram = cast("Any", self)
+        if histogram.GetDimension() != 1 or h2.GetDimension() != 1:
+            where = f"{histogram.ClassName()}::AndersonDarlingTest"
+            message("Error", where, "Histograms must be 1-D")
+            return -1.0
+        statistic = float(goodness.anderson_darling_binned(_observed(histogram), _observed(h2)))
+        chance = float(goodness.anderson_darling_two_p(statistic))
+        if not isinstance(option, str):
+            store(option, statistic)
+            return chance
+        asked = option.upper()
+        if "D" in asked:
+            print(f" AndersonDarlingTest Prob     = {chance:g}, AD TestStatistic  = {statistic:g}")
+        return statistic if "T" in asked else chance
 
     def Chisquare(self, func: Any, option: str = "") -> float:
         """``Chisquare(func)``: Neyman's chi-square between the bins and ``func`` at their

@@ -1,249 +1,245 @@
-"""``ROOT::Math::GoFTest``: Anderson-Darling and Kolmogorov-Smirnov goodness-of-fit tests.
+"""``ROOT::Math::GoFTest``: the Anderson-Darling and Kolmogorov-Smirnov tests of a sample.
 
-Implements ROOT's one-sample (against Gaussian, LogNormal, Exponential, or a caller-supplied
-PDF/CDF) and two-sample Anderson-Darling and Kolmogorov-Smirnov tests, returning either the
-test statistic (``"t"``) or its p-value (``"p"``, the default).
+One sample is tested against a distribution - a Gaussian, a log-normal, an exponential, or a
+density or cumulative function of the caller's - and two against each other. The distribution
+is taken as it is given: ROOT fits nothing to the sample, so a Gaussian with no parameters is
+the standard one. The statistics and their probabilities are :mod:`pymaths.goodness`'s.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
-from ...numerics.qags import qags
+from ...function.rootmath import exponential_cdf, normal_cdf
+from ...numerics import goodness
 from ...stats import kolmogorov_prob
+from .integrators import IntegratorOneDim
 from .messages import message
+from .refs import store
 
 __all__ = ["GoFTest"]
 
+#: A cumulative distribution, as the tests call it.
+Cumulative = Callable[[float], float]
 
-def _ad_inf(z: float) -> float:
-    """Marsaglia-Marsaglia (2004) asymptotic CDF of the Anderson-Darling statistic."""
-    if z <= 0.0:
-        return 0.0
-    if z < 2.0:
-        poly = 2.00012 + (
-            0.247105
-            - (0.0649821 - (0.0347962 - (0.0116720 - 0.00168691 * z) * z) * z) * z
-        ) * z
-        return math.exp(-1.2337141 / z) * poly / math.sqrt(z)
-    poly = 1.0776 - (
-        2.30695 - (0.43424 - (0.082433 - (0.008056 - 0.0003146 * z) * z) * z) * z
-    ) * z
-    return math.exp(-math.exp(poly))
+#: What each test answers: its probability and its statistic, or twice -1 where it cannot run.
+Answer = tuple[float, float]
+IMPOSSIBLE: Answer = (-1.0, -1.0)
 
 
-def _pvalue_ad(a2: float) -> float:
-    """Upper-tail p-value ``1 - AD_inf(a2)`` clamped to ``[0, 1]``."""
-    return max(0.0, min(1.0, 1.0 - _ad_inf(a2)))
+def _say(kind: str, where: str, text: str) -> None:
+    message(kind, f"ROOT::Math::{where}", text)
 
 
-def _normal_cdf(x: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-    """Standard normal CDF evaluated element-wise via ``math.erfc``."""
-    inv_sqrt2 = 0.7071067811865475
-    return np.fromiter((0.5 * math.erfc(-float(v) * inv_sqrt2) for v in x), dtype=np.float64)
+def _sample(size: Any, values: Any) -> np.ndarray:
+    """The first ``size`` of ``values``, in order."""
+    return np.sort(np.asarray(values, dtype=np.float64).reshape(-1)[: int(size)])
 
 
-def _standardise(vals: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-    """Standardise a sample with unbiased standard deviation (``ddof=1``)."""
-    mean = float(np.mean(vals))
-    std = float(np.std(vals, ddof=1)) if vals.size > 1 else 1.0
-    return (vals - mean) / (std if std > 0.0 else 1.0)
+def _is_array(value: Any) -> bool:
+    """Is this a C array - a second sample's values - and not a vector, or a list made one?
+
+    C++ tells ``GoFTest(n, x, 2, {0, 1})``, a Gaussian and its parameters, from two samples by
+    the last argument's type alone, and so does cppyy, which makes a list a ``std::vector``.
+    """
+    return not isinstance(value, (list, tuple)) and not hasattr(value, "push_back")
 
 
-def _cdf_from_pdf(
-    sorted_x: np.ndarray[Any, Any], fn: Any, xmin: float, xmax: float
-) -> np.ndarray[Any, Any]:
-    """Integrate a user PDF over ``[xmin, xmax]`` into CDF values at ``sorted_x``."""
-    total = float(qags(fn, xmin, xmax, 1e-8, 1e-8)[0])
-    scale = total if total > 0.0 else 1.0
-    out = np.empty(sorted_x.size, dtype=np.float64)
-    acc = 0.0
-    prev = xmin
-    for i, xv in enumerate(sorted_x):
-        cur = min(max(float(xv), xmin), xmax)
-        if cur > prev:
-            acc += float(qags(fn, prev, cur, 1e-8, 1e-8)[0])
-            prev = cur
-        out[i] = acc / scale
-    return out
+def _between(inner: Cumulative, xmin: float, xmax: float) -> Cumulative:
+    """``inner`` inside the range, and the nothing and the everything either side of it."""
+
+    def cumulative(x: float) -> float:
+        if x <= xmin:
+            return 0.0
+        return 1.0 if x >= xmax else inner(x)
+
+    return cumulative
 
 
-def _as_sample(n: Any, data: Any) -> np.ndarray[Any, Any]:
-    """Extract the first ``n`` float64 values from a C++ pointer/array or Python sequence."""
-    return np.asarray(data, dtype=np.float64).reshape(-1)[: int(n)].copy()
+def _given(function: Any, xmin: float, xmax: float) -> Cumulative:
+    """A cumulative function of the caller's, normalised to the range where there is one."""
+    if xmin >= xmax:
+        return _between(lambda x: float(function(x)), -math.inf, math.inf)
+    norm = float(function(xmax)) - float(function(xmin))
+    return _between(lambda x: float(function(x)) / norm, xmin, xmax)
 
 
-def _ad_1sample_stat(cdf_vals: np.ndarray[Any, Any]) -> float:
-    """One-sample Anderson-Darling statistic ``A^2`` from sorted CDF values."""
-    n = cdf_vals.size
-    z = np.clip(cdf_vals, 1e-15, 1.0 - 1e-15)
-    weights = 2.0 * np.arange(1, n + 1, dtype=np.float64) - 1.0
-    total = float(np.sum(weights * (np.log(z) + np.log(1.0 - z[::-1]))))
-    return float(-n - total / n)
-
-
-def _ks_1sample_stat(cdf_vals: np.ndarray[Any, Any]) -> float:
-    """One-sample Kolmogorov-Smirnov supremum distance ``D_n``."""
-    n = cdf_vals.size
-    idx = np.arange(1, n + 1, dtype=np.float64) / n
-    d_plus = float(np.max(idx - cdf_vals))
-    d_minus = float(np.max(cdf_vals - (idx - 1.0 / n)))
-    return max(d_plus, d_minus)
-
-
-def _ad_2sample_stat(s1: np.ndarray[Any, Any], s2: np.ndarray[Any, Any]) -> float:
-    """Scholz-Stephens two-sample Anderson-Darling statistic ``A^2``."""
-    n1, n2 = s1.size, s2.size
-    total = n1 + n2
-    pooled = np.sort(np.concatenate([s1, s2]))
-    uniq, counts = np.unique(pooled, return_counts=True)
-    if uniq.size <= 1:
-        return 0.0
-    cum_all = np.cumsum(counts[:-1], dtype=np.float64)
-    cum_s1 = np.searchsorted(s1, uniq[:-1], side="right").astype(np.float64)
-    num = (total * cum_s1 - n1 * cum_all) ** 2
-    den = cum_all * (total - cum_all)
-    return float(np.sum(counts[:-1] * num / den) / (n1 * n2))
-
-
-def _ks_2sample_stat(s1: np.ndarray[Any, Any], s2: np.ndarray[Any, Any]) -> float:
-    """Two-sample Kolmogorov-Smirnov supremum distance ``D_{n1,n2}``."""
-    pooled = np.concatenate([s1, s2])
-    c1 = np.searchsorted(s1, pooled, side="right") / s1.size
-    c2 = np.searchsorted(s2, pooled, side="right") / s2.size
-    return float(np.max(np.abs(c1 - c2)))
+def _integrated(density: Any, xmin: float, xmax: float) -> Cumulative:
+    """The cumulative function of a density: its integral up to a point, over the whole one."""
+    integral = IntegratorOneDim(density)
+    if xmin >= xmax:
+        xmin, xmax = -math.inf, math.inf
+    if math.isinf(xmin):
+        norm = integral.Integral() if math.isinf(xmax) else integral.IntegralLow(xmax)
+        return _between(lambda x: integral.IntegralLow(x) / norm, xmin, xmax)
+    norm = integral.IntegralUp(xmin) if math.isinf(xmax) else integral.Integral(xmin, xmax)
+    return _between(lambda x: integral.Integral(xmin, x) / norm, xmin, xmax)
 
 
 class GoFTest:
-    """``ROOT::Math::GoFTest``: 1-sample and 2-sample Anderson-Darling and KS tests."""
+    """``ROOT::Math::GoFTest``: the tests of one sample, or of two against each other.
 
-    kUndefined = -1
-    kUserDefined = 0
-    kGaussian = 1
-    kLogNormal = 2
-    kExponential = 3
+    ``GoFTest(n, x)``, with a distribution's number and parameters or a function and its kind
+    and range behind it, tests one; ``GoFTest(n1, x1, n2, x2)`` tests two.
+    """
 
-    kCDF = 0
-    kPDF = 1
+    kUndefined, kUserDefined, kGaussian, kLogNormal, kExponential = range(5)
+    kCDF, kPDF = range(2)
+    kAD, kAD2s, kKS, kKS2s = range(4)
 
-    kAD = 0
-    kAD2s = 1
-    kKS = 2
-    kKS2s = 3
+    def __init__(self, size: Any, sample: Any, *rest: Any) -> None:
+        self._samples = [_sample(size, sample)]
+        self._dist = self.kUndefined
+        self._cumulative: Cumulative | None = None
+        if len(rest) == 2 and not callable(rest[0]) and _is_array(rest[1]):
+            self._samples.append(_sample(*rest))
+        self._look_at_the_samples()
+        if rest and len(self._samples) == 1:
+            self._start(*rest)
 
-    def __init__(self, *args: Any) -> None:
-        self._samples: list[np.ndarray[Any, Any]] = []
-        self._dist: int = self.kUndefined
-        self._user_fn: Any = None
-        self._user_kind: int = self.kCDF
-        self._xmin = 0.0
-        self._xmax = 1.0
-        self._init_args(args)
+    def _start(self, distribution: Any, *rest: Any) -> None:
+        if callable(distribution):
+            self.SetUserDistribution(distribution, *rest)
+        elif int(distribution) != self.kUndefined:
+            self.SetDistribution(distribution, *rest)
 
-    def _init_args(self, args: tuple[Any, ...]) -> None:
-        if len(args) == 2:
-            self._samples = [np.sort(_as_sample(args[0], args[1]))]
-        elif len(args) == 3:
-            self._samples = [np.sort(_as_sample(args[0], args[1]))]
-            if callable(args[2]):
-                self.SetUserDistribution(args[2])
-            else:
-                self.SetDistribution(int(args[2]))
-        elif len(args) == 4 and not callable(args[2]):
-            self._samples = [
-                np.sort(_as_sample(args[0], args[1])),
-                np.sort(_as_sample(args[2], args[3])),
-            ]
-        elif len(args) >= 4:
-            self._samples = [np.sort(_as_sample(args[0], args[1]))]
-            self.SetUserDistribution(*args[2:])
-        else:
-            raise TypeError(f"GoFTest expects 2 to 6 arguments, got {len(args)}")
+    def _look_at_the_samples(self) -> None:
+        """ROOT's complaint of values that are all the same, of which no test says anything."""
+        every = np.concatenate(self._samples)
+        if every.min() == every.max():
+            which = "samples!" if len(self._samples) > 1 else "sample!"
+            _say("Error", "SetSamples", f"Degenerate {which} Sampling values all identical.")
 
-    def SetDistribution(self, dist: int) -> None:
-        """Select a built-in distribution for 1-sample tests."""
+    def SetDistribution(self, dist: int, distParams: Any = ()) -> None:
+        """``SetDistribution(type, parameters)``: what one sample is tested against.
+
+        The parameters are the mean and the width, zero and one unless they are given, or the
+        exponential's rate, one; a log-normal's are those of the logarithm, which ROOT takes of
+        the sample there and then.
+        """
+        if not self.kGaussian <= int(dist) <= self.kExponential:
+            _say("Error", "SetDistribution",
+                 "Cannot set distribution type! Distribution type option must be enabled.")
+            return
         self._dist = int(dist)
+        given = [float(each) for each in distParams]
+        if self._dist == self.kExponential:
+            rate = given[0] if given else 1.0
+            self._cumulative = lambda x: float(exponential_cdf(x, rate))
+            return
+        if self._dist == self.kLogNormal:
+            self._samples[0] = np.log(self._samples[0])
+        mean, sigma = given or (0.0, 1.0)
+        self._cumulative = lambda x: float(normal_cdf(x, sigma, mean))
 
     def SetUserDistribution(
-        self, fn: Any, kind: int = kCDF, xmin: float = 0.0, xmax: float = 1.0
+        self, dist: Any, userDist: int = kPDF, xmin: float = 1, xmax: float = 0
     ) -> None:
-        """Register a caller-supplied PDF or CDF on ``[xmin, xmax]``."""
+        """``SetUserDistribution(f, kind, xmin, xmax)``: a density, or a cumulative function.
+
+        A range that ends before it starts, as the default does, is the whole line.
+        """
+        if self._dist > self.kUserDefined:
+            _say("Warning", "SetDistributionFunction",
+                 "Distribution type is changed to user defined")
         self._dist = self.kUserDefined
-        self._user_fn = fn
-        self._user_kind = int(kind)
-        self._xmin = float(xmin)
-        self._xmax = float(xmax)
+        made = _integrated if int(userDist) else _given
+        self._cumulative = made(dist, float(xmin), float(xmax))
 
-    def _evaluate_cdf(self) -> np.ndarray[Any, Any]:
-        """Compute theoretical CDF values at every sorted point of sample 1."""
-        s = self._samples[0]
-        if self._dist == self.kGaussian:
-            return _normal_cdf(_standardise(s))
-        if self._dist == self.kLogNormal:
-            return _normal_cdf(_standardise(np.log(s)))
-        if self._dist == self.kExponential:
-            mean = float(np.mean(s))
-            rate = 1.0 / mean if mean > 0.0 else 1.0
-            return 1.0 - np.exp(-rate * s)
-        if self._dist == self.kUserDefined and self._user_fn is not None:
-            if self._user_kind == self.kPDF:
-                return _cdf_from_pdf(s, self._user_fn, self._xmin, self._xmax)
-            return np.fromiter((float(self._user_fn(float(x))) for x in s), dtype=np.float64)
-        raise ValueError("GoFTest requires a distribution before running a 1-sample test")
+    def SetUserPDF(self, pdf: Any, xmin: float = 1, xmax: float = 0) -> None:
+        """``SetUserPDF(f, xmin, xmax)``: a density of the caller's."""
+        self.SetUserDistribution(pdf, self.kPDF, xmin, xmax)
 
-    def _require_samples(self, count: int, name: str) -> bool:
-        if len(self._samples) != count:
-            message("Error", f"GoFTest::{name}", f"requires {count} sample(s)")
-            return False
-        return True
+    def SetUserCDF(self, cdf: Any, xmin: float = 1, xmax: float = 0) -> None:
+        """``SetUserCDF(f, xmin, xmax)``: a cumulative function of the caller's."""
+        self.SetUserDistribution(cdf, self.kCDF, xmin, xmax)
 
-    def AndersonDarlingTest(self, option: Any = "p") -> float:
-        """1-sample Anderson-Darling test: returns p-value (``"p"``) or statistic (``"t"``)."""
-        if not self._require_samples(1, "AndersonDarlingTest"):
-            return -1.0
-        a2 = _ad_1sample_stat(self._evaluate_cdf())
-        return a2 if str(option).lower().startswith("t") else _pvalue_ad(a2)
+    def _probabilities(self, test: str) -> list[float] | None:
+        """The distribution's cumulative probability at each value - if there is one to test."""
+        if len(self._samples) > 1:
+            _say("Error", test, "Only 2-sample tests can be issued with a 2-sample constructed "
+                 "GoFTest object!")
+            return None
+        if self._cumulative is None:
+            _say("Error", test, "Distribution type is undefined! Please use "
+                 "SetDistribution(GoFTest::EDistribution).")
+            return None
+        return [self._cumulative(float(x)) for x in self._samples[0]]
 
-    def KolmogorovSmirnovTest(self, option: Any = "p") -> float:
-        """1-sample Kolmogorov-Smirnov test: returns p-value (``"p"``) or ``D_n`` (``"t"``)."""
-        if not self._require_samples(1, "KolmogorovSmirnovTest"):
-            return -1.0
-        dn = _ks_1sample_stat(self._evaluate_cdf())
-        if str(option).lower().startswith("t"):
-            return dn
-        return float(kolmogorov_prob(math.sqrt(self._samples[0].size) * dn))
+    def _both(self, test: str) -> bool:
+        """Whether there are two samples to test; ROOT says so where there is one."""
+        if len(self._samples) == 1:
+            _say("Error", test, "Only 1-sample tests can be issued with a 1-sample constructed "
+                 "GoFTest object!")
+        return len(self._samples) == 2
 
-    def AndersonDarling2SamplesTest(self, option: Any = "p") -> float:
-        """2-sample Anderson-Darling test: returns p-value (``"p"``) or ``A^2`` (``"t"``)."""
-        if not self._require_samples(2, "AndersonDarling2SamplesTest"):
-            return -1.0
-        a2 = _ad_2sample_stat(self._samples[0], self._samples[1])
-        return a2 if str(option).lower().startswith("t") else _pvalue_ad(a2)
+    def _anderson(self) -> Answer:
+        found = self._probabilities("AndersonDarlingTest")
+        if found is None:
+            return IMPOSSIBLE
+        statistic = goodness.anderson_darling(found)
+        if math.isnan(statistic):
+            _say("Error", "AndersonDarlingTest", "Cannot compute p-value: data below or above "
+                 "the distribution's thresholds. Check sample consistency.")
+            return IMPOSSIBLE
+        return goodness.anderson_darling_p(statistic), statistic
 
-    def KolmogorovSmirnov2SamplesTest(self, option: Any = "p") -> float:
-        """2-sample Kolmogorov-Smirnov test: returns p-value (``"p"``) or ``D`` (``"t"``)."""
-        if not self._require_samples(2, "KolmogorovSmirnov2SamplesTest"):
-            return -1.0
-        s1, s2 = self._samples
-        dn = _ks_2sample_stat(s1, s2)
-        if str(option).lower().startswith("t"):
-            return dn
-        eff = math.sqrt((s1.size * s2.size) / (s1.size + s2.size))
-        return float(kolmogorov_prob(eff * dn))
+    def _kolmogorov(self) -> Answer:
+        found = self._probabilities("KolmogorovSmirnovTest")
+        if found is None:
+            return IMPOSSIBLE
+        furthest, root = goodness.kolmogorov_distance(found), math.sqrt(len(found))
+        return float(kolmogorov_prob(furthest * (root + 0.12 + 0.11 / root))), furthest
 
-    def __call__(self, test_type: int = kAD, option: Any = "p") -> float:
-        """``operator()(test, option)``: dispatch to AD/KS 1-sample or 2-sample test."""
-        dispatch = {
-            self.kAD: self.AndersonDarlingTest,
-            self.kAD2s: self.AndersonDarling2SamplesTest,
-            self.kKS: self.KolmogorovSmirnovTest,
-            self.kKS2s: self.KolmogorovSmirnov2SamplesTest,
+    def _anderson_two(self) -> Answer:
+        if not self._both("AndersonDarling2SamplesTest"):
+            return IMPOSSIBLE
+        statistic = goodness.anderson_darling_two(*self._samples)
+        return goodness.anderson_darling_two_p(statistic), statistic
+
+    def _kolmogorov_two(self) -> Answer:
+        if not self._both("KolmogorovSmirnov2SamplesTest"):
+            return IMPOSSIBLE
+        from .tmaths import KolmogorovTest
+
+        a, b = self._samples
+        sizes = (len(a), a, len(b), b)
+        return KolmogorovTest(*sizes), KolmogorovTest(*sizes, "M")
+
+    @staticmethod
+    def _chosen(answer: Answer, arguments: tuple[Any, ...]) -> Any:
+        """The probability, the statistic for an option ``"t"``, or both into two references."""
+        if len(arguments) == 2:
+            for into, value in zip(arguments, answer, strict=True):
+                store(into, value)
+            return None
+        return answer[1] if arguments and str(arguments[0]).startswith("t") else answer[0]
+
+    def AndersonDarlingTest(self, *arguments: Any) -> Any:
+        """``AndersonDarlingTest(option)``: the sample against its distribution."""
+        return self._chosen(self._anderson(), arguments)
+
+    def AndersonDarling2SamplesTest(self, *arguments: Any) -> Any:
+        """``AndersonDarling2SamplesTest(option)``: the two samples against each other."""
+        return self._chosen(self._anderson_two(), arguments)
+
+    def KolmogorovSmirnovTest(self, *arguments: Any) -> Any:
+        """``KolmogorovSmirnovTest(option)``: the sample against its distribution."""
+        return self._chosen(self._kolmogorov(), arguments)
+
+    def KolmogorovSmirnov2SamplesTest(self, *arguments: Any) -> Any:
+        """``KolmogorovSmirnov2SamplesTest(option)``: the two samples against each other."""
+        return self._chosen(self._kolmogorov_two(), arguments)
+
+    def __call__(self, test: int = kAD, *arguments: Any) -> Any:
+        """``operator()(test, option)``: the test of that number, Anderson-Darling's for none."""
+        tests = {
+            self.kAD2s: self._anderson_two,
+            self.kKS: self._kolmogorov,
+            self.kKS2s: self._kolmogorov_two,
         }
-        fn = dispatch.get(int(test_type))
-        if fn is None:
-            message("Error", "GoFTest::operator()", f"unknown test type {test_type}")
-            return -1.0
-        return fn(option)
+        return self._chosen(tests.get(int(test), self._anderson)(), arguments)

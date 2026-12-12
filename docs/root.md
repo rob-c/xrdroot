@@ -915,6 +915,14 @@ bracket; the derivative is `RichardsonDerivator`'s, with a step of a
 thousandth of the range. A normalised function is divided by its integral,
 kept up to date as its parameters change.
 
+`ROOT.Math.Integrator` is ROOT's own choice of rules — CERNLIB's `Gauss`,
+`GaussLegendre`, and GSL's `Adaptive`, `AdaptiveSingular` (the default) and
+`NonAdaptive` — and `IntegratorMultiDim` the adaptive cubature or GSL's
+`VEGAS`, `MISER` and `PLAIN` on GSL's own random stream, so an integral, its
+error and its count of evaluations are the ones ROOT prints. `GoFTest` and
+`TH1::AndersonDarlingTest` give ROOT's Anderson–Darling and Kolmogorov–Smirnov
+statistics and probabilities.
+
 A `TF1` of C++ code — a function pointer, a convolution, a normalised sum —
 cannot bring its code into the file, and ROOT writes the function sampled
 over its range instead. Such a function reads back as those samples, and is
@@ -1056,7 +1064,9 @@ unbinned(x, "gaus", parameters=[1, 0, 1], range=(-5, 5))  # an unbinned likeliho
 | `f->SetParameters(...)`, `SetParLimits`, `FixParameter` before a fit | `parameters=`, `limits=`, `fixed=`, or the `Function`'s own methods |
 | `f->GetChisquare()`, `GetNDF()`, `GetNumberFitPoints()` | `f.fit_result` |
 | `gr->Fit("pol1")`, `mg->Fit("pol1", "F")` | `gr.fit("pol1")`, `mg.fit("pol1", "F")` |
-| `gMinuit`, `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `TMinuit`, `gMinuit`, `TVirtualFitter::Fitter` | `ROOT.TMinuit`, `ROOT.gMinuit`, `ROOT.TVirtualFitter.Fitter` — the older Minuit, step for step and with its printout |
+| `TVirtualFitter::SetDefaultFitter("Minuit")` | the same: fits from then on are the older Minuit's, print its table and are left in `gMinuit` |
 | `TTree::UnbinnedFit`, `Fitter::LikelihoodFit` on `UnBinData` | `xrdroot.fit.unbinned(data, model, ...)` |
 | `ROOT::Math::GeneticMinimizer` | `ROOT.Math.GeneticMinimizer`, or `Factory.CreateMinimizer("Genetic")` |
 | a class deriving from `ROOT::Math::IMultiGenFunction` or `IParamFunction` | a Python class deriving from `ROOT.Math.IMultiGenFunction` or `.IParamFunction`, overriding `DoEval` or `DoEvalPar` |

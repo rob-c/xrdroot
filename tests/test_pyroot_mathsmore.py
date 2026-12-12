@@ -78,40 +78,13 @@ def test_a_derivator_needs_a_function_first():
     assert Math.Derivator()._assign(Math.Derivator()) is not None
 
 
-def test_a_gsl_integrator_answers_with_its_tolerances_and_limits():
-    integrator = Math.GSLIntegrator()
-    integrator.SetFunction(lambda x: x * x)
-    assert integrator.SetAbsTolerance(1e-9) is integrator
-    assert integrator.SetRelTolerance(1e-9) is integrator
-    assert integrator.SetIntegrationRule(0) is integrator
-    assert integrator.Integral(0.0, 3.0) == pytest.approx(9.0)
-    assert (integrator.Result(), integrator.NEval(), integrator.Status()) == (9.0, 160, True)
-    assert integrator.IntegralLow(3.0) > 0
-    assert integrator.IntegralUp(0.0) == pytest.approx(1e18 / 3, rel=1e-3)
-    assert integrator.IntegralCauchy(0.0, 2.0, 1.0) == pytest.approx(8 / 3, rel=1e-6)
-
-
-def test_a_gsl_integrator_describes_itself_and_refuses_an_empty_integrand():
-    integrator = Math.GSLIntegrator(2, lambda x: x)
-    assert (integrator.GetType(), integrator.Type()) == (2, 2)
-    assert integrator.GetTypeName() == "GSLIntegrator"
-    assert (integrator.Options(), integrator.Error() >= 0.0) == (None, True)
-    assert integrator.SetOptions(None) is integrator
-    assert integrator.Integral(0.0, 2.0) == pytest.approx(2.0)
-    assert integrator._assign(integrator) is integrator
-    assert integrator._destruct() is None
-    with pytest.raises(ValueError, match="no integrand"):
-        Math.GSLIntegrator().Integral(0.0, 1.0)
-    assert Math.GSLMCIntegrator(1, lambda x: 1.0).Integral(0.0, 1.0) == pytest.approx(1.0)
-
-
 def test_the_parameter_records_start_at_gsl_s_defaults():
     miser = Math.MiserParameters()
-    assert miser.estimate == 0
+    assert (miser.estimate_frac, miser.alpha, miser.min_calls) == (0.1, 2.0, 160)
     assert miser.SetDefaultValues() is miser
     assert miser.MakeIOptions() is not None
-    assert miser._assign(Math.MiserParameters(estimate=5)).estimate == 5
-    assert (Math.VegasParameters().iterations, Math.PlainParameters().iterations) == (5, 1)
+    assert miser._assign(Math.MiserParameters(alpha=5)).alpha == 5
+    assert (Math.VegasParameters().iterations, Math.VegasParameters().mode) == (5, 1)
     assert Math.GSLSimAnParams().ntries == 100
     assert "MiserParameters" in repr(miser)
     assert miser._destruct() is None
@@ -145,11 +118,11 @@ def test_the_gsl_minimisers_and_with_the_minuit_adapters_are_there():
 
 def test_the_minuit_adapters_are_the_minimizer_under_root_s_names():
     made = ROOT.TMinuitMinimizer()
-    assert made.GetMinuit() is made
+    assert made.GetMinuit() is None  # nothing to minimise, so no Minuit yet
     assert made.SetFCN(lambda values: sum(value * value for value in values)) is made
     assert ROOT.TLinearMinimizer().SetFCN(lambda values: 0.0) is not None
     fitter = ROOT.TFitter()
-    assert fitter.GetMinuit() is fitter
+    assert fitter.GetMinuit() == ROOT.gMinuit
     assert fitter.GetNumberTotalParameters() == 0
     assert fitter.GetNumberFreeParameters() == 0
 

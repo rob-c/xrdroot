@@ -737,10 +737,50 @@ def test_two_axes_of_strings_label_both_and_a_profile_averages_by_label(staff):
     assert p.values().tolist() == pytest.approx([10 / 3, 3.5, 4.0])
 
 
-def test_strings_fill_no_histogram_booked_with_numbered_bins_and_weigh_nothing(staff):
-    with pytest.raises(ValueError, match="booked with numbered bins"):
-        staff.draw("nation", bins=(3, 0, 3))
-    with pytest.raises(ValueError, match="booked with numbered bins"):
-        staff.draw("nation>>ages", histograms={"ages": staff.draw("age")})
+def test_strings_label_the_bins_of_a_histogram_booked_with_numbers(staff):
+    """ROOT labels an axis that has no labels, and cuts it down to - or grows it to - them."""
+    for nbins in (2, 3, 8):
+        h = staff.draw("nation", bins=(nbins, 0, 2 * nbins))
+        assert (_labelled(h), len(h.axes[0]), h.axes[0].high) == (["FR", "CH", "DE"], 3, 6.0)
+        #: a label's fill is at its bin's number less a half, however wide the bins are
+        assert h.values().tolist() == [5, 1, 0]
+        assert h._core["fXaxis"]["fBits2"] & 1
+
+
+def test_strings_fill_the_bins_their_labels_have_in_a_histogram_already_labelled(staff):
+    h = staff.draw("nation")
+    again = staff.draw("nation>>h", "age>45", histograms={"h": h})
+    assert again is h
+    assert (_labelled(h), h.values().tolist()) == (["FR", "CH", "DE"], [2, 1, 1])
+    few = staff.draw("nation", 'nation=="DE"')
+    assert _labelled(few) == ["DE"]
+    staff.draw("nation>>+few", histograms={"few": few}, step=2)  # labels met a batch at a time
+    assert (_labelled(few), few.values().tolist()) == (["DE", "FR", "CH"], [2, 3, 2])
+
+
+def test_what_a_cut_axis_held_past_its_labels_is_overflow_and_its_squares_go_along(staff):
+    h = staff.draw("age>>ages", bins=(50, 0, 100))
+    h._ensure_sumw2()
+    held = h.values().sum()
+    staff.draw("nation>>+ages", histograms={"ages": h})
+    assert len(h.axes[0]) == 3
+    assert h._bins[-1] == h._sumw2()[-1] == held
+    assert h.values().sum() == 6
+
+
+def test_strings_label_one_axis_of_a_booked_two_dimensional_histogram(staff):
+    h = staff.draw("age:nation", bins=((2, 0, 2), (4, 0, 100)))
+    assert [len(axis) for axis in h.axes] == [3, 4]
+    assert (_labelled(h), h.values().sum(axis=1).tolist()) == (["FR", "CH", "DE"], [3, 2, 1])
+
+
+def test_strings_do_not_fill_an_axis_named_in_part_and_weigh_nothing(staff):
+    part = staff.draw("age", bins=(5, 0, 100))
+    part._core["fXaxis"]["_labels"] = {"1": "FR"}
+    with pytest.raises(ValueError, match="names some of its bins and not others"):
+        staff.draw("nation>>part", histograms={"part": part})
+    profile = staff.draw("cost:age", option="prof", bins=(3, 0, 3))
+    with pytest.raises(ValueError, match="is a profile that names none"):
+        staff.draw("cost:nation>>p", option="prof", histograms={"p": profile})
     with pytest.raises(ValueError, match="a weight or a selection is a number"):
         staff.draw("age", weight="nation")

@@ -38,6 +38,7 @@ from .formula.select import TreeNames, _Read
 from .formula.together import evaluate_together
 from .graph import Graph
 from .hist import Histogram
+from .labelling import fits_labels, known_labels, labelled_axis
 from .limits import DBL_MAX, Limits, good_axes
 from .profile import Profile
 from .tree import Jagged
@@ -50,6 +51,13 @@ Array = Any
 ESTIMATE = 1_000_000
 #: How many entries a draw reads at a time, unless told otherwise.
 STEP = 100_000
+
+#: Why strings are refused by a histogram that cannot say where they go.
+PART_LABELLED = (
+    "this expression is strings, and the histogram it fills names some of its bins and not "
+    "others, or is a profile that names none; let the draw book it, and it labels a bin for "
+    "each string"
+)
 #: ``gEnv``'s ``Hist.Binning`` defaults: the bins of each axis of what a draw
 #: books, by what it books and how many axes it bins along.
 DEFAULT_BINS = {
@@ -458,10 +466,10 @@ class Filling:
 
     def feed(self, columns: list[Array], weights: Array) -> None:
         columns = self._labelled(columns)
+        if self.labels:  # a labelled axis has as many bins as labels, known at the end
+            self.held.append([*columns, weights])
+            return
         if self.histogram is None:
-            if self.labels:  # a labelled axis has as many bins as labels, known at the end
-                self.held.append([*columns, weights])
-                return
             room = self.estimate - self.count
             self.held.append([column[:room] for column in [*columns, weights]])
             self.count += min(room, len(weights))
@@ -471,20 +479,24 @@ class Filling:
             columns, weights = [column[room:] for column in columns], weights[room:]
         self._fill(columns, weights)
 
+    def _known(self, at: int) -> dict[str, int]:
+        """The labels axis ``at`` has so far: at first, those a booked histogram came with."""
+        if at not in self.labels:
+            booked = self.histogram
+            self.labels[at] = {} if booked is None else known_labels(booked.axes[at])
+        return self.labels[at]
+
     def _labelled(self, columns: list[Array]) -> list[Array]:
         """The columns, each of strings as the bins its labels have: a new label takes the
         next bin, as ROOT's alphanumeric axis gives it one."""
         booked = self.histogram
         binned = len(self.axes.nbins) if booked is None else len(booked.axes)
         found = [at for at, column in enumerate(columns[:binned]) if _strings(column)]
-        if found and booked is not None:
-            raise ValueError(
-                "this expression is strings, and the histogram it fills was booked with "
-                "numbered bins; let the draw book it, and it labels a bin for each string"
-            )
         for at in found:
-            labels = self.labels.setdefault(at, {})
+            labels = self._known(at)
             bins = [labels.setdefault(str(text), len(labels)) for text in columns[at]]
+            if booked is not None and not fits_labels(booked, at, labels):
+                raise ValueError(PART_LABELLED)
             columns = [*columns[:at], np.asarray(bins, dtype=np.float64) + 0.5, *columns[at + 1 :]]
         return columns
 
@@ -505,11 +517,7 @@ class Filling:
         the same whichever number of entries it is handed at once. So they are filled the way a
         read hands them over, a :data:`STEP` at a time, and this costs a batch of them.
         """
-        held = (
-            [np.concatenate(column) for column in zip(*self.held, strict=False)]
-            if self.held
-            else []
-        )
+        held = self._held()
         binned = len(self.axes.nbins)
         ranges = [_extent(column) for column in held[:binned]] or [(DBL_MAX, -DBL_MAX)] * binned
         limits = good_axes(self.axes.nbins, ranges, self.integers)
@@ -517,10 +525,22 @@ class Filling:
             limits[at] = Limits(len(labels), 0.0, float(len(labels)))
         self.histogram = self.book(limits)
         for at, labels in self.labels.items():
-            _label(self.histogram.axes[at], labels)
+            labelled_axis(self.histogram, at, labels)
         self.extendable = not self.labels  # ROOT deflates a labelled axis and stops extending it
-        self.held = []
         self._poured(held)
+
+    def _held(self) -> list[Any]:
+        """What was held back, a column each, and nothing held back any longer."""
+        held = [np.concatenate(column) for column in zip(*self.held, strict=False)]
+        self.held = []
+        return held
+
+    def _relabelled(self, booked: Histogram) -> None:
+        """The strings of a histogram booked beforehand: its axes made to fit, then filled."""
+        for at, labels in self.labels.items():
+            labelled_axis(booked, at, labels)
+        self.extendable = False
+        self._poured(self._held())
 
     def _poured(self, held: list[Any]) -> None:
         """Fill what was held back, a :data:`STEP` of entries at a time, as a read hands them."""
@@ -530,23 +550,12 @@ class Filling:
     def finish(self) -> Histogram:
         if self.histogram is None:
             self._booked()
+        elif self.labels:
+            self._relabelled(self.histogram)
         assert self.histogram is not None
         if isinstance(self.histogram, (DrawnHistogram, DrawnProfile)):
             self.histogram.extendable = self.extendable
         return self.histogram
-
-
-def _label(axis: Any, labels: Mapping[str, int]) -> None:
-    """Name the bins of ``axis`` by ``labels``, kept as ROOT's ``fLabels`` keeps them: each a
-    ``TObjString`` whose ``fUniqueID`` is its bin number."""
-    from .writer import Record
-
-    named = {str(bin + 1): label for label, bin in labels.items()}
-    axis._row["_labels"] = named
-    axis._row["fLabels"] = [
-        Record("TObjString", {"TObject": {"fUniqueID": int(bin), "fBits": 0}, "fString": label})
-        for bin, label in named.items()
-    ]
 
 
 class Scatter:

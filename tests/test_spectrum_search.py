@@ -202,13 +202,14 @@ def test_a_spectrum_is_roots_named_object_with_its_statics_and_resolution():
     assert (TSpectrum.fgAverageWindow, TSpectrum.fgIterations) == (3, 3)
 
 
-def test_the_fitter_root_makes_room_in_is_the_latest_fits(monkeypatch):
+def test_the_fitter_root_makes_room_in_is_minuits_before_any_fit(monkeypatch):
+    """ROOT 6.40.04 makes a ``TFitter`` where there is none, and keeps it while it has room."""
     from xrdroot.pyroot.core import fitters
 
-    monkeypatch.setitem(fitters.LATEST, "result", None)
-    monkeypatch.setattr(fitters.TVirtualFitter, "_active", None)
-    created = TVirtualFitter.Fitter(None, 40)
-    assert created is not None and created.GetNumberTotalParameters() == 40
+    monkeypatch.setattr(fitters, "LATEST", {"result": None, "fitter": None, "room": 0})
+    made = TVirtualFitter.Fitter(None, 40)
+    assert made.ClassName() == "TFitter"
+    assert TVirtualFitter.Fitter(None, 30) is made
 
 
 def test_a_translated_macro_searches_its_c_arrays_and_its_array_of_rows(
