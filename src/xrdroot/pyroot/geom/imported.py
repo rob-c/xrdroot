@@ -41,6 +41,7 @@ def from_gdml(filename: str, title: str = "Geometry imported from GDML") -> TGeo
     manager.SetTopVolume(importer.volumes[geometry.world])
     _said("TGeoNavigator::BuildCache", "--- Maximum geometry depth set to 100")
     manager.CloseGeometry()
+    manager.DefaultColors()
     return manager
 
 
@@ -64,6 +65,20 @@ def _short(name: str) -> str:
     and states no case of its own: ``0X`` is part of the name.
     """
     return name.partition("0x")[0]
+
+
+#: The number of the medium made last, which ROOT counts for as long as it runs: those of the
+#: second file read are numbered on from the first's.
+_MEDIA: list[int] = []
+
+
+def _next_medium(manager: TGeoManager) -> int:
+    """The next medium's number: counted up from one more than the media there are when the
+    first material of all is read."""
+    if not _MEDIA:
+        _MEDIA.append(manager.GetListOfMedia().GetSize() + 1)
+    _MEDIA[0] += 1
+    return _MEDIA[0]
 
 
 class _Importer:
@@ -107,9 +122,8 @@ class _Importer:
                 self.table.FindIsotope(name) or TGeoIsotope(name, isotope.z, isotope.n, isotope.a))
         for element in self.geometry.elements.values():
             self.elements[element.name] = self.element(element)
-        # ROOT numbers the media of a file from two, the first being what it counts up from.
-        for number, material in enumerate(self.geometry.materials.values(), 2):
-            self.medium(number, material)
+        for material in self.geometry.materials.values():
+            self.medium(_next_medium(self.manager), material)
 
     def element(self, element: gdml.Element) -> Any:
         """The table's element of that formula if there is one, whatever the file says of it.
@@ -342,6 +356,7 @@ def _placed(placed: gdml.Placement, assembled: bool) -> Any:
     if assembled and placed.scale == (1.0, 1.0, 1.0):
         return TGeoCombiTrans(*placed.position, _turned(placed.rotation))
     transform = TGeoHMatrix()
+    transform.SetBit(transform.kGeoTranslation)  # as SetTranslation says, though it be none
     transform.MultiplyLeft(_turned(placed.rotation))
     transform.MultiplyLeft(TGeoTranslation(*placed.position))
     if placed.scale != (1.0, 1.0, 1.0):

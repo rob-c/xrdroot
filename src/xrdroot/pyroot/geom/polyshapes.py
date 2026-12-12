@@ -16,13 +16,14 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ...geom import shapes as build
+from ...geom.boxes import boxed, sector
 from ...geom.composite import parse
 from ...geom.mesh import Mesh, merged
 from ...geom.wavefront import ObjError, read_obj
 from ..core.messages import Error
-from ..core.objects import TNamed
+from ..core.objects import TObject
 from .matrices import REGISTERED, gGeoIdentity
-from .shapes import TGeoShape
+from .shapes import Box, TGeoShape
 
 __all__ = [
     "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
@@ -59,6 +60,14 @@ class TGeoPcon(TGeoShape):
     def _mesh(self, steps: int) -> Mesh:
         return build.pcon(self._values[0], self._values[1], self._sections, steps)
 
+    def _outermost(self) -> float:
+        return max(rmax for _, _, rmax in self._sections)
+
+    def _box(self) -> Box:
+        z, rmin, _ = zip(*self._sections, strict=True)
+        start, turn = self._values[:2]
+        return boxed(sector(min(rmin), self._outermost(), start, turn), min(z), max(z))
+
 
 class TGeoPgon(TGeoPcon):
     """``TGeoPgon(phi, dphi, nedges, nz)``: a polycone of ``nedges`` flat sides."""
@@ -68,22 +77,10 @@ class TGeoPgon(TGeoPcon):
     def _mesh(self, steps: int) -> Mesh:
         return build.pgon(self._values[0], self._values[1], int(self._values[2]), self._sections)
 
-    def _box(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-        """The box of the circle about the sides, or of the part of it there is."""
-        start, turn, sides = self._values[:3]
-        planes = np.asarray(self._sections)
-        outer = planes[:, 2].max() / math.cos(math.radians(0.5 * turn / sides))
-        ends = np.radians([start, start + turn])
-        corners = np.array([radius * np.array([np.cos(ends), np.sin(ends)])
-                            for radius in (outer, planes[:, 1].min())])  # fmt: skip
-        low, high = corners.min(axis=(0, 2)), corners.max(axis=(0, 2))
-        for side, axis in ((high, 0), (high, 1), (low, 0), (low, 1)):
-            towards = 90.0 * axis + (180.0 if side is low else 0.0)
-            if (towards - start) % 360.0 <= turn:
-                side[axis] = outer if side is high else -outer
-        least = np.array([*low, planes[:, 0].min()])
-        most = np.array([*high, planes[:, 0].max()])
-        return 0.5 * (most - least), 0.5 * (most + least)
+    def _outermost(self) -> float:
+        """The circle about the sides, which are ``rmax`` away where they are nearest."""
+        _, turn, sides = self._values[:3]
+        return super()._outermost() / math.cos(math.radians(0.5 * turn / sides))
 
 
 class TGeoXtru(TGeoShape):
@@ -138,19 +135,36 @@ class TGeoTessellated(TGeoShape):
         if not isinstance(given, (int, float)):
             self._vertices = [_point(vertex) for vertex in given]
         self._facets: list[tuple[int, ...]] = []
+        self._closed_body = False
 
     def AddFacet(self, *corners: Any) -> bool:
         """``AddFacet`` by three or four vertex indices, or by three or four points."""
         if corners and not isinstance(corners[0], (int, np.integer)):
-            start = len(self._vertices)
-            self._vertices += [_point(point) for point in corners]
-            corners = tuple(range(start, len(self._vertices)))
+            corners = tuple(self._vertex(_point(point)) for point in corners)
         self._facets.append(tuple(int(i) for i in corners))
         return True
 
-    def CloseShape(self, check: bool = False, fixFlipped: bool = True,
+    def _vertex(self, point: tuple[float, float, float]) -> int:
+        """Which vertex a point is: the one already there, or one more."""
+        if point not in self._vertices:
+            self._vertices.append(point)
+        return self._vertices.index(point)
+
+    def CloseShape(self, check: bool = True, fixFlipped: bool = True,
                    verbose: bool = True) -> None:  # fmt: skip
-        """``CloseShape``: the box is found from the facets whenever it is asked for."""
+        """``CloseShape``: whether the facets shut something in is found out, if ``check`` says
+        so; the box is found from them whenever it is asked for."""
+        if check:
+            self._closed_body = not self._open_edges()
+
+    def _open_edges(self) -> set[tuple[int, int]]:
+        """The edges gone along one way by a facet, and back by none."""
+        edges = {(one, other) for facet in self._facets
+                 for one, other in zip(facet, (*facet[1:], facet[0]), strict=True)}  # fmt: skip
+        return {(one, other) for one, other in edges if (other, one) not in edges}
+
+    def IsClosedBody(self) -> bool:
+        return self._closed_body
 
     def GetNvertices(self) -> int:
         return len(self._vertices)
@@ -202,7 +216,7 @@ def _turned_box(shape: Any, matrix: Any) -> Corners:
     return points.min(axis=0), points.max(axis=0)
 
 
-class TGeoBoolNode:
+class TGeoBoolNode(TObject):
     """Two shapes, each where a matrix puts it, and what is made of them."""
 
     #: ``EGeoBoolType``.
@@ -212,6 +226,7 @@ class TGeoBoolNode:
     SIGN: ClassVar[str]
 
     def __init__(self, left: Any, right: Any, lmat: Any = None, rmat: Any = None) -> None:
+        super().__init__()
         self._left, self._right = left, right
         self._lmat, self._rmat = lmat or gGeoIdentity, rmat or gGeoIdentity
 
@@ -283,14 +298,25 @@ class TGeoCompositeShape(TGeoShape):
     def __init__(self, *args: Any) -> None:
         name, given = (args[0], args[1]) if len(args) > 1 else ("", args[0] if args else "")
         super().__init__(str(name))
-        self._node = given if isinstance(given, TGeoBoolNode) else None
-        self._expression = "" if self._node is not None else str(given)
-        self._tree = parse(self._expression) if self._expression else None
+        self._node: Any = None
+        self._tree: Any = None
+        if isinstance(given, TGeoBoolNode):
+            self._node = given
+        elif str(given):
+            self._made_by(str(given))
+
+    def _made_by(self, expression: str) -> None:
+        """What an expression says it is, with a shape of its own for each part of it that is
+        itself of two."""
+        self.SetTitle(expression)
+        self._tree = parse(expression)
+        if self._tree.matrix:
+            self.Warning("MakeNode", "no geometrical transformation allowed at this level")
+        if len(self._tree) == 3:
+            self._node = self._joined(self._tree)
 
     def GetBoolNode(self) -> Any:
         """The node it was made of, or the one its expression says."""
-        if self._node is None and self._tree is not None and len(self._tree) == 3:
-            self._node = self._joined(self._tree)
         return self._node
 
     def _joined(self, tree: Any) -> TGeoBoolNode:
@@ -308,19 +334,21 @@ class TGeoCompositeShape(TGeoShape):
         """A part of the expression: its shape, and the matrix it is placed by."""
         from .manager import current_manager
 
+        matrix = REGISTERED.get(tree.matrix) if tree.matrix else None
         if len(tree) == 2:
             shape = current_manager().GetShape(tree[0])
             if shape is None:
                 raise ValueError(f"the composite shape {self.GetName()!r} names a shape "
                                  f"{tree[0]!r} that the geometry does not have")  # fmt: skip
-            return shape, REGISTERED.get(tree[1]) if tree[1] else None
-        return _Part(self._joined(tree)), None
+            return shape, matrix
+        return TGeoCompositeShape(tree.text), matrix
 
     def IsComposite(self) -> bool:
         return True
 
     def GetExpression(self) -> str:
-        return self._expression
+        """``GetExpression``: what it was made by, which is its title."""
+        return str(self.GetTitle())
 
     def _mesh(self, steps: int) -> Mesh:
         node = self.GetBoolNode()
@@ -328,14 +356,6 @@ class TGeoCompositeShape(TGeoShape):
             parts = [(node.GetLeftShape(), node.GetLeftMatrix()),
                      (node.GetRightShape(), node.GetRightMatrix())]  # fmt: skip
         else:
-            parts = [self._said(self._tree)] if self._tree else []
+            parts = [self._said(self._tree)] if self._tree else []  # a shape alone
         return merged([shape._mesh(steps).transformed((matrix or gGeoIdentity)._xrd)
                        for shape, matrix in parts])  # fmt: skip
-
-
-class _Part(TGeoCompositeShape):
-    """What a bracket of an expression joins, which is no shape of the geometry's own."""
-
-    def __init__(self, node: TGeoBoolNode) -> None:
-        TNamed.__init__(self, "", "")
-        self._node, self._expression, self._tree = node, "", None

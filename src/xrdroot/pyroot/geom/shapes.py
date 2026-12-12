@@ -4,8 +4,8 @@ Every shape keeps the numbers ROOT's constructor takes - a name first if
 one is given - answers ROOT's getters for them, and hands
 :mod:`xrdroot.geom.shapes` those numbers for its surface, tessellated with
 the current geometry's ``GetNsegments()``. Its bounding box (``GetDX``,
-``GetDY``, ``GetDZ``, ``GetOrigin``) is that surface's extent, as
-``ComputeBBox`` would find it.
+``GetDY``, ``GetDZ``, ``GetOrigin``) is worked out from the numbers, as
+``ComputeBBox`` does it, since a surface of flat facets falls short of a curve.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ...geom import shapes as build
+from ...geom.boxes import boxed, hollow_sphere, sector
 from ...geom.mesh import Mesh
 from ..core.objects import TNamed
 
@@ -31,6 +32,16 @@ def segments() -> int:
     from .manager import current_manager
 
     return int(current_manager().GetNsegments())
+
+
+#: Half the sides of a box, and the middle of it.
+Box = tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]
+
+
+def _segment(rmin: float, rmax: float, phi: list[float]) -> Box:
+    """How far a ring's segment from ``phi[0]`` to ``phi[1]`` degrees reaches in x and y."""
+    turn = phi[1] - phi[0]
+    return sector(rmin, rmax, phi[0], turn if turn >= 0 else turn + 360.0)
 
 
 class TGeoShape(TNamed):
@@ -214,6 +225,10 @@ class TGeoTubeSeg(TGeoTube):
 
     PARAMETERS = ("Rmin", "Rmax", "Dz", "Phi1", "Phi2")
 
+    def _box(self) -> Box:
+        rmin, rmax, dz, *phi = self._values
+        return boxed(_segment(rmin, rmax, phi), -dz, dz)
+
 
 class TGeoCtub(TGeoShape):
     """``TGeoCtub(rmin, rmax, dz, phi1, phi2, lx, ly, lz, tx, ty, tz)``: a tube cut by planes."""
@@ -224,6 +239,11 @@ class TGeoCtub(TGeoShape):
     def _mesh(self, steps: int) -> Mesh:
         v = self._values
         return build.ctub(v[0], v[1], v[2], v[3], v[4], v[5:8], v[8:11], steps)
+
+    def _box(self) -> Box:
+        """As wide as the segment, and as long as its cut ends make it."""
+        low, high = self._mesh(max(segments(), 360)).extent()
+        return boxed(_segment(self._values[0], self._values[1], self._values[3:5]), low[2], high[2])
 
 
 class TGeoCone(TGeoShape):
@@ -240,6 +260,10 @@ class TGeoConeSeg(TGeoCone):
 
     PARAMETERS = ("Dz", "Rmin1", "Rmax1", "Rmin2", "Rmax2", "Phi1", "Phi2")
 
+    def _box(self) -> Box:
+        dz, rmin1, rmax1, rmin2, rmax2, *phi = self._values
+        return boxed(_segment(min(rmin1, rmin2), max(rmax1, rmax2), phi), -dz, dz)
+
 
 class TGeoSphere(TGeoShape):
     """``TGeoSphere(rmin, rmax[, theta1, theta2, phi1, phi2])``: a shell, perhaps cut."""
@@ -250,6 +274,10 @@ class TGeoSphere(TGeoShape):
     def _mesh(self, steps: int) -> Mesh:
         return _built(build.sphere, self._values, steps=steps)
 
+    def _box(self) -> Box:
+        rmin, rmax, *angles = self._values
+        return hollow_sphere(rmin, rmax, (angles[0], angles[1]), (angles[2], angles[3]))
+
 
 class TGeoTorus(TGeoShape):
     """``TGeoTorus(r, rmin, rmax[, phi1, dphi])``: a tube bent into a ring."""
@@ -259,6 +287,10 @@ class TGeoTorus(TGeoShape):
 
     def _mesh(self, steps: int) -> Mesh:
         return _built(build.torus, self._values, steps=steps)
+
+    def _box(self) -> Box:
+        radius, _, rmax, start, turn = self._values
+        return boxed(sector(radius - rmax, radius + rmax, start, turn), -rmax, rmax)
 
 
 class TGeoEltu(TGeoShape):

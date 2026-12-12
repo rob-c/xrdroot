@@ -65,6 +65,18 @@ def _target(density: float, element: Any) -> float:
     return float(AVOGADRO * density / element.A() * math.pow(element.Neff(), 0.6666667))
 
 
+#: The fill style of nothing showing through; the percent that does is added to it.
+CLEAR = 3000
+
+
+def filled(obj: Any) -> None:
+    """Give ``obj`` the fill of the style in force, which ``TAttFill()`` starts with."""
+    from ..graphics.style import gStyle
+
+    obj.SetFillColor(gStyle.GetFillColor())
+    obj.SetFillStyle(gStyle.GetFillStyle())
+
+
 class TGeoMaterial(Propertied, TAttFill):
     """``TGeoMaterial(name, a, z, rho[, radlen, intlen])``, ``(name, element, rho)``, or
     ``(name, a, z, rho, state, temperature, pressure)``."""
@@ -75,6 +87,7 @@ class TGeoMaterial(Propertied, TAttFill):
 
     def __init__(self, name: Any = "", *args: Any) -> None:
         super().__init__(str(name).strip(), "")
+        filled(self)
         #: The element given as ``(name, element, rho)``, if one was.
         self._element = args[0] if args and isinstance(args[0], TGeoElement) else None
         if self._element is not None:
@@ -175,10 +188,14 @@ class TGeoMaterial(Propertied, TAttFill):
         return 0.0
 
     def SetTransparency(self, transparency: int = 0) -> None:
-        self._transparency = int(transparency)
+        """``SetTransparency(percent)``: kept in the fill style, as hatches are."""
+        fill: Any = self
+        fill.SetFillStyle(CLEAR + int(transparency))
 
     def GetTransparency(self) -> int:
-        return int(getattr(self, "_transparency", 0))
+        fill: Any = self
+        style = int(fill.GetFillStyle())
+        return style - CLEAR if CLEAR <= style <= CLEAR + 100 else 0
 
     def Print(self, option: str = "") -> None:
         self._described("Material %s %s   A=%g Z=%g rho=%g radlen=%g intlen=%g index=%i\n")

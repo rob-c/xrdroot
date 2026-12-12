@@ -1727,6 +1727,17 @@ program's own hooks asked first. Drawing picks the visible depth as ROOT's
 painter does: the deepest at which no more than `SetMaxVisNodes` (10000)
 nodes are painted, until `SetVisLevel` fixes one.
 
+**Geometries written to files.** `Export("detector.root")` writes the geometry as
+ROOT does, member for member: elements and isotopes, materials, media, every
+solid above, matrices, volumes with how often each is placed and which of its
+daughters overlap, optical surfaces and the tables they refer to - and, for
+the option `"v"` (the default), each volume's `TGeoVoxelFinder`, its daughters
+sliced along each axis. One that was read is written as it was read. A volume
+divided by a pattern, and the solids there is no class for (`TGeoHalfSpace`,
+`TGeoScaledShape`), are refused by name. A tessellated solid's corners are
+`ROOT::Geom::Vertex_t`, with a vector's arithmetic. A composite's expression
+is read as ROOT's is: `+`, `-` and `*` are done in the order they are written.
+
 **The OpenGL viewer.** `vol->Draw("ogl")`, or `gPad->GetViewer3D("ogl")`,
 gives the pad a `TGLSAViewer`: "ROOT's GL viewer", with ROOT's File, Camera
 and Help menus, drawing with plotly in Qt's web engine. It turns, zooms and

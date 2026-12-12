@@ -17,6 +17,7 @@ import numpy as np
 from ...errors import UnsupportedFeatureError
 from ...geom.mesh import Mesh, merged
 from ..core.objects import TAttFill, TAttLine, TNamed
+from .materials import filled
 from .matrices import TGeoMatrix, gGeoIdentity
 from .shapes import TGeoShape
 
@@ -33,12 +34,11 @@ def _manager() -> Any:
 class TGeoNode(TNamed):
     """``TGeoNode``: a volume placed in its mother by a matrix, with its copy number."""
 
-    def __init__(self, volume: Any, number: int, mother: Any, matrix: Any,
-                 overlapping: bool = False) -> None:  # fmt: skip
+    def __init__(self, volume: Any, number: int, mother: Any, matrix: Any) -> None:
         super().__init__(f"{volume.GetName()}_{int(number)}", "")
         self._volume, self._number, self._mother = volume, int(number), mother
         self._matrix = matrix if matrix is not None else gGeoIdentity
-        self._overlapping = overlapping
+        self._overlapping = False
 
     def GetVolume(self) -> Any:
         return self._volume
@@ -57,6 +57,9 @@ class TGeoNode(TNamed):
 
     def IsOverlapping(self) -> bool:
         return self._overlapping
+
+    def SetOverlapping(self, flag: bool = True) -> None:
+        self._overlapping = bool(flag)
 
     def GetNdaughters(self) -> int:
         return int(self._volume.GetNdaughters())
@@ -89,7 +92,8 @@ class TGeoNode(TNamed):
             b.Add(daughter, daughter.GetName(), int(daughter.IsVisible()))
 
 
-TGeoNodeMatrix = TGeoNode
+class TGeoNodeMatrix(TGeoNode):
+    """``TGeoNodeMatrix``: a volume placed by a matrix, as every one ``AddNode`` places is."""
 
 
 def _described(volume: Any) -> str:
@@ -114,9 +118,29 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         self._shape, self._medium = shape, medium
         self._nodes: list[TGeoNode] = []
         self._visible, self._daughters_visible = True, True
-        self._transparency = 0
+        filled(self)
+        #: ``ResetTransparency``'s percent; below nought, the material's is the volume's.
+        self._transparency = -1
+        self._number = self._references = 0
         self._finder: Any = None
         _manager().AddVolume(self)
+
+    def GetNumber(self) -> int:
+        """``GetNumber``: the volume's identifier, which volumes of one name share."""
+        return self._number
+
+    def SetNumber(self, number: int) -> None:
+        self._number = int(number)
+
+    def Grab(self) -> None:
+        """``Grab``: counted once more, as each place the volume is put and each it holds is."""
+        self._references += 1
+
+    def Release(self) -> None:
+        self._references -= 1
+
+    def GetRefCount(self) -> int:
+        return self._references
 
     # -- what it is ---------------------------------------------------------------
 
@@ -142,14 +166,19 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
 
     def AddNode(self, volume: Any, number: int = 0, matrix: Any = None, option: str = "") -> Any:
         """``AddNode``: place ``volume`` in this one, by ``matrix`` (none: at the centre)."""
-        node = TGeoNode(volume, number, self, matrix)
+        if matrix is not None:
+            matrix.RegisterYourself()
+        node = TGeoNodeMatrix(volume, number, self, matrix)
         self._nodes.append(node)
+        self.Grab()
+        volume.Grab()
         return node
 
     def AddNodeOverlap(self, volume: Any, number: int = 0, matrix: Any = None,
                        option: str = "") -> Any:  # fmt: skip
-        node = TGeoNode(volume, number, self, matrix, overlapping=True)
-        self._nodes.append(node)
+        node = self.AddNode(volume, number, matrix)
+        node.SetOverlapping()
+        self.Release()  # only AddNode counts the mother as well as what is put in her
         return node
 
     def GetNdaughters(self) -> int:
@@ -225,11 +254,21 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
             node.GetVolume().InvisibleAll(flag)
 
     def SetTransparency(self, transparency: int = 0) -> None:
+        """``SetTransparency(percent)``: the material's, so every volume made of it changes;
+        a volume of no medium has none to set."""
+        material = self.GetMaterial()
+        if material is not None:
+            material.SetTransparency(transparency)
+
+    def ResetTransparency(self, transparency: int = -1) -> None:
+        """``ResetTransparency(percent)``: this volume's alone; below nought, the material's."""
         self._transparency = int(transparency)
 
     def GetTransparency(self) -> int:
         material = self.GetMaterial()
-        return self._transparency or (material.GetTransparency() if material else 0)
+        if self._transparency >= 0 or material is None:
+            return max(self._transparency, 0)
+        return int(material.GetTransparency())
 
     def SetVisContainers(self, flag: bool = True) -> None:
         _manager().SetVisOption(0 if flag else 1)

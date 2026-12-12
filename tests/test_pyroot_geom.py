@@ -55,7 +55,7 @@ def test_matrices_print_as_root_prints_them(capsys: pytest.CaptureFixture[str]) 
     turn.Print()
     placed.Print()
     assert capsys.readouterr().out.splitlines() == [
-        "matrix rot1 - tr=0  rot=1  refl=1  scl=0 shr=0 reg=0 own=0",
+        "matrix rot1 - tr=0  rot=1  refl=1  scl=0 shr=0 reg=1 own=0",
         "  1.000000    0.000000    0.000000    Tx =   0.000000",
         "  0.000000   -1.000000    0.000000    Ty =   0.000000",
         "  0.000000    0.000000    1.000000    Tz =   0.000000",
@@ -64,6 +64,14 @@ def test_matrices_print_as_root_prints_them(capsys: pytest.CaptureFixture[str]) 
         "  0.000000   -1.000000    0.000000    Ty =  -7.500000",
         "  0.000000    0.000000    1.000000    Tz =   0.000000",
     ]
+
+
+def test_a_scale_prints_what_it_stretches_by(capsys: pytest.CaptureFixture[str]) -> None:
+    ROOT.TGeoScale(1.0, 2.0, 3.0).Print()
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "matrix  - tr=0  rot=0  refl=0  scl=1 shr=0 reg=0 own=0"
+    assert said[2] == "  0.000000    1.000000    0.000000    Ty =   0.000000"
+    assert said[4] == "Sx=  1.000000Sy=    2.000000Sz=    3.000000"
 
 
 def test_a_rotation_hands_its_angles_back_through_what_it_is_given() -> None:
