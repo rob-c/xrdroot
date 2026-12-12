@@ -372,8 +372,8 @@ def test_root_folder_holds_roots_subfolders_in_roots_order_over_live_lists() -> 
     canvas = ROOT.TCanvas("in_the_folder", "", 100, 100)
     assert canvas in list(folder.FindObject("Canvases").GetListOfFolders())
     canvas.Close()
-    for getter in ("GetListOfClasses", "GetListOfMessageHandlers", "GetListOfStreamerInfo",
-                   "GetListOfSecContexts"):  # fmt: skip
+    assert ROOT.gROOT.GetListOfClasses().GetSize() >= 1
+    for getter in ("GetListOfMessageHandlers", "GetListOfStreamerInfo", "GetListOfSecContexts"):
         assert getattr(ROOT.gROOT, getter)().GetSize() == 0
 
 

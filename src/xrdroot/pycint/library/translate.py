@@ -196,9 +196,7 @@ def rename_rules(source: str) -> list[dict[str, Any]]:
         fields = dict(RULE_FIELD.findall(pragma.group("fields")))
         rule = _renamed_of(fields)
         if rule is not None:
-            entry = rule.as_stored()
-            entry["sourceClass"] = fields.get("sourceClass", entry["targetClass"])
-            found.append(entry)
+            found.append(rule.as_stored())
         elif fields.get("sourceClass") and fields.get("targetClass"):
             found.append(dict(fields))
     return found

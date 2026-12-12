@@ -324,8 +324,9 @@ RULES: dict[str, TSchemaRuleSet] = {}
 def _rule_from_mapping(fields: Mapping[str, Any]) -> TSchemaRule:
     """Construct a :class:`TSchemaRule` from a parsed field mapping."""
     rule = TSchemaRule()
-    rule.SetSourceClass(fields.get("sourceClass", ""))
-    rule.SetTargetClass(fields.get("targetClass", ""))
+    target = fields.get("targetClass", "")
+    rule.SetSourceClass(fields.get("sourceClass", "") or target)
+    rule.SetTargetClass(target)
     rule.SetSource(fields.get("source", ""))
     rule.SetTarget(fields.get("target", ""))
     rule.SetVersion(fields.get("version", ""))

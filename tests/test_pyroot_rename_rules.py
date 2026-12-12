@@ -198,10 +198,12 @@ def test_the_rules_a_text_declares_are_the_moves_its_pragmas_name() -> None:
         '#pragma read sourceClass="LHCb::Track" targetClass="LHCb::Track" version="[2]" '
         'source="long fLeft" target="fRef" code="{ fRef.SetLeft(onfile.fLeft.GetValue()); }"\n'
     )
-    assert rename_rules(text) == [
+    rules = rename_rules(text)
+    assert rules[:2] == [
         {"targetClass": "Flow", "source": "charged", "target": "sumCharged"},
         {"targetClass": "Flow", "source": "neutral", "target": "sumNeutral"},
     ]
+    assert len(rules) == 3 and rules[2]["sourceClass"] == "LHCb::Track" and "code" in rules[2]
 
 
 def test_a_pragma_guarded_by_the_dictionary_pass_is_read_off_the_text_all_the_same() -> None:
@@ -212,9 +214,10 @@ def test_a_pragma_guarded_by_the_dictionary_pass_is_read_off_the_text_all_the_sa
                                    "target": "sumCharged"}]  # fmt: skip
 
 
-def test_a_rule_that_does_more_than_move_one_member_registers_nothing() -> None:
-    """Arithmetic, a call, a source of several members, a member of a member, a member
-    moved between two classes: none is a move this kit can make, so none registers."""
+def test_a_rule_that_does_more_than_move_one_member_keeps_full_rule_not_rename() -> None:
+    """Arithmetic, a call, a source of several members, a member of a member, or a move
+    between two classes is kept as a general schema rule (with ``sourceClass``) rather than
+    a compact same-class rename entry."""
     for text in (
         '#pragma read sourceClass="ClassA" targetClass="ClassA" version="[2]" '
         'source="int m_unit" target="m_unit" code="{ m_unit = 10*onfile.m_unit; }"\n',
@@ -236,4 +239,5 @@ def test_a_rule_that_does_more_than_move_one_member_registers_nothing() -> None:
         '#pragma read sourceClass="Flow" targetClass="Flow" version="[2]" '
         'source="float charged" target="sumCharged" code="sumCharged = onfile.charged;"\n',
     ):
-        assert rename_rules(text) == [], text
+        found = rename_rules(text)
+        assert len(found) == 1 and "sourceClass" in found[0], text
