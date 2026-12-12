@@ -23,6 +23,7 @@ import numpy as np
 import pytest
 
 from xrdroot import Function, Histogram, TRandom3, create, open_root
+from xrdroot.cppstd.contraction import CONTRACTS
 from xrdroot.fit import cost, minimize
 from xrdroot.fit.data import DataOptions, from_graphs
 
@@ -49,7 +50,11 @@ def test_the_chi_square_at_roots_parameters_is_the_chi_square_root_stored():
     # The TGraph without errors gives nothing to data with asymmetric errors.
     assert (data.size, data.kind) == (10, 3)
     fcn = cost.effective_chi2(data, Function("pol1", "pol1"))
-    assert fcn(theirs.parameters) == theirs.fit_result["chi2"]
+    # ROOT stored it on x86-64, which rounds each product before it is added. Where products
+    # are fused into sums, as on arm64, ROOT 6.40's own Chi2Function at these parameters is
+    # the other number: 15 units in the last place away, and as exact.
+    stored = theirs.fit_result["chi2"]
+    assert fcn(theirs.parameters) == (36.43636834438339 if CONTRACTS else stored)
 
 
 def test_refitting_roots_multigraph_gives_roots_parameters_errors_and_chi_square(capsys):
