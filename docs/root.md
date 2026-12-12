@@ -2416,6 +2416,8 @@ ROOT.RooStats.HypoTestInverterPlot("scan", "CLs scan", result).Draw("CLb 2CL")
 - **Limits**: `HypoTestInverter` - fixed scans and the automatic search - with
   `HypoTestInverterResult` (interpolated and expected limits, `ExclusionCleanup`) and
   `HypoTestInverterPlot`'s observed curve and expected bands.
+- **Files**: `Write` puts a `SamplingDistribution`, a `HypoTestResult` - its toys with it - or a
+  `HypoTestInverterResult` in the current file as ROOT does, and either program reads it back.
 - **Inspection**: `ProfileInspector`.
 - **Models and data**: `SPlot`, whose weights go into the dataset it is given or a copy, and
   `BernsteinCorrection`, with the sampling distributions its toys fill. `RooJeffreysPrior` is

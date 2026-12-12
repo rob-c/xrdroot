@@ -338,6 +338,13 @@ def test_an_obj_string_prints_the_one_line_root_prints(capsys):
     assert capsys.readouterr().out == "TObjString = two\nOBJ: TNamed\tn\tt\n"
 
 
+def test_a_tstring_of_a_number_is_empty_with_room_and_of_a_macros_char_is_its_text() -> None:
+    """``TString(Ssiz_t)`` is a capacity, so a script's ``TString(0)`` is the null string."""
+    assert [str(ROOT.TString(n)) for n in (0, 80)] == ["", ""]
+    assert ROOT.TString(0).IsNull()
+    assert str(ROOT.TString("abc", 2)) == "ab"
+
+
 def test_a_tstring_changes_in_place_as_roots_does():
     s = ROOT.TString("Hello World")
     s.ReplaceAll("o", "0")
