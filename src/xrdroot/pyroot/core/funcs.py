@@ -638,8 +638,24 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     def GetMinimumX(self, xmin: float = 0.0, xmax: float = 0.0, *rest: Any) -> float:
         return float(self._xrd.minimum_x(float(xmin), float(xmax)))
 
-    def GetX(self, y: float, xmin: float = 0.0, xmax: float = 0.0, *rest: Any) -> float:
-        return float(self._xrd.x_at(float(y), float(xmin), float(xmax)))
+    def GetX(
+        self,
+        y: float,
+        xmin: float = 0.0,
+        xmax: float = 0.0,
+        epsilon: float = 1e-10,
+        maxiter: int = 100,
+        logx: bool = False,
+    ) -> float:
+        """``GetX(y[, xmin, xmax, eps, maxiter, logx])``: solve ``f(x) = y`` on ``[xmin, xmax]``."""
+        lo, hi = float(xmin), float(xmax)
+        if lo >= hi:
+            lo, hi = float(self.GetXmin()), float(self.GetXmax())
+        use_log = bool(logx and lo > 0.0 and hi > lo)
+        found = _solve_root_bracket(
+            lambda x: float(self.Eval(x)) - float(y), lo, hi, float(epsilon), int(maxiter), use_log
+        )
+        return found if found is not None else float(self._xrd.x_at(float(y), lo, hi))
 
     def GetRandom(self, *args: Any) -> float:
         """``GetRandom([xmin, xmax][, rng])``: a number distributed as the function."""
@@ -770,6 +786,45 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
 
     def GetMinimumStored(self) -> float:
         return float(self._xrd._f1.get("fMinimum", UNSET))
+
+
+def _bisect_root(
+    fn: Any, a: float, b: float, fa: float, tol: float, maxiter: int
+) -> float:
+    """Refine a bracketed sign change on ``[a, b]`` via bisection to ``tol``."""
+    left, right, f_left = a, b, fa
+    for _ in range(max(maxiter, 1)):
+        mid = 0.5 * (left + right)
+        if mid in (left, right):
+            return mid
+        f_mid = float(fn(mid))
+        if f_mid == 0.0 or abs(right - left) <= tol:
+            return mid
+        if (f_left > 0.0) == (f_mid > 0.0):
+            left, f_left = mid, f_mid
+        else:
+            right = mid
+    return 0.5 * (left + right)
+
+
+def _solve_root_bracket(
+    fn: Any, lo: float, hi: float, tol: float, maxiter: int, logx: bool
+) -> float | None:
+    """Locate the first sign change of ``fn`` on ``[lo, hi]`` (linear or log-spaced) and refine."""
+    grid = np.geomspace(lo, hi, 200) if logx else np.linspace(lo, hi, 200)
+    prev_x = float(grid[0])
+    prev_f = float(fn(prev_x))
+    if prev_f == 0.0:
+        return prev_x
+    for raw_x in grid[1:]:
+        cur_x = float(raw_x)
+        cur_f = float(fn(cur_x))
+        if cur_f == 0.0:
+            return cur_x
+        if (prev_f > 0.0) != (cur_f > 0.0):
+            return _bisect_root(fn, prev_x, cur_x, prev_f, tol, maxiter)
+        prev_x, prev_f = cur_x, cur_f
+    return None
 
 
 def _gauss_legendre(function: Any, limits: list[float], order: int = 48) -> float:

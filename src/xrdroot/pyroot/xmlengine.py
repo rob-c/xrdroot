@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..xmldoc import Document, Namespace, Node, parse, save
+from ..xmldoc import Document, Namespace, Node, parse, parse_string, save, to_string
 from .core.objects import TObject
 
 __all__ = ["TXMLEngine"]
@@ -43,10 +43,25 @@ class TXMLEngine(TObject):
         return doc.root
 
     def SaveDoc(self, doc: Document, filename: str, layout: int = 1) -> None:
+        del layout
         save(doc, str(filename))
 
+    def SaveDocToString(self, doc: Document, out: Any = None, layout: int = 1) -> str:
+        """``SaveDocToString``: render ``doc`` to XML text (storing into ``out`` if given)."""
+        del layout
+        rendered = to_string(doc)
+        if hasattr(out, "value"):
+            out.value = rendered
+        return rendered
+
     def ParseFile(self, filename: str, maxbuf: int = 100000) -> Document | None:
+        del maxbuf
         return parse(str(filename))
+
+    def ParseString(self, text: Any, maxbuf: int = 100000) -> Document | None:
+        """``ParseString``: parse XML text into a document, or ``None`` on syntax error."""
+        del maxbuf
+        return parse_string(str(text))
 
     def FreeDoc(self, doc: Any) -> None:
         """``FreeDoc``: Python frees it when nothing holds it."""
@@ -74,11 +89,28 @@ class TXMLEngine(TObject):
             node.parent.children.remove(node)
             node.parent = None
 
-    def GetChild(self, node: Node) -> Node | None:
-        return node.children[0] if node.children else None
+    def GetChild(self, node: Node, only_xml: bool = True) -> Node | None:
+        for child in node.children:
+            if not only_xml or child.kind == "xml":
+                return child
+        return None
 
-    def GetNext(self, node: Node) -> Node | None:
-        return node.following()
+    def GetNext(self, node: Node, only_xml: bool = True) -> Node | None:
+        cur = node.following()
+        while cur is not None:
+            if not only_xml or cur.kind == "xml":
+                return cur
+            cur = cur.following()
+        return None
+
+    def IsXmlNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "xml"
+
+    def IsContentNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "content"
+
+    def IsCommentNode(self, node: Node | None) -> bool:
+        return node is not None and node.kind == "comment"
 
     def GetParent(self, node: Node) -> Node | None:
         return node.parent
