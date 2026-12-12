@@ -168,8 +168,7 @@ class TUnfoldBinningXML(TUnfoldBinning):
                     continue
                 low, width = edges[-1], _width(node, each)
                 edges.extend(low + (at + 1) * width for at in range(repeat))
-            if len(edges) > 1:
-                self._add_axis(found["name"], edges, "underflow" in flows, "overflow" in flows)
+            self._add_axis(found["name"], edges, "underflow" in flows, "overflow" in flows)
             self.AddAxisXML(axis)
 
     # - writing

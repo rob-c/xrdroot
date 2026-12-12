@@ -18,6 +18,7 @@
 #include "TVectorD.h"
 #include "TXMLDocument.h"
 #include <iostream>
+#include <sstream>
 
 void say(int level, bool, const char *where, const char *what)
 {
@@ -100,6 +101,9 @@ void schemes()
    double x[] = {2., 0.1};
    printf("%d\n", a->GetGlobalBinNumber(x));
    a->GetGlobalBinNumber(x, nullptr);
+   int given[4];
+   a->DecodeAxisSteering("p[CN];q[B];*[N];bad", "CNBU", given);
+   printf("%d %d %d %d\n", given[0], given[1], given[2], given[3]);
    int *map = a->CreateEmptyBinMap();
    tree.SetBinMapEntry(map, 2, 5);
    tree.SetBinMapEntry(map, 99, 5);
@@ -308,6 +312,100 @@ void steered(Toy &toy)
    printf(" %.9g\n", u.GetTau());
 }
 
+// Uneven bins round a circle, with the rarer overloads and arguments.
+void others(Toy &toy)
+{
+   printf("== others\n");
+   double edges[] = {0., 1., 1.5, 3., 5., 8.};
+   TUnfoldBinning truth("truth"), seen("seen"), empty("empty");
+   TUnfoldBinning *ring = truth.AddBinning("ring");
+   ring->AddAxis("phi", 5, edges, kFALSE, kFALSE);
+   truth.AddBinning("rest", 3);
+   seen.AddAxis("m", 14, 0., 14., kFALSE, kFALSE);
+   for (TUnfold::ERegMode mode : {TUnfold::kRegModeDerivative, TUnfold::kRegModeCurvature})
+      for (const char *steering : {"phi[p]", "phi[pU]", "phi[B]", "phi[pB]"}) {
+         TUnfoldDensity d(toy.response, TUnfold::kHistMapOutputHoriz, mode, TUnfold::kEConstraintNone,
+                          TUnfoldDensity::kDensityModeBinWidth, &truth, &seen, nullptr, steering);
+         show("ring", d.GetL("L", "conditions", kFALSE));
+      }
+   TUnfoldDensity u(toy.response, TUnfold::kHistMapOutputHoriz, TUnfold::kRegModeMixed, TUnfold::kEConstraintArea,
+                    TUnfoldDensity::kDensityModeNone, &truth, &seen);
+   u.RegularizeSize(1);
+   u.RegularizeSize(2);
+   u.AddSysError(toy.response, "same", TUnfold::kHistMapOutputHoriz, TUnfoldSys::kSysErrModeMatrix);
+   u.AddSysError(toy.shape, "shape", TUnfold::kHistMapOutputHoriz, TUnfoldSys::kSysErrModeMatrix);
+   TH2D still("still", "still", 8, 0, 8, 14, 0, 14);
+   u.AddSysError(&still, "still", TUnfold::kHistMapOutputHoriz, TUnfoldSys::kSysErrModeShift);
+   u.SetInput(toy.data);
+   u.SubtractBackground(toy.background, "first", 0.5, 0.1);
+   u.SubtractBackground(toy.background, "second", 0.25, 0.2);
+   u.DoUnfold(0.02);
+   TH1D x("x", "x", 10, 0, 10), y("y", "y", 14, 0, 14);
+   TH2D xx("xx", "xx", 10, 0, 10, 10, 0, 10), yy("yy", "yy", 14, 0, 14, 14, 0, 14);
+   TH2D yx("yx", "yx", 14, 0, 14, 10, 0, 10), xy("xy", "xy", 10, 0, 10, 14, 0, 14), lx("lx", "lx", 10, 0, 10, 2, 0, 2);
+   TUnfoldSys &sys = u;
+   TUnfold &base = u;
+   base.GetOutput(&x);
+   show("output", &x);
+   base.GetBias(&x);
+   show("bias", &x);
+   base.GetFoldedOutput(&y);
+   show("folded", &y);
+   base.GetInput(&y);
+   show("input", &y);
+   sys.GetRhoItotal(&x);
+   show("rho", &x);
+   sys.GetDeltaSysSource(&x, "shape");
+   show("shift", &x);
+   sys.GetDeltaSysBackgroundScale(&x, "first");
+   show("scale", &x);
+   sys.GetDeltaSysTau(&x);
+   show("tau", &x);
+   sys.GetEmatrixTotal(&xx);
+   show("total", &xx);
+   sys.GetEmatrixSysUncorr(&xx);
+   show("uncorrelated", &xx);
+   base.GetRhoIJ(&xx);
+   show("rhoij", &xx);
+   base.GetProbabilityMatrix(&xy, TUnfold::kHistMapOutputHoriz);
+   show("horizontal", &xy);
+   base.GetProbabilityMatrix(&yx, TUnfold::kHistMapOutputVert);
+   show("vertical", &yx);
+   base.GetL(&lx);
+   show("conditions", &lx);
+   base.GetInputInverseEmatrix(nullptr);
+   base.GetInputInverseEmatrix(&yy);
+   show("weight", &yy);
+   int bins[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+   sys.GetBackground(&y, "second", bins);
+   show("second", &y);
+   show("with", u.GetFoldedOutput("with", nullptr, nullptr, nullptr, kTRUE, kTRUE));
+   show("migrations", TUnfoldBinning::CreateHistogramOfMigrations(&truth, &seen, "m", kTRUE, kTRUE, "a title"));
+   show("nothing", empty.ExtractHistogram("nothing", &y));
+   TGraph *risk = nullptr;
+   printf("%d %d\n", u.ScanSURE(1, 0., 0., &risk), risk == nullptr);
+
+   TH2 *inverse = nullptr;
+   show("correlated", u.GetRhoItotal("correlated", nullptr, "ring", nullptr, kTRUE, &inverse));
+   show("inverse", inverse);
+
+   TUnfoldIterativeEM e(toy.response, TUnfold::kHistMapOutputHoriz, &truth, &seen);
+   e.SetInput(toy.data);
+   e.SubtractBackground(toy.background, "first", 0.5);
+   e.DoUnfold(2, toy.data, 1.1);
+   show("em", e.GetOutput("em"));
+   show("em folded", e.GetFoldedOutput("emf", nullptr, nullptr, nullptr, kTRUE, kTRUE));
+
+   std::stringstream bare;
+   printf("%d\n", TUnfoldBinningXML::ExportXML(truth, bare, kFALSE, kFALSE, 2));
+   printf("%s", bare.str().c_str());
+   const char *other = "<?xml version='1.0'?><Other/>";
+   TDOMParser parser;
+   parser.SetValidate(kFALSE);
+   parser.ParseBuffer(other, strlen(other));
+   printf("%d\n", TUnfoldBinningXML::ImportXML(parser.GetXMLDocument(), nullptr) == nullptr);
+}
+
 void unfold_edges()
 {
    SetErrorHandler(say);
@@ -319,4 +417,5 @@ void unfold_edges()
    inputs(toy);
    shapes(toy);
    steered(toy);
+   others(toy);
 }

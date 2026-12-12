@@ -6,6 +6,8 @@ What it answers for a problem that is not is held to ROOT's in ``test_pyroot_unf
 from __future__ import annotations
 
 import math
+import re
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -22,15 +24,22 @@ from xrdroot.unfold import (
     scan_lcurve,
     scan_sure,
 )
-from xrdroot.unfold.scan import _curvature, _extremum, _roots
+from xrdroot.unfold.inversion import _cholesky_inverse
+from xrdroot.unfold.scan import _curvature, _extremum, _longest_chord, _roots, _vertex
 from xrdroot.unfold.svd import _upper_factor
 
 
+class Stop(Exception):
+    """What a fatal message ends in: ROOT aborts."""
+
+
 class Said(list):
-    """A report that keeps what it is told."""
+    """A report that keeps what it is told, and ends at what is fatal."""
 
     def __call__(self, level, method, text):
         self.append((level, text))
+        if level == "Fatal":
+            raise Stop(text)
 
 
 def response(truths=2, measured=4, under=0.0):
@@ -100,7 +109,7 @@ def test_a_response_without_errors_adds_none_to_the_truth():
     made = Response(response(), np.zeros((6, 4)))
     assert made.errors is None
     work = Measurement(made, keep_area=False)
-    work.set_data(np.array([9.0, 10.0, 8.0, 11.0]), np.diag([9.0, 10.0, 8.0, 11.0]), 0.0)
+    work.set_data(np.array([9.0, 10.0, 8.0, 11.0]), np.array([9.0, 10.0, 8.0, 11.0]), 0.0)
     with pytest.raises(ValueError, match="give the data with SetInput and call DoUnfold"):
         _ = work.result
     found = work.unfold(0.1)
@@ -120,13 +129,13 @@ def test_as_many_truth_bins_as_data_is_an_ill_posed_problem():
     counts = np.zeros((4, 4))
     counts[1:3, 1:3] = [[8.0, 1.0], [1.0, 8.0]]
     work = Measurement(Response(counts, counts), False, said)
-    work.set_data(np.array([9.0, 10.0]), np.diag([9.0, 10.0]), 0.0)
+    work.set_data(np.array([9.0, 10.0]), np.array([9.0, 10.0]), 0.0)
     work.unfold(0.0)
     assert work.freedom == 0
     assert said[-1][1] == "number of parameters 2 = input rank 2. Problem is ill posed"
-    work.set_data(np.array([9.0, 10.0]), np.full((2, 2), 9.0), 0.0)
+    work.set_correlated_data(np.array([9.0, 10.0]), np.full((2, 2), 9.0), 0.0)
     work.unfold(0.0)
-    assert said[-1][1].endswith("Problem can not be solved")
+    assert any(text.endswith("Problem can not be solved") for _, text in said)
 
 
 def test_an_inverse_covariance_that_was_given_is_not_corrected_for_a_background():
@@ -166,15 +175,35 @@ def test_the_iteration_goes_on_from_the_last_step_and_back_to_the_start():
 # - scans
 
 
-def test_a_scan_of_a_curve_that_is_not_finite_says_what_may_be_missing():
+@pytest.mark.parametrize(
+    ("limits", "low", "high", "what"),
+    [
+        ((math.inf, 0.0), 0.0, 0.0, "too few input bins?) X=inf"),
+        ((0.0, math.nan), 0.0, 0.0, "missing regularisation?) Y=nan"),
+        ((0.0, math.nan), 1e-3, 1e-1, "missing regularisation?) X=0.000000 Y=nan"),
+    ],
+)
+def test_a_scan_ends_where_the_curve_is_not_finite(limits, low, high, what):
     said = Said()
-    with pytest.raises(ValueError):  # no curvature to look in: the report did not stop the scan
-        scan_lcurve(Fake(lambda log: (math.inf, math.nan), freedom=0), 4, 0.0, 0.0, said)
-    texts = [text for level, text in said if level != "Info"]
-    assert texts[0] == "too few input bins, NDF<=nullptr 0"
-    assert texts[1].startswith("problem (too few input bins?) X=inf")
-    assert texts[2].startswith("problem (missing regularisation?) Y=nan")
-    assert texts[3].startswith("problem (missing regularisation?) X=inf")
+    with pytest.raises(Stop, match=re.escape(what)):
+        scan_lcurve(Fake(lambda log: limits, freedom=0), 4, low, high, said)
+    warned = ("Error", "too few input bins, NDF<=nullptr 0") in said
+    assert warned == (low == 0.0)
+
+
+@pytest.mark.parametrize(
+    ("limits", "what"), [((math.inf, 0.0), "too few input"), ((0.0, math.nan), "missing reg")]
+)
+def test_a_risk_scan_ends_where_the_curve_is_not_finite(limits, what):
+    said = Said()
+    with pytest.raises(Stop, match=what):
+        scan_sure(Fake(lambda log: limits, freedom=0), 3, 0.0, 0.0, 1.0, said)
+    assert ("Error", "too few input bins, NDF<=nullptr 0") in said
+
+
+def test_a_risk_scan_of_nothing_regularised_has_no_best_point():
+    found = scan_sure(Fake(lambda log: (0.0, 0.0)), 1, 0.0, 0.0, 1.0, Said())
+    assert found.best == -1 and not found.risks
 
 
 def test_a_scan_goes_on_down_while_the_chi_squared_falls_with_the_regularisation():
@@ -187,21 +216,17 @@ def test_a_scan_goes_on_down_while_the_chi_squared_falls_with_the_regularisation
     assert len(low.scan) == 8
 
 
+def test_a_scan_goes_down_for_no_more_than_half_its_points():
+    """A chi-squared that never stops falling must not use up the scan on one end of it."""
+    found = scan_lcurve(Fake(lambda log: (log - 9.0 if log > -30 else 0.0, 0.1 * max(log, -9.0))),
+                        12, 0.0, 0.0, Said())  # fmt: skip
+    tried = [log for log in found.scan.points if log > -math.inf]
+    assert tried[:5] == sorted(tried[:5], reverse=True) and tried[5] > tried[4]
+
+
 def test_a_scan_of_one_point_in_a_range_is_its_lower_end():
     found = scan_lcurve(Fake(lambda log: (log, -log)), 1, 1e-3, 1e-1, Said())
     assert found.best == 0 and found.scan.logs == [-3.0] and found.curvature is None
-
-
-def test_the_risk_scan_says_what_is_missing_where_nothing_is_regularised():
-    said = Said()
-    found = scan_sure(Fake(lambda log: (math.inf, math.nan), freedom=0), 1, 0.0, 0.0, 1.0, said)
-    assert (found.best, found.logs) == (-1, [])
-    texts = [text for level, text in said if level != "Info"]
-    assert [text.split(")")[0] for text in texts] == [
-        "too few input bins, NDF<=nullptr 0",
-        "problem (too few input bins?",
-        "problem (missing regularisation?",
-    ]
 
 
 def test_a_cubic_without_a_turning_point_has_none():
@@ -217,6 +242,16 @@ def test_the_top_of_a_spline_may_lie_between_its_points():
     assert where == pytest.approx(0.0, abs=1e-12)
 
 
+def test_the_longest_chord_may_be_the_first():
+    points = {-3.0: (0.0, 0.0), -2.0: (4.0, 3.0), -1.0: (5.0, 3.0)}
+    assert _longest_chord(SimpleNamespace(logs=sorted(points), points=points)) == -2.5
+
+
+def test_a_flat_risk_is_least_half_way_to_a_neighbour():
+    """No parabola goes through three equal risks, and ROOT takes the weaker neighbour's half."""
+    assert _vertex([0.0, 1.0, 2.0], [5.0, 5.0, 5.0], Said()) == 0.5
+
+
 def test_a_circle_has_the_curvature_of_its_radius():
     logs = np.linspace(0.0, 1.0, 30)
     _, bends = _curvature(list(logs), list(2 * np.cos(logs)), list(2 * np.sin(logs)))
@@ -228,7 +263,7 @@ def test_a_circle_has_the_curvature_of_its_radius():
 
 def test_a_bin_that_no_node_has_is_named_by_its_number_alone():
     tree = Scheme("tree")
-    tree.add(Scheme("leaf", ["a"], 2))
+    tree.add_child(Scheme("leaf", ["a"], 2))
     assert tree.locate(99) is None
     assert (tree.name_of(99), tree.factor_of(99), tree.outer_status(99)) == ("#99", 0.0, (0, 0))
 
@@ -236,6 +271,14 @@ def test_a_bin_that_no_node_has_is_named_by_its_number_alone():
 def test_a_place_in_a_node_of_named_bins_is_its_bin():
     leaf = Scheme("leaf", ["a", "b"], 2)
     assert leaf.ravel([1]) == leaf.first + 1
+
+
+# - the inversion
+
+
+def test_a_matrix_that_is_not_positive_is_not_inverted_by_its_factor():
+    assert _cholesky_inverse(np.array([[1.0, 2.0], [2.0, 1.0]]), 1e-13) is None
+    assert _cholesky_inverse(np.diag([1.0, 1e-40]), 1e-13) is None
 
 
 # - the decomposition

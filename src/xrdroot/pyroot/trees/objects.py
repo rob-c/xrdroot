@@ -859,7 +859,7 @@ def _member(obj: Any, name: str) -> Any:
 
 
 #: The members ROOT's own classes hand back through a method rather than keep as attributes.
-GETTERS = {"fName": "GetName", "fTitle": "GetTitle", "fString": "GetString"}
+GETTERS = {"fName": "GetName", "fTitle": "GetTitle", "fString": "GetName"}
 
 
 def _members_of(obj: Any) -> Any:

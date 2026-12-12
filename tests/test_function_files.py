@@ -267,8 +267,10 @@ def test_a_list_of_functions_with_something_else_in_it_is_refused_by_what_that_i
 
 
 def test_a_function_this_has_no_donor_for_is_refused_by_name():
-    with pytest.raises(UnsupportedFeatureError, match="a TF2 is not a class"):
-        written(f=Function("f", "x*y"))
+    slice_of_two = Function("f", "x*y")
+    slice_of_two.classname = "TF12"  # a TF2 along a line, which no layout is kept of
+    with pytest.raises(UnsupportedFeatureError, match="a TF12 is not a class"):
+        written(f=slice_of_two)
     linear = Function("f", "x")
     linear.members["fFormula"]["fLinearParts"] = ["x"]
     with pytest.raises(UnsupportedFeatureError, match="the parts of a linear fit"):

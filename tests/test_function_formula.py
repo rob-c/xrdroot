@@ -100,7 +100,9 @@ def test_every_shape_root_names_the_parameters_of_is_named_as_root_names_them():
     assert Function("f", "breitwigner").parameter_names == ("p0", "p1", "p2")
     assert Function("f", "landau").parameter_names == ("Constant", "MPV", "Sigma")
     assert Function("f", "bigaus").parameter_names[-1] == "Rho"
-    assert Function("f", "xyzgaus").parameter_names == tuple(f"p{i}" for i in range(7))
+    assert Function("f", "xyzgaus").parameter_names == (
+        "Constant", "MeanX", "SigmaX", "MeanY", "SigmaY", "MeanZ", "SigmaZ",
+    )  # fmt: skip
     assert Function("f", "gaus+expo").parameter_names == ("p0", "p1", "p2")
 
 
