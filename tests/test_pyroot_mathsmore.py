@@ -142,7 +142,7 @@ def test_the_gsl_minimiser_and_root_finder_forward_to_the_algorithm():
     assert minimizer.Minimize() is True
     assert minimizer.MinValue() == pytest.approx(0.0, abs=1e-3)
     finder = Math.GSLMultiRootFinder("Brent")
-    assert finder.AddFunction(lambda x: x - 2.0) is finder
+    assert finder.AddFunction(lambda x: x - 2.0) == 1  # ROOT's answer: how many there are
     finder.SetFunction(lambda x: x - 2.0, 0.0, 4.0)
     assert finder.Solve() is True
     assert finder.Root() == pytest.approx(2.0, abs=1e-6)

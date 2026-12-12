@@ -144,3 +144,22 @@ def test_a_wrapped_tf1s_parameters_are_the_tf1s_own():
     wrapped.SetParameters([2.0, 3.0])
     assert list(wrapped.Parameters()) == [2.0, 3.0]
     assert function.GetParameter(1) == 3.0
+
+
+@pytest.mark.parametrize(("gradient", "calls", "error"), [(1, 12, 0.0334153863),
+                                                          (0, 70, 0.0334169916)])  # fmt: skip
+def test_a_fitter_follows_the_models_own_derivatives_unless_told_not_to(gradient, calls, error):
+    """ROOT 6.40.04's calls and error, which its ``WrappedMultiTF1`` saves and settles."""
+    histogram = ROOT.TH1D("followed", "", 12, -3, 3)
+    for at, count in enumerate([3, 9, 22, 48, 81, 97, 104, 78, 45, 27, 8, 2], 1):
+        histogram.SetBinContent(at, count)
+    f = ROOT.TF1("followed", "[0]*exp(-0.5*((x-[1])/[2])^2)", -3, 3)
+    f.SetParameters(90, 0.2, 1.1)
+    data, fitter = ROOT.Fit.BinData(), ROOT.Fit.Fitter()
+    ROOT.Fit.FillData(data, histogram)
+    fitter.SetFunction(ROOT.Math.WrappedMultiTF1(f, 1), gradient)
+    assert fitter.Fit(data)
+    result = fitter.Result()
+    assert result.NCalls() == calls
+    assert result.MinFcnValue() == pytest.approx(1.43629157, rel=1e-8)
+    assert result.Error(2) == pytest.approx(error, rel=1e-6)
