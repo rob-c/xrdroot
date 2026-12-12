@@ -6,7 +6,7 @@ import pytest
 
 import xrdroot.pycint as pycint
 import xrdroot.pyroot as ROOT
-from xrdroot.pycint.library import loading
+from xrdroot.pycint.library import loading, translate
 from xrdroot.pycxx.runtime.namespace import DECLARED
 from xrdroot.pyroot.core import troot
 
@@ -155,3 +155,26 @@ def test_a_namespace_the_host_does_not_own_keeps_its_globals_flat_name():
     assert "other = 7\n" in python
     assert "ROOT.Internal.RDF.Testing.myInt = 42\n" in python
     assert "plain = 3\n" in python
+
+
+TWICE = """
+namespace TwiceA { struct S { int get() { return 1; } }; enum E { kOne = 3, kTwo = kOne + 1 };
+  int f() { return S().get(); } namespace In { struct S { int get() { return 9; } }; } }
+namespace TwiceB { struct S { int x; int get() { return 2; } }; enum E { kOne = 5 };
+  int f() { return S().get(); } typedef S T; }
+"""
+
+
+def test_names_two_namespaces_both_declare_are_each_namespaces_own():
+    ROOT.gInterpreter.Declare(TWICE)
+    assert [space.S().get() for space in (ROOT.TwiceA, ROOT.TwiceB, ROOT.TwiceA.In)] == [1, 2, 9]
+    assert (ROOT.TwiceA.f(), ROOT.TwiceB.f()) == (1, 2)
+
+
+def test_a_library_knows_names_kept_apart_by_the_names_the_program_gave_them():
+    found = translate.declared_in(TWICE)
+    assert {"TwiceA::S", "TwiceB::S", "TwiceA::In::S"} <= set(found.classes)
+    assert found.members["TwiceB::S"] == ["x"]
+    notes = {note.qualified: list(note.items) for note in found.enums}
+    assert notes["TwiceA::E"] == [("kOne", 3), ("kTwo", 4)]
+    assert notes["TwiceB::E"] == [("kOne", 5)]

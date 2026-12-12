@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...pycxx.apart import as_written
 from ...pycxx.ctype import SIZES, CType
 from ...pycxx.dialect import using
 from ...pycxx.emit_module import Translator
@@ -96,7 +97,9 @@ class Declared:
     classes: list[str] = field(default_factory=list)
     #: The functions, variables and enumerators at namespace scope, qualified.
     others: list[str] = field(default_factory=list)
-    #: Each namespace's members by name, nested: ``{"ns": {"A": None, "in": {...}}}``.
+    #: Each namespace's members by name, nested: ``{"ns": {"A": None, "in": {...}}}`` - with
+    #: the name a member has in the translation, where that is another: one that a second
+    #: namespace declares too, which the translator keeps apart by its namespace.
     namespaces: dict[str, Any] = field(default_factory=dict)
     #: The names at the top, outside any namespace.
     top: list[str] = field(default_factory=list)
@@ -308,7 +311,7 @@ def _alias(decl: Typedef, scope: list[str], found: Declared) -> None:
     """
     ctype = decl.ctype
     changed = ctype.pointer or ctype.reference or ctype.dims or ctype.callable
-    qualified = "::".join([*scope, decl.name])
+    qualified = as_written("::".join([*scope, decl.name]))
     if not changed and ctype.name != qualified:  # ``typedef struct S S;`` is S already
         found.aliases[qualified] = _instance(ctype) if ctype.args else ctype.name
 
@@ -333,13 +336,13 @@ def _namespace(decl: Namespace, scope: list[str], found: Declared, members: Any)
 def _nested(owner: ClassDecl, scope: list[str], found: Declared) -> None:
     """A class's data members, and the classes, typedefs and enums declared inside it:
     ``Outer::Inner``, known to a rootmap and a LinkDef by that name."""
-    found.members["::".join(scope)] = [
+    found.members[as_written("::".join(scope))] = [
         each.name for member in owner.members if isinstance(member, DeclStmt)
         for each in member.decls
     ]  # fmt: skip
     for decl in owner.members:
         if isinstance(decl, (ClassDecl, Typedef, EnumDecl)) and decl.name:
-            _add(found.classes, "::".join([*scope, decl.name]))
+            _add(found.classes, as_written("::".join([*scope, decl.name])))
         if isinstance(decl, ClassDecl):
             _nested(decl, [*scope, decl.name], found)
 
@@ -384,16 +387,23 @@ def _note_enum(found: Declared, scope: list[str], name: str | None, decl: EnumDe
     """
     if not name:
         return
-    qualified = "::".join([*scope, name])
+    qualified = as_written("::".join([*scope, name]))
     if any(note.qualified == qualified for note in found.enums):
         return
-    items = _valued(decl, known)
+    items = _constants(decl, known)
     if decl.items and not items:
         return
     underlying = decl.underlying.name if decl.underlying is not None else ""
     found.enums.append(EnumNote(qualified, items, decl.scoped, underlying))
-    known.update(dict(items))
     known.update({f"{qualified}::{item}": value for item, value in items})
+
+
+def _constants(decl: EnumDecl, known: dict[str, int]) -> list[tuple[str, int]]:
+    """Each enumerator and its value by the name the program gave it. ``known`` keeps the name
+    the translation has, which is what a later declaration calls it by."""
+    valued = _valued(decl, known)
+    known.update(dict(valued))
+    return [(as_written(item), value) for item, value in valued]
 
 
 def _valued(decl: EnumDecl, known: dict[str, int]) -> list[tuple[str, int]]:
@@ -537,10 +547,10 @@ def _enumerated(decl: EnumDecl) -> list[tuple[str, bool]]:
 
 
 def _record(found: Declared, members: Any, scope: list[str], name: str, is_class: bool) -> None:
-    qualified = "::".join([*scope, name])
-    _add(found.classes if is_class else found.others, qualified)
+    own = as_written(name)
+    _add(found.classes if is_class else found.others, "::".join([*scope, own]))
     if scope:
-        members.setdefault(name, None)
+        members.setdefault(own, None if own == name else name)
     else:
         _add(found.top, name)
 
