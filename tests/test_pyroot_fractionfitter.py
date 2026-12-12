@@ -14,6 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.fit.fraction import FractionFit
 from xrdroot.fit.minuit import minuit_messages
@@ -134,6 +135,29 @@ def test_minuit2s_warnings_are_written_as_root_words_them(capsys):
     assert "Warning in <Minuit2>: Somewhere something is wrong" in written.err
     assert "a line of nobody's" in written.out
     assert MnPrint.global_level == 0
+
+
+def test_the_fit_says_what_it_found_unless_it_is_asked_to_be_quiet(capsys):
+    """``Minuit2Minimizer`` at print level 1, with the call limit ``Fitter`` gives it."""
+    data, templates = ROOT.TH1D("said", "", 3, 0, 3), ROOT.TObjArray(2)
+    shapes = [ROOT.TH1D(f"shape{at}", "", 3, 0, 3) for at in range(2)]
+    for bin, (both, one, other) in enumerate(((60, 50, 10), (50, 25, 25), (40, 10, 50)), 1):
+        for histogram, content in zip((data, *shapes), (both, one, other), strict=True):
+            histogram.SetBinContent(bin, content)
+    for shape in shapes:
+        templates.Add(shape)
+    ROOT.TFractionFitter(data, templates, "q").Fit()
+    assert capsys.readouterr().out == ""
+    fit = ROOT.TFractionFitter(data, templates)
+    fit.Constrain(1, 0.0, 1.0)
+    fit.Fit()
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == [
+        "Minuit2Minimizer: Minimize with max-calls 1220 convergence for edm < 0.01 strategy 1",
+        "Minuit2Minimizer : Valid minimum - status = 0",
+    ]
+    assert [line.split()[0] for line in lines[2:]] == ["FVAL", "Edm", "Nfcn", "frac0", "frac1"]
+    assert lines[-1].endswith("(limited)")
 
 
 # -- the ROOT interface ------------------------------------------------------------------------
