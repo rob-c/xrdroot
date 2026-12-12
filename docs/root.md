@@ -1938,7 +1938,21 @@ Nothing of the disk is served: `AddLocation` is refused rather than offered, and
 its arithmetic with a real number on either side. `TUrl` takes a URL apart
 as ROOT does - a bare word is a host over `http`, a path a local file - and
 `Compare`s by its text. `TObject`'s comparison operators are ROOT's, through
-`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts.
+`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts. A
+`TFileCollection` is a list of files read from a text file, a pattern or
+`Add`, each a `TFileInfo` with its URLs, size and checksum, which
+`TTreeProcessorMP` takes as it takes names.
+
+**Threads.** `TThread(name, function, argument)` is run by `Run`, waited for by
+`Join(&result)` and listed by `TThread::Ps()` as ROOT lists it; `Lock` and
+`UnLock` are ROOT's one mutex. `Kill` ends a thread at its next
+`TThread::CancelPoint()`, there being no way to stop a Python thread anywhere
+else. `TThreadPool` runs the `runTask` of what is pushed onto it.
+
+**Signals.** A pad or canvas tells what `Connect` gave it when it is closed,
+cleared, modified or given a new range: `c->Connect("Closed()", 0, 0,
+"closed(Int_t=1)")` calls a function of the program, and with a receiver a
+method of that object. `Emit` sends one and `Disconnect` stops it.
 
 **Enumerations and the interpreter's table.** `TEnum` is one enumeration of the
 interpreter's - its name as C++ writes it, the comment over it as its title, its
@@ -4164,8 +4178,8 @@ with `Merge`, into the first piece's object, detached from its directory as
 ROOT's workers detach it; the dataset is a file, several, a `TChain` or a
 `TTree`. The pieces run here one after another, a file at a time, which gives
 the merged result ROOT's threads or processes give in whatever order they run.
-`nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
-`jFirst` is warned of and ignored, as ROOT ignores it. A translated
+A `TSelector` in `f`'s place is run as ROOT's workers run one, and its output
+list is the result. `nToProcess` is refused in a sentence, and `jFirst` is warned of and ignored, as ROOT ignores it. A translated
 `while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
 branch in one batch, bit for bit what the loop fills. So does a loop over a
 `TTreeReaderArray<ROOT::Math::PxPyPzEVector>` in it whose body only fills
