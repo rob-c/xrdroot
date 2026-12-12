@@ -182,6 +182,10 @@ def _model(f1: Any) -> Any:
     return unwrap(named) if named is not None else f1
 
 
+#: The status of a fit that had nothing to fit, which ROOT neither keeps nor draws.
+NO_DATA = -1
+
+
 def fit(
     target: Any, f1: Any, option: str, goption: str, span: tuple[float, float], xrd: Any = None
 ) -> TFitResultPtr:
@@ -192,7 +196,7 @@ def fit(
         found = (unwrap(target) if xrd is None else xrd).fit(_model(f1), str(option), chosen)
     except ValueError as why:
         message("Warning", "Fit", "Fit data is empty (%s)", str(why))
-        return TFitResultPtr(None, -1)
+        return TFitResultPtr(None, NO_DATA)
     from .fitters import LATEST
 
     LATEST["result"] = found

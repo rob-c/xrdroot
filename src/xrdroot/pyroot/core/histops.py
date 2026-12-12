@@ -538,10 +538,18 @@ class Operations:
     def Fit(
         self, f1: Any, option: str = "", goption: str = "", xxmin: float = 0.0, xxmax: float = 0.0
     ) -> Any:
-        """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted."""
-        from .fits import fit
+        """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted.
 
-        return fit(self, f1, option, goption, (xxmin, xxmax))
+        The histogram is drawn with its fit, unless ``option`` says not to with ``0`` or
+        keeps no function to draw, with ``N``.
+        """
+        from .fits import NO_DATA, fit
+        from .hooks import draw_fitted
+
+        result = fit(self, f1, option, goption, (xxmin, xxmax))
+        if int(result) != NO_DATA and not {"N", "0"} & set(str(option).upper()):
+            draw_fitted(self, str(goption))
+        return result
 
     def GetFunction(self, name: Any) -> Any:
         """``GetFunction``: a function hung on the histogram - a fit - by name, or ``None``."""
