@@ -31,7 +31,7 @@ from .processors import TTreeProcessorMP, TTreeProcessorMT
 from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own name
 from .proxies import __all__ as _proxies
 from .reader import TTreeReader, TTreeReaderArray, TTreeReaderValue
-from .selector import TSelector
+from .selector import TSelector, TSelectorList
 from .tree import TTree
 from .viewer import TTreeViewer
 
@@ -51,6 +51,7 @@ __all__ = [
     "TTreeReaderValue",
     "TTreeReaderArray",
     "TSelector",
+    "TSelectorList",
     "TBasket",
     "TTreeViewer",
     "TTreeProcessorMT",

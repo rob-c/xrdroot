@@ -176,6 +176,11 @@ class TTreeReader(_TObjectLike):
         self._tree._read_entry = int(number)
         return ENTRY_VALID
 
+    def SetLocalEntry(self, entry: int) -> int:
+        """``SetLocalEntry``: make entry ``entry`` of the file being read the current one - the
+        number a selector's ``Process`` is told."""
+        return self.SetEntry(int(entry) if self._tree is None else self._tree._in_chain(int(entry)))
+
     def SetEntriesRange(self, begin: int, end: int = -1) -> int:
         """Walk only entries ``begin`` up to ``end``, ``-1`` meaning to the last."""
         self._begin, self._end = int(begin), int(end)
@@ -197,7 +202,7 @@ class TTreeReader(_TObjectLike):
         return self._tree
 
     def SetTree(self, tree: Any, where: Any = None) -> None:
-        self._tree = _tree_of(tree, where)
+        self._tree = None if tree is None else _tree_of(tree, where)  # a worker's, at first
         self._entry = self._begin - 1
 
     def IsChain(self) -> bool:

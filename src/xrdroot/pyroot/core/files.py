@@ -938,7 +938,7 @@ class TFile(TDirectoryFile):
         ftitle: Any = "",
         compress: int = DEFAULT_COMPRESSION,
     ) -> None:
-        name = str(fname)
+        name = os.path.expandvars(os.path.expanduser(str(fname)))  # as ``ExpandPathName``
         if is_remote(name) and _write_mode(str(option)):  # ROOT's own refusal of this call
             raise _refused_write(name, option)
         super().__init__(name, str(ftitle))

@@ -8,9 +8,14 @@ order they were added. The reading is :class:`xrdroot.Chain`'s.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
+import numpy as np
+
+from ..core.messages import message
 from ._base import ListOf, _TObjectLike
+from .entrylist import file_name
 from .tree import TTree
 
 __all__ = ["TChain"]
@@ -31,6 +36,25 @@ def _split(name: str, tree: str) -> tuple[str, str]:
     if dot_root and rest:
         return head + ".root", rest
     return str(name), tree
+
+
+def _located(path: str) -> str:
+    """Where a name with ``~`` or ``$VARIABLE`` in it is, which ROOT asks as it opens the file."""
+    return os.path.expandvars(os.path.expanduser(path))
+
+
+def _matching(path: str) -> list[str]:
+    """The files ``path`` names: itself, or those its wildcard matches - each in the folder as
+    it was written, a variable in it left for the opening."""
+    from ...chain import _expanded
+
+    located = _located(path)
+    found = [str(each) for each in _expanded(located)]
+    if located == path:
+        return found
+    if found == [located]:
+        return [path]
+    return [os.path.join(os.path.dirname(path), os.path.basename(each)) for each in found]
 
 
 def _synced(entries: Any, files: list[tuple[str, str]]) -> None:
@@ -65,16 +89,24 @@ class TChain(TTree):
     _file: Any = None
 
     def GetFile(self) -> Any:
-        """``TChain::GetFile()``: the file of the currently loaded tree, or ``None``."""
+        """``TChain::GetFile()``: the file of the currently loaded tree - the first, opened to
+        answer, when nothing has been read yet - or ``None`` of a chain with no files."""
+        if self._read_entry < 0 and self._files:
+            self.LoadTree(0)
         return self.GetCurrentFile()
+
     #: Which of :attr:`_files` that file is, or ``-1`` for none.
     _file_number = -1
+    #: The chain's number for the first entry of the file read last.
+    _offset = 0
 
     def __init__(self, name: str = "", title: str = "", *rest: Any) -> None:
         super().__init__(name, title, dir=False)
         self._directory = None
         self._store = None
         self._files: list[tuple[str, str]] = []
+        #: The entries of the entry list by their numbers here, and how many it had then.
+        self._chosen: tuple[int, Any] | None = None
 
     def _backing(self) -> Any:
         if self._source is None:
@@ -88,7 +120,7 @@ class TChain(TTree):
                     f"the chain {self._name!r} holds trees called {', '.join(sorted(names))}, "
                     f"and a chain reads one tree's name in every file"
                 )
-            self._source = Chain(names.pop(), [path for path, _ in self._files])
+            self._source = Chain(names.pop(), [_located(path) for path, _ in self._files])
             self._befriend(self._source)
         return self._source
 
@@ -109,10 +141,8 @@ class TChain(TTree):
             self._files.extend(name._files)
             self._changed()
             return len(name._files)
-        from ...chain import _expanded
-
         path, tree = _split(str(name), self._name)
-        found = [str(each) for each in _expanded(path)]
+        found = _matching(path)
         self._files.extend((each, tree) for each in found)
         self._source = None
         self._changed()
@@ -126,7 +156,33 @@ class TChain(TTree):
         list's sub-lists are the chain's files in order, each numbered as its file is."""
         if entries is not None and "sync" in str(option).lower():
             _synced(entries, self._files)
+        if entries is not None and not any(sub is not None for sub in self._sub_lists(entries)):
+            message("Error", "TChain::SetEntryList", "No list found for the trees in this chain")
+            entries = None
+        self._chosen = None
         super().SetEntryList(entries, option)
+
+    def _sub_lists(self, entries: Any) -> list[Any]:
+        """Which of the lists in ``entries`` is of each file's tree, or ``None`` if none is."""
+        lists = [entries] if entries._lists is None else entries._lists
+        named = {(sub.GetTreeName(), file_name(sub.GetFileName())): sub for sub in lists}
+        return [named.get((tree, file_name(path))) for path, tree in self._files]
+
+    def _listed(self) -> Any:
+        """Each file's listed entries, which are numbered in its own tree, as the chain's."""
+        if self._chosen is None or self._chosen[0] != self._entry_list.GetN():
+            starts = self._backing().starts()
+            subs = zip(starts, self._sub_lists(self._entry_list), strict=False)
+            found = [start + sub._entries() for start, sub in subs if sub is not None]
+            self._chosen = self._entry_list.GetN(), np.concatenate(found)
+        return self._chosen[1]
+
+    def _enter_in(self, entries: Any, kept: list[int]) -> None:
+        """Into the sub-list of each file, which is there even if none of its entries is."""
+        starts = self._backing().starts()
+        for (path, tree), start, end in zip(self._files, starts[:-1], starts[1:], strict=True):
+            own = entries._target(tree, file_name(path))
+            own._enter_many([entry - start for entry in kept if start <= entry < end])
 
     def GetNtrees(self) -> int:
         return len(self._files)
@@ -198,12 +254,22 @@ class TChain(TTree):
         """
         if not 0 <= entry < self.GetEntries():
             return
-        number = self._home(entry)[0]
+        number, local = self._home(entry)
         if number == self._file_number and self.GetCurrentFile() is not None:
             return
         self._let_go()
         self._file = self._open_file(self._files[number][0])
-        self._file_number = number
+        self._file_number, self._offset = number, entry - local
+        if self._notify is not None:
+            self._notify.Notify()
+
+    def _in_chain(self, entry: int) -> int:
+        """An entry of the file being read, by its number in the whole chain."""
+        return entry + self._offset
+
+    def _read_cache(self, create: bool = True) -> Any:
+        """No cache while there is no file: its size is remembered, as ROOT remembers it."""
+        return super()._read_cache(create) if self._files else None
 
     def _open_file(self, path: str) -> Any:
         """The ``TFile`` of one file of the chain, opened and the script left where it was.
