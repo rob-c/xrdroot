@@ -10,6 +10,7 @@ world for the cost of three reads.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import datetime
 import itertools
 import os
@@ -86,7 +87,11 @@ def _closed_at_exit(source: Source) -> None:
 def _close_remote() -> None:
     for source in list(_REMOTE):
         if source._pid == os.getpid():  # a process forked off leaves its parent's files open
-            source.close()
+            # Each on its own: one whose server has gone raises, and the rest would be left
+            # to their finalisers, which is what this is here to prevent. The program is over,
+            # and nobody is left to be told.
+            with contextlib.suppress(Exception):
+                source.close()
 
 
 class Source:
@@ -281,12 +286,16 @@ class Source:
             stream.close()
 
     def close(self) -> None:
-        self._stop_streaming()
-        for companion in self.companions:
-            companion.close()
-        self.companions.clear()
-        if self.owned:
-            self.handle.close()
+        """Close this file and what was opened for it - its own handle even if one of those
+        will not close, since nothing else would come back for it but the finaliser."""
+        try:
+            self._stop_streaming()
+            for companion in self.companions:
+                companion.close()
+            self.companions.clear()
+        finally:
+            if self.owned:
+                self.handle.close()
 
 
 class Key:

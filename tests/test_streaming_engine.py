@@ -276,3 +276,34 @@ def test_a_remote_file_nobody_closed_is_closed_as_the_program_ends(monkeypatch) 
     assert hooks == [file._close_remote]
     file._close_remote()
     assert [mine.closed, parents.closed, near.closed] == [True, False, False]
+
+
+class Gone(Served):
+    """A file whose server has gone: it is closed here, and says it could not say so there."""
+
+    def close(self) -> None:
+        was = self.closed
+        super().close()
+        if not was:
+            raise ConnectionError("the server has gone")
+
+
+def test_a_remote_file_that_will_not_close_leaves_none_of_the_others_open(monkeypatch) -> None:
+    monkeypatch.setattr(file, "_REMOTE", weakref.WeakSet())
+    monkeypatch.setattr(
+        file, "atexit", SimpleNamespace(register=lambda hook: None, unregister=lambda hook: None)
+    )
+    handles = [Gone(b"") if at % 2 else Served(b"") for at in range(6)]
+    held = [Source(handle, f"root://far//{at}.root", owned=True)
+            for at, handle in enumerate(handles)]  # fmt: skip
+    file._close_remote()
+    assert len(held) == 6 and all(handle.closed for handle in handles)
+
+
+def test_a_file_is_closed_even_when_a_friend_s_file_will_not_close() -> None:
+    mine = Served(b"")
+    source = Source(mine, "a.root", owned=True)
+    source.companions.append(Source(Gone(b""), "friend.root", owned=True))
+    with pytest.raises(ConnectionError, match="the server has gone"):
+        source.close()
+    assert mine.closed
