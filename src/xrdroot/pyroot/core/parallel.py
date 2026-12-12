@@ -17,13 +17,19 @@ collections extend.
 from __future__ import annotations
 
 import concurrent.futures as _futures
+import errno as _errno
 import multiprocessing as _multiprocessing
 import os
 import pickle
+import threading as _threading
+import time as _time
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Any, ClassVar
 
 from .directories import enable_thread_local_directories
+from .messages import message
+from .refs import store
 
 __all__ = [
     "EExecutionPolicy",
@@ -605,16 +611,24 @@ class TTask:
 class TThreadPoolTaskImp:
     """``TThreadPoolTaskImp<task, argument>``: the base a pool task is written against.
 
-    ROOT's own such tasks override :meth:`Process` and the pool calls it; a task
-    defined in a tutorial derives from this and overrides ``Process`` too, so the
-    base gives the signature and the plumbing, and nothing else.
+    The pool calls :meth:`run`, which ROOT's base hands on to the task's own ``runTask``; a
+    task written in Python may override :meth:`Process` in its place.
     """
 
     def __init__(self, *arguments: Any) -> None:
         self._arguments = arguments
 
+    def run(self, argument: Any) -> bool:
+        """``run(argument)``: the task's ``runTask``, and whether it did what it was to."""
+        return bool(self.runTask(argument))
+
+    def runTask(self, argument: Any) -> Any:
+        """``runTask(argument)``: the work; a task in C++ replaces this."""
+        self.Process(argument)
+        return True
+
     def Process(self, *arguments: Any) -> Any:
-        """``Process``: the work; a subclass replaces this."""
+        """``Process``: the work, of a task written in Python."""
         return None
 
     def GetTaskName(self) -> str:
@@ -627,61 +641,122 @@ class TThreadPoolTaskImp:
         return type(f"TThreadPoolTaskImp[{label}]", (cls,), {"__doc__": TThreadPoolTaskImp.__doc__})
 
 
-class TThread:
-    """``TThread``: one of ROOT's own threads, running a callable it was made with.
+#: The mutex ``TThread::Lock`` takes.
+_MUTEX = _threading.RLock()
+#: What ROOT answers when it is asked to kill a thread that is not running.
+NOT_RUNNING = 13
 
-    ``Join`` waits for it, ``Kill`` asks it to stop (Python has no way to stop a
-    thread, so the flag is set and the work is expected to look at it), and the
-    class-level helpers answer for the thread asking: ``SelfId`` is this
-    thread's id, ``Sleep`` waits - in ROOT's units, microseconds for the one
-    number form - and ``Ps`` lists the threads ROOT knows of.
+
+class _OfOneOrAny:
+    """A name ``TThread`` has twice: a method of one thread, and a static function given which.
+    Python keeps one of the two, so this answers for both by how it is reached."""
+
+    def __init__(self, of_one: Callable[[Any], Any], of_any: Callable[[Any], Any]) -> None:
+        self._of_one, self._of_any = of_one, of_any
+
+    def __get__(self, held: Any, owner: Any) -> Callable[..., Any]:
+        return self._of_any if held is None else partial(self._of_one, held)
+
+
+#: The states a cancel point ends a thread in: ``TThread``'s canceling and deleting.
+ENDING = (5, 7)
+
+
+class _Cancelled(BaseException):
+    """What a cancel point raises in a thread that has been killed, to end its work there."""
+
+
+class TThread:
+    """``TThread(name, function, argument)``: one of ROOT's threads, started by ``Run``.
+
+    ``Kill`` asks a thread to stop, which it does at its next ``CancelPoint`` - Python has no
+    way to stop one anywhere else. ``Ps`` lists the threads there are, the newest first, as
+    ROOT's own list has them, and a thread whose function has returned is ``Canceled`` there.
     """
 
-    #: The threads made so far, as ``Ps`` lists them.
+    kInvalidState, kNewState, kRunningState, kTerminatedState = 0, 1, 2, 3
+    kFinishedState, kCancelingState, kCanceledState, kDeletingState = 4, 5, 6, 7
+
+    #: How ``Ps`` spells each state.
+    _STATES = ("Invalid", "Idle", "Running", "Terminated", "Finished", "Canceling",
+               "Canceled", "Deleting")  # fmt: skip
+    #: The threads there are, as ``Ps`` lists them: the newest first.
     _known: ClassVar[list[TThread]] = []
 
-    def __init__(self, name: str = "", work: Any = None,
-                 *arguments: Any) -> None:
-        self._name = name
-        self._stopped = False
+    def __init__(self, name: Any = "", work: Any = None, *arguments: Any) -> None:
+        if callable(name):  # TThread(function, argument): one with no name
+            name, work, arguments = "<anon>", name, (*(() if work is None else (work,)), *arguments)
+        self._name = str(name)
+        self._state = self.kNewState
+        self._cancels = True
         self._error: BaseException | None = None
+        self._returned: Any = None
         self._thread: Any = None
-        self._work = work
-        self._arguments = arguments
-        if work is not None:
-            self._start(work, arguments)
-        TThread._known.append(self)
+        self._work, self._arguments = work, arguments
+        TThread._known.insert(0, self)
 
-    def Run(self) -> None:
-        """``Run``: start the work; a thread already running is left as it is."""
-        if self._thread is None and self._work is not None:
-            self._start(self._work, self._arguments)
-
-    def _start(self, work: Any, arguments: tuple[Any, ...]) -> None:
-        import threading
-
-        def run() -> None:
-            try:
-                work(*arguments)
-            except BaseException as why:  # kept, and raised by Join, as ROOT reports it
-                self._error = why
-
-        self._thread = threading.Thread(target=run, name=self._name or None, daemon=True)
+    def Run(self, arg: Any = None, affinity: int = -1) -> int:
+        """``Run(arg)``: start the work - again, if it has ended - with ``arg`` in place of the
+        argument the thread was made with, when one is given."""
+        if self.IsRunning() or self._work is None:
+            return 0
+        arguments = self._arguments if arg is None else (arg,)
+        self._state = self.kRunningState
+        self._thread = _threading.Thread(target=self._ran, args=arguments, daemon=True)
         self._thread.start()
+        return 0
 
-    def Join(self) -> int:
-        """``Join``: wait for the work to finish, and re-raise what it raised."""
-        if self._thread is not None:
-            self._thread.join()
+    def _ran(self, *arguments: Any) -> None:
+        """The thread itself: the work, and what became of it."""
+        enable_thread_local_directories()
+        try:
+            self._returned = self._work(*arguments)
+        except _Cancelled:
+            return
+        except BaseException as why:  # kept, and raised by Join, as there is nobody else to tell
+            self._error = why
+        self._state = self.kCanceledState
+
+    def Join(self, ret: Any = None) -> int:
+        """``Join(&ret)``: wait for the work to finish; what it gave is put in ``ret``, and what
+        it raised is raised again here. A thread never started is ROOT's error, and -1."""
+        if self._thread is None:
+            message("Error", f"Join {self._name}:0x{self.GetId() & 0xFFFFFFFFFFFFFFFF:x}",
+                    "thread not running")  # fmt: skip
+            return -1
+        self._thread.join()
         if self._error is not None:
             why, self._error = self._error, None
             raise why
+        if ret is not None:
+            store(ret, self._returned)
         return 0
 
-    def Kill(self) -> int:
-        """``Kill``: mark it stopped; a Python thread cannot be stopped from outside."""
-        self._stopped = True
+    @staticmethod
+    def _kill(which: Any) -> int:
+        """Ask a thread, or the one of that name or id, to end at its next cancel point."""
+        thread = which if isinstance(which, TThread) else TThread.GetThread(which)
+        if thread is None or thread._state != thread.kRunningState:
+            return NOT_RUNNING
+        thread._state = thread.kCancelingState
         return 0
+
+    @staticmethod
+    def _delete(thread: TThread | None) -> int:
+        """Have a thread that is running end, which is -1. It stays on ROOT's list."""
+        if thread is None or thread._state != thread.kRunningState:
+            return 0
+        thread._state = thread.kDeletingState
+        return -1
+
+    #: ``t->Kill()`` of a thread, and ``TThread::Kill(name)`` or ``Kill(id)`` of any.
+    Kill = _OfOneOrAny(_kill, _kill)
+    #: ``t->Delete()``, which is ``delete t``, and ``TThread::Delete(t)``, which stops it.
+    Delete = _OfOneOrAny(lambda held: held._destruct(), _delete)
+
+    def _destruct(self) -> None:
+        """``~TThread``: ROOT's list of threads no longer has it."""
+        TThread._known[:] = [each for each in TThread._known if each is not self]
 
     def IsRunning(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -689,24 +764,84 @@ class TThread:
     def GetName(self) -> str:
         return self._name
 
+    def GetState(self) -> int:
+        return self._state
+
     def GetId(self) -> int:
-        return 0 if self._thread is None else self._thread.ident or 0
+        return -1 if self._thread is None else int(self._thread.ident)
+
+    @staticmethod
+    def Exists() -> int:
+        """``Exists``: how many threads there are."""
+        return len(TThread._known)
+
+    @staticmethod
+    def GetThread(which: Any) -> Any:
+        """``GetThread(name)`` or ``GetThread(id)``: the thread, or ``None``."""
+        asked = TThread.GetName if isinstance(which, str) else TThread.GetId
+        return next((each for each in TThread._known if asked(each) == which), None)
+
+    @staticmethod
+    def Self() -> Any:
+        """``Self``: the thread asking, or ``None`` of one ROOT did not start."""
+        return TThread.GetThread(TThread.SelfId())
 
     @staticmethod
     def SelfId() -> int:
         """``SelfId``: the id of the thread asking."""
-        import threading
-
-        return threading.get_ident()
+        return _threading.get_ident()
 
     @staticmethod
-    def Sleep(first: float = 0.0, second: float | None = None) -> None:
-        """``Sleep``: microseconds; with two numbers, from the first to the second."""
-        import time
+    def SetCancelOn() -> int:
+        return TThread._set_cancels(True)
 
-        micro = first if second is None else second - first
-        if micro > 0:
-            time.sleep(micro / 1e6)
+    @staticmethod
+    def SetCancelOff() -> int:
+        return TThread._set_cancels(False)
+
+    @staticmethod
+    def _set_cancels(wanted: bool) -> int:
+        asking = TThread.Self()
+        if asking is not None:
+            asking._cancels = wanted
+        return 0
+
+    @staticmethod
+    def SetCancelDeferred() -> int:
+        """``SetCancelDeferred``: stop at a cancel point only, which is how it is here anyway."""
+        return 0
+
+    SetCancelAsynchronous = SetCancelDeferred
+
+    @staticmethod
+    def CancelPoint() -> int:
+        """``CancelPoint``: where a thread that has been killed, and lets itself be, ends."""
+        asking = TThread.Self()
+        if asking is not None and asking._cancels and asking._state in ENDING:
+            raise _Cancelled
+        return 0
+
+    @staticmethod
+    def Lock() -> int:
+        """``Lock``: ROOT's one mutex of its own, taken; the thread holding it may again."""
+        _MUTEX.acquire()
+        return 0
+
+    @staticmethod
+    def TryLock() -> int:
+        """``TryLock``: the mutex if it is free, which is 0, or ``EBUSY``."""
+        return 0 if _MUTEX.acquire(blocking=False) else _errno.EBUSY
+
+    @staticmethod
+    def UnLock() -> int:
+        _MUTEX.release()
+        return 0
+
+    @staticmethod
+    def Sleep(secs: int, nanos: int = 0) -> int:
+        """``Sleep(secs, nanos)``: wait that long."""
+        _time.sleep(int(secs) + int(nanos) / 1e9)
+        return 0
 
     @staticmethod
     def Printf(format_string: str, *arguments: Any) -> None:
@@ -717,11 +852,13 @@ class TThread:
 
     @staticmethod
     def Ps() -> None:
-        """``Ps``: print the threads ROOT knows of, as ROOT prints them."""
-        print("Threads")
-        print(f"There are {len(TThread._known)} threads")
-        for index, thread in enumerate(TThread._known):
-            print(f" {index} {thread.GetName() or '(unnamed)'} running={thread.IsRunning()}")
+        """``Ps``: ROOT's table of its threads, each in thirty columns and then its state."""
+        print("     Thread                   State")
+        for number, thread in zip(range(TThread.Exists(), 0, -1), TThread._known, strict=True):
+            called = f"{number:3d}  {thread.GetName()}:0x{thread.GetId() & 0xFFFFFFFFFFFFFFFF:x}"
+            print(f"{called[:30]:<30s}{TThread._STATES[thread._state]:<11s}")
+
+    ps = Ps
 
     def __repr__(self) -> str:
         return f"<TThread {self._name!r} running={self.IsRunning()}>"
@@ -749,9 +886,10 @@ class TThreadPool:
         if not self._queued:
             return
         if self._pool is None:
-            self._pool = _futures.ThreadPoolExecutor(max_workers=self._threads)
+            self._pool = _threads(self._threads)
         work, self._queued = self._queued, []
-        futures = [self._pool.submit(task.Process, argument) for task, argument in work]
+        futures = [self._pool.submit(getattr(task, "run", None) or task.Process, argument)
+                   for task, argument in work]  # fmt: skip
         for future in futures:
             future.result()
 

@@ -54,6 +54,7 @@ FAMILIES = (
     "structs",
     "guirecords",
     "plumbing",
+    "fileinfos",
     "interpmeta",
     "folders",
     "systemsession",

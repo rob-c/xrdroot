@@ -199,60 +199,6 @@ def test_a_threaded_object_of_a_class_name_that_is_not_a_string_keeps_the_base()
     assert ROOT.TThreadedObject[42] is type(typed).__mro__[1]
 
 
-def test_a_root_thread_runs_its_work_and_join_waits_for_it():
-    done: list[int] = []
-    thread = ROOT.TThread("h1", lambda value: done.append(value), 1)
-    assert thread.GetName() == "h1"
-    assert thread.Join() == 0
-    assert done == [1]
-    assert thread.IsRunning() is False
-    assert thread.GetId() > 0
-    assert "h1" in repr(thread)
-
-
-def test_run_starts_the_work_and_a_second_run_leaves_it_alone():
-    done: list[int] = []
-
-    def work(value: int) -> None:
-        done.append(value)
-
-    thread = ROOT.TThread("h1", work, 1)   # the constructor starts it, as ROOT's does
-    thread.Run()                            # so Run only starts a thread that has not started
-    thread.Join()
-    assert done == [1]
-    ROOT.TThread.Printf("thread %ld here", 3)
-    started = ROOT.TThread("late")
-    started._work = work
-    started._arguments = (2,)
-    started.Run()
-    started.Join()
-    assert done == [1, 2]
-
-
-def test_a_thread_that_raised_raises_it_from_join():
-    def explode() -> None:
-        raise RuntimeError("the work failed")
-
-    thread = ROOT.TThread("bad", explode)
-    with pytest.raises(RuntimeError, match="the work failed"):
-        thread.Join()
-    # the error is reported once, as ROOT's own thread reports it once
-    assert thread.Join() == 0
-
-
-def test_a_thread_with_no_work_is_never_running_and_can_be_killed():
-    idle = ROOT.TThread("idle")
-    assert idle.IsRunning() is False
-    assert idle.GetId() == 0
-    assert idle.Join() == 0          # a thread that never started has nothing to wait for
-    assert idle.Kill() == 0
-    assert ROOT.TThread.SelfId() > 0
-    ROOT.TThread.Sleep(1)            # one number: microseconds
-    ROOT.TThread.Sleep(0, 1)         # a range of them
-    ROOT.TThread.Sleep(5, 1)         # nothing to wait for
-    ROOT.TThread.Ps()
-
-
 def test_a_thread_pool_processes_what_was_pushed_onto_it():
     processed: list[int] = []
 

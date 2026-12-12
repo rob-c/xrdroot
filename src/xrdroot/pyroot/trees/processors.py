@@ -24,6 +24,7 @@ from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ..core.directories import current_directory, set_current
+from ..core.fileinfos import TFileCollection
 from ..core.files import TFile
 from ..core.messages import message
 from .reader import TTreeReader
@@ -48,12 +49,20 @@ def _is_entry_list(value: Any) -> bool:
 
 
 def _file_names(source: Any) -> list[str]:
-    """The files a dataset is: one name, several, or a chain's, each element's title."""
+    """The files a dataset is: one name, several, a collection of them by its ``TFileInfo``s'
+    first URLs, or a chain's, each element's title."""
     if isinstance(source, str):
         return [source]
+    if isinstance(source, TFileCollection):
+        return [_opened_by(info.GetCurrentUrl()) for info in source.GetList()]
     if hasattr(source, "GetListOfFiles"):
         return [str(element.GetTitle()) for element in source.GetListOfFiles()]
     return [str(name) for name in source]
+
+
+def _opened_by(url: Any) -> str:
+    """The name a file is opened by: its path where it is local, and its whole URL elsewhere."""
+    return str(url.GetFile() if url.GetProtocol() == "file" else url.GetUrl())
 
 
 def _tree_in(opened: TFile, name: str, owner: str) -> Any:
