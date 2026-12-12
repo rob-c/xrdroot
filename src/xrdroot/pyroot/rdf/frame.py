@@ -273,6 +273,10 @@ KEYWORDS = {
 }
 
 
+#: The actions on one column, whose name C++ takes as a ``std::string_view``.
+ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -333,6 +337,8 @@ def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     given = [_unwrapped(each) for each in arguments]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
+    if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
+        given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
     return given
 
 
