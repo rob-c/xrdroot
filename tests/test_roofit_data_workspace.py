@@ -82,6 +82,7 @@ def test_importing_a_dataset_and_renaming_it_is_said_as_root_says_it(capsys: Any
     w.Import(other, Rename="d2")
     assert capsys.readouterr().out == (
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing dataset d\n"
+        "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooRealVar::x\n"
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing dataset o\n"
         "[#1] INFO:ObjectHandling -- RooWorkSpace::import(w) changing name of dataset from  o to "
         "d2\n"

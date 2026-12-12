@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 import xrdroot.pyroot as ROOT
+from refmachine import roots
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.numerics.roots import brent_root
 from xrdroot.roostats import bayesian
@@ -350,6 +351,12 @@ def curves(plot: Any) -> list[tuple[str, int, float]]:
     return found
 
 
+def near(expected: list[tuple[str, int, float]]) -> list[tuple[str, int, Any]]:
+    """ROOT's curves: to the last digit on its machine, and within a few ulps off it, where
+    the points are bins' edges whose multiply and add are rounded once."""
+    return [(name, count, roots(value, rel=1e-14)) for name, count, value in expected]
+
+
 def test_the_posterior_plot_fills_the_interval_behind_the_curve() -> None:
     """``GetPosteriorPlot``: the interval filled grey behind the posterior, ROOT's curves point
     for point; normalised, the posterior pdf of the scan."""
@@ -358,12 +365,13 @@ def test_the_posterior_plot_fills_the_interval_behind_the_curve() -> None:
     assert plot.GetTitle() == 'Posterior probability of parameter "s"'
     assert plot.GetYaxis().GetTitle() == "posterior function"
     name = "likelihood_times_prior_product_pdf_priorPOI_Norm[s]"
-    assert curves(plot) == [(name, 104, 0.7200806647010937), (name, 116, 0.1842029595141564)]
+    assert curves(plot) == near([(name, 104, 0.7200806647010937), (name, 116, 0.1842029595141564)])
     assert plot.getDrawOptions(name) == "F"
     bc.SetScanOfPosterior(10)
     plot = bc.GetPosteriorPlot(True, 0.1)
     name = "_posteriorPdf_likelihood_times_prior_product_pdf_priorPOI_approx_Norm[s]"
-    assert curves(plot) == [(name, 104, 0.02421332048668701), (name, 106, 0.00408645841625247)]
+    assert curves(plot) == near(
+        [(name, 104, 0.02421332048668701), (name, 106, 0.00408645841625247)])  # fmt: skip
 
 
 def test_the_quantiles_of_a_parabola_take_roots_every_way() -> None:
