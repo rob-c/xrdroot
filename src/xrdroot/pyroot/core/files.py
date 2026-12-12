@@ -499,10 +499,7 @@ class TDirectoryFile(TDirectory):
             key = self._note_key(called, declared.title, declared.classname)
             key._key = _Written(declared)
             return 1
-        held = _CollectionKey.of(obj, called, writer)
-        if held is not None:  # a standard container, whose own class is the key's
-            writer.write(called, held)
-            self._note_key(called, held.title, held.classname)
+        if self._write_container(writer, obj, called):
             return 1
         made = recorded(obj, writer)
         writer.write(called, made, title=obj.GetTitle())
@@ -519,7 +516,8 @@ class TDirectoryFile(TDirectory):
         An object of a class that says what it is - one C++ declared, or one of ROOT's that
         knows its own name - is written as itself, the class name given agreeing with it. A
         value of no such class, a ``complex<float>`` written as one, has only the name it is
-        handed, so the class name given is the one both its key and its record carry.
+        handed, so the class name given is the one both its key and its record carry. A
+        standard container is written as ``WriteObject`` writes it.
         """
         if payload_of(obj) is not None or hasattr(obj, "GetTitle"):
             return self.WriteTObject(obj, name, option)
@@ -537,9 +535,21 @@ class TDirectoryFile(TDirectory):
                 self.GetName(),
             )
             return 0
+        if self._write_container(writer, value, called):
+            return 1
         writer.write(called, _ValueObject(classname, value))
         self._note_key(called, "", classname)
         return 1
+
+    def _write_container(self, writer: Any, value: Any, called: str) -> bool:
+        """A standard container written here, whose own class is the key's: ``vector<float>``,
+        whatever name of it - ``std::vector<float>`` - it was handed with."""
+        held = _CollectionKey.of(value, called, writer)
+        if held is None:
+            return False
+        writer.write(called, held)
+        self._note_key(called, held.title, held.classname)
+        return True
 
     def _note_key(self, name: str, title: str, classname: str) -> TKey:
         """A key for a record just written: the next cycle, listed before the older ones."""
