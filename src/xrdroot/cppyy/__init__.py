@@ -24,8 +24,18 @@ from pathlib import Path
 from typing import Any
 
 from . import ll, py
-from .interop import Backend, CPyCppyy, _NamespaceModule, install_namespace_finder, multi
+from .interop import (
+    Backend,
+    CPyCppyy,
+    _NamespaceModule,
+    dispatch_overload,
+    enable_cross_inheritance,
+    install_namespace_finder,
+    is_python_subclass,
+    multi,
+)
 from .pointers import addressof, bind_object, nullptr
+from .py import add_pythonization, remove_pythonization
 
 
 def binding() -> Any:
@@ -52,6 +62,11 @@ __all__ = [
     "sizeof",
     "set_debug",
     "multi",
+    "add_pythonization",
+    "remove_pythonization",
+    "enable_cross_inheritance",
+    "is_python_subclass",
+    "dispatch_overload",
     "ll",
     "py",
     "_backend",

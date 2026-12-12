@@ -12,9 +12,21 @@ standard library's classes, or ROOT's own.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-__all__ = ["requested", "patterned", "selected", "linkdef_rules", "xml_rules", "xml_attributes"]
+__all__ = [
+    "LinkDefRule",
+    "parse_linkdef",
+    "parse_selection_xml",
+    "requested",
+    "patterned",
+    "selected",
+    "linkdef_rules",
+    "xml_rules",
+    "xml_attributes",
+]
 
 #: ``#pragma link C++ class Foo+;``: the kind of thing selected and its name.
 LINK = re.compile(
@@ -23,8 +35,73 @@ LINK = re.compile(
     re.M,
 )
 
+#: Full ``#pragma link`` matcher covering ``C++`` and ``off`` rules, options, and directives.
+_FULL_LINK = re.compile(
+    r"^\s*#\s*pragma\s+link\s+(?P<action>C\+\+|off)\s+"
+    r"(?:options\s*=\s*(?P<opts>\S+)\s+)?"
+    r"(?P<body>[^;]*?)\s*;",
+    re.M,
+)
+
+#: ``version(N)`` inside a ``#pragma link C++ options=version(N)`` clause.
+_VERSION_OPT = re.compile(r"version\(\s*(-?\d+)\s*\)")
+
 #: What a LinkDef rule may end with after the name: streamer and I/O options.
 OPTIONS = "+-!"
+
+#: Single-keyword LinkDef directives that carry no symbol name.
+_FLAG_DIRECTIVES = frozenset({"nestedclasses", "nestedtypedefs", "all"})
+
+
+@dataclass(frozen=True)
+class LinkDefRule:
+    """One parsed ``#pragma link`` directive from a ROOT ``LinkDef.h`` file."""
+
+    kind: str
+    name: str = ""
+    streamer_v3: bool = False
+    no_streamer: bool = False
+    no_input_operator: bool = False
+    version: int | None = None
+    off: bool = False
+
+
+def _parse_link_body(
+    action: str, opts: str | None, body: str
+) -> LinkDefRule | None:
+    """Turn one matched ``#pragma link`` body into a :class:`LinkDefRule`."""
+    tokens = body.strip().split(None, 1)
+    if not tokens:
+        return None
+    kind = tokens[0]
+    rest = tokens[1].strip() if len(tokens) > 1 else ""
+    off = action == "off"
+    ver_match = _VERSION_OPT.search(opts) if opts else None
+    version = int(ver_match.group(1)) if ver_match else None
+    if kind in _FLAG_DIRECTIVES and not rest:
+        return LinkDefRule(kind=kind, off=off, version=version)
+    raw = rest.strip('"').strip("'") if kind == "defined_in" else rest
+    tail = raw[len(raw.rstrip(OPTIONS)) :]
+    clean = raw.rstrip(OPTIONS).strip()
+    return LinkDefRule(
+        kind=kind,
+        name=clean,
+        streamer_v3="+" in tail,
+        no_streamer="-" in tail,
+        no_input_operator="!" in tail,
+        version=version,
+        off=off,
+    )
+
+
+def parse_linkdef(text: str) -> list[LinkDefRule]:
+    """Parse every ``#pragma link`` directive in ``text`` (classes, functions, globals, options)."""
+    rules: list[LinkDefRule] = []
+    for match in _FULL_LINK.finditer(text):
+        parsed = _parse_link_body(match.group("action"), match.group("opts"), match.group("body"))
+        if parsed is not None:
+            rules.append(parsed)
+    return rules
 
 
 def linkdef_rules(text: str) -> list[str]:
@@ -42,12 +119,56 @@ ELEMENT = re.compile(
     r'(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
 )
 
+#: Broader genreflex element matcher including ``<function>``, ``<variable>`` and ``<field>``.
+_GENREFLEX_TAG = re.compile(
+    r"<(?P<tag>class|struct|union|namespace|enum|typedef|function|variable|field)\b"
+    r'(?P<attributes>(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'))*)\s*/?>'
+)
+
+#: ``<exclusion>...</exclusion>`` block in a genreflex ``selection.xml`` file.
+_EXCLUSION_BLOCK = re.compile(r"<exclusion\b[^>]*>(.*?)</exclusion\s*>", re.S)
+
 #: An element's ``name`` attribute.
 NAME = re.compile(r"""\bname\s*=\s*(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)')""")
 
 
 #: Any XML attribute key="value" pair on a genreflex selection element.
 ATTR = re.compile(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def _attrs_dict(raw: str) -> dict[str, str]:
+    """Extract all XML ``key="value"`` pairs from an element attribute string."""
+    return {
+        m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
+        for m in ATTR.finditer(raw)
+    }
+
+
+def _collect_genreflex_tags(chunk: str) -> list[dict[str, Any]]:
+    """Collect every genreflex selection tag and its parsed attributes from ``chunk``."""
+    entries: list[dict[str, Any]] = []
+    for match in _GENREFLEX_TAG.finditer(chunk):
+        attrs = _attrs_dict(match.group("attributes"))
+        entries.append({"tag": match.group("tag"), "attributes": attrs})
+    return entries
+
+
+def parse_selection_xml(text: str) -> dict[str, Any]:
+    """Parse a genreflex ``selection.xml`` into ``selected``, ``excluded``, and ``transient``."""
+    no_comments = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    excluded: list[dict[str, Any]] = []
+    for block in _EXCLUSION_BLOCK.finditer(no_comments):
+        excluded.extend(_collect_genreflex_tags(block.group(1)))
+    included_chunk = _EXCLUSION_BLOCK.sub("", no_comments)
+    selected_entries = _collect_genreflex_tags(included_chunk)
+    transient = [
+        entry["attributes"]["name"]
+        for entry in selected_entries
+        if entry["tag"] == "field"
+        and entry["attributes"].get("transient", "").lower() == "true"
+        and "name" in entry["attributes"]
+    ]
+    return {"selected": selected_entries, "excluded": excluded, "transient": transient}
 
 
 def xml_attributes(text: str) -> dict[str, dict[str, str]]:

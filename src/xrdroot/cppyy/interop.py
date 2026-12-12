@@ -22,6 +22,9 @@ __all__ = [
     "Backend",
     "install_namespace_finder",
     "multi",
+    "enable_cross_inheritance",
+    "is_python_subclass",
+    "dispatch_overload",
 ]
 
 #: Prefixes that resolve as C++ namespaces under ``cppyy.gbl``.
@@ -179,6 +182,60 @@ class CPyCppyy:
         """The C++ spelling of ``obj`` or its class."""
         target = obj if isinstance(obj, type) else type(obj)
         return str(getattr(target, "__cpp_name__", target.__name__))
+
+    @staticmethod
+    def MakeNullPointer(cls: Any = None) -> Any:
+        """Return a typed null pointer stand-in (``nullptr``)."""
+        del cls
+        from .pointers import nullptr
+
+        return nullptr
+
+
+def is_python_subclass(obj: Any) -> bool:
+    """Whether ``obj`` (or its type) is a Python subclass overriding a C++-bound base."""
+    cls = obj if isinstance(obj, type) else type(obj)
+    if "__cpp_name__" in cls.__dict__:
+        return False
+    return any("__cpp_name__" in base.__dict__ for base in cls.__mro__[1:])
+
+
+def enable_cross_inheritance(cls: type) -> type:
+    """Mark a Python subclass of a C++ class so virtual dispatch honours Python overrides."""
+    cls._cppyy_director = True  # type: ignore[attr-defined]
+    return cls
+
+
+def _arg_rank(arg: Any, expected: type) -> int:
+    """Match specificity rank: 0 exact, 1 numeric widening/subclass, -1 incompatible."""
+    if type(arg) is expected:
+        return 0
+    if isinstance(arg, bool) and expected is int:
+        return 1
+    if isinstance(arg, int) and not isinstance(arg, bool) and expected is float:
+        return 1
+    if isinstance(arg, expected):
+        return 1
+    return -1
+
+
+def dispatch_overload(
+    overloads: list[tuple[tuple[type, ...], Callable[..., Any]]], *args: Any
+) -> Any:
+    """Resolve and invoke the best-matching C++ overload for ``args``."""
+    best: tuple[tuple[int, ...], Callable[..., Any]] | None = None
+    for sig, fn in overloads:
+        if len(sig) != len(args):
+            continue
+        ranks = tuple(_arg_rank(arg, exp) for arg, exp in zip(args, sig, strict=True))
+        if -1 in ranks:
+            continue
+        if best is None or ranks < best[0]:
+            best = (ranks, fn)
+    if best is None:
+        names = [type(a).__name__ for a in args]
+        raise TypeError(f"no C++ overload matches argument types {names}")
+    return best[1](*args)
 
 
 class Backend:
