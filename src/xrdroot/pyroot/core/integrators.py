@@ -522,7 +522,7 @@ class IntegratorOneDim:
 Integrator = IntegratorOneDim
 
 
-def _by_default_rule(f: Callable[[Any], Any], pairs: Sequence[tuple[float, float]],
+def by_default_rule(f: Callable[[Any], Any], pairs: Sequence[tuple[float, float]],
                      precision: float) -> Any:  # fmt: skip
     """Each range's integral by the session's default rule, as ``TF1::IntegralOneDim`` has it.
 
@@ -551,7 +551,7 @@ def _over_ends(one: IntegratorOneDim, low: float, high: float) -> float:
     return one.IntegralUp(low) if high == math.inf else one.Integral(low, high)
 
 
-integrate_by(_by_default_rule)
+integrate_by(by_default_rule)
 
 
 class GSLIntegrator(IntegratorOneDim):

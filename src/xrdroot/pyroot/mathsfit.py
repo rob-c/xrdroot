@@ -1,9 +1,8 @@
-"""The two fitters ROOT's maths tutorials reach for, and the convolution of two ``TF1``s.
+"""The two fitters ROOT's maths tutorials reach for.
 
 ``TLinearFitter`` is a least-squares fit that is linear in its parameters: the formula names
 terms (``"1++x++x*x"``) and the fit solves for their coefficients exactly, so no minimiser is
-involved. ``TF1Convolution`` is the convolution of two one-dimensional functions, which
-``TF1`` draws as a function of its own. ``TMinuit`` and ``gMinuit`` are :mod:`.core.tminuit`'s.
+involved. ``TMinuit`` and ``gMinuit`` are :mod:`.core.tminuit`'s.
 """
 
 from __future__ import annotations
@@ -16,18 +15,13 @@ import numpy as np
 from .core.funcs import scalar
 from .core.tminuit import TMinuit, gMinuit
 
-#: The trapezoid rule. NumPy 2 renamed it to ``trapezoid`` and **removed** ``trapz``, so the two
-#: names cannot both be read: asking for ``np.trapz`` under NumPy 2 is itself the error, even as
-#: a ``getattr`` default. ``or`` reads its right side only where the left answered nothing.
-_TRAPEZOID = getattr(np, "trapezoid", None) or np.trapz
-
 #: ROOT's predefined hyperplane formulas: ``hyp5`` is a plane in five dimensions.
 _HYPERPLANE = re.compile(r"hyp([0-9]+)")
 
 #: A term naming a coordinate, as a hyperplane's formula writes them: ``x0``.
 _COORDINATE = re.compile(r"x([0-9]+)")
 
-__all__ = ["TF1Convolution", "TLinearFitter", "TMinuit", "gMinuit"]
+__all__ = ["TLinearFitter", "TMinuit", "gMinuit"]
 
 
 def _terms(formula: str) -> list[str]:
@@ -208,44 +202,3 @@ class TLinearFitter:
 
     def GetNpoints(self) -> int:
         return len(self._y)
-
-
-class TF1Convolution:
-    """``TF1Convolution``: two functions convolved, drawn as a function of its own."""
-
-    def __init__(self, first: _typing.Any, second: _typing.Any = None,
-                 xmin: float = 1.0, xmax: float = 0.0, useFFT: bool = True) -> None:
-        if second is None:
-            raise ValueError("TF1Convolution needs two functions to convolve.")
-        self._first = first
-        self._second = second
-        self._range = (float(xmin), float(xmax)) if xmax > xmin else (0.0, 1.0)
-        self._samples = 512
-
-    def SetRange(self, xmin: float, xmax: float) -> None:
-        self._range = (float(xmin), float(xmax))
-
-    def __call__(self, x: _typing.Any, par: _typing.Any = None) -> float:
-        """A convolution is handed to ``TF1`` as a function: ``f(x, par)`` in ROOT's shape."""
-        point = float(np.asarray(x, dtype=float).ravel()[0])
-        return self.Eval(point)
-
-    def GetNpar(self) -> int:
-        """The parameters of both functions together - what ``TF1("f", conv, ..., npar)`` takes."""
-        counts = [getattr(part, "GetNpar", lambda: 0)() for part in (self._first, self._second)]
-        return int(sum(counts))
-
-    def SetNofPointsFFT(self, points: int) -> None:
-        """How finely the FFT path samples; the integral here uses the same count."""
-        self._samples = max(16, int(points))
-
-    def GetRange(self) -> tuple[float, float]:
-        return self._range
-
-    def Eval(self, x: float) -> float:
-        """The convolution at ``x``, integrated over the range by the trapezoid rule."""
-        a, b = self._range
-        grid = np.linspace(a, b, self._samples)
-        inner = np.asarray([self._second.Eval(x - t) for t in grid], dtype=float)
-        outer = np.asarray([self._first.Eval(t) for t in grid], dtype=float)
-        return float(_TRAPEZOID(inner * outer, grid))

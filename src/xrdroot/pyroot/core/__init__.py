@@ -87,6 +87,7 @@ FAMILIES = (
     "tkde",
     "fft",
     "normsum",
+    "convolution",
     "scatters",
     "efficiencies",
     "files",
