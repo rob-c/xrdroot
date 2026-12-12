@@ -7,6 +7,8 @@ import sys as _sys
 
 from pyhist.moments import (
     central_moment,
+    correlation,
+    covariance,
     effective_entries,
     extreme,
     extreme_index,
@@ -23,6 +25,8 @@ from pyhist.moments import (
 
 __all__ = [
     "central_moment",
+    "correlation",
+    "covariance",
     "effective_entries",
     "extreme",
     "extreme_index",
