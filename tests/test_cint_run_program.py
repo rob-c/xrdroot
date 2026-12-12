@@ -75,11 +75,34 @@ def test_several_files_are_one_program_started_as_the_first_says(
     assert "def main():" in printed and "def twice(n):" in printed
 
 
-def test_a_file_with_nothing_to_run_is_refused_in_a_sentence(
+def test_a_macro_with_no_function_of_its_name_is_only_loaded(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``root -b -q only.C`` of ROOT 6.40.04 runs its globals, warns on stderr and exits with 0."""
+    path = write(tmp_path, "only.C", '#include <cstdio>\nint n = printf("loaded\\n");\n')
+    assert main(["run", "-n", str(path)]) == 0
+    said = capsys.readouterr()
+    assert said.out == "loaded\n"
+    assert said.err == (
+        "warning: Failed to call `only()` to execute the macro.\n"
+        "Add this function or rename the macro. Falling back to `.L`.\n"
+    )
+
+
+def test_a_test_program_without_a_test_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = write(tmp_path, "empty.cxx", '#include "gtest/gtest.h"\nint helper() { return 3; }\n')
+    assert main(["run", "-n", str(path)]) == 2
+    assert "empty.cxx has nothing to run" in capsys.readouterr().err
+
+
+def test_files_with_nothing_to_run_are_refused_in_a_sentence(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = write(tmp_path, "library.cxx", "int helper() { return 3; }\n")
-    assert main(["run", "-n", str(path)]) == 2
+    other = write(tmp_path, "other.cxx", "int another() { return 4; }\n")
+    assert main(["run", "-n", str(path), str(other)]) == 2
     assert capsys.readouterr().err == (
         "xrdroot run: library.cxx has nothing to run: it defines no function library(), no "
         "main(), no GoogleTest TEST, and it is no unnamed macro { ... }, which are what xrdroot "
