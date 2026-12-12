@@ -315,6 +315,7 @@ extensions = [
     { caller = "xrdroot.roofit.fitting.contour", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TLine" },
+    { caller = "xrdroot.roofit.plot.frame", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.legend:TLegend" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TBox" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.text:TGaxis" },
     { caller = "xrdroot.roofit.fitting.contour", point = "roofit.contour_graph", provider = "pyroot", target = "xrdroot.pyroot.roofit.contour:make_graph" },

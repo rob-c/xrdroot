@@ -2305,7 +2305,7 @@ initializes the available samplers.
 **What it refuses.** A class or method RooFit has that this engine does not is refused by
 name, like the rest of the namespace: `ROOT has RooCustomizer; xrdroot.pyroot does not yet`.
 The same goes for, among others:
-- `RooNDKeysPdf`, `RooEffProd`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
+- `RooNDKeysPdf`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
   and the `RooMCStudy` add-on modules;
 - the graph printers.
 
@@ -2362,6 +2362,9 @@ ROOT.RooStats.HypoTestInverterPlot("scan", "CLs scan", result).Draw("CLb 2CL")
   `HypoTestInverterResult` (interpolated and expected limits, `ExclusionCleanup`) and
   `HypoTestInverterPlot`'s observed curve and expected bands.
 - **Inspection**: `ProfileInspector`.
+- **Models and data**: `SPlot`, whose weights go into the dataset it is given or a copy, and
+  `BernsteinCorrection`, with the sampling distributions its toys fill. `RooJeffreysPrior` is
+  the prior a model has for its own parameters: one fit for each value of it.
 
 **Why the numbers are ROOT's.** The fits are RooFit's, set up as RooStats sets them up - its
 retries included. The one-dimensional minimisation, integration and root finding are
@@ -2373,9 +2376,8 @@ models. Independent posterior integrals keep separate adaptive subdivisions, ROO
 point order and stopping rules. Custom models and unsupported normalization choices
 use the ordinary evaluator.
 
-**What it refuses**, by name: `BernsteinCorrection`, `SPlot`, `HypoTestInverter`'s rebuilt
-limit distributions, the spline interpolation of a scan, keys-based MCMC intervals, and
-PROOF.
+**What it refuses**, by name: `HypoTestInverter`'s rebuilt limit distributions, the
+spline interpolation of a scan, keys-based MCMC intervals, and PROOF.
 
 ## HistFactory
 
