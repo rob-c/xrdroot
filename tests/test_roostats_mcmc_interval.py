@@ -149,3 +149,47 @@ def test_the_calculator_passes_its_settings_to_the_chain_and_the_interval(capsys
     found = mc.GetInterval()
     assert (mc.Size(), mc.ConfidenceLevel(), found.GetNumBurnInSteps()) == (0.1, 0.9, 0)
     assert [a.GetName() for a in found.GetAxes()] == ["sigma", "mu"]
+
+
+KEYS = "[#0] ERROR:InputArguments -- MCMCInterval::CreateKeysPdf: creation of Keys PDF failed: "
+KEYS += "Number of burn-in steps (num steps to ignore) >= number of steps in Markov chain.\n"
+
+
+def test_a_chain_its_burn_in_is_the_whole_of_has_no_keys_interval_and_says_so(capsys: Any) -> None:
+    """ROOT 6.40's answers and lines, as rs401d_FeldmanCousins.C's twenty steps give them."""
+    x, found = interval(SetUseKeys=True, SetNumBurnInSteps=5000)
+    assert capsys.readouterr().out == KEYS
+    assert (found.GetActualConfidenceLevel(), found.GetUseKeys()) == (0.0, True)
+    assert found.GetKeysPdfCutoff() == -math.inf and found.GetPosteriorKeysPdf() is None
+    capsys.readouterr()
+    checked = "check that the number of burn in steps < number of total steps in the Markov chain."
+    eval_error = "[#0] ERROR:Eval -- in MCMCInterval::"
+    assert found.GetKeysMax() == 0.0
+    assert capsys.readouterr().out == (
+        f"{KEYS}{KEYS}{eval_error}KeysMax(): couldn't find Keys max value, {checked}  Returning 0\n"
+    )
+    assert (found.LowerLimit(x), found.UpperLimit(x)) == (x.getMin(), x.getMax())
+    assert capsys.readouterr().out == "".join(
+        f"{KEYS}{KEYS}{eval_error}{side}LimitByKeys(): couldn't find {side.lower()} limit, "
+        f"{checked}  Returning param.{end}()\n"
+        for side, end in (("Lower", "getMin"), ("Upper", "getMax"))
+    )
+
+
+def test_a_plot_of_an_interval_with_no_keys_density_says_so(capsys: Any) -> None:
+    """One parameter's has its ends at its limits; two have nothing drawn."""
+    _, found = interval(SetUseKeys=True, SetNumBurnInSteps=5000)
+    capsys.readouterr()
+    ROOT.RooStats.MCMCIntervalPlot(found).Draw()
+    said = capsys.readouterr().out.splitlines()
+    assert said[1].endswith("::DrawPosteriorKeysPdf: Couldn't get posterior Keys PDF.")
+    assert ["KeysMax" in said[4], "UpperLimit" in said[7], "LowerLimit" in said[10]] == [True] * 3
+    x, y = (ROOT.RooRealVar(name, name, 0, 1) for name in "xy")
+    two = ROOT.RooStats.MCMCInterval("two", ROOT.RooArgSet(x, y), found.GetChain())
+    two.SetUseKeys(True)
+    two.SetNumBurnInSteps(5000)
+    ROOT.RooStats.MCMCIntervalPlot(two).Draw()
+    assert capsys.readouterr().out == KEYS + (
+        "[#0] ERROR:InputArguments -- MCMCIntervalPlot::DrawKeysPdfInterval: "
+        "Couldn't get posterior Keys PDF.\n"
+    )

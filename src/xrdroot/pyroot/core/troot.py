@@ -913,11 +913,15 @@ class TInterpreter:
         if running is None:
             _processor("gInterpreter.Declare")(str(code))
             return True
+        from ...pycxx.runtime.namespace import DECLARED
         from ..pythonizing import looked_up
         from .interpmeta import record_declared_sources
+        from .stringmembers import keep_strings
 
         record_declared_sources(str(code))
+        before = dict(DECLARED)
         declared = running(str(code), "<Declare>", call=False)
+        keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
         pyroot = sys.modules["xrdroot.pyroot"]
