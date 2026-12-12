@@ -57,6 +57,7 @@ __all__ = [
     "TBaseClass",
     "TMethod",
     "TMethodArg",
+    "TProtoClass",
     "TFunctionTemplate",
     "kIsClass",
     "kIsStruct",
@@ -1199,6 +1200,15 @@ class TDataType(TNamed):
     def GetFullTypeName(self) -> str:
         """``GetFullTypeName``: the type's name, which for a fundamental type is its name."""
         return self._type_name
+
+    def Property(self) -> int:
+        """``Property()``: ``EProperty`` bits for a fundamental data type."""
+        return kIsFundamental
+
+    def AsString(self, buf: Any) -> str:
+        """``AsString(buf)``: format a scalar value or reference cell as text."""
+        value = buf.value if hasattr(buf, "value") else buf
+        return str(value)
 
     @staticmethod
     def GetDataType(code: Any) -> TDataType | None:
@@ -2690,6 +2700,30 @@ class TStreamerInfo(TNamed):
     def Build(self, isTransient: bool = False) -> None:
         self._built = True
 
+    def BuildCheck(self, file: Any = None, load: bool = True) -> bool:
+        """``BuildCheck``: register and check this layout against the in-memory class."""
+        del file, load
+        self._built = True
+        return not self._unmatched()
+
+    def CompareContent(
+        self,
+        cl: Any,
+        info: Any,
+        warn: bool = False,
+        complete: bool = False,
+        file: Any = None,
+    ) -> bool:
+        """``CompareContent``: whether ``info`` has the same element names and types as this."""
+        del cl, warn, complete, file
+        other_elems = getattr(info, "_elements", None)
+        if other_elems is None or len(other_elems) != len(self._elements):
+            return False
+        return all(
+            a.GetName() == b.GetName() and a.GetTypeName() == b.GetTypeName()
+            for a, b in zip(self._elements, other_elems, strict=True)
+        )
+
     def IsCompiled(self) -> bool:
         return self._built
 
@@ -3090,20 +3124,83 @@ class TMethodArg(str):
     """``TMethodArg``: one parameter in a ``TMethod`` signature.
 
     Subclasses ``str`` so equality with type-name strings stays intact while ROOT callers can
-    read ``GetFullTypeName()``, ``GetTypeName()``, and ``GetName()``.
+    read ``GetFullTypeName()``, ``GetTypeName()``, ``GetDefault()``, ``Property()``, and
+    ``GetName()``.
     """
 
     def GetFullTypeName(self) -> str:
         """``GetFullTypeName``: the parameter type with qualifiers (e.g. ``const char*``)."""
-        return str(self)
+        return str(self).split("=", 1)[0].strip()
 
     def GetTypeName(self) -> str:
         """``GetTypeName``: the base type stripped of ``const`` and pointer/reference sigils."""
-        return str(self).replace("const ", "").rstrip("&* ").strip()
+        return self.GetFullTypeName().replace("const ", "").rstrip("&* ").strip()
+
+    def GetTypeNormalizedName(self) -> str:
+        """``GetTypeNormalizedName``: canonicalised type spelling via ``TClassEdit``."""
+        return short_type(self.GetTypeName())
+
+    def GetDefault(self) -> str:
+        """``GetDefault``: default argument expression if present after ``=``, else ``""``."""
+        text = str(self)
+        return text.split("=", 1)[1].strip() if "=" in text else ""
+
+    def Property(self) -> int:
+        """``Property``: ``EProperty`` bitmask for ``const``/pointer/reference/default."""
+        head = self.GetFullTypeName()
+        bits = 0
+        if "const" in head:
+            bits |= kIsConstant
+        if "*" in head:
+            bits |= kIsPointer
+        if "&" in head:
+            bits |= kIsReference
+        if "=" in str(self):
+            bits |= kIsDefault
+        return bits
 
     def GetName(self) -> str:
         """``GetName``: parameter name (signatures store types only)."""
         return ""
+
+
+class TProtoClass(TNamed):
+    """``TProtoClass``: lightweight pre-loaded class metadata persisted in PCM/rootmap files."""
+
+    CLASS_TITLE = "Persistent prototype of a TClass"
+
+    def __init__(self, cl: Any = None) -> None:
+        if isinstance(cl, TClass):
+            name, version = cl.GetName(), cl.GetClassVersion()
+            self._tclass: TClass | None = cl
+        else:
+            name, version = (str(cl) if cl is not None else ""), 1
+            self._tclass = TClass.GetClass(name, False) if name else None
+        TNamed.__init__(self, name, name)
+        self._version = int(version)
+
+    def GetClassName(self) -> str:
+        return self._name
+
+    def GetClassVersion(self) -> int:
+        return self._version
+
+    def GetListOfDataMembers(self) -> Any:
+        from .collections import TList
+
+        return self._tclass.GetListOfDataMembers() if self._tclass is not None else TList()
+
+    def GetListOfBaseClasses(self) -> Any:
+        from .collections import TList
+
+        return self._tclass.GetListOfBases() if self._tclass is not None else TList()
+
+    def FillTClass(self, cl: Any) -> bool:
+        """``FillTClass(cl)``: populate ``cl``'s version from this prototype (True on match)."""
+        if cl is None or getattr(cl, "GetName", lambda: "")() != self._name:
+            return False
+        cl._version = self._version
+        return True
 
 
 class TMethod(TNamed):

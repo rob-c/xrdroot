@@ -20,6 +20,7 @@ __all__ = [
     "GSLIntegrator",
     "GSLMCIntegrator",
     "GSLMinimizer",
+    "GSLMultiFit",
     "GSLMultiRootFinder",
     "MultiRootFinder",
     "GSLNLSMinimizer",
@@ -437,6 +438,97 @@ class GSLMinimizer:
 
 class GSLNLSMinimizer(GSLMinimizer):
     """``GSLNLSMinimizer``: the least-squares GSL minimiser, the same interface."""
+
+
+def _lm_jacobian(
+    func: Any, x: np.ndarray[Any, Any], r0: np.ndarray[Any, Any]
+) -> np.ndarray[Any, Any]:
+    """Forward finite-difference Jacobian of residual vector ``func`` at ``x``."""
+    jac = np.empty((r0.size, x.size), dtype=np.float64)
+    for j in range(x.size):
+        h = 1e-7 * max(1.0, abs(float(x[j])))
+        xp = x.copy()
+        xp[j] += h
+        jac[:, j] = (np.asarray(func(xp), dtype=np.float64) - r0) / h
+    return jac
+
+
+class GSLMultiFit:
+    """``ROOT::Math::GSLMultiFit``: Levenberg-Marquardt nonlinear least-squares solver."""
+
+    def __init__(self, solver_type: Any = "lmsder") -> None:
+        self._type = str(solver_type or "lmsder")
+        self._func: Any = None
+        self._x = np.zeros(0, dtype=np.float64)
+        self._step = np.zeros(0, dtype=np.float64)
+        self._grad = np.zeros(0, dtype=np.float64)
+        self._cov = np.zeros((0, 0), dtype=np.float64)
+        self._lam = 1e-3
+        self._calls = 0
+
+    def SetFunction(self, func: Any, x0: Any) -> int:
+        """``SetFunction(f, x)``: set residual vector callable ``f(x)`` and starting point."""
+        self._func = func
+        self._x = np.asarray(list(x0), dtype=np.float64)
+        self._step = np.full(self._x.size, np.inf, dtype=np.float64)
+        self._grad = np.zeros(self._x.size, dtype=np.float64)
+        self._cov = np.eye(self._x.size, dtype=np.float64)
+        self._lam = 1e-3
+        self._calls = 0
+        return 0
+
+    def Iterate(self) -> int:
+        """``Iterate()``: execute one damped Levenberg-Marquardt iteration (0 on success)."""
+        if self._func is None:
+            return -1
+        r0 = np.asarray(self._func(self._x), dtype=np.float64)
+        jac = _lm_jacobian(self._func, self._x, r0)
+        self._calls += 1 + self._x.size
+        jtj = jac.T @ jac
+        self._grad = jac.T @ r0
+        damped = jtj + self._lam * (np.diag(np.maximum(np.diag(jtj), 1.0)))
+        step = -np.linalg.pinv(damped) @ self._grad
+        cand = self._x + step
+        r1 = np.asarray(self._func(cand), dtype=np.float64)
+        self._calls += 1
+        if float(r1 @ r1) <= float(r0 @ r0):
+            self._x, self._step = cand, step
+            self._lam = max(self._lam * 0.3, 1e-12)
+        else:
+            self._step = np.zeros_like(self._x)
+            self._lam = min(self._lam * 5.0, 1e12)
+        self._cov = np.linalg.pinv(jtj)
+        return 0
+
+    def TestDelta(self, epsabs: float, epsrel: float = 0.0) -> int:
+        """``TestDelta``: 0 when step size is within ``epsabs + epsrel * |x|``."""
+        tol = float(epsabs) + float(epsrel) * np.abs(self._x)
+        return 0 if bool(np.all(np.abs(self._step) <= tol)) else -2
+
+    def TestGradient(self, epsabs: float) -> int:
+        """``TestGradient``: 0 when gradient L1 norm is within ``epsabs``."""
+        return 0 if float(np.sum(np.abs(self._grad))) <= float(epsabs) else -2
+
+    def X(self) -> np.ndarray[Any, Any]:
+        return self._x
+
+    def Covar(self) -> np.ndarray[Any, Any]:
+        return self._cov
+
+    def Gradient(self) -> np.ndarray[Any, Any]:
+        return self._grad
+
+    def Edm(self) -> float:
+        return float(0.5 * (self._grad @ self._cov @ self._grad)) if self._grad.size else 0.0
+
+    def Type(self) -> str:
+        return self._type
+
+    def Name(self) -> str:
+        return self._type
+
+    def NCalls(self) -> int:
+        return self._calls
 
 
 def _eval_system(funcs: list[Any], x: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:

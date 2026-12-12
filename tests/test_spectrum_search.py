@@ -206,7 +206,9 @@ def test_the_fitter_root_makes_room_in_is_the_latest_fits(monkeypatch):
     from xrdroot.pyroot.core import fitters
 
     monkeypatch.setitem(fitters.LATEST, "result", None)
-    assert TVirtualFitter.Fitter(None, 40) is None
+    monkeypatch.setattr(fitters.TVirtualFitter, "_active", None)
+    created = TVirtualFitter.Fitter(None, 40)
+    assert created is not None and created.GetNumberTotalParameters() == 40
 
 
 def test_a_translated_macro_searches_its_c_arrays_and_its_array_of_rows(

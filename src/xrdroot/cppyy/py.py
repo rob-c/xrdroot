@@ -42,15 +42,28 @@ def remove_pythonization(callback: Callable[..., Any], namespace: str = "") -> b
     return False
 
 
-def pythonized(found: Any, name: str, namespace: str = "") -> Any:
-    """``found``, a class, after each callback for its namespace has run on it once."""
-    if not isinstance(found, type):
-        return found
+def _apply_callbacks(klass: type, name: str, namespace: str) -> None:
+    """Run every matching pythonization callback on ``klass`` at most once."""
     for callback, wanted in CALLBACKS:
-        key = (id(callback), id(found))
+        key = (id(callback), id(klass))
         if wanted == namespace and key not in _DONE:
             _DONE.add(key)
-            callback(found, getattr(found, "__cpp_name__", name))
+            callback(klass, getattr(klass, "__cpp_name__", name))
+
+
+def pythonized(found: Any, name: str, namespace: str = "") -> Any:
+    """``found``, a class, after callbacks for its bases and itself have run once."""
+    if not isinstance(found, type):
+        return found
+    for base in reversed(found.__mro__):
+        if base is object:
+            continue
+        if base is found:
+            _apply_callbacks(base, name, namespace)
+        elif hasattr(base, "__cpp_name__"):
+            cpp_name = str(base.__cpp_name__)
+            base_ns, _, short = cpp_name.rpartition("::")
+            _apply_callbacks(base, short or cpp_name, base_ns)
     return found
 
 

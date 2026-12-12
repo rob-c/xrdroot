@@ -237,6 +237,22 @@ def _as_rvec(given: Any) -> Any:
     return made
 
 
+def _stable_sort(values: Any) -> Any:
+    """``VecOps.StableSort(v)``: stable-sorted copy of ``v`` as an ``RVec``."""
+    arr = np.asarray(values)
+    return _made(np.sort(arr, kind="mergesort"))
+
+
+def _unique(values: Any) -> Any:
+    """``VecOps.Unique(v)``: unique sorted elements of ``v`` as an ``RVec``."""
+    return _made(np.unique(np.asarray(values)))
+
+
+def _from_rvec(values: Any) -> Any:
+    """``VecOps.FromRVec(v)``: unwrap an ``RVec`` to its underlying NumPy array."""
+    return values.data() if isinstance(values, _RVec) else np.asarray(values)
+
+
 class _VecOps:
     """``ROOT.VecOps``: ROOT's functions of one collection, and ``RVec`` itself."""
 
@@ -244,6 +260,9 @@ class _VecOps:
     Map = staticmethod(_map)
     Filter = staticmethod(_filter)
     AsRVec = staticmethod(_as_rvec)
+    FromRVec = staticmethod(_from_rvec)
+    StableSort = staticmethod(_stable_sort)
+    Unique = staticmethod(_unique)
 
     def __getattr__(self, name: str) -> Any:
         found = getattr(_batched, name, None)

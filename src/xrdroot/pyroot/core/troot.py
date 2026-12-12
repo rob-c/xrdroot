@@ -268,6 +268,16 @@ class TEnum(TNamed):
         """``IsScoped``: whether it is an ``enum class``, whose constants need its name."""
         return self._scoped
 
+    def IsValid(self) -> bool:
+        """``IsValid``: whether this descriptor names a real enumeration."""
+        return bool(self._name)
+
+    def Property(self) -> int:
+        """``Property``: ``EProperty`` bits for an enumeration (and scoped flag)."""
+        from .reflection import kIsEnum, kIsScopedEnum
+
+        return kIsEnum | (kIsScopedEnum if self._scoped else 0)
+
     def GetClass(self) -> Any:
         """``GetClass``: the ``TClass`` of the class or namespace owning the enum, or
         ``nullptr`` for one of the global namespace - which no class describes."""
@@ -374,6 +384,19 @@ class TGlobal(TNamed):
         return self._typename
 
     GetFullTypeName = GetTypeName
+
+    def Property(self) -> int:
+        """``Property``: ``EProperty`` bits for a global constant."""
+        from .reflection import kIsConstant, kIsStatic
+
+        return kIsConstant | kIsStatic
+
+    def GetArrayDim(self) -> int:
+        return 0
+
+    def GetMaxIndex(self, dim: int) -> int:
+        del dim
+        return -1
 
 
 def global_constants(owner: str = "") -> list[TGlobal]:

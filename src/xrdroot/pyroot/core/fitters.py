@@ -114,17 +114,22 @@ class TVirtualFitter(TNamed):
 
     CLASS_TITLE = "Abstract interface for fitting"
     _default = "Minuit"
+    _active: Any = None
 
     @staticmethod
     def GetFitter() -> Any:
         """``GetFitter``: the latest fit's fitter - ``None`` before any fit."""
-        return TBackCompFitter(LATEST["result"]) if LATEST["result"] is not None else None
+        if LATEST["result"] is not None:
+            return TBackCompFitter(LATEST["result"])
+        return TVirtualFitter._active
 
     @staticmethod
     def Fitter(obj: Any = None, maxpar: int = 25) -> Any:
-        """``TVirtualFitter::Fitter(obj, maxpar)``: the fitter, as ``GetFitter`` - where ROOT
-        would also make room for ``maxpar`` parameters, which a fit here never runs short of."""
-        return TVirtualFitter.GetFitter()
+        """``TVirtualFitter::Fitter(obj, maxpar)``: active fitter or a fresh Minuit fitter."""
+        if obj is not None and LATEST["result"] is not None:
+            return TBackCompFitter(LATEST["result"])
+        TVirtualFitter._active = _VirtualMinuitFitter(int(maxpar))
+        return TVirtualFitter._active
 
     @staticmethod
     def SetDefaultFitter(name: Any = "") -> None:
@@ -134,6 +139,47 @@ class TVirtualFitter(TNamed):
     @staticmethod
     def GetDefaultFitter() -> str:
         return TVirtualFitter._default
+
+
+class _VirtualMinuitFitter(TVirtualFitter):
+    """Standalone ``TVirtualFitter`` backed by :class:`TMinuit` for custom-FCN fits."""
+
+    def __init__(self, maxpar: int = 25) -> None:
+        super().__init__("Minuit", "Minuit")
+        from ..mathsfit import TMinuit
+
+        self._minuit = TMinuit(int(maxpar))
+
+    def SetParameter(
+        self, ipar: int, parname: Any, value: float, verr: float, vlow: float, vhigh: float
+    ) -> int:
+        self._minuit.DefineParameter(
+            int(ipar), str(parname), float(value), float(verr), float(vlow), float(vhigh)
+        )
+        return 0
+
+    def SetFCN(self, fcn: Any) -> None:
+        self._minuit.SetFCN(fcn)
+
+    def ExecuteCommand(self, command: Any, args: Any = None, nargs: int = 0) -> int:
+        self._minuit.mnexcm(str(command), args, int(nargs))
+        return int(self._minuit._status)
+
+    def GetNumberTotalParameters(self) -> int:
+        return int(self._minuit._npars)
+
+    def GetParameter(self, i: int) -> float:
+        return float(self._minuit.GetParameterValue(int(i)))
+
+    def GetParError(self, i: int) -> float:
+        cov = self._minuit._covariance()
+        if cov is None or int(i) >= cov.shape[0]:
+            return float(self._minuit._step[int(i)])
+        return float(np.sqrt(max(float(cov[int(i), int(i)]), 0.0)))
+
+    def GetCovarianceMatrixElement(self, i: int, j: int) -> float:
+        cov = self._minuit._covariance()
+        return 0.0 if cov is None else float(cov[int(i), int(j)])
 
 
 class TBackCompFitter(TVirtualFitter):

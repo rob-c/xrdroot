@@ -26,7 +26,7 @@ NAMES = (
 "TListOfFunctionsIter", "TLockGuard", "TMD5", "TMacOSXSystem", "TMemberInspector",
 "TMemberStreamer", "TMessageHandler", "TNotifyLinkBase",
 "TObjOptLink", "TObjectRefSpy", "TObjectSpy", "TObjectTable", "TOptionListItem",
-"TOrdCollectionIter", "TPickerStackGuard", "TPoint", "TProcessEventTimer", "TProtoClass",
+"TOrdCollectionIter", "TPickerStackGuard", "TPoint", "TProcessEventTimer",
 "TQClass", "TQCommand", "TQConnection", "TQObjSender", "TQObject", "TQUndoManager", "TRealData",
 "TRedirectOutputGuard", "TRefArrayIter", "TRefCnt", "TRefTable", "TRegexp", "TRemoteObject",
 "TRootIOCtor", "TSignalHandler", "TSortedList", "TStdExceptionHandler", "TStorage",

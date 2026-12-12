@@ -35,6 +35,26 @@ NUMBERS = {
     "bool": np.bool_,
 }
 
+#: ROOT and C99 fixed-width integer/floating typedefs normalised to fundamental spellings.
+TYPEDEFS: dict[str, str] = {
+    "Bool_t": "bool",
+    "Int_t": "int",
+    "int32_t": "int",
+    "UInt_t": "unsigned int",
+    "uint32_t": "unsigned int",
+    "Long_t": "long",
+    "Long64_t": "long",
+    "int64_t": "long",
+    "ULong_t": "unsigned long",
+    "ULong64_t": "unsigned long",
+    "uint64_t": "unsigned long",
+    "size_t": "unsigned long",
+    "Float_t": "float",
+    "float32": "float",
+    "Double_t": "double",
+    "float64": "double",
+}
+
 #: ``RVecF`` and its kin: the element type of each short name of an ``RVec``.
 RVEC_ALIASES = {
     "F": "float",
@@ -58,7 +78,8 @@ class CxxType:
         found = CONTAINER.match(text)
         self.spelled = spelled
         self.container: str | None = found.group(1) if found else None
-        self.element = self._element(text, found)
+        raw_element = self._element(text, found)
+        self.element = TYPEDEFS.get(raw_element, raw_element)
         if self.element not in NUMBERS:
             raise UnsupportedFeatureError(
                 f"ROOT.Numba.Declare is given the type {spelled!r}; xrdroot's takes the "
