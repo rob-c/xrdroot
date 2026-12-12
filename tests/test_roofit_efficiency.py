@@ -73,7 +73,9 @@ def test_a_conditional_category_is_drawn_at_each_events_value_and_plotted_as_a_f
     assert data.numEntries() == 2000 and 0.75 < float(np.mean(states)) < 0.87
     edges = np.linspace(-10, 10, 5)
     made = from_efficiency("h", edges, [3, 0, 60, 0], [1, 0, 70, 5], 0.5)
-    assert made.y.tolist() == [0.75, 0.0, 60 / 130, 0.0] and made.entries == 139.0
+    # An empty bin has no efficiency, and the points no number of events: RooHist's entries are -1.
+    np.testing.assert_array_equal(made.y, [0.75, np.nan, 60 / 130, 0.0])
+    assert made.entries == -1.0
     assert made.members["fEXlow"][0] == 1.25
     assert isinstance(data, RooDataSet)
 

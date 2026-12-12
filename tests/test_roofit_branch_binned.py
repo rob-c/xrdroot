@@ -62,10 +62,12 @@ class Channel:
 
 
 def test_the_binned_likelihood_is_the_poisson_sum_bin_by_bin(capsys: Any) -> None:
-    """Counted bin by bin, the empty bin as nothing; named after the sum, not normalised."""
+    """Counted bin by bin, the empty bin as nothing; its sum named after the density, not
+    normalised, in the wrapper ``createNLL`` gives."""
     ch = Channel()
     nll = ch.model.createNLL(ch.hist("obs", (5.0, 7.0, 2.0, 0.0)))
-    assert nll.GetName() == "nll_model_obs"
+    assert nll.GetName() == "RooEvaluatorWrapper"
+    assert "topNode=nll_model_obs " in nll.printArgs()
     assert "RooAbsPdf::fitTo(model) fixing normalization" in capsys.readouterr().out
     assert nll.getVal() == 5.334787616875348
     ch.mu.setVal(2.0)
