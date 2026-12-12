@@ -72,7 +72,7 @@ ROOT_LIBRARIES = frozenset(
     libHistFactory libRooFitCodegen libRooBatchCompute libTMVA libTMVAUtils libPyMVA libMinuit
     libMinuit2 libFumili libFoam libQuadp libSpectrum libSpectrumPainter libSPlot libMLP
     libXMLIO libXMLParser libSQLIO libROOTDataFrame libROOTVecOps libROOTNTuple
-    libROOTNTupleUtil libROOTHist libROOTHistUtil libImt libMultiProc libEG libGenetic
+    libROOTNTupleUtil libROOTHist libROOTHistUtil libImt libMultiProc libEG libEGPythia8 libGenetic
     libUnfold libFFTW libNew libRecorder libROOTTPython libROOTGpadv7 libROOTGraphicsPrimitives
     libROOTCanvasPainter libROOTWebDisplay libWebGui6 libRHTTP libNetxNG libRDAVIX libGviz
     libRGL libEve libRCsg libVc libvectorDict libmapDict liblistDict libdequeDict libsetDict

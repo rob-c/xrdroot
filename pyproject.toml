@@ -76,6 +76,8 @@ plotly = ["plotly>=5.11"]
 gui = ["dash>=2.14"]
 # ROOT.Numba.Declare: a Python function compiled for C++ to call, as ROOT compiles it.
 numba = ["numba>=0.59"]
+# TPythia8: Pythia 8 as its own authors publish it. ROOT 6.40's events are 8.312's.
+pythia = ["pythia8mc>=8.312"]
 bokeh = ["bokeh>=3.1"]
 hep = ["mplhep>=0.3"]
 lz4 = ["lz4>=4", "xxhash>=3"]
@@ -238,9 +240,10 @@ ignore_missing_imports = true
 module = ["lz4.*", "zstandard.*", "tensorflow.*", "skimage", "skimage.*"]
 ignore_missing_imports = true
 
-# numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles.
+# numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles. Nor does
+# pythia8mc, which is a compiled module and nothing else.
 [[tool.mypy.overrides]]
-module = ["numba", "numba.*"]
+module = ["numba", "numba.*", "pythia8mc"]
 ignore_missing_imports = true
 
 # Dash, which ``xrdroot.plot.serve`` reaches behind a refusal naming the extra that
@@ -462,7 +465,7 @@ hard = ["numpy", "pycxx"]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
 hard = ["numpy", "pycxx"]
-optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
+optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "pythia8mc", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]
