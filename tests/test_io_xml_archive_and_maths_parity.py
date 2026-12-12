@@ -362,11 +362,9 @@ def test_tmultidimfit_bases_getters_and_virtual_fitter(tmp_path: Path) -> None:
 
 
 def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
-    prev_result = fitters.LATEST["result"]
-    prev_active = fitters.TVirtualFitter._active
+    before = dict(fitters.LATEST)
     try:
-        fitters.LATEST["result"] = None
-        fitters.TVirtualFitter._active = None
+        fitters.LATEST.update(result=None, fitter=None, room=0)
         vf = fitters.TVirtualFitter.Fitter(None, 2)
         vf.SetParameter(0, "a", 0.0, 0.2, 0.0, 0.0)
         vf.SetParameter(1, "b", 0.0, 0.2, 0.0, 0.0)
@@ -378,11 +376,11 @@ def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
 
         vf.SetFCN(fcn)
         vf.ExecuteCommand("MIGRAD", [500.0, 0.01], 2)
-        fitters.LATEST["result"] = object()
+        assert fitters.TVirtualFitter.GetFitter() is vf
+        fitters.TVirtualFitter.SetFitter(fitters.TBackCompFitter(object()), 2)
         backcomp = fitters.TVirtualFitter.Fitter(object(), 2)
-        fitters.LATEST["result"] = None
         assert (
-            fitters.TVirtualFitter.GetFitter() is vf,
+            fitters.TVirtualFitter.GetFitter() is backcomp,
             isinstance(backcomp, fitters.TBackCompFitter),
             vf.GetNumberTotalParameters(),
             abs(vf.GetParameter(0) - 3.0) < 1e-3,
@@ -391,8 +389,7 @@ def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
             vf.GetCovarianceMatrixElement(0, 0) > 0,
         ) == (True, True, 2, True, True, True, True)
     finally:
-        fitters.LATEST["result"] = prev_result
-        fitters.TVirtualFitter._active = prev_active
+        fitters.LATEST.update(before)
 
     vec = ROOT.VecOps.RVec["double"]([3.0, 1.0, 2.0, 1.0])
     assert (
