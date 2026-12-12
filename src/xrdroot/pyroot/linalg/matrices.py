@@ -189,6 +189,10 @@ class TMatrixT(TObject):
             return
         self.values, self.rowlwb, self.collwb = _made(type(self), args)
         self.values = self.values.astype(self.DTYPE)
+        if self.SYMMETRIC and self.values.size and not np.allclose(self.values, self.values.T):
+            from ..core.messages import message
+
+            message("Error", "SetMatrixArray", "Matrix is not symmetric after Set")
 
     def _promised_by(self, lazy: TMatrixTLazy) -> None:
         """``TMatrixT(const TMatrixTLazy &)``: the bounds promised, then the promise forced."""
@@ -265,6 +269,14 @@ class TMatrixT(TObject):
             self.values[int(i[0]) - self.rowlwb, int(i[1]) - self.collwb] = value
         else:
             self.values[int(i) - self.rowlwb] = value
+
+    def SetElement(self, row: int, col: int, value: float) -> None:
+        """``SetElement(i, j, val)``: set element ``(row, col)`` using matrix lower bounds."""
+        self.values[int(row) - self.rowlwb, int(col) - self.collwb] = value
+
+    def GetElement(self, row: int, col: int) -> float:
+        """``GetElement(i, j)``: read element ``(row, col)`` using matrix lower bounds."""
+        return float(self.values[int(row) - self.rowlwb, int(col) - self.collwb])
 
     def matrix(self) -> np.ndarray[Any, Any]:
         """The elements, as the engine takes them."""

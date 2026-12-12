@@ -1022,6 +1022,11 @@ class TFile(TDirectoryFile):
         text = str(name)
         if "#" in text:
             return _open_archive_member(text)
+        if text.lower().endswith(".xml") and not is_remote(text):
+            from .xmlbuffer import TXMLFile
+
+            xml_file = TXMLFile(name, option, ftitle, compress)
+            return None if xml_file.IsZombie() else xml_file
         if is_remote(text):
             made: TFile = TWebFile(name, option)
         else:

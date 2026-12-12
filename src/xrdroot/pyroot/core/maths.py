@@ -107,17 +107,95 @@ class Minim1D:
     kBRENT, kGOLDENSECTION, kBISECTION = range(3)
 
 
+def _as_cxx_complex(roots: list[complex]) -> Any:
+    """Wrap Python ``complex`` values in ``std::vector<std::complex<double>>``."""
+    from ...cppstd.containers import class_for
+    from ...cppstd.stdlib import complex_type
+
+    ctor = complex_type("double")
+    vec_cls: Any = class_for("std::vector<complex<double>>")
+    return vec_cls([ctor(float(z.real), float(z.imag)) for z in roots])
+
+
+def _cbrt(x: float) -> float:
+    """Real cube root preserving sign."""
+    return math.copysign(abs(x) ** (1.0 / 3.0), x)
+
+
+def _depressed_cubic_root(a: float, b: float) -> float:
+    """One real root of ``t^3 + a t + b = 0``."""
+    half_b = -0.5 * b
+    disc = half_b * half_b + (a / 3.0) ** 3
+    if disc >= 0.0:
+        sq = math.sqrt(disc)
+        return _cbrt(half_b + sq) + _cbrt(half_b - sq)
+    rho = math.sqrt(max(-a / 3.0, 0.0))
+    cos_val = max(-1.0, min(1.0, half_b / (rho * rho * rho)))
+    return 2.0 * rho * math.cos(math.acos(cos_val) / 3.0)
+
+
+def _cubic_real_root(p: float, q: float, r: float) -> float:
+    """One real root of the monic cubic ``y^3 + p y^2 + q y + r = 0``."""
+    p3 = p / 3.0
+    a = q - p * p3
+    b = 2.0 * p3**3 - p3 * q + r
+    return _depressed_cubic_root(a, b) - p3
+
+
+def _quadratic_roots(a: complex, b: complex, c: complex) -> list[complex]:
+    """Exact roots of ``a x^2 + b x + c = 0``."""
+    import cmath
+
+    disc = cmath.sqrt(b * b - 4.0 * a * c)
+    return [(-b - disc) / (2.0 * a), (-b + disc) / (2.0 * a)]
+
+
+def _depressed_quartic(b1: float, c1: float, d1: float, e1: float) -> tuple[float, float, float]:
+    """Depressed quartic coefficients ``(p, q, r)`` for ``y^4 + p y^2 + q y + r = 0``."""
+    b2 = b1 * b1
+    p = c1 - 0.375 * b2
+    q = d1 - 0.5 * b1 * c1 + 0.125 * b1 * b2
+    r = e1 - 0.25 * b1 * d1 + 0.0625 * b2 * c1 - 3.0 * b2 * b2 / 256.0
+    return p, q, r
+
+
+def _quartic_roots(a: float, b: float, c: float, d: float, e: float) -> list[complex]:
+    """Ferrari's analytical solver for ``a x^4 + b x^3 + c x^2 + d x + e = 0``."""
+    import cmath
+
+    b1 = b / a
+    shift = -0.25 * b1
+    p, q, r = _depressed_quartic(b1, c / a, d / a, e / a)
+    if abs(q) <= 1e-14:
+        ys = _quadratic_roots(1.0, p, r)
+        return [shift + sign * cmath.sqrt(y) for y in ys for sign in (-1.0, 1.0)]
+    z0 = _cubic_real_root(-0.5 * p, -r, 0.5 * r * p - 0.125 * q * q)
+    u = cmath.sqrt(2.0 * z0 - p)
+    w = q / (2.0 * u)
+    roots = _quadratic_roots(1.0, u, z0 - w) + _quadratic_roots(1.0, -u, z0 + w)
+    return [shift + z for z in roots]
+
+
 class Polynomial(IGenFunction):
     """``ROOT::Math::Polynomial``: ``p[0] + p[1] x + … + p[order] x**order``.
 
-    The coefficients are ROOT's to set in place, so a minimiser holding a reference
-    to one sees whatever the caller last set, as ROOT's ``IGenFunction &`` does.
+    Accepts either ``Polynomial(order[, c0, c1, ...])`` (constant-first) or ROOT's
+    high-degree-first analytical constructors ``Polynomial(a, b, c, d, e)`` for quartics.
     """
 
-    def __init__(self, order: int, *coefficients: Any) -> None:
-        self._p = [0.0] * (int(order) + 1)
-        if coefficients:
+    def __init__(self, order: Any, *coefficients: Any) -> None:
+        if not coefficients:
+            self._p = [0.0] * (int(order) + 1)
+        elif (
+            isinstance(order, int)
+            and not isinstance(order, bool)
+            and len(coefficients) == order + 1
+        ):
+            self._p = [0.0] * (order + 1)
             self.SetParameters(*coefficients)
+        else:
+            # High-degree-first ROOT constructor: Polynomial(a, b, c, d, e) -> a x^4 + ... + e.
+            self._p = [float(v) for v in reversed((order, *coefficients))]
 
     def Order(self) -> int:
         """``Order()``: one less than the number of coefficients."""
@@ -154,6 +232,25 @@ class Polynomial(IGenFunction):
         for power in range(len(self._p) - 1, 0, -1):
             value = value * x + power * self._p[power]
         return value
+
+    def FindNumRoots(self) -> Any:
+        """``FindNumRoots()``: numerical complex roots via companion-matrix eigenvalues."""
+        import numpy as np
+
+        high_first = list(reversed(self._p))
+        roots = [complex(z) for z in np.roots(high_first)]
+        return _as_cxx_complex(roots)
+
+    def FindRoots(self) -> Any:
+        """``FindRoots()``: analytical roots for degree <= 4, numerical otherwise."""
+        high_first = list(reversed(self._p))
+        if len(high_first) == 5 and high_first[0] != 0.0:
+            return _as_cxx_complex(_quartic_roots(*high_first))
+        if len(high_first) == 3 and high_first[0] != 0.0:
+            return _as_cxx_complex(_quadratic_roots(*high_first))
+        if len(high_first) == 2 and high_first[0] != 0.0:
+            return _as_cxx_complex([complex(-high_first[1] / high_first[0], 0.0)])
+        return self.FindNumRoots()
 
 
 def _si_series(x: float) -> float:
