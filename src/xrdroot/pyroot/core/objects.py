@@ -697,6 +697,10 @@ class TNamed(TObject):
         mine, theirs = self.GetName(), other.GetName()
         return int(mine > theirs) - int(mine < theirs)
 
+    def IsSortable(self) -> bool:
+        """``IsSortable``: a name is something to be ordered by."""
+        return True
+
     def Sizeof(self) -> int:
         return len(self.GetName()) + len(self.GetTitle())
 
