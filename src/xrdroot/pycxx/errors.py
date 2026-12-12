@@ -17,6 +17,9 @@ from pycxx.errors import (
     MacroError as MacroError,
 )
 from pycxx.errors import (
+    NothingToRun as NothingToRun,
+)
+from pycxx.errors import (
     Refusal as Refusal,
 )
 from pycxx.errors import (
@@ -31,6 +34,7 @@ from pycxx import errors as _engine
 __all__ = [
     "CxxError",
     "MacroError",
+    "NothingToRun",
     "Refusal",
     "Unsupported",
     "Where",

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..pycxx import execute as _cxx
-from ..pycxx.errors import MacroError, Refusal
+from ..pycxx.errors import MacroError, NothingToRun, Refusal
 from ..pycxx.runtime.namespace import DECLARED
 from ..pycxx.runtime.objects import static_storage
 from ..pycxx.translation import translation
@@ -348,7 +348,8 @@ def run_program(
     first file is called with ``args``, as ``root -b -q`` calls it, its value
     printed and exited with; else ``main(argc, argv)``, its value the exit
     status, as a compiled program's; else the GoogleTest tests the files
-    define, as ``gtest_main`` runs them; else - nothing to run - a refusal.
+    define, as ``gtest_main`` runs them; else - nothing to run - a refusal,
+    but for one macro on its own, which ROOT then only loads (:func:`_only_loaded`).
     ``argv`` is the program's whole command line, its name first.
 
     ``session`` is the name ``gROOT`` takes while it runs. A program started by
@@ -374,7 +375,28 @@ def run_program(
     # The files are loaded and then started from the first one, and it is that macro which runs:
     # a ``.x`` inside it pushes its own name and finds this one again when it returns.
     with named(session), running(paths[0]):
-        return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
+        try:
+            return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
+        except NothingToRun:
+            if len(wheres) > 1 or GTEST.search(_read(wheres[0])):
+                raise
+            return _only_loaded(wheres[0])
+
+
+#: The header of a test program, which is wrong to have no tests.
+GTEST = re.compile(r"^\s*#\s*include\s*[<\"]gtest/", re.MULTILINE)
+
+
+def _only_loaded(where: Path) -> int:
+    """``root file.C`` of a file with no function of its name: cling's warning, and success.
+
+    The file has been loaded, which is all ``.L`` does, and ROOT goes on. A program of several
+    files, or of tests, is no macro: one with nothing to run has lost what it was to run.
+    """
+    sys.stdout.flush()
+    sys.stderr.write(f"warning: Failed to call `{where.stem}()` to execute the macro.\n"
+                     "Add this function or rename the macro. Falling back to `.L`.\n")  # fmt: skip
+    return 0
 
 
 def _compiled(spec: str, args: tuple[Any, ...]) -> int:
