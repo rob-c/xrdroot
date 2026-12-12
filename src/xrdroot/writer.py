@@ -1963,6 +1963,12 @@ def _array_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
     return classname, bytes(buf.data), ()
 
 
+def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
+    """What ``obj`` writes as inside another object's record: its class, its bytes, the layouts
+    it needs. No class is referred back to, so the bytes are the same wherever they go."""
+    return _payload(obj)
+
+
 def _object_payload(
     value: Histogram | Graph | Efficiency | Function | MultiGraph | NDHistogram,
 ) -> tuple[str, bytes, tuple[str, ...]]:
