@@ -193,6 +193,8 @@ class WebFile:
             with self._http.open(request, timeout=self._timeout) as response:
                 status = int(response.status)
                 body = response.read() if limit is None else response.read(limit)
+                if status == 200 and limit and len(body) < limit and response.length:
+                    raise OSError(f"the connection ended {response.length} bytes short")
                 return status, response.headers, body
         except OSError as why:  # a status the server sent, or a connection that would not open
             if isinstance(why, urllib.error.HTTPError) and not (head and why.code in (405, 501)):
@@ -257,7 +259,23 @@ class WebFile:
         return self._ranged(offset, size)
 
     def _ranged(self, offset: int, size: int) -> bytes:
-        """One range request for ``size`` bytes from ``offset``."""
+        """``size`` bytes from ``offset``, the rest asked for again when a connection ends early.
+
+        The client library reports an answer cut short as its end, so a range that stops before
+        the bytes asked for, and before the file does, is continued from where it stopped. One
+        that brings nothing at all is what a server gives that has no more to send.
+        """
+        got = self._answered(offset, size)
+        last = min(offset + size, self._size)
+        while got and offset + len(got) < last:
+            more = self._answered(offset + len(got), last - offset - len(got))
+            if not more:
+                break
+            got += more
+        return got
+
+    def _answered(self, offset: int, size: int) -> bytes:
+        """What one range request for ``size`` bytes from ``offset`` brings."""
         last = offset + size - 1
         request = urllib.request.Request(self.name, headers={"Range": f"bytes={offset}-{last}"})
         status, headers, body = self._ask(request, FULL_CACHE_LIMIT + 1)

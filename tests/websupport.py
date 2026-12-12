@@ -56,6 +56,8 @@ class Served:
     #: The ``Range`` headers it was sent, in the order they came, ``""`` for a request without one.
     asked: list[str] = field(default_factory=list)
     port: int = 0
+    #: For each answer to come, how many bytes of its body are sent before the connection ends.
+    cut: list[int] = field(default_factory=list)
 
     def url(self, name: str) -> str:
         """Where this server serves the file called ``name``."""
@@ -131,7 +133,7 @@ class _Handler(http.server.SimpleHTTPRequestHandler):
         for name, value in headers.items():
             self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(body[: self.served.cut.pop(0)] if self.served.cut else body)
 
     def _range(self, found: bytes, first: int, last: int) -> None:
         """One range of the file, ``first`` to ``last`` clamped to its end, as a ``206``."""
