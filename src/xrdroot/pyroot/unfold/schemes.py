@@ -119,10 +119,12 @@ class TUnfoldBinning(TNamed):
                   over: Any = False) -> bool:  # fmt: skip
         if self.HasUnconnectedBins():
             self.Fatal("AddAxis", "node already has %d bins without axis", self._node.size)
+        if len(edges) < 2:
+            self.Fatal("AddAxis", "number of bins %d is not positive", len(edges) - 1)
         for at, (low, high) in enumerate(pairwise(edges), 1):
             if not low < high:
                 self.Fatal("AddAxis", "bins not in order x[%d]=%f <= %f=x[%d]",
-                            at, high, low, at - 1)  # fmt: skip
+                           at, high, low, at - 1)  # fmt: skip
         self._node.add_axis(Axis(name, tuple(edges), bool(under), bool(over)))
         return True
 
@@ -499,7 +501,7 @@ class TUnfoldBinning(TNamed):
         made.SetBinFactor(members["fBinFactorConstant"], _weight(members["fBinFactorFunction"]))
         child = members["childNode"]
         while child is not None:
-            made.AddBinning(TUnfoldBinning.read(child))
+            made.AddBinning(_class_of(child).read(child))
             child = _flat(child)["nextNode"]
         return made
 
@@ -515,6 +517,13 @@ class TUnfoldBinning(TNamed):
 def _flat(held: dict[str, Any]) -> dict[str, Any]:
     """A node's members, whichever class it was: one read from a document keeps them in its base."""
     return {**held, **(held.get("TUnfoldBinning") or {})}
+
+
+def _class_of(held: dict[str, Any]) -> type[TUnfoldBinning]:
+    """The class of a node below another: one read from a document has this one for its base."""
+    from .xml import TUnfoldBinningXML
+
+    return TUnfoldBinningXML if "TUnfoldBinning" in held else TUnfoldBinning
 
 
 def _labels(members: dict[str, Any]) -> list[str]:

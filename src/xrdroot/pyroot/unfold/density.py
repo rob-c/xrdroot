@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from functools import partial
+from functools import partial, wraps
 from typing import Any
 
 import numpy as np
@@ -18,6 +18,7 @@ from ...unfold import Scheme, scan_tau
 from ...unfold.binning import Neighbours, Steering
 from ...unfold.inversion import Matrix
 from ...unfold.response import CURVATURE, DERIVATIVE, NO_CONDITIONS, SIZE
+from ..core.hists import TH1
 from . import enums
 from .cells import assign, cells, give, plane
 from .schemes import TUnfoldBinning
@@ -86,6 +87,20 @@ _INCOMPATIBLE = {
     "output": "Output binning incompatible number of bins: axis %d binning scheme %d (%d)",
     "input": "Input binning incompatible number of bins:axis %d binning scheme %d (%d) ",
 }
+
+
+def _or_the_bases(method: Callable[..., Any]) -> Any:
+    """``method``, which makes a histogram of a name, or the base classes' of its name, which
+    fills one: those are called through a ``TUnfoldSys &`` in C++, where a method is found by
+    the type of the reference, and here by the histogram they are given first."""
+    fill = getattr(TUnfoldSys, method.__name__)
+
+    @wraps(method)
+    def either(self: TUnfoldDensity, first: Any, *rest: Any, **named: Any) -> Any:
+        chosen = fill if isinstance(first, TH1) else method
+        return chosen(self, first, *rest, **named)
+
+    return either
 
 
 class TUnfoldDensity(TUnfoldSys):
@@ -230,30 +245,27 @@ class TUnfoldDensity(TUnfoldSys):
         fill(hist, sent)
         return hist
 
+    @_or_the_bases
     def GetOutput(self, histogramName: Any, histogramTitle: Any = None,
                   distributionName: Any = None, projectionMode: Any = None,
                   useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetOutput``: the truth, with the data's errors."""
-        if not isinstance(histogramName, str):
-            return super().GetOutput(histogramName, histogramTitle)
         return self._vector(super().GetOutput, self._truth(distributionName), histogramName,
                             histogramTitle, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetBias(self, histogramName: Any, histogramTitle: Any = None,
                 distributionName: Any = None, projectionMode: Any = None,
                 useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetBias``: what the regularisation holds the truth to."""
-        if not isinstance(histogramName, str):
-            return super().GetBias(histogramName, histogramTitle)
         return self._vector(super().GetBias, self._truth(distributionName), histogramName,
                             histogramTitle, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetFoldedOutput(self, histogramName: Any, histogramTitle: Any = None,
                         distributionName: Any = None, projectionMode: Any = None,
                         useAxisBinning: bool = True, addBgr: bool = False) -> Any:  # fmt: skip
         """``GetFoldedOutput``: the truth as it would be measured, with the backgrounds if asked."""
-        if not isinstance(histogramName, str):
-            return super().GetFoldedOutput(histogramName, histogramTitle)
         fill = super().GetFoldedOutput
 
         def both(hist: Any, sent: Matrix) -> None:
@@ -264,7 +276,8 @@ class TUnfoldDensity(TUnfoldSys):
         return self._vector(both, self._data(distributionName), histogramName, histogramTitle,
                             projectionMode, useAxisBinning)  # fmt: skip
 
-    def GetBackground(self, histogramName: Any, bgrSource: Any = None,  # type: ignore[override]
+    @_or_the_bases
+    def GetBackground(self, histogramName: Any, bgrSource: Any = None,
                       histogramTitle: Any = None,
                       distributionName: Any = None, projectionMode: Any = None,
                       useAxisBinning: bool = True, includeError: int = 3) -> Any:  # fmt: skip
@@ -274,21 +287,19 @@ class TUnfoldDensity(TUnfoldSys):
                             self._data(distributionName), histogramName, histogramTitle,
                             projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetInput(self, histogramName: Any, histogramTitle: Any = None,
                  distributionName: Any = None, projectionMode: Any = None,
                  useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetInput``: the data as they are unfolded."""
-        if not isinstance(histogramName, str):
-            return super().GetInput(histogramName, histogramTitle)
         return self._vector(super().GetInput, self._data(distributionName), histogramName,
                             histogramTitle, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetRhoItotal(self, histogramName: Any, histogramTitle: Any = None,
                      distributionName: Any = None, projectionMode: Any = None,
                      useAxisBinning: bool = True, ematInv: Any = None) -> Any:  # fmt: skip
         """``GetRhoItotal``: the global correlations, every source of error included."""
-        if not isinstance(histogramName, str):
-            return super().GetRhoItotal(histogramName, histogramTitle, distributionName)
         return self._correlated(super().GetRhoItotal, histogramName, histogramTitle,
                                 distributionName, projectionMode, useAxisBinning,
                                 ematInv)  # fmt: skip
@@ -315,18 +326,18 @@ class TUnfoldDensity(TUnfoldSys):
             give([wanted], [inverse])
         return hist
 
-    def GetDeltaSysSource(self, source: Any, histogramName: Any,  # type: ignore[override]
+    @_or_the_bases
+    def GetDeltaSysSource(self, source: Any, histogramName: Any,
                           histogramTitle: Any = None,
                           distributionName: Any = None, projectionMode: Any = None,
                           useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetDeltaSysSource``: how far one systematic source moves the truth."""
-        if not isinstance(source, str):
-            return super().GetDeltaSysSource(source, histogramName, histogramTitle)
         fill = super().GetDeltaSysSource
         return self._vector(lambda hist, sent: fill(hist, source, sent),
                             self._truth(distributionName), histogramName, histogramTitle,
                             projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetDeltaSysBackgroundScale(self, bgrSource: Any, histogramName: Any,
                                    histogramTitle: Any = None, distributionName: Any = None,
                                    projectionMode: Any = None,
@@ -337,6 +348,7 @@ class TUnfoldDensity(TUnfoldSys):
                             self._truth(distributionName), histogramName, histogramTitle,
                             projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetDeltaSysTau(self, histogramName: Any, histogramTitle: Any = None,
                        distributionName: Any = None, projectionMode: Any = None,
                        useAxisBinning: bool = True) -> Any:  # fmt: skip
@@ -344,16 +356,15 @@ class TUnfoldDensity(TUnfoldSys):
         return self._vector(super().GetDeltaSysTau, self._truth(distributionName), histogramName,
                             histogramTitle, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetEmatrixSysUncorr(self, histogramName: Any, histogramTitle: Any = None,
                             distributionName: Any = None, projectionMode: Any = None,
                             useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetEmatrixSysUncorr``: the covariance from the response's statistical errors."""
-        if not isinstance(histogramName, str):
-            clear = True if distributionName is None else bool(distributionName)
-            return super().GetEmatrixSysUncorr(histogramName, histogramTitle, clear)
         return self._covariance(super().GetEmatrixSysUncorr, histogramName, histogramTitle,
                                 distributionName, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetEmatrixSysBackgroundUncorr(self, bgrSource: Any, histogramName: Any,
                                       histogramTitle: Any = None, distributionName: Any = None,
                                       projectionMode: Any = None,
@@ -364,6 +375,7 @@ class TUnfoldDensity(TUnfoldSys):
                                 histogramName, histogramTitle, distributionName, projectionMode,
                                 useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetEmatrixInput(self, histogramName: Any, histogramTitle: Any = None,
                         distributionName: Any = None, projectionMode: Any = None,
                         useAxisBinning: bool = True) -> Any:  # fmt: skip
@@ -371,12 +383,11 @@ class TUnfoldDensity(TUnfoldSys):
         return self._covariance(super().GetEmatrixInput, histogramName, histogramTitle,
                                 distributionName, projectionMode, useAxisBinning)  # fmt: skip
 
+    @_or_the_bases
     def GetEmatrixTotal(self, histogramName: Any, histogramTitle: Any = None,
                         distributionName: Any = None, projectionMode: Any = None,
                         useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetEmatrixTotal``: the covariance from every source there is."""
-        if not isinstance(histogramName, str):
-            return super().GetEmatrixTotal(histogramName, histogramTitle)
         return self._covariance(super().GetEmatrixTotal, histogramName, histogramTitle,
                                 distributionName, projectionMode, useAxisBinning)  # fmt: skip
 
@@ -394,22 +405,20 @@ class TUnfoldDensity(TUnfoldSys):
         assign(hist, np.arange(rho.size), rho.ravel())
         return hist
 
+    @_or_the_bases
     def GetProbabilityMatrix(self, histogramName: Any, histogramTitle: Any = None,
                              useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetProbabilityMatrix``: the response as probabilities, the truth along x."""
-        if not isinstance(histogramName, str):
-            return super().GetProbabilityMatrix(histogramName, histogramTitle)
         hist = TUnfoldBinning.CreateHistogramOfMigrations(
             self._output, self._input, histogramName, useAxisBinning, useAxisBinning,
             histogramTitle)  # fmt: skip
         super().GetProbabilityMatrix(hist, self.kHistMapOutputHoriz)
         return hist
 
+    @_or_the_bases
     def GetDXDY(self, histogramName: Any, histogramTitle: Any = None,
                 useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetDXDY``: how each truth bin moves with each measured one."""
-        if not isinstance(histogramName, str):
-            return super().GetDXDY(histogramName)
         hist = TUnfoldBinning.CreateHistogramOfMigrations(
             self._output, self._input, histogramName, useAxisBinning, useAxisBinning,
             histogramTitle)  # fmt: skip
@@ -428,11 +437,10 @@ class TUnfoldDensity(TUnfoldSys):
             self.Warning(method, "create flat regularisation conditions scheme")
         return scheme
 
+    @_or_the_bases
     def GetL(self, histogramName: Any, histogramTitle: Any = None,
              useAxisBinning: bool = True) -> Any:  # fmt: skip
         """``GetL``: the regularisation's conditions, one to a bin along y."""
-        if not isinstance(histogramName, str):
-            return super().GetL(histogramName)
         hist = TUnfoldBinning.CreateHistogramOfMigrations(
             self._output, self._numbered("GetL"), histogramName, useAxisBinning, useAxisBinning,
             histogramTitle)  # fmt: skip
