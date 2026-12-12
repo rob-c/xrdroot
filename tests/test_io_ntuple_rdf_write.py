@@ -150,9 +150,11 @@ def test_leaf_extrema_and_chain_file(tmp_path: Path) -> None:
         leaf = inp.Get("t").GetLeaf("x")
         assert (leaf.GetMinimum(), leaf.GetMaximum()) == (-2.0, 9.5)
 
+    assert ROOT.TChain("t").GetFile() is None
     chain = ROOT.TChain("t")
     chain.Add(path)
-    assert chain.GetFile() is None
+    # ROOT opens a chain's first file to answer, though no entry has been asked for.
+    assert chain.GetFile() is not None
     chain.GetEntry(0)
     assert chain.GetFile() is not None
     chain._destruct()

@@ -679,7 +679,7 @@ def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> 
     ):
         buf.u32(0)
         return
-    if isinstance(value, WRITABLE) or _names_class(value):
+    if isinstance(value, (*WRITABLE, ObjString)) or _names_class(value):
         _listed(buf, value, used)
         return
     classname = typename.rstrip("*")
