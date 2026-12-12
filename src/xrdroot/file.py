@@ -19,6 +19,7 @@ from typing import IO, TYPE_CHECKING, Any
 from .buffer import Buffer, as_datetime
 from .compression import decompress
 from .errors import FormatError, UnsupportedFeatureError
+from .streaming import Stream
 from .transport import parse
 
 if TYPE_CHECKING:
@@ -87,6 +88,7 @@ class Source:
         "_inherited",
         "_windows",
         "_window_order",
+        "_stream",
     )
 
     def __init__(
@@ -109,6 +111,8 @@ class Source:
         self._pid = os.getpid()
         self._reopen = reopen
         self._inherited: IO[bytes] | None = None
+        #: The baskets being fetched ahead of a loop, once one has been asked for.
+        self._stream: Stream | None = None
 
     def __del__(self) -> None:
         """Close the handle this object opened, so a file nobody closed is still no leak.
@@ -121,6 +125,7 @@ class Source:
         says.
         """
         handle = getattr(self, "handle", None)
+        self._stop_streaming()
         if self.owned and handle is not None and handle is not self._inherited:
             handle.close()
 
@@ -169,6 +174,7 @@ class Source:
                 f"workers=0"
             )
         self._inherited = self.handle
+        self._stream = None  # its threads are the parent's, and did not come across
         self.handle = self._reopen()
         self._pid = os.getpid()
 
@@ -232,7 +238,22 @@ class Source:
             )
         return data
 
+    def stream(self) -> Stream | None:
+        """What fetches this file's baskets ahead of a loop over them, for a file on a
+        network that can be opened again and read in vectors; ``None`` for any other."""
+        if self._stream is None and self._pid == os.getpid() and "://" in str(self.name):
+            from .tree import Basket
+
+            self._stream = Stream.over(self.handle, self._reopen, Basket.parsed)
+        return self._stream
+
+    def _stop_streaming(self) -> None:
+        stream, self._stream = getattr(self, "_stream", None), None
+        if stream is not None:
+            stream.close()
+
     def close(self) -> None:
+        self._stop_streaming()
         for companion in self.companions:
             companion.close()
         self.companions.clear()
