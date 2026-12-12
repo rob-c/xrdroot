@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from .drawn import NDC_BIT, Drawn
+from .drawn import CAN_DELETE, NDC_BIT, Drawn
 
 __all__ = ["TGaxis", "TLatex", "TMathText", "TAnnotation", "TText"]
 
@@ -33,25 +33,29 @@ class TText(Drawn):
         """``TText::Copy(other)``: copy text, position, and attributes into ``other``."""
         other.members.update(dict(self.members))
 
-    def _draw_at(self, x: float, y: float, text: str, ndc: bool) -> Any:
+    def _draw_at(self, x: float, y: float, text: str, ndc: bool = False) -> Any:
+        """``DrawLatex``: a copy of this one that says ``text``, in fractions of the pad if this
+        one is - ``SetNDC`` is for all it draws - or if ``ndc`` says so."""
         made = self.Clone()
         made.SetText(x, y, text)
-        made.SetBit(NDC_BIT, ndc)
+        made.SetBit(NDC_BIT, ndc or self.GetNDC())
+        made.SetBit(CAN_DELETE)
         made.Draw()
         return made
 
-    def _draw_text(self, x: float, y: float, text: str, ndc: bool) -> Any:
+    def _draw_text(self, x: float, y: float, text: str, ndc: bool = False) -> Any:
         """``TText::DrawText``: a new ``TText`` - never a formula - in this one's text
         attributes."""
         made = TText(x, y, text)
         own = {name: value for name, value in self.members.items() if name.startswith("fText")}
         made.members.update(own)
-        made.SetBit(NDC_BIT, ndc)
+        made.SetBit(NDC_BIT, ndc or self.GetNDC())
+        made.SetBit(CAN_DELETE)
         made.Draw()
         return made
 
     def DrawText(self, x: float, y: float, text: str) -> Any:
-        return self._draw_text(x, y, text, False)
+        return self._draw_text(x, y, text)
 
     def DrawTextNDC(self, x: float, y: float, text: str) -> Any:
         return self._draw_text(x, y, text, True)
@@ -83,7 +87,7 @@ class TLatex(TText):
     defaults: ClassVar[dict[str, Any]] = {"fLineWidth": 2}
 
     def DrawLatex(self, x: float, y: float, text: str) -> Any:
-        return self._draw_at(x, y, text, False)
+        return self._draw_at(x, y, text)
 
     def DrawLatexNDC(self, x: float, y: float, text: str) -> Any:
         return self._draw_at(x, y, text, True)
@@ -99,7 +103,7 @@ class TMathText(TText):
     classname = "TMathText"
 
     def DrawMathText(self, x: float, y: float, text: str) -> Any:
-        return self._draw_at(x, y, text, False)
+        return self._draw_at(x, y, text)
 
 
 class TGaxis(Drawn):

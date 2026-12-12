@@ -11,7 +11,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 
-from .drawn import NDC_BIT, Drawn
+from .drawn import CAN_DELETE, NDC_BIT, Drawn
 from .text import TText
 
 __all__ = [
@@ -32,9 +32,12 @@ CORNERS: dict[str, type] = {"X1": float, "Y1": float, "X2": float, "Y2": float}
 
 
 def _copy(obj: Drawn, option: str = "", **members: Any) -> Any:
-    """A copy of ``obj`` at a new place, drawn, as every ``DrawLine``-like call makes."""
+    """A copy of ``obj`` at a new place, drawn, as every ``DrawLine``-like call makes: in its
+    attributes, but in the axes' units whatever units its own place is in."""
     made = obj.Clone()
     made.members.update(members)
+    made.SetBit(NDC_BIT, False)
+    made.SetBit(CAN_DELETE)
     made.Draw(option)
     return made
 
