@@ -109,14 +109,16 @@ def test_a_histogram_added_keeps_the_sums_of_squared_weights_of_both() -> None:
     expect((keeper.GetSumw2N(), 10))  # the addend's squared weights are kept, times one
 
 
-def test_a_named_fill_adds_to_the_squares_too_once_the_histogram_keeps_them() -> None:
+def test_a_named_fill_adds_to_the_content_and_not_to_the_squares() -> None:
+    """ROOT 6.40.04 answers 3.3166247903553998 for the last error, the root of 2 + 9, and the
+    content 7: its ``Fill(name, w)`` is the bin's own, which knows no sums of squares."""
     found = histogram()
     found.SetBinName(1, "first")
     found.Fill("first", 2.0)
     expect((found.GetBinContent(1), 2.0), (found.GetSumw2N(), 0))
     found.Fill(0.1, 0.01, 3.0)  # a weight other than one: the sums start
     found.Fill("first", 2.0)
-    expect((found.GetBinError(1), math.sqrt(2.0 + 9.0 + 4.0)))
+    expect((found.GetBinError(1), 3.3166247903553998), (found.GetBinContent(1), 7.0))
 
 
 def test_a_moment_thrown_away_by_a_region_has_no_mean_and_no_spread() -> None:
