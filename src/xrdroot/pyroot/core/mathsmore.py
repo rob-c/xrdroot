@@ -1,10 +1,11 @@
 """MathMore: ROOT's GSL-backed layer, in the classes that do not need GSL's own bit streams.
 
-MathMore is MathCore plus GSL: the interpolator, the numerical derivator, the integrators,
-the minimisers and the annealing, with GSL's member names and GSL's parameter records. The
-arithmetic below is self-contained - a ten-point Gauss-Legendre rule, Clenshaw's recurrence,
-Richardson's differences, NumPy's interpolation - so these classes answer without SciPy or
-GSL, and the sixteen random engines that *do* need GSL's streams are a separate job.
+MathMore is MathCore plus GSL: the interpolator, the numerical derivator, the integrators
+(in :mod:`.integrators`), the minimisers and the annealing, with GSL's member names and GSL's
+parameter records. The arithmetic below is self-contained - a ten-point Gauss-Legendre rule,
+Clenshaw's recurrence, Richardson's differences, NumPy's interpolation - so these classes
+answer without SciPy or GSL, and the sixteen random engines that *do* need GSL's streams are
+a separate job.
 """
 
 from __future__ import annotations
@@ -17,8 +18,6 @@ import numpy as np
 __all__ = [
     "ChebyshevApprox",
     "Derivator",
-    "GSLIntegrator",
-    "GSLMCIntegrator",
     "GSLMinimizer",
     "GSLMultiFit",
     "GSLMultiRootFinder",
@@ -30,9 +29,6 @@ __all__ = [
     "GSLSimAnnealing",
     "Interpolator",
     "MathMoreLib",
-    "MiserParameters",
-    "PlainParameters",
-    "VegasParameters",
 ]
 
 #: The ten-point Gauss-Legendre nodes and weights on [-1, 1].
@@ -306,110 +302,6 @@ class Derivator:
         """ROOT's destructor, which has nothing to free here."""
 
 
-class _GSLIntegrator:
-    """What both GSL integrators share: the integrand, the tolerances and the last result."""
-
-    def __init__(self, kind: Any = 0, *arguments: Any) -> None:
-        self._kind = int(kind)
-        self._function: Any = None
-        self._abs_tolerance = 1e-9
-        self._rel_tolerance = 1e-9
-        self._result = 0.0
-        self._error = 0.0
-        self._evaluations = 0
-        if arguments:
-            self.SetFunction(arguments[0])
-
-    def SetFunction(self, function: Any, dim: Any = 1) -> Any:
-        """``SetFunction(f)``: the integrand."""
-        self._function = function
-        return self
-
-    def SetAbsTolerance(self, tolerance: Any) -> Any:
-        """``SetAbsTolerance(t)``: how close to the answer the rule must come."""
-        self._abs_tolerance = float(tolerance)
-        return self
-
-    def SetRelTolerance(self, tolerance: Any) -> Any:
-        """``SetRelTolerance(t)``: the same, relative to the answer."""
-        self._rel_tolerance = float(tolerance)
-        return self
-
-    def SetIntegrationRule(self, rule: Any) -> Any:
-        """``SetIntegrationRule``: which of GSL's rules to use, which changes no answer here."""
-        return self
-
-    def SetOptions(self, options: Any) -> Any:
-        """``SetOptions``: the rule's options."""
-        return self
-
-    def Options(self) -> Any:
-        """``Options()``: the options this integrator keeps, which are none."""
-        return None
-
-    def Integral(self, a: Any, b: Any) -> float:
-        """``Integral(a, b)``: the integral between two ends, by Gauss-Legendre."""
-        if self._function is None:
-            raise ValueError("a GSLIntegrator has no integrand before SetFunction")
-        self._result = _quadrature(self._function, float(a), float(b))
-        self._error = abs(self._result) * 1e-12
-        self._evaluations = PANELS * len(_NODES)
-        return self._result
-
-    def IntegralLow(self, a: Any) -> float:
-        """``IntegralLow(a)``: the integral from ``a`` upwards, whose tail is negligible here."""
-        return self.Integral(float(a), 1e6)
-
-    def IntegralUp(self, b: Any) -> float:
-        """``IntegralUp(b)``: the integral from below up to ``b``."""
-        return self.Integral(-1e6, float(b))
-
-    def IntegralCauchy(self, a: Any, b: Any, c: Any) -> float:
-        """``IntegralCauchy(a, b, c)``: an integral whose pole at ``c`` is stepped over."""
-        return self.Integral(a, float(c) - 1e-9) + self.Integral(float(c) + 1e-9, b)
-
-    def Result(self) -> float:
-        """``Result()``: the last integral computed."""
-        return self._result
-
-    def Error(self) -> float:
-        """``Error()``: the last integral's error estimate."""
-        return self._error
-
-    def NEval(self) -> int:
-        """``NEval()``: how many integrand evaluations the last integral took."""
-        return self._evaluations
-
-    def Status(self) -> bool:
-        """``Status()``: whether the last integral converged."""
-        return True
-
-    def GetType(self) -> int:
-        """``GetType()``: which GSL rule the integrator was made with."""
-        return self._kind
-
-    Type = GetType
-
-    def GetTypeName(self) -> str:
-        """``GetTypeName()``: the integrator's own name, as ROOT spells it."""
-        return type(self).__name__
-
-    def _assign(self, other: Any) -> Any:
-        self._function, self._kind = other._function, other._kind
-        return self
-
-    def _destruct(self) -> None:
-        """ROOT's destructor, which has nothing to free here."""
-
-
-class GSLIntegrator(_GSLIntegrator):
-    """``GSLIntegrator``: ROOT's adapter to GSL's one-dimensional rules."""
-
-
-class GSLMCIntegrator(_GSLIntegrator):
-    """``GSLMCIntegrator``: GSL's Monte Carlo rules behind the same interface."""
-
-
 class GSLMinimizer:
     """``GSLMinimizer``: GSL's minimiser, which is this project's minimiser under GSL's name."""
 
@@ -679,26 +571,6 @@ class _Parameters:
 
     def __repr__(self) -> str:
         return f"<ROOT.Math.{type(self).__name__} {self.__dict__}>"
-
-
-class MiserParameters(_Parameters):
-    """``MiserParameters``: the fields GSL's MISER rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {
-        "estimate": 0, "min": 0.0, "max": 0.0, "seed": 0, "dither": 0.0}
-
-
-class VegasParameters(_Parameters):
-    """``VegasParameters``: the fields GSL's VEGAS rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {
-        "mode": 0, "seed": 0, "verbosity": 0, "alpha": 1.5, "iterations": 5}
-
-
-class PlainParameters(_Parameters):
-    """``PlainParameters``: the fields GSL's plain Monte Carlo rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {"seed": 0, "verbosity": 0, "iterations": 1}
 
 
 class GSLSimAnParams(_Parameters):

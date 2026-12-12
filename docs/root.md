@@ -870,6 +870,14 @@ bracket; the derivative is `RichardsonDerivator`'s, with a step of a
 thousandth of the range. A normalised function is divided by its integral,
 kept up to date as its parameters change.
 
+`ROOT.Math.Integrator` is ROOT's own choice of rules — CERNLIB's `Gauss`,
+`GaussLegendre`, and GSL's `Adaptive`, `AdaptiveSingular` (the default) and
+`NonAdaptive` — and `IntegratorMultiDim` the adaptive cubature or GSL's
+`VEGAS`, `MISER` and `PLAIN` on GSL's own random stream, so an integral, its
+error and its count of evaluations are the ones ROOT prints. `GoFTest` and
+`TH1::AndersonDarlingTest` give ROOT's Anderson–Darling and Kolmogorov–Smirnov
+statistics and probabilities.
+
 A `TF1` of C++ code — a function pointer, a convolution, a normalised sum —
 cannot bring its code into the file, and ROOT writes the function sampled
 over its range instead. Such a function reads back as those samples, and is
