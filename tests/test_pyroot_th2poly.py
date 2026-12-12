@@ -236,6 +236,17 @@ def test_contour_levels_are_set_evenly_or_one_by_one_and_colour_the_bins() -> No
     assert h.GetContour() == 0
 
 
+def test_contour_levels_are_even_from_the_lowest_content_to_the_highest() -> None:
+    """ROOT 6.40.04's levels for two bins of contents 6 and 2: from 2, a fourth of 4 apart."""
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.AddBin(0.0, 0.0, 1.0, 1.0)
+    h.AddBin(2.0, 0.0, 3.0, 1.0)
+    h.Fill(0.5, 0.5, 6.0)
+    h.Fill(2.5, 0.5, 2.0)
+    h.SetContour(4)
+    assert [h.GetContourLevel(level) for level in range(-1, 5)] == [0.0, 2.0, 3.0, 4.0, 5.0, 0.0]
+
+
 def test_bins_below_the_first_level_given_are_not_coloured() -> None:
     h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
     h.AddBin(1.0, 1.0, 2.0, 2.0)
