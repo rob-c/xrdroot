@@ -556,11 +556,13 @@ class TTree(_Player):
             self, made, int(firstentry), stop, selection, self._selection_aliases()
         )
 
-    def ReadFile(self, filename: str, descriptor: str = "", delimiter: str = " ") -> int:
+    def ReadFile(self, filename: str, descriptor: str = "", delimiter: Any = " ") -> int:
         """Read a text file of columns into new branches; how many lines were read."""
         from .text import read_file
 
-        return read_file(self, str(filename), str(descriptor), str(delimiter))
+        # a macro's ' ' is a char, which is a number
+        apart = chr(delimiter) if isinstance(delimiter, int) else str(delimiter)
+        return read_file(self, str(filename), str(descriptor), apart)
 
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
         """How often ROOT saves the header while filling; here it is saved by Write."""
