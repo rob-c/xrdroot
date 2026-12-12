@@ -104,7 +104,8 @@ def test_wrapped_function_and_multiroot_solver() -> None:
     assert wf(3.0) == pytest.approx(9.0)
 
     rf = ROOT.Math.MultiRootFinder("hybrids")
-    rf.AddFunction(lambda x: 1.0 - x[0]).AddFunction(lambda x: 10.0 * (x[1] - x[0] * x[0]))
+    assert rf.AddFunction(lambda x: 1.0 - x[0]) == 1  # ROOT's answer is how many there are
+    assert rf.AddFunction(lambda x: 10.0 * (x[1] - x[0] * x[0])) == 2
     rf.SetPrintLevel(0)
     assert rf.Solve([-1.0, -1.0]) is True and rf.Solve([1.0, 1.0]) is True
     assert (rf.Status(), rf.Name(), rf.Iterations() > 0) == (0, "hybrids", True)
@@ -113,7 +114,7 @@ def test_wrapped_function_and_multiroot_solver() -> None:
 
 def test_multiroot_edge_cases_and_gsl_random() -> None:
     sing = ROOT.Math.MultiRootFinder()
-    sing.AddFunction(lambda _x: 1.0).AddFunction(lambda _x: 1.0)
+    assert [sing.AddFunction(lambda _x: 1.0) for _ in range(2)] == [1, 2]
     stall = ROOT.Math.MultiRootFinder()
     stall.AddFunction(lambda x: x[0] * x[0] + 1.0)
     small_step = ROOT.Math.MultiRootFinder()
