@@ -25,6 +25,7 @@ from ..polybins import REGIONS, PolyBins
 from ._pythonization._uhi import UnifiedHistogram
 from ._pythonization._uhi.indexing import _compute_common_index
 from ._pythonization._uhi.plotting import _grid_by_copy
+from .core.contours import USER_CONTOUR, Contoured
 from .core.objects import TAttFill, TAttLine, TAttMarker, TNamed
 
 __all__ = ["TH2Poly", "TProfile2Poly", "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
@@ -64,7 +65,7 @@ def _hexagon(x0: float, y0: float, a: float, vertical: bool) -> tuple[list[float
             [y0, y0 + h, y0 + h, y0, y0 - h, y0 - h])  # fmt: skip
 
 
-class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
+class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
     """``TH2Poly()``, or ``TH2Poly(name, title, xlow, xup, ylow, yup)``: bins of any shape."""
 
     #: The cells of the fixed grid ROOT gives a ``TH2Poly``'s x and y axes.
@@ -90,8 +91,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         self._extremes, self._stats = [UNSET, UNSET], True
         #: What each bin was added as, where that was an object: its name is the bin's.
         self._xrd_shapes: dict[int, Any] = dict(source._xrd_shapes) if source else {}
-        self._levels: int = source._levels if source else 0
-        self._contours: list[float] | None = source._contours if source else None
+        self._contours: np.ndarray[Any, Any] = source._contours.copy() if source else np.zeros(0)
+        self.SetBit(USER_CONTOUR, source is not None and source.TestBit(USER_CONTOUR))
         self._made: list[tuple[Any, str]] = []
         self._pad: Any = None
         if self._xrd_cells[0]:  # ``nx`` and ``ny`` are the cells a fill's bin is looked for in
@@ -190,28 +191,18 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
     # -- contours ------------------------------------------------------------------------
 
-    def SetContour(self, nlevels: int, levels: Any = None) -> None:
-        """``SetContour``: how many colours the contents are drawn in, or the levels they
-        start at."""
-        self._contours = None if levels is None else [float(levels[i]) for i in range(nlevels)]
-        self._levels = max(0, int(nlevels))
+    def _level_array(self) -> np.ndarray[Any, Any]:
+        return self._contours
 
-    def GetContour(self, levels: Any = None) -> int:
-        """``GetContour``: how many levels there are, none until they are set."""
-        for i in range(self._levels if levels is not None else 0):
-            levels[i] = self.GetContourLevel(i)
-        return self._levels
+    def _keep_levels(self, levels: Any) -> None:
+        self._contours = levels
 
-    def GetContourLevel(self, level: int) -> float:
-        """``GetContourLevel``: a level given, or of those even from the lowest content up."""
-        if not 0 <= level < self._levels:
-            return 0.0
-        if self._contours is not None:
-            return self._contours[level]
-        low, high = self.GetMinimum(), self.GetMaximum()
-        if low == high != 0:  # ``TH1::SetContour`` opens the range out about a lone content
-            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
-        return float(low + (high - low) / self._levels * level)
+    def _painted_levels(self) -> None:
+        """The levels made again, as painting in colours does unless they were given."""
+        from .graphics.style import gStyle
+
+        if not self.TestBit(USER_CONTOUR):
+            self.SetContour(self.GetContour() or gStyle.GetNumberContours())
 
     def SetFloat(self, flag: Any = True) -> None:
         """``SetFloat``: whether a bin added outside the axes widens them.
@@ -484,9 +475,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
                                title=self.GetTitle())  # fmt: skip
         low, high = self.GetMinimum(), self.GetMaximum()
         frame._core.update(fMinimum=low, fMaximum=high)
-        if self._levels:
-            levels = [self.GetContourLevel(i) for i in range(self._levels)]
-            frame._core["fContour"] = np.asarray(levels, dtype=np.float64)
+        if "COL" in option:
+            self._painted_levels()
+        frame._core["fContour"] = self._contours.copy()
         frame._cells()[:] = low - 1.0  # below the palette: no cell of the frame is coloured
         named = frame._core["TNamed"]
         named["fBits"] = int(named.get("fBits", 0) or 0) | NO_STATS
@@ -498,8 +489,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         from .graphics.style import gStyle
 
         ncolors = gStyle.GetNumberOfColors()
-        ndiv = self._levels or gStyle.GetNumberContours()
-        if self._contours is not None:
+        ndiv = self.GetContour() or gStyle.GetNumberContours()
+        if self.TestBit(USER_CONTOUR):
             level = sum(z >= start for start in self._contours) - 1
         else:
             level = int(0.01 + (z - low) * (ndiv / (high - low))) if high > low else 0
@@ -525,8 +516,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
         bins, made = self._xrd_bins, []
         low, high = self.GetMinimum(), self.GetMaximum()
+        least = self.GetContourLevel(0) if self.TestBit(USER_CONTOUR) else low
         for number, (polygons, z) in enumerate(zip(bins.polygons, bins.contents, strict=False), 1):
-            if "COL" in option and z >= (self._contours or [low])[0]:
+            if "COL" in option and z >= least:
                 made += [self._outline(x, y, self._colour(z, low, high)) for x, y in polygons]
             if "L" in option.replace("COL", ""):
                 made += [self._outline(x, y, None) for x, y in polygons]
