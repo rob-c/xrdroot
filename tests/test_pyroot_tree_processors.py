@@ -7,6 +7,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.core.directories import current_directory
+from xrdroot.pyroot.trees import processors
 
 
 def _ntuple_file(name: str, values: list[float], tree: str = "nt") -> None:
@@ -191,3 +192,14 @@ def test_the_mp_processor_runs_a_selector_over_the_entries_a_list_names(dataset)
 
 def test_a_reader_with_no_tree_yet_has_no_entry_to_set(dataset):
     assert ROOT.TTreeReader().SetLocalEntry(0) != 0
+
+
+def test_the_mp_processor_takes_a_collection_of_files_or_a_chain_with_no_tree_named(dataset):
+    files, chain = ROOT.TFileCollection(), ROOT.TChain()
+    for name in ("a.root", "b.root"):
+        files.Add(ROOT.TFileInfo(name))
+        chain.Add(name)
+    for source in (files, chain):
+        made = ROOT.TTreeProcessorMP(2).Process(source, _Adding())
+        assert made.FindObject("xs").GetEntries() == 5
+    assert processors._opened_by(ROOT.TUrl("root://h//a.root")) == "root://h//a.root"

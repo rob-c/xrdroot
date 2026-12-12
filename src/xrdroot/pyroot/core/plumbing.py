@@ -19,7 +19,7 @@ NAMES = (
 "TBuffer3DTypes", "TCanvasImp", "TClassGenerator", "TClassMenuItem", "TClassRef",
 "TClassStreamer", "TColorNumber", "TContextMenuImp", "TControlBarImp",
 "TDictionary", "TExMap", "TExMapIter", "TExceptionHandler",
-"TFileCollection", "TFileHandler", "TFileInfo", "TFileInfoMeta", "TFileMergeInfo", "TFunction",
+"TFileHandler", "TFileInfoMeta", "TFileMergeInfo", "TFunction",
 "TGLManager", "TGLPaintDevice", "TGlobalMappedFunction", "TGuiFactory",
 "TInspectorImp", "TIsAProxy", "TListOfDataMembers",
 "TListOfEnumsWithLockIter", "TListOfFunctionTemplates", "TListOfFunctions",
