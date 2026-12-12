@@ -855,6 +855,18 @@ EMULATED = (
 )
 
 
+def test_a_helper_of_this_kits_is_no_class_of_roots():
+    """``Axis`` and ``Field`` are names the kit's modules hold for themselves: a file of a
+    program's own class called that is still one ROOT warns has no dictionary."""
+    import xrdroot.pyroot.unfold  # noqa: F401 - whose modules import an Axis
+
+    assert "Axis" in reflection._namespace_classes()
+    assert reflection._undictionaried("Axis") and reflection._undictionaried("Field")
+    assert ROOT.TUUID and not reflection._undictionaried("TUUID")
+    assert ROOT.TStyle and not reflection._undictionaried("TStyle")
+    assert ROOT.RooRealVar and not reflection._undictionaried("RooRealVar")
+
+
 def test_a_template_a_bare_declaration_answers_for_is_no_missing_dictionary():
     """A type the interpreter *declares* needs no dictionary, however it is spelled.
 

@@ -32,6 +32,7 @@ __all__ = [
     "TCollection",
     "TSeqCollection",
     "TList",
+    "TSortedList",
     "THashList",
     "TObjArray",
     "TClonesArray",
@@ -573,6 +574,34 @@ class TList(TSeqCollection):
         return TObjLink(self, len(self._items) - 1) if self._items else None
 
 
+class TSortedList(TList):
+    """``TSortedList``: a list that puts each object where its ``Compare`` says it belongs.
+
+    Objects that compare equal are kept in the order they were added.
+    """
+
+    CLASS_TITLE = "A sorted list"
+
+    def __init__(self, order: bool = True) -> None:
+        super().__init__()
+        self._ascending = bool(order)
+
+    def IsAscending(self) -> bool:
+        """``IsAscending``: whether the least object is first."""
+        return self._ascending
+
+    def Add(self, obj: Any, opt: str = "") -> None:
+        """``Add(obj[, opt])``: into its place, if the object knows how to be compared."""
+        _named_by(obj, opt)
+        if not obj.IsSortable():
+            self.Error("Add", "object must be sortable")
+            return
+        sign = 1 if self._ascending else -1
+        place = (at for at, held in enumerate(self._items) if sign * obj.Compare(held) < 0)
+        self._items.insert(next(place, len(self._items)), obj)
+        self._included(obj)
+
+
 class FunctionList(TList):
     """``GetListOfFunctions``: an object's own list, read and changed where it is kept.
 
@@ -1051,8 +1080,9 @@ class TObjString(TNamed):
     def __init__(self, text: Any = "") -> None:
         super().__init__(str(text), "")
 
-    def GetString(self) -> str:
-        return self.GetName()
+    def GetString(self) -> TString:
+        """``GetString``: the string, a ``const TString &`` in ROOT, which answers ``Data``."""
+        return TString(self.GetName())
 
     def Print(self, *rest: Any) -> None:
         """``Print``: ``TObjString = two``, as ROOT's ``TObjString::Print`` writes it.

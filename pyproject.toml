@@ -391,7 +391,7 @@ hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "p
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks"]
+modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks", "xrdroot.unfold"]
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]

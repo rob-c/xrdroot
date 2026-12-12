@@ -182,19 +182,31 @@ def _model(f1: Any) -> Any:
     return unwrap(named) if named is not None else f1
 
 
+def _found(held: Any, model: Any, option: str, chosen: Any, objective: Any) -> Any:
+    """The fit of the engine's object: its own method's, or to the objective option ``U`` has."""
+    if objective is None:
+        return held.fit(model, option, chosen)
+    from ...fit import fit_object
+
+    return fit_object(held, model, option, chosen, objective=objective)
+
+
 def fit(
     target: Any, f1: Any, option: str, goption: str, span: tuple[float, float], xrd: Any = None
 ) -> TFitResultPtr:
     """``Fit`` of a histogram, a graph or a multigraph, as ``TH1::Fit`` and ``TGraph::Fit`` do."""
+    from .fitters import remember, user_objective
+
     low, high = float(span[0]), float(span[1])
     chosen = (low, high) if low < high else None
+    model = _model(f1)
+    fcn, objective = user_objective(str(option), wrap(model) if isinstance(f1, str) else f1)
     try:
-        found = (unwrap(target) if xrd is None else xrd).fit(_model(f1), str(option), chosen)
+        held = unwrap(target) if xrd is None else xrd
+        found = _found(held, model, str(option), chosen, objective)
     except ValueError as why:
         message("Warning", "Fit", "Fit data is empty (%s)", str(why))
         return TFitResultPtr(None, -1)
-    from .fitters import remember
-
-    remember(found, target, wrap(found.function) if isinstance(f1, str) else f1)
+    remember(found, target, wrap(found.function) if isinstance(f1, str) else f1, fcn)
     name = f"TFitResult-{target.GetName()}-{getattr(unwrap(f1), 'name', f1)}"
     return TFitResultPtr(TFitResult(found, name))

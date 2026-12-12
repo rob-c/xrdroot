@@ -9,7 +9,8 @@ from typing import Any
 import numpy as np
 
 import xrdroot.pyroot as ROOT
-from xrdroot.pyroot.core import archive, fitters, mathsmore, reflection, unfold, xmlbuffer
+from xrdroot.pyroot import unfold
+from xrdroot.pyroot.core import archive, fitters, mathsmore, reflection, xmlbuffer
 
 
 def test_tbuffer_xml_round_trips_objects_and_primitives() -> None:
@@ -210,20 +211,23 @@ def test_tunfold_and_tunfold_density_recover_truth_spectrum() -> None:
         unfold.TUnfold.kEConstraintNone,
     )
     unf.SetInput(measured)
-    chi2 = unf.DoUnfold(0.0)
+    most = unf.DoUnfold(0.0)
     out = ROOT.TH1D("out", "out", 3, 0.0, 3.0)
     unf.GetOutput(out)
     got = np.array([out.GetBinContent(i) for i in range(1, 4)])
-    assert np.allclose(got, truth, rtol=1e-4)
-    assert (chi2 < 1e-6, unf.GetNdf(), unf.GetTau(), unf.GetChi2A() < 1e-6) == (True, 0, 0.0, True)
+    # ROOT 6.40.04 answers 90, 240 and 45: a response's column is what its truth bin's events
+    # became, so TUnfold divides by its sum - 0.9, 1.2 and 0.9 here - before it unfolds.
+    assert np.allclose(got, truth * mat.sum(axis=0), rtol=1e-4)
+    assert most == unf.GetRhoMax() > 0.0  # and DoUnfold returns that, not the chi-squared
+    assert (unf.GetNdf(), unf.GetTau(), unf.GetChi2A() < 1e-6) == (0, 0.0, True)
 
     lcurve = ROOT.TGraph()
     best_idx = unf.ScanLcurve(5, 1e-5, 1e-1, lcurve)
-    unf.ScanLcurve(3, 1e-4, 1e-2)
+    assert unf.ScanLcurve(3, 1e-4, 1e-2) == 1
     emat = ROOT.TH2D("emat", "emat", 3, 0.0, 3.0, 3, 0.0, 3.0)
     rho = ROOT.TH2D("rho", "rho", 3, 0.0, 3.0, 3, 0.0, 3.0)
-    unf.GetEmatrixTotal(emat)
-    unf.GetRhoIJtotal(rho)
+    unf.GetEmatrix(emat)  # the totals are TUnfoldSys's, which has systematic errors
+    unf.GetRhoIJ(rho)
     assert (
         0 <= best_idx < 5,
         lcurve.GetN(),
@@ -250,16 +254,19 @@ def test_tunfold_binning_regmodes_and_density_helpers() -> None:
         h_axes.GetNbinsX(),
     ) == (4, 1, 5, 4, 3, 3)
 
-    assert (
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeNone).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeSize).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeDerivative).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeCurvature).shape,
-    ) == ((0, 3), (3, 3), (2, 3), (1, 3))
-
     resp = ROOT.TH2D("r2", "r2", 3, 0.0, 3.0, 3, 0.0, 3.0)
     for i in range(1, 4):
         resp.SetBinContent(i, i, 1.0)
+    modes = (
+        unfold.TUnfold.kRegModeNone,
+        unfold.TUnfold.kRegModeSize,
+        unfold.TUnfold.kRegModeDerivative,
+        unfold.TUnfold.kRegModeCurvature,
+    )
+    # How many conditions each puts, as ROOT counts them: none at all are one empty row.
+    assert [
+        unfold.TUnfold(resp, unfold.TUnfold.kHistMapOutputHoriz, mode).GetNr() for mode in modes
+    ] == [1, 3, 2, 1]
     meas = ROOT.TH1D("m2", "m2", 3, 0.0, 3.0)
     for i, v in enumerate((10.0, 20.0, 30.0), start=1):
         meas.SetBinContent(i, v)
@@ -362,11 +369,9 @@ def test_tmultidimfit_bases_getters_and_virtual_fitter(tmp_path: Path) -> None:
 
 
 def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
-    prev_result = fitters.LATEST["result"]
-    prev_active = fitters.TVirtualFitter._active
+    before = dict(fitters.LATEST)
     try:
-        fitters.LATEST["result"] = None
-        fitters.TVirtualFitter._active = None
+        fitters.LATEST.update(result=None, fitter=None, room=0)
         vf = fitters.TVirtualFitter.Fitter(None, 2)
         vf.SetParameter(0, "a", 0.0, 0.2, 0.0, 0.0)
         vf.SetParameter(1, "b", 0.0, 0.2, 0.0, 0.0)
@@ -378,11 +383,11 @@ def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
 
         vf.SetFCN(fcn)
         vf.ExecuteCommand("MIGRAD", [500.0, 0.01], 2)
-        fitters.LATEST["result"] = object()
+        assert fitters.TVirtualFitter.GetFitter() is vf
+        fitters.TVirtualFitter.SetFitter(fitters.TBackCompFitter(object()), 2)
         backcomp = fitters.TVirtualFitter.Fitter(object(), 2)
-        fitters.LATEST["result"] = None
         assert (
-            fitters.TVirtualFitter.GetFitter() is vf,
+            fitters.TVirtualFitter.GetFitter() is backcomp,
             isinstance(backcomp, fitters.TBackCompFitter),
             vf.GetNumberTotalParameters(),
             abs(vf.GetParameter(0) - 3.0) < 1e-3,
@@ -391,8 +396,7 @@ def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:
             vf.GetCovarianceMatrixElement(0, 0) > 0,
         ) == (True, True, 2, True, True, True, True)
     finally:
-        fitters.LATEST["result"] = prev_result
-        fitters.TVirtualFitter._active = prev_active
+        fitters.LATEST.update(before)
 
     vec = ROOT.VecOps.RVec["double"]([3.0, 1.0, 2.0, 1.0])
     assert (

@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ...cppstd.contraction import fmuladd
 from .cformat import c_format
 from .messages import message
 from .objects import TObject
@@ -39,13 +40,32 @@ def _signed_root(squared: float) -> float:
     return -math.sqrt(-squared) if squared < 0.0 else math.sqrt(squared)
 
 
+def _products(*pairs: tuple[float, float]) -> float:
+    """``a*b + c*d + e*f ...`` as ROOT's compiled expression rounds it: the first product and
+    each after the second fused into the sum, where the processor fuses.
+
+    A mass is what is left of two nearly equal numbers, so the last digit of each shows in it.
+    """
+    (a, b), (c, d), *more = pairs
+    total = fmuladd(a, b, c * d)
+    for e, f in more:
+        total = fmuladd(e, f, total)
+    return total
+
+
+def _turned(c: float, s: float, first: float, second: float) -> tuple[float, float]:
+    """Two components turned by the angle whose cosine and sine are ``c`` and ``s``."""
+    return _products((c, first), (-s, second)), _products((s, first), (c, second))
+
+
 def boosted(b: tuple[float, float, float], v: tuple[float, ...]) -> tuple[float, ...]:
     """``TLorentzVector::Boost``: the four-vector ``v`` boosted by the velocity ``b``."""
-    b2 = b[0] * b[0] + b[1] * b[1] + b[2] * b[2]
+    b2 = _products((b[0], b[0]), (b[1], b[1]), (b[2], b[2]))
     gamma = 1.0 / math.sqrt(1.0 - b2)
-    bp = b[0] * v[0] + b[1] * v[1] + b[2] * v[2]
-    along = ((gamma - 1.0) / b2 if b2 > 0 else 0.0) * bp + gamma * v[3]
-    return v[0] + along * b[0], v[1] + along * b[1], v[2] + along * b[2], gamma * (v[3] + bp)
+    bp = _products((b[0], v[0]), (b[1], v[1]), (b[2], v[2]))
+    along = ((gamma - 1.0) / b2 if b2 > 0 else 0.0) * bp
+    x, y, z = (fmuladd(gamma * b[i], v[3], fmuladd(along, b[i], v[i])) for i in range(3))
+    return x, y, z, gamma * (v[3] + bp)
 
 
 class TVector2(TObject):
@@ -88,7 +108,7 @@ class TVector2(TObject):
         self._y = float(y)
 
     def Mod2(self) -> float:
-        return self._x * self._x + self._y * self._y
+        return _products((self._x, self._x), (self._y, self._y))
 
     def Mod(self) -> float:
         return math.sqrt(self.Mod2())
@@ -108,7 +128,8 @@ class TVector2(TObject):
 
     def Rotate(self, phi: float) -> TVector2:
         c, s = math.cos(phi), math.sin(phi)
-        return TVector2(self._x * c - self._y * s, self._x * s + self._y * c)
+        return TVector2(_products((self._x, c), (-self._y, s)),
+                        _products((self._x, s), (self._y, c)))  # fmt: skip
 
     def Proj(self, v: TVector2) -> TVector2:
         made: TVector2 = v * ((self * v) / v.Mod2())
@@ -136,7 +157,7 @@ class TVector2(TObject):
     def __mul__(self, other: Any) -> Any:
         """``v * a`` scales; ``v * w`` is the dot product."""
         if isinstance(other, TVector2):
-            return self._x * other._x + self._y * other._y
+            return _products((self._x, other._x), (self._y, other._y))
         return TVector2(self._x * other, self._y * other)
 
     __rmul__ = __mul__
@@ -146,7 +167,7 @@ class TVector2(TObject):
 
     def __xor__(self, v: TVector2) -> float:
         """``v ^ w``: the cross product's one component."""
-        return self._x * v._y - self._y * v._x
+        return _products((self._x, v._y), (-self._y, v._x))
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, TVector2) and (self._x, self._y) == (other._x, other._y)
@@ -207,7 +228,7 @@ class TVector3(TObject):
             carray[index] = value
 
     def Mag2(self) -> float:
-        return self._x * self._x + self._y * self._y + self._z * self._z
+        return _products((self._x, self._x), (self._y, self._y), (self._z, self._z))
 
     def Mag(self) -> float:
         return math.sqrt(self.Mag2())
@@ -215,7 +236,7 @@ class TVector3(TObject):
     def Perp2(self, p: TVector3 | None = None) -> float:
         """``Perp2()``: across the z axis; ``Perp2(p)``: across ``p``."""
         if p is None:
-            return self._x * self._x + self._y * self._y
+            return _products((self._x, self._x), (self._y, self._y))
         tot, ss, per = p.Mag2(), self.Dot(p), self.Mag2()
         if tot > 0.0:
             per -= ss * ss / tot
@@ -253,7 +274,8 @@ class TVector3(TObject):
         return TVector2.Phi_mpi_pi(self.Phi() - v.Phi())
 
     def DeltaR(self, v: TVector3) -> float:
-        return math.hypot(self.Eta() - v.Eta(), self.DeltaPhi(v))
+        along, across = self.Eta() - v.Eta(), self.DeltaPhi(v)
+        return math.sqrt(_products((along, along), (across, across)))
 
     DrEtaPhi = DeltaR
 
@@ -281,11 +303,12 @@ class TVector3(TObject):
         return TVector3(-self._z, 0, self._x) if yy < zz else TVector3(self._y, -self._x, 0)
 
     def Dot(self, p: TVector3) -> float:
-        return self._x * p._x + self._y * p._y + self._z * p._z
+        return _products((self._x, p._x), (self._y, p._y), (self._z, p._z))
 
     def Cross(self, p: TVector3) -> TVector3:
-        return TVector3(self._y * p._z - p._y * self._z, self._z * p._x - p._z * self._x,
-                        self._x * p._y - p._x * self._y)  # fmt: skip
+        return TVector3(_products((self._y, p._z), (-p._y, self._z)),
+                        _products((self._z, p._x), (-p._z, self._x)),
+                        _products((self._x, p._y), (-p._x, self._y)))  # fmt: skip
 
     def SetMag(self, ma: float) -> None:
         factor = self.Mag()
@@ -326,15 +349,15 @@ class TVector3(TObject):
 
     def RotateX(self, angle: float) -> None:
         s, c = math.sin(angle), math.cos(angle)
-        self._y, self._z = c * self._y - s * self._z, s * self._y + c * self._z
+        self._y, self._z = _turned(c, s, self._y, self._z)
 
     def RotateY(self, angle: float) -> None:
         s, c = math.sin(angle), math.cos(angle)
-        self._z, self._x = c * self._z - s * self._x, s * self._z + c * self._x
+        self._z, self._x = _turned(c, s, self._z, self._x)
 
     def RotateZ(self, angle: float) -> None:
         s, c = math.sin(angle), math.cos(angle)
-        self._x, self._y = c * self._x - s * self._y, s * self._x + c * self._y
+        self._x, self._y = _turned(c, s, self._x, self._y)
 
     def Rotate(self, angle: float, axis: TVector3) -> None:
         """``Rotate``: by ``angle`` about ``axis``, as ``TRotation::Rotate`` turns it."""
@@ -344,13 +367,13 @@ class TVector3(TObject):
     def RotateUz(self, uz: TVector3) -> None:
         """``RotateUz``: from the frame whose z axis is the unit vector ``uz``."""
         u1, u2, u3 = uz._x, uz._y, uz._z
-        up = u1 * u1 + u2 * u2
+        up = _products((u1, u1), (u2, u2))
         if up:
             up = math.sqrt(up)
             px, py, pz = self._x, self._y, self._z
-            self._x = (u1 * u3 * px - u2 * py + u1 * up * pz) / up
-            self._y = (u2 * u3 * px + u1 * py + u2 * up * pz) / up
-            self._z = (u3 * u3 * px - px + u3 * up * pz) / up
+            self._x = _products((u1 * u3, px), (-u2, py), (u1 * up, pz)) / up
+            self._y = _products((u2 * u3, px), (u1, py), (u2 * up, pz)) / up
+            self._z = fmuladd(u3 * up, pz, fmuladd(u3 * u3, px, -px)) / up
         elif u3 < 0.0:
             self._x, self._z = -self._x, -self._z
 
@@ -554,8 +577,8 @@ class TLorentzVector(TObject):
 
     def SetXYZM(self, x: float, y: float, z: float, m: float) -> None:
         """``SetXYZM``: the energy of mass ``m`` - or, for ``m < 0``, of ``p² - m²``."""
-        p2 = x * x + y * y + z * z
-        self.SetXYZT(x, y, z, math.sqrt(p2 + m * m) if m >= 0 else math.sqrt(max(p2 - m * m, 0.0)))
+        squared = _products((x, x), (y, y), (z, z), (m if m >= 0 else -m, m))
+        self.SetXYZT(x, y, z, math.sqrt(squared if m >= 0 else max(squared, 0.0)))
 
     def SetPtEtaPhiM(self, pt: float, eta: float, phi: float, m: float) -> None:
         pt = abs(pt)
@@ -611,7 +634,7 @@ class TLorentzVector(TObject):
         self._p.SetMag(rho)
 
     def Mag2(self) -> float:
-        return self._e * self._e - self._p.Mag2()
+        return fmuladd(self._e, self._e, -self._p.Mag2())
 
     def Mag(self) -> float:
         return _signed_root(self.Mag2())
@@ -619,7 +642,7 @@ class TLorentzVector(TObject):
     M2, M = Mag2, Mag
 
     def Mt2(self) -> float:
-        return self._e * self._e - self.Z() * self.Z()
+        return _products((self._e, self._e), (-self.Z(), self.Z()))
 
     def Mt(self) -> float:
         return _signed_root(self.Mt2())
@@ -627,7 +650,7 @@ class TLorentzVector(TObject):
     def Et2(self, v: TVector3 | None = None) -> float:
         pt2 = self._p.Perp2(v)
         along = self.Z() if v is None else self._p.Dot(v.Unit())
-        return 0.0 if pt2 == 0 else self._e * self._e * pt2 / (pt2 + along * along)
+        return 0.0 if pt2 == 0 else self._e * self._e * pt2 / fmuladd(along, along, pt2)
 
     def Et(self, v: TVector3 | None = None) -> float:
         root = math.sqrt(self.Et2(v))
@@ -638,7 +661,7 @@ class TLorentzVector(TObject):
 
     def Gamma(self) -> float:
         b = self.Beta()
-        return 1.0 / math.sqrt(1 - b * b)
+        return 1.0 / math.sqrt(fmuladd(-b, b, 1.0))
 
     def Plus(self) -> float:
         return self._e + self.Z()
@@ -660,7 +683,8 @@ class TLorentzVector(TObject):
     def DeltaR(self, v: TLorentzVector, useRapidity: bool = False) -> float:
         """``DeltaR``: in eta and phi, or with ``useRapidity`` in rapidity and phi."""
         along = self.Rapidity() - v.Rapidity() if useRapidity else self.Eta() - v.Eta()
-        return math.hypot(along, self.DeltaPhi(v))
+        across = self.DeltaPhi(v)
+        return math.sqrt(_products((along, along), (across, across)))
 
     def DrEtaPhi(self, v: TLorentzVector) -> float:
         return self.DeltaR(v)
@@ -675,7 +699,8 @@ class TLorentzVector(TObject):
         return self._p.Angle(v)
 
     def Dot(self, q: TLorentzVector) -> float:
-        return self._e * q._e - self._p.Dot(q._p)
+        p, r = self._p, q._p
+        return _products((self._e, q._e), (-p._z, r._z), (-p._y, r._y), (-p._x, r._x))
 
     def BoostVector(self) -> TVector3:
         return TVector3(self.X() / self._e, self.Y() / self._e, self.Z() / self._e)

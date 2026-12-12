@@ -831,3 +831,18 @@ def test_a_macro_finds_an_object_of_a_list_with_the_standard_algorithms(capsys):
         "f.C",
     )
     assert capsys.readouterr().out == "two\n"
+def test_a_sorted_list_puts_each_object_in_its_place_and_equals_in_the_order_they_came(capfd):
+    """The orders are the ones ROOT 6.40.04 printed for the same four objects."""
+    up, down = ROOT.TSortedList(), ROOT.TSortedList(False)
+    for at, name in enumerate("bcab"):
+        up.Add(ROOT.TNamed(name, str(at)))
+        down.Add(ROOT.TNamed(name, str(at)))
+    expect(
+        (" ".join(each.GetName() + each.GetTitle() for each in up), "a2 b0 b3 c1"),
+        (" ".join(each.GetName() + each.GetTitle() for each in down), "c1 b0 b3 a2"),
+        (up.IsAscending(), True),
+        (down.IsAscending(), False),
+    )
+    up.Add(ROOT.TObject())
+    assert up.GetSize() == 4
+    assert "Error in <TSortedList::Add>: object must be sortable" in capfd.readouterr().err

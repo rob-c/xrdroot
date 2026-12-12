@@ -155,9 +155,11 @@ def frame_box(pad: TPad) -> Any:
 
 def prepare(pad: TPad) -> list[tuple[Any, str]]:
     """What painting ``pad`` draws, in order: its primitives, and its frame, title and stats."""
+    from .contourlist import keep_contours
     from .decorations import decorate
 
     drawn = _drawn(pad)
+    keep_contours(pad, lambda: frame_of(pad)[:2])
     found = owner(_bare(pad, drawn))
     return decorate(pad, drawn, found)
 

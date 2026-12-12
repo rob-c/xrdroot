@@ -162,9 +162,10 @@ def gradient(
 
 def laid_at_start(shades: Sequence[RGB]) -> list[int]:
     """Colours ROOT has from the start of a session and this one makes when first asked for
-    them - its default palette: in the table like any made, and counted by nothing, since to
-    ``TColor::DefinedColors`` they are not new."""
-    return [_register(free_index(), shade) for shade in shades]
+    them - its default palette: in the table like any made, the last of those it is built
+    with, and counted by nothing, since to ``TColor::DefinedColors`` they are not new."""
+    first = BUILT_IN + 1 - len(shades)
+    return [_register(first + at, shade) for at, shade in enumerate(shades)]
 
 
 def transparent_palette(number: int, alpha: float) -> list[int]:

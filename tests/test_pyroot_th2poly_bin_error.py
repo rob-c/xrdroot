@@ -135,10 +135,10 @@ def test_the_search_grid_deals_every_bin_into_a_cell_a_point_can_be_found_in() -
     assert bins.grid() is table
     expect((bins.find(0.5, 3.5), 1), (bins.find(3.5, 3.5), 4), (bins.find(0.5, 9.5), -2))
     expect((bins.find(-1.0, 9.5), -1))
-    expect((len(table), 4), (bins.find(3.5, 3.5), 4))  # a second look keeps the table
+    expect((len(table), 625), (bins.find(3.5, 3.5), 4))  # ROOT's 25 by 25 cells, all covered
     bins.sumw2()
     bins.add([([0.0, 0.5, 0.5, 0.0], [3.0, 3.0, 3.5, 3.5])])
-    expect((len(bins.squares), 14), (len(bins.grid()), 4))  # a fifth bin, and its square
+    expect((len(bins.squares), 14), (len(bins.grid()), 625))  # a fifth bin, and its square
     expect((bins.find(0.2, 3.2), 1))  # the first strip still holds the point
     copy = bins.copy()
     expect((copy.find(0.5, 0.5), 1), (len(copy.polygons), 5))

@@ -36,10 +36,11 @@ class TFractionFitter(TObject):
     def __init__(self, data: Any = None, mcs: Any = None, option: str = "") -> None:
         """Fit ``data`` as a sum of the templates in the ``TObjArray`` (or list) ``mcs``.
 
-        ``option`` is ROOT's print level for the minimisation, which xrdroot does not
-        print: the fit is quiet, and the status it returns is the report.
+        ``option`` is how much the minimisation says: nothing with ``"Q"``, and otherwise
+        what ``Minuit2Minimizer`` found. Minuit2's own account of its steps, which ``"V"``
+        has ROOT print before that, is not given here.
         """
-        del option  # ROOT's print level for Minuit's report; nothing here prints one
+        self._quiet = "Q" in str(option).upper()
         self._data = data
         self._mcs: list[Any] = []
         self._weights: list[Any] = []
@@ -239,6 +240,8 @@ class TFractionFitter(TObject):
         self._plot, self._aji = None, None
         self._fit = self._built()
         self._result = self._fit.solve(limits=self._bounds)
+        if not self._quiet:
+            print(self._fit.report(self._result))
         return int(self._result.status)
 
     def GetResult(self, parm: int, value: Any = None, error: Any = None) -> tuple[float, float]:
