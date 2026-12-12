@@ -152,9 +152,10 @@ def test_leaf_extrema_and_chain_file(tmp_path: Path) -> None:
 
     chain = ROOT.TChain("t")
     chain.Add(path)
-    assert chain.GetFile() is None
+    assert ROOT.TChain("t").GetFile() is None  # of no files
+    assert chain.GetFile().GetName() == path  # ROOT opens the first one to answer
     chain.GetEntry(0)
-    assert chain.GetFile() is not None
+    assert chain.GetFile().GetName() == path
     chain._destruct()
     chain._xrd.close()
 
