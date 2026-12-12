@@ -34,6 +34,7 @@ from ..core.records import MEMBERS, recorded
 from .drawn import HEAP, Drawn
 from .pads import TPad
 from .parallel import TParallelCoord, TParallelCoordRange, TParallelCoordSelect
+from .paves import TPave
 
 __all__ = ["canvas_members", "drawn_entry", "pad_members"]
 
@@ -151,10 +152,21 @@ def drawn_entry(obj: Any) -> Any:
     return _entry(obj, None, {})
 
 
+def listed_record(held: Any, writer: Any) -> Record:
+    """A list of drawn objects written apart from a pad - a step of a ``TGraphTime`` - as a
+    ``TList`` of what each is, with the option it is drawn with."""
+    memo: dict[int, Record] = {}
+    items = list(held)
+    entries = [_entry(obj, writer, memo) for obj in items]
+    return Record("TList", Listed(entries, [held.option_of(obj) for obj in items]))
+
+
 def _drawn(obj: Drawn) -> Record:
     """A drawing class's record, from its members - its lines of text too, for a pave - and
     what its constructor would have set that is no member here."""
     members = {**DRAWN_DEFAULTS, **obj.members}
+    if isinstance(obj, TPave):
+        members.update(obj.written_members())
     lines = members.get("fLines")
     if lines is not None:
         members["fLines"] = BookedList(_drawn(line) for line in lines)

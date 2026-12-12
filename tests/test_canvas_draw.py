@@ -264,7 +264,8 @@ def _decorated():
 def test_a_pad_is_scaled_and_gridded_as_it_says():
     ax = _decorated()
     assert ax.get_xscale() == ax.get_yscale() == "log"
-    assert ax.get_ylim() == pytest.approx((0.5, 6.0))  # half the lowest bin, twice the highest
+    # half the lowest bin, and twice nine tenths over ninety-five hundredths of the highest
+    assert ax.get_ylim() == pytest.approx((0.5, 3 * 2 * (0.9 / 0.95)))
     upright, across = _grid_lines(ax)
     assert upright and across  # dotted across the frame at each tick, both ways
     assert all(sorted(line[:, 1]) == [50, 450] for line in upright)
@@ -670,8 +671,11 @@ def test_a_function_is_drawn_over_its_range_and_a_fit_with_its_histogram():
     fig = make([(f, "")]).plot()
     (ax,) = fig.axes
     (line,) = lines(ax, clipped=True)
-    assert line.lines[0][0].tolist() == [70, 432]  # 1 at the left edge of a frame up to 22.05
-    assert line.lines[0][-1].tolist() == [630, round(450 - 21 / 22.05 * 400)]
+    # its heights at the middles of its hundred bins, from 1.1 to 20.9, frame it from 0.11
+    foot, top = 1.1 - 0.05 * 19.8, 20.9 + 0.05 * (20.9 - 0.11)
+    rows = [round(450 - (height - foot) / (top - foot) * 400) for height in (1, 21)]
+    assert line.lines[0][0].tolist() == [70, rows[0]]
+    assert line.lines[0][-1].tolist() == [630, rows[1]]
     assert (line.color, line.thick) == ("#ff0000", 2)  # gStyle's function colour and width
     h = filled()
     h.attach(Function("fit", "pol0", range=(0.0, 10.0), parameters=[2.0]))
@@ -695,7 +699,7 @@ def test_a_function_of_two_variables_is_its_contours_and_one_that_will_not_evalu
     broken = Function.from_callable("broken", refuses, 0, range=(0.0, 1.0))
     with pytest.warns(CanvasWarning, match="compiled code"):
         fig = make([(broken, "")]).plot()
-    assert fig.axes[0].get_ylim() == (0.0, 1.0)
+    assert fig.axes[0].get_ylim() == (0.0, 1.05)  # an empty histogram's, as ROOT draws one
 
 
 # -- graphs -----------------------------------------------------------------------
@@ -766,7 +770,7 @@ def test_a_graph_drawn_f_and_b_is_filled_and_barred():
 
 def test_a_graph_on_log_axes_is_ranged_from_its_positive_points():
     fig = make([(_graph(errors=False), "ap")], fLogy=1, fLogx=1).plot()
-    assert fig.axes[0].get_ylim() == pytest.approx((1.0, 8.0))
+    assert fig.axes[0].get_ylim() == pytest.approx((1.8, 4.2))  # a tenth past its points
 
 
 def test_a_graph_drawn_same_after_a_histogram_takes_its_axes():
@@ -786,8 +790,8 @@ def test_a_multigraph_draws_each_graph_by_its_own_option_or_its_own():
     fig = make([(mg, "ap")]).plot()
     (ax,) = fig.axes
     assert len(marks(ax)) == 1  # the first graph's points and bars
-    assert polylines(ax, clipped=True)[-1] == [[138, 361], [350, 139], [562, 250]]  # the second
-    assert ax.get_ylim()[1] == pytest.approx(4.5 + 0.3)
+    assert polylines(ax, clipped=True)[-1] == [[119, 371], [350, 129], [581, 250]]  # the second
+    assert ax.get_ylim()[1] == pytest.approx(4.5 + 0.15)  # a twentieth past its graphs' points
 
 
 def test_the_fit_made_to_a_whole_multigraph_is_drawn_over_its_graphs():
@@ -916,9 +920,11 @@ def test_lines_and_markers_are_drawn_in_their_style_and_place():
     assert (dashed.color, dashed.thick, dashed.dashes) == ((1.0, 0.0, 0.0), 2, (3, 3))
     assert dashed.lines[0].tolist() == [[70, 450], [630, 50]]
     assert plain.lines[0].tolist() == [[70, 50], [630, 450]]  # the same place, in NDC
-    (marker,) = ax.lines
-    assert (marker.get_marker(), marker.get_markerfacecolor()) == ("o", "none")
-    assert marker.get_markersize() == pytest.approx(16 * 0.72)
+    (marker,) = marks(ax)
+    assert marker.get_offsets().tolist() == [[350.5, 250.5]]
+    assert marker.get_facecolor()[0][3] == 0  # a ring, sixteen pixels across
+    assert tuple(marker.get_edgecolor()[0]) == (0.0, 0.0, 1.0, 1.0)
+    assert np.ptp(marker.get_paths()[0].vertices, axis=0).tolist() == pytest.approx([16, 16])
 
 
 def test_arrows_and_boxes_are_drawn_in_their_style_and_place():
@@ -1263,10 +1269,10 @@ def test_a_polyline_is_its_points_joined_or_filled_and_a_polymarker_marks_them()
         prim("TPolyMarker", fN=2, fX=xs, fY=ys, fMarkerStyle=20),
     ]
     ax = make([(shape, "") for shape in shapes]).plot().axes[0]
-    (markers,) = ax.lines
+    (markers,) = marks(ax)
     (joined,) = polylines(ax, (1.0, 0.0, 0.0))  # drawn in whole pixels, as TImageDump draws it
     assert len(joined) == 3 and joined[1][1] < joined[0][1]
-    assert list(markers.get_xdata()) == xs[:2] and markers.get_linestyle() == "None"
+    assert markers.get_offsets().tolist() == [[70.5, 450.5], [350.5, 50.5]]
     (area,) = [p for p in ax.patches if isinstance(p, Polygon)]
     assert tuple(area.get_facecolor()[:3]) == (0.0, 1.0, 0.0)
 
@@ -1334,7 +1340,7 @@ def test_a_histogram_with_a_range_is_framed_by_its_range():
     h._core["fXaxis"]["fFirst"], h._core["fXaxis"]["fLast"] = 3, 5
     _fig, ax = _drawn(h, "hist")
     assert ax.get_xlim() == pytest.approx((2.0, 5.0))
-    assert ax.get_ylim()[1] == pytest.approx(3 * 1.05)
+    assert ax.get_ylim() == pytest.approx((1.95, 3 + 0.05 * 1.05))  # about its bins, 2 to 3
     h._core["fXaxis"]["fLast"] = 99  # a range off the axis is all of it
     assert _drawn(h, "hist")[1].get_xlim() == pytest.approx((0.0, 10.0))
 

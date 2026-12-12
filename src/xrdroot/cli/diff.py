@@ -342,6 +342,16 @@ def _dicts(one: dict[str, Any], two: dict[str, Any], path: str, tolerance: Toler
         yield from _values(one[name], two[name], f"{path}.{name}", tolerance)
 
 
+def _primitives(one: Primitive, two: Primitive, path: str, tolerance: Tolerance) -> Found:
+    """A drawn thing kept apart from a pad - a marker of a ``TGraphTime``'s step, a pave or a
+    line of a ``RooPlot`` - which is data there, with no picture to compare instead: the same
+    class, and the same members."""
+    if one.classname != two.classname:
+        yield f"{path}: a {one.classname} and a {two.classname}"
+        return
+    yield from _values(one.members, two.members, path, tolerance)
+
+
 def _sequences(one: Sequence[Any], two: Sequence[Any], path: str, tolerance: Tolerance) -> Found:
     if len(one) != len(two):
         yield f"{path}: {len(one)} items and {len(two)} items"
@@ -356,15 +366,6 @@ def _arrays(one: Any, two: Any, path: str, tolerance: Tolerance) -> Found:
 
 def _workspaces(one: Any, two: Any, path: str, tolerance: Tolerance) -> Found:
     return _values(workspace_values(one), workspace_values(two), path, tolerance)
-
-
-def _shapes(one: Primitive, two: Primitive, path: str, tolerance: Tolerance) -> Found:
-    """A pave, a line or a text held by something other than a pad - a ``RooPlot`` - which is
-    data there, not a picture: the same class, and the same members."""
-    if one.classname != two.classname:
-        yield f"{path}: a {one.classname} and a {two.classname}"
-    else:
-        yield from _dicts(one.members, two.members, path, tolerance)
 
 
 def _is_table(value: Any) -> bool:
@@ -386,7 +387,7 @@ COMPARISONS: list[tuple[Callable[[Any], bool], Callable[[Any, Any, str, Toleranc
     (_kind(Histogram), _histograms),
     (_kind(NDHistogram), _many_axes),
     (_kind(Pad), _pads),
-    (_kind(Primitive), _shapes),
+    (_kind(Primitive), _primitives),
     (_kind(Graph), _graphs),
     (_kind(Efficiency), _efficiencies),
     (_kind(Function), _functions),

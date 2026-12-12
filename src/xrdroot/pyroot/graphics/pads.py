@@ -19,6 +19,8 @@ from .style import gStyle
 
 __all__ = ["CANVASES", "TPad", "current", "find_anywhere", "gPad", "set_current"]
 
+#: ``TObject::kMustCleanup``: the bit ``TPad::Add`` sets on what it is given.
+MUST_CLEANUP = 1 << 3
 #: The canvases made and not closed, oldest first: ``gROOT->GetListOfCanvases()``.
 CANVASES: list[Any] = []
 _CURRENT: list[Any] = [None]
@@ -294,7 +296,10 @@ class TPad(Drawn):
         self.members["fView"] = view
 
     def add(self, obj: Any, option: str) -> None:
-        """Put ``obj`` in this pad, drawn with ``option``."""
+        """Put ``obj`` in this pad, drawn with ``option`` - marked, as ROOT marks whatever a
+        pad holds, to be taken out of it should it be deleted."""
+        if isinstance(obj, Drawn):
+            obj.SetBit(MUST_CLEANUP)
         self.primitives.append((obj, str(option)))
 
     def Add(self, obj: Any, option: str = "", modified: bool = True) -> None:

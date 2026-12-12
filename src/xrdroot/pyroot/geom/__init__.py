@@ -17,7 +17,7 @@ theirs, are in :mod:`.legacy`.
 
 from __future__ import annotations
 
-from . import legacyread  # noqa: F401 - a TGeometry read from a file is made again
+from . import legacyread, legacywrite  # noqa: F401 - a TGeometry is written and read again
 from .colorscheme import EGeoColorSet, TGeoColorScheme
 from .iterators import TGeoIterator, TGeoIteratorPlugin
 from .manager import TGeoManager, TVirtualGeoPainter, gGeoManager

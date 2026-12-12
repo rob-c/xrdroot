@@ -6,6 +6,7 @@ import pytest
 
 import xrdroot.pycint as pycint
 import xrdroot.pyroot as ROOT
+from xrdroot.pycint.execute import run_source
 from xrdroot.pycint.library import loading
 from xrdroot.pycxx.runtime.namespace import DECLARED
 from xrdroot.pyroot.core import troot
@@ -155,3 +156,16 @@ def test_a_namespace_the_host_does_not_own_keeps_its_globals_flat_name():
     assert "other = 7\n" in python
     assert "ROOT.Internal.RDF.Testing.myInt = 42\n" in python
     assert "plain = 3\n" in python
+
+
+def test_a_macros_own_namespace_inside_root_keeps_its_variables_there(capsys):
+    """As ``gl/parallelcoordtrans.C`` opens ``ROOT::GLTutorials`` for its numbers."""
+    run_source(
+        "namespace ROOT { namespace Opened99 { double a, b; int n; TRandom r;\n"
+        "void thrown() { r.Rannor(a, b); n = 3; n++; } } }\n"
+        "void opened() { using namespace ROOT::Opened99; thrown();"
+        ' printf("%d %g %g\\n", n++, a, b); }',
+        "opened.C",
+    )
+    assert capsys.readouterr().out == "4 0.896647 -1.71282\n"
+    assert ROOT.Opened99.n == 5

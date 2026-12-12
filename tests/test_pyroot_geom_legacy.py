@@ -17,17 +17,99 @@ import pytest
 import xrdroot.pyroot as ROOT
 from geomsupport import DATA, differing, geometry_session  # noqa: F401
 from pyrootsupport import expect
+from xrdroot import open_root
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pycint.execute import run
-from xrdroot.pycxx.errors import MacroError
-from xrdroot.pyroot.geom import legacyread
+from xrdroot.pyroot.geom import legacyread, legacywrite
 from xrdroot.pyroot.geom.legacyvis import solids
 
 
-def test_the_small_geometry_is_drawn_as_root_drew_it_and_not_written(tmp_path: Any) -> None:
-    with pytest.raises(MacroError, match="writing a TGeometry is not supported"):
-        run(DATA / "mkgeom.C", use_cache=False)
+def leaves(record: Any, at: str = "", seen: dict[int, str] | None = None) -> dict[str, Any]:
+    """Everything in a record read from a file, by where it is: each number, text or array, the
+    class of each object - and, for an object met before, where that was."""
+    seen = {} if seen is None else seen
+    if not isinstance(record, (dict, list)):
+        return {at: (record.dtype.str, *record) if isinstance(record, np.ndarray) else record}
+    if id(record) in seen:  # a node's shape, and its daughters' parent
+        return {at: f"the one at {seen[id(record)]}"}
+    seen[id(record)] = at
+    found: dict[str, Any] = {at: getattr(record, "classname", type(record).__name__)}
+    for key, held in record.items() if isinstance(record, dict) else enumerate(record):
+        found |= leaves(held, f"{at}.{key}", seen)
+    return found
+
+
+def test_the_small_geometry_is_drawn_as_root_drew_it_and_written(tmp_path: Any) -> None:
+    run(DATA / "mkgeom.C", use_cache=False)
     assert differing(tmp_path / "tgeometry-small-6.40.png", "tgeometry-small-6.40.png") == 0.0
+    with open_root("tgeometry-small-6.40.root") as ours:
+        assert ours["small"]["TNamed"]["fTitle"] == "every old shape"
+
+
+def test_every_class_of_the_old_package_is_written_as_root_writes_it() -> None:
+    run(DATA / "oldgeom.C", use_cache=False)
+    with open_root("oldgeom.root") as ours, open_root(str(DATA / "oldgeom-6.40.root")) as roots:
+        written = ours["geom"]
+        assert leaves(written) == leaves(roots["geom"])
+        # a node's shape is the one listed, not another like it
+        assert written["fNodes"][0]["fShape"] is written["fShapes"][0]
+
+
+def test_a_geometry_read_from_roots_file_is_written_again_the_same() -> None:
+    held = ROOT.TFile(str(DATA / "oldgeom-6.40.root"))
+    geometry = held.Get("geom")
+    again = ROOT.TFile("again.root", "RECREATE")
+    geometry.Write("geom")
+    again.Close()
+    with open_root("again.root") as ours, open_root(str(DATA / "oldgeom-6.40.root")) as roots:
+        assert leaves(ours["geom"]) == leaves(roots["geom"])
+    mixture, turned = geometry.GetMaterial("MIX"), geometry.GetRotMatrix("R")
+    expect((geometry.GetShape("T").GetMaterial(), mixture), (mixture.GetNmixt(), 2),
+           (geometry.GetShape("T1").GetMaterial(), None), (turned.GetType(), 2),
+           ((turned.GetTheta(), turned.GetPhi(), turned.GetPsi()), (90.0, 30.0, 90.0)),
+           (geometry.GetRotMatrix("Q").GetType(), 1),
+           (geometry.GetRotMatrix("Identity").GetType(), 0),
+           (geometry.GetNode("N2").GetOption(), "opt"))  # fmt: skip
+
+
+def test_one_shape_and_one_material_are_written_on_their_own() -> None:
+    ROOT.TGeometry("g", "g")
+    ROOT.TMaterial("iron", "IRON", 55.85, 26, 7.87, 1.76, 16.8)
+    box = ROOT.TBRIK("BOX", "BOX", "iron", 1, 2, 3)
+    made = ROOT.TFile("alone.root", "RECREATE")
+    box.Write()
+    ROOT.gGeometry.GetMaterial("iron").Write()
+    made.Close()
+    with open_root("alone.root") as file:
+        assert file["BOX"]["TShape"]["fMaterial"]["fRadLength"] == np.float32(1.76)
+        assert file["iron"]["fNumber"] == 0 and file["BOX"]["fDz"] == 3.0
+
+
+@pytest.mark.parametrize(
+    ("kind", "given", "numbers"),
+    [
+        ("TTUBE", (2, 3), [0, 2, 3, 1]),
+        ("TTUBS", (2, 3, 10, 60), [0, 2, 3, 10, 60]),
+        ("TCONE", (5, 2), [5, 0, 2, 0, 0]),
+        ("TCONE", (5, 2, 4), [5, 0, 2, 0, 4]),
+        ("TCONS", (2, 5, 10, 60), [5, 0, 2, 0, 0, 10, 60]),
+        ("TCONS", (2, 5, 10, 60, 4), [5, 0, 2, 0, 4, 10, 60]),
+        ("TSPHE", (3,), [0, 3, 0, 180, 0, 360]),
+    ],
+)
+def test_the_shorter_constructors_leave_out_the_inside_radius(
+    kind: str, given: tuple[float, ...], numbers: list[float]
+) -> None:
+    ROOT.TGeometry("g", "g")
+    assert getattr(ROOT, kind)("S", "S", "void", *given)._values == numbers
+
+
+def test_a_cut_tube_of_no_normal_keeps_it_and_an_element_past_a_mixtures_last_is_not_kept() -> None:
+    assert legacywrite._unit((0, 0, 0)).tolist() == [0.0, 0.0, 0.0]
+    ROOT.TGeometry("g", "g")
+    water = ROOT.TMixture("W", "WATER", -2)
+    water.DefineElement(2, 16, 8, 1)
+    expect((water.GetNmixt(), -2), (water._elements, [(0.0, 0.0, 0.0)] * 2))
 
 
 def test_the_small_geometry_read_from_roots_file_is_drawn_as_root_drew_it(tmp_path: Any) -> None:
@@ -45,7 +127,7 @@ def test_the_small_geometry_read_from_roots_file_is_drawn_as_root_drew_it(tmp_pa
 
 def test_a_shape_the_reader_does_not_know_is_refused_saying_which_it_does() -> None:
     with pytest.raises(UnsupportedFeatureError, match="it knows TBRIK"):
-        legacyread._shape_class({"fOdd": 1.0})
+        legacyread._shape_class("TOdd")
 
 
 def test_nodes_are_made_inside_the_node_cd_to_last() -> None:
@@ -60,7 +142,8 @@ def test_nodes_are_made_inside_the_node_cd_to_last() -> None:
     expect((kid.GetParent(), top), (top.GetListOfNodes(), [kid]), (grandchild.GetParent(), kid),
            (top.GetNode("GRAND"), grandchild), (top.GetNode("NONE"), None),
            ((kid.GetX(), kid.GetY(), kid.GetZ()), (1.0, 2.0, 3.0)), (grandchild.GetZ(), 5.0),
-           (ROOT.gGeometry.GetListOfNodes().GetEntries(), 1), (kid.GetMatrix(), None),
+           (ROOT.gGeometry.GetListOfNodes().GetEntries(), 1),
+           (kid.GetMatrix().GetName(), "Identity"),
            (ROOT.gGeometry.FindObject("GRAND"), grandchild), (ROOT.gGeometry.FindObject("x"), None),
            (ROOT.TUBE.GetAspectRatio(), 0.5))  # fmt: skip
 
@@ -106,7 +189,9 @@ def test_rotation_matrices_are_made_from_angles_or_nine_numbers(
     angles = ROOT.TRotMatrix("a", "a", 90, 0, 90, 90, 0, 0)
     mirror = ROOT.TRotMatrix("m", "m", np.array([1.0, 0, 0, 0, -1, 0, 0, 0, 1]))
     ROOT.TRotMatrix("e", "e", 10.0, 20.0, 30.0)
-    expect((list(angles.GetMatrix()), [1, 0, 0, 0, 1, 0, 0, 0, 1]), (mirror.IsReflection(), True),
+    small = 6.123233995736766e-17  # the cosine of ninety degrees, kept as it comes out
+    expect((list(angles.GetMatrix()), [1, 0, small, small, 1, small, 0, 0, 1]),
+           (mirror.IsReflection(), True),
            (capsys.readouterr().out,
             "ERROR: This form of TRotMatrix constructor not implemented yet\n"),
            (ROOT.gGeometry.GetListOfMatrices().GetEntries(), 3))  # fmt: skip

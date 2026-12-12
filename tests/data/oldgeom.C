@@ -1,0 +1,50 @@
+// One of every class of the first geometry package, written by ROOT 6.40.04 into
+// oldgeom-6.40.root: root -b -q -l oldgeom.C, and the file renamed.
+void oldgeom(){
+  auto g=new TGeometry("g","geo");
+  auto m=new TMaterial("MAT","m",12.01,6,2.265,18.8,49.9);
+  m->SetFillColor(3);
+  auto x=new TMixture("MIX","mix",2);
+  x->DefineElement(0,12,6,1);
+  x->DefineElement(1,1,1,4);
+  auto r=new TRotMatrix("R","r",90,30,90,120,0,0);
+  auto refl=new TRotMatrix("Q","q",90,0,90,90,180,0);
+  auto b=new TBRIK("B","b","MAT",10,20,30);
+  auto t=new TTUBE("T","t","MIX",1,2,3);
+  auto t1=new TTUBE("T1","t","void",2,3);
+  auto ts=new TTUBS("TS","ts","MAT",1,2,3,10,60);
+  auto c=new TCONE("C","c","MAT",5,1,2,3,4);
+  auto cs=new TCONS("CS","cs","MAT",5,1,2,3,4,20,90);
+  auto s=new TSPHE("S","s","MAT",1,5,10,80,20,120);
+  auto d1=new TTRD1("D1","d","MAT",1,2,3,4);
+  auto d2=new TTRD2("D2","d","MAT",1,2,3,4,5);
+  auto tr=new TTRAP("TR","t","MAT",10,5,6,1,2,3,4,5,6,7,8);
+  auto p=new TPARA("P","p","MAT",1,2,3,4,5,6);
+  auto gt=new TGTRA("G","g","MAT",10,5,6,15,1,2,3,4,5,6,7,8);
+  auto e=new TELTU("E","e","MAT",3,4,5);
+  auto ct=new TCTUB("CT","c","MAT",1,2,3,0,90,0,-.6,-.8,0,.6,.8);
+  auto pc=new TPCON("PC","p","MAT",10,90,2);
+  pc->DefineSection(0,-5,1,2);
+  pc->DefineSection(1,5,2,3);
+  auto pg=new TPGON("PG","p","MAT",10,90,6,2);
+  pg->DefineSection(0,-5,1,2);
+  pg->DefineSection(1,5,2,3);
+  auto xt=new TXTRU("X","x","MAT",3,2);
+  xt->DefineVertex(0,0,0);
+  xt->DefineVertex(1,1,0);
+  xt->DefineVertex(2,0,1);
+  xt->DefineSection(0,0,1,0,0);
+  xt->DefineSection(1,4,.5,1,1);
+  auto top=new TNode("TOP","top","B",0,0,0,"R");
+  top->cd();
+  auto n1=new TNode("N1","n1","T",1,2,3);
+  n1->SetLineColor(4);
+  n1->cd();
+  new TNode("N2","n2","S",4,5,6,"Q","opt");
+  top->cd();
+  auto n3=new TNode("N3","n3",b,7,8,9);
+  n3->SetVisibility(0);
+  TFile f("oldgeom.root","RECREATE");
+  g->Write("geom");
+  f.Close();
+  }

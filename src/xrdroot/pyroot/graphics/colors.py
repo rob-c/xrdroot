@@ -407,9 +407,13 @@ class TColor:
 
     @staticmethod
     def GetColorTransparent(n: int, a: float) -> int:
-        """Colour ``n`` at opacity ``a``, as a colour of its own."""
-        made = TColor(free_index(), *rgb_of(n), a=a)
-        return made.GetNumber()
+        """Colour ``n`` at opacity ``a``, as a colour of its own: the first there already is
+        of that colour and that opacity, or else a new one."""
+        wanted = rgb_of(n)
+        for index in sorted({*COLORS, *MADE}):
+            if ALPHA.get(index, 1.0) == a and rgb_of(index) == wanted:
+                return int(index)
+        return int(TColor(free_index(), *wanted, a=a).GetNumber())
 
     @staticmethod
     def SetPalette(ncolors: int, colors: Any = None, alpha: float = 1.0) -> None:

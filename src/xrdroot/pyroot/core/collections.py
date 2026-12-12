@@ -554,6 +554,17 @@ class TList(TSeqCollection):
         del checkObjValidity
         self._capacity = max(int(newCapacity), len(self._items))
 
+    def link(self, obj: Any, option: str) -> None:
+        """``obj`` at the end, its link keeping ``option`` - what ROOT's ``TObjOptLink`` keeps
+        for whatever draws the list, as a pad's primitives are each drawn with one."""
+        self.AddLast(obj)
+        if option:
+            self.__dict__.setdefault("_options", {})[id(obj)] = option
+
+    def option_of(self, obj: Any) -> str:
+        """The option ``obj`` was linked with, or none."""
+        return str(self.__dict__.get("_options", {}).get(id(obj), ""))
+
     def FirstLink(self) -> TObjLink | None:
         return TObjLink(self, 0) if self._items else None
 
@@ -787,7 +798,11 @@ class TObjLink:
         return TObjLink(self._held, self._at - 1) if self._at > 0 else None
 
     def GetOption(self) -> str:
-        return ""
+        """The option the object was added to its list with, or none."""
+        held = self._held
+        return held.option_of(self.GetObject()) if isinstance(held, TList) else ""
+
+    GetAddOption = GetOption
 
 
 class TIterator(TObject):

@@ -18,12 +18,13 @@ from ``TNamed`` has members of its own, which this does not know of.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...writer import Record
 from .wrapping import from_members, register_members, unwrap, wrap
 
-__all__ = ["recorded"]
+__all__ = ["recorded", "tobject_members"]
 
 #: ``TObject::kIsOnHeap | kNotDeleted``, the bits every object made with ``new`` carries.
 HEAP_BITS = 0x03000000
@@ -41,7 +42,9 @@ def _process_index(pid: Any, writer: Any) -> int:
     return int(writer.process_index(pid.GetTitle()))
 
 
-def _tobject(obj: Any, writer: Any = None) -> dict[str, int]:
+def tobject_members(obj: Any, writer: Any = None) -> dict[str, int]:
+    """The ``TObject`` of ``obj``: its identifier and bits, and - written into a file - which
+    process numbered it, when a ``TRef`` may point at it."""
     found = {"fUniqueID": int(obj.GetUniqueID()), "fBits": HEAP_BITS | obj._bitword()}
     if writer is not None and obj.TestBit(IS_REFERENCED):
         from .references import TProcessID
@@ -51,11 +54,12 @@ def _tobject(obj: Any, writer: Any = None) -> dict[str, int]:
 
 
 def _named(obj: Any, writer: Any) -> dict[str, Any]:
-    return {"TObject": _tobject(obj, writer), "fName": obj.GetName(), "fTitle": obj.GetTitle()}
+    held = tobject_members(obj, writer)
+    return {"TObject": held, "fName": obj.GetName(), "fTitle": obj.GetTitle()}
 
 
 def _objstring(obj: Any, writer: Any) -> dict[str, Any]:
-    return {"TObject": _tobject(obj, writer), "fString": obj.GetName()}
+    return {"TObject": tobject_members(obj, writer), "fString": obj.GetName()}
 
 
 def _held(obj: Any, writer: Any) -> list[Any]:
@@ -80,7 +84,7 @@ def _trefarray(obj: Any, writer: Any) -> dict[str, Any]:
 
 
 def _tbits(obj: Any, writer: Any) -> dict[str, Any]:
-    return {"TObject": _tobject(obj, writer), **obj._members()}
+    return {"TObject": tobject_members(obj, writer), **obj._members()}
 
 
 def _macro(obj: Any, writer: Any) -> dict[str, Any]:
@@ -99,8 +103,8 @@ def _macro(obj: Any, writer: Any) -> dict[str, Any]:
 
 
 #: How each class is made into members, by the name ROOT gives it.
-MEMBERS = {
-    "TObject": _tobject,
+MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
+    "TObject": tobject_members,
     "TNamed": _named,
     "TObjString": _objstring,
     "TList": _held,

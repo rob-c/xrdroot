@@ -164,6 +164,10 @@ a `TRotMatrix`, one hiding itself and showing its daughters, written to the
 file and drawn into the picture. The file is the only one here written by a
 class's own hand-made streamer rather than from its layout, and the picture
 is what `xrdroot.pyroot` draws of the same tree pixel for pixel.
+`oldgeom-6.40.root` is ROOT 6.40.04's `TGeometry` of every class of that package -
+two kinds of material, three of matrix, all seventeen shapes, and nodes given a
+matrix and not - written by `oldgeom.C` beside it. Both the macro run here and the
+file read and written again must give every member of it back, to the last bit.
 `tgeo-rootgeom-6.40.png` is ROOT 6.40.04's picture of its own tutorial
 `visualisation/geom/rootgeom.C`, drawn in batch into a 700 by 500 canvas: the
 `TGeo` wireframe in the pad's perspective the geometry painter is held to.
