@@ -9,6 +9,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot import Efficiency, Histogram
 from xrdroot.pyroot.core import fits, treelinks, wrapping
+from xrdroot.pyroot.graphics import hook
 
 
 @pytest.fixture(autouse=True)
@@ -274,3 +275,38 @@ def test_a_standard_shape_named_in_a_fit_is_groots_one_function_and_keeps_its_er
     assert [shared.GetParError(i) for i in range(3)] == [first.ParError(i) for i in range(3)]
     second = h.Fit("gaus", "QS")
     assert second.Parameter(1) == pytest.approx(first.Parameter(1), rel=1e-4)
+
+
+def _on_the_pad() -> list[str]:
+    return [item.GetName() for item in ROOT.gPad.GetListOfPrimitives()] if ROOT.gPad else []
+
+
+def test_a_fitted_histogram_is_drawn_once_unless_it_is_asked_not_to_be():
+    """What ROOT 6.40.04's pad lists after each of these fits."""
+    hook.install()
+    ROOT.TCanvas("fitted", "", 200, 200)
+    h, _ = fitted()
+    other = ROOT.TH1D("other", "", 40, -4, 4)
+    other.FillRandom("gaus", 500)
+    assert _on_the_pad() == ["h"]
+    ROOT.gPad.Clear()
+    h.Fit("gaus", "QN")
+    h.Fit("gaus", "Q0")
+    assert _on_the_pad() == []
+    h.Fit("gaus", "Q")
+    other.Fit("gaus", "Q", "E")
+    assert _on_the_pad() == ["other"]
+    h.Draw("same")
+    other.Fit("gaus", "Q", "hist")
+    assert _on_the_pad() == ["other", "h"]
+
+
+def test_a_graph_and_a_histogram_of_three_dimensions_are_not_drawn_by_a_fit():
+    hook.install()
+    ROOT.TCanvas("fitted", "", 200, 200)
+    ROOT.TGraph(4, np.arange(4.0), np.array([1.0, 3.0, 4.0, 7.0])).Fit("pol1", "Q")
+    box = ROOT.TH3D("box", "", 4, 0, 1, 4, 0, 1, 4, 0, 1)
+    for cell in range(box.GetNcells()):
+        box.SetBinContent(cell, 1.0 + cell % 5)
+    box.Fit(ROOT.TF3("f3", "[0]+[1]*x"), "Q")
+    assert _on_the_pad() == []
