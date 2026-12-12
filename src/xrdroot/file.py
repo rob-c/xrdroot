@@ -9,6 +9,7 @@ world for the cost of three reads.
 
 from __future__ import annotations
 
+import atexit
 import datetime
 import itertools
 import os
@@ -64,6 +65,30 @@ class Reopener:
 WINDOWS_KEPT = 4
 
 
+#: The remote files open now that nobody else will close.
+_REMOTE: weakref.WeakSet[Source] = weakref.WeakSet()
+
+
+def _closed_at_exit(source: Source) -> None:
+    """Have a remote file closed as the program ends, if it is still open then.
+
+    Left to its finaliser it is closed once the client has hung up on every server, and
+    connects again only to say so - on a thread an interpreter that is going can no longer
+    start, which is waited for for ever. The hook is registered at the first remote file, so
+    after the client's own, and hooks run last first.
+    """
+    if not _REMOTE:
+        atexit.unregister(_close_remote)
+        atexit.register(_close_remote)
+    _REMOTE.add(source)
+
+
+def _close_remote() -> None:
+    for source in list(_REMOTE):
+        if source._pid == os.getpid():  # a process forked off leaves its parent's files open
+            source.close()
+
+
 class Source:
     """Random access to the bytes of a file, wherever they are.
 
@@ -89,6 +114,7 @@ class Source:
         "_windows",
         "_window_order",
         "_stream",
+        "__weakref__",
     )
 
     def __init__(
@@ -113,6 +139,8 @@ class Source:
         self._inherited: IO[bytes] | None = None
         #: The baskets being fetched ahead of a loop, once one has been asked for.
         self._stream: Stream | None = None
+        if owned and "://" in name:
+            _closed_at_exit(self)
 
     def __del__(self) -> None:
         """Close the handle this object opened, so a file nobody closed is still no leak.

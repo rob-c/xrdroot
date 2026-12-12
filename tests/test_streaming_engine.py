@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import io
 import threading
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from xrdroot import streaming
+from xrdroot import file, streaming
 from xrdroot.file import ROOTFile, Source, open_root
 from xrdroot.streaming import Stream
 from xrdroot.tree import DEFAULT_STEP, Basket, _held_on
@@ -259,3 +260,19 @@ def test_a_step_ending_just_inside_a_basket_keeps_it_and_a_page_there_does_not(
         last = [index for index, _, _ in branch._spans(start, end + 5)][-1]
         assert last == 3
         assert _held_on(basket, branch._share) is kept
+
+
+def test_a_remote_file_nobody_closed_is_closed_as_the_program_ends(monkeypatch) -> None:
+    monkeypatch.setattr(file, "_REMOTE", weakref.WeakSet())
+    hooks: list[object] = []
+    monkeypatch.setattr(
+        file, "atexit", SimpleNamespace(register=hooks.append, unregister=lambda hook: None)
+    )
+    mine, parents, near = (Served(b"") for _ in range(3))
+    held = [Source(mine, "root://far//a.root", owned=True),
+            Source(parents, "root://far//b.root", owned=True),
+            Source(near, "a.root", owned=True)]  # fmt: skip
+    held[1]._pid = -1
+    assert hooks == [file._close_remote]
+    file._close_remote()
+    assert [mine.closed, parents.closed, near.closed] == [True, False, False]
