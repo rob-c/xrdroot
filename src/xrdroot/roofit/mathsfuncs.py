@@ -8,6 +8,7 @@ import sys as _sys
 from pyroofit.mathsfuncs import (
     approx_erf,
     bernstein,
+    bernstein_events,
     bernstein_integral,
     bifurgauss_integral,
     binomial,
@@ -27,6 +28,7 @@ from pyroofit.mathsfuncs import (
 __all__ = [
     "approx_erf",
     "bernstein",
+    "bernstein_events",
     "bernstein_integral",
     "bifurgauss_integral",
     "binomial",
