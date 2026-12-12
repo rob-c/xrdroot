@@ -297,6 +297,7 @@ rand = _engine.rand
 recursive_mutex = _engine.recursive_mutex
 ref = _engine.ref
 release = _engine.release
+reinterpreted = _engine.reinterpreted
 replace_range = _engine.replace_range
 resize = _engine.resize
 reverse_range = _engine.reverse_range
@@ -609,6 +610,7 @@ __all__ = [
     "ref",
     "references",
     "release",
+    "reinterpreted",
     "replace_range",
     "resize",
     "reverse_range",

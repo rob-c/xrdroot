@@ -36,6 +36,9 @@ from pycxx.runtime.references import (
     increment_reference as increment_reference,
 )
 from pycxx.runtime.references import (
+    reinterpreted as reinterpreted,
+)
+from pycxx.runtime.references import (
     store_reference as store_reference,
 )
 from pycxx.runtime.references import (
@@ -53,6 +56,7 @@ __all__ = [
     "assign_method",
     "assign_vector",
     "increment_reference",
+    "reinterpreted",
     "store_reference",
     "store_through",
     "tie",
