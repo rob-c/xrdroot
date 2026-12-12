@@ -51,6 +51,7 @@ LATER = (
     "graphics.views3d",
     "graphics.polar",
     "graphics.polargraph",
+    "graphics.qqplot",
     "graphics.parallel",
     "graphics.gl5d",
     "graphics.spider",
