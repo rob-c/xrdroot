@@ -12,9 +12,15 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import fresh_session  # noqa: F401
+from xrdroot.cppstd.contraction import CONTRACTS
 
 #: ``0.1f``, ``0.3f``, ``0.05f`` and ``0.9f + ...``: ROOT's single-precision fractions.
 TENTH, SPLIT, TWENTIETH = 0.10000000149011612, 0.30000001192092896, 0.05000000074505806
+
+#: Where the last of 50 bins from -5 to 5 ends. ``TRatioPlot`` draws its lines and axes to the
+#: shared axis' ``GetBinUpEdge(GetLast())``, not to its ``GetXmax()``, and ROOT 6.40.04 on
+#: arm64, whose compiler fuses that sum, has the double after 5 in each ``TLine`` and ``TGaxis``.
+END = 5.000000000000001 if CONTRACTS else 5.0
 
 
 @pytest.fixture(autouse=True)
@@ -83,16 +89,16 @@ def test_the_upper_and_lower_pads_draw_the_fit_its_residuals_and_its_bands():
     assert above == [("TH1D", "AE"), ("TF1", "same")]
     lines = [obj for obj, _ in rp.GetLowerPad().primitives if type(obj).__name__ == "TLine"]
     assert [members(line, "X1", "Y1", "X2", "Y2") for line in lines] == [
-        (-5, 1, 5, 1), (-5, 0, 5, 0), (-5, -1, 5, -1)]  # fmt: skip
+        (-5, 1, END, 1), (-5, 0, END, 0), (-5, -1, END, -1)]  # fmt: skip
     assert (rp.GetLowerPad().GetUymin(), rp.GetLowerPad().GetUymax()) == (-2, 2)
 
 
 def test_the_axes_are_drawn_over_both_pads_where_roots_are():
     _, rp = margin_plot()
     axes = rp._axes
-    assert ends(axes["upper_x"]) == (TENTH, SPLIT, 0.8999999985098839, SPLIT, -5, 5, "+U")
+    assert ends(axes["upper_x"]) == (TENTH, SPLIT, 0.8999999985098839, SPLIT, -5, END, "+U")
     assert ends(axes["lower_x"]) == (TENTH, 0.09000000715255752, 0.8999999985098839,
-                                     0.09000000715255752, -5, 5, "+S")  # fmt: skip
+                                     0.09000000715255752, -5, END, "+S")  # fmt: skip
     assert ends(axes["lower_y"]) == (TENTH, 0.09000000715255752, TENTH, SPLIT, -2, 2, "-S")
     upper_y = ends(axes["upper_y"])
     assert upper_y[:4] == (TENTH, SPLIT, TENTH, 0.9300000001490116)
