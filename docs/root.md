@@ -1421,8 +1421,10 @@ read off the object, the same layers, onto the pad's axes. What a pad adds:
 
 | Class | Drawn as |
 | --- | --- |
-| data | onto the pad's frame, whose range, scales and titles are the pad's; a `COLZ` scale where its `TPaletteAxis` was, or in the pad's right margin; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
-| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`) |
+| data | onto the pad's frame, whose range, scales and titles are the pad's; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
+| `COL`, `COLZ` | a two-dimensional histogram's bins as `PaintColorLevels` shades them: each a box of whole pixels in the palette's colour for its level, of `gStyle`'s twenty or those `SetContour` asked for or gave, from the histogram's minimum to its maximum, in logarithms on a pad drawn `SetLogz`; a bin nothing was filled in is left bare. With `Z`, the scale beside the frame as `TPaletteAxis` paints it, the levels as boxes and their axis — where a saved `TPaletteAxis` was, along the bottom if that is wider than it is tall, and with `CJUST` each level labelled where it starts |
+| `TEXT` | each bin's content at its middle, in `gStyle`'s text font at two hundredths of the pad for each unit of the marker's size; over a one-dimensional histogram's bin and on end, unless `TEXTnn` says an angle |
+| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`). Its lines are `PaintStat`'s to the space: along each axis of two or three, a profile's of what it averages as well, errors for a digit of 2, and what lies round a two-dimensional histogram in its eight places |
 | title | the `title` pave a drawn pad saved; one saved undrawn gets its histogram's or graph's title at the top, as `gStyle` puts it |
 | `TText`, `TLatex` | at `fX`, `fY` in the axes' units or, `SetNDC`, the pad's fractions; `TLatex`'s `#` mathematics laid out as `TLatex` lays it out — Greek letters and symbols from the Symbol font, `^{}` and `_{}`, `#sqrt` and `#sqrt[n]`, `#frac`, `#splitline`, `#sum` and `#int` with their limits, `#bar` and the other accents drawn as lines, `#left` and `#right` brackets grown to fit, `#it`, `#bf`, `#font`, `#color`, `#scale`, `#kern`, `#lower` — and a string whose braces do not match drawn as nothing, as ROOT draws it |
 | `TLine`, `TArrow`, `TBox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker` | as their attributes say; an arrow's head by its `fOption` (`"|>"`, `"<|>"`, `"->-"`...), an ellipse's or a crown's slice by `fPhimin` and `fPhimax`, a polyline filled when drawn `f`, a box outlined only when it is hollow |
@@ -1430,6 +1432,7 @@ read off the object, the same layers, onto the pad's axes. What a pad adds:
 | `TPave`, `TPaveText`, `TPaveLabel`, `TLegend` | the box, its border and shadow (on the sides `fOption` names), and its lines stacked in it, or its entries in `fNColumns` columns as wide as their widest labels, each a symbol — `l` line, `p` marker, `f` fill, `e` error bar, `h` a header of its own row — drawn in the style of the thing it stands for |
 | `LEGO`, `SURF` | a two-dimensional histogram as `THistPainter::PaintLego` and `PaintSurface` draw it: seen from the pad's `fTheta` and `fPhi` through `TView3D`, its blocks or its mesh drawn front to back with the lines behind them hidden (`TPainter3dAlgorithms`' moving screen), the box's back walls lined at the z axis's divisions, and its three axes along the box's nearer edges |
 | three dimensions | a `TH3` drawn `LEGO` or `BOX` as `PaintH3BoxRaster` draws it, a box in each bin as big as the cube root of its share of the highest, hidden lines hidden by the raster screen; drawn `ISO`, the surface where its contents cross their mean, lit as `PaintH3Iso` lights it and filled in 28 shades of its fill colour - found through tetrahedra where ROOT uses its own marching cubes, so its triangles differ a little |
+| `CONT`, `CONT4` | the levels filled in their colours: what each level's joined segments go round, one over another, or each band of heights between the bins' centres |
 | `CONT1`, `CONT2`, `CONT3` | contour lines as `PaintContour` finds them, cell by cell of the bins' centres at `gStyle`'s twenty levels: each level in its palette colour, its line style, or all in the histogram's own line |
 
 Colours are ROOT's by index, from the table [Drawing](#drawing) uses —
@@ -1639,12 +1642,17 @@ it becomes the `Canvas` and `Pad` a file would have given: data as the
 histogram, graph or function it wraps (`._xrd`), every drawing class as a
 `Primitive` of its members. What ROOT adds when it paints a pad is made then,
 from `gStyle`, the way `THistPainter` makes it: the `TFrame`; the `title`
-pave at `TitleX`/`TitleY` by `TitleAlign`; and a `TPaveStats` after each
-histogram shown with its statistics, and each fitted graph with `SetOptFit`,
-of the lines `PaintStat` writes (`"Entries = 1000"`), at `StatX`/`StatY`, a
-quarter of `StatH` tall per line and 1.8 times as wide for a fit. `Update()`
-makes them at once, so `gPad.GetPrimitive("stats")` finds the box to move,
-and a box moved keeps its place. The colours a session makes and a palette
+pave at `TitleX`/`TitleY` by `TitleAlign`; the `TPaletteAxis` of a histogram
+drawn with a `Z`, named `palette` and first in its `GetListOfFunctions()`,
+whose label, title and tick settings are the histogram's z axis's; and a
+`TPaveStats` after each histogram shown with its statistics, and each fitted
+graph with `SetOptFit`, of the lines `PaintStat` writes
+(`"Entries = 1000   "`), at `StatX`/`StatY`, `StatFontSize` tall per line -
+two for a digit of 2 - and 1.8 times as wide for a fit. `Update()` makes them
+at once, so `gPad.GetPrimitive("stats")` or
+`GetListOfFunctions().FindObject("palette")` finds the box to move, and a box
+moved keeps its place; the stats box keeps the options and formats it was
+made with too. The colours a session makes and a palette
 other than `kBird` go with the canvas as the colour tables a saved one
 carries.
 

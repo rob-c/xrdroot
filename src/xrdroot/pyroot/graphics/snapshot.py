@@ -37,6 +37,8 @@ __all__ = ["DATA", "data_of", "frame_box", "frame_of", "model", "prepare"]
 DATA = (Histogram, Graph, MultiGraph, Stack, Function, Efficiency)
 #: Members that hold drawing classes of their own, which become primitives too.
 HELD = ("fLines", "fPrimitives", "fPieSlices")
+#: Members that point at another object, which is converted the same way.
+POINTED = ("fObject", "fH")
 
 
 def data_of(obj: Any) -> Any:
@@ -54,8 +56,9 @@ def primitive(obj: Drawn) -> Primitive:
     for name in HELD:
         if isinstance(members.get(name), list):
             members[name] = [_converted(one) for one in members[name]]
-    if "fObject" in members:
-        members["fObject"] = _converted(members["fObject"])
+    for name in POINTED:
+        if name in members:
+            members[name] = _converted(members[name])
     if obj.classname == "TPaveLabel":
         members["fTextSize"] = 0.0  # ROOT's is of the box, not of the pad: sized to fit
     return Primitive("TLatex" if obj.classname == "TMathText" else obj.classname, members)
@@ -167,7 +170,7 @@ def prepare(pad: TPad) -> list[tuple[Any, str]]:
 def model(pad: TPad) -> Pad:
     """A live pad, and every pad in it, as :mod:`xrdroot.canvas` draws a saved one."""
     drawn = prepare(pad)
-    members = dict(pad.members)
+    members = {**pad.members, "fNumberContours": gStyle.GetNumberContours()}
     tables = _colour_tables() if pad.mother is None else []
     members["fPrimitives"] = Listed(
         [obj for obj, _ in drawn] + tables, [option for _, option in drawn] + [""] * len(tables)
