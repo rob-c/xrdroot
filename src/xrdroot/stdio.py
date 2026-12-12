@@ -11,7 +11,7 @@ then fits shows the fit first and its own line at the very end; ROOT's
 tutorials' expected output is in that order, and xrdroot keeps it.
 
 :func:`split` stands in for ``sys.stdout`` while a script runs: what code
-in xrdroot (or a translated C++ line) writes goes out at once, as ROOT's
+in xrdroot, its engines or a translated C++ line writes goes out at once, as ROOT's
 flushed C++ output would, and what anything else writes goes to Python's
 own buffered stream as it always did. :func:`printf` and :func:`unflushed`
 are for what ROOT prints with ``printf`` and never flushes: it waits in a
@@ -33,6 +33,9 @@ __all__ = ["split", "active", "cwrite", "printf", "unflushed", "CStdout"]
 C_BUFFER = 4096
 #: The module names whose writes are ROOT's own rather than the script's.
 ROOT_SIDE = ("xrdroot", "__cint")
+#: The engines that print what ROOT's own C++ prints: projects of their own by name, and
+#: ROOT's side of the output all the same, whichever package a fit's table is written from.
+ENGINES = frozenset({"pyfit", "pyfoam", "pyhist", "pyminuit", "pyrdf", "pyroofit", "pytmva"})
 
 
 class CStdout:
@@ -63,7 +66,9 @@ class CStdout:
 def _root_side(depth: int) -> bool:
     """Whether the code writing, ``depth`` frames up, is ROOT's side rather than the script's."""
     name = sys._getframe(depth + 1).f_globals.get("__name__", "")
-    return isinstance(name, str) and name.startswith(ROOT_SIDE)
+    if not isinstance(name, str):
+        return False
+    return name.startswith(ROOT_SIDE) or name.partition(".")[0] in ENGINES
 
 
 class _Split:
