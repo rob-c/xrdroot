@@ -6,6 +6,9 @@ import importlib as _importlib
 import sys as _sys
 
 from pyfit.function.numeric import (
+    adaptively as adaptively,
+)
+from pyfit.function.numeric import (
     arithmetic_quiet as arithmetic_quiet,
 )
 from pyfit.function.numeric import (
@@ -16,6 +19,9 @@ from pyfit.function.numeric import (
 )
 from pyfit.function.numeric import (
     integrate_box as integrate_box,
+)
+from pyfit.function.numeric import (
+    integrate_by as integrate_by,
 )
 from pyfit.function.numeric import (
     minimise as minimise,
@@ -36,10 +42,12 @@ from pyfit.function.numeric import (
 from . import Function as _wired  # noqa: F401 - wires xrdroot error/RNG/formula hooks
 
 __all__ = [
+    "adaptively",
     "arithmetic_quiet",
     "derivative",
     "integrate",
     "integrate_box",
+    "integrate_by",
     "minimise",
     "quiet_arithmetic",
     "richardson",

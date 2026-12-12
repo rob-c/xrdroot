@@ -1,10 +1,10 @@
-"""The remaining fitters: binomial efficiency, multi-dimensional fit, fraction FCN, and the panels.
+"""The remaining fitters: multi-dimensional fit, fraction FCN, and the panels.
 
 Each is ROOT's own class doing ROOT's own job on data this project already holds:
-a binomial efficiency fitted to two histograms, a polynomial in several variables,
-the ``FCN`` behind :class:`~.fraction.TFractionFitter`, and the two widgets - a fit
-panel and a fit editor - which are recorded here rather than refused, because a
-macro opens them and never asks them for anything a headless process can do.
+a polynomial in several variables, the ``FCN`` behind :class:`~.fraction.TFractionFitter`,
+and the two widgets - a fit panel and a fit editor - which are recorded here rather than
+refused, because a macro opens them and never asks them for anything a headless process
+can do.
 
 Nothing in this module draws. ``Show``/``Hide`` record the state a macro would have
 seen and are answered as no-ops, which is the project's rule for a click-only widget.
@@ -17,85 +17,11 @@ from typing import Any
 import numpy as np
 
 __all__ = [
-    "TBinomialEfficiencyFitter",
     "TFitEditor",
     "TFitPanel",
     "TFractionFitFCN",
     "TMultiDimFit",
 ]
-
-#: The Gaussian one-sigma confidence level a binomial error is quoted at.
-SIGMA = 1.0
-
-
-class TBinomialEfficiencyFitter:
-    """``TBinomialEfficiencyFitter``: an efficiency ``num/den`` fitted with binomial errors."""
-
-    def __init__(self, numerator: Any, denominator: Any) -> None:
-        self._num = list(numerator) if hasattr(numerator, "__iter__") else [numerator]
-        self._den = list(denominator) if hasattr(denominator, "__iter__") else [denominator]
-        self._function: Any = None
-        self._values: list[float] = []
-        self._errors: list[float] = []
-        self._chi2 = 0.0
-        self._ndf = 0
-
-    def _efficiencies(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
-        """The ratio and its binomial error, bin by bin, empty denominators dropped."""
-        ratios, errors = [], []
-        for num, den in zip(self._num, self._den, strict=False):
-            if den <= 0:
-                continue
-            ratio = num / den
-            ratios.append(ratio)
-            errors.append(np.sqrt(max(ratio * (1 - ratio), 1e-12) / den))
-        return np.asarray(ratios), np.asarray(errors)
-
-    def Fit(self, function: Any = None, option: str = "") -> int:
-        """``Fit(fcn, option)``: least squares of the ratio against ``fcn``.
-
-        The result is stored, as ROOT stores it: ``GetEfficiency``,
-        ``GetEfficiencyError``, ``GetChi2`` and ``GetNDF`` read it back.
-        """
-        if function is not None:
-            self._function = function
-        from ...fit import minuit
-
-        ratios, errors = self._efficiencies()
-        if self._function is None or not len(ratios):
-            self._ndf = max(len(ratios) - 0, 0)
-            return 0
-        count = self._function.GetNpar() if hasattr(self._function, "GetNpar") else 2
-
-        def objective(parameters: Any) -> float:
-            predicted = np.asarray(
-                [float(self._function.Eval(x)) for x in np.linspace(0.0, 1.0, len(ratios))]
-            )
-            return float(np.sum(((ratios - predicted) / errors) ** 2))
-
-        found = minuit.minimize(objective, [1.0 / count] * count, errordef=1.0)
-        self._values = [float(value) for value in found.parameters]
-        self._errors = [float(error) for error in found.errors]
-        self._chi2 = float(found.fcn) if found.fcn is not None else 0.0
-        self._ndf = max(len(ratios) - count, 0)
-        return 0
-
-    def GetEfficiency(self, index: int) -> float:
-        """``GetEfficiency(i)``: a fitted parameter, in ROOT's spelling."""
-        return self._values[index]
-
-    def GetEfficiencyError(self, index: int) -> float:
-        """``GetEfficiencyError(i)``: its error."""
-        return self._errors[index]
-
-    def GetChi2(self) -> float:
-        """``GetChi2()``: the chi-square of the fit."""
-        return self._chi2
-
-    def GetNDF(self) -> int:
-        """``GetNDF()``: its degrees of freedom."""
-        return self._ndf
-
 
 def _poly_eval(value: float, degree: int, poly_type: int) -> float:
     """Evaluate monomial, Chebyshev ``T_k``, or Legendre ``P_k`` of ``degree`` at ``value``."""
