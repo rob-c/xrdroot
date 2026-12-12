@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from pyrootsupport import fresh
+from xrdroot import pyroot as ROOT
 from xrdroot.pycint.declaring import translate_declaring
 from xrdroot.pycint.interactive import Interpreter, Said
 from xrdroot.pycint.interactive.classify import kind
@@ -178,8 +179,12 @@ def test_a_value_of_a_type_the_translator_does_not_know_is_typed_by_what_it_is()
 
 
 def test_a_void_call_prints_nothing() -> None:
-    prompt = Interpreter()
-    assert typed(prompt, "void nothing() {}", "nothing()", "gStyle->SetOptStat(0)") == []
+    prompt, before = Interpreter(), ROOT.gStyle.GetOptStat()
+    try:
+        assert typed(prompt, "void nothing() {}", "nothing()", "gStyle->SetOptStat(0)") == []
+        assert ROOT.gStyle.GetOptStat() == 0
+    finally:
+        ROOT.gStyle.SetOptStat(before)  # the session's style, which the next test's window reads
 
 
 @pytest.mark.parametrize(
