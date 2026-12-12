@@ -411,7 +411,6 @@ class TStatistic:
     one sample: ``GetNeff`` is the number the weight is worth.
     """
 
-    ClassName = "TStatistic"
     #: ``TMath::Limits<Double_t>::Max()``: what the least and the greatest start at.
     LARGEST = 1.7976931348623157e308
 
@@ -428,6 +427,10 @@ class TStatistic:
         #: The least and the greatest sample filled.
         self.fMin = TStatistic.LARGEST
         self.fMax = -TStatistic.LARGEST
+
+    def ClassName(self) -> str:
+        """A method as every object's is, for what asks any object its class."""
+        return "TStatistic"
 
     def Fill(self, x: float, w: float = 1.0) -> None:
         """``Fill(val, w)``: one more sample, of weight ``w`` - a zero weight adds nothing."""
