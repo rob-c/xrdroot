@@ -41,6 +41,7 @@ from typing import Any
 
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
 from ..dialect import ROOT as DIALECT
 from .manifest import SUFFIX, Library, read, stem_of
@@ -256,9 +257,13 @@ def _declare(loaded: Loaded) -> None:
     """What a library defines, kept where every later program looks: its functions and
     classes, its variables, and its namespaces as objects."""
     module = loaded.module
+    functions = loaded.library.functions
     for name, value in module.items():
-        if getattr(value, "__module__", None) == MODULE or name in loaded.library.names:
+        if name not in functions and (
+            getattr(value, "__module__", None) == MODULE or name in loaded.library.names
+        ):
             DECLARED[name] = value
+    declare_functions(module, functions)
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _aliased(loaded)

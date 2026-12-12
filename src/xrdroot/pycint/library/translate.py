@@ -267,7 +267,7 @@ def translated_unit(
         out = translator.translate()
     made = Translation(out.text(), file, out.source_map(), translator.entry,
                        [str(path) for path in included], unit.unnamed is not None,
-                       translator.entry_returns)  # fmt: skip
+                       translator.entry_returns, functions=translator.functions)  # fmt: skip
     return made, found
 
 

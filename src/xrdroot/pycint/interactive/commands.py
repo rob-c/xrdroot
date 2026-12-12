@@ -179,7 +179,7 @@ def _unload(interp: Interpreter, rest: str) -> list[Said]:
     if names is None:
         return [Said(f"error: {rest or 'nothing'} was not loaded with .L, so there is "
                      "nothing to unload", True)]  # fmt: skip
-    forget(names)
+    forget(names, key)
     SOURCES.pop(str(Path(key).resolve()), None)
     return []
 

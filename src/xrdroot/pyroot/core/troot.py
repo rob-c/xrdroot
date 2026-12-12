@@ -920,13 +920,17 @@ class TInterpreter:
         declared = running(str(code), "<Declare>", call=False)
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
-        namespace = sys.modules["xrdroot.pyroot"].__dict__
+        pyroot = sys.modules["xrdroot.pyroot"]
         for name, value in declared.items():
             ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
-            if ours and not name.startswith("_"):
+            if not ours or name.startswith("_"):
+                continue
+            if isinstance(value, type) or getattr(pyroot, name, None) is not value:
                 # A function, a class - or a global it declared. The name is an attribute from
                 # now on, so a class is bound here, where its first use would have been.
-                namespace[name] = looked_up(value, name)
+                # A function is none unless ROOT has the name too: it is found in its set,
+                # with those of its name that macros and lines run later declare.
+                setattr(pyroot, name, looked_up(value, name))
         return True
 
     def LoadText(self, code: Any) -> None:
