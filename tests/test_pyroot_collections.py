@@ -19,6 +19,20 @@ def named(*names):
     return [ROOT.TNamed(name, name.upper()) for name in names]
 
 
+def test_an_array_says_how_many_slots_it_has_room_for_which_double_when_they_run_out():
+    # As ROOT 6.40.04 printed for the same calls; a list says how many it holds.
+    plain, small, none = ROOT.TObjArray(), ROOT.TObjArray(5), ROOT.TObjArray(0)
+    sizes = [plain.GetSize(), small.GetSize(), none.GetSize()]
+    for name in "abcdef":
+        small.Add(ROOT.TNamed(name, ""))
+    for name in "abcdefghijklmnopqr":
+        plain.Add(ROOT.TNamed(name, ""))
+    sizes += [small.GetSize(), plain.GetSize()]
+    small.AddAtAndExpand(ROOT.TNamed("far", ""), 30)
+    plain.Expand(18)
+    assert [*sizes, small.GetSize(), plain.GetSize()] == [16, 5, 16, 10, 32, 31, 18]
+
+
 def test_a_constant_is_looked_up_by_the_std_string_that_holds_its_name():
     """A C++ program looks one up with a ``std::string`` - ``holder->FindObject(s.c_str())``,
     which roottest's ``execEnumsTest`` does - and a ``std::string`` here is Python's ``str``,

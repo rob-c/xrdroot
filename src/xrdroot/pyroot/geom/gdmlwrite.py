@@ -73,9 +73,8 @@ def _materials(manager: Any, geometry: Geometry) -> None:
 def _parts(name: str, material: Any, geometry: Geometry) -> tuple[tuple[str, float], ...]:
     """A mixture's elements by weight, each written as an ``<element>`` of its own.
 
-    ROOT keeps a mixture as atomic masses and numbers, not as named elements,
-    so each is named after the material and the place it holds in it; its
-    ``Z`` and mass state it exactly, which is what a reader builds it from.
+    Each is named as ROOT names it, after the element's title, so materials made of
+    the same element share its ``<element>``; parts that are the same are added together.
     """
     if not material.IsMixture():
         element = f"{name}_el"
@@ -83,13 +82,14 @@ def _parts(name: str, material: Any, geometry: Geometry) -> tuple[tuple[str, flo
                                              z=round(float(material.GetZ())),
                                              a=float(material.GetA()))
         return ((element, 1.0),)
-    found = []
-    for index, (a, z, weight, _element) in enumerate(getattr(material, "_elements", ())):
-        element = f"{name}_el{index}"
-        geometry.elements[element] = Element(name=element, formula=f"Z{z:g}",
-                                             z=round(float(z)), a=float(a))
-        found.append((element, float(weight)))
-    return tuple(found)
+    weights: dict[str, float] = {}
+    for index, weight in enumerate(material.GetWmixt().tolist()):
+        part = material.GetElement(index)
+        element = f"{part.GetTitle()}_elm"
+        geometry.elements.setdefault(element, Element(
+            name=element, formula=str(part.GetName()), z=part.Z(), a=part.A()))  # fmt: skip
+        weights[element] = weights.get(element, 0.0) + weight
+    return tuple(sorted(weights.items()))
 
 
 def _solids(volumes: list[Any], geometry: Geometry) -> None:

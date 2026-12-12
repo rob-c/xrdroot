@@ -19,9 +19,11 @@ from __future__ import annotations
 
 from . import legacyread, legacywrite  # noqa: F401 - a TGeometry is written and read again
 from .colorscheme import EGeoColorSet, TGeoColorScheme
+from .elements import TGeoElement, TGeoIsotope
+from .elementtable import TGeoElementTable
 from .iterators import TGeoIterator, TGeoIteratorPlugin
 from .manager import TGeoManager, TVirtualGeoPainter, gGeoManager
-from .materials import TGeoElement, TGeoMaterial, TGeoMedium, TGeoMixture
+from .materials import TGeoMaterial, TGeoMedium, TGeoMixture
 from .matrices import (
     TGeoCombiTrans,
     TGeoHMatrix,
@@ -32,6 +34,7 @@ from .matrices import (
     TGeoTranslation,
     gGeoIdentity,
 )
+from .nuclides import TGeoBatemanSol, TGeoDecayChannel, TGeoElementRN, TGeoElemIter
 from .patterns import PATTERNS, TGeoPatternFinder
 from .polyshapes import TGeoCompositeShape, TGeoPcon, TGeoPgon, TGeoTessellated, TGeoXtru
 from .shapes import (
@@ -65,7 +68,8 @@ from .volumes import (
 
 __all__ = [
     "TGeoManager", "gGeoManager", "TVirtualGeoPainter", "TGeoIterator", "TGeoIteratorPlugin",
-    "TGeoElement", "TGeoMaterial", "TGeoMixture", "TGeoMedium",
+    "TGeoElement", "TGeoIsotope", "TGeoElementTable", "TGeoElementRN", "TGeoDecayChannel",
+    "TGeoBatemanSol", "TGeoElemIter", "TGeoMaterial", "TGeoMixture", "TGeoMedium",
     "TGeoMatrix", "TGeoIdentity", "TGeoTranslation", "TGeoRotation", "TGeoCombiTrans",
     "TGeoHMatrix", "TGeoScale", "gGeoIdentity",
     "TGeoShape", "TGeoBBox", "TGeoArb8", "TGeoTrd1", "TGeoTrd2", "TGeoPara", "TGeoTrap",

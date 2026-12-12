@@ -686,6 +686,25 @@ class TObjArray(TSeqCollection):
     def __init__(self, size: int = 16, lower: int = 0) -> None:
         super().__init__()
         self._lower = int(lower)
+        #: The slots there is room for, which is what ROOT's ``GetSize`` counts of an array.
+        self._room = int(size) if size > 0 else 16
+
+    def GetSize(self) -> int:
+        """``GetSize``: the slots there is room for, filled or not."""
+        return max(self._room, len(self._items))
+
+    def _changed(self) -> None:
+        super()._changed()
+        self._make_room()
+
+    def _included(self, obj: Any) -> None:
+        super()._included(obj)
+        self._make_room()
+
+    def _make_room(self) -> None:
+        """Room is doubled when it runs out, or made for what is there when that is more."""
+        if len(self._items) > self._room:
+            self._room = max(len(self._items), self._room + max(self._room, 2))
 
     def MakeIterator(self, dir: bool = True) -> TIterator:
         """``MakeIterator``: an array's walk leaves its empty slots out, as ROOT's does."""
@@ -710,6 +729,7 @@ class TObjArray(TSeqCollection):
     def Expand(self, size: int) -> None:
         del self._items[size:]
         self._items.extend([None] * (size - len(self._items)))
+        self._room = int(size)
         self._changed()
 
     def GetEntries(self) -> int:

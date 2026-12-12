@@ -216,6 +216,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("HSV2RGB", 6): (3, 4, 5),
     ("RGB2HSV", 6): (3, 4, 5),
     ("GetRGB", 3): (0, 1, 2),
+    ("DecayShift", 3): (0, 1, 2), ("GetCoeff", 3): (1, 2),  # a decay channel's, a chain's
     ("GetHLS", 3): (0, 1, 2),
     ("AbsPixeltoXY", 4): (2, 3),
     ("GetPadPar", 4): (0, 1, 2, 3),
