@@ -3795,6 +3795,7 @@ with four workers, process start-up included.
 | `df.Snapshot("t", "out.root", {"x"})` | `df.Snapshot("t", "out.root", ["x"])` |
 | `ROOT::RDF::RSnapshotOptions opts; opts.fLazy = true` | `df.Snapshot(..., lazy=True)` |
 | `ROOT::EnableImplicitMT(4)` | `xrdroot.EnableImplicitMT(4)` |
+| `ROOT::RDF::SaveGraph(df)`, `SaveGraph(result, "g.dot")` | `xrdroot.pyroot`'s `RDF.SaveGraph`; `xrdroot.rdf.lineage.lineage_of(df)` gives the steps themselves |
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
 | `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
 | `ROOT::Detail::RDF::GetMergeableValue(r)` | `xrdroot.rdf.distributed.mergeable(r)` |

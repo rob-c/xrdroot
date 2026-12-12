@@ -36,6 +36,7 @@ from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
+from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
 __all__ = ["RDataFrame", "RResultPtr", "RDF"]
@@ -306,6 +307,7 @@ class _Method:
         any result knowing the type its booking named - ``Sum<float>`` - which is the type
         an ``RResultHandle`` of it has to be asked for as."""
         if isinstance(found, _rdf.Result):
+            found.typed = found.typed or bool(self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
@@ -492,37 +494,9 @@ def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
     with create(buffer) as out:
         out["numpy"] = {str(name): _numpy_column(str(name), values) for name, values in
                         columns.items()}
-    return RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
-
-
-def _save_graph(node: Any, output_file: str = "") -> str:
-    """``ROOT::RDF::SaveGraph``: the computation as DOT text, and a file when one is named.
-
-    ROOT draws every node it was built from. xrdroot knows the chain each frame is: a
-    selector names its parent, so walking back from this node and reversing gives the
-    filters and definitions in the order they were asked for.
-    """
-    chain: list[str] = []
-    step = getattr(getattr(node, "_inner", None), "_node", None)
-    while step is not None:
-        name = getattr(step, "name", "")
-        if name:
-            chain.append(str(name))
-        step = getattr(step, "parent", None)
-    lines = ["digraph {", "  node [shape=rectangle];", '  "Head" [label="Head"];']
-    previous = "Head"
-    for index, name in enumerate(reversed(chain)):
-        lines.append(f'  "node{index}" [label="{name}"];')
-        lines.append(f'  "{previous}" -> "node{index}";')
-        previous = f"node{index}"
-    lines.append('  "Output" [label="Output"];')
-    lines.append(f'  "{previous}" -> "Output";')
-    lines.append("}")
-    text = "\n".join(lines) + "\n"
-    if output_file:
-        with open(str(output_file), "w", encoding="utf-8") as written:
-            written.write(text)
-    return text
+    made = RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
+    made._inner._graph.source.data_source = "RVecDS"
+    return made
 
 
 def _from_pandas(frames: Any) -> RDataFrame:
@@ -544,7 +518,7 @@ def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     numbers = np.arange(int(size), dtype=np.uint64)
     held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
     # a data source of its own, as it is ROOT's: of no file, and a range of entries a slot
-    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "datasource TrivialDS"))
+    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "TrivialDS"))
 
 
 def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
@@ -595,7 +569,7 @@ class _RDF:
     RunGraphs = staticmethod(_run_graphs)
     FromNumpy = staticmethod(_from_numpy)
     FromPandas = staticmethod(_from_pandas)
-    SaveGraph = staticmethod(_save_graph)
+    SaveGraph = staticmethod(save_graph)
     MakeNumpyDataFrame = staticmethod(_from_numpy)
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)

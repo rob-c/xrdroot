@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -178,3 +179,31 @@ def test_a_script_run_into_a_pipe_prints_its_own_lines_after_roots(
     with piped(monkeypatch) as out:
         assert main(["run", str(script)]) == 0
     assert out[0].splitlines() == ["RooFit, between", "the script, first", "the script, last"]
+
+
+def test_every_engine_split_out_of_xrdroot_writes_on_roots_side() -> None:
+    """``cout`` is an engine's: one left out would have its lines kept back with ``print``'s."""
+    pinned = Path(__file__).parents[1].joinpath("pyproject.toml").read_text()
+    engines = set(re.findall(r'^ *"(py\w+) @ git\+https://github.com/rob-c/', pinned, re.M))
+    assert "pycxx" in engines
+    assert engines <= stdio.ROOT_SIDE
+
+
+def test_what_a_line_of_cpp_prints_comes_before_the_scripts_earlier_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """df038_NumbaDeclare.py: both lines ``cout`` ends with ``endl`` come first in ROOT's run."""
+    from xrdroot import pyroot as ROOT
+
+    def script() -> None:
+        ROOT.gInterpreter.ProcessLine('cout << "one" << endl;')
+        print("the script's")
+        ROOT.gInterpreter.ProcessLine('cout << "two" << endl;')
+
+    assert split_run(monkeypatch, script) == "one\ntwo\nthe script's\n"
+
+
+def test_a_caller_with_no_module_name_is_not_roots_side() -> None:
+    made: dict[str, Any] = {"__name__": None, "side": stdio._root_side}
+    exec("answer = side(0)", made)
+    assert made["answer"] is False
