@@ -52,7 +52,8 @@ TEMPLATES = frozenset(
     TMatrixTRow TMatrixTColumn TMatrixTDiag dynamic_range_cast static_range_cast
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
-    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta"""
+    TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta
+    SofieFunctor"""
     .split()
 )
 

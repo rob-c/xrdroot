@@ -21,6 +21,8 @@ from ..rdf.frame import GetThreadPoolSize
 from ..tmva import batches as _batches
 from ..tmva import dnn as _dnn
 from ..tmva.log import CONFIG
+from . import sofie as _sofie
+from .tmvaplot import ROCCurve
 
 __all__ = ["DNN", "Experimental", "TMVA"]
 
@@ -141,9 +143,18 @@ TMVA = _Namespace(
     "TMVA",
     {
         **{name: getattr(_tmva, name) for name in _tmva.__all__},
+        "ROCCurve": ROCCurve,
         "TMVAGui": _gui,
         "DNN": DNN,
-        "Experimental": _Namespace("TMVA::Experimental", dict(_tmva.EXPERIMENTAL)),
+        "Experimental": _Namespace(
+            "TMVA::Experimental",
+            {
+                **_tmva.EXPERIMENTAL,
+                "RSofieReader": _sofie.RSofieReader,
+                "SOFIE": _Namespace("TMVA::Experimental::SOFIE", _sofie.MEMBERS),
+                "SofieFunctor": _sofie.SofieFunctor,
+            },
+        ),
     },
 )
 
