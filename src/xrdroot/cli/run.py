@@ -173,10 +173,11 @@ def _session_macro(name: str, use_cache: bool) -> None:
 def ordered_output() -> None:
     """Write every line as it is made, as a C++ program's one ``std::cout`` does.
 
-    A tutorial prints through Python's ``print`` and through whatever the kit itself logs,
+    A macro prints through Python's ``print`` and through whatever the kit itself logs,
     and a pipe - which is how a harness always runs one - makes ``print`` buffer its lines
     until the process ends, so the two streams leave in an order the program never wrote.
-    ROOT has one stream and one order; line buffering gives the same here.
+    ROOT has one stream and one order; line buffering gives the same here. A PyROOT script
+    is not given this: it has two streams in ROOT as well, and :func:`_script` keeps both.
     """
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure is not None and not sys.stdout.isatty():
@@ -204,7 +205,6 @@ def run(args: argparse.Namespace) -> int:
     given = split_call(first)[1]
     path = Path(called(first))  # with ACLiC's ``+``, if it was given one
     if path.suffix == ".py":
-        ordered_output()
         return _script(path, argv)
     paths = [path, *map(Path, more)]
     if args.python:
