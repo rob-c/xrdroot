@@ -77,4 +77,4 @@ def _reset() -> None:
     ROOT.gSystem.SetIncludePath("")
     ROOT.__dict__.pop("gErrorIgnoreLevel", None)
     ROOT.gErrorIgnoreLevel = ROOT.kUnset
-    fitters.LATEST["result"] = None
+    fitters.LATEST.update(result=None, fitter=None, room=0)

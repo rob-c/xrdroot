@@ -23,7 +23,7 @@ def session():
     from xrdroot.pyroot.core import fitters
 
     ROOT.gRandom.SetSeed(4357)
-    fitters.LATEST["result"] = None
+    fitters.LATEST.update(result=None, fitter=None, room=0)
     ROOT.gStyle.SetOptStat(0)
 
 
@@ -391,7 +391,7 @@ def test_an_explicit_fit_result_gives_the_bands():
     result = h1.Fit("gaus", "SQ0")
     from xrdroot.pyroot.core import fitters
 
-    fitters.LATEST["result"] = None
+    fitters.LATEST.update(result=None, fitter=None, room=0)
     rp = ROOT.TRatioPlot(h1, "", result)
     rp.SetFitResult(result)
     assert rp.GetConfidenceInterval1().GetErrorY(20) > 0

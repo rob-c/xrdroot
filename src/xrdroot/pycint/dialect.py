@@ -160,6 +160,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetRandom3", 4): (0, 1, 2),
     ("GetPoint", 3): (1, 2),
     ("GetPoint", 4): (1, 2, 3),
+    # ``TSpline::GetKnot(i, x, y)`` and ``GetCoeff(i, x, y, b, c, d)``, with two more for a
+    # quintic: a macro marks the best point of a scan by the knot of its spline.
+    ("GetKnot", 3): (1, 2),
+    ("GetCoeff", 6): (1, 2, 3, 4, 5),
+    ("GetCoeff", 8): (1, 2, 3, 4, 5, 6, 7),
     ("GetPointComplex", 3): (1, 2),
     ("GetPointComplex", 4): (2, 3),
     ("GetResult", 3): (1, 2),

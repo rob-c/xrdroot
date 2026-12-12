@@ -29,7 +29,7 @@ NAMES = (
 "TOrdCollectionIter", "TPickerStackGuard", "TPoint", "TProcessEventTimer",
 "TQClass", "TQCommand", "TQConnection", "TQObjSender", "TQObject", "TQUndoManager", "TRealData",
 "TRedirectOutputGuard", "TRefArrayIter", "TRefCnt", "TRefTable", "TRegexp", "TRemoteObject",
-"TRootIOCtor", "TSignalHandler", "TSortedList", "TStdExceptionHandler", "TStorage",
+"TRootIOCtor", "TSignalHandler", "TStdExceptionHandler", "TStorage",
 "TStreamerArtificial", "TStringLong", "TStringToken", "TSysEvtHandler", "TTime", "TToggle",
 "TToggleGroup", "TUnixSystem", "TUri", "TVersionCheck",
 "TVirtualArray", "TVirtualGLManip", "TVirtualGLPainter", "TVirtualIsAProxy",

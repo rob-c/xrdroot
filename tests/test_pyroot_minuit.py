@@ -448,3 +448,73 @@ def test_a_minimiser_with_nothing_to_minimise_says_what_comes_first(capsys):
     assert not made.Contour(0, 1, 8, room, room)
     assert not made.Scan(0, 8, room, room)
     assert capsys.readouterr().err.count("Need to call first SetFunction and SetVariable") == 5
+
+
+# -- option U, the caller's own function ----------------------------------------------
+
+
+@pytest.fixture
+def rising():
+    """Ten points of a line that is not quite one, for a function of the caller's to find."""
+    h = ROOT.TH1D("rising", "", 10, 0, 10)
+    for i in range(1, 11):
+        h.SetBinContent(i, 10 + 3 * i + i % 3)
+    return h
+
+
+def sum_of_squares(npar, gin, f, par, flag):
+    """It finds its points and its model through the fitter, as ROOT's macros do."""
+    fitter = ROOT.TVirtualFitter.GetFitter()
+    h, line = fitter.GetObjectFit(), fitter.GetUserFunc()
+    assert (npar.value, line.GetName(), flag) == (2, "line", 4)
+    total = 0.0
+    for i in range(1, 11):
+        x = np.array([h.GetBinCenter(i)])
+        line.InitArgs(x, par)  # which ROOT's macros call first
+        total += ((line.EvalPar(x, par) - h.GetBinContent(i)) / (1 + 0.1 * i)) ** 2
+    f.value = total
+
+
+def by_the_callers(h, option):
+    line = ROOT.TF1("line", "[0]+[1]*x", 0, 10)
+    line.SetParameters(8, 2)
+    return line, h.Fit(line, option)
+
+
+def test_option_u_minimises_the_function_the_fitter_was_given(rising, capsys):
+    """ROOT 6.40.04's calls, errors and degrees of freedom, with either Minuit."""
+    ROOT.TVirtualFitter.Fitter(rising, 10).SetFCN(sum_of_squares)
+    for kind, errors in (
+        ("Minuit2", (0.8007892035, 0.1666788749)),
+        ("Minuit", (0.8007890209, 0.1666788335)),
+    ):
+        ROOT.Math.MinimizerOptions.SetDefaultMinimizer(kind)
+        line, found = by_the_callers(rising, "UESQ")
+        assert (found.Chi2(), found.Ndf(), line.GetNDF()) == (-1, 0, 8)
+        assert found.MinFcnValue() == pytest.approx(2.64768, rel=1e-5)
+        assert list(found.Errors()) == pytest.approx(errors, rel=1e-6)
+        # the next fit's fitter is this one's, which still has the function
+        assert ROOT.TVirtualFitter.GetFitter().ClassName() == "TBackCompFitter"
+        assert ROOT.TVirtualFitter.GetFitter().GetFCN() is sum_of_squares
+
+
+def test_option_u_is_an_ordinary_fit_where_no_function_was_given(rising):
+    _, before = by_the_callers(rising, "USQ0")  # and no fitter either
+    _, after = by_the_callers(rising, "USQ0")  # only the last fit's
+    _, plain = by_the_callers(rising, "SQ0")
+    assert before.Chi2() == after.Chi2() == plain.Chi2() > 0
+    assert ROOT.TVirtualFitter.GetFitter().GetFCN() is None
+
+
+def test_a_function_that_returns_its_value_may_be_fitted_with_too(rising):
+    ROOT.TVirtualFitter.Fitter(rising).SetFCN(lambda n, g, f, p, i: (p[0] - 3) ** 2 + p[1] ** 2)
+    _, found = by_the_callers(rising, "USQ0")
+    assert list(found.Parameters()) == pytest.approx([3, 0], abs=1e-6)
+
+
+def test_the_point_of_evalpar_may_be_the_address_of_one_number():
+    from xrdroot.cppstd.cells import Cell
+
+    line = ROOT.TF1("line", "[0]+[1]*x", 0, 10)
+    assert line.EvalPar(Cell(2.0, "double"), np.array([1.0, 3.0])) == 7.0
+    assert line.GetNDF() == 0  # no points fitted, so no degrees of freedom

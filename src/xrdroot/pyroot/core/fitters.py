@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.cells import Cell
 from ...errors import UnsupportedFeatureError
 from ...fit.defaults import DEFAULTS, minimizer_type, set_minimizer
 from ...function.distributions import normal_quantile, student_quantile
@@ -29,11 +30,44 @@ __all__ = ["TVirtualFitter", "TBackCompFitter", "TFitter"]
 LATEST: dict[str, Any] = {"result": None, "fitter": None, "room": 0}
 
 
-def remember(result: Any, fitted: Any = None, function: Any = None) -> None:
-    """The fit just made, as the one ``TVirtualFitter`` and the bands after it speak of."""
+#: ``flag`` of a call of a fit's function for its value alone, neither the first nor the last.
+VALUE = 4
+
+
+def user_objective(option: str, function: Any) -> tuple[Any, Any]:
+    """What option ``U`` minimises: the function ``SetFCN`` gave the current fitter, and the
+    same of the parameters alone. Neither without that option or that function, where ROOT fits
+    as if it had not been asked.
+
+    The function finds its model through the fitter, so that is put there first, as ROOT puts
+    it; the number of parameters and the value are references, which are cells here.
+    """
+    fitter = TVirtualFitter.GetFitter()
+    if "U" not in option.upper() or fitter is None:
+        return None, None
+    fitter.SetUserFunc(function)
+    fcn = fitter.GetFCN()
+    return fcn, None if fcn is None else _of_parameters(fcn)
+
+
+def _of_parameters(fcn: Any) -> Any:
+    """A function in Minuit's form, as one of the parameters that answers its value."""
+
+    def objective(params: Any) -> float:
+        npar, value = Cell(len(params), "int"), Cell(0.0, "double")
+        back = fcn(npar, None, value, np.asarray(params, dtype=np.float64), VALUE)
+        return float(value.value if back is None else back)
+
+    return objective
+
+
+def remember(result: Any, fitted: Any = None, function: Any = None, fcn: Any = None) -> None:
+    """The fit just made, as the one ``TVirtualFitter`` and the bands after it speak of; it
+    keeps the function option ``U`` minimised, for the next fit to use again."""
     fitter = TBackCompFitter(result)
     fitter.SetObjectFit(fitted)
     fitter.SetUserFunc(function)
+    fitter.SetFCN(fcn)
     LATEST["result"] = result
     TVirtualFitter.SetFitter(fitter)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import math
+import platform
 
 import numpy as np
 import pytest
@@ -239,3 +240,24 @@ def test_an_array_numpy_copies_from_a_container_is_its_own() -> None:
         copied[...] = 7
         assert 7 not in np.asarray(made)
         assert np.shares_memory(np.asarray(made), np.asarray(made))
+
+
+#: What ROOT 6.40.04 prints on arm64, where its compiler fuses a multiply and an add, of an
+#: electron of random momentum (``SetPtEtaPhiM(pt, eta, phi, 0.000511)``) and a second vector:
+#: the mass, the product of the two, and the mass after a boost.
+ELECTRONS = (0.00051099847144780931, 2301.7781100338261, 0.00051100366818541835)
+
+
+def test_an_electrons_mass_keeps_the_digits_roots_fused_arithmetic_leaves(fused):
+    """The mass is what is left of two squares of 230 GeV, alike to eleven digits: were the
+    products rounded before they are added, it would differ in the sixth."""
+    r = ROOT.TRandom3(11)
+    a, b = ROOT.TLorentzVector(), ROOT.TLorentzVector()
+    a.SetPtEtaPhiM(r.Exp(20.0), r.Uniform(-3, 3), r.Uniform(-3.1, 3.1), 0.000511)
+    b.SetXYZM(r.Gaus(0, 10), r.Gaus(0, 10), r.Gaus(0, 30), -0.1)
+    found = [a.M(), a.Dot(b)]
+    a.Boost(0.1, -0.3, 0.5)
+    found.append(a.M())
+    assert found == pytest.approx(ELECTRONS, rel=1e-5)  # libm's last digit may differ elsewhere
+    if platform.machine() == "arm64":
+        assert tuple(found) == ELECTRONS
