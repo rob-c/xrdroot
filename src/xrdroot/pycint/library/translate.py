@@ -137,7 +137,8 @@ EXTRA_INCLUDE = re.compile(r'^[ \t]*#[ \t]*pragma[ \t]+extra_include[ \t]*"([^"]
 #: read off the text for the same reason ``extra_include`` is: the one pass a dictionary and a
 #: compile share is the pass that defines ``__ROOTCLING__``, which is what guards the pragma.
 READ_PRAGMA = re.compile(
-    r"^[ \t]*#[ \t]*pragma[ \t]+read[ \t]+(?P<fields>(?:\w+[ \t]*=[ \t]*\"[^\"]*\"[ \t]*)+)$",
+    r"^[ \t]*#[ \t]*pragma[ \t]+read[ \t]+"
+    r'(?P<fields>(?:\w+[ \t]*=[ \t]*"[^"]*"[ \t]*)+);?[ \t]*$',
     re.M,
 )
 #: One field of a rule: its name, and its value without the quotes.
@@ -182,18 +183,24 @@ class RenameNote:
 
 
 def rename_rules(source: str) -> list[dict[str, Any]]:
-    """The rename rules ``source`` declares with ``#pragma read``: a member that moved to
-    another name between the schema a file was written with and the class the session
-    declares, which is the one shape of a rule this kit honours. A rule that does more
-    than move one member of one class - code with arithmetic or calls, a source of several
-    members, a member of another class - is not one it can apply, so it registers nothing
-    and the read leaves the member where the class's constructor had it, as it did before."""
+    """Schema-evolution rules ``source`` declares with ``#pragma read``.
+
+    Simple same-class member renames keep their compact ``targetClass``/``source``/``target``
+    form for fast field lookup; general rules (cross-class aliases, versioned ``code`` blocks,
+    delayed ``TClass`` registrations) are kept with their parsed fields so ``TSchemaRuleSet``
+    and read-time code evaluation honour them too.
+    """
+    joined = re.sub(r"\\\r?\n", " ", source)
     found: list[dict[str, Any]] = []
-    for pragma in READ_PRAGMA.finditer(source):
+    for pragma in READ_PRAGMA.finditer(joined):
         fields = dict(RULE_FIELD.findall(pragma.group("fields")))
         rule = _renamed_of(fields)
         if rule is not None:
-            found.append(rule.as_stored())
+            entry = rule.as_stored()
+            entry["sourceClass"] = fields.get("sourceClass", entry["targetClass"])
+            found.append(entry)
+        elif fields.get("sourceClass") and fields.get("targetClass"):
+            found.append(dict(fields))
     return found
 
 

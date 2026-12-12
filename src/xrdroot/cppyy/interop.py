@@ -1,0 +1,210 @@
+"""Namespace imports, multiple inheritance, and backend helpers for ``xrdroot.cppyy``.
+
+Provides the ``sys.meta_path`` hook that lets ``from cppyy.gbl.std import vector`` and
+nested C++ namespaces be imported as Python packages, ``cppyy.multi`` for subclassing
+multiple C++ bases in Python, and the ``CPyCppyy`` / ``_backend`` introspection helpers.
+"""
+
+from __future__ import annotations
+
+import importlib.abc
+import importlib.machinery
+import sys
+import types
+from collections.abc import Callable
+from typing import Any, cast
+
+from .pointers import addressof, bind_object
+
+__all__ = [
+    "CPyCppyy",
+    "NamespaceFinder",
+    "Backend",
+    "install_namespace_finder",
+    "multi",
+]
+
+#: Prefixes that resolve as C++ namespaces under ``cppyy.gbl``.
+_GBL_PREFIXES = ("cppyy.gbl.", "xrdroot.cppyy.gbl.")
+
+
+class _NamespaceModule(types.ModuleType):
+    """A C++ namespace exposed as a Python package for ``from cppyy.gbl.<ns> import ...``."""
+
+    def __init__(
+        self,
+        fullname: str,
+        target: Any,
+        space: str,
+        pythonize: Callable[[Any, str, str], Any],
+    ) -> None:
+        super().__init__(fullname)
+        self.__path__: list[str] = []
+        self._target = target
+        self._space = space
+        self._pythonize = pythonize
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        found = getattr(self._target, name)
+        return self._pythonize(found, name, self._space)
+
+
+class _NamespaceLoader(importlib.abc.Loader):
+    """Loader that wraps a resolved C++ namespace object in a :class:`_NamespaceModule`."""
+
+    def __init__(
+        self,
+        target: Any,
+        space: str,
+        pythonize: Callable[[Any, str, str], Any],
+    ) -> None:
+        self._target = target
+        self._space = space
+        self._pythonize = pythonize
+
+    def create_module(self, spec: importlib.machinery.ModuleSpec) -> types.ModuleType:
+        return _NamespaceModule(spec.name, self._target, self._space, self._pythonize)
+
+    def exec_module(self, module: types.ModuleType) -> None:
+        return None
+
+
+def _gbl_subpath(fullname: str) -> list[str] | None:
+    """Return the C++ namespace path segments under ``cppyy.gbl.``, or ``None``."""
+    for prefix in _GBL_PREFIXES:
+        if fullname.startswith(prefix):
+            return fullname[len(prefix) :].split(".")
+    return None
+
+
+class NamespaceFinder(importlib.abc.MetaPathFinder):
+    """``sys.meta_path`` finder resolving ``cppyy.gbl.<ns>`` imports on demand."""
+
+    def __init__(
+        self,
+        root_getter: Callable[[], Any],
+        pythonize: Callable[[Any, str, str], Any],
+    ) -> None:
+        self._root_getter = root_getter
+        self._pythonize = pythonize
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Any = None,
+        target: Any = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        del path, target
+        parts = _gbl_subpath(fullname)
+        if parts is None:
+            return None
+        current = self._root_getter()
+        for part in parts:
+            try:
+                current = getattr(current, part)
+            except AttributeError:
+                return None
+        if isinstance(current, type):
+            return None
+        loader = _NamespaceLoader(current, "::".join(parts), self._pythonize)
+        return importlib.machinery.ModuleSpec(fullname, loader, is_package=True)
+
+
+def install_namespace_finder(
+    root_getter: Callable[[], Any],
+    pythonize: Callable[[Any, str, str], Any],
+) -> NamespaceFinder:
+    """Install a single :class:`NamespaceFinder` on ``sys.meta_path`` if absent."""
+    for existing in sys.meta_path:
+        if isinstance(existing, NamespaceFinder):
+            return existing
+    finder = NamespaceFinder(root_getter, pythonize)
+    sys.meta_path.append(finder)
+    return finder
+
+
+def _combined_metaclass(bases: tuple[type, ...]) -> type:
+    """Build a metaclass compatible with every metaclass in ``bases``."""
+    metas: list[type] = []
+    for base in bases:
+        meta = type(base)
+        if meta not in metas:
+            metas.append(meta)
+    if len(metas) == 1:
+        return metas[0]
+    return type("_MultiMeta", tuple(metas), {})
+
+
+def multi(*bases: type) -> type:
+    """``cppyy.multi(Base1, Base2, ...)``: combined base for Python multiple inheritance."""
+    if not bases:
+        raise TypeError("cppyy.multi requires at least one base class")
+    meta = _combined_metaclass(bases)
+    names = "_".join(base.__name__ for base in bases)
+    return cast(type, meta(f"_Multi_{names}", bases, {"__cpp_bases__": bases}))
+
+
+class CPyCppyy:
+    """Python-level stand-in for cppyy's ``CPyCppyy`` C-API inspection namespace."""
+
+    @staticmethod
+    def Instance_Check(obj: Any) -> bool:
+        """Whether ``obj`` is an instance of a C++-bound class (not a bare builtin)."""
+        return not isinstance(obj, type) and hasattr(type(obj), "__cpp_name__")
+
+    @staticmethod
+    def Instance_CheckExact(obj: Any) -> bool:
+        """Whether ``obj``'s exact class is a C++-bound class."""
+        return not isinstance(obj, type) and "__cpp_name__" in type(obj).__dict__
+
+    @staticmethod
+    def Scope_Check(obj: Any) -> bool:
+        """Whether ``obj`` is a C++ class or namespace scope."""
+        return isinstance(obj, (type, types.ModuleType)) or hasattr(obj, "__cpp_name__")
+
+    @staticmethod
+    def Instance_AsVoidPtr(obj: Any) -> int:
+        """Integer address standing for ``obj`` while it stays alive."""
+        return int(addressof(obj))
+
+    @staticmethod
+    def Instance_FromVoidPtr(address: int, classname: Any) -> Any:
+        """Recover or bind the object at ``address`` as ``classname``."""
+        return bind_object(address, classname)
+
+    @staticmethod
+    def GetCppName(obj: Any) -> str:
+        """The C++ spelling of ``obj`` or its class."""
+        target = obj if isinstance(obj, type) else type(obj)
+        return str(getattr(target, "__cpp_name__", target.__name__))
+
+
+class Backend:
+    """Compatibility ``cppyy._backend`` namespace exposing ownership and reflection helpers."""
+
+    def __init__(self, root_getter: Callable[[], Any]) -> None:
+        self._root_getter = root_getter
+        self._owned: dict[int, bool] = {}
+
+    def SetOwnership(self, obj: Any, python_owns: bool) -> None:
+        """Record whether Python owns ``obj``'s lifetime."""
+        self._owned[id(obj)] = bool(python_owns)
+
+    def GetOwnership(self, obj: Any) -> bool:
+        """Return the recorded Python ownership flag for ``obj`` (default ``True``)."""
+        return self._owned.get(id(obj), True)
+
+    @property
+    def gInterpreter(self) -> Any:
+        """The active ROOT interpreter behind ``cppyy``."""
+        return self._root_getter().gInterpreter
+
+    def BindObject(self, address: int, classname: Any) -> Any:
+        """Alias of :func:`xrdroot.cppyy.bind_object`."""
+        return bind_object(address, classname)
+
+    def AddressOf(self, obj: Any) -> int:
+        """Alias of :func:`xrdroot.cppyy.addressof`."""
+        return int(addressof(obj))

@@ -53,6 +53,9 @@ class TBuffer(TObject):
         self._mode = int(mode)
         self._data = bytearray()
         self._pos = 0
+        self._owner = True
+        if rest and isinstance(rest[0], (bytes, bytearray, memoryview)):
+            self.SetBuffer(rest[0], bufsize, bool(rest[1]) if len(rest) > 1 else True)
 
     # -- which way, and where ----------------------------------------------------------
 
@@ -80,6 +83,129 @@ class TBuffer(TObject):
 
     def Buffer(self) -> bytes:
         return bytes(self._data)
+
+    def SetBuffer(
+        self, buf: Any, bufsize: int = 0, adopt: bool = True, reallocfunc: Any = None
+    ) -> None:
+        """``SetBuffer``: attach an external byte buffer (or clear it when ``None``)."""
+        del reallocfunc
+        if buf is None:
+            self._data = bytearray()
+        elif isinstance(buf, (bytes, bytearray, memoryview)):
+            raw = bytes(buf)
+            self._data = bytearray(raw[:bufsize] if bufsize and len(raw) > bufsize else raw)
+        else:
+            self._data = bytearray(max(int(bufsize), 0))
+        self._pos = 0
+        self._owner = bool(adopt)
+
+    def DetachBuffer(self) -> None:
+        """``DetachBuffer``: relinquish ownership of the current byte buffer."""
+        self._owner = False
+
+    def IsOwner(self) -> bool:
+        """``IsOwner``: whether this buffer owns its backing bytes."""
+        return self._owner
+
+    def SetBufferOwnership(self, adopt: bool = True) -> None:
+        """``SetBufferOwnership``: toggle whether this buffer owns its backing bytes."""
+        self._owner = bool(adopt)
+
+    def WriteVersion(self, cl: Any, useBcnt: bool = False) -> int:
+        """``WriteVersion``: write a class version header and return its byte-count offset."""
+        version = int(cl.GetClassVersion()) if hasattr(cl, "GetClassVersion") else 1
+        start = self._pos
+        if useBcnt:
+            self._write(">I", 0x40000000)
+        self._write(">h", version)
+        return start
+
+    def ReadVersion(
+        self, start: Any = None, bcnt: Any = None, onfile_class: Any = None
+    ) -> int:
+        """``ReadVersion``: read a class version header, filling ``start`` and ``bcnt`` cells."""
+        del onfile_class
+        pos = self._pos
+        raw = self._read(">I") if len(self._data) - self._pos >= 4 else 0
+        if raw & 0x40000000:
+            count = raw & ~0x40000000
+            version = int(self._read(">h"))
+        else:
+            self._pos = pos
+            count = 0
+            version = int(self._read(">h"))
+        if hasattr(start, "value"):
+            start.value = pos
+        if hasattr(bcnt, "value"):
+            bcnt.value = count
+        return version
+
+    def SetByteCount(self, cntpos: int, useClassVersion: bool = False) -> None:
+        """``SetByteCount``: backfill the 4-byte record byte count at ``cntpos``."""
+        del useClassVersion
+        size = self._pos - int(cntpos) - 4
+        struct.pack_into(">I", self._data, int(cntpos), 0x40000000 | max(size, 0))
+
+    def CheckByteCount(self, startpos: int, bcnt: int, cl: Any = None) -> None:
+        """``CheckByteCount``: advance past any remaining unread bytes in a versioned record."""
+        del cl
+        if int(bcnt) > 0:
+            expected = int(startpos) + int(bcnt) + 4
+            if self._pos < expected <= len(self._data):
+                self._pos = expected
+
+    def WriteFastArray(self, values: Any, n: int) -> None:
+        """``WriteFastArray``: pack ``n`` numeric values directly into the buffer."""
+        for item in list(values)[: int(n)]:
+            if isinstance(item, float):
+                self._write(">d", item)
+            else:
+                self._write(">i", int(item))
+
+    def ReadFastArray(self, target: Any, n: int) -> Any:
+        """``ReadFastArray``: unpack ``n`` numeric values into ``target``."""
+        count = int(n)
+        use_float = bool(len(target) and isinstance(target[0], float))
+        form = ">d" if use_float else ">i"
+        for idx in range(count):
+            target[idx] = self._read(form)
+        return target
+
+    def __lshift__(self, value: Any) -> TBuffer:
+        """``buf << value``: stream a scalar, string, or object into the buffer."""
+        if isinstance(value, bool):
+            self._write(">?", value)
+        elif isinstance(value, int):
+            self._write(">i", value)
+        elif isinstance(value, float):
+            self._write(">d", value)
+        elif isinstance(value, str):
+            self.WriteString(value)
+        elif value is None:
+            self.WriteObjectAny(None, "TObject")
+        elif hasattr(value, "ClassName"):
+            self.WriteObject(value)
+        else:
+            self.WriteObjectAny(value, type(value).__name__)
+        return self
+
+    def __rshift__(self, target: Any) -> TBuffer:
+        """``buf >> target``: stream a scalar, string, or object out of the buffer."""
+        if hasattr(target, "value"):
+            current = target.value
+            if isinstance(current, bool):
+                target.value = self._read(">?")
+            elif isinstance(current, int):
+                target.value = self._read(">i")
+            elif isinstance(current, float):
+                target.value = self._read(">d")
+            elif isinstance(current, str):
+                target.value = self.ReadString()
+            else:
+                target.value = self.ReadObjectAny(None)
+        elif hasattr(target, "ClassName"):
+            self.StreamObject(target, target.ClassName())
+        return self
 
     def SetBufferOffset(self, offset: int = 0) -> None:
         self._pos = int(offset)
@@ -170,7 +296,8 @@ class TBuffer(TObject):
         buf.u32()  # the new-class tag, the class's name after it
         written = buf.cstring()
         self._pos = buf.pos
-        return self._read_value(written, _type_of(cl), None)
+        wanted = written if cl is None else _type_of(cl)
+        return self._read_value(written, wanted, None)
 
     def ReadObject(self, cl: Any) -> Any:
         return self.ReadObjectAny(cl)

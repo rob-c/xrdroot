@@ -94,6 +94,7 @@ PREDEFINED = f"""
 #define ClassImpUnique(name, key)
 #define templateClassImp(name)
 #define NamespaceImp(name)
+#define RootStreamer(name, func)
 #define R__EXTERN extern
 #define BIT(n) (1ULL << (n))
 #define SETBIT(n, i) ((n) |= BIT(i))
@@ -178,6 +179,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``ROOT::TMetaUtils::GetCppName(name, text)`` fills the string the macro hands it, which is
     # how ROOT's own unit test reads the name back.
     ("GetCppName", 2): (0,),
+    ("GetInterpreterTypeName", 2): (1,),
+    ("GetInterpreterTypeName", 3): (1,),
     # ``TSocket::Recv(TMessage *&mess)`` and ``Recv(char *mess, Int_t max)`` fill what they are
     # handed - the message, or the characters of a string message - as
     # ``TSocket::GetOption(id, int &val)`` fills the number it was asked for. Without these the

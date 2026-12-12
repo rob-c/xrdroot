@@ -29,6 +29,7 @@ FAMILIES = (
     "fitters_extra",
     "objects",
     "reflection",
+    "schemarules",
     "classedit",
     "collectionproxy",
     "datatypes",

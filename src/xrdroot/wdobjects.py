@@ -799,10 +799,8 @@ class _Writer:
         else:
             inner, held = _contents(content, item)
             if self._member_wise(held):
-                raise UnsupportedFeatureError(
-                    f"a {content.text()} inside a container holds objects, which ROOT writes "
-                    f"member-wise inside its own record; this writer does not"
-                )
+                self.collection(content, item)
+                return
             self.items(held, inner)
 
     def column(self, element: Element, rows: list[Mapping[str, Any]]) -> None:

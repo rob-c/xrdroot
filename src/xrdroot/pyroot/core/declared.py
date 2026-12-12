@@ -19,6 +19,7 @@ from __future__ import annotations
 import datetime
 import functools
 import math
+import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, NamedTuple, cast
@@ -154,6 +155,21 @@ def declaration_of(cls: type, name: str | None = None) -> Declaration:
     return _declaration_of(cls, name)
 
 
+#: ``std::unique_ptr<T>`` streams in ROOT identically to raw pointer ``T*``.
+_UNIQUE_PTR = re.compile(r"(?:std::)?unique_ptr\s*<\s*(?:const\s+)?([^<>]+?)\s*>")
+
+
+def _unwrap_unique_ptrs(spelled: str) -> str:
+    """Replace ``unique_ptr<T>`` spellings (including inside containers) with ``T*``."""
+    prev = spelled
+    while "unique_ptr" in prev:
+        nxt = _UNIQUE_PTR.sub(lambda m: f"{m.group(1).strip()}*", prev)
+        if nxt == prev:
+            break
+        prev = nxt
+    return prev
+
+
 @functools.lru_cache(maxsize=CATALOGUES_KEPT)
 def _declaration_of(cls: Any, name: str | None) -> Declaration:
     """The declaration of ``cls``, kept: the fields of a class are read off its translation
@@ -163,7 +179,10 @@ def _declaration_of(cls: Any, name: str | None) -> Declaration:
     own, bases, fields = cls.__dict__["_cxx_layout_"]
     versioned = "Class_Version" in cls.__dict__
     version = int(cls.Class_Version()) if versioned else 1
-    made = tuple(Field(str(n), str(s), comment_of(c), tuple(d)) for n, s, c, d in fields)
+    made = tuple(
+        Field(str(n), _unwrap_unique_ptrs(str(s)), comment_of(c), tuple(d))
+        for n, s, c, d in fields
+    )
     return Declaration(name or str(own), version, foreign(cls), _spelled_bases(cls, bases), made,
                        issubclass(cls, TObject), _class_title(cls))  # fmt: skip
 
@@ -906,6 +925,9 @@ def _fill(obj: Any, cls: type, row: Mapping[str, Any]) -> None:
             name = _moved_from(cls, name, row) or name
         if name in row:
             setattr(obj, attribute, made(row[name], getattr(obj, attribute, None)))
+    from .schemarules import apply_code_rules
+
+    apply_code_rules(cls.__name__, row, obj)
 
 
 #: The rename rules the session's dictionaries declared, by the bare name of the class a

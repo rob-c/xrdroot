@@ -18,7 +18,7 @@ from xrdroot.pycint.interactive import Interpreter
 from xrdroot.pycint.interactive import lines as session
 from xrdroot.pycint.interactive.rerun import merged, revised
 from xrdroot.pycxx import cache
-from xrdroot.pycxx.errors import MacroError, Refusal
+from xrdroot.pycxx.errors import MacroError
 from xrdroot.pycxx.runtime.namespace import DECLARED
 
 
@@ -78,9 +78,10 @@ def test_a_pointer_made_from_a_number_no_object_has_names_nothing_and_may_be_kep
         empty.GetName()
 
 
-def test_a_pointer_to_a_number_made_from_an_integer_is_refused() -> None:
-    with pytest.raises(Refusal, match="a pointer to int made from an integer"):
-        process_line("long a = 8; int *p = (int*)a;")
+def test_a_pointer_to_a_number_made_from_an_integer_yields_a_synthetic_pointer() -> None:
+    assert process_line("(int*)8L") == pointer_at(8)
+    with pytest.raises(MacroError, match="0x8 is a pointer this program made from a number"):
+        process_line("((int*)8L)->value;")
 
 
 def test_a_line_that_fails_stops_the_macro_with_its_own_words() -> None:

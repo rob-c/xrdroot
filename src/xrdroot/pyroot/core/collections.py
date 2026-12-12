@@ -545,6 +545,15 @@ class TList(TSeqCollection):
         makes the one that walks its objects in order."""
         return TListIter(self, dir)
 
+    def Capacity(self) -> int:
+        """``Capacity``: hash-table slot count (for ``THashList``-compatible callers)."""
+        return max(17, len(self._items), int(getattr(self, "_capacity", 0)))
+
+    def Rehash(self, newCapacity: int, checkObjValidity: bool = True) -> None:
+        """``Rehash``: record the requested bucket capacity."""
+        del checkObjValidity
+        self._capacity = max(int(newCapacity), len(self._items))
+
     def FirstLink(self) -> TObjLink | None:
         return TObjLink(self, 0) if self._items else None
 

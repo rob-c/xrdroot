@@ -1300,6 +1300,10 @@ CUSTOM_STREAMER_CLASSES = frozenset({
     "TH3", "TH3C", "TH3S", "TH3I", "TH3F", "TH3D", "TProfile", "TProfile2D", "TProfile3D",
 })
 
+#: Every ``TClass`` instantiated via :meth:`TClass.GetClass`, keyed by normalised class name.
+LOADED_CLASSES: dict[str, TClass] = {}
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1343,7 +1347,9 @@ class TClass(TNamed):
         if isinstance(name, TClass):
             return name
         if isinstance(name, type):
-            return TClass(getattr(name, "__cpp_name__", name.__name__), name)
+            found = TClass(getattr(name, "__cpp_name__", name.__name__), name)
+            LOADED_CLASSES[found.GetName()] = found
+            return found
         spelled = getattr(name, "_spelled", None)
         # ROOT keeps a class under the name it shortens the type to - GetClass("string")
         # and GetClass("basic_string<char,char_traits<char> >") are the one class, called
@@ -1359,7 +1365,9 @@ class TClass(TNamed):
                 from .system import gSystem
 
                 gSystem.Load(lib)
-        return TClass(text)
+        found = TClass(text)
+        LOADED_CLASSES[found.GetName()] = found
+        return found
 
     @staticmethod
     def GetDict(name: Any, load: bool = True, silent: bool = False) -> TClass | None:
@@ -2093,6 +2101,45 @@ class TClass(TNamed):
             made.Add(method)
         return made
 
+    def GetListOfAllPublicMethods(self, load: bool = True) -> Any:
+        """Every public method, this class's and its bases'."""
+        made = self.GetListOfMethods(load)
+        for base in self._base_classes():
+            for method in base.GetListOfAllPublicMethods(load):
+                made.Add(method)
+        return made
+
+    def GetMenuItems(self) -> Any:
+        """``GetMenuItems``: list of context-menu method items on this class."""
+        from .collections import TList
+
+        return TList()
+
+    def GetSchemaRules(self, create: bool = False) -> Any:
+        """``GetSchemaRules``: the :class:`TSchemaRuleSet` registered for this class."""
+        from .schemarules import rules_for
+
+        found = rules_for(self._name, create=create)
+        if found is not None:
+            found.SetClass(self)
+        return found
+
+    def AddRule(self, rule: Any) -> None:
+        """``AddRule``: parse and attach a schema-evolution rule string to this class."""
+        from .schemarules import register_rule
+
+        text = str(rule)
+        if "targetClass=" not in text:
+            text = f'targetClass="{self._name}" {text}'
+        register_rule(text)
+
+    def AdoptSchemaRules(self, rules: Any) -> None:
+        """``AdoptSchemaRules``: replace this class's schema rule set with ``rules``."""
+        from .schemarules import RULES
+
+        rules.SetClass(self)
+        RULES[self._name] = rules
+
     def _methods(self) -> list[Any]:
         """The class's functions as :meth:`GetListOfMethods` lists them.
 
@@ -2177,7 +2224,8 @@ class TClass(TNamed):
 
     def New(self, *args: Any) -> Any:
         """``TClass::New``: a default-made object of the class - a container of the kit's for
-        a standard container's."""
+        a standard container's, falling back to an I/O-constructor tag or bare allocation when
+        the class hides its default constructor behind ``TRootIOCtor``."""
         if _template(self._name):
             from .declared import new_value
 
@@ -2185,7 +2233,7 @@ class TClass(TNamed):
         cls = self._class()
         if cls is None:
             raise TypeError(f"xrdroot.pyroot has no class {self._name} to make one of")
-        return cls()
+        return _construct_for_io(cls)
 
     def DynamicCast(self, base: TClass, obj: Any, up: bool = True) -> Any:
         """``DynamicCast``: ``obj``, of this class, seen as of ``base`` - or, with ``up``
@@ -2202,6 +2250,14 @@ class TClass(TNamed):
         view.__dict__["_cast_of"] = obj
         return view
 
+    def AdoptStreamer(self, streamer: Any) -> None:
+        """``AdoptStreamer``: install a custom streamer callable for this class."""
+        self._custom_streamer = streamer
+
+    def GetStreamer(self) -> Any:
+        """``GetStreamer``: the custom streamer installed for this class, or ``None``."""
+        return getattr(self, "_custom_streamer", None)
+
     def Streamer(self, obj: Any, buf: Any, onfile_class: Any = None) -> None:  # type: ignore[override]
         """``Streamer``: ``obj`` written into ``buf`` - or read from it, as it goes.
 
@@ -2209,6 +2265,10 @@ class TClass(TNamed):
         ``TObject::Streamer(buf)`` there, an object streamed by its class, and Python's one
         name for both is why the signature differs from the base's.
         """
+        custom = self.GetStreamer()
+        if custom is not None:
+            custom(buf, obj)
+            return
         buf.StreamObject(obj, self)
 
     def Destructor(self, obj: Any, dtorOnly: bool = False) -> None:
@@ -2284,7 +2344,9 @@ class TDataMember(TNamed):
 
     def __init__(self, owner: TClass, name: str, spelled: str, comment: str,
                  dims: tuple[Any, ...]) -> None:  # fmt: skip
-        TNamed.__init__(self, str(name), str(comment))
+        from .declared import comment_of
+
+        TNamed.__init__(self, str(name), comment_of(comment))
         self._owner = owner
         self._spelled = str(spelled)
         self._dims = tuple(int(d) if d is not None else 0 for d in dims)
@@ -3155,4 +3217,16 @@ class TFunctionTemplate(TMethod):
 # additions are one class, and it is left under that name too, so that whether a program asks
 # the namespace or the family the codes came from it gets the one class that answers both of
 # ROOT's questions.
+def _construct_for_io(cls: type) -> Any:
+    """Instantiate ``cls`` via default ctor, I/O-tag ctor, or bare allocation."""
+    try:
+        return cls()
+    except TypeError:
+        pass
+    try:
+        return cls(None)
+    except TypeError:
+        return object.__new__(cls)
+
+
 _datatypes.TDataType = TDataType  # type: ignore[attr-defined]  # one class, one name

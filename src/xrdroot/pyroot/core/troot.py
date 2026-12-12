@@ -582,7 +582,15 @@ class TROOT(TDirectory):
         return self._listed("Tasks")
 
     def GetListOfClasses(self) -> TList:
-        return self._listed("Classes")
+        from .reflection import LOADED_CLASSES, TClass
+
+        if "TObject" not in LOADED_CLASSES:
+            TClass.GetClass("TObject")
+        classes = self._listed("Classes")
+        classes.Clear()
+        for cl in LOADED_CLASSES.values():
+            classes.Add(cl)
+        return classes
 
     def GetListOfMessageHandlers(self) -> TList:
         return self._listed("MessageHandlers")

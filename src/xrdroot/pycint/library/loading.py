@@ -324,19 +324,22 @@ def _enumerated(loaded: Loaded) -> None:
 
 
 def _ruled(loaded: Loaded) -> None:
-    """Tell the schema evolution which rename rules this library's text declared.
-
-    A ``#pragma read`` rule is rootcling's: the dictionary the library stands for carries
-    it, and a read that fills the class the session declares consults it when the file
-    holds a member under a name the class no longer uses - roottest's cms-00 rename trio
-    reads a ``Flow`` written with ``charged`` and ``neutral`` through one that declares
-    ``sumCharged`` and ``sumNeutral``.
-    """
+    """Register every ``#pragma read`` schema-evolution rule declared by this library."""
     if not loaded.library.rules:
         return
     from ...pyroot.core.declared import note_renames
+    from ...pyroot.core.schemarules import register_rule
 
-    note_renames(loaded.library.rules)
+    renames = [rule for rule in loaded.library.rules if _is_rename_entry(rule)]
+    if renames:
+        note_renames(renames)
+    for rule in loaded.library.rules:
+        register_rule(rule)
+
+
+def _is_rename_entry(rule: dict[str, Any]) -> bool:
+    """Whether a stored rule dict represents a plain member rename."""
+    return bool(rule.get("source")) and bool(rule.get("target")) and not rule.get("code")
 
 
 def _dictionaried(loaded: Loaded) -> None:

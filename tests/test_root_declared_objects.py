@@ -416,12 +416,13 @@ def test_a_flat_read_stands_aside_for_a_class_or_a_file_it_cannot_fill(monkeypat
     assert buffers._read_flat(Buffer(b""), "C", catalogue, SimpleNamespace()) is None
 
 
-def test_a_container_of_containers_of_objects_is_refused():
+def test_a_container_of_containers_of_objects_is_written():
     decl = Declaration("C", 1, True, (), (Field("v", "std::vector<std::vector<Inner> >", "", ()),))
     inner = Declaration("Inner", 1, True, (), (Field("x", "int", "", ()),))
     catalogue = Catalogue({"C": decl, "Inner": inner})
-    with pytest.raises(UnsupportedFeatureError, match="member-wise inside its own record"):
-        write_instance(WBuffer(), Instance("C", {"v": [[Instance("Inner", {"x": 1})]]}), catalogue)
+    buf = WBuffer()
+    write_instance(buf, Instance("C", {"v": [[Instance("Inner", {"x": 1})]]}), catalogue)
+    assert bytes(buf.data)
 
 
 MIXED = r"""

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import ll, py
+from .interop import Backend, CPyCppyy, _NamespaceModule, install_namespace_finder, multi
 from .pointers import addressof, bind_object, nullptr
 
 
@@ -50,8 +51,10 @@ __all__ = [
     "nullptr",
     "sizeof",
     "set_debug",
+    "multi",
     "ll",
     "py",
+    "_backend",
 ]
 
 #: The cppyy release whose interface this follows.
@@ -74,6 +77,8 @@ class _Global(types.ModuleType):
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)
+        if name == "CPyCppyy":
+            return CPyCppyy
         try:
             found = getattr(_root(), name)
         except AttributeError:
@@ -81,6 +86,11 @@ class _Global(types.ModuleType):
         from ..pyroot.pythonizing import looked_up
 
         return py.pythonized(looked_up(found, name), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if isinstance(value, _NamespaceModule):
+            return
+        super().__setattr__(name, value)
 
     def __repr__(self) -> str:
         return "<namespace cppyy.gbl at 0x0>"
@@ -91,6 +101,9 @@ gbl = _Global(f"{__name__}.gbl")
 gbl.__spec__ = importlib.machinery.ModuleSpec(gbl.__name__, None, is_package=True)
 gbl.__path__ = []
 sys.modules[gbl.__name__] = gbl
+#: ``cppyy._backend``.
+_backend = Backend(_root)
+install_namespace_finder(_root, py.pythonized)
 
 
 def cppdef(code: str) -> bool:
