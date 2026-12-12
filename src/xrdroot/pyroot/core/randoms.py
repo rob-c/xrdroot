@@ -24,6 +24,7 @@ from ...errors import UnsupportedFeatureError
 from .messages import message
 from .objects import TNamed
 from .refs import store, store_many
+from .wrapping import register_members
 
 __all__ = [
     "TRandomEngine",
@@ -69,6 +70,19 @@ class TRandom(TNamed):
         super().__init__(*self.NAME)
         #: The xrdroot generator beneath.
         self._xrd = engine if engine is not None else self.ENGINE(seed)
+        self._engine_named()
+
+    def _engine_named(self) -> None:
+        """Give the generator beneath, which is what a file is written from, the two names."""
+        self._xrd._name, self._xrd._title = self._name, self._title
+
+    def SetName(self, name: Any) -> None:
+        super().SetName(name)
+        self._engine_named()
+
+    def SetTitle(self, title: Any = "") -> None:
+        super().SetTitle(title)
+        self._engine_named()
 
     def SetSeed(self, seed: int = 0) -> None:
         """``SetSeed``: restart the stream; zero asks for one that does not repeat."""
@@ -585,3 +599,25 @@ class GSLRandomEngine:
 
 
 GSLRngMT = GSLRandomEngine
+
+
+def _read(kind: type[TRandom]) -> Any:
+    """What makes a generator again of the members a file holds of one: ROOT's are the state it
+    was in, so the numbers go on from where they were when it was written."""
+
+    def made(members: Any) -> TRandom:
+        held = dict(members)
+        while isinstance(base := held.pop("TRandom", None), dict):
+            held = {**base, **held}
+        generator = kind()
+        generator._xrd.set_state({**generator._xrd.state, **held})
+        named = held["TNamed"]
+        generator.SetName(str(named["fName"]))
+        generator.SetTitle(str(named["fTitle"]))
+        return generator
+
+    return made
+
+
+for _kind in (TRandom, TRandom1, TRandom2, TRandom3):
+    register_members(_kind.__name__, _read(_kind))

@@ -1696,7 +1696,7 @@ def _is_random(obj: Any) -> bool:
 def _random_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
     """A ``TRandom3`` as ROOT writes one: its name, seed, and the 624-word Mersenne state."""
     engine = getattr(value, "_xrd", value)
-    state = engine._engine_export()
+    state = engine.state  # after the draws handed out, whatever is drawn ahead
     row = {
         "fName": str(getattr(value, "_name", getattr(engine, "_name", ""))),
         "fTitle": str(getattr(value, "_title", getattr(engine, "_title", ""))),
