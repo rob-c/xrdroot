@@ -75,6 +75,8 @@ class TFileMerger:
         self._names: list[str] = []
         self._output: str | None = None
         self._fast = True
+        self._notrees = False
+        self._max_opened = 500
         self._options = TFileMerger.kAll
 
     # --- what to merge -------------------------------------------------------
@@ -123,6 +125,36 @@ class TFileMerger:
         """``SetFastMethod``: this library merges trees the fast way only, so the flag is kept."""
         self._fast = bool(fast)
 
+    def GetFastMethod(self) -> bool:
+        """``GetFastMethod``: whether fast tree merging is enabled."""
+        return self._fast
+
+    def SetNotrees(self, notrees: bool = True) -> None:
+        """``SetNotrees``: toggle skipping trees during :meth:`Merge`."""
+        self._notrees = bool(notrees)
+
+    def GetNotrees(self) -> bool:
+        """``GetNotrees``: whether trees are excluded from merging."""
+        return self._notrees
+
+    def SetMaxOpenedFiles(self, newmax: int) -> None:
+        """``SetMaxOpenedFiles``: record the maximum number of simultaneously open files."""
+        self._max_opened = max(int(newmax), 2)
+
+    def GetMaxOpenedFiles(self) -> int:
+        """``GetMaxOpenedFiles``: configured file-descriptor cap."""
+        return self._max_opened
+
+    def AddAdoptFile(self, source: Any) -> bool:
+        """``AddAdoptFile``: add an already-open file to the merger."""
+        return self.AddFile(source, adopt=True)
+
+    def Cp(self, src: Any, dst: Any, progressbar: bool = False) -> bool:
+        """``Cp(src, dst)``: copy ``src`` to ``dst`` via :meth:`TFile.Cp`."""
+        from .files import TFile
+
+        return bool(TFile.Cp(src, dst, progressbar=progressbar))
+
     def SetCompressionAlgorithm(self, algorithm: Any = 0) -> None:
         """``SetCompressionAlgorithm``: kept; the merged file keeps its inputs' compression."""
 
@@ -163,7 +195,8 @@ class TFileMerger:
 
     def Merge(self) -> bool:
         """``Merge``: everything added, into the output file."""
-        return self.PartialMerge(self._options)
+        mode = self._options | (TFileMerger.kNoTrees if self._notrees else 0)
+        return self.PartialMerge(mode)
 
     def Reset(self) -> None:
         """``Reset``: forget the inputs, keeping the output, as the tutorial's loop does."""

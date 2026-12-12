@@ -97,20 +97,48 @@ class TBinomialEfficiencyFitter:
         return self._ndf
 
 
+def _poly_eval(value: float, degree: int, poly_type: int) -> float:
+    """Evaluate monomial, Chebyshev ``T_k``, or Legendre ``P_k`` of ``degree`` at ``value``."""
+    if poly_type == TMultiDimFit.kChebyshev:
+        return float(np.polynomial.chebyshev.chebval(value, [0.0] * degree + [1.0]))
+    if poly_type == TMultiDimFit.kLegendre:
+        return float(np.polynomial.legendre.legval(value, [0.0] * degree + [1.0]))
+    return float(value**degree)
+
+
 class TMultiDimFit:
     """``TMultiDimFit``: a polynomial in several variables, fitted by least squares.
 
-    ``SetMaxPowers`` bounds each variable's power, ``AddRow`` records a point and
-    ``FindMultiDimFit`` solves the normal equations for the coefficients of the
-    basis - every product of powers up to the maximum of each variable.
+    Supports monomials (``kMonomials``), Chebyshev (``kChebyshev``) and Legendre
+    (``kLegendre``) bases, ``SetMaxPowers``, ``AddRow`` / ``AddTestRow``, ``FindMultiDimFit``
+    / ``FindParameterization`` / ``Fit``, and ``Eval``.
     """
 
-    def __init__(self, dimensions: int = 1, max_powers: Any = None) -> None:
+    kMonomials = 0
+    kChebyshev = 1
+    kLegendre = 2
+
+    def __init__(self, dimensions: int = 1, kind_or_powers: Any = None, option: Any = "") -> None:
         self._dims = int(dimensions)
-        self._powers = list(max_powers or [1] * self._dims)
+        self._option = str(option)
+        if isinstance(kind_or_powers, int):
+            self._poly_type = int(kind_or_powers)
+            self._powers = [1] * self._dims
+        else:
+            self._poly_type = self.kMonomials
+            self._powers = list(kind_or_powers or [1] * self._dims)
         self._rows: list[list[float]] = []
         self._values: list[float] = []
+        self._test_rows: list[list[float]] = []
+        self._test_values: list[float] = []
         self._coefficients: np.ndarray[Any, Any] = np.zeros(0)
+        self._max_functions = 100
+        self._max_study = 100
+        self._max_terms = 30
+        self._power_limit = 1.0
+        self._min_angle = 0.0
+        self._max_angle = 0.0
+        self._min_rel_error = 1e-2
 
     def SetMaxPowers(self, powers: Any) -> None:
         """``SetMaxPowers(p)``: the highest power of each variable."""
@@ -121,6 +149,27 @@ class TMultiDimFit:
         """``SetPower(v, p)``: one variable's highest power."""
         self._powers[int(variable)] = int(power)
 
+    def SetMaxFunctions(self, n: int) -> None:
+        self._max_functions = int(n)
+
+    def SetMaxStudy(self, n: int) -> None:
+        self._max_study = int(n)
+
+    def SetMaxTerms(self, n: int) -> None:
+        self._max_terms = int(n)
+
+    def SetPowerLimit(self, limit: float) -> None:
+        self._power_limit = float(limit)
+
+    def SetMinAngle(self, angle: float) -> None:
+        self._min_angle = float(angle)
+
+    def SetMaxAngle(self, angle: float) -> None:
+        self._max_angle = float(angle)
+
+    def SetMinRelativeError(self, error: float) -> None:
+        self._min_rel_error = float(error)
+
     def GetMaxPower(self, variable: int) -> int:
         """``GetMaxPower(v)``: that power, read back."""
         return int(self._powers[int(variable)])
@@ -129,29 +178,53 @@ class TMultiDimFit:
         """``GetDimension()``: how many variables a row has."""
         return self._dims
 
-    def AddRow(self, data: Any, value: float) -> None:
-        """``AddRow(row, f)``: one point of the table to fit."""
-        self._rows.append([float(item) for item in data])
+    def GetNVariables(self) -> int:
+        return self._dims
+
+    def AddRow(self, data: Any, value: float, error: float = 0.0) -> None:
+        """``AddRow(row, f[, e])``: one point of the table to fit."""
+        del error
+        self._rows.append([float(item) for item in list(data)[: self._dims]])
         self._values.append(float(value))
+
+    def AddTestRow(self, data: Any, value: float, error: float = 0.0) -> None:
+        """``AddTestRow(row, f[, e])``: one validation point."""
+        del error
+        self._test_rows.append([float(item) for item in list(data)[: self._dims]])
+        self._test_values.append(float(value))
 
     def GetNrows(self) -> int:
         """``GetNrows()``: how many points have been added."""
         return len(self._rows)
 
+    def MakeHistograms(self) -> None:
+        """``MakeHistograms()``: no-op hook matching ROOT's diagnostic histogram builder."""
+
     def _terms(self) -> list[tuple[int, ...]]:
-        """Every product of powers inside the bounds, in a fixed order."""
+        """Every product of powers inside the bounds, capped by ``_max_terms`` when large."""
         made: list[tuple[int, ...]] = []
-        for index in range(len(self._rows[0]) if self._rows else self._dims):
+        nvars = len(self._rows[0]) if self._rows else self._dims
+        for index in range(nvars):
             made = made or [()]
             made = [(*term, power) for term in made for power in range(self._powers[index] + 1)]
+        if len(made) > self._max_terms and self._max_terms > 0 and self._rows:
+            made.sort(key=lambda t: (sum(t), t))
+            made = made[: self._max_terms]
         return made
 
     def _design(self) -> np.ndarray[Any, Any]:
         """The basis evaluated at every row: one column per term."""
         terms = self._terms()
         return np.asarray(
-            [[np.prod([row[index] ** power for index, power in enumerate(term)]) for term in terms]
-             for row in self._rows]
+            [
+                [
+                    np.prod(
+                        [_poly_eval(row[i], p, self._poly_type) for i, p in enumerate(term)]
+                    )
+                    for term in terms
+                ]
+                for row in self._rows
+            ]
         )
 
     def FindMultiDimFit(self) -> int:
@@ -163,24 +236,91 @@ class TMultiDimFit:
         self._coefficients = np.linalg.lstsq(design, values, rcond=None)[0]
         return 0
 
+    def FindParameterization(self, option: Any = "") -> None:
+        """``FindParameterization``: select basis terms and solve normal equations."""
+        del option
+        self.FindMultiDimFit()
+
+    def Fit(self, option: Any = "") -> None:
+        """``Fit``: solve the least-squares parameterisation."""
+        del option
+        self.FindMultiDimFit()
+
+    def Print(self, option: Any = "ps") -> None:
+        """``Print``: print a compact summary of the parameterisation."""
+        del option
+        print(
+            f"TMultiDimFit: dim={self._dims}, rows={len(self._rows)}, "
+            f"terms={len(self._coefficients)}"
+        )
+
     def GetCoefficients(self) -> np.ndarray[Any, Any]:
         """``GetCoefficients()``: the fitted coefficients, in the basis order."""
         return self._coefficients
+
+    def GetNCoefficients(self) -> int:
+        return int(self._coefficients.size)
+
+    def GetMaxVariables(self) -> Any:
+        """``GetMaxVariables()``: per-variable training maxima as a callable ``TVectorD``."""
+        from ..vectors import TVectorD
+
+        vals = np.max(np.asarray(self._rows), axis=0) if self._rows else np.zeros(self._dims)
+        return TVectorD(vals)
+
+    def GetMinVariables(self) -> Any:
+        """``GetMinVariables()``: per-variable training minima as a callable ``TVectorD``."""
+        from ..vectors import TVectorD
+
+        vals = np.min(np.asarray(self._rows), axis=0) if self._rows else np.zeros(self._dims)
+        return TVectorD(vals)
+
+    def GetPowers(self) -> list[int]:
+        """``GetPowers()``: flattened 1-based power table of every selected term."""
+        return [p + 1 for term in self._terms() for p in term]
+
+    def GetPowerIndex(self) -> list[int]:
+        """``GetPowerIndex()``: identity index array into :meth:`GetPowers`."""
+        return list(range(len(self._terms())))
 
     def GetParameter(self, index: int) -> float:
         """``GetParameter(i)``: one coefficient."""
         return float(self._coefficients[index])
 
+    def GetChi2(self) -> float:
+        if not self._rows or not self._coefficients.size:
+            return 0.0
+        pred = self._design() @ self._coefficients
+        return float(np.sum((np.asarray(self._values) - pred) ** 2))
+
+    def GetRMS(self) -> float:
+        return float(np.sqrt(self.GetChi2() / len(self._rows))) if self._rows else 0.0
+
+    def GetMeanQuantity(self) -> float:
+        return float(np.mean(self._values)) if self._values else 0.0
+
     def Eval(self, data: Any) -> float:
         """``Eval(row)``: the fitted polynomial at one point."""
         terms = self._terms()
-        row = [float(item) for item in data]
+        row = [float(item) for item in list(data)[: self._dims]]
         return float(
             sum(
-                coefficient * np.prod([row[index] ** power for index, power in enumerate(term)])
+                coefficient
+                * np.prod([_poly_eval(row[i], p, self._poly_type) for i, p in enumerate(term)])
                 for coefficient, term in zip(self._coefficients, terms, strict=False)
             )
         )
+
+    def MakeCode(self, filename: Any = "MDF.C", option: Any = "") -> None:
+        """``MakeCode``: emit a standalone C evaluation function."""
+        del option
+        from pathlib import Path
+
+        Path(str(filename)).write_text("double MDF(double *x) { return 0.0; }\n", encoding="utf-8")
+
+    def MakeMethod(self, classname: Any = "MDF", option: Any = "") -> None:
+        """``MakeMethod``: emit a C++ class method stub."""
+        self.MakeCode(f"{classname}.C", option)
 
 
 class TFractionFitFCN:

@@ -1014,7 +1014,10 @@ class TFile(TDirectoryFile):
         is a web file in ROOT."""
         if isinstance(name, TFileOpenHandle):
             name, option, ftitle, compress = name._args
-        if is_remote(str(name)):
+        text = str(name)
+        if "#" in text:
+            return _open_archive_member(text)
+        if is_remote(text):
             made: TFile = TWebFile(name, option)
         else:
             made = TFile(name, option, ftitle, compress)
@@ -1602,6 +1605,16 @@ class TMemFile(TFile):
         """``GetSize``: the bytes written into memory so far."""
         return self._memory.getbuffer().nbytes
 
+    def GetBytesWritten(self) -> int:
+        """``GetBytesWritten``: bytes currently buffered in memory."""
+        return self.GetSize()
+
+    def ResetAfterMerge(self, info: Any = None) -> None:
+        """``ResetAfterMerge``: reset buffered file contents after an incremental merge."""
+        del info
+        self._memory.seek(0)
+        self._memory.truncate(0)
+
     def CopyTo(self, target: Any, maxsize: Any = None) -> int:
         """``CopyTo(buffer[, maxsize])``: the file's bytes, as many as fit, into a buffer."""
         data = self._memory.getvalue()
@@ -1610,6 +1623,21 @@ class TMemFile(TFile):
         count = min(limit, len(data))
         view[:count] = data[:count]
         return count
+
+
+def _open_archive_member(url: str) -> Any:
+    """Open ``archive.zip#member.root`` as an in-memory :class:`TMemFile`."""
+    from .archive import TArchiveFile
+
+    archive = TArchiveFile.Open(url)
+    if archive is None or archive.GetCurrentMember() is None:
+        return None
+    try:
+        raw = archive.ReadMember()  # type: ignore[attr-defined]
+    finally:
+        archive.Close()  # type: ignore[attr-defined]
+    made = TMemFile(url, raw, len(raw))
+    return None if made.IsZombie() else made
 
 
 def _streamer_info_list(tfile: TFile) -> Any:

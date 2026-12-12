@@ -2690,6 +2690,30 @@ class TStreamerInfo(TNamed):
     def Build(self, isTransient: bool = False) -> None:
         self._built = True
 
+    def BuildCheck(self, file: Any = None, load: bool = True) -> bool:
+        """``BuildCheck``: register and check this layout against the in-memory class."""
+        del file, load
+        self._built = True
+        return not self._unmatched()
+
+    def CompareContent(
+        self,
+        cl: Any,
+        info: Any,
+        warn: bool = False,
+        complete: bool = False,
+        file: Any = None,
+    ) -> bool:
+        """``CompareContent``: whether ``info`` has the same element names and types as this."""
+        del cl, warn, complete, file
+        other_elems = getattr(info, "_elements", None)
+        if other_elems is None or len(other_elems) != len(self._elements):
+            return False
+        return all(
+            a.GetName() == b.GetName() and a.GetTypeName() == b.GetTypeName()
+            for a, b in zip(self._elements, other_elems, strict=True)
+        )
+
     def IsCompiled(self) -> bool:
         return self._built
 
