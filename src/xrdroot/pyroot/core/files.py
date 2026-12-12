@@ -1022,15 +1022,7 @@ class TFile(TDirectoryFile):
         text = str(name)
         if "#" in text:
             return _open_archive_member(text)
-        if text.lower().endswith(".xml") and not is_remote(text):
-            from .xmlbuffer import TXMLFile
-
-            xml_file = TXMLFile(name, option, ftitle, compress)
-            return None if xml_file.IsZombie() else xml_file
-        if is_remote(text):
-            made: TFile = TWebFile(name, option)
-        else:
-            made = TFile(name, option, ftitle, compress)
+        made = _opener(text)(name, option, ftitle, compress)
         return None if made.IsZombie() else made
 
     @staticmethod
@@ -1645,6 +1637,18 @@ class TMemFile(TFile):
         count = min(limit, len(data))
         view[:count] = data[:count]
         return count
+
+
+def _opener(name: str) -> Any:
+    """What opens ``name``, as ``TFile::Open``'s plug-ins choose it: a web file for a URL, an
+    XML file for a name that ends in ``.xml``, and a ROOT file for everything else."""
+    if is_remote(name):
+        return lambda name, option, *_: TWebFile(name, option)
+    if name.lower().endswith(".xml"):
+        from .xmlbuffer import TXMLFile
+
+        return TXMLFile
+    return TFile
 
 
 def _open_archive_member(url: str) -> Any:
