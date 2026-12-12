@@ -2435,8 +2435,12 @@ class WritableDirectory:
         ROOT's ``kOverwrite`` leaves the newest cycle in the place the key it replaces held,
         so a tree written twice lists its second cycle first - ``T;2`` then its backup ``T;1``
         - and an object written once is listed where nothing of its name was, which is the
-        end: looking for its name costs nothing while no other cycle of it is there.
+        end: a first cycle is, so that a file of ten thousand objects is not read through
+        for each of them.
         """
+        if cycle == 1:
+            self._keys.append(header)
+            return
         older = (at for at, held in enumerate(self._keys) if Key(Buffer(held)).name == name)
         self._keys.insert(next(older, len(self._keys)), header)
 
