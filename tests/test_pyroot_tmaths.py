@@ -314,3 +314,19 @@ def test_knndensity_takes_a_span_as_the_translator_builds_one() -> None:
     query = Cell(1.0, "double")
     ROOT.TMath.KNNDensity(span(KNN_SAMPLE), span(query, 1), span(output, 1), 2, 0.0)
     assert output.value == KNN_TWO_NEIGHBOURS[1]
+
+
+def test_a_poissons_chance_is_summed_in_roots_order():
+    """Four and five are as likely of a mean of five, and ROOT's rounding puts neither first.
+
+    A search for the likeliest count goes on while the chance does not fall, so it stops at
+    five. ROOT printed these on arm64, where the product is fused into the sum.
+    """
+    assert T.PoissonI(5, 5.0) >= T.PoissonI(4, 5.0)
+    assert T.PoissonI(4, 5.0) == pytest.approx(0.17546736976785063, rel=1e-15)
+    assert T.Poisson(2.5, 4.4) == pytest.approx(0.15002366209352117, rel=1e-15)
+
+
+def test_a_poisson_off_its_domain_is_roots():
+    assert math.isnan(T.Poisson(1.0, -1.0))
+    assert (T.Poisson(-1.0, 2.0), T.Poisson(0.0, 0.0), T.Poisson(3.0, 0.0)) == (0.0, 1.0, 0.0)

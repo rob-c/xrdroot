@@ -243,6 +243,15 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetWtParams", 4): (1, 2, 3),
     ("GetMCwt", 1): (0,),
     ("GetPrimary", 1): (0,),
+    # ``TRolke``'s limits, and the count each is for: ``tr.GetLimits(low, high)``.
+    ("GetLimits", 2): (0, 1),
+    ("GetSensitivity", 2): (0, 1),
+    ("GetSensitivity", 3): (0, 1),
+    ("GetLimitsQuantile", 3): (0, 1, 2),
+    ("GetLimitsQuantile", 4): (0, 1, 2),
+    ("GetLimitsML", 3): (0, 1, 2),
+    ("GetCriticalNumber", 1): (0,),
+    ("GetCriticalNumber", 2): (0,),
 }
 
 

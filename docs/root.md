@@ -710,6 +710,34 @@ members; a foam read back is not yet one to make events from, so `ResetRho`
 and `ResetPseRan` are not here, nor `GetnEffev`, `SetInhiDiv`, `SetXdivPRD`,
 `CheckAll`, `PrintCells` and `RootPlot2dim`.
 
+### Limits on a small signal: `TFeldmanCousins`, `TRolke`, `TLimit`
+
+ROOT's three classical limit calculators, on the engine in `pymaths.limits`:
+
+```python
+import ctypes, ROOT
+
+f = ROOT.TFeldmanCousins(0.9)             # the unified interval, 10 seen over 3 expected
+f.CalculateUpperLimit(10, 3), f.GetLowerLimit()        # 13.505, 2.635
+
+t = ROOT.TRolke(0.95)                     # a profile likelihood: a sideband, an efficiency
+t.SetPoissonBkgGaussEff(10, 3, 0.9, 2.5, 0.05)
+low, high = ctypes.c_double(), ctypes.c_double()
+t.GetLimits(low, high)                    # with GetSensitivity, GetLimitsQuantile, ...
+
+level = ROOT.TLimit.ComputeLimit(signal, background, data, 50000)   # histograms or numbers
+level.CLs(), level.GetExpectedCLs_b()
+```
+
+`TRolke` has ROOT's seven models and their accuracy. `TLimit` makes its
+pseudo-experiments from the draws ROOT makes them from, in the same order, so
+for the same seed CLs is ROOT's; it takes each bin's own error (`stat`) and the
+named systematics of a `TLimitDataSource`. The generator has to be one of ROOT's
+own: one whose `Rndm` a script has overridden is refused. Where experiments share
+one statistic, `GetAverageCLs` and `GetAverageCLsb` sum their weights in the order
+they were made, which ROOT's sort does not keep, so those two can differ from
+ROOT's after the fourth digit.
+
 ## Graphs
 
 A `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` or `TGraphMultiErrors` comes
