@@ -10,6 +10,7 @@ they print is what this reads.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar, cast
 from xml.dom import Node as DomNode
 from xml.dom import minidom
@@ -181,8 +182,18 @@ class TDOMParser(TObject):
 
     def ParseFile(self, path: Any) -> int:
         """``ParseFile``: the file read, ``0`` - or a negative code for one that was not."""
+        return self._parsed(lambda: minidom.parse(str(path)))
+
+    def ParseBuffer(self, contents: Any, length: int) -> int:
+        """``ParseBuffer``: the first ``length`` bytes of a text read as a document, and
+        ``ParseFile``'s answer."""
+        text = str(contents).encode()[: int(length)]
+        return self._parsed(lambda: minidom.parseString(text))
+
+    def _parsed(self, read_in: Callable[[], minidom.Document]) -> int:
+        """Keep the document ``read_in`` reads, or none if it is not XML."""
         try:
-            read = minidom.parse(str(path))
+            read = read_in()
         except (OSError, ExpatError, ValueError):
             self._document, self._code = None, TDOMParser.kParseError
             return self._code

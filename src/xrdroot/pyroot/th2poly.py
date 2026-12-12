@@ -88,8 +88,14 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         #: macro writes them back, and a floating histogram has no cell count of its own.
         self._xrd_cells = source._xrd_cells if source else self._cell_counts(ranges)
         self._extremes, self._stats = [UNSET, UNSET], True
+        #: What each bin was added as, where that was an object: its name is the bin's.
+        self._xrd_shapes: dict[int, Any] = dict(source._xrd_shapes) if source else {}
+        self._levels: int = source._levels if source else 0
+        self._contours: list[float] | None = source._contours if source else None
         self._made: list[tuple[Any, str]] = []
         self._pad: Any = None
+        if self._xrd_cells[0]:  # ``nx`` and ``ny`` are the cells a fill's bin is looked for in
+            self._xrd_bins.partition(self._xrd_cells[0], self._xrd_cells[3])
         self._copied(source)
 
     @staticmethod
@@ -162,10 +168,50 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             n = int(args[0])
             return self._xrd_bins.add([(np.asarray(args[1])[:n], np.asarray(args[2])[:n])])
         number = self._xrd_bins.add(_points(args[0]))
-        name = args[0].GetName() if hasattr(args[0], "GetName") else ""
+        self._xrd_shapes[number] = args[0]
+        name = self.GetBinName(number)
         if name:
             self.SetBinName(number, name)
         return number
+
+    def ChangePartition(self, n: int, m: int) -> None:
+        """``ChangePartition``: the cells of the grid a fill's bin is looked for in."""
+        self._xrd_bins.partition(n, m)
+
+    def GetBinName(self, bin: int) -> str:
+        """``GetBinName``: the name of the graph a bin was added as, or an empty string."""
+        shape: Any = self._xrd_shapes.get(int(bin))
+        return str(shape.GetName()) if hasattr(shape, "GetName") else ""
+
+    def GetBinTitle(self, bin: int) -> str:
+        """``GetBinTitle``: the title of the graph a bin was added as, or an empty string."""
+        shape: Any = self._xrd_shapes.get(int(bin))
+        return str(shape.GetTitle()) if hasattr(shape, "GetTitle") else ""
+
+    # -- contours ------------------------------------------------------------------------
+
+    def SetContour(self, nlevels: int, levels: Any = None) -> None:
+        """``SetContour``: how many colours the contents are drawn in, or the levels they
+        start at."""
+        self._contours = None if levels is None else [float(levels[i]) for i in range(nlevels)]
+        self._levels = max(0, int(nlevels))
+
+    def GetContour(self, levels: Any = None) -> int:
+        """``GetContour``: how many levels there are, none until they are set."""
+        for i in range(self._levels if levels is not None else 0):
+            levels[i] = self.GetContourLevel(i)
+        return self._levels
+
+    def GetContourLevel(self, level: int) -> float:
+        """``GetContourLevel``: a level given, or of those even from the lowest content up."""
+        if not 0 <= level < self._levels:
+            return 0.0
+        if self._contours is not None:
+            return self._contours[level]
+        low, high = self.GetMinimum(), self.GetMaximum()
+        if low == high != 0:  # ``TH1::SetContour`` opens the range out about a lone content
+            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
+        return float(low + (high - low) / self._levels * level)
 
     def SetFloat(self, flag: Any = True) -> None:
         """``SetFloat``: whether a bin added outside the axes widens them.
@@ -205,9 +251,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         if found is None:
             return 0
         self._xrd_bins.contents[found - 1] += w
-        self._xrd_bins.sums[6] += 1  # ROOT's ``Fill(name, w)`` counts an entry, no moments
-        if self._xrd_bins.squares is not None:
-            self._xrd_bins.squares[self._xrd_bins.slot(int(found))] += w * w
+        # ROOT's ``Fill(name, w)`` counts an entry, and keeps no moments and no squared weight
+        self._xrd_bins.sums[6] += 1
         return int(found)
 
     def FindBin(self, x: Any, y: Any, z: Any = 0.0) -> int:
@@ -331,10 +376,16 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         return 0 if kept is None else len(kept)
 
     def ClearBinContents(self) -> None:
+        """``ClearBinContents``: the bins and the moments emptied. What fell outside the bins
+        stays, and so do the squared weights, as ROOT leaves them."""
         self._xrd_bins.contents[:] = 0.0
-        self._xrd_bins.overflow[:] = 0.0
+        self._xrd_bins.sums[:] = [0.0] * len(self._xrd_bins.sums)
 
-    Reset = ClearBinContents
+    def Reset(self, option: str = "") -> None:
+        """``Reset``: :meth:`ClearBinContents`, and the squared weights too."""
+        self.ClearBinContents()
+        if self._xrd_bins.squares is not None:
+            self._xrd_bins.squares[:] = 0.0
 
     def GetEntries(self) -> float:
         return float(self._xrd_bins.sums[6])
@@ -433,6 +484,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
                                title=self.GetTitle())  # fmt: skip
         low, high = self.GetMinimum(), self.GetMaximum()
         frame._core.update(fMinimum=low, fMaximum=high)
+        if self._levels:
+            levels = [self.GetContourLevel(i) for i in range(self._levels)]
+            frame._core["fContour"] = np.asarray(levels, dtype=np.float64)
         frame._cells()[:] = low - 1.0  # below the palette: no cell of the frame is coloured
         named = frame._core["TNamed"]
         named["fBits"] = int(named.get("fBits", 0) or 0) | NO_STATS
@@ -443,8 +497,12 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         """``PaintTH2PolyColorLevels``' palette colour for a content ``z``."""
         from .graphics.style import gStyle
 
-        ncolors, ndiv = gStyle.GetNumberOfColors(), gStyle.GetNumberContours()
-        level = int(0.01 + (z - low) * ndiv / (high - low)) if high > low else 0
+        ncolors = gStyle.GetNumberOfColors()
+        ndiv = self._levels or gStyle.GetNumberContours()
+        if self._contours is not None:
+            level = sum(z >= start for start in self._contours) - 1
+        else:
+            level = int(0.01 + (z - low) * (ndiv / (high - low))) if high > low else 0
         return int(gStyle.GetColorPalette(min(int((level + 0.99) * ncolors / ndiv), ncolors - 1)))
 
     def _outline(self, xs: Any, ys: Any, fill: int | None) -> tuple[Any, str]:
@@ -468,7 +526,7 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         bins, made = self._xrd_bins, []
         low, high = self.GetMinimum(), self.GetMaximum()
         for number, (polygons, z) in enumerate(zip(bins.polygons, bins.contents, strict=False), 1):
-            if "COL" in option and z >= low:
+            if "COL" in option and z >= (self._contours or [low])[0]:
                 made += [self._outline(x, y, self._colour(z, low, high)) for x, y in polygons]
             if "L" in option.replace("COL", ""):
                 made += [self._outline(x, y, None) for x, y in polygons]

@@ -90,7 +90,7 @@ class _Player(_Friends):
             return self._matched(backing, text)
         from .copying import subset
 
-        return subset(backing, self._entry_list._entries(), self._name or "tree")
+        return subset(backing, self._listed(), self._name or "tree")
 
     def Draw(  # type: ignore[override]  # TTree::Draw takes a tree's arguments, not TObject's
         self,
@@ -255,7 +255,7 @@ class _Player(_Friends):
                 f"number; compare the strings in a selection, or read the column with "
                 f"arrays() and pick the smallest of it yourself"
             )
-        rows = None if self._entry_list is None else self._entry_list._entries()
+        rows = None if self._entry_list is None else self._listed()
         values = owner._backing().arrays([leaf.column], entries=rows)[leaf.column]
         numbers = np.asarray(getattr(values, "content", values), dtype=np.float64).ravel()
         numbers = numbers[~np.isnan(numbers)]
@@ -295,11 +295,12 @@ class _Player(_Friends):
             for entry in batch["Entry$"]
         ]
         if self._entry_list is not None:
-            kept = [int(self._entry_list.GetEntry(entry)) for entry in kept]
+            listed = self._listed()
+            kept = [int(listed[entry]) for entry in kept]
         registry = hooks.registry()
         found = registry.get(name) if adding else None
         made = found if isinstance(found, TEntryList) else TEntryList(name, selection)
-        made._enter_many(kept, self)
+        self._enter_in(made, kept)
         registry[name] = made
         return len(kept)
 

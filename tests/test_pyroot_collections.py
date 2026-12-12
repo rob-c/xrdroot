@@ -352,6 +352,13 @@ def test_an_obj_string_prints_the_one_line_root_prints(capsys):
     assert capsys.readouterr().out == "TObjString = two\nOBJ: TNamed\tn\tt\n"
 
 
+def test_a_tstring_of_a_number_is_empty_with_room_and_of_a_macros_char_is_its_text() -> None:
+    """``TString(Ssiz_t)`` is a capacity, so a script's ``TString(0)`` is the null string."""
+    assert [str(ROOT.TString(n)) for n in (0, 80)] == ["", ""]
+    assert ROOT.TString(0).IsNull()
+    assert str(ROOT.TString("abc", 2)) == "ab"
+
+
 def test_a_tstring_changes_in_place_as_roots_does():
     s = ROOT.TString("Hello World")
     s.ReplaceAll("o", "0")
@@ -827,3 +834,47 @@ def test_a_proxy_allocates_a_pointers_slot_a_class_object_and_a_keyed_item() -> 
 
     assert ItemRef([Pair(1, 2.0)], 0) == (1, 2.0)
 
+
+
+def test_an_iterator_category_starts_an_algorithm_at_the_object_it_is_at():
+    """``TIterCategory<TList>`` is what ``std::find_if`` is handed: ``Begin`` is the first
+    object, not the place before it, and ``End`` is a walk over nothing."""
+    held = ROOT.TList()
+    for text in ("a", "b", "c"):
+        held.Add(ROOT.TObjString(text))
+    walk = ROOT.TIterCategory["TList"](held)
+    assert [str(item) for item in walk.Begin()] == ["a", "b", "c"]
+    walk.Begin()
+    walk.Next()
+    assert [str(item) for item in walk] == ["b", "c"]
+    assert list(ROOT.TIterCategory.End()) == []
+
+
+def test_a_macro_finds_an_object_of_a_list_with_the_standard_algorithms(capsys):
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        "struct Is { TString fWhat; Is(const TString &s) : fWhat(s) {}\n"
+        "  bool operator()(TObject *o) { return fWhat == o->GetName(); } };\n"
+        'void f() { TList l; l.Add(new TNamed("a", "one")); l.Add(new TNamed("b", "two"));\n'
+        "  TIterCategory<TList> it(&l);\n"
+        '  auto found = std::find_if(it.Begin(), TIterCategory<TList>::End(), Is("b"));\n'
+        '  printf("%s\\n", (*found)->GetTitle()); }\n',
+        "f.C",
+    )
+    assert capsys.readouterr().out == "two\n"
+def test_a_sorted_list_puts_each_object_in_its_place_and_equals_in_the_order_they_came(capfd):
+    """The orders are the ones ROOT 6.40.04 printed for the same four objects."""
+    up, down = ROOT.TSortedList(), ROOT.TSortedList(False)
+    for at, name in enumerate("bcab"):
+        up.Add(ROOT.TNamed(name, str(at)))
+        down.Add(ROOT.TNamed(name, str(at)))
+    expect(
+        (" ".join(each.GetName() + each.GetTitle() for each in up), "a2 b0 b3 c1"),
+        (" ".join(each.GetName() + each.GetTitle() for each in down), "c1 b0 b3 a2"),
+        (up.IsAscending(), True),
+        (down.IsAscending(), False),
+    )
+    up.Add(ROOT.TObject())
+    assert up.GetSize() == 4
+    assert "Error in <TSortedList::Add>: object must be sortable" in capfd.readouterr().err

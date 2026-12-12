@@ -112,6 +112,11 @@ def _at_once(call: Callable[[Any, Any], Any], rows: Any, values: Any) -> Any:
     return found
 
 
+def _coordinates(x: Any) -> np.ndarray[Any, Any]:
+    """The point ``x`` points to: an array, or - ``&x`` of one number - the one it holds."""
+    return np.asarray([x.value] if hasattr(x, "value") else x, dtype=np.float64)
+
+
 def _ranges(numbers: list[float], dimensions: int) -> Any:
     """The range for each variable from ROOT's ``xmin, xmax[, ymin, ymax[, zmin, zmax]]``."""
     pairs = [(numbers[2 * at], numbers[2 * at + 1]) for at in range(dimensions)]
@@ -317,7 +322,7 @@ class TFormula(TNamed):
 
     def EvalPar(self, x: Any, params: Any = None) -> float:
         """``EvalPar(x, params)``: at the point ``x`` - an array - with ``params`` in place."""
-        point = np.asarray(x, dtype=np.float64).reshape(1, -1)[:, : self.GetNdim()]
+        point = _coordinates(x).reshape(1, -1)[:, : self.GetNdim()]
         column = point[:, 0] if self.GetNdim() == 1 else point
         given = None if params is None else np.asarray(params, dtype=np.float64)[: self.GetNpar()]
         return float(self._xrd.evaluate(column, given)[0])
@@ -434,7 +439,7 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         if code is None:
             return super().EvalPar(x, params)
         given = self.GetParameters() if params is None else np.asarray(params, dtype=np.float64)
-        points = np.asarray(x, dtype=np.float64)
+        points = _coordinates(x)
         if points.ndim == 2:
             return np.array([scalar(code(row, given)) for row in points])
         return scalar(code(points.reshape(-1), given))
@@ -524,7 +529,10 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         return float(self._fit("chi2"))
 
     def GetNDF(self) -> int:
-        return int(self._fit("ndf"))
+        """``GetNDF``: the fit's, or where it has none - option ``U``'s - the points less the
+        parameters."""
+        points, npar = self.GetNumberFitPoints(), self.GetNpar()
+        return int(self._fit("ndf")) or (points - npar if points > npar else 0)
 
     def GetNumberFitPoints(self) -> int:
         return int(self._fit("npfits"))
@@ -548,6 +556,10 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     @staticmethod
     def RejectedPoint() -> bool:
         return REJECTING[0]
+
+    def InitArgs(self, x: Any = None, params: Any = None) -> None:
+        """``InitArgs(x, params)``: what ROOT has ``EvalPar`` called with, noted beforehand for
+        its interpreter; ``EvalPar`` takes both itself, so there is nothing to note."""
 
     def SetNumberFitPoints(self, npfits: int) -> None:
         self._xrd._f1["fNpfits"] = int(npfits)
@@ -638,8 +650,24 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     def GetMinimumX(self, xmin: float = 0.0, xmax: float = 0.0, *rest: Any) -> float:
         return float(self._xrd.minimum_x(float(xmin), float(xmax)))
 
-    def GetX(self, y: float, xmin: float = 0.0, xmax: float = 0.0, *rest: Any) -> float:
-        return float(self._xrd.x_at(float(y), float(xmin), float(xmax)))
+    def GetX(
+        self,
+        y: float,
+        xmin: float = 0.0,
+        xmax: float = 0.0,
+        epsilon: float = 1e-10,
+        maxiter: int = 100,
+        logx: bool = False,
+    ) -> float:
+        """``GetX(y[, xmin, xmax, eps, maxiter, logx])``: solve ``f(x) = y`` on ``[xmin, xmax]``."""
+        lo, hi = float(xmin), float(xmax)
+        if lo >= hi:
+            lo, hi = float(self.GetXmin()), float(self.GetXmax())
+        use_log = bool(logx and lo > 0.0 and hi > lo)
+        found = _solve_root_bracket(
+            lambda x: float(self.Eval(x)) - float(y), lo, hi, float(epsilon), int(maxiter), use_log
+        )
+        return found if found is not None else float(self._xrd.x_at(float(y), lo, hi))
 
     def GetRandom(self, *args: Any) -> float:
         """``GetRandom([xmin, xmax][, rng])``: a number distributed as the function."""
@@ -770,6 +798,45 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
 
     def GetMinimumStored(self) -> float:
         return float(self._xrd._f1.get("fMinimum", UNSET))
+
+
+def _bisect_root(
+    fn: Any, a: float, b: float, fa: float, tol: float, maxiter: int
+) -> float:
+    """Refine a bracketed sign change on ``[a, b]`` via bisection to ``tol``."""
+    left, right, f_left = a, b, fa
+    for _ in range(max(maxiter, 1)):
+        mid = 0.5 * (left + right)
+        if mid in (left, right):
+            return mid
+        f_mid = float(fn(mid))
+        if f_mid == 0.0 or abs(right - left) <= tol:
+            return mid
+        if (f_left > 0.0) == (f_mid > 0.0):
+            left, f_left = mid, f_mid
+        else:
+            right = mid
+    return 0.5 * (left + right)
+
+
+def _solve_root_bracket(
+    fn: Any, lo: float, hi: float, tol: float, maxiter: int, logx: bool
+) -> float | None:
+    """Locate the first sign change of ``fn`` on ``[lo, hi]`` (linear or log-spaced) and refine."""
+    grid = np.geomspace(lo, hi, 200) if logx else np.linspace(lo, hi, 200)
+    prev_x = float(grid[0])
+    prev_f = float(fn(prev_x))
+    if prev_f == 0.0:
+        return prev_x
+    for raw_x in grid[1:]:
+        cur_x = float(raw_x)
+        cur_f = float(fn(cur_x))
+        if cur_f == 0.0:
+            return cur_x
+        if (prev_f > 0.0) != (cur_f > 0.0):
+            return _bisect_root(fn, prev_x, cur_x, prev_f, tol, maxiter)
+        prev_x, prev_f = cur_x, cur_f
+    return None
 
 
 def _gauss_legendre(function: Any, limits: list[float], order: int = 48) -> float:

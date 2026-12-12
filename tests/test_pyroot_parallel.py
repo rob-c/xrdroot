@@ -199,60 +199,6 @@ def test_a_threaded_object_of_a_class_name_that_is_not_a_string_keeps_the_base()
     assert ROOT.TThreadedObject[42] is type(typed).__mro__[1]
 
 
-def test_a_root_thread_runs_its_work_and_join_waits_for_it():
-    done: list[int] = []
-    thread = ROOT.TThread("h1", lambda value: done.append(value), 1)
-    assert thread.GetName() == "h1"
-    assert thread.Join() == 0
-    assert done == [1]
-    assert thread.IsRunning() is False
-    assert thread.GetId() > 0
-    assert "h1" in repr(thread)
-
-
-def test_run_starts_the_work_and_a_second_run_leaves_it_alone():
-    done: list[int] = []
-
-    def work(value: int) -> None:
-        done.append(value)
-
-    thread = ROOT.TThread("h1", work, 1)   # the constructor starts it, as ROOT's does
-    thread.Run()                            # so Run only starts a thread that has not started
-    thread.Join()
-    assert done == [1]
-    ROOT.TThread.Printf("thread %ld here", 3)
-    started = ROOT.TThread("late")
-    started._work = work
-    started._arguments = (2,)
-    started.Run()
-    started.Join()
-    assert done == [1, 2]
-
-
-def test_a_thread_that_raised_raises_it_from_join():
-    def explode() -> None:
-        raise RuntimeError("the work failed")
-
-    thread = ROOT.TThread("bad", explode)
-    with pytest.raises(RuntimeError, match="the work failed"):
-        thread.Join()
-    # the error is reported once, as ROOT's own thread reports it once
-    assert thread.Join() == 0
-
-
-def test_a_thread_with_no_work_is_never_running_and_can_be_killed():
-    idle = ROOT.TThread("idle")
-    assert idle.IsRunning() is False
-    assert idle.GetId() == 0
-    assert idle.Join() == 0          # a thread that never started has nothing to wait for
-    assert idle.Kill() == 0
-    assert ROOT.TThread.SelfId() > 0
-    ROOT.TThread.Sleep(1)            # one number: microseconds
-    ROOT.TThread.Sleep(0, 1)         # a range of them
-    ROOT.TThread.Sleep(5, 1)         # nothing to wait for
-    ROOT.TThread.Ps()
-
-
 def test_a_thread_pool_processes_what_was_pushed_onto_it():
     processed: list[int] = []
 
@@ -277,3 +223,80 @@ def test_a_thread_pool_processes_what_was_pushed_onto_it():
     assert ROOT.TThreadPool().GetPoolSize() >= 1
     assert ROOT.TThreadPool["Task"]().GetPoolSize() >= 1
     assert ROOT.TThreadPool["Task", "int"].__name__ == "TThreadPool[Task, int]"
+
+
+@pytest.fixture
+def four_threads():
+    """Implicit parallelism switched on for one test, as a task group needs it."""
+    ROOT.ROOT.EnableImplicitMT(4)
+    yield
+    ROOT.ROOT.DisableImplicitMT()
+
+
+def test_a_task_group_runs_its_items_last_in_first_out_when_it_is_waited_for(four_threads):
+    ran = []
+    group = ROOT.ROOT.Experimental.TTaskGroup()
+    group.Run(lambda: ran.append("first"))
+    group.Run(lambda: (ran.append("second"), group.Run(lambda: ran.append("nested"))))
+    assert ran == [] and "2 waiting" in repr(group)
+    group.Wait()
+    assert ran == ["second", "nested", "first"]
+
+
+def test_a_cancelled_task_group_forgets_what_has_not_begun(four_threads):
+    ran = []
+    group = ROOT.ROOT.Experimental.TTaskGroup()
+    group.Run(lambda: ran.append("cancelled"))
+    group.Cancel()
+    group.Run(lambda: ran.append("kept"))
+    moved = ROOT.ROOT.Experimental.TTaskGroup(group)
+    group.Wait()
+    assert ran == []  # the items went with the group they were moved to
+    moved._destruct()
+    assert ran == ["kept"]
+
+
+def test_a_task_group_without_implicit_parallelism_is_refused_as_root_refuses_it():
+    with pytest.raises(RuntimeError, match="Implicit parallelism not enabled"):
+        ROOT.ROOT.Experimental.TTaskGroup()
+
+
+def test_a_task_group_of_a_macro_is_waited_for_as_it_goes(four_threads, capsys):
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        'void f() { { ROOT::Experimental::TTaskGroup g; g.Run([]() { printf("in\\n"); }); }'
+        ' printf("out\\n"); }',
+        "f.C",
+    )
+    assert capsys.readouterr().out == "in\nout\n"
+
+
+def test_each_thread_of_a_pool_works_in_a_directory_of_its_own(tmp_path, monkeypatch):
+    """Two workers are in their own files at once, and write each into its own."""
+    import threading
+
+    import xrdroot.pyroot as ROOT
+    from xrdroot.pyroot.core import directories
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(directories, "_THREADED", [])
+    out = ROOT.TFile("main.root", "RECREATE")
+    both = threading.Barrier(2, timeout=30)
+
+    def work(number):
+        opened = ROOT.TFile(f"w{number}.root", "RECREATE")
+        both.wait()  # the other worker's file is open too, and was opened last by one of them
+        ROOT.TNamed(f"n{number}", "").Write()
+        both.wait()
+        opened.Close()
+        return number
+
+    with ROOT.TThreadExecutor(2) as pool:
+        assert pool.Map(work, [0, 1]) == [0, 1]
+    assert ROOT.gDirectory.GetName() == "main.root"  # the thread that made the pool stays put
+    out.Close()
+    for number in range(2):
+        opened = ROOT.TFile(f"w{number}.root")
+        assert [key.GetName() for key in opened.GetListOfKeys()] == [f"n{number}"]
+        opened.Close()

@@ -77,13 +77,13 @@ def test_toys_go_on_until_enough_fall_in_the_tail() -> None:
     _y, _m, ext, obs, poi = _extended()
     sampler = _sampler(ProfileLikelihoodTestStat(ext), 4, ext, obs, poi)
     sampler.SetToysLeftTail(3, 0.05)
-    left = sampler.GetSamplingDistribution(poi).GetSamplingDistribution()
+    left = list(sampler.GetSamplingDistribution(poi).GetSamplingDistribution())
     assert left == pytest.approx([
         0.023396419477576202, 0.78819195754734, 0.2744580921921429, 0.022143981455284845,
         0.22290790245994474, 1.2971992667221308, 0.8785389295066164, 2.8087543397888215,
         0.11126849498316549, 0.002168664568971135], rel=1e-9)  # fmt: skip
     sampler.SetToysRightTail(1, 0.5)
-    right = sampler.GetSamplingDistribution(poi).GetSamplingDistribution()
+    right = list(sampler.GetSamplingDistribution(poi).GetSamplingDistribution())
     assert right == pytest.approx([0.0019879633362276383, 2.7138840660836583,
                                    0.6422362425817846, 0.0675264216637963], rel=1e-9)
     sampler.SetToysBothTails(0, 0, 0)

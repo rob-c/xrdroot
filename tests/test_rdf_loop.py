@@ -305,7 +305,7 @@ def test_errors_in_workers_come_back_as_themselves(xyn_path):
             df.Define("v", "Range(n)").Filter("v > 1").Count().GetValue()
 
 
-def test_implicit_mt_runs_here_what_cannot_be_sent_to_other_processes():
+def test_implicit_mt_runs_here_and_never_in_other_processes():
     try:
         EnableImplicitMT(2)
         implicit = RDataFrame(10, step=2).Define("x", lambda rdfentry_: rdfentry_ * 1.0)

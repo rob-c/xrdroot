@@ -80,9 +80,13 @@ def _histogram(obj: Any) -> bool:
     return isinstance(unwrap(obj), Histogram)
 
 
-def _range(first: int, last: int) -> Any:
-    """ROOT's ``(first, last)`` bin arguments: all of them, flow included, when ``last < first``."""
-    return None if last < first else (int(first), int(last))
+def _observed(histogram: Any) -> tuple[list[float], list[float]]:
+    """The centres and contents of the bins ``ROOT::Fit::FillData`` takes: those in the axis'
+    range whose error is positive, an empty bin having seen nothing."""
+    axis = histogram.GetXaxis()
+    bins = [b for b in range(axis.GetFirst(), axis.GetLast() + 1) if histogram.GetBinError(b) > 0]
+    contents = [float(histogram.GetBinContent(b)) for b in bins]
+    return [float(axis.GetBinCenter(b)) for b in bins], contents
 
 
 def _cumulated(
@@ -341,8 +345,26 @@ class Operations:
         self._replace(made)
         return self
 
+    def _rebin_along(self, along: int, ngroup: int, newname: str) -> Any:
+        """One axis' bins merged and the others' left: ``TH2``'s and ``TH3``'s ``RebinX`` on."""
+        if self.GetDimension() == 1:
+            return self.Rebin(ngroup, newname)  # a profile's too
+        groups = [1] * self.GetDimension()
+        groups[along] = int(ngroup)
+        made = self._xrd.rebin(*groups, name=str(newname) if newname else None)
+        if newname:
+            return _kept(made)
+        self._replace(made)
+        return self
+
     def RebinX(self, ngroup: int = 2, newname: str = "") -> Any:
-        return self.Rebin(ngroup, newname)
+        return self._rebin_along(0, ngroup, newname)
+
+    def RebinY(self, ngroup: int = 2, newname: str = "") -> Any:
+        return self._rebin_along(1, ngroup, newname)
+
+    def RebinZ(self, ngroup: int = 2, newname: str = "") -> Any:
+        return self._rebin_along(2, ngroup, newname)
 
     def Rebin2D(self, nxgroup: int = 2, nygroup: int = 2, newname: str = "") -> Any:
         made = self._xrd.rebin(int(nxgroup), int(nygroup), name=str(newname) if newname else None)
@@ -376,9 +398,6 @@ class Operations:
         _emptied_profile(made, cells)
         self._replace(made)
 
-    def RebinY(self, ngroup: int = 2, newname: str = "") -> Any:
-        return self.Rebin2D(1, ngroup, newname)
-
     def ProjectionX(
         self, name: str = "_px", firstybin: int = 0, lastybin: int = -1, option: str = ""
     ) -> Any:
@@ -386,14 +405,14 @@ class Operations:
         range set on the y axis, and with none all of it, flow too. A range set on the x axis
         is kept to, and the new axis is those bins alone unless the option has ``o``."""
         called = f"{self.GetName()}{name}" if name == "_px" else str(name)
-        summed = {"y": _range(firstybin, lastybin)}
+        summed = {"y": (int(firstybin), int(lastybin))}
         return _kept(self._xrd.projection("x", called, summed, **_projection_words(option)))
 
     def ProjectionY(
         self, name: str = "_py", firstxbin: int = 0, lastxbin: int = -1, option: str = ""
     ) -> Any:
         called = f"{self.GetName()}{name}" if name == "_py" else str(name)
-        summed = {"x": _range(firstxbin, lastxbin)}
+        summed = {"x": (int(firstxbin), int(lastxbin))}
         return _kept(self._xrd.projection("y", called, summed, **_projection_words(option)))
 
     def FitSlicesX(
@@ -458,13 +477,13 @@ class Operations:
         self, name: str = "_pfx", firstybin: int = 1, lastybin: int = -1, option: str = ""
     ) -> Any:
         called = f"{self.GetName()}{name}" if name == "_pfx" else str(name)
-        return _kept(self._xrd.profile_x(called, _range(firstybin, lastybin)))
+        return _kept(self._xrd.profile_x(called, (int(firstybin), int(lastybin))))
 
     def ProfileY(
         self, name: str = "_pfy", firstxbin: int = 1, lastxbin: int = -1, option: str = ""
     ) -> Any:
         called = f"{self.GetName()}{name}" if name == "_pfy" else str(name)
-        return _kept(self._xrd.profile_y(called, _range(firstxbin, lastxbin)))
+        return _kept(self._xrd.profile_y(called, (int(firstxbin), int(lastxbin))))
 
     def GetCumulative(self, forward: bool = True, suffix: str = "_cumulative") -> Any:
         """``GetCumulative``: each bin in the range drawn, the sum of those before it - or after."""
@@ -496,6 +515,30 @@ class Operations:
 
     def KolmogorovTest(self, h2: Any, option: str = "") -> float:
         return float(self._xrd.kolmogorov_test(unwrap(h2), str(option), rng=current_generator()))
+
+    def AndersonDarlingTest(self, h2: Any, option: Any = "") -> float:
+        """``AndersonDarlingTest(h2, option)``: whether both came of one distribution, binned.
+
+        Each bin that has an error counts as its content's worth of observations at its centre.
+        The probability is answered, or with ``T`` the statistic, and ``D`` prints the two; a
+        reference in the option's place is ROOT's other overload, and is given the statistic.
+        """
+        from ...numerics import goodness
+
+        histogram = cast("Any", self)
+        if histogram.GetDimension() != 1 or h2.GetDimension() != 1:
+            where = f"{histogram.ClassName()}::AndersonDarlingTest"
+            message("Error", where, "Histograms must be 1-D")
+            return -1.0
+        statistic = float(goodness.anderson_darling_binned(_observed(histogram), _observed(h2)))
+        chance = float(goodness.anderson_darling_two_p(statistic))
+        if not isinstance(option, str):
+            store(option, statistic)
+            return chance
+        asked = option.upper()
+        if "D" in asked:
+            print(f" AndersonDarlingTest Prob     = {chance:g}, AD TestStatistic  = {statistic:g}")
+        return statistic if "T" in asked else chance
 
     def Chisquare(self, func: Any, option: str = "") -> float:
         """``Chisquare(func)``: Neyman's chi-square between the bins and ``func`` at their
@@ -538,10 +581,18 @@ class Operations:
     def Fit(
         self, f1: Any, option: str = "", goption: str = "", xxmin: float = 0.0, xxmax: float = 0.0
     ) -> Any:
-        """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted."""
-        from .fits import fit
+        """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted.
 
-        return fit(self, f1, option, goption, (xxmin, xxmax))
+        The histogram is drawn with its fit, unless ``option`` says not to with ``0`` or
+        keeps no function to draw, with ``N``.
+        """
+        from .fits import NO_DATA, fit
+        from .hooks import draw_fitted
+
+        result = fit(self, f1, option, goption, (xxmin, xxmax))
+        if int(result) != NO_DATA and not {"N", "0"} & set(str(option).upper()):
+            draw_fitted(self, str(goption))
+        return result
 
     def GetFunction(self, name: Any) -> Any:
         """``GetFunction``: a function hung on the histogram - a fit - by name, or ``None``."""

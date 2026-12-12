@@ -1,10 +1,11 @@
 """MathMore: ROOT's GSL-backed layer, in the classes that do not need GSL's own bit streams.
 
-MathMore is MathCore plus GSL: the interpolator, the numerical derivator, the integrators,
-the minimisers and the annealing, with GSL's member names and GSL's parameter records. The
-arithmetic below is self-contained - a ten-point Gauss-Legendre rule, Clenshaw's recurrence,
-Richardson's differences, NumPy's interpolation - so these classes answer without SciPy or
-GSL, and the sixteen random engines that *do* need GSL's streams are a separate job.
+MathMore is MathCore plus GSL: the interpolator, the numerical derivator, the integrators
+(in :mod:`.integrators`), the minimisers and the annealing, with GSL's member names and GSL's
+parameter records. The arithmetic below is self-contained - a ten-point Gauss-Legendre rule,
+Clenshaw's recurrence, Richardson's differences, NumPy's interpolation - so these classes
+answer without SciPy or GSL, and the sixteen random engines that *do* need GSL's streams are
+a separate job.
 """
 
 from __future__ import annotations
@@ -14,11 +15,11 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from .multiroots import GSLMultiRootFinder, MultiRootFinder
+
 __all__ = [
     "ChebyshevApprox",
     "Derivator",
-    "GSLIntegrator",
-    "GSLMCIntegrator",
     "GSLMinimizer",
     "GSLMultiFit",
     "GSLMultiRootFinder",
@@ -30,9 +31,6 @@ __all__ = [
     "GSLSimAnnealing",
     "Interpolator",
     "MathMoreLib",
-    "MiserParameters",
-    "PlainParameters",
-    "VegasParameters",
 ]
 
 #: The ten-point Gauss-Legendre nodes and weights on [-1, 1].
@@ -306,110 +304,6 @@ class Derivator:
         """ROOT's destructor, which has nothing to free here."""
 
 
-class _GSLIntegrator:
-    """What both GSL integrators share: the integrand, the tolerances and the last result."""
-
-    def __init__(self, kind: Any = 0, *arguments: Any) -> None:
-        self._kind = int(kind)
-        self._function: Any = None
-        self._abs_tolerance = 1e-9
-        self._rel_tolerance = 1e-9
-        self._result = 0.0
-        self._error = 0.0
-        self._evaluations = 0
-        if arguments:
-            self.SetFunction(arguments[0])
-
-    def SetFunction(self, function: Any, dim: Any = 1) -> Any:
-        """``SetFunction(f)``: the integrand."""
-        self._function = function
-        return self
-
-    def SetAbsTolerance(self, tolerance: Any) -> Any:
-        """``SetAbsTolerance(t)``: how close to the answer the rule must come."""
-        self._abs_tolerance = float(tolerance)
-        return self
-
-    def SetRelTolerance(self, tolerance: Any) -> Any:
-        """``SetRelTolerance(t)``: the same, relative to the answer."""
-        self._rel_tolerance = float(tolerance)
-        return self
-
-    def SetIntegrationRule(self, rule: Any) -> Any:
-        """``SetIntegrationRule``: which of GSL's rules to use, which changes no answer here."""
-        return self
-
-    def SetOptions(self, options: Any) -> Any:
-        """``SetOptions``: the rule's options."""
-        return self
-
-    def Options(self) -> Any:
-        """``Options()``: the options this integrator keeps, which are none."""
-        return None
-
-    def Integral(self, a: Any, b: Any) -> float:
-        """``Integral(a, b)``: the integral between two ends, by Gauss-Legendre."""
-        if self._function is None:
-            raise ValueError("a GSLIntegrator has no integrand before SetFunction")
-        self._result = _quadrature(self._function, float(a), float(b))
-        self._error = abs(self._result) * 1e-12
-        self._evaluations = PANELS * len(_NODES)
-        return self._result
-
-    def IntegralLow(self, a: Any) -> float:
-        """``IntegralLow(a)``: the integral from ``a`` upwards, whose tail is negligible here."""
-        return self.Integral(float(a), 1e6)
-
-    def IntegralUp(self, b: Any) -> float:
-        """``IntegralUp(b)``: the integral from below up to ``b``."""
-        return self.Integral(-1e6, float(b))
-
-    def IntegralCauchy(self, a: Any, b: Any, c: Any) -> float:
-        """``IntegralCauchy(a, b, c)``: an integral whose pole at ``c`` is stepped over."""
-        return self.Integral(a, float(c) - 1e-9) + self.Integral(float(c) + 1e-9, b)
-
-    def Result(self) -> float:
-        """``Result()``: the last integral computed."""
-        return self._result
-
-    def Error(self) -> float:
-        """``Error()``: the last integral's error estimate."""
-        return self._error
-
-    def NEval(self) -> int:
-        """``NEval()``: how many integrand evaluations the last integral took."""
-        return self._evaluations
-
-    def Status(self) -> bool:
-        """``Status()``: whether the last integral converged."""
-        return True
-
-    def GetType(self) -> int:
-        """``GetType()``: which GSL rule the integrator was made with."""
-        return self._kind
-
-    Type = GetType
-
-    def GetTypeName(self) -> str:
-        """``GetTypeName()``: the integrator's own name, as ROOT spells it."""
-        return type(self).__name__
-
-    def _assign(self, other: Any) -> Any:
-        self._function, self._kind = other._function, other._kind
-        return self
-
-    def _destruct(self) -> None:
-        """ROOT's destructor, which has nothing to free here."""
-
-
-class GSLIntegrator(_GSLIntegrator):
-    """``GSLIntegrator``: ROOT's adapter to GSL's one-dimensional rules."""
-
-
-class GSLMCIntegrator(_GSLIntegrator):
-    """``GSLMCIntegrator``: GSL's Monte Carlo rules behind the same interface."""
-
-
 class GSLMinimizer:
     """``GSLMinimizer``: GSL's minimiser, which is this project's minimiser under GSL's name."""
 
@@ -531,122 +425,6 @@ class GSLMultiFit:
         return self._calls
 
 
-def _eval_system(funcs: list[Any], x: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-    """Evaluate a vector of N-D scalar functions at point ``x``."""
-    return np.array([float(fn(x)) for fn in funcs], dtype=np.float64)
-
-
-def _fd_jacobian(
-    funcs: list[Any], x: np.ndarray[Any, Any], fx: np.ndarray[Any, Any]
-) -> np.ndarray[Any, Any]:
-    """Forward finite-difference Jacobian matrix for ``funcs`` at ``x``."""
-    n = x.size
-    jac = np.empty((len(funcs), n), dtype=np.float64)
-    for j in range(n):
-        h = 1e-7 * max(1.0, abs(float(x[j])))
-        xp = x.copy()
-        xp[j] += h
-        jac[:, j] = (_eval_system(funcs, xp) - fx) / h
-    return jac
-
-
-def _newton_step(
-    funcs: list[Any], x: np.ndarray[Any, Any], fx: np.ndarray[Any, Any]
-) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], bool]:
-    """One damped Newton step with backtracking line search; returns ``(x_new, f_new, ok)``."""
-    jac = _fd_jacobian(funcs, x, fx)
-    try:
-        step = np.linalg.solve(jac, -fx)
-    except np.linalg.LinAlgError:
-        return x, fx, False
-    norm0 = float(np.linalg.norm(fx))
-    alpha = 1.0
-    for _ in range(8):
-        cand = x + alpha * step
-        fc = _eval_system(funcs, cand)
-        if float(np.linalg.norm(fc)) < norm0:
-            return cand, fc, True
-        alpha *= 0.5
-    return cand, fc, True
-
-
-class GSLMultiRootFinder:
-    """``GSLMultiRootFinder`` / ``MultiRootFinder``: 1-D or N-D nonlinear system solver."""
-
-    def __init__(self, algorithm: Any = "") -> None:
-        from .mathstools import RootFinder
-
-        self._solver = RootFinder()
-        self._algorithm = str(algorithm or "hybrids")
-        self._functions: list[Any] = []
-        self._print_level = 0
-        self._x: np.ndarray[Any, Any] = np.empty(0, dtype=np.float64)
-        self._status = -1
-        self._iterations = 0
-
-    def AddFunction(self, function: Any) -> Any:
-        """``AddFunction(f)``: append one scalar equation to the system."""
-        self._functions.append(function)
-        self._solver.SetFunction(function)
-        return self
-
-    def SetPrintLevel(self, level: int) -> None:
-        """``SetPrintLevel(level)``: control diagnostic output during ``Solve``."""
-        self._print_level = int(level)
-
-    def X(self) -> np.ndarray[Any, Any]:
-        """``X()``: the latest solution vector."""
-        return self._x
-
-    def Status(self) -> int:
-        """``Status()``: 0 on convergence, non-zero otherwise."""
-        return self._status
-
-    def Iterations(self) -> int:
-        """``Iterations()``: number of iterations executed by the last ``Solve``."""
-        return self._iterations
-
-    def Name(self) -> str:
-        """``Name()``: the configured algorithm name."""
-        return self._algorithm
-
-    def Solve(
-        self,
-        x0: Any = None,
-        max_iter: int = 100,
-        abs_tol: float = 1e-6,
-        rel_tol: float = 1e-6,
-    ) -> bool:
-        """``Solve([x0, maxIter, absTol, relTol])``: solve 1-D bracketed or N-D system."""
-        if x0 is None:
-            return bool(self._solver.Solve())
-        x = np.asarray(x0, dtype=np.float64).reshape(-1).copy()
-        fx = _eval_system(self._functions, x)
-        self._status, self._iterations = -1, 0
-        for it in range(1, int(max_iter) + 1):
-            self._iterations = it
-            if float(np.max(np.abs(fx))) <= float(abs_tol):
-                self._status = 0
-                break
-            x_next, fx_next, ok = _newton_step(self._functions, x, fx)
-            if not ok:
-                break
-            moved = float(np.max(np.abs(x_next - x)))
-            x, fx = x_next, fx_next
-            if moved <= float(abs_tol) + float(rel_tol) * float(np.max(np.abs(x))):
-                self._status = 0
-                break
-        self._x = x
-        return self._status == 0
-
-    def __getattr__(self, name: str) -> Any:
-        """Every other member is the root finder's, under ROOT's name for it."""
-        return getattr(self.__dict__["_solver"], name)
-
-
-MultiRootFinder = GSLMultiRootFinder
-
-
 class _Parameters:
     """A record of the fields GSL's rules take, by name, with the defaults ROOT starts at."""
 
@@ -679,26 +457,6 @@ class _Parameters:
 
     def __repr__(self) -> str:
         return f"<ROOT.Math.{type(self).__name__} {self.__dict__}>"
-
-
-class MiserParameters(_Parameters):
-    """``MiserParameters``: the fields GSL's MISER rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {
-        "estimate": 0, "min": 0.0, "max": 0.0, "seed": 0, "dither": 0.0}
-
-
-class VegasParameters(_Parameters):
-    """``VegasParameters``: the fields GSL's VEGAS rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {
-        "mode": 0, "seed": 0, "verbosity": 0, "alpha": 1.5, "iterations": 5}
-
-
-class PlainParameters(_Parameters):
-    """``PlainParameters``: the fields GSL's plain Monte Carlo rule takes."""
-
-    DEFAULTS: ClassVar[dict[str, Any]] = {"seed": 0, "verbosity": 0, "iterations": 1}
 
 
 class GSLSimAnParams(_Parameters):

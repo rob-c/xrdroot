@@ -88,7 +88,7 @@ def lazy_source(*pairs: Any) -> Columns:
         columns[str(name)] = np.asarray(values)
     kinds = {name: LAZY_TYPES.get(values.dtype.kind, "std::string")
              for name, values in columns.items()}  # fmt: skip
-    return Columns(columns, kinds, "RLazyDS")
+    return Columns(columns, kinds, "RLazyDS", "LazyDS")
 
 
 class RCsvDS:

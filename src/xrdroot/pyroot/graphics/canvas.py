@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from .pads import CANVASES, TPad, set_current
+from .signals import CanvasSignals
 from .style import gStyle
 
 __all__ = ["DECORATION", "TCanvas", "default_canvas"]
@@ -35,7 +36,7 @@ def _size(args: tuple[Any, ...]) -> tuple[int, int, int, int, bool]:
     return x, y, abs(w), abs(h), w > 0
 
 
-class TCanvas(TPad):
+class TCanvas(CanvasSignals, TPad):
     """A canvas: the top pad of a picture, which is saved at its size in pixels.
 
     >>> c = TCanvas("c", "c", 800, 600)
@@ -67,10 +68,6 @@ class TCanvas(TPad):
         """``ToggleEventStatus``: the window's status bar, which a canvas with no window lacks."""
 
     ToggleToolBar = ToggleEditor = ToggleToolTips = ToggleEventStatus
-
-    def Selected(self, pad: Any = None, obj: Any = None, event: int = 0) -> None:
-        """``Selected``: the signal an object picked in the canvas emits - to an editor a
-        canvas with no window has none of."""
 
     @staticmethod
     def SaveAll(pads: Any = None, filename: Any = "allcanvases.pdf", option: Any = "") -> bool:
@@ -141,6 +138,14 @@ class TCanvas(TPad):
         super().Close(option)
         if self in CANVASES:
             CANVASES.remove(self)
+
+    def _destruct(self) -> None:
+        """``~TCanvas``: closed, if it had not been - and said to be closed even so."""
+        self.Close()
+
+    def Clear(self, option: str = "") -> None:
+        super().Clear(option)
+        self.Cleared(self)
 
     def IsBatch(self) -> bool:
         return True

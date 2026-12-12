@@ -978,8 +978,14 @@ def _a_complex(name: str) -> bool:
 def _implemented(name: str) -> bool:
     """Does the namespace hold a class called ``name``, whether or not it derives from
     ``TObject`` - which is how ``TEventList``, ``TUUID``, ``TStyle`` and ``TColor`` are known
-    to be ROOT's own, whose files ROOT describes without a warning."""
-    return isinstance(_namespace_classes().get(name), type)
+    to be ROOT's own, whose files ROOT describes without a warning.
+
+    The modules hold helpers of their own beside those, and what they import: a file's
+    ``Field`` or ``Axis`` is the program's, so the namespace itself has to give the name out."""
+    from ... import pyroot
+
+    found = _namespace_classes().get(name)
+    return found is not None and getattr(pyroot, name, None) is found
 
 
 def _pair_base(name: str) -> bool:

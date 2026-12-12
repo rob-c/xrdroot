@@ -222,9 +222,10 @@ def test_a_point_with_no_expected_band_is_left_out_of_the_limit_distribution() -
     assert r.GetUpperLimitDistribution().GetSize() == 10
 
 
-def test_an_inverter_result_written_to_a_file_is_refused_by_name() -> None:
-    from xrdroot.errors import UnsupportedFeatureError
-    from xrdroot.roostats.inverterresult import HypoTestInverterResult
+def test_an_inverter_result_with_no_file_to_be_written_to_is_said_not_written(capfd: Any) -> None:
+    """With one, it is the record ROOT writes: ``test_roostats_results_written.py``."""
+    import xrdroot.pyroot as ROOT
 
-    with pytest.raises(UnsupportedFeatureError, match="RooStats' class layouts"):
-        HypoTestInverterResult("r").Write()
+    ROOT.gROOT.cd()
+    assert ROOT.RooStats.HypoTestInverterResult("r", None, 0.95).Write() == 0
+    assert "The object (r) has not been written." in capfd.readouterr().err

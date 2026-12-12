@@ -15,7 +15,7 @@ from typing import Any
 from ...graph import Graph
 from ...stacks import MultiGraph
 from ..core import set_draw_hook
-from ..core.hooks import set_pad_update
+from ..core.hooks import set_pad_refresh, set_pad_update
 from .canvas import default_canvas
 from .pads import TPad, current
 from .snapshot import data_of, is_data
@@ -49,6 +49,7 @@ def install() -> None:
     """Make :func:`draw` what ``TObject::Draw`` does, and the current pad what updates."""
     set_draw_hook(draw)
     set_pad_update(_update_current)
+    set_pad_refresh(_refresh)
 
 
 def _update_current() -> None:
@@ -56,3 +57,12 @@ def _update_current() -> None:
     pad = current()
     if pad is not None:
         pad.Update()
+
+
+def _refresh(obj: Any) -> bool:
+    """Whether the current pad draws ``obj`` already; it is then due to be painted again."""
+    pad = current()
+    if pad is None or not any(shown is obj for shown, _ in pad.primitives):
+        return False
+    pad.Modified()
+    return True

@@ -441,6 +441,82 @@ def test_read_file_takes_its_branches_from_the_descriptor_or_the_first_line(tmp_
     assert _written(tmp_path, ntuple, "n")["b"].tolist() == [2, 5]
 
 
+def test_read_file_splits_at_runs_of_the_delimiter_a_macro_gives_as_a_char(tmp_path):
+    text = tmp_path / "toy.dat"
+    text.write_text("  5.27  9.9E-02 a\n -1 0x10 bc  ")
+    t = TTree("t", "")
+    assert t.ReadFile(str(text), "Mes/D:dE:s/C", ord(" ")) == 2
+    got = _written(tmp_path, t)
+    assert (got["Mes"].tolist(), got["dE"].tolist()) == ([5.27, -1.0], [0.099, 16.0])
+    assert got["s"] == ["a", "bc"]
+
+
+def test_read_file_says_what_it_leaves_out_as_root_does(tmp_path, capfd):
+    """What ROOT says of these lines, and the lines it fills."""
+    text = tmp_path / "t.dat"
+    text.write_text(
+        "# c\n  1.5  2 3 4 abc\n\n2.5\t7.5 1 2 de  \n3 4 5\nx 1 2 3 4\n1 2 3 4 5 6  \n 1e3 5 1 2 z")
+    t = TTree("t", "")
+    assert t.ReadFile(str(text), "a/D:b/I:c[2]/F:s/C") == 4
+    said = [f"Warning in <TTree::ReadStream>: {line}" for line in (
+        'Ignoring trailing ".5" while reading data for branch b on line 4',
+        "Read too few columns (2 < 4) in line 5; ignoring line",
+        'Couldn\'t read formatted data in "x" for branch a on line 6; ignoring line',
+        "Read too few columns (1 < 4) in line 6; ignoring line",
+        'Ignoring trailing " 6" while reading line 7')]  # fmt: skip
+    assert capfd.readouterr().err.splitlines() == said
+    got = _written(tmp_path, t)
+    assert got["b"].tolist() == [2, 7, 2, 5] and got["c"].tolist()[1] == [1.0, 2.0]
+
+
+def test_a_line_whose_last_column_is_no_number_is_not_filled(tmp_path, capfd):
+    text = tmp_path / "t.dat"
+    text.write_text("\t1 2\n3 x\n")
+    t = TTree("t", "")
+    assert (t.ReadFile(str(text), "a:b"), t.GetEntries()) == (1, 1)
+    assert capfd.readouterr().err == (
+        "Warning in <TTree::ReadStream>: Couldn't read formatted data in \"x\" for branch b on "
+        "line 2; ignoring line\n")  # fmt: skip
+
+
+def test_read_file_takes_commas_for_a_csv_and_leaves_an_empty_value_as_it_was(tmp_path, capfd):
+    text = tmp_path / "t.csv"
+    text.write_text("# c\na/D,b/I,s/C\n1.5,2,ab \n,3,x y\n 2.5 ,4,z\nnan,7,q\n9,x,q\n,,\n")
+    t = TTree("t", "")
+    assert t.ReadFile(str(text)) == 3
+    got = _written(tmp_path, t)
+    assert got["a"].tolist() == [1.5, 1.5, 2.5] and got["s"] == ["ab ", "x y", "z"]
+    said = capfd.readouterr().err
+    assert said.count("ignoring line") == 5
+    assert 'Ignoring trailing " " while reading data for branch a on line 4' in said
+    assert 'formatted data in "x" for branch b on line 6' in said
+
+
+def test_read_file_reads_each_type_as_a_stream_does(tmp_path):
+    """ROOT's numbers: clipped to the type, wrapped without a sign, a byte by way of a short,
+    an exponent without digits nothing, and any character true."""
+    text = tmp_path / "t.dat"
+    text.write_text("1e 0 300 -1 99999999999\n-.5 1 5 70000 -99999999999\n1 1 1 -70000 1\n")
+    t = TTree("t", "")
+    assert t.ReadFile(str(text), "a/F:b/O:c/B:d/s:e/I") == 3
+    got = _written(tmp_path, t)
+    assert got["a"].tolist() == [0.0, -0.5, 1.0] and got["b"].tolist() == [True, True, True]
+    assert got["c"].tolist() == [44, 5, 1] and got["d"].tolist() == [65535, 65535, 65535]
+    assert got["e"].tolist() == [2147483647, -2147483648, 1]
+
+
+def test_read_file_without_a_file_or_a_line_in_it_fills_nothing(tmp_path, capfd):
+    t = TTree("t", "")
+    assert (t.ReadFile(""), t.ReadFile("no.dat", "a/F")) == (0, 0)
+    assert capfd.readouterr().err == (
+        "Error in <TTree::ReadFile>: File name not specified\n"
+        "Error in <TTree::ReadFile>: Cannot open file: no.dat\n")  # fmt: skip
+    empty = tmp_path / "empty.dat"
+    empty.write_text("# nothing\n\n")
+    with pytest.raises(ValueError, match="is not a leaf"):
+        t.ReadFile(str(empty))
+
+
 def test_a_tree_read_from_a_file_is_not_filled(tmp_path):
     from xrdroot.pyroot.trees import wrap
 

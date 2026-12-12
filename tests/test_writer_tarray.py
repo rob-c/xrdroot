@@ -332,6 +332,13 @@ def test_a_linear_fitter_recovers_the_line_through_its_points():
     assert isinstance(fitter.Eval(2.0), float), "a point is one number, not a one-element array"
 
 
+def _value(minuit, index):
+    """One parameter's value, which ``TMinuit`` gives through a reference alone."""
+    value, error = np.zeros(1), np.zeros(1)
+    minuit.GetParameter(index, value, error)
+    return float(value[0])
+
+
 def test_a_minuit_settles_on_the_minimum_of_a_parabola():
     """``gMinuit``'s ``Migrad`` is the legacy tutorials' way of minimising; it must find 3."""
     minuit = ROOT.TMinuit(1)
@@ -383,10 +390,9 @@ def test_a_minuit_takes_its_commands_the_way_root_writes_them():
     minuit.SetPrintLevel(0)
     minuit.SetFCN(lambda npar, gin, f, pars, flag: None)
     minuit.DefineParameter(0, "a", 1.0, 0.1, -5.0, 5.0)
-    minuit.SetParameter(0, 2.0, 0.0)
     minuit.Command("MIGRAD")
     assert minuit.GetStatus() == 0
-    assert isinstance(minuit.GetParameterValue(0), float)
+    assert isinstance(_value(minuit, 0), float)
 
 
 def test_a_convolution_needs_two_functions_and_keeps_the_range_it_is_given():
@@ -435,7 +441,7 @@ def test_a_minuit_command_that_is_not_migrad_is_kept_and_ignored():
     """``gMinuit`` is driven by strings; the ones xrdroot does not act on must not raise."""
     minuit = ROOT.TMinuit(1)
     minuit.SetFCN(lambda npar, gin, f, pars, flag: None)
-    minuit.SetParameter(0, 1.0, 0.1)
+    minuit.DefineParameter(0, "a", 1.0, 0.1, 0.0, 0.0)
     minuit.Command("SET PRINT 0")
     assert minuit.GetStatus() == 0
 
@@ -447,7 +453,7 @@ def test_a_minuit_finds_the_bottom_of_an_off_centre_parabola():
     minuit.SetFCN(lambda npar, gin, f, pars, flag: f.__setitem__(0, (pars[0] - 5.0) ** 2))
     minuit.DefineParameter(0, "a", 4.0, 0.5, -20.0, 20.0)
     minuit.Migrad()
-    assert abs(minuit.GetParameterValue(0) - 5.0) < 1e-3
+    assert abs(_value(minuit, 0) - 5.0) < 1e-3
 
 
 def test_a_minuit_shrinks_towards_a_kink_it_cannot_pass():
@@ -463,7 +469,7 @@ def test_a_minuit_shrinks_towards_a_kink_it_cannot_pass():
     minuit.DefineParameter(0, "a", 0.0, 0.7, -9.0, 9.0)
     minuit.DefineParameter(1, "b", 0.0, 0.7, -9.0, 9.0)
     assert minuit.Migrad() == 0
-    assert abs(minuit.GetParameterValue(0) - 2.0) < 0.5
+    assert abs(_value(minuit, 0) - 2.0) < 0.5
 
 
 def test_a_hyperplane_is_fitted_by_the_name_root_gives_it():
@@ -637,11 +643,14 @@ def test_a_minuit_takes_the_legacy_command_line_and_reports_its_state():
     minuit.mnexcm("MIGRAD", [500, 1.0], 2, 0)
     minuit.mnexcm("SET PRI", [1], 1, 0)  # a SET command this search does not act on
     minuit.mnexcm("EXIT", [], 0, 0)  # nor any command it does not know
-    assert minuit.GetErrorDef() == 2.0
-    _least, _edm, errdef, nvpar, nparx, status = minuit.mnstat()
-    assert nvpar == 2 and nparx == 2 and status == 0 and errdef == 2.0
-    assert abs(minuit.GetParameterValue(0) - 3.0) < 1e-3
-    assert abs(minuit.GetParameterValue(1) + 1.0) < 1e-3
+    assert minuit.fUp == 2.0
+    into = np.zeros((6, 1))
+    minuit.mnstat(*into)
+    _least, _edm, errdef, nvpar, nparx, status = into[:, 0]
+    #: ``istat`` is how good the error matrix is, and ROOT's is 3, accurate, after this MIGRAD
+    assert nvpar == 2 and nparx == 2 and status == 3 and errdef == 2.0
+    assert abs(_value(minuit, 0) - 3.0) < 1e-3
+    assert abs(_value(minuit, 1) + 1.0) < 1e-3
 
 
 def test_a_dataset_built_from_numpy_columns_keeps_its_events():
@@ -664,7 +673,7 @@ def test_a_minuit_fcn_writes_through_the_cell_a_macro_is_handed():
     minuit.SetFCN(cost)
     minuit.mnparm(0, "a", 0.0, 0.1, 0.0, 0.0)
     minuit.Migrad()
-    assert abs(minuit.GetParameterValue(0) - 2.0) < 1e-3
+    assert abs(_value(minuit, 0) - 2.0) < 1e-3
 
 
 def test_a_minuit_contour_is_an_ellipse_at_the_error_definition():
@@ -680,16 +689,24 @@ def test_a_minuit_contour_is_an_ellipse_at_the_error_definition():
     minuit.Migrad()
     one = minuit.Contour(20, 0, 1)
     assert one.GetN() == 21  # closed: the last point is the first one again
-    assert round(one.GetPointX(0), 6) == round(minuit.GetParameterValue(0) + 1.0, 6)
+    #: MNCONT starts from the least value of the first parameter
+    assert round(one.GetPointX(0), 6) == round(_value(minuit, 0) - 1.0, 6)
+    assert max(one.GetPointX(i) for i in range(21)) == pytest.approx(_value(minuit, 0) + 1.0)
     minuit.SetErrorDef(4)
     wider = minuit.Contour(20, 0, 1)
-    assert wider.GetPointX(0) > one.GetPointX(0)
+    assert wider.GetPointX(0) < one.GetPointX(0)
+    assert wider.GetPointX(0) == pytest.approx(_value(minuit, 0) - 2.0)
 
 
 def test_a_minuit_contour_before_a_fit_and_with_a_singular_cost_is_empty():
-    """No minimum yet, or a cost that does not depend on a parameter, gives an empty graph."""
+    """No minimum yet, or a cost that does not depend on a parameter, gives no graph at all.
+
+    ROOT 6.40.04 answers a null pointer for both, with a status of -1 for parameters that
+    do not exist and of 1 where no point was found.
+    """
     unfitted = ROOT.TMinuit(1)
-    assert unfitted.Contour(10, 0, 1).GetN() == 0
+    assert unfitted.Contour(10, 0, 1) is None
+    assert unfitted.GetStatus() == -1
 
     flat = ROOT.TMinuit(2)
 
@@ -700,5 +717,6 @@ def test_a_minuit_contour_before_a_fit_and_with_a_singular_cost_is_empty():
     flat.mnparm(0, "a", 0.0, 0.1, 0.0, 0.0)
     flat.mnparm(1, "b", 0.0, 0.1, 0.0, 0.0)
     flat.Migrad()
-    assert flat.Contour(10, 0, 1).GetN() == 0
+    assert flat.Contour(10, 0, 1) is None
+    assert flat.GetStatus() == 1
 

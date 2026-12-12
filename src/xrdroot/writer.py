@@ -301,6 +301,11 @@ class WBuffer:
         """Note that ``obj`` was written behind the byte count at ``index``."""
         self._objects[id(obj)] = (obj, index)
 
+    def own(self, obj: Any) -> None:
+        """Note that ``obj`` is what the whole record is of, which a part of it may point back
+        to: ROOT maps a key's own object as number one, the place no tag can be at."""
+        self._objects[id(obj)] = (obj, 1 - self.origin - MAP_OFFSET)
+
     def refer(self, obj: Any) -> bool:
         """Write a reference back to ``obj`` if it was written here before, and say so.
 
@@ -571,7 +576,7 @@ def _strangers(classname: str, held: list[Any]) -> list[str]:
 def _streamable(entry: Any) -> bool:
     """Whether a list may hold ``entry``: an object this writer writes, or one whose
     class it carries a layout for - a drawn histogram's ``TPaveStats`` and its lines."""
-    if isinstance(entry, (*WRITABLE, Record)):
+    if isinstance(entry, (*WRITABLE, Record, ObjString)):
         return True
     return getattr(entry, "classname", None) in INFOS and isinstance(
         getattr(entry, "members", None), dict
@@ -581,6 +586,8 @@ def _streamable(entry: Any) -> bool:
 def _listed(buf: WBuffer, entry: Any, used: dict[str, None]) -> None:
     """One object a list holds, naming its class: a bare ``TObject`` has no byte count, and
     one written before in the same record is a reference back to it."""
+    if isinstance(entry, ObjString):
+        entry = Record("TObjString", {"fString": str(entry)})
     if buf.refer(entry):
         return
     tag = buf.tag(entry.classname)
@@ -627,7 +634,8 @@ def _record(buf: WBuffer, classname: str, row: Any, used: dict[str, None]) -> No
     buf.end(index)
 
 
-#: An array of pointers - ROOT's ``kStreamLoop`` on a ``T**`` member: ``TFoamCell **fCells``.
+#: An array another member counts - ROOT's ``kStreamLoop`` - of pointers on a ``T**`` member,
+#: ``TFoamCell **fCells``, and of the objects themselves on a ``T*`` one, ``TSplinePoly3 *fPoly``.
 OBJECT_ARRAY_STYPE = 501
 
 #: A basic array whose length another member holds: ``double *fAlpha`` with ``[fDim]``.
@@ -643,18 +651,24 @@ LOOP_VERSION = 10
 NULLABLE_ARRAYS = frozenset({"TFoam"})
 
 
-def _pointed_array(
+def _counted_array(
     buf: WBuffer, element: Element, row: dict[str, Any], value: Any, used: dict[str, None]
 ) -> None:
-    """An array of pointers, in the one record ROOT wraps a streamer loop in: as many slots
-    as the member that counts it says, each null or an object that names its class. An array
-    that is itself null is the record with nothing in it, whatever its counter says - which
-    is what ROOT writes of a foam that was never built."""
-    typename = str(element[8]).rstrip("*")
+    """An array in the one record ROOT wraps a streamer loop in: as many slots as the member
+    that counts it says. A slot of pointers is null or an object that names its class; a slot
+    of objects is the object in place. An array that is itself null is the record with nothing
+    in it, whatever its counter says - which is what ROOT writes of a foam never built."""
+    typename = str(element[8])
     index = buf.start(LOOP_VERSION)
     if isinstance(value, (list, tuple)):
-        for slot in range(int(_find(row, str(element[9][1])))):
-            _pointed(buf, f"{typename}*", value[slot] if slot < len(value) else None, used)
+        slots = int(_find(row, str(element[9][1])))
+        if typename.endswith("**"):
+            held = [*value[:slots], *[None] * (slots - len(value))]
+            for each in held:
+                _pointed(buf, typename[:-1], each, used)
+        else:
+            for each in value[:slots]:
+                _record(buf, typename.rstrip("*"), each, used)
     buf.end(index)
 
 
@@ -665,7 +679,7 @@ def _pointed(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> 
     ):
         buf.u32(0)
         return
-    if isinstance(value, WRITABLE) or _names_class(value):
+    if isinstance(value, (*WRITABLE, ObjString)) or _names_class(value):
         _listed(buf, value, used)
         return
     classname = typename.rstrip("*")
@@ -796,7 +810,7 @@ def _array_written(
 ) -> None:
     """The array element's write: a loop's record, or ROOT's mark of an array that is null."""
     if stype == OBJECT_ARRAY_STYPE:
-        _pointed_array(buf, element, row, value, used)
+        _counted_array(buf, element, row, value, used)
     else:
         buf.u8(0)
 
@@ -1700,20 +1714,22 @@ def _tarray_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
 
 def _tarray_name(obj: Any) -> str:
     """The class name of one of ROOT's array objects, which some spell only as their type."""
+    if isinstance(obj, Record):
+        return obj.classname
     named = getattr(obj, "ClassName", None)
     return str(named()) if callable(named) else type(obj).__name__
 
 
-def _shaped_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]] | None:
+def _shaped_payload(obj: Any, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]] | None:
     """The payload of an object written by its members here, or ``None`` if it is not one.
 
     Split in two so that neither list of shapes outgrows the branch budget: what holds values
     (text, arrays, vectors) and what draws (colours, graphs, matrices, engines).
     """
-    return _value_shaped(obj) or _drawing_shaped(obj)
+    return _value_shaped(obj, origin) or _drawing_shaped(obj)
 
 
-def _value_shaped(obj: Any) -> tuple[str, bytes, tuple[str, ...]] | None:
+def _value_shaped(obj: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]] | None:
     """A ``TString``, a ``TArray`` or a vector - the shapes that are their values."""
     if _is_tstring(obj):
         return _tstring_payload(obj)
@@ -1722,7 +1738,7 @@ def _value_shaped(obj: Any) -> tuple[str, bytes, tuple[str, ...]] | None:
     if _is_vector(obj):
         return _vector_payload(obj)
     if _is_text(obj):
-        return _text_payload(obj)
+        return _text_payload(obj, origin)
     return None
 
 
@@ -1919,6 +1935,10 @@ MEMBERED = (
     "TArrow",
     "TAnnotation",
     "TFoam",
+    "TUnfoldBinning",
+    "TUnfoldBinningXML",
+    "TSpline3",
+    "TSpline5",
     "TPaveStats",
     "TPaveLabel",
     "TLegend",
@@ -1932,7 +1952,7 @@ def _is_text(obj: Any) -> bool:
     return _tarray_name(obj) in MEMBERED and isinstance(getattr(obj, "members", None), dict)
 
 
-def _text_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
+def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]:
     """A ``TLatex``: its flat member dict, each number cast to what its element packs as.
 
     The row is flat - a base's members sit beside the class's own - so the cast walks every
@@ -1951,10 +1971,18 @@ def _text_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
             integer = FORMS[stype] in "bBhHiIlLqQ"
             held = row.get(name)
             row[name] = int(held or 0) if integer else float(held or 0.0)
-    buf = WBuffer()
+    buf = WBuffer(origin)
+    buf.own(value)
     used: dict[str, None] = {classname: None}
     _record(buf, classname, row, used)
     return classname, bytes(buf.data), tuple(used)
+
+
+def _origin(obj: Any, name: str, title: str) -> int:
+    """How long the key is that goes in front of ``obj``, where it may refer back into itself."""
+    if isinstance(obj, Record) or _is_text(obj):
+        return _keylen(_tarray_name(obj), name, title)
+    return 0
 
 
 def _is_tstring(obj: Any) -> bool:
@@ -1998,7 +2026,7 @@ def _payload(obj: Any, origin: int = 0) -> tuple[str, bytes, tuple[str, ...]]:
         return _record_payload(obj, origin)
     if isinstance(obj, str):
         return _string_payload(obj)
-    shaped = _shaped_payload(obj)
+    shaped = _shaped_payload(obj, origin)
     if shaped is not None:
         return shaped
     if isinstance(obj, (array.array, np.ndarray)):
@@ -2066,6 +2094,12 @@ def _array_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
     buf.i32(len(value))
     _numbers(buf, ARRAYS[classname].typecode, value)
     return classname, bytes(buf.data), ()
+
+
+def embedded_payload(obj: Any) -> tuple[str, bytes, tuple[str, ...]]:
+    """What ``obj`` writes as inside another object's record: its class, its bytes, the layouts
+    it needs. No class is referred back to, so the bytes are the same wherever they go."""
+    return _payload(obj)
 
 
 def _object_payload(
@@ -2323,8 +2357,7 @@ class WritableDirectory:
             for key, entry in carried.items():
                 self._file._carried.setdefault(key, entry)
         else:
-            origin = _keylen(obj.classname, name, title) if isinstance(obj, Record) else 0
-            classname, payload, used = _payload(obj, origin)
+            classname, payload, used = _payload(obj, _origin(obj, name, title))
         self._file._used.update(dict.fromkeys(used))
         self._put(classname, name, title, payload, self._next_cycle(name), listed=True)
 
@@ -2540,8 +2573,12 @@ class WritableDirectory:
         ROOT's ``kOverwrite`` leaves the newest cycle in the place the key it replaces held,
         so a tree written twice lists its second cycle first - ``T;2`` then its backup ``T;1``
         - and an object written once is listed where nothing of its name was, which is the
-        end: looking for its name costs nothing while no other cycle of it is there.
+        end: a first cycle is, so that a file of ten thousand objects is not read through
+        for each of them.
         """
+        if cycle == 1:
+            self._keys.append(header)
+            return
         older = (at for at, held in enumerate(self._keys) if Key(Buffer(held)).name == name)
         self._keys.insert(next(older, len(self._keys)), header)
 

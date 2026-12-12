@@ -122,6 +122,10 @@ class _Experimental:
             from ..tmva import Experimental as learning
 
             return learning.ML
+        if name == "TTaskGroup":
+            from ..core import parallel
+
+            return parallel.TTaskGroup
         from .. import ntuple, rcanvas, rfile
 
         if name in rcanvas.__all__:  # ROOT 7's graphics

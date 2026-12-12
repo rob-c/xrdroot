@@ -6,6 +6,7 @@ from .mathsfuncs import (
     __all__,
     approx_erf,
     bernstein,
+    bernstein_events,
     bernstein_integral,
     bifurgauss_integral,
     binomial,
@@ -26,6 +27,7 @@ __all__ = list(__all__)
 _REEXPORTED = (
     approx_erf,
     bernstein,
+    bernstein_events,
     bernstein_integral,
     bifurgauss_integral,
     binomial,

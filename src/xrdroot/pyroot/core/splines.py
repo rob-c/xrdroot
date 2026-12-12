@@ -21,13 +21,17 @@ from ...spline import CUBIC, QUINTIC, Spline, evenly_spread, save_text
 from .graphs import TGraph
 from .hists import TH1
 from .hooks import draw_hook
-from .objects import TAttLine, TAttMarker, attribute_home
+from .objects import ATTRIBUTES, TAttFill, TAttLine, TAttMarker, TNamed, attribute_home
 from .refs import store
+from .wrapping import register_members
 
 __all__ = ["TSpline3", "TSpline5"]
 
 #: ``fNpx``: the points ``Draw`` puts between the knots.
 _NPX = 100
+
+#: The members a file keeps a knot's numbers in, in the order of its coefficients.
+_KNOT_MEMBERS = ("fX", "fY", "fB", "fC", "fD", "fE", "fF")
 
 
 def _copied(source: Any, target: Any, group: str) -> None:
@@ -44,7 +48,7 @@ def _is_source(value: Any) -> bool:
     return isinstance(value, (TGraph, TH1))
 
 
-class TSpline(TAttLine, TAttMarker):
+class TSpline(TNamed, TAttLine, TAttFill, TAttMarker):
     """ROOT's spline: a table of knots, what it evaluates to and the C function it writes.
 
     It carries ROOT's line and marker attributes too, because ``TSpline`` inherits ``TAttLine``
@@ -54,6 +58,9 @@ class TSpline(TAttLine, TAttMarker):
 
     #: The order of the polynomial between two knots: three for a cubic, five for a quintic.
     ORDER = CUBIC
+
+    #: What ROOT names every spline of the class, whatever its title.
+    NAME = "Spline3"
 
     def __init__(self, title: Any = "", *given: Any) -> None:
         """ROOT's constructor arguments, whichever of its constructors they are.
@@ -65,9 +72,61 @@ class TSpline(TAttLine, TAttMarker):
         ``b1``/``b2`` or ``e1``/``e2`` option prescribes at an end: two of them for a cubic, four
         for a quintic, in the order ROOT's own constructors take them.
         """
-        self._title = "" if _is_source(title) else str(title)
-        self._npx = _NPX
+        self._named("" if _is_source(title) else str(title))
         self._spline = _made(self.ORDER, title, given)
+
+    def _named(self, title: str) -> None:
+        """What every spline starts with besides its knots: ROOT's name, and no fill."""
+        TNamed.__init__(self, self.NAME, title)
+        attribute_home(self, "TAttFill").update(fFillColor=0, fFillStyle=1)
+        self._npx = _NPX
+
+    @property
+    def classname(self) -> str:
+        """The class a file holding one names."""
+        return f"TSpline{self.ORDER}"
+
+    @property
+    def members(self) -> dict[str, Any]:
+        """What a file keeps of it: the knots with their coefficients, and the ends' conditions.
+
+        ``fHistogram`` and ``fGraph`` are what ROOT's ``Paint`` made, and a spline that was
+        drawn here made none.
+        """
+        spline = self._spline
+        groups = (attribute_home(self, name) for name in ("TAttLine", "TAttFill", "TAttMarker"))
+        flat = {member: value for group in groups for member, value in group.items()}
+        begin, end = spline.conditions
+        first, last = spline.ends
+        return {
+            **flat, "fName": self.GetName(), "fTitle": self.GetTitle(),
+            "fDelta": spline.GetDelta(), "fXmin": spline.GetXmin(), "fXmax": spline.GetXmax(),
+            "fNp": spline.GetNp(), "fKstep": spline.kstep, "fNpx": self._npx,
+            "fPoly": [dict(zip(_KNOT_MEMBERS, spline.coefficients(i), strict=False))
+                      for i in range(spline.GetNp())],
+            "fValBeg": first, "fValEnd": last, "fBegCond": begin, "fEndCond": end,
+        }  # fmt: skip
+
+    @classmethod
+    def read(cls, members: Any) -> Any:
+        """The spline a file's record of one describes, its coefficients as they were."""
+        base = members["TSpline"]
+        made = cls.__new__(cls)
+        made._named(str(base["TNamed"]["fTitle"]))
+        made.SetName(str(base["TNamed"]["fName"]))
+        for group in ("TAttLine", "TAttFill", "TAttMarker"):
+            attribute_home(made, group).update({name: base[group][name]
+                                                for name in ATTRIBUTES[group]})  # fmt: skip
+        made._npx = int(base["fNpx"])
+        flat = [{**knot["TSplinePoly"], **knot} for knot in members["fPoly"]]
+        rows = [[float(knot[name]) for name in _KNOT_MEMBERS[: cls.ORDER + 2]] for knot in flat]
+        made._spline = Spline.restored(
+            cls.ORDER, rows, (base["fXmin"], base["fXmax"]),
+            kstep=base["fKstep"], delta=base["fDelta"],
+            conditions=(members.get("fBegCond", 0), members.get("fEndCond", 0)),
+            ends=(members.get("fValBeg", 0.0), members.get("fValEnd", 0.0)),
+        )  # fmt: skip
+        return made
 
     def GetNp(self) -> int:
         """How many knots the spline has, the ones a boundary option added included."""
@@ -195,6 +254,7 @@ class TSpline5(TSpline):
     """ROOT's quintic spline: ``Eval``, ``Derivative``, ``GetCoeff`` and ``SaveAs``."""
 
     ORDER = QUINTIC
+    NAME = "Spline5"
 
     def GetCoeff(self, i: int, x: Any = None, y: Any = None, b: Any = None, c: Any = None,
                  d: Any = None, e: Any = None, f: Any = None) -> None:  # fmt: skip
@@ -264,3 +324,7 @@ def _valuations(values: Any, xs: Any) -> list[float]:
 def _prescribed(rest: tuple[Any, ...]) -> tuple[Any, list[float]]:
     """ROOT's ``opt`` and the numbers after it: the derivatives an option prescribes."""
     return (rest[0] if rest else None), [float(value) for value in rest[1:]]
+
+
+register_members("TSpline3", TSpline3.read)
+register_members("TSpline5", TSpline5.read)

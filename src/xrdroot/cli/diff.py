@@ -343,8 +343,9 @@ def _dicts(one: dict[str, Any], two: dict[str, Any], path: str, tolerance: Toler
 
 
 def _primitives(one: Primitive, two: Primitive, path: str, tolerance: Tolerance) -> Found:
-    """A drawn thing kept apart from a pad - a marker of a ``TGraphTime``'s step: its class,
-    then its members, since outside a pad there is no picture to compare instead."""
+    """A drawn thing kept apart from a pad - a marker of a ``TGraphTime``'s step, a pave or a
+    line of a ``RooPlot`` - which is data there, with no picture to compare instead: the same
+    class, and the same members."""
     if one.classname != two.classname:
         yield f"{path}: a {one.classname} and a {two.classname}"
         return

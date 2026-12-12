@@ -15,13 +15,16 @@ from typing import Any
 
 import numpy as np
 
+from ...errors import UnsupportedFeatureError
 from ...ndhist import DENSE, DenseHistogram, NDHistogram, Projected, booked_axis
 from .axes import TAxis
 from .messages import Error, Warning
 from .objects import TNamed, TObject
 from .wrapping import adopt, register
 
-__all__ = ["THnBase", "THn", "THnC", "THnS", "THnI", "THnL", "THnL64", "THnF", "THnD", "THnIter"]
+__all__ = [
+    "THnBase", "THn", "THnC", "THnS", "THnI", "THnL", "THnL64", "THnF", "THnD", "THnT", "THnIter",
+]  # fmt: skip
 
 
 def _numbers(value: Any) -> list[Any]:
@@ -472,6 +475,30 @@ THnL = _dense("L", "TArrayL64")
 THnL64 = THnL
 THnF = _dense("F", "TArrayF")
 THnD = _dense("D", "TArrayD")
+
+#: Each of them by the number ``THnT`` is written with, however a program spells its type.
+BY_NUMBER = {
+    "char": "C", "Char_t": "C", "short": "S", "Short_t": "S", "int": "I", "Int_t": "I",
+    "long": "L", "Long_t": "L", "long long": "L", "Long64_t": "L", "float": "F", "Float_t": "F",
+    "double": "D", "Double_t": "D",
+}  # fmt: skip
+
+
+class THnT(THn):
+    """``THnT<float>``: the class ROOT calls ``THnF``, by the template it is an instance of."""
+
+    def __class_getitem__(cls, number: Any) -> type[THn]:
+        named = number if isinstance(number, str) else getattr(number, "__name__", str(number))
+        letter = BY_NUMBER.get(named)
+        if letter is None:
+            raise UnsupportedFeatureError(
+                f"THnT<{named}> is not supported: ROOT builds THnT for char, short, int, long, "
+                "float and double; use one of those"
+            )
+        found: type[THn] = {"C": THnC, "S": THnS, "I": THnI, "L": THnL, "F": THnF, "D": THnD}[
+            letter
+        ]
+        return found
 
 #: Each dense class by the array class it keeps its cells in.
 DENSE_CLASSES = {kind._held: kind for kind in (THnC, THnS, THnI, THnL, THnF, THnD)}

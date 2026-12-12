@@ -15,6 +15,8 @@ from typing import Any
 
 import numpy as np
 
+from ...booking import even_bin
+from ...cppstd.contraction import fmuladd
 from ...fillrandom import AXIS_RANGE
 from .messages import message
 from .objects import TNamed, renamed
@@ -227,7 +229,7 @@ class TAxis(TNamed, TAttAxis):
         nbins = self.GetNbins()
         if not self.IsVariableBinSize() or not 1 <= bin <= nbins + 1:
             width = (self.GetXmax() - self.GetXmin()) / nbins
-            return self.GetXmin() + (bin - 1) * width
+            return fmuladd(float(bin - 1), width, self.GetXmin())
         return float(self._edges()[bin - 1])
 
     def GetBinWidth(self, bin: int) -> float:
@@ -241,16 +243,17 @@ class TAxis(TNamed, TAttAxis):
     def GetBinUpEdge(self, bin: int) -> float:
         if not self.IsVariableBinSize() or not 1 <= bin <= self.GetNbins():
             width = (self.GetXmax() - self.GetXmin()) / self.GetNbins()
-            return self.GetXmin() + bin * width
+            return fmuladd(float(bin), width, self.GetXmin())
         return float(self._edges()[bin])
 
     def GetBinCenter(self, bin: int) -> float:
-        """``GetBinCenter``: the middle of the bin, computed as ROOT computes it."""
+        """``GetBinCenter``: the middle of the bin, multiplied out as ROOT 6.40 does it - and
+        rounded once where its compiler fuses the multiplication and the addition."""
         if not self.IsVariableBinSize() or not 1 <= bin <= self.GetNbins():
             width = (self.GetXmax() - self.GetXmin()) / self.GetNbins()
-            return self.GetXmin() + (bin - 0.5) * width  # as ROOT 6.40 multiplies it out
+            return fmuladd(bin - 0.5, width, self.GetXmin())
         edges = self._edges()
-        return float(edges[bin - 1] + 0.5 * (edges[bin] - edges[bin - 1]))
+        return fmuladd(float(edges[bin] - edges[bin - 1]), 0.5, float(edges[bin - 1]))
 
     def GetBinCenterLog(self, bin: int) -> float:
         low, high = self.GetBinLowEdge(bin), self.GetBinUpEdge(bin)
@@ -274,7 +277,7 @@ class TAxis(TNamed, TAttAxis):
             return self.GetNbins() + 1
         if self.IsVariableBinSize():
             return int(np.searchsorted(self._edges(), x, side="right"))
-        return 1 + int(self.GetNbins() * (x - self.GetXmin()) / (self.GetXmax() - self.GetXmin()))
+        return even_bin(self.GetNbins(), self.GetXmin(), self.GetXmax(), x)
 
     def FindFixBin(self, x: Any) -> int:
         if isinstance(x, str):
@@ -327,6 +330,7 @@ class TAxis(TNamed, TAttAxis):
 
     def SetLimits(self, xmin: float, xmax: float) -> None:
         self._row["fXmin"], self._row["fXmax"] = float(xmin), float(xmax)
+        self._rebinned()
 
     def Set(self, nbins: int, xlow: Any, xup: Any = None) -> None:
         """``Set(n, low, high)`` or ``Set(n, edges)``: the binning, changed."""
@@ -335,6 +339,18 @@ class TAxis(TNamed, TAttAxis):
         spec = (int(nbins), float(xlow), float(xup)) if xup is not None else list(xlow)[: nbins + 1]
         made = binning(spec)
         self._row.update(fNbins=made.nbins, fXmin=made.low, fXmax=made.high, fXbins=made.stored)
+        self._rebinned()
+
+    def _rebinned(self) -> None:
+        """Have the histogram this is an axis of fill, and be read, by the binning just set.
+
+        Not where the number of bins is another: the histogram has the cells it was booked
+        with, and is given others by ``SetBins``, ``Set`` being of the axis alone.
+        """
+        histogram = getattr(self._owner, "_xrd", None)
+        for axis in getattr(histogram, "axes", ()):
+            if axis._row is self._row and axis.nbins == self._row["fNbins"]:
+                axis.reread()
 
     # -- labels and time ---------------------------------------------------------------------
 

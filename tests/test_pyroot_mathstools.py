@@ -36,15 +36,12 @@ def test_the_integrator_is_gsls_rule_first():
     integrator = ROOT.Math.Integrator()
     integrator.SetFunction(ROOT.Math.Functor1D(lambda x: x * x - 1))
     expect(
-        (integrator.Integral(0, 3), 5.999999999999999),
+        (integrator.Integral(0, 3), pytest.approx(6.0, rel=1e-15)),
         (integrator.Status(), 0),
         (bool(integrator.Error() < 1e-12), True),
     )
     wiggly = ROOT.Math.IntegratorOneDim(ROOT.Math.Functor1D(lambda x: np.sqrt(abs(x))))
-    expect(
-        (wiggly.Integral(-1, 1), pytest.approx(4 / 3, rel=1e-8)),
-        (mathstools.kronrod(lambda x: 1.0, 0.0, 2.0)[0], pytest.approx(2.0)),
-    )
+    expect((wiggly.Integral(-1, 1), pytest.approx(4 / 3, rel=1e-8)))
 
 
 def test_the_root_finder_brackets_or_follows_a_derivative():

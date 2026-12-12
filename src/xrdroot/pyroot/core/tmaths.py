@@ -19,10 +19,11 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.contraction import fmuladd
 from ...efficiency import regularized_beta
 from ...function import analytic, densities, special, vavilov
 from ...function import distributions as dist
-from ...stats import chisquare_quantile, incomplete_gamma, kolmogorov_prob, prob
+from ...stats import chisquare_quantile, incomplete_gamma, kolmogorov_prob, log_gamma, prob
 from .messages import message
 from .refs import store_many
 
@@ -408,12 +409,21 @@ def CauchyDist(x: float, t: float = 0.0, s: float = 1.0) -> float:
 
 
 def Poisson(x: float, par: float) -> float:
-    """``Poisson``: ``par**x exp(-par) / Gamma(x + 1)``, for a non-integer ``x`` too."""
+    """``Poisson``: ``par**x exp(-par) / Gamma(x + 1)``, for a non-integer ``x`` too.
+
+    The logarithms are added in ROOT's order, the product fused where its compiler fuses it:
+    for a whole mean two counts are equally likely, and which of the two comes out ahead by
+    the last digit is what a search for the likeliest count goes by.
+    """
+    if par < 0:
+        return math.nan
     if x < 0:
         return 0.0
     if x == 0.0:
-        return 1.0 / math.exp(par)
-    return math.exp(x * math.log(par) - par - math.lgamma(x + 1.0))
+        return math.exp(-par)
+    if par == 0:
+        return 0.0
+    return math.exp(fmuladd(float(x), math.log(par), -log_gamma(x + 1.0)) - par)
 
 
 def PoissonI(x: float, par: float) -> float:

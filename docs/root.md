@@ -710,6 +710,34 @@ members; a foam read back is not yet one to make events from, so `ResetRho`
 and `ResetPseRan` are not here, nor `GetnEffev`, `SetInhiDiv`, `SetXdivPRD`,
 `CheckAll`, `PrintCells` and `RootPlot2dim`.
 
+### Limits on a small signal: `TFeldmanCousins`, `TRolke`, `TLimit`
+
+ROOT's three classical limit calculators, on the engine in `pymaths.limits`:
+
+```python
+import ctypes, ROOT
+
+f = ROOT.TFeldmanCousins(0.9)             # the unified interval, 10 seen over 3 expected
+f.CalculateUpperLimit(10, 3), f.GetLowerLimit()        # 13.505, 2.635
+
+t = ROOT.TRolke(0.95)                     # a profile likelihood: a sideband, an efficiency
+t.SetPoissonBkgGaussEff(10, 3, 0.9, 2.5, 0.05)
+low, high = ctypes.c_double(), ctypes.c_double()
+t.GetLimits(low, high)                    # with GetSensitivity, GetLimitsQuantile, ...
+
+level = ROOT.TLimit.ComputeLimit(signal, background, data, 50000)   # histograms or numbers
+level.CLs(), level.GetExpectedCLs_b()
+```
+
+`TRolke` has ROOT's seven models and their accuracy. `TLimit` makes its
+pseudo-experiments from the draws ROOT makes them from, in the same order, so
+for the same seed CLs is ROOT's; it takes each bin's own error (`stat`) and the
+named systematics of a `TLimitDataSource`. The generator has to be one of ROOT's
+own: one whose `Rndm` a script has overridden is refused. Where experiments share
+one statistic, `GetAverageCLs` and `GetAverageCLsb` sum their weights in the order
+they were made, which ROOT's sort does not keep, so those two can differ from
+ROOT's after the fourth digit.
+
 ## Graphs
 
 A `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` or `TGraphMultiErrors` comes
@@ -769,6 +797,23 @@ name that is no text format is a ROOT file, as every `TObject::SaveAs` writes.
 Reading one back takes the columns the extension names, skips a line of fewer
 than two numbers - a header - and leaves a column a line does not have at zero,
 which is how ROOT reads a file it wrote.
+
+### Species told apart by weights: `TSPlot`
+
+`TSPlot` gives every event of a tree a weight for each species, from densities
+that are columns of the tree too, so that a histogram with those weights is of
+one species alone:
+
+```python
+splot = ROOT.TSPlot(0, 3, 5420, 2, tree)         # control and discriminating variables, events, species
+splot.SetTreeSelection("Mes:dE:F:MesSignal:dESignal:FSignal:MesBackground:dEBackground:FBackground")
+splot.SetInitialNumbersOfSpecies([500, 5000])
+splot.MakeSPlot()                                # the fits: "Q" quietly, "VV" with Minuit's print-out
+splot.GetSWeightsHist(-1, 0, 2).Draw("e")        # F for the first species, by the fit without F
+```
+
+The fits are Minuit's own, step for step, so the numbers they print are ROOT's.
+For a `RooDataSet` and a RooFit model there is `RooStats.SPlot`.
 
 ### Several at once
 
@@ -869,6 +914,14 @@ nodes a side returns 821 of the 1,000 under it. Extrema and `x_at` are
 bracket; the derivative is `RichardsonDerivator`'s, with a step of a
 thousandth of the range. A normalised function is divided by its integral,
 kept up to date as its parameters change.
+
+`ROOT.Math.Integrator` is ROOT's own choice of rules — CERNLIB's `Gauss`,
+`GaussLegendre`, and GSL's `Adaptive`, `AdaptiveSingular` (the default) and
+`NonAdaptive` — and `IntegratorMultiDim` the adaptive cubature or GSL's
+`VEGAS`, `MISER` and `PLAIN` on GSL's own random stream, so an integral, its
+error and its count of evaluations are the ones ROOT prints. `GoFTest` and
+`TH1::AndersonDarlingTest` give ROOT's Anderson–Darling and Kolmogorov–Smirnov
+statistics and probabilities.
 
 A `TF1` of C++ code — a function pointer, a convolution, a normalised sum —
 cannot bring its code into the file, and ROOT writes the function sampled
@@ -1011,7 +1064,9 @@ unbinned(x, "gaus", parameters=[1, 0, 1], range=(-5, 5))  # an unbinned likeliho
 | `f->SetParameters(...)`, `SetParLimits`, `FixParameter` before a fit | `parameters=`, `limits=`, `fixed=`, or the `Function`'s own methods |
 | `f->GetChisquare()`, `GetNDF()`, `GetNumberFitPoints()` | `f.fit_result` |
 | `gr->Fit("pol1")`, `mg->Fit("pol1", "F")` | `gr.fit("pol1")`, `mg.fit("pol1", "F")` |
-| `gMinuit`, `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `TMinuit`, `gMinuit`, `TVirtualFitter::Fitter` | `ROOT.TMinuit`, `ROOT.gMinuit`, `ROOT.TVirtualFitter.Fitter` — the older Minuit, step for step and with its printout |
+| `TVirtualFitter::SetDefaultFitter("Minuit")` | the same: fits from then on are the older Minuit's, print its table and are left in `gMinuit` |
 | `TTree::UnbinnedFit`, `Fitter::LikelihoodFit` on `UnBinData` | `xrdroot.fit.unbinned(data, model, ...)` |
 | `ROOT::Math::GeneticMinimizer` | `ROOT.Math.GeneticMinimizer`, or `Factory.CreateMinimizer("Genetic")` |
 | a class deriving from `ROOT::Math::IMultiGenFunction` or `IParamFunction` | a Python class deriving from `ROOT.Math.IMultiGenFunction` or `.IParamFunction`, overriding `DoEval` or `DoEvalPar` |
@@ -1966,7 +2021,21 @@ Nothing of the disk is served: `AddLocation` is refused rather than offered, and
 its arithmetic with a real number on either side. `TUrl` takes a URL apart
 as ROOT does - a bare word is a host over `http`, a path a local file - and
 `Compare`s by its text. `TObject`'s comparison operators are ROOT's, through
-`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts.
+`IsEqual` and `Compare`, so a list of `TUrl` or `TNamed` sorts. A
+`TFileCollection` is a list of files read from a text file, a pattern or
+`Add`, each a `TFileInfo` with its URLs, size and checksum, which
+`TTreeProcessorMP` takes as it takes names.
+
+**Threads.** `TThread(name, function, argument)` is run by `Run`, waited for by
+`Join(&result)` and listed by `TThread::Ps()` as ROOT lists it; `Lock` and
+`UnLock` are ROOT's one mutex. `Kill` ends a thread at its next
+`TThread::CancelPoint()`, there being no way to stop a Python thread anywhere
+else. `TThreadPool` runs the `runTask` of what is pushed onto it.
+
+**Signals.** A pad or canvas tells what `Connect` gave it when it is closed,
+cleared, modified or given a new range: `c->Connect("Closed()", 0, 0,
+"closed(Int_t=1)")` calls a function of the program, and with a receiver a
+method of that object. `Emit` sends one and `Disconnect` stops it.
 
 **Enumerations and the interpreter's table.** `TEnum` is one enumeration of the
 interpreter's - its name as C++ writes it, the comment over it as its title, its
@@ -2333,7 +2402,7 @@ initializes the available samplers.
 **What it refuses.** A class or method RooFit has that this engine does not is refused by
 name, like the rest of the namespace: `ROOT has RooCustomizer; xrdroot.pyroot does not yet`.
 The same goes for, among others:
-- `RooNDKeysPdf`, `RooEffProd`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
+- `RooNDKeysPdf`, `RooLagrangianMorphFunc`, `RooMultiPdf`, `RooParamHistFunc`,
   and the `RooMCStudy` add-on modules;
 - the graph printers.
 
@@ -2389,7 +2458,12 @@ ROOT.RooStats.HypoTestInverterPlot("scan", "CLs scan", result).Draw("CLb 2CL")
 - **Limits**: `HypoTestInverter` - fixed scans and the automatic search - with
   `HypoTestInverterResult` (interpolated and expected limits, `ExclusionCleanup`) and
   `HypoTestInverterPlot`'s observed curve and expected bands.
+- **Files**: `Write` puts a `SamplingDistribution`, a `HypoTestResult` - its toys with it - or a
+  `HypoTestInverterResult` in the current file as ROOT does, and either program reads it back.
 - **Inspection**: `ProfileInspector`.
+- **Models and data**: `SPlot`, whose weights go into the dataset it is given or a copy, and
+  `BernsteinCorrection`, with the sampling distributions its toys fill. `RooJeffreysPrior` is
+  the prior a model has for its own parameters: one fit for each value of it.
 
 **Why the numbers are ROOT's.** The fits are RooFit's, set up as RooStats sets them up - its
 retries included. The one-dimensional minimisation, integration and root finding are
@@ -2401,9 +2475,8 @@ models. Independent posterior integrals keep separate adaptive subdivisions, ROO
 point order and stopping rules. Custom models and unsupported normalization choices
 use the ordinary evaluator.
 
-**What it refuses**, by name: `BernsteinCorrection`, `SPlot`, `HypoTestInverter`'s rebuilt
-limit distributions, the spline interpolation of a scan, keys-based MCMC intervals, and
-PROOF.
+**What it refuses**, by name: `HypoTestInverter`'s rebuilt limit distributions, the
+spline interpolation of a scan, keys-based MCMC intervals, and PROOF.
 
 ## HistFactory
 
@@ -3733,6 +3806,7 @@ with four workers, process start-up included.
 | `df.Snapshot("t", "out.root", {"x"})` | `df.Snapshot("t", "out.root", ["x"])` |
 | `ROOT::RDF::RSnapshotOptions opts; opts.fLazy = true` | `df.Snapshot(..., lazy=True)` |
 | `ROOT::EnableImplicitMT(4)` | `xrdroot.EnableImplicitMT(4)` |
+| `ROOT::RDF::SaveGraph(df)`, `SaveGraph(result, "g.dot")` | `xrdroot.pyroot`'s `RDF.SaveGraph`; `xrdroot.rdf.lineage.lineage_of(df)` gives the steps themselves |
 | `ROOT::RDF::RunGraphs({r1, r2})` | `xrdroot.RunGraphs([r1, r2])` |
 | `ROOT::RDF::Experimental::VariationsFor(r)` | `xrdroot.rdf.variations_for(r)` |
 | `ROOT::Detail::RDF::GetMergeableValue(r)` | `xrdroot.rdf.distributed.mergeable(r)` |
@@ -4192,8 +4266,8 @@ with `Merge`, into the first piece's object, detached from its directory as
 ROOT's workers detach it; the dataset is a file, several, a `TChain` or a
 `TTree`. The pieces run here one after another, a file at a time, which gives
 the merged result ROOT's threads or processes give in whatever order they run.
-`nToProcess` and a `TSelector` in `f`'s place are refused in a sentence, and
-`jFirst` is warned of and ignored, as ROOT ignores it. A translated
+A `TSelector` in `f`'s place is run as ROOT's workers run one, and its output
+list is the result. `nToProcess` is refused in a sentence, and `jFirst` is warned of and ignored, as ROOT ignores it. A translated
 `while (reader.Next()) h->Fill(*value);` fills the histogram from the value's
 branch in one batch, bit for bit what the loop fills. So does a loop over a
 `TTreeReaderArray<ROOT::Math::PxPyPzEVector>` in it whose body only fills

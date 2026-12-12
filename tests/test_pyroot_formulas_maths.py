@@ -112,8 +112,9 @@ def test_a_band_scaled_by_chi2_and_a_band_of_what_is_not_a_graph(capsys):
         ("not supported" in capsys.readouterr().err, True),
         (ROOT.TVirtualFitter.GetDefaultFitter(), "Minuit2"),
     )
+    #: none named is the session's own, which ROOT 6.40.04 says is Minuit2
     ROOT.TVirtualFitter.SetDefaultFitter()
-    assert ROOT.TVirtualFitter.GetDefaultFitter() == "Minuit"
+    assert ROOT.TVirtualFitter.GetDefaultFitter() == "Minuit2"
 
 
 def test_root_number_types_cast_as_cpp_does_and_titles_and_lists():

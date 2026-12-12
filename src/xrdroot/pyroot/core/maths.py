@@ -32,6 +32,8 @@ from .funcbase import __all__ as _interfaces
 from .genvector import *  # noqa: F403
 from .genvector import __all__ as _vectors
 from .goftest import GoFTest  # noqa: F401 - ROOT::Math::GoFTest
+from .integrators import *  # noqa: F403 - ROOT::Math's integrators and their options
+from .integrators import __all__ as _integrators
 from .kahan import KahanSum  # noqa: F401 - ROOT::Math::KahanSum, by name
 from .legendres import (  # noqa: F401 - ROOT::Math's Legendre polynomials, by name
     assoc_legendre,
@@ -51,14 +53,12 @@ from .mathstools import (  # noqa: F401 - ROOT::Math's function objects and tool
     GradFunctor1D,
     GSLRootFinder,
     GSLRootFinderDeriv,
-    IntegratorOneDim,
     IRootFinderMethod,
     Minimizer,
     RootFinder,
     Roots,
     WrappedFunction,
 )
-from .mathstools import Integrator as _Integrator
 from .randoms import (  # noqa: F401 - ROOT::Math's generators, by name
     GSLRandomEngine,
     GSLRngMT,
@@ -107,17 +107,95 @@ class Minim1D:
     kBRENT, kGOLDENSECTION, kBISECTION = range(3)
 
 
+def _as_cxx_complex(roots: list[complex]) -> Any:
+    """Wrap Python ``complex`` values in ``std::vector<std::complex<double>>``."""
+    from ...cppstd.containers import class_for
+    from ...cppstd.stdlib import complex_type
+
+    ctor = complex_type("double")
+    vec_cls: Any = class_for("std::vector<complex<double>>")
+    return vec_cls([ctor(float(z.real), float(z.imag)) for z in roots])
+
+
+def _cbrt(x: float) -> float:
+    """Real cube root preserving sign."""
+    return math.copysign(abs(x) ** (1.0 / 3.0), x)
+
+
+def _depressed_cubic_root(a: float, b: float) -> float:
+    """One real root of ``t^3 + a t + b = 0``."""
+    half_b = -0.5 * b
+    disc = half_b * half_b + (a / 3.0) ** 3
+    if disc >= 0.0:
+        sq = math.sqrt(disc)
+        return _cbrt(half_b + sq) + _cbrt(half_b - sq)
+    rho = math.sqrt(max(-a / 3.0, 0.0))
+    cos_val = max(-1.0, min(1.0, half_b / (rho * rho * rho)))
+    return 2.0 * rho * math.cos(math.acos(cos_val) / 3.0)
+
+
+def _cubic_real_root(p: float, q: float, r: float) -> float:
+    """One real root of the monic cubic ``y^3 + p y^2 + q y + r = 0``."""
+    p3 = p / 3.0
+    a = q - p * p3
+    b = 2.0 * p3**3 - p3 * q + r
+    return _depressed_cubic_root(a, b) - p3
+
+
+def _quadratic_roots(a: complex, b: complex, c: complex) -> list[complex]:
+    """Exact roots of ``a x^2 + b x + c = 0``."""
+    import cmath
+
+    disc = cmath.sqrt(b * b - 4.0 * a * c)
+    return [(-b - disc) / (2.0 * a), (-b + disc) / (2.0 * a)]
+
+
+def _depressed_quartic(b1: float, c1: float, d1: float, e1: float) -> tuple[float, float, float]:
+    """Depressed quartic coefficients ``(p, q, r)`` for ``y^4 + p y^2 + q y + r = 0``."""
+    b2 = b1 * b1
+    p = c1 - 0.375 * b2
+    q = d1 - 0.5 * b1 * c1 + 0.125 * b1 * b2
+    r = e1 - 0.25 * b1 * d1 + 0.0625 * b2 * c1 - 3.0 * b2 * b2 / 256.0
+    return p, q, r
+
+
+def _quartic_roots(a: float, b: float, c: float, d: float, e: float) -> list[complex]:
+    """Ferrari's analytical solver for ``a x^4 + b x^3 + c x^2 + d x + e = 0``."""
+    import cmath
+
+    b1 = b / a
+    shift = -0.25 * b1
+    p, q, r = _depressed_quartic(b1, c / a, d / a, e / a)
+    if abs(q) <= 1e-14:
+        ys = _quadratic_roots(1.0, p, r)
+        return [shift + sign * cmath.sqrt(y) for y in ys for sign in (-1.0, 1.0)]
+    z0 = _cubic_real_root(-0.5 * p, -r, 0.5 * r * p - 0.125 * q * q)
+    u = cmath.sqrt(2.0 * z0 - p)
+    w = q / (2.0 * u)
+    roots = _quadratic_roots(1.0, u, z0 - w) + _quadratic_roots(1.0, -u, z0 + w)
+    return [shift + z for z in roots]
+
+
 class Polynomial(IGenFunction):
     """``ROOT::Math::Polynomial``: ``p[0] + p[1] x + … + p[order] x**order``.
 
-    The coefficients are ROOT's to set in place, so a minimiser holding a reference
-    to one sees whatever the caller last set, as ROOT's ``IGenFunction &`` does.
+    Accepts either ``Polynomial(order[, c0, c1, ...])`` (constant-first) or ROOT's
+    high-degree-first analytical constructors ``Polynomial(a, b, c, d, e)`` for quartics.
     """
 
-    def __init__(self, order: int, *coefficients: Any) -> None:
-        self._p = [0.0] * (int(order) + 1)
-        if coefficients:
+    def __init__(self, order: Any, *coefficients: Any) -> None:
+        if not coefficients:
+            self._p = [0.0] * (int(order) + 1)
+        elif (
+            isinstance(order, int)
+            and not isinstance(order, bool)
+            and len(coefficients) == order + 1
+        ):
+            self._p = [0.0] * (order + 1)
             self.SetParameters(*coefficients)
+        else:
+            # High-degree-first ROOT constructor: Polynomial(a, b, c, d, e) -> a x^4 + ... + e.
+            self._p = [float(v) for v in reversed((order, *coefficients))]
 
     def Order(self) -> int:
         """``Order()``: one less than the number of coefficients."""
@@ -154,6 +232,25 @@ class Polynomial(IGenFunction):
         for power in range(len(self._p) - 1, 0, -1):
             value = value * x + power * self._p[power]
         return value
+
+    def FindNumRoots(self) -> Any:
+        """``FindNumRoots()``: numerical complex roots via companion-matrix eigenvalues."""
+        import numpy as np
+
+        high_first = list(reversed(self._p))
+        roots = [complex(z) for z in np.roots(high_first)]
+        return _as_cxx_complex(roots)
+
+    def FindRoots(self) -> Any:
+        """``FindRoots()``: analytical roots for degree <= 4, numerical otherwise."""
+        high_first = list(reversed(self._p))
+        if len(high_first) == 5 and high_first[0] != 0.0:
+            return _as_cxx_complex(_quartic_roots(*high_first))
+        if len(high_first) == 3 and high_first[0] != 0.0:
+            return _as_cxx_complex(_quadratic_roots(*high_first))
+        if len(high_first) == 2 and high_first[0] != 0.0:
+            return _as_cxx_complex([complex(-high_first[1] / high_first[0], 0.0)])
+        return self.FindNumRoots()
 
 
 def _si_series(x: float) -> float:
@@ -242,135 +339,6 @@ def cosint(x: Any) -> float:
     if magnitude < _SICI_SERIES_LIMIT:
         return _ci_series(magnitude)
     return -_e1_of_ix(magnitude).real
-
-
-class Integrator(_Integrator):
-    """``ROOT::Math::Integrator``: ROOT's ``Integral`` overloads as well as the engine's rule.
-
-    ``Integral(a, b)`` integrates the function ``SetFunction`` was given; ROOT's second
-    overload, ``Integral(f, a, b)``, integrates a function handed to the call itself, and
-    a macro that wraps a ``TF1`` per integral uses that one, so it sets the function and
-    then integrates as the first overload does.
-    """
-
-    def Integral(self, *args: Any) -> float:
-        """``Integral(a, b)`` or ``Integral(f, a, b)``: the integral over ``[a, b]``."""
-        if len(args) == 3:
-            self.SetFunction(args[0])
-            args = args[1:]
-        return super().Integral(*args)
-
-
-class IntegrationOneDim:
-    """``ROOT::Math::IntegrationOneDim``: which rule ``Integrator`` integrates with."""
-
-    kGAUSS, kLEGENDRE, kADAPTIVE, kADAPTIVESINGULAR, kNONADAPTIVE = range(5)
-
-
-class IntegrationMultiDim:
-    """``ROOT::Math::IntegrationMultiDim``: which rule ``IntegratorMultiDim`` integrates with."""
-
-    kADAPTIVE, kVEGAS, kMISER, kPLAIN = range(4)
-
-
-#: The points a multi-dimensional integral is sampled at over all its dimensions together,
-#: so that the lattice grows with the dimension as ``dim``-th root: two dimensions get 256 a
-#: side, seven get five, and none spends more time than a two-dimensional one of 65536 calls.
-_MULTIDIM_POINTS = 65536
-
-
-def _lattice(low: Any, high: Any, per_axis: int) -> np.ndarray:
-    """The centres of a ``per_axis``-a-side lattice over the box from ``low`` to ``high``,
-    one row per point, which is the shape a function of several numbers is called with.
-
-    The centres rather than the corners: a midpoint rule is exact for a polynomial of the
-    first degree in each dimension, which is the whole of what a smooth integrand looks
-    like over one cell of a lattice this dense.
-    """
-    steps = (np.arange(per_axis) + 0.5) / per_axis
-    axes = [lo + (hi - lo) * steps for lo, hi in zip(low, high, strict=True)]
-    return np.stack([axis.ravel() for axis in np.meshgrid(*axes, indexing="ij")], axis=-1)
-
-
-class IntegratorMultiDim:
-    """``ROOT::Math::IntegratorMultiDim``: the integral of a function of ``n`` numbers over a box.
-
-    ROOT sends ``kADAPTIVE`` to Cernlib's rule and ``kVEGAS``, ``kMISER`` and ``kPLAIN``
-    to GSL's three Monte Carlos - four samplings of two libraries, which agree to the
-    tolerance they are asked for and not to the last digit. One deterministic lattice
-    answers all four here, at the midpoints :func:`_lattice` gives, so the same integral
-    twice is the same number; the error is the standard error of the lattice's own
-    spread, which is what a caller's tolerance is compared against.
-    """
-
-    def __init__(self, *args: Any) -> None:
-        self._fn: Any = next((arg for arg in args if callable(arg)), None)
-        kind = next((arg for arg in args if not callable(arg)), IntegrationMultiDim.kADAPTIVE)
-        self._kind = int(kind)
-        self._result = math.nan
-        self._error = math.nan
-        self._neval = 0
-        self._status = 0
-
-    def SetFunction(self, fn: Any, *rest: Any) -> None:
-        """``SetFunction(f)``: the function to integrate, a function of an array of numbers."""
-        self._fn = fn
-
-    def Integral(self, a: Any, b: Any) -> float:
-        """``Integral(a, b)``: the integral over the box whose lower corners are ``a`` and
-        whose upper corners are ``b``, one number each."""
-        low = np.asarray(a, dtype=float).ravel()
-        high = np.asarray(b, dtype=float).ravel()
-        if low.shape != high.shape or low.size == 0:
-            raise ValueError(
-                "the box to integrate over takes as many lower corners as upper ones, at "
-                f"least one of each; got {low.size} and {high.size}."
-            )
-        per_axis = max(2, round(_MULTIDIM_POINTS ** (1.0 / low.size)))
-        volume = float(np.prod(high - low))
-        values = np.array([float(self._fn(point)) for point in _lattice(low, high, per_axis)])
-        self._neval = int(values.size)
-        self._result = volume * float(values.mean())
-        self._error = volume * float(values.std()) / math.sqrt(values.size)
-        return self._result
-
-    def Result(self) -> float:
-        """``Result()``: the integral ``Integral`` last found."""
-        return self._result
-
-    def Error(self) -> float:
-        """``Error()``: the standard error of the points that integral was summed over."""
-        return self._error
-
-    def NEval(self) -> int:
-        """``NEval()``: how many points the function was called at."""
-        return self._neval
-
-    def Status(self) -> int:
-        """``Status()``: 0, a fixed lattice having nothing to fail to converge."""
-        return self._status
-
-    def SetRelTolerance(self, tolerance: float) -> None:
-        """``SetRelTolerance``: accepted, and nothing to do - see :meth:`SetAbsTolerance`."""
-
-    def SetAbsTolerance(self, tolerance: float) -> None:
-        """``SetAbsTolerance``: accepted, and nothing to do.
-
-        GSL's Monte Carlos stop when their running estimate moves less than the tolerance
-        asked for; a lattice of fixed size is summed once, so the tolerance is a number a
-        caller may set and read back through ``Error()`` instead.
-        """
-
-    def SetMaxPts(self, points: int) -> None:
-        """``SetMaxPts``: accepted, and nothing to do - the lattice's size is the dimension's."""
-
-
-class AdaptiveIntegratorMultiDim(IntegratorMultiDim):
-    """``ROOT::Math::AdaptiveIntegratorMultiDim``: Cernlib's adaptive rule, by name.
-
-    The arguments are ``(function, absTol, relTol, maxPts)``; they are ROOT's to accept,
-    and the lattice above is what answers, as it answers ``kADAPTIVE``.
-    """
 
 
 class WrappedTF1(IGenFunction):
@@ -475,42 +443,6 @@ class GSLMinimizer1D:
         if self._kind == Minim1D.kGOLDENSECTION:
             return "goldensection"
         return "brent"
-
-
-class IntegratorOneDimOptions:
-    """``ROOT::Math::IntegratorOneDimOptions``: how a one-dimensional integral is computed.
-
-    A tutorial sets the default integrator - ``SetDefaultIntegrator("Gauss")`` - before any
-    integral is made; the choice and the tolerances are kept and read back here.
-    """
-
-    _integrator: ClassVar[str] = "Gauss"
-    _rel_tolerance: ClassVar[float] = 1.0e-9
-    _abs_tolerance: ClassVar[float] = 1.0e-12
-
-    @classmethod
-    def SetDefaultIntegrator(cls, name: Any) -> None:
-        cls._integrator = str(name)
-
-    @classmethod
-    def GetDefaultIntegrator(cls) -> str:
-        return cls._integrator
-
-    @classmethod
-    def SetDefaultRelTolerance(cls, value: float) -> None:
-        cls._rel_tolerance = float(value)
-
-    @classmethod
-    def GetDefaultRelTolerance(cls) -> float:
-        return cls._rel_tolerance
-
-    @classmethod
-    def SetDefaultAbsTolerance(cls, value: float) -> None:
-        cls._abs_tolerance = float(value)
-
-    @classmethod
-    def GetDefaultAbsTolerance(cls) -> float:
-        return cls._abs_tolerance
 
 
 class MinimizerOptions:
@@ -683,6 +615,7 @@ __all__ = sorted(
     + list(_rotations)
     + list(_mathmore)
     + list(_interfaces)
+    + list(_integrators)
     + list(_linear)
     + [
         "Factory",
@@ -696,7 +629,6 @@ __all__ = sorted(
         "GeneticMinimizerParameters",
         "GradFunctor",
         "GradFunctor1D",
-        "IntegratorOneDim",
         "LFSR",
         "noncentral_chisquared_pdf",
         "QuasiRandomNiederreiter",

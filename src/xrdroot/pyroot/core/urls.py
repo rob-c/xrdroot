@@ -37,6 +37,8 @@ class TUrl(TObject):
         text = str(url)
         rest, self._anchor = _cut(text, "#")
         rest, self._options = _cut(rest, "?")
+        if rest.startswith("file:") and not rest.startswith("file://"):
+            rest, default_is_file = rest[len("file:"):], True
         protocol, sep, after = rest.partition("://")
         if not sep:
             local = default_is_file or rest.startswith("/")
@@ -86,11 +88,13 @@ class TUrl(TObject):
         anchor = f"#{self._anchor}" if self._anchor else ""
         return self._file + options + anchor
 
-    def GetUrl(self) -> str:
-        """The URL put back together, without a port that is the protocol's own."""
+    def GetUrl(self, withDeflt: Any = False) -> str:
+        """The URL put back together - without a port that is the protocol's own, unless
+        ``withDeflt`` asks for it. A file that is not named from the root has no ``//``."""
         if self._protocol == "file":
-            return f"file://{self.GetFileAndOptions()}"
-        port = "" if self._port == PORTS.get(self._protocol) else f":{self._port}"
+            return f"file:{'//' if self._file.startswith('/') else ''}{self.GetFileAndOptions()}"
+        own = self._port == PORTS.get(self._protocol) and not withDeflt
+        port = "" if own else f":{self._port}"
         return f"{self._protocol}://{self._host}{port}/{self.GetFileAndOptions()}"
 
     def GetName(self) -> str:

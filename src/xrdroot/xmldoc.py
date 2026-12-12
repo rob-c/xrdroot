@@ -12,12 +12,13 @@ one of its attributes, and every prefixed node below it takes it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
 
-__all__ = ["Node", "Namespace", "Document", "save", "parse"]
+__all__ = ["Node", "Namespace", "Document", "save", "to_string", "parse", "parse_string"]
 
 
 class Namespace:
@@ -30,8 +31,15 @@ class Namespace:
 class Node:
     """An element: its name, namespace, attributes, text and children."""
 
-    def __init__(self, name: str, ns: Namespace | None = None, content: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str,
+        ns: Namespace | None = None,
+        content: str | None = None,
+        kind: str = "xml",
+    ) -> None:
         self.name, self.ns, self.content = name, ns, content
+        self.kind = kind
         self.attrs: list[tuple[str, str]] = []
         self.declared: list[Namespace] = []
         self.children: list[Node] = []
@@ -80,11 +88,16 @@ def _written(node: Node, depth: int) -> list[str]:
     return [*lines, f"{pad}</{node.tag()}>"]
 
 
-def save(document: Document, path: Any) -> None:
-    """``SaveDoc``: the document written as ``TXMLEngine`` lays one out."""
+def to_string(document: Document) -> str:
+    """Format ``document`` as an XML string laid out like ``TXMLEngine::SaveDoc``."""
     lines = [f'<?xml version="{document.version}"?>']
     lines += _written(document.root, 0) if document.root is not None else []
-    Path(path).write_text("\n".join(lines) + "\n")
+    return "\n".join(lines) + "\n"
+
+
+def save(document: Document, path: Any) -> None:
+    """``SaveDoc``: the document written as ``TXMLEngine`` lays one out."""
+    Path(path).write_text(to_string(document))
 
 
 def _declared(element: Any) -> list[Namespace]:
@@ -107,8 +120,27 @@ def _namespace(tag: str, declared: list[Namespace], scope: dict[str, Namespace])
     return declared[0] if declared else None
 
 
+#: External SYSTEM entity declarations inside a ``<!DOCTYPE ... [ ... ]>`` subset.
+_ENTITY_DECL = re.compile(r'<!ENTITY\s+(\w+)\s+SYSTEM\s+"([^"]+)"\s*>')
+_DOCTYPE_BLOCK = re.compile(r"<!DOCTYPE\b[^>]*\[(.*?)\]\s*>", re.S)
+
+
+def _expand_entities(text: str, base_dir: Path) -> str:
+    """Resolve local ``<!ENTITY name SYSTEM "path">`` declarations against ``base_dir``."""
+    entities: dict[str, str] = {}
+    for block in _DOCTYPE_BLOCK.finditer(text):
+        for name, rel in _ENTITY_DECL.findall(block.group(1)):
+            target = base_dir / rel
+            if target.exists():
+                entities[name] = target.read_text(encoding="utf-8")
+    cleaned = _DOCTYPE_BLOCK.sub("", text)
+    for name, body in entities.items():
+        cleaned = cleaned.replace(f"&{name};", body)
+    return cleaned
+
+
 def _node(element: Any, scope: dict[str, Namespace]) -> Node:
-    """One element read, with the namespaces it and its ancestors declared."""
+    """One element read, with namespaces plus child text/comment nodes preserved."""
     declared = _declared(element)
     scope = {**scope, **{ns.name: ns for ns in declared}}
     node = Node(element.tagName.rpartition(":")[2], _namespace(element.tagName, declared, scope))
@@ -118,15 +150,28 @@ def _node(element: Any, scope: dict[str, Namespace]) -> Node:
     for child in element.childNodes:
         if child.nodeType == child.ELEMENT_NODE:
             node.add(_node(child, scope))
+        elif child.nodeType == child.TEXT_NODE and child.data.strip():
+            node.add(Node(child.data.strip(), kind="content"))
+        elif child.nodeType == child.COMMENT_NODE:
+            node.add(Node(child.data.strip(), kind="comment"))
     return node
+
+
+def parse_string(text: str, base_dir: Path | None = None) -> Document | None:
+    """Parse XML text (with optional local ``SYSTEM`` entities) into a :class:`Document`."""
+    expanded = _expand_entities(str(text), base_dir or Path.cwd())
+    try:
+        read = minidom.parseString(expanded)
+    except ExpatError:
+        return None
+    document = Document(read.version or "1.0")
+    document.root = _node(read.documentElement, {}) if read.documentElement else None
+    return document
 
 
 def parse(path: Any) -> Document | None:
     """``ParseFile``: the document in ``path``, or ``None`` for one that is not there or not XML."""
-    try:
-        read = minidom.parse(str(path))
-    except (OSError, ExpatError):
+    target = Path(path)
+    if not target.exists():
         return None
-    document = Document(read.version or "1.0")
-    document.root = _node(read.documentElement, {})
-    return document
+    return parse_string(target.read_text(encoding="utf-8", errors="replace"), target.parent)

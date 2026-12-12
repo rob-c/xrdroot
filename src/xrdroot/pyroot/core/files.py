@@ -47,6 +47,7 @@ from ...writer import WBuffer, info_entry, object_payload, record_payload
 from .collections import THashList
 from .declared import catalogue_for, made_from, payload_of, plain_value
 from .directories import TDirectory, current_directory, forget_file, set_current
+from .filecache import CACHE, cached, set_directory, wants_cache
 from .messages import from_script, message
 from .objects import Indent, TNamed, TObject, templated
 from .records import recorded
@@ -938,7 +939,7 @@ class TFile(TDirectoryFile):
         ftitle: Any = "",
         compress: int = DEFAULT_COMPRESSION,
     ) -> None:
-        name = str(fname)
+        name = os.path.expandvars(os.path.expanduser(str(fname)))  # as ``ExpandPathName``
         if is_remote(name) and _write_mode(str(option)):  # ROOT's own refusal of this call
             raise _refused_write(name, option)
         super().__init__(name, str(ftitle))
@@ -1014,14 +1015,27 @@ class TFile(TDirectoryFile):
         is a web file in ROOT."""
         if isinstance(name, TFileOpenHandle):
             name, option, ftitle, compress = name._args
+        if wants_cache(option):
+            name, option = cached(str(name)), "READ"
+            if name is None:
+                return None
         text = str(name)
         if "#" in text:
             return _open_archive_member(text)
-        if is_remote(text):
-            made: TFile = TWebFile(name, option)
-        else:
-            made = TFile(name, option, ftitle, compress)
+        made = _opener(text)(name, option, ftitle, compress)
         return None if made.IsZombie() else made
+
+    @staticmethod
+    def SetCacheFileDir(
+        cacheDir: Any, operateDisconnected: bool = True, forceCacheread: bool = False
+    ) -> bool:
+        """``TFile::SetCacheFileDir``: where ``"CACHEREAD"`` keeps the remote files it reads."""
+        return set_directory(cacheDir, operateDisconnected, forceCacheread)
+
+    @staticmethod
+    def GetCacheFileDir() -> str:
+        """``TFile::GetCacheFileDir``: that directory, or an empty string while there is none."""
+        return str(CACHE["directory"])
 
     @staticmethod
     def AsyncOpen(
@@ -1623,6 +1637,18 @@ class TMemFile(TFile):
         count = min(limit, len(data))
         view[:count] = data[:count]
         return count
+
+
+def _opener(name: str) -> Any:
+    """What opens ``name``, as ``TFile::Open``'s plug-ins choose it: a web file for a URL, an
+    XML file for a name that ends in ``.xml``, and a ROOT file for everything else."""
+    if is_remote(name):
+        return lambda name, option, *_: TWebFile(name, option)
+    if name.lower().endswith(".xml"):
+        from .xmlbuffer import TXMLFile
+
+        return TXMLFile
+    return TFile
 
 
 def _open_archive_member(url: str) -> Any:

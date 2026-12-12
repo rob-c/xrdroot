@@ -31,8 +31,15 @@ __all__ = ["split", "active", "cwrite", "printf", "unflushed", "CStdout"]
 
 #: The size of the C library's buffer on a pipe: it is written out whenever it fills.
 C_BUFFER = 4096
-#: The module names whose writes are ROOT's own rather than the script's.
-ROOT_SIDE = ("xrdroot", "__cint")
+#: The packages whose writes are ROOT's own rather than the script's: this one, and the engines
+#: that are projects of their own - ``cout`` is ``pycxx``'s, and a fit's table ``pyfit``'s.
+ROOT_SIDE = frozenset(
+    {"xrdroot", "pycanvas", "pycxx", "pydatabrowse", "pyfit", "pyfitslite", "pyfoam", "pyformula",
+     "pygeom", "pyhist", "pymaths", "pyminuit", "pymultiplot", "pyrandom", "pyrdf", "pyroofit",
+     "pyrootfile", "pyspectrum", "pytmva"}
+)  # fmt: skip
+#: How the name of a module a macro was translated into starts.
+TRANSLATED = "__cint"
 
 
 class CStdout:
@@ -63,7 +70,9 @@ class CStdout:
 def _root_side(depth: int) -> bool:
     """Whether the code writing, ``depth`` frames up, is ROOT's side rather than the script's."""
     name = sys._getframe(depth + 1).f_globals.get("__name__", "")
-    return isinstance(name, str) and name.startswith(ROOT_SIDE)
+    if not isinstance(name, str):
+        return False
+    return name.startswith(TRANSLATED) or name.partition(".")[0] in ROOT_SIDE
 
 
 class _Split:

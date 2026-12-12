@@ -169,3 +169,16 @@ def test_a_macros_own_namespace_inside_root_keeps_its_variables_there(capsys):
     )
     assert capsys.readouterr().out == "4 0.896647 -1.71282\n"
     assert ROOT.Opened99.n == 5
+def test_a_block_that_opens_a_namespace_of_roots_again_adds_to_it() -> None:
+    """StandardHypoTestInvDemo.py declares its tool inside ``RooStats`` and goes on to use
+    ROOT's own classes of it."""
+    inner = "namespace Mine { int f() { return 2; } }"
+    tool = "struct MyTool { int n = 4; };"
+    assert ROOT.gInterpreter.Declare(f"namespace RooStats {{ {tool} {inner} }}")
+    try:
+        assert ROOT.RooStats.MyTool().n == 4
+        assert ROOT.RooStats.Mine.f() == 2
+        assert ROOT.RooStats.HypoTestResult("r").GetName() == "r"
+        assert "MyTool" not in vars(ROOT)
+    finally:
+        del ROOT.RooStats.MyTool, ROOT.RooStats.Mine

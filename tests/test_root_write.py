@@ -866,3 +866,20 @@ def test_an_entry_added_to_a_list_already_written_names_its_classes_in_full():
     # named again in an entry on its own is named in full again, not referred to.
     assert [name for _at, name in spellings].count("TStreamerString") == 2
     assert not _referring(entry, spellings, 0)
+
+
+def test_a_new_name_is_listed_last_without_reading_the_keys_before_it(monkeypatch):
+    from xrdroot import writer
+
+    read, real = [], writer.Key
+    monkeypatch.setattr(writer, "Key", lambda buffer: read.append(buffer) or real(buffer))
+    buf = io.BytesIO()
+    with create(buf) as out:
+        for at in range(20):
+            out[f"s{at}"] = "first"
+        assert read == []
+        out["s3"] = "second"  # its older cycle is looked for, to be put behind it
+        assert read
+    with read_back(buf.getvalue()) as back:
+        assert back.keys() == [f"s{at}" for at in range(20)]
+        assert back["s3"] == "second"
