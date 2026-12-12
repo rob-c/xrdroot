@@ -1828,7 +1828,7 @@ class TClass(TNamed):
         kept = self.__dict__.get("_infos_kept")
         if kept is not None and kept[0] == signature:
             return kept[1]
-        made = TObjArray()
+        made = TObjArray(STREAMER_INFO_SLOTS)
         slots: dict[int, TStreamerInfo] = {}
         mine = self._layout()
         if self._own_dictionary():
@@ -1839,8 +1839,8 @@ class TClass(TNamed):
             # that is not in the walk at all.
             for entry in held:
                 made.Add(entry)
-                slots[made.GetSize() - 1] = entry
-            made.Expand(max(made.GetSize(), STREAMER_INFO_SLOTS))
+                slots[made.GetEntriesFast() - 1] = entry
+            made.Expand(max(made.GetEntriesFast(), STREAMER_INFO_SLOTS))
         elif self._indexed_by_version(mine):
             # A versioned class's layouts, and an emulated class's, are **indexed by class
             # version**: ``At(n)`` is version ``n``'s, a version the class has no layout of is an
@@ -1859,12 +1859,12 @@ class TClass(TNamed):
                 taken.add(version)
                 made.AddAt(entry, version)
                 slots[version] = entry
-            made.Expand(max(made.GetSize(), STREAMER_INFO_SLOTS))
+            made.Expand(max(made.GetEntriesFast(), STREAMER_INFO_SLOTS))
         else:
             # A class in memory lists its own layout first and each file's as it was met.
             for entry in held:
                 made.Add(entry)
-                slots[made.GetSize() - 1] = entry
+                slots[made.GetEntriesFast() - 1] = entry
         self.__dict__["_infos_kept"] = (signature, made)
         self.__dict__["_slots"] = (signature, slots)
         return made

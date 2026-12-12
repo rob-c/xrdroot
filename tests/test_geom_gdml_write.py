@@ -133,8 +133,9 @@ def test_export_states_a_mixtures_elements_by_weight(tmp_path: Path) -> None:
     target = tmp_path / "mixture.gdml"
     manager.Export(str(target))
     back = read(target)
-    assert [name for name, _ in back.materials["Air"].parts] == ["Air_el0", "Air_el1"]
-    assert back.elements["Air_el0"].z == 7 and back.elements["Air_el0"].a == 14.0
+    assert back.materials["Air"].parts == (("NITROGEN_elm", 0.75), ("OXYGEN_elm", 0.25))
+    nitrogen = back.elements["NITROGEN_elm"]  # the table's, as in ROOT, and not the 14.0 given
+    assert (nitrogen.formula, nitrogen.z, nitrogen.a) == ("N", 7, 14.00674)
 
 
 def test_a_solid_gdml_cannot_state_is_refused_by_name() -> None:

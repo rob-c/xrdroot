@@ -1,0 +1,11 @@
+Warning in <TGeoElementRN::AddDecay>: Decay NeutronEm of ??-??-300 has BR=0. Not added.
+Error in <TGeoElementRN::CheckDecays>: Element after decay NeutronEm of ??-??-300 not found in DB
+Warning in <TGeoElementRN::CheckDecays>: BR for decays of element 6-C-013 sum-up = 60.000000
+Warning in <TGeoElementRN::ctor>: Element 42-Mo-099p has T1/2=0 [s]
+Error in <TGeoBatemanSol::operator+=>: Cannot add 2 solutions for different elements
+Error in <TGeoMaterial::FillMaterialEvolution>: Provide an empty array !
+Error in <TGeoMaterial::SetRadLen>: Material vac: user values taken for vacuum: radlen=200000 or intlen=0 - too small
+Error in <TGeoMaterial::SetRadLen>: Material vac2: user values taken for vacuum: radlen=3 or intlen=0.5 - too small
+Warning in <TGeoMaterial::ctor>: Material frac defined with fractional Z=6.500000
+Warning in <TGeoMixture::DefineElement>: Mixture m has element defined with fractional Z=6.500000
+Error in <TGeoMixture::GetElement>: Mixture m has only 1 elements

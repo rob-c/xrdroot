@@ -15,8 +15,9 @@ from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ...geom import gdml
+from .elements import TGeoElement
 from .manager import TGeoManager, _said
-from .materials import TGeoElement, TGeoMaterial, TGeoMedium, TGeoMixture
+from .materials import TGeoMaterial, TGeoMedium, TGeoMixture
 from .matrices import TGeoCombiTrans, TGeoRotation, TGeoTranslation
 from .polyshapes import TGeoCompositeShape
 from .shapes import (

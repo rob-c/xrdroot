@@ -1706,6 +1706,15 @@ written to a file and read back as ROOT does both. A pad's 3-D
 view - `TView::CreateView`, `SetRange`, `RotateView`, `Front`/`Top`/`Side`
 - is shared with `TPolyLine3D` and `TPolyMarker3D`.
 
+**Elements, radionuclides and what decays.** `gGeoManager->GetElementTable()` is
+ROOT's `TGeoElementTable`: the 113 elements, and the 3,162 nuclides of ROOT's
+own `RadioNuclides.txt`, found by name, number or ENDF code. A `TGeoMaterial`'s
+radiation and interaction lengths are worked out as ROOT works them out, and a
+`TGeoMixture` takes elements by weight or by number of atoms. A `TGeoElementRN`
+decays through its `TGeoDecayChannel`s, `TGeoElemIter` walks its chains, and
+`FillMaterialEvolution` and `DecayMaterial` give what a material becomes, from
+the `TGeoBatemanSol` of each chain, which draws as a function of time.
+
 **Geometries read from files.** `TGeoManager::Import("detector.root")`, or
 `f.Get("name")` on its key, builds the geometry the file holds, each node where
 its matrix - or, for a division, its pattern and slice - puts it, each volume

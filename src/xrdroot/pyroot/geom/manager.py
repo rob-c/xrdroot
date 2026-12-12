@@ -86,6 +86,7 @@ class TGeoManager(Makers, TNamed):
         self._settings = {"nsegments": 20, "vislevel": 3, "visoption": 1, "topvisible": False,
                           "maxvisnodes": 10000}  # fmt: skip
         self._closed = False
+        self._elements: Any = None
         #: Whether this geometry was made from a record a file keeps, by ``TFile::Get``.
         self._from_record = False
         #: ``GetTopNode``'s node, made the first time it is asked for.
@@ -399,11 +400,13 @@ class TGeoManager(Makers, TNamed):
         return from_file(str(filename))
 
     def GetElementTable(self) -> Any:
-        raise UnsupportedFeatureError(
-            "TGeoManager::GetElementTable is ROOT's table of elements and radionuclides, read "
-            "from the RadioNuclides.txt data file ROOT installs and xrdroot does not ship; the "
-            "decays it computes are not available here"
-        )
+        """``GetElementTable``: the elements, and the radionuclides, by number; made when first
+        asked for, and this geometry's own, as its materials mark the ones they use."""
+        if self._elements is None:
+            from .elementtable import TGeoElementTable
+
+            self._elements = TGeoElementTable()
+        return self._elements
 
     def Export(self, filename: str, name: str = "", option: str = "vg") -> Any:
         """``Export``: the geometry written as the file ``filename`` names.
