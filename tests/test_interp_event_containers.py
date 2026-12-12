@@ -29,6 +29,7 @@ from xrdroot.interp import (
     _loop_step,
     _object_step,
     _pair_map,
+    _pair_sequence,
 )
 from xrdroot.rdobjects import _member
 from xrdroot.streamers import Member
@@ -89,6 +90,15 @@ def test_a_map_whose_keys_are_objects_reads_its_pairs() -> None:
     assert step(Buffer(bytes.fromhex(ONE_PAIR)), {}) == [({}, 7)]
     # the second entry of the same branch is read by the same plan, described the once
     assert step(Buffer(bytes.fromhex(ONE_PAIR)), {}) == [({}, 7)]
+
+
+def test_a_vector_of_pairs_of_objects_is_one_of_described_pairs_and_nothing_else() -> None:
+    """Only a sequence of pairs the file describes: anything else is for the next reader."""
+    source = _File({"pair<K,int>": PAIR, "K": {}})
+    assert _pair_sequence("vector<pair<K,int> >", source, ()) is not None
+    assert _pair_sequence("vector<K>", source, ()) is None
+    assert _pair_sequence("map<K,int>", source, ()) is None
+    assert _pair_sequence("vector<pair<K,int> >", _File({}), ()) is None
 
 
 def test_a_map_nothing_was_put_in_is_read_without_its_pair_being_described() -> None:

@@ -29,7 +29,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from ..canvas.model import Canvas, Pad
+from ..canvas.model import Canvas, Pad, Primitive
 from ..efficiency import Efficiency
 from ..errors import ROOTError
 from ..file import Directory, open_root
@@ -358,6 +358,15 @@ def _workspaces(one: Any, two: Any, path: str, tolerance: Tolerance) -> Found:
     return _values(workspace_values(one), workspace_values(two), path, tolerance)
 
 
+def _shapes(one: Primitive, two: Primitive, path: str, tolerance: Tolerance) -> Found:
+    """A pave, a line or a text held by something other than a pad - a ``RooPlot`` - which is
+    data there, not a picture: the same class, and the same members."""
+    if one.classname != two.classname:
+        yield f"{path}: a {one.classname} and a {two.classname}"
+    else:
+        yield from _dicts(one.members, two.members, path, tolerance)
+
+
 def _is_table(value: Any) -> bool:
     return callable(getattr(value, "readable", None)) and hasattr(value, "iterate")
 
@@ -377,6 +386,7 @@ COMPARISONS: list[tuple[Callable[[Any], bool], Callable[[Any, Any, str, Toleranc
     (_kind(Histogram), _histograms),
     (_kind(NDHistogram), _many_axes),
     (_kind(Pad), _pads),
+    (_kind(Primitive), _shapes),
     (_kind(Graph), _graphs),
     (_kind(Efficiency), _efficiencies),
     (_kind(Function), _functions),

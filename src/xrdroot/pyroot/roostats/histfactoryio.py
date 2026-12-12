@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...histfactory.model import _hf
-from ...histfactory.output import not_written, write_measurement
+from ...histfactory.output import write_measurement
 from ...histfactory.systematics import HistFactoryError
 from ...roofit.messages import ERROR, INFO, PROGRESS
 
@@ -60,13 +60,14 @@ def read_histogram(files: dict[str, Any], InputFile: str, HistoPath: str, HistoN
 
 
 def write_model(measurement: Any, filename: str, ws: Any, channel: Any = None) -> None:
-    """The file of a workspace: the measurement's histograms - of one channel, if given."""
+    """The file of a workspace: it, and the measurement's histograms - of one channel, if
+    given."""
     import copy
 
     from ..core.files import TFile
 
     handle = TFile.Open(filename, "RECREATE")
-    not_written(f"the RooWorkspace {ws.GetName()}", filename)
+    handle.WriteTObject(ws)
     if channel is not None:
         measurement = copy.deepcopy(measurement)
         measurement.GetChannels().clear()

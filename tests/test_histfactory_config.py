@@ -193,7 +193,7 @@ def test_a_constraint_type_root_does_not_know_is_refused_as_root_says(
 def test_data_prints_where_its_histogram_is_read_from() -> None:
     data = Data("dh", "f.root", "p")
     assert printed(data) == (
-        "\t \t InputFile: f.root\t HistoName: dh\t HistoPath: p\t HistoAddress: 0x0\n"
+        "\t \t InputFile: f.root\t HistoName: dh\t HistoPath: p\t HistoAddress: 0\n"
     )
     data.SetName("extra")
     hist = TH1F("h", "", 1, 0, 1)
@@ -201,7 +201,7 @@ def test_data_prints_where_its_histogram_is_read_from() -> None:
     copied = copy.deepcopy(data)
     assert (data.GetName(), data.GetHistoName(), copied.GetHisto() is not hist) == (
         "extra", "h", True)  # fmt: skip
-    assert "HistoAddress: 0x" in printed(data) and "0x0" not in printed(data)
+    assert "HistoAddress: 0x" in printed(data) and "Address: 0\n" not in printed(data)
 
 
 def signal() -> Sample:
@@ -214,8 +214,8 @@ def signal() -> Sample:
 SAMPLE = (
     "\t \t Name: sig\t \t Channel: {channel}\t NormalizeByTheory: False\t StatErrorActivate: "
     "False\n\t \t \t \t \t InputFile: f.root\t HistName: hsig\t HistoPath: dir\t HistoAddress: "
-    "0x0\n\t \t \t StatError Activate: 1\t InputFile: f.root\t HistName: err\t HistoPath: ed\t "
-    "HistoAddress: 0x0\n"
+    "0\n\t \t \t StatError Activate: 1\t InputFile: f.root\t HistName: err\t HistoPath: ed\t "
+    "HistoAddress: 0\n"
 )
 
 
@@ -282,7 +282,7 @@ def test_a_counting_sample_is_a_one_bin_histogram_of_its_value() -> None:
 
 CHANNEL = (
     "\t Channel Name: chan\t InputFile: c.root\n\t Data:\n\t \t InputFile: f.root\t HistoName: "
-    "dh\t HistoPath: p\t HistoAddress: 0x0\n\t statErrorConfig:\n\t \t RelErrorThreshold: "
+    "dh\t HistoPath: p\t HistoAddress: 0\n\t statErrorConfig:\n\t \t RelErrorThreshold: "
     "0.05\t ConstraintType: Poisson\n\t Samples: \n" + SAMPLE.format(channel="chan")
     + "\t End of Channel chan\n"
 )  # fmt: skip
@@ -468,10 +468,10 @@ def test_an_asimov_sets_its_values_then_fixes_its_parameters_saying_so(capsys: A
 
 
 @pytest.mark.parametrize(("setup", "said"), [
-    (lambda a: a.SetParamValue("nu", 1.0), "Error: Trying to set variable: 0x0 to a specific "
+    (lambda a: a.SetParamValue("nu", 1.0), "Error: Trying to set variable: 0 to a specific "
      "value in creation of asimov dataset: a but this variable doesn't appear to exist in the "
      "workspace\n"),
-    (lambda a: a.SetFixedParam("nu"), "Error: Trying to set variable: 0x0 constant in creation "
+    (lambda a: a.SetFixedParam("nu"), "Error: Trying to set variable: 0 constant in creation "
      "of asimov dataset: a but this variable doesn't appear to exist in the workspace\n"),
     (lambda a: a.SetParamValue("mu", 9.0), "Error: Attempting to set variable: 0x"),
 ])  # fmt: skip

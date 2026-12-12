@@ -174,6 +174,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('roofit.current_directory', 'default'): (
         'pyroot', 'xrdroot.pyroot.core.directories', 'current_directory',
     ),
+    ('roofit.drawn_record', 'default'): (
+        'pyroot', 'xrdroot.pyroot.roofit.frames', 'drawn_record',
+    ),
     ('roofit.binding_name', 'default'): (
         'pyroot', 'xrdroot.pyroot.roofit.bindings', 'registered_name',
     ),

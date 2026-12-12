@@ -101,8 +101,8 @@ def test_a_formula_made_here_keeps_its_expression_and_its_value_through_a_file(
     form = ROOT.RooFormulaVar("form", "form", "x*x+2*y", ROOT.RooArgList(x, y))
     wrapped = ROOT.RooWrapperPdf("wrapform", "wrapform", form)
     workspace = ROOT.RooWorkspace("w", "w")
-    for one in (form, wrapped):
-        workspace.Import(one)
+    assert workspace.Import(form) is False
+    assert workspace.Import(wrapped, ROOT.RooFit.RecycleConflictNodes()) is False
     before = form.getVal()
     filename = tmp_path / "made.root"
     assert workspace.writeToFile(str(filename)) is True
