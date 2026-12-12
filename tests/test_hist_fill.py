@@ -174,11 +174,11 @@ def test_a_number_fills_as_an_array_of_one_does():
 
 
 def test_an_even_axis_finds_a_bin_the_way_root_works_it_out():
-    # 10 * 0.3 is 3.0000000000000004, so ROOT puts 0.3 in the fourth bin even
-    # though the edge it would be compared with, 0.1 * 3, is above it.
+    # 10 * 0.3 is 3.0000000000000004, but ROOT 6.40 asks the bin's edges after dividing, and
+    # the fourth bin starts at 0.1 * 3, a double above 0.3: TH1D(10, 0, 1).FindBin(0.3) is 3.
     h = Histogram.book("h", (10, 0.0, 1.0))
     assert h.axes[0].edges()[3] > 0.3
-    assert h.find_bin(0.3) == 4
+    assert h.find_bin(0.3) == 3
     uneven = Histogram.book("u", [0.0, 0.1, 0.30000000000000004, 1.0])
     assert uneven.find_bin(0.3) == 2
     assert uneven.find_bin([0.1, -1, 1.0, np.nan]).tolist() == [2, 0, 4, 4]

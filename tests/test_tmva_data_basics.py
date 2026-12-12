@@ -114,6 +114,11 @@ def test_the_configuration_is_one_and_is_set_through_its_setters(session):
     config.SetNumWorkers(3)
     assert (config.use_color, config.silent, config.draw_progress_bar) == (False, True, True)
     assert config.GetNumWorkers() == 3 and config.GetNCpu() >= 1
+    assert ROOT.TMVA.gConfig() is config  # whose threads are ROOT's, once ROOT's TMVA is there
+    ROOT.ROOT.EnableImplicitMT(3)
+    assert config.GetNCpu() == 3
+    ROOT.ROOT.DisableImplicitMT()
+    assert config.GetNCpu() == 1
     config.SetNumWorkers(1)
 
 

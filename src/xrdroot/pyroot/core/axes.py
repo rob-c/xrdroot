@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from ...booking import even_bin
 from ...cppstd.contraction import fmuladd
 from ...fillrandom import AXIS_RANGE
 from .messages import message
@@ -276,7 +277,7 @@ class TAxis(TNamed, TAttAxis):
             return self.GetNbins() + 1
         if self.IsVariableBinSize():
             return int(np.searchsorted(self._edges(), x, side="right"))
-        return 1 + int(self.GetNbins() * (x - self.GetXmin()) / (self.GetXmax() - self.GetXmin()))
+        return even_bin(self.GetNbins(), self.GetXmin(), self.GetXmax(), x)
 
     def FindFixBin(self, x: Any) -> int:
         if isinstance(x, str):
@@ -329,6 +330,7 @@ class TAxis(TNamed, TAttAxis):
 
     def SetLimits(self, xmin: float, xmax: float) -> None:
         self._row["fXmin"], self._row["fXmax"] = float(xmin), float(xmax)
+        self._rebinned()
 
     def Set(self, nbins: int, xlow: Any, xup: Any = None) -> None:
         """``Set(n, low, high)`` or ``Set(n, edges)``: the binning, changed."""
@@ -337,6 +339,18 @@ class TAxis(TNamed, TAttAxis):
         spec = (int(nbins), float(xlow), float(xup)) if xup is not None else list(xlow)[: nbins + 1]
         made = binning(spec)
         self._row.update(fNbins=made.nbins, fXmin=made.low, fXmax=made.high, fXbins=made.stored)
+        self._rebinned()
+
+    def _rebinned(self) -> None:
+        """Have the histogram this is an axis of fill, and be read, by the binning just set.
+
+        Not where the number of bins is another: the histogram has the cells it was booked
+        with, and is given others by ``SetBins``, ``Set`` being of the axis alone.
+        """
+        histogram = getattr(self._owner, "_xrd", None)
+        for axis in getattr(histogram, "axes", ()):
+            if axis._row is self._row and axis.nbins == self._row["fNbins"]:
+                axis.reread()
 
     # -- labels and time ---------------------------------------------------------------------
 
