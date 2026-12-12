@@ -92,9 +92,13 @@ def test_axes_that_may_grow_and_bars_are_noted():
     )
 
 
-def test_macros_are_loaded_once_by_the_interpreter():
-    """``.L m.C`` once and then ``.x n.C``: the line processor is the namespace's own hook, so no
-    macro has to exist on disk - a test that needed one was reading another test's leftover."""
+def test_macros_are_loaded_once_by_the_interpreter(tmp_path, monkeypatch):
+    """``.L m.C`` once and then ``.x n.C``: the line processor is the namespace's own hook, so the
+    macros only have to be there, as ROOT looks for them before it loads or runs one."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ROOT.gROOT, "_macro_path", ".")
+    for name in ("m.C", "n.C"):
+        (tmp_path / name).touch()
     seen = []
     troot.set_line_processor(seen.append)
     try:

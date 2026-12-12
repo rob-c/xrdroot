@@ -70,10 +70,21 @@ def test_transform_writes_a_container_in_place() -> None:
     assert transformed("abc", 1, None, "xyz", 1, toupper) == "xBC"
 
 
-def test_transform_is_refused_with_a_second_input_range() -> None:
-    source = """void t() { std::vector<int> a, b;
-    std::transform(a.begin(), a.end(), b.begin(), b.begin(), f); }"""
-    with pytest.raises(Refusal, match="std::transform of two ranges into a third"):
+def test_transform_combines_two_ranges_into_a_third_or_into_the_second(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The numbers are what ROOT prints for the same lines."""
+    body = """std::vector<int> a{1, 2, 3}, b{10, 20, 30}, c(3);
+    std::transform(a.begin(), a.end(), b.begin(), c.begin(), [](int x, int y) { return y - x; });
+    printf("%d %d %d\\n", c[0], c[1], c[2]);
+    std::transform(a.begin(), a.end(), b.begin(), b.begin(), std::plus<int>());
+    printf("%d %d %d\\n", b[0], b[1], b[2]);"""
+    assert block(capsys, body) == "9 18 27\n11 22 33\n"
+
+
+def test_transform_is_refused_without_what_it_does_to_each() -> None:
+    source = "void t() { std::vector<int> a; std::transform(a.begin(), a.end(), a.begin()); }"
+    with pytest.raises(Refusal, match="std::transform with 3 arguments"):
         translate(source, "t.C")
 
 

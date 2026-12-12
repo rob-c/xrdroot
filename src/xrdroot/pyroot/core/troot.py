@@ -27,6 +27,7 @@ from typing import Any
 from ... import plugins, stdio
 from ...cppstd.cells import Cell
 from ...errors import UnsupportedFeatureError
+from . import macrofiles
 from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
 from .messages import message
@@ -867,7 +868,11 @@ class TROOT(TDirectory):
 
     def ProcessLine(self, line: Any, error: Any = None) -> Any:
         """``ProcessLine``: a line of C++, run by :mod:`xrdroot.pycint`."""
-        return _line_run(_processor(f"gROOT.ProcessLine({str(line)!r})"), str(line))
+        found, failed = macrofiles.command(str(line), self.GetMacroPath())
+        if found is None:
+            _handed(error, failed)
+            return 0
+        return _line_run(_processor(f"gROOT.ProcessLine({str(line)!r})"), found)
 
     def ProcessLineSync(self, line: Any, error: Any = None) -> Any:
         return self.ProcessLine(line, error)
@@ -877,13 +882,30 @@ class TROOT(TDirectory):
         return _line_run(_fast_processor(f"gROOT.ProcessLineFast({str(line)!r})"), str(line))
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
-        """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
-        return self.ProcessLine(f".x {filename}")
+        """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`; ``0`` if there is none."""
+        found = macrofiles.found(filename, self.GetMacroPath(), "TROOT::Macro")
+        if found is None:
+            _handed(error, TInterpreter.kFatal)
+            return 0
+        return self.ProcessLine(f".x {found}")
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> int:
-        """``LoadMacro``: ``.L filename``, loaded by :mod:`xrdroot.pycint`."""
-        self.ProcessLine(f".L {filename}")
+        """``LoadMacro``: ``.L filename``, loaded by :mod:`xrdroot.pycint`; ``-1`` if there is
+        none. ``check`` only looks whether there is, and says nothing."""
+        location = "" if check else "TROOT::LoadMacro"
+        found = macrofiles.found(filename, self.GetMacroPath(), location)
+        if found is None:
+            _handed(error, TInterpreter.kFatal)
+            return -1
+        if not check:
+            self.ProcessLine(f".L {found}")
         return 0
+
+
+def _handed(error: Any, code: int | None) -> None:
+    """An error handed back through ``int *error``, where the caller gave one and there is one."""
+    if code is not None and hasattr(error, "value"):
+        error.value = code
 
 
 #: ``ROOT.SetHeuristicMemoryPolicy``'s deprecation text, as ROOT 6.40 gives it.
@@ -1012,11 +1034,11 @@ class TInterpreter:
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> None:
         """``LoadMacro``: ``.L filename``, by the translator."""
-        gROOT.LoadMacro(filename)
-        self.__dict__.setdefault("_loaded", set()).add(str(filename))
+        if gROOT.LoadMacro(filename, error, check) == 0:
+            self.__dict__.setdefault("_loaded", set()).add(str(filename))
 
     def ExecuteMacro(self, filename: Any, error: Any = None) -> Any:
-        return gROOT.Macro(filename)
+        return gROOT.ProcessLine(f".x {filename}", error)
 
     def AddIncludePath(self, path: Any) -> None:
         """``AddIncludePath``: nothing is compiled, so there is nothing to include."""

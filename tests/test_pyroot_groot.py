@@ -155,8 +155,11 @@ def test_cpp_is_refused_by_name_without_the_translator(monkeypatch):
         ROOT.gInterpreter.Declare("int f();")
 
 
-def test_cpp_goes_to_the_translator_when_it_is_installed(monkeypatch):
+def test_cpp_goes_to_the_translator_when_it_is_installed(monkeypatch, tmp_path):
     seen = []
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(ROOT.gROOT, "_macro_path", ".")
+    (tmp_path / "m.C").write_text("void m() {}")  # a macro is looked for before it is run
     fake = types.ModuleType("xrdroot.pycint.execute")
     fake.process_line = lambda text: seen.append(text) or 7
     monkeypatch.setitem(sys.modules, "xrdroot.pycint.execute", fake)
