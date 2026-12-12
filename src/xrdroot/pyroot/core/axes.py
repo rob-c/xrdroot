@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from ...booking import even_bin
 from ...cppstd.contraction import fmuladd
 from ...fillrandom import AXIS_RANGE
 from .messages import message
@@ -276,7 +277,7 @@ class TAxis(TNamed, TAttAxis):
             return self.GetNbins() + 1
         if self.IsVariableBinSize():
             return int(np.searchsorted(self._edges(), x, side="right"))
-        return 1 + int(self.GetNbins() * (x - self.GetXmin()) / (self.GetXmax() - self.GetXmin()))
+        return even_bin(self.GetNbins(), self.GetXmin(), self.GetXmax(), x)
 
     def FindFixBin(self, x: Any) -> int:
         if isinstance(x, str):
