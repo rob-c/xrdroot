@@ -5,6 +5,8 @@ The colours and places asserted are what ROOT answered of the same histogram.
 
 from __future__ import annotations
 
+import importlib
+
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -126,6 +128,16 @@ def test_unzoom_forgets_the_least_and_the_most_the_histogram_was_given(_canvas):
     hist.SetMinimum(2)
     palette.UnZoom()
     assert hist.GetMinimumStored() == -1111
+    solid = ROOT.TH3D("solid", "", 2, 0, 2, 2, 0, 2, 2, 0, 2)
+    solid.SetMinimum(2)  # which ROOT leaves to one of three dimensions
+    TPaletteAxis(0.9, 0.1, 0.95, 0.9, solid).UnZoom()
+    assert solid.GetMinimumStored() == 2
+
+
+@pytest.mark.parametrize("name", ["boxes", "colourlevels", "contourfill", "paletteaxis"])
+def test_the_canvas_package_has_its_engines_modules_by_their_names(name):
+    engine = importlib.import_module(f"pycanvas.{name}")
+    assert importlib.import_module(f"xrdroot.canvas.{name}") is engine
 
 
 def test_a_palette_is_logarithmic_as_the_pad_is_unless_told(_canvas):
