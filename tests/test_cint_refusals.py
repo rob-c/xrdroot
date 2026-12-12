@@ -48,9 +48,7 @@ def test_the_corners_of_the_grammar_are_read(source: str, fragment: str) -> None
         ("switch (x) case 1: break;", "a switch whose body is not a block"),
         ("switch (x) { case 1 ... 3: break; }", "a case range"),
         ('asm("nop");', "inline assembly"),
-        ("typedef enum { kA } E;", "a typedef of an enum defined in place"),
         ("struct { int a; };", "an unnamed struct, which has no name"),
-        ("int n = sizeof...(args);", "sizeof of a type whose size"),
         ("int x = 10_km;", "10_km is a user-defined literal"),
         (
             'std::string s = "ab"; std::replace(s.begin() + 1, s.end(), \'a\', \'b\');',
@@ -88,17 +86,9 @@ def test_constructs_with_no_python_are_refused_by_name_at_their_line(source: str
 @pytest.mark.parametrize(
     ("source", "why"),
     [
-        ("struct A { void *operator new(size_t n); };", "a class's own operator new or delete"),
-        ("template <typename... Args> void f(Args... args) {}", "a variadic template"),
         ("template <template <typename> int C> void f() {}",
          "a template template parameter that names a value"),
-        ("auto f = [](auto... xs) { return 0; };", "a parameter pack, which a variadic"),
-        ("int f() try { return 1; } catch (...) { return 0; }", "a function-try-block"),
         ("struct A { int bits : 3; };", "the bit-field bits"),
-        (
-            "template void f<int>(int);\nstruct B { B operator,(B o) { return *this; } };",
-            "the operator , defined for a class",
-        ),
         (
             "struct V { int x; };\nV operator&&(V a, V b) { return a; }",
             "the operator && defined outside a class",
@@ -109,3 +99,20 @@ def test_constructs_with_no_python_are_refused_by_name_at_their_line(source: str
 def test_declarations_with_no_python_are_refused_by_name(source: str, why: str) -> None:
     with pytest.raises(Refusal, match=why):
         translate(source, "t.C")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "void t() { typedef enum { kA } E; }",
+        "void t() { int n = sizeof...(args); }",
+        "struct A { void *operator new(size_t n); };",
+        "template <typename... Args> void f(Args... args) {}",
+        "auto f = [](auto... xs) { return 0; };",
+        "int f() try { return 1; } catch (...) { return 0; }",
+        "template void f<int>(int);\nstruct B { B operator,(B o) { return *this; } };",
+    ],
+)
+def test_newly_supported_cpp_constructs_translate_cleanly(source: str) -> None:
+    text = translate(source, "t.C")
+    compile(text, "t.C", "exec")
