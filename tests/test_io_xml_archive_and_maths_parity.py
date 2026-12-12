@@ -9,7 +9,8 @@ from typing import Any
 import numpy as np
 
 import xrdroot.pyroot as ROOT
-from xrdroot.pyroot.core import archive, fitters, mathsmore, reflection, unfold, xmlbuffer
+from xrdroot.pyroot import unfold
+from xrdroot.pyroot.core import archive, fitters, mathsmore, reflection, xmlbuffer
 
 
 def test_tbuffer_xml_round_trips_objects_and_primitives() -> None:
@@ -210,20 +211,23 @@ def test_tunfold_and_tunfold_density_recover_truth_spectrum() -> None:
         unfold.TUnfold.kEConstraintNone,
     )
     unf.SetInput(measured)
-    chi2 = unf.DoUnfold(0.0)
+    most = unf.DoUnfold(0.0)
     out = ROOT.TH1D("out", "out", 3, 0.0, 3.0)
     unf.GetOutput(out)
     got = np.array([out.GetBinContent(i) for i in range(1, 4)])
-    assert np.allclose(got, truth, rtol=1e-4)
-    assert (chi2 < 1e-6, unf.GetNdf(), unf.GetTau(), unf.GetChi2A() < 1e-6) == (True, 0, 0.0, True)
+    # ROOT 6.40.04 answers 90, 240 and 45: a response's column is what its truth bin's events
+    # became, so TUnfold divides by its sum - 0.9, 1.2 and 0.9 here - before it unfolds.
+    assert np.allclose(got, truth * mat.sum(axis=0), rtol=1e-4)
+    assert most == unf.GetRhoMax() > 0.0  # and DoUnfold returns that, not the chi-squared
+    assert (unf.GetNdf(), unf.GetTau(), unf.GetChi2A() < 1e-6) == (0, 0.0, True)
 
     lcurve = ROOT.TGraph()
     best_idx = unf.ScanLcurve(5, 1e-5, 1e-1, lcurve)
-    unf.ScanLcurve(3, 1e-4, 1e-2)
+    assert unf.ScanLcurve(3, 1e-4, 1e-2) == 1
     emat = ROOT.TH2D("emat", "emat", 3, 0.0, 3.0, 3, 0.0, 3.0)
     rho = ROOT.TH2D("rho", "rho", 3, 0.0, 3.0, 3, 0.0, 3.0)
-    unf.GetEmatrixTotal(emat)
-    unf.GetRhoIJtotal(rho)
+    unf.GetEmatrix(emat)  # the totals are TUnfoldSys's, which has systematic errors
+    unf.GetRhoIJ(rho)
     assert (
         0 <= best_idx < 5,
         lcurve.GetN(),
@@ -250,16 +254,19 @@ def test_tunfold_binning_regmodes_and_density_helpers() -> None:
         h_axes.GetNbinsX(),
     ) == (4, 1, 5, 4, 3, 3)
 
-    assert (
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeNone).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeSize).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeDerivative).shape,
-        unfold._regularisation_matrix(3, unfold.TUnfold.kRegModeCurvature).shape,
-    ) == ((0, 3), (3, 3), (2, 3), (1, 3))
-
     resp = ROOT.TH2D("r2", "r2", 3, 0.0, 3.0, 3, 0.0, 3.0)
     for i in range(1, 4):
         resp.SetBinContent(i, i, 1.0)
+    modes = (
+        unfold.TUnfold.kRegModeNone,
+        unfold.TUnfold.kRegModeSize,
+        unfold.TUnfold.kRegModeDerivative,
+        unfold.TUnfold.kRegModeCurvature,
+    )
+    # How many conditions each puts, as ROOT counts them: none at all are one empty row.
+    assert [
+        unfold.TUnfold(resp, unfold.TUnfold.kHistMapOutputHoriz, mode).GetNr() for mode in modes
+    ] == [1, 3, 2, 1]
     meas = ROOT.TH1D("m2", "m2", 3, 0.0, 3.0)
     for i, v in enumerate((10.0, 20.0, 30.0), start=1):
         meas.SetBinContent(i, v)

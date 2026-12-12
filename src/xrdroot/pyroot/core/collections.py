@@ -1034,8 +1034,9 @@ class TObjString(TNamed):
     def __init__(self, text: Any = "") -> None:
         super().__init__(str(text), "")
 
-    def GetString(self) -> str:
-        return self.GetName()
+    def GetString(self) -> TString:
+        """``GetString``: the string, a ``const TString &`` in ROOT, which answers ``Data``."""
+        return TString(self.GetName())
 
     def Print(self, *rest: Any) -> None:
         """``Print``: ``TObjString = two``, as ROOT's ``TObjString::Print`` writes it.

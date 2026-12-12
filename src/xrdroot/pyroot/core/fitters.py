@@ -13,14 +13,15 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.cells import Cell
 from ...function.distributions import normal_quantile, student_quantile
 from .messages import message
 from .objects import TNamed
 
 __all__ = ["TVirtualFitter", "TBackCompFitter"]
 
-#: The fit ``GetFitter`` hands back: the result of the latest ``Fit``.
-LATEST: dict[str, Any] = {"result": None}
+#: The result of the latest ``Fit``, and the fitter ``GetFitter`` hands back over it.
+LATEST: dict[str, Any] = {"result": None, "fitter": None}
 
 
 def correction(result: Any, cl: float, norm: bool = True) -> float:
@@ -115,21 +116,58 @@ class TVirtualFitter(TNamed):
     CLASS_TITLE = "Abstract interface for fitting"
     _default = "Minuit"
     _active: Any = None
+    _result: Any = None
+    _object: Any = None
+    _function: Any = None
+    _fcn: Any = None
 
     @staticmethod
     def GetFitter() -> Any:
-        """``GetFitter``: the latest fit's fitter - ``None`` before any fit."""
-        if LATEST["result"] is not None:
-            return TBackCompFitter(LATEST["result"])
-        return TVirtualFitter._active
+        """``GetFitter``: the latest fit's fitter, or before any fit the one ``Fitter`` made -
+        ``None`` before either."""
+        latest = LATEST["result"]
+        if latest is None:
+            return TVirtualFitter._active
+        held = LATEST["fitter"]
+        if held is None or held._result is not latest:
+            held = LATEST["fitter"] = TBackCompFitter(latest)
+        return held
 
     @staticmethod
     def Fitter(obj: Any = None, maxpar: int = 25) -> Any:
-        """``TVirtualFitter::Fitter(obj, maxpar)``: active fitter or a fresh Minuit fitter."""
-        if obj is not None and LATEST["result"] is not None:
-            return TBackCompFitter(LATEST["result"])
-        TVirtualFitter._active = _VirtualMinuitFitter(int(maxpar))
-        return TVirtualFitter._active
+        """``TVirtualFitter::Fitter(obj, maxpar)``: active fitter or a fresh Minuit fitter.
+
+        Given what is to be fitted, it is the fitter whose ``SetFCN`` says what ``Fit`` with
+        option ``U`` is to minimise.
+        """
+        found = None if obj is None else TVirtualFitter.GetFitter()
+        if found is None:
+            found = TVirtualFitter._active = _VirtualMinuitFitter(int(maxpar))
+        found.SetObjectFit(obj)
+        return found
+
+    # -- what a function to minimise asks of the fitter ------------------------------------
+
+    def SetFCN(self, fcn: Any) -> None:
+        """``SetFCN(fcn)``: what option ``U`` minimises, ``fcn(npar, gin, f, par, flag)``."""
+        self._fcn = fcn
+
+    def GetFCN(self) -> Any:
+        return self._fcn
+
+    def SetObjectFit(self, obj: Any) -> None:
+        """``SetObjectFit``: the histogram or graph the function finds its points in."""
+        self._object = obj
+
+    def GetObjectFit(self) -> Any:
+        return self._object
+
+    def SetUserFunc(self, function: Any) -> None:
+        """``SetUserFunc``: the ``TF1`` being fitted, which ``Fit`` gives it."""
+        self._function = function
+
+    def GetUserFunc(self) -> Any:
+        return self._function
 
     @staticmethod
     def SetDefaultFitter(name: Any = "") -> None:
@@ -159,6 +197,7 @@ class _VirtualMinuitFitter(TVirtualFitter):
         return 0
 
     def SetFCN(self, fcn: Any) -> None:
+        super().SetFCN(fcn)
         self._minuit.SetFCN(fcn)
 
     def ExecuteCommand(self, command: Any, args: Any = None, nargs: int = 0) -> int:
@@ -180,6 +219,43 @@ class _VirtualMinuitFitter(TVirtualFitter):
     def GetCovarianceMatrixElement(self, i: int, j: int) -> float:
         cov = self._minuit._covariance()
         return 0.0 if cov is None else float(cov[int(i), int(j)])
+
+
+#: ``flag`` of a call of the function for its value alone, neither the first nor the last.
+VALUE = 4
+
+
+def user_objective(option: str, obj: Any, function: Any) -> Any:
+    """What option ``U`` minimises, of the parameters alone - ``None`` without that option or
+    without a ``SetFCN``, where ROOT fits as if it had not been asked.
+
+    The function finds its points and its model through the fitter, so they are put there
+    first; the number of parameters and the value are references, which are cells here.
+    """
+    fitter = TVirtualFitter.GetFitter()
+    if "U" not in option.upper() or fitter is None or fitter.GetFCN() is None:
+        return None
+    fcn = fitter.GetFCN()
+    fitter.SetObjectFit(obj)
+    fitter.SetUserFunc(function)
+
+    def objective(params: Any) -> float:
+        npar, value = Cell(len(params), "int"), Cell(0.0, "double")
+        fcn(npar, None, value, np.asarray(params, dtype=np.float64), VALUE)
+        return float(value.value)
+
+    return objective
+
+
+def fitted(result: Any, obj: Any, function: Any, by_user: bool) -> None:
+    """Note the fit just made: ``GetFitter`` is its fitter from here on, which keeps the
+    function to minimise where option ``U`` used one, for the next fit to use again."""
+    fcn = TVirtualFitter.GetFitter().GetFCN() if by_user else None
+    LATEST["result"] = result
+    found = TVirtualFitter.GetFitter()
+    found.SetObjectFit(obj)
+    found.SetUserFunc(function)
+    found.SetFCN(fcn)
 
 
 class TBackCompFitter(TVirtualFitter):

@@ -78,7 +78,6 @@ FAMILIES = (
     "fits",
     "fitters",
     "fractionfit",
-    "unfold",
     "graphs",
     "graphs2d",
     "graphsmooth",

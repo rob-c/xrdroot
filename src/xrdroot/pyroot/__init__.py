@@ -66,6 +66,7 @@ LATER = (
     "vectors",
     "linalg",
     "minuit2",
+    "unfold",
     "foam",
     "fitshdu",
     "graphics.images",

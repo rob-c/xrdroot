@@ -1,0 +1,563 @@
+== schemes
+[3000] TUnfoldBinning::AddBinning: binning "a" already has parent "tree", can not be added to tree
+1
+1 a
+[3000] TUnfoldBinning::GetDistributionAverageBinSize: axis 7 does not exist
+0 3
+4 0 9
+two 1 1
+1 0 0.25
+13
+[3000] TUnfoldBinning::SetBinMapEntry: global bin number 99 outside range (max=30)
+ -1 -1 5 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+next 15: -1 10 11 12 13 14 10 11 12 13 14 10 11 12 13 14 10 11 12 13 14 10 11 12 13 14 -1 -1 -1
+[3000] TUnfoldBinning::FillBinMap1D: distribution a with steering=p[U] is not 1D
+next 10
+ 1/0: 3 -1 0 2 1 1/1: 2 16 1.5 6 0.5 1/2: 0 -1 0 -1 0
+ 4/0: 3 3 -4 5 5 4/1: 2 19 1.5 9 0.5 4/2: 0 -1 0 -1 0
+ 7/0: 3 6 -1 8 2 7/1: 2 2 -0.5 12 0.5 7/2: 0 -1 0 -1 0
+ 10/0: 3 9 -5 -1 0 10/1: 2 5 -0.5 15 0.5 10/2: 0 -1 0 -1 0
+ 13/0: 3 12 -2 14 4 13/1: 2 8 -0.5 18 0.5 13/2: 0 -1 0 -1 0
+ 16/0: 3 -1 0 17 1 16/1: 2 11 -0.5 21 0.5 16/2: 0 -1 0 -1 0
+ 19/0: 3 18 -4 20 5 19/1: 2 14 -0.5 24 0.5 19/2: 0 -1 0 -1 0
+ 22/0: 3 21 -1 23 2 22/1: 2 17 -0.5 -1 0 22/2: 0 -1 0 -1 0
+ 25/0: 3 24 -5 -1 0 25/1: 2 20 -0.5 -1 0 25/2: 0 -1 0 -1 0
+0 0
+2 2 1 1
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "p" does not end with [options]
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "p" does not end with [options]
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "p" does not end with [options]
+[2000] TUnfoldBinning::CreateHistogram: Original binning can not be represented as THxx
+TH1D 28
+TH3D 2 3 2 'x' 'y' 'z'
+[1000] TUnfoldBinning::CreateErrorMatrixHistogram: Original binning can not be represented on one axis
+48 'pair' 'cube'
+TH2D 3 2 1 'y' 'z' ''
+[1000] TUnfoldBinning::CreateErrorMatrixHistogram: Original binning can not be represented on one axis
+12 'pair' 'cube'
+TH1D 2 1 1 'z' '' ''
+2 'pair' 'z'
+TH3D 2 3 2 'x' 'y' 'z'
+[1000] TUnfoldBinning::CreateErrorMatrixHistogram: Original binning can not be represented on one axis
+32 'pair' 'cube'
+TH2D 3 2 1 'y' 'z' ''
+[1000] TUnfoldBinning::CreateErrorMatrixHistogram: Original binning can not be represented on one axis
+12 'pair' 'cube'
+[2000] TUnfoldBinning::CreateHistogram: Original binning can not be represented as THxx
+TH1D 1 1 1 'cube' '' ''
+[1000] TUnfoldBinning::CreateErrorMatrixHistogram: Original binning can not be represented on one axis
+1 'pair' 'cube'
+17 48 1.8 366
+TUnfoldBinning "tree" has 28 bins [1,29] nTH1x=28
+  TUnfoldBinning "a" has 25 bins [1,26] nTH1x=25
+   distribution: 25 bins
+    "p" nbin=3 plus underflow plus overflow
+    "q" nbin=4 plus overflow
+  #1 (a:q[-1,-0.5]:p[ufl]) size=0.5 factor=1
+  #2 (a:q[-1,-0.5]:p[0,1]) size=0.5 factor=1
+  #3 (a:q[-1,-0.5]:p[1,4]) size=1.5 factor=1
+  #4 (a:q[-1,-0.5]:p[4,9]) size=2.5 factor=1
+  #5 (a:q[-1,-0.5]:p[ofl]) size=2.5 factor=1
+  #6 (a:q[-0.5,0]:p[ufl]) size=0.5 factor=1
+  #7 (a:q[-0.5,0]:p[0,1]) size=0.5 factor=1
+  #8 (a:q[-0.5,0]:p[1,4]) size=1.5 factor=1
+  #9 (a:q[-0.5,0]:p[4,9]) size=2.5 factor=1
+  #10 (a:q[-0.5,0]:p[ofl]) size=2.5 factor=1
+  #11 (a:q[0,0.5]:p[ufl]) size=0.5 factor=1
+  #12 (a:q[0,0.5]:p[0,1]) size=0.5 factor=1
+  #13 (a:q[0,0.5]:p[1,4]) size=1.5 factor=1
+  #14 (a:q[0,0.5]:p[4,9]) size=2.5 factor=1
+  #15 (a:q[0,0.5]:p[ofl]) size=2.5 factor=1
+  #16 (a:q[0.5,1]:p[ufl]) size=0.5 factor=1
+  #17 (a:q[0.5,1]:p[0,1]) size=0.5 factor=1
+  #18 (a:q[0.5,1]:p[1,4]) size=1.5 factor=1
+  #19 (a:q[0.5,1]:p[4,9]) size=2.5 factor=1
+  #20 (a:q[0.5,1]:p[ofl]) size=2.5 factor=1
+  #21 (a:q[ofl]:p[ufl]) size=0.5 factor=1
+  #22 (a:q[ofl]:p[0,1]) size=0.5 factor=1
+  #23 (a:q[ofl]:p[1,4]) size=1.5 factor=1
+  #24 (a:q[ofl]:p[4,9]) size=2.5 factor=1
+  #25 (a:q[ofl]:p[ofl]) size=2.5 factor=1
+  TUnfoldBinning "flat" has 3 bins [26,29] nTH1x=3
+   distribution: 3 bins
+   no axis
+   names: one;two
+  #26 (flatone) size=0 factor=2
+  #27 (flattwo) size=0 factor=2
+  #28 (flat 2) size=0 factor=2
+29 tree
+== documents
+parsed 0
+[2000] TXMLNode::AddAxisXML: attribute repeat=0 changed to repeat=1
+[3000] TXMLNode::ImportXMLNode: while reading per-bin factors node=main length=5 (expected 2)
+[3000] TXMLNode::ImportXMLNode: while reading per-bin factors TUnfoldBinning=inner expected 3 found 2
+TUnfoldBinning "main" has 5 bins [1,6] nTH1x=5
+ distribution: 2 bins
+  "x" nbin=2
+#1 (main:x[-1,-0.5]) size=0.5 factor=2
+#2 (main:x[-0.5,1.5]) size=2 factor=2
+#3 (innerp) size=0 factor=1
+#4 (inner 1) size=0 factor=1
+#5 (inner 2) size=0 factor=1
+  TUnfoldBinning "inner" has 3 bins [3,6] nTH1x=3
+   distribution: 3 bins
+   no axis
+   names: p
+  #3 (innerp) size=0 factor=1
+  #4 (inner 1) size=0 factor=1
+  #5 (inner 2) size=0 factor=1
+1
+edges.xml 449
+edges.dtd 706
+== refused
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldSys::RegularizeBins: regmode = 4 is not valid
+0
+0 0 0
+0 0
+1e-13
+[3000] TUnfoldSys::AddSysError: Source twice given twice, ignoring 2nd call.
+
+[1000] TUnfoldSys::SubtractBackground: Background subtraction prior to setting input data
+[3000] TUnfoldSys::SubtractBackground: Source bg given twice, ignoring 2nd call.
+
+0
+0.960910447 4
+twice 'x' 'x' 8 1
+ -0.0162436213922 -0.0753950363153 -0.0989871645675 -0.174799351669 -0.215432429014 -0.182803156762 -0.171176275183 -0.148737367442 -0.0910840858803 -0.0412748200728
+ 0 0 0 0 0 0 0 0 0 0
+0 0
+0
+0
+joined 'four' 'four' 4 1
+ -1 0.788556711981 0.898607819805 0.859444294401 0.66919589489 -1
+ 0 0 0 0 0 0
+== inputs
+[1000] TUnfold::SetConstraint: fConstraint=1
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[2000] TUnfoldSys::SetInput: 14/14 input bins have zero error, and are ignored.
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #0
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #1
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #2
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #3
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #4
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #5
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #6
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #7
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #8
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #9
+[3000] TUnfoldSys::SetInput: 10/10 output bins are not constrained by any data.
+100014
+[2000] TUnfoldSys::SetInput: 6/14 input bins have zero error, and are ignored.
+[2000] TUnfoldSys::SetInput: no data to constrain output bin #0
+[3000] TUnfoldSys::SetInput: One output bin [0] is not constrained by any data.
+10006
+[3000] TUnfoldSys::GetInputInverseEmatrix: number of parameters 10 > 8 (rank of input covariance). Problem can not be solved
+[1000] TUnfoldSys::InvertMSparseSymmPos: cholesky-decomposition failed, try eigenvalue analysis
+[2000] TUnfoldSys::DoUnfold: rank of output covariance is 8 expect 10
+0.5252575528 2.140199767
+[2000] TUnfoldSys::SetInput: 6/14 input bins have zero error, 1/error set to 0.300000.
+6
+0.9331248587 9.946193275 3
+0
+0.7237136936 9.976833195
+[2000] TUnfoldSys::SetInput: inverse of input covariance is taken from user input
+0
+0.6634961076 6.996635118
+0
+[1000] TUnfoldSys::InvertMSparseSymmPos: cholesky-decomposition failed, try eigenvalue analysis
+[2000] TUnfoldSys::GetInputInverseEmatrix: input covariance matrix has rank 2 expect 14
+[3000] TUnfoldSys::GetInputInverseEmatrix: number of parameters 10 > 2 (rank of input covariance). Problem can not be solved
+[1000] TUnfoldSys::InvertMSparseSymmPos: cholesky-decomposition failed, try eigenvalue analysis
+[2000] TUnfoldSys::DoUnfold: rank of output covariance is 2 expect 10
+1
+== shapes
+[1000] TUnfold::SetConstraint: fConstraint=1
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[1000] TUnfold::SetConstraint: fConstraint=1
+[2000] TUnfold::TUnfold: 3 output bins do not depend on the input data  0 3 9
+[1000] TUnfold::TUnfold: 14 input bins and 7 output bins
+[1000] TUnfold::TUnfold: 3 regularisation conditions have been skipped
+[1000] TUnfold::SetConstraint: fConstraint=1
+[1000] TUnfold::TUnfold: 5 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfold::TUnfold: too few (ny=5) input bins for nx=10 output bins
+10 7 10
+0.541372992
+0.3932670795
+[1000] TUnfold::SetConstraint: fConstraint=1
+[2000] TUnfold::TUnfold: 3 output bins do not depend on the input data  0 3 9
+[1000] TUnfold::TUnfold: 14 input bins and 7 output bins
+[1000] TUnfoldDensity::TUnfold: *NOT* unfolding bin #0 (xaxis:[ufl])
+[1000] TUnfoldDensity::TUnfold: *NOT* unfolding bin #3 (xaxis:[2,3])
+[1000] TUnfoldDensity::TUnfold: *NOT* unfolding bin #9 (xaxis:[ofl])
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing xaxis regMode=3 densityMode=3 axisSteering=*[UOB]
+without bins 'without' 'without' 8 1
+ 0 128.069511375 357.284248492 0 460.587902224 258.436953302 317.460791924 343.94422108 420.264252965 0
+ 0 26.768329601 29.1481026029 0 28.8681850465 27.270657903 24.829524965 27.9537254945 31.1864618338 0
+8.97395971
+10.11393056
+== steered
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=*[UOB]
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=t[B]
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=t[N]
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=t[p]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=t[p]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=t[p]
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=t[b]
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=1 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=1 densityMode=1 axisSteering=t
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 1 0 0 0 0 0 0 0 0 0
+ 0 0 0 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 1 0 0 0 0 0 0 0
+ 0 0 0 0 0 1 0 0 0 0 0 0
+ 0 0 0 0 0 0 1 0 0 0 0 0
+ 0 0 0 0 0 0 0 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 -1 1 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=*[UOB]
+conditions 'L' 'L' 10 5
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=t[B]
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 -1 1 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=t[N]
+[2000] TUnfoldDensity::GetL: remove invalid scheme of regularisation conditions 1 1
+[2000] TUnfoldDensity::GetL: create flat regularisation conditions scheme
+conditions 'L' 'L' 10 1
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=t[p]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=t[p]
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=t[p]
+conditions 'L' 'L' 10 7
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 -1 1 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 1 0 0 0 0 -1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=t[b]
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 -1 1 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=2 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=2 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=2 densityMode=1 axisSteering=t
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 -1 1 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 -1 1 0 0 0 0 0 0 0
+ 0 0 0 0 -1 1 0 0 0 0 0 0
+ 0 0 0 0 0 -1 1 0 0 0 0 0
+ 0 0 0 0 0 0 -1 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=
+conditions 'L' 'L' 10 5
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 -2 1 0 0 0 0 0 0 0 0
+ 0 0 1 -2 1 0 0 0 0 0 0 0
+ 0 0 0 1 -2 1 0 0 0 0 0 0
+ 0 0 0 0 1 -2 1 0 0 0 0 0
+ 0 0 0 0 0 1 -2 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=*[UOB]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=*[UOB]
+conditions 'L' 'L' 10 4
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 0.5 -1 0.5 0 0 0 0 0 0 0
+ 0 0 0 0.5 -1 0.5 0 0 0 0 0 0
+ 0 0 0 0 0.5 -1 0.5 0 0 0 0 0
+ 0 0 0 0 0 0.5 -1 0.5 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=t[B]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=t[B]
+conditions 'L' 'L' 10 5
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0.5 -1 0.5 0 0 0 0 0 0 0 0
+ 0 0 0.5 -1 0.5 0 0 0 0 0 0 0
+ 0 0 0 0.5 -1 0.5 0 0 0 0 0 0
+ 0 0 0 0 0.5 -1 0.5 0 0 0 0 0
+ 0 0 0 0 0 0.5 -1 0.5 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=t[N]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=t[N]
+[2000] TUnfoldDensity::GetL: remove invalid scheme of regularisation conditions 1 1
+[2000] TUnfoldDensity::GetL: create flat regularisation conditions scheme
+conditions 'L' 'L' 10 1
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=t[p]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=t[p]
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[3000] TUnfoldDensity::RegularizeOneDistribution: invalid option t[p] (isPeriodic) for axis t (has underflow or overflow)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=t[p]
+conditions 'L' 'L' 10 6
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 -2 1 0 0 0 0 0 0 0 0
+ 0 0 1 -2 1 0 0 0 0 0 0 0
+ 0 0 0 1 -2 1 0 0 0 0 0 0
+ 0 0 0 0 1 -2 1 0 0 0 0 0
+ 0 0 0 0 0 1 -2 1 0 0 0 0
+ 0 0 1 0 0 0 1 -2 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=t[b]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=t[b]
+conditions 'L' 'L' 10 5
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 0.5 -1 0.5 0 0 0 0 0 0 0 0
+ 0 0 0.5 -1 0.5 0 0 0 0 0 0 0
+ 0 0 0 0.5 -1 0.5 0 0 0 0 0 0
+ 0 0 0 0 0.5 -1 0.5 0 0 0 0 0
+ 0 0 0 0 0 0.5 -1 0.5 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing truth regMode=3 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=3 densityMode=1 axisSteering=t
+[3000] TUnfoldBinning::DecodeAxisSteering: steering "t" does not end with [options]
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing other regMode=3 densityMode=1 axisSteering=t
+conditions 'L' 'L' 10 5
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 -2 1 0 0 0 0 0 0 0 0
+ 0 0 1 -2 1 0 0 0 0 0 0 0
+ 0 0 0 1 -2 1 0 0 0 0 0 0
+ 0 0 0 0 1 -2 1 0 0 0 0 0
+ 0 0 0 0 0 1 -2 1 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 10 (10)
+[2000] TUnfoldDensity::GetL: create flat regularisation conditions scheme
+flat 'flat' 'flat' 10 2
+ 0 0 0 0 0 0 0 0 0 0 0 0
+ 0 1 0 0 0 0 0 0 0 0 0 0
+ 0 0 -1 1 0 0 0 0 0 0 0 0
+ 0 0 0 0 0 0 0 0 0 0 0 0
+[1000] TUnfold::SetConstraint: fConstraint=0
+[1000] TUnfold::TUnfold: 14 input bins and 10 output bins (includes 2 underflow/overflow bins)
+[3000] TUnfoldDensity::TUnfoldDensity: Invalid output binning scheme (node is not the root node)
+[3000] TUnfoldDensity::TUnfoldDensity: Output binning incompatible number of bins: axis 8 binning scheme 6 (7)
+[3000] TUnfoldDensity::TUnfoldDensity: Input binning incompatible number of bins:axis 14 binning scheme 2 (2) 
+[1000] TUnfoldDensity::RegularizeOneDistribution: regularizing signal regMode=1 densityMode=0 axisSteering=
+[1000] TUnfoldDensity::ScanTau: logtau=-1.000000 y=0.815020 X=2.898110 Y=4.318854
+[1000] TUnfoldDensity::ScanTau: logtau=-3.000000 y=0.860078 X=0.763711 Y=5.727582
+[1000] TUnfoldDensity::ScanTau: logtau=-2.000000 y=0.640164 X=0.947142 Y=5.659494
+[1000] TUnfoldDensity::ScanTau: logtau=-2.500000 y=0.836733 X=0.769336 Y=5.715723
+[1000] TUnfoldDensity::ScanTau: Result logtau=-2.000000 y=0.640164 X=0.947142 Y=5.659494
+2 0.01
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.000000 X=2.898110 Y=4.318854
+[1000] TUnfoldDensity::ScanLcurve: logtau=-3.000000 X=0.763711 Y=5.727582
+[1000] TUnfoldDensity::ScanLcurve: logtau=-2.000000 X=0.947142 Y=5.659494
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.500000 X=2.027103 Y=5.394630
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.250000 X=2.581699 Y=4.990160
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.750000 X=1.376067 Y=5.581871
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.125000 X=2.769131 Y=4.685407
+[1000] TUnfoldDensity::ScanLcurve: logtau=-1.375000 X=2.331300 Y=5.225671
+[1000] TUnfoldDensity::ScanLcurve: Result logtau=-1.625000 X=1.694771 Y=5.508401
+3 0.0237137371
