@@ -250,6 +250,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetLimitsML", 3): (0, 1, 2),
     ("GetCriticalNumber", 1): (0,),
     ("GetCriticalNumber", 2): (0,),
+    # ``LikelihoodInterval``'s ends: ``interval->FindLimits(s, lower, upper)``.
+    ("FindLimits", 3): (1, 2),
 }
 
 
