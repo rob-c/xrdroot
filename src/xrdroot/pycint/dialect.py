@@ -48,6 +48,7 @@ TEMPLATES = frozenset(
     TElementActionT TElementPosActionT
     TTreeReaderArray RResultPtr RNode TArrayT RVecOps TNDArrayT THnT THnSparseT RHist RTensor
     TMatrixTRow TMatrixTColumn TMatrixTDiag dynamic_range_cast static_range_cast
+    TIterCategory
     TCpu TCuda TReference TCpuMatrix TCpuTensor TCpuBuffer TDeepNet TNet ATensor
     TGeneralLayer VGeneralLayer TDenseLayer TBatchNormLayer TConvLayer TMaxPoolLayer
     TReshapeLayer TTensorDataLoader TDataLoader TSGD TAdam TAdagrad TRMSProp TAdadelta"""
@@ -457,7 +458,7 @@ ROOT = Dialect(
     string_methods={"Data": _data},
     guards=frozenset({"TFile", "TMemFile", "FileRaii", "ROOT::TestSupport::FileRaii",
                      "TIter", "RNTupleWriter", "RFile",
-                     "TServerSocket",
+                     "TServerSocket", "TTaskGroup", "ROOT::Experimental::TTaskGroup",
                      "ofstream", "std::ofstream"}),  # TIter deletes the iterator it holds
     value_readers=frozenset({"TTreeReaderValue"}),
     array_readers=frozenset({"TTreeReaderArray"}),

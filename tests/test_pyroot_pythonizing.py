@@ -133,3 +133,25 @@ def test_only_a_sized_char_array_of_a_class_with_a_dictionary_of_members_is_conv
         pythonizing.char_arrays(klass)
     assert not isinstance(vars(slotted)["D"], pythonizing.CharArray)
     assert "D" not in vars(unsized) and "E" not in vars(unsized)
+
+
+def test_a_class_the_interpreter_is_given_is_bound_as_it_is_declared():
+    @ROOT.pythonization("PyzDeclared")
+    def pythonize(klass):
+        klass.hello = lambda self: "hi"
+
+    ROOT.gInterpreter.Declare("struct PyzDeclared { int x = 3; }; struct PyzOwn { int y; };")
+    assert ROOT.PyzDeclared().hello() == "hi"
+    assert ROOT.PyzDeclared.__cpp_name__ == "PyzDeclared"
+    made = ROOT.PyzOwn()
+    assert repr(made) == f"<cppyy.gbl.PyzOwn object at 0x{id(made):x}>"
+
+
+def test_a_class_with_a_repr_of_its_own_keeps_it():
+    class Shown:
+        __module__ = pythonizing.TRANSLATED
+
+        def __repr__(self):
+            return "shown"
+
+    assert repr(pythonizing.looked_up(Shown, "Shown")()) == "shown"

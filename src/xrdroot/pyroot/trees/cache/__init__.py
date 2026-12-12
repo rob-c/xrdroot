@@ -112,6 +112,9 @@ class _CountedSource:
     def read(self, offset: int, size: int) -> bytes:
         return self._fetch(offset, size)
 
+    def stream(self) -> None:
+        """No streaming: what is read ahead on other connections could not be counted."""
+
     def window(self, offset: int, size: int, span: int) -> bytes:
         """A window of the file, as a network source serves one: read by that source."""
         return self._inner.window(offset, size, span)  # type: ignore[no-any-return]

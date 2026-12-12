@@ -913,6 +913,7 @@ class TInterpreter:
         if running is None:
             _processor("gInterpreter.Declare")(str(code))
             return True
+        from ..pythonizing import looked_up
         from .interpmeta import record_declared_sources
 
         record_declared_sources(str(code))
@@ -923,7 +924,9 @@ class TInterpreter:
         for name, value in declared.items():
             ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
             if ours and not name.startswith("_"):
-                namespace[name] = value  # a function, a class - or a global it declared
+                # A function, a class - or a global it declared. The name is an attribute from
+                # now on, so a class is bound here, where its first use would have been.
+                namespace[name] = looked_up(value, name)
         return True
 
     def LoadText(self, code: Any) -> None:

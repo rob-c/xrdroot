@@ -13,6 +13,7 @@ import pytest
 import xrdroot
 import xrdroot.pyroot as R
 from pyrootsupport import expect
+from xrdroot.errors import UnsupportedFeatureError
 
 BINS, LOW, HIGH = [4, 3, 300], [0.0, -1.0, 0.0], [4.0, 2.0, 30.0]
 
@@ -316,3 +317,17 @@ def test_histograms_without_errors_scale_add_and_print_their_counts_alone(capsys
     assert len(capsys.readouterr().out.splitlines()) == 2
     walk = R.THnIter(first)
     assert (walk.Next(), walk.Next()) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("number", "named"),
+    [("float", "THnF"), ("Double_t", "THnD"), (int, "THnI"), ("char", "THnC"),
+     ("short", "THnS"), ("Long64_t", "THnL")],
+)  # fmt: skip
+def test_a_dense_histogram_is_named_by_its_template_too(number, named) -> None:
+    assert R.THnT[number] is getattr(R, named)
+
+
+def test_a_dense_histogram_of_a_number_root_does_not_build_is_refused() -> None:
+    with pytest.raises(UnsupportedFeatureError, match="ROOT builds THnT for char, short"):
+        R.THnT["bool"]

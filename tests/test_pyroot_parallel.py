@@ -277,3 +277,50 @@ def test_a_thread_pool_processes_what_was_pushed_onto_it():
     assert ROOT.TThreadPool().GetPoolSize() >= 1
     assert ROOT.TThreadPool["Task"]().GetPoolSize() >= 1
     assert ROOT.TThreadPool["Task", "int"].__name__ == "TThreadPool[Task, int]"
+
+
+@pytest.fixture
+def four_threads():
+    """Implicit parallelism switched on for one test, as a task group needs it."""
+    ROOT.ROOT.EnableImplicitMT(4)
+    yield
+    ROOT.ROOT.DisableImplicitMT()
+
+
+def test_a_task_group_runs_its_items_last_in_first_out_when_it_is_waited_for(four_threads):
+    ran = []
+    group = ROOT.ROOT.Experimental.TTaskGroup()
+    group.Run(lambda: ran.append("first"))
+    group.Run(lambda: (ran.append("second"), group.Run(lambda: ran.append("nested"))))
+    assert ran == [] and "2 waiting" in repr(group)
+    group.Wait()
+    assert ran == ["second", "nested", "first"]
+
+
+def test_a_cancelled_task_group_forgets_what_has_not_begun(four_threads):
+    ran = []
+    group = ROOT.ROOT.Experimental.TTaskGroup()
+    group.Run(lambda: ran.append("cancelled"))
+    group.Cancel()
+    group.Run(lambda: ran.append("kept"))
+    moved = ROOT.ROOT.Experimental.TTaskGroup(group)
+    group.Wait()
+    assert ran == []  # the items went with the group they were moved to
+    moved._destruct()
+    assert ran == ["kept"]
+
+
+def test_a_task_group_without_implicit_parallelism_is_refused_as_root_refuses_it():
+    with pytest.raises(RuntimeError, match="Implicit parallelism not enabled"):
+        ROOT.ROOT.Experimental.TTaskGroup()
+
+
+def test_a_task_group_of_a_macro_is_waited_for_as_it_goes(four_threads, capsys):
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        'void f() { { ROOT::Experimental::TTaskGroup g; g.Run([]() { printf("in\\n"); }); }'
+        ' printf("out\\n"); }',
+        "f.C",
+    )
+    assert capsys.readouterr().out == "in\nout\n"

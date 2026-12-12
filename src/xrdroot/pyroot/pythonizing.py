@@ -132,10 +132,19 @@ def looked_up(klass: Any, name: str, space: str = "") -> Any:
             klass.__cpp_name__ = f"{space}::{name}" if space else name  # type: ignore[attr-defined]
         if "__class_getitem__" not in vars(klass):
             klass.__class_getitem__ = classmethod(_instance)  # type: ignore[attr-defined]
+        if getattr(klass, "__repr__", None) is object.__repr__:
+            klass.__repr__ = _as_proxy  # type: ignore[assignment]
         char_arrays(klass)
     SEEN[(space, name)] = klass
     _notify(klass, name, space)
     return klass
+
+
+def _as_proxy(self: Any) -> str:
+    """An object of a class C++ declared, as cppyy shows its proxies: by the class's C++ name
+    in ``cppyy.gbl``, where a Python class would name the module it was written in."""
+    name = str(type(self).__cpp_name__).replace("::", ".")
+    return f"<cppyy.gbl.{name} object at 0x{id(self):x}>"
 
 
 #: The C++ names of a character, an array of which holds text.

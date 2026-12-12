@@ -802,3 +802,32 @@ def test_a_proxy_allocates_a_pointers_slot_a_class_object_and_a_keyed_item() -> 
 
     assert ItemRef([Pair(1, 2.0)], 0) == (1, 2.0)
 
+
+
+def test_an_iterator_category_starts_an_algorithm_at_the_object_it_is_at():
+    """``TIterCategory<TList>`` is what ``std::find_if`` is handed: ``Begin`` is the first
+    object, not the place before it, and ``End`` is a walk over nothing."""
+    held = ROOT.TList()
+    for text in ("a", "b", "c"):
+        held.Add(ROOT.TObjString(text))
+    walk = ROOT.TIterCategory["TList"](held)
+    assert [str(item) for item in walk.Begin()] == ["a", "b", "c"]
+    walk.Begin()
+    walk.Next()
+    assert [str(item) for item in walk] == ["b", "c"]
+    assert list(ROOT.TIterCategory.End()) == []
+
+
+def test_a_macro_finds_an_object_of_a_list_with_the_standard_algorithms(capsys):
+    from xrdroot.pycint.execute import run_source
+
+    run_source(
+        "struct Is { TString fWhat; Is(const TString &s) : fWhat(s) {}\n"
+        "  bool operator()(TObject *o) { return fWhat == o->GetName(); } };\n"
+        'void f() { TList l; l.Add(new TNamed("a", "one")); l.Add(new TNamed("b", "two"));\n'
+        "  TIterCategory<TList> it(&l);\n"
+        '  auto found = std::find_if(it.Begin(), TIterCategory<TList>::End(), Is("b"));\n'
+        '  printf("%s\\n", (*found)->GetTitle()); }\n',
+        "f.C",
+    )
+    assert capsys.readouterr().out == "two\n"

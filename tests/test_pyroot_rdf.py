@@ -292,3 +292,9 @@ def test_a_booked_histogram_is_drawn_in_the_styles_colours_and_keeps_what_is_set
     assert h.GetLineColor() == 602
     h.SetLineColor(2)
     assert booked.GetValue().GetLineColor() == 2
+
+
+def test_a_column_in_braces_is_the_one_name_they_make() -> None:
+    frame = ROOT.RDataFrame(4).Define("x", "rdfentry_ + 1.0")
+    assert frame.Sum["double"](["x"]).GetValue() == 10
+    assert frame.Max["double"](["x"]).GetValue() == frame.Max("x").GetValue() == 4
