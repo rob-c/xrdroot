@@ -532,7 +532,7 @@ def _list(
     writing it wrongly would be worse than refusing.
     """
     held = list(entries or ())
-    strangers = [type(entry).__name__ for entry in held if not _streamable(entry)]
+    strangers = _strangers(classname, held)
     if strangers:
         raise UnsupportedFeatureError(
             f"a {classname} holding {', '.join(strangers)} is not written: a list of "
@@ -547,7 +547,7 @@ def _list(
     if classname == "TObjArray":  # where its slots are counted from, and no options
         buf.i32(0)
         for entry in held:
-            _listed(buf, entry, used)
+            _pointed(buf, "", entry, used)
     else:
         options = list(getattr(entries, "options", None) or ())
         for at, entry in enumerate(held):
@@ -559,6 +559,13 @@ def _list(
 #: The version each list class streams itself with: ``TList::Streamer`` writes ``TList``'s
 #: own for itself and a ``THashList`` alike, and ``TObjArray``'s is ``ClassDef``'s 3.
 LIST_VERSIONS = {"TList": 5, "THashList": 5, "TObjArray": 3}
+
+
+def _strangers(classname: str, held: list[Any]) -> list[str]:
+    """The kinds of what ``held`` holds that cannot be written. A ``TObjArray``'s slot may be
+    empty, which is a null pointer in the file; a list's entry may not."""
+    kept = [entry for entry in held if entry is not None or classname != "TObjArray"]
+    return [type(entry).__name__ for entry in kept if not _streamable(entry)]
 
 
 def _streamable(entry: Any) -> bool:
