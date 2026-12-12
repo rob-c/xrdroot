@@ -113,6 +113,7 @@ def test_a_collection_is_imported_one_member_at_a_time(capsys: Any) -> None:
     w.Import((ref(2.0),))
     assert capsys.readouterr().out == (
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooCategory::c\n"
+        "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooConstVar::2\n"
     )
     assert sorted(one.GetName() for one in w.components()) == ["2", "c", "x2", "y"]
 
