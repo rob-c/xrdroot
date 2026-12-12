@@ -507,10 +507,11 @@ class Fitter:
         self._result = _FCNResult(found)
         return bool(found.valid)
 
-    def SetFunction(self, function: Any, useGradient: bool = False) -> bool:
+    def SetFunction(self, function: Any, useGradient: bool = True) -> bool:
         """``SetFunction(wrapped)``: the model ``Fit`` fits, its parameters set up from the
-        function's - named, valued and stepped as they stand."""
-        self.__dict__["_model"] = function
+        function's - named, valued and stepped as they stand. A ``WrappedMultiTF1`` says its
+        own derivatives, and ROOT's fits follow them unless told not to."""
+        self.__dict__["_model"], self.__dict__["_gradient"] = function, bool(useGradient)
         tf = function._function
         values = [tf.GetParameter(i) for i in range(tf.GetNpar())]
         self._config.SetParamsSettings(len(values), np.array(values, dtype=np.float64))
@@ -526,7 +527,7 @@ class Fitter:
             self.SetFunction(function)
         elif "_model" not in self.__dict__:
             raise ValueError("Fit() fits the model SetFunction gave it, and none was given")
-        chi2 = fitdata.Chi2Function(data, self.__dict__["_model"])
+        chi2 = fitdata.Chi2Function(data, self.__dict__["_model"], self.__dict__["_gradient"])
         return self.FitFCN(chi2.NDim(), chi2, None, data.Size(), True)
 
     def _take(self, fcn: Any, npar: int | None, start: Any) -> None:
@@ -569,14 +570,9 @@ def _minimised(fcn: Any, settings: list[ParameterSettings]) -> Any:
     steps = np.array([one.StepSize() for one in settings])
     limits = [one._limits for one in settings]
     fixed = [one.IsFixed() for one in settings]
-    if gradient(fcn, len(start)) is None:
-        return core.minimize(lambda p: float(fcn(p)), start, names=names, errors=steps,
-                             limits=limits, fixed=fixed)  # fmt: skip
-    made = _minuit(fcn, start, names)
-    made.tol, made.strategy = core.TOLERANCE, core.STRATEGY
-    made.errors = steps
-    made.migrad(iterate=1, use_simplex=False)
-    return core._result(made, names, False, int(made.nfcn))
+    known = getattr(fcn, "_known", None) or {"grad": gradient(fcn, len(start))}
+    return core.minimize(lambda p: float(fcn(p)), start, names=names, errors=steps,
+                         limits=limits, fixed=fixed, **known)  # fmt: skip
 
 
 class _Template:
