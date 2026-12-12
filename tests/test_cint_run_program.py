@@ -140,3 +140,17 @@ def test_a_program_s_output_is_written_a_line_at_a_time(monkeypatch):
     monkeypatch.setattr("sys.stdout", Terminal())
     ordered_output()
     assert seen == [{"line_buffering": True}]  # a terminal already writes a line at a time
+
+
+def test_a_python_script_keeps_the_buffer_python_gives_it_under_a_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PyROOT has two streams - ``print``'s waits for the end, ROOT's does not - so a script's
+    output is never made to leave a line at a time, which would put the two in another order."""
+    asked: list[bool] = []
+    monkeypatch.setattr("xrdroot.cli.run.ordered_output", lambda: asked.append(True))
+    path = write(tmp_path, "quiet.py", "pass\n")
+    assert main(["run", str(path)]) == 0
+    assert asked == []
+    assert main(["run", "-n", str(write(tmp_path, "quiet.cxx", "void main() {}\n"))]) == 0
+    assert asked == [True]
