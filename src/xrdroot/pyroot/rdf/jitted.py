@@ -101,6 +101,8 @@ def _applied(name: str, given: list[Any], at: int, function: Any, used: list[str
     if name in ("Define", "Redefine") and getattr(function, "_rdf_nullary", False):
         return [*given[:at], function, []]
     made = getattr(function, "batched", None) or entrywise(function, counted=not used)
+    if not used:
+        made._rdf_sample_fn = function  # type: ignore[union-attr]
     if name == "Filter":  # Filter(expression, name): a function's columns come before its name
         return [made, used or [ENTRY], *given[at + 1:at + 2]]
     return [*given[:at], made, used or [ENTRY]]

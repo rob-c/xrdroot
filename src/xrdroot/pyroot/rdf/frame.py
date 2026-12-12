@@ -273,6 +273,46 @@ KEYWORDS = {
 }
 
 
+#: Fundamental and 1-D container Python types that Numba signature inference supports.
+_NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
+
+
+def _probe_column_type(defined: dict[str, Any], col: str) -> None:
+    """Validate that a nullary jitted column produces a Numba-compatible value type."""
+    from ..stl import _Vector
+
+    sample_fn = getattr(getattr(defined.get(col), "compute", None), "_rdf_sample_fn", None)
+    if not callable(sample_fn):
+        return
+    sample = sample_fn()
+    if not isinstance(sample, (*_NUMBA_COMPATIBLE, _Vector, list, tuple)):
+        raise TypeError(
+            f"Cannot infer Numba signature for column {col!r} of type "
+            f"{type(sample).__name__!r}; provide an explicit @ROOT.Numba.Declare signature"
+        )
+
+
+def _script_define_columns(name: str, frame: Any, given: list[Any]) -> tuple[Any, ...]:
+    """Return column names to validate for an undecorated PyROOT script ``Define``, else ``()``."""
+    from .entrywise import is_scripts
+
+    if name not in ("Define", "Redefine") or frame is None or len(given) < 3:
+        return ()
+    if not is_scripts(given[1]) or hasattr(given[1], "numba_func"):
+        return ()
+    return tuple(given[2]) if given[2] else ()
+
+
+def _check_script_signature(name: str, frame: Any, given: list[Any]) -> None:
+    """Refuse an undecorated PyROOT script callable on columns whose type cannot be inferred."""
+    cols = _script_define_columns(name, frame, given)
+    if not cols:
+        return
+    defined = getattr(frame, "_columns", {})
+    for col in cols:
+        _probe_column_type(defined, col)
+
+
 class _Method:
     """A frame's method, called with PyROOT's objects; ``m['double']`` - a macro's C++ template
     arguments - is the same method, since a column's type is read from the data."""
@@ -285,6 +325,7 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        _check_script_signature(self.name, getattr(self.found, "__self__", None), given)
         given = per_entry(self.name, given)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}

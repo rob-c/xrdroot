@@ -208,10 +208,111 @@ def _not_destructed() -> bool:
     return False
 
 
+#: Reserved ``TObject::EStatusBits`` bit positions checked by :class:`TStatusBitsChecker`.
+_TOBJECT_STATUS_BITS: dict[int, str] = {
+    0: "kCanDelete",
+    3: "kMustCleanup",
+    4: "kIsReferenced",
+    5: "kHasUUID",
+    6: "kCannotPick",
+    8: "kNoContextMenu",
+    13: "kInvalidObject",
+}
+
+
+def _bit_index(value: int) -> int | None:
+    """Return bit position ``0..23`` when ``value`` is a single-bit mask, else ``None``."""
+    if value <= 0 or (value & (value - 1)) != 0:
+        return None
+    bit = value.bit_length() - 1
+    return bit if bit < 24 else None
+
+
+def _class_status_bits(cls_name: str) -> dict[int, str]:
+    """Return ``bit_position -> enumerator_name`` for ``cls_name::EStatusBits``."""
+    if cls_name == "TObject":
+        return dict(_TOBJECT_STATUS_BITS)
+    from .troot import find_enum
+
+    found = find_enum(f"{cls_name}::EStatusBits")
+    if found is None:
+        return {}
+    bits: dict[int, str] = {}
+    for const in found.GetConstants():
+        pos = _bit_index(const.GetValue())
+        if pos is not None:
+            bits[pos] = const.GetName()
+    return bits
+
+
+def _hierarchy_names(tclass: Any) -> list[str]:
+    """Return ``tclass`` and its base class names from root-most base to derived class."""
+    visited: list[str] = []
+
+    def walk(cls: Any) -> None:
+        if cls is None:
+            return
+        name = str(cls.GetName())
+        if name in visited:
+            return
+        for base in cls.GetListOfBases() or ():
+            walk(base.GetClassPointer())
+        visited.append(name)
+
+    walk(tclass)
+    return visited
+
+
+def _report_bit_overlaps(
+    target_name: str, overlaps: list[tuple[int, str, str, str, str]]
+) -> None:
+    """Emit ROOT's ``TStatusBitsChecker`` header and per-bit overlap diagnostics."""
+    from .messages import message
+
+    message("Error", "TStatusBitsChecker", "Class %s has overlapping status bits:", target_name)
+    for bit, prev_cls, prev_const, _cls_name, const_name in overlaps:
+        message(
+            "Error",
+            "TStatusBitsChecker",
+            "Bit %d used in %s::%s (conflicts with %s)",
+            bit,
+            prev_cls,
+            prev_const,
+            const_name,
+        )
+
+
+class TStatusBitsChecker:
+    """``ROOT::Detail::TStatusBitsChecker``: detect overlapping ``EStatusBits`` across bases."""
+
+    @staticmethod
+    def Check(target: Any) -> bool:
+        """Check ``target`` (class name or ``TClass``) for duplicate ``TObject`` status bits."""
+        from .reflection import TClass
+
+        tclass = target if isinstance(target, TClass) else TClass.GetClass(str(target))
+        if tclass is None:
+            return True
+        claimed: dict[int, tuple[str, str]] = {}
+        overlaps: list[tuple[int, str, str, str, str]] = []
+        for cls_name in _hierarchy_names(tclass):
+            for bit, const_name in _class_status_bits(cls_name).items():
+                if bit in claimed:
+                    prev_cls, prev_const = claimed[bit]
+                    overlaps.append((bit, prev_cls, prev_const, cls_name, const_name))
+                else:
+                    claimed[bit] = (cls_name, const_name)
+        if overlaps:
+            _report_bit_overlaps(tclass.GetName(), overlaps)
+            return False
+        return True
+
+
 class Detail:
     """``ROOT::Detail::``: the namespace the range casts and RDF's action base are ROOT's under."""
 
     TRangeStaticCast = TRangeStaticCast
     TRangeDynCast = TRangeDynCast
     HasBeenDeleted = staticmethod(HasBeenDeleted)
+    TStatusBitsChecker = TStatusBitsChecker
     RDF = _DetailRDF()

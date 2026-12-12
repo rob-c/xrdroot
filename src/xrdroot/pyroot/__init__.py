@@ -193,6 +193,13 @@ def _session_member(name: str) -> _typing.Any:
         application = plugins.require("interpreter.application")
         globals()["gApplication"] = application
         return application
+    if name == "CPyCppyy":
+        from .. import plugins
+
+        offered = plugins.lookup("root.cppyy")
+        if offered is not None:
+            return offered().gbl.CPyCppyy
+        raise AttributeError("ROOT has CPyCppyy; xrdroot.pyroot does not yet")
     return _session_class(name)
 
 
@@ -202,7 +209,7 @@ def __getattr__(name: str) -> _typing.Any:
     ``ROOT.YK01`` - or else a name ROOT has and this namespace does not yet."""
     if name in _LAZY:
         return _interpreter()
-    if name in ("TRint", "TApplication", "gApplication"):
+    if name in ("TRint", "TApplication", "gApplication", "CPyCppyy"):
         return _session_member(name)
     if name == "__all__":
         _gather_later()
