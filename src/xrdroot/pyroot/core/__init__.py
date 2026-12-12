@@ -47,6 +47,7 @@ FAMILIES = (
     "ndhists",
     "sparse",
     "regexp",
+    "uris",
     "urls",
     "complexes",
     "timing",

@@ -21,6 +21,7 @@ from typing import Any
 import numpy as np
 
 from ..core.objects import TObject
+from ..products import multiplied
 from .decompositions import _Decomp
 from .matrices import (
     THaarMatrixD,
@@ -110,7 +111,7 @@ class TMatrixTBase(TMatrixT):
 
     def E2Norm(self) -> float:
         """``E2Norm()``: the sum of the squared elements."""
-        return float(np.square(self.values).sum())
+        return TMatrixT.E2Norm(self)
 
     def NonZeros(self) -> int:
         """``NonZeros()``: how many elements are not exactly zero."""
@@ -450,7 +451,7 @@ class TMatrixTSparse(TObject):
 
     def Mult(self, other: Any) -> Any:
         """``Mult(m)``: the sparse product with another matrix, as ROOT's ``Mult``."""
-        product = self._dense() @ values_of(other)
+        product = multiplied(self._dense(), values_of(other))
         made = TMatrixTSparse(product.shape[0], product.shape[1])
         made._entries = {(int(row), int(col)): float(product[row, col])
                          for row, col in zip(*np.nonzero(product), strict=False)}  # fmt: skip

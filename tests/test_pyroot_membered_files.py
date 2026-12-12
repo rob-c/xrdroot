@@ -50,6 +50,19 @@ def test_a_spline_is_written_as_root_writes_it_to_the_byte(written):
     assert {name: ours[name] for name in theirs} == theirs
 
 
+def test_a_spline_in_an_array_written_whole_is_the_record_root_writes_of_it(tmp_path):
+    source, held = ROOT.TFile.Open(str(SPLINES)), ROOT.TObjArray()
+    for name in ("cubic", "quintic"):
+        held.Add(source.Get(name))
+    target = ROOT.TFile(str(tmp_path / "held.root"), "RECREATE")
+    held.Write("held", ROOT.TObject.kSingleKey)
+    target.Close()
+    theirs, whole = records(SPLINES), records(tmp_path / "held.root")["held"]
+    places = [whole.index(b"TSpline3\0" + theirs["cubic"]),
+              whole.index(b"TSpline5\0" + theirs["quintic"])]  # fmt: skip
+    assert places == sorted(places)
+
+
 def test_an_evenly_spread_spline_keeps_its_spacing_and_its_end_conditions(written):
     spline = ROOT.TFile.Open(str(written)).Get("even")
     assert spline.GetDelta() == 1.0
