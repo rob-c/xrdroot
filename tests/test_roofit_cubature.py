@@ -10,6 +10,10 @@ because the port makes the same cuts in the same order and adds up the
 same terms in the same order as ROOT - given the integrand's values. Those
 come from the C library's ``exp`` and ``cos``, and where another library
 rounds some in the last place the comparison is :func:`like_roots`'s.
+
+ROOT's own library fuses the rule's sums on arm64 and rounds them apart on
+x86-64, so it has two answers, and :func:`by_machine` holds each machine to
+its own: both were printed by ROOT 6.40.04, with the integrand unfused.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
+from pymaths.contraction import CONTRACTS
 
 from refmachine import ROOTS_MACHINE
 from xrdroot.random import libm
@@ -68,6 +73,11 @@ def roofit_peak(x: Sequence[float]) -> float:
     return 1.0 / (1e-12 + (x[0] - 0.3) * (x[0] - 0.3) + (x[1] - 0.6) * (x[1] - 0.6))
 
 
+def by_machine(apart: Any, fused: Any) -> Any:
+    """What ROOT answers on this machine, by whether its compiler fuses there."""
+    return fused if CONTRACTS else apart
+
+
 def like_roots(result: Any, expected: tuple[float, float, int, int], dimensions: int) -> None:
     """``result`` is ROOT's ``expected`` to the bit on ROOT's machine. On another libm, an
     integrand an ulp away can tip one region's error past another's, so the rule cuts a region
@@ -88,12 +98,18 @@ def like_roots(result: Any, expected: tuple[float, float, int, int], dimensions:
 
 def test_a_smooth_two_dimensional_integral_matches_root() -> None:
     result = adaptive_integral(gauss2, [-1, -1], [1, 1])
-    assert result == (2.2309851414231288, 9.004896973777259e-08, 0, 1785)
+    assert result == by_machine(
+        (2.2309851414231288, 9.004896973777259e-08, 0, 1785),
+        (2.2309851414231274, 9.0048969803865192e-08, 0, 1785),
+    )
 
 
 def test_a_peaked_two_dimensional_integral_matches_root() -> None:
     result = adaptive_integral(peak2, [-1, -1], [1, 1])
-    assert result == (29.279685040587374, 9.98950999385934e-08, 0, 39559)
+    assert result == by_machine(
+        (29.279685040587374, 9.98950999385934e-08, 0, 39559),
+        (29.279685040587378, 9.9895099939896806e-08, 0, 39559),
+    )
 
 
 def test_a_three_dimensional_integral_matches_root() -> None:
@@ -108,12 +124,16 @@ def test_a_four_dimensional_integral_matches_root() -> None:
 
 def test_a_polynomial_is_exact_after_one_rule() -> None:
     result = adaptive_integral(polynomial2, [0, 0], [1, 2])
-    assert result == (4.333333333333332, 4.099285014000579e-16, 0, 17)
+    relerr = by_machine(4.099285014000579e-16, 2.0496425070002896e-16)
+    assert result == (4.333333333333332, relerr, 0, 17)
 
 
 def test_a_minimum_number_of_points_keeps_dividing_past_the_tolerance() -> None:
     result = adaptive_integral(polynomial2, [0, 0], [1, 2], eps_abs=1e-3, min_pts=5000)
-    assert result == (4.333333333333327, 4.628709274841968e-19, 0, 5015)
+    assert result == by_machine(
+        (4.333333333333327, 4.628709274841968e-19, 0, 5015),
+        (4.3333333333333366, 6.0129667604816198e-24, 0, 5015),
+    )
 
 
 def test_running_out_of_evaluations_reports_status_one() -> None:
@@ -123,11 +143,9 @@ def test_running_out_of_evaluations_reports_status_one() -> None:
         1,
         187,
     )
-    assert adaptive_integral(peak2, [-1, -1], [1, 1], max_pts=2000) == (
-        29.288144855397924,
-        0.0007469892456400908,
-        1,
-        1989,
+    assert adaptive_integral(peak2, [-1, -1], [1, 1], max_pts=2000) == by_machine(
+        (29.288144855397924, 0.0007469892456400908, 1, 1989),
+        (29.288144855397931, 0.00074698924564004236, 1, 1989),
     )
 
 
@@ -139,7 +157,8 @@ def test_a_last_box_of_zeros_zeroes_the_result_as_root_does() -> None:
 
 def test_reversed_limits_are_integrated_as_root_integrates_them() -> None:
     result = adaptive_integral(gauss2, [1, 1], [-1, -1])
-    assert result == (1.64796972072264, 0.35377799321845477, 1, 99977)
+    relerr = by_machine(0.35377799321845477, 0.35377799321845466)
+    assert result == (1.64796972072264, relerr, 1, 99977)
 
 
 def test_a_maximum_below_the_minimum_becomes_ten_times_the_minimum() -> None:
@@ -156,17 +175,13 @@ def test_a_nan_integrand_cuts_the_first_axis_until_the_evaluations_run_out() -> 
 
 
 def test_a_vectorised_integrand_gives_the_same_bits() -> None:
-    assert adaptive_integral(gauss2_many, [-1, -1], [1, 1], vectorized=True) == (
-        2.2309851414231288,
-        9.004896973777259e-08,
-        0,
-        1785,
+    assert adaptive_integral(gauss2_many, [-1, -1], [1, 1], vectorized=True) == by_machine(
+        (2.2309851414231288, 9.004896973777259e-08, 0, 1785),
+        (2.2309851414231274, 9.0048969803865192e-08, 0, 1785),
     )
-    assert adaptive_integral(peak2_many, [-1, -1], [1, 1], vectorized=True) == (
-        29.279685040587374,
-        9.98950999385934e-08,
-        0,
-        39559,
+    assert adaptive_integral(peak2_many, [-1, -1], [1, 1], vectorized=True) == by_machine(
+        (29.279685040587374, 9.98950999385934e-08, 0, 39559),
+        (29.279685040587378, 9.9895099939896806e-08, 0, 39559),
     )
 
 
@@ -194,13 +209,13 @@ def test_roofit_normalises_a_two_dimensional_pdf_as_root_does() -> None:
 
 def test_roofit_normalises_a_three_dimensional_pdf_as_root_does() -> None:
     result = integrate_nd(skewed3, [-1, -2, 0], [2, 1, 1])
-    assert result.value == 1.0052415826342942
+    assert result.value == by_machine(1.0052415826342942, 1.0052415826342944)
     assert (result.status, result.neval) == (0, 110715)
 
 
 def test_roofit_counts_a_peak_it_cannot_resolve_and_says_so_when_done() -> None:
     integrator = Cubature(roofit_peak, [0, 0], [1, 1], name="pk")
-    assert integrator.integral() == 82.58507280026306
+    assert integrator.integral() == by_machine(82.58507280026306, 82.585072800263092)
     assert integrator.last is not None and integrator.last.status == 1
     assert integrator.messages == []
     assert integrator.close() == (
@@ -226,7 +241,7 @@ def test_an_allowance_of_warnings_prints_them_then_says_the_rest_are_suppressed(
 
 def test_an_integral_that_converges_leaves_nothing_to_report() -> None:
     integrator = Cubature(gauss2_many, [-1, -1], [1, 1], vectorized=True)
-    assert integrator.integral() == 2.2309851414231288
+    assert integrator.integral() == by_machine(2.2309851414231288, 2.2309851414231274)
     assert integrator.close() is None and integrator.messages == []
 
 

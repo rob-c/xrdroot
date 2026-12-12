@@ -258,15 +258,13 @@ def test_a_column_that_never_moves_has_nought_for_a_spread():
 
 
 def test_a_two_variable_function_integrates_over_a_rectangle():
-    """``Integral`` over a box, adaptively: forty sigmas of a Gaussian is all of it."""
+    """``Integral`` over a box, adaptively, and as near as it is asked for: ROOT's answers
+    over forty sigmas of a Gaussian holding 1,000, its own range, and a histogram's cell."""
     function = ROOT.TF2("g", "bigaus", -4, 4, -4, 4)
     function.SetParameters(1000.0, 0.3, 1.0, -0.2, 0.9, 0.55)
-    # a two-variable Gaussian of these widths holds its constant in all, 1,000
-    assert function.Integral(-40, 40, -40, 40) == pytest.approx(1000.0, rel=1e-9)
-    # which is what ROOT 6.40.04 gives to eight figures over the function's own range,
-    # and what it gives over one cell of the 40 by 40 histogram
-    assert function.Integral(-4, 4, -4, 4) == pytest.approx(999.87037, rel=1e-7)
-    assert function.Integral(-0.1, 0.1, 0.3, 0.5) == pytest.approx(4.9271618, rel=1e-7)
+    assert function.Integral(-40, 40, -40, 40) == pytest.approx(999.9997679717801, rel=1e-13)
+    assert function.Integral(-4, 4, -4, 4) == pytest.approx(999.8703692891835, rel=1e-13)
+    assert function.Integral(-0.1, 0.1, 0.3, 0.5) == pytest.approx(4.927161821547616, rel=1e-13)
 
 
 @pytest.mark.parametrize("name", sorted(INTEGRALS))
@@ -275,7 +273,8 @@ def test_a_two_variable_integral_is_root_s_own(name):
     given = INTEGRALS[name]
     function = ROOT.TF2("i", given["shape"], *given["box"])
     function.SetParameters(*given["par"])
-    assert function.Integral(*given["box"]) == pytest.approx(given["value"], rel=INTEGRAL_REL)
+    found = function.Integral(*given["box"], 1e-12)  # as tests/data/two_variable_fits.C asks
+    assert found == pytest.approx(given["value"], rel=INTEGRAL_REL)
 
 
 def test_a_two_variable_function_evaluates_over_a_grid_of_points():

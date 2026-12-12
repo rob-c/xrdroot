@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from pymaths.contraction import CONTRACTS
 
 from xrdroot.roofit import integration
 from xrdroot.roofit.collections import RooArgList, RooArgSet
@@ -116,11 +117,13 @@ def three_variables() -> RooFormulaVar:
 
 
 def test_two_closed_dimensions_are_integrated_by_cubature_once_per_event() -> None:
-    """ROOT's ``RooAdaptiveIntegratorND``, for ``q`` = 1 and 2.5: 193.33 and 233.33."""
+    """ROOT's ``RooAdaptiveIntegratorND``, for ``q`` = 1 and 2.5: 193.33 and 233.33. Its
+    sums are fused on arm64, where the first is an ulp higher."""
+    first = 193.33333333333331 if CONTRACTS else 193.3333333333333
     three = three_variables()
-    assert float(three.integrate(frozenset({"y", "z"}), {})) == 193.3333333333333
+    assert float(three.integrate(frozenset({"y", "z"}), {})) == first
     found = three.integrate(frozenset({"y", "z"}), {"q": np.array([1.0, 2.5])})
-    assert found.tolist() == [193.3333333333333, 233.33333333333331]
+    assert found.tolist() == [first, 233.33333333333331]
 
 
 def test_two_closed_dimensions_are_announced_as_the_adaptive_integrator(capsys: Any) -> None:
