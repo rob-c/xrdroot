@@ -71,6 +71,11 @@ ORACLE_ONLY = "xrdroot not run (--oracle-only)"
 #: Environment entries of CI's that name its build tree, replaced by the harness's own.
 BUILD_TREE_VARIABLES = ("PYTHONPATH", "ROOT_INCLUDE_PATH")
 
+#: What a developer's shell may set to have every program write unbuffered. A script's own
+#: ``print`` then leaves before what ROOT printed, where under CI's plain pipe it leaves
+#: after: the order of both sides' output would be the shell's and not the tutorial's.
+BUFFERING_VARIABLES = ("PYTHONUNBUFFERED", "STDBUF1", "STDBUF2", "NSUnbufferedIO")
+
 #: The xrdroot ``run`` subcommand's presence, asked of the xrdroot under test.
 _HAS_RUN = "import sys, xrdroot.cli as c; sys.exit(0 if 'run' in c.COMMANDS else 3)"
 _HAS_PYROOT = "import importlib.util as u, sys; sys.exit(0 if u.find_spec('xrdroot.pyroot') else 3)"
@@ -184,6 +189,8 @@ def oracle_key(
     digest = hashlib.sha256()
     parts = [ORACLE_SCHEMA, version, tutorial.path, " ".join(tutorial.flags), tutorial.suffix]
     parts += [*tutorial.environment, directory_sum(source.parent), *dependency_keys]
+    if tutorial.path.endswith(".py"):
+        parts.append("buffered")  # runs kept from before the shell's variables were dropped
     seed = clock_seed(tutorial.path)
     if seed is not None:
         parts.append(f"seed={seed}")
@@ -251,7 +258,7 @@ PINNED_CLOCK = "#define time(timer) {seed}"
 def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) -> list[str]:
     """How ROOT runs the tutorial, given the seed its zero seed stands for if it has one."""
     name = PurePosixPath(tutorial.path).name
-    if tutorial.language == "py":
+    if tutorial.path.endswith(".py"):
         if seed is not None:
             raise ValueError(
                 "The seed a clock-seeded tutorial is given is installed by a C++ line run "
@@ -276,7 +283,8 @@ def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) 
 
 def ci_environment(tutorial: Tutorial) -> dict[str, str]:
     """This process's environment with CI's for the tutorial laid over it."""
-    env = {key: value for key, value in os.environ.items() if key not in BUILD_TREE_VARIABLES}
+    dropped = {*BUILD_TREE_VARIABLES, *BUFFERING_VARIABLES}
+    env = {key: value for key, value in os.environ.items() if key not in dropped}
     for entry in tutorial.environment:
         key, _, value = entry.partition("=")
         if key and key not in BUILD_TREE_VARIABLES:
