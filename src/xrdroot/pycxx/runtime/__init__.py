@@ -362,6 +362,7 @@ u64 = _engine.u64
 u8 = _engine.u8
 uninstantiated = _engine.uninstantiated
 unique_lock = _engine.unique_lock
+open_namespace = _engine.open_namespace
 use_namespace = _engine.use_namespace
 user_literal = _engine.user_literal
 usleep = _engine.usleep
@@ -683,6 +684,7 @@ __all__ = [
     "unique_lock",
     "unistd",
     "units",
+    "open_namespace",
     "use_namespace",
     "user_literal",
     "usleep",
