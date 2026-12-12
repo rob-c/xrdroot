@@ -52,13 +52,16 @@ def test_importing_a_model_imports_every_node_saying_so_as_root_does(capsys: Any
     """``import(g)`` takes in the density and what it is made of, each named in ROOT's words."""
     w = RooWorkspace("w", "my workspace")
     g, x, *_ = gaussian()
-    w.Import(g)
-    w.Import(g)  # the second time, nothing new
+    assert w.Import(g) is False
+    assert w.Import(g) is True  # the second time it is another g than the workspace's
     assert capsys.readouterr().out == (
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooGaussian::g\n"
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooRealVar::x\n"
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooRealVar::m\n"
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooRealVar::s\n"
+        "[#0] ERROR:ObjectHandling -- RooWorkSpace::import(w) ERROR importing object named g: "
+        "another instance with same name already in the workspace and no conflict resolution "
+        "protocol specified\n"
     )
     assert (w.var("x") is x, w.pdf("g") is g, w["m"].GetName(), w.arg("nothing")) == (
         False,
@@ -108,11 +111,14 @@ def test_a_collection_is_imported_one_member_at_a_time(capsys: Any) -> None:
     c.defineType("A")
     x2 = RooRealVar("x2", "x2", 0, 1)
     w.Import(x2, Silence=True)
-    assert w.Import(RooArgSet([c, x2])) is False
+    assert w.Import(RooArgSet([c, x2])) is True  # the workspace has an x2 of its own
     w.Import([RooRealVar("y", "y", 0, 1)], Silence=True)
     w.Import((ref(2.0),))
     assert capsys.readouterr().out == (
         "[#1] INFO:ObjectHandling -- RooWorkspace::import(w) importing RooCategory::c\n"
+        "[#0] ERROR:ObjectHandling -- RooWorkSpace::import(w) ERROR importing object named x2: "
+        "another instance with same name already in the workspace and no conflict resolution "
+        "protocol specified\n"
     )
     assert sorted(one.GetName() for one in w.components()) == ["2", "c", "x2", "y"]
 
