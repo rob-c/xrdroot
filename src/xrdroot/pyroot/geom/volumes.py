@@ -12,12 +12,16 @@ from __future__ import annotations
 
 from typing import Any
 
+import numpy as np
+
 from ...errors import UnsupportedFeatureError
+from ...geom.mesh import Mesh, merged
 from ..core.objects import TAttFill, TAttLine, TNamed
 from .matrices import TGeoMatrix, gGeoIdentity
+from .shapes import TGeoShape
 
-__all__ = ["TGeoVolume", "TGeoVolumeAssembly", "TGeoVolumeMulti", "TGeoNode", "TGeoNodeMatrix",
-           "TGeoNodeOffset"]  # fmt: skip
+__all__ = ["TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoVolumeMulti",
+           "TGeoNode", "TGeoNodeMatrix", "TGeoNodeOffset"]  # fmt: skip
 
 
 def _manager() -> Any:
@@ -162,12 +166,11 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         return self._nodes[index] if 0 <= index < len(self._nodes) else None
 
     def GetIconName(self) -> str:
-        """``GetIconName``: the shape's name, which picks the shape's icon - its class for a
-        shape left unnamed, as a shape read here is."""
+        """``GetIconName``: the shape's name, which picks the shape's icon."""
         shape = self._shape
         if shape is None:
             return ""
-        return str(shape.GetName()) or shape.ClassName()
+        return str(shape.GetName())
 
     def IsFolder(self) -> bool:
         """``IsFolder``: a volume always opens - to its daughters, which it may have none of."""
@@ -266,11 +269,33 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
         )
 
 
+class TGeoShapeAssembly(TGeoShape):
+    """``TGeoShapeAssembly(volume)``: whatever an assembly's daughters take up. It is no shape
+    of the geometry's, so it is not among the manager's."""
+
+    def __init__(self, volume: Any) -> None:
+        TNamed.__init__(self, "", "")
+        self._values: list[float] = []
+        self._extra: list[Any] = []
+        self._volume = volume
+
+    def IsAssembly(self) -> bool:
+        return True
+
+    def _mesh(self, steps: int) -> Mesh:
+        return merged([node.GetVolume().GetShape()._mesh(steps).transformed(node.GetMatrix()._xrd)
+                       for node in self._volume.GetNodes()])  # fmt: skip
+
+    def _box(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+        """Nothing at all until there is a daughter."""
+        return super()._box() if self._volume.GetNdaughters() else (np.zeros(3), np.zeros(3))
+
+
 class TGeoVolumeAssembly(TGeoVolume):
-    """``TGeoVolumeAssembly(name)``: daughters grouped, with no shape of its own."""
+    """``TGeoVolumeAssembly(name)``: daughters grouped, its shape only what they take up."""
 
     def __init__(self, name: Any = "") -> None:
-        super().__init__(name, None, None)
+        super().__init__(name, TGeoShapeAssembly(self), None)
 
     def IsAssembly(self) -> bool:
         return True

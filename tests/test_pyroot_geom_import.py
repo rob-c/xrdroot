@@ -2,9 +2,9 @@
 
 The file read here is the shape of ROOT's own ``roottest/root/io/geo``
 geometry in miniature: named placements, an element and a mixture of it,
-every solid kind xrdroot's GDML reader knows, and placements of all four
-matrix kinds. What ROOT says as it reads and closes is compared line for
-line, since a test of ROOT's reads the same lines.
+the commoner solids, and placements of all four matrix kinds. What ROOT
+says as it reads and closes is compared line for line, since a test of
+ROOT's reads the same lines.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import xrdroot.pyroot as ROOT
 from geomsupport import geometry_session  # noqa: F401
 from pyrootsupport import expect
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.geom import TGeoCombiTrans, TGeoMixture, TGeoRotation, TGeoTranslation
+from xrdroot.pyroot.geom import TGeoHMatrix, TGeoMixture
 
 DOCUMENT = """<?xml version="1.0" encoding="UTF-8" ?>
 <gdml>
@@ -33,18 +33,18 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8" ?>
   </material>
   <material name="Mix" formula="Mix">
    <D value="2.0" unit="g/cm3"/>
-   <composite n="0.5" ref="LAr"/>
-   <composite n="0.5" ref="argon"/>
+   <fraction n="0.5" ref="LAr"/>
+   <fraction n="0.5" ref="argon"/>
   </material>
  </materials>
  <solids>
   <box name="box1" lunit="cm" x="2" y="4" z="6"/>
-  <tube name="tube1" lunit="cm" rmax="5" z="3"/>
+  <tube name="tube1" lunit="cm" rmax="5" z="3" deltaphi="360"/>
   <tube name="tube2" lunit="cm" rmin="1" rmax="5" z="3" startphi="10" deltaphi="90"/>
-  <cone name="cone1" lunit="cm" rmax1="5" rmax2="2" z="3"/>
+  <cone name="cone1" lunit="cm" rmax1="5" rmax2="2" z="3" deltaphi="360"/>
   <cone name="cone2" lunit="cm" rmax1="5" rmax2="2" z="3" startphi="0" deltaphi="90"/>
   <trd name="trd1" lunit="cm" x1="2" x2="4" y1="3" y2="5" z="6"/>
-  <sphere name="sphere1" lunit="cm" rmax="4"/>
+  <sphere name="sphere1" lunit="cm" rmax="4" deltaphi="360" deltatheta="180"/>
   <subtraction name="cut">
    <first ref="box1"/>
    <second ref="tube1"/>
@@ -57,6 +57,13 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8" ?>
   </subtraction>
  </solids>
  <structure>
+  <volume name="inner"><solidref ref="cut"/><materialref ref="Mix"/></volume>
+  <volume name="cutof"><solidref ref="cut2"/><materialref ref="LAr"/></volume>
+  <volume name="sphere"><solidref ref="sphere1"/><materialref ref="LAr"/></volume>
+  <volume name="cones"><solidref ref="cone1"/><materialref ref="LAr"/></volume>
+  <volume name="conesseg"><solidref ref="cone2"/><materialref ref="LAr"/></volume>
+  <volume name="trds"><solidref ref="trd1"/><materialref ref="LAr"/></volume>
+  <volume name="tubes"><solidref ref="tube2"/><materialref ref="LAr"/></volume>
   <volume name="world">
    <solidref ref="box1"/>
    <materialref ref="LAr"/>
@@ -67,21 +74,14 @@ DOCUMENT = """<?xml version="1.0" encoding="UTF-8" ?>
    </physvol>
    <physvol>
     <volumeref ref="inner"/>
-    <position unit="cm" x="1" y="2" z="3"/>
+    <position name="at" unit="cm" x="1" y="2" z="3"/>
    </physvol>
    <physvol>
     <volumeref ref="inner"/>
-    <rotation unit="deg" x="0" y="0" z="45"/>
+    <rotation name="by" unit="deg" x="0" y="0" z="45"/>
    </physvol>
    <physvol><volumeref ref="inner"/></physvol>
   </volume>
-  <volume name="inner"><solidref ref="cut"/><materialref ref="Mix"/></volume>
-  <volume name="cutof"><solidref ref="cut2"/><materialref ref="LAr"/></volume>
-  <volume name="sphere"><solidref ref="sphere1"/><materialref ref="LAr"/></volume>
-  <volume name="cones"><solidref ref="cone1"/><materialref ref="LAr"/></volume>
-  <volume name="conesseg"><solidref ref="cone2"/><materialref ref="LAr"/></volume>
-  <volume name="trds"><solidref ref="trd1"/><materialref ref="LAr"/></volume>
-  <volume name="tubes"><solidref ref="tube2"/><materialref ref="LAr"/></volume>
  </structure>
  <setup name="Default"><world ref="world"/></setup>
 </gdml>
@@ -103,9 +103,10 @@ def test_importing_a_gdml_file_says_what_root_says_reading_it(
                      f"{tmp_path / 'geometry.gdml'}"),
            (said[1], "Info in <TGeoManager::TGeoManager>: Geometry GDMLImport, Geometry "
                      "imported from GDML created"),
-           (said[2], "Info in <TGeoManager::SetTopVolume>: Top volume is world. Master volume "
+           ("Found 5 GDML entities missing explicit units" in said[2], True),
+           (said[3], "Info in <TGeoManager::SetTopVolume>: Top volume is world. Master volume "
                      "is world"),
-           (said[3], "Info in <TGeoNavigator::BuildCache>: --- Maximum geometry depth set to "
+           (said[4], "Info in <TGeoNavigator::BuildCache>: --- Maximum geometry depth set to "
                      "100"),
            (said[-2], "Info in <TGeoManager::CloseGeometry>: 5 nodes/ 8 volume UID's in "
                       "Geometry imported from GDML"),
@@ -145,10 +146,14 @@ def test_every_solid_kind_is_made_as_root_makes_it(tmp_path: Path) -> None:
 
 def test_a_subtraction_places_its_second_operand_where_the_file_puts_it(tmp_path: Path) -> None:
     ROOT.TGeoManager.Import(str(written(tmp_path)))
-    placed = ROOT.gGeoManager.GetShape("cut").GetExpression()
-    expect((placed, "box1-tube1:cut_operand"),
-           (ROOT.gGeoManager.GetShape("cut2").GetExpression(), "box1-tube1"),
-           (ROOT.gGeoManager.GetShape("cut").GetExpression() != placed, False))  # fmt: skip
+    placed, plain = (ROOT.gGeoManager.GetShape(name).GetBoolNode() for name in ("cut", "cut2"))
+    matrix = placed.GetRightMatrix()
+    expect((type(placed).__name__, "TGeoSubtraction"),
+           ((placed.GetLeftShape().GetName(), placed.GetRightShape().GetName()), ("box1", "tube1")),
+           (placed.GetLeftMatrix().IsIdentity(), True),
+           (matrix.GetTranslation().tolist(), [0.0, 0.0, 10.0]),
+           (matrix.GetRotationMatrix().round(12).tolist(), [1, 0, 0, 0, 0, -1, 0, 1, 0]),
+           (plain.GetRightMatrix().IsIdentity(), True))  # fmt: skip
 
 
 def test_a_material_is_one_element_or_a_mixture_of_parts(tmp_path: Path) -> None:
@@ -158,8 +163,8 @@ def test_a_material_is_one_element_or_a_mixture_of_parts(tmp_path: Path) -> None
     mixture = ROOT.gGeoManager.GetMaterial("Mix")
     expect((argon.GetA(), 39.948), (argon.GetZ(), 18.0), (argon.GetDensity(), 1.396),
            (isinstance(argon, TGeoMixture), True), (argon.GetNelements(), 1),
-           (argon.GetElement(0).GetName(), "Ar"), (argon.GetWmixt().tolist(), [1.0]),
-           (isinstance(mixture, TGeoMixture), True), (mixture.GetNelements(), 2),
+           (argon.GetElement(0).GetName(), "AR"), (argon.GetWmixt().tolist(), [1.0]),
+           (isinstance(mixture, TGeoMixture), True), (mixture.GetNelements(), 1),
            (mixture.GetDensity(), 2.0), (mixture.GetA(), 39.948))  # fmt: skip
 
 
@@ -202,28 +207,30 @@ def test_a_hexadecimal_address_in_a_name_is_dropped_as_root_drops_it(tmp_path: P
            ([material.GetName() for material in manager.GetListOfMaterials()],
             ["Iron", "Alloy"]),
            (manager.GetTopVolume().GetName(), "World"),
-           (manager.GetTopVolume().GetNode(0).GetName(), "ironVol_0"))  # fmt: skip
+           (manager.GetTopVolume().GetNode(0).GetName(), "ironPV"))  # fmt: skip
 
 
 def test_an_element_is_named_by_its_formula_and_titled_by_its_name(tmp_path: Path) -> None:
-    """``<element formula="FE" name="Iron0xaaa">`` reads as element ``FE``: ROOT keys
-    its table of elements on the symbol, so the file's own name is only the title."""
+    """``<element formula="FE" name="Iron0xaaa">`` reads as element ``FE``: ROOT keys its
+    table of elements on the symbol, and the one it has there is titled with its own name."""
     ROOT.TGeoManager.Import(str(written(tmp_path, COLLIDING, "collision.gdml")))
     iron = ROOT.gGeoManager.GetMaterial("Iron")
     alloy = ROOT.gGeoManager.GetMaterial("Alloy")
     expect((iron.IsMixture(), True), (iron.GetNelements(), 1),
-           (iron.GetElement(0).GetName(), "FE"), (iron.GetElement(0).GetTitle(), "Iron"),
+           (iron.GetElement(0).GetName(), "FE"), (iron.GetElement(0).GetTitle(), "IRON"),
            (iron.GetWmixt().tolist(), [1.0]),
            ([alloy.GetElement(index).GetName() for index in range(2)], ["FE", "NI"]),
            (alloy.GetWmixt().tolist(), [0.5, 0.5]), (alloy.GetElement(2), None))  # fmt: skip
 
 
-def test_a_placement_is_a_matrix_of_the_kind_the_file_states(tmp_path: Path) -> None:
+def test_a_placement_is_the_place_and_the_turn_the_file_states(tmp_path: Path) -> None:
     ROOT.TGeoManager.Import(str(written(tmp_path)))
     world = ROOT.gGeoManager.GetTopVolume()
-    expect((type(world.GetNode(0).GetMatrix()), TGeoCombiTrans),
-           (type(world.GetNode(1).GetMatrix()), TGeoTranslation),
-           (type(world.GetNode(2).GetMatrix()), TGeoRotation),
+    turns = [world.GetNode(at).GetMatrix().GetRotationMatrix().round(9).tolist() for at in (0, 2)]
+    half = 0.707106781
+    expect(({type(node.GetMatrix()) for node in world.GetNodes()}, {TGeoHMatrix}),
+           (turns[0], [1, 0, 0, 0, 0, 1, 0, -1, 0]),
+           (turns[1], [half, half, 0, -half, half, 0, 0, 0, 1]),
            (world.GetNode(3).GetMatrix().IsIdentity(), True),
            (world.GetNode(1).GetMatrix().GetTranslation().tolist(), [1.0, 2.0, 3.0]),
            (tuple(world.GetNode(0).GetMatrix().GetTranslation()), (0.0, 0.0, 10.0)))  # fmt: skip
@@ -240,8 +247,8 @@ def test_a_solid_kind_the_reader_does_not_build_is_refused_by_name(tmp_path: Pat
 
 
 def test_a_mixtures_part_the_file_never_defines_is_refused_by_name(tmp_path: Path) -> None:
-    document = DOCUMENT.replace('<composite n="0.5" ref="argon"/>',
-                                '<composite n="0.5" ref="nothing"/>')
+    document = DOCUMENT.replace('<fraction n="0.5" ref="argon"/>',
+                                '<fraction n="0.5" ref="nothing"/>')
     with pytest.raises(ValueError, match="part 'nothing', which the file defines as neither"):
         ROOT.TGeoManager.Import(str(written(tmp_path, document)))
 

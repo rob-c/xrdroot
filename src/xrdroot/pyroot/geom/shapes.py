@@ -71,6 +71,10 @@ class TGeoShape(TNamed):
         low, high = self._mesh(max(segments(), 360)).extent()
         return 0.5 * (high - low), 0.5 * (high + low)
 
+    def GetName(self) -> str:
+        """A shape left unnamed is called what it is."""
+        return super().GetName() or self.ClassName()
+
     def GetDX(self) -> float:
         return float(self._box()[0][0])
 
@@ -92,11 +96,14 @@ class TGeoShape(TNamed):
     def IsComposite(self) -> bool:
         return False
 
+    def IsAssembly(self) -> bool:
+        return False
+
     def Draw(self, option: str = "") -> None:
         """``Draw``: the shape alone, in a volume of its own, as ``TGeoPainter::DrawShape``."""
         from .volumes import TGeoVolume
 
-        TGeoVolume(self.GetName() or type(self).__name__, self).Draw(option)
+        TGeoVolume(self.GetName(), self).Draw(option)
 
 
 def _built(builder: Callable[..., Mesh], values: list[float], **keywords: Any) -> Mesh:

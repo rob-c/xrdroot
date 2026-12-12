@@ -1834,11 +1834,19 @@ takes a screenshot with hidden surfaces hidden). Neither is needed for a
 pad's picture; both are the `geom` extra, `pip install xrdroot[geom]`, and
 asking for one that is not installed says so.
 
+**GDML.** `TGeoManager::Import` reads a `.gdml` file and `Export` writes one as
+ROOT's `TGDMLParse` and `TGDMLWrite` do: the same names, numbers and order, every
+solid of the list above but the twisted trapezoid, the eight-cornered solid and
+the tessellated one, joined solids, isotopes, matrices, and the optical surfaces
+(`TGeoOpticalSurface`, `TGeoSkinSurface`, `TGeoBorderSurface`, `TGDMLMatrix`). Two
+things are done as the file says where ROOT does not: a `<D>` density is read in
+the unit it states, and a placement both turned and mirrored is written with its
+`<scale>`, which ROOT leaves out.
+
 **What is refused.** Whatever needs ROOT's navigator - where a point is,
 where a ray goes (`RandomRays`), which volumes overlap (`CheckOverlaps`),
-parallel worlds, physical nodes - is refused by name, as are GDML import
-and export, `TGeoVolume::Divide` and the table of radionuclides (read from a
-data file ROOT installs). The widgets that exist only to be clicked - `TControlBar`
+parallel worlds, physical nodes - is refused by name, as is
+`TGeoVolume::Divide`. The widgets that exist only to be clicked - `TControlBar`
 and `TSlider` - are refused too; a `TButton` is drawn, as a picture shows
 it.
 

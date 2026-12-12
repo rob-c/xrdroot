@@ -35,8 +35,19 @@ from .matrices import (
     gGeoIdentity,
 )
 from .nuclides import TGeoBatemanSol, TGeoDecayChannel, TGeoElementRN, TGeoElemIter
+from .optical import TGDMLMatrix, TGeoBorderSurface, TGeoOpticalSurface, TGeoSkinSurface
 from .patterns import PATTERNS, TGeoPatternFinder
-from .polyshapes import TGeoCompositeShape, TGeoPcon, TGeoPgon, TGeoTessellated, TGeoXtru
+from .polyshapes import (
+    TGeoBoolNode,
+    TGeoCompositeShape,
+    TGeoIntersection,
+    TGeoPcon,
+    TGeoPgon,
+    TGeoSubtraction,
+    TGeoTessellated,
+    TGeoUnion,
+    TGeoXtru,
+)
 from .shapes import (
     TGeoArb8,
     TGeoBBox,
@@ -61,6 +72,7 @@ from .volumes import (
     TGeoNode,
     TGeoNodeMatrix,
     TGeoNodeOffset,
+    TGeoShapeAssembly,
     TGeoVolume,
     TGeoVolumeAssembly,
     TGeoVolumeMulti,
@@ -76,7 +88,10 @@ __all__ = [
     "TGeoGtra", "TGeoTube", "TGeoTubeSeg", "TGeoCtub", "TGeoCone", "TGeoConeSeg", "TGeoSphere",
     "TGeoTorus", "TGeoEltu", "TGeoParaboloid", "TGeoHype", "TGeoPcon", "TGeoPgon", "TGeoXtru",
     "TGeoTessellated", "TGeoCompositeShape",
-    "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix", "TGeoPatternFinder",
+    "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
+    "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
+    "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
+    "TGeoPatternFinder",
     "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
 
