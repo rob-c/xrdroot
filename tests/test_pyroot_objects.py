@@ -8,7 +8,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.pyroot.core import hooks, objects
 from xrdroot.pyroot.core.declared import root_row
-from xrdroot.pyroot.core.objects import TAttLine, TAttMarker, TAttText, attribute_home
+from xrdroot.pyroot.core.objects import TAttLine, TAttMarker, TAttText
 
 
 @pytest.fixture(autouse=True)
@@ -231,14 +231,14 @@ def test_attributes_are_kept_on_an_object_without_members_of_its_own():
     thing.SetTextSize(0.04)
     thing.SetLineColorAlpha(ROOT.kBlue, 0.5)
     expect(
-        (thing.GetLineColor(), ROOT.kBlue),
-        (attribute_home(thing, "TAttLine")["fLineAlpha"], 0.5),
+        (thing.GetLineColor(), ROOT.TColor.GetColorTransparent(ROOT.kBlue, 0.5)),
+        (ROOT.gROOT.GetColor(thing.GetLineColor()).GetAlpha(), 0.5),
         (thing.GetMarkerSize(), 2.0),
         (thing.GetTextSize(), 0.04),
     )
     other = Drawn("m", "")
     thing.CopyTAttLine(other)
-    assert other.GetLineColor() == ROOT.kBlue
+    assert other.GetLineColor() == thing.GetLineColor() != 1
     thing.ResetAttLine()
     assert thing.GetLineColor() == 1
 
