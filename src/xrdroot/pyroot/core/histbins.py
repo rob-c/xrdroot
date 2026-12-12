@@ -355,9 +355,6 @@ class Bins:
         """``GetBinError``: the root of the bin's squared weights, or of its content."""
         return self._one_error(self._global(args))
 
-    def _errors(self) -> np.ndarray[Any, Any]:
-        return np.asarray(self._xrd._bin_errors())
-
     #: ``TH1::EBinErrorOpt``: errors from the squared weights, or a count's Poisson interval
     #: at one sigma, or at 95%.
     kNormal, kPoisson, kPoisson2 = 0, 1, 2

@@ -117,6 +117,15 @@ def _gathered(parts: list[tuple[int, bytes]], spans: list[tuple[int, int]]) -> b
     return b"".join(got)
 
 
+def _body(response: Any, status: int, limit: int | None) -> bytes:
+    """At most ``limit`` bytes of an answer, a whole file that stopped short of its length refused:
+    ``read(limit)`` hands back what came before a connection ended as if it were everything."""
+    body: bytes = response.read() if limit is None else response.read(limit)
+    if status == 200 and limit and len(body) < limit and response.length:
+        raise OSError(f"the connection ended {response.length} bytes short")
+    return body
+
+
 class WebFile:
     """A read-only file at an ``http``/``https`` URL, asked for a byte range at a time.
 
@@ -192,10 +201,7 @@ class WebFile:
         try:
             with self._http.open(request, timeout=self._timeout) as response:
                 status = int(response.status)
-                body = response.read() if limit is None else response.read(limit)
-                if status == 200 and limit and len(body) < limit and response.length:
-                    raise OSError(f"the connection ended {response.length} bytes short")
-                return status, response.headers, body
+                return status, response.headers, _body(response, status, limit)
         except OSError as why:  # a status the server sent, or a connection that would not open
             if isinstance(why, urllib.error.HTTPError) and not (head and why.code in (405, 501)):
                 raise self._failed(why.code) from why

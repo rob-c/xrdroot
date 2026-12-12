@@ -29,7 +29,6 @@ class Stats:
     _xrd: Any
     _core: Any
     _contents: Any
-    _errors: Any
     _widths: Any
     GetXaxis: Any
     GetYaxis: Any
