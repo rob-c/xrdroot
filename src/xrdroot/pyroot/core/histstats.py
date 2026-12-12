@@ -9,6 +9,7 @@ as ROOT's do, unless ``SetMaximum`` fixed them.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -161,12 +162,25 @@ class Stats:
             self.SetBit(1 << 10)
             chosen = [float(levels[i]) for i in range(int(nlevels))]
         else:
-            low, high = self.GetMinimum(), self.GetMaximum()
-            if low == high != 0:
-                low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
+            low, high = self._levelled()
             step = (high - low) / int(nlevels)
             chosen = [low + step * i for i in range(int(nlevels))]
         self._core()["fContour"] = np.asarray(chosen, dtype=np.float64)
+
+    def _levelled(self) -> tuple[float, float]:
+        """The range levels are cut from: the contents', made a fiftieth wide when they are all
+        one value - and on a pad with a logarithmic z scale its logarithms, or if it has none
+        nothing."""
+        from ..graphics import gPad
+
+        low, high = self.GetMinimum(), self.GetMaximum()
+        if low == high:
+            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
+        if not gPad or not gPad.GetLogz():
+            return low, high
+        if high <= 0:
+            return 0.0, 0.0
+        return math.log10(low if low > 0 else 0.001 * high), math.log10(high)
 
     def GetContour(self, levels: Any = None) -> int:
         found = self._core().get("fContour")
