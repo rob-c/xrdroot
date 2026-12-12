@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.contraction import fmuladd
 from ...fillrandom import AXIS_RANGE
 from .messages import message
 from .objects import TNamed, renamed
@@ -227,7 +228,7 @@ class TAxis(TNamed, TAttAxis):
         nbins = self.GetNbins()
         if not self.IsVariableBinSize() or not 1 <= bin <= nbins + 1:
             width = (self.GetXmax() - self.GetXmin()) / nbins
-            return self.GetXmin() + (bin - 1) * width
+            return fmuladd(float(bin - 1), width, self.GetXmin())
         return float(self._edges()[bin - 1])
 
     def GetBinWidth(self, bin: int) -> float:
@@ -241,16 +242,17 @@ class TAxis(TNamed, TAttAxis):
     def GetBinUpEdge(self, bin: int) -> float:
         if not self.IsVariableBinSize() or not 1 <= bin <= self.GetNbins():
             width = (self.GetXmax() - self.GetXmin()) / self.GetNbins()
-            return self.GetXmin() + bin * width
+            return fmuladd(float(bin), width, self.GetXmin())
         return float(self._edges()[bin])
 
     def GetBinCenter(self, bin: int) -> float:
-        """``GetBinCenter``: the middle of the bin, computed as ROOT computes it."""
+        """``GetBinCenter``: the middle of the bin, multiplied out as ROOT 6.40 does it - and
+        rounded once where its compiler fuses the multiplication and the addition."""
         if not self.IsVariableBinSize() or not 1 <= bin <= self.GetNbins():
             width = (self.GetXmax() - self.GetXmin()) / self.GetNbins()
-            return self.GetXmin() + (bin - 0.5) * width  # as ROOT 6.40 multiplies it out
+            return fmuladd(bin - 0.5, width, self.GetXmin())
         edges = self._edges()
-        return float(edges[bin - 1] + 0.5 * (edges[bin] - edges[bin - 1]))
+        return fmuladd(float(edges[bin] - edges[bin - 1]), 0.5, float(edges[bin - 1]))
 
     def GetBinCenterLog(self, bin: int) -> float:
         low, high = self.GetBinLowEdge(bin), self.GetBinUpEdge(bin)
