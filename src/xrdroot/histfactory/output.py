@@ -6,12 +6,10 @@ import importlib as _importlib
 import sys as _sys
 
 from pyroofit.histfactory.output import (
-    not_written,
     write_measurement,
 )
 
 __all__ = [
-    "not_written",
     "write_measurement",
 ]
 

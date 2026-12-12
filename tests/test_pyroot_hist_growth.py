@@ -37,6 +37,20 @@ def test_a_histogram_of_no_range_buffers_its_entries_and_bins_them_when_read():
     assert g.GetXaxis().GetXmax() == pytest.approx(3.2)
 
 
+def test_many_entries_at_once_shape_an_axis_as_they_do_one_at_a_time():
+    """``FillN`` into a histogram of no range, weighted or not, fills its buffer first."""
+    values = np.array([i % 7 - 0.5 * (i % 3) for i in range(1005)])
+    each, weighted, plain = (ROOT.TH1F(name, "", 10, 0, 0) for name in ("each", "w", "p"))
+    for value in values:
+        each.Fill(value, 2.0)
+    weighted.FillN(1005, values, np.full(1005, 2.0))
+    plain.FillN(1005, values, None)
+    assert _state(weighted) == _state(each)
+    assert list(weighted.GetArray()) == list(each.GetArray())
+    assert _state(plain) == _state(each)
+    assert plain.GetSumOfWeights() == 1005.0
+
+
 def test_a_full_buffer_is_binned_for_good_and_an_axis_that_may_grow_doubles(capsys):
     h = ROOT.TH1F("h", "h", 10, 0, 0)
     h.SetCanExtend(ROOT.TH1.kAllAxes)

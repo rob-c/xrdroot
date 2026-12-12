@@ -200,8 +200,8 @@ def test_failed_or_empty_workspace_output_does_not_install_a_session_pid(tmp_pat
     with create(path) as file:
         assert write_workspace(file, "empty", ROOT.RooWorkspace("empty", "")) is None
         bad = workspace(model())
-        bad._generic["unsupported"] = object()
-        with pytest.raises(UnsupportedFeatureError, match="generic or embedded"):
+        bad._generic["unsupported"] = ROOT.TObjString("words")
+        with pytest.raises(UnsupportedFeatureError, match="workspace holding a TObjString"):
             write_workspace(file, "refused", bad)
         assert write_workspace(file, "valid", workspace(model())) == ("ProcessID0", SESSION.title)
         assert write_workspace(file, "again", workspace(model())) is None

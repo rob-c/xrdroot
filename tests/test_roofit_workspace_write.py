@@ -193,8 +193,8 @@ def test_unsupported_models_are_refused_before_an_existing_file_is_truncated(tmp
     assert filename.read_bytes() == before
 
 
-@pytest.mark.parametrize("kind", ["weighted", "categorical", "binned"])
-def test_dataset_forms_not_yet_written_are_refused_without_silently_losing_fields(kind, tmp_path):
+def dataset(kind):
+    """One event of ``x`` at 4, weighing 2.5 where the form keeps weights."""
     x = ROOT.RooRealVar("x", "x", 0., 10.)
     if kind == "weighted":
         weight = ROOT.RooRealVar("weight", "weight", 1., 0., 10.)
@@ -202,12 +202,28 @@ def test_dataset_forms_not_yet_written_are_refused_without_silently_losing_field
     elif kind == "categorical":
         category = ROOT.RooCategory("c", "c", {"A": 2, "B": -3})
         data = ROOT.RooDataSet("d", "d", {x, category})
+        category.setLabel("B")
     else:
+        x.setBins(3)
         data = ROOT.RooDataHist("d", "d", {x})
+    x.setVal(4.)
+    data.add({x, category} if kind == "categorical" else {x}, 1. if kind == "categorical" else 2.5)
+    return data
+
+
+@pytest.mark.parametrize("kind", ["weighted", "categorical", "binned"])
+def test_every_form_of_dataset_is_written_without_silently_losing_fields(kind, tmp_path):
+    data = dataset(kind)
     made = ROOT.RooWorkspace("w", "w")
     made.Import(data)
-    with pytest.raises(UnsupportedFeatureError, match="workspace dataset"):
-        made.writeToFile(str(tmp_path / "unsupported.root"))
+    assert made.writeToFile(str(tmp_path / "data.root"))
+    with open_root(tmp_path / "data.root") as file:
+        found = file["w"].data("d")
+    assert found.ClassName() == data.ClassName()
+    assert found.weights().tolist() == data.weights().tolist()
+    assert found.sumEntries() == (1. if kind == "categorical" else 2.5)
+    for one in data.get():
+        assert found.column(one.GetName()).tolist() == data.column(one.GetName()).tolist()
 
 
 def test_plot_labels_and_reference_ranges_are_persisted(tmp_path):
@@ -227,16 +243,30 @@ def test_plot_labels_and_reference_ranges_are_persisted(tmp_path):
     assert found.pdf("model")._norm_range == "side"
 
 
-@pytest.mark.parametrize("kind", ["generic", "embedded"])
-def test_unimplemented_workspace_payloads_are_refused_before_writing(kind, tmp_path):
+def test_a_configuration_and_a_functions_own_histogram_are_written_with_the_workspace(tmp_path):
     made = small_workspace()
-    if kind == "generic":
-        made.Import(ROOT.RooStats.ModelConfig("model_config"))
-    else:
-        data = ROOT.RooDataHist("bins", "bins", {made.var("x")})
-        made.Import(ROOT.RooHistFunc("histogram", "histogram", {made.var("x")}, data))
-    with pytest.raises(UnsupportedFeatureError, match="generic or embedded"):
+    config = ROOT.RooStats.ModelConfig("model_config", made)
+    config.SetPdf("g")
+    config.SetParametersOfInterest("mean")
+    made.Import(config)
+    made.var("x").setBins(2)
+    data = ROOT.RooDataHist("bins", "bins", {made.var("x")})
+    data.set(1, 7.)
+    made.Import(ROOT.RooHistFunc("histogram", "histogram", {made.var("x")}, data))
+    assert made.writeToFile(str(tmp_path / "payloads.root"))
+    with open_root(tmp_path / "payloads.root") as file:
+        found = file["w"]
+    assert found.obj("model_config").GetPdf() is found.pdf("g")
+    assert list(found.obj("model_config").GetParametersOfInterest()) == [found.var("mean")]
+    assert found.function("histogram").dataHist().weights().tolist() == [0., 7.]
+
+
+def test_any_other_kind_of_object_in_a_workspace_is_refused_before_writing(tmp_path):
+    made = small_workspace()
+    made.Import(ROOT.TObjString("words"))
+    with pytest.raises(UnsupportedFeatureError, match="Writing a workspace holding a TObjString"):
         made.writeToFile(str(tmp_path / "unsupported.root"))
+    assert not (tmp_path / "unsupported.root").exists()
 
 
 def test_parameterized_ranges_are_refused_instead_of_becoming_fixed_ranges(tmp_path):

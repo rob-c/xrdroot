@@ -257,14 +257,16 @@ def test_a_mapped_category_labels_the_state_it_maps_onto() -> None:
 
 
 def test_a_multi_category_has_a_state_for_each_combination_of_its_inputs() -> None:
-    """ROOT's index of ``{Minus;b}`` is 4: the first input's position plus three times the next."""
+    """ROOT's index of ``{b;Minus}`` is 3: the first input's position plus twice the next's, in
+    the order the inputs were given."""
     c = signs()
     d = RooCategory("d", "d", {"a": 0, "b": 1})
     mc = RooMultiCategory("mc", "mc", [d, c])
     c.setLabel("Minus")
     d.setLabel("b")
-    assert mc.getIndex() == 4
-    assert [one.GetName() for one in mc.inputs] == ["c", "d"]
+    assert mc.getIndex() == 3
+    assert mc.getLabel() == "{b;Minus}"
+    assert [one.GetName() for one in mc.inputs] == ["d", "c"]
 
 
 def test_a_multi_category_names_each_combination_as_root_does() -> None:

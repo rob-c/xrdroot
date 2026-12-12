@@ -745,7 +745,7 @@ def test_the_gaussian_integrates_over_a_flat_scale_factor_and_asymptotically_whe
     summed = RooAddModel("am", "am", [asymptotic, other], [RooRealVar("frac", "frac", 0.3)])
     dt.setVal(0.7)
     assert summed.getVal([dt]) == pytest.approx(0.232817590232, rel=1e-9)
-    assert summed.printMetaArgs() == "frac * g3 + g4 "
+    assert summed.printMetaArgs() == "(frac * g3 + [%] * g4) "
 
 
 def test_the_truth_model_evaluates_a_basis_it_has_no_closed_form_for() -> None:

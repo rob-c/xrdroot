@@ -287,6 +287,17 @@ def _canvas(width: int, pads: list) -> Canvas:
     return Canvas("TCanvas", {"TPad": members, "fCw": width, "fCh": 472})
 
 
+def test_a_shape_held_outside_a_pad_is_compared_by_its_class_and_members():
+    """A ``RooPlot`` keeps paves and lines as data, so where one is is its state."""
+    tolerance = Tolerance()
+    line, same = (Primitive("TLine", {"fName": "", "fX1": 0.0}) for _ in range(2))
+    assert list(compare(line, same, tolerance)) == []
+    moved = Primitive("TLine", {"fName": "", "fX1": 0.5})
+    assert list(compare(line, moved, tolerance)) == ["the objects.fX1: values 0.0 and 0.5"]
+    arrow = Primitive("TArrow", {"fName": "", "fX1": 0.0})
+    assert list(compare(line, arrow, tolerance)) == ["the objects: a TLine and a TArrow"]
+
+
 def test_a_canvas_is_compared_by_its_size_and_what_each_pad_draws():
     tolerance = Tolerance()
     line = Primitive("TLine", {"fName": "", "fX1": 0.0})

@@ -13,8 +13,6 @@ with the hooks of :mod:`.emit` for the patterns of ROOT's that need code.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -243,6 +241,15 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetWtParams", 4): (1, 2, 3),
     ("GetMCwt", 1): (0,),
     ("GetPrimary", 1): (0,),
+    # ``TRolke``'s limits, and the count each is for: ``tr.GetLimits(low, high)``.
+    ("GetLimits", 2): (0, 1),
+    ("GetSensitivity", 2): (0, 1),
+    ("GetSensitivity", 3): (0, 1),
+    ("GetLimitsQuantile", 3): (0, 1, 2),
+    ("GetLimitsQuantile", 4): (0, 1, 2),
+    ("GetLimitsML", 3): (0, 1, 2),
+    ("GetCriticalNumber", 1): (0,),
+    ("GetCriticalNumber", 2): (0,),
 }
 
 
@@ -357,18 +364,6 @@ VECTOR_ALIASES = {"RVecC": "char", "RVecD": "double", "RVecF": "float", "RVecI":
                   "RVecUL": "unsigned long", "RVecULL": "unsigned long long"}  # fmt: skip
 
 
-@contextmanager
-def _session() -> Iterator[None]:
-    """A macro runs as cling runs it: compiled RooFit code streams a null pointer as ``0``."""
-    from ..roofit.printing import NULL_POINTER
-
-    before, NULL_POINTER[0] = NULL_POINTER[0], "0"
-    try:
-        yield
-    finally:
-        NULL_POINTER[0] = before
-
-
 def _loaded(module: dict[str, Any], made: Any) -> None:
     """A macro's names from a header a loaded library was built from are the library's."""
     from .library.loading import rebind
@@ -472,7 +467,6 @@ ROOT = Dialect(
     spelling=returned.spelling,
     shown=returned.shown,
     status=returned.status,
-    session=_session,
     loaded=_loaded,
     parsed=_parsed,
     noted=_noted,

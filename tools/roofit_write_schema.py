@@ -14,18 +14,32 @@ from typing import Any
 from xrdroot import open_root
 from xrdroot.merging.infos import read_entries
 
+#: The classes of ROOT's own libraries RooFit's records hold, the graphs its plotted data and
+#: curves derive from among them. Any other ``T`` class a donor describes - a histogram, a
+#: pave, a list - is written, and described, by the file writer.
+CORE = ("TNamed", "TObject", "TProcessID", "TString", "TUUID", "TMatrixTBase<double>",
+        "TVectorT<double>", "TGraph", "TGraphAsymmErrors", "TAttLine", "TAttFill",
+        "TAttMarker")
+
+
+def described(name: str) -> bool:
+    """Whether the layouts are to carry ``name``."""
+    return name in CORE or not name.startswith("T")
+
 
 def harvest(filename: Path) -> tuple[dict[str, Any], dict[tuple[str, int], bytes]]:
     """Native descriptors retain their versions and declaration order."""
     with open_root(filename) as source:
-        entries = read_entries(source._source)
+        entries = {key: raw for key, raw in read_entries(source._source).items()
+                   if described(key[0])}
         infos = source._source.streamers()
     layouts = {
         name: (version, tuple((member.name, member.stype, member.typename, member.length)
                               for member in infos[name].values()))
         for name, version in entries
     }
-    layouts.update({"RooRefArray": (1, ()), "RooWorkspace::CodeRepo": (2, ())})
+    layouts.update({"RooRefArray": (1, ()), "RooWorkspace::CodeRepo": (2, ()),
+                    "TMatrixTSym<double>": (5, ())})
     return layouts, entries
 
 
