@@ -1086,7 +1086,11 @@ class Factory:
     @staticmethod
     def CreateMinimizer(name: Any = "Minuit2", algorithm: Any = "") -> Minimizer:
         """``CreateMinimizer(type, algorithm)``: a ``Minimizer``, the genetic search being
-        the one kind whose algorithm is its own."""
+        the one kind whose algorithm is its own, and ``"Minuit"`` the older Minuit."""
         if str(name) == "Genetic":
             return GeneticMinimizer()
+        if str(name) == "Minuit":
+            from .minuit import TMinuitMinimizer
+
+            return TMinuitMinimizer(algorithm)
         return Minimizer(str(name), str(algorithm))

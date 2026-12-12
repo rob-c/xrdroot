@@ -1019,7 +1019,9 @@ unbinned(x, "gaus", parameters=[1, 0, 1], range=(-5, 5))  # an unbinned likeliho
 | `f->SetParameters(...)`, `SetParLimits`, `FixParameter` before a fit | `parameters=`, `limits=`, `fixed=`, or the `Function`'s own methods |
 | `f->GetChisquare()`, `GetNDF()`, `GetNumberFitPoints()` | `f.fit_result` |
 | `gr->Fit("pol1")`, `mg->Fit("pol1", "F")` | `gr.fit("pol1")`, `mg.fit("pol1", "F")` |
-| `gMinuit`, `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `ROOT::Math::Minimizer` with an FCN | `xrdroot.fit.minimize(fcn, x0, ...)` |
+| `TMinuit`, `gMinuit`, `TVirtualFitter::Fitter` | `ROOT.TMinuit`, `ROOT.gMinuit`, `ROOT.TVirtualFitter.Fitter` — the older Minuit, step for step and with its printout |
+| `TVirtualFitter::SetDefaultFitter("Minuit")` | the same: fits from then on are the older Minuit's, print its table and are left in `gMinuit` |
 | `TTree::UnbinnedFit`, `Fitter::LikelihoodFit` on `UnBinData` | `xrdroot.fit.unbinned(data, model, ...)` |
 | `ROOT::Math::GeneticMinimizer` | `ROOT.Math.GeneticMinimizer`, or `Factory.CreateMinimizer("Genetic")` |
 | a class deriving from `ROOT::Math::IMultiGenFunction` or `IParamFunction` | a Python class deriving from `ROOT.Math.IMultiGenFunction` or `.IParamFunction`, overriding `DoEval` or `DoEvalPar` |

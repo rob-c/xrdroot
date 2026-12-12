@@ -1,10 +1,12 @@
 """``TVirtualFitter``: the last fit, as ROOT's old fitting interface reaches it, and its bands.
 
 ROOT keeps the fitter of the most recent ``Fit`` behind
-``TVirtualFitter::GetFitter()``; what tutorials still ask of it is the choice
-of minimiser, which xrdroot's fits always make as Minuit, and
-``GetConfidenceIntervals``, the band a fitted function's parameter errors
-give it - :func:`confidence_intervals`, which ``TFitResult`` offers too.
+``TVirtualFitter::GetFitter()``, a :class:`TBackCompFitter` over its result; what
+tutorials still ask of it is the choice of minimiser and ``GetConfidenceIntervals``,
+the band a fitted function's parameter errors give it - :func:`confidence_intervals`,
+which ``TFitResult`` offers too. Asked for a fitter before any fit,
+``TVirtualFitter::Fitter`` makes a :class:`TFitter`, which is Minuit to be driven by
+hand: a function, its parameters and commands.
 """
 
 from __future__ import annotations
@@ -13,14 +15,27 @@ from typing import Any
 
 import numpy as np
 
+from ...errors import UnsupportedFeatureError
+from ...fit.defaults import DEFAULTS, minimizer_type, set_minimizer
 from ...function.distributions import normal_quantile, student_quantile
 from .messages import message
 from .objects import TNamed
+from .tminuit import TMinuit, give
 
-__all__ = ["TVirtualFitter", "TBackCompFitter"]
+__all__ = ["TVirtualFitter", "TBackCompFitter", "TFitter"]
 
-#: The fit ``GetFitter`` hands back: the result of the latest ``Fit``.
-LATEST: dict[str, Any] = {"result": None}
+#: The result of the latest ``Fit``, and the fitter ``GetFitter`` hands back: that fit's, or
+#: one ``Fitter`` made since for so many parameters.
+LATEST: dict[str, Any] = {"result": None, "fitter": None, "room": 0}
+
+
+def remember(result: Any, fitted: Any = None, function: Any = None) -> None:
+    """The fit just made, as the one ``TVirtualFitter`` and the bands after it speak of."""
+    fitter = TBackCompFitter(result)
+    fitter.SetObjectFit(fitted)
+    fitter.SetUserFunc(function)
+    LATEST["result"] = result
+    TVirtualFitter.SetFitter(fitter)
 
 
 def correction(result: Any, cl: float, norm: bool = True) -> float:
@@ -113,80 +128,196 @@ class TVirtualFitter(TNamed):
     """``TVirtualFitter``: the fitter behind the latest ``Fit``, and the minimiser to use."""
 
     CLASS_TITLE = "Abstract interface for fitting"
-    _default = "Minuit"
-    _active: Any = None
+    #: The fitter ``Fitter`` makes; none named is ``"Minuit"``'s.
+    _default = ""
+
+    def __init__(self, name: str = "", title: str = "") -> None:
+        super().__init__(name, title)
+        self._fitted: Any = None
+        self._function: Any = None
+        self._fcn: Any = None
 
     @staticmethod
     def GetFitter() -> Any:
-        """``GetFitter``: the latest fit's fitter - ``None`` before any fit."""
-        if LATEST["result"] is not None:
-            return TBackCompFitter(LATEST["result"])
-        return TVirtualFitter._active
+        """``GetFitter``: the current fitter - ``None`` before any fit and any ``Fitter``."""
+        return LATEST["fitter"]
+
+    @staticmethod
+    def SetFitter(fitter: Any, maxpar: int = 25) -> None:
+        """``SetFitter``: the current fitter, whoever made it."""
+        LATEST["fitter"], LATEST["room"] = fitter, int(maxpar)
 
     @staticmethod
     def Fitter(obj: Any = None, maxpar: int = 25) -> Any:
-        """``TVirtualFitter::Fitter(obj, maxpar)``: active fitter or a fresh Minuit fitter."""
-        if obj is not None and LATEST["result"] is not None:
-            return TBackCompFitter(LATEST["result"])
-        TVirtualFitter._active = _VirtualMinuitFitter(int(maxpar))
-        return TVirtualFitter._active
+        """``TVirtualFitter::Fitter(obj, maxpar)``: the current fitter, or a new ``TFitter``
+        where there is none or it was made for fewer parameters; ``None`` where the default
+        fitter is one that is made by fits alone."""
+        fitter = LATEST["fitter"]
+        if fitter is None or maxpar > LATEST["room"]:
+            kind = TVirtualFitter._default or "Minuit"
+            fitter = TFitter(maxpar) if kind == "Minuit" else None
+            TVirtualFitter.SetFitter(fitter, maxpar if fitter else LATEST["room"])
+        if fitter is not None:
+            fitter.SetObjectFit(obj)
+        return fitter
 
     @staticmethod
     def SetDefaultFitter(name: Any = "") -> None:
-        """``SetDefaultFitter``: noted; every xrdroot fit minimises with Minuit's Migrad."""
-        TVirtualFitter._default = str(name) or "Minuit"
+        """``SetDefaultFitter``: the minimiser of fits from now on; another than the last
+        named drops the current fitter."""
+        set_minimizer(str(name), "")
+        if TVirtualFitter._default != str(name):
+            TVirtualFitter._default, LATEST["fitter"] = str(name), None
 
     @staticmethod
     def GetDefaultFitter() -> str:
-        return TVirtualFitter._default
+        return minimizer_type()
 
+    @staticmethod
+    def SetMaxIterations(niter: int = 5000) -> None:
+        """``SetMaxIterations``: how many calls of its function a fit may make."""
+        DEFAULTS["MaxFunctionCalls"] = int(niter)
 
-class _VirtualMinuitFitter(TVirtualFitter):
-    """Standalone ``TVirtualFitter`` backed by :class:`TMinuit` for custom-FCN fits."""
+    @staticmethod
+    def GetMaxIterations() -> int:
+        return int(DEFAULTS["MaxFunctionCalls"])
 
-    def __init__(self, maxpar: int = 25) -> None:
-        super().__init__("Minuit", "Minuit")
-        from ..mathsfit import TMinuit
+    @staticmethod
+    def SetPrecision(prec: float = 1e-6) -> None:
+        """``SetPrecision``: how near its minimum a fit stops, as a tolerance."""
+        DEFAULTS["Tolerance"] = float(prec)
 
-        self._minuit = TMinuit(int(maxpar))
+    @staticmethod
+    def GetPrecision() -> float:
+        return float(DEFAULTS["Tolerance"])
 
-    def SetParameter(
-        self, ipar: int, parname: Any, value: float, verr: float, vlow: float, vhigh: float
-    ) -> int:
-        self._minuit.DefineParameter(
-            int(ipar), str(parname), float(value), float(verr), float(vlow), float(vhigh)
-        )
-        return 0
+    def SetObjectFit(self, obj: Any) -> None:
+        self._fitted = obj
+
+    def GetObjectFit(self) -> Any:
+        """``GetObjectFit``: the histogram or graph fitted."""
+        return self._fitted
+
+    def SetUserFunc(self, f: Any) -> None:
+        self._function = f
+
+    def GetUserFunc(self) -> Any:
+        """``GetUserFunc``: the function fitted."""
+        return self._function
 
     def SetFCN(self, fcn: Any) -> None:
+        self._fcn = fcn
+
+    def GetFCN(self) -> Any:
+        return self._fcn
+
+
+class TFitter(TVirtualFitter):
+    """``TFitter``: Minuit to be driven by hand, as the fitter ROOT's oldest macros ask for."""
+
+    CLASS_TITLE = "The ROOT standard fitter based on TMinuit"
+
+    def __init__(self, maxpar: int = 25) -> None:
+        super().__init__("MinuitFitter")
+        self._minuit = TMinuit(maxpar)
+
+    def GetMinuit(self) -> Any:
+        """``GetMinuit``: the ``TMinuit`` this drives."""
+        return self._minuit
+
+    def Clear(self, option: Any = "") -> None:
+        """``Clear``: every parameter forgotten."""
+        self._minuit.mncler()
+
+    def SetFCN(self, fcn: Any) -> None:
+        """``SetFCN``: the function minimised, ``fcn(npar, gin, f, par, iflag)``."""
+        super().SetFCN(fcn)
         self._minuit.SetFCN(fcn)
 
     def ExecuteCommand(self, command: Any, args: Any = None, nargs: int = 0) -> int:
-        self._minuit.mnexcm(str(command), args, int(nargs))
-        return int(self._minuit._status)
+        """``ExecuteCommand``: one of Minuit's commands with its numbers, and its error flag."""
+        answer = np.zeros(1)
+        self._minuit.mnexcm(command, args, nargs, answer)
+        return int(answer[0])
+
+    def SetParameter(self, ipar: int, parname: Any, value: float, verr: float, vlow: float,
+                     vhigh: float) -> int:  # fmt: skip
+        """``SetParameter``: a parameter's name, value, step and limits."""
+        return self._minuit.DefineParameter(ipar, parname, value, verr, vlow, vhigh)
+
+    def FixParameter(self, ipar: int) -> None:
+        self._minuit.FixParameter(ipar)
+
+    def ReleaseParameter(self, ipar: int) -> None:
+        self._minuit.Release(ipar)
+
+    def IsFixed(self, ipar: int) -> bool:
+        return bool(self._out(ipar)[-1] == 0)
+
+    def _out(self, ipar: int) -> list[Any]:
+        """A parameter's value, error, limits and number among the free ones."""
+        into = np.zeros((4, 1))
+        inside = self._minuit.mnpout(ipar, None, *into)
+        return [*into[:, 0], inside]
+
+    def GetParameter(self, ipar: int, parname: Any = None, *into: Any) -> float:
+        """``GetParameter(i)``: a parameter's value; with a name and four references, all that
+        is known of it put there, and its number among the free ones."""
+        if into:
+            return self._minuit.mnpout(ipar, parname, *into)
+        return float(self._out(ipar)[0])
+
+    def GetParError(self, ipar: int) -> float:
+        return float(self._out(ipar)[1])
+
+    def GetParName(self, ipar: int) -> str:
+        """``GetParName``: a parameter's name, and Minuit's word for the first with none."""
+        names = [*self._minuit._program.names, ")UNDEFINED"]
+        return names[ipar] if 0 <= ipar < len(names) else ""
 
     def GetNumberTotalParameters(self) -> int:
-        return int(self._minuit._npars)
+        return self._minuit.GetNumPars()
 
-    def GetParameter(self, i: int) -> float:
-        return float(self._minuit.GetParameterValue(int(i)))
+    def GetNumberFreeParameters(self) -> int:
+        return self._minuit.GetNumFreePars()
 
-    def GetParError(self, i: int) -> float:
-        cov = self._minuit._covariance()
-        if cov is None or int(i) >= cov.shape[0]:
-            return float(self._minuit._step[int(i)])
-        return float(np.sqrt(max(float(cov[int(i), int(i)]), 0.0)))
+    def GetErrors(self, ipar: int, eplus: Any, eminus: Any, eparab: Any, globcc: Any) -> int:
+        """``GetErrors``: a parameter's MINOS errors, its parabolic one and its correlation."""
+        self._minuit.mnerrs(ipar, eplus, eminus, eparab, globcc)
+        return 0
+
+    def GetStats(self, amin: Any, edm: Any, errdef: Any, nvpar: Any, nparx: Any) -> int:
+        """``GetStats``: the minimum, how near it is, the error definition and the parameters;
+        the answer is how good the error matrix is, 0 to 3."""
+        status = np.zeros(1, dtype=np.int32)
+        self._minuit.mnstat(amin, edm, errdef, nvpar, nparx, status)
+        return int(status[0])
+
+    def GetCovarianceMatrix(self) -> np.ndarray[Any, Any]:
+        """``GetCovarianceMatrix``: the free parameters' error matrix, row after row."""
+        size = self._minuit.GetNumPars()
+        found = np.zeros(size * size)
+        self._minuit.mnemat(found, size)
+        return found
 
     def GetCovarianceMatrixElement(self, i: int, j: int) -> float:
-        cov = self._minuit._covariance()
-        return 0.0 if cov is None else float(cov[int(i), int(j)])
+        size = self._minuit.GetNumPars()
+        if not (0 <= i < size and 0 <= j < size):
+            message("Error", "TFitter::GetCovarianceMatrixElement",
+                    "Illegal arguments i=%d, j=%d", i, j)  # fmt: skip
+            return 0.0
+        return float(self.GetCovarianceMatrix()[i * size + j])
+
+    def PrintResults(self, level: int, amin: float) -> None:
+        """``PrintResults``: Minuit's own table of the minimum."""
+        self._minuit.mnprin(level, amin)
 
 
 class TBackCompFitter(TVirtualFitter):
     """``TBackCompFitter``: what ``GetFitter`` hands back, over the latest fit's result."""
 
     def __init__(self, result: Any) -> None:
-        super().__init__("BCFitter", "BackCompFitter")
+        super().__init__("LastFitter")
         self._result = result
 
     def GetConfidenceIntervals(self, obj: Any, cl: float = 0.95) -> None:
@@ -195,11 +326,35 @@ class TBackCompFitter(TVirtualFitter):
     def GetNumberTotalParameters(self) -> int:
         return len(self._result.parameters)
 
+    def GetNumberFreeParameters(self) -> int:
+        return sum(not fixed for fixed in self._result.fixed)
+
+    def IsFixed(self, i: int) -> bool:
+        return bool(self._result.fixed[int(i)])
+
     def GetParameter(self, i: int) -> float:
         return float(self._result.parameters[int(i)])
 
     def GetParError(self, i: int) -> float:
         return float(self._result.errors[int(i)])
 
+    def GetParName(self, i: int) -> str:
+        return str(self._result.parameter_names[int(i)])
+
     def GetCovarianceMatrixElement(self, i: int, j: int) -> float:
         return float(self._result.covariance[int(i), int(j)])
+
+    def GetStats(self, amin: Any, edm: Any, errdef: Any, nvpar: Any, nparx: Any) -> int:
+        """``GetStats``: the minimum, how near it is, the error definition and the parameters."""
+        found = (self._result.fcn, self._result.edm, float(DEFAULTS["ErrorDef"]),
+                 self.GetNumberFreeParameters(), self.GetNumberTotalParameters())  # fmt: skip
+        for target, value in zip((amin, edm, errdef, nvpar, nparx), found, strict=True):
+            give(target, value)
+        return 0
+
+    def ExecuteCommand(self, command: Any, args: Any = None, nargs: int = 0) -> int:
+        """``ExecuteCommand``: refused, the fit being over and its function gone."""
+        raise UnsupportedFeatureError(
+            f"The command {str(command)!r} cannot be given to the fitter of a fit that has been "
+            "made: set TVirtualFitter::SetDefaultFitter(\"Minuit\") and give it to gMinuit."
+        )

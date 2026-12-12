@@ -29,7 +29,7 @@ flowchart LR
 | class | the part worth knowing |
 |---|---|
 | `TLinearFitter` | terms come from the formula split on `++`; `Fit` is `np.linalg.lstsq` on a design matrix, so `"1++x"` over `y = 2 + 3x` returns exactly `[2.0, 3.0]` with `chi2 = 0.0` |
-| `TMinuit` / `gMinuit` | ROOT's `FCN` is `fcn(npar, gin, f, par, iflag)` and writes the value through `f`; `Migrad` here is a shrinking simplex, enough for a smooth one-dimensional cost |
+| `TMinuit` / `gMinuit` | ROOT's `FCN` is `fcn(npar, gin, f, par, iflag)` and writes the value through `f`; it was first a shrinking simplex, and is now `pyminuit.program`, Minuit's own commands and steps, wrapped by `pyroot/core/tminuit.py` |
 | `TF1Convolution` | `Eval(x)` integrates `f1(t) * f2(x - t)` on a fixed grid over `GetRange()` |
 
 Three things failed on first run: `groups=("graph",)` is not a group (`drawn.GROUPS` has `line`, `fill`, `marker`), `TLine` lives in `pyroot/graphics/shapes.py` not `line.py`, and **`np.trapezoid` does not exist in this NumPy** — use `np.trapz`.

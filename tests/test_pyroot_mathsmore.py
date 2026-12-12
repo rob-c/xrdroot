@@ -118,11 +118,11 @@ def test_the_gsl_minimisers_and_with_the_minuit_adapters_are_there():
 
 def test_the_minuit_adapters_are_the_minimizer_under_root_s_names():
     made = ROOT.TMinuitMinimizer()
-    assert made.GetMinuit() is made
+    assert made.GetMinuit() is None  # nothing to minimise, so no Minuit yet
     assert made.SetFCN(lambda values: sum(value * value for value in values)) is made
     assert ROOT.TLinearMinimizer().SetFCN(lambda values: 0.0) is not None
     fitter = ROOT.TFitter()
-    assert fitter.GetMinuit() is fitter
+    assert fitter.GetMinuit() == ROOT.gMinuit
     assert fitter.GetNumberTotalParameters() == 0
     assert fitter.GetNumberFreeParameters() == 0
 
