@@ -40,8 +40,9 @@ def moments(h):
 def test_adding_adds_the_errors_in_quadrature_and_the_running_sums_as_they_are():
     total = counted() + weighted()
     assert total.values().tolist() == [4, 4]
-    # The counted one starts keeping squares; the other's are its errors squared.
-    assert total.variances().tolist() == [2 + 4, 1 + math.sqrt(3) * math.sqrt(3)]
+    # The counted one starts keeping squares, and the other's are added as they are kept: ROOT
+    # 6.40.04's fSumw2 of this very sum prints as 6 and 4, to seventeen figures.
+    assert total.variances().tolist() == [2 + 4, 1 + 3]
     assert moments(total) == [8, 10, 8, 10]
     assert total.entries == 7 and total.mean() == 1.0
 

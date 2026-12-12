@@ -191,9 +191,7 @@ class Operations:
         """``Add(h1, c1)``, ``Add(h1, h2, c1, c2)``: ``c1*h1 + c2*h2``; ``Add(f1, c1)``: f1."""
         if rest and _histogram(rest[0]):
             numbers = [float(value) for value in rest[1:3]] + [1.0, 1.0]
-            self._xrd.reset()
-            self._xrd.add(unwrap(h1), numbers[0])
-            self._xrd.add(unwrap(rest[0]), numbers[1])
+            self._xrd.become_sum(unwrap(h1), unwrap(rest[0]), *numbers[:2])
             return True
         factor = float(rest[0]) if rest else 1.0
         if not _histogram(h1):
@@ -279,10 +277,7 @@ class Operations:
         if h2 is None:
             self._xrd.multiply(unwrap(h1))
             return True
-        product = unwrap(h1).copy()
-        product.multiply(unwrap(h2))
-        product.scale(float(c1) * float(c2))
-        self._replace_contents(product)
+        self._xrd.become_product(unwrap(h1), unwrap(h2), float(c1), float(c2))
         return True
 
     def Divide(
@@ -292,18 +287,9 @@ class Operations:
         if h2 is None:
             self._xrd.divide(unwrap(h1))
             return True
-        quotient = unwrap(h1).copy()
-        quotient.scale(float(c1))
-        below = unwrap(h2).copy()
-        below.scale(float(c2))
-        quotient.divide(below, "B" in str(option).upper())
-        self._replace_contents(quotient)
+        binomial = "B" in str(option).upper()
+        self._xrd.become_ratio(unwrap(h1), unwrap(h2), float(c1), float(c2), binomial)
         return True
-
-    def _replace_contents(self, other: Any) -> None:
-        """Take ``other``'s bins, squares and sums, keeping this histogram's name and look."""
-        self._xrd.reset()
-        self._xrd.add(other)
 
     def __add__(self, other: Any) -> Any:
         return wrap(self._xrd + unwrap(other))
