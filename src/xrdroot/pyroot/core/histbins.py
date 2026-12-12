@@ -229,7 +229,11 @@ class Bins:
         return float(axis.GetBinCenter(found))
 
     def FillN(self, ntimes: int, x: Any, *rest: Any) -> None:
-        """``FillN(n, x, w[, stride])``, or for two axes ``FillN(n, x, y, w)``: many entries."""
+        """``FillN(n, x, w[, stride])``, or for two axes ``FillN(n, x, y, w)``: many entries.
+
+        An axis its entries shape takes them one at a time, as ROOT does: its range comes from
+        the first of them, and a later one may have to wait for it or move it.
+        """
         count = int(ntimes)
         columns = [np.asarray(x, dtype=np.float64)[:count]]
         if self.DIM > 1:
@@ -237,6 +241,11 @@ class Bins:
             rest = rest[1:]
         weights = rest[0] if rest else None
         weight = None if weights is None else np.asarray(weights, dtype=np.float64)[:count]
+        if "_growth" in self.__dict__:
+            each = columns if weight is None else [*columns, weight]
+            for entry in zip(*(column.tolist() for column in each), strict=True):
+                self.Fill(*entry)
+            return
         self._xrd.fill(*columns, weight=weight)
 
     # -- reading and setting bins ----------------------------------------------------------
