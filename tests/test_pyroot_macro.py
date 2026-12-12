@@ -12,6 +12,7 @@ from __future__ import annotations
 import pathlib
 
 import xrdroot.pyroot as ROOT
+from xrdroot.cppstd.cstdio import fopen
 
 DATA = pathlib.Path(__file__).parent / "data"
 DONOR = DATA / "macro.root"
@@ -119,3 +120,17 @@ def test_readfile_adds_after_what_was_held_and_keeps_the_macros_name(tmp_path):
     assert found.ReadFile(str(tmp_path / "two.C")) == 2
     assert (found.GetName(), found.GetTitle()) == ("first", "")
     assert [str(line) for line in found.GetListOfLines()] == ["old", "a", "b"]
+
+
+def test_a_macro_is_saved_as_a_source_file_by_name_or_into_one_that_is_open(tmp_path, capfd):
+    made = ROOT.TMacro("script")
+    made.AddLine("import sys\nprint(1)")
+    made.AddLine("print(2)")
+    path = tmp_path / "script.py"
+    made.SaveSource(str(path))
+    assert path.read_text() == "import sys\nprint(1)\nprint(2)\n"
+    opened = fopen(tmp_path / "again.py", "w")
+    made.SaveSource(opened)
+    assert opened.stream.closed and (tmp_path / "again.py").read_text() == path.read_text()
+    made.SaveSource(str(tmp_path / "none" / "script.py"))
+    assert "Error in <TMacro::SaveSource>: cannot open file: " in capfd.readouterr().err
