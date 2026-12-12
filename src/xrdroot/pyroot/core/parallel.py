@@ -23,6 +23,8 @@ import pickle
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar
 
+from .directories import enable_thread_local_directories
+
 __all__ = [
     "EExecutionPolicy",
     "TExecutor",
@@ -143,6 +145,16 @@ class _Submitted:
         return f"<submitted {self._future}>"
 
 
+def _threads(workers: int) -> Any:
+    """A pool of threads, each in a directory of its own from now on.
+
+    ROOT's pools turn thread safety on as they are made, so that work which opens a file and
+    writes into it is not moved out of it by another worker's file.
+    """
+    enable_thread_local_directories()
+    return _futures.ThreadPoolExecutor(max_workers=workers)
+
+
 class TExecutor:
     """The machinery both executors share: the pool, and the four ways to use it."""
 
@@ -257,7 +269,7 @@ class TThreadExecutor(TExecutor):
         return EExecutionPolicy.kMultiThread
 
     def _make_pool(self, workers: int) -> Any:
-        return _futures.ThreadPoolExecutor(max_workers=workers)
+        return _threads(workers)
 
 
 def _picklable(fn: Callable[..., Any], items: Sequence[Any]) -> bool:
@@ -281,7 +293,7 @@ class TProcessExecutor(TExecutor):
         return EExecutionPolicy.kMultiProcess
 
     def _make_pool(self, workers: int) -> Any:
-        return _futures.ThreadPoolExecutor(max_workers=workers)
+        return _threads(workers)
 
     def Map(self, fn: Callable[..., Any], args: Any) -> list[Any]:
         if _is_repeat_count(fn, args):

@@ -42,8 +42,13 @@ _LOCAL = threading.local()
 
 
 def enable_thread_local_directories() -> None:
-    """``ROOT::EnableThreadSafety``'s effect on the current directory: from now, one per thread."""
-    _THREADED[:] = [True]
+    """``ROOT::EnableThreadSafety``'s effect on the current directory: from now, one per thread.
+
+    The thread that asks for it stays where it is; any other starts in ``gROOT``.
+    """
+    if not _THREADED:
+        _LOCAL.current, _LOCAL.file = list(_CURRENT), list(_FILE)
+        _THREADED[:] = [True]
 
 
 def _held(name: str, of_process: list[Any]) -> list[Any]:

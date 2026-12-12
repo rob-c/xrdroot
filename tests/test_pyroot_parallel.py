@@ -324,3 +324,33 @@ def test_a_task_group_of_a_macro_is_waited_for_as_it_goes(four_threads, capsys):
         "f.C",
     )
     assert capsys.readouterr().out == "in\nout\n"
+
+
+def test_each_thread_of_a_pool_works_in_a_directory_of_its_own(tmp_path, monkeypatch):
+    """Two workers are in their own files at once, and write each into its own."""
+    import threading
+
+    import xrdroot.pyroot as ROOT
+    from xrdroot.pyroot.core import directories
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(directories, "_THREADED", [])
+    out = ROOT.TFile("main.root", "RECREATE")
+    both = threading.Barrier(2, timeout=30)
+
+    def work(number):
+        opened = ROOT.TFile(f"w{number}.root", "RECREATE")
+        both.wait()  # the other worker's file is open too, and was opened last by one of them
+        ROOT.TNamed(f"n{number}", "").Write()
+        both.wait()
+        opened.Close()
+        return number
+
+    with ROOT.TThreadExecutor(2) as pool:
+        assert pool.Map(work, [0, 1]) == [0, 1]
+    assert ROOT.gDirectory.GetName() == "main.root"  # the thread that made the pool stays put
+    out.Close()
+    for number in range(2):
+        opened = ROOT.TFile(f"w{number}.root")
+        assert [key.GetName() for key in opened.GetListOfKeys()] == [f"n{number}"]
+        opened.Close()
