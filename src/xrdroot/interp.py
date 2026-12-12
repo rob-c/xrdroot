@@ -136,6 +136,11 @@ CLONES = ("TClonesArray",)
 #: member at a time.
 SELF_STREAMING = frozenset(LISTS + OBJECT_ARRAYS + CLONES + tuple(ARRAYS))
 
+#: Classes whose description, in a file that has one, is not what they write: RooFit's array of
+#: a node's proxies is described as the ``TObjArray`` it derives from and streams itself as
+#: references. A node is then its class's name, as in a file that does not describe it.
+MISDESCRIBED = frozenset({"RooRefArray"})
+
 #: The two bases ROOT gives its own classes, which stream themselves rather
 #: than being written out the way the streamer information describes them.
 TOBJECT, TNAMED = 66, 67
@@ -2263,7 +2268,7 @@ def _steps(name: str, source: Source, seen: tuple[str, ...] = ()) -> list[tuple[
     """Every member of one class, in the order the class declares them."""
     if name in seen:
         raise _Unreadable(f"{name}, which is written inside itself")
-    described = _description(source, name)
+    described = None if name in MISDESCRIBED else _description(source, name)
     if described is None:
         raise _Unreadable(
             f"a member of type {name or 'with no name'}, which this file's streamer "
