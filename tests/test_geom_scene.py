@@ -76,8 +76,9 @@ def test_the_range_of_nothing_painted_is_the_unit_box_either_side() -> None:
 
 
 def test_a_composite_expression_reads_as_root_reads_it() -> None:
+    """No sign binds tighter than another: what is written last is done last."""
     tree = composite.parse("(A:t1+B:t2)-C*D")
-    assert tree == ("-", ("+", ("A", "t1"), ("B", "t2")), ("*", ("C", ""), ("D", "")))
+    assert tree == ("*", ("-", ("+", ("A", "t1"), ("B", "t2")), ("C", "")), ("D", ""))
     assert composite.leaves(tree) == [("A", "t1"), ("B", "t2"), ("C", ""), ("D", "")]
 
 

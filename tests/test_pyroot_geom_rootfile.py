@@ -17,7 +17,7 @@ import xrdroot.pyroot as ROOT
 from geomsupport import DATA, geometry_session  # noqa: F401
 from pyrootsupport import expect
 from xrdroot.errors import UnsupportedFeatureError
-from xrdroot.pyroot.geom import rootfile
+from xrdroot.pyroot.geom import managerread, rootfile, shaperead
 
 #: The small geometry ROOT wrote: ``mkgeom``-made, three volumes and two materials.
 GEOMETRY = DATA / "geom-small-6.40.root"
@@ -56,7 +56,7 @@ def test_the_numbers_a_file_counted_are_the_ones_closing_it_reports() -> None:
            (geometry.GetTopVolume().GetNdaughters(), 1),
            (geometry.GetVolume("PIPE").GetNdaughters(), 1),
            (geometry.GetVolume("PIPE").GetShape().GetKind()
-            if isinstance(geometry.GetVolume("PIPE").GetShape(), rootfile.TGeoImportedShape)
+            if isinstance(geometry.GetVolume("PIPE").GetShape(), shaperead.TGeoImportedShape)
             else type(geometry.GetVolume("PIPE").GetShape()).__name__, "TGeoTube"),
            (geometry.GetVolume("WORLD").GetShape().GetDX(), 100.0),
            (geometry.GetVolume("CONE").GetShape().GetRmax1(), 10.0))
@@ -169,7 +169,7 @@ def _members() -> dict[str, Any]:
 
 
 def test_a_mixture_keeps_its_parts_and_the_material_it_derives_from_keeps_its_density() -> None:
-    geometry = rootfile._built(_members())
+    geometry = managerread.built(_members())
     mixture = geometry.GetMaterial("AIR")
     expect((geometry.GetTitle(), "made by hand"),
            (mixture.GetNelements(), 2),
@@ -218,14 +218,14 @@ def test_a_manager_read_as_its_members_is_built_from_them_and_told_its_record(
 
 
 def test_a_volume_of_no_daughters_has_no_daughters_to_count() -> None:
-    geometry = rootfile._built(_members())
+    geometry = managerread.built(_members())
     expect((geometry.GetVolume("OUTER").GetNdaughters(), 0),
            (geometry.GetTopVolume().GetName(), "WORLD"),
            (geometry.GetListOfVolumes().GetEntries(), 2))
 
 
 def test_a_solid_of_a_kind_xrdroot_has_no_class_for_is_refused_by_name_when_it_is_drawn() -> None:
-    geometry = rootfile._built(_members())
+    geometry = managerread.built(_members())
     polycone = geometry.GetVolume("OUTER").GetShape()
     expect((type(polycone).__name__, "TGeoImportedShape"), (polycone.GetKind(), "TGeoPcon"))
     with pytest.raises(UnsupportedFeatureError, match=r"is a TGeoPcon, which xrdroot.pyroot"):
@@ -238,7 +238,7 @@ def test_a_polycone_is_built_from_the_sections_the_file_keeps_in_three_arrays() 
         "TGeoBBox": {"TGeoShape": {"fName": "poly"}, "fDX": 1.0, "fDY": 1.0, "fDZ": 9.0},
         "fNz": 2, "fPhi1": 10.0, "fDphi": 350.0,
         "fZ": [-1.0, 1.0], "fRmin": [0.5, 0.25], "fRmax": [2.0, 1.5]}
-    geometry = rootfile._built(members)
+    geometry = managerread.built(members)
     polycone = geometry.GetVolume("WORLD").GetShape()
     expect((type(polycone).__name__, "TGeoPcon"),
            (polycone.GetPhi1(), 10.0),
@@ -256,7 +256,7 @@ def test_a_polygon_of_flat_sides_is_built_from_its_sections_and_its_edge_count()
         "TGeoBBox": {"TGeoShape": {"fName": "poly"}, "fDX": 1.0, "fDY": 1.0, "fDZ": 9.0},
         "fNz": 1, "fNedges": 8, "fPhi1": 0.0, "fDphi": 360.0,
         "fZ": [0.0], "fRmin": [0.0], "fRmax": [3.0]}
-    geometry = rootfile._built(members)
+    geometry = managerread.built(members)
     polygon = geometry.GetVolume("WORLD").GetShape()
     expect((type(polygon).__name__, "TGeoPgon"),
            (polygon.GetNedges(), 8),
@@ -271,7 +271,7 @@ def test_a_sphere_whose_file_keeps_its_segment_count_is_not_taken_for_a_tube() -
         "TGeoBBox": {"TGeoShape": {"fName": "mirror"}, "fDX": 5.0, "fDY": 5.0, "fDZ": 5.0},
         "fRmin": 3.0, "fRmax": 5.0, "fTheta1": 20.0, "fTheta2": 160.0, "fPhi1": 0.0,
         "fPhi2": 90.0, "fNseg": 12, "fNz": 8}
-    geometry = rootfile._built(members)
+    geometry = managerread.built(members)
     mirror = geometry.GetVolume("WORLD").GetShape()
     expect((type(mirror).__name__, "TGeoSphere"),
            (mirror.GetRmin(), 3.0),
@@ -282,7 +282,7 @@ def test_a_sphere_whose_file_keeps_its_segment_count_is_not_taken_for_a_tube() -
 def test_a_solid_missing_one_of_its_numbers_is_kept_and_refused_rather_than_guessed() -> None:
     members = _members()
     members["fVolumes"][0]["fShape"] = {"TGeoTube": {"fRmin": 1.0, "fRmax": 2.0}}
-    geometry = rootfile._built(members)
+    geometry = managerread.built(members)
     shape = geometry.GetVolume("WORLD").GetShape()
     expect((type(shape).__name__, "TGeoImportedShape"), (shape.GetKind(), "TGeoTube"))
 
@@ -290,7 +290,7 @@ def test_a_solid_missing_one_of_its_numbers_is_kept_and_refused_rather_than_gues
 def test_a_file_that_never_lists_its_volume_uids_is_counted_by_the_volumes_it_lists() -> None:
     members = _members()
     del members["fUniqueVolumes"]
-    geometry = rootfile._built(members)
+    geometry = managerread.built(members)
     expect((geometry.GetTopVolume().GetName(), "WORLD"),
            (geometry.GetListOfVolumes().GetEntries(), 2))
 
@@ -298,7 +298,7 @@ def test_a_file_that_never_lists_its_volume_uids_is_counted_by_the_volumes_it_li
 def test_a_file_naming_no_master_volume_hangs_its_tree_from_the_first() -> None:
     members = _members()
     members["fMasterVolume"] = {"TNamed": {"fName": "NOWHERE", "fTitle": ""}}
-    expect((rootfile._built(members).GetTopVolume().GetName(), "WORLD"))
+    expect((managerread.built(members).GetTopVolume().GetName(), "WORLD"))
 
 
 def test_a_solid_whose_numbers_lie_in_its_base_classs_part_is_still_made() -> None:
@@ -307,21 +307,21 @@ def test_a_solid_whose_numbers_lie_in_its_base_classs_part_is_still_made() -> No
     members = _members()
     members["fVolumes"][0]["fShape"] = {"TGeoBBox": {"fDX": 1.0, "fDY": 2.0, "fDZ": 3.0,
                                                      "TGeoShape": {"fName": "box"}}}
-    expect((type(rootfile._built(members).GetVolume("WORLD").GetShape()).__name__, "TGeoBBox"))
+    expect((type(managerread.built(members).GetVolume("WORLD").GetShape()).__name__, "TGeoBBox"))
 
 
 def test_an_arb8_is_made_from_the_eight_corners_the_file_holds() -> None:
     members = _members()
     corners = [float(n) for n in range(16)]
     members["fVolumes"][0]["fShape"] = {"TGeoArb8": {"fDz": 4.0, "fXY": corners}}
-    shape = rootfile._built(members).GetVolume("WORLD").GetShape()
+    shape = managerread.built(members).GetVolume("WORLD").GetShape()
     expect((type(shape).__name__, "TGeoArb8"), (shape.GetVertices().tolist(), corners))
 
 
 def test_a_volume_of_no_solid_at_all_is_a_volume_of_no_solid() -> None:
     members = _members()
     members["fVolumes"][0]["fShape"] = None
-    expect((rootfile._built(members).GetVolume("WORLD").GetShape(), None))
+    expect((managerread.built(members).GetVolume("WORLD").GetShape(), None))
 
 
 def test_a_geometry_read_from_a_file_is_written_back_as_the_file_it_came_from(
@@ -354,18 +354,17 @@ def test_what_export_writes_is_read_by_rown_as_the_geometry_that_went_in(
     expect((written.GetVolume("WORLD").GetNdaughters(),
             read.GetVolume("WORLD").GetNdaughters()),
            (written.GetVolume("PIPE").GetShape().GetKind()
-            if isinstance(written.GetVolume("PIPE").GetShape(), rootfile.TGeoImportedShape)
+            if isinstance(written.GetVolume("PIPE").GetShape(), shaperead.TGeoImportedShape)
             else type(written.GetVolume("PIPE").GetShape()).__name__,
             type(read.GetVolume("PIPE").GetShape()).__name__))
 
 
-def test_a_geometry_made_in_memory_is_refused_by_name_and_told_what_to_do(
+def test_a_geometry_of_no_top_volume_is_refused_by_name_and_told_what_to_do(
     tmp_path: Any,
 ) -> None:
-    """A manager built by hand is only the tree xrdroot models, which is not what ROOT's
-    ``TGeoManager`` streams: writing it would be a file ROOT misreads."""
+    """There is no tree yet for a file to hold, so nothing is written that ROOT would misread."""
     made = ROOT.TGeoManager("made", "in memory")
-    with pytest.raises(UnsupportedFeatureError, match=r"made in memory.*\.gdml instead"):
+    with pytest.raises(UnsupportedFeatureError, match=r"'made' has no top volume.*SetTopVolume"):
         made.Export(str(tmp_path / "made.export.root"))
 
 

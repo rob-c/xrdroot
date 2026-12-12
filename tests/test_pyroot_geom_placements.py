@@ -17,7 +17,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from geomsupport import DATA, geometry_session  # noqa: F401
 from xrdroot.buffer import Named
-from xrdroot.pyroot.geom import rootfile
+from xrdroot.pyroot.geom import managerread
 from xrdroot.pyroot.geom.painting import walk
 
 #: The geometry ROOT wrote, and where ROOT's ``TGeoIterator`` put each node.
@@ -119,7 +119,7 @@ def test_a_slice_along_an_axis_is_moved_to_its_middle_and_slanted_with_its_shape
     _imported()
     finder = Named({"TGeoPatternFinder": {"fStart": 0.0, "fStep": 10.0}, "fTxy": 0.2,
                     "fTxz": 0.3, "fTyz": 0.5}, kind)  # fmt: skip
-    placed = rootfile._division(finder, index)._xrd
+    placed = managerread._division(finder, index)._xrd
     assert np.allclose(placed.translation, expected)
     assert np.allclose(placed.rotation, np.eye(3))
 
@@ -127,50 +127,53 @@ def test_a_slice_along_an_axis_is_moved_to_its_middle_and_slanted_with_its_shape
 def test_a_slice_in_radius_or_polar_angle_stays_where_its_mother_is() -> None:
     _imported()
     for kind in ("TGeoPatternCylR", "TGeoPatternSphTheta", "TGeoPatternHoneycomb"):
-        placed = rootfile._division(Named({"fStart": 1.0, "fStep": 2.0}, kind), 3)._xrd
+        placed = managerread._division(Named({"fStart": 1.0, "fStep": 2.0}, kind), 3)._xrd
         assert np.allclose(placed.translation, 0.0) and np.allclose(placed.rotation, np.eye(3))
 
 
 def test_a_slice_in_azimuth_is_turned_to_the_middle_of_its_range() -> None:
     _imported()
     finder = Named({"TGeoPatternFinder": {"fStart": 10.0, "fStep": 20.0}}, "TGeoPatternSphPhi")
-    turned = rootfile._division(finder, 1)._xrd.rotation  # 10 + 20 + 10 = 40 degrees
+    turned = managerread._division(finder, 1)._xrd.rotation  # 10 + 20 + 10 = 40 degrees
     angle = np.radians(40.0)
     assert np.allclose(turned[:2, :2], [[np.cos(angle), -np.sin(angle)],
                                         [np.sin(angle), np.cos(angle)]])  # fmt: skip
 
 
 def test_a_node_with_neither_matrix_nor_pattern_sits_at_its_mothers_centre() -> None:
-    assert rootfile._placement({"TGeoNode": {"fNumber": 4}}) is None
-    assert rootfile._placement("not a record") is None
-    assert rootfile._matrix(Named({}, "TGeoIdentity")) is None
-    assert rootfile._matrix("not a record") is None
+    found = managerread.Found()
+    assert managerread._placement({"TGeoNode": {"fNumber": 4}}, found) is None
+    assert managerread._placement("not a record", found) is None
+    assert found(Named({}, "TGeoIdentity"), managerread._matrix) is None
+    assert found("not a record", managerread._matrix) is None
 
 
 def test_a_matrix_of_only_a_rotation_or_only_a_translation_is_made_of_it() -> None:
     _imported()
-    rotated = rootfile._matrix(Named({"fRotationMatrix": [0, -1, 0, 1, 0, 0, 0, 0, 1]},
-                                     "TGeoRotation"))._xrd  # fmt: skip
+    found = managerread.Found()
+    rotated = found(Named({"fRotationMatrix": [0, -1, 0, 1, 0, 0, 0, 0, 1]}, "TGeoRotation"),
+                    managerread._matrix)._xrd  # fmt: skip
     assert np.allclose(rotated.rotation, [[0, -1, 0], [1, 0, 0], [0, 0, 1]])
     assert np.allclose(rotated.translation, 0.0)
-    moved = rootfile._matrix(Named({"fTranslation": [1.0, 2.0, 3.0]}, "TGeoTranslation"))._xrd
+    moved = found(Named({"fTranslation": [1.0, 2.0, 3.0]}, "TGeoTranslation"),
+                  managerread._matrix)._xrd  # fmt: skip
     assert np.allclose(moved.translation, [1, 2, 3]) and np.allclose(moved.rotation, np.eye(3))
 
 
 def test_a_nodes_copy_number_is_its_place_in_the_list_when_the_file_gives_none() -> None:
-    assert rootfile._copy_number({"TGeoNode": {"fNumber": 7}}, 2) == 7
-    assert rootfile._copy_number({"TGeoNode": "odd"}, 2) == 2
-    assert rootfile._copy_number("not a record", 3) == 3
+    assert managerread._copy_number({"TGeoNode": {"fNumber": 7}}, 2) == 7
+    assert managerread._copy_number({"TGeoNode": "odd"}, 2) == 2
+    assert managerread._copy_number("not a record", 3) == 3
 
 
 def test_a_volume_of_no_looks_in_its_file_takes_roots_defaults() -> None:
     _imported()
     volume = ROOT.TGeoVolume("PLAIN", ROOT.TGeoBBox("plain", 1, 1, 1))
     volume.SetLineColor(5)
-    rootfile._dressed(volume, {})
+    managerread._dressed(volume, {})
     assert (volume.GetLineColor(), volume.GetFillColor()) == (1, 19)
     assert volume.IsVisible() and volume.IsVisDaughters()
-    rootfile._dressed(volume, {"TGeoAtt": {"fGeoAtt": rootfile.VIS_THIS}})
+    managerread._dressed(volume, {"TGeoAtt": {"fGeoAtt": managerread.VIS_THIS}})
     assert volume.IsVisible() and not volume.IsVisDaughters()
 
 

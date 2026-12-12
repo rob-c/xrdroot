@@ -16,14 +16,13 @@ import numpy as np
 
 from ...canvas.contourlist import contour_curves
 from ..core.collections import TList, TObjArray
+from ..core.contours import USER_CONTOUR
 from ..core.graphs import TGraph
 from ..core.troot import gROOT
 from .style import gStyle
 
 __all__ = ["keep_contours"]
 
-#: ``TH1::kUserContour``: the histogram's levels were given, and painting leaves them.
-USER_CONTOUR = 1 << 10
 #: The ``CONT`` options that make lists, by the digit after ``CONT`` - none is the filled one.
 LISTED = ("", "1", "2", "3")
 

@@ -30,6 +30,9 @@ FINISHES = (
     *(f"{kind}{coating}" for kind in ("polished", "etched", "ground") for coating in COATINGS),
     *[""] * 9,
 )  # fmt: skip
+#: The finishes of the DAVIS model, the last nine, which have no words.
+DAVIS = ("Rough", "RoughTeflon", "RoughESR", "RoughESRGrease", "Polished", "PolishedTeflon",
+         "PolishedESR", "PolishedESRGrease", "Detector")  # fmt: skip
 
 
 def _geometry() -> Any:
@@ -245,6 +248,11 @@ class TGeoOpticalSurface(Propertied):
         for held in self._constants:
             printf("   constant: %s ref: %s value: %g\n", held.GetName(), held.GetTitle(),
                    self.GetConstProperty(held.GetName()))  # fmt: skip
+
+
+for _at, _finish in enumerate((*(word for word in FINISHES if word),
+                               *(f"{look}_LUT" for look in DAVIS))):  # fmt: skip
+    setattr(TGeoOpticalSurface, f"kF{_finish}", _at)
 
 
 class TGeoSkinSurface(TNamed):

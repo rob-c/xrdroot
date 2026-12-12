@@ -19,6 +19,9 @@ from pygeom.composite import (
     _TOKEN as _TOKEN,
 )
 from pygeom.composite import (
+    Joined as Joined,
+)
+from pygeom.composite import (
     Leaf as Leaf,
 )
 from pygeom.composite import (
@@ -38,6 +41,7 @@ from pygeom.composite import (
 )
 
 __all__ = [
+    "Joined",
     "Leaf",
     "Node",
     "leaves",

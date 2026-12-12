@@ -17,12 +17,14 @@ import weakref
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
-from ..core.collections import TList
+from ..core.collections import THashList, TObjArray
 from ..core.messages import Info
 from ..core.objects import TNamed
 from .makers import Makers
+from .matrices import LISTED, TGeoHMatrix, gGeoIdentity
 from .optical import OpticalTables
 from .painting import walk
+from .shapewrite import ROOM
 
 __all__ = ["TGeoManager", "gGeoManager", "current_manager", "TVirtualGeoPainter"]
 
@@ -76,10 +78,17 @@ class TGeoManager(Makers, OpticalTables):
         """``_hello`` is false for a geometry made to hold what a file already describes: ROOT
         says nothing of one it reads back, only what closing it afterwards says."""
         super().__init__(str(name), str(title))
-        self._lists: dict[str, TList] = {
-            key: TList() for key in ("materials", "media", "shapes", "volumes", "matrices")
-        }
+        self._lists: dict[str, Any] = {
+            "materials": THashList(), "media": THashList(), "shapes": TObjArray(ROOM),
+            "volumes": TObjArray(ROOM), "matrices": TObjArray(ROOM),
+        }  # fmt: skip
+        gGeoIdentity.SetBit(LISTED)
+        self._lists["matrices"].Add(gGeoIdentity)
+        #: The volume drawn, and the one set first, which stays the whole geometry's.
         self._top: Any = None
+        self._master: Any = None
+        #: Each volume's identifier, by its name.
+        self._numbers: dict[str, int] = {}
         self._loaded: tuple[int, int, int, int] | None = None
         #: The name, title and members of the file this geometry was read from, and the
         #: layouts that file described its classes with - what ``Export`` writes back.
@@ -106,7 +115,7 @@ class TGeoManager(Makers, OpticalTables):
     def _add(self, kind: str, obj: Any) -> int:
         listed = self._lists[kind]
         listed.Add(obj)
-        return listed.GetEntries() - 1
+        return int(listed.GetEntries()) - 1
 
     def AddMaterial(self, material: Any) -> int:
         return self._add("materials", material)
@@ -118,24 +127,28 @@ class TGeoManager(Makers, OpticalTables):
         return self._add("shapes", shape)
 
     def AddVolume(self, volume: Any) -> int:
-        return self._add("volumes", volume)
+        """``AddVolume``: the volume listed, and numbered from one - as another of its name is,
+        if there is one."""
+        volume.SetNumber(self._numbers.setdefault(volume.GetName(), len(self._numbers) + 1))
+        self._add("volumes", volume)
+        return int(volume.GetNumber())
 
     def AddTransformation(self, matrix: Any) -> int:
         return self._add("matrices", matrix)
 
-    def GetListOfMaterials(self) -> TList:
+    def GetListOfMaterials(self) -> Any:
         return self._lists["materials"]
 
-    def GetListOfMedia(self) -> TList:
+    def GetListOfMedia(self) -> Any:
         return self._lists["media"]
 
-    def GetListOfShapes(self) -> TList:
+    def GetListOfShapes(self) -> Any:
         return self._lists["shapes"]
 
-    def GetListOfVolumes(self) -> TList:
+    def GetListOfVolumes(self) -> Any:
         return self._lists["volumes"]
 
-    def GetListOfMatrices(self) -> TList:
+    def GetListOfMatrices(self) -> Any:
         return self._lists["matrices"]
 
     def _named(self, kind: str, name: Any) -> Any:
@@ -163,21 +176,39 @@ class TGeoManager(Makers, OpticalTables):
     # -- the tree -----------------------------------------------------------------
 
     def SetTopVolume(self, volume: Any) -> None:
+        """``SetTopVolume``: what is drawn, and - the first set - the geometry's master volume,
+        with a navigator made to find the way about it."""
+        if volume is self._top:
+            return
+        if self._top is not None:
+            self._top.SetTitle("")
         self._top = volume
-        _said("TGeoManager::SetTopVolume",
-             f"Top volume is {volume.GetName()}. Master volume is {volume.GetName()}")  # fmt: skip
+        volume.SetTitle("Top volume")
+        if self._master is None:
+            self._master = volume
+            volume.Grab()
+            _said("TGeoManager::SetTopVolume",
+                  f"Top volume is {volume.GetName()}. Master volume is {volume.GetName()}")
+            self._navigator()
+
+    def _navigator(self) -> None:
+        """The two matrices a ``TGeoNavigator`` registers as it is made: where it has got to,
+        which is nowhere yet, and where it is within a division."""
+        for name in (gGeoIdentity.GetName(), ""):
+            TGeoHMatrix(name).RegisterYourself()
 
     def GetTopVolume(self) -> Any:
         return self._top
 
     def GetTopNode(self) -> Any:
         """``GetTopNode``: the top volume placed at the centre of the world, as node ``_1``."""
-        from .volumes import TGeoNode
+        from .volumes import TGeoNodeMatrix
 
         if self._top is None:
             return None
         if self._top_node is None or self._top_node.GetVolume() is not self._top:
-            self._top_node = TGeoNode(self._top, 1, None, None)
+            self._top_node = TGeoNodeMatrix(self._top, 1, None, None)
+            self._top_node.SetTitle("Top logical node")
         return self._top_node
 
     def IsFolder(self) -> bool:
@@ -224,12 +255,14 @@ class TGeoManager(Makers, OpticalTables):
         update_pad()
 
     def GetMasterVolume(self) -> Any:
-        return self._top
+        return self._master
 
     def _loaded_from_file(self, top: Any, counts: tuple[int, int, int, int]) -> None:
         """The top volume and the counts a file gave: a geometry read back is not counted and
         voxelised again, since the file holds all of that already."""
-        self._top, self._loaded = top, counts
+        self._top = self._master = top
+        self._loaded = counts
+        self._navigator()
 
     def CloseGeometry(self, option: str = "d") -> None:
         """``CloseGeometry``: the tree counted - nodes, volumes and depth - as ROOT reports it."""
@@ -240,6 +273,8 @@ class TGeoManager(Makers, OpticalTables):
             self._report_loaded()
             self._closed = True
             return
+        if self._master.GetRefCount() > 1:
+            self._master.Release()  # what SetTopVolume counted, now its daughters are counted
         nodes = list(walk(self._top))
         depth = max((level for *_, level, _ in nodes), default=0)
         widest = max((volume.GetNdaughters() for volume in self._lists["volumes"]), default=0)
@@ -413,11 +448,11 @@ class TGeoManager(Makers, OpticalTables):
         """``Export``: the geometry written as the file ``filename`` names.
 
         A ``.gdml`` name is written by ``TGDMLWrite`` as ROOT's ``Export`` does, and
-        read back by ``Import``. A ``.root`` one is the geometry read from a file written
-        out again - ROOT's ``TGeoManager`` record as that file streamed it; a geometry made
-        in memory has no such record and is refused by name. A ``.xml`` name is the XML
-        flavour of ROOT's file format, which xrdroot does not write, and a ``.C`` one a C++
-        script - both are refused by name, since writing a file ROOT would misread is worse
+        read back by ``Import``. A ``.root`` one is ROOT's ``TGeoManager`` record in a key
+        called ``name`` - the one the geometry was read from, or one made of a geometry made in
+        memory, with the slices of its volumes when ``option`` has a ``v``. A ``.xml`` name is
+        the XML flavour of ROOT's file format, which xrdroot does not write, and a ``.C`` one a
+        C++ script - both are refused by name, since writing a file ROOT would misread is worse
         than saying so.
         """
         from .gdmlwrite import to_gdml
@@ -444,9 +479,10 @@ class TGeoManager(Makers, OpticalTables):
             )
         from .rootfile import to_file
 
-        _said("TGeoManager::Export", f"Exporting {self.GetName()} {self.GetTitle()} as "
-                                     f"root file")
-        return to_file(self, target)
+        voxels = "v" in str(option).lower()
+        _said("TGeoManager::Export", f"Exporting {self.GetName()} {self.GetTitle()} as root file. "
+                                     f"Optimizations {'' if voxels else 'not '}streamed.")
+        return to_file(self, target, str(name), voxels)
 
 
 #: What is told a geometry changed - its visibility, its colours - to draw it again: each
