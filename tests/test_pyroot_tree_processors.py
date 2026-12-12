@@ -149,5 +149,45 @@ def test_the_mp_processor_refuses_what_it_cannot_do_as_root_does(dataset):
     chosen.Enter(0)
     with pytest.raises(UnsupportedFeatureError, match="TEntryList over files"):
         workers.Process(["a.root"], _histogram_of, chosen, "nt")
-    with pytest.raises(UnsupportedFeatureError, match="with a TSelector is not supported"):
-        workers.Process("a.root", ROOT.TSelector())
+
+
+class _Adding(ROOT.TSelector):
+    """A selector that fills one histogram, and counts what it is handed."""
+
+    def Version(self):
+        return 2
+
+    def SlaveBegin(self, tree=None):
+        self.reader = ROOT.TTreeReader(tree) if tree else ROOT.TTreeReader()
+        self.reader.SetTree(tree)  # none yet: a worker is given its tree by Init
+        self.x = ROOT.TTreeReaderValue["float"](self.reader, "x")
+        self.fOutput.Add(ROOT.TH1F("xs", "", 10, 0, 10))
+
+    def Init(self, tree=None):
+        self.reader.SetTree(tree)
+
+    def Process(self, entry):
+        self.reader.SetLocalEntry(entry)
+        self.fOutput.FindObject("xs").Fill(self.x.Get()[0])
+        self.fStatus += 1
+        return True
+
+
+def test_the_mp_processor_runs_a_selector_whose_workers_send_back_only_their_output(dataset):
+    selector = _Adding()
+    made = ROOT.TTreeProcessorMP(2).Process(["a.root", "b.root", "empty.root"], selector, "nt")
+    assert made.ClassName() == "TSelectorList"
+    assert made.FindObject("xs").GetEntries() == 5 and made.FindObject("xs").GetMean() == 3.0
+    assert selector.GetStatus() == 0  # what a worker counts is lost with it, as ROOT's is
+
+
+def test_the_mp_processor_runs_a_selector_over_the_entries_a_list_names(dataset):
+    opened = ROOT.TFile("a.root")
+    chosen = ROOT.TEntryList("chosen", "chosen")
+    chosen.Enter(2)
+    made = ROOT.TTreeProcessorMP(2).Process(opened.Get("nt"), _Adding(), chosen)
+    assert made.FindObject("xs").GetMean() == 3.0 and made.FindObject("xs").GetEntries() == 1
+
+
+def test_a_reader_with_no_tree_yet_has_no_entry_to_set(dataset):
+    assert ROOT.TTreeReader().SetLocalEntry(0) != 0

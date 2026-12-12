@@ -182,6 +182,10 @@ def _model(f1: Any) -> Any:
     return unwrap(named) if named is not None else f1
 
 
+#: The status of a fit that had nothing to fit, which ROOT neither keeps nor draws.
+NO_DATA = -1
+
+
 def _found(held: Any, model: Any, option: str, chosen: Any, objective: Any) -> Any:
     """The fit of the engine's object: its own method's, or to the objective option ``U`` has."""
     if objective is None:
@@ -206,7 +210,7 @@ def fit(
         found = _found(held, model, str(option), chosen, objective)
     except ValueError as why:
         message("Warning", "Fit", "Fit data is empty (%s)", str(why))
-        return TFitResultPtr(None, -1)
+        return TFitResultPtr(None, NO_DATA)
     remember(found, target, wrap(found.function) if isinstance(f1, str) else f1, fcn)
     name = f"TFitResult-{target.GetName()}-{getattr(unwrap(f1), 'name', f1)}"
     return TFitResultPtr(TFitResult(found, name))

@@ -147,15 +147,23 @@ def _vector_fields(kind: type[Any]) -> bool:
     return all(type(name) is str for name in cached) and cached == ['_data', '_size']
 
 
+def _construction(kind: type[Any]) -> bool:
+    """A vector is made as the kit makes one: ``RVec``'s own ``_construct`` takes the memory
+    it is pointed at, and hands everything else on to ``_Vector``'s, so both must be theirs."""
+    methods = ((kind, '__init__', 'pycxx.std.containers', '_Vector'),
+               (kind, 'assign', 'pycxx.std.containers', '_Vector'),
+               (kind, '_construct', 'xrdroot.pyroot.rdf.rvec', '_RVec'),
+               (stl._Vector, '_construct', 'pycxx.std.containers', '_Vector'))
+    return all(_method(*method) for method in methods)
+
+
 def _vector(kind: Any) -> bool:
     if type(kind) is not type:
         return False
     bases = (rvec._RVec, np.lib.mixins.NDArrayOperatorsMixin, stl._Vector, stl._Container, object)
     if kind.__mro__[1:] != bases or not _vector_fields(kind):
         return False
-    methods = all(_method(kind, name, 'pycxx.std.containers', '_Vector')
-                  for name in ('__init__', '_construct', 'assign'))
-    return (methods and _access(kind) and _slot(stl._Vector, '_data')
+    return (_construction(kind) and _access(kind) and _slot(stl._Vector, '_data')
             and _slot(stl._Vector, '_size')
             and inspect.getattr_static(kind, '__new__') is object.__new__)
 

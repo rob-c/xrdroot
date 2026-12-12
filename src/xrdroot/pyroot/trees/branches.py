@@ -226,9 +226,12 @@ class TBranch(_TObjectLike):
         return self
 
     def GetEntry(self, entry: int = 0, getall: int = 0) -> int:
-        """Read this branch alone of entry ``entry`` into its address; the bytes come back."""
+        """Read this branch alone of entry ``entry`` into its address; the bytes come back.
+
+        A chain's branch is that of the file being read, and counts the entries of its tree.
+        """
         leaves = [leaf for branch in self._info.walk() for leaf in branch.leaves]
-        return self._tree._load(entry, [leaf.column for leaf in leaves])
+        return self._tree._load(self._tree._in_chain(entry), [leaf.column for leaf in leaves])
 
     def SetAddress(self, address: Any) -> None:
         self._tree.SetBranchAddress(self._name, address)

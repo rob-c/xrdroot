@@ -95,6 +95,14 @@ def test_a_chain_that_reads_no_entry_holds_no_file(chained):
     assert chained.LoadTree(12) == 2 and chained.GetCurrentFile() is not None
 
 
+def test_a_chain_asked_for_its_file_before_any_is_read_opens_the_first(chained, two_files):
+    assert chained.GetCurrentFile() is None
+    assert chained.GetFile().GetName() == two_files[0] and chained.GetTreeNumber() == 0
+    chained.LoadTree(12)
+    assert chained.GetFile().GetName() == two_files[1]
+    assert TChain("events").GetFile() is None
+
+
 def test_a_chain_lets_go_of_the_file_it_opened_when_it_is_deleted(two_files):
     chain = TChain("events")
     chain.Add(two_files[0])

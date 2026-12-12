@@ -12,7 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-__all__ = ["DRAWN", "draw_hook", "set_draw_hook", "set_pad_update", "update_pad"]
+__all__ = ["DRAWN", "draw_fitted", "draw_hook", "set_draw_hook", "set_pad_update",
+           "set_pad_refresh", "update_pad"]  # fmt: skip
 
 #: Every ``(object, option)`` drawn while no hook is installed, in order.
 DRAWN: list[tuple[Any, str]] = []
@@ -54,3 +55,23 @@ def update_pad() -> None:
 def set_pad_update(fn: Callable[[], Any] | None) -> None:
     """Install ``fn`` as what ``update_pad`` does; ``None`` puts back doing nothing."""
     _pad_update[0] = fn if fn is not None else (lambda: None)
+
+
+#: Whether the current pad already draws an object, which is then marked to be painted
+#: again: it never does until the graphics install the pads.
+_refreshed: list[Callable[[Any], bool]] = [lambda obj: False]
+
+
+def draw_fitted(obj: Any, option: str) -> None:
+    """Draw a histogram just fitted, as ``TH1::Fit`` does, unless the current pad has it.
+
+    A macro that only fits still finds its histogram and the curve on the canvas, and one
+    that drew it first keeps the option it was drawn with and whatever else is in the pad.
+    """
+    if not _refreshed[0](obj):
+        draw_hook(obj, option)
+
+
+def set_pad_refresh(fn: Callable[[Any], bool] | None) -> None:
+    """Install ``fn`` as what finds an object in the current pad; ``None`` finds nothing."""
+    _refreshed[0] = fn if fn is not None else (lambda obj: False)
