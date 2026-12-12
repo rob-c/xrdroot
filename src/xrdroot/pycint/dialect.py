@@ -267,6 +267,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetLimitsML", 3): (0, 1, 2),
     ("GetCriticalNumber", 1): (0,),
     ("GetCriticalNumber", 2): (0,),
+    # ``DistSampler::SampleBin(prob, value, error)``, its error by address, and the
+    # ``GetDomain(xmin, xmax)`` of UNU.RAN's distributions.
+    ("SampleBin", 2): (1,),
+    ("SampleBin", 3): (1,),
+    ("GetDomain", 2): (0, 1),
 }
 
 

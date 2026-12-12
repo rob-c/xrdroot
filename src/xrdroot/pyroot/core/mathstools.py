@@ -18,6 +18,7 @@ import numpy as np
 from ...fit.defaults import DEFAULTS
 from ...tmva import genetic as tmva_genetic
 from . import fitdata, messages
+from .distsampler import UnBinData, create_sampler
 from .funcbase import (
     IBaseFunctionMultiDim,
     IBaseFunctionOneDim,
@@ -600,6 +601,7 @@ class _FitNamespace:
     FitConfig = FitConfig
     ParameterSettings = ParameterSettings
     BinData = fitdata.BinData
+    UnBinData = UnBinData
     Chi2Function = fitdata.Chi2Function
     #: ``ROOT::Fit::Chi2FCN``: the same chi-square under the name ROOT's own fit code
     #: gives it, a class template whose argument a macro has to write out.
@@ -1077,7 +1079,10 @@ def _no_gradient() -> bool:
 
 
 class Factory:
-    """``ROOT::Math::Factory``: minimisers by name - Minuit2's, or the genetic search."""
+    """``ROOT::Math::Factory``: minimisers by name - Minuit2's, or the genetic search - and the
+    samplers of a distribution, UNU.RAN's or FOAM's."""
+
+    CreateDistSampler = staticmethod(create_sampler)
 
     @staticmethod
     def CreateMinimizer(name: Any = "Minuit2", algorithm: Any = "") -> Minimizer:

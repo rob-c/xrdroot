@@ -738,6 +738,42 @@ one statistic, `GetAverageCLs` and `GetAverageCLsb` sum their weights in the ord
 they were made, which ROOT's sort does not keep, so those two can differ from
 ROOT's after the fourth digit.
 
+### Events from a density: UNU.RAN and `DistSampler`
+
+`TUnuran` makes random numbers of a distribution given by its density, by
+whichever of UNU.RAN's methods is named. UNU.RAN itself is not used: the
+methods are written from their published descriptions.
+
+```python
+dist = ROOT.TUnuranContDist(ROOT.TF1("f", "exp(-0.5*x*x)", -5, 5))
+dist.SetDomain(0, 5)
+unuran = ROOT.TUnuran(ROOT.gRandom)
+if unuran.Init(dist, "method=arou"):
+    numbers = [unuran.Sample() for _ in range(1000)]
+```
+
+| Distribution | Methods |
+| --- | --- |
+| `TUnuranContDist` (one variable) | `tdr` (the default), `arou`, `nrou`; `hinv` and `ninv` with a cumulative distribution |
+| `TUnuranMultiContDist` (several) | `vnrou` (the default), `hitro` |
+| `TUnuranDiscrDist` (integers) | `dari` (the default of a function), `dgt` (of a vector), `dau` |
+| `TUnuranEmpDist` (a sample) | `empk` (the default), `empl`; `hist` for a histogram, `vempk` for several variables |
+| UNU.RAN's strings, `"normal(3,0.75); domain=(0,inf)"` | the methods of one variable or of integers |
+
+`InitPoisson`, `InitBinomial` and `ReInitDiscrDist` are there as well, and the
+settings `c`, `max_sqhratio`, `max_intervals`, `max_segments`, `thinning`,
+`burnin`, `smoothing` and `varcor`. UNU.RAN's other methods (`pinv`, `srou`,
+`tabl`, `gibbs` ...) are refused by name, with those that make numbers of the
+same distribution. The numbers are distributed as ROOT's are, but mostly are
+not the same ones; `GetInfo` is shorter than UNU.RAN's.
+
+`ROOT::Math::Factory::CreateDistSampler("Unuran")` and `("Foam")` give the two
+generators one interface: `SetFunction`, `SetRange`, `Init`, then `Sample`,
+`Sample1D`, `SampleBin`, or `Generate` into an array, a `ROOT::Fit::UnBinData`
+or a `ROOT::Fit::BinData`. In two or more variables ROOT 6.40's binned
+`Generate` leaves bins out and puts others beyond the range; every bin is
+there once here.
+
 ## Graphs
 
 A `TGraph`, `TGraphErrors`, `TGraphAsymmErrors` or `TGraphMultiErrors` comes
