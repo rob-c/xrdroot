@@ -96,6 +96,9 @@ REWRITES = [
                    r"Nov|Dec) +\d+ \d{2}:\d{2}:\d{2} \d{4}\b"),
         "<date>",
     ),
+    # The day a run was made, in Pythia's banner. Only there: a date any other program prints in
+    # these words may be what it worked out.
+    (re.compile(r"\bNow is \d{2} [A-Z][a-z]{2} \d{4} at\b"), "Now is <date> at"),
     (re.compile(r"\b\d{1,2}:\d{2}:\d{2}\b"), "<time>"),
     # TStopwatch's times as the fitting tutorials print them: "RT=  0.902 s, Cpu=  0.460 s".
     (re.compile(r"\bRT= *\d+\.\d+ s, Cpu= *\d+\.\d+ s\b"), "RT=<time>, Cpu=<time>"),
