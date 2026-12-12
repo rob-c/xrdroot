@@ -16,6 +16,7 @@ import numpy as np
 
 from ..errors import UnsupportedFeatureError
 from .core.objects import TObject
+from .products import multiplied
 
 __all__ = [
     "TArray",
@@ -165,14 +166,14 @@ class TVectorD(TObject):
 
     def __imul__(self, other: Any) -> TVectorD:
         """``v *= a`` scales; ``v *= M`` is ``v = M v``, as ROOT's ``operator*=`` of a matrix."""
-        self._v = self._v * float(other) if np.ndim(other) == 0 else np.asarray(other) @ self._v
+        self._v = self._v * float(other) if np.ndim(other) == 0 else multiplied(other, self._v)
         return self
 
     def __mul__(self, other: Any) -> Any:
         """``v * a`` scaled; ``v1 * v2`` their dot product, as ROOT's ``operator*``."""
         if np.ndim(other) == 0:
             return TVectorD(self._v * float(other))
-        return float(np.dot(self._v, np.asarray(other)))
+        return float(multiplied(self._v, other))
 
     def __rmul__(self, other: Any) -> TVectorD:
         return TVectorD(float(other) * self._v)
@@ -187,7 +188,7 @@ class TVectorD(TObject):
         return TVectorD(-self._v)
 
     def Norm2Sqr(self) -> float:
-        return float(np.dot(self._v, self._v))
+        return float(multiplied(self._v, self._v))
 
     def Print(self, option: str = "") -> None:
         """``TVectorT::Print``: a one-column sheet, every value by ``%g``."""
