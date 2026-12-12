@@ -14,7 +14,7 @@ import numpy as np
 
 from ...canvas.frame import extent, owner
 from ...cppstd.contraction import fmuladd
-from ..core import TGraph
+from ..core.graphs import TGraph
 from ..core.messages import message
 from ..core.tmaths import NormQuantile
 from .shapes import TLine
