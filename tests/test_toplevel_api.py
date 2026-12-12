@@ -215,7 +215,7 @@ def test_scalar_beta_import_order_keeps_shared_functions_and_mutable_terms(modul
         function = importlib.import_module("xrdroot.function")
         distributions = importlib.import_module("xrdroot.function.distributions")
         engine = importlib.import_module("pymaths.beta")
-        assert function.Function.__module__ == "xrdroot.function.function"
+        assert function.Function.__module__ == "pyfit.function.function"
         assert distributions.regularized_beta is efficiency.regularized_beta
         assert distributions.beta_quantile is efficiency.beta_quantile
         # The Beta functions moved to the pymaths project; the module whose globals

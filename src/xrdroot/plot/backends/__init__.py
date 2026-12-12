@@ -6,6 +6,9 @@ from pymultiplot.backends import (
     BACKENDS as BACKENDS,
 )
 from pymultiplot.backends import (
+    _state as _state,
+)
+from pymultiplot.backends import (
     backend as backend,
 )
 from pymultiplot.backends import (

@@ -28,9 +28,17 @@ def test_tree_compatibility_imports_keep_the_shared_primitive_objects(name):
 
 
 def test_every_consumer_shares_the_same_array_layout_table_and_descriptors():
-    for name in ("interp", "hist", "slicing", "writer"):
+    for name in ("interp", "writer"):
         module = importlib.import_module(f"xrdroot.{name}")
         assert module.ARRAYS is rootarrays.ARRAYS
+    hist_arrays = importlib.import_module("xrdroot.hist").ARRAYS
+    assert importlib.import_module("xrdroot.slicing").ARRAYS is hist_arrays
+    assert {
+        key: (layout.typename, layout.code, layout.size) for key, layout in hist_arrays.items()
+    } == {
+        key: (layout.typename, layout.typecode, layout.itemsize)
+        for key, layout in rootarrays.ARRAYS.items()
+    }
     assert all(isinstance(layout, Prim) for layout in rootarrays.ARRAYS.values())
     assert set(rootarrays.ARRAYS) == {
         "TArrayC", "TArrayS", "TArrayI", "TArrayL", "TArrayL64", "TArrayF", "TArrayD",

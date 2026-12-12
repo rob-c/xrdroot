@@ -14,13 +14,13 @@ from pydatabrowse.gl import (
     scene_data,
 )
 
-from ...errors import FormatError, UnsupportedFeatureError
+from ...errors import ROOTError, UnsupportedFeatureError
+from .. import window as _window
 from ..browser import qt as _qt
 from ..window import qt_modules as _qt_modules
-from ..window import web_engine as _web_engine
 
-_pdb_errors.use_error_types(FormatError, UnsupportedFeatureError)
-_pdb_qt.use_qt_backend(_qt_modules, _qt, _web_engine)
+_pdb_errors.use_error_types(ROOTError, UnsupportedFeatureError)
+_pdb_qt.use_qt_backend(_qt_modules, _qt, lambda: _window.web_engine())
 
 __all__ = [
     "CAMERAS",

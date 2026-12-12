@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from pyrdf.engine import (
     CutFlowReport,
     CutInfo,
@@ -34,6 +32,10 @@ from ..errors import UnsupportedFeatureError
 from ..formula import errors as _formula_errors
 from ..formula import functions as _formula_functions
 from ..formula import select as _formula_select
+from ..wbranch import Vector as _Vector
+from ..writer import create as _create
+from ..wtree import spec_of as _tree_spec_of
+from ..wupdate import update as _update
 
 
 class _XrdUnvariable(_rdf_hooks.Unvariable, UnsupportedFeatureError):
@@ -42,30 +44,6 @@ class _XrdUnvariable(_rdf_hooks.Unvariable, UnsupportedFeatureError):
 
 class _XrdUnknownColumns(_rdf_hooks.UnknownColumns, _formula_errors.FormulaError):
     """Host-typed ``UnknownColumns`` inheriting both ``pyrdf`` and ``xrdroot`` bases."""
-
-
-def _create(*args: Any, **kwargs: Any) -> Any:
-    from ..writer import create
-
-    return create(*args, **kwargs)
-
-
-def _update(*args: Any, **kwargs: Any) -> Any:
-    from ..wupdate import update
-
-    return update(*args, **kwargs)
-
-
-def _tree_spec_of(*args: Any, **kwargs: Any) -> Any:
-    from ..wtree import spec_of
-
-    return spec_of(*args, **kwargs)
-
-
-def _vector_branch(*args: Any, **kwargs: Any) -> Any:
-    from ..wbranch import Vector
-
-    return Vector(*args, **kwargs)
 
 
 _rdf_hooks.use_error_types(
@@ -85,7 +63,7 @@ _rdf_hooks.use_io_hooks(
     create=_create,
     update=_update,
     tree_spec_of=_tree_spec_of,
-    vector_branch=_vector_branch,
+    vector_branch=_Vector,
     ttree_cls=_tree.TTree,
     chain_cls=_Chain,
     root_file_cls=_file.ROOTFile,
