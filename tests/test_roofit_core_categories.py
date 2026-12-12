@@ -138,14 +138,16 @@ def test_a_named_range_of_a_category_is_a_list_of_its_labels() -> None:
     assert c.inRange("S")
 
 
-def test_a_dataset_keeps_a_categorys_index_and_shows_it_with_its_label() -> None:
-    """A data store keeps the index, checks it is a state, and prints ``label(index)``."""
+def test_a_dataset_keeps_a_categorys_index_and_shows_it() -> None:
+    """A data store keeps the index, checks it is a state, and says the index ROOT 6.40 says:
+    of one that is no state, the first state's, which is what the category evaluates to."""
     c = signs()
     c.load_value(2)
     assert (c.stored_value(), c.getLabel()) == (2.0, "Minus")
     assert c.can_hold(0)
     assert not c.can_hold(7)
-    assert c.value_text(1.0) == "Plus(1)"
+    assert c.value_text(1.0) == "1"
+    assert c.value_text(7) == str(next(iter(c.states().values())))
     other = signs()
     other.copy_value_from(c)
     assert other.getLabel() == "Minus"
