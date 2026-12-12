@@ -153,3 +153,12 @@ def test_no_pad_leaves_the_log_axes_alone() -> None:
     hist = ROOT.TH1F("b", "", 2, 0, 1)
     sdplot._bounded(hist, 0.5, math.nan)  # a minimum alone
     assert (hist.GetMinimum(), hist.GetMaximum()) == (0.5, 0.0)
+
+
+def test_a_distributions_numbers_are_a_vector_a_macro_takes_the_address_of() -> None:
+    dist = ROOT.RooStats.SamplingDistribution("d", "d", [3.0, 1.0, 2.0])
+    values = dist.GetSamplingDistribution()
+    assert (values.size(), list(values), str(dist.GetSampleWeights())) == (
+        3, [3.0, 1.0, 2.0], "{ 1, 1, 1 }")  # fmt: skip
+    values[0] = 9.0
+    assert dist.GetSamplingDistribution()[0] == 3.0
