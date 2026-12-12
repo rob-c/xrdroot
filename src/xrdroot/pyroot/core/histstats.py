@@ -192,6 +192,8 @@ class Stats:
             chosen = [float(levels[i]) for i in range(int(nlevels))]
         else:
             low, high = self.GetMinimum(), self.GetMaximum()
+            if low == high != 0:
+                low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
             step = (high - low) / int(nlevels)
             chosen = [low + step * i for i in range(int(nlevels))]
         self._core()["fContour"] = np.asarray(chosen, dtype=np.float64)
