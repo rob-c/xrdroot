@@ -149,11 +149,7 @@ class _Friends(_Reading):
         # reads past its end; that is a plausible misreading of physics data, so this refuses
         # it in a sentence instead - here, where ROOT says it, and not at the first Draw.
         indexed = getattr(friend, "_index", None) is not None
-        try:
-            # A chain of trees of different names is read as a patchwork and has no one count.
-            theirs, ours = int(friend.GetEntries()), int(self.GetEntries())
-        except ValueError:
-            theirs = ours = 0
+        theirs, ours = int(friend.GetEntries()), int(self.GetEntries())
         if not indexed and ours and theirs < ours:
             # ROOT warns "FriendElement T in file ... has less entries 3 than its parent
             # Tree: 9" and reads on; a friend with an index may be shorter without a word, since

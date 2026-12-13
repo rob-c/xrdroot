@@ -315,6 +315,12 @@ def test_an_entry_list_of_one_file_names_its_entries_by_their_place_in_the_chain
     assert list(chain.GetV1()[:2]) == [12.0, 14.0]
     second.Enter(6)  # the list is followed as it is, not as it was
     assert chain.GetEntryNumber(2) == 16
+
+
+def test_an_entry_list_of_no_tree_is_taken_while_it_is_empty(files, capsys):
+    chain = TChain("events")
+    for path in files:
+        chain.Add(str(path))
     unnamed = ROOT.TEntryList("unnamed", "")
     chain.SetEntryList(unnamed)  # empty, it is of any chain, and lists nothing of it
     assert chain.GetEntryList() is unnamed and chain.GetEntryNumber(0) == -1
