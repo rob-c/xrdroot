@@ -270,8 +270,9 @@ def memset(memory: _typing.Any, value: int = 0, count: int = 1) -> _typing.Any:
 
     filled, length = int(value) & 0xFF, int(count)
     if isinstance(memory, np.ndarray):
-        for at in range(min(length, memory.size)):
-            put_char(memory, at, filled)
+        if min(length, memory.size) > 0:  # the first as a char is stored, and the rest from it
+            put_char(memory, 0, filled)
+            memory[:length] = memory[0]
         return memory
     text = str(memory)
     if filled and length > len(text):

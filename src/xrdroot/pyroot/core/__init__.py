@@ -65,6 +65,7 @@ FAMILIES = (
     "tpython",
     "metautils",
     "net",
+    "psocket",
     "environ",
     "uuids",
     "directories",

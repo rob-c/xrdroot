@@ -2221,7 +2221,14 @@ connection was ever made, and a socket given a compression level sends its messa
 compressed. A `TMonitor` watches any of them - `Add`, `Select(milliseconds)`, which
 answers the one with something waiting, `GetActive`, `DeActivateAll` - and a wait
 that ran out is `kNoSocket`, which compares equal to ROOT's `(TSocket *)-1`; a wait
-with nothing watched is still a wait, and answers when its timeout runs out.
+with nothing watched is still a wait, and answers when its timeout runs out. A port
+already held, or a server that does not answer, leaves the socket invalid, with ROOT's
+line about it for the port; a service's name stands for its port, as in ROOT.
+
+**Several connections used as one.** `TPSocket("host", port, size)` asks a
+`TPServerSocket` for `size` connections and shares each transfer out among them, by
+ROOT's rule and with ROOT's handshake: `pserv.C` and `pclient.C` run between two xrdroot
+processes, and between xrdroot and ROOT with either as the server.
 
 **What a message holds.** A `TMessage` is a length word, a word of its kind
 (`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),

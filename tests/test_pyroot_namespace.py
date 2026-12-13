@@ -178,6 +178,8 @@ def test_memset_fills_the_memory_a_char_pointer_points_into_in_place():
     text_into(memory, "abc")
     assert ROOT.memset(memory, ord("x"), 3) is memory
     assert str(memory) == "xxx"
+    assert ROOT.memset(memory, 0xFF, 99).tolist() == [-1] * 6  # a signed char, and no further
+    assert ROOT.memset(memory, 0, 0).tolist() == [-1] * 6
 
 
 def test_memset_hands_back_the_text_a_char_array_would_hold():

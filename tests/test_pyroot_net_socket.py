@@ -104,11 +104,11 @@ def test_a_string_sent_over_a_socket_comes_back_as_a_message_of_that_kind(connec
     sent = client.Send("go 1")
     back = server.Recv()
     expect(
-        (sent, 9),  # the message is 13 bytes and ROOT counts it less its length word
+        (sent, 5),  # ROOT counts a string's characters and its NUL, and neither word before them
         (back.What(), kMESS_STRING),
         (back.ReadString(), "go 1"),
-        (client.GetBytesSent(), sent + 4),
-        (server.GetBytesRecv(), sent + 4),
+        (client.GetBytesSent(), sent + 8),
+        (server.GetBytesRecv(), sent + 8),
     )
 
 
@@ -165,7 +165,7 @@ def test_raw_bytes_go_out_and_come_back_with_no_framing_at_all(connected):
     )
     client.SendRaw(b"xyz")
     into = bytearray(3)
-    expect((server.RecvRaw(into, 3), b"xyz"), (bytes(into), b"xyz"))
+    expect((server.RecvRaw(into, 3), 3), (bytes(into), b"xyz"))  # the count, as ROOT answers
 
 
 def test_a_number_is_the_kind_of_an_empty_message_or_the_status_inside_one(connected):
@@ -197,7 +197,9 @@ def test_a_socket_that_cannot_connect_is_invalid_and_says_so_quietly():
     expect(
         (sock.IsValid(), False),
         (sock.GetDescriptor(), -1),
-        (sock.GetInetAddress().IsValid(), False),
+        # the address asked for is one, if not one anybody answered at: ROOT's port of -1
+        (sock.GetInetAddress().IsValid(), True),
+        (sock.GetInetAddress().GetPort(), -1),
         (sock.GetLocalInetAddress().IsValid(), False),
         (sock.Send("nobody"), -1),
         (sock.Recv(), None),
@@ -232,7 +234,7 @@ def test_a_local_path_carries_a_message_as_a_tcp_connection_does():
             (client.IsValid(), True),
             (accepted.GetLocalInetAddress().GetPort(), -1),  # a local socket has no address
             (accepted.GetLocalInetAddress().GetHostName(), "UnknownHost"),
-            (client.Send("over unix"), 14),
+            (client.Send("over unix"), 10),
             (accepted.Recv().ReadString(), "over unix"),
         )
     finally:
@@ -403,7 +405,7 @@ def test_accept_answers_the_next_connection_and_nothing_when_none_comes():
         expect(
             (accepted.IsValid(), True),
             (accepted.GetInetAddress().GetHostAddress(), "127.0.0.1"),
-            (client.Send("in"), 7),
+            (client.Send("in"), 3),
             (accepted.Recv().ReadString(), "in"),
             (server.Accept(), None),  # a listener given up accepts no one
             (server._selectable(), None),
@@ -497,7 +499,7 @@ def test_a_caller_that_left_before_its_connection_was_accepted_is_passed_over():
         expect(
             (accepted.IsValid(), True),
             (accepted.GetLocalInetAddress().GetPort(), port),
-            (client.Send("hello"), 10),
+            (client.Send("hello"), 6),
             (accepted.Recv().ReadString(), "hello"),
         )
     finally:
@@ -713,13 +715,13 @@ def test_a_string_read_into_a_cell_lands_in_the_cell_the_macro_reads(connected):
 
 
 def test_a_message_read_into_a_cell_is_the_message_the_macro_then_uses(connected):
-    """``Recv(mess)`` where ``mess`` is a cell: the message stored, and given back."""
+    """``Recv(mess)`` where ``mess`` is a cell: the message stored, and its bytes counted."""
     client, server = connected
     cell = Cell(None, "TMessage")
     client.Send("hello")
     got = server.Recv(cell)
     expect(
-        (got is cell.value, True),
+        (got, 10),  # its kind and "hello" and a NUL, which a macro tests with ``<= 0``
         (cell.value.ReadString(), "hello"),
         (cell.value.What(), kMESS_STRING),
     )
@@ -728,7 +730,8 @@ def test_a_message_read_into_a_cell_is_the_message_the_macro_then_uses(connected
 def test_a_read_of_no_message_into_a_buffer_or_a_cell_is_no_bytes(connected):
     client, server = connected
     server.Close()
-    expect((client.Recv(Cell(""), 8), 0), (client.Recv(Cell(None)), None))
+    cell = Cell(client)
+    expect((client.Recv(Cell(""), 8), -1), (client.Recv(cell), -1), (cell.value, None))
 
 
 def test_a_string_read_with_a_maximum_and_no_buffer_answers_the_bytes_it_read(connected):
@@ -804,4 +807,49 @@ def test_a_status_and_its_kind_are_received_into_the_places_handed_for_them(conn
     assert capfd.readouterr().out == "8 3 1\n10 hello 77\n14 cut 78\n"
     server.Close()
     status, kind = Cell(5, "int"), Cell(6, "int")
-    expect((client.Recv(status, kind), 0), ((status.value, kind.value), (5, 6)))
+    expect((client.Recv(status, kind), -1), ((status.value, kind.value), (5, 6)))
+
+
+# -- what the far end is, when it is not there ---------------------------------
+
+
+def test_a_service_is_connected_to_by_its_name_and_one_unknown_is_said_to_be(monkeypatch, capfd):
+    server = ROOT.TServerSocket(0, False, None, -1, ESocketBindOption.kInaddrLoopback)
+    port = server.GetLocalPort()
+    monkeypatch.setattr(socket, "getservbyname", lambda name, kind: {("here", "tcp"): port}[
+        name, kind])  # fmt: skip
+    sock = TSocket(server.GetLocalInetAddress(), "here")  # and the host by its address
+    expect((sock.IsValid(), True), (sock.GetInetAddress().GetPort(), port))
+    sock.Close()
+    server.Close()
+    monkeypatch.undo()
+    expect((TSocket("localhost", "nosuchservice").IsValid(), False))
+    said = capfd.readouterr().err
+    assert '::GetServiceByName>: no service "nosuchservice" with protocol "tcp"\n\n' in said
+
+
+def test_a_host_no_one_knows_has_no_address_and_a_path_no_one_listens_at_an_empty_one(monkeypatch):
+    def unknown(_name):
+        raise socket.gaierror(8, "nodename nor servname provided, or not known")
+
+    monkeypatch.setattr(socket, "gethostbyname", unknown)
+    expect(
+        (TSocket("localhost", 1).GetInetAddress().IsValid(), False),
+        (TSocket("/nowhere/at/all").GetInetAddress().GetHostName(), "UnknownHost"),
+    )
+
+
+def test_raw_bytes_are_read_into_memory_and_never_into_text(connected):
+    client, server = connected
+    server.SendRaw(b"abcd", 4)
+    with pytest.raises(UnsupportedFeatureError) as raised:
+        client.RecvRaw("", 4)
+    assert "pass it memory from new char[n]" in str(raised.value)
+
+
+def test_a_peer_that_leaves_without_acknowledging_is_a_message_not_sent(splittable):
+    sock, plain = splittable
+    asking = TMessage(kMESS_STRING | kMESS_ACK)
+    asking.WriteString("ack me")
+    plain.shutdown(socket.SHUT_WR)
+    expect((sock.Send(asking), -1))
