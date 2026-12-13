@@ -28,6 +28,7 @@ which ROOT 7 draws through ROOT 6's own painters, and a frame's axes.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Callable
 from typing import Any, NamedTuple
@@ -112,9 +113,15 @@ def _span(part: Any, span: float) -> float:
 
 
 def _at(where: Any, rect: Rect) -> tuple[float, float]:
-    """Where ``where``, a position on ``rect``, falls in the image."""
+    """Where ``where``, a position on ``rect``, falls in the image: on a whole pixel.
+
+    ROOT's page rounds each length to a pixel, a half upwards, and counts a height from the
+    top; so a fan of lines ends where the pixels are, not evenly round its circle.
+    """
     found = position(where)
-    return rect.x + _span(found.x, rect.width), rect.y + _span(found.y, rect.height)
+    across = math.floor(_span(found.x, rect.width) + 0.5)
+    down = math.floor(rect.height - _span(found.y, rect.height) + 0.5)
+    return rect.x + across, rect.top - down
 
 
 def _rgba(colour: Any) -> tuple[float, float, float, float]:
@@ -201,12 +208,16 @@ def _write(axes: Any, at: tuple[float, float], content: str, text: RAttrText,
 
 def _stroke(axes: Any, start: tuple[float, float], end: tuple[float, float],
             line: RAttrLine) -> None:  # fmt: skip
-    """The line from ``start`` to ``end``, or nothing where ROOT draws none."""
+    """The line from ``start`` to ``end``, or nothing where ROOT draws none.
+
+    It is not moved onto the pixels' middles: a page draws a level line along the edge
+    between two rows of pixels, half on each.
+    """
     if not _lined(line):
         return
     axes.plot([start[0], end[0]], [start[1], end[1]], color=_hex(line.color),
               alpha=_alpha(line.color), linewidth=float(line.width), linestyle=_dashes(line),
-              solid_capstyle="butt")  # fmt: skip
+              solid_capstyle="butt", snap=False)  # fmt: skip
 
 
 def _spot(axes: Any, at: tuple[float, float], marker: RAttrMarker, height: float) -> None:
