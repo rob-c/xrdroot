@@ -24,6 +24,7 @@ from ..tmva.log import CONFIG
 from . import sofie as _sofie
 from . import tmvafoams as _tmvafoams  # noqa: F401 - which has the engine write ROOT's foams
 from .core.randoms import current_generator
+from .core.strings import TString
 from .tmvaplot import ROCCurve
 
 _tmva.use_random(current_generator)
@@ -130,6 +131,11 @@ def _gui(*_: Any) -> None:
     """``TMVA::TMVAGui``: a window, which batch mode never opens."""
 
 
+def _python() -> TString:
+    """``TMVA::Python_Executable()``: what starts PyMVA's Python, as the string ROOT answers."""
+    return TString(_tmva.Python_Executable())
+
+
 DNN = _Namespace(
     "TMVA::DNN",
     {
@@ -147,6 +153,7 @@ TMVA = _Namespace(
     "TMVA",
     {
         **{name: getattr(_tmva, name) for name in _tmva.__all__},
+        "Python_Executable": _python,
         "ROCCurve": ROCCurve,
         "TMVAGui": _gui,
         "DNN": DNN,

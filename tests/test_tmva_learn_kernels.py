@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import pathlib
 import sys
 
 import numpy as np
@@ -113,9 +114,15 @@ def test_a_scikit_learn_ensemble_is_pickled_beside_its_weight_file_and_read_back
     agrees(method, title)
 
 
-def test_pymva_starts_an_interpreter_that_is_already_this_process():
-    """PyMVA's embedded interpreter is the one running the test, and its executable is this."""
+def test_pymva_starts_an_interpreter_that_is_already_this_process(monkeypatch):
+    """PyMVA's embedded interpreter is the one running the test, and its executable is this:
+    ``python3``, as ROOT answers, where that is what a shell finds."""
+    here = str(pathlib.Path(sys.executable).parent)
+    monkeypatch.setenv("PATH", "/nowhere")
     assert ROOT.TMVA.Python_Executable() == sys.executable
+    monkeypatch.setenv("PATH", here)
+    python3 = pathlib.Path(here, "python3").exists()
+    assert ROOT.TMVA.Python_Executable() == ("python3" if python3 else sys.executable)
     assert ROOT.TMVA.PyMethodBase.PyInitialize() is None
     assert ROOT.TMVA.PyMethodBase.PyFinalize() is None
 

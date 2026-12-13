@@ -80,6 +80,9 @@ ORACLE_ONLY = "xrdroot not run (--oracle-only)"
 #: draw the graph it wrote.
 PROGRAMS = ("dot",)
 
+#: Packages a macro looks for as it runs, to train a model with the ones it finds.
+PACKAGES = ("keras", "tensorflow", "torch")
+
 #: Environment entries of CI's that name its build tree, replaced by the harness's own.
 BUILD_TREE_VARIABLES = ("PYTHONPATH", "ROOT_INCLUDE_PATH")
 
@@ -392,10 +395,31 @@ class Harness:
         # xrdroot has none of its own, so it is told where the ones being run
         # are, and both sides read the same files.
         env.setdefault("ROOT_TUTORIAL_DIR", self._tutorial_dir())
-        lent = self._lent_programs()
-        if lent is not None:
-            env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(lent))))
+        # ``python3`` is the Python of each side, and what one of them cannot import
+        # neither does.
+        own = Path(self.settings.xrdroot_python).parent
+        path = [own, env.get("PATH"), self._lent_programs()]
+        env["PATH"] = os.pathsep.join(str(each) for each in path if each)
+        sources = [self._withheld_packages(), env.get("PYTHONPATH")]
+        env["PYTHONPATH"] = os.pathsep.join(str(each) for each in sources if each)
         return env
+
+    def _withheld_packages(self) -> Path | None:
+        """A directory of the :data:`PACKAGES` ROOT's Python has not, each refusing to be
+        imported, if there are any.
+
+        A macro trains the Keras and PyTorch models whose packages it finds and says that it
+        skips the rest, so the two sides have to find the same ones."""
+        oracle = getattr(self, "oracle", None)
+        missing = [name for name in PACKAGES if oracle is not None and not oracle.has_module(name)]
+        if not missing:
+            return None
+        refusing = self.settings.cache.expanduser() / "withheld" / "-".join(missing)
+        refusing.mkdir(parents=True, exist_ok=True)
+        for name in missing:
+            said = f"No module named {name!r}"
+            (refusing / f"{name}.py").write_text(f"raise ModuleNotFoundError({said!r})\n")
+        return refusing
 
     def _lent_programs(self) -> Path | None:
         """A directory of links to the :data:`PROGRAMS` only ROOT's side would find, if any.

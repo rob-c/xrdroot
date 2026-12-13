@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -961,6 +962,22 @@ def test_xrdroot_is_lent_the_programs_tutorials_run_and_nothing_else_of_roots(
     assert harness._lent_programs() is None  # the machine's own is found
     harness.oracle = None
     assert harness._lent_programs() is None
+
+
+def test_xrdroot_is_without_the_packages_roots_python_has_not(harness, monkeypatch):
+    has = {"keras": False, "tensorflow": False, "torch": True}
+    harness.oracle = Oracle(root="root", version="v", python=sys.executable, modules=has)
+    env = harness._xrdroot_env()
+    tried = "import sys; import tensorflow"
+    done = subprocess.run([sys.executable, "-c", tried], env=env, capture_output=True, text=True)
+    assert done.stderr.endswith("ModuleNotFoundError: No module named 'tensorflow'\n")
+    withheld = harness._withheld_packages()
+    assert sorted(one.name for one in withheld.glob("*.py")) == ["keras.py", "tensorflow.py"]
+    assert env["PATH"].split(os.pathsep)[0] == str(Path(sys.executable).parent)
+    has.update(keras=True, tensorflow=True)
+    assert harness._withheld_packages() is None
+    harness.oracle = None
+    assert harness._withheld_packages() is None
 
 
 def test_the_writer_each_side_names_is_taken_from_the_oracle_and_this_library(harness, monkeypatch):

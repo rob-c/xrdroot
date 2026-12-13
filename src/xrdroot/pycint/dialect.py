@@ -70,6 +70,7 @@ PREDEFINED = f"""
 #define R__LINUX 1
 #define R__USE_IMT 1
 #define R__HAS_TMVACPU 1
+#define R__HAS_PYMVA 1
 #define R__HAS_MATHMORE 1
 #define R__HAS_VDT 1
 #define ROOT_VERSION_CODE {ROOT_VERSION}
