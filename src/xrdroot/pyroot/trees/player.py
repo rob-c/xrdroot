@@ -12,8 +12,11 @@ the selection keeps, as ``TTree::Draw(">>elist", cut, "entrylist")`` does.
 from __future__ import annotations
 
 import fnmatch
+import io
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -87,6 +90,23 @@ def _write_scan(scan_file: str, output: str) -> None:
 
     body = "\n".join(line for line in output.splitlines() if not line.startswith("==>"))
     Path(scan_file).write_text(body + "\n", encoding="utf-8")
+
+
+@contextmanager
+def _scan_sink(player: TTreePlayer | None) -> Iterator[Any]:
+    """Where ``Scan`` writes: the output, as ROOT's ``printf`` does, or - redirected by the
+    tree's player - the file it names, once the table is whole.
+
+    No method of the tree's: what makes a context manager is ``contextlib``'s code, and an
+    ntuple with a method that is not xrdroot's own is not read in one batch.
+    """
+    if player is None or not (player._scan_redirect and player._scan_file):
+        with unflushed():
+            yield sys.stdout
+        return
+    table = io.StringIO()
+    yield table
+    _write_scan(player._scan_file, table.getvalue())
 
 
 class TTreePlayer:
@@ -359,11 +379,6 @@ class _Player(_Friends):
             f"{varexp}>>{hname}", selection, f"goff{option}", nentries, firstentry
         )
 
-    def _scan_file(self) -> str:
-        """Scan redirect destination path, or empty string when printing to stdout."""
-        player = getattr(self, "_tree_player", None)
-        return player._scan_file if player is not None and player._scan_redirect else ""
-
     def Scan(
         self,
         varexp: str = "",
@@ -373,12 +388,8 @@ class _Player(_Friends):
         firstentry: int = 0,
     ) -> int:
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
-        import io
-
         settings, conversions = _scan_settings(option)
-        scan_file = self._scan_file()
-        sink: Any = io.StringIO() if scan_file else sys.stdout
-        with unflushed():
+        with _scan_sink(getattr(self, "_tree_player", None)) as sink:
             text = self._view().scan(
                 str(varexp or ""),
                 str(selection or ""),
@@ -391,8 +402,6 @@ class _Player(_Friends):
                 aliases=self._selection_aliases(),
                 on_error=_column_refused,
             )
-        if scan_file:
-            _write_scan(scan_file, sink.getvalue())
         if selection:  # a formula of its own, which ROOT has cling compile a line for
             executed()
         found = re.search(r"==> (\d+) selected", text)
