@@ -11,12 +11,16 @@ talks to it. That is refused, as is waiting for an answer nobody can give.
 
 from __future__ import annotations
 
+from secrets import token_hex
 from typing import Any, NoReturn
 
+from ... import plugins
 from ...errors import UnsupportedFeatureError
 
-__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer", "RWebWindow",
-           "THttpWSHandler"]  # fmt: skip
+__all__ = ["RBrowser", "RFileDialog", "RWebWindow", "THttpWSHandler"]
+
+#: How many numbers a window's key is made of.
+KEY_PARTS = 8
 
 
 def _shown(what: str, given: Any) -> int:
@@ -40,11 +44,16 @@ def _unanswered(what: str, instead: str) -> NoReturn:
 class RWebWindow:
     """``RWebWindow``: a page for a browser, what it is to be told, and nobody reading it."""
 
+    #: How many windows there have been, which is what each is called by.
+    made = 0
+
     def __init__(self) -> None:
         self._page, self._panel, self._size, self._place = "", "", (0, 0), (-1, -1)
         self._limit, self._version, self._user = 1, "", ""
         #: What to call when a browser connects, sends something, and goes.
         self._callbacks: dict[str, Any] = {}
+        RWebWindow.made += 1
+        self._address = f"win{RWebWindow.made}"
 
     @staticmethod
     def Create() -> RWebWindow:
@@ -117,6 +126,20 @@ class RWebWindow:
 
     def IsShown(self) -> bool:
         return False
+
+    def GetAddr(self) -> str:
+        return self._address
+
+    def GetUrl(self, remote: bool = True) -> str:
+        """``GetUrl``: where on the server the page would be, with the key a browser would have
+        to give; in batch mode there is no server for it to be on."""
+        del remote
+        return f"/{self._address}/?key={'-'.join(token_hex(4) for _ in range(KEY_PARTS))}"
+
+    def TerminateROOT(self) -> None:
+        """``TerminateROOT``: end the program, as a page's Quit does."""
+        application: Any = plugins.require("interpreter.application")
+        application.Terminate()
 
     def NumConnections(self, pending: bool = False) -> int:
         del pending
@@ -236,25 +259,6 @@ class RBrowser(metaclass=_Refused):
     why = (
         "RBrowser is a page in a web browser, and xrdroot opens none, as ROOT's own 'cannot run "
         "in web batch mode'; TBrowser lists a file's objects here, and TFile::ls prints them"
-    )
-
-
-class RGeomDescription(metaclass=_Refused):
-    """``RGeomDescription``: a geometry written out for JSROOT to draw in a web browser."""
-
-    why = (
-        "RGeomDescription writes a geometry in the form JSROOT draws it from in a web browser, "
-        "which xrdroot does not write; TGeoVolume::Draw draws it in a canvas, and "
-        "TGeoManager::Export writes it to a ROOT or a GDML file"
-    )
-
-
-class RGeomViewer(metaclass=_Refused):
-    """``RGeomViewer``: the web browser's page that draws a geometry."""
-
-    why = (
-        "RGeomViewer draws a geometry in a web browser, and xrdroot opens none; "
-        "TGeoVolume::Draw draws it in a canvas, which SaveAs writes to a picture"
     )
 
 

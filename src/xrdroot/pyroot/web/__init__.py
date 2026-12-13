@@ -10,12 +10,12 @@ browser are :mod:`.webwindow`'s, and are never opened.
 from __future__ import annotations
 
 from .callarg import THttpCallArg
+from .geomdata import RGeomDescription
+from .geomviewer import RGeomHierarchy, RGeomViewer
 from .httpserver import THttpServer
 from .webwindow import (
     RBrowser,
     RFileDialog,
-    RGeomDescription,
-    RGeomViewer,
     RWebWindow,
     THttpWSHandler,
 )
@@ -24,6 +24,7 @@ __all__ = [
     "RBrowser",
     "RFileDialog",
     "RGeomDescription",
+    "RGeomHierarchy",
     "RGeomViewer",
     "RWebWindow",
     "THttpCallArg",
