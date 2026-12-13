@@ -84,9 +84,6 @@ from pyspectrum.fitengine import (
     _total as _total,
 )
 from pyspectrum.fitengine import (
-    _totals as _totals,
-)
-from pyspectrum.fitengine import (
     awmi_gradient as awmi_gradient,
 )
 from pyspectrum.fitengine import (
