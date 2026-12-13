@@ -96,6 +96,13 @@ def array_dims(title: str) -> tuple[int, ...]:
     return tuple(found)
 
 
+def as_root_reads(tree: Any) -> Any:
+    """``tree``, reading a bare name that several of its friends have as ROOT does: it is the
+    first friend's, in the order they were added."""
+    tree.first_friend = True
+    return tree
+
+
 class _TreeCore(_TObjectLike):
     """A tree's name, where its entries are, and what its branches are."""
 
@@ -178,15 +185,15 @@ class _TreeCore(_TObjectLike):
     def _backing(self) -> Any:
         """What is read: the tree from the file, or what has been filled, read back."""
         if self._store is None:
-            return self._source
+            return as_root_reads(self._source)
         if self._snapshot is None or self._snapshot_entries != self._store.entries:
             store, name, title = self._store, self._name or "tree", self._title
             # A tree of no branches is the one ROOT writes asked to: the tree whose columns
             # are all its friends', which a draw reads through those friends.
             empty = not store.slots
-            self._snapshot = memory_tree(
+            self._snapshot = as_root_reads(memory_tree(
                 name, lambda out: store.write(out, name, title, empty=empty), self._compression()
-            )
+            ))  # fmt: skip
             self._snapshot_entries = store.entries
             self._befriend(self._snapshot)
         return self._snapshot

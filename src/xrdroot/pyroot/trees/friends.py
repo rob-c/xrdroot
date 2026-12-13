@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from ._base import ListOf
+from .core import as_root_reads
 from .reading import _Reading
 
 __all__ = ["TTreeIndex", "TChainIndex", "_Friends"]
@@ -202,7 +203,7 @@ class _Friends(_Reading):
 
         found = [self._entries_in(backing, friend._index) for _, friend in indexed]
         rows = np.flatnonzero(np.logical_and.reduce([matched >= 0 for matched in found]))
-        view = subset(backing, rows, self._name or "tree")
+        view = as_root_reads(subset(backing, rows, self._name or "tree"))
         for (alias, friend), matched in zip(indexed, found, strict=True):
             view.add_friend(subset(friend._backing(), matched[rows], alias), alias)
         return view
@@ -214,7 +215,8 @@ class _Friends(_Reading):
             return backing
         from .copying import subset
 
-        view = subset(backing, np.arange(len(backing), dtype=np.int64), self._name or "tree")
+        every = np.arange(len(backing), dtype=np.int64)
+        view = as_root_reads(subset(backing, every, self._name or "tree"))
         for alias, friend in friends:
             if friend._index is None:
                 view.add_friend(friend._backing(), alias)

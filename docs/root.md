@@ -3318,7 +3318,8 @@ A friend has to have exactly as many entries, since entry `i` of it is read as
 entry `i` of the tree. Its columns are there by `alias.branch` — the alias is
 the friend's own name unless given — and by their bare names too, when neither
 the tree nor another friend has one of the same name; a name two friends share
-has to be asked for by alias. A `Chain` can be a friend as well as a tree.
+has to be asked for by alias, except of a tree read through `xrdroot.pyroot`,
+where it is the first such friend's, as it is in ROOT. A `Chain` can be a friend as well as a tree.
 
 ROOT records the friends a tree was given when it was written, and those are
 read back: `tree.friends` finds them the first time it is asked for. A friend

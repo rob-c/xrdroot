@@ -624,6 +624,7 @@ class TTree(Drawable):
         "_source",
         "_friends",
         "_friend_entries",
+        "first_friend",
         "_recorded",
         "records",
         "clustering",
@@ -657,6 +658,10 @@ class TTree(Drawable):
         self._friends: dict[str, Any] = {}
         #: How many entries the longest friend holds: what a tree with none of its own reads.
         self._friend_entries = 0
+        #: Whether a bare name several friends have is the first one's, as it is to ROOT's
+        #: ``GetBranch``, rather than refused for being no one friend's: what reads the tree
+        #: for a ROOT program says so.
+        self.first_friend = False
         #: The friends the file recorded, found and opened the first time a
         #: friend is asked for rather than every time a tree is opened.
         self._recorded = list(friends)
@@ -828,13 +833,14 @@ class TTree(Drawable):
             self.num_entries = self._friend_entries
 
     def _befriended(self, name: str) -> Any:
-        """A friend's column: ``alias.branch``, or a bare name only one friend has."""
+        """A friend's column: ``alias.branch``, or a bare name only one friend has - or,
+        with :attr:`first_friend`, the first friend that has it."""
         friends = self.friends
         alias, dot, rest = name.partition(".")
         if dot and alias in friends and rest in friends[alias].keys():
             return friends[alias][rest]
         holders = [alias for alias, tree in friends.items() if name in tree.keys()]
-        if len(holders) > 1:
+        if len(holders) > 1 and not self.first_friend:
             raise KeyError(
                 f"{name!r} is a branch of {len(holders)} friends of {self.name!r} "
                 f"({', '.join(holders)}); ask for it as alias.{name}"

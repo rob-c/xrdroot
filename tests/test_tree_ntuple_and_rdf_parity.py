@@ -851,9 +851,8 @@ def test_rdf_friends_snapshot_chain_and_persisted_ffriends(tmp_path: Path) -> No
     df_c = ROOT.RDataFrame(c1)
     assert int(df_c.Max("x").GetValue()) == 1
     assert int(df_c.Max("y").GetValue()) == 2
-    assert int(df_c.Max("t2.z").GetValue()) == 3
-    with pytest.raises(RuntimeError, match='Unknown column: "z"'):
-        df_c.Max("z")
+    # A bare name two friends have is the first one's, as ROOT 6.40.04 reads it.
+    assert (df_c.Max("t2.z").GetValue(), df_c.Max("z").GetValue()) == (3, 3)
 
     # Snapshot with friends (unique column + colliding column renamed alias_col)
     f1, f2, f1b = ROOT.TFile(str(p1)), ROOT.TFile(str(p2)), ROOT.TFile(str(p1))

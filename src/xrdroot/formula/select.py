@@ -79,7 +79,8 @@ class TreeNames(Mapping[str, int]):
 
     A branch of the tree is a name, and so is a friend's; and so is a member of
     an object the tree holds whole - ``fNtrack``, or ``event.fNtrack`` - which
-    is no branch at all and is read out of the object each entry holds.
+    is no branch at all and is read out of the object each entry holds. A bare name
+    the tree refuses, because two of its friends have it, is not offered.
     """
 
     def __init__(self, source: Any) -> None:
@@ -87,7 +88,7 @@ class TreeNames(Mapping[str, int]):
         names = list(source.keys())
         for alias, friend in getattr(source, "friends", {}).items():
             names += [f"{alias}.{name}" for name in friend.keys()]
-            names += friend.keys()
+            names += [name for name in friend.keys() if name in source]
         self.names = list(dict.fromkeys(names))
         #: The members of the branches the tree holds whole, which are names too.
         self.whole = _members(source, self.names)
