@@ -36,21 +36,6 @@ from pymaths.shapes import (
     SQRT_TWO_PI as SQRT_TWO_PI,
 )
 from pymaths.shapes import (
-    _erf as _erf,
-)
-from pymaths.shapes import (
-    _horner as _horner,
-)
-from pymaths.shapes import (
-    _landau_left as _landau_left,
-)
-from pymaths.shapes import (
-    _landau_right as _landau_right,
-)
-from pymaths.shapes import (
-    _ratio as _ratio,
-)
-from pymaths.shapes import (
     bigaussian_pdf as bigaussian_pdf,
 )
 from pymaths.shapes import (
