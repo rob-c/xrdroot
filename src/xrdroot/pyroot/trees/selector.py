@@ -21,7 +21,7 @@ it, ``"@branch"`` for that branch as an object, and several of them joined by
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -29,10 +29,14 @@ import numpy as np
 
 from ... import plugins
 from ...errors import UnsupportedFeatureError
+from ..core.collections import THashList
+from ..core.declared import find_class
+from ..core.messages import Error
+from ..core.objects import TObject
 from ..core.strings import TString
 from .layout import element_class
 
-__all__ = ["TSelector"]
+__all__ = ["TSelector", "TSelectorList"]
 
 #: The C++ spelling of a leaf of each numpy dtype, as ROOT's own leaf types are spelled.
 _LEAF_TYPE = {
@@ -59,7 +63,15 @@ _NAMED = frozenset({"Bool_t", "Char_t", "Double_t", "Float_t", "Int_t", "Long64_
 _COLLECTIONS = frozenset({"TClonesArray", "TObjArray"})
 
 
-class TSelector:
+#: What a selector stops with: nothing, its whole ``Process``, or the file being read.
+CONTINUE, ABORT_PROCESS, ABORT_FILE = 0, 1, 2
+
+
+class TSelectorList(THashList):
+    """``TSelectorList``: what a selector makes, kept for its ``Terminate`` to find by name."""
+
+
+class TSelector(TObject):
     """``TSelector``: the option, the lists and the reader a ``Process`` call runs with.
 
     ROOT's generated class derives from this one and overrides ``Init``, ``Begin``,
@@ -67,56 +79,32 @@ class TSelector:
     overrides some of them keeps these for the rest, as ROOT's does.
     """
 
-    kContinue = 0
-    kAbortProcess = 1
-    kAbortFile = 2
+    CLASS_TITLE = "A utility class for tree and object processing"
+    kContinue, kAbortProcess, kAbortFile = CONTINUE, ABORT_PROCESS, ABORT_FILE
 
     def __init__(self, tree: Any = None) -> None:
+        super().__init__()
+        self.fStatus = 0
+        self.fAbort = CONTINUE
         self.fOption = TString("")
         self.fObject: Any = None
         self.fInput: Any = None
-        self.fOutput: Any = None
+        self.fOutput: Any = TSelectorList()
         self.fTree: Any = tree
         self.fReader: Any = None
-        self.fStatus: int = 0
-        self.fAbort: int = self.kContinue
-        self.fAbortMessage: str = ""
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if isinstance(value, str) and isinstance(self.__dict__.get(name), TString):
-            value = TString(value)
-        super().__setattr__(name, value)
 
     @staticmethod
     def GetSelector(filename: Any) -> Any:
-        """``TSelector::GetSelector(filename)``: load a selector macro and return an instance."""
+        """``GetSelector("name.C+")``: the selector the macro declares, or - of a name with no
+        file's ending - of the class declared already; with ROOT's error, none."""
         spelled = str(filename)
-        path = Path(_strip_aclic(spelled))
-        names = _macro(path.read_text(encoding="utf-8", errors="replace"), path)
-        return _built(names, str(path), None)
-
-    def Abort(self, msg: Any, what: int = kAbortProcess) -> None:
-        """``TSelector::Abort``: request aborting the current file or entire process loop."""
-        from ..core.messages import Info
-
-        self.fAbort = int(what)
-        self.fAbortMessage = str(msg)
-        if self.fAbort in (self.kAbortProcess, self.kAbortFile):
-            where = (
-                "TSelector::AbortFile"
-                if self.fAbort == self.kAbortFile
-                else "TSelector::AbortProcess"
-            )
-            Info(where, self.fAbortMessage)
-
-    def GetAbort(self) -> int:
-        return self.fAbort
-
-    def GetStatus(self) -> int:
-        return self.fStatus
-
-    def SetStatus(self, status: int) -> None:
-        self.fStatus = int(status)
+        if not Path(_plain(spelled)).suffix:
+            return _of_class(spelled)
+        if not Path(_plain(spelled)).is_file():
+            Error("TSelector::GetSelector", f"The file {spelled} does not define a class named "
+                                            f"{Path(_plain(spelled)).stem}.")  # fmt: skip
+            return None
+        return loaded(spelled)
 
     def GetOption(self) -> Any:
         return str(self.fOption)
@@ -132,11 +120,34 @@ class TSelector:
     def SetInputList(self, inputs: Any) -> None:
         self.fInput = inputs
 
+    def GetInputList(self) -> Any:
+        return self.fInput
+
     def GetOutputList(self) -> Any:
         return self.fOutput
 
+    def GetStatus(self) -> int:
+        """What ``TTree::Process`` gives back, which is the selector's own to set."""
+        return int(self.fStatus)
+
+    def SetStatus(self, status: int) -> None:
+        self.fStatus = int(status)
+
+    def Abort(self, why: Any, what: int = ABORT_PROCESS) -> None:
+        """``Abort(why, what)``: stop, after this entry, the whole loop or this file of it."""
+        self.fAbort = int(what)
+        self.Info("AbortProcess" if what == ABORT_PROCESS else "AbortFile", "%s", str(why))
+
+    def GetAbort(self) -> int:
+        return int(self.fAbort)
+
+    def ResetAbort(self) -> None:
+        self.fAbort = CONTINUE
+
     def Version(self) -> int:
-        return 2
+        """Which methods run the loop: ROOT's oldest selectors, of version 0, are asked by
+        ``ProcessCut`` and ``ProcessFill``, and ``Init`` is called from version 2 on."""
+        return 0
 
     def Init(self, tree: Any = None) -> None:
         """Point the reader the skeleton declares at ``tree``: what every entry is read by."""
@@ -155,13 +166,32 @@ class TSelector:
         return True
 
     def Process(self, entry: int) -> bool:
+        return False
+
+    def ProcessCut(self, entry: int) -> bool:
         return True
+
+    def ProcessFill(self, entry: int) -> None:
+        """An entry the cut kept, for a selector of version 0 to fill with."""
 
     def SlaveTerminate(self) -> None:
         """The end of the loop; nothing to do in a plain selector."""
 
     def Terminate(self) -> None:
         """The end of the query; nothing to do in a plain selector."""
+
+
+def _of_class(name: str) -> Any:
+    """A selector of the class called ``name``, or ``None`` with ROOT's reason for it."""
+    from ..core.reflection import TClass
+
+    made = TSelector if name == "TSelector" else find_class(name)
+    if made is not None and issubclass(made, TSelector):
+        return made()
+    known = made or TClass(name).HasDictionary()
+    why = "does not exist or does not derive from TSelector" if known else "could not be loaded"
+    Error("TSelector::GetSelector", f"class {name} {why}")
+    return None
 
 
 def _observed(tree: Any, column: str) -> Any:
@@ -822,7 +852,7 @@ def _macro(source: str, path: Path) -> dict[str, Any]:
     return dict(run_source(_resolved(source, path), str(path), call=False))
 
 
-def _built(names: Mapping[str, Any], where: str, tree: Any) -> Any:
+def _built(names: Mapping[str, Any], where: str) -> Any:
     """An instance of the selector the macro at ``where`` declares, named after its file."""
     stem = Path(where).name.split(".")[0]
     made = names.get(stem)
@@ -832,92 +862,89 @@ def _built(names: Mapping[str, Any], where: str, tree: Any) -> Any:
             f"is what TTree::Process runs; write one with TTree::MakeSelector, or name the "
             f"macro after the class it declares"
         )
-    return made(tree)
+    return made()  # ROOT makes it with no tree: ``Init`` is told one
 
 
-_ACLIC_SUFFIX = re.compile(r"\+[+gOkcfv]*$")
+def _plain(spelled: str) -> str:
+    """A macro's path without ROOT's ``+``, ``++`` or ``+g``: built with ACLiC there, a macro
+    translated here, so the compiled and the interpreted file are the same one."""
+    return re.sub(r"\+{1,2}[a-zA-Z]*$", "", spelled)
 
 
-def _strip_aclic(spelled: str) -> str:
-    """Strip ROOT ACLiC mode suffixes (``+``, ``++``, ``+O``, ``+g``) from a macro path."""
-    return _ACLIC_SUFFIX.sub("", spelled)
-
-
-def _tree_starts(tree: Any) -> list[int]:
-    """Entry offsets of each tree in a chain, or ``[0, total]`` for a single tree."""
-    backing = getattr(tree, "_backing", None)
-    source = backing() if callable(backing) else None
-    starts = getattr(source, "starts", None)
-    return list(starts()) if callable(starts) else [0, int(tree.GetEntries())]
-
-
-def _next_file_start(starts: list[int], entry: int, end: int) -> int:
-    """First entry of the file following the one containing ``entry``, capped at ``end``."""
-    for boundary in starts[1:]:
-        if boundary > entry:
-            return min(boundary, end)
-    return end
-
-
-def _chain_tree_index(starts: list[int], entry: int) -> tuple[int, int]:
-    """Return ``(tree_index, local_entry)`` for global ``entry`` across ``starts``."""
-    if len(starts) <= 2:
-        return 0, entry
-    idx = max(i for i, start in enumerate(starts[:-1]) if start <= entry)
-    return idx, entry - starts[idx]
-
-
-def _step_selector(
-    tree: Any, selector: Any, reader: Any, entry: int, local: int
-) -> int:
-    """Invoke ``selector.Process(local)`` for one entry and return its abort code."""
-    if reader is not None:
-        reader.SetEntry(entry)
-    selector.Process(local)
-    return int(selector.GetAbort()) if hasattr(selector, "GetAbort") else TSelector.kContinue
-
-
-def _run_selector_loop(tree: Any, selector: Any, first: int, end: int) -> int:
-    """Drive ``selector.Process`` over ``[first, end)``, handling file transitions and aborts."""
-    starts = _tree_starts(tree)
-    reader = getattr(selector, "fReader", None)
-    entry, taken, prev_tree = first, 0, -1
-    while entry < end:
-        cur_tree, local = _chain_tree_index(starts, entry)
-        tree._read_entry = entry
-        if cur_tree != prev_tree:
-            prev_tree = cur_tree
-            selector.Notify()
-        abort = _step_selector(tree, selector, reader, entry, local)
-        taken += 1
-        if abort == TSelector.kAbortProcess:
-            break
-        if abort == TSelector.kAbortFile:
-            selector.fAbort = TSelector.kContinue
-            entry = _next_file_start(starts, entry, end)
-            continue
-        entry += 1
-    return taken
+def loaded(spelled: str) -> Any:
+    """The selector the macro ``spelled`` declares, made."""
+    path = Path(_plain(spelled))
+    names = _macro(path.read_text(encoding="utf-8", errors="replace"), path)
+    return _built(names, _plain(spelled))
 
 
 def process(
     tree: Any, filename: Any, option: Any = "", nentries: int = -1, firstentry: int = 0
 ) -> int:
-    """``TTree::Process``: run a selector macro or ``TSelector`` instance over the tree."""
-    if isinstance(filename, TSelector):
-        selector = filename
-    else:
-        spelled = str(filename)
-        path = Path(_strip_aclic(spelled))
-        names = _macro(path.read_text(encoding="utf-8", errors="replace"), path)
-        selector = _built(names, str(path), tree)
-    selector.SetOption(str(option))
-    selector.Init(tree)
-    selector.Begin(tree)
-    selector.SlaveBegin(tree)
-    total = int(tree.GetEntries())
-    end = total if int(nentries) < 0 else min(int(firstentry) + int(nentries), total)
-    taken = _run_selector_loop(tree, selector, int(firstentry), end)
+    """``TTree::Process``: run a selector, or a macro's, over the tree; its status comes back,
+    or ``-1`` from one that aborted.
+
+    ``Begin`` and ``SlaveBegin`` are called first, then ``Init`` - by the selector itself in
+    ROOT's older ones - and ``Notify``, which is called again for every file a chain goes on
+    to. ``Process`` is told the entry's number in its own file's tree.
+    """
+    chosen = filename if isinstance(filename, TSelector) else loaded(str(filename))
+    last = tree.GetEntries() if int(nentries) < 0 else int(firstentry) + int(nentries)
+    tree.LoadTree(int(firstentry))  # so that ``Notify`` is called of it once
+    tree.SetNotify(chosen)
+    try:
+        chosen.SetOption(str(option))
+        chosen.Begin(tree)
+        chosen.SlaveBegin(tree)
+        if chosen.Version() >= 2:
+            chosen.Init(tree)
+        chosen.Notify()
+        _entries(tree, chosen, int(firstentry), last)
+    finally:
+        tree.SetNotify(None)
+    return finished(chosen)
+
+
+def finished(selector: Any) -> int:
+    """The end of a selector's loop: its last two methods, unless it aborted, and its status."""
+    if selector.GetAbort() == ABORT_PROCESS:
+        return -1
     selector.SlaveTerminate()
     selector.Terminate()
-    return taken
+    return int(selector.GetStatus())
+
+
+def _entries(tree: Any, selector: Any, entry: int, last: int) -> None:
+    """The loop: each entry up to ``last``, through any entry list, loaded and processed."""
+    each = one_entry(selector)
+    while entry < last and selector.GetAbort() != ABORT_PROCESS:
+        number = tree.GetEntryNumber(entry)
+        local = tree.LoadTree(number) if number >= 0 else -1
+        if local < 0:
+            return
+        each(number, local)
+        if selector.GetAbort() == ABORT_FILE:
+            # ROOT steps past the file's end and then on, so the next one's first is missed.
+            entry += tree.GetTree().GetEntries() - local
+            selector.ResetAbort()
+        entry += 1
+
+
+def one_entry(selector: Any) -> Callable[[int, int], None]:
+    """How ``selector`` is handed an entry, by its number in the chain and in its own tree.
+
+    A skeleton reads through its ``TTreeReader``, which is moved to each entry here; the class
+    ROOT's proxy generator writes has none, and its ``Process`` tells its own director.
+    """
+    reader = getattr(selector, "fReader", None)
+    old = selector.Version() == 0
+
+    def each(number: int, local: int) -> None:
+        if reader is not None:
+            reader.SetEntry(number)
+        if not old:
+            selector.Process(local)
+        elif selector.ProcessCut(local):
+            selector.ProcessFill(local)
+
+    return each

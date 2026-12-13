@@ -212,6 +212,9 @@ from pycxx.std.cmath import (
     pow as pow,
 )
 from pycxx.std.cmath import (
+    remainder as remainder,
+)
+from pycxx.std.cmath import (
     set_vector_result as set_vector_result,
 )
 from pycxx.std.cmath import (
@@ -296,6 +299,7 @@ __all__ = [
     "log1p",
     "log2",
     "pow",
+    "remainder",
     "set_vector_result",
     "sin",
     "sinh",

@@ -41,6 +41,7 @@ from typing import Any
 
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
 from ..dialect import ROOT as DIALECT
 from .manifest import SUFFIX, Library, read, stem_of
@@ -72,7 +73,7 @@ ROOT_LIBRARIES = frozenset(
     libHistFactory libRooFitCodegen libRooBatchCompute libTMVA libTMVAUtils libPyMVA libMinuit
     libMinuit2 libFumili libFoam libQuadp libSpectrum libSpectrumPainter libSPlot libMLP
     libXMLIO libXMLParser libSQLIO libROOTDataFrame libROOTVecOps libROOTNTuple
-    libROOTNTupleUtil libROOTHist libROOTHistUtil libImt libMultiProc libEG libGenetic
+    libROOTNTupleUtil libROOTHist libROOTHistUtil libImt libMultiProc libEG libEGPythia8 libGenetic
     libUnfold libFFTW libNew libRecorder libROOTTPython libROOTGpadv7 libROOTGraphicsPrimitives
     libROOTCanvasPainter libROOTWebDisplay libWebGui6 libRHTTP libNetxNG libRDAVIX libGviz
     libRGL libEve libRCsg libVc libvectorDict libmapDict liblistDict libdequeDict libsetDict
@@ -256,9 +257,13 @@ def _declare(loaded: Loaded) -> None:
     """What a library defines, kept where every later program looks: its functions and
     classes, its variables, and its namespaces as objects."""
     module = loaded.module
+    functions = loaded.library.functions
     for name, value in module.items():
-        if getattr(value, "__module__", None) == MODULE or name in loaded.library.names:
+        if name not in functions and (
+            getattr(value, "__module__", None) == MODULE or name in loaded.library.names
+        ):
             DECLARED[name] = value
+    declare_functions(module, functions)
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _aliased(loaded)
@@ -372,17 +377,27 @@ def _namespace(
     """The namespace ``name`` with ``members`` - added to one already declared, if there is."""
     qualified = f"{outer}::{name}" if outer else name
     space = existing if isinstance(existing, CxxNamespace) else CxxNamespace(name, qualified)
+    _fill(space, members, module, qualified)
+    return space
+
+
+def _fill(space: Any, members: dict[str, Any], module: dict[str, Any], qualified: str) -> None:
+    """What a block declares, put in the namespace ``space`` that it opens."""
     for member, inner in members.items():
         if isinstance(inner, dict):
             within = vars(space).get(member)
             setattr(space, member, _namespace(within, member, inner, module, qualified))
         elif member in module:
             setattr(space, member, module[member])
-    return space
 
 
 #: Names a program's ``namespace`` block may add to but never makes an object of its own.
 OPEN_NAMESPACES = frozenset({"std", "ROOT"})
+
+
+#: The namespaces that are ROOT's own, which a program's block of the same name opens again: what
+#: it declares there joins what ROOT has, where a namespace made for it would hide ROOT's.
+ROOT_NAMESPACES = frozenset({"RooFit", "RooStats", "TMVA", "TMath"})
 
 
 def declare_namespaces(
@@ -400,6 +415,11 @@ def declare_namespaces(
     found = declared_in(source)
     made: dict[str, CxxNamespace] = {}
     for name, members in found.namespaces.items():
+        if name in ROOT_NAMESPACES:
+            from ... import pyroot
+
+            _fill(getattr(pyroot, name), members, DECLARED, name)
+            continue
         existing = DECLARED.get(name)
         if name in OPEN_NAMESPACES or not isinstance(existing, (CxxNamespace, type(None))):
             continue
@@ -515,10 +535,14 @@ def _digest(file: str) -> str:
 
 def _undefined(module: dict[str, Any], loaded: Loaded) -> None:
     """What a program only declares - ``int CountShapes();`` - the library defines: bound
-    in ``module``, which has no definition of its own."""
+    in ``module``, which has no definition of its own.
+
+    It is bound to what the session has by the name now: the library's function is in a set with
+    the overloads that lines and macros have declared since, and a program keeps what it was
+    given for those after it, so the library's alone would take the others' place."""
     for name, value in loaded.module.items():
         if getattr(value, "__module__", None) == MODULE and name != "main":  # not its start
-            module.setdefault(name, value)
+            module.setdefault(name, DECLARED.get(name, value))
 
 
 def _defined_in(made: Translation) -> list[tuple[str, str]]:

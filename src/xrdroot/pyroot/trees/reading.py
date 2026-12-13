@@ -276,12 +276,13 @@ class _Reading(_TreeCore):
     def GetEntryNumber(self, entry: int) -> int:
         """The tree's entry number of the ``entry``-th entry read, through any entry list."""
         if self._entry_list is not None:
-            return int(self._entry_list.GetEntry(entry))
+            listed = self._listed()
+            return int(listed[entry]) if 0 <= entry < len(listed) else -1
         return int(entry) if 0 <= entry < self.GetEntries() else -1
 
     def _entry_numbers(self) -> Any:
         if self._entry_list is not None:
-            return self._entry_list._entries()
+            return self._listed()
         return range(self.GetEntries())
 
     def __iter__(self) -> Iterator[Any]:

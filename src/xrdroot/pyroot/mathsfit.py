@@ -2,9 +2,8 @@
 
 ``TLinearFitter`` is a least-squares fit that is linear in its parameters: the formula names
 terms (``"1++x++x*x"``) and the fit solves for their coefficients exactly, so no minimiser is
-involved. ``TMinuit`` - and the global ``gMinuit`` the legacy tutorials hold - is the
-minimising interface, run here on iminuit. ``TF1Convolution`` is the convolution of two
-one-dimensional functions, which ``TF1`` draws as a function of its own.
+involved. ``TF1Convolution`` is the convolution of two one-dimensional functions, which
+``TF1`` draws as a function of its own. ``TMinuit`` and ``gMinuit`` are :mod:`.core.tminuit`'s.
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ import typing as _typing
 import numpy as np
 
 from .core.funcs import scalar
+from .core.tminuit import TMinuit, gMinuit
 
 #: The trapezoid rule. NumPy 2 renamed it to ``trapezoid`` and **removed** ``trapz``, so the two
 #: names cannot both be read: asking for ``np.trapz`` under NumPy 2 is itself the error, even as
@@ -208,210 +208,6 @@ class TLinearFitter:
 
     def GetNpoints(self) -> int:
         return len(self._y)
-
-
-class TMinuit:
-    """``TMinuit``: ROOT's minimiser, answering the same calls on an iminuit fit."""
-
-    def __init__(self, npars: int = 0) -> None:
-        self._npars = int(npars)
-        self._names: list[str] = [f"p{i}" for i in range(self._npars)]
-        self._start = np.zeros(self._npars)
-        self._step = np.full(self._npars, 0.1)
-        self._limits: list[tuple[float, float]] = [(-np.inf, np.inf)] * self._npars
-        self._fcn: _typing.Any = None
-        self._values: np.ndarray | None = None
-        self._errors: np.ndarray | None = None
-        self._status = 0
-        self._print_level = 0
-        self._errd = 1.0
-        self._least = 0.0
-
-    def SetFCN(self, fcn: _typing.Any) -> None:
-        """The function minimised: ``fcn(npar, gin, f, par, iflag)`` as ROOT calls it."""
-        self._fcn = fcn
-
-    def SetPrintLevel(self, level: int) -> None:
-        self._print_level = int(level)
-
-    def DefineParameter(self, index: int, name: str, start: float, step: float,
-                        low: float, high: float) -> None:
-        self._names[index] = str(name)
-        self._start[index] = float(start)
-        self._step[index] = float(step)
-        self._limits[index] = (float(low), float(high))
-
-    def SetParameter(self, index: int, start: float, step: float) -> None:
-        self._start[index] = float(start)
-        if step:
-            self._step[index] = float(step)
-
-    def _diagonal(self, least: np.ndarray, steps: np.ndarray, centre: float) -> np.ndarray:
-        """The second derivative of the cost along each parameter on its own."""
-        size = len(least)
-        second = np.zeros(size)
-        for row in range(size):
-            step = steps[row] * np.eye(size)[row]
-            second[row] = (
-                self._value(least + step) - 2.0 * centre + self._value(least - step)
-            ) / (steps[row] ** 2)
-        return second
-
-    def _mixed(self, least: np.ndarray, steps: np.ndarray, row: int, column: int) -> float:
-        """The second derivative across two parameters, from the four corners about them."""
-        size = len(least)
-        across = steps[column] * np.eye(size)[column]
-        along = steps[row] * np.eye(size)[row]
-        corners = (
-            self._value(least + along + across)
-            - self._value(least + along - across)
-            - self._value(least - along + across)
-            + self._value(least - along - across)
-        )
-        return float(corners / (4.0 * steps[row] * steps[column]))
-
-    def _covariance(self) -> np.ndarray | None:
-        """The covariance the minimum implies, from a numeric Hessian of the cost there.
-
-        Minuit builds it from the search's own second derivatives; a simplex has none, so it
-        is measured here by stepping each parameter about the minimum it stopped at - and a
-        delta of one in the cost is one standard deviation, which is the factor of two.
-        """
-        if self._values is None or self._fcn is None:
-            return None
-        least = np.asarray(self._values, dtype=float)
-        steps = np.maximum(np.abs(self._step) * 1e-3, 1e-8)
-        centre = self._value(least)
-        second = np.diag(self._diagonal(least, steps, centre))
-        for row in range(len(least)):
-            for column in range(row + 1, len(least)):
-                second[row, column] = second[column, row] = self._mixed(least, steps, row, column)
-        try:
-            return 2.0 * np.linalg.inv(second)
-        except np.linalg.LinAlgError:
-            return None
-
-    def Contour(self, npoints: int = 50, par1: int = 0, par2: int = 1) -> _typing.Any:
-        """``Contour``: the ellipse at the current ``ERRDEF``, as a closed ``TGraph``.
-
-        ROOT traces a real scan over the two parameters; for a cost that is quadratic near its
-        minimum the contour is an ellipse of the covariance, scaled by ``SetErrorDef``.
-        """
-        from .core.graphs import TGraph
-
-        covariance = self._covariance()
-        if covariance is None or self._values is None:
-            return TGraph(0)
-        first, second = int(par1), int(par2)
-        a = float(np.sqrt(max(covariance[first, first], 0.0)))
-        b = float(np.sqrt(max(covariance[second, second], 0.0)))
-        rho = float(covariance[first, second]) / (a * b) if a and b else 0.0
-        scale = float(np.sqrt(self._errd))
-        angles = np.linspace(0.0, 2.0 * np.pi, int(npoints) + 1)
-        xs = self._values[first] + scale * (a * np.cos(angles) - rho * b * np.sin(angles))
-        ys = self._values[second] + scale * b * np.sqrt(max(1.0 - rho * rho, 0.0)) * np.sin(angles)
-        return TGraph(np.asarray(xs), np.asarray(ys))
-
-    def SetErrorDef(self, value: float) -> None:
-        """``SetErrorDef``: the delta the contour is drawn at - ``1`` is one standard deviation."""
-        self._errd = float(value)
-
-    def GetErrorDef(self) -> float:
-        return self._errd
-
-    def mnparm(
-        self, index: int, name: str, start: float, step: float,
-        low: float, high: float, ierflg: _typing.Any = None,
-    ) -> None:
-        """``mnparm``: the C-style ``DefineParameter`` the legacy macros call."""
-        self.DefineParameter(index, name, start, step, low, high)
-
-    def mnexcm(
-        self, command: str, arglist: _typing.Any = None, narg: int = 0,
-        ierflg: _typing.Any = None,
-    ) -> None:
-        """``mnexcm``: Minuit's command line - ``SET ERR`` and ``MIGRAD`` are the usual two."""
-        said = str(command).upper()
-        arguments = [] if arglist is None else list(arglist)
-        if said.startswith("SET ERR") and arguments:
-            self.SetErrorDef(float(arguments[0]))
-        elif said.startswith("MIGRAD"):
-            self.Migrad()
-        elif said.startswith("SET"):
-            return  # the rest of SET's parameters change a search this one does not run
-
-    def mnstat(self, *into: _typing.Any) -> tuple[float, float, float, int, int, int]:
-        """``mnstat``: the minimum, the EDM, the error definition and the parameter counts."""
-        least = float(self._least)
-        return least, 0.0, self._errd, self._npars, self._npars, self._status
-
-    def Command(self, command: str) -> None:
-        """ROOT's command interface - ``MIGRAD`` is the one the tutorials use."""
-        if str(command).upper().startswith("MIGRAD"):
-            self.Migrad()
-
-    def _value(self, values: _typing.Sequence[float]) -> float:
-        """``FCN`` in ROOT's shape: it writes the value through ``f``, or returns it.
-
-        ROOT passes ``f`` by reference, which Python cannot do: a translated macro writes
-        ``f.value = chisq``, so the cell handed in is what the value comes back through - and
-        a callable that returns the value instead works too.
-        """
-        from ..cppstd.cells import Cell
-
-        held = Cell(1.0e30, "double")
-        back = self._fcn(self._npars, None, held, np.asarray(values, dtype=float), 0)
-        return float(back if back is not None else held.value)
-
-    def _simplex_step(
-        self, simplex: list[np.ndarray], costs: list[float]
-    ) -> tuple[np.ndarray, float]:
-        """One simplex step: reflect, expand, or shrink the worst corner."""
-        centroid = np.mean(simplex[:-1], axis=0)
-        worst = simplex[-1]
-        reflected = centroid + (centroid - worst)
-        worth = self._value(reflected)
-        if worth < costs[0]:
-            expanded = centroid + 2 * (centroid - worst)
-            grown = self._value(expanded)
-            return (expanded, grown) if grown < worth else (reflected, worth)
-        if worth < costs[-2]:
-            return reflected, worth
-        shrunken = centroid + 0.5 * (worst - centroid)
-        return shrunken, self._value(shrunken)
-
-    def Migrad(self) -> int:
-        """Minimise by shrinking a simplex, so ``GetParameterValue`` answers afterwards.
-
-        ROOT's own ``Migrad`` is Minuit's variable-metric search; what the tutorials read back
-        is the minimum's position, which a simplex reaches for a smooth one-dimensional cost.
-        """
-        start = np.array(self._start, dtype=float)
-        simplex = [start] + [start + np.eye(len(start))[i] * self._step[i]
-                             for i in range(len(start))]
-        costs = [self._value(point) for point in simplex]
-        for _ in range(500):
-            order = np.argsort(costs)
-            simplex = [simplex[i] for i in order]
-            costs = [costs[i] for i in order]
-            simplex[-1], costs[-1] = self._simplex_step(simplex, costs)
-            if np.max(np.abs(np.array(simplex) - simplex[0])) < 1e-9:
-                break
-        self._values = np.asarray(simplex[0], dtype=float)
-        self._least = float(costs[0])
-        self._status = 0
-        return self._status
-
-    def GetParameterValue(self, index: int) -> float:
-        values = self._values
-        return 0.0 if values is None else float(values[index])
-
-    def GetStatus(self) -> int:
-        return self._status
-
-
-#: The global ``gMinuit``: ROOT has one, and the legacy tutorials name it without making it.
-gMinuit = TMinuit(0)
 
 
 class TF1Convolution:

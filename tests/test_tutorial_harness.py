@@ -272,6 +272,13 @@ def test_an_address_printed_straight_after_text_is_masked_and_a_short_hex_number
     assert lines == ["ctor TMrbSubevent_Caen0x<addr>", "mask0x1f", "id 0x<addr>"]
 
 
+def test_the_day_pythias_banner_was_printed_is_masked_and_no_other_date_in_words_is():
+    lines = compare.normalise(
+        "Now is 08 Dec 2026 at 21:14:05 |\nThe first run was taken on 08 Dec 2026"
+    )
+    assert lines == ["Now is <date> at <time> |", "The first run was taken on 08 Dec 2026"]
+
+
 def test_a_stopwatchs_times_are_masked_and_the_rest_of_its_line_kept():
     """minuit2FitBench2D.C prints each fitter's real and CPU time, which differ run to run."""
     lines = compare.normalise("Fumili, npass=0  : RT=  2.013 s, Cpu=  0.110 s\nRT= 1 s")
@@ -1336,3 +1343,34 @@ def test_a_veto_the_run_was_told_to_pass_runs_anyway_and_says_so(tmp_path):
             },
             tmp_path / "baseline.json",
         )
+
+
+def test_neither_side_is_told_to_write_unbuffered_by_the_shell_that_runs_the_harness(monkeypatch):
+    """A script's own ``print`` leaves after what ROOT printed under a plain pipe, and before
+    it where a developer's shell exports ``PYTHONUNBUFFERED``."""
+    for name in harnessing.BUFFERING_VARIABLES:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("PYTHONHASHSEED", "0")
+    found = harnessing.ci_environment(cat.Tutorial("hist/plain.py"))
+    assert not set(harnessing.BUFFERING_VARIABLES) & set(found)
+    assert found["PYTHONHASHSEED"] == "0"
+
+
+def test_a_script_roots_run_of_which_was_kept_unbuffered_is_run_again(tmp_path, monkeypatch):
+    """Runs kept before the shell's variables were dropped may be in either order, so a
+    ``.py`` tutorial's key is another one now; a macro has no ``print`` to reorder."""
+    seen: list[list[str]] = []
+
+    class Digest:
+        def update(self, part: bytes) -> None:
+            seen[-1].append(part.decode().rstrip("\0"))
+
+        def hexdigest(self) -> str:
+            return ""
+
+    monkeypatch.setattr(harnessing, "directory_sum", lambda directory: "sum")
+    monkeypatch.setattr(harnessing.hashlib, "sha256", Digest)
+    for name in ("hist/plain.py", "hist/plain.C"):
+        seen.append([])
+        oracle_key(cat.Tutorial(name), tmp_path, "a", [])
+    assert ["buffered" in parts for parts in seen] == [True, False]

@@ -1,0 +1,156 @@
+113 0 0 1
+Material Al    A=26.98 Z=13 rho=2.7 radlen=8.87509 intlen=38.8623 index=0
+Material U    A=238.03 Z=92 rho=18.95 radlen=0.32 intlen=12 index=1
+Material Vac    A=0 Z=0 rho=0 radlen=1e+30 intlen=1e+30 index=2
+Material H    A=1.00794 Z=1 rho=0.0708 radlen=816.908 intlen=498.275 index=3
+Material Be    A=9.01 Z=4 rho=1.848 radlen=34.46 intlen=39.4488 index=4
+273.14999999999998 632420000 0
+8.8750942391981 38.862293298337
+Material Gas    A=39.95 Z=18 rho=0.00166 radlen=11763.3 intlen=72013.7 index=5
+300 5 3
+Mixture Mylar    Aeff=7.54859 Zeff=3.792 rho=1.39 radlen=46.6128 intlen=80.0835 index=6
+   Element #0 : C  Z=  6.00 A= 12.01 w= 0.625
+   Element #1 : H  Z=  1.00 A=  1.01 w= 0.042
+Mixture Mylar    Aeff=8.74959 Zeff=4.392 rho=1.39 radlen=40.4459 intlen=70.323 index=6
+   Element #0 : C  Z=  6.00 A= 12.01 w= 0.725
+   Element #1 : H  Z=  1.00 A=  1.01 w= 0.042
+Element: O      Z=8   N=16.000000   A=15.999400 [g/mole]
+Mixture Mylar    Aeff=14.0774 Zeff=7.056 rho=1.39 radlen=26.1156 intlen=51.3648 index=6
+   Element #0 : C  Z=  6.00 A= 12.01 w= 0.725
+   Element #1 : H  Z=  1.00 A=  1.01 w= 0.042
+   Element #2 : O  Z=  8.00 A= 16.00 w= 0.333
+Mixture Mylar    Aeff=15.6773 Zeff=7.856 rho=1.39 radlen=23.6042 intlen=47.5179 index=6
+   Element #0 : C  Z=  6.00 A= 12.01 w= 0.725
+   Element #1 : H  Z=  1.00 A=  1.01 w= 0.042
+   Element #2 : O  Z=  8.00 A= 16.00 w= 0.433
+Mixture Water    Aeff=14.3219 Zeff=7.21671 rho=1 radlen=35.7586 intlen=75.5167 index=7
+   Element #0 : H  Z=  1.00 A=  1.01 w= 0.112
+   Element #1 : O  Z=  8.00 A= 16.00 w= 0.888
+Mixture Water    Aeff=15.1109 Zeff=7.58515 rho=1 radlen=34.9675 intlen=80.9917 index=7
+   Element #0 : H  Z=  1.00 A=  1.01 w= 0.059
+   Element #1 : O  Z=  8.00 A= 16.00 w= 0.941
+2
+Mixture CO2    Aeff=14.9108 Zeff=7.45418 rho=0.00184 radlen=19596.7 intlen=46661.4 index=8
+   Element #0 : C  Z=  6.00 A= 12.01 w= 0.273
+   Element #1 : O  Z=  8.00 A= 16.00 w= 0.727
+Mixture both    Aeff=23.1031 Zeff=11.2691 rho=1.1 radlen=23.8081 intlen=78.6346 index=9
+   Element #0 : H  Z=  1.00 A=  1.01 w= 0.028
+   Element #1 : O  Z=  8.00 A= 16.00 w= 0.420
+   Element #2 : AL  Z= 13.00 A= 26.98 w= 0.600
+   Element #3 : C  Z=  6.00 A= 12.01 w= 0.072
+Element: enrU      Z=92   N=235.300000   A=235.344700 [g/mole]
+=>Isotope U235, abundance=0.900000 :
+Isotope: U235     Z=92   N=235   A=235.044000 [g/mole]
+=>Isotope U238, abundance=0.100000 :
+Isotope: U238     Z=92   N=238   A=238.051000 [g/mole]
+92 235 235.3 U238 0.9
+Material EU    A=235.345 Z=92 rho=19 radlen=0.312549 intlen=11.3746 index=10
+Isotope: U235     Z=92   N=235   A=235.044000 [g/mole]
+================
+Isotopes
+================
+Collection name='TObjArray', class='TObjArray', size=16
+ Isotope: U235     Z=92   N=235   A=235.044000 [g/mole]
+ Isotope: U238     Z=92   N=238   A=238.051000 [g/mole]
+H 6.40083594629e-05 2.65487186289e-26 1
+LI 0.000575863640103 1.39233943408e-25 7
+C 0.00230060319431 4.6711179818e-25 12
+SN 0.143752313653 2.23531286941e-23 119
+U 0.394940390454 6.58746478474e-23 238
+
+6-C-014      ENDF=60140; A=14; Z=6; Iso=0; Level=0[MeV]; Dmass=3.0199[MeV]; Hlife=1.81e+11[s]
+             J/P=0+; Abund=0; Htox=5.8e-10; Itox=5.8e-10; Stat=0
+Decay modes:
+BetaMinus            Diso:   0 BR:   100.000% Qval: 0.1565
+164728882744 60140
+
+55-Cs-137    ENDF=551370; A=137; Z=55; Iso=0; Level=0[MeV]; Dmass=-86.55[MeV]; Hlife=9.49e+08[s]
+             J/P=7/2+; Abund=0; Htox=6.7e-09; Itox=1.3e-08; Stat=0
+Decay modes:
+BetaMinus            Diso:   0 BR:     5.400% Qval: 1.1756
+BetaMinus            Diso:   1 BR:    94.600% Qval: 0.513596
+=== Chain with 5.4 %
+55-Cs-137 (5.4% BetaMinus) T1/2=9.49e+08
+ 56-Ba-137
+=== Chain with 94.6 %
+55-Cs-137 (94.6% BetaMinus) T1/2=9.49e+08
+ 56-Ba-137m
+=== Chain with 94.6 %
+55-Cs-137 (94.6% BetaMinus) T1/2=9.49e+08
+ 56-Ba-137m (100% IsoTrans) T1/2=153
+  56-Ba-137
+55-Cs-137 chains 3 level 0
+
+92-U-238     ENDF=922380; A=238; Z=92; Iso=0; Level=0[MeV]; Dmass=47.305[MeV]; Hlife=1.41e+17[s]
+             J/P=0+; Abund=99.275; Htox=7.3e-06; Itox=4.4e-08; Stat=0
+Decay modes:
+Alpha                Diso:   0 BR:   100.000% Qval: 4.26978
+SpontFiss            Diso:   0 BR:     0.000% Qval: 207
+=== Chain with 100 %
+92-U-238 (100% Alpha) T1/2=1.41e+17
+ 90-Th-234
+=== Chain with 100 %
+92-U-238 (100% Alpha) T1/2=1.41e+17
+ 90-Th-234 (100% BetaMinus) T1/2=2.08e+06
+  91-Pa-234m
+=== Chain with 99.87 %
+92-U-238 (100% Alpha) T1/2=1.41e+17
+ 90-Th-234 (100% BetaMinus) T1/2=2.08e+06
+  91-Pa-234m (99.87% BetaMinus) T1/2=70.2
+   92-U-234
+=== Chain with 99.87 %
+92-U-238 (100% Alpha) T1/2=1.41e+17
+ 90-Th-234 (100% BetaMinus) T1/2=2.08e+06
+  91-Pa-234m (99.87% BetaMinus) T1/2=70.2
+   92-U-234 (100% Alpha) T1/2=7.73e+12
+    90-Th-230
+92-U-238 chains 27 level 0
+=== Chain with 12.5 %
+42-Mo-099 (12.5% BetaMinus) T1/2=237000
+ 43-Tc-099
+=== Chain with 12.5 %
+42-Mo-099 (12.5% BetaMinus) T1/2=237000
+ 43-Tc-099 (100% BetaMinus) T1/2=6.66e+12
+  44-Ru-099
+=== Chain with 87.5 %
+42-Mo-099 (87.5% BetaMinus) T1/2=237000
+ 43-Tc-099m
+=== Chain with 87.4965 %
+42-Mo-099 (87.5% BetaMinus) T1/2=237000
+ 43-Tc-099m (99.996% IsoTrans) T1/2=21600
+  43-Tc-099
+42-Mo-099 chains 5 level 0
+
+43-Tc-099m   ENDF=430991; A=99; Z=43; Iso=1; Level=0.143[MeV]; Dmass=-87.181[MeV]; Hlife=21600[s]
+             J/P=1/2-; Abund=0; Htox=2.9e-11; Itox=2.2e-11; Stat=0
+Decay modes:
+BetaMinus            Diso:  -1 BR:     0.004% Qval: 0.436501
+IsoTrans             Diso:  -1 BR:    99.996% Qval: 0.143
+3162
+N[42-Mo-099]/N[42-Mo-099] = 1*exp(-2.92467e-06*t)
+0.74641975348 1.98752417223e-13
+N[43-Tc-099]/N[42-Mo-099] = -1.08771*exp(-2.92467e-06*t) + 0.999965*exp(-1.04076e-13*t) + 0.0877402*exp(-3.20901e-05*t)
+0.191624723562 0.999963997697
+N[44-Ru-099]/N[42-Mo-099] = 3.87066e-08*exp(-2.92467e-06*t) + -0.999965*exp(-1.04076e-13*t) + 0.999965*exp(-0*t) + -2.84563e-10*exp(-3.20901e-05*t)
+8.65082717578e-10 1.00230253841e-06
+N[43-Tc-099m]/N[42-Mo-099] = 0.0877437*exp(-2.92467e-06*t) + -0.0877437*exp(-3.20901e-05*t)
+0.0619491247484 1.74392789485e-14
+Mixture Mo-evol    Aeff=99 Zeff=42.5841 rho=10.1998 radlen=0.967038 intlen=15.8741 index=12
+   Element #0 : 42-Mo-099  Z= 42.00 A= 99.00 w= 0.416
+   Element #1 : 43-Tc-099  Z= 43.00 A= 99.00 w= 0.548
+   Element #2 : 43-Tc-099m  Z= 43.00 A= 99.00 w= 0.036
+Mixture mx-evol    Aeff=68.7912 Zeff=31.0838 rho=4.99995 radlen=2.45414 intlen=28.1893 index=14
+   Element #0 : 42-Mo-099  Z= 42.00 A= 99.00 w= 0.016
+   Element #1 : 43-Tc-099  Z= 43.00 A= 99.00 w= 0.282
+   Element #2 : 43-Tc-099m  Z= 43.00 A= 99.00 w= 0.001
+   Element #3 : FE  Z= 26.00 A= 55.84 w= 0.700
+5.33720737595e+15 5.33720737595e+15
+1
+Mixture UU-evol    Aeff=226.655 Zeff=88.4547 rho=18.0054 radlen=0.339866 intlen=11.8394 index=16
+   Element #0 : 92-U-238  Z= 92.00 A=238.00 w= 0.645
+   Element #1 : 82-Pb-206  Z= 82.00 A=206.00 w= 0.355
+Material UU-evol    A=238 Z=92 rho=19 radlen=0.316076 intlen=11.4158 index=17
+BetaMinus+NeutronEm
+Stable
+AL 1
+1

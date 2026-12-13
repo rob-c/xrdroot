@@ -29,6 +29,7 @@ from . import (
     istreams,
     namespace,
     objects,
+    overloads,
     references,
     streams,
     strings,
@@ -362,6 +363,7 @@ u64 = _engine.u64
 u8 = _engine.u8
 uninstantiated = _engine.uninstantiated
 unique_lock = _engine.unique_lock
+open_namespace = _engine.open_namespace
 use_namespace = _engine.use_namespace
 user_literal = _engine.user_literal
 usleep = _engine.usleep
@@ -378,6 +380,7 @@ cstdio = _import_module("pycxx.runtime.cstdio")  # the engine's own object  # no
 istreams = _import_module("pycxx.runtime.istreams")  # the engine's own object  # noqa: F811 - the engine's own binding
 namespace = _import_module("pycxx.runtime.namespace")  # the engine's own object  # noqa: F811 - the engine's own binding
 objects = _import_module("pycxx.runtime.objects")  # the engine's own object  # noqa: F811 - the engine's own binding
+overloads = _import_module("pycxx.runtime.overloads")  # the engine's own object  # noqa: F811 - the engine's own binding
 references = _import_module("pycxx.runtime.references")  # the engine's own object  # noqa: F811 - the engine's own binding
 streams = _import_module("pycxx.runtime.streams")  # the engine's own object  # noqa: F811 - the engine's own binding
 strings = _import_module("pycxx.runtime.strings")  # the engine's own object  # noqa: F811 - the engine's own binding
@@ -589,6 +592,7 @@ __all__ = [
     "noshowpos",
     "npos",
     "objects",
+    "overloads",
     "oct",
     "ofstream",
     "ostream",
@@ -683,6 +687,7 @@ __all__ = [
     "unique_lock",
     "unistd",
     "units",
+    "open_namespace",
     "use_namespace",
     "user_literal",
     "usleep",

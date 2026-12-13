@@ -193,9 +193,27 @@ def test_a_pad_drawing_a_class_with_no_known_constructor_is_refused_by_name(tmp_
         c.Print(str(tmp_path / "c"), "cxx")
 
 
+def test_a_pad_saved_as_a_root_file_is_in_it_and_the_directory_stays(tmp_path, capsys):
+    """As ``TPad::Print`` has ``SaveObjectAs`` do it, by the name's suffix or by the option."""
+    kept = ROOT.TFile(str(tmp_path / "kept.root"), "RECREATE")
+    canvas = _canvas()
+    for name, option in (("c.root", ""), ("c", "root")):
+        canvas.Print(str(tmp_path / name), option)
+        assert ROOT.gDirectory.GetName() == kept.GetName()
+        said = f"Info in <TCanvas::SaveAs>: ROOT file {tmp_path / name} has been created"
+        assert said in capsys.readouterr().err
+        with ROOT.TDirectory.TContext():
+            back = ROOT.TFile(str(tmp_path / name))
+            assert back.Get(canvas.GetName()).ClassName() == "TCanvas"
+            back.Close()
+    with pytest.raises(UnsupportedFeatureError, match="names a root file"):
+        output.produce(canvas, str(tmp_path / "d.root"))
+    kept.Close()
+
+
 def test_a_format_this_does_not_write_is_refused_by_name(tmp_path):
-    with pytest.raises(ValueError, match="asks for 'root', which this does not write"):
-        _canvas().SaveAs(str(tmp_path / "c.root"))
+    with pytest.raises(ValueError, match="asks for 'xpm', which this does not write"):
+        _canvas().SaveAs(str(tmp_path / "c.xpm"))
     with pytest.raises(ValueError, match="'no format'"):
         _canvas().SaveAs(str(tmp_path / "c"))
 

@@ -174,6 +174,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('roofit.current_directory', 'default'): (
         'pyroot', 'xrdroot.pyroot.core.directories', 'current_directory',
     ),
+    ('roofit.drawn_record', 'default'): (
+        'pyroot', 'xrdroot.pyroot.roofit.frames', 'drawn_record',
+    ),
     ('roofit.binding_name', 'default'): (
         'pyroot', 'xrdroot.pyroot.roofit.bindings', 'registered_name',
     ),
@@ -182,6 +185,7 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ),
     ('root.class', 'TBox'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TBox'),
     ('root.class', 'TGaxis'): ('pyroot', 'xrdroot.pyroot.graphics.text', 'TGaxis'),
+    ('root.class', 'TLegend'): ('pyroot', 'xrdroot.pyroot.graphics.legend', 'TLegend'),
     ('root.class', 'TLine'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TLine'),
     ('root.class', 'TMarker'): ('pyroot', 'xrdroot.pyroot.graphics.shapes', 'TMarker'),
     ('rdf.objects', 'default'): ('pyroot', 'xrdroot.pyroot.rdf.objects', 'kinds'),

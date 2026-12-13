@@ -3,7 +3,7 @@
 ``.png``, ``.jpg``, ``.gif``, ``.svg``, ``.pdf``, ``.eps`` and ``.ps`` are
 written by matplotlib at the canvas's size in pixels; a ``.c``, ``.cxx`` or
 ``.cpp`` name is a macro, written by :mod:`.macro`, which running draws the pad
-again. A PDF can be a book
+again, and a ``.root`` one a file holding the pad itself. A PDF can be a book
 of pages, as ROOT makes one: ``Print("book.pdf[")`` opens it and prints
 nothing, ``Print("book.pdf")`` adds this pad as a page while it is open,
 ``"book.pdf("`` opens it with this pad as its first page, ``"book.pdf)"``
@@ -61,9 +61,11 @@ def _split(filename: str, option: str) -> tuple[str, str, str]:
     wanted = (given or suffix).lower()
     if wanted in MACRO:
         return name, "macro", bracket
+    if wanted == "root":
+        return name, "root", bracket
     if wanted not in FORMATS:
         raise ValueError(
-            f"a pad is saved as {', '.join(sorted(FORMATS))}; {filename!r} asks for "
+            f"a pad is saved as {', '.join(sorted(FORMATS))} or root; {filename!r} asks for "
             f"{wanted or 'no format'!r}, which this does not write"
         )
     return name, FORMATS[wanted], bracket
@@ -80,18 +82,41 @@ def _announce(what: str) -> None:
     print(f"Info in <TCanvas::Print>: {what}", file=sys.stderr)
 
 
+def _filed(pad: Any, name: str) -> None:
+    """``TDirectory::SaveObjectAs``: the pad alone in a file of its own, whatever was there
+    before, and the current directory left as it was."""
+    from ..core.directories import TDirectory
+    from ..core.files import TFile
+
+    with TDirectory.TContext():
+        target = TFile(name, "RECREATE")
+        target.WriteTObject(pad)
+        target.Close()
+    print(f"Info in <{pad.ClassName()}::SaveAs>: ROOT file {name} has been created",
+          file=sys.stderr)  # fmt: skip
+
+
 def save(pad: Any, filename: str, option: str = "") -> None:
     """Write ``pad`` to ``filename``, or add it to the book of that name, as ROOT does."""
     from matplotlib import rc_context
 
     from ...canvas.styles import DRAWING
+    from . import gifs
 
+    frame = gifs.asked(str(filename))
+    if frame is not None:  # one more picture of an animation, which ROOT adds without a word
+        if frame.name:
+            gifs.append(_decoded(png_bytes(pad)), frame)
+        return
     name, kind, bracket = _split(str(filename), str(option))
     if kind == "macro":
         from .macro import write
 
         write(pad, name)
         _announce(f"macro file {name} has been created")
+        return
+    if kind == "root":
+        _filed(pad, name)
         return
     with rc_context(DRAWING):  # text is drawn when saved, and drawn as ROOT's only so
         if kind == "pdf" and (bracket or name in BOOKS):
@@ -117,7 +142,7 @@ def produce(pad: Any, filename: str, width: int = 0, height: int = 0) -> None:
 
     name, kind, bracket = _split(str(filename), "")
     if bracket or kind not in PICTURES:
-        asked = "a page of a book" if bracket else "a macro"
+        asked = "a page of a book" if bracket else f"a {kind} file"
         raise UnsupportedFeatureError(
             "TWebCanvas::ProduceImage writes one picture to one file - "
             + ", ".join(sorted(PICTURES))
@@ -186,6 +211,13 @@ def png_bytes(pad: Any) -> bytes:
         written = io.BytesIO()
         figure.savefig(written, format="png", dpi=figure.dpi)
     return written.getvalue()
+
+
+def _decoded(png: bytes) -> Any:
+    """A PNG's bytes as a Pillow image."""
+    from PIL import Image
+
+    return Image.open(io.BytesIO(png))
 
 
 def _pil(figure: Any, name: str, pil_format: str) -> None:

@@ -52,7 +52,8 @@ def test_solid_lines_are_drawn_straight_by_the_column_or_by_bresenham_from_the_l
     brushed = set(
         zip(*segment_pixels(0, 0, 2, 1, 2), strict=False)
     )  # a two-pixel brush on each of 3 pixels
-    assert brushed == {(-1, -1), (-1, 0), (0, -1), (0, 0), (0, 1), (1, 0), (1, 1), (2, 0),
+    # halfway between two rows it stays in the first, as libAfterImage's line does
+    assert brushed == {(-1, -1), (-1, 0), (0, -1), (0, 0), (1, -1), (1, 0), (1, 1), (2, 0),
                        (2, 1)}  # fmt: skip
 
 
@@ -104,9 +105,28 @@ def test_a_thick_slanted_dashed_line_is_walked_from_its_left_end_whichever_way_i
     down = dashed_pixels(0, 0, 20, 10, 3, (4, 2))
     assert dashed_pixels(20, 10, 0, 0, 3, (4, 2)) == down
     up = dashed_pixels(0, 10, 20, 0, 3, (4, 2))
-    assert sorted(zip(up[0], (10 - y for y in up[1]), strict=False)) == sorted(
-        zip(*down, strict=False)
-    )
+    assert set(up[0]) == set(down[0]) and dashed_pixels(20, 0, 0, 10, 3, (4, 2)) == up
+    # each dash is walked from its top, so one going up turns a step from where one going down does
+    assert {(19, 0), (18, 0)} <= set(zip(*up, strict=True))
+    assert (min(up[1]), max(down[1])) == (0, 10)
+
+
+def test_a_thick_steep_dashed_line_is_walked_from_its_top():
+    down = dashed_pixels(0, 0, 10, 20, 3, (4, 2))
+    assert dashed_pixels(10, 20, 0, 0, 3, (4, 2)) == down
+    assert set(down[1]) == {*range(-1, 9), *range(10, 20)}  # as the shallow one's columns are
+
+
+def test_a_dash_straight_down_is_left_out_where_it_is_further_across_than_the_picture_is_high():
+    """ROOT's own slip: ``asim_line_to`` looks for the dash's column among the rows."""
+    assert dashed_pixels(50, 0, 51, 40, 2, (6, 3), height=200)[0]
+    left = dashed_pixels(50, 0, 51, 40, 2, (6, 3), height=20)
+    assert len(left[0]) < len(dashed_pixels(50, 0, 51, 40, 2, (6, 3))[0])
+
+
+def test_a_steep_thin_dashed_lines_dashes_are_shortened_along_the_way_it_goes():
+    across = dashed_pixels(0, 0, 40, 8, 1, (6, 3))
+    assert dashed_pixels(0, 0, 8, 40, 1, (6, 3)) == (across[1], across[0])
 
 
 def test_dashes_of_an_odd_count_are_not_dashes_and_the_line_is_drawn_solid():

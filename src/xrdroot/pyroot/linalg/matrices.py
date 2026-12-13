@@ -12,12 +12,14 @@ it out as ``TMatrixTBase::Print`` does.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ..core.objects import TObject
+from ..products import multiplied
 
 __all__ = ["TMatrix", "TMatrixT", "TMatrixTSym", "TMatrixD", "TMatrixF", "TMatrixDSym",
            "TMatrixFSym", "TMatrixTLazy", "TMatrixTSymLazy", "THilbertMatrixD",
@@ -29,11 +31,11 @@ kZero, kUnit, kTransposed, kInverted, kAtA = range(5)
 kMult, kTransposeMult, kInvMult, kMultTranspose, kPlus, kMinus = range(6)
 
 #: How each two-matrix operation makes its matrix.
-OPERATIONS = {
-    kMult: lambda a, b: a @ b,
-    kTransposeMult: lambda a, b: a.T @ b,
-    kInvMult: lambda a, b: np.linalg.inv(a) @ b,
-    kMultTranspose: lambda a, b: a @ b.T,
+OPERATIONS: dict[int, Callable[[Any, Any], Any]] = {
+    kMult: multiplied,
+    kTransposeMult: lambda a, b: multiplied(a.T, b),
+    kInvMult: lambda a, b: multiplied(np.linalg.inv(a), b),
+    kMultTranspose: lambda a, b: multiplied(a, b.T),
     kPlus: lambda a, b: a + b,
     kMinus: lambda a, b: a - b,
 }
@@ -43,7 +45,7 @@ def _one(op: int, a: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
     """The matrix a one-matrix operation makes of ``a``."""
     made = {kZero: lambda: np.zeros_like(a), kUnit: lambda: np.eye(*a.shape),
             kTransposed: lambda: a.T.copy(), kInverted: lambda: np.linalg.inv(a),
-            kAtA: lambda: a.T @ a}  # fmt: skip
+            kAtA: lambda: multiplied(a.T, a)}  # fmt: skip
     return np.array(made[op](), dtype=np.float64)
 
 
@@ -398,7 +400,9 @@ class TMatrixT(TObject):
         return float(self.values.sum())
 
     def E2Norm(self) -> float:
-        return float((self.values**2).sum())
+        """The sum of the squares, one after another - and each rounded: the compiler squares
+        ROOT's elements several at a time, so this loop, unlike a product's, is not fused."""
+        return float(np.add.accumulate(self.values.ravel() ** 2)[-1]) if self.values.size else 0.0
 
     def NormInf(self) -> float:
         """The largest sum of a row's absolute values."""
@@ -434,7 +438,7 @@ class TMatrixT(TObject):
     def __mul__(self, other: Any) -> Any:
         if np.ndim(other) == 0:
             return self._with(self.values * float(other))
-        return self._with(self.values @ values_of(other))
+        return self._with(multiplied(self.values, values_of(other)))
 
     def __rmul__(self, other: Any) -> Any:
         return self._with(float(other) * self.values)
@@ -449,8 +453,8 @@ class TMatrixT(TObject):
         return self._with(-self.values)
 
     def __imul__(self, other: Any) -> TMatrixT:
-        changed = self.values * float(other) if np.ndim(other) == 0 else self.values @ values_of(
-            other)  # fmt: skip
+        changed = (self.values * float(other) if np.ndim(other) == 0
+                   else multiplied(self.values, values_of(other)))  # fmt: skip
         return self._became(changed)
 
     def __iadd__(self, other: Any) -> TMatrixT:
@@ -473,6 +477,21 @@ class TMatrixTSym(TMatrixT):
 
     SYMMETRIC = True
     CPP = "TMatrixTSym<double>"
+
+    def Similarity(self, by: Any) -> Any:
+        """``Similarity(B)``: this matrix becomes ``B S B^T``; ``Similarity(v)`` gives the number
+        ``v S v``, and leaves it."""
+        if not isinstance(by, TMatrixT):
+            return multiplied(multiplied(self.values, values_of(by)), values_of(by))
+        made = multiplied(multiplied(by.values, self.values), by.values.T)
+        self.rowlwb = self.collwb = by.rowlwb
+        return self._became(np.triu(made) + np.triu(made, 1).T)
+
+    def SimilarityT(self, by: Any) -> Any:
+        """``SimilarityT(B)``: this matrix becomes ``B^T S B``."""
+        return self.Similarity(TMatrixD(by.collwb, by.collwb + by.values.shape[1] - 1,
+                                        by.rowlwb, by.rowlwb + len(by.values) - 1,
+                                        by.values.T.ravel()))  # fmt: skip
 
 
 #: The template arguments that name ``Float_t``: ``TMatrixT<float>`` is ``TMatrixF``.

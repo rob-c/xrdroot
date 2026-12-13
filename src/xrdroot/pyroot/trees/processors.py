@@ -16,16 +16,19 @@ over every entry - and that is the same.
 
 from __future__ import annotations
 
+import copy
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ..core.directories import current_directory, set_current
+from ..core.fileinfos import TFileCollection
 from ..core.files import TFile
 from ..core.messages import message
 from .reader import TTreeReader
+from .selector import TSelector, TSelectorList, one_entry
 
 __all__ = ["TTreeProcessorMT", "TTreeProcessorMP"]
 
@@ -46,12 +49,20 @@ def _is_entry_list(value: Any) -> bool:
 
 
 def _file_names(source: Any) -> list[str]:
-    """The files a dataset is: one name, several, or a chain's, each element's title."""
+    """The files a dataset is: one name, several, a collection of them by its ``TFileInfo``s'
+    first URLs, or a chain's, each element's title."""
     if isinstance(source, str):
         return [source]
+    if isinstance(source, TFileCollection):
+        return [_opened_by(info.GetCurrentUrl()) for info in source.GetList()]
     if hasattr(source, "GetListOfFiles"):
         return [str(element.GetTitle()) for element in source.GetListOfFiles()]
     return [str(name) for name in source]
+
+
+def _opened_by(url: Any) -> str:
+    """The name a file is opened by: its path where it is local, and its whole URL elsewhere."""
+    return str(url.GetFile() if url.GetProtocol() == "file" else url.GetUrl())
 
 
 def _tree_in(opened: TFile, name: str, owner: str) -> Any:
@@ -190,7 +201,7 @@ class TTreeProcessorMP:
     The function returns a new object - a histogram, say - for the piece it
     was given; ROOT merges each worker's with ``Merge``, then the workers'
     together, and so is it merged here. A ``TSelector`` in the function's
-    place is not taken: ``TChain::Process`` runs one over the same files.
+    place makes its output list, which is what comes back.
     """
 
     def __init__(self, nWorkers: int = 0) -> None:
@@ -204,32 +215,63 @@ class TTreeProcessorMP:
 
     def Process(self, source: Any, function: Any, *arguments: Any) -> Any:
         """``Process(dataset, f[, entries][, treeName], nToProcess, jFirst)``: the merged result."""
-        if hasattr(function, "SlaveBegin"):
-            raise UnsupportedFeatureError(
-                "TTreeProcessorMP::Process with a TSelector is not supported; run the selector "
-                "with TChain::Process over the same files instead"
-            )
         entries, tree_name, counts = _process_arguments(source, list(arguments))
         _limits(*counts)
+        selected = isinstance(function, TSelector)
         if _one_tree(source):
+            if selected:
+                return _selected(function, [source], entries)
             return _merged([_detached(function(TTreeReader(source, None, entries)))])
         if entries is not None and entries.GetN():
             raise UnsupportedFeatureError(
                 "TTreeProcessorMP::Process with a TEntryList over files is not supported; give "
                 "it the tree the entry list is of, or select the entries in the function"
             )
+        if selected:
+            return _selected(function, _trees(_file_names(source), tree_name), None)
         return _merged(list(self._results(_file_names(source), tree_name, function)))
 
     def _results(self, names: list[str], tree_name: str, function: Any) -> Iterator[Any]:
         """Each file's result, for the files that have entries, in the order given."""
-        for name in names:
-            with _visited(name, "TTreeProcessorMP::Process") as opened:
-                tree = _tree_in(opened, tree_name, "TTreeProcessorMP::Process")
-                if tree.GetEntries() > 0:
-                    yield _detached(function(TTreeReader(tree)))
+        for tree in _trees(names, tree_name):
+            yield _detached(function(TTreeReader(tree)))
 
     def __repr__(self) -> str:
         return f"<TTreeProcessorMP of {self._workers} worker(s)>"
+
+
+def _trees(names: list[str], tree_name: str) -> Iterator[Any]:
+    """The tree of each file that has entries, in the order given, its file open meanwhile."""
+    for name in names:
+        with _visited(name, "TTreeProcessorMP::Process") as opened:
+            tree = _tree_in(opened, tree_name, "TTreeProcessorMP::Process")
+            if tree.GetEntries() > 0:
+                yield tree
+
+
+def _selected(selector: TSelector, trees: Iterable[Any], entries: Any) -> Any:
+    """``selector`` run over ``trees`` as ROOT's workers run it; its output list comes back.
+
+    Each worker of ROOT's is the program forked after ``Begin``, with a selector of its own:
+    what that one counts is lost with the worker, and only its output list is sent back, to
+    be found by the selector's own ``Terminate``.
+    """
+    selector.Begin(None)
+    worker = copy.copy(selector)
+    worker.fOutput = TSelectorList()
+    worker.SlaveBegin(None)
+    for tree in trees:
+        worker.Init(tree)
+        worker.Notify()
+        each = one_entry(worker)
+        numbers = range(tree.GetEntries()) if entries is None else entries._entries()
+        for number in numbers:
+            each(int(number), int(number))
+    worker.SlaveTerminate()
+    for made in worker.fOutput:
+        selector.fOutput.Add(_detached(made))
+    selector.Terminate()
+    return selector.fOutput
 
 
 def _one_tree(source: Any) -> bool:

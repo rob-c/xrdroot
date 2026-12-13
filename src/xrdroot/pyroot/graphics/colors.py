@@ -162,9 +162,10 @@ def gradient(
 
 def laid_at_start(shades: Sequence[RGB]) -> list[int]:
     """Colours ROOT has from the start of a session and this one makes when first asked for
-    them - its default palette: in the table like any made, and counted by nothing, since to
-    ``TColor::DefinedColors`` they are not new."""
-    return [_register(free_index(), shade) for shade in shades]
+    them - its default palette: in the table like any made, the last of those it is built
+    with, and counted by nothing, since to ``TColor::DefinedColors`` they are not new."""
+    first = BUILT_IN + 1 - len(shades)
+    return [_register(first + at, shade) for at, shade in enumerate(shades)]
 
 
 def transparent_palette(number: int, alpha: float) -> list[int]:
@@ -407,9 +408,13 @@ class TColor:
 
     @staticmethod
     def GetColorTransparent(n: int, a: float) -> int:
-        """Colour ``n`` at opacity ``a``, as a colour of its own."""
-        made = TColor(free_index(), *rgb_of(n), a=a)
-        return made.GetNumber()
+        """Colour ``n`` at opacity ``a``, as a colour of its own: the first there already is
+        of that colour and that opacity, or else a new one."""
+        wanted = rgb_of(n)
+        for index in sorted({*COLORS, *MADE}):
+            if ALPHA.get(index, 1.0) == a and rgb_of(index) == wanted:
+                return int(index)
+        return int(TColor(free_index(), *wanted, a=a).GetNumber())
 
     @staticmethod
     def SetPalette(ncolors: int, colors: Any = None, alpha: float = 1.0) -> None:

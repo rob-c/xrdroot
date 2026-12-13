@@ -749,13 +749,14 @@ def test_a_root_member_with_no_getter_at_all_is_the_attribute_itself():
 def test_one_of_roots_collections_is_written_by_the_members_its_layout_names():
     # A ``TObjArray`` among a declared class's members has no record of its own here, so it
     # is written by what its streamer info names - its name, its size, its lower bound and
-    # the index of its last filled slot.
+    # the index of its last filled slot. An array's ``fSize`` is the slots it has room for,
+    # which ROOT's is made with sixteen of.
     arr = ROOT.TObjArray()
     arr.SetName("items")
     arr.Add(ROOT.TNamed("one", ""))
     row = root_row(arr, "TObjArray")
     held = row["TSeqCollection"]["TCollection"]
-    assert (held["fName"], held["fSize"]) == ("items", 1)
+    assert (held["fName"], held["fSize"]) == ("items", 16)
     assert (row["fLowerBound"], row["fLast"]) == (0, 0)
 
 

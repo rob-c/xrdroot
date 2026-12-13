@@ -68,7 +68,8 @@ def test_an_array_of_variables_is_one_variable_per_element(session, jagged):
     events = made.dataset()
     info = made.GetDataSetInfo()
     assert [v.GetInternalName() for v in info.variables] == ["arr[0]", "arr[1]", "arr[2]"]
-    assert info.GetVariableInfo(2).GetTitle() == "arr[2]" and events.train.values.shape[1] == 3
+    # ROOT puts the index after the title given, and none was.
+    assert info.GetVariableInfo(2).GetTitle() == "[2]" and events.train.values.shape[1] == 3
 
 
 def test_a_tree_that_does_not_exist_is_refused(session):

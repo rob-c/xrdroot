@@ -55,7 +55,7 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
     parameters = ", ".join(f"{frame.GetColumnType(name)} {name}" for name in used)
     source = f"auto rdf_jitted({parameters}) {{\n{_body(text)}\n}}\n"
     try:
-        made = run_source(source, "<RDataFrame>", call=False)
+        made = run_source(source, "<RDataFrame>", call=False, kept=False)
     except Exception as why:
         raise UnsupportedFeatureError(
             f"the RDataFrame expression {text!r} is not supported: xrdroot's frame could not "
@@ -75,7 +75,7 @@ def sampled(text: str) -> Any:
         f"const ROOT::RDF::RSampleInfo &rdfsampleinfo_) {{\n{_body(text)}\n}}\n"
     )
     try:
-        made = run_source(source, "<RDataFrame>", call=False)
+        made = run_source(source, "<RDataFrame>", call=False, kept=False)
     except Exception as why:
         raise UnsupportedFeatureError(
             f"the DefinePerSample expression {text!r} is not supported: as a C++ function "

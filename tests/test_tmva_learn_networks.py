@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -130,9 +131,20 @@ def test_a_deep_network_asked_to_be_verbose_prints_the_options_it_parsed(session
     assert "Boost_num" in capsys.readouterr().out
 
 
-def test_a_convolutional_layer_is_refused_by_name(session):
-    with pytest.raises(TMVAError, match="a CONV layer is a kind of TMVA DL layer"):
+def test_a_convolution_whose_filter_does_not_fit_is_refused_in_roots_words(session):
+    # What ROOT 6.40.04's ``TConvLayer::calculateDimension`` says of this layout, the filter's
+    # three rows on an image of one and no stride given, before it aborts.
+    why = (
+        "Not compatible hyper parameters for layer - "
+        "(imageDim, filterDim, padding, stride) 1, 3, 0, 0"
+    )
+    with pytest.raises(TMVAError, match=f"{re.escape(why)}$"):
         train_one(ROOT.TMVA.Types.kDL, "DL", "Layout=CONV|2|3|3,LINEAR")
+
+
+def test_a_layer_of_no_kind_tmva_has_is_refused_by_name(session):
+    with pytest.raises(TMVAError, match="'PADDING2D' is not arithmetic in N"):
+        train_one(ROOT.TMVA.Types.kDL, "DL", "Layout=PADDING2D|2,LINEAR")
 
 
 def test_a_deep_network_descending_too_fast_stops_once_it_no_longer_improves(session):

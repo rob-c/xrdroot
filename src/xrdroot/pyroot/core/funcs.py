@@ -112,6 +112,11 @@ def _at_once(call: Callable[[Any, Any], Any], rows: Any, values: Any) -> Any:
     return found
 
 
+def _coordinates(x: Any) -> np.ndarray[Any, Any]:
+    """The point ``x`` points to: an array, or - ``&x`` of one number - the one it holds."""
+    return np.asarray([x.value] if hasattr(x, "value") else x, dtype=np.float64)
+
+
 def _ranges(numbers: list[float], dimensions: int) -> Any:
     """The range for each variable from ROOT's ``xmin, xmax[, ymin, ymax[, zmin, zmax]]``."""
     pairs = [(numbers[2 * at], numbers[2 * at + 1]) for at in range(dimensions)]
@@ -370,7 +375,7 @@ class TFormula(TNamed):
 
     def EvalPar(self, x: Any, params: Any = None) -> float:
         """``EvalPar(x, params)``: at the point ``x`` - an array - with ``params`` in place."""
-        point = np.asarray(x, dtype=np.float64).reshape(1, -1)[:, : self.GetNdim()]
+        point = _coordinates(x).reshape(1, -1)[:, : self.GetNdim()]
         column = point[:, 0] if self.GetNdim() == 1 else point
         given = None if params is None else np.asarray(params, dtype=np.float64)[: self.GetNpar()]
         return float(self._xrd.evaluate(column, given)[0])
@@ -487,7 +492,7 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         if code is None:
             return super().EvalPar(x, params)
         given = self.GetParameters() if params is None else np.asarray(params, dtype=np.float64)
-        points = np.asarray(x, dtype=np.float64)
+        points = _coordinates(x)
         if points.ndim == 2:
             return np.array([scalar(code(row, given)) for row in points])
         return scalar(code(points.reshape(-1), given))
@@ -577,7 +582,10 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         return float(self._fit("chi2"))
 
     def GetNDF(self) -> int:
-        return int(self._fit("ndf"))
+        """``GetNDF``: the fit's, or where it has none - option ``U``'s - the points less the
+        parameters."""
+        points, npar = self.GetNumberFitPoints(), self.GetNpar()
+        return int(self._fit("ndf")) or (points - npar if points > npar else 0)
 
     def GetNumberFitPoints(self) -> int:
         return int(self._fit("npfits"))
@@ -601,6 +609,10 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
     @staticmethod
     def RejectedPoint() -> bool:
         return REJECTING[0]
+
+    def InitArgs(self, x: Any = None, params: Any = None) -> None:
+        """``InitArgs(x, params)``: what ROOT has ``EvalPar`` called with, noted beforehand for
+        its interpreter; ``EvalPar`` takes both itself, so there is nothing to note."""
 
     def SetNumberFitPoints(self, npfits: int) -> None:
         self._xrd._f1["fNpfits"] = int(npfits)

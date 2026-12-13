@@ -396,6 +396,16 @@ class ChainedBranch:
                 )
         return first
 
+    @property
+    def leaf(self) -> Any:
+        """The leaf of the first file's branch, which says what counts the column's elements."""
+        return self._branch(0).leaf
+
+    @property
+    def is_jagged(self) -> bool:
+        """Whether each entry holds its own number of elements, as the first file has it."""
+        return bool(self._branch(0).is_jagged)
+
     def array(
         self, entry_start: int = 0, entry_stop: int | None = None, *, entries: Any = None
     ) -> Any:

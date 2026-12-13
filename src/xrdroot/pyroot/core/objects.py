@@ -725,6 +725,10 @@ class TNamed(TObject):
         mine, theirs = self.GetName(), other.GetName()
         return int(mine > theirs) - int(mine < theirs)
 
+    def IsSortable(self) -> bool:
+        """``IsSortable``: a name is something to be ordered by."""
+        return True
+
     def Sizeof(self) -> int:
         return len(self.GetName()) + len(self.GetTitle())
 
@@ -791,10 +795,15 @@ def _getter(group: str, member: str) -> Any:
 
 def _alpha_setter(group: str, member: str) -> Any:
     def setter(self: Any, color: Any, alpha: float) -> None:
-        attribute_home(self, group)[member] = int(color)
-        attribute_home(self, group)[member.replace("Color", "Alpha")] = float(alpha)
+        from ..graphics.colors import TColor
 
-    setter.__doc__ = f"``Set{member[1:]}Alpha``: a colour, and how opaque to draw it."
+        seen_through = TColor.GetColorTransparent(int(color), float(alpha))
+        attribute_home(self, group)[member] = seen_through
+
+    setter.__doc__ = (
+        f"``Set{member[1:]}Alpha``: a colour let through, which is a colour of its own - the one "
+        f"``TColor::GetColorTransparent`` finds or makes, whose number ``{member}`` then is."
+    )
     return setter
 
 

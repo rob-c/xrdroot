@@ -6,6 +6,7 @@ The honeycombs are ``hist038``'s; the regions round the range are
 
 from __future__ import annotations
 
+from array import array
 from typing import Any
 
 import numpy as np
@@ -80,8 +81,8 @@ def test_bins_are_added_as_boxes_polygons_or_named_graphs_and_filled_by_name() -
     h.SetMinimum(1)
     h.SetMaximum(5)
     expect((h.GetMinimum(), 1.0), (h.GetMaximum(), 5.0))
-    h.Reset()
-    expect((h.Integral(), 0.0), (h.GetBinContent(-5), 0.0), (ROOT.TH2Poly().GetMaximum(), 0.0),
+    h.Reset()  # ROOT's empties the bins, and leaves what fell outside them
+    expect((h.Integral(), 0.0), (h.GetBinContent(-5), 1.0), (ROOT.TH2Poly().GetMaximum(), 0.0),
            (ROOT.TH2Poly("b", "b", 10, 0, 1, 10, 0, 1).Fill(2, 2), -3))  # fmt: skip
 
 
@@ -175,3 +176,81 @@ def test_a_histogram_told_to_float_widens_its_axes_to_hold_a_bin_added_outside()
     kept = ROOT.TH2Poly("kept", "kept", 0.0, 1.0, 0.0, 1.0)
     kept.AddBin(5.0, 5.0, 6.0, 6.0)
     expect((kept.GetXaxis().GetXmax(), 1.0), (kept.GetYaxis().GetXmax(), 1.0))
+
+
+def test_a_bins_name_is_its_graphs_and_a_changed_partition_finds_the_same_points() -> None:
+    """Printed by ROOT 6.40.04: a point in a cell whose corner an edge cuts is not lost here."""
+    h = ROOT.TH2Poly("a", "a", 2, 0, 2, 2, 0, 2)
+    h.AddBin(3, [0.5, 1.2, 1.9], [1.2, 0.5, 1.9])
+    isles = ROOT.TMultiGraph("isles", "two")
+    isles.Add(ROOT.TGraph(3, array("d", [0.0, 0.2, 0.0]), array("d", [0.0, 0.0, 0.2])))
+    h.AddBin(isles)
+    assert (h.GetBinName(2), h.GetBinTitle(2), h.GetBinName(3), h.GetBinTitle(9)) == (
+        "isles", "two", "", "")  # fmt: skip
+    assert (h.FindBin(0.95, 0.95), h.FindBin(0.05, 0.05)) == (1, 2)
+    h.ChangePartition(1, 1)
+    assert (h.FindBin(0.95, 0.95), h.FindBin(0.05, 0.05)) == (1, 2)
+
+
+def test_clearing_the_bins_keeps_what_fell_outside_them_and_the_squared_weights() -> None:
+    """Printed by ROOT 6.40.04, of ``ClearBinContents`` and then of ``Reset``."""
+    for clear, errors in (("ClearBinContents", (2.0, 3.0)), ("Reset", (0.0, 0.0))):
+        h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+        h.AddBin(1.0, 1.0, 2.0, 2.0)
+        for point in ((1.5, 1.5, 2), (3, 3, 3), (9, 9, 1)):
+            h.Fill(*point)
+        getattr(h, clear)()
+        assert [h.GetBinContent(at) for at in (1, -5, -3)] == [0, 3, 1]
+        assert (h.GetEntries(), h.GetBinError(1), h.GetBinError(-5)) == (0, *errors)
+        h.Reset()
+        assert h.GetBinError(1) == 0
+
+
+def test_resetting_a_histogram_that_keeps_no_weights_keeps_none() -> None:
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.Reset()
+    assert h.GetSumw2N() == 0
+
+
+def test_contour_levels_are_set_evenly_or_one_by_one_and_colour_the_bins() -> None:
+    """ROOT 6.40.04's levels for one bin of content 2: from 1.98, a fourth of 0.04 apart."""
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.AddBin(1.0, 1.0, 2.0, 2.0)
+    h.Fill(1.5, 1.5, 2)
+    assert (h.GetContour(), h.GetContourLevel(0)) == (0, 0)
+    h.SetContour(4)
+    assert (h.GetContour(), h.GetContourLevel(9)) == (4, 0)
+    assert h.GetContourLevel(1) == pytest.approx(1.99)
+    h.SetContour(2, [0.5, 1.0])
+    kept = array("d", [0, 0])
+    assert (h.GetContour(kept), list(kept)) == (2, [0.5, 1.0])
+    h.AddBin(2.0, 2.0, 3.0, 3.0)
+    h.Fill(2.5, 2.5, 0.6)
+    canvas = ROOT.TCanvas("c", "c", 300, 300)
+    h.Draw("COL")
+    canvas.Update()
+    fills = [made.GetFillColor() for made, _ in h._pieces("COL")]
+    shades = len(ROOT.gStyle.palette())
+    assert fills == [ROOT.gStyle.GetColorPalette(int((at + 0.99) * shades / 2)) for at in (1, 0)]
+    h.SetContour(0)
+    assert h.GetContour() == 0
+
+
+def test_contour_levels_are_even_from_the_lowest_content_to_the_highest() -> None:
+    """ROOT 6.40.04's levels for two bins of contents 6 and 2: from 2, a fourth of 4 apart."""
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.AddBin(0.0, 0.0, 1.0, 1.0)
+    h.AddBin(2.0, 0.0, 3.0, 1.0)
+    h.Fill(0.5, 0.5, 6.0)
+    h.Fill(2.5, 0.5, 2.0)
+    h.SetContour(4)
+    assert [h.GetContourLevel(level) for level in range(-1, 5)] == [0.0, 2.0, 3.0, 4.0, 5.0, 0.0]
+
+
+def test_bins_below_the_first_level_given_are_not_coloured() -> None:
+    h = ROOT.TH2Poly("h", "h", 0, 4, 0, 4)
+    h.AddBin(1.0, 1.0, 2.0, 2.0)
+    h.Fill(1.5, 1.5, 2)
+    h.SetContour(1, [5.0])
+    assert [kind for _, kind in h._pieces("COL")] == []
+    assert ROOT.TH2Poly(h).GetContourLevel(0) == 5.0

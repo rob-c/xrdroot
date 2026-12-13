@@ -18,6 +18,7 @@ import numpy as np
 from ...fit import cost
 from ...fit.data import ASYM_ERROR, COORD_ERROR, NO_ERROR, VALUE_ERROR, FitData, from_histogram
 from ...fit.data import DataOptions as _Options
+from ...fit.hfit import derivatives
 
 __all__ = ["BinData", "Chi2Function", "DataOptions", "DataRange", "FillData", "WrappedMultiTF1"]
 
@@ -158,9 +159,12 @@ class Chi2Function:
     """``ROOT::Fit::Chi2Function``: the chi-square of a function over the data, of its
     parameters."""
 
-    def __init__(self, data: BinData, function: WrappedMultiTF1) -> None:
+    def __init__(self, data: BinData, function: WrappedMultiTF1, gradient: bool = False) -> None:
+        model = function._function._xrd
         self._npar = function.NPar()
-        self._cost = cost.chi2(data._data, cost.Predictor(function._function._xrd, data._data))
+        self._cost = cost.chi2(data._data, cost.Predictor(model, data._data))
+        #: What ``Minuit2`` is told of its derivatives, for a fit that uses the model's own.
+        self._known = derivatives(False, data._data, model) if gradient else {}
 
     def NDim(self) -> int:
         return self._npar

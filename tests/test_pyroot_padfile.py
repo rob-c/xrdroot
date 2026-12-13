@@ -128,6 +128,11 @@ def test_a_pad_holding_what_has_no_description_is_refused_by_name():
     with pytest.raises(UnsupportedFeatureError, match="a pad holding a TCrown is not written"):
         canvas.Write()
     canvas.Clear()
+    ROOT.TArc(0.5, 0.5, 0.2).Draw()
+    refused = "a pad holding a TArc is not written: there is no description of that class to write"
+    with pytest.raises(UnsupportedFeatureError, match=refused):
+        canvas.Write()
+    canvas.Clear()
     text = ROOT.TText(0.5, 0.5, "x")
     del text.members["fX"]
     text.Draw()

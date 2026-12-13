@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ...pycxx.runtime.namespace import DECLARED
 from ...tree import Jagged
 from .. import stl
 from . import rvec, vectorrows
@@ -130,7 +131,7 @@ def _root_callee(root: Any, name: str) -> Any:
     if not _resolved_keys(resolved):
         return None
     cached = resolved.get((id(namespace), name))
-    return cached if cached is not None else vars(namespace).get(name)
+    return cached if cached is not None else vars(namespace).get(name, DECLARED.get(name))
 
 
 #: The module a translated macro's ``ROOT`` looks names up in when nothing else is bound: this

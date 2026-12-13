@@ -15,10 +15,13 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 from .drawn import Drawn
+from .signals import Signals
 from .style import gStyle
 
 __all__ = ["CANVASES", "TPad", "current", "find_anywhere", "gPad", "set_current"]
 
+#: ``TObject::kMustCleanup``: the bit ``TPad::Add`` sets on what it is given.
+MUST_CLEANUP = 1 << 3
 #: The canvases made and not closed, oldest first: ``gROOT->GetListOfCanvases()``.
 CANVASES: list[Any] = []
 _CURRENT: list[Any] = [None]
@@ -74,7 +77,7 @@ PAD_FIELDS = {
 SWITCHES = ("Logx", "Logy", "Logz", "Gridx", "Gridy", "Tickx", "Ticky")
 
 
-class TPad(Drawn):
+class TPad(Signals, Drawn):
     """A pad: a rectangle of its canvas, with margins round a frame, and what it draws."""
 
     classname = "TPad"
@@ -196,6 +199,7 @@ class TPad(Drawn):
     def Range(self, x1: float, y1: float, x2: float, y2: float) -> None:
         """The pad's own coordinates, for what is drawn in them with no frame."""
         self.members.update(fX1=float(x1), fY1=float(y1), fX2=float(x2), fY2=float(y2))
+        self.RangeChanged()
 
     def GetRange(self, *cells: Any) -> tuple[float, float, float, float]:
         ends = (self.members[name] for name in ("fX1", "fY1", "fX2", "fY2"))
@@ -294,7 +298,10 @@ class TPad(Drawn):
         self.members["fView"] = view
 
     def add(self, obj: Any, option: str) -> None:
-        """Put ``obj`` in this pad, drawn with ``option``."""
+        """Put ``obj`` in this pad, drawn with ``option`` - marked, as ROOT marks whatever a
+        pad holds, to be taken out of it should it be deleted."""
+        if isinstance(obj, Drawn):
+            obj.SetBit(MUST_CLEANUP)
         self.primitives.append((obj, str(option)))
 
     def Add(self, obj: Any, option: str = "", modified: bool = True) -> None:
@@ -341,7 +348,10 @@ class TPad(Drawn):
         return next((obj for obj in self.GetListOfPrimitives() if _name_of(obj) == name), None)
 
     def Modified(self, flag: bool = True) -> None:
+        newly = bool(flag) and not self.IsModified()
         self.members["fModified"] = bool(flag)
+        if newly:
+            self.Emit("Modified()")
 
     def SetSelected(self, pad: Any = None) -> None:
         """``SetSelected``: which pad ROOT's pad editor has selected. There is no editor here, so
@@ -385,6 +395,7 @@ class TPad(Drawn):
     def Close(self, option: str = "") -> None:
         if current() is not None and current().GetCanvas() is self.GetCanvas():
             set_current(None)
+        self.Closed()
 
     # -- its frame -------------------------------------------------------------------
 

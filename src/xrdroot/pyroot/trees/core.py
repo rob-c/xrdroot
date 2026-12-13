@@ -119,6 +119,8 @@ class _TreeCore(_TObjectLike):
         self._own_addresses: dict[str, Address] = {}  # the branch's own object, for this tree
         self._disabled: set[str] = set()
         self._read_entry = -1
+        #: Who is told when a chain goes on to another file: ``SetNotify``'s.
+        self._notify: Any = None
         self._reader_buffers: dict[str, Any] = {}
         self._batch = Batch(self._backing)
         self._friends: list[tuple[str, Any]] = []
@@ -346,6 +348,17 @@ class _TreeCore(_TObjectLike):
 
     def GetReadEntry(self) -> int:
         return self._read_entry
+
+    def SetNotify(self, obj: Any) -> None:
+        """``SetNotify(obj)``: have ``obj->Notify()`` called as each file of a chain is opened."""
+        self._notify = obj
+
+    def GetNotify(self) -> Any:
+        return self._notify
+
+    def _in_chain(self, entry: int) -> int:
+        """An entry of the tree being read by its number in all there is: the same, here."""
+        return entry
 
     def _current(self, column: str) -> Any:
         """The value of ``column`` in the entry last read, or ``None`` before any was."""

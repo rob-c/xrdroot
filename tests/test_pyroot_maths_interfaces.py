@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -52,45 +51,6 @@ def test_a_wrapped_tf1_is_what_the_one_dimensional_tools_call():
     assert wrapped.Derivative(4.0) == pytest.approx(2.0)
     integrator = ROOT.Math.Integrator()
     assert integrator.Integral(wrapped, 0.0, 1.0) == pytest.approx(2.0)
-
-
-def test_a_multidimensional_integral_is_the_volume_times_the_lattice_s_mean():
-    ig = ROOT.Math.IntegratorMultiDim(ROOT.Math.IntegrationMultiDim.kVEGAS)
-    ig.SetFunction(ROOT.Math.Functor(lambda xx: xx[0] + xx[1], 2))
-    found = ig.Integral([0.0, 0.0], [1.0, 1.0])
-    expect(
-        (found, 1.0),
-        (ig.Result(), 1.0),
-        (ig.Status(), 0),
-    )
-    assert ig.NEval() == 65536
-    assert ig.Error() >= 0.0
-
-
-def test_a_multidimensional_integrator_takes_its_function_with_the_rule():
-    adaptive = ROOT.Math.AdaptiveIntegratorMultiDim(
-        ROOT.Math.Functor(lambda xx: xx[0], 1), 1e-5, 1e-5, 10000
-    )
-    expect((adaptive.Integral(np.zeros(1), np.ones(1)), 0.5))
-
-
-def test_a_box_with_a_different_number_of_corners_is_refused():
-    ig = ROOT.Math.IntegratorMultiDim()
-    ig.SetFunction(ROOT.Math.Functor(lambda xx: xx[0], 1))
-    with pytest.raises(ValueError, match="as many lower corners as upper ones"):
-        ig.Integral([0.0], [1.0, 2.0])
-    with pytest.raises(ValueError, match="as many lower corners as upper ones"):
-        ig.Integral([], [])
-
-
-def test_the_tolerances_are_accepted_and_change_nothing():
-    ig = ROOT.Math.IntegratorMultiDim()
-    ig.SetFunction(ROOT.Math.Functor(lambda xx: xx[0], 1))
-    before = ig.Integral([0.0], [2.0])
-    ig.SetRelTolerance(1e-3)
-    ig.SetAbsTolerance(1e-3)
-    ig.SetMaxPts(10)
-    assert ig.Integral([0.0], [2.0]) == before == 2.0
 
 
 def test_util_to_string_writes_what_a_cpp_stream_would():

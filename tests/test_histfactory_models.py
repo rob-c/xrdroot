@@ -287,13 +287,18 @@ def test_making_the_model_says_everything_root_says(which: str, built_hf001: Bui
     assert said == expected
 
 
-def test_what_is_not_written_to_the_files_is_said_on_the_standard_error(built_hf001: Built) -> None:
-    """The workspaces: xrdroot does not write that class yet."""
-    prefix = built_hf001.prefix
-    tail = "xrdroot does not write that class yet; the file holds the measurement's histograms\n"
-    assert built_hf001.errors.getvalue() == "".join(
-        f"xrdroot: the RooWorkspace {kind} is not written to {prefix}_{kind}_meas_model.root: "
-        f"{tail}" for kind in ("channel1", "combined"))  # fmt: skip
+def test_the_files_hold_the_workspaces_and_nothing_is_said_of_them(built_hf001: Built) -> None:
+    """Each file's workspace, with everything the one in memory is made of, ahead of the
+    measurement."""
+    from xrdroot import open_root
+
+    assert built_hf001.errors.getvalue() == ""
+    for kind in ("channel1", "combined"):
+        with open_root(f"{built_hf001.prefix}_{kind}_meas_model.root") as f:
+            made = f[kind]
+            assert {"ProcessID0", "channel1_hists", "meas"} <= set(f.keys())
+        assert made.pdf("model_channel1").ClassName() == "RooProdPdf"
+        assert made.obj("ModelConfig").GetObservables().getSize() == 1 + (kind == "combined")
 
 
 def test_the_files_hold_the_measurements_histograms_where_its_configuration_says(

@@ -97,7 +97,8 @@ def _top(top: Any, manager: Any, option: int) -> tuple[list[Solid], bool]:
     """The volume drawn, if it is painted itself, and whether it is painted alone."""
     shown = top.IsVisible() and not top.IsAssembly()
     alone = not top.GetNdaughters() or not top.IsVisDaughters() or option == VIS_ONLY
-    painted = top.GetShape() is not None and ((manager.GetTopVisible() and shown) or alone)
+    solid = not (top.GetShape() is None or top.IsAssembly())
+    painted = solid and ((manager.GetTopVisible() and shown) or alone)
     return ([_solid(top, IDENTITY)] if painted else []), alone
 
 

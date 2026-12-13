@@ -483,7 +483,7 @@ def test_rdf_move_result_ptr_trivial_ds_and_from_numpy_refcount() -> None:
     assert sys.getrefcount(arr) == ref_before
 
 
-def test_rdf_entrylist_filtering_and_lambda_return_type_inference(tmp_path: Path) -> None:
+def test_rdf_lambda_return_type_inference() -> None:
     from xrdroot.pyroot.rdf.entrywise import _inferred_return_type, _literal_cxx_type
 
     assert (_literal_cxx_type(True), _literal_cxx_type(1), _literal_cxx_type(1.5)) == (
@@ -526,6 +526,8 @@ def test_rdf_entrylist_filtering_and_lambda_return_type_inference(tmp_path: Path
     )
     assert (df_m.GetColumnType("a"), df_m.GetColumnType("c")) == ("int", "std::string")
 
+
+def test_a_frame_goes_through_the_entries_its_trees_list_names(tmp_path: Path) -> None:
     p1, p2 = tmp_path / "el1.root", tmp_path / "el2.root"
     _write_simple_tree(p1, "t", "e", [0, 1, 2, 3])
     _write_simple_tree(p2, "t", "e", [10, 11, 12, 13])
@@ -555,7 +557,12 @@ def test_rdf_entrylist_filtering_and_lambda_return_type_inference(tmp_path: Path
     el_none = ROOT.TEntryList()
     el_none.AddSubList(ROOT.TEntryList("other", "other", "other", str(p1)))
     ch.SetEntryList(el_none)
+    assert ch.GetEntryNumber(0) == -1
     assert list(ROOT.RDataFrame(ch).Take["int"]("e").GetValue()) == []
+    el_none.AddSubList(el_other := ROOT.TEntryList("other", "other", "other", str(p2)))
+    el_other.Enter(1)
+    ch.SetEntryList(el_none)
+    assert ch.GetEntryList() is None and ch.GetEntryNumber(0) == 0
 
 
 def test_rntuple_nested_vector_field_memory_estimate_and_commit_dataset(tmp_path: Path) -> None:
@@ -598,7 +605,6 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
     from xrdroot.pycxx.runtime.namespace import DECLARED
     from xrdroot.pyroot.trees.copying import _subset_columns
     from xrdroot.pyroot.trees.leaflist import parse as parse_leaflist
-    from xrdroot.pyroot.trees.selector import _next_file_start
 
     class _FakeBacking:
         def readable(self) -> list[str]:
@@ -606,8 +612,6 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
 
     assert _subset_columns(_FakeBacking()) == {"a[4]": "a"}
     assert [leaf.name for leaf in parse_leaflist("X/F:Y/F:3A")] == ["X", "Y", "3A"]
-    assert _next_file_start([0, 5, 10], 7, 10) == 10
-    assert _next_file_start([0, 5, 10], 10, 10) == 10
 
     p1, p2 = tmp_path / "ab1.root", tmp_path / "ab2.root"
     _write_simple_tree(p1, "T1", "x", [1, 2, 3])
@@ -622,6 +626,9 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
             self.label = ROOT.TString("init")
             self.seen: list[tuple[int, int]] = []
 
+        def Version(self) -> int:
+            return 2
+
         def Process(self, entry: int) -> bool:
             tn = self.fTree.GetTreeNumber()
             self.seen.append((tn, entry))
@@ -633,11 +640,12 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
 
     sel = _AbortSel()
     sel.label = "assigned"
-    assert isinstance(sel.label, ROOT.TString) and sel.label.Data() == "assigned"
+    assert type(sel.label) is str and sel.label == "assigned"  # Python's own attribute
     sel.SetStatus(7)
     assert sel.GetStatus() == 7
     sel.Abort("noop", ROOT.TSelector.kContinue)
-    assert ch.Process(sel) == 3 and sel.seen == [(0, 0), (1, 0), (1, 1)]
+    # ROOT's loop steps on once more past a file it leaves, so the next one's first is missed
+    assert ch.Process(sel) == -1 and sel.seen == [(0, 0), (1, 1)]
 
     macro = tmp_path / "MyQuickSel.C"
     macro.write_text(
@@ -646,12 +654,26 @@ def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) ->
         "public:\n"
         "  int n = 0;\n"
         "  MyQuickSel(TTree* = 0) {}\n"
+        "  Int_t Version() const override { return 2; }\n"
         "  Bool_t Process(Long64_t) override { n++; return true; }\n"
         "};\n",
         encoding="utf-8",
     )
     loaded = ROOT.TSelector.GetSelector(f"{macro}+O")
-    assert ch.Process(loaded, "", 2, 0) == 2 and loaded.n == 2
+    assert ch.Process(loaded, "", 2, 0) == 0 and loaded.n == 2
+
+    class _OldSel(ROOT.TSelector):
+        """Of no version, so ROOT asks it ``ProcessCut`` and not ``Process``."""
+
+        seen = 0
+
+        def Process(self, entry: int) -> bool:
+            self.seen += 1
+            return True
+
+    old = _OldSel()
+    old.SetStatus(7)
+    assert ch.Process(old, "", 2, 0) == 7 and old.seen == 0
 
     class _Cls:
         @staticmethod

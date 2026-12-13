@@ -17,11 +17,13 @@ theirs, are in :mod:`.legacy`.
 
 from __future__ import annotations
 
-from . import legacyread  # noqa: F401 - a TGeometry read from a file is made again
+from . import legacyread, legacywrite  # noqa: F401 - a TGeometry is written and read again
 from .colorscheme import EGeoColorSet, TGeoColorScheme
+from .elements import TGeoElement, TGeoIsotope
+from .elementtable import TGeoElementTable
 from .iterators import TGeoIterator, TGeoIteratorPlugin
 from .manager import TGeoManager, TVirtualGeoPainter, gGeoManager
-from .materials import TGeoElement, TGeoMaterial, TGeoMedium, TGeoMixture
+from .materials import TGeoMaterial, TGeoMedium, TGeoMixture
 from .matrices import (
     TGeoCombiTrans,
     TGeoHMatrix,
@@ -32,8 +34,20 @@ from .matrices import (
     TGeoTranslation,
     gGeoIdentity,
 )
+from .nuclides import TGeoBatemanSol, TGeoDecayChannel, TGeoElementRN, TGeoElemIter
+from .optical import TGDMLMatrix, TGeoBorderSurface, TGeoOpticalSurface, TGeoSkinSurface
 from .patterns import PATTERNS, TGeoPatternFinder
-from .polyshapes import TGeoCompositeShape, TGeoPcon, TGeoPgon, TGeoTessellated, TGeoXtru
+from .polyshapes import (
+    TGeoBoolNode,
+    TGeoCompositeShape,
+    TGeoIntersection,
+    TGeoPcon,
+    TGeoPgon,
+    TGeoSubtraction,
+    TGeoTessellated,
+    TGeoUnion,
+    TGeoXtru,
+)
 from .shapes import (
     TGeoArb8,
     TGeoBBox,
@@ -58,6 +72,7 @@ from .volumes import (
     TGeoNode,
     TGeoNodeMatrix,
     TGeoNodeOffset,
+    TGeoShapeAssembly,
     TGeoVolume,
     TGeoVolumeAssembly,
     TGeoVolumeMulti,
@@ -65,14 +80,18 @@ from .volumes import (
 
 __all__ = [
     "TGeoManager", "gGeoManager", "TVirtualGeoPainter", "TGeoIterator", "TGeoIteratorPlugin",
-    "TGeoElement", "TGeoMaterial", "TGeoMixture", "TGeoMedium",
+    "TGeoElement", "TGeoIsotope", "TGeoElementTable", "TGeoElementRN", "TGeoDecayChannel",
+    "TGeoBatemanSol", "TGeoElemIter", "TGeoMaterial", "TGeoMixture", "TGeoMedium",
     "TGeoMatrix", "TGeoIdentity", "TGeoTranslation", "TGeoRotation", "TGeoCombiTrans",
     "TGeoHMatrix", "TGeoScale", "gGeoIdentity",
     "TGeoShape", "TGeoBBox", "TGeoArb8", "TGeoTrd1", "TGeoTrd2", "TGeoPara", "TGeoTrap",
     "TGeoGtra", "TGeoTube", "TGeoTubeSeg", "TGeoCtub", "TGeoCone", "TGeoConeSeg", "TGeoSphere",
     "TGeoTorus", "TGeoEltu", "TGeoParaboloid", "TGeoHype", "TGeoPcon", "TGeoPgon", "TGeoXtru",
     "TGeoTessellated", "TGeoCompositeShape",
-    "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix", "TGeoPatternFinder",
+    "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
+    "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
+    "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
+    "TGeoPatternFinder",
     "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
 

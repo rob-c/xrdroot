@@ -1,0 +1,79 @@
+"""An ``RVec`` made from a pointer and a count: that memory, until it grows past it."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import xrdroot.pyroot as ROOT
+
+ROOT.gInterpreter.Declare("""
+struct RVecHeld { int x = 3; RVecHeld() = default; RVecHeld(int a) : x(a) {}
+                  RVecHeld(const RVecHeld &o) : x(o.x) {} };
+""")
+
+
+def _pair():
+    kind = ROOT.RVec(ROOT.RVecHeld)
+    owner = kind(2)
+    return owner, kind(owner.data(), owner.size())
+
+
+def test_an_rvec_of_numbers_adopts_the_memory_it_is_pointed_at() -> None:
+    owner = ROOT.RVecD([1, 2])
+    lent = ROOT.RVecD(owner.data(), owner.size())
+    lent[0] = 7
+    assert owner[0] == 7
+    lent.push_back(3)
+    lent[0] = 8
+    assert (owner[0], len(owner), len(lent)) == (7, 2, 3)
+
+
+def test_an_rvec_of_another_number_than_the_memory_holds_is_a_copy_of_so_many() -> None:
+    memory = np.array([1, 2, 3], dtype=np.int32)
+    found = ROOT.RVecF(memory, 2)
+    found[0] = 9
+    assert list(found) == [9, 2]
+    assert memory[0] == 1
+
+
+def test_an_rvec_of_a_programs_own_class_adopts_until_it_grows() -> None:
+    owner, lent = _pair()
+    assert owner.value_type == "RVecHeld"
+    assert type(owner).__cpp_name__ == "ROOT::VecOps::RVec<RVecHeld>"
+    assert lent.data() is owner.data()
+    assert repr(lent.data()) == repr(owner[0])
+    lent[0].x = 9
+    assert owner[0].x == 9
+    lent.resize(3)
+    assert repr(lent.data()) != repr(owner.data())
+    assert [item.x for item in lent] == [9, 3, 3]
+    assert len(owner) == 2
+
+
+@pytest.mark.parametrize(
+    "grow",
+    [lambda v: v.push_back(ROOT.RVecHeld(5)), lambda v: v.emplace_back(5),
+     lambda v: v.insert(v.end(), ROOT.RVecHeld(5))],
+)  # fmt: skip
+def test_every_way_of_growing_leaves_the_lent_memory_as_it_was(grow) -> None:
+    owner, lent = _pair()
+    grow(lent)
+    assert (len(owner), len(lent), lent[2].x) == (2, 3, 5)
+    grow(lent)  # its own by now
+    assert (len(owner), len(lent)) == (2, 4)
+
+
+def test_fewer_objects_than_the_memory_holds_are_the_first_of_them() -> None:
+    owner, _ = _pair()
+    first = type(owner)(owner.data(), 1)
+    assert len(first) == 1
+    assert first[0] is owner[0]
+    first.assign([ROOT.RVecHeld(4)])
+    assert (first[0].x, owner[0].x) == (4, 3)
+
+
+def test_the_memory_of_an_empty_rvec_of_objects_is_shown_as_no_pointer() -> None:
+    kind = ROOT.RVec(ROOT.RVecHeld)
+    assert repr(kind().data()) == "nullptr"
+    assert [item.x for item in kind([ROOT.RVecHeld(1), ROOT.RVecHeld(2)])] == [1, 2]

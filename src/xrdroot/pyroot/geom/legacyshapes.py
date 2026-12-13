@@ -21,6 +21,9 @@ __all__ = [
     "TCONS", "TSPHE", "TELTU", "TCTUB", "TPCON", "TPGON", "TXTRU",
 ]  # fmt: skip
 
+#: Shorter calls of a constructor, by how many numbers each has.
+Short = dict[int, Callable[..., tuple[float, ...]]]
+
 #: The steps round a circle the old shapes are drawn in: ``fNdiv``'s default.
 DIVISIONS = 20
 
@@ -32,17 +35,23 @@ class TShape(TNamed, TAttLine, TAttFill):
     PARAMETERS: ClassVar[tuple[str, ...]] = ()
     #: The values of those left out of a constructor call.
     DEFAULTS: ClassVar[tuple[float, ...]] = ()
+    #: The shorter calls ROOT overloads the constructor with, by how many numbers each has:
+    #: where each of the shape's own is among them, or the value it has instead.
+    SHORT: ClassVar[Short] = {}
     #: What makes the surface from those numbers.
     BUILD: ClassVar[Callable[..., Mesh] | None] = None
 
     def __init__(self, name: Any = "", title: Any = "", material: Any = "", *values: Any) -> None:
         super().__init__(str(name), str(title))
         count = len(self.PARAMETERS)
-        given = [float(v) for v in values[:count]]
+        short = self.SHORT.get(len(values))
+        given = [float(v) for v in (short(*values) if short else values)[:count]]
         given += list(self.DEFAULTS[len(given) - count:]) if len(given) < count else []
-        self._values, self._material, self._visibility = given, material, 1
-        from .legacy import current_geometry
+        from .legacy import current_geometry, take_style
 
+        take_style(self)
+        found = current_geometry().GetMaterial(material) if isinstance(material, str) else material
+        self._values, self._material, self._visibility = given, found, 1
         self._number = current_geometry().add("shapes", self)
 
     def __getattr__(self, name: str) -> Any:
@@ -122,6 +131,7 @@ class TTUBE(TShape):
 
     PARAMETERS: ClassVar[tuple[str, ...]] = ("Rmin", "Rmax", "Dz", "AspectRatio")
     DEFAULTS: ClassVar[tuple[float, ...]] = (1.0,)
+    SHORT: ClassVar[Short] = {2: lambda rmax, dz: (0, rmax, dz)}
 
     def _mesh(self) -> Mesh:
         rmin, rmax, dz, aspect = self._values
@@ -132,20 +142,28 @@ class TTUBE(TShape):
 
 class TTUBS(TShape):
     PARAMETERS = ("Rmin", "Rmax", "Dz", "Phi1", "Phi2")
+    SHORT: ClassVar[Short] = {4: lambda rmax, dz, phi1, phi2: (0, rmax, dz, phi1, phi2)}
     BUILD = build.tube
 
 
 class TCONE(TShape):
     PARAMETERS: ClassVar[tuple[str, ...]] = ("Dz", "Rmin", "Rmax", "Rmin2", "Rmax2")
+    SHORT: ClassVar[Short] = {2: lambda dz, rmax: (dz, 0, rmax, 0, 0),
+                                3: lambda dz, rmax, rmax2: (dz, 0, rmax, 0, rmax2)}  # fmt: skip
     BUILD = build.cone
 
 
 class TCONS(TCONE):
     PARAMETERS = ("Dz", "Rmin", "Rmax", "Rmin2", "Rmax2", "Phi1", "Phi2")
+    SHORT: ClassVar[Short] = {
+        4: lambda rmax, dz, phi1, phi2: (dz, 0, rmax, 0, 0, phi1, phi2),
+        5: lambda rmax, dz, phi1, phi2, rmax2: (dz, 0, rmax, 0, rmax2, phi1, phi2),
+    }
 
 
 class TSPHE(TShape):
     PARAMETERS = ("Rmin", "Rmax", "ThemMin", "ThemMax", "PhiMin", "PhiMax")
+    SHORT: ClassVar[Short] = {1: lambda rmax: (0, rmax, 0, 180, 0, 360)}
     BUILD = build.sphere
 
 
@@ -196,7 +214,7 @@ class TXTRU(TShape):
     def __init__(self, *args: Any) -> None:
         super().__init__(*args)
         self._outline = [(0.0, 0.0)] * int(self._values[0])
-        self._sections = [[0.0, 0.0, 0.0, 1.0] for _ in range(int(self._values[1]))]
+        self._sections = [[0.0] * 4 for _ in range(int(self._values[1]))]
 
     def DefineVertex(self, index: int, x: float, y: float) -> None:
         """Vertex ``index`` of the outline, the outline grown to hold it as ROOT grows it."""
@@ -208,7 +226,7 @@ class TXTRU(TShape):
                       y0: float = 0.0) -> None:  # fmt: skip
         """``DefineSection(i, z, scale, x0, y0)`` - the old order, scale before the offset."""
         at = int(index)
-        self._sections += [[0.0, 0.0, 0.0, 1.0] for _ in range(at + 1 - len(self._sections))]
+        self._sections += [[0.0] * 4 for _ in range(at + 1 - len(self._sections))]
         self._sections[at] = [float(z), float(x0), float(y0), float(scale)]
 
     def _mesh(self) -> Mesh:

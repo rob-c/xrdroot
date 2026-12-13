@@ -4,7 +4,7 @@
 across, less a quarter of a size for each two pixels of a thick outline:
 20 (and 8) a filled disc of radius ``int(size / 2)`` half a pixel wider
 than 24's (and 4's) ring, 21 a filled square, 25 its outline, and a style
-it does not know as a square. ``TGraphPainter::PaintGraphAsymmErrors``
+it does not know as a single pixel. ``TGraphPainter::PaintGraphAsymmErrors``
 starts each arm of an error bar at the edge of the marker (``cxx`` and
 ``cyy`` of its size), and draws no arm the marker covers - the bars here
 are the pixels ROOT's own PNG of the same graph sets. A graph's line needs
@@ -40,16 +40,16 @@ def test_a_disc_is_half_a_pixel_wider_than_the_ring_of_the_same_size():
 
 
 def test_a_thick_outline_shrinks_a_marker_by_a_quarter_of_a_size_for_each_two_pixels():
-    assert marker_pixels(2020, 1.0) == 6.0
-    assert _extent(2020) == ([-3.5, -3.5], [3.5, 3.5], True, 2)
-    assert _extent(4024, 2.0)[1:] == ([6.0, 6.0], False, 4)
+    assert marker_pixels(53, 1.0) == 6.0  # 24 again, its line two pixels wide
+    assert _extent(53) == ([-3.0, -3.0], [3.0, 3.0], False, 2)
+    assert _extent(89, 2.0)[1:] == ([6.0, 6.0], False, 4)  # and again, four wide
 
 
 @pytest.mark.parametrize(
     ("style", "corners", "solid"),
-    [(21, 4, True), (25, 5, False), (22, 3, True), (29, 10, True), (50, 4, True)],
+    [(21, 4, True), (25, 5, False), (22, 3, True), (29, 10, True), (26, 4, False)],
 )
-def test_a_shaped_marker_is_its_polygon_filled_or_outlined_and_an_unknown_one_a_square(
+def test_a_shaped_marker_is_its_polygon_filled_or_outlined(
     style, corners, solid
 ):
     path, filled_in, _ = marker_path(style, 1.0)
@@ -59,6 +59,12 @@ def test_a_shaped_marker_is_its_polygon_filled_or_outlined_and_an_unknown_one_a_
     if solid:
         assert path.vertices[0].tolist() == path.vertices[-1].tolist()
         assert len({tuple(v) for v in path.vertices.tolist()}) == corners  # none lost
+
+
+def test_a_style_root_has_no_shape_for_is_one_pixel_and_one_from_fifty_a_thicker_outline():
+    assert marker_path(0, 1.0)[0].get_extents().bounds == (-0.5, -0.5, 1.0, 1.0)
+    path, filled_in, width = marker_path(54, 1.0)  # an open square, two pixels thick
+    assert (len(path.vertices), filled_in, width) == (5, False, 2)
 
 
 def _big_discs():

@@ -42,22 +42,22 @@ dependencies = [
   # Standalone pure-Python engines broken out into their own repositories,
   # pinned at tagged releases until their wheels reach PyPI.
   "pyrandom @ git+https://github.com/rob-c/pyrandom@v1.0.0",
-  "pygeom @ git+https://github.com/rob-c/pygeom@v1.0.0",
+  "pygeom @ git+https://github.com/rob-c/pygeom@v1.1.0",
   "pyfoam @ git+https://github.com/rob-c/pyfoam@v1.1.0",
   "pyformula @ git+https://github.com/rob-c/pyformula@v1.1.0",
-  "pymaths @ git+https://github.com/rob-c/pymaths@v2.0.0",
-  "pycxx @ git+https://github.com/rob-c/pycxx@v2.1.0",
+  "pymaths @ git+https://github.com/rob-c/pymaths@v2.1.0",
+  "pycxx @ git+https://github.com/rob-c/pycxx@v2.2.0",
   "pyspectrum @ git+https://github.com/rob-c/pyspectrum@v1.0.0",
-  "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.0.0",
-  "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.0.1",
-  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.0.0",
-  "pyhist @ git+https://github.com/rob-c/pyhist@v2.0.0",
-  "pyfit @ git+https://github.com/rob-c/pyfit@v1.0.1",
-  "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.0.0",
-  "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.0.0",
-  "pytmva @ git+https://github.com/rob-c/pytmva@v1.0.1",
-  "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.0.1",
-  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v2.0.0",
+  "pyminuit @ git+https://github.com/rob-c/pyminuit@v2.1.0",
+  "pyrdf @ git+https://github.com/rob-c/pyrdf@v2.1.0",
+  "pyrootfile @ git+https://github.com/rob-c/pyrootfile@v2.1.0",
+  "pyhist @ git+https://github.com/rob-c/pyhist@v2.1.0",
+  "pyfit @ git+https://github.com/rob-c/pyfit@v1.1.0",
+  "pymultiplot @ git+https://github.com/rob-c/pymultiplot@v1.0.1",
+  "pycanvas @ git+https://github.com/rob-c/pycanvas@v1.1.0",
+  "pytmva @ git+https://github.com/rob-c/pytmva@v1.1.0",
+  "pyroofit @ git+https://github.com/rob-c/pyroofit@v2.1.0",
+  "pydatabrowse @ git+https://github.com/rob-c/pydatabrowse@v2.0.1",
   "pyfitslite @ git+https://github.com/rob-c/pyfitslite@v1.0.0",
 ]
 
@@ -76,6 +76,8 @@ plotly = ["plotly>=5.11"]
 gui = ["dash>=2.14"]
 # ROOT.Numba.Declare: a Python function compiled for C++ to call, as ROOT compiles it.
 numba = ["numba>=0.59"]
+# TPythia8: Pythia 8 as its own authors publish it. ROOT 6.40's events are 8.312's.
+pythia = ["pythia8mc>=8.312"]
 bokeh = ["bokeh>=3.1"]
 hep = ["mplhep>=0.3"]
 lz4 = ["lz4>=4", "xxhash>=3"]
@@ -238,9 +240,10 @@ ignore_missing_imports = true
 module = ["lz4.*", "zstandard.*", "tensorflow.*", "skimage", "skimage.*"]
 ignore_missing_imports = true
 
-# numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles.
+# numba ships no stubs either; ROOT.Numba.Declare imports it where it compiles. Nor does
+# pythia8mc, which is a compiled module and nothing else.
 [[tool.mypy.overrides]]
-module = ["numba", "numba.*"]
+module = ["numba", "numba.*", "pythia8mc"]
 ignore_missing_imports = true
 
 # Dash, which ``xrdroot.plot.serve`` reaches behind a refusal naming the extra that
@@ -315,6 +318,7 @@ extensions = [
     { caller = "xrdroot.roofit.fitting.contour", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TMarker" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TLine" },
+    { caller = "xrdroot.roofit.plot.frame", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.legend:TLegend" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.shapes:TBox" },
     { caller = "xrdroot.roofit.fitting.result", point = "root.class", provider = "pyroot", target = "xrdroot.pyroot.graphics.text:TGaxis" },
     { caller = "xrdroot.roofit.fitting.contour", point = "roofit.contour_graph", provider = "pyroot", target = "xrdroot.pyroot.roofit.contour:make_graph" },
@@ -322,6 +326,7 @@ extensions = [
     { caller = "xrdroot.roofit.data.store", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
     { caller = "xrdroot.roofit.plot.frame", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
     { caller = "xrdroot.roofit.fitting.result", point = "roofit.current_directory", provider = "pyroot", target = "xrdroot.pyroot.core.directories:current_directory" },
+    { caller = "xrdroot.roofit.io.wplot", point = "roofit.drawn_record", provider = "pyroot", target = "xrdroot.pyroot.roofit.frames:drawn_record" },
     { caller = "xrdroot.roostats.mcmc", point = "roostats.posterior_hist", provider = "pyroot", target = "xrdroot.pyroot.roostats.mcmcplot:posterior_hist" },
     { caller = "xrdroot.roostats.inverterscan", point = "roostats.inverter_draw", provider = "pyroot", target = "xrdroot.pyroot.roostats.inverterplot:draw_limit_plot" },
     { caller = "xrdroot.roostats.inverterscan", point = "roostats.inverter_plot", provider = "pyroot", target = "xrdroot.pyroot.roostats.inverterplot:make_plot" },
@@ -372,7 +377,7 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy", "pycxx", "pymaths"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.foam", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.random", "xrdroot.foam", "xrdroot.confidence", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
 depends = ["cppstd"]
 # The three engines are separate projects in this checkout - each with its own
 # pyproject, README and tests, installed from its own tag once it is on PyPI - and
@@ -386,7 +391,7 @@ hard = ["numpy", "xrdclient", "pyformula", "pyrandom", "pyntuple", "pymaths", "p
 optional = ["lz4", "zstandard", "xxhash", "pandas", "awkward", "pyarrow", "polars", "hist", "boost_histogram"]
 
 [tool.xrdroot.components.ownership.hist]
-modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks"]
+modules = ["xrdroot.arithmetic", "xrdroot.distribution", "xrdroot.efficiency", "xrdroot.filling", "xrdroot.fillrandom", "xrdroot.fit", "xrdroot.formula", "xrdroot.function", "xrdroot.graph", "xrdroot.graph2d", "xrdroot.graphmath", "xrdroot.graphmaths", "xrdroot.hist", "xrdroot.math", "xrdroot.mathcore", "xrdroot.mathmore", "xrdroot.maths", "xrdroot.mathscore", "xrdroot.mathsmore", "xrdroot.moments", "xrdroot.ndhist", "xrdroot.profile", "xrdroot.reshaping", "xrdroot.scatterplot", "xrdroot.slicing", "xrdroot.sparse", "xrdroot.spline", "xrdroot.stacks", "xrdroot.unfold"]
 # C++'s floating-point contraction - a fill's ``+= w*x*x`` fused where clang fuses it - is
 # the standard layer's (``xrdroot.cppstd.contraction``).
 depends = ["core", "cppstd"]
@@ -404,7 +409,7 @@ depends = ["core"]
 hard = ["numpy", "pyfitslite"]
 
 [tool.xrdroot.components.ownership.io]
-modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
+modules = ["xrdroot.chain", "xrdroot.cutflow", "xrdroot.drawable", "xrdroot.extending", "xrdroot.file", "xrdroot.friends", "xrdroot.image", "xrdroot.interp", "xrdroot.kinds", "xrdroot.known", "xrdroot.labelling", "xrdroot.leaflist", "xrdroot.merging", "xrdroot.objects", "xrdroot.rdobjects", "xrdroot.remote", "xrdroot.rntuple", "xrdroot.scan", "xrdroot.streamers", "xrdroot.streaming", "xrdroot.transport", "xrdroot.tree", "xrdroot.treedraw", "xrdroot.treeview", "xrdroot.viewmacro", "xrdroot.viewsession", "xrdroot.wbranch", "xrdroot.wclasses", "xrdroot.wcolumns", "xrdroot.wdeclared", "xrdroot.wdobjects", "xrdroot.winfo", "xrdroot.wmeasure", "xrdroot.wobjects", "xrdroot.wpacking", "xrdroot.writer", "xrdroot.wsplit", "xrdroot.wtree", "xrdroot.wupdate"]
 depends = ["core", "hist", "cppstd"]
 hard = ["numpy", "xrdclient", "pyntuple", "pyrootfile", "pydatabrowse"]
 optional = ["certifi", "PIL", "zstandard", "lz4", "xxhash", "matplotlib"]
@@ -461,8 +466,8 @@ hard = ["numpy", "pycxx"]
 [tool.xrdroot.components.ownership.pyroot]
 modules = ["xrdroot.pyroot", "xrdroot.session"]
 depends = ["@engines", "pycxx"]
-hard = ["numpy", "pycxx"]
-optional = ["matplotlib", "scipy", "pyminuit", "PIL", "skimage", "numba", "dask", "distributed"]
+hard = ["numpy", "pymaths", "pycxx", "pyminuit"]
+optional = ["matplotlib", "scipy", "PIL", "skimage", "numba", "pythia8mc", "dask", "distributed"]
 
 # ROOT's dialect of the translator, its macro runner, and the former translator's names.
 [tool.xrdroot.components.ownership.pycint]

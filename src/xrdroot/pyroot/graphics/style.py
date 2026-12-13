@@ -100,9 +100,31 @@ class TStyle:
     def SetOptStat(self, mode: Any = 1) -> None:
         """What the stats box says: digits, or ROOT's letters ``"nemruo"``."""
         self.values["OptStat"] = opt_stat(mode)
+        self._repaint_stats("SetOptStat", self.values["OptStat"])
 
     def SetOptFit(self, mode: int = 1) -> None:
         self.values["OptFit"] = int(mode)
+        self._repaint_stats("SetOptFit", int(mode))
+
+    def _repaint_stats(self, change: str, mode: int) -> None:
+        """Have the current pad's stats boxes say ``mode``, and the pad painted again.
+
+        ROOT's style does so as it is told, when it is the current one: a macro sets the mode
+        after drawing a histogram and finds its box - ``FindObject("stats")`` - there, made by
+        the painting.
+        """
+        from .pads import current
+
+        pad = current()
+        if pad is None or current_style() is not self:
+            return
+        for drawn in pad.GetListOfPrimitives():
+            held = drawn.GetListOfFunctions() if hasattr(drawn, "GetListOfFunctions") else None
+            box = held.FindObject("stats") if held is not None else None
+            if box is not None and hasattr(box, change):
+                getattr(box, change)(mode)
+        pad.Modified()
+        pad.Update()
 
     def SetTitleFontSize(self, size: float = 0.0) -> None:
         self.axes[""]["TitleSize"] = float(size)

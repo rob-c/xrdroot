@@ -95,6 +95,8 @@ class Library:
     rootmap: bool = True
     #: The libraries to load before it.
     libraries: list[str] = field(default_factory=list)
+    #: What each of its functions takes: the translation's own note of them.
+    functions: dict[str, list[list[Any]]] = field(default_factory=dict)
     #: Where it was read from - not stored.
     path: Path | None = None
 
@@ -103,6 +105,7 @@ class Library:
         return Translation(
             self.python, self.file, dict(self.source_map), self.entry,
             self.resolved(self.headers), self.unnamed, self.returns,
+            functions=self.functions,
         )  # fmt: skip
 
     def resolved(self, stored: list[str]) -> list[str]:

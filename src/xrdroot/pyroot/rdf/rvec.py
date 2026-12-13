@@ -20,7 +20,8 @@ same whichever way they were reached.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import copy
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
@@ -28,7 +29,13 @@ import numpy as np
 from ...rdf import kernels
 from ...rdf import vecops as _batched
 from ...tree import Jagged
-from ..stl import _NUMERIC_ASSIGN_READERS, _Template, _Vector, _vector_class, cpp_name
+from ..stl import (
+    _NUMERIC_ASSIGN_READERS,
+    _ObjectVector,
+    _Template,
+    _Vector,
+    cpp_name,
+)
 from ..vectorassign import register as _register_vector_assignment
 from ..vectorvalue import register as _register_vector_value
 
@@ -39,6 +46,16 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     """An ``RVec`` of one element type: a vector that does NumPy's arithmetic."""
 
     __slots__ = ()
+
+    def _construct(self, first: Any, *rest: Any) -> None:
+        """``RVec(pointer, n)`` is the memory it points at, not a copy: writing an element
+        writes the array, until the ``RVec`` grows past it and has memory of its own."""
+        if not (isinstance(first, np.ndarray) and _is_count(rest)):
+            super()._construct(first, *rest)
+            return
+        lent = first.reshape(-1)[: rest[0]]
+        self._data = lent if lent.dtype == self.dtype else lent.astype(self.dtype)
+        self._size = len(self._data)
 
     def __repr__(self) -> str:
         return f"<{self.__cpp_name__} {self.data().tolist()!r}>"
@@ -81,11 +98,75 @@ class _RVec(np.lib.mixins.NDArrayOperatorsMixin, _Vector):  # type: ignore[misc]
     __hash__ = None  # type: ignore[assignment]
 
 
+def _is_count(rest: tuple[Any, ...]) -> bool:
+    """Is what follows a constructor's first argument one number, the ``n`` after a pointer?"""
+    return len(rest) == 1 and isinstance(rest[0], (int, np.integer))
+
+
+class _Elements(list[Any]):
+    """The memory of an ``RVec`` of objects. ``data()`` points at it, and a pointer is shown
+    as what it points at: the first of them."""
+
+    def __repr__(self) -> str:
+        return repr(self[0]) if self else "nullptr"
+
+
+class _ObjectRVec(_ObjectVector):
+    """An ``RVec`` of objects - strings, collections, a program's own class. Made from a
+    pointer and a count it is that memory until it grows, as ROOT's adopts it."""
+
+    __slots__ = ("_lent",)
+
+    def __init__(self, *arguments: Any) -> None:
+        #: Whether the elements are another's memory, which must not grow with this one.
+        self._lent = False
+        super().__init__()
+        self._items = _Elements()
+        if arguments:
+            self._construct(*arguments)
+
+    def _construct(self, first: Any, *rest: Any) -> None:
+        if isinstance(first, _Elements) and _is_count(rest):
+            self._lent = True
+            self._items = first if rest[0] == len(first) else _Elements(first[: rest[0]])
+        else:
+            super()._construct(first, *rest)
+
+    def _own(self) -> None:
+        """Before growing: each element moved out of the memory that was lent."""
+        if self._lent:
+            self._lent = False
+            self._items = _Elements(copy.copy(item) for item in self._items)
+
+    def assign(self, values: Iterable[Any]) -> None:
+        self._lent = False
+        self._items = _Elements(self._stored(value) for value in values)
+
+    def push_back(self, value: Any) -> None:
+        self._own()
+        super().push_back(value)
+
+    def emplace_back(self, *args: Any) -> None:
+        self._own()
+        super().emplace_back(*args)
+
+    def insert(self, *where: Any) -> Any:
+        self._own()
+        return super().insert(*where)
+
+    def resize(self, size: int, value: Any = None) -> None:
+        self._own()
+        super().resize(size, value)
+
+
 def _rvec_class(kind: Any) -> type:
     """``RVec<kind>``: of numbers, a vector that does NumPy's arithmetic; of collections or
     strings - ``RVec<RVec<size_t>>`` - a vector of them, as ``std::vector`` holds them."""
     if not isinstance(kind, np.dtype):
-        return _vector_class(kind)
+        spelled = cpp_name(kind)
+        named = {"element": kind, "value_type": spelled, "__slots__": (),
+                 "__cpp_name__": f"ROOT::VecOps::RVec<{spelled}>"}  # fmt: skip
+        return _register_vector_value(type(f"RVec<{spelled}>", (_ObjectRVec,), named), kind, False)
     name = f"ROOT::VecOps::RVec<{cpp_name(kind)}>"
     members = {"dtype": kind, "value_type": cpp_name(kind), "__cpp_name__": name}
     made = _register_vector_value(type(name, (_RVec,), {"__slots__": (), **members}),

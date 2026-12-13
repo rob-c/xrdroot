@@ -241,3 +241,28 @@ def test_a_url_is_fetched_whole_in_one_request_without_a_range(tmp_path):
 def test_a_path_is_fetched_from_the_disk_where_it_is(tmp_path):
     (tmp_path / "data.bin").write_bytes(DATA)
     assert remote.fetch(str(tmp_path / "data.bin")) == DATA
+
+
+def test_a_range_cut_short_is_continued_from_where_it_stopped(served):
+    web = remote.WebFile(served.url("data.bin"))
+    served.cut = [20, 5]
+    assert web.read_at(8, 40) == DATA[8:48]
+    assert served.asked == ["bytes=8-47", "bytes=28-47", "bytes=33-47"]
+    assert web.read_at(60, 10) == LAST  # the file's end is no cut
+    assert len(served.asked) == 4
+
+
+def test_a_server_that_sends_no_more_of_a_range_leaves_the_read_short(served):
+    web = remote.WebFile(served.url("data.bin"))
+    served.cut = [20, 0]
+    assert web.read_at(8, 40) == DATA[8:28]
+    served.cut = [0]
+    assert web.read_at(0, 4) == b""
+
+
+def test_a_whole_file_cut_short_is_refused_rather_than_kept(tmp_path):
+    (tmp_path / "data.bin").write_bytes(DATA)
+    with websupport.serving(tmp_path, mode=websupport.WHOLE) as served:
+        served.cut = [10]
+        with pytest.raises(OSError, match="ended 54 bytes short"):
+            remote.WebFile(served.url("data.bin"))

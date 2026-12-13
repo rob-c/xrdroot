@@ -6,6 +6,7 @@ import pytest
 
 import xrdroot.pycint as pycint
 import xrdroot.pyroot as ROOT
+from xrdroot.pycint.execute import run_source
 from xrdroot.pycint.library import loading
 from xrdroot.pycxx.runtime.namespace import DECLARED
 from xrdroot.pyroot.core import troot
@@ -155,3 +156,29 @@ def test_a_namespace_the_host_does_not_own_keeps_its_globals_flat_name():
     assert "other = 7\n" in python
     assert "ROOT.Internal.RDF.Testing.myInt = 42\n" in python
     assert "plain = 3\n" in python
+
+
+def test_a_macros_own_namespace_inside_root_keeps_its_variables_there(capsys):
+    """As ``gl/parallelcoordtrans.C`` opens ``ROOT::GLTutorials`` for its numbers."""
+    run_source(
+        "namespace ROOT { namespace Opened99 { double a, b; int n; TRandom r;\n"
+        "void thrown() { r.Rannor(a, b); n = 3; n++; } } }\n"
+        "void opened() { using namespace ROOT::Opened99; thrown();"
+        ' printf("%d %g %g\\n", n++, a, b); }',
+        "opened.C",
+    )
+    assert capsys.readouterr().out == "4 0.896647 -1.71282\n"
+    assert ROOT.Opened99.n == 5
+def test_a_block_that_opens_a_namespace_of_roots_again_adds_to_it() -> None:
+    """StandardHypoTestInvDemo.py declares its tool inside ``RooStats`` and goes on to use
+    ROOT's own classes of it."""
+    inner = "namespace Mine { int f() { return 2; } }"
+    tool = "struct MyTool { int n = 4; };"
+    assert ROOT.gInterpreter.Declare(f"namespace RooStats {{ {tool} {inner} }}")
+    try:
+        assert ROOT.RooStats.MyTool().n == 4
+        assert ROOT.RooStats.Mine.f() == 2
+        assert ROOT.RooStats.HypoTestResult("r").GetName() == "r"
+        assert "MyTool" not in vars(ROOT)
+    finally:
+        del ROOT.RooStats.MyTool, ROOT.RooStats.Mine

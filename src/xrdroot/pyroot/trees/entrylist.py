@@ -16,6 +16,7 @@ chain's tree it is of, which ``GetEntryAndTree`` hands back.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -84,14 +85,19 @@ class _Runs:
                                for s, e in zip(self.starts, self.ends, strict=True)])  # fmt: skip
 
 
+def file_name(path: str) -> str:
+    """The name a list records of a file: its whole path, or its URL as it is."""
+    if "://" in path:
+        return path
+    return os.path.realpath(os.path.expandvars(os.path.expanduser(path)))
+
+
 def _names_of(tree: Any, entering: bool) -> tuple[str, str]:
     """The tree name and file name a list records of ``tree``: its path in its file and the
     file's, or - a tree in memory - its name, which ``Enter`` prefixes with ``gROOT``'s."""
     found = getattr(tree, "GetCurrentFile", lambda: None)()
     if found is not None:
-        from pathlib import Path
-
-        return str(tree.GetName()), str(Path(str(found.GetName())).resolve())
+        return str(tree.GetName()), file_name(str(found.GetName()))
     if not entering:
         return str(tree.GetName()), ""
     from ..core.troot import gROOT
@@ -310,7 +316,12 @@ class TEntryList(_TObjectLike):
         return self._tree_number
 
     def Print(self, option: str = "") -> None:
-        """What ``TEntryList::Print`` shows: tree, file and count, and with ``all`` each entry."""
+        """What ``TEntryList::Print`` shows: tree, file and count, and with ``all`` each entry -
+        of each of its sub-lists, when it has them."""
+        for each in self._lists or []:
+            each.Print(option)
+        if self._lists is not None:
+            return
         print(f"{self._tree_name} {self._file_name} {self.GetN()}")
         if "all" in str(option).lower():
             for entry in self._entries().tolist():

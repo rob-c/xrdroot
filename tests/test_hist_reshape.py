@@ -128,8 +128,10 @@ def test_a_projection_of_the_bins_on_the_axis_keeps_the_running_sums():
     along = h.projection_y("py", x_range=(1, 1))
     assert along.name == "py" and along.values(flow=True).tolist() == [0, 1, 0, 1]
     assert along.entries == 2
-    backwards = h.projection_y(x_range=(2, 1))  # a range the wrong way round is all of it
-    assert backwards.values(flow=True).tolist() == [0, 2, 1, 1]
+    # A range the wrong way round is no bin at all: TH2D::ProjectionY("py", 2, 1) is empty.
+    backwards = h.projection_y(x_range=(2, 1))
+    assert backwards.values(flow=True).tolist() == [0, 0, 0, 0]
+    assert h.projection_y(x_range=(0, -1)).values(flow=True).tolist() == [0, 2, 1, 1]
 
 
 def test_a_projection_of_everything_keeps_the_entries_when_nothing_fell_off():

@@ -9,6 +9,8 @@ world for the cost of three reads.
 
 from __future__ import annotations
 
+import atexit
+import contextlib
 import datetime
 import itertools
 import os
@@ -19,6 +21,7 @@ from typing import IO, TYPE_CHECKING, Any
 from .buffer import Buffer, as_datetime
 from .compression import decompress
 from .errors import FormatError, UnsupportedFeatureError
+from .streaming import Stream
 from .transport import parse
 
 if TYPE_CHECKING:
@@ -63,6 +66,34 @@ class Reopener:
 WINDOWS_KEPT = 4
 
 
+#: The remote files open now that nobody else will close.
+_REMOTE: weakref.WeakSet[Source] = weakref.WeakSet()
+
+
+def _closed_at_exit(source: Source) -> None:
+    """Have a remote file closed as the program ends, if it is still open then.
+
+    Left to its finaliser it is closed once the client has hung up on every server, and
+    connects again only to say so - on a thread an interpreter that is going can no longer
+    start, which is waited for for ever. The hook is registered at the first remote file, so
+    after the client's own, and hooks run last first.
+    """
+    if not _REMOTE:
+        atexit.unregister(_close_remote)
+        atexit.register(_close_remote)
+    _REMOTE.add(source)
+
+
+def _close_remote() -> None:
+    for source in list(_REMOTE):
+        if source._pid == os.getpid():  # a process forked off leaves its parent's files open
+            # Each on its own: one whose server has gone raises, and the rest would be left
+            # to their finalisers, which is what this is here to prevent. The program is over,
+            # and nobody is left to be told.
+            with contextlib.suppress(Exception):
+                source.close()
+
+
 class Source:
     """Random access to the bytes of a file, wherever they are.
 
@@ -87,6 +118,8 @@ class Source:
         "_inherited",
         "_windows",
         "_window_order",
+        "_stream",
+        "__weakref__",
     )
 
     def __init__(
@@ -109,6 +142,10 @@ class Source:
         self._pid = os.getpid()
         self._reopen = reopen
         self._inherited: IO[bytes] | None = None
+        #: The baskets being fetched ahead of a loop, once one has been asked for.
+        self._stream: Stream | None = None
+        if owned and "://" in name:
+            _closed_at_exit(self)
 
     def __del__(self) -> None:
         """Close the handle this object opened, so a file nobody closed is still no leak.
@@ -121,6 +158,7 @@ class Source:
         says.
         """
         handle = getattr(self, "handle", None)
+        self._stop_streaming()
         if self.owned and handle is not None and handle is not self._inherited:
             handle.close()
 
@@ -169,6 +207,7 @@ class Source:
                 f"workers=0"
             )
         self._inherited = self.handle
+        self._stream = None  # its threads are the parent's, and did not come across
         self.handle = self._reopen()
         self._pid = os.getpid()
 
@@ -232,12 +271,31 @@ class Source:
             )
         return data
 
+    def stream(self) -> Stream | None:
+        """What fetches this file's baskets ahead of a loop over them, for a file on a
+        network that can be opened again and read in vectors; ``None`` for any other."""
+        if self._stream is None and self._pid == os.getpid() and "://" in str(self.name):
+            from .tree import Basket
+
+            self._stream = Stream.over(self.handle, self._reopen, Basket.parsed)
+        return self._stream
+
+    def _stop_streaming(self) -> None:
+        stream, self._stream = getattr(self, "_stream", None), None
+        if stream is not None:
+            stream.close()
+
     def close(self) -> None:
-        for companion in self.companions:
-            companion.close()
-        self.companions.clear()
-        if self.owned:
-            self.handle.close()
+        """Close this file and what was opened for it - its own handle even if one of those
+        will not close, since nothing else would come back for it but the finaliser."""
+        try:
+            self._stop_streaming()
+            for companion in self.companions:
+                companion.close()
+            self.companions.clear()
+        finally:
+            if self.owned:
+                self.handle.close()
 
 
 class Key:

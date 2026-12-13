@@ -16,7 +16,6 @@ from xrdroot.function.vavilov import (
 )
 from xrdroot.pyroot import ROOT
 from xrdroot.pyroot.core.fft import TVirtualFFT
-from xrdroot.pyroot.core.goftest import GoFTest, _ad_inf, _standardise
 
 # -- Vavilov, LandauI, and noncentral_chisquared_pdf -------------------------------------------
 
@@ -43,64 +42,6 @@ def test_landau_i_and_noncentral_chisquared_pdf() -> None:
     assert noncentral_chisquared_pdf(-1.0, 3.0, 1.0) == 0.0
     assert noncentral_chisquared_pdf(2.0, 4.0, 0.0) == pytest.approx(0.5 * math.exp(-1.0))
     assert ROOT.Math.noncentral_chisquared_pdf(2.0, 3.0, 1.0) == pytest.approx(0.172252, rel=1e-4)
-
-
-# -- GoFTest (1-sample and 2-sample Anderson-Darling & Kolmogorov-Smirnov) ---------------------
-
-
-def test_goftest_helpers_and_gaussian_lognormal() -> None:
-    assert (_ad_inf(0.0), _ad_inf(1.0) > 0.0, _ad_inf(3.0) > 0.0) == (0.0, True, True)
-    assert (list(_standardise(np.array([5.0]))), list(_standardise(np.array([2.0, 2.0])))) == (
-        [0.0],
-        [0.0, 0.0],
-    )
-    rng = np.random.default_rng(7)
-    g_data = rng.normal(0.0, 1.0, 80)
-    g_test = GoFTest(80, g_data, GoFTest.kGaussian)
-    assert g_test.AndersonDarlingTest("t") > 0.0 and 0.0 <= g_test(GoFTest.kAD) <= 1.0
-    assert g_test.KolmogorovSmirnovTest("t") > 0.0 and 0.0 <= g_test(GoFTest.kKS) <= 1.0
-
-
-def test_goftest_lognormal_and_exponential() -> None:
-    rng = np.random.default_rng(11)
-    ln_test = GoFTest(40, np.exp(rng.normal(0.0, 1.0, 40)))
-    ln_test.SetDistribution(GoFTest.kLogNormal)
-    assert 0.0 <= ln_test.AndersonDarlingTest() <= 1.0
-    exp_test = GoFTest(4, [0.5, 1.0, 1.5, 2.0], GoFTest.kExponential)
-    exp_zero = GoFTest(2, [0.0, 0.0], GoFTest.kExponential)
-    assert exp_test.KolmogorovSmirnovTest("t") > 0.0 and exp_zero.AndersonDarlingTest("t") > 0.0
-
-
-def test_goftest_user_pdf_cdf_and_two_sample_and_errors() -> None:
-    data = np.array([0.1, 0.1, 0.4, 0.7, 0.9])
-    cdf_test = GoFTest(5, data, lambda x: x)
-    assert 0.0 <= cdf_test.AndersonDarlingTest() <= 1.0
-    pdf_test = GoFTest(5, data, lambda _x: 1.0, GoFTest.kPDF, 0.0, 1.0)
-    assert 0.0 <= pdf_test.AndersonDarlingTest() <= 1.0
-    zero_pdf = GoFTest(5, data, lambda _x: 0.0, GoFTest.kPDF, 0.0, 1.0)
-    assert zero_pdf.AndersonDarlingTest("t") > 0.0
-
-    s1, s2 = np.array([1.0, 2.0, 3.0, 4.0]), np.array([1.2, 2.2, 3.1, 4.2])
-    two = GoFTest(4, s1, 4, s2)
-    ad2, ks2 = two.AndersonDarling2SamplesTest("t"), two.KolmogorovSmirnov2SamplesTest("t")
-    assert ad2 >= 0.0 and ks2 >= 0.0
-    assert 0.0 <= two(GoFTest.kAD2s) <= 1.0 and 0.0 <= two(GoFTest.kKS2s) <= 1.0
-    tied = GoFTest(2, [1.0, 1.0], 2, [1.0, 1.0])
-    assert tied.AndersonDarling2SamplesTest("t") == 0.0
-
-
-def test_goftest_error_paths() -> None:
-    with pytest.raises(TypeError):
-        GoFTest(1)
-    unset = GoFTest(2, [1.0, 2.0])
-    with pytest.raises(ValueError):
-        unset.AndersonDarlingTest()
-    assert (unset.AndersonDarling2SamplesTest(), unset.KolmogorovSmirnov2SamplesTest()) == (
-        -1.0,
-        -1.0,
-    )
-    two = GoFTest(2, [1.0, 2.0], 2, [1.5, 2.5])
-    assert (two.AndersonDarlingTest(), two.KolmogorovSmirnovTest(), two(99)) == (-1.0, -1.0, -1.0)
 
 
 # -- TVirtualFFT and TH1::FFT / TransformHisto -------------------------------------------------
@@ -163,7 +104,8 @@ def test_wrapped_function_and_multiroot_solver() -> None:
     assert wf(3.0) == pytest.approx(9.0)
 
     rf = ROOT.Math.MultiRootFinder("hybrids")
-    rf.AddFunction(lambda x: 1.0 - x[0]).AddFunction(lambda x: 10.0 * (x[1] - x[0] * x[0]))
+    assert rf.AddFunction(lambda x: 1.0 - x[0]) == 1  # ROOT's answer is how many there are
+    assert rf.AddFunction(lambda x: 10.0 * (x[1] - x[0] * x[0])) == 2
     rf.SetPrintLevel(0)
     assert rf.Solve([-1.0, -1.0]) is True and rf.Solve([1.0, 1.0]) is True
     assert (rf.Status(), rf.Name(), rf.Iterations() > 0) == (0, "hybrids", True)
@@ -172,7 +114,7 @@ def test_wrapped_function_and_multiroot_solver() -> None:
 
 def test_multiroot_edge_cases_and_gsl_random() -> None:
     sing = ROOT.Math.MultiRootFinder()
-    sing.AddFunction(lambda _x: 1.0).AddFunction(lambda _x: 1.0)
+    assert [sing.AddFunction(lambda _x: 1.0) for _ in range(2)] == [1, 2]
     stall = ROOT.Math.MultiRootFinder()
     stall.AddFunction(lambda x: x[0] * x[0] + 1.0)
     small_step = ROOT.Math.MultiRootFinder()

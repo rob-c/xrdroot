@@ -24,7 +24,10 @@ from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
 from ...rdf.tabular import Columns
+from ...rdf.types import Description as _Description
+from ...stdio import unflushed
 from ...tree import Jagged
+from ..binding import bind, bind_result
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
@@ -35,6 +38,7 @@ from .experimental import Experimental
 from .helpers import Not, PassAsVec
 from .histmodels import MODELLED, of_histogram, weighted_by_type
 from .jitted import retried
+from .savegraph import save_graph
 from .snapshot import ESnapshotOutputFormat, RSnapshotOptions
 
 __all__ = ["RDataFrame", "RResultPtr", "RDF"]
@@ -53,10 +57,27 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+class RDFDescription(_Description):
+    """``RDFDescription``: what ``Describe`` gives, whose ``Print`` writes to ``std::cout`` and
+    ends no line with ``std::endl``: its text waits for whatever flushes the stream next."""
+
+    @classmethod
+    def _of(cls, plain: _Description) -> RDFDescription:
+        made = str.__new__(cls, plain)
+        made.brief = plain.brief
+        return made
+
+    def Print(self, shortFormat: bool = False) -> None:
+        with unflushed():
+            super().Print(shortFormat)
+
+
 def _wrapped(value: Any) -> Any:
     """What a PyROOT script is given back for what xrdroot returned."""
     if isinstance(value, _rdf.RDataFrame):
         return RDataFrame._of(value)
+    if isinstance(value, _Description):
+        return RDFDescription._of(value)
     if isinstance(value, _rdf.Result) or hasattr(value, "IsReady"):
         return RResultPtr(value)  # a booked result, or a booked Snapshot
     return value
@@ -151,6 +172,7 @@ class RResultPtr:
         if not self._given:
             found = _as_named(self._inner, self._kinds, self._inner.GetValue())
             self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
+            bind(type(self._given[0]))
         return self._given[0]
 
     def GetPtr(self) -> Any:
@@ -286,6 +308,9 @@ KEYWORDS = {
 }
 
 
+#: The actions on one column, whose name C++ takes as a ``std::string_view``.
+ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
 #: Fundamental and 1-D container Python types that Numba signature inference supports.
 _NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
 
@@ -356,6 +381,8 @@ class _Method:
         any result knowing the type its booking named - ``Sum<float>`` - which is the type
         an ``RResultHandle`` of it has to be asked for as."""
         if isinstance(found, _rdf.Result):
+            found.typed = found.typed or bool(self.types)
+            bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
@@ -387,6 +414,8 @@ def _given(name: str, arguments: tuple[Any, ...]) -> list[Any]:
     given = [_unwrapped(each) for each in arguments]
     if name in MODELLED and given and isinstance(given[0], Histogram):
         given[0] = of_histogram(given[0])
+    if name in ONE_COLUMN and given and isinstance(given[0], list) and len(given[0]) == 1:
+        given[0] = given[0][0]  # ``Sum<double>({"x"})``: the braces make the string itself
     return given
 
 
@@ -482,6 +511,7 @@ class RDataFrame:
         if columns is None:
             inner, columns = _snapshot_with_friends(inner)
         given = {**keywords_of(options), **keywords}
+        bind_result("Snapshot", ())
         return _Method("Snapshot", inner.Snapshot)(str(treename), str(filename), columns,
                                                    **given)  # fmt: skip
 
@@ -525,6 +555,7 @@ class RDataFrame:
         """Every column asked for, as a dict of NumPy arrays: read now, or - ``lazy`` - an
         ``AsNumpyResult`` that reads them when its value is asked for."""
         inner, names, left_out = self._inner, _unwrapped(columns), _unwrapped(exclude)
+        bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
 
@@ -600,37 +631,7 @@ def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
     """``RDF.FromNumpy``: a frame over caller-owned NumPy arrays, a column per key."""
     held = {str(name): _numpy_column(str(name), values) for name, values in columns.items()}
     types = {name: _numpy_cxx_type(arr) for name, arr in held.items()}
-    return RDataFrame(Columns(held, types, "datasource NumpyDS"))
-
-
-def _save_graph(node: Any, output_file: str = "") -> str:
-    """``ROOT::RDF::SaveGraph``: the computation as DOT text, and a file when one is named.
-
-    ROOT draws every node it was built from. xrdroot knows the chain each frame is: a
-    selector names its parent, so walking back from this node and reversing gives the
-    filters and definitions in the order they were asked for.
-    """
-    chain: list[str] = []
-    step = getattr(getattr(node, "_inner", None), "_node", None)
-    while step is not None:
-        name = getattr(step, "name", "")
-        if name:
-            chain.append(str(name))
-        step = getattr(step, "parent", None)
-    lines = ["digraph {", "  node [shape=rectangle];", '  "Head" [label="Head"];']
-    previous = "Head"
-    for index, name in enumerate(reversed(chain)):
-        lines.append(f'  "node{index}" [label="{name}"];')
-        lines.append(f'  "{previous}" -> "node{index}";')
-        previous = f"node{index}"
-    lines.append('  "Output" [label="Output"];')
-    lines.append(f'  "{previous}" -> "Output";')
-    lines.append("}")
-    text = "\n".join(lines) + "\n"
-    if output_file:
-        with open(str(output_file), "w", encoding="utf-8") as written:
-            written.write(text)
-    return text
+    return RDataFrame(Columns(held, types, "RVecDS"))
 
 
 def _from_pandas(frames: Any) -> RDataFrame:
@@ -652,7 +653,7 @@ class RTrivialDS:
     def __init__(self, size: int, skipEvenEntries: bool = False) -> None:
         numbers = np.arange(int(size), dtype=np.uint64)
         held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
-        self._xrd = Columns(held, {"col0": "ULong64_t"}, "datasource TrivialDS")
+        self._xrd = Columns(held, {"col0": "ULong64_t"}, "TrivialDS")
 
 
 def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
@@ -709,7 +710,7 @@ class _RDF:
     RunGraphs = staticmethod(_run_graphs)
     FromNumpy = staticmethod(_from_numpy)
     FromPandas = staticmethod(_from_pandas)
-    SaveGraph = staticmethod(_save_graph)
+    SaveGraph = staticmethod(save_graph)
     MakeNumpyDataFrame = staticmethod(_from_numpy)
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)

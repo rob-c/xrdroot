@@ -291,6 +291,14 @@ class _Friends(_Reading):
     def GetEntryList(self) -> Any:
         return self._entry_list
 
+    def _listed(self) -> Any:
+        """The entries the entry list names, in order, by their numbers in this tree."""
+        return self._entry_list._entries()
+
+    def _enter_in(self, entries: Any, kept: list[int]) -> None:
+        """Put this tree's entries ``kept`` in the list ``entries``, for ``Draw(">>list")``."""
+        entries._enter_many(kept, self)
+
 
 def _integers(values: Any) -> list[int]:
     return [int(value) for value in np.broadcast_to(np.asarray(values), (len(values),))]
