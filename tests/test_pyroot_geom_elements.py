@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import pathlib
+import re
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,21 @@ import pytest
 import xrdroot.pyroot as ROOT
 from geomsupport import DATA, geometry_session  # noqa: F401
 from pyrootsupport import expect
+from refmachine import ORACLES_MACHINE
+
+NUMBER = re.compile(r"[-+]?\d+\.?\d*(?:e[-+]\d+)?")
+
+
+def alike(said: str, roots: str) -> bool:
+    """The same text, to the digit where ROOT printed it. Elsewhere the concentration left of a
+    nuclide, 9e-10, is what remains of terms of 1 whose ``exp`` is another C library's: their
+    last places, 1e-16 each, are the seventh digit of it."""
+    if ORACLES_MACHINE:
+        return said == roots
+    ours, theirs = NUMBER.findall(said), NUMBER.findall(roots)
+    return NUMBER.sub("#", said) == NUMBER.sub("#", roots) and [
+        float(number) for number in ours
+    ] == pytest.approx([float(number) for number in theirs], rel=1e-11, abs=1e-15)
 
 
 @pytest.fixture
@@ -32,7 +48,7 @@ def test_elements_nuclides_and_materials_print_as_root_prints_them(
     ROOT.gROOT.ProcessLine(f".L {DATA / f'geo-{name}.C'}")
     capfd.readouterr()
     ROOT.gROOT.ProcessLine(f"geo_{name}()")
-    assert capfd.readouterr().out == (DATA / f"geo-{name}.txt").read_text()
+    assert alike(capfd.readouterr().out, (DATA / f"geo-{name}.txt").read_text())
 
 
 def test_what_is_wrong_with_a_nuclide_or_a_material_is_said_as_root_says_it(
