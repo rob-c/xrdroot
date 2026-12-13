@@ -698,7 +698,7 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
         otherwise - a profile with other bins than the collection's, which ROOT reads past
         the end of, is told so too.
         """
-        others = list(collection)
+        others = [getattr(one, "value", one) for one in collection]  # of an array's, pointers
         if not others:
             return self._unmerged("No objects to be merged ")
         if {one.GetNumberOfBins() for one in others} != {self.GetNumberOfBins()}:

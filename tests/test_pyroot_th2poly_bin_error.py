@@ -204,6 +204,17 @@ def test_a_profile_keeps_the_mean_of_what_missed_every_bin_in_its_region() -> No
     expect((found.GetBinEntries(-3), 2.0), (found.GetBinContent(MIDDLE_BIN), 0.0))
 
 
+def test_the_profiles_of_an_array_are_merged_by_pointers_at_them() -> None:
+    """``v.push_back(&layers[i])``, which hist041's sectors are merged by."""
+    from xrdroot.cppstd.cells import ItemRef
+
+    mine, layers = profile(), [profile(), profile()]
+    for layer, value in zip(layers, (3.0, 5.0), strict=True):
+        layer.Fill(*MIDDLE, value)
+    assert mine.Merge([ItemRef(layers, at) for at in range(2)]) == 1
+    expect((mine.GetBinContent(MIDDLE_BIN), 4.0), (mine.GetBinEntries(MIDDLE_BIN), 2.0))
+
+
 def test_a_profile_merged_takes_the_sums_of_every_bin_of_the_other() -> None:
     mine, other = profile(), profile()
     mine.Fill(*MIDDLE, 1.0)
