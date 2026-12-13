@@ -48,6 +48,7 @@ from ...wdobjects import Clones, DeclaredObject, Instance, written_flat
 from ...winfo import INFOS
 from ...writer import WBuffer
 from .objects import HEAP_BITS, TNamed, TObject
+from .records import recorded, tobject_members
 
 __all__ = [
     "declared_class",
@@ -542,8 +543,9 @@ def root_row(obj: Any, classname: str) -> dict[str, Any]:
     if isinstance(obj, TObject):
         # The heap's two bits are the reader's, never the file's: ROOT's writer masks them out
         # and only a reader puts them back, so a row ready to be written carries none.
-        row["fBits"] = obj._bitword() & ~HEAP_BITS
-        row["fUniqueID"] = obj.GetUniqueID()
+        # What a reference names is written with the process that numbered it, beside them.
+        row.update(tobject_members(obj, WRITER.get()))
+        row["fBits"] &= ~HEAP_BITS
     elif isinstance(held, Mapping) and classname == "TObject":
         # A drawing class keeps the members ROOT would write by name in ``members``, and is
         # not a ``TObject`` here though ROOT's ``TLine`` derives from one.
@@ -748,7 +750,6 @@ def _root_object(value: Any, classname: str, catalogue: Catalogue) -> Any:
     objects it holds, one the writer takes - a histogram, a ``TRef``, a ``TBits`` - as it takes
     it, and any other by the members its layout names."""
     from .collections import TClonesArray
-    from .records import recorded
     from .timing import TDatime
 
     if isinstance(value, TDatime):
@@ -772,7 +773,7 @@ def _clones(value: Any, catalogue: Catalogue) -> Clones:
             catalogue.declarations.update(catalogue_of(cls).declarations)
     items = [None if item is None else instance_of(item, held, catalogue)
              for item in list(value)[: value.GetEntriesFast()]]  # fmt: skip
-    return Clones(held, str(getattr(value, "_name", "")) or held + "s", items)
+    return Clones(held, str(getattr(value, "_name", "")) or held + "s", items, value._bypass)
 
 
 def _moment(value: Any) -> datetime.datetime:
@@ -1256,11 +1257,11 @@ def _clones_of_columns(columns: Mapping[str, Any], current: Any) -> Any:
     A tree hands such a collection back as one row of columns under its own name, and only
     the branch's count says how many objects each entry held: the row is divided into one
     object's members at a time, and a fixed array's column is cut at the width the branch's
-    name gives it.
+    name gives it - as for an array that is a branch of its own.
     """
-    from ..trees.rebuild import _objects
+    from ..trees.rebuild import clones_of_columns
 
-    return _clones_of(str(getattr(current, "_class", "")), _objects(columns), current)
+    return clones_of_columns(columns, current)
 
 
 def _collection(named: str, value: Any, current: Any) -> Any:

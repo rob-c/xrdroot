@@ -784,8 +784,8 @@ class TClonesArray(TObjArray):
     """``TClonesArray``: an array of objects of one class, as a tree's branch of them holds.
 
     ``new (clones[i]) TLine(...)`` puts an object in slot ``i``; ``Clear``
-    empties every slot for the next entry; ``BypassStreamer`` asks for the
-    objects to be written member by member, which is how a tree writes them.
+    empties every slot for the next entry. The objects are written member by member, unless
+    ``BypassStreamer(false)`` asks for each by its class's ``Streamer``.
     """
 
     CLASS_TITLE = "An array of clone objects"
@@ -793,10 +793,12 @@ class TClonesArray(TObjArray):
     def __init__(self, classname: Any = "TObject", size: int = 1000, call_dtor: bool = False):
         super().__init__(size)
         self._class = getattr(classname, "GetName", lambda: str(classname))()
-        self._bypass = False
+        self._bypass = True
         #: How many slots have ever held an object: ROOT keeps the memory of each when the
         #: array is cleared, and builds the next object there.
         self._made = 0
+        #: ``fKeep``: the object last built in each slot, which clearing the array leaves there.
+        self._kept: dict[int, Any] = {}
 
     def GetClass(self) -> Any:
         from .objects import TNamed
@@ -816,6 +818,23 @@ class TClonesArray(TObjArray):
         return self._bypass
 
     def Clear(self, option: str = "") -> None:
+        """``Clear("C")``: the array emptied, and each object it held cleared first - with what
+        follows a ``+`` in the option - and no longer one a ``TRef`` names. The objects stay
+        in their slots for :meth:`ConstructedAt` to hand out again."""
+        if str(option).startswith("C"):
+            for obj in self._items:
+                if obj is not None:
+                    _cleared(obj, str(option).partition("+")[2])
+        self._emptied()
+
+    def Delete(self, option: str = "") -> None:
+        """``Delete``: the array emptied, and the objects it held destroyed."""
+        for index, obj in enumerate(self._items):
+            if obj is not None:
+                self._kept.pop(index, None)
+        self._emptied()
+
+    def _emptied(self) -> None:
         self._items = []
         self._by_name.clear()
         self._stamp += 1
@@ -827,11 +846,16 @@ class TClonesArray(TObjArray):
         if index < self._made and isinstance(obj, TObject):
             obj.__dict__["_placed"] = True
         self._made = max(self._made, int(index) + 1)
+        self._kept[int(index)] = obj
         super().AddAt(obj, index)
 
     def ConstructedAt(self, index: int) -> Any:
-        """The object in slot ``index``, made with its class's default constructor if empty."""
+        """The object in slot ``index``: the one there, the one there before the array was
+        cleared - as ``Clear`` left it - or one its class's default constructor makes."""
         found = self.At(index) if 0 <= index < len(self._items) else None
+        if found is None and index in self._kept:
+            found = self._kept[index]
+            super().AddAt(found, index)
         if found is None:
             import importlib
 
@@ -846,6 +870,14 @@ class TClonesArray(TObjArray):
         no ROOT test does.
         """
         return self.ConstructedAt(index)
+
+
+def _cleared(obj: Any, option: str) -> None:
+    """One object of a clones array as ``Clear("C")`` leaves it for the next to use its slot."""
+    obj.Clear(option)
+    obj.ResetBit(TObject.kHasUUID)
+    obj.ResetBit(TObject.kIsReferenced)
+    obj.SetUniqueID(0)
 
 
 class TObjLink:

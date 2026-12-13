@@ -174,7 +174,6 @@ BASIC: dict[int, Prim] = {
 #: a refusal names the thing rather than the number.
 KINDS = {
     0: "a base class written into the entry",
-    7: "a C string pointer",
     10: "a legacy char",
     63: "a pointer to an object",
     64: "a pointer to an object",
@@ -341,6 +340,29 @@ class Each(Values):
         while buf.pos < end:
             found.append(self._read(buf))
         return found
+
+
+class Arrays(Values):
+    """A list of arrays per entry: the counted array each object of a split collection holds,
+    ``Double32_t *fPointValue; //[fNsp]`` of every track.
+
+    Each is a marker byte and its numbers, with nothing to say how many: that is the
+    ``counter`` of the same object, which is a branch beside this one. The tree holding both
+    gives ``counts``, the counter's values for a range of entries.
+    """
+
+    __slots__ = ("counter", "counts", "_one")
+
+    def __init__(self, counter: str, one: Step) -> None:
+        super().__init__("list", _char_star)  # nothing of it is read without its counts
+        self.counter = counter
+        self.counts: Callable[[int, int], Any] | None = None
+        self._one = one
+
+    def arrays(self, buf: Buffer, at: int, counts: Any) -> list[Any]:
+        """One entry's arrays, of as many numbers each as ``counts`` says."""
+        buf.pos = at
+        return [self._one(buf, {self.counter: count}) for count in counts]
 
 
 class Members(Column):
@@ -2767,10 +2789,13 @@ def build(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column:
     return Refused(leaf.reason)
 
 
+#: ``fType`` of a member of a split ``TClonesArray``'s objects, and of an STL collection's.
+IN_OBJECTS = (31, 41)
 #: The members that are always in one shape, which needs no description, by streamer type: a
-#: ``TString``, with no header, a ``TObject`` and a ``TNamed``.
+#: ``char *`` and a ``TString``, with no header, a ``TObject`` and a ``TNamed``.
 _ITSELF: dict[int, tuple[str, Callable[[Buffer], Any]]] = {
-    65: ("str", _string), TOBJECT: ("dict", _bookkeeping), TNAMED: ("dict", _titled),
+    CHAR_STAR: ("str", _char_star), 65: ("str", _string), TOBJECT: ("dict", _bookkeeping),
+    TNAMED: ("dict", _titled),
 }  # fmt: skip
 
 
@@ -2813,15 +2838,14 @@ def _element(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column:
     """Interpret a ``TLeafElement`` from its ROOT type code."""
     if leaf.ltype == 0 and not branch.whole:
         return _base_member(branch, source)
-    found = _held_itself(leaf) or _primitive_element(branch, leaf, source)
+    found = _held_itself(leaf) or _arrays_of_each(branch, leaf, source)
+    found = found or _primitive_element(branch, leaf, source)
     if found is not None:
         return found
-    if leaf.ltype not in KINDS or leaf.ltype in OBJECTS_INLINE + OBJECTS_POINTED:
-        return _declared(branch, leaf, source)
-    if branch.whole:
-        # ROOT 4 left the code at zero on a branch holding a whole
-        # collection, where a later ROOT writes -1; that the branch points
-        # at no member of its class is what says the class is the column.
+    # ROOT 4 left the code at zero on a branch holding a whole
+    # collection, where a later ROOT writes -1; that the branch points
+    # at no member of its class is what says the class is the column.
+    if branch.whole or leaf.ltype not in KINDS or leaf.ltype in OBJECTS_INLINE + OBJECTS_POINTED:
         return _declared(branch, leaf, source)
     return Refused(f"{KINDS[leaf.ltype]}, which this reader does not decode")
 
@@ -2846,6 +2870,22 @@ def _primitive_element(branch: BranchRecord, leaf: LeafRecord, source: Source) -
         if kind in PACKED:
             return _packed_member(branch, leaf, source, kind, base == OFFSET_P)
     return None
+
+
+def _arrays_of_each(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column | None:
+    """A counted array in every object of a split collection; nothing for any other member."""
+    in_objects = branch.element is not None and branch.element[5] in IN_OBJECTS
+    if not in_objects or not OFFSET_P < leaf.ltype < OFFSET_P + OFFSET_L:
+        return None
+    member = source.streamers().get(branch.classname, {}).get(member_name(leaf))
+    if member is None or not member.count:
+        return Refused(
+            f"an array in each object of a split collection, and this file does not describe "
+            f"which member of {branch.classname or 'its class'} says how long each is"
+        )
+    one = _numeric_step(member, {member.count: (member.count,)})
+    assert one is not None  # an array of numbers, as its leaf's type says
+    return Arrays(member.count, one)
 
 
 def _primitive_shape(leaf: LeafRecord, prim: Prim, base: int) -> Column:

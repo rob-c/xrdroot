@@ -1333,7 +1333,7 @@ void event(const char *name) {
    TFile f(name, "RECREATE");
    TTree t("T", "events");
    Evt *e = new Evt;
-   t.Branch("event", &e);
+   t.Branch("event", &e, 32000, 0);
    e->Build(3);
    t.Fill();
    t.Write();
@@ -1374,7 +1374,7 @@ def test_roots_objects_among_members_are_handed_to_the_writer_as_it_takes_them()
     line = _root_object(ROOT.TLine(0, 0, 1, 1), "TLine", catalogue)
     assert line["fX2"] == 1.0 and _root_object(ROOT.TObject(), "TNoSuch", catalogue) is not None
     named = ROOT.TClonesArray("TNamed")
-    assert _clones(named, catalogue) == Clones("TNamed", "TNameds", [])
+    assert _clones(named, catalogue) == Clones("TNamed", "TNameds", [], bypass=True)
     assert _clones(named, catalogue).classname == "TNamed"
     decl = Declaration("Slot", 1, True, (), (Field("v", "int", "", ()),))
     buf = WBuffer()
@@ -2393,20 +2393,19 @@ def test_a_member_of_a_whole_object_is_a_name_a_scan_reads(capsys):
     assert out.count("\n*") >= 5  # a header, a rule, three rows and a closing rule
 
 
-def test_show_prints_the_members_of_an_object_the_branch_holds_whole(capsys):
-    # The branch hands back the object's members, not a number, so Show names them one a
-    # line rather than reading one as a number - which it used to fail on.
+def test_show_prints_where_an_object_the_branch_holds_whole_is(capsys):
+    # ROOT 6.40 running this macro prints `` w               = (Whole*)0x...`` and no member.
     run_source(WHOLE_TREE, "front.C", ("front.root",))
     back = ROOT.TFile("front.root").Get("t")
     back.Show(2)
     shown = capsys.readouterr().out.splitlines()
-    assert shown[0] == "======> EVENT:2"
-    printed = {}
-    for line in shown[1:]:
-        name, _, value = line.partition("=")
-        printed[name.strip()] = value.strip()
-    assert (printed["fY"], printed["fX"], printed["fN"]) == ("3", "2", "3")
-    assert printed["fTag"] == "tag2"  # a char[] member is the text it holds
+    assert shown[0] == "======> EVENT:2" and len(shown) == 2
+    assert shown[1].startswith(" w               = (Whole*)0x")
+    # The members are what the branch hands back all the same.
+    with open_root("front.root") as f:
+        entry = f.tree("t")["w"].array(2, 3)[0]
+    assert (entry["fY"], entry["fPart"]["fX"], entry["fPart"]["fN"]) == (3.0, 2.0, 3)
+    assert bytes(entry["fTag"][:4]) == b"tag2"
 
 
 def test_show_prints_a_collection_of_objects_as_a_pointer_not_as_its_tree():

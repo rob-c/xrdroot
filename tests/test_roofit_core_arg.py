@@ -77,7 +77,7 @@ def test_a_node_knows_its_class_and_the_classes_it_inherits_from() -> None:
     assert g.InheritsFrom(RooAbsReal)
     assert not g.InheritsFrom("RooRealVar")
     assert g.IsA() is RooGaussian
-    assert repr(g) == "<RooGaussian::g>"
+    assert re.fullmatch(r"<cppyy.gbl.RooGaussian object at 0x[0-9a-f]+>", repr(g))  # as PyROOT
 
 
 def test_a_gaussian_prints_its_inputs_and_value_as_root_does(

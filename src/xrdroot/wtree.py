@@ -569,6 +569,10 @@ class _Column:
     def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
         """Remember what the leaf will say about these entries; a plain one says nothing."""
 
+    def payload(self, keylen: int) -> bytes:
+        """The entries gathered, for a basket whose key is ``keylen`` long."""
+        return bytes(self.buffer)
+
     def emptied(self) -> None:
         """Start the next basket, the last one having gone out."""
         self.buffer = bytearray()
@@ -1642,8 +1646,8 @@ class WritableTree:
 
     def _send(self, column: _Column) -> None:
         """The basket ``column`` has gathered, on file."""
-        payload = bytes(column.buffer)
         keylen = self._basket_keylen(column)
+        payload = column.payload(keylen)
         table = column.table(keylen)
         extra = struct.pack(
             ">hiiiiB",
@@ -1798,7 +1802,9 @@ class WritableTree:
         the start of the key rather than the start of the record. A varying
         column's leaf points at its counter's the same way.
         """
-        return self._streamed(WBuffer(), origin)
+        buf = WBuffer(origin)
+        buf.backrefs = True  # one buffer holds it all, so a class is named once, as ROOT does
+        return self._streamed(buf, origin)
 
     def _streamed(self, buf: WBuffer, origin: int) -> bytes:
         wrapper = TREE_KINDS[self.classname]

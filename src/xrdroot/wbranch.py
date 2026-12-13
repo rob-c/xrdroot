@@ -110,6 +110,9 @@ class ElementInfo(NamedTuple):
     #: The branch counting this one's rows - a split collection's, for its members - which
     #: is streamed before it, so this is a reference back to it.
     count: Any = None
+    #: The branch counting the numbers each of those rows holds, for an array in a collection's
+    #: objects: ``Double32_t *fPointValue; //[fNsp]`` of every track.
+    inner: Any = None
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         buf.string(self.classname)
@@ -120,7 +123,7 @@ class ElementInfo(NamedTuple):
         for value in (self.fid, self.btype, self.stype, self.maximum):
             buf.i32(value)
         refs.pointer(buf, self.count)  # fBranchCount
-        buf.u32(0)  # fBranchCount2: no row here is counted twice over
+        refs.pointer(buf, self.inner)  # fBranchCount2
 
 
 class LeafRefs:
@@ -167,8 +170,15 @@ class ElementLeaf:
         count: Any = None,
         typename: str = "",
         length: int = 1,
+        ranged: bool = False,
+        counted: str = "",
     ) -> None:
         self.name, self.title, self.lentype = name, title, lentype
+        #: ``fIsRange``: it counts the objects of a collection that is a member.
+        self.ranged = ranged
+        #: An array's name and what counts its numbers, ``fPointValue[fNsp]``, where the title
+        #: says instead what counts the objects holding one.
+        self.counted = counted or title
         self.fid, self.ftype, self.count = fid, ftype, count
         #: The member's class when the member is a whole object of its own - ``TRef`` - which
         #: ``TLeafElement::GetTypeName`` says of it. The branch's record cannot: ROOT writes
@@ -188,7 +198,7 @@ class ElementLeaf:
         buf.i32(0)  # fOffset
         # fIsRange: an array's leaf is as long as this one says. ``TLeaf::GetLeafCounter`` marks
         # the one it finds by the bare name in the array's title, which a dotted one is not.
-        buf.u8(int(self.ftype == COUNTER and "." not in self.name))
+        buf.u8(int(self.ranged or (self.ftype == COUNTER and "." not in self.name)))
         buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
@@ -460,8 +470,8 @@ def find_counters(top: Branch, before: Iterable[str] = ()) -> None:
     found = set(before)
     for leaf in top.leaves():
         if OFFSET_P < getattr(leaf, "ftype", 0) < OFFSET_P + OFFSET_L:
-            if leaf.title.partition("[")[2].rstrip("]") not in found:
-                leaf.name, leaf.length = leaf.title, -1
+            if leaf.counted.partition("[")[2].rstrip("]") not in found:
+                leaf.name, leaf.length = leaf.counted, -1
         found.add(leaf.name)
 
 

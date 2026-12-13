@@ -321,7 +321,9 @@ def test_a_leaf_that_is_text_prints_the_text_it_holds():
 def test_a_member_of_a_record_that_is_one_string_per_object_prints_them_joined():
     from xrdroot.pyroot.trees.printing import show_lines
 
-    leaf = SimpleNamespace(name="r1", branch="r1", text=False, vector=False, classname="")
+    leaf = SimpleNamespace(
+        name="r1", branch="r1", text=False, vector=False, classname="", typename="R"
+    )
     lines = show_lines(0, [(leaf, {"fName": np.array(["N_0_0", "N_0_1"])})])
     assert lines[-1] == " fName           = N_0_0, N_0_1"
 
@@ -357,6 +359,8 @@ def test_a_collections_members_are_printed_without_a_line_break_between_them():
         text=False,
         vector=False,
         classname="TLeafElement",
+        typename="UInt_t",
+        counter="N_",
     )
     lines = show_lines(0, [(leaf, np.arange(9, 0, -1))])
     assert lines == ["======> EVENT:0", " N.fUniqueID     = 9, 8, 7, 6, 5, 4, 3, 2, 1"]

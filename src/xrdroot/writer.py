@@ -35,7 +35,7 @@ import array
 import datetime
 import struct
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import IO, TYPE_CHECKING, Any
 
 import numpy as np
@@ -198,6 +198,39 @@ def packed_now() -> int:
     )
 
 
+class Placed(bytes):
+    """An entry's bytes, or several entries', that refer back to places in themselves.
+
+    ROOT counts such a reference from the start of the basket's key, which nobody knows until
+    the basket is made: here it counts from the start of its own entry, and :attr:`refs` says
+    where in the bytes each one is, for the column to set right as the basket goes out.
+    """
+
+    refs: tuple[int, ...]
+
+    def __new__(cls, raw: bytes | bytearray, refs: Iterable[int] = ()) -> Placed:
+        made = super().__new__(cls, raw)
+        made.refs = tuple(refs)
+        return made
+
+    def __getitem__(self, at: Any) -> Any:
+        """Some of the entries, with the references among them."""
+        part = super().__getitem__(at)
+        if not isinstance(at, slice):
+            return part
+        low, high, _step = at.indices(len(self))
+        return Placed(part, (ref - low for ref in self.refs if low <= ref < high))
+
+    @classmethod
+    def joined(cls, pieces: Sequence[bytes]) -> bytes:
+        """Entries one after another: plain bytes, unless one of them refers to itself."""
+        raw, refs, at = b"".join(pieces), [], 0
+        for piece in pieces:
+            refs += [at + ref for ref in getattr(piece, "refs", ())]
+            at += len(piece)
+        return cls(raw, refs) if refs else raw
+
+
 class WBuffer:
     """Bytes being written, with the record bookkeeping ROOT wraps them in.
 
@@ -206,7 +239,7 @@ class WBuffer:
     and :meth:`tag` does the same for an object that names its class first.
     """
 
-    __slots__ = ("backrefs", "data", "origin", "_first", "_objects")
+    __slots__ = ("backrefs", "data", "origin", "refs", "_first", "_objects")
 
     def __init__(self, origin: int = 0) -> None:
         self.data = bytearray()
@@ -220,6 +253,8 @@ class WBuffer:
         #: whole record - the ``StreamerInfo`` list is the one.
         self.backrefs = False
         self._first: dict[str, int] = {}
+        #: Where each reference back to a class or an object was written.
+        self.refs: list[int] = []
         #: Each object written here behind its class, and where: a second pointer to one is
         #: a reference back to it, as ``TBufferFile::WriteObjectAny`` writes one. The object
         #: is held so that no other can take its ``id`` while the record is being written.
@@ -294,8 +329,13 @@ class WBuffer:
             if self.backrefs:
                 self._first[classname] = index
         else:
+            self.refs.append(len(self.data))
             self.u32(CLASS_MASK | (self.origin + first + 4 + MAP_OFFSET))
         return index
+
+    def entry(self) -> bytes:
+        """What was written, as one entry of a tree's branch."""
+        return Placed(self.data, self.refs) if self.refs else bytes(self.data)
 
     def remember(self, obj: Any, index: int) -> None:
         """Note that ``obj`` was written behind the byte count at ``index``."""
@@ -316,6 +356,7 @@ class WBuffer:
         found = self._objects.get(id(obj))
         if found is None or found[0] is not obj:
             return False
+        self.refs.append(len(self.data))
         self.u32(self.origin + found[1] + MAP_OFFSET)
         return True
 
@@ -1603,7 +1644,7 @@ def _tbits(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     _write_tobject(buf, members.get("TObject", {}))
     buf.u32(int(members.get("fNbits", 8 * len(raw))))
     buf.u32(len(raw))
-    buf.u8(1)  # the bytes are there: a pointer to an array, not a null one
+    buf.u8(1 if raw else 0)  # are there bytes, which a counted array says of itself
     buf.raw(raw)
     buf.end(index)
     return ("TBits",)

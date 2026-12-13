@@ -39,8 +39,8 @@ class TBits(TObject):
             self._nbits: int = nbits._nbits
             self._bytes: bytearray = bytearray(nbits._bytes)
             return
-        self._nbits = int(nbits) if int(nbits) > 0 else 8
-        self._bytes = bytearray((self._nbits - 1) // 8 + 1)
+        self._nbits = max(int(nbits), 0)
+        self._bytes = bytearray(((self._nbits or 8) - 1) // 8 + 1)  # none asked for: a byte
 
     def _grow(self, bit: int) -> None:
         if bit < self._nbits:
@@ -52,22 +52,23 @@ class TBits(TObject):
 
     def SetBitNumber(self, bit: int, value: bool = True) -> None:
         bit = int(bit)
+        self._grow(bit)  # for a bit set to nothing too
         if not value:
             self.ResetBitNumber(bit)
             return
-        self._grow(bit)
         self._bytes[bit >> 3] |= 1 << (bit & 7)
 
     def Set(self, nbits: int, array: Any) -> None:
         """``Set(nbits, array)``: the first ``nbits`` bits taken from the *bytes* of
         ``array``, as ROOT copies them - which is why an array of shorts or ints works as an
-        array of chars does, its bytes read in order - and the bitset made exactly that
-        long, the array's own width saying nothing."""
+        array of chars does, its bytes read in order - and the bitset that many bits long, the
+        array's own width saying nothing. The bytes it had past those are kept, as they were:
+        ROOT's row only grows."""
         wanted = int(nbits)
         room = (wanted + 7) // 8
         raw = _bytes_of(array)[:room]
         self._nbits = wanted
-        self._bytes = bytearray(raw) + bytearray(room - len(raw))
+        self._bytes[:room] = raw + bytes(room - len(raw))
 
     def Get(self, array: Any) -> None:
         """``Get(array)``: this bitset's bytes copied into ``array``, which C++ writes into
@@ -158,11 +159,14 @@ class TBits(TObject):
         self._bytes = bytearray(len(self._bytes))
 
     def Clear(self, option: str = "") -> None:
+        """``Clear``: no bits and no bytes, which is less than a ``TBits`` of none is made with."""
         self._nbits = 0
-        self._bytes = bytearray(1)
+        self._bytes = bytearray()
 
     def Compact(self) -> None:
         """``Compact``: down to the last byte with a bit set - whole bytes, as ROOT keeps."""
+        if not self._nbits:
+            return
         needed = max((index + 1 for index, byte in enumerate(self._bytes) if byte), default=1)
         if needed != len(self._bytes):
             self._nbits = 8 * needed

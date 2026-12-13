@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["rebuilt"]
+__all__ = ["clones_of_columns", "rebuilt"]
 
 #: GenVector's Cartesian coordinates, in the order ``SetCoordinates`` takes them.
 COORDINATES = ("fX", "fY", "fZ", "fT")
@@ -30,7 +30,7 @@ def rebuilt(classname: str, value: Any, current: Any, clones: str = "") -> Any:
     if classname == "TLorentzVector":
         return _lorentz(value, current)
     if classname == "TClonesArray":
-        return _clones(value, current, clones)
+        return clones_of_columns(value, current, clones)
     from ..core.reflection import _synthetic_pair
 
     if _synthetic_pair(classname):
@@ -93,7 +93,7 @@ def _lorentz(value: dict[str, Any], current: Any) -> Any:
     return made
 
 
-def _clones(value: Any, current: Any, clones: str = "") -> Any:
+def clones_of_columns(value: Any, current: Any, clones: str = "") -> Any:
     """A ``TClonesArray``: each object the entry held, made again from its members - which
     a split one's branches hand back as a column of each member, a row per object.
 
@@ -171,14 +171,18 @@ _MISSING = object()
 def _column(flat: dict[str, Any], key: str) -> Any:
     """One member's value from an object's row: the column named for it, or the one named for
     it and the dimensions of a fixed array - ``fEventTime[3]`` is ``fEventTime``'s three
-    numbers, which the branch is named after and the member is not.
+    numbers, which the branch is named after and the member is not. A member that is an object
+    split in its turn has a column for each of its own, ``fTriggerBits.fNbits``.
     """
     if key in flat:
         return flat[key]
     for name, value in flat.items():
         if name.startswith(f"{key}["):
             return value
-    return _MISSING
+    inside = {
+        name.partition(".")[2]: value for name, value in flat.items() if name.startswith(f"{key}.")
+    }
+    return inside or _MISSING
 
 
 def _declares(cls: Any, key: str) -> bool:
@@ -202,17 +206,22 @@ def _objects(value: Any) -> list[Any]:
     """
     if not isinstance(value, dict):
         return list(value)
-    columns = {name: list(np.asarray(column).tolist()) for name, column in value.items()}
+    columns = {
+        # A list holds each object's own array, as long as the object says: no rows to count.
+        name: column if isinstance(column, list) else np.asarray(column).tolist()
+        for name, column in value.items()
+    }
     widths = {name: _width(name) for name in columns}
     count = max((len(rows) // widths[name] for name, rows in columns.items()), default=0)
     return [
-        {
-            name: column[at] if widths[name] == 1
-            else column[at * widths[name] : (at + 1) * widths[name]]
-            for name, column in columns.items()
-        }
+        {name: _of_object(column, at, widths[name]) for name, column in columns.items()}
         for at in range(count)
     ]
+
+
+def _of_object(column: list[Any], at: int, width: int) -> Any:
+    """One object's part of a member's column: its number, or its ``width`` of them."""
+    return column[at] if width == 1 else column[at * width : (at + 1) * width]
 
 
 def _width(name: str) -> int:

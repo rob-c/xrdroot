@@ -281,6 +281,11 @@ def test_normalising_drops_what_differs_between_runs():
     assert lines == ["object at 0x<addr>", "made on <date>", "a b", "<workdir>/file"]
 
 
+def test_where_a_member_points_is_masked_with_no_0x_before_it():
+    lines = compare.normalise("fHigh = (TRefArray*)6000024e0a50\nf = (x*)2a")
+    assert lines == ["fHigh = (TRefArray*)0x<addr>", "f = (x*)2a"]
+
+
 def test_an_address_printed_straight_after_text_is_masked_and_a_short_hex_number_is_not():
     """tree131_clones_event's constructor prints ``"ctor TMrbSubevent_Caen" << this``: the
     address follows a letter, with no word boundary before it, and still differs run to run."""

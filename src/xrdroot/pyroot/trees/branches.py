@@ -351,7 +351,9 @@ def _filed_collections(tree: Any, entry: int) -> list[Any]:
 
     What comes back is kept by the caller: a process's table holds its objects weakly, and a
     reference to one of these finds it only while something else still has it - here the
-    element the entry was read into, as ROOT's own tree keeps what it read.
+    element the entry was read into, as ROOT's own tree keeps what it read. A collection of
+    an object the macro gave the tree to read into was filed as it was read, and a second
+    reading would have its references name copies of the objects the macro holds.
     """
     from .copying import _element
     from .rebuild import rebuilt
@@ -359,7 +361,7 @@ def _filed_collections(tree: Any, entry: int) -> list[Any]:
     backing, made = tree._backing(), []
     for leaf in tree._leaves():
         found = _element(leaf, backing)
-        if found is None or entry < 0:
+        if found is None or entry < 0 or leaf.column in tree._addresses:
             continue
         made.append(rebuilt("TClonesArray", tree._batch.value(leaf.column, entry), None,
                             found[0]))  # fmt: skip

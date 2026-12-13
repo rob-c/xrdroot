@@ -130,6 +130,17 @@ def _columns_bound(name: str, branch: Any, leaf: Any, address: Any) -> dict[str,
     return {each.column: one for each, one in zip(leaves, found, strict=False)}
 
 
+def _bytes_of(value: Any) -> int:
+    """How many bytes of an entry a value is: what ``GetEntry`` counts for its branch."""
+    if isinstance(value, np.generic):
+        return int(value.dtype.itemsize)  # one number: the bytes of its own width
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, list):  # an array of its own length for every object of a collection
+        return sum(int(np.asarray(one).nbytes) for one in value)
+    return int(np.asarray(value).nbytes)
+
+
 class _Reading(_TreeCore):
     """Addresses bound to branches, and entries read into them."""
 
@@ -251,11 +262,7 @@ class _Reading(_TreeCore):
         value = self._batch.value(column, entry)
         if held is None or held.address is not address:
             address.put(value.item() if isinstance(value, np.generic) else value)
-        if isinstance(value, np.generic):
-            return max(int(value.dtype.itemsize), 1)  # one number: the bytes of its own width
-        if isinstance(value, str):
-            return max(len(value), 1)
-        return max(int(np.asarray(value).nbytes), 1)
+        return max(_bytes_of(value), 1)
 
     def _load_friends(self, entry: int) -> None:
         """Read the same entry of every friend, or the entry its index matches."""

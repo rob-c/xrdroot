@@ -400,8 +400,9 @@ class MacroWhole(_Whole):
         made = payload_of(obj)
         assert made is not None
         buf = WBuffer()
+        buf.backrefs = True  # an entry names each class once
         write_members(buf, made.instance, made.catalogue)
-        return bytes(buf.data)
+        return buf.entry()
 
 
 class MacroSplit(Kind):

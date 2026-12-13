@@ -103,7 +103,17 @@ PREDEFINED = f"""
 #define TESTBIT(n, i) ((bool)(((n) & BIT(i)) != 0))
 #define _R__UNIQUE_(X) X
 #define R__DEPRECATED(maj, min, reason)
-#define RQ_OBJECT(name)
+#define RQ_OBJECT(name) \
+   private: TQObjSender fQObject; \
+   public: \
+   bool Connect(const char *sig, const char *cl, void *rcvr, const char *slt) \
+   {{ fQObject.SetSender(this); fQObject.SetSenderClassName(name); \
+      return fQObject.Connect(sig, cl, rcvr, slt); }} \
+   bool Disconnect(const char *sig = nullptr, void *rcvr = nullptr, const char *slt = nullptr) \
+   {{ return fQObject.Disconnect(sig, rcvr, slt); }} \
+   template <typename... T> void Emit(const char *sig, const T &...args) \
+   {{ fQObject.Emit(sig, args...); }} \
+   private:
 #define Q_OBJECT
 #define R__CLING_PTRCHECK(on)
 #define _QUOTE_(name) #name

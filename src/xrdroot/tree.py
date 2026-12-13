@@ -18,7 +18,18 @@ from .buffer import Buffer, gather
 from .compression import decompress
 from .drawable import Drawable
 from .errors import UnsupportedFeatureError
-from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build, element_named
+from .interp import (
+    Arrays,
+    Column,
+    Each,
+    Flat,
+    Members,
+    Refused,
+    Rows,
+    Values,
+    build,
+    element_named,
+)
 from .jagged import Jagged as Jagged
 from .jagged import _bounds as _bounds
 from .jagged import concatenate as concatenate
@@ -508,6 +519,8 @@ class Branch:
         return objects
 
     def _objects(self, column: Values, start: int, stop: int) -> list[Any]:
+        if isinstance(column, Arrays):
+            return self._arrays(column, start, stop)
         out: list[Any] = []
         for index, low, high in self._spans(start, stop):
             basket = self.basket(index)
@@ -515,6 +528,19 @@ class Branch:
             for entry in range(low, high):
                 at = basket.start_of(entry, self.leaf.offset) + basket.keylen
                 out.append(self._object(column, reader, basket, entry, at))
+        return out
+
+    def _arrays(self, column: Arrays, start: int, stop: int) -> list[Any]:
+        """The arrays of every object of a collection, as long as the branch beside says."""
+        assert column.counts is not None  # the tree gives it, or refuses the column
+        counts = column.counts(start, stop)
+        out: list[Any] = []
+        for index, low, high in self._spans(start, stop):
+            basket = self.basket(index)
+            reader = Buffer(basket.data, basket.keylen)
+            for entry in range(low, high):
+                at = basket.start_of(entry, self.leaf.offset) + basket.keylen
+                out.append(column.arrays(reader, at, counts[len(out)]))
         return out
 
     @staticmethod
@@ -726,12 +752,25 @@ class TTree(Drawable):
         labels = []
         for leaf in record.leaves:
             label = self._label(f"{record.name}.{leaf.name}" if many else record.name, top)
-            column = build(record, leaf, source)
+            column = self._with_counts(build(record, leaf, source), record.name, top)
             self.branches[label] = Branch(label, record, leaf, column, source)
             if isinstance(column, Refused):
                 self.unreadable[label] = column.reason
             labels.append(label)
         return labels
+
+    def _with_counts(self, column: Column, name: str, top: str) -> Column:
+        """``column`` given what counts its arrays, when it is of those: the member beside it
+        that its objects hold the lengths in, whose branch ROOT writes before."""
+        if not isinstance(column, Arrays):
+            return column
+        beside = f"{name.rpartition('.')[0]}.{column.counter}"
+        for label in (f"{top}.{beside}", beside):
+            if label in self.branches:
+                column.counts = self.branches[label].array
+                return column
+        return Refused(f"an array in each object of a collection counted by {beside}, which "
+                       f"is no branch of this tree")  # fmt: skip
 
     def _add_children(self, record: BranchRecord, source: Source, top: str = "") -> None:
         for child in record.branches:

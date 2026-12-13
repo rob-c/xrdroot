@@ -17,10 +17,13 @@ how a ``TRef`` read beside it finds it again.
 
 from __future__ import annotations
 
+import re
 import uuid
 import weakref
 from collections.abc import Iterator
 from typing import Any, ClassVar
+
+import numpy as np
 
 from .objects import TNamed, TObject
 
@@ -48,6 +51,10 @@ HEAP_BITS = 0x03000000
 #: ``TRef::SetAction`` numbers the action it was given in the bits it sets - ``execid << 16``,
 #: ``execid`` being the action's place among ``AddExec``'s, from one.
 ACTION_SHIFT = 16
+#: Where ``TDirectoryFile::SetTRefAction`` puts the number of an action a comment names.
+COMMENT_SHIFT = 8
+#: An action in a member's comment.
+COMMENTED = re.compile(r"EXEC:(\S+)")
 #: The bits of ``fBits`` that number it - ``TestBits(0xff0000) >> 16``, ROOT's.
 EXEC_MASK = 0xFF0000
 
@@ -310,17 +317,19 @@ class TRef(TObject):
 
     def SetAction(self, action: Any) -> None:
         """``SetAction``: a command to run when the object is wanted and not here - or the
-        object whose class's ``//EXEC:`` comment names it, which nothing here reads.
+        object holding this reference, whose class names it in the member's comment,
+        ``TRef fWebHistogram; //EXEC:GetWebHistogram``.
 
         ROOT looks the command up among ``AddExec``'s and, finding it, sets the bit that
         numbers it; a command it does not know it refuses. Here an unknown command is kept
         and run all the same - a macro's ``//EXEC:`` line names one nothing registered - so
         only a registered action moves the bits."""
-        if not isinstance(action, str):
-            self._action = action
-            return
         self._action = action
-        if action in TRef._execs:
+        if not isinstance(action, str):
+            named = _commented_action(action, self)
+            if named is not None:  # ``TDirectoryFile::SetTRefAction`` sets these bits, not those
+                self.SetBit(TRef.AddExec(named) << COMMENT_SHIFT)
+        elif action in TRef._execs:
             self.SetBit((TRef._execs.index(action) + 1) << ACTION_SHIFT)
 
     def GetAction(self) -> Any:
@@ -543,6 +552,19 @@ def named_process(file: Any, index: Any) -> TProcessID | None:
     return None if file is None or index is None else file_process(file, int(index))
 
 
+def _commented_action(holder: Any, ref: TRef) -> str | None:
+    """The action the comment of ``holder``'s member ``ref`` names, if its class was declared
+    with one there: ``//EXEC:`` and the word after it, as ``TStreamerElement::GetExecID``."""
+    from .declared import declaration_of, declared_class
+
+    for cls in filter(declared_class, type(holder).__mro__):
+        for field in declaration_of(cls).fields:
+            if getattr(holder, field.name, None) is ref:
+                named = COMMENTED.search(field.comment)
+                return None if named is None else named.group(1)
+    return None
+
+
 def current_file() -> Any:
     """``gFile``: the file a record being read or written belongs to.
 
@@ -553,6 +575,18 @@ def current_file() -> Any:
 
     found = opening()
     return None if found is None else found.GetFile() or found
+
+
+def session_identifiers(values: Any, file: Any) -> Any:
+    """The identifiers objects of ``file`` were read with, the process in each one's top byte
+    numbered as the session numbers it rather than by its record in the file."""
+    found = np.array(values)
+    for byte in np.unique(found >> 24).tolist():
+        pid = named_process(file, byte - PID_OFFSET) if byte else None
+        if pid is not None:
+            held = (found >> 24) == byte
+            found[held] = (found[held] & NUMBER_MASK) | (min(pid.GetUniqueID(), FAR) << 24)
+    return found
 
 
 def filed_object(found: Any, file: Any = None) -> None:

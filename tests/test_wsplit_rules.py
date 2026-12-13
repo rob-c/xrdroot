@@ -105,13 +105,10 @@ COUNTED = Declaration("Q", 1, False, ("TObject",), (
     ([_class("I", ("fI", "int"), bases=()), _class("V", ("fV", "std::vector<I>"), bases=())],
      {}, "container of objects"),
     ([_class("W", ("fW", "std::map<int,double>"), bases=())], {}, "container of objects"),
-    ([_class("P", ("fP", "TNamed*"), bases=())], {}, "does not write"),
     ([_class("A", ("fA", "TAttLine"), bases=())], {}, "TAttLine"),
     ([_class("C", ("fC", "TClonesArray*"), bases=())], {}, "holds no array"),
     ([_class("S", ("fS", "TString", 2)), _class("R", ("fR", "TClonesArray*"))],
      {"fR": Clones("S", "rs", [])}, "does not write"),
-    ([_class("N", ("fN", "int"), ("fX", "float*"), comment="[fN]"),
-      _class("M", ("fM", "TClonesArray*"))], {"fM": Clones("N", "ms", [])}, "does not write"),
     ([_class("I", ("fI", "int"), bases=()), _class("D", ("fV", "std::list<I>"), bases=()),
       _class("E", ("fD", "D"), bases=())], {}, "container of objects"),
     ([_class("H", ("fV", "std::vector<int>")), _class("J", ("fH", "TClonesArray*"))],
@@ -120,14 +117,20 @@ COUNTED = Declaration("Q", 1, False, ("TObject",), (
      {"fT": Clones("T", "ts", [])}, "does not write"),
     ([_class("K", ("fC", "TClonesArray"), bases=()), _class("L", ("fK", "K"), bases=())],
      {}, "holds no array"),
-    ([COUNTED, _class("Y", ("fQ", "TClonesArray*"))],
-     {"fQ": Clones("Q", "qs", [])}, "does not write"),
 ])  # fmt: skip
 def test_a_member_this_writer_does_not_split_leaves_the_object_whole(
     classes: list[Declaration], members: dict[str, Any], says: str
 ) -> None:
     with pytest.raises(UnsupportedFeatureError, match=says):
         _nodes(classes, members)
+
+
+def test_a_pointer_to_an_object_is_one_branch_and_an_array_counted_in_clones_another() -> None:
+    """``split_event.C``'s ``fH`` and ``fHits.fValues``, as ROOT 6.40 wrote them."""
+    assert _nodes([_class("P", ("fP", "TNamed*"), bases=())], {}) == [("fP", 0, 0)]
+    found = _nodes([COUNTED, _class("Y", ("fQ", "TClonesArray*"))], {"fQ": Clones("Q", "qs", [])})
+    assert found[-5:] == [("fQ", 3, 98), *((f"fQ.{one}", 31, 0) for one in
+                                          ("fUniqueID", "fBits", "fN", "fX"))]  # fmt: skip
 
 
 def test_a_record_of_roots_streams_its_tobject_without_the_memory_bits() -> None:

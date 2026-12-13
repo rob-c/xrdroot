@@ -51,8 +51,9 @@ from .wdeclared import (
     parse_type,
 )
 from .winfo import INFOS, Element
+from .wobjects import BYPASS_STREAMER
 from .wpacking import _PLAIN_STYPES, _packer, pack_member, pack_one
-from .writer import Record, WBuffer, _payload, _record, info_entry
+from .writer import Record, WBuffer, _payload, _record, _write_tnamed, _write_tobject, info_entry
 
 __all__ = ["Clones", "Instance", "DeclaredObject", "flat_record", "write_instance",
            "write_members", "write_value", "written_flat"]
@@ -86,11 +87,16 @@ IN_MEMORY = frozenset({"TObjArray"})
 
 class Clones(NamedTuple):
     """A ``TClonesArray``: its name, the class it holds and the objects in it, ``None`` for an
-    empty slot - each an :class:`Instance` of that class."""
+    empty slot - each an :class:`Instance` of that class.
+
+    ``bypass`` is its ``kBypassStreamer`` bit, which ROOT sets on every array it makes: the
+    objects are then written a member at a time, the first member of each before the second.
+    """
 
     classname: str
     name: str
     items: list[Any]
+    bypass: bool = False
 
 
 class Instance(NamedTuple):
@@ -115,7 +121,8 @@ class DeclaredObject:
     ) -> tuple[bytes, tuple[str, ...], dict[tuple[str, int], bytes]]:
         """The object's bytes, ROOT's classes it reached, and the descriptions of the
         program's classes it reached, for the file's streamer record."""
-        buf = WBuffer()
+        buf = WBuffer(keylen)
+        buf.backrefs = True  # the record is all one buffer, where ROOT names a class once
         write_instance(buf, self.instance, self.catalogue)
         carried = {
             (name, version): info_entry(name, sum_, version, elements)
@@ -422,25 +429,36 @@ class _Writer:
         _record(self.buf, classname, row, self.catalogue.used)
 
     def _tobject(self, row: Mapping[str, Any]) -> None:
-        """``TObject::Streamer``: a version, the identifier and the bits, and no byte count."""
-        self.buf.tobject(int(row.get("fBits", 0)) & ~MEMORY_BITS, int(row.get("fUniqueID", 0)))
+        """``TObject::Streamer``: a version, the identifier and the bits, no byte count - and the
+        process that numbered it, for an object a reference names."""
+        _write_tobject(self.buf, {**row, "fBits": int(row.get("fBits", 0)) & ~MEMORY_BITS})
 
     def _clones(self, clones: Clones) -> None:
         """``TClonesArray::Streamer``: its ``TObject``, name, class and version, how many and
-        the lower bound, then each slot - a zero, or a one and the object as it streams."""
+        the lower bound, then the objects a member at a time - or, of an array not asked to be
+        written so, each slot: a zero, or a one and the object as it streams."""
+        together = clones.bypass and all(isinstance(item, Instance) for item in clones.items)
         version, _sum = self.catalogue.version_of(clones.classname)
         self.catalogue.used["TClonesArray"] = None
         at = self.buf.start(INFOS["TClonesArray"][1])
-        self.buf.tobject(0)
+        self.buf.tobject(BYPASS_STREAMER if together else 0)
         self.buf.string(clones.name)
         self.buf.string(f"{clones.classname};{version}")
         self.buf.i32(len(clones.items))
         self.buf.i32(0)
+        if together:
+            rows = [item.members for item in clones.items]
+            for element in self.catalogue.info(clones.classname)[2]:
+                self.column(element, rows)
+        else:
+            self._slots(clones)
+        self.buf.end(at)
+
+    def _slots(self, clones: Clones) -> None:
         for item in clones.items:
             self.buf.u8(0 if item is None else 1)
             if item is not None:
                 self.record(clones.classname, item)
-        self.buf.end(at)
 
     def streamed(self, classname: str, value: Any) -> None:
         """``TObjArray::Streamer`` and ``TList::Streamer``: a version, the ``TObject``, the name
@@ -547,7 +565,7 @@ class _Writer:
             self._tobject(row)
         elif stype == 67:  # TNamed, likewise
             bits = int(row.get("fBits", 0)) & ~MEMORY_BITS
-            self.buf.named(str(row.get("fName", "")), str(row.get("fTitle", "")), bits)
+            _write_tnamed(self.buf, {"fName": "", "fTitle": "", **row, "fBits": bits})
         else:
             self.record(element[1], value)
 
@@ -978,6 +996,8 @@ def _number(value: Any) -> Any:
 
 
 def _numbers(value: Any) -> list[Any]:
+    if isinstance(value, bytes):  # a ``TBits``'s row of them: one number each
+        return list(value)
     return [_number(item) for item in np.asarray(value, dtype=object).ravel()]
 
 

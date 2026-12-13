@@ -10,6 +10,7 @@ entry begins - whose entries are what a ``TBranchElement`` or
 from __future__ import annotations
 
 import struct
+from bisect import bisect_right
 from typing import Any, NoReturn
 
 import numpy as np
@@ -17,6 +18,7 @@ import numpy as np
 from .errors import UnsupportedFeatureError
 from .interp import MEMBER_WISE
 from .wpacking import BASIC, pack_member, packed_size
+from .writer import Placed
 from .wtree import _Column, _rows_of, _Variable
 
 __all__ = [
@@ -238,10 +240,25 @@ class HeldCount(_ElementColumn, _Column):
 class StreamedColumn(_ElementColumn, _Variable):
     """Whole objects, each entry the bytes their class's streamer made of one."""
 
-    __slots__ = ()
+    __slots__ = ("refs",)
 
     def __init__(self, name: str, basket_size: int) -> None:
         super().__init__(name, "B", basket_size)
+        #: Where in the bytes gathered an entry refers back to a place of its own.
+        self.refs: list[int] = []
+
+    def keep(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
+        self.refs += [len(self.buffer) + ref for ref in getattr(raw, "refs", ())]
+        super().keep(raw, sizes)
+
+    def payload(self, keylen: int) -> bytes:
+        """The entries, each reference counted from the start of the basket's key."""
+        for ref in self.refs:
+            begins = self.offsets[bisect_right(self.offsets, ref) - 1]
+            (found,) = struct.unpack_from(">I", self.buffer, ref)
+            struct.pack_into(">I", self.buffer, ref, found + keylen + begins)
+        self.refs = []
+        return super().payload(keylen)
 
     def pack(self, value: Any) -> bytes:
         if not isinstance(value, (bytes, bytearray, memoryview)):
@@ -249,11 +266,11 @@ class StreamedColumn(_ElementColumn, _Variable):
                 f"{self.name!r} holds objects already streamed, and this entry is a "
                 f"{type(value).__name__} rather than their bytes"
             )
-        return bytes(value)
+        return value if isinstance(value, bytes) else bytes(value)
 
     def pack_many(self, values: Any) -> tuple[bytes, np.ndarray[Any, Any]]:
         pieces = [self.pack(value) for value in values]
-        return b"".join(pieces), np.asarray([len(piece) for piece in pieces], dtype=np.int64)
+        return Placed.joined(pieces), np.asarray([len(piece) for piece in pieces], dtype=np.int64)
 
 
 class VectorColumn(StreamedColumn):

@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, NamedTuple
 
 from ...wpacking import BASIC
+from .reread import Remade
 from .sizes import Streamed, streamed
 from .store import OBJECT, TEXT, TEXTS, VECTOR, Store
 
@@ -328,16 +329,21 @@ def from_tree(tree: Any) -> list[BranchInfo]:
     for label, branch in tree.branches.items():
         record = branch.record
         grouped.setdefault(id(record), (record, []))[1].append(_read_leaf(label, branch))
-    return [_nested(record, grouped) for record in tree.records]
+    remade = Remade(tree.records)
+    return [_nested(record, grouped, remade) for record in tree.records]
 
 
-def _nested(record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]]) -> BranchInfo:
+def _nested(
+    record: Any, grouped: dict[int, tuple[Any, list[LeafInfo]]], remade: Remade
+) -> BranchInfo:
     """A branch read from a file and the branches under it, as ROOT nests them."""
     leaves = grouped.get(id(record), (record, []))[1]
-    children = tuple(_nested(child, grouped) for child in record.branches)
+    children = tuple(_nested(child, grouped, remade) for child in record.branches)
     fid, btype = (record.element[4], record.element[5]) if record.element else (-1, 0)
     clones = record.element[1] if record.element else ""
-    made = _with_record(_recorded(record, leaves), held=False)
+    made = _recorded(record, leaves)
+    size = remade.size(record)
+    made = made._replace(streamed=size) if size else _with_record(made, held=False)
     return made._replace(children=children, fid=fid, btype=btype, clones=clones)
 
 

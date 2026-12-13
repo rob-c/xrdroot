@@ -1,0 +1,190 @@
+******************************************************************************
+*Tree    :t         : events                                                 *
+*Entries :        4 : Total =           31379 bytes  File  Size =       8664 *
+*        :          : Tree compression factor =   2.15                       *
+******************************************************************************
+*Branch  :event                                                              *
+*Entries :        4 : BranchElement (see below)                              *
+*............................................................................*
+*Br    0 :fUniqueID : UInt_t                                                 *
+*Entries :        4 : Total  Size=        594 bytes  File Size  =         89 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    1 :fBits     : UInt_t                                                 *
+*Entries :        4 : Total  Size=        598 bytes  File Size  =        103 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.06     *
+*............................................................................*
+*Br    2 :fType[8]  : Char_t                                                 *
+*Entries :        4 : Total  Size=        626 bytes  File Size  =        122 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.05     *
+*............................................................................*
+*Br    3 :fName     : char*                                                  *
+*Entries :        4 : Total  Size=        598 bytes  File Size  =        103 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.06     *
+*............................................................................*
+*Br    4 :fN        : Int_t                                                  *
+*Entries :        4 : Total  Size=        559 bytes  File Size  =         82 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    5 :fClosest  : Double32_t fClosest[fN]                                *
+*Entries :        4 : Total  Size=        703 bytes  File Size  =        124 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.05     *
+*............................................................................*
+*Br    6 :fMatrix[2][2] : Double32_t                                         *
+*Entries :        4 : Total  Size=        680 bytes  File Size  =        147 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.12     *
+*............................................................................*
+*Br    7 :fHead     :                                                        *
+*Entries :        4 : Total  Size=       1536 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    8 :fHead.fRun : Int_t                                                 *
+*Entries :        4 : Total  Size=        599 bytes  File Size  =         90 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br    9 :fHead.fDate : Int_t                                                *
+*Entries :        4 : Total  Size=        604 bytes  File Size  =         91 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   10 :fHits     : Int_t fHits_                                           *
+*Entries :        4 : Total  Size=       7947 bytes  File Size  =         85 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   11 :fHits.fUniqueID : UInt_t fUniqueID[fHits_]                         *
+*Entries :        4 : Total  Size=        748 bytes  File Size  =        132 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.08     *
+*............................................................................*
+*Br   12 :fHits.fBits : UInt_t fBits[fHits_]                                 *
+*Entries :        4 : Total  Size=        748 bytes  File Size  =        114 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.39     *
+*............................................................................*
+*Br   13 :fHits.fE  : Float_t fE[fHits_]                                     *
+*Entries :        4 : Total  Size=        713 bytes  File Size  =        127 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.07     *
+*............................................................................*
+*Br   14 :fHits.fCharge : Double32_t fCharge[fHits_]                         *
+*Entries :        4 : Total  Size=        738 bytes  File Size  =        118 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.19     *
+*............................................................................*
+*Br   15 :fHits.fAt[3] : Double32_t fAt[fHits_]                              *
+*Entries :        4 : Total  Size=        804 bytes  File Size  =        146 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.51     *
+*............................................................................*
+*Br   16 :fHits.fN  : Int_t fN[fHits_]                                       *
+*Entries :        4 : Total  Size=        713 bytes  File Size  =        113 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.20     *
+*............................................................................*
+*Br   17 :fHits.fValues : Double32_t fValues[fHits_]                         *
+*Entries :        4 : Total  Size=        736 bytes  File Size  =        124 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.12     *
+*............................................................................*
+*Br   18 :fHits.fTrigger.fUniqueID : UInt_t fUniqueID[fHits_]                *
+*Entries :        4 : Total  Size=        775 bytes  File Size  =        123 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.24     *
+*............................................................................*
+*Br   19 :fHits.fTrigger.fBits : UInt_t fBits[fHits_]                        *
+*Entries :        4 : Total  Size=        755 bytes  File Size  =        119 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.24     *
+*............................................................................*
+*Br   20 :fHits.fTrigger.fNbits : UInt_t fNbits[fHits_]                      *
+*Entries :        4 : Total  Size=        760 bytes  File Size  =        123 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.21     *
+*............................................................................*
+*Br   21 :fHits.fTrigger.fNbytes : UInt_t fNbytes[fHits_]                    *
+*Entries :        4 : Total  Size=        765 bytes  File Size  =        124 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.21     *
+*............................................................................*
+*Br   22 :fHits.fTrigger.fAllBits : UChar_t fAllBits[fHits_]                 *
+*Entries :        4 : Total  Size=        769 bytes  File Size  =        131 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.08     *
+*............................................................................*
+*Br   23 :fHigh     : TRefArray*                                             *
+*Entries :        4 : Total  Size=        778 bytes  File Size  =        157 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.84     *
+*............................................................................*
+*Br   24 :fLast     : TRef                                                   *
+*Entries :        4 : Total  Size=        630 bytes  File Size  =        121 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.17     *
+*............................................................................*
+*Br   25 :fWeb      : TRef                                                   *
+*Entries :        4 : Total  Size=        625 bytes  File Size  =        109 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.28     *
+*............................................................................*
+*Br   26 :fH        : TH1F*                                                  *
+*Entries :        4 : Total  Size=       2819 bytes  File Size  =        390 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   6.01     *
+*............................................................................*
+*Br   27 :fBitsOf   :                                                        *
+*Entries :        4 : Total  Size=       3813 bytes  One basket in memory    *
+*Baskets :        0 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   28 :fBitsOf.fUniqueID : UInt_t                                         *
+*Entries :        4 : Total  Size=        634 bytes  File Size  =         97 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   29 :fBitsOf.fBits : UInt_t                                             *
+*Entries :        4 : Total  Size=        638 bytes  File Size  =        111 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.05     *
+*............................................................................*
+*Br   30 :fBitsOf.fNbits : UInt_t                                            *
+*Entries :        4 : Total  Size=        619 bytes  File Size  =         94 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   31 :fBitsOf.fNbytes : UInt_t                                           *
+*Entries :        4 : Total  Size=        624 bytes  File Size  =         95 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   32 :fBitsOf.fAllBits : UChar_t fBitsOf.fAllBits[fNbytes]               *
+*Entries :        4 : Total  Size=        762 bytes  File Size  =        112 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   33 :fValid    : Bool_t                                                 *
+*Entries :        4 : Total  Size=        567 bytes  File Size  =         74 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   1.00     *
+*............................................................................*
+*Br   34 :whole     : Evt                                                    *
+*Entries :        4 : Total  Size=       4300 bytes  File Size  =        851 *
+*Baskets :        1 : Basket Size=      16000 bytes  Compression=   4.48     *
+*............................................................................*
+======> EVENT:3
+ event           = (Evt*)0x6000001ff810
+ fUniqueID       = 0
+ fBits           = 50331648
+ fType[8]        = k , i , n , d , 4 ,   ,   ,   
+
+ fName           = 
+ fN              = 4
+ fClosest        = 0.0996094 
+1.09375 , 2.09375 , 3.09375 , 
+ fMatrix[2][2]   = 0 , 4 , 8 , 12 
+
+ fHead.fRun      = 204
+ fHead.fDate     = 0
+ fHits           = 4
+ fHits.fUniqueID = 16777223, 16777224, 16777225, 16777226
+ fHits.fBits     = 50331672, 50331672, 50331672, 50331672
+ fHits.fE        = 0.100000, 1.100000, 2.100000, 3.100000
+ fHits.fCharge   = -1, 0, 1, -1
+ fHits.fAt[3]    = 0 , 0.0997925 , 0.199585 
+, 0 , 1.09955 , 2.20001 
+, 0 , 2.10022 , 4.20044 
+, 0 , 3.09998 , 6.19995 
+
+ fHits.fN        = 0, 1, 2, 0
+ fHits.fValues   = , 1 
+, 1 
+2 , , 
+ fHits.fTrigger.fUniqueID = 0, 0, 0, 0
+ fHits.fTrigger.fBits = 50331648, 50331648, 50331648, 50331648
+ fHits.fTrigger.fNbits = 16, 16, 16, 16
+ fHits.fTrigger.fNbytes = 2, 2, 2, 2
+ fHigh           = (TRefArray*)600001f48a00
+ fLast           = TRef
+ fWeb            = TRef
+ fH              = (TH1F*)160f0d830
+ fBitsOf.fUniqueID = 0
+ fBitsOf.fBits   = 50331648
+ fBitsOf.fNbits  = 8
+ fBitsOf.fNbytes = 1
+ fValid          = 0
+ whole           = (Evt*)0x6000001f0270

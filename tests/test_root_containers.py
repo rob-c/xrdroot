@@ -1028,17 +1028,24 @@ def test_a_split_member_of_a_type_this_reader_does_not_know_is_still_refused():
 
 
 def test_a_member_held_by_value_is_read_with_the_record_around_it():
-    """ROOT splits ``tref_test_pid::fRef`` as the whole ``TRef`` every object holds, its
-    ``fStreamerType`` 61 saying the object is written into the entry where it stands - the
-    record that says where it ends, then its members - rather than pointed at.
-
-    The roottest ``root/io/tree`` split collections of that class are read only this way.
+    """A member whose ``fStreamerType`` is 61 is an object written into the entry where it
+    stands - the record that says where it ends, then its members - rather than pointed at.
     """
-    source = Layout(Event=declared("fRef", 61, "TRef"), TRef=declared("fUniqueID", 3, "int"))
-    column = column_of("Event", member="fRef", ltype=61, source=source)
+    source = Layout(Event=declared("fHeld", 61, "Held"), Held=declared("fUniqueID", 3, "int"))
+    column = column_of("Event", member="fHeld", ltype=61, source=source)
     assert isinstance(column, Values) and column.typename == "object"
     written = struct.pack(">IHi", BYTE_COUNT_MASK | 6, 5, 42)
     assert column.value(Buffer(written), 0) == {"fUniqueID": 42}
+
+
+def test_a_reference_is_read_as_its_streamer_writes_it_whatever_the_file_says_of_its_class():
+    """ROOT describes ``TRef`` in a file that splits one, as a ``TObject`` and no more, and
+    writes it bare with its process's index after it: these are the bytes ``Event::fLastTrack``
+    has in a tree ROOT 6.40 wrote."""
+    source = Layout(Event=declared("fRef", 61, "TRef"), TRef=declared("TObject", 66, "BASE"))
+    column = column_of("Event", member="fRef", ltype=61, source=source)
+    found = column.value(Buffer(bytes.fromhex("0001 0000000a 00000000 0000")), 0)
+    assert found == {"TObject": {"fUniqueID": 10, "fBits": 0}, "fPID": 0}
 
 
 def test_a_branch_this_reader_cannot_decode_is_named_in_the_tree_not_dropped():

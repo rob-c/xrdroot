@@ -25,6 +25,7 @@ from ...wbranch import (
     find_counters,
     streamed_size,
 )
+from ...wdeclared import CHAR_STAR
 from ...wpacking import BASIC
 from ...writer import BASKET_BYTES
 from .layout import BranchInfo, LeafInfo
@@ -132,6 +133,8 @@ def _typename(branch: Branch) -> str:
         return "TString"
     # An array's type is its numbers', fixed or counted: ``UShort_t fEventTime[3]`` is a
     # ``UShort_t``, whose streamer type carries ``kOffsetL`` on top or, counted, ``kOffsetP``.
+    if info.stype == CHAR_STAR:
+        return "char*"
     return BASIC[info.stype % FIXED][2]
 
 

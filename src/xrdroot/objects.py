@@ -146,6 +146,7 @@ class BranchRecord:
         "file_name",
         "split",
         "element",
+        "counts",
         "compress",
         "regrown",
     )
@@ -161,6 +162,10 @@ class BranchRecord:
         #: fClonesName, fCheckSum, fClassVersion, fID, fType, fStreamerType, fMaximum)``;
         #: ``None`` for any other branch.
         self.element: tuple[str, str, int, int, int, int, int, int] | None = None
+        #: ``fBranchCount`` and ``fBranchCount2``: the branches counting this one's rows and the
+        #: numbers in each; the first is ``None`` for a branch under the one it points at, which
+        #: was not read yet.
+        self.counts: tuple[Any, Any] = (None, None)
         #: The size ROOT aimed each basket at, and the bytes of the branch's
         #: baskets before and after compression - what ``TTree::Print`` says.
         self.basket_size = 0
@@ -404,6 +409,8 @@ def read_branch_element(buf: Buffer) -> BranchRecord:
     room = end is not None and end - buf.pos >= 8  # a record cut short says neither
     stype, maximum = (buf.i32(), buf.i32()) if room else (-1, 0)
     branch.element = (parent, clones, checksum, cversion, fid, kind, stype, maximum)
+    if room and end is not None and end - buf.pos >= 8:
+        branch.counts = (buf.any(CLASSES), buf.any(CLASSES))
     buf.resume(end)
     return branch
 

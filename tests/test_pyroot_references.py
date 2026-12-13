@@ -190,7 +190,8 @@ def test_bits_compact_reset_and_clear_as_roots_do():
     bits.ResetAllBits(True)
     assert bits.CountBits() == 0 and bits.FirstNullBit() == 0  # ROOT clears, whatever it is told
     bits.Clear()
-    assert bits.GetNbits() == 0 and ROOT.TBits(0).GetNbits() == 8
+    assert bits.GetNbits() == 0 and ROOT.TBits(0).GetNbits() == 0
+    assert ROOT.TBits(0).GetNbytes() == 1  # none asked for, and room for eight, as ROOT
     assert ROOT.TBits().LastSetBit() == 8 and ROOT.TBits() != 3  # none set: fNbits, as ROOT
 
 

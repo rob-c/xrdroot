@@ -5,6 +5,11 @@ and what it writes is held to ROOT's file branch by branch: every record's names
 classes, element fields, split levels and leaves, and every basket's bytes. Its ``Print`` of
 the tree it is filling - baskets still in memory, a collection's count streamed twice and its
 basket once - is held to what ROOT printed, line for line.
+
+``split_event.C`` is the same for a class with a member of every kind ``TTree::Branch`` splits
+in a way of its own - counted arrays, references, histograms, ``TBits``, a ``TClonesArray`` of
+objects holding them - in one branch split and one whole, and ``split-event-6.40.txt`` what
+ROOT printed of the file it had written.
 """
 
 from __future__ import annotations
@@ -30,16 +35,33 @@ MACRO = DATA / "split_objects.C"
 #: is filled, and ``Print`` of the one split at level 2.
 PRINTED = DATA / "split-objects-6.40.txt"
 WRITTEN = "split-objects-6.40.root"
+EVENT_DONOR = DATA / "split-event-6.40.root"
+EVENT_MACRO = DATA / "split_event.C"
+EVENT_PRINTED = DATA / "split-event-6.40.txt"
 
 
 @pytest.fixture(scope="module")
 def written(tmp_path_factory: Any) -> tuple[pathlib.Path, str]:
-    """The macro run here, in a directory of its own: the file it wrote, and what it printed.
+    """``split_objects.C`` run here: the file it wrote, and what it printed."""
+    where = tmp_path_factory.mktemp("split")
+    return where / WRITTEN, _ran(where, MACRO)
+
+
+@pytest.fixture(scope="module")
+def event(tmp_path_factory: Any) -> pathlib.Path:
+    """The file ``split_event.C`` wrote, run here."""
+    where = tmp_path_factory.mktemp("event")
+    _ran(where, EVENT_MACRO, ("event.root",))
+    return where / "event.root"
+
+
+def _ran(where: pathlib.Path, macro: pathlib.Path, words: tuple[Any, ...] = (), then: str = ""):
+    """``macro`` run in the directory ``where``, and what it printed; ``then`` is a line run
+    after it, in place of the function it is named after.
 
     Objects a reference names are numbered from the session's count, which the donor's
     session started at nought: the run here starts there too.
     """
-    where = tmp_path_factory.mktemp("split")
     declared = dict(DECLARED)
     counted = ROOT.TProcessID.GetObjectCount()
     printed = io.StringIO()
@@ -48,14 +70,16 @@ def written(tmp_path_factory: Any) -> tuple[pathlib.Path, str]:
     try:
         ROOT.TProcessID.SetObjectCount(0)
         with contextlib.redirect_stdout(printed):
-            run_source(MACRO.read_text(), "split_objects.C")
+            run_source(macro.read_text(), macro.name, words, call=not then)
+            if then:
+                ROOT.gROOT.ProcessLine(then)
     finally:
         ROOT.TProcessID.SetObjectCount(counted)
         DECLARED.clear()
         DECLARED.update(declared)
         with contextlib.suppress(StopIteration):
             next(runs)
-    return where / WRITTEN, printed.getvalue()
+    return printed.getvalue()
 
 
 def _records(path: pathlib.Path, name: str) -> list[Any]:
@@ -87,8 +111,13 @@ def test_every_branch_record_is_the_one_root_wrote(written: Any, tree: str) -> N
 @pytest.mark.parametrize("tree", ["deep", "scene"])
 def test_every_basket_holds_the_bytes_root_wrote(written: Any, tree: str) -> None:
     path, _printed = written
+    assert _compared(path, DONOR, tree) >= 13  # a basket for every branch holding entries
+
+
+def _compared(path: pathlib.Path, donor: pathlib.Path, tree: str) -> int:
+    """How many baskets of ``tree`` are in both files, each found to hold the same bytes."""
     compared = 0
-    with open_root(str(path)) as one, open_root(str(DONOR)) as two:
+    with open_root(str(path)) as one, open_root(str(donor)) as two:
         ours, roots = one[tree], two[tree]
         for name, branch in roots.branches.items():
             mine = ours.branches[name]
@@ -97,12 +126,32 @@ def test_every_basket_holds_the_bytes_root_wrote(written: Any, tree: str) -> Non
                 assert made.data[made.keylen :] == theirs.data[theirs.keylen :], (name, at)
                 assert made.offsets.tolist() == theirs.offsets.tolist(), (name, at)
                 compared += 1
-    assert compared >= 13  # a basket for every branch holding entries
+    return compared
+
+
+def test_an_event_of_every_kind_of_member_is_written_as_root_writes_it(event: Any) -> None:
+    assert [_record(one) for one in _records(event, "t")] == [
+        _record(one) for one in _records(EVENT_DONOR, "t")]  # fmt: skip
+    assert _compared(event, EVENT_DONOR, "t") == 33
+
+
+def test_print_and_show_of_roots_split_event_are_roots(tmp_path: pathlib.Path) -> None:
+    """The types, sizes and values ``Print`` and ``Show`` say of every kind of member, read
+    from ROOT's own file - the length of each branch's record among the sizes."""
+    printed = _ran(tmp_path, EVENT_MACRO, then=f'split_show("{EVENT_DONOR}")')
+    assert _numbered(_unplaced(printed)) == _numbered(_unplaced(EVENT_PRINTED.read_text()))
+
+
+def _numbered(lines: list[str]) -> list[str]:
+    """The lines with the number this session gave the donor's process - its second in ROOT's,
+    and here whichever the tests run before left next - taken off each object's identifier."""
+    return [re.sub(r"\b\d{8,}\b", lambda found: str(int(found[0]) & 0xFFFFFF), line)
+            if line.startswith(" fHits.fUniqueID") else line for line in lines]  # fmt: skip
 
 
 def _unplaced(text: str) -> list[str]:
     """Printed lines, the objects' addresses - which no two runs share - masked."""
-    return re.sub(r"0x[0-9a-f]+", "0x<addr>", text).splitlines()
+    return re.sub(r"0x[0-9a-f]+|(?<=\*\))[0-9a-f]{8,}", "0x<addr>", text).splitlines()
 
 
 def test_show_and_print_of_the_trees_being_filled_are_roots(written: Any) -> None:

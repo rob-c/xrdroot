@@ -35,6 +35,8 @@ LINE_END = 77
 STARS = "*" * 78
 #: The line of dots after each branch.
 DOTS = "*" + "." * 76 + "*"
+#: The types of a member ``PrintValueAux`` prints with ``%f``, where a ``Double32_t`` has ``%g``.
+SINGLE = ("Float_t", "Float16_t")
 #: How many values of one leaf ``Show`` prints at most: its ``lenmax``.
 SHOW_MAX = 20
 #: The leaf classes ``Show`` puts five values to a line for, rather than ten.
@@ -185,7 +187,8 @@ def element_lines(branch: BranchInfo, count: int) -> tuple[list[str], int]:
 
 
 def _printed(leaf: LeafInfo, value: Any) -> str:
-    """One value as ``TLeaf::PrintValue`` prints it: ``%g`` for floating point, else whole.
+    """One value as ``TLeaf::PrintValue`` prints it: ``%g`` for floating point, else whole - but
+    ``%f`` for a member of single precision, as ``TStreamerInfo::PrintValueAux`` has it.
 
     A value that is one object's members rather than a number is an object ROOT streams
     itself - a ``TRef`` - which it prints as the class the value names, or, when the record
@@ -196,7 +199,8 @@ def _printed(leaf: LeafInfo, value: Any) -> str:
         return _record_class(value) or "->"
     number = np.asarray(value).item()
     if isinstance(number, float):
-        return f"{number:g}"
+        single = leaf.classname == "TLeafElement" and leaf.typename in SINGLE
+        return f"{number:f}" if single else f"{number:g}"
     return str(int(number))
 
 
@@ -275,21 +279,29 @@ def show_lines(entry: int, leaves: Sequence[tuple[LeafInfo, Any]]) -> list[str]:
     """What ``TTree::Show`` prints for one entry, given each leaf and its value in it."""
     lines = [f"======> EVENT:{entry}"]
     for leaf, value in leaves:
-        if getattr(leaf, "pointer", ""):  # a split object's top: where the object is, ROOT's way
-            lines.append(f" {leaf.branch:<15} = ({leaf.pointer}*)0x{id(value):x}")
-            continue
-        if isinstance(value, Mapping):
-            if _count_leaf(leaf):  # a collection: ROOT prints how many objects it holds
-                lines.append(f" {leaf.branch:<15} = {_objects_in(value)}")
-                continue
+        said = _object_said(leaf, value)
+        if said is not None:
+            lines.append(f" {leaf.branch:<15} = {said}")
+        elif isinstance(value, Mapping):
             # A branch that holds a whole object with nothing split out of it hands back the
             # object's members, not a number: ROOT prints the object's members, one a line.
             lines += _record_lines(leaf, value)
-            continue
-        if not leaf.text and not leaf.vector and np.size(value) == 0:
-            continue
-        lines.append(_member_line(leaf, value))
+        elif leaf.text or leaf.vector or len(_flattened(value)):
+            lines.append(_member_line(leaf, value))
     return lines
+
+
+def _object_said(leaf: LeafInfo, value: Any) -> str | None:
+    """What stands for an object in its leaf's line; ``None`` for a leaf of anything else."""
+    if getattr(leaf, "pointer", ""):  # a split object's top: where the object is, ROOT's way
+        return f"({leaf.pointer}*)0x{id(value):x}"
+    if _points(leaf):  # a member pointing at an object: where that is
+        return f"({leaf.typename}){id(value):x}"
+    if not isinstance(value, Mapping):
+        return None
+    if _count_leaf(leaf):  # a collection: ROOT prints how many objects it holds
+        return str(_objects_in(value))
+    return _record_class(value)  # a ``TRef``, whose name is its class's
 
 
 def _member_line(leaf: LeafInfo, value: Any) -> str:
@@ -298,29 +310,71 @@ def _member_line(leaf: LeafInfo, value: Any) -> str:
     object as ``TStreamerInfo::PrintValueAux`` lays it out."""
     element = leaf.classname == "TLeafElement"
     name = leaf.branch if element else leaf.name
+    if _arrays_of_objects(value):
+        return f" {name:<15} = {', '.join(_counted(leaf, one) for one in value[:SHOW_MAX])}"
     texts = _texts(value)
     if texts is not None:
         return f" {name:<15} = {', '.join(texts)}"
+    if element and _counts_itself(leaf):
+        return f" {name:<15} = {_counted(leaf, value)}"
     if element and getattr(leaf, "size", 1) > 1:
         return f" {name:<15} = {_arrays(leaf, value)}"
     return f" {name:<15} = {_joined(leaf, value)}"
 
 
+def _flattened(value: Any) -> Any:
+    """What is counted to say whether a leaf holds anything: its values, or its arrays."""
+    return value if _arrays_of_objects(value) else np.reshape(value, -1)
+
+
+def _arrays_of_objects(value: Any) -> bool:
+    """Is it an array of its own length in every object of a collection?"""
+    return isinstance(value, list) and bool(value) and isinstance(value[0], np.ndarray)
+
+
+def _points(leaf: LeafInfo) -> bool:
+    """Is it a member that points at one object - not at characters, which are its value?"""
+    typename = getattr(leaf, "typename", "")
+    return bool(typename.endswith("*")) and typename != "char*"
+
+
+def _counts_itself(leaf: LeafInfo) -> bool:
+    """Is it an array another member counts, ``Double32_t *fClosestDistance; //[fNvertex]``? A
+    member of every object of a collection is counted too, by the leaf of how many there are."""
+    return bool(leaf.counter) and not str(leaf.counter).endswith("_")
+
+
+def _counted(leaf: LeafInfo, value: Any) -> str:
+    """An array another member counts, as ``PrintValueAux`` and its ``PrintCR`` print it: they
+    are told its length is the pointer's, one, so the new line that ends an array comes after
+    the first value, and a comma after every other."""
+    per_line = ARRAY_LINE.get(leaf.typename, ARRAY_LINE_DEFAULT)
+    text = ""
+    for at, each in enumerate(np.asarray(value).reshape(-1)):
+        broke = at and at % per_line == per_line - 1
+        text += f"{_printed(leaf, each)} " + (", " if at else "\n")
+        text += "\n" + " " * 20 if broke else ""
+    return text
+
+
 def _arrays(leaf: LeafInfo, value: Any) -> str:
     """Every object's fixed array, each value followed by a space and then a comma - or, after
     an object's last, a new line - and the objects themselves a comma apart: ``PrintValueClones``
-    round ``PrintValueAux``'s arrays, whose closing new line leaves a blank one under them."""
-    flat = np.asarray(value).reshape(-1)
+    round ``PrintValueAux``'s arrays, whose closing new line leaves a blank one under them. No
+    more objects are printed than of anything else."""
+    flat = np.asarray(value).reshape(-1)[: SHOW_MAX * leaf.size]
     per_line = ARRAY_LINE.get(leaf.typename, ARRAY_LINE_DEFAULT)
     objects = [flat[at : at + leaf.size] for at in range(0, len(flat), leaf.size)]
     return ", ".join(_array(leaf, one, per_line) for one in objects)
 
 
 def _array(leaf: LeafInfo, values: Any, per_line: int) -> str:
-    """One object's array, as ``PrintValueAux`` and its ``PrintCR`` print it."""
+    """One object's array, as ``PrintValueAux`` and its ``PrintCR`` print it: a ``char[]``'s
+    values the characters they are, the nulls after its text among them."""
+    characters = leaf.typename in ("Char_t", "Bool_t")
     text = ""
     for at, each in enumerate(values):
-        text += f"{_printed(leaf, each)} "
+        text += f"{chr(int(each) & 0xFF) if characters else _printed(leaf, each)} "
         if at == len(values) - 1:
             text += "\n"
         else:

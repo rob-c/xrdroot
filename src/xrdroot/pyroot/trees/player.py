@@ -27,8 +27,10 @@ from ...jagged import Jagged
 from ...limits import DBL_MAX
 from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
+from ..core.references import session_identifiers
 from ._base import hooks
 from .friends import _Friends
+from .layout import held_typename
 from .printing import element_lines, show_lines, tree_lines
 
 __all__ = ["_Player", "MAX_ENTRIES", "TTreePlayer"]
@@ -432,7 +434,7 @@ class _Player(_Friends):
         count = 0
         for branch in layout:
             if fnmatch.fnmatchcase(branch.name, pattern):
-                more, count = element_lines(branch, count)
+                more, count = element_lines(self._named_types(branch), count)
                 lines.extend(more)
             else:
                 count += len(branch.walk())
@@ -446,21 +448,46 @@ class _Player(_Friends):
         at = max(self._read_entry, 0)
         self._read_entry = at
         leaves = [
-            (leaf, self._shown(top.name, branch.name, at, self._batch.value(leaf.column, at)))
+            (self._spelled(branch, leaf), self._shown(top.name, branch.name, at, leaf.column))
             for top in self._layout()
             for branch in top.walk()
             if branch.btype not in NODES  # a base or an object split: ROOT gives it no leaf
             for leaf in branch.leaves
-            if self._active(leaf.column)
+            if self._active(leaf.column) and leaf.size >= 0  # ``GetLen``, as ``Show`` asks it
         ]
         print("\n".join(show_lines(at, leaves)))
 
-    def _shown(self, top: str, branch: str, entry: int, value: Any) -> Any:
+    def _named_types(self, branch: Any) -> Any:
+        """``branch`` and those under it, each leaf with its member's type; a base and an object
+        split have no leaf in ROOT, so nothing to type."""
+        leaves = [self._spelled(branch, leaf) for leaf in branch.leaves]
+        leaves = [] if branch.btype in NODES and branch.children else leaves
+        children = tuple(self._named_types(child) for child in branch.children)
+        return branch._replace(leaves=leaves, children=children)
+
+    def _spelled(self, branch: Any, leaf: Any) -> Any:
+        """``leaf`` with the type of the member it stands for, when that is an object: its
+        branch names only the class the member was split from."""
+        if leaf.classname != "TLeafElement" or leaf.typename != branch.classname:
+            return leaf
+        if branch.fid == WHOLE and leaf.typename not in SAID and not leaf.vector:
+            return leaf._replace(pointer=leaf.typename)  # an object no branch splits
+        if leaf.name == f"{leaf.branch}_":  # how many objects a collection holds
+            return leaf._replace(typename="Int_t")
+        return leaf._replace(typename=held_typename(self, branch, leaf) or leaf.typename)
+
+    def _shown(self, top: str, branch: str, entry: int, column: str) -> Any:
         """A branch's value in ``entry`` as ``Show`` prints it: as read, unless the tree is
-        being filled and the object its top branch holds says what reading it back sets."""
+        being filled and the object its top branch holds says what reading it back sets. An
+        object's number names the process that gave it as this session numbers processes."""
+        value = self._batch.value(column, entry)
         slot = self._store.slots.get(top) if self._store is not None else None
         shown = getattr(slot, "shown", None)
-        return value if shown is None else shown(branch, entry, value)
+        if shown is not None:
+            return shown(branch, entry, value)
+        if branch.rpartition(".")[2] == "fUniqueID":
+            return session_identifiers(value, self.GetCurrentFile())
+        return value
 
     def SetAlias(self, alias: str, expression: str) -> bool:
         self._aliases[alias] = expression
@@ -485,6 +512,10 @@ class _Player(_Friends):
         """How many rows ``Scan`` pauses after in ROOT; a script never waits here."""
 
 
+#: ``TBranchElement``'s ``fID`` of a branch holding each entry's object whole.
+WHOLE = -1
+#: The classes of an object ``TStreamerInfo::PrintValue`` prints the text of.
+SAID = ("TString", "string")
 #: ``TBranchElement``'s ``fType`` for a base and for an object member split, branches holding
 #: only the branches of their members - which a reader keeps a column for, and ROOT no leaf.
 NODES = (1, 2)

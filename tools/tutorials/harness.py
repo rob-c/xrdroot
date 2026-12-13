@@ -208,6 +208,7 @@ def oracle_key(
         parts.append("buffered")  # runs kept from before the shell's variables were dropped
     if tutorial.path in FORKING:
         parts.append(LINE_BUFFERED)
+    parts += [directory_sum(tutorials / read) for read in READING.get(tutorial.path, ())]
     seed = clock_seed(tutorial.path)
     if seed is not None:
         parts.append(f"seed={seed}")
@@ -271,6 +272,11 @@ PINNED_SEED = (
 #: call, so ROOT's run of such a tutorial is one it repeats, as xrdroot's is with ``--seed``.
 PINNED_CLOCK = "#define time(timer) {seed}"
 
+
+#: The tutorials whose output is made of directories other than their own: those that ROOT's
+#: build fills with files of its tests, :data:`.clean.BROUGHT`, which a run kept from before
+#: that was done never saw.
+READING = {"io/importCode.C": ("io/tree",)}
 
 #: The tutorials that fork workers with output still in C's buffer, which each worker then
 #: prints again as it ends: what is written to a terminal once is written to a pipe four times.

@@ -91,6 +91,8 @@ REWRITES = [
     # boundary goes before it, so the rule above passes it by. Only a pointer's width of digits
     # is one - eight and more - so a short hex number glued to a word stays compared.
     (re.compile(r"(?<=[A-Za-z_])0x[0-9a-fA-F]{8,}\b"), "0x<addr>"),
+    # Where the object a member points at is, as ``TTree::Show`` prints it: no ``0x`` at all.
+    (re.compile(r"(?<=\*\))[0-9a-fA-F]{8,}\b"), "0x<addr>"),
     (re.compile(r"\b\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?\b"), "<date>"),
     (
         re.compile(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|"
