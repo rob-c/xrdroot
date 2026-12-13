@@ -2147,7 +2147,24 @@ serv.SetItemField("/Debug", "_kind", "Text")
 
 `/h.json` is the hierarchy the tree is drawn from, `/<path>/root.json` the object as ROOT's `TBufferJSON` writes it (at either of the four compact levels, `?compact=0` to `3`), `/<path>/root.bin` the object streamed as the file writer lays it out, `/<path>/exe.json?method=` the value one of its methods returns, `/<path>/cmd.json` a command — `0` when it ran and `false` when it could not, which is what ROOT answers — and `/<path>/item.json` one item without its children. A browser drawing the tree is told only the fields that decide how an item looks, the ones ROOT spells with a leading `_`; the item's own value, the text of a `Text` item say, comes with `item.json`. The page itself loads JSROOT from the CDN `SetJSROOT` names — ROOT's own by default — and `SetDefaultPage` serves a page of your own in its place. What the server has no answer for is asked of `MissedRequest`, which a class made from `THttpServer` overrides: it is handed the request as a `THttpCallArg` and puts its answer in it, whole or - with `SetChunked` - a piece at a time.
 
-Nothing of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
+**Web sockets.** A class made from `THttpWSHandler` holds a conversation with a page, as `tutorials/http/ws.C` does. Registered with `Register` - or with `RegisterWS`, which lists it nowhere - it has its page at `<path>/`, which `GetDefaultPageContent` gives as text or as `file:` and a name, and its socket at `<path>/root.websocket`. Its `ProcessWS` is asked about each connection: `WS_CONNECT`, which it may refuse, `WS_READY`, `WS_DATA` with what the page sent in `GetPostData()`, and `WS_CLOSE`. `SendCharStarWS`, `SendWS` and `SendHeaderWS` send text, bytes or both to a connection, `CloseWS` ends it, and `GetNumWS`, `GetWS` and `HasWS` say who is there.
+
+```python
+class Echo(ROOT.THttpWSHandler):
+    def GetDefaultPageContent(self):
+        return "file:ws.htm"
+
+    def ProcessWS(self, arg):
+        if arg.IsMethod("WS_DATA"):
+            self.SendCharStarWS(arg.GetWSId(), f"you said {arg.GetPostData()}")
+        return True
+
+serv.Register("/folder1", Echo("name1", "title1"))   # http://127.0.0.1:8080/folder1/name1/
+```
+
+The protocol is RFC 6455's, whole messages of up to 64 MiB. A browser lets any page open a socket to any address, the loopback's too, so only the server's own pages may, unless `SetCors` - or `?cors=` in the URL - names another's origin, or `*`; a program that is no browser names none and is let in. The files beside a page are served where the handler's `CanServeFiles` says so, but never a hidden one or one outside its directory. ROOT's long polls, for a browser with no web sockets, are not answered. `ProcessWS` is called in the connection's own thread, one at a time with the server's other work, so it needs no event loop; a `TTimer` does, and fires when the program calls `gSystem->ProcessEvents()`.
+
+Nothing else of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
 
 **Complex numbers and URLs.** `TComplex` keeps ROOT's names (`Re`, `Im`,
 `Rho`, `Theta`, static `Sqrt`, `Exp`, `Power`) and print, `(4,0i)`, and does

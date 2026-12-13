@@ -26,7 +26,7 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from . import programs
+from . import events, programs
 from .objects import TNamed
 from .paths import expanded
 from .strings import TString
@@ -374,7 +374,8 @@ class TSystem(TNamed):
         return TString(programs.captured(str(command)).stdout.rstrip("\n"))
 
     def ProcessEvents(self) -> bool:
-        """``ProcessEvents``: the open windows - a browser - repaint and answer the mouse.
+        """``ProcessEvents``: the open windows - a browser - repaint and answer the mouse,
+        the timers that are due fire, and what a web page sent is dealt with.
 
         It says whether the program was interrupted, which nothing here does; with no
         window open there is nothing to serve, and Qt is not woken for it.
@@ -382,6 +383,7 @@ class TSystem(TNamed):
         from ...gui.browser.qt import process_events
 
         process_events()
+        events.go_round()
         return False
 
     def Sleep(self, milliseconds: Any) -> None:

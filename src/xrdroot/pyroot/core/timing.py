@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ...stdio import unflushed_call
+from . import events
 from .cformat import c_format
 from .messages import Error
 from .objects import TNamed, TObject
@@ -324,9 +325,10 @@ class TTimer(TObject):
     """``TTimer([command | object,] ms[, synchronous])``: something to do every ``ms``.
 
     ROOT runs a timer from its event loop, between the commands typed at its
-    prompt; a macro run in batch and ended (``root -b -q``) never gets back
-    to that loop, so its timer never fires - and here, with no event loop at
-    all, no timer does. Everything it was told is kept, to be asked back.
+    prompt and whenever the program calls ``gSystem->ProcessEvents()``. A macro run
+    in batch and ended (``root -b -q``) never gets back to that loop, so its timer
+    never fires; here the program's own calls are all the loop there is, so one that
+    makes them sees its timers fire, each when it is due and at most once a call.
     """
 
     def __init__(self, *args: Any) -> None:
@@ -335,7 +337,8 @@ class TTimer(TObject):
         self._command = str(given.pop(0)) if given and isinstance(given[0], str) else ""
         self._object = given.pop(0) if given and isinstance(given[0], TObject) else None
         self._time = int(given[0]) if given else 0
-        self._running = False
+        self._running = self._notifying = self._once = False
+        self.Reset()
 
     def SetCommand(self, command: str) -> None:
         self._command = str(command)
@@ -354,14 +357,67 @@ class TTimer(TObject):
 
     def TurnOn(self) -> None:
         self._running = True
+        events.join(self, self._turn)
 
     def TurnOff(self) -> None:
         self._running = False
+        events.leave(self)
+
+    _destruct = TurnOff
 
     def Start(self, ms: int = -1, single_shot: bool = False) -> None:
+        """``Start``: fire ``ms`` from now, and every ``ms`` after unless ``single_shot``."""
         if int(ms) >= 0:
             self._time = int(ms)
+        self._once = bool(single_shot)
+        self.Reset()
         self.TurnOn()
+
+    def Reset(self) -> None:
+        """``Reset``: count the time from now."""
+        self._timed_out = False
+        self._due = time.monotonic() + self._time / 1000
+
+    def HasTimedOut(self) -> bool:
+        return self._timed_out
+
+    def Timeout(self) -> None:
+        """``Timeout``: a signal, which a class made from this one may answer."""
+
+    def Notify(self) -> bool:
+        """``Notify``: what is done when the time is up - the object told, the command run -
+        and the count begun again."""
+        self.Timeout()
+        if self._object is not None:
+            self._object.HandleTimer(self)
+        if self._command:
+            from .troot import gROOT
+
+            gROOT.ProcessLine(self._command)
+        self.Reset()
+        return True
+
+    def CheckTimer(self, now: Any = None) -> bool:
+        """``CheckTimer``: fire if it is due; ``now`` is the clock's to say."""
+        del now
+        if time.monotonic() < self._due:
+            return False
+        self._timed_out = True
+        if self._once:
+            self.TurnOff()
+        self.Notify()
+        return True
+
+    def _turn(self) -> None:
+        """This timer's part of the event loop's round, which is none while it is firing: what
+        it does may well call ``ProcessEvents`` itself."""
+        if self._notifying:
+            return
+        self._notifying = True
+        try:
+            self.CheckTimer()
+        finally:
+            self._notifying = False
 
     def Stop(self) -> None:
         self.TurnOff()

@@ -15,8 +15,7 @@ from typing import Any, NoReturn
 
 from ...errors import UnsupportedFeatureError
 
-__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer", "RWebWindow",
-           "THttpWSHandler"]  # fmt: skip
+__all__ = ["RBrowser", "RFileDialog", "RGeomDescription", "RGeomViewer", "RWebWindow"]  # fmt: skip
 
 
 def _shown(what: str, given: Any) -> int:
@@ -255,14 +254,4 @@ class RGeomViewer(metaclass=_Refused):
     why = (
         "RGeomViewer draws a geometry in a web browser, and xrdroot opens none; "
         "TGeoVolume::Draw draws it in a canvas, which SaveAs writes to a picture"
-    )
-
-
-class THttpWSHandler(metaclass=_Refused):
-    """``THttpWSHandler``: the program's end of a web socket a browser holds open."""
-
-    why = (
-        "THttpWSHandler answers a web socket, which a browser holds open to be sent to, and "
-        "xrdroot's THttpServer answers requests one at a time and no web sockets; publish the "
-        "objects with THttpServer::Register, and let the page ask again for what changes"
     )

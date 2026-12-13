@@ -878,3 +878,11 @@ def test_a_sorted_list_puts_each_object_in_its_place_and_equals_in_the_order_the
     up.Add(ROOT.TObject())
     assert up.GetSize() == 4
     assert "Error in <TSortedList::Add>: object must be sortable" in capfd.readouterr().err
+
+
+def test_a_string_is_added_to_by_so_many_characters_of_another():
+    """``Append(text, n)`` is ``n`` of the text's own characters, and of one character ``n``."""
+    s = ROOT.TString()
+    s.Append("hello", 3).Append("x", 3).Append(b"abc").Prepend(ROOT.TString("hello"), 2)
+    s.Prepend("y", 2).Insert(2, "defg", 1)
+    assert s == "yydhehelxxxabc"

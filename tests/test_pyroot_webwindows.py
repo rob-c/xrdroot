@@ -77,7 +77,6 @@ def test_a_file_dialogue_is_told_its_filters_and_nobody_chooses():
     ("RBrowser", "cannot run in web batch mode"),
     ("RGeomDescription", "JSROOT draws it from"),
     ("RGeomViewer", "TGeoVolume::Draw draws it in a canvas"),
-    ("THttpWSHandler", "answers a web socket"),
 ])  # fmt: skip
 def test_what_only_a_browser_does_is_refused_in_a_sentence(name, said):
     """Made, or asked for a static function; a class made from it may be declared."""
@@ -104,10 +103,38 @@ def test_a_request_is_read_and_answered_through_its_argument():
     arg.SetBinary()
     arg.SetContent(b"\x00")
     assert (arg.IsContentType("application/x-binary"), arg.GetContent()) == (True, b"\x00")
+    arg.AddNoCacheHeader()
+    assert "no-store" in str(arg.GetHeader("Cache-Control"))
     with pytest.raises(UnsupportedFeatureError, match="a thread of its own"):
         arg.SetPostponed()
     with pytest.raises(UnsupportedFeatureError, match="hands out none"):
         arg.SetFile("/etc/hosts")
+
+
+def test_the_rest_of_a_request_is_read_from_its_argument_too():
+    arg = THttpCallArg()
+    assert (arg.GetUserName(), arg.GetTopName(), arg.GetWSId()) == (None, "", 0)
+    arg.SetPathName("folder")
+    arg.SetFileName("file.txt")
+    arg.SetTopName("top")
+    arg.SetUserName("who")
+    arg.SetWSId(7)
+    assert (arg.GetPathName(), arg.GetFileName()) == ("folder", "file.txt")
+    assert (arg.GetUserName(), arg.GetTopName(), arg.GetWSId()) == ("who", "top", 7)
+    assert (arg.GetWSKind(), arg.GetWSPlatform()) == ("websocket", "http")
+    arg.SetRequestHeader("Host: localhost:80\r\nAccept: */*\r\nnot a field\r\n")
+    assert arg.NumRequestHeader() == 2
+    assert [str(arg.GetRequestHeaderName(at)) for at in range(3)] == ["Host", "Accept", ""]
+    assert (arg.GetRequestHeader("Host"), arg.GetRequestHeader("Other")) == ("localhost:80", "")
+
+
+def test_what_came_with_a_request_is_text_or_bytes_and_so_many_of_them():
+    arg = THttpCallArg()
+    assert (arg.GetPostData(), arg.GetPostDataLength()) == ("", 0)
+    arg.SetPostData("grün")
+    assert (arg.GetPostData(), arg.GetPostDataLength()) == ("grün", 5)
+    arg.SetPostData(bytearray(b"\0\1\2"), 2)
+    assert (arg.GetPostData(), arg.GetPostDataLength()) == (b"\0\1", 2)
 
 
 class _Own(THttpServer):

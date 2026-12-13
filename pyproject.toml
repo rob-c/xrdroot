@@ -381,7 +381,7 @@ modules = ["xrdroot.cppstd"]
 hard = ["numpy", "pycxx", "pymaths"]
 
 [tool.xrdroot.components.ownership.core]
-modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.mapped", "xrdroot.random", "xrdroot.foam", "xrdroot.unuran", "xrdroot.confidence", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors"]
+modules = ["xrdroot.rootobject", "xrdroot.painting", "xrdroot.errors", "xrdroot.buffer", "xrdroot.compression", "xrdroot.stdio", "xrdroot.limits", "xrdroot.mapped", "xrdroot.random", "xrdroot.foam", "xrdroot.unuran", "xrdroot.confidence", "xrdroot.stats", "xrdroot.numerics", "xrdroot.cxx", "xrdroot.booking", "xrdroot.drawspec", "xrdroot.polybins", "xrdroot.xmldoc", "xrdroot.palette", "xrdroot.delaunay", "xrdroot.graphsmooth", "xrdroot.supsmu", "xrdroot.entries", "xrdroot.draw", "xrdroot.display", "xrdroot.library", "xrdroot.plugins", "xrdroot.jagged", "xrdroot.rootarrays", "xrdroot.notebook", "xrdroot.colors", "xrdroot.websocket"]
 depends = ["cppstd"]
 # The three engines are separate projects in this checkout - each with its own
 # pyproject, README and tests, installed from its own tag once it is on PyPI - and

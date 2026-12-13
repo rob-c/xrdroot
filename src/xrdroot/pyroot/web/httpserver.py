@@ -13,11 +13,14 @@ registered with it:
 ``/<path>/exe.json``  the value one of the object's methods returns
 ``/<path>/cmd.json``  a command, which is how a read-only server is driven
 ``/<path>/item.json`` the fields of one item of the hierarchy, without its children
+``/<path>/``          the page of a ``THttpWSHandler``, whose web socket is
+                      ``/<path>/root.websocket`` (:mod:`.sockets`)
 ===================  ==============================================================
 
 A server is reachable from anywhere on the machine, so it listens on the loopback
 interface unless its URL names another one, and it hands out only what
-:meth:`THttpServer.Register` put in it: no file of the disk is served, which is
+:meth:`THttpServer.Register` put in it: no file of the disk is served but the page a
+program names, and those beside it where its handler says they may be, which is
 why ``AddLocation`` is refused rather than offered. Requests are answered one
 thread each, and :meth:`THttpServer.SetTerminate` - or the server being garbage
 collected, or the interpreter exiting, which stops every live server before it
@@ -38,11 +41,12 @@ import atexit
 import json
 import mimetypes
 import re
+import socket
 import sys
 import threading
 import weakref
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
 from urllib.parse import unquote
@@ -53,8 +57,9 @@ from ...winfo import INFOS
 from ...writer import WBuffer, _record
 from ..core.objects import TNamed, TObject
 from ..core.strings import TString
-from .callarg import THttpCallArg
+from .callarg import NO_CACHE, THttpCallArg
 from .rootjson import object_json
+from .sockets import SOCKET, SocketServing, seen_through
 
 __all__ = ["THttpServer"]
 
@@ -87,10 +92,6 @@ ENDPOINTS = ("h.json", "item.json", "root.json", "root.bin", "exe.json", "cmd.js
 #: The schemes this can listen on. ``fastcgi:`` and ``https:`` are refused by name:
 #: one needs a FastCGI socket and a web server in front of it, the other a certificate.
 SCHEMES = ("http",)
-
-#: What ROOT sends with every reply, so that no browser or proxy ever caches an object
-#: that the program behind the server is still filling.
-NO_CACHE = "private, no-cache, no-store, must-revalidate, max-age=0, proxy-revalidate, s-maxage=0"
 
 #: The one command shape this can run by itself: ``/path/->Method(args)``, which names
 #: an object of the hierarchy and one of its methods. Everything else is C++ and goes
@@ -425,6 +426,13 @@ class _Gone:
         return _Reply(503, "text/plain; charset=utf-8",
                       b"The server that answered here has stopped")  # fmt: skip
 
+    def handler_at(self, path: str) -> None:
+        """No web socket is here any more."""
+
+    def process_ws(self, handler: Any, arg: THttpCallArg) -> bool:
+        """Nothing more is asked of a handler whose server has gone."""
+        return False
+
 
 class _Handler(BaseHTTPRequestHandler):
     """One request: routed by the server it belongs to, and answered with what it says."""
@@ -436,7 +444,10 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
     def do_GET(self) -> None:
-        self._serve(body=True)
+        if self.path.partition("?")[0].endswith("/" + SOCKET):
+            self._socket()
+        else:
+            self._serve(body=True)
 
     def do_HEAD(self) -> None:
         self._serve(body=False)
@@ -447,6 +458,16 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         """Silence: ROOT's server logs at its own level, and a test run's stderr is not
         the place for a browser's requests."""
+
+    def _socket(self) -> None:
+        """Be a web socket for as long as the browser holds it open, if it may."""
+        try:
+            refused = seen_through(self, cast(_Server, self.server))
+        except UnsupportedFeatureError as why:
+            refused = 501, str(why)
+        if refused is not None:
+            self._send(_Reply(refused[0], "text/plain; charset=utf-8", refused[1].encode(),
+                              (("Sec-WebSocket-Version", "13"),)))  # fmt: skip
 
     def _serve(self, body: bool, status: int = 0) -> None:
         if status:
@@ -484,6 +505,8 @@ class _Server(ThreadingHTTPServer):
         #: Set to end the loop, which is how a server is stopped from another thread -
         #: or from the interpreter, which cannot wait for a daemon thread to notice.
         self.stopping = threading.Event()
+        #: The connections that are web sockets, each with a thread waiting to hear from it.
+        self.sockets: set[socket.socket] = set()
         super().__init__(address, _Handler)
         self.thread = threading.Thread(target=self.serve, daemon=True,
                                        name=f"THttpServer:{self.server_address[1]}")  # fmt: skip
@@ -522,6 +545,11 @@ class _Server(ThreadingHTTPServer):
         if self.thread.is_alive() and not sys.is_finalizing():
             self.thread.join(timeout=5)
         self.server_close()
+        for held in list(self.sockets):
+            try:
+                held.shutdown(socket.SHUT_RDWR)
+            except OSError:  # the browser hung up first
+                continue
 
 
 @dataclass(frozen=True)
@@ -589,8 +617,10 @@ def _stop_live_servers() -> None:
 atexit.register(_stop_live_servers)
 
 
-class THttpServer(TNamed):
+class THttpServer(TNamed, SocketServing):
     """ROOT's ``THttpServer``: the objects registered with it, served over HTTP."""
+
+    _sniffer: _Sniffer
 
     def __init__(self, engine: str = "http:8080") -> None:
         """Listen where the engine URL says, and answer from a thread of its own.
@@ -598,9 +628,10 @@ class THttpServer(TNamed):
         The URL is ROOT's: ``http:port`` or ``http:host:port`` - ``http://host:port`` is
         the same URL written the way a browser writes it - then ``?`` and the options
         ``top=``, which names the root of the hierarchy, ``rw``, which lets a browser
-        call the published objects' methods, and ``thrds=N``, which is accepted and
-        changes nothing here - ROOT keeps a pool of N worker threads, and every request
-        is already a thread of its own.
+        call the published objects' methods, ``cors`` or ``cors=origin``, which is
+        :meth:`SetCors`, and ``thrds=N``, which is accepted and changes nothing here
+        - ROOT keeps a pool of N worker threads, and every request is already a thread of
+        its own.
         """
         super().__init__("http", SESSION_TITLE)
         self._engine = _engine(engine)
@@ -610,6 +641,9 @@ class THttpServer(TNamed):
         self._default_page = ""
         self._terminated = False
         self._lock = threading.RLock()
+        self._without_sockets()
+        if "cors" in self._engine.options:
+            self.SetCors(self._engine.options["cors"] or "*")
         self._httpd: _Server | None = None
         LIVE.add(self)
         self._listen()
@@ -787,6 +821,13 @@ class THttpServer(TNamed):
         with self._lock:
             self.MissedRequest(arg)
 
+    def _otherwise(self, address: str, query: str) -> _Reply:
+        """The answer of a web socket's handler, or else of the program's ``MissedRequest``."""
+        arg = self._handler_answer(address)
+        if arg is None:
+            return self._missed(address, query)
+        return _Reply(200, arg.GetContentType(), arg.GetContent(), arg.headers())
+
     def _missed(self, address: str, query: str) -> _Reply:
         """What the program's own ``MissedRequest`` answers, whole or in pieces."""
         arg = THttpCallArg()
@@ -819,8 +860,10 @@ class THttpServer(TNamed):
         parts = _split(address)
         try:
             with self._lock:
-                reply = self._route(parts, asked)
-            return self._missed(address, query) if reply.status == 404 else reply
+                reply = _Reply(*NOT_FOUND) if self._only else self._route(parts, asked)
+            if reply.status == 404:
+                reply = self._otherwise(address, query)
+            return replace(reply, headers=(*reply.headers, *self._cors_headers()))
         except UnsupportedFeatureError as refusal:
             return _refused(refusal)
 
