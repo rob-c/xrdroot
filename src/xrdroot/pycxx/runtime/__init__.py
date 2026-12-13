@@ -27,6 +27,7 @@ from . import (
     cstdio,
     gtest,
     istreams,
+    linkage,
     namespace,
     objects,
     overloads,
@@ -378,6 +379,7 @@ cells = _import_module("pycxx.runtime.cells")  # the engine's own object  # noqa
 cmath = _import_module("pycxx.runtime.cmath")  # the engine's own object  # noqa: F811 - the engine's own binding
 cstdio = _import_module("pycxx.runtime.cstdio")  # the engine's own object  # noqa: F811 - the engine's own binding
 istreams = _import_module("pycxx.runtime.istreams")  # the engine's own object  # noqa: F811 - the engine's own binding
+linkage = _import_module("pycxx.runtime.linkage")  # the engine's own object  # noqa: F811 - the engine's own binding
 namespace = _import_module("pycxx.runtime.namespace")  # the engine's own object  # noqa: F811 - the engine's own binding
 objects = _import_module("pycxx.runtime.objects")  # the engine's own object  # noqa: F811 - the engine's own binding
 overloads = _import_module("pycxx.runtime.overloads")  # the engine's own object  # noqa: F811 - the engine's own binding
@@ -571,6 +573,7 @@ __all__ = [
     "isnan",
     "istream",
     "istreams",
+    "linkage",
     "istringstream",
     "iterate",
     "left",
