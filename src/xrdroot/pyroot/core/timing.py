@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import calendar
+import datetime
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 from .cformat import c_format
@@ -213,6 +216,15 @@ class TDatime(TObject):
     def Convert(self, toGMT: bool = False) -> int:
         return int(time.mktime(self._t))
 
+    def Get(self) -> int:
+        """``Get``: the moment in one whole number, as a file keeps it - six fields of bits,
+        the years counted from 1995."""
+        fields = self._t
+        packed = fields.tm_year - 1995
+        for value, bits in zip(fields[1:6], (4, 5, 5, 6, 6), strict=True):
+            packed = packed << bits | value
+        return packed
+
     def GetDate(self) -> int:
         return self._t.tm_year * 10000 + self._t.tm_mon * 100 + self._t.tm_mday
 
@@ -258,8 +270,45 @@ class TDatime(TObject):
         return self.Convert()
 
 
+class _Calendar:
+    """A member function of ``TTimeStamp`` that is of the calendar: asked of the class it is
+    given a date, ``(day, month, year)``, and asked of a moment it is of that one's, in UTC or
+    the local time zone, so many seconds on."""
+
+    def __init__(self, of: Callable[[datetime.date], int], title: str) -> None:
+        self._of, self.__doc__ = of, title
+
+    def __get__(self, moment: Any, owner: Any = None) -> Callable[..., int]:
+        def asked(*given: Any) -> int:
+            if len(given) == 3:
+                day, month, year = given
+                return self._of(datetime.date(year, month, day))
+            return self._of(_day_of(moment, *given))
+
+        return asked
+
+
+def _day_of(moment: Any, utc: bool = True, later: int = 0) -> datetime.date:
+    """The day ``moment`` is in, ``later`` seconds on."""
+    zone = time.gmtime if utc else time.localtime
+    return datetime.date(*zone(moment.GetSec() + later)[:3])
+
+
+def _week(day: datetime.date) -> int:
+    year, week, _ = day.isocalendar()
+    return 100 * year + week
+
+
 class TTimeStamp(TDatime):
     """``TTimeStamp``: a moment, which is a date and time here, to the second."""
+
+    GetDayOfYear = _Calendar(lambda day: day.timetuple().tm_yday, "``GetDayOfYear``: from 1.")
+    GetDayOfWeek = _Calendar(datetime.date.isoweekday, "``GetDayOfWeek``: from 1 for Monday to 7.")
+    GetWeek = _Calendar(_week, "``GetWeek``: the year and its week, 202653, as ISO 8601's.")
+
+    @staticmethod
+    def IsLeapYear(year: int) -> bool:
+        return calendar.isleap(year)
 
     def AsDouble(self) -> float:
         return float(self.Convert())
