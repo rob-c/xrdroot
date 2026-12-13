@@ -351,6 +351,7 @@ extensions = [
     { caller = "xrdroot.pyroot.web.httpserver", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
     { caller = "xrdroot.pyroot", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
     { caller = "xrdroot.pyroot", point = "interpreter.application", provider = "pycint", target = "xrdroot.pycint.runtime.application:gApplication" },
+    { caller = "xrdroot.pyroot.web.webwindow", point = "interpreter.application", provider = "pycint", target = "xrdroot.pycint.runtime.application:gApplication" },
     { caller = "xrdroot.pyroot.core.systemsession", point = "interpreter.application_class", provider = "pycint", target = "xrdroot.pycint.runtime.application:TApplication" },
     { caller = "xrdroot.pyroot.core.troot", point = "interpreter.process_line_fast", provider = "pycint", target = "xrdroot.pycint.execute:process_line_fast" },
     # The namespace brings in this binding on the first touch of the interpreter, as ROOT does.
@@ -360,6 +361,8 @@ extensions = [
     { caller = "xrdroot.session", point = "interpreter.run", provider = "pycint", target = "xrdroot.pycint.execute:run" },
     { caller = "xrdroot.session", point = "interpreter.process_line", provider = "pycint", target = "xrdroot.pycint.execute:process_line" },
     { caller = "xrdroot.pyroot.rdf.jitted", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
+    # A collection's filter and a table's column are lines of C++ over the items it holds.
+    { caller = "xrdroot.pyroot.eve7.collections", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
     { caller = "xrdroot.pyroot.trees.selector", point = "interpreter.run_source", provider = "pycint", target = "xrdroot.pycint.execute:run_source" },
     { caller = "xrdroot.pyroot.rdf.batched", point = "interpreter.dialect", provider = "pycint", target = "xrdroot.pycint.dialect:dialect" },
     { caller = "xrdroot.rdf.values", point = "rdf.objects", provider = "pyroot", target = "xrdroot.pyroot.rdf.objects:kinds" },
@@ -424,8 +427,9 @@ depends = ["core", "hist", "io"]
 hard = ["numpy", "pyrdf"]
 
 [tool.xrdroot.components.ownership.geom]
-modules = ["xrdroot.geom"]
-depends = ["core"]
+# The event display's elements are solids, outlines and tracks in space: the same arithmetic.
+modules = ["xrdroot.geom", "xrdroot.eve"]
+depends = ["core", "cppstd"]
 hard = ["numpy", "pygeom"]
 optional = ["pyvista", "plotly"]
 
