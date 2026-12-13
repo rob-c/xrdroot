@@ -1077,9 +1077,10 @@ def _numbers_of(typecode: str) -> Callable[[WBuffer, str, Any], None]:
     return write
 
 
-#: The vectors of numbers a ``TNDArrayT`` keeps its cells and sizes in, by NumPy's code.
+#: The vectors of numbers a ``TNDArrayT`` keeps its cells and sizes in, and the event display's
+#: solids their faces, by NumPy's code.
 NUMBER_VECTORS = {"float": "f", "Long64_t": "q", "long": "q", "int": "i", "short": "h",
-                  "char": "b"}
+                  "char": "b", "unsigned int": "I"}
 STL_WRITERS.update(
     {f"vector<{kind}>": _numbers_of(code) for kind, code in NUMBER_VECTORS.items()}
 )
@@ -1105,7 +1106,7 @@ def _write_tnamed(buf: WBuffer, value: Any, bits: int = BITS) -> None:
     named = value if isinstance(value, dict) else {}
     # The bits go out as they came in: a TEfficiency keeps its settings there.
     bits = int(named.get("fBits", bits))
-    if named.get("pidf") is None:
+    if named.get("pidf") is None and not named.get("fUniqueID"):
         buf.named(str(named.get("fName", "")), str(named.get("fTitle", "")), bits)
         return
     index = buf.start(1)

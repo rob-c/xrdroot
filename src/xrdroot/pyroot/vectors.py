@@ -146,6 +146,16 @@ class TVectorD(TObject):
         self._v = np.abs(self._v)
         return self
 
+    def Sqr(self) -> TVectorD:
+        """``Sqr``: every element replaced by its square."""
+        self._v = np.square(self._v)
+        return self
+
+    def Sqrt(self) -> TVectorD:
+        """``Sqrt``: every element replaced by its square root."""
+        self._v = np.sqrt(self._v)
+        return self
+
     def Max(self) -> float:
         return float(self._v.max())
 

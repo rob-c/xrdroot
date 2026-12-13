@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from ...cppstd.arith import f32
 from ...plot.colors import COLORS
 from .palettes import PLACES, stops_of
 
@@ -89,6 +90,23 @@ BUILT_IN = 1178
 PALETTE_SIZE = 255
 
 
+#: ROOT's first colours as it gives them, in fractions that are no 255ths.
+FRACTIONS: dict[int, RGB] = {
+    8: (0.35, 0.83, 0.33), 9: (0.35, 0.33, 0.85), 10: (0.999, 0.999, 0.999),
+    11: (0.754, 0.715, 0.676), 12: (0.3, 0.3, 0.3), 13: (0.4, 0.4, 0.4), 14: (0.5, 0.5, 0.5),
+    15: (0.6, 0.6, 0.6), 16: (0.7, 0.7, 0.7), 17: (0.8, 0.8, 0.8), 18: (0.9, 0.9, 0.9),
+    19: (0.95, 0.95, 0.95), 20: (0.8, 0.78, 0.67), 21: (0.8, 0.78, 0.67), 22: (0.76, 0.75, 0.66),
+    23: (0.73, 0.71, 0.64), 24: (0.7, 0.65, 0.59), 25: (0.72, 0.64, 0.61), 26: (0.68, 0.6, 0.55),
+    27: (0.61, 0.56, 0.51), 28: (0.53, 0.4, 0.34), 29: (0.69, 0.81, 0.78), 30: (0.52, 0.76, 0.64),
+    31: (0.54, 0.66, 0.63), 32: (0.51, 0.62, 0.55), 33: (0.68, 0.74, 0.78), 34: (0.48, 0.56, 0.6),
+    35: (0.46, 0.54, 0.57), 36: (0.41, 0.51, 0.59), 37: (0.43, 0.48, 0.52), 38: (0.49, 0.6, 0.82),
+    39: (0.5, 0.5, 0.61), 40: (0.67, 0.65, 0.75), 41: (0.83, 0.81, 0.53), 42: (0.87, 0.73, 0.53),
+    43: (0.74, 0.62, 0.51), 44: (0.78, 0.6, 0.49), 45: (0.75, 0.51, 0.47), 46: (0.81, 0.37, 0.38),
+    47: (0.67, 0.56, 0.58), 48: (0.65, 0.47, 0.48), 49: (0.58, 0.41, 0.44),
+    50: (0.83, 0.35, 0.33),
+}  # fmt: skip
+
+
 def _hex_rgb(hexed: str) -> RGB:
     """``"#rrggbb"`` as three fractions."""
     return tuple(int(hexed[at : at + 2], 16) / 255 for at in (1, 3, 5))  # type: ignore[return-value]
@@ -118,6 +136,20 @@ def _single(value: float) -> float:
     return float(np.float32(value))
 
 
+def shades(stops: Sequence[float], channels: Sequence[Sequence[float]], count: int) -> list[RGB]:
+    """``count`` colours laid between the stops: between each two go as many as their share of
+    ``count``, each a step of the straight line between the two, as ROOT lays them."""
+    made: list[RGB] = []
+    for at in range(1, len(stops)):
+        between = math.floor(count * stops[at]) - math.floor(count * stops[at - 1])
+        for step in range(between):
+            red, green, blue = (
+                _single(c[at - 1] + step * (c[at] - c[at - 1]) / between) for c in channels
+            )
+            made.append((red, green, blue))
+    return made
+
+
 def gradient(
     stops: Sequence[float],
     red: Sequence[float],
@@ -126,41 +158,29 @@ def gradient(
     count: int,
     alpha: float = 1.0,
 ) -> list[int]:
-    """``TColor::CreateGradientColorTable``: ``count`` new colours laid between the stops.
-
-    Between each two stops go as many colours as their share of ``count``,
-    each a step of the straight line between the two, as ROOT lays them.
-    """
+    """``TColor::CreateGradientColorTable``: ``count`` new colours laid between the stops."""
     first = free_index()
-    made: list[int] = []
-    for at in range(1, len(stops)):
-        between = math.floor(count * stops[at]) - math.floor(count * stops[at - 1])
-        for step in range(between):
-            channels = tuple(
-                _single(c[at - 1] + step * (c[at] - c[at - 1]) / between)
-                for c in (red, green, blue)
-            )
-            made.append(_register(first + len(made), channels, alpha))  # type: ignore[arg-type]
+    laid = shades(stops, (red, green, blue), count)
+    made = [_register(first + at, shade, alpha) for at, shade in enumerate(laid)]
     # ROOT makes these with the constructor that sets no RGB, which counts each one once.
     DEFINED["count"] += len(made)
     return made
 
 
-def laid_at_start(shades: Sequence[RGB]) -> list[int]:
+def laid_at_start(colours: Sequence[RGB]) -> list[int]:
     """Colours ROOT has from the start of a session and this one makes when first asked for
     them - its default palette: in the table like any made, the last of those it is built
     with, and counted by nothing, since to ``TColor::DefinedColors`` they are not new."""
-    first = BUILT_IN + 1 - len(shades)
-    return [_register(first + at, shade) for at, shade in enumerate(shades)]
+    first = BUILT_IN + 1 - len(colours)
+    return [_register(first + at, colour) for at, colour in enumerate(colours)]
 
 
 def default_palette() -> list[int]:
     """``kBird``'s colours, laid the first time they are asked for by index."""
-    from ...plot.colors import PALETTES
-
-    if 57 not in LAID:
-        LAID[57] = laid_at_start([_hex_rgb(shade) for shade in PALETTES["bird"]])
-    return list(LAID[57])
+    bird = PALETTE_NUMBERS["kBird"]
+    if bird not in LAID:
+        LAID[bird] = laid_at_start(shades(PLACES, stops_of(bird), PALETTE_SIZE))
+    return list(LAID[bird])
 
 
 def palette_indices(number: int, alpha: float = 1.0) -> list[int] | None:
@@ -185,8 +205,9 @@ def palette_indices(number: int, alpha: float = 1.0) -> list[int] | None:
 
 
 def _eighths(fraction: float) -> float:
-    """A channel to the 255ths a screen of eight bits shows: ``Int_t(r * 255 + 0.5) / 255``."""
-    return int(min(max(fraction, 0.0), 1.0) * 255 + 0.5) / 255
+    """A channel, a ``float``, to the 255ths a screen of eight bits shows - the one below it,
+    as ``Int_t(r * 255)`` is."""
+    return int(f32(f32(min(max(fraction, 0.0), 1.0)) * 255.0)) / 255
 
 
 def _channel(value: Any) -> float:
@@ -198,14 +219,17 @@ def _channel(value: Any) -> float:
 #: ``TColor::GetColor``'s tolerance on a screen of eight bits a colour: a colour within one
 #: 255th of another in each channel is that colour - ROOT's grey 18, 0.9, is ``#e6e6e6``.
 THRESHOLD = 1.0 / 255.0
+#: The tolerance in use, which ``TColor::SetColorThreshold`` changes.
+TOLERANCE = [THRESHOLD]
 
 
 def _near(index: int, rgb: RGB) -> bool:
-    return all(abs(have - want) <= THRESHOLD for have, want in zip(rgb_of(index), rgb, strict=True))
+    pairs = zip(rgb_of(index), rgb, strict=True)
+    return all(abs(have - want) <= TOLERANCE[0] for have, want in pairs)
 
 
 def _closest(rgb: RGB) -> int | None:
-    """The first colour of the table within ``THRESHOLD`` of ``rgb``, or ``None``."""
+    """The first colour of the table within ``TOLERANCE`` of ``rgb``, or ``None``."""
     for index in sorted(set(COLORS) | set(MADE)):
         opaque = ALPHA.get(index, 1.0) == 1.0  # one made see-through is not this colour
         if opaque and _near(index, rgb):
@@ -245,7 +269,7 @@ def _get_hex_color(text: str) -> int:
 
 
 def _closest_alpha(rgb: RGB, alpha: float) -> int | None:
-    """A colour made with this opacity and within ``THRESHOLD`` of ``rgb``, or ``None``."""
+    """A colour made with this opacity and within ``TOLERANCE`` of ``rgb``, or ``None``."""
     return next((index for index in sorted(MADE) if ALPHA.get(index) == alpha
                  and _near(index, rgb)), None)  # fmt: skip
 
@@ -287,14 +311,19 @@ class TColor:
         """``GetTitle``: ``#rrggbb``, which ROOT titles a colour with as its RGB is set."""
         return self.AsHexString()
 
+    def _told(self) -> RGB:
+        """What the colour says it is: one of ROOT's own, the fractions ROOT makes it of."""
+        own = self._number not in MADE and self._number in FRACTIONS
+        return FRACTIONS[self._number] if own else rgb_of(self._number)
+
     def GetRed(self) -> float:
-        return rgb_of(self._number)[0]
+        return self._told()[0]
 
     def GetGreen(self) -> float:
-        return rgb_of(self._number)[1]
+        return self._told()[1]
 
     def GetBlue(self) -> float:
-        return rgb_of(self._number)[2]
+        return self._told()[2]
 
     def GetAlpha(self) -> float:
         return ALPHA.get(self._number, 1.0)
@@ -327,6 +356,12 @@ class TColor:
         if len(args) in (3, 4):  # ROOT's takes the channels to the 255ths it searches with
             args = (*(_eighths(_channel(c)) for c in args[:3]), *args[3:])
         return _get_color(*args)
+
+    @staticmethod
+    def SetColorThreshold(threshold: float) -> None:
+        """``SetColorThreshold``: how far in each channel a colour asked for may be from one
+        there is and be that one; below nothing, what it is to start with."""
+        TOLERANCE[0] = float(threshold) if threshold >= 0 else THRESHOLD
 
     def GetPixel(self) -> int:
         """``GetPixel``: the screen's number for this colour, 0 where there is no screen."""

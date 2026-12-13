@@ -23,8 +23,10 @@ from .managerwrite import manager_record
 __all__ = ["from_file", "to_file"]
 
 def from_file(filename: str) -> TGeoManager:
-    """The ``TGeoManager`` the ROOT file at ``filename`` holds, closed and current."""
-    reading = TFile.Open(filename)
+    """The ``TGeoManager`` the ROOT file at ``filename`` holds, closed and current. One on the
+    web is read through ``TFile``'s cache, which keeps a copy where ``SetCacheFileDir`` said."""
+    cached = ("CACHEREAD",) if "http" in filename else ()
+    reading = TFile.Open(filename, *cached)
     if reading is None:
         raise UnsupportedFeatureError(
             f"the file {filename!r} is neither a GDML document nor a ROOT file, so there is no "
