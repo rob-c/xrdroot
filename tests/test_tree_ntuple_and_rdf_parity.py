@@ -870,7 +870,7 @@ def test_rdf_friends_snapshot_chain_and_persisted_ffriends(tmp_path: Path) -> No
     p_auto = tmp_path / "auto_friends.root"
     fa = ROOT.TFile(str(p_auto), "RECREATE")
     t_empty = ROOT.TTree("empty", "empty")
-    assert t_empty.Write() == 0
+    assert t_empty.Write() > 0  # as ROOT 6.40.04 writes one, key and all
     ta = ROOT.TTree("t1", "t1")
     tb = ROOT.TTree("t2", "t2")
     val = array.array("i", [42])

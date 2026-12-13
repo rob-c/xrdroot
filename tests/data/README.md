@@ -76,6 +76,8 @@ The layouts it writes trees with were harvested the same way — from
 | `vector-6.40.root` | a `TVectorD` of three elements, written by ROOT 6.40.04 with `TVectorD v(3); v[0] = 1.5; v[1] = 2.5; v[2] = -0.5; v.Write("v");` |
 | `parallel-canvas-6.40.root` | a `TCanvas` of two pads written by ROOT 6.40.04 from `parallel_canvas.C`: parallel coordinates of a twelve-entry tree with a range on one axis in the first, a `TH3D` drawn `lego1` in the second - the donor of `TPad`, `TVirtualPad`, `TAttPad`, `TAttCanvas`, `TFrame`, `TWbox`, the `TParallelCoord` classes and `TEntryList` with its blocks |
 | `parallel_canvas.C` | not a ROOT file: the macro ROOT ran to write `parallel-canvas-6.40.root` |
+| `friends-6.40.root` | a tree with no branches, one filled with none, and a tree with four friends - one in its own file, two given by the name of theirs and one given as a tree - made by ROOT 6.40.04 from `friends_donor.C`: the donor of the `TFriendElement` layout and of how a tree's `fFriends` is streamed |
+| `friends_donor.C` | not a ROOT file: the macro ROOT ran to write `friends-6.40.root` |
 | `map-branches-6.40.root` | one branch of every associative container and complex sequence this kit writes, both ways ROOT writes one, made by ROOT 6.40.04 through the dictionary `map_branches.h` carries the commands for - the donor of the split map's branch fields and the whole column's member-wise head |
 | `map_branches.C` | not a ROOT file: the macro ROOT ran to write `map-branches-6.40.root` |
 | `map_branches.h` | not a ROOT file: the `#pragma link` lines `rootcling` needs before ROOT can branch a map or a sequence of complexes |
