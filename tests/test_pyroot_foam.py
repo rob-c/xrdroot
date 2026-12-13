@@ -9,6 +9,7 @@ in it depends on a machine's ``libm`` and the text is the same everywhere.
 from __future__ import annotations
 
 import ctypes
+import importlib
 from pathlib import Path
 
 import numpy as np
@@ -418,8 +419,17 @@ def _written_foam(foam, path):
     return listed
 
 
-def test_a_written_foam_holds_every_number_of_root_s_to_the_bit(tmp_path, roots):
-    """Cells, monitor, histograms, generator: three and a half thousand values."""
+@pytest.fixture
+def arm64(monkeypatch, fused):
+    """Every multiply-add of the foam, its histograms and its generator fused, as in the ROOT that
+    wrote ``foam-6.40.root``: each engine decides for itself, by the machine it runs on."""
+    for engine in ("pyfoam", "pymaths", "pyrandom"):
+        monkeypatch.setattr(importlib.import_module(f"{engine}.contraction"), "CONTRACTS", True)
+
+
+def test_a_written_foam_holds_every_number_of_root_s_to_the_bit(tmp_path, roots, arm64):
+    """Cells, monitor, histograms, generator: three and a half thousand values, of a ROOT that
+    was built for an arm64 Mac."""
     _written_foam(_donor(), tmp_path / "ours.root")
     with xrdroot.open_root(str(tmp_path / "ours.root")) as handle:
         ours = dict(_numbers(handle["FoamX"]))
