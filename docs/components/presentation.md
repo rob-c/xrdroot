@@ -11,8 +11,16 @@ updated: "2026-11-23T14:08:15.000Z"
 ## geom
 
 Geometry owns shapes, matrices, placements, scene traversal and projection data
-under `xrdroot.geom`. Its only direct component dependency is core. A geometry
-model must be usable without importing canvas or an optional scene renderer.
+under `xrdroot.geom`, and the description of a geometry a web page is sent in
+`geom.description`. A geometry model must be usable without importing canvas or
+an optional scene renderer.
+
+It also owns `xrdroot.eve`, the arithmetic of ROOT 7's event display: placements,
+the buffers a solid is drawn from, projections, tracks through a field,
+calorimeter cells, and solids cut out of others. It names no class of ROOT's;
+the `REve` classes over it are `xrdroot.pyroot.eve7`. Its direct component
+dependencies are core, and cppstd for the one rule it needs of when a
+multiplication and an addition are rounded together.
 
 Pure `View3D` projection behavior lives in `geom.projection`; the old
 `canvas.view3d` names re-export the same objects. Scene point collection lives

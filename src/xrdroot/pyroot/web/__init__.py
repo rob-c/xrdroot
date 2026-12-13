@@ -4,7 +4,8 @@ Its endpoints answer a browser - the hierarchy, one object's JSON, one object's
 streamed record, the value of a method, a command - and nothing of the machine's
 filesystem, which ROOT's ``AddLocation`` would also publish and this refuses. What it has no
 answer for is the program's own to give (:mod:`.callarg`). The windows ROOT 7 opens in a web
-browser are :mod:`.webwindow`'s, and are never opened.
+browser are :mod:`.webwindow`'s, and are never opened; what one that draws a geometry would be
+sent is :mod:`.geomdata`'s.
 """
 
 from __future__ import annotations

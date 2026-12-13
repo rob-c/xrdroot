@@ -51,6 +51,7 @@ flowchart BT
   core --> spectrum
   core --> fits
   core --> geom
+  cppstd --> geom
   hist --> io
   hist --> roofit
   hist --> roostats

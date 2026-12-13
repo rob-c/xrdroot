@@ -64,7 +64,7 @@ edge. The authoritative map is `[tool.xrdroot.components]` in `pyproject.toml`.
 | [fits](analysis.md#fits) | FITS data engine | core |
 | [io](io.md#io) | ROOT files, trees, streamers and RNTuple | core, hist |
 | [rdf](io.md#rdf) | Engine data-frame execution | core, hist, io |
-| [geom](presentation.md#geom) | Geometry models and scene data | core |
+| [geom](presentation.md#geom) | Geometry models, scene data and the event display's arithmetic | core, cppstd |
 | [graphics](presentation.md#graphics) | Canvas painting and plotting backends | core, hist, geom |
 | [roofit](analysis.md#roofit) | Statistical models, data and likelihood fitting | core, hist, cppstd |
 | [roostats](analysis.md#roostats) | Inference, intervals and hypothesis tests | core, hist, roofit |
