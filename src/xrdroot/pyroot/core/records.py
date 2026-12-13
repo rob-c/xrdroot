@@ -210,6 +210,13 @@ def _list_from(cls: Any) -> Any:
     return made
 
 
+def _poly_from(members: Any) -> Any:
+    """A ``TH2Poly`` again, by the part of the kit that has the class, gathered for it."""
+    from ..polyread import poly_from
+
+    return poly_from(members)
+
+
 def _geometry_from(members: Any) -> Any:
     """A ``TGeoManager`` record, made into the geometry it describes, as ROOT reads one: by
     the geometry part of the kit, loaded only when a file holds a geometry."""
@@ -222,6 +229,7 @@ def _register() -> None:
     from .collections import THashList, TList
 
     register_members("TGeoManager", _geometry_from)
+    register_members("TH2Poly", _poly_from)
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

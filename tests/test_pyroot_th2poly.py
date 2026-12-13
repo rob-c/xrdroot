@@ -95,7 +95,10 @@ def test_a_polygon_histogram_is_painted_as_its_option_says(tmp_path: Any) -> Non
     kinds = [getattr(obj, "classname", "") for obj, _ in canvas.primitives]
     h.Draw("L same")
     canvas.SaveAs(str(tmp_path / "poly.png"))
-    expect((kinds.count("TLatex"), 23), (kinds.count("TPolyLine"), 46))
+    # A text only where a bin holds something: ``PaintTH2PolyText`` passes the empty ones over.
+    written = sum(content != 0 for content in h._xrd_bins.contents)
+    assert 0 < written < 23
+    expect((kinds.count("TLatex"), written), (kinds.count("TPolyLine"), 46))
 
 
 def test_a_2d_histogram_leaves_cells_below_its_minimum_unpainted(tmp_path: Any) -> None:

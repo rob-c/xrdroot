@@ -51,6 +51,7 @@ The layouts it writes trees with were harvested the same way — from
 | `tformula-v14.root` | the same functions written by ROOT 6.34, whose `TFormula` is version 14 and carries `fNumber` |
 | `embedded-tbox.root` | a `TH1F` ROOT filled with `FillRandom("gaus", 5)` from `gRandom` at its first seed, with a `TBox` among its functions |
 | `tgme.root` | a `TGraphMultiErrors` whose containers are written field by field, and a `TMultiGraph` fitted with `pol1`, whose `fSave` is ROOT's own evaluation of it |
+| `th2poly.root` | two `TH2Poly` written by `th2poly.C`: one of plain bins with titled axes, one whose first bin is two polygons, with weights and limits |
 | `chain.1.root`, `chain.2.root` | one tree of whole objects written as two files, read as one chain |
 | `chain.flat.1.root`, `chain.flat.2.root` | thirty-five columns in two files of five entries, each value the negative of its entry across both |
 | `join1.root`, `join2.root`, `join3.root` | three trees of ten entries each, read as friends of one another |

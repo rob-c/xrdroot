@@ -8,12 +8,13 @@ the histogram is its frame and axes, then each bin as its option says:
 filled in the palette's colour for its content (``COL``, with the palette
 beside it for ``Z``), outlined (``L``), its content written in it
 (``TEXT``), marked (``P``). What it paints is made afresh each time its pad
-is painted. The frame carries no stats box: a ``TH2Poly``'s moments are
-kept, and asked of it, but not drawn.
+is painted. The frame carries the histogram's name, entries and moments,
+which the statistics box is made of.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 from typing import Any
 
@@ -26,9 +27,9 @@ from ._pythonization._uhi import UnifiedHistogram
 from ._pythonization._uhi.indexing import _compute_common_index
 from ._pythonization._uhi.plotting import _grid_by_copy
 from .core.contours import USER_CONTOUR, Contoured
-from .core.objects import TAttFill, TAttLine, TAttMarker, TNamed
+from .core.objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
 
-__all__ = ["TH2Poly", "TProfile2Poly", "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
+__all__ = ["TH2Poly", "TH2PolyBin", "TProfile2Poly", "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
            "kERRORSPREADG"]  # fmt: skip
 
 #: ``EErrorType``, the option a profile's ``SetErrorOption`` takes, as ``TProfile.h``
@@ -88,6 +89,7 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
         #: ``fCellX``/``fCellY`` and the two ranges, as the constructor was given them: ROOT's
         #: macro writes them back, and a floating histogram has no cell count of its own.
         self._xrd_cells = source._xrd_cells if source else self._cell_counts(ranges)
+        self._titled(source, title)
         self._extremes, self._stats = [UNSET, UNSET], True
         #: What each bin was added as, where that was an object: its name is the bin's.
         self._xrd_shapes: dict[int, Any] = dict(source._xrd_shapes) if source else {}
@@ -98,6 +100,13 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
         if self._xrd_cells[0]:  # ``nx`` and ``ny`` are the cells a fill's bin is looked for in
             self._xrd_bins.partition(self._xrd_cells[0], self._xrd_cells[3])
         self._copied(source)
+
+    def _titled(self, source: TH2Poly | None, title: Any) -> None:
+        """The axes of the one being copied, or else none yet but those the title names."""
+        #: ``fXaxis``, ``fYaxis`` and ``fZaxis``, each made as it is first asked for.
+        self._xrd_axes: dict[str, Any] = copy.deepcopy(source._xrd_axes) if source else {}
+        if source is None:
+            self.SetTitle(title)
 
     @staticmethod
     def _called(source: TH2Poly | None, name: Any, title: Any) -> tuple[str, str]:
@@ -180,14 +189,42 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
         self._xrd_bins.partition(n, m)
 
     def GetBinName(self, bin: int) -> str:
-        """``GetBinName``: the name of the graph a bin was added as, or an empty string."""
-        shape: Any = self._xrd_shapes.get(int(bin))
+        """``GetBinName``: the name of the graph a bin is - ``Graph``, the one ROOT makes of a
+        bin given by its corners - or an empty string if there is no such bin."""
+        shape: Any = self._shape(int(bin))
         return str(shape.GetName()) if hasattr(shape, "GetName") else ""
 
     def GetBinTitle(self, bin: int) -> str:
-        """``GetBinTitle``: the title of the graph a bin was added as, or an empty string."""
-        shape: Any = self._xrd_shapes.get(int(bin))
+        """``GetBinTitle``: the title of the graph a bin is, or an empty string for none."""
+        shape: Any = self._shape(int(bin))
         return str(shape.GetTitle()) if hasattr(shape, "GetTitle") else ""
+
+    def _shape(self, number: int) -> Any:
+        """The graph a bin was added as, or the one ROOT makes of the corners it was given."""
+        from .core.graphs import TGraph
+
+        shape = self._xrd_shapes.get(number)
+        if shape is None and 1 <= number <= self.GetNumberOfBins():
+            ((xs, ys),) = self._xrd_bins.polygons[number - 1]
+            shape = TGraph(len(xs), xs, ys)
+            shape.SetNameTitle("Graph", "Graph")
+        return shape
+
+    def GetBins(self) -> Any:
+        """``GetBins``: a list of the bins, each a ``TH2PolyBin``."""
+        from .core.collections import TList
+
+        made = TList()
+        for number in range(1, self.GetNumberOfBins() + 1):
+            made.Add(TH2PolyBin._of(self, number))
+        return made
+
+    def bin_graphs(self, number: int) -> list[Any]:
+        """The graphs a bin is: one, or those of its ``TMultiGraph``."""
+        shape = self._shape(number)
+        if hasattr(shape, "GetListOfGraphs"):
+            return list(shape.GetListOfGraphs())
+        return [shape]
 
     # -- contours ------------------------------------------------------------------------
 
@@ -302,20 +339,36 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
     def GetDimension(self) -> int:
         return 2
 
-    def GetXaxis(self) -> Any:
-        from .core.axes import TAxis
+    def _axis(self, letter: str, count: int, ends: Any) -> Any:
+        """An axis, made once and kept - a macro titles it, and gives it a range - with the
+        ends the bins have: a histogram told to float moves them as a bin is added."""
+        kept = self._xrd_axes.get(letter)
+        if kept is None:
+            from ..booking import axis_members
+            from .core.axes import TAxis
 
-        return TAxis(self.GRID, *self._xrd_bins.xrange)
+            row = axis_members(f"{letter}axis", count, 0.0, 0.0, [])
+            kept = self._xrd_axes[letter] = TAxis._of(row, None)
+        # Not by ``Set``, which refuses the axis of a histogram with no bins yet: 0 to 0.
+        kept._row.update(fXmin=float(ends[0]), fXmax=float(ends[1]))
+        return kept
+
+    def GetXaxis(self) -> Any:
+        return self._axis("x", self.GRID, self._xrd_bins.xrange)
 
     def GetYaxis(self) -> Any:
-        from .core.axes import TAxis
-
-        return TAxis(self.GRID, *self._xrd_bins.yrange)
+        return self._axis("y", self.GRID, self._xrd_bins.yrange)
 
     def GetZaxis(self) -> Any:
-        from .core.axes import TAxis
+        return self._axis("z", 1, (0.0, 1.0))
 
-        return TAxis(1, 0.0, 1.0)
+    def SetTitle(self, title: Any = "") -> None:
+        """``SetTitle``: the histogram's, and its axes' after a ``;`` each, as ``TH1``'s is."""
+        said, *rest = str(title).replace("#;", "#semicolon").split(";", 3)
+        super().SetTitle(said.replace("#semicolon", ";"))
+        axes = (self.GetXaxis, self.GetYaxis, self.GetZaxis)
+        for axis, called in zip(axes, rest, strict=False):
+            axis().SetTitle(called.replace("#semicolon", ";"))
 
     def GetNcells(self) -> int:
         """ROOT's cell count: the bins, then the nine under/overflow regions round them."""
@@ -468,75 +521,114 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
             self._pad.Clear()
         self._pad.add(self, str(option))
 
-    def _frame(self, option: str) -> tuple[Any, str]:
-        """The frame the bins are drawn in: the axes' range, the palette's for ``COLZ``."""
-        bins = self._xrd_bins
-        frame = Histogram.book(f"{self.GetName()}_frame", (1, *bins.xrange), (1, *bins.yrange),
-                               title=self.GetTitle())  # fmt: skip
+    def _frame(self, option: str, log: bool = False) -> tuple[Any, str]:
+        """The frame the bins are drawn in: the axes as they are, and the palette for ``Z``."""
+        from .polypaint import wanted
+
+        asked, axes = wanted(option), (self.GetXaxis(), self.GetYaxis())
+        shown = [(1, axis.GetBinLowEdge(axis.GetFirst()), axis.GetBinUpEdge(axis.GetLast()))
+                 for axis in axes]  # fmt: skip
+        frame = Histogram.book(self.GetName(), *shown, title=self.GetTitle())
+        for name, axis in zip(("fXaxis", "fYaxis"), axes, strict=True):
+            frame._core[name].update(TNamed=dict(axis._row["TNamed"]),
+                                     TAttAxis=dict(axis._row["TAttAxis"]))  # fmt: skip
         low, high = self.GetMinimum(), self.GetMaximum()
         frame._core.update(fMinimum=low, fMaximum=high)
-        if "COL" in option:
+        if asked.colour:
             self._painted_levels()
         frame._core["fContour"] = self._contours.copy()
-        frame._cells()[:] = low - 1.0  # below the palette: no cell of the frame is coloured
-        named = frame._core["TNamed"]
-        named["fBits"] = int(named.get("fBits", 0) or 0) | NO_STATS
-        palette = "COLZ" if "COL" in option and "Z" in option else "COL" if "COL" in option else ""
-        return frame, palette or "AXIS"
+        # Its one cell has no colour: an empty one has none, or one below a minimum below zero.
+        frame._cells()[:] = 0.0 if log or low >= 0 else low - 1.0
+        self._counted(frame)
+        return frame, "COLZ" if asked.colour and asked.palette else "AXIS"
 
-    def _colour(self, z: float, low: float, high: float) -> int:
-        """``PaintTH2PolyColorLevels``' palette colour for a content ``z``."""
-        from .graphics.style import gStyle
+    def _counted(self, frame: Histogram) -> None:
+        """What the statistics box is made of: the entries and the moments, which are the fills'
+        and not the frame's one cell's - or that there is to be none."""
+        sums, core = self._xrd_bins.sums, frame._core
+        core.update(zip(("fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2"), sums, strict=False),
+                    fEntries=sums[6])  # fmt: skip
+        frame.members["TH2"].update(fTsumwy=sums[4], fTsumwy2=sums[5], fTsumwxy=sums[7])
+        if not self._stats:
+            core["TNamed"]["fBits"] = int(core["TNamed"].get("fBits", 0) or 0) | NO_STATS
 
-        ncolors = gStyle.GetNumberOfColors()
-        ndiv = self.GetContour() or gStyle.GetNumberContours()
-        if self.TestBit(USER_CONTOUR):
-            level = sum(z >= start for start in self._contours) - 1
-        else:
-            level = int(0.01 + (z - low) * (ndiv / (high - low))) if high > low else 0
-        return int(gStyle.GetColorPalette(min(int((level + 0.99) * ncolors / ndiv), ncolors - 1)))
+    def _pieces(self, option: str, log: bool = False) -> list[tuple[Any, str]]:
+        """What the option paints of each bin, on a logarithmic z or not."""
+        from .polypaint import pieces
 
-    def _outline(self, xs: Any, ys: Any, fill: int | None) -> tuple[Any, str]:
-        from .graphics.shapes import TPolyLine
-
-        line = TPolyLine(len(xs), xs, ys, "f" if fill is not None else "")
-        if fill is None:
-            look: Any = self  # its own line is the outline's
-            line.SetLineColor(look.GetLineColor())
-            line.SetLineStyle(look.GetLineStyle())
-            line.SetLineWidth(look.GetLineWidth())
-        else:
-            line.SetFillColor(fill)
-            line.SetFillStyle(1001)
-        return line, "f" if fill is not None else ""
-
-    def _pieces(self, option: str) -> list[tuple[Any, str]]:
-        """What the option paints of each bin: colour, outline, content, marker."""
-        from .graphics.text import TLatex
-
-        bins, made = self._xrd_bins, []
-        low, high = self.GetMinimum(), self.GetMaximum()
-        least = self.GetContourLevel(0) if self.TestBit(USER_CONTOUR) else low
-        for number, (polygons, z) in enumerate(zip(bins.polygons, bins.contents, strict=False), 1):
-            if "COL" in option and z >= least:
-                made += [self._outline(x, y, self._colour(z, low, high)) for x, y in polygons]
-            if "L" in option.replace("COL", ""):
-                made += [self._outline(x, y, None) for x, y in polygons]
-            if "TEXT" in option:
-                text = TLatex(*self.GetBinCenter(number), f"{z:g}")
-                text.SetTextAlign(22)
-                look: Any = self  # its marker's colour and size are the text's
-                text.SetTextColor(look.GetMarkerColor())
-                text.SetTextSize(0.02 * look.GetMarkerSize())
-                made.append((text, ""))
-        return made
+        return pieces(self, option, log)
 
     def paint_pad(self) -> None:
         """The frame, then each bin as the option says, in place of what was painted last."""
         from .graphics.polar import replace_made
 
         option = next((opt for obj, opt in self._pad.primitives if obj is self), "").upper()
-        replace_made(self._pad, self, [self._frame(option), *self._pieces(option)])
+        log = bool(self._pad.GetLogz())
+        frame, drawn = self._frame(option, log)
+        axes = (frame, "AXIS SAME")  # painted again, over the bins
+        replace_made(self._pad, self, [(frame, drawn), *self._pieces(option, log), axes])
+
+
+class TH2PolyBin(TObject):
+    """``TH2PolyBin``: one bin of a ``TH2Poly`` - its polygon, its box and what it holds.
+
+    The bins :meth:`TH2Poly.GetBins` gives are the histogram's own, so filling one is seen in
+    it; one made of a polygon alone belongs to no histogram but one of its own.
+    """
+
+    def __init__(self, poly: Any = None, bin_number: int = 0) -> None:
+        super().__init__()
+        self._in, self._at, self._number = TH2Poly(), 1, int(bin_number)
+        if poly is not None:
+            self._in.AddBin(poly)
+
+    @classmethod
+    def _of(cls, histogram: TH2Poly, number: int) -> TH2PolyBin:
+        made = cls()
+        made._in, made._at, made._number = histogram, number, number
+        return made
+
+    def GetPolygon(self) -> Any:
+        """``GetPolygon``: the ``TGraph`` or the ``TMultiGraph`` the bin is."""
+        return self._in._shape(self._at)
+
+    def GetBinNumber(self) -> int:
+        return self._number
+
+    def GetContent(self) -> float:
+        return self._in.GetBinContent(self._at)
+
+    def SetContent(self, content: float) -> None:
+        self._in.SetBinContent(self._at, content)
+
+    def ClearContent(self) -> None:
+        self.SetContent(0.0)
+
+    def Fill(self, w: float) -> None:
+        """``Fill``: added to what the bin holds, and to nothing else of the histogram."""
+        self.SetContent(self.GetContent() + float(w))
+
+    def GetArea(self) -> float:
+        """``GetArea``: that of the polygon, or of all of them together."""
+        return sum(float(graph.Integral()) for graph in self._in.bin_graphs(self._at))
+
+    def IsInside(self, x: float, y: float) -> bool:
+        return any(bool(graph.IsInside(x, y)) for graph in self._in.bin_graphs(self._at))
+
+    def _side(self, at: int) -> float:
+        return float(self._in._xrd_bins.boxes[self._at - 1][at])
+
+    def GetXMin(self) -> float:
+        return self._side(0)
+
+    def GetXMax(self) -> float:
+        return self._side(1)
+
+    def GetYMin(self) -> float:
+        return self._side(2)
+
+    def GetYMax(self) -> float:
+        return self._side(3)
 
 
 class TProfile2Poly(UnifiedHistogram, TH2Poly):
@@ -679,16 +771,6 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
 
     def GetDimension(self) -> int:
         return 2
-
-    def GetXaxis(self) -> Any:
-        from .core.axes import TAxis
-
-        return TAxis(self.GRID, *self._xrd_bins.xrange)
-
-    def GetYaxis(self) -> Any:
-        from .core.axes import TAxis
-
-        return TAxis(self.GRID, *self._xrd_bins.yrange)
 
     def GetNbinsX(self) -> int:
         return self.GRID

@@ -1875,7 +1875,7 @@ it.
 `TGraphPolargram` - circles, spokes and labels in degrees, radians or grads
 - as ROOT draws it; `TH2Poly` has bins of any polygon (`AddBin`,
 `Honeycomb`, filled by point or by name, drawn `COL` with its palette's
-range); `TCutG` says which points are inside it as ROOT's crossing test
+range, read back from a file, its `GetBins` each a `TH2PolyBin`); `TCutG` says which points are inside it as ROOT's crossing test
 does, cuts what is drawn with `[cutname]`, and stands for that region when its
 name is written in a selection; `TExec` runs its line of C++
 each time its pad is painted - what it paints with `PaintText` put where it
