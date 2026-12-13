@@ -227,7 +227,7 @@ def _move(value: Any) -> Any:
 
 
 std.array = _StdArrayTemplate()
-std.move = staticmethod(_move)  # type: ignore[method-assign]
+std.move = _move  # type: ignore[method-assign]
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.
