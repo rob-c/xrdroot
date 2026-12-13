@@ -10,8 +10,8 @@ takes them all along, as a canvas ROOT saved carries its ``ListOfColors``.
 
 A palette is a list of those numbers, lowest first: what ``COLZ`` shades a
 histogram with. ``SetPalette`` chooses one of ROOT's by number (``kBird``,
-57, is the default) or gives one of its own; the gradients here are the
-stops ROOT's ``TColor::SetPalette`` lays each of its palettes between.
+57, is the default) or gives one of its own; :mod:`.palettes` has the stops
+ROOT's ``TColor::SetPalette`` lays each of its palettes between.
 """
 
 from __future__ import annotations
@@ -20,7 +20,10 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
+import numpy as np
+
 from ...plot.colors import COLORS
+from .palettes import PLACES, stops_of
 
 __all__ = [
     "PALETTE_NUMBERS",
@@ -74,34 +77,11 @@ PALETTE_NUMBERS = {
     "kCopper": 110, "kGistEarth": 111, "kViridis": 112, "kCividis": 113,
 }  # fmt: skip
 
-#: The nine stops every one of ROOT's own palettes is laid between.
-STOPS = (0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0)
-#: ``TColor::SetPalette``'s red, green and blue at each stop, in 255ths, by number.
-GRADIENTS: dict[int, tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] = {
-    51: ((0, 9, 13, 17, 24, 32, 27, 25, 29), (0, 0, 0, 2, 37, 74, 113, 160, 221),
-         (28, 42, 59, 78, 98, 129, 154, 184, 221)),
-    52: ((0, 32, 64, 96, 128, 160, 192, 224, 255),) * 3,
-    53: ((0, 45, 99, 156, 212, 230, 237, 234, 242), (0, 0, 0, 45, 101, 168, 238, 238, 243),
-         (0, 1, 1, 3, 9, 8, 11, 95, 230)),
-    54: ((0, 22, 44, 68, 93, 124, 160, 192, 237), (0, 16, 41, 67, 93, 125, 162, 194, 241),
-         (97, 100, 99, 99, 93, 68, 44, 26, 74)),
-    55: ((0, 5, 15, 35, 102, 196, 208, 199, 110), (0, 48, 124, 192, 206, 226, 97, 16, 0),
-         (99, 142, 198, 201, 90, 22, 13, 8, 2)),
-    56: ((242, 234, 237, 230, 212, 156, 99, 45, 0), (243, 238, 238, 168, 101, 45, 0, 0, 0),
-         (230, 95, 11, 8, 9, 3, 1, 1, 0)),
-    57: ((53, 15, 20, 6, 46, 135, 208, 253, 249), (42, 91, 128, 163, 183, 191, 186, 200, 250),
-         (134, 221, 213, 201, 163, 118, 89, 50, 13)),
-    58: ((0, 24, 2, 54, 176, 236, 202, 194, 255), (0, 29, 92, 129, 117, 120, 176, 236, 255),
-         (0, 68, 80, 34, 57, 172, 252, 245, 255)),
-    59: ((13, 23, 25, 63, 76, 104, 137, 161, 206), (95, 67, 37, 21, 0, 12, 35, 52, 79),
-         (4, 3, 2, 6, 11, 22, 49, 98, 208)),
-    60: ((0, 61, 89, 122, 143, 160, 185, 204, 231), (0, 0, 0, 0, 14, 37, 72, 132, 235),
-         (0, 140, 224, 144, 4, 5, 6, 9, 13)),
-    112: ((26, 51, 43, 33, 28, 35, 74, 144, 246), (9, 24, 55, 87, 118, 150, 180, 200, 222),
-          (30, 96, 112, 114, 112, 101, 72, 35, 0)),
-}  # fmt: skip
 #: The palette ``SetPalette(1)`` gives: ROOT's first, fifty colours from violet to red.
 PRETTY = [*range(51, 100), 632]
+#: The palette ``SetPalette(0)`` gives: the one ROOT began with, greys first.
+OLDEST = [*range(19, 10, -1), *range(20, 31), 8, *range(31, 41), 9, *range(41, 46), 47, 48, 49,
+          46, 50, 2, 7, 6, 5, 4, 3, 2, 1]  # fmt: skip
 #: The last colour ROOT makes when it starts - the last of ``kBird``'s, which it
 #: lays at once - so that the first a macro makes is numbered as in ROOT.
 BUILT_IN = 1178
@@ -133,6 +113,11 @@ def _register(index: int, rgb: RGB, alpha: float = 1.0) -> int:
     return index
 
 
+def _single(value: float) -> float:
+    """``value`` as a ``Float_t``, which is what a ``TColor`` holds and multiplies."""
+    return float(np.float32(value))
+
+
 def gradient(
     stops: Sequence[float],
     red: Sequence[float],
@@ -152,7 +137,8 @@ def gradient(
         between = math.floor(count * stops[at]) - math.floor(count * stops[at - 1])
         for step in range(between):
             channels = tuple(
-                float(c[at - 1] + step * (c[at] - c[at - 1]) / between) for c in (red, green, blue)
+                _single(c[at - 1] + step * (c[at] - c[at - 1]) / between)
+                for c in (red, green, blue)
             )
             made.append(_register(first + len(made), channels, alpha))  # type: ignore[arg-type]
     # ROOT makes these with the constructor that sets no RGB, which counts each one once.
@@ -168,31 +154,34 @@ def laid_at_start(shades: Sequence[RGB]) -> list[int]:
     return [_register(first + at, shade) for at, shade in enumerate(shades)]
 
 
-def transparent_palette(number: int, alpha: float) -> list[int]:
-    """ROOT's palette ``number`` - ``kBird`` for one not among the gradients here - laid
-    afresh in colours of opacity ``alpha``, as ``SetPalette(n, nullptr, alpha)`` lays it."""
-    channels = GRADIENTS.get(number, GRADIENTS[57])
-    red, green, blue = ([c / 255 for c in channel] for channel in channels)
-    return gradient(STOPS, red, green, blue, PALETTE_SIZE, alpha)
+def default_palette() -> list[int]:
+    """``kBird``'s colours, laid the first time they are asked for by index."""
+    from ...plot.colors import PALETTES
+
+    if 57 not in LAID:
+        LAID[57] = laid_at_start([_hex_rgb(shade) for shade in PALETTES["bird"]])
+    return list(LAID[57])
 
 
-def palette_indices(number: int) -> list[int] | None:
-    """The colour indices of ROOT's palette ``number``, laid the first time it is asked for.
+def palette_indices(number: int, alpha: float = 1.0) -> list[int] | None:
+    """The colour indices of ROOT's palette ``number``, each of opacity ``alpha``.
 
-    ``None`` is the default, ``kBird``, which a pad shades with unless told
-    otherwise; ``1`` is ROOT's first palette. A palette not among the
-    gradients here is laid as ``kBird``.
+    One of 51 and over is laid the first time it is asked for; asked for again it is the same
+    colours, their opacity changed if another is wanted. ``None`` is the default, ``kBird``,
+    which a pad shades with unless told otherwise. ``1`` is fifty colours of the rainbow, and
+    ``n`` up to 50 the first ``n`` of the fifty ROOT began with, as 0 is all of them.
     """
-    if number == 1:
-        return list(PRETTY)
-    if number <= 0 or number == PALETTE_NUMBERS["kBird"]:
-        return None
-    if number not in LAID:
-        red, green, blue = (
-            [c / 255 for c in channel] for channel in GRADIENTS.get(number, GRADIENTS[57])
-        )
-        LAID[number] = gradient(STOPS, red, green, blue, PALETTE_SIZE)
-    return list(LAID[number])
+    if number < 51:
+        return list(PRETTY) if number == 1 else list(OLDEST[: max(number, 0) or None])
+    bird = number == PALETTE_NUMBERS["kBird"]
+    if bird:
+        default_palette()
+    elif number not in LAID:
+        red, green, blue = stops_of(number)
+        LAID[number] = gradient(PLACES, red, green, blue, PALETTE_SIZE)
+    for index in LAID[number]:
+        ALPHA[index] = alpha
+    return None if bird and alpha == 1.0 else list(LAID[number])
 
 
 def _eighths(fraction: float) -> float:
@@ -319,7 +308,7 @@ class TColor:
 
     def AsHexString(self) -> str:
         """``#rrggbb``, each channel truncated as ROOT truncates it."""
-        return "#" + "".join(f"{int(c * 255):02x}" for c in rgb_of(self._number))
+        return "#" + "".join(f"{int(_single(_single(c) * 255)):02x}" for c in rgb_of(self._number))
 
     def __repr__(self) -> str:
         return f"<TColor {self._number} {self.AsHexString()}>"

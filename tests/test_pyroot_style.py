@@ -116,8 +116,36 @@ def test_a_palette_is_one_of_roots_by_number_or_name_or_one_of_ones_own():
     assert ROOT.gStyle.palette() == [2, 3, 4] and ROOT.gStyle.GetColorPalette(4) == 3
     ROOT.gStyle.SetPalette(ROOT.kBird)
     assert ROOT.gStyle.custom_palette() is None
-    ROOT.gStyle.SetPalette(ROOT.kSunset)  # not among the gradients here: kBird's stops
-    assert len(ROOT.gStyle.custom_palette()) == 255
+
+
+def test_the_fifty_colours_root_began_with_are_palette_0_and_the_first_few_any_up_to_50():
+    ROOT.gStyle.SetPalette(0)
+    assert len(ROOT.gStyle.palette()) == 50 and ROOT.gStyle.palette()[::16] == [19, 27, 41, 2]
+    ROOT.gStyle.SetPalette(7)
+    assert ROOT.gStyle.palette() == [19, 18, 17, 16, 15, 14, 13]
+
+
+#: A colour a third of the way along each of ROOT's palettes from 51, as ROOT 6.40.04 prints it.
+THIRDS = """
+0f0148 565656 8a1e02 3c3a63 1caac8 e8bd08 0a98cd 26752f 331a04 6f00a9 000834 3000e6 425e44 9fb4c2
+698055 537478 523b47 186e10 d1a53e f08549 175f72 b0a485 a65791 ae3c60 b22129 83633e 3d6030 495954
+533b29 be8610 5f3257 595f73 6c7249 63de60 7daeb2 6d60c0 94c6df 788466 88bd97 954a2c daa48d 8f908d
+3d4542 471422 9d7862 695433 592512 ae7e2f 9f481c a71808 885f32 3f5e63 9c2935 a8b3dd 85a8d1 792036
+118049 50713e 3b76ca 45291a 276a57 244d71 575c6d
+""".split()
+
+
+def test_every_palette_of_roots_is_laid_in_its_own_colours(capfd):
+    """``palettes.C`` draws with them all."""
+    found = []
+    for number in range(51, 114):
+        ROOT.gStyle.SetPalette(number)
+        found.append(ROOT.gROOT.GetColor(ROOT.gStyle.GetColorPalette(85)).AsHexString()[1:])
+    assert found == THIRDS
+    last = ROOT.gStyle.palette()
+    ROOT.gStyle.SetPalette(114)
+    assert capfd.readouterr().err == "Error in <SetPalette>: Unknown palette number 114\n"
+    assert ROOT.gStyle.palette() == last
 
 
 def test_tcolor_finds_a_colour_by_value_or_makes_it():
@@ -175,8 +203,12 @@ def test_a_palette_by_number_takes_a_null_for_its_colours_and_an_opacity():
     ROOT.gStyle.SetPalette(ROOT.kBird, 0, 0.6)
     laid = ROOT.gStyle.palette()
     assert len(laid) == 255 and colors.ALPHA[laid[0]] == pytest.approx(0.6)
-    ROOT.gStyle.SetPalette(ROOT.kBird, 0)
-    assert ROOT.gStyle.palette() != laid
+    ROOT.gStyle.SetPalette(ROOT.kBird, 0)  # the same colours, opaque again
+    assert ROOT.gStyle.palette() == laid and colors.ALPHA[laid[0]] == 1.0
+    ROOT.gStyle.SetPalette(62, 0, 0.5)
+    laid = ROOT.gStyle.palette()
+    ROOT.gStyle.SetPalette(62)
+    assert ROOT.gStyle.palette() == laid and colors.ALPHA[laid[3]] == 1.0
 
 
 def _drawn_in_ninths():

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ..core.messages import Error
 from . import colors
 from .styledata import AXIS_FIELDS, FIELDS, STYLES, opt_stat
 
@@ -141,14 +142,14 @@ class TStyle:
         given = colors_ is not None and not (isinstance(colors_, int) and colors_ == 0)
         if given and int(ncolors) > 0:
             self._palette = [int(c) for c in list(colors_)[: int(ncolors)]]
-        elif float(alpha) < 1.0 and int(ncolors) > 1:
-            self._palette = colors.transparent_palette(int(ncolors), float(alpha))
+        elif int(ncolors) > max(colors.PALETTE_NUMBERS.values()):
+            Error("SetPalette", f"Unknown palette number {int(ncolors)}")
         else:
-            self._palette = colors.palette_indices(int(ncolors))
+            self._palette = colors.palette_indices(int(ncolors), float(alpha))
 
     def palette(self) -> list[int]:
         """The palette's colour indices, lowest first; ``kBird``'s when none was set."""
-        return _bird() if self._palette is None else list(self._palette)
+        return colors.default_palette() if self._palette is None else list(self._palette)
 
     def custom_palette(self) -> list[int] | None:
         """The palette set, or ``None`` for the default ``kBird``."""
@@ -191,17 +192,6 @@ class TStyle:
 
     def __repr__(self) -> str:
         return f"<TStyle {self._name!r}>"
-
-
-def _bird() -> list[int]:
-    """``kBird``, laid as colours of this session the first time it is asked for by index."""
-    from ...plot.colors import PALETTES
-
-    if 57 not in colors.LAID:
-        colors.LAID[57] = colors.laid_at_start(
-            [colors._hex_rgb(shade) for shade in PALETTES["bird"]]
-        )
-    return list(colors.LAID[57])
 
 
 def get_style(name: str) -> TStyle | None:
