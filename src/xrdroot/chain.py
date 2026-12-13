@@ -62,9 +62,9 @@ def _expanded(source: Any) -> list[Any]:
 class _Link:
     """One file of a chain: where it is, and the file and tree once opened."""
 
-    __slots__ = ("target", "file", "tree", "owned")
+    __slots__ = ("target", "file", "tree", "owned", "tree_name")
 
-    def __init__(self, target: Any) -> None:
+    def __init__(self, target: Any, tree_name: str | None = None) -> None:
         from .file import ROOTFile
 
         #: A path or URL, or a file somebody else opened.
@@ -72,6 +72,7 @@ class _Link:
         self.owned = not isinstance(target, ROOTFile)
         self.file: ROOTFile | None = None if self.owned else target
         self.tree: TTree | None = None
+        self.tree_name = tree_name
 
     @property
     def name(self) -> str:
@@ -110,16 +111,28 @@ class Chain(Drawable):
     __slots__ = ("tree_name", "config", "_links", "_counts", "__weakref__")
 
     def __init__(
-        self, tree_name: str, sources: Iterable[Any], config: Config | None = None
+        self,
+        tree_name: str,
+        sources: Iterable[Any],
+        config: Config | None = None,
+        tree_names: Sequence[str] | None = None,
     ) -> None:
-        #: The name of the tree in every file.
+        #: The name of the tree in every file (unless overridden per link).
         self.tree_name = tree_name
         #: How remote files are opened.
         self.config = config
         # One path or URL on its own is one source, not a run of characters.
         if isinstance(sources, (str, os.PathLike)) or not isinstance(sources, Iterable):
             sources = [sources]
-        self._links = [_Link(target) for source in sources for target in _expanded(source)]
+        raw_sources = list(sources)
+        if tree_names is not None and len(tree_names) == len(raw_sources):
+            self._links = [
+                _Link(target, tname)
+                for source, tname in zip(raw_sources, tree_names, strict=True)
+                for target in _expanded(source)
+            ]
+        else:
+            self._links = [_Link(target) for source in raw_sources for target in _expanded(source)]
         if not self._links:
             raise ValueError(f"a chain of {tree_name!r} needs at least one file to hold it")
         self._counts: list[int] | None = None
@@ -150,7 +163,7 @@ class Chain(Drawable):
                 from .file import open_root
 
                 link.file = open_root(link.target, config=self.config)
-            link.tree = link.file[self.tree_name]
+            link.tree = link.file[link.tree_name or self.tree_name]
         return link.tree
 
     def classname(self, index: int) -> str:
@@ -160,9 +173,10 @@ class Chain(Drawable):
         the tree of its first file.
         """
         self.tree(index)
-        found = self._links[index].file
+        link = self._links[index]
+        found = link.file
         assert found is not None  # opened by tree(), which reads the tree from it
-        folder, _, name = self.tree_name.rpartition("/")
+        folder, _, name = (link.tree_name or self.tree_name).rpartition("/")
         where = found[folder] if folder else found
         return str(where.key(name).classname)
 

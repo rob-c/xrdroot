@@ -82,13 +82,10 @@ class TChain(TTree):
                 raise ValueError(f"the chain {self._name!r} has no files; Add some first")
             from ...chain import Chain
 
-            names = {tree for _, tree in self._files}
-            if len(names) > 1:
-                raise ValueError(
-                    f"the chain {self._name!r} holds trees called {', '.join(sorted(names))}, "
-                    f"and a chain reads one tree's name in every file"
-                )
-            self._source = Chain(names.pop(), [path for path, _ in self._files])
+            paths = [path for path, _ in self._files]
+            tree_names = [tree for _, tree in self._files]
+            first_name = self._name or tree_names[0]
+            self._source = Chain(first_name, paths, tree_names=tree_names)
             self._befriend(self._source)
         return self._source
 

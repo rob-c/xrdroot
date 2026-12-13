@@ -211,7 +211,14 @@ TEMPLATES.update({
     name: _Template("RVec", 1, _rvec_of)
     for name in ("RVec", "ROOT::RVec", "ROOT::VecOps::RVec", "VecOps::RVec")
 })
+def _move(value: Any) -> Any:
+    """``std::move``: transfer ownership for movable wrappers, else return ``value``."""
+    mover = getattr(value, "_cint_move", None)
+    return mover() if callable(mover) else value
+
+
 std.array = _StdArrayTemplate()
+std.move = staticmethod(_move)  # type: ignore[method-assign]
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.

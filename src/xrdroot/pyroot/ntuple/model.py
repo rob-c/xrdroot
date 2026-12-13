@@ -199,13 +199,20 @@ class RField(RFieldBase, metaclass=_FieldClass):
     def __init__(
         self, name: Any, kind: Any = None, description: Any = "", parent: str = ""
     ) -> None:
+        self._walked: list[RField] | None = None
+        if isinstance(name, RField):
+            self._name: str = name._name
+            self._type: FieldType = name._type
+            self._description: str = name._description
+            self._parent: str = name._parent
+            self._column_reps: list[list[int]] = [list(group) for group in name._column_reps]
+            return
         self._name = str(name)
         self._type = kind if isinstance(kind, FieldType) else field_type(kind or self.kind_name)
         self._description = str(description)
         #: The qualified name of the field this one is a subfield of; empty at the top.
         self._parent = parent
-        self._walked: list[RField] | None = None
-        self._column_reps: list[list[int]] = []
+        self._column_reps = []
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
@@ -306,6 +313,17 @@ class RField(RFieldBase, metaclass=_FieldClass):
         """
         low, high, bits = _quantized_arguments(args)
         self._low_precision(LowPrecisionSpec.quantized(bits, low, high, self._type.dtype))
+
+
+def _column_count(kind: FieldType) -> int:
+    """Count on-disk RNTuple columns required to store a field of type ``kind``."""
+    if kind.members is not None:
+        return sum(_column_count(member) for _, member in kind.members)
+    if kind.item is not None:
+        return (0 if kind.array_size else 1) + _column_count(kind.item)
+    if kind.vector or kind.dtype is None:
+        return 2
+    return 1
 
 
 def _children(kind: FieldType) -> list[tuple[str, FieldType]]:
@@ -689,6 +707,23 @@ class RNTupleModel:
 
     def IsFrozen(self) -> bool:
         return self._frozen
+
+    def EstimateWriteMemoryUsage(self, options: Any = None) -> int:
+        """``EstimateWriteMemoryUsage(options)``: estimated page and cluster buffer bytes."""
+        from .writing import RNTupleWriteOptions
+
+        opts = options if options is not None else RNTupleWriteOptions()
+        columns = sum(_column_count(field.kind()) for field in self._fields.values())
+        budget = int(opts.GetPageBufferBudget())
+        page_mem = budget if budget else columns * int(opts.GetMaxUnzippedPageSize())
+        if not opts.GetUseBufferedWrite():
+            return page_mem
+        imt = 1 if opts.GetUseImplicitMT() == RNTupleWriteOptions.EImplicitMT.kOff else 3
+        return (
+            page_mem
+            + columns * int(opts.GetInitialUnzippedPageSize())
+            + imt * int(opts.GetApproxZippedClusterSize())
+        )
 
     def Clone(self) -> RNTupleModel:
         made = RNTupleModel(bare=self._entry is None)
