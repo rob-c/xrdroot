@@ -38,6 +38,7 @@ from ...wdeclared import Catalogue
 from ...winfo import INFOS
 from ...writer import WBuffer, _payload
 from .refs import store
+from .strings import TString
 from .wrapping import unwrap, wrap
 
 __all__ = [
@@ -752,8 +753,8 @@ class TSocket:
         del address  # ROOT's choice of IPv4 or IPv6: this kit connects by name
         self._start(None)
         self._tcpwindowsize = int(tcpwindowsize)
-        if port is None and isinstance(host, str) and "/" in host:
-            self._connect(_socket.AF_UNIX, host)
+        if port is None and "/" in str(host):
+            self._connect(_socket.AF_UNIX, str(host))
             return
         if port is None:
             raise UnsupportedFeatureError(
@@ -1124,8 +1125,8 @@ class TServerSocket:
         self._windowsize = int(windowsize)
         self._used = time.time()
         backlog = self.kDefaultBacklog if backlog is None else int(backlog)
-        if isinstance(port, str):
-            self._bind_path(port, backlog, windowsize)
+        if isinstance(port, (str, TString)):
+            self._bind_path(str(port), backlog, windowsize)
             return
         wanted = int(port)
         if wanted < 0:

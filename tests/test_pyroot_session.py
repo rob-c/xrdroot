@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import time
 
 import pytest
@@ -303,6 +304,18 @@ def test_gsystem_makes_a_temporary_file_named_into_the_string_it_was_given(tmp_p
     elsewhere.stream.close()
     os.remove(elsewhere.name)
     assert ROOT.gSystem.CleanCompiledMacros() is None
+
+
+def test_a_temporary_name_is_six_characters_longer_and_none_where_there_is_no_directory(capsys):
+    name = ROOT.TString("xrd_")
+    made = ROOT.gSystem.TempFileName(name, "/tmp", ".txt")
+    made.stream.close()
+    os.remove(str(name))
+    assert len(str(name)) == len("/tmp/xrd_XXXXXX.txt")
+    assert ROOT.gSystem.TempFileName(ROOT.TString("xrd_"), "/no/such") is None
+    told = capsys.readouterr().err
+    assert re.fullmatch(r"SysError in <T\w+System::TempFileName>: /no/such/xrd_\w{6} "
+                        r"No such file or directory\n", told)
 
 
 def test_a_uuid_is_version_1_made_now_or_version_4_at_random_and_orders_by_its_bits():

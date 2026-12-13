@@ -436,17 +436,23 @@ class TSystem(TNamed):
         """``TempFileName``: a new file, open to write, whose name is ``base`` and a unique tail.
 
         The name is written back into a ``TString`` ``base``, in the temporary
-        directory unless ``base`` already has a directory or one is given.
+        directory unless ``base`` already has a directory or one is given. Null where none
+        can be made, which is said.
         """
-        import tempfile
-
         from ...cppstd.cstdio import FILE
+        from ...cppstd.unistd import _mkstemp
+        from .messages import SysError
 
         prefix = str(base)
         where = str(directory) if directory else (os.path.dirname(prefix) or
                                                     self.TempDirectory())
-        handle, name = tempfile.mkstemp(suffix=str(suffix or ""), dir=where,
-                                        prefix=os.path.basename(prefix))
+        wanted = os.path.join(where, os.path.basename(prefix))
+        try:
+            handle, name = _mkstemp(f"{wanted}XXXXXX{suffix or ''}")
+        except OSError as error:
+            mine = "TMacOSXSystem" if sys.platform == "darwin" else "TUnixSystem"
+            SysError(f"{mine}::TempFileName", "%s %s", error.filename, error.strerror)
+            return None
         if isinstance(base, TString):
             base._s = name
         return FILE(os.fdopen(handle, "w+b"), name)

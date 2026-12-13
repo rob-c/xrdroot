@@ -72,8 +72,10 @@ class TControlBar:
         #: ``SetButtonWidth``: how wide a button is, in pixels - ``0``, ROOT's own default.
         self.button_width = 0
 
-    def AddButton(self, label: Any, action: Any = "", hint: Any = "") -> None:
-        """One button: what it says, the macro it runs, the hint under the pointer."""
+    def AddButton(self, label: Any, action: Any = "", hint: Any = "", kind: Any = "button") -> None:
+        """One button: what it says, the macro it runs, the hint under the pointer, and which
+        kind it is, which only a bar in a window would show."""
+        del kind
         self.buttons.append((str(label), str(action), str(hint)))
 
     def AddSeparator(self, *_: Any) -> None:
