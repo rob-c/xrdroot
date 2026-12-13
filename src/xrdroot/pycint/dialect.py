@@ -323,6 +323,15 @@ READ_ONLY = frozenset(
     GetListOfKeys numEntries getSize GetNumberOfBins GetNofBins""".split()
 )
 
+#: The methods that read another entry into the variables ``SetBranchAddress`` was given, or
+#: ``TTree::Branch``: ``n`` of ``for (int i = 0; i < n; ++i) tree->GetEntry(i)`` may be one.
+REFILLING = frozenset(
+    """GetEntry GetEvent GetEntryWithIndex Next SetEntry SetLocalEntry Draw Scan
+    Process""".split()
+)
+#: What such a method changes by itself, being made with the reader it is read by.
+REFILLED = frozenset({"TTreeReaderValue", "TTreeReaderArray"})
+
 #: What a view of part of a matrix is called after: ``TMatrixDRow``, ``TMatrixTDiag<double>``.
 VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "Diag_const")
 
@@ -456,6 +465,8 @@ ROOT = Dialect(
     method_returns=RETURNED,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
+    refilling=REFILLING,
+    refilled=REFILLED,
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
     buffer_methods=frozenset(
