@@ -30,7 +30,9 @@ def test_every_decomposition_solves_inverts_and_gives_the_determinant(kind: str)
     assert np.allclose(decomp.Invert().values, inverse.values)
     d1, d2 = Cell(0.0), Cell(0.0)
     assert decomp.Det(d1, d2) == pytest.approx(np.linalg.det(A))
-    assert 0.5 <= d1.value < 1 and decomp.Condition() == decomp.GetCondition() > 1
+    # ROOT 6.40.04 prints these two for every one of the five: a mantissa in [1/16, 1).
+    assert (d1.value, d2.value) == (pytest.approx(0.17421875), 8)
+    assert decomp.Condition() == decomp.GetCondition() > 1
 
 
 @pytest.mark.parametrize(("diagonal", "tol", "mantissa", "exponent"), [

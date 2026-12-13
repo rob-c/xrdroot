@@ -12,11 +12,23 @@ it out as ``TMatrixTBase::Print`` does.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 
 import numpy as np
 
 from ...errors import UnsupportedFeatureError
+from ...numerics.linalg import (
+    LARGEST,
+    Factors,
+    Singular,
+    decompose_lu,
+    diagonal_product,
+    invert_cramer,
+    invert_lu,
+    product,
+)
+from ..core.messages import message
 from ..core.objects import TObject
 
 __all__ = ["TMatrix", "TMatrixT", "TMatrixTSym", "TMatrixD", "TMatrixF", "TMatrixDSym",
@@ -28,12 +40,53 @@ kZero, kUnit, kTransposed, kInverted, kAtA = range(5)
 #: The two-matrix ones: ``EMatrixCreatorsOp2``.
 kMult, kTransposeMult, kInvMult, kMultTranspose, kPlus, kMinus = range(6)
 
+#: The tolerance a matrix has until it is given another: the spacing of doubles at one.
+TOLERANCE = 2.0**-52
+
+
+def crout(values: np.ndarray[Any, Any], tolerance: float) -> Factors:
+    """``TDecompLU::DecomposeLUCrout``: the factors; a matrix with none is said to be singular."""
+    try:
+        return decompose_lu(values, tolerance)
+    except Singular:
+        message("Error", "TDecompLU::DecomposeLUCrout", "matrix is singular")
+        raise
+
+
+def inverted(values: np.ndarray[Any, Any], tolerance: float) -> tuple[Any, float]:
+    """``TDecompLU::InvertLU``: the inverse and the determinant - of a matrix that has none,
+    said to be singular, the matrix itself and nought."""
+    small = 0
+    with suppress(Singular):
+        factors = crout(values, tolerance)
+        small = factors.zeros
+        if not small:
+            d1, d2 = diagonal_product(np.diag(factors.lu), tolerance)
+            return invert_lu(factors), factors.sign * d1 * 2.0**d2
+    message(
+        "Error", "TDecompLU::InvertLU",
+        "matrix is singular, %d diag elements < tolerance of %.4e", small, tolerance,
+    )  # fmt: skip
+    return values, 0.0
+
+
+def determinant(values: np.ndarray[Any, Any], tolerance: float) -> tuple[float, float]:
+    """``TDecompLU::Det``: the determinant as a mantissa and a power of two; noughts, for a
+    matrix that is singular."""
+    try:
+        factors = crout(values, tolerance)
+    except Singular:
+        return 0.0, 0.0
+    d1, d2 = diagonal_product(np.diag(factors.lu), tolerance)
+    return d1 * factors.sign, d2
+
+
 #: How each two-matrix operation makes its matrix.
 OPERATIONS = {
-    kMult: lambda a, b: a @ b,
-    kTransposeMult: lambda a, b: a.T @ b,
-    kInvMult: lambda a, b: np.linalg.inv(a) @ b,
-    kMultTranspose: lambda a, b: a @ b.T,
+    kMult: lambda a, b: product(a, b),
+    kTransposeMult: lambda a, b: product(a.T, b),
+    kInvMult: lambda a, b: product(inverted(a, TOLERANCE)[0], b),
+    kMultTranspose: lambda a, b: product(a, b.T, adjacent=True),
     kPlus: lambda a, b: a + b,
     kMinus: lambda a, b: a - b,
 }
@@ -42,8 +95,8 @@ OPERATIONS = {
 def _one(op: int, a: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
     """The matrix a one-matrix operation makes of ``a``."""
     made = {kZero: lambda: np.zeros_like(a), kUnit: lambda: np.eye(*a.shape),
-            kTransposed: lambda: a.T.copy(), kInverted: lambda: np.linalg.inv(a),
-            kAtA: lambda: a.T @ a}  # fmt: skip
+            kTransposed: lambda: a.T.copy(), kInverted: lambda: inverted(a, TOLERANCE)[0],
+            kAtA: lambda: product(a.T, a)}  # fmt: skip
     return np.array(made[op](), dtype=np.float64)
 
 
@@ -304,10 +357,33 @@ class TMatrixT(TObject):
 
     def Invert(self, det: Any = None) -> TMatrixT:
         """``Invert(&det)``: the inverse, by LU decomposition; its determinant handed back."""
-        hand_back(det, float(np.linalg.det(self.values)))
-        return self._became(np.linalg.inv(self.values))
+        inverse, found = inverted(self.values, TOLERANCE)
+        hand_back(det, found)
+        return self._became(inverse)
 
-    InvertFast = Invert
+    def InvertFast(self, det: Any = None) -> TMatrixT:
+        """``InvertFast(&det)``: the inverse, up to six by six by Cramer's rule, with no pivots."""
+        size = len(self.values)
+        if size > LARGEST:
+            return self.Invert(det)
+        if size == 1:
+            return self._one_over(det)
+        inverse, found = invert_cramer(self.values)
+        if found is not None:
+            hand_back(det, found)
+        if inverse is None:
+            message("Error", f"Inv{size}x{size}", "matrix is singular")
+            return self
+        return self._became(inverse)
+
+    def _one_over(self, det: Any) -> TMatrixT:
+        """One by one: the element is the determinant."""
+        element = float(self.values[0, 0])
+        hand_back(det, element)
+        if element == 0.0:
+            message("Error", "InvertFast", "matrix is singular")
+            return self
+        return self._became([[1.0 / element]])
 
     def Transpose(self, source: Any = None) -> TMatrixT:
         """``Transpose(m)``: this the transpose of ``m`` - of itself, when none is given."""
@@ -369,12 +445,12 @@ class TMatrixT(TObject):
     # -- what it is ---------------------------------------------------------------------------
 
     def Determinant(self, d1: Any = None, d2: Any = None) -> float:
-        """``Determinant()``, or ``Determinant(d1, d2)``: ``d1 * 2**d2``, ``d1`` in ``[0.5, 1)``."""
-        found = float(np.linalg.det(self.values))
-        mantissa, exponent = np.frexp(found)
-        hand_back(d1, float(mantissa))
-        hand_back(d2, float(exponent))
-        return found
+        """``Determinant()``, or ``Determinant(d1, d2)``: ``d1 * 2**d2``, ``d1`` a sixteenth
+        or more and less than one."""
+        mantissa, exponent = determinant(self.values, TOLERANCE)
+        hand_back(d1, mantissa)
+        hand_back(d2, exponent)
+        return float(mantissa * 2.0**exponent)
 
     def Max(self) -> float:
         return float(self.values.max())
@@ -422,7 +498,7 @@ class TMatrixT(TObject):
     def __mul__(self, other: Any) -> Any:
         if np.ndim(other) == 0:
             return self._with(self.values * float(other))
-        return self._with(self.values @ values_of(other))
+        return self._with(product(self.values, values_of(other)))
 
     def __rmul__(self, other: Any) -> Any:
         return self._with(float(other) * self.values)
@@ -437,9 +513,9 @@ class TMatrixT(TObject):
         return self._with(-self.values)
 
     def __imul__(self, other: Any) -> TMatrixT:
-        changed = self.values * float(other) if np.ndim(other) == 0 else self.values @ values_of(
-            other)  # fmt: skip
-        return self._became(changed)
+        if np.ndim(other) == 0:
+            return self._became(self.values * float(other))
+        return self._became(product(self.values, values_of(other)))
 
     def __iadd__(self, other: Any) -> TMatrixT:
         return self._became(self.values + values_of(other))
@@ -461,6 +537,16 @@ class TMatrixTSym(TMatrixT):
 
     SYMMETRIC = True
     CPP = "TMatrixTSym<double>"
+
+    def EigenVectors(self, eigenValues: Any) -> TMatrixT:
+        """``EigenVectors(values)``: the eigenvectors in columns, and their ``values``."""
+        from .matrixkinds import TMatrixDSymEigen
+
+        eigen = TMatrixDSymEigen(self)
+        eigenValues.ResizeTo(self.GetNrows())
+        for at in range(self.GetNrows()):
+            eigenValues[at] = eigen.GetEigenValues()(at)
+        return eigen.GetEigenVectors()
 
 
 #: The template arguments that name ``Float_t``: ``TMatrixT<float>`` is ``TMatrixF``.

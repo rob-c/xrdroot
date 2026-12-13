@@ -123,3 +123,70 @@ def test_a_matrix_assigned_a_number_or_another_is_written_through_in_place() -> 
     grown = ROOT.TMatrixD(3, 1)
     assign_into(matrix, grown)
     assert (matrix.GetNrows(), matrix.GetNcols()) == (3, 1)
+
+
+def _square(*rows: list[float]) -> object:
+    return ROOT.TMatrixD(np.array(rows))
+
+
+@pytest.mark.parametrize("size", [2, 3, 4])
+def test_a_small_singular_matrix_is_left_as_it_was_by_cramers_rule(size: int, capsys) -> None:
+    """ROOT's three by three hands no determinant back, so the caller's own is still there."""
+    matrix, det = _square(*[[1.0] * size] * size), Cell(7.0)
+    assert matrix.InvertFast(det) is matrix
+    assert (matrix(1, 1), det.value) == (1.0, 7.0 if size == 3 else 0.0)
+    said = f"Error in <Inv{size}x{size}>: matrix is singular\n"
+    assert capsys.readouterr().err == said
+
+
+def test_one_by_one_is_inverted_by_a_division(capsys) -> None:
+    det = Cell(7.0)
+    assert (_square([4.0]).InvertFast(det)(0, 0), det.value) == (0.25, 4.0)
+    assert (_square([0.0]).InvertFast(det)(0, 0), det.value) == (0.0, 0.0)
+    assert capsys.readouterr().err == "Error in <InvertFast>: matrix is singular\n"
+
+
+def test_more_than_six_rows_are_inverted_by_decomposition_either_way() -> None:
+    rows = np.add.outer(np.arange(7.0), np.arange(7.0)) % 5 + np.eye(7)
+    fast, slow, one, other = ROOT.TMatrixD(rows), ROOT.TMatrixD(rows), Cell(0.0), Cell(0.0)
+    assert fast.InvertFast(one) == slow.Invert(other)
+    assert one.value == other.value == pytest.approx(np.linalg.det(rows))
+    assert np.allclose(fast.values @ rows, np.eye(7))
+
+
+@pytest.mark.parametrize(("beside", "last", "small", "first"), [
+    (2.0, 4.0, 0, "Error in <TDecompLU::DecomposeLUCrout>: matrix is singular\n"),
+    (0.0, 1e-17, 1, ""),
+])  # fmt: skip
+def test_a_singular_matrix_is_said_to_be_and_left(beside, last, small, first, capsys) -> None:
+    matrix, det = _square([1.0, beside], [beside, last]), Cell(7.0)
+    matrix.Invert(det)
+    assert (matrix(1, 1), det.value) == (last, 0.0)
+    assert capsys.readouterr().err == (
+        f"{first}Error in <TDecompLU::InvertLU>: matrix is singular, {small} diag elements < "
+        "tolerance of 2.2204e-16\n"
+    )
+
+
+def test_a_singular_matrix_has_no_determinant_and_solves_nothing(capsys) -> None:
+    matrix = _square([1.0, 2.0], [2.0, 4.0])
+    assert matrix.Determinant() == 0.0
+    assert not ROOT.TDecompLU(matrix).Decompose()
+    nearly = ROOT.TDecompLU(_square([1.0, 0.0], [0.0, 1e-17]))
+    assert nearly.Decompose() and not nearly.Solve(ROOT.TVectorD([1.0, 0.0]))
+    assert capsys.readouterr().err.count("DecomposeLUCrout>: matrix is singular") == 2
+
+
+def test_products_of_floats_and_of_shapes_that_do_not_fit_are_numpys() -> None:
+    """Doubles are summed in ROOT's order; a ``TMatrixF`` keeps the product it had."""
+    floats = ROOT.TMatrixF(2, 2)
+    floats[0, 0], floats[1, 1] = 2.0, 3.0
+    assert [(floats * floats)(i, i) for i in range(2)] == [4.0, 9.0]
+    with pytest.raises(ValueError):
+        _square([1.0, 2.0]) * _square([1.0, 2.0])
+
+
+def test_a_small_matrix_is_inverted_in_place_by_cramers_rule() -> None:
+    matrix, det = _square([1.0, 2.0], [3.0, 4.0]), Cell(0.0)
+    assert matrix.InvertFast(det) is matrix
+    assert (matrix.values.tolist(), det.value) == ([[-2.0, 1.0], [1.5, -0.5]], -2.0)

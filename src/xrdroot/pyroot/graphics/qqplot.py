@@ -37,6 +37,14 @@ def _sorted(n: int, values: Any) -> Any:
     return np.sort(np.asarray(getattr(values, "value", values), dtype=np.float64)[: int(n)])
 
 
+def _frame(pad: Any) -> tuple[float, float, float, float]:
+    """What the pad's axes run over, by whatever in it draws them: from nought to one, if
+    nothing does."""
+    bare = _bare(pad, [(data_of(obj), text) for obj, text in pad.primitives if is_data(obj)])
+    found = owner(bare)
+    return (0.0, 0.0, 1.0, 1.0) if found is None else extent(*found, bare)
+
+
 class TGraphQQ(TGraph):
     """``TGraphQQ(n, x[, f])`` or ``TGraphQQ(nx, x, ny, y)``."""
 
@@ -135,10 +143,7 @@ class TGraphQQ(TGraph):
         if self._density is not None:
             self.GetXaxis().SetTitle("theoretical quantiles")
             self.GetYaxis().SetTitle("data quantiles")
-        bare = _bare(pad, [(data_of(obj), text) for obj, text in pad.primitives if is_data(obj)])
-        found = owner(bare)
-        frame = (0.0, 0.0, 1.0, 1.0) if found is None else extent(*found, bare)
-        return [(self, option), *((line, "") for line in self._lines(*frame))]
+        return [(self, option), *((line, "") for line in self._lines(*_frame(pad)))]
 
     def _lines(self, xmin: float, ymin: float, xmax: float, ymax: float) -> list[Any]:
         """The line from the frame's one side to its other, whole between the quartiles."""

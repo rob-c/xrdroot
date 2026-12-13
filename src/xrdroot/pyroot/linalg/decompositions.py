@@ -3,9 +3,9 @@
 ``TDecompLU lu(A)`` decomposes ``A``; ``lu.Solve(b)`` solves ``A x = b`` in
 place, ``lu.Solve(b, ok)`` hands the solution back and says in ``ok``
 whether there was one, ``lu.Invert()`` is the inverse and ``lu.Det(d1,
-d2)`` the determinant as ``d1 * 2**d2``. The factors are LAPACK's, through
-NumPy; the singular values and the QR factors have the signs LAPACK gives,
-which are ROOT's. An SVD of a matrix with more rows than columns solves in
+d2)`` the determinant as ``d1 * 2**d2``. The factors of ``LU`` and of the singular
+values are by ROOT's own algorithms, to the signs and the last digits; the others are
+LAPACK's, through NumPy. An SVD of a matrix with more rows than columns solves in
 the least-squares sense, and its inverse is the pseudo-inverse.
 """
 
@@ -15,9 +15,15 @@ from typing import Any
 
 import numpy as np
 
+from ...numerics.linalg import (
+    decompose_svd,
+    diagonal_product,
+    product,
+    solve_lu,
+)
 from ..core.objects import TObject
 from ..vectors import TVectorD
-from .matrices import TMatrixD, TMatrixDSym, TMatrixT, hand_back, values_of
+from .matrices import TOLERANCE, TMatrixD, TMatrixDSym, TMatrixT, crout, hand_back, values_of
 
 __all__ = ["TDecompLU", "TDecompChol", "TDecompBK", "TDecompSVD", "TDecompQRH", "NormalEqn"]
 
@@ -28,7 +34,7 @@ class _Decomp(TObject):
     def __init__(self, matrix: Any = None, tol: Any = None) -> None:
         super().__init__()
         self._a = np.zeros((0, 0)) if matrix is None else values_of(matrix).copy()
-        self._tol = 2.2e-16 if tol is None else float(tol)
+        self._tol = float(tol or TOLERANCE)
         self._done = False
 
     def SetMatrix(self, matrix: Any) -> None:
@@ -65,6 +71,10 @@ class _Decomp(TObject):
     def _det(self) -> float:
         return float(np.linalg.det(self._a))
 
+    def _parts(self) -> tuple[float, float]:
+        """The determinant as a mantissa and a power of two."""
+        return diagonal_product([self._det()], 0.0)
+
     def Solve(self, b: Any, ok: Any = None) -> Any:
         """``Solve(b)``: ``b`` made the solution, true if there was one; ``Solve(b, ok)``: the
         solution, ``b`` left as it was, and ``ok`` whether there was one."""
@@ -93,13 +103,12 @@ class _Decomp(TObject):
         return TMatrixD(values)
 
     def Det(self, d1: Any = None, d2: Any = None) -> float:
-        """``Det(d1, d2)``: the determinant as ``d1 * 2**d2``, ``d1`` in ``[0.5, 1)``."""
+        """``Det(d1, d2)``: the determinant as ``d1 * 2**d2``, ``d1`` less than one."""
         self._ready()
-        found = self._det()
-        mantissa, exponent = np.frexp(found)
-        hand_back(d1, float(mantissa))
-        hand_back(d2, float(exponent))
-        return found
+        mantissa, exponent = self._parts()
+        hand_back(d1, mantissa)
+        hand_back(d2, exponent)
+        return float(mantissa * 2.0**exponent)
 
     def Condition(self) -> float:
         """The condition number in the 1-norm, which ROOT's ``GetCondition`` estimates."""
@@ -113,20 +122,23 @@ class TDecompLU(_Decomp):
     ``L`` below the diagonal, its ones understood, and ``U`` on and above it."""
 
     def _factor(self) -> None:
-        lu = self._a.copy()
-        size = lu.shape[0]
-        for k in range(size):
-            pivot = k + int(np.argmax(np.abs(lu[k:, k])))
-            if lu[pivot, k] == 0:
-                raise np.linalg.LinAlgError("TDecompLU: the matrix is singular")
-            lu[[k, pivot]] = lu[[pivot, k]]
-            lu[k + 1:, k] /= lu[k, k]
-            lu[k + 1:, k + 1:] -= np.outer(lu[k + 1:, k], lu[k, k + 1:])
-        self._lu = lu
+        self._factors = crout(self._a, self._tol)
+
+    def _solved(self, b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        if float(np.abs(np.diag(self._factors.lu)).min()) < self._tol:
+            raise np.linalg.LinAlgError("TDecompLU: the matrix is singular to the tolerance")
+        return np.asarray(solve_lu(self._factors, b))
+
+    def _inverse(self) -> np.ndarray[Any, Any]:
+        return self._solved(np.eye(len(self._a)))
+
+    def _parts(self) -> tuple[float, float]:
+        d1, d2 = diagonal_product(np.diag(self._factors.lu), self._tol)
+        return d1 * self._factors.sign, d2
 
     def GetLU(self) -> TMatrixT:
         self._ready()
-        return TMatrixD(self._lu)
+        return TMatrixD(self._factors.lu)
 
 
 class TDecompChol(_Decomp):
@@ -154,20 +166,23 @@ class TDecompSVD(_Decomp):
     """``TDecompSVD``: ``A = U S V^T`` of a matrix with at least as many rows as columns."""
 
     def _factor(self) -> None:
-        self._u, self._sig, vt = np.linalg.svd(self._a)
-        self._v = vt.T
+        self._u, self._sig, self._v = decompose_svd(self._a)
 
     def _solved(self, b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
-        return self._inverse() @ b
+        """``V S^-1 U^T b``, a singular value that is nought beside the largest left out."""
+        sizes = self._sig.reshape(-1, *[1] * (b.ndim - 1))
+        along = product(self._u[:, : len(sizes)].T, b, adjacent=True)
+        kept = np.divide(along, sizes, out=np.zeros(along.shape),
+                         where=sizes > self._sig[0] * self._tol)  # fmt: skip
+        return np.asarray(product(self._v, kept, adjacent=True))
 
     def _inverse(self) -> np.ndarray[Any, Any]:
-        """The pseudo-inverse, ``V S^-1 U^T``, the inverse of a square matrix."""
-        count = len(self._sig)
-        return (self._v / self._sig) @ self._u[:, :count].T
+        """The pseudo-inverse, the inverse of a square matrix."""
+        return self._solved(np.eye(len(self._u)))
 
-    def _det(self) -> float:
+    def _parts(self) -> tuple[float, float]:
         """The product of the singular values, as ROOT's ``TDecompSVD::Det`` takes it."""
-        return float(np.prod(self._sig))
+        return diagonal_product(self._sig, self._tol)
 
     def GetU(self) -> TMatrixT:
         self._ready()
