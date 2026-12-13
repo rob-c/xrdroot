@@ -199,6 +199,19 @@ def _entry(item: Any, classname: str) -> Any:
     return TOther(classname or "TObject", made) if found is None else found
 
 
+def _folder_from(members: Any) -> Any:
+    """A ``TFolder``, and what is in it: a folder in a folder is one too."""
+    from .collections import TList
+    from .folders import TFolder
+
+    named = members.get("TNamed", {})
+    made = _identity(TFolder(named.get("fName", ""), named.get("fTitle", "")), named)
+    made.SetOwner(bool(members.get("fIsOwner", False)))
+    for one in _list_from(TList)(members.get("fFolders") or []):
+        made.Add(one)
+    return made
+
+
 def _list_from(cls: Any) -> Any:
     def made(items: Any) -> Any:
         held = cls()
@@ -241,6 +254,7 @@ def _register() -> None:
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)
+    register_members("TFolder", _folder_from)
     register_members("TList", _list_from(TList))
     register_members("THashList", _list_from(THashList))
     register_members("TBits", _bits_from)

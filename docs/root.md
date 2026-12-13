@@ -1633,7 +1633,9 @@ even...) and `ROOT.Math` MathCore's distributions (`normal_cdf`,
 a formula too, as C++ lets ROOT's be: `TF1("f", "ROOT::Math::normal_pdf(x,
 [0], [1])", -5, 5)`. A histogram filled by label is one of categories, as in
 ROOT: a new label takes the next free bin, a full axis doubles, and
-`LabelsDeflate` and `LabelsOption("a")` trim and sort it.
+`LabelsDeflate` and `LabelsOption("a")` trim and sort it. Its axis is drawn with the names
+flat, aslant or on end, as `LabelsOption("h")`, `"v"`, `"u"` or `"d"` says; `TEXT` writes
+numbers in `gStyle.SetPaintTextFormat`'s format, and a y title of offset 0 clears the labels.
 
 | What | ROOT's names here |
 | --- | --- |
@@ -2462,7 +2464,10 @@ initializes the available samplers.
   coefficients are reflected in expected counts. `RooExtendedBinding` gives a density's
   `expectedEvents()` as a function - 1 without the observable set it may be built with, the
   density's integral over that set with one - so an expected count can be a term in an
-  expression or a parameterisation.
+  expression or a parameterisation. `RooLagrangianMorphFunc` morphs one-dimensional histograms
+  of samples made at known couplings to any other values of them, with one vertex or a
+  production and a decay vertex, flags and non-interfering couplings; its coefficient files,
+  factory and persistence are not there yet.
 - **Data**: `RooDataSet` and `RooDataHist` (imported from trees, histograms or slices;
   reduced, appended, binned, tabulated; with global observables) and `createHistogram`, whose
   `AutoBinning`/`AutoSymBinning` take the range from the data and whose histogram keeps the
@@ -2478,13 +2483,6 @@ initializes the available samplers.
   ranges, slices, projections over data, error bands, `chiSquare`, `residHist`, `pullHist`
   and `paramOn`.
 - **The workspace**: `RooWorkspace` with its factory language (`SUM`, `PROD`, `EXPR`,
-  `SIMUL`...).
-- **ASCII configuration files**: `RooArgSet.writeToFile` writes the set as ROOT writes it -
-  `f =  0.45 +/- 0.03 L(0 - 1) `, five significant figures by the error's precision, then
-  `C`, `L(lo - hi)`, `B(n)` and the unit - and `readFromFile` reads such a file back:
-  sections, `include`, `echo`, `abort`, `if`/`else`/`endif`, and the deprecated `P(...)`
-  and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
-  reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
   `SIMUL`...). `writeToFile(filename)` writes native ROOT records for Gaussian,
   Chebychev, polynomial and Bernstein models, formulas, wrapped functions, polynomials in several
   variables, sums and recursive fractions, real variables and
@@ -2500,6 +2498,17 @@ initializes the available samplers.
 - **Models compiled for a set**: `RooFit.Detail.compileForNormSet(pdf, set)` gives the
   copy a likelihood evaluates, its densities normalised; `redirectServers` and
   `recursiveRedirectServers` give a function other inputs.
+- **HS3**: `RooJSONFactoryWSTool` writes a workspace as the JSON document ROOT 6.40.04 writes,
+  and reads one back: densities, functions, HistFactory channels, binned and unbinned data,
+  domains, likelihoods, `ModelConfig`s and snapshots. `RooFit.JSONIO` takes exporters and
+  importers of your own (`registerExporter`, `registerImporter`) and ROOT's tables of keys and
+  factory expressions. A class nothing can write is refused; ROOT leaves it out of the document.
+- **ASCII configuration files**: `RooArgSet.writeToFile` writes the set as ROOT writes it -
+  `f =  0.45 +/- 0.03 L(0 - 1) `, five significant figures by the error's precision, then
+  `C`, `L(lo - hi)`, `B(n)` and the unit - and `readFromFile` reads such a file back:
+  sections, `include`, `echo`, `abort`, `if`/`else`/`endif`, and the deprecated `P(...)`
+  and `F(...)`, with ROOT's own warnings and errors. Values are read as `RooFit::toDouble`
+  reads them, so an unbounded `L(-INF - +INF)` line does not read back, as in ROOT.
 - **Messages**: `RooMsgService` and `RooAbsReal` evaluation-error logging controls.
   `setEvalErrorLoggingMode` accepts the constants or names `PrintErrors`, `CollectErrors`,
   `CountErrors` and `Ignore`. `logEvalError` follows that policy; `numEvalErrors` counts

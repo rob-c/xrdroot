@@ -29,6 +29,8 @@ def model():
 
 def test_a_binned_study_keeps_the_chi_square_of_every_fit(model):
     x, _, _, gauss = model
+    x.setRange(-2.0, 2.0)
+    x.setBins(5)  # none of them empty, for an empty bin has no error and its chi-square is NaN
     study = ROOT.RooMCStudy(gauss, {x}, Silence=True, Binned=True)
     module = study.addModule(ROOT.RooChi2MCSModule())
     assert module.study is study
@@ -59,7 +61,7 @@ def test_the_randomisation_module_draws_the_generator_parameters(model):
     module.sampleUniform(mean, -1.0, 1.0)
     module.sampleGaussian(sigma, 1.0, 0.1)
     module.sampleSumUniform(ROOT.RooArgSet(mean), 0.0, 0.5)
-    module.sampleSumGauss(ROOT.RooArgSet(sigma), 0.0, 0.2)
+    module.sampleSumGauss(ROOT.RooArgSet(sigma), 1.0, 0.1)  # the sum itself, not an offset
     study.addModule(module)
     study.generateAndFit(2, 100)
     data = study.fitParDataSet()
@@ -87,7 +89,7 @@ def test_a_module_without_a_result_contributes_nothing(model):
     empty.study = study
     study.last_sample = None
     assert empty.processAfterFit(True) is True
-    assert empty.finalizeRun()["chi2"] == [0.0]
+    assert empty.finalizeRun()["chi2"] == []
 
 
 def test_a_chi_square_module_asked_only_for_a_bad_fit_measures_nothing():
@@ -118,7 +120,7 @@ def test_a_constant_parameter_gets_no_pull_column(model):
     assert "meanpull" not in set(data.columns())
 
 
-def test_a_module_with_nothing_to_finalise_and_a_short_column_are_both_handled(model):
+def test_a_module_with_nothing_to_finalise_and_a_short_column_are_both_handled(model, capsys):
     x, _, _, gauss = model
     study = ROOT.RooMCStudy(gauss, {x}, Silence=True, Binned=True)
 
@@ -146,7 +148,7 @@ def test_a_module_with_nothing_to_finalise_and_a_short_column_are_both_handled(m
             return {"partial": []}
 
     study.addModule(Silent())   # nothing to finalise: it contributes no column
-    study.addModule(Short())    # a column shorter than the rows keeps one value per row
+    study.addModule(Short())    # a column shorter than the rows is not one RooDataSet::merge takes
     study.generateAndFit(1, 100)
-    assert set(study.rows[0]) >= {"partial"}
-    assert study.rows[0]["partial"] == 0.0
+    assert "partial" not in set(study.fitParDataSet().columns())
+    assert "ERROR: datasets have different size" in capsys.readouterr().out

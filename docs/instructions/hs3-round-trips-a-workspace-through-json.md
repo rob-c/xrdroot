@@ -1,47 +1,47 @@
 ---
 title: "HS3 round-trips a workspace through JSON"
 kind: "instruction"
-summary: "RooJSONFactoryWSTool writes/reads HS3 JSON for five basic PDFs (commit 26a176f6); watch infinite bounds needing null, RooUniform's `xs`, and getMin/getMax naming."
+summary: "RooJSONFactoryWSTool writes and reads the HS3 documents ROOT 6.40.04 does, byte for byte; the tool is pyroofit's hs3 package, checked against ROOT's own output."
 tags: [roofit, hs3, json, workspace, api-coverage]
 created: "2026-11-29T17:47:02.589Z"
-updated: "2026-11-29T17:47:02.589Z"
+updated: "2026-12-13T12:00:00.000Z"
 ---
-RooFitHS3 is `src/xrdroot/roofit/hs3.py` now: `RooJSONFactoryWSTool` turns a `RooWorkspace` into the HS3 JSON document ROOT's own interface defines and builds the objects back from one, with `RooFit::JSONIO`'s `Exporter`, `Importer`, `ExportKeys` and `ImportExpression` beside it. Committed `26a176f6`.
+RooFitHS3 is the engine's `pyroofit.hs3` package; `src/xrdroot/roofit/hs3/` holds its shims. `RooJSONFactoryWSTool` turns a `RooWorkspace` into the HS3 document ROOT 6.40.04 writes for it, and builds the objects back from one, through `RooFit::JSONIO`'s exporters, importers, export keys and factory expressions.
 
 ```bash
 python -c "
-import xrdroot.pyroot as R, json
-from xrdroot.roofit.hs3 import RooJSONFactoryWSTool
+import xrdroot.pyroot as R
 ws = R.RooWorkspace('w','w')
-for e in ('x[0,10]','mu[5]','s[1]'): ws.factory(e)
-ws.factory('Gaussian::g(x,mu,s)')
-text = RooJSONFactoryWSTool(ws).exportJSONtoString()
-back = R.RooWorkspace('back','back'); RooJSONFactoryWSTool(back).importJSONfromString(text)
+for e in ('x[0,10]','mu[5]','s[1]','Gaussian::g(x,mu,s)'): ws.factory(e)
+text = R.RooJSONFactoryWSTool(ws).exportJSONtoString()
+back = R.RooWorkspace('back','back'); R.RooJSONFactoryWSTool(back).importJSONfromString(text)
 print([p.GetName() for p in back.allPdfs()], back.obj('mu').getVal())
 "
-pytest -q tests/test_roofit_hs3.py     # 16 passed, 100 % of hs3.py
+pytest -q tests/test_roofit_hs3.py
 ```
 
 ```mermaid
 flowchart LR
     A["RooWorkspace"] --> B["RooJSONFactoryWSTool.exportJSONtoString"]
-    B --> C["metadata / distributions / domains / parameter_points"]
+    B --> C["distributions / functions / domains / data / likelihoods / analyses / parameter_points / misc"]
     C --> D["importJSONfromString"]
-    D --> E["variables + PDFs rebuilt in a workspace"]
+    D --> E["variables, functions, PDFs, data, ModelConfigs and snapshots in a workspace"]
 ```
 
-## The three details that decide whether it round-trips
+## How the document is ROOT's
 
 | detail | what happens if ignored |
 |---|---|
-| a bound that is infinite must be written as `null` | `json.dumps` emits `-Infinity`, which is not JSON and no other reader accepts |
-| `RooUniform` keeps its observables in a list named `xs`, not `x` | the export raises `AttributeError: 'RooUniform' object has no attribute 'x'` |
-| `RooRealVar`'s range is `getMin()`/`getMax()`, not `GetMin()`/`GetMax()` | `AttributeError` on the first variable written |
+| every section is a list of objects with a `name`, not a table by name | ROOT's reader refuses the document |
+| keys are sorted, and a whole number of a double keeps its `.0` | the text differs from ROOT's though the content does not |
+| a bound that is infinite is written as `null` | `-Infinity` is not JSON and no other reader accepts it |
+| an exponential's `c` is written as a generic `..._exponential_inverted` function, marked `roofit_skip` in `misc` | the standard's exponential falls where RooFit's rises |
+| HistFactory's channels are written as `histfactory_dist`, with samples and modifiers | the model is a web of helper functions nobody else can read |
 
-## What round-trips, and what refuses
+## What is refused
 
-Five PDFs cross: `RooGaussian`, `RooExponential`, `RooPolynomial`, `RooChebychev`, `RooUniform` — listed in `TYPES` with their HS3 type names and argument order. Anything else (`RooPoisson` and the rest) is refused with a sentence naming the class this tool cannot write; an unknown type in a document is refused naming the types it can build. `cleanWS` refuses on a `RooWorkspace`, which cannot drop what it holds, and drops everything on one that can.
+A class with no exporter is refused in a sentence that names it and the classes known; ROOT leaves it out of the document and says so on the error stream alone. `RooRealIntegral`, `RooSpline`, `RooLegacyExpPoly` and `RooTFnBinding`, a formula's own `axes`, and `sanitizeWS` are refused too. A type in a document that no importer knows raises ROOT's own error.
 
-## Wiring
+## Where things are
 
-`"hs3": ["RooJSONFactoryWSTool"]` in `src/xrdroot/roofit/registry.py` puts the tool in the namespace, and `RooFit.JSONIO` is attached in `src/xrdroot/pyroot/roofit/commands.py` so the `::` path the coverage report walks resolves. A base `Exporter`/`Importer` refuses rather than pretending, and `error()` is annotated `NoReturn` so the type checker narrows after a refusal.
+`pyroofit/hs3/tool.py` is the tool; `reading.py` and `writing.py` its two halves; `forms.py` and `shapes.py` the standard's simple densities; `samples.py`, `channels.py` and `channelwriter.py` HistFactory's; `jsonio.py` the registries. `tests/reference/hs3.json` in that repository holds ROOT's documents, made by the macros beside it. The release a document is stamped with comes from the host through the `root.release` provider.

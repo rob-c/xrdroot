@@ -159,7 +159,9 @@ def test_the_likelihood_is_roots_to_the_last_bit_and_knows_its_parameters() -> N
     g, data, x, m, _ = _gauss()
     nll = g.createNLL(data)
     assert nll.getVal() == 102.53261229765363
-    assert nll.GetName() == "nll_g_over_g_Int[x]_gData"
+    assert (nll.GetName(), nll.GetTitle()) == ("RooEvaluatorWrapper", "RooEvaluatorWrapper")
+    assert nll.ClassName() == "RooAbsReal"
+    assert nll.printArgs() == "[ topNode=nll_g_over_g_Int[x]_gData paramSet=(m,s) ]"
     assert nll.defaultErrorLevel() == 0.5
     assert nll.getParameters().names() == ["m", "s"]
     assert nll.getParameters(data).names() == ["m", "s"]

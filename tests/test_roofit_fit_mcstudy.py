@@ -360,11 +360,12 @@ def test_a_study_frames_each_column_round_its_values_as_root_does() -> None:
     assert (_framed(frame), frame.numItems()) == ((-3.0, 3.0, 12), 1)
 
 
-@pytest.mark.xfail(strict=True, reason="a pull is framed round its values, not on [-3, 3]")
 def test_a_pull_is_framed_from_minus_three_to_three_in_25_bins() -> None:
     """ROOT's ``plotPull`` frames the pull on [-3, 3] in 25 bins unless told otherwise."""
     study, m, _ = _plotted()
     assert _framed(study.plotPull(m)) == (-3.0, 3.0, 25)
+    frame = study.plotPull(m, -2, 4, 12, True)
+    assert (_framed(frame), frame.numItems()) == ((-2.0, 4.0, 12), 3)
 
 
 def test_a_pull_plot_can_carry_a_gaussian_fitted_to_it() -> None:

@@ -147,11 +147,13 @@ def test_a_cdf_of_two_variables_is_the_fraction_below_both() -> None:
     assert cdf.getVal() == roots(0.19458554441368411, rel=1e-15)
 
 
-def test_a_binned_sum_announces_no_integral_of_its_terms(capsys: Any) -> None:
-    """HistFactory's sums are integrated bin by bin as a whole, so their terms make none."""
+def test_a_sum_integrated_numerically_announces_no_integral_of_its_terms(capsys: Any) -> None:
+    """HistFactory's sums are integrated bin by bin as a whole, ``forceNumInt`` being what it
+    says of them, so their terms make none; one merely binned has each term's, as ROOT says."""
     _, _, _, p, f = model()
     pdf = RooRealSumPdf("pdf", "pdf", [RooProduct("a1", "a1", [p, f])], [RooRealVar("c1", "", 1)])
     pdf.isBinnedDistribution = lambda obs=None: True  # type: ignore[method-assign]
+    pdf.forceNumInt(True)
     capsys.readouterr()
     pdf.announce_inner(frozenset({"t"}), None)
     assert capsys.readouterr().out == ""

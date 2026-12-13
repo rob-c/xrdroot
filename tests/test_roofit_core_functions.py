@@ -64,6 +64,14 @@ def test_a_formula_var_prints_its_formula_in_tformulas_numbered_form(
     )
 
 
+def test_a_formula_copied_with_what_it_is_of_is_as_it_was_written() -> None:
+    """A copy alone keeps ``TFormula``'s form; a tree's copy, or a workspace's, is redirected."""
+    x, a, b = variables()
+    f = RooFormulaVar("f", "f", "a*x+b", [a, x, b])
+    assert f.clone("g").expression() == "x[0]*x[1]+x[2]"
+    assert f.cloneTree("h").expression() == "a*x+b"
+
+
 def test_a_poly_var_and_its_integral_match_root(capsys: pytest.CaptureFixture[str]) -> None:
     """``a x + b x^2 + 0.25 x^3`` from order one: 2.71875 at 1.5, as ROOT gives."""
     x, a, b = variables()

@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from pyrandom.contraction import CONTRACTS
 
 from xrdroot.roofit.categories import RooCategory
 from xrdroot.roofit.cmdargs import RooCmdArg
@@ -30,6 +31,11 @@ from xrdroot.roofit.pdfs.prodpdf import RooProdPdf
 from xrdroot.roofit.pdfs.realsum import RooRealSumPdf
 from xrdroot.roofit.pdfs.simultaneous import RooSimultaneous
 from xrdroot.roofit.variables import RooRealVar
+
+#: The likelihood at ``mu`` of two, of the data and of the other data, as ROOT prints it built for
+#: arm64 - where the compiler rounds a product and the sum it is in once - and for x86-64.
+AT_TWO, OTHER_DATA = ((6.621639246410382, 6.978314190349115) if CONTRACTS else
+                      (6.621639246410384, 6.978314190349114))  # fmt: skip
 
 
 class Channel:
@@ -62,14 +68,16 @@ class Channel:
 
 
 def test_the_binned_likelihood_is_the_poisson_sum_bin_by_bin(capsys: Any) -> None:
-    """Counted bin by bin, the empty bin as nothing; named after the sum, not normalised."""
+    """Counted bin by bin, the empty bin as nothing; its sum named after the density, not
+    normalised, in the wrapper ``createNLL`` gives."""
     ch = Channel()
     nll = ch.model.createNLL(ch.hist("obs", (5.0, 7.0, 2.0, 0.0)))
-    assert nll.GetName() == "nll_model_obs"
+    assert nll.GetName() == "RooEvaluatorWrapper"
+    assert "topNode=nll_model_obs " in nll.printArgs()
     assert "RooAbsPdf::fitTo(model) fixing normalization" in capsys.readouterr().out
     assert nll.getVal() == 5.334787616875348
     ch.mu.setVal(2.0)
-    assert nll.getVal() == 6.621639246410384
+    assert nll.getVal() == AT_TWO
 
 
 def test_a_likelihood_given_other_data_counts_those(capsys: Any) -> None:
@@ -78,7 +86,7 @@ def test_a_likelihood_given_other_data_counts_those(capsys: Any) -> None:
     ch = Channel(mu=2.0)
     nll = ch.model.createNLL(ch.hist("obs", (5.0, 7.0, 2.0, 0.0)))
     assert nll.setData(ch.hist("obs2", (4.0, 5.0, 3.0, 1.0)))
-    assert nll.getVal() == 6.978314190349114
+    assert nll.getVal() == OTHER_DATA
 
 
 def test_the_likelihood_at_the_parameters_a_context_gives() -> None:
@@ -86,8 +94,8 @@ def test_the_likelihood_at_the_parameters_a_context_gives() -> None:
     ch = Channel()
     nll = ch.model.createNLL(ch.hist("obs", (5.0, 7.0, 2.0, 0.0)))
     found = nll.compute({"mu": np.array([1.0, 2.0])})
-    assert found.tolist() == [5.334787616875348, 6.621639246410384]
-    assert nll.compute({"mu": 2.0}) == 6.621639246410384
+    assert found.tolist() == [5.334787616875348, AT_TWO]
+    assert nll.compute({"mu": 2.0}) == AT_TWO
     assert ch.mu.getVal() == 1.0
 
 

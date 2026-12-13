@@ -208,3 +208,19 @@ def test_a_draw_replaces_the_histogram_it_made_last_time_whatever_its_shape():
     t.Draw("x:x", "", "goff")
     made = [obj.ClassName() for obj in ROOT.gDirectory.GetList() if obj.GetName() == "htemp"]
     assert made == ["TH2F"]
+
+
+def test_a_pad_brings_the_format_its_style_writes_numbers_in():
+    from xrdroot.pyroot.graphics.snapshot import model
+
+    held = ROOT.gStyle.GetPaintTextFormat()
+    canvas = ROOT.TCanvas("labels_format", "", 300, 300)
+    h = ROOT.TH2F("labels_h2", "", 2, 0, 2, 2, 0, 2)
+    h.Fill(0.5, 0.5, 0.126)
+    h.Draw("col text")
+    try:
+        ROOT.gStyle.SetPaintTextFormat("4.2f")
+        assert model(canvas).get("fPaintTextFormat") == "4.2f"
+    finally:
+        ROOT.gStyle.SetPaintTextFormat(held)
+        canvas.Close()

@@ -608,7 +608,7 @@ def test_the_settings_roofit_takes_for_its_own_reasons_change_nothing() -> None:
     assert minimizer.fitter() is minimizer
     assert minimizer.setPrintLevel(-1) == -1
     minimizer.migrad()
-    assert minimizer.lastMinuitFit().GetName() == "nll_g_over_g_Int[x]_gData"
+    assert minimizer.lastMinuitFit().GetName() == "RooEvaluatorWrapper"
     assert as_set([RooRealVar("p", "p", 1)]).names() == ["p"]
 
 

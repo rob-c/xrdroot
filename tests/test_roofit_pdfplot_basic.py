@@ -530,7 +530,7 @@ def test_a_multivariate_gaussian_draws_its_events_by_the_choleskian_as_root_does
         ],
         rel=1e-14,
     )
-    assert mvg.generator_code(frozenset(["x"])) == 0
+    assert mvg.generator_code(frozenset(["x"])) == 1  # ROOT has one for some of them as for all
 
 
 def test_a_multivariate_gaussian_draws_again_until_its_event_is_inside_the_ranges() -> None:

@@ -511,10 +511,6 @@ def test_a_sampled_error_band_takes_the_central_quantiles_of_curves_of_drawn_par
     assert fit.frame.GetMaximum() == pytest.approx(44.07103, rel=1e-7)
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="pdfplot.py:148 strips Components before band.py re-plots: ROOT's band is the part's",
-)
 def test_an_error_band_of_a_component_is_drawn_round_that_component() -> None:
     """``VisualizeError`` with ``Components("e")``: 72 points round ``e``, named as ROOT does."""
     fit = Fitted()

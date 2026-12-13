@@ -229,3 +229,26 @@ def test_a_root_file_difference_that_is_only_the_runs_directories_is_dropped(
         "code.root", one, two, ("s1", "s2"), compare.Tolerance(), (ROOT_RUN, XRDROOT_RUN)
     )
     assert found.differences == ["code.root: h: entries 3 and 4"]
+
+
+def test_a_root_file_by_another_name_is_compared_as_one(tmp_path):
+    """Its UUID and dates are each run's own, so ROOT's own two runs never make the same bytes."""
+    from xrdroot.pyroot import TH1D, TFile
+
+    paths = [tmp_path / name for name in ("first", "second", "other")]
+    for path, content in zip(paths, (1.0, 1.0, 2.0), strict=True):
+        file = TFile(str(path), "RECREATE")
+        hist = TH1D("h", "", 2, 0, 2)
+        hist.SetBinContent(1, content)
+        hist.Write()
+        file.Close()
+
+    def compared(against: Path) -> compare.FileComparison:
+        return compare.compare_file("made", paths[0], against, ("a", "b"), compare.Tolerance())
+
+    same, other = compared(paths[1]), compared(paths[2])
+    assert (same.kind, same.differences) == ("root", [])
+    assert other.kind == "root" and other.differences
+    text = tmp_path / "text"
+    text.write_text("not one of them")
+    assert compared(text) == ("made", "bytes", ["made: contents differ"], None)

@@ -5,9 +5,13 @@ from __future__ import annotations
 import importlib as _importlib
 import sys as _sys
 
-from pyroofit.pdfs.realsum import RooRealSumPdf
+from pyroofit.pdfs.realsum import (
+    RooRealSumFunc,
+    RooRealSumPdf,
+)
 
 __all__ = [
+    "RooRealSumFunc",
     "RooRealSumPdf",
 ]
 

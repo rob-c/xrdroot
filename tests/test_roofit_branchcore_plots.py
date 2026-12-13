@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from xrdroot.pyroot import TH1D
+from xrdroot.pyroot import TH1D, RooFit
 from xrdroot.roofit.cmdargs import RooCmdArg
 from xrdroot.roofit.collections import RooArgList, RooArgSet
 from xrdroot.roofit.data.dataset import RooDataSet
@@ -128,6 +128,8 @@ def test_a_histogram_without_axes_makes_room_without_a_title() -> None:
 
 
 def lines_of(box: Any) -> list[str]:
+    """The box's lines, it being ROOT's ``TPaveText`` once ``RooFit`` is loaded beside it."""
+    assert RooFit and box.ClassName() == "TPaveText"
     return [line.GetTitle() for line in box.GetListOfLines()]
 
 
