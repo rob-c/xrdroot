@@ -192,8 +192,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``TSocket::GetOption(id, int &val)`` fills the number it was asked for. Without these the
     # cell hserv.C reads is empty and the macro's ``strcmp`` would compare nothing.
     ("Recv", 1): (0,),
-    ("Recv", 2): (0,),
+    ("Recv", 2): (0, 1),
+    ("Recv", 3): (0, 2),
     ("ReadString", 2): (0,),
+    ("ReadInt", 1): (0,),
+    ("ReadLong64", 1): (0,),
     ("GetOption", 2): (1,),
     # ``SMatrix::Inverse(int &ifail)`` sets ``ifail`` to 0 where the inversion worked and to 1
     # where it did not (``Math/SMatrix.h``), so the macro's own local is a cell - and a macro

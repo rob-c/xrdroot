@@ -262,8 +262,15 @@ class _AnyClass(dict[str, Any]):
 #: The catalogue of a program that declared no class of its own, which is what a message's
 #: objects are read by: every class in one is ROOT's, described in :data:`~.winfo.INFOS`.
 NOTHING_DECLARED = Catalogue({})
+#: The length byte a ``TString`` of so many characters or more is written with, its length after.
+LONG_STRING = 255
 #: What ``Buffer.any`` is handed to find out how to read a name a message names.
 ANY_CLASS = _AnyClass()
+
+
+def _is_number_s_place(target: Any) -> bool:
+    """Is ``target`` where an ``Int_t &`` is to go, and not where text is?"""
+    return isinstance(getattr(target, "value", None), int)
 
 
 def _text_into(target: Any, text: str) -> None:
@@ -447,11 +454,50 @@ class TMessage:
         self._packed = None
         self._pos = len(self._data)
 
-    def ReadInt(self) -> int:
-        """The number at the cursor, which the cursor then passes."""
-        value = struct.unpack_from(">i", self._data, self._pos)[0]
-        self._pos += 4
-        return int(value)
+    def ReadInt(self, target: Any = None) -> int:
+        """The number at the cursor, which the cursor then passes - and which ``target``, the
+        place ``ReadInt(Int_t &i)`` is handed, is given too."""
+        return self._number(">i", target)
+
+    def WriteLong64(self, value: Any) -> None:
+        """A number of eight bytes, as ``TBufferFile::WriteLong64`` writes one."""
+        self._data += struct.pack(">q", int(value))
+        self._packed = None
+        self._pos = len(self._data)
+
+    def ReadLong64(self, target: Any = None) -> int:
+        """The eight-byte number at the cursor, also put in ``target`` if one is given."""
+        return self._number(">q", target)
+
+    def _number(self, layout: str, target: Any) -> int:
+        value = int(struct.unpack_from(layout, self._data, self._pos)[0])
+        self._pos += struct.calcsize(layout)
+        if target is not None:
+            store(target, value)
+        return value
+
+    def WriteTString(self, text: Any) -> None:
+        """A ``TString`` as its streamer writes one: a length - a byte, or 255 and four more
+        for one of 255 characters or longer - and its characters."""
+        data = str(text).encode("utf-8", "surrogateescape")
+        long = len(data) >= LONG_STRING
+        self._data += struct.pack(">BI", LONG_STRING, len(data)) if long else bytes([len(data)])
+        self._data += data
+        self._packed = None
+        self._pos = len(self._data)
+
+    def ReadTString(self, target: Any = None) -> str:
+        """The ``TString`` at the cursor, also put in the ``TString`` ``target`` if given."""
+        length = self._data[self._pos]
+        self._pos += 1
+        if length == LONG_STRING:
+            length = self._number(">I", None)
+        text = bytes(self._data[self._pos : self._pos + length])
+        self._pos += length
+        found = text.decode("utf-8", "surrogateescape")
+        if target is not None:
+            target.assign(found)
+        return found
 
     def WriteString(self, text: Any) -> None:
         """A string as ``TBufferFile::WriteString`` writes one: its characters and a NUL.
@@ -953,40 +999,45 @@ class TSocket:
 
     # -- receiving -----------------------------------------------------------
 
-    def Recv(self, size: Any = None, maxlen: Any = None) -> Any:
+    def Recv(self, size: Any = None, maxlen: Any = None, kind: Any = None) -> Any:
         """Read one message, and answer it as ``TMessage`` - the way PyROOT's binding answers.
 
         ``Recv(64)`` is ROOT's ``Recv(char *mess, Int_t max)``: the string of a string
         message, cut to ``max - 1`` characters. Anything else is the message itself,
         and ``None`` when the other end closed or no whole message came.
 
-        A translated macro writes ``Recv(mess)`` and ``Recv(str, 64)``, handing over the
-        place the message or the characters are to go: that place - a cell, or a ``char``
-        array - is given what was read. With a buffer and a maximum the answer is the
-        number of bytes read, ``0`` for a closed connection and ``-1`` for a message of
-        another kind, which is what C++'s ``Int_t Recv(char *, Int_t)`` answers with
-        and what ``if (s->Recv(req, sizeof(req)) <= 0)`` tests.
+        A translated macro hands over the places for what is read, and is answered with the
+        number of bytes read - ``0`` for a closed connection - as C++ is: ``Recv(str, 64)``,
+        ``-1`` too for a message of another kind, which is what
+        ``if (s->Recv(req, sizeof(req)) <= 0)`` tests; ``Recv(str, 64, kind)`` for one of any
+        kind; ``Recv(status, kind)`` for what ``Send(status, kind)`` sent; and ``Recv(mess)``.
         """
         message = self._read_message()
         if maxlen is not None:
-            if message is None:
-                return 0
-            if message.What() != kMESS_STRING:
-                return -1
-            text = message.ReadString(None, maxlen)
-            if not isinstance(size, int):
-                _text_into(size, text)
-            return max(message.Length() - 4, 1)
-        if message is None:
-            return None
-        if size is None or isinstance(size, int):
-            if size is None:
-                return message
-            if message.What() != kMESS_STRING:
-                return None
-            return message.ReadString(None, size)
+            return self._received_into(message, size, maxlen, kind)
+        if message is None or size is None:
+            return message
+        if isinstance(size, int):
+            return message.ReadString(None, size) if message.What() == kMESS_STRING else None
         store(size, message)
         return message
+
+    def _received_into(self, message: Any, target: Any, second: Any, kind: Any) -> int:
+        """Put a message where ``Recv``'s two or three places say, and count its bytes."""
+        if message is None:
+            return 0
+        if kind is None and _is_number_s_place(target):
+            store(second, message.What())
+            store(target, message.ReadInt())
+            return int(max(message.Length() - 4, 1))
+        if kind is None and message.What() != kMESS_STRING:
+            return -1
+        if kind is not None:
+            store(kind, message.What())
+        text = message.ReadString(None, int(getattr(second, "value", second)))
+        if not isinstance(target, int):
+            _text_into(target, text)
+        return int(max(message.Length() - 4, 1))
 
     def _read_message(self) -> Any:
         """One whole message off the connection, the class descriptions stepped over."""
