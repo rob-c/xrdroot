@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 import pytest
 
 import xrdroot.pyroot as ROOT
+from xrdroot.cint import run
 from xrdroot.fit import defaults
 from xrdroot.roofit.messages import service
 from xrdroot.roostats import combined
@@ -403,3 +404,38 @@ def test_a_constant_parameter_of_interest_keeps_its_own_value_as_the_best() -> N
     mu.setConstant(True)
     interval = ProfileLikelihoodCalculator(data, w.pdf("g"), [mu]).GetInterval()
     assert interval.GetBestFitParameters().getRealValue("mu") == 0.5
+
+
+def test_a_macros_references_receive_an_intervals_limits(tmp_path: Any, capsys: Any) -> None:
+    """``double lower, upper; interval->FindLimits(s, lower, upper);`` - ROOT 6.40.04's ends."""
+    macro = tmp_path / "ends.C"
+    macro.write_text(
+        """using namespace RooStats;
+void ends() {
+   RooWorkspace w("w");
+   w.factory("Poisson::count(obs[160,0,300], sum(s[50,0,120]*eff[1,0,3],b[100]*bkg[1,0,3]))");
+   w.factory("PROD::m(count,Gaussian::ce(ge[1,0,3],eff,0.05),Gaussian::cb(gb[1,0,3],bkg,0.2))");
+   for (auto name : {"b", "ge", "gb"}) w.var(name)->setConstant();
+   RooDataSet data("d", "d", *w.var("obs"));
+   data.add(*w.var("obs"));
+   ModelConfig mc("mc", &w);
+   mc.SetPdf("m");
+   mc.SetParametersOfInterest("s");
+   mc.SetNuisanceParameters("eff,bkg");
+   mc.SetObservables("obs");
+   mc.SetGlobalObservables("ge,gb");
+   ProfileLikelihoodCalculator plc(data, mc);
+   plc.SetTestSize(.05);
+   auto interval = (LikelihoodInterval *)plc.GetInterval();
+   double lower, upper;
+   bool found = interval->FindLimits(*w.var("s"), lower, upper);
+   printf("limits %d %.15g %.15g\\n", found, lower, upper);
+}
+"""
+    )
+    run(macro, use_cache=False)
+    words = capsys.readouterr().out.split("limits ")[-1].split()
+    assert words[0] == "1"
+    assert [float(word) for word in words[1:]] == pytest.approx(
+        [13.9497230260627, 107.950331724862], rel=1e-7  # MIGRAD stops a step apart elsewhere
+    )

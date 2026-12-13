@@ -166,8 +166,9 @@ def test_a_frame_books_a_histogram_of_its_columns() -> None:
 
 def test_the_experimental_namespace_has_the_histograms_and_refuses_the_rest() -> None:
     assert E.ML.RDataLoader is not None and repr(E) == "<namespace ROOT::Experimental>"
-    with pytest.raises(UnsupportedFeatureError, match="RNTupleInspector is not supported"):
-        E.RNTupleInspector  # noqa: B018
+    assert E.RNTupleInspector is not None
+    with pytest.raises(UnsupportedFeatureError, match="RNotImplementedClass is not supported"):
+        E.RNotImplementedClass  # noqa: B018
     with pytest.raises(AttributeError):
         E.__wrapped__  # noqa: B018
 

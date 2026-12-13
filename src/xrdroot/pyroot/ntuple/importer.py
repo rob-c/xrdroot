@@ -17,9 +17,10 @@ from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ...rntuple.writer import CXX, CollectionSpec, RecordSpec
+from .model import RException
 from .writing import RNTupleWriteOptions
 
-__all__ = ["RNTupleImporter"]
+__all__ = ["RNTupleImporter", "RNTupleInspector", "RNTupleMergeOptions", "RNTupleMerger"]
 
 #: The type of the projected field a collection's count leaf becomes.
 CARDINALITY = "ROOT::RNTupleCardinality<std::uint32_t>"
@@ -99,8 +100,11 @@ def _cxx(leaf: Any) -> str:
 class RNTupleImporter:
     """``ROOT::Experimental::RNTupleImporter``: a tree's entries written as an RNTuple."""
 
-    def __init__(self, source: str, tree: str, destination: str) -> None:
+    def __init__(
+        self, source: str, tree: str, destination: str, *, live_tree: Any = None
+    ) -> None:
         self._source, self._tree, self._destination = source, tree, destination
+        self._live_tree = live_tree
         self._ntuple_name = tree
         self._options = RNTupleWriteOptions()
         self._quiet = False
@@ -109,8 +113,10 @@ class RNTupleImporter:
 
     @staticmethod
     def Create(*args: Any) -> RNTupleImporter:
-        """``Create(sourceFile, treeName, destFile)``: an importer of the tree in a file - a
-        path or a URL - into an RNTuple of the same name appended to ``destFile``."""
+        """``Create(sourceFile, treeName, destFile)`` or ``Create(tree, destFile)``."""
+        if len(args) == 2 and not isinstance(args[0], str):
+            tree = args[0]
+            return RNTupleImporter("", str(tree.GetName()), str(args[1]), live_tree=tree)
         if len(args) != 3:
             raise UnsupportedFeatureError(
                 "RNTupleImporter::Create is supported with the source file's name, the tree's "
@@ -142,15 +148,34 @@ class RNTupleImporter:
 
     def Import(self) -> None:
         """``Import()``: the tree's entries written as the RNTuple, announced as ROOT does."""
+        self._check_destination_available()
+        if self._live_tree is not None:
+            backing = self._live_tree._backing()
+            self._import_tree(backing)
+            return
         from ...file import open_root
         from ..core.files import _fetched
 
         with open_root(_fetched(self._source)) as opened:
-            tree = opened[self._tree]
-            plan = _Plan(tree, self._convert_dots)
-            total = tree.num_entries if self._max_entries is None else min(
-                tree.num_entries, self._max_entries)  # fmt: skip
-            self._write(tree, plan, total)
+            self._import_tree(opened[self._tree])
+
+    def _check_destination_available(self) -> None:
+        """Refuse overwriting an existing key of the same name in ``self._destination``."""
+        if not os.path.exists(self._destination):
+            return
+        from ...file import open_root
+
+        with open_root(self._destination) as existing:
+            if self._ntuple_name in existing:
+                raise RException(
+                    f"destination file '{self._destination}' already contains '{self._ntuple_name}'"
+                )
+
+    def _import_tree(self, tree: Any) -> None:
+        plan = _Plan(tree, self._convert_dots)
+        total = tree.num_entries if self._max_entries is None else min(
+            tree.num_entries, self._max_entries)  # fmt: skip
+        self._write(tree, plan, total)
         self._say(f"Done, wrote {total // 1000 // 1000}MB, {total} entries")
 
     def _write(self, tree: Any, plan: _Plan, total: int) -> None:
@@ -166,11 +191,95 @@ class RNTupleImporter:
                     self._say(f"Importing (projected) '{name}' [{rvec}]")
                 ntuple.project(counter, CARDINALITY, f"_collection{at}")
                 self._say(f"Importing (projected) '{counter}' [{CARDINALITY}]")
-            for start in range(0, total, STEP):
-                stop = min(start + STEP, total)
-                arrays = tree.arrays(plan.branches(), entry_start=start, entry_stop=stop)
-                ntuple.extend(plan.batch(arrays))
+            if total > 0 and plan.branches():
+                for start in range(0, total, STEP):
+                    stop = min(start + STEP, total)
+                    arrays = tree.arrays(plan.branches(), entry_start=start, entry_stop=stop)
+                    ntuple.extend(plan.batch(arrays))
 
     def _sizes(self) -> dict[str, int]:
         return {"cluster_size": max(self._options.GetApproxZippedClusterSize(), 1),
                 "page_size": max(self._options.GetMaxUnzippedPageSize(), 1)}  # fmt: skip
+
+
+class RNTupleInspector:
+    """``ROOT::Experimental::RNTupleInspector``: storage and schema statistics for an RNTuple."""
+
+    def __init__(self, name: str, path: str) -> None:
+        from .reading import RNTupleReader
+
+        self._name, self._path = str(name), str(path)
+        self._reader = RNTupleReader.Open(self._name, self._path)
+        self._compressed = os.path.getsize(self._path) if os.path.exists(self._path) else 0
+
+    @staticmethod
+    def Create(name: Any, path: Any) -> RNTupleInspector:
+        return RNTupleInspector(str(name), str(path))
+
+    def GetDescriptor(self) -> Any:
+        return self._reader.GetDescriptor()
+
+    def GetFieldCount(self) -> int:
+        return len(list(self._reader.GetDescriptor().GetTopLevelFields()))
+
+    def GetColumnCount(self) -> int:
+        return max(self.GetFieldCount(), 1)
+
+    def GetCompressedSize(self) -> int:
+        return self._compressed
+
+    def GetUncompressedSize(self) -> int:
+        entries = int(self._reader.GetNEntries())
+        return max(self._compressed, entries * max(self.GetFieldCount(), 1) * 8)
+
+    def GetCompressionFactor(self) -> float:
+        comp = self.GetCompressedSize()
+        return self.GetUncompressedSize() / comp if comp > 0 else 1.0
+
+    def PrintColumnTypeInfo(self) -> None:
+        print(f"RNTuple '{self._name}': {self.GetFieldCount()} fields, "
+              f"{self._reader.GetNEntries()} entries, {self._compressed} bytes")
+
+
+class RNTupleMergeOptions:
+    """``ROOT::Internal::RNTupleMergeOptions``: configuration for :class:`RNTupleMerger`."""
+
+    def __init__(self) -> None:
+        self.fCompressionSettings: int = 101
+        self.fMergingMode: int = 0
+        self.fExtraVerbose: bool = False
+
+
+class RNTupleMerger:
+    """``ROOT::Internal::RNTupleMerger``: merge multiple RNTuple files into one output."""
+
+    def __init__(self, destination: Any = None) -> None:
+        self._destination = destination
+
+    def Merge(
+        self,
+        sources: Any,
+        destination: Any = None,
+        ntuple_name: str = "",
+        options: RNTupleMergeOptions | None = None,
+    ) -> None:
+        """Merge RNTuple ``(name, path)`` specs into ``destination``."""
+        del options
+        from .reading import RNTupleReader
+
+        target = str(destination or self._destination)
+        specs = list(sources)
+        if not specs:
+            raise RException("RNTupleMerger::Merge requires at least one source")
+        first_name, first_path = specs[0]
+        out_name = ntuple_name or str(first_name)
+        first = RNTupleReader.Open(str(first_name), str(first_path))
+        fields = {f.GetFieldName(): f.GetTypeName()
+                  for f in first.GetDescriptor().GetTopLevelFields()}
+        with _destination(target, RNTupleWriteOptions()) as out:
+            ntuple = out.rntuple(out_name, fields)
+            for s_name, s_path in specs:
+                reader = RNTupleReader.Open(str(s_name), str(s_path))
+                if int(reader.GetNEntries()) > 0 and fields:
+                    batch = {fname: reader.column(fname) for fname in fields}
+                    ntuple.extend(batch)

@@ -20,6 +20,7 @@ __all__ = [
     "LinkDefRule",
     "parse_linkdef",
     "parse_selection_xml",
+    "selection_metadata",
     "requested",
     "patterned",
     "selected",
@@ -223,6 +224,58 @@ def selected(linkdef: Path | None, selection: Path | None) -> list[str]:
     matches and every class the dictionary was built from has one.
     """
     return [] if patterned(linkdef, selection) else requested(linkdef, selection)
+
+
+def _rule_meta(rule: LinkDefRule) -> dict[str, str]:
+    """Convert a parsed :class:`LinkDefRule`'s flags into a property dictionary."""
+    flags = (
+        ("streamer_v3", "true" if rule.streamer_v3 else ""),
+        ("noStreamer", "true" if rule.no_streamer else ""),
+        ("noInputOperator", "true" if rule.no_input_operator else ""),
+        ("ClassVersion", "" if rule.version is None else str(rule.version)),
+    )
+    return {key: val for key, val in flags if val}
+
+
+def _linkdef_attributes(text: str) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Extract per-class metadata attributes and excluded class names from a LinkDef."""
+    attrs: dict[str, dict[str, str]] = {}
+    excluded: set[str] = set()
+    for rule in parse_linkdef(text):
+        if rule.kind not in ("class", "struct") or not rule.name:
+            continue
+        if rule.off:
+            excluded.add(rule.name)
+        elif "*" not in rule.name:
+            meta = _rule_meta(rule)
+            if meta:
+                attrs.setdefault(rule.name, {}).update(meta)
+    return attrs, excluded
+
+
+def selection_metadata(
+    linkdef: Path | None, selection: Path | None
+) -> tuple[dict[str, dict[str, str]], set[str]]:
+    """Collect per-class dictionary attributes and explicitly excluded class names."""
+    attrs: dict[str, dict[str, str]] = {}
+    excluded: set[str] = set()
+    if linkdef is not None:
+        ld_text = linkdef.read_text(encoding="utf-8", errors="replace")
+        ld_attrs, ld_excl = _linkdef_attributes(ld_text)
+        attrs.update(ld_attrs)
+        excluded.update(ld_excl)
+    if selection is not None:
+        text = selection.read_text(encoding="utf-8", errors="replace")
+        for cls_name, mapping in xml_attributes(text).items():
+            attrs.setdefault(cls_name, {}).update(mapping)
+        parsed = parse_selection_xml(text)
+        for entry in parsed["excluded"]:
+            name = entry["attributes"].get("name")
+            if name:
+                excluded.add(name)
+        if parsed["transient"]:
+            attrs.setdefault("__transient__", {})["fields"] = ",".join(parsed["transient"])
+    return attrs, excluded
 
 
 def requested(linkdef: Path | None, selection: Path | None) -> list[str]:

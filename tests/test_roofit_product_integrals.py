@@ -54,10 +54,10 @@ def test_a_product_of_factors_in_separate_variables_is_their_integrals_multiplie
     product = RooProduct("prod", "prod", [k, p, f])
     capsys.readouterr()
     both = product.createIntegral(RooArgSet(t, c))
+    assert both.getVal() == roots(9.9332120726109636, rel=1e-14)
     assert capsys.readouterr().out == LINE.format("f_Int[t]", "RooIntegrator1D") + (
         " to calculate Int(t)\n"
     )
-    assert both.getVal() == roots(9.9332120726109636, rel=1e-14)
     t.setVal(2.0)
     assert product.createIntegral(RooArgSet(c)).getVal() == roots(0.89623026959347107, rel=1e-15)
 
@@ -70,8 +70,8 @@ def test_a_product_whose_factors_all_share_variables_is_integrated_whole(capsys:
     product = RooProduct("prod2", "prod2", [p, g, f])
     capsys.readouterr()
     whole = product.createIntegral(RooArgSet(t, c))
-    assert capsys.readouterr().out.startswith(LINE.format("prod2_Int[c,t]", "RooAdaptive"))
     assert whole.getVal() == roots(0.19462358433794164, rel=1e-12)
+    assert capsys.readouterr().out.startswith(LINE.format("prod2_Int[c,t]", "RooAdaptive"))
 
 
 def test_factors_that_share_a_variable_are_integrated_together_as_a_subproduct(

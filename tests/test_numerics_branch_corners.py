@@ -7,6 +7,7 @@ checked against ROOT's own digits."""
 from __future__ import annotations
 
 import pytest
+from pymaths import contraction
 
 from xrdroot.numerics.kronrod import qk21
 from xrdroot.numerics.minimize1d import minim_brent
@@ -57,23 +58,30 @@ def test_wynns_table_filled_to_its_last_row_is_cut_back_by_one() -> None:
 
 
 @pytest.mark.parametrize(
-    ("p", "ndf", "expected"),
+    ("p", "ndf", "expected", "fused"),
     [
-        (0.5, 0, 0.0),  # no degrees of freedom
-        (0.95, 3, 7.814727903253585),  # Wilson and Hilferty's start
-        (0.9999, 1, 15.136705226623144),  # its far-tail correction
-        (0.9, 0.2, 0.5323091074776573),  # the iterated start for few degrees of freedom
-        (1e-10, 1, 1.5707963268578145e-20),  # the small-p start, too small to refine
-        (0.3, 1, 0.14847186183268968),  # the small-p start, refined
-        (0.6827, 1, 1.000043427117358),
-        (0.5, 50, 49.33493673397557),
-        (0.05, 2, 0.10258658877520474),
-        (0.99, 10, 23.209251158948373),
-        (0.3, 1e3, 976.0735912577578),  # a start good enough that the steps go on
-        (0.9, 1e6, 1001812.8153153562),
+        (0.5, 0, 0.0, 0.0),  # no degrees of freedom
+        (0.95, 3, 7.814727903253585, 7.81472790325358),  # Wilson and Hilferty's start
+        (0.9999, 1, 15.136705226623144, 15.136705226623144),  # its far-tail correction
+        # the iterated start for few degrees of freedom
+        (0.9, 0.2, 0.5323091074776573, 0.5323091074776547),
+        # the small-p start, too small to refine, and then refined
+        (1e-10, 1, 1.5707963268578145e-20, 1.5707963268578145e-20),
+        (0.3, 1, 0.14847186183268968, 0.14847186183268968),
+        (0.6827, 1, 1.000043427117358, 1.0000434271173579),
+        (0.5, 50, 49.33493673397557, 49.334936733975567),
+        (0.05, 2, 0.10258658877520474, 0.10258658877520474),
+        (0.99, 10, 23.209251158948373, 23.209251158948373),
+        # a start good enough that the steps go on
+        (0.3, 1e3, 976.0735912577578, 976.07359125775781),
+        (0.9, 1e6, 1001812.8153153562, 1001812.8153152011),
     ],
 )
-def test_the_chisquare_quantile_has_roots_digits(p: float, ndf: float,
-                                                   expected: float) -> None:  # fmt: skip
-    """``TMath::ChisquareQuantile``, the numbers ROOT 6.40 prints for these."""
-    assert chisquare_quantile(p, ndf) == pytest.approx(expected, rel=1e-14, abs=1e-300)
+def test_the_chisquare_quantile_has_roots_digits(
+    p: float, ndf: float, expected: float, fused: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``TMath::ChisquareQuantile``, the numbers ROOT 6.40 prints for these: on x86-64, and on
+    arm64, where its compiler fuses each multiply and add."""
+    for contracts, digits in ((False, expected), (True, fused)):
+        monkeypatch.setattr(contraction, "CONTRACTS", contracts)
+        assert chisquare_quantile(p, ndf) == pytest.approx(digits, rel=1e-14, abs=1e-300)

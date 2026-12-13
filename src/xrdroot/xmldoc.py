@@ -29,7 +29,8 @@ class Namespace:
 
 
 class Node:
-    """An element: its name, namespace, attributes, text and children."""
+    """An element: its name, namespace, attributes and children - or, by its ``kind``, the
+    text (``"content"``) or a comment among an element's children, which its name then is."""
 
     def __init__(
         self,
@@ -38,12 +39,28 @@ class Node:
         content: str | None = None,
         kind: str = "xml",
     ) -> None:
-        self.name, self.ns, self.content = name, ns, content
+        self.name, self.ns = name, ns
         self.kind = kind
         self.attrs: list[tuple[str, str]] = []
         self.declared: list[Namespace] = []
         self.children: list[Node] = []
         self.parent: Node | None = None
+        if content is not None:
+            self.content = content
+
+    @property
+    def content(self) -> str | None:
+        """Its text: the first of its children, when that one is text, as ``GetNodeContent``."""
+        first = self.children[0] if self.children else None
+        return first.name if first is not None and first.kind == "content" else None
+
+    @content.setter
+    def content(self, text: str) -> None:
+        if self.content is not None:
+            self.children[0].name = text
+            return
+        self.add(Node(text, kind="content"))
+        self.children.insert(0, self.children.pop())
 
     def add(self, child: Node, after: Node | None = None) -> None:
         """``child`` among this node's children: after ``after``, or at the end - moved there,
@@ -74,42 +91,50 @@ class Document:
         self.root: Node | None = None
 
 
-def _written(node: Node, depth: int) -> list[str]:
-    pad = "  " * depth
+def _opening(node: Node) -> str:
+    """An element's name, the namespaces it declares and its attributes, as its tag says them."""
     attrs = [f' xmlns:{ns.name}="{ns.reference}"' for ns in node.declared]
     attrs += [f' {name}="{value}"' for name, value in node.attrs]
-    head = f"{pad}<{node.tag()}{''.join(attrs)}"
+    return f"{node.tag()}{''.join(attrs)}"
+
+
+def _element(node: Node, depth: int) -> list[str]:
+    """The lines of an element: text alone in it on the element's own line, and among other
+    children on one of its own."""
+    pad, text = "  " * depth, node.content
     if not node.children:
-        text = node.content
-        return [f"{head}/>" if text is None else f"{head}>{text}</{node.tag()}>"]
-    lines = [f"{head}>"]
-    for child in node.children:
-        lines += _written(child, depth + 1)
-    return [*lines, f"{pad}</{node.tag()}>"]
+        return [f"{pad}<{_opening(node)}/>"]
+    if len(node.children) == 1 and text is not None:
+        return [f"{pad}<{_opening(node)}>{text}</{node.tag()}>"]
+    inside = [line for child in node.children for line in _written(child, depth + 1)]
+    return [f"{pad}<{_opening(node)}>", *inside, f"{pad}</{node.tag()}>"]
 
 
-def to_string(document: Document) -> str:
-    """Format ``document`` as an XML string laid out like ``TXMLEngine::SaveDoc``."""
+def _written(node: Node, depth: int) -> list[str]:
+    """The lines of a node: an element's, a text's or a comment's."""
+    if node.kind == "xml":
+        return _element(node, depth)
+    said = node.name if node.kind == "content" else f"<!--{node.name}-->"
+    return ["  " * depth + said]
+
+
+def to_string(document: Document, layout: int = 1) -> str:
+    """Format ``document`` as an XML string laid out like ``TXMLEngine::SaveDoc``: a line a
+    node, or everything on one line for a ``layout`` of 0."""
     lines = [f'<?xml version="{document.version}"?>']
     lines += _written(document.root, 0) if document.root is not None else []
-    return "\n".join(lines) + "\n"
+    return "".join(line.lstrip() for line in lines) if not layout else "\n".join(lines) + "\n"
 
 
-def save(document: Document, path: Any) -> None:
+def save(document: Document, path: Any, layout: int = 1) -> None:
     """``SaveDoc``: the document written as ``TXMLEngine`` lays one out."""
-    Path(path).write_text(to_string(document))
+    Path(path).write_text(to_string(document, layout))
 
 
 def _declared(element: Any) -> list[Namespace]:
     """The namespaces an element declares, ``xmlns:prefix="reference"``."""
     return [Namespace(name[6:], value) for name, value in element.attributes.items()
             if name.startswith("xmlns:")]  # fmt: skip
-
-
-def _text(element: Any) -> str | None:
-    """An element's own text, the blanks between its children left out; ``None`` for none."""
-    texts = [c.data for c in element.childNodes if c.nodeType == c.TEXT_NODE and c.data.strip()]
-    return "".join(texts) if texts else None
 
 
 def _namespace(tag: str, declared: list[Namespace], scope: dict[str, Namespace]) -> Any:
@@ -146,14 +171,13 @@ def _node(element: Any, scope: dict[str, Namespace]) -> Node:
     node = Node(element.tagName.rpartition(":")[2], _namespace(element.tagName, declared, scope))
     node.declared = declared
     node.attrs = [(k, v) for k, v in element.attributes.items() if not k.startswith("xmlns:")]
-    node.content = _text(element)
     for child in element.childNodes:
         if child.nodeType == child.ELEMENT_NODE:
             node.add(_node(child, scope))
         elif child.nodeType == child.TEXT_NODE and child.data.strip():
-            node.add(Node(child.data.strip(), kind="content"))
+            node.add(Node(child.data.lstrip(), kind="content"))
         elif child.nodeType == child.COMMENT_NODE:
-            node.add(Node(child.data.strip(), kind="comment"))
+            node.add(Node(child.data, kind="comment"))
     return node
 
 

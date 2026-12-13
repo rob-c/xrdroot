@@ -755,14 +755,30 @@ def copy_entries(dest: Any, src: Any, nentries: int = -1, option: str = "") -> i
     return count
 
 
+def _subset_columns(backing: Any) -> dict[str, str]:
+    """Map source branch labels to valid writable column names, stripping ``[N]`` suffixes."""
+    mapped: dict[str, str] = {}
+    used: set[str] = set()
+    for label in backing.readable():
+        clean = label.partition("[")[0]
+        if clean and clean not in used and not any(bad in clean for bad in "./;[] "):
+            mapped[label] = clean
+            used.add(clean)
+    return mapped
+
+
 def subset(backing: Any, rows: Any, name: str) -> Any:
     """The entries ``rows`` names of a tree, as a tree of their own, read from memory."""
-    own = [label for label in backing.readable() if "." not in label]
-    read = backing.arrays(own, entries=np.asarray(rows, dtype=np.int64))
+    col_map = _subset_columns(backing)
+    own = list(col_map)
+    raw = backing.arrays(own, entries=np.asarray(rows, dtype=np.int64))
+    read = {col_map[label]: raw[label] for label in own}
     counted = {
-        label: backing[label].leaf.count.name
+        col_map[label]: col_map[backing[label].leaf.count.name]
         for label in own
-        if backing[label].is_jagged and backing[label].leaf.count is not None
+        if getattr(backing[label], "is_jagged", False)
+        and backing[label].leaf.count is not None
+        and backing[label].leaf.count.name in col_map
     }
     counted = {label: counter for label, counter in counted.items() if counter in read}
 

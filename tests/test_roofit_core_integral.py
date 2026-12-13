@@ -89,17 +89,20 @@ def test_a_normalised_integral_prints_its_normalisation_set(capsys: Any) -> None
 
 
 def test_a_numerical_integral_is_marked_num_and_names_its_integrator(capsys: Any) -> None:
-    """``y*y + m`` has no closed form here, so the integral is numerical: 83.33 over [-5, 5]."""
+    """``y*y + m`` has no closed form here, so the integral is numerical: 83.33 over [-5, 5].
+    ROOT makes the integrator, and says which, when the integral is first evaluated."""
     y, g = gaussian()
     m = g.mean
     f = RooFormulaVar("f", "f", "y*y+m", RooArgList(y, m))
     capsys.readouterr()
     integral = f.createIntegral(RooArgSet(y))
+    assert capsys.readouterr().out == ""
+    assert integral.getVal() == 83.33333333333333
     assert capsys.readouterr().out == (
         "[#1] INFO:NumericIntegration -- RooRealIntegral::init(f_Int[y]) using numeric "
         "integrator RooIntegrator1D to calculate Int(y)\n"
     )
-    assert integral.getVal() == 83.33333333333333
+    assert integral.getVal() == 83.33333333333333 and capsys.readouterr().out == ""
     assert integral.printArgs().endswith("d[Num](y) ]")
 
 
@@ -108,6 +111,7 @@ def test_a_numerical_integral_prints_as_roots(capsys: Any) -> None:
     y, g = gaussian()
     f = RooFormulaVar("f", "f", "y*y+m", RooArgList(y, g.mean))
     integral = f.createIntegral(RooArgSet(y))
+    integral.getVal()  # which says that it is numerical
     capsys.readouterr()
     integral.Print()
     assert capsys.readouterr().out == "RooRealIntegral::f_Int[y][ Int f d[Num](y) ] = 83.3333\n"
@@ -158,11 +162,12 @@ def test_ranges_made_of_other_variables_integrate_recursively_as_roots(capsys: A
     head = "[#1] INFO:NumericIntegration -- RooRealIntegral::init("
     head += "pxyz_Int[z|R]_Norm[x,y,z]_Int[y|R]"
     tail = "using numeric integrator RooIntegrator1D to calculate"
+    assert capsys.readouterr().out == ""
+    assert whole.getVal() == roots(0.03229312820512821, rel=1e-12)
     assert capsys.readouterr().out.splitlines() == [
         f"{head}_Int[x|R]) {tail} Int(x)",
         f"{head}) {tail} Int(y)",
     ]
-    assert whole.getVal() == roots(0.03229312820512821, rel=1e-12)
     z0.setVal(0.5)
     assert whole.getVal() == roots(0.03139238095238096, rel=1e-12)
     assert y.getMin("R") == pytest.approx(0.5)  # outside an integral, the ends' current values

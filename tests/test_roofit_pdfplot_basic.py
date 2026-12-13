@@ -506,7 +506,9 @@ def test_a_multivariate_gaussian_is_normalised_over_all_its_variables_in_closed_
     assert mvg.getVal() == pytest.approx(0.945722609592, rel=REL)
     assert mvg.getVal(xs) == pytest.approx(0.0420312650533, rel=1e-7)
     assert integral(mvg, xs) == pytest.approx(22.5004555155, rel=1e-7)
-    assert mvg.analytic_names(frozenset(["x", "y"]), None) == frozenset(["x", "y"])
+    # ROOT 6.40.04's getAnalyticalIntegral, of ranges over four standard deviations either side
+    assert mvg.analytic_names(frozenset(["x", "y"]), None) == {"x", "y"}
+    assert integral(mvg, xs[:2]) == pytest.approx(8.79863870346412, rel=1e-12)
 
 
 def test_a_multivariate_gaussian_draws_its_events_by_the_choleskian_as_root_does() -> None:

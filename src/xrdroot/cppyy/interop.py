@@ -168,6 +168,63 @@ class CPyCppyy:
         return isinstance(obj, (type, types.ModuleType)) or hasattr(obj, "__cpp_name__")
 
     @staticmethod
+    def Scope_CheckExact(obj: Any) -> bool:
+        """Whether ``obj`` is directly a C++-bound class or namespace scope."""
+        if isinstance(obj, _NamespaceModule):
+            return True
+        if isinstance(obj, type):
+            return "__cpp_name__" in obj.__dict__
+        return hasattr(obj, "__cpp_name__") and not isinstance(obj, types.ModuleType)
+
+    @staticmethod
+    def Sequence_Check(obj: Any) -> bool:
+        """Whether ``obj`` supports Python sequence indexing (excluding mappings/sets)."""
+        if isinstance(obj, (dict, set, frozenset)):
+            return False
+        return hasattr(obj, "__getitem__") and hasattr(obj, "__len__")
+
+    @staticmethod
+    def Callable_Check(obj: Any) -> bool:
+        """Whether ``obj`` is callable from C++."""
+        return callable(obj)
+
+    @staticmethod
+    def Object_IsInstance(obj: Any, cls: Any) -> bool:
+        """``CPyCppyy::Object_IsInstance``: Python ``isinstance`` check."""
+        return isinstance(obj, cls)
+
+    @staticmethod
+    def Exec(
+        code: Any,
+        globals_dict: dict[str, Any] | None = None,
+        locals_dict: dict[str, Any] | None = None,
+    ) -> bool:
+        """``CPyCppyy::Exec``: execute Python statements in the given namespaces."""
+        ns = {} if globals_dict is None else globals_dict
+        exec(str(code), ns, ns if locals_dict is None else locals_dict)
+        return True
+
+    @staticmethod
+    def Eval(
+        expr: Any,
+        globals_dict: dict[str, Any] | None = None,
+        locals_dict: dict[str, Any] | None = None,
+    ) -> Any:
+        """``CPyCppyy::Eval``: evaluate a Python expression and return the result."""
+        ns = {} if globals_dict is None else globals_dict
+        return eval(str(expr), ns, ns if locals_dict is None else locals_dict)
+
+    @staticmethod
+    def Import(name: Any) -> Any:
+        """``CPyCppyy::Import``: import a Python module by dotted name."""
+        dotted = str(name)
+        if not all(part.isidentifier() for part in dotted.split(".")):
+            raise ImportError(f"invalid module name: {dotted!r}")
+        ns: dict[str, Any] = {}
+        exec(f"import {dotted}", ns)
+        return sys.modules[dotted]
+
+    @staticmethod
     def Instance_AsVoidPtr(obj: Any) -> int:
         """Integer address standing for ``obj`` while it stays alive."""
         return int(addressof(obj))
@@ -247,11 +304,19 @@ class Backend:
 
     def SetOwnership(self, obj: Any, python_owns: bool) -> None:
         """Record whether Python owns ``obj``'s lifetime."""
-        self._owned[id(obj)] = bool(python_owns)
+        from ..pyroot.core.objects import SetOwnership
+
+        flag = bool(python_owns)
+        self._owned[id(obj)] = flag
+        SetOwnership(obj, flag)
 
     def GetOwnership(self, obj: Any) -> bool:
         """Return the recorded Python ownership flag for ``obj`` (default ``True``)."""
-        return self._owned.get(id(obj), True)
+        from ..pyroot.core.objects import get_ownership
+
+        if id(obj) in self._owned:
+            return self._owned[id(obj)]
+        return get_ownership(obj)
 
     @property
     def gInterpreter(self) -> Any:
