@@ -55,6 +55,7 @@ __all__ = [
     "c_include",
     "load_library",
     "load_native_dictionary",
+    "load_compiled_dictionary",
     "load_reflection_info",
     "add_include_path",
     "add_library_path",
@@ -123,8 +124,13 @@ _backend = Backend(_root)
 install_namespace_finder(_root, py.pythonized)
 
 
-def cppdef(code: str) -> bool:
+def cppdef(code: str, *, native: bool = False) -> bool:
     """``cppyy.cppdef``: C++ declarations, translated and run; ``SyntaxError`` if they will not."""
+    if native:
+        from ..pycint.library.native import declare
+
+        declare(str(code))
+        return True
     try:
         _root().gInterpreter.Declare(str(code))
     except Exception as why:  # what the translator refuses, or the code raises as it runs
@@ -166,12 +172,24 @@ def load_native_dictionary(source: Any) -> Any:
     return publish(source)
 
 
+def load_compiled_dictionary(path: str | Path) -> Any:
+    """Load a trusted PyCXX shared library and publish its compiled call sites."""
+    from ..pycint.library.native import compiled
+
+    return compiled(path)
+
+
 def load_library(name: str, *, header: str | Path | None = None) -> bool:
     """Supply a trusted header to opt into native code for this particular library."""
     if header is not None:
         from ..pycint.library.native import index
 
         load_native_dictionary(index(header, name))
+        return True
+    if str(name).endswith("_rdict.pcm"):
+        from ..pycint.library.pcm import read_layouts
+
+        read_layouts(name)
         return True
     if _root().gSystem.Load(str(name)) < 0:
         raise RuntimeError(
@@ -202,14 +220,14 @@ def sizeof(kind: Any) -> int:
     the translator with no size metadata keeps the opaque handle size of eight bytes.
     """
     from ..cppstd.containers import element_type
-    from ..pyroot.core.declared import find_class
+    from ..pyroot.core.reflection import _declared
 
     if isinstance(kind, str):
         name = re.sub(r"\b(?:const|volatile)\b", "", kind).strip().rstrip("& ")
         dimension = re.fullmatch(r"(.+)\[\s*([0-9]+)\s*\]", name)
         if dimension:
             return int(dimension[2]) * sizeof(dimension[1])
-        kind = find_class(name) or name
+        kind = _declared(name) or name
     size = getattr(kind, "_cxx_size_", None)
     if size is not None:
         return int(size)

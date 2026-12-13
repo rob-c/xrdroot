@@ -1,0 +1,102 @@
+"""Read rootcling's persisted TProtoClass records without executing a shared library."""
+
+from __future__ import annotations
+
+from typing import Any, NamedTuple
+
+from ...buffer import Buffer
+from ...errors import FormatError, UnsupportedFeatureError
+from ...file import open_root
+from ...pyroot.core.reflection import PCM_CLASSES
+
+
+class _Field(NamedTuple):
+    name: str
+    spelling: str
+    title: str
+    dimensions: tuple[int, ...]
+    offset: int
+
+
+def _version(buf: Buffer, kind: str) -> int | None:
+    version, end = buf.header()
+    if version != 2:
+        raise UnsupportedFeatureError(
+            f"The dictionary contains {kind} version {version}. "
+            "Regenerate the dictionary with ROOT 6.40 or supply its header."
+        )
+    return end
+
+
+def _named(buf: Buffer) -> tuple[str, str]:
+    """The TDictionary base carries the object's TNamed and an optional attribute map."""
+    _, end = buf.header()
+    named = buf.named()
+    buf.resume(end)
+    return named
+
+
+def _base(buf: Buffer) -> str:
+    _, end = buf.header()
+    name, _ = _named(buf)
+    buf.resume(end)
+    return name
+
+
+def _field(buf: Buffer) -> _Field:
+    end = _version(buf, "TDataMember")
+    name, title = _named(buf)
+    offset = buf.i64()
+    buf.i32()  # STL kind
+    buf.i64()  # property bits
+    count = buf.i32()
+    if count < 0:
+        raise FormatError("A dictionary field has a negative array dimension count.")
+    dims = tuple(buf.i32s(count)) if buf.u8() else ()
+    buf.string()  # array index expression
+    buf.string()  # unqualified type
+    spelling = buf.string()
+    buf.resume(end)
+    return _Field(name, spelling, title, dims, offset)
+
+
+def _no_constructor(cls: type, *args: Any) -> Any:
+    raise UnsupportedFeatureError(
+        f"The saved dictionary contains only the layout of {cls.__name__}. "
+        "Load the class header or a native PyCXX dictionary to construct instances."
+    )
+
+
+def _descriptor(name: str, bases: tuple[str, ...], fields: list[_Field], size: int) -> type:
+    layout = tuple(field[:4] for field in fields)
+    offsets = {field.name: field.offset for field in fields}
+    return type(name, (), {
+        "__cpp_name__": name,
+        "__new__": _no_constructor,
+        "_cxx_layout_": (name, bases, layout),
+        "_cxx_offsets_": offsets,
+        "_cxx_size_": size,
+    })
+
+
+def _record(buf: Buffer) -> type:
+    end = _version(buf, "TProtoClass")
+    name, _ = buf.named()
+    bases = buf.any({"TList": lambda b: b.tlist({"TBaseClass": _base})})
+    buf.any({})  # TListOfEnums
+    buf.skip_record()  # vector<TProtoRealData>
+    _, data_end = buf.header()
+    fields = [buf.any({"TDataMember": _field}) for _ in range(buf.i32())]
+    buf.resume(data_end)
+    buf.skip_record()  # dependent class names
+    size = buf.i32()
+    buf.resume(end)
+    return _descriptor(name, tuple(bases or ()), fields, size)
+
+
+def read_layouts(path: str) -> None:
+    """Only publish layouts when the entire class array has been read successfully."""
+    with open_root(path) as source:
+        buf = source.key("__ProtoClasses").buffer(source._source)
+        entries = buf.objarray({"TProtoClass": _record})
+    PCM_CLASSES.update({cls.__name__: cls for cls in entries})

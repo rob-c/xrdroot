@@ -57,3 +57,69 @@ def test_a_translated_macro_can_call_a_native_function(tmp_path: Path) -> None:
     cppyy.load_native_dictionary(Dictionary.generate(source))
     assert ROOT.NativeAlgorithm.square(3) == 9
     assert ROOT.gInterpreter.Calc("NativeAlgorithm::square(7)") == 49
+
+
+def test_compiled_metadata_supplies_the_class_layout(tmp_path: Path, monkeypatch) -> None:
+    entries = (
+        Declaration("AbiLayout", "namespace", "", "invalid", 1),
+        Declaration("AbiLayout::Base", "struct_decl", "", "public", 2, size=1),
+        Declaration("AbiLayout::Hit", "struct_decl", "", "public", 3, size=16),
+        Declaration("AbiLayout::Hit::Base", "cxx_base_specifier", "AbiLayout::Base", "public", 3),
+        Declaration("AbiLayout::Hit::energy", "field_decl", "double", "public", 4, offset_bits=64),
+        Declaration("AbiLayout::Hit::scale", "cxx_method", "double (int)", "public", 5,
+                    result="double", parameters=("int",), constant=True, virtual=True),
+    )
+    item = Dictionary(tmp_path / "missing.hpp", None, entries, "unused")
+    monkeypatch.setattr(Dictionary, "from_library", lambda path: item)
+    session = cppyy.load_compiled_dictionary(tmp_path / "example.so")
+    assert session.describe("AbiLayout::Hit::scale") == (entries[-1],)
+    cls = ROOT.TClass.GetClass("AbiLayout::Hit")
+    assert cls.Size() == cppyy.sizeof("AbiLayout::Hit") == cppyy.sizeof(ROOT.AbiLayout.Hit) == 16
+    assert cls.GetDeclFileLine() == 3
+    assert ROOT.TClass.GetDict("AbiLayout::Hit").Size() == 16
+    assert cls.GetDataMember("energy").GetOffset() == 8
+    assert cls.GetMethodWithPrototype("scale", "int").GetReturnTypeName() == "double"
+    assert cls.InheritsFrom("AbiLayout::Base")
+    with pytest.raises(FileNotFoundError):
+        cls.New()
+
+
+def test_cppdef_can_opt_into_a_native_declaration(monkeypatch) -> None:
+    def build(self, code):
+        assert code == "namespace TrustedNative {}"
+        entry = Declaration("TrustedNative", "namespace", "", "invalid", 1)
+        return Dictionary(Path("unused.hpp"), None, (entry,), "unused")
+
+    monkeypatch.setattr(native.Session, "declare", build)
+    assert cppyy.cppdef("namespace TrustedNative {}", native=True)
+    assert ROOT.TrustedNative is cppyy.gbl.TrustedNative
+
+
+def test_a_native_class_is_constructed_from_its_dictionary_and_accepts_python_overrides() -> None:
+    pytest.importorskip("clang.cindex")
+    if not shutil.which("clang++"):
+        pytest.skip("Generating a native call requires clang++.")
+    assert cppyy.cppdef("""
+    namespace NativeServices {
+        struct Tool {
+            virtual ~Tool() = default;
+            virtual int factor() const {return 5;}
+        };
+        int apply(const Tool& t) {return t.factor() * 3;}
+    }
+    """, native=True)
+    service = cppyy.gbl.NativeServices
+    info = ROOT.TClass.GetClass(service.Tool)
+    assert info.GetName() == "NativeServices::Tool"
+    assert service.apply(info.New()) == 15
+
+    class Custom(service.Tool):
+        def factor(self):
+            return 7
+
+    assert service.apply(Custom()) == 21
+
+
+def test_python_and_cpp_agree_on_scoped_interpreter_status_codes() -> None:
+    assert ROOT.TInterpreter.EErrorCode.kProcessing == 99
+    assert ROOT.gInterpreter.Calc("TInterpreter::EErrorCode::kProcessing") == 99

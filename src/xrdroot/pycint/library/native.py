@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-from pycxx.native import Dictionary, Session
+from pycxx.native import Declaration, Dictionary, Session
 
 from ... import pyroot
 from ...errors import UnsupportedFeatureError
 from ...pycxx.runtime.namespace import DECLARED
+from ...pyroot.core.reflection import NATIVE_CLASSES
 
 #: Only types, functions and namespaces can be published without evaluating native code.
 _SYMBOLS = {"namespace", "function_decl", "function_template", "struct_decl", "class_decl",
@@ -28,11 +30,71 @@ def index(header: str | Path, library: str) -> Dictionary:
 
 def publish(source: Dictionary | str | Path) -> Session:
     """Check all names before publishing the first, so a conflict leaves the session intact."""
+    return _publish(Session(), source)
+
+
+def compiled(path: str | Path) -> Session:
+    """Resolve the native entry point only on the explicit binary loading path."""
+    return publish(Dictionary.from_library(path))
+
+
+def declare(code: str) -> None:
+    """Retain the temporary header through the symbols that refer to this session."""
     session = Session()
+    _publish(session, session.declare(code))
+
+
+def _publish(session: Session, source: Dictionary | str | Path) -> Session:
     item = session.register(source)
     names = {d.name for d in item.declarations if d.kind in _SYMBOLS and "::" not in d.name}
     for name in sorted(names):
         if hasattr(pyroot, name):
             raise ValueError(f"Cannot hide the existing declaration of {name}.")
+    records = {
+        d.name: _record(session, item, d)
+        for d in item.declarations if d.size is not None
+    }
     DECLARED.update({name: getattr(session.gbl, name) for name in names})
+    NATIVE_CLASSES.update(records)
     return session
+
+
+def _leaf(d: Declaration) -> str:
+    return d.name.rpartition("::")[2]
+
+
+def _method(d: Declaration) -> tuple[Any, ...]:
+    return (
+        _leaf(d), d.result, d.parameters, d.constant, d.static, False, d.virtual,
+        d.kind == "function_template", d.kind,
+    )
+
+
+def _layout(name: str, parts: list[Declaration]) -> tuple[Any, ...]:
+    bases = tuple(d.spelling for d in parts if d.kind == "cxx_base_specifier")
+    fields = tuple((_leaf(d), d.spelling, "", ()) for d in parts if d.kind == "field_decl")
+    return name, bases, fields
+
+
+def _symbol(session: Session, name: str) -> Any:
+    symbol = session.gbl
+    for part in name.split("::"):
+        symbol = getattr(symbol, part)
+    return symbol
+
+
+def _record(session: Session, item: Dictionary, entry: Declaration) -> type:
+    """Only reflection sees this descriptor. Native storage belongs to the compiler."""
+    parts = [d for d in item.describe(entry.name) if d.name.rpartition("::")[0] == entry.name]
+    offsets = {_leaf(d): d.offset_bits // 8 for d in parts if d.offset_bits is not None}
+    methods = tuple(_method(d) for d in parts if d.result)
+    symbol = _symbol(session, entry.name)
+    return type(_leaf(entry), (), {
+        "__cpp_name__": entry.name,
+        "__new__": lambda cls, *args: symbol(*args),
+        "_cxx_decl_": (str(item.header), entry.line, entry.kind.removesuffix("_decl")),
+        "_cxx_layout_": _layout(entry.name, parts),
+        "_cxx_size_": entry.size,
+        "_cxx_methods_": methods,
+        "_cxx_offsets_": offsets,
+    })
