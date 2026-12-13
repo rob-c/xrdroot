@@ -146,6 +146,9 @@ TEST_HEADERS = ("gtest/gtest.h", "gmock/gmock.h", "ROOT/TestSupport.hxx", "ROOTU
 OUT_OF_SCOPE = (
     (re.compile(r"^(?:Q[A-Z]\w*|Qt\w+/.*)$"), "a Qt widget program, which builds against Qt"),
     (re.compile(r"^(?:sycl/.*|CL/sycl\.hpp)$"), "a SYCL program, which runs on a device queue"),
+    (re.compile(r"^TR(?:Interface|Object|FunctionExport|FunctionImport|DataFrame|Internal\w*)\.h$"),
+     "a program in R, which runs where an R interpreter is installed"),
+    (re.compile(r"^(?:TMPIFile|mpi)\.h$"), "an MPI program, whose ranks mpirun starts"),
 )
 
 #: ROOT methods that write through references, by name and number of arguments: which ones.
