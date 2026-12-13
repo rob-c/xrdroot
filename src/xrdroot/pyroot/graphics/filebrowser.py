@@ -22,6 +22,7 @@ from ...errors import ROOTError
 from ...gui.browser.filepanel import FILE_TYPES, FilePanel
 from ...gui.browser.icons import icon
 from ...gui.browser.listtree import ListTreeItem, kButton3
+from ..core import programs
 from ..core.collections import TObjString
 from ..core.directories import current_directory
 from ..core.environ import gEnv
@@ -429,7 +430,7 @@ class TGFileBrowser:
         os.chdir(obj.GetTitle() or here)
         try:
             if line.startswith("!"):
-                return os.system(line[1:])
+                return programs.execute(line[1:])
             return _int(gROOT.ProcessLine(line))
         finally:
             os.chdir(here)

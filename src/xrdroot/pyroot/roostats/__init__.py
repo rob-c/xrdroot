@@ -37,9 +37,10 @@ def _histfactory() -> dict[str, Any]:
     """``RooStats::HistFactory``'s classes and functions."""
     from ...histfactory import channel, factory, make, measurement, model, shapes, systematics
     from ...roofit.pdfs.histfactory import FlexibleInterpVar
+    from . import xmlconfig
 
     found: dict[str, Any] = {"FlexibleInterpVar": FlexibleInterpVar}
-    for module in (systematics, shapes, model, channel, measurement, factory, make):
+    for module in (systematics, shapes, model, channel, measurement, factory, make, xmlconfig):
         found.update({name: getattr(module, name) for name in module.__all__})
     return found
 

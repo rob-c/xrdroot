@@ -2622,7 +2622,12 @@ point order and stopping rules. Custom models and unsupported normalization choi
 use the ordinary evaluator.
 
 **What it refuses**, by name: `HypoTestInverter`'s rebuilt limit distributions, the
-spline interpolation of a scan, keys-based MCMC intervals, and PROOF.
+spline interpolation of a scan, and PROOF.
+
+An `MCMCInterval` is found from the chain's histogram, from a keys density of its points
+(`SetUseKeys`) - its highest part that holds the level, searched for and printed as ROOT
+does - or, in one parameter, from the bins the chain visits (`SetUseSparseHist`); and
+`ProposalHelper::SetClues` takes a dataset to send the chain to.
 
 ## HistFactory
 
@@ -2659,9 +2664,29 @@ normalisation systematics (`OverallSys`, `HistoSys`, `NormFactor`, `ShapeSys`,
 `PrintTree`. HistFactory workspaces written by ROOT are read, and the output files hold the
 measurement itself (`meas`) as ROOT 6.40 streams it, byte for byte, beside the histograms.
 
-**What it refuses**: the XML configuration (`PrintXML`, `hist2workspace` itself), a shape
-factor's initial shape, and writing the workspace into the output file - the histograms and
-the measurement are written, and the workspace is said not to be.
+**From XML**: `xrdroot prepareHistFactory [DIR]` lays out `config`, `data` and `results` with
+the examples of ROOT's tutorials (`ROOT_TUTORIAL_DIR` says where those are), and
+`xrdroot hist2workspace config/example.xml` makes the workspaces of every measurement a
+configuration describes, with ROOT's options, output and refusals:
+
+```console
+$ ROOT_TUTORIAL_DIR=root/tutorials xrdroot prepareHistFactory .
+$ xrdroot hist2workspace config/example.xml       # results/example_combined_..._model.root
+$ xrdroot hist2workspace -v config/example.xml    # -v: each element read, each step; -vv: more
+$ xrdroot hist2workspace -disable_binned_fit_optimization config/example.xml
+```
+
+`ROOT.RooStats.HistFactory.ConfigParser` is the reader alone: `GetMeasurementsFromXML(driver)`
+gives the measurements, whose `CollectHistograms` then reads the histograms. As in ROOT, the
+documents are not held to the `HistFactorySchema.dtd` they name, and an attribute or element
+the parser does not know ends the run. The schema copied is ROOT 6.40.04's own
+(`roofit/etc/HistFactorySchema.dtd`, LGPL-2.1-or-later), kept in `src/xrdroot/etc`, which is
+what `gROOT->GetEtcDir()` answers. A configuration that cannot be built ends with the status
+of ROOT's abort, 134, and the reason.
+
+**What it refuses**: writing a measurement as XML (`PrintXML`), a shape factor's initial
+shape, and keeping the data histogram's errors in the workspace
+(`Configuration::storeDataError`).
 
 ## TMVA
 
@@ -4955,6 +4980,7 @@ status 2.
 | `root-dump` | `xrdroot dump`, with `-n` entries of each tree |
 | `TTree::Scan`, `TTree::Draw` | `xrdroot scan`, `xrdroot draw` |
 | `hadd` | `xrdroot hadd`; `xrdroot merge` is the same merge with xrdroot's defaults |
+| `hist2workspace`, `prepareHistFactory` | `xrdroot hist2workspace`, `xrdroot prepareHistFactory` - [HistFactory from XML](#histfactory) |
 
 ### The object browser: TBrowser
 
@@ -5011,6 +5037,11 @@ $ xrdroot mv in.root:hpx in.root:histo     # rootmv: copied, then deleted where 
 $ xrdroot cp --replace -r in.root:tof out.root
 $ xrdroot hadd -f505 all.root run1.root run2.root @more.txt
 ```
+
+A macro runs them by ROOT's names: a command given to `gSystem->Exec`,
+`gSystem->GetFromPipe` or `.!` finds `hadd`, `rootls` and the rest, `root`,
+`hist2workspace` and `prepareHistFactory` on `PATH` if they are installed, and
+xrdroot's own if they are not.
 
 A source is `file.root:pattern`: the file, then after the first colon a path
 whose every `/`-separated part is a shell pattern matched against the keys at

@@ -245,10 +245,9 @@ def test_points_of_other_variables_are_not_the_same_point() -> None:
     assert not _equal(ROOT.RooArgSet(a), ROOT.RooArgSet(a, b))
 
 
-def test_the_proposal_helper_takes_a_density_and_refuses_what_it_cannot(capfd) -> None:
+def test_the_proposal_helper_takes_a_density_and_ignores_what_it_cannot(capfd) -> None:
     """A density given is the helper's Gaussian; a divisor not positive and a cache size not
-    positive are ignored, and clues - a keys density - are refused."""
-    from xrdroot.errors import UnsupportedFeatureError
+    positive are ignored, and clues given - a dataset - are a keys density beside it."""
     from xrdroot.roostats.proposals import ProposalHelper
 
     a, _b = plane()
@@ -261,5 +260,11 @@ def test_the_proposal_helper_takes_a_density_and_refuses_what_it_cannot(capfd) -
     assert "Requested non-positive cache size: -1. Cache size unchanged." in capfd.readouterr().out
     made = helper.GetProposalFunction().GetPdf()
     assert (made.GetName(), [p.GetName() for p in made.pdfList()]) == ("proposalFunction", ["g"])
-    with pytest.raises(UnsupportedFeatureError, match="RooNDKeysPdf"):
-        helper.SetClues(None)
+    clues = ROOT.RooDataSet("clues", "clues", ROOT.RooArgSet(a))
+    for value in (0.1, 0.2, 0.4):
+        a.setVal(value)
+        clues.add(ROOT.RooArgSet(a))
+    helper.SetClues(clues)
+    made = helper.GetProposalFunction().GetPdf()
+    assert [p.GetName() for p in made.pdfList()] == ["cluesPdf", "g"]
+    assert "added clues from dataset clues with fraction 0.2\n" in capfd.readouterr().out

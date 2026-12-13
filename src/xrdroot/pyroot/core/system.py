@@ -21,12 +21,12 @@ import resource
 import shutil
 import socket
 import struct
-import subprocess
 import sys
 import time
 from collections.abc import Iterator
 from typing import Any
 
+from . import programs
 from .objects import TNamed
 from .paths import expanded
 from .strings import TString
@@ -365,13 +365,13 @@ class TSystem(TNamed):
 
         ROOT returns what ``system()`` returns - the exit code shifted up by eight bits,
         so ``false`` is 256 - and a script written for ROOT shifts it back down itself.
+        ROOT's own programs are found by their names, on ``PATH`` or not (:mod:`.programs`).
         """
-        return int(os.system(str(shellcmd)))
+        return programs.execute(str(shellcmd))
 
     def GetFromPipe(self, command: Any) -> TString:
         """``GetFromPipe``: what a command printed, its last newline taken off."""
-        done = subprocess.run(str(command), shell=True, capture_output=True, text=True, check=False)
-        return TString(done.stdout.rstrip("\n"))
+        return TString(programs.captured(str(command)).stdout.rstrip("\n"))
 
     def ProcessEvents(self) -> bool:
         """``ProcessEvents``: the open windows - a browser - repaint and answer the mouse.

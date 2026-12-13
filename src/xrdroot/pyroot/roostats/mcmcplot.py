@@ -62,6 +62,13 @@ def _colour(value: Any) -> int:
     return int(named_constant(value)) if isinstance(value, str) else int(value)
 
 
+def _roofit() -> Any:
+    """``RooFit``'s commands, which its namespace finds by name as they are asked for."""
+    from ..roofit import RooFit
+
+    return RooFit
+
+
 class MCMCIntervalPlot(Named):
     """The picture of an :class:`~xrdroot.roostats.MCMCInterval`."""
 
@@ -97,7 +104,7 @@ class MCMCIntervalPlot(Named):
         shortest = self._interval.GetIntervalType() == kShortest
         dimension = len(list(self._interval.GetAxes()))
         if shortest and self._interval.GetUseKeys():
-            self._draw_keys(dimension)
+            self._draw_keys(dimension, str(options or ""))
         elif dimension == 2 and shortest:
             self._draw_2d(str(options or ""))
         elif dimension == 1:
@@ -107,20 +114,69 @@ class MCMCIntervalPlot(Named):
             log(None, ERROR, "InputArguments", f"MCMCIntervalPlot::{where}:  Sorry: "
                 f"{dimension}-D plots not currently supported")  # fmt: skip
 
-    def _draw_keys(self, dimension: int) -> None:
-        """``DrawKeysPdfInterval``, of a chain with no keys density to draw: what ROOT says of
-        one of two parameters. The interval refuses any other chain's itself."""
+    def _draw_keys(self, dimension: int, options: str) -> None:
+        """``DrawKeysPdfInterval``: the interval of a chain's smooth density."""
+        if dimension == 1:
+            self._draw_keys_1d(options)
+        elif dimension == 2:
+            self._draw_keys_2d(options)
+        else:
+            log(None, ERROR, "InputArguments", "MCMCIntervalPlot::DrawKeysPdfInterval:  Sorry: "
+                f"{dimension}-D plots not currently supported")  # fmt: skip
+
+    def _keys_pdf(self, where: str) -> Any:
+        """The density, or ``None`` and what ROOT says of a chain that has none."""
+        found = self._interval.GetPosteriorKeysPdf()
+        if found is None:
+            log(None, ERROR, "InputArguments",
+                f"MCMCIntervalPlot::{where}: Couldn't get posterior Keys PDF.")  # fmt: skip
+        return found
+
+    def _draw_keys_1d(self, options: str) -> None:
+        """The density over its one parameter, shaded inside the interval and drawn again over
+        the shading, with a line at each end as high as the density gets."""
         interval = self._interval
-        interval.GetPosteriorKeysPdf()
-        where = "DrawKeysPdfInterval" if dimension == 2 else "DrawPosteriorKeysPdf"
-        log(None, ERROR, "InputArguments",
-            f"MCMCIntervalPlot::{where}: Couldn't get posterior Keys PDF.")  # fmt: skip
-        if dimension == 2:
-            return
-        param = next(iter(interval.GetAxes()))
+        param = next(iter(interval.GetParameters()))
+        pdf = self._keys_pdf("DrawPosteriorKeysPdf")
         height = interval.GetKeysMax()
         upper, lower = interval.UpperLimit(param), interval.LowerLimit(param)
-        self._kept = self._ends(lower, upper, height, "")
+        if pdf is not None:
+            frame = self._keys_frame(pdf, param, lower, upper)
+            frame.Draw(options)
+            self._posterior = (pdf, frame)
+        self._kept = self._ends(lower, upper, height, options)
+
+    def _keys_frame(self, pdf: Any, param: Any, lower: float, upper: float) -> Any:
+        from ...roofit.real import RooAbsReal
+
+        fit = _roofit()
+        raw = fit.Normalization(1, RooAbsReal.Raw)
+        frame = param.frame()
+        frame.SetTitle(self._title or "")
+        frame.GetYaxis().SetTitle(f"Posterior for parameter {param.GetName()}")
+        pdf.plotOn(frame, raw, fit.Range(lower, upper, False), fit.VLines(),
+                   fit.DrawOption("F"), fit.MoveToBack(),
+                   fit.FillColor(self._shade_color))  # fmt: skip
+        pdf.plotOn(frame, raw)
+        return frame
+
+    def _draw_keys_2d(self, options: str) -> None:
+        """The density's contour at the height the interval is above."""
+        import array
+
+        fit = _roofit()
+        pdf = self._keys_pdf("DrawKeysPdfInterval")
+        if pdf is None:
+            return
+        x, y = self._interval.GetAxes()
+        hist = pdf.createHistogram("keysContour2D", x, fit.YVar(y), fit.Scaling(False))
+        hist.SetTitle(self._title or "")
+        hist.SetStats(False)
+        hist.SetContour(1, array.array("d", [self._interval.GetKeysPdfCutoff()]))
+        hist.SetLineColor(self._line_color)
+        hist.SetLineWidth(self._line_width)
+        hist.Draw(options if "CONT2" in options else f"{options}CONT2")
+        self._kept = [hist]
 
     def _ends(self, lower: float, upper: float, height: float, options: str) -> list[Any]:
         """A line at each end of the interval."""

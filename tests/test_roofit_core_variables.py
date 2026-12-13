@@ -132,7 +132,7 @@ def test_a_value_one_epsilon_outside_its_range_is_clipped_with_root_s_warning(
     ROOT measures the distance against ``std::numeric_limits<double>::epsilon()`` absolutely,
     prints the numbers as a default ``stringstream`` prints them, and clips the value; a
     value *further* out is the ``invalid_argument`` it raises (the queue's `W0-206`), and
-    ``enableSilentClipping`` turns the warning off again.
+    ``enableSilentClipping`` turns the warning off again, which is all that is said of it.
     """
     x = RooRealVar("mu", "mu", 0.0, -1, 1)
     x.setVal(1.0000000000000002)
@@ -147,7 +147,10 @@ def test_a_value_one_epsilon_outside_its_range_is_clipped_with_root_s_warning(
     RooAbsRealLValue.enableSilentClipping()
     try:
         x.setVal(1.0000000000000002)
-        assert capsys.readouterr().out == ""
+        assert capsys.readouterr().out == (
+            "[#1] INFO:InputArguments -- Silent clipping of values to range in "
+            "`RooRealVar::setVal()` enabled.\n"
+        )
     finally:
         RooAbsRealLValue.enableSilentClipping(False)
     assert not RooAbsRealLValue.isSilentClippingEnabled()

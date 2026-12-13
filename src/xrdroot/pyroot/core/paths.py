@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import Any
 
-__all__ = ["expanded", "tutorials"]
+__all__ = ["ETC", "expanded", "tutorials"]
+
+#: What is ``$ROOTSYS/etc`` here: the files of ROOT's own that programs copy out of it.
+#: ``HistFactorySchema.dtd`` is ROOT 6.40.04's, as it is (``roofit/etc``, LGPL-2.1-or-later).
+ETC = Path(__file__).parents[2] / "etc"
 
 #: The tutorials' directory, as a path in a macro starts with it.
 TUTORIALS = re.compile(r"\$(?:ROOTSYS|\{ROOTSYS\}|\(ROOTSYS\))/tutorials(?=/|$)")
