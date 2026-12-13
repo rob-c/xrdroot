@@ -99,12 +99,18 @@ def test_a_chain_knows_which_file_each_entry_is_in(files):
     chain._xrd.close()
 
 
-def test_a_chain_of_trees_of_different_names_is_refused(files):
-    chain = TChain("events")
-    chain.Add(files[0])
-    chain.Add(f"{files[1]}/other")
-    with pytest.raises(ValueError, match="holds trees called events, other"):
-        chain.GetEntries()
+def test_a_chain_reads_trees_of_different_names_across_files(tmp_path):
+    p1, p2 = tmp_path / "a.root", tmp_path / "b.root"
+    for path, tname, vals in ((p1, "T1", [1.0, 2.0]), (p2, "T2", [3.0, 4.0, 5.0])):
+        with xrdroot.create(str(path)) as out:
+            out[tname] = {"x": np.asarray(vals, dtype=np.float64)}
+    chain = TChain("T")
+    chain.Add(f"{p1}/T1")
+    chain.Add(f"{p2}/T2")
+    assert chain.GetEntries() == 5
+    assert chain.LoadTree(0) == 0 and chain.GetTree().GetName() == "T1"
+    assert chain.LoadTree(2) == 0 and chain.GetTree().GetName() == "T2"
+    chain._xrd.close()
 
 
 def test_a_reader_walks_every_entry_and_its_values_read_as_cplusplus_reads_them(files):
@@ -309,7 +315,12 @@ def test_an_entry_list_of_one_file_names_its_entries_by_their_place_in_the_chain
     assert list(chain.GetV1()[:2]) == [12.0, 14.0]
     second.Enter(6)  # the list is followed as it is, not as it was
     assert chain.GetEntryNumber(2) == 16
-    chain.SetEntryList(ROOT.TEntryList("unnamed", ""))
+    unnamed = ROOT.TEntryList("unnamed", "")
+    chain.SetEntryList(unnamed)  # empty, it is of any chain, and lists nothing of it
+    assert chain.GetEntryList() is unnamed and chain.GetEntryNumber(0) == -1
+    assert capsys.readouterr().err == ""
+    unnamed.Enter(2)
+    chain.SetEntryList(unnamed)
     assert "No list found for the trees in this chain" in capsys.readouterr().err
     assert chain.GetEntryList() is None and chain.GetEntryNumber(0) == 0
 

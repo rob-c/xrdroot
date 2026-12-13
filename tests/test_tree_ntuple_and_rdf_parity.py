@@ -6,6 +6,7 @@ import array
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -452,3 +453,241 @@ def test_cluster_boundary_helpers_handle_edge_sources() -> None:
 
     packed = _column([ROOT.std.vector["int"]([1, 2]), ROOT.std.vector["int"]([3])])
     assert [row.tolist() for row in packed] == [[1, 2], [3]]
+
+
+def test_rdf_move_result_ptr_trivial_ds_and_from_numpy_refcount() -> None:
+    import gc
+    import sys
+
+    res = ROOT.RDataFrame(2).Count()
+    moved = ROOT.std.move(res)
+    assert res == None and res.GetPtr() is None and not res.IsReady() and not bool(res)  # noqa: E711
+    assert int(moved.GetValue()) == 2
+    assert ROOT.std.move(42) == 42
+
+    tds = ROOT.RDF.RTrivialDS(4, skipEvenEntries=True)
+    assert list(ROOT.RDataFrame(tds).AsNumpy(["col0"])["col0"]) == [1, 3]
+    assert list(ROOT.RDF.MakeTrivialDataFrame(3).AsNumpy(["col0"])["col0"]) == [0, 1, 2]
+
+    arr = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    gc.collect()
+    ref_before = sys.getrefcount(arr)
+    df = ROOT.RDF.FromNumpy({"x": arr, "s": np.array(["a", "b", "c"])})
+    mean = df.Mean("x")
+    gc.collect()
+    assert sys.getrefcount(arr) == ref_before + 1
+    del df
+    assert mean.GetValue() == 2.0
+    del mean
+    gc.collect()
+    assert sys.getrefcount(arr) == ref_before
+
+
+def test_rdf_lambda_return_type_inference() -> None:
+    from xrdroot.pyroot.rdf.entrywise import _inferred_return_type, _literal_cxx_type
+
+    assert (_literal_cxx_type(True), _literal_cxx_type(1), _literal_cxx_type(1.5)) == (
+        "bool", "int", "double",
+    )
+    assert (_literal_cxx_type("a"), _literal_cxx_type(object())) == ("std::string", None)
+
+    def _ret_int() -> int:
+        return 7
+
+    def _ret_char() -> int:
+        return ord("c")
+
+    def _ret_none(v: int) -> int:
+        return v + 1
+
+    assert (_inferred_return_type(_ret_int), _inferred_return_type(_ret_char)) == ("int", "char")
+    assert _inferred_return_type(_ret_none) is None
+
+    def _macro_dps(_slot: int, _info: Any) -> int:
+        return 42
+
+    def _macro_dps_none(_slot: int, info: Any) -> Any:
+        return info.AsString()
+
+    def _macro_redef() -> int:
+        return ord("z")
+
+    def _macro_redef_none() -> int:
+        return int("1")
+
+    for fn in (_macro_dps, _macro_dps_none, _macro_redef, _macro_redef_none):
+        fn.__module__ = "__cint__"
+    df_m = (
+        ROOT.RDataFrame(1)
+        .DefinePerSample("a", _macro_dps)
+        .DefinePerSample("b", _macro_dps_none)
+        .Define("c", _macro_redef)
+        .Redefine("c", _macro_redef_none)
+    )
+    assert (df_m.GetColumnType("a"), df_m.GetColumnType("c")) == ("int", "std::string")
+
+
+def test_a_frame_goes_through_the_entries_its_trees_list_names(tmp_path: Path) -> None:
+    p1, p2 = tmp_path / "el1.root", tmp_path / "el2.root"
+    _write_simple_tree(p1, "t", "e", [0, 1, 2, 3])
+    _write_simple_tree(p2, "t", "e", [10, 11, 12, 13])
+
+    f1 = ROOT.TFile(str(p1))
+    t1 = f1.Get("t")
+    el_single = ROOT.TEntryList("e1", "e1")
+    t1.SetEntryList(el_single)
+    el_single.Enter(0)
+    el_single.Enter(3)
+    assert sorted(ROOT.RDataFrame(t1).Take["int"]("e").GetValue()) == [0, 3]
+    f1.Close()
+
+    el1 = ROOT.TEntryList("e1", "e1", "t", str(p1))
+    el1.Enter(1)
+    el2 = ROOT.TEntryList("e2", "e2", "t", str(p2))
+    el2.Enter(2)
+    el_chain = ROOT.TEntryList()
+    el_chain.Add(el1)
+    el_chain.Add(el2)
+    ch = ROOT.TChain("t")
+    ch.Add(str(p1))
+    ch.Add(str(p2))
+    ch.SetEntryList(el_chain)
+    assert sorted(ROOT.RDataFrame(ch).Take["int"]("e").GetValue()) == [1, 12]
+
+    el_none = ROOT.TEntryList()
+    el_none.AddSubList(ROOT.TEntryList("other", "other", "other", str(p1)))
+    ch.SetEntryList(el_none)
+    assert ch.GetEntryNumber(0) == -1
+    assert list(ROOT.RDataFrame(ch).Take["int"]("e").GetValue()) == []
+    el_none.AddSubList(el_other := ROOT.TEntryList("other", "other", "other", str(p2)))
+    el_other.Enter(1)
+    ch.SetEntryList(el_none)
+    assert ch.GetEntryList() is None and ch.GetEntryNumber(0) == 0
+
+
+def test_rntuple_nested_vector_field_memory_estimate_and_commit_dataset(tmp_path: Path) -> None:
+    from xrdroot.pyroot.ntuple.fields import FieldType, field_type
+    from xrdroot.pyroot.ntuple.model import _column_count
+
+    rec_ft = FieldType("Rec", None, False, members=(("a", field_type("int")),))
+    assert _column_count(rec_ft) == 1
+    model = ROOT.RNTupleModel.CreateBare()
+    model.MakeField["int"]("i")
+    model.MakeField["std::vector<std::vector<float>>"]("vv")
+    model.MakeField["std::string"]("s")
+    model.MakeField["std::array<float, 2>"]("ar")
+    copied = ROOT.RField["float"](ROOT.RField["float"]("pt", description="pT"))
+    assert (copied.GetFieldName(), copied.GetDescription()) == ("pt", "pT")
+
+    opts = ROOT.RNTupleWriteOptions()
+    opts.SetInitialUnzippedPageSize(16)
+    opts.SetMaxUnzippedPageSize(100)
+    opts.SetApproxZippedClusterSize(1000)
+    assert (opts.GetInitialUnzippedPageSize(), opts.GetPageBufferBudget()) == (16, 0)
+    assert model.EstimateWriteMemoryUsage(opts) == 7 * 100 + 7 * 16 + 3 * 1000
+    opts.SetPageBufferBudget(500)
+    opts.SetUseImplicitMT(ROOT.RNTupleWriteOptions.EImplicitMT.kOff)
+    assert model.EstimateWriteMemoryUsage(opts) == 500 + 7 * 16 + 1000
+    opts.SetUseBufferedWrite(False)
+    assert model.EstimateWriteMemoryUsage(opts) == 500
+
+    p = tmp_path / "commit_ds.root"
+    m2 = ROOT.RNTupleModel.Create()
+    ptr = m2.MakeField["float"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(m2, "nt", str(p))
+    ptr.value = 2.5
+    writer.Fill()
+    writer.CommitDataset()
+    assert ROOT.RNTupleReader.Open("nt", str(p)).GetNEntries() == 1
+
+
+def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) -> None:
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+    from xrdroot.pyroot.trees.copying import _subset_columns
+    from xrdroot.pyroot.trees.leaflist import parse as parse_leaflist
+
+    class _FakeBacking:
+        def readable(self) -> list[str]:
+            return ["a[4]", "a", "bad.col"]
+
+    assert _subset_columns(_FakeBacking()) == {"a[4]": "a"}
+    assert [leaf.name for leaf in parse_leaflist("X/F:Y/F:3A")] == ["X", "Y", "3A"]
+
+    p1, p2 = tmp_path / "ab1.root", tmp_path / "ab2.root"
+    _write_simple_tree(p1, "T1", "x", [1, 2, 3])
+    _write_simple_tree(p2, "T2", "x", [4, 5, 6])
+    ch = ROOT.TChain("T")
+    ch.Add(f"{p1}/T1")
+    ch.Add(f"{p2}/T2")
+
+    class _AbortSel(ROOT.TSelector):
+        def __init__(self) -> None:
+            super().__init__()
+            self.label = ROOT.TString("init")
+            self.seen: list[tuple[int, int]] = []
+
+        def Version(self) -> int:
+            return 2
+
+        def Process(self, entry: int) -> bool:
+            tn = self.fTree.GetTreeNumber()
+            self.seen.append((tn, entry))
+            if tn == 0 and entry == 0:
+                self.Abort("skip T1", ROOT.TSelector.kAbortFile)
+            elif tn == 1 and entry == 1:
+                self.Abort("stop all", ROOT.TSelector.kAbortProcess)
+            return True
+
+    sel = _AbortSel()
+    sel.label = "assigned"
+    assert type(sel.label) is str and sel.label == "assigned"  # Python's own attribute
+    sel.SetStatus(7)
+    assert sel.GetStatus() == 7
+    sel.Abort("noop", ROOT.TSelector.kContinue)
+    # ROOT's loop steps on once more past a file it leaves, so the next one's first is missed
+    assert ch.Process(sel) == -1 and sel.seen == [(0, 0), (1, 1)]
+
+    macro = tmp_path / "MyQuickSel.C"
+    macro.write_text(
+        "#include <TSelector.h>\n"
+        "class MyQuickSel : public TSelector {\n"
+        "public:\n"
+        "  int n = 0;\n"
+        "  MyQuickSel(TTree* = 0) {}\n"
+        "  Int_t Version() const override { return 2; }\n"
+        "  Bool_t Process(Long64_t) override { n++; return true; }\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    loaded = ROOT.TSelector.GetSelector(f"{macro}+O")
+    assert ch.Process(loaded, "", 2, 0) == 0 and loaded.n == 2
+
+    class _OldSel(ROOT.TSelector):
+        """Of no version, so ROOT asks it ``ProcessCut`` and not ``Process``."""
+
+        seen = 0
+
+        def Process(self, entry: int) -> bool:
+            self.seen += 1
+            return True
+
+    old = _OldSel()
+    old.SetStatus(7)
+    assert ch.Process(old, "", 2, 0) == 7 and old.seen == 0
+
+    class _Cls:
+        @staticmethod
+        def calc(a: float, b: float) -> float:
+            return a * b
+
+    DECLARED["__test_free_fn"] = lambda a, b, c: a + b + c
+    DECLARED["__test_cls"] = _Cls
+    try:
+        f1 = ROOT.TFormula("fi1", "__test_free_fn(x, y, z)")
+        f2 = ROOT.TFormula("fi2", "__test_cls::calc(x, y)")
+        assert f1.Eval(3, 4.5, -10) == -2.5 and f2.Eval(3, 5) == 15.0
+        with pytest.raises(ValueError, match="not a function"):
+            ROOT.TFormula("fbad", "nonexistent_fn_xyz(x)")
+    finally:
+        DECLARED.pop("__test_free_fn", None)
+        DECLARED.pop("__test_cls", None)

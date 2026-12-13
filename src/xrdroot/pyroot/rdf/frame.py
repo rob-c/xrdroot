@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import io
 import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
@@ -143,6 +142,13 @@ class RResultPtr:
 
     def __class_getitem__(cls, kind: Any) -> type[RResultPtr]:
         return cls
+
+    def _cint_move(self) -> RResultPtr:
+        """Transfer ownership to a new ``RResultPtr`` and leave this pointer null."""
+        moved = RResultPtr(self)
+        self._inner = None
+        self._given = []
+        return moved
 
     def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
         """A copy points at the same result, as a copied ``RResultPtr`` shares ROOT's: a
@@ -430,6 +436,18 @@ def _bound_extra(arguments: tuple[Any, ...], extra: Any) -> tuple[Any, ...]:
     return (*arguments[:at], bound, *rest)
 
 
+def _with_entry_list(frame: Any, arguments: tuple[Any, ...]) -> Any:
+    """Filter ``frame`` to ``arguments[0].GetEntryList()`` when a single tree carries one."""
+    if len(arguments) != 1:
+        return frame
+    from .treesource import entry_list_indices
+
+    selected = entry_list_indices(arguments[0])
+    if selected is None:
+        return frame
+    return frame.Filter(lambda entries: np.isin(entries, selected), ["rdfentry_"])
+
+
 class RDataFrame:
     """``ROOT.RDataFrame``, and every node a transformation of it makes."""
 
@@ -457,7 +475,7 @@ class RDataFrame:
             return
         special = source_of(arguments[0]) if len(arguments) == 1 else None
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
-        self._inner = _rdf.RDataFrame(*given, **options)
+        self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
 
     @classmethod
     def _of(cls, inner: Any) -> RDataFrame:
@@ -556,18 +574,33 @@ def _numpy_column(name: str, values: Any) -> Any:
     return found
 
 
-def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
-    """``RDF.FromNumpy``: a frame of a dict of arrays, a column per key."""
-    from ...file import open_root
-    from ...writer import create
+_NUMPY_CXX = {
+    "bool": "bool",
+    "int8": "Char_t",
+    "uint8": "UChar_t",
+    "int16": "Short_t",
+    "uint16": "UShort_t",
+    "int32": "Int_t",
+    "uint32": "UInt_t",
+    "int64": "Long64_t",
+    "uint64": "ULong64_t",
+    "float32": "Float_t",
+    "float64": "Double_t",
+}
 
-    buffer = io.BytesIO()
-    with create(buffer) as out:
-        out["numpy"] = {str(name): _numpy_column(str(name), values) for name, values in
-                        columns.items()}
-    made = RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
-    made._inner._graph.source.data_source = "RVecDS"
-    return made
+
+def _numpy_cxx_type(arr: np.ndarray[Any, Any]) -> str:
+    """C++ type name for a column passed to ``RDF.FromNumpy``."""
+    if arr.dtype.kind in "OUS":
+        return "std::string"
+    return _NUMPY_CXX.get(arr.dtype.name, "Double_t")
+
+
+def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
+    """``RDF.FromNumpy``: a frame over caller-owned NumPy arrays, a column per key."""
+    held = {str(name): _numpy_column(str(name), values) for name, values in columns.items()}
+    types = {name: _numpy_cxx_type(arr) for name, arr in held.items()}
+    return RDataFrame(Columns(held, types, "RVecDS"))
 
 
 def _from_pandas(frames: Any) -> RDataFrame:
@@ -583,13 +616,19 @@ def _from_pandas(frames: Any) -> RDataFrame:
     )
 
 
+class RTrivialDS:
+    """``ROOT::RDF::RTrivialDS``: demonstration data source with a ``col0`` counter column."""
+
+    def __init__(self, size: int, skipEvenEntries: bool = False) -> None:
+        numbers = np.arange(int(size), dtype=np.uint64)
+        held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
+        self._xrd = Columns(held, {"col0": "ULong64_t"}, "TrivialDS")
+
+
 def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
-    numbers = np.arange(int(size), dtype=np.uint64)
-    held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
-    # a data source of its own, as it is ROOT's: of no file, and a range of entries a slot
-    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "TrivialDS"))
+    return RDataFrame(RTrivialDS(size, skipEvenEntries))
 
 
 def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
@@ -650,6 +689,7 @@ class _RDF:
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
     RCsvDS = RCsvDS
+    RTrivialDS = RTrivialDS
     TH1DModel = staticmethod(_model)
     TH2DModel = staticmethod(_model)
     TH3DModel = staticmethod(_model)

@@ -114,13 +114,10 @@ class TChain(TTree):
                 raise ValueError(f"the chain {self._name!r} has no files; Add some first")
             from ...chain import Chain
 
-            names = {tree for _, tree in self._files}
-            if len(names) > 1:
-                raise ValueError(
-                    f"the chain {self._name!r} holds trees called {', '.join(sorted(names))}, "
-                    f"and a chain reads one tree's name in every file"
-                )
-            self._source = Chain(names.pop(), [_located(path) for path, _ in self._files])
+            paths = [_located(path) for path, _ in self._files]
+            tree_names = [tree for _, tree in self._files]
+            first_name = self._name or tree_names[0]
+            self._source = Chain(first_name, paths, tree_names=tree_names)
             self._befriend(self._source)
         return self._source
 
@@ -153,14 +150,18 @@ class TChain(TTree):
 
     def SetEntryList(self, entries: Any, option: str = "") -> None:
         """``SetEntryList(list[, "sync"])``: go through those entries; with ``"sync"`` the
-        list's sub-lists are the chain's files in order, each numbered as its file is."""
+        list's sub-lists are the chain's files in order, each numbered as its file is. A list of
+        other trees is refused, unless it is empty: then the chain goes through no entry."""
         if entries is not None and "sync" in str(option).lower():
             _synced(entries, self._files)
-        if entries is not None and not any(sub is not None for sub in self._sub_lists(entries)):
+        if entries is not None and entries.GetN() and not self._any_is_ours(entries):
             message("Error", "TChain::SetEntryList", "No list found for the trees in this chain")
             entries = None
         self._chosen = None
         super().SetEntryList(entries, option)
+
+    def _any_is_ours(self, entries: Any) -> bool:
+        return any(sub is not None for sub in self._sub_lists(entries))
 
     def _sub_lists(self, entries: Any) -> list[Any]:
         """Which of the lists in ``entries`` is of each file's tree, or ``None`` if none is."""
@@ -174,7 +175,8 @@ class TChain(TTree):
             starts = self._backing().starts()
             subs = zip(starts, self._sub_lists(self._entry_list), strict=False)
             found = [start + sub._entries() for start, sub in subs if sub is not None]
-            self._chosen = self._entry_list.GetN(), np.concatenate(found)
+            none = np.zeros(0, dtype=np.int64)
+            self._chosen = self._entry_list.GetN(), np.concatenate([none, *found])
         return self._chosen[1]
 
     def _enter_in(self, entries: Any, kept: list[int]) -> None:

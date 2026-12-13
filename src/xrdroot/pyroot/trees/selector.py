@@ -911,7 +911,7 @@ def finished(selector: Any) -> int:
         return -1
     selector.SlaveTerminate()
     selector.Terminate()
-    return int(selector.GetStatus()) if selector.Version() else 0
+    return int(selector.GetStatus())
 
 
 def _entries(tree: Any, selector: Any, entry: int, last: int) -> None:
