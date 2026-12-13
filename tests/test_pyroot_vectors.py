@@ -261,3 +261,11 @@ def test_an_electrons_mass_keeps_the_digits_roots_fused_arithmetic_leaves(fused)
     assert found == pytest.approx(ELECTRONS, rel=1e-5)  # libm's last digit may differ elsewhere
     if platform.machine() == "arm64":
         assert tuple(found) == ELECTRONS
+
+
+def test_a_vectors_elements_are_squared_and_rooted_in_place_and_it_answers_itself():
+    vector = ROOT.TVectorD(3)
+    for at, value in enumerate((1.0, 2.0, 3.0)):
+        vector[at] = value
+    assert vector.Sqr() is vector and [vector[at] for at in range(3)] == [1.0, 4.0, 9.0]
+    assert vector.Sqrt() is vector and [vector[at] for at in range(3)] == [1.0, 2.0, 3.0]

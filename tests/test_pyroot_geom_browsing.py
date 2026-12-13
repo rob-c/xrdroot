@@ -87,6 +87,8 @@ def test_a_volume_lists_its_daughters_volumes_titled_as_root_titles_them() -> No
                                                                              ("GROUP", 0)]
     assert not made["group"].IsVisible()  # an assembly has nothing of its own to be seen
     assert made["box"].GetTitle() == "Volume with TGeoBBox shape having 2 daughter(s)"
+    first = made["box"].GetNode(0)
+    assert made["box"].FindNode(first.GetName()) is first and made["box"].FindNode("no") is None
     assert made["group"].GetTitle() == "Assembly with 1 daughter(s)"
     assert made["top"].IsFolder() and made["tube"].IsFolder()  # a volume always opens
     made["top"].Browse(None)

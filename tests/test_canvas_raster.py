@@ -171,7 +171,7 @@ def test_a_dashed_line_is_stroked_dashed_in_a_pdf_and_an_svg(tmp_path):
 
 def _scene(fig):
     ax = fig.axes[0]
-    return SimpleNamespace(canvas=(700, 500), display=ax.transData, ax=ax)
+    return SimpleNamespace(canvas=(700, 500), display=ax.transData, ax=ax, paged=False)
 
 
 def test_a_pixel_line_of_no_polyline_has_no_points_and_draws_nothing():
