@@ -101,7 +101,7 @@ GRADIENTS: dict[int, tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]] =
           (30, 96, 112, 114, 112, 101, 72, 35, 0)),
 }  # fmt: skip
 #: The palette ``SetPalette(1)`` gives: ROOT's first, fifty colours from violet to red.
-PRETTY = list(range(51, 101))
+PRETTY = [*range(51, 100), 632]
 #: The last colour ROOT makes when it starts - the last of ``kBird``'s, which it
 #: lays at once - so that the first a macro makes is numbered as in ROOT.
 BUILT_IN = 1178

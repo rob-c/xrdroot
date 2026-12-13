@@ -29,6 +29,7 @@ from matplotlib.patches import Polygon, Rectangle
 from xrdroot import Canvas, Function, Graph, Histogram, UnsupportedFeatureError, open_root
 from xrdroot.buffer import Listed
 from xrdroot.canvas import Pad, Primitive, fonts, render
+from xrdroot.canvas.boxes import PixelBoxes
 from xrdroot.canvas.marks import MARKER_GID
 from xrdroot.canvas.paint import CanvasWarning
 from xrdroot.canvas.raster import PixelLine
@@ -140,8 +141,9 @@ def words(ax):
 
 
 def data_words(ax):
-    """What is written on ``ax`` in its data's units: a bin's content, drawn ``TEXT``."""
-    return [t.get_text() for t in ax.texts if t.get_transform() is ax.transData]
+    """What is written in the frame of a 700 by 500 canvas: a bin's content, drawn ``TEXT``."""
+    return [t.get_text() for t in ax.texts
+            if 70 < t.get_position()[0] < 630 and 50 < t.get_position()[1] < 450]  # fmt: skip
 
 
 def written(ax):
@@ -353,8 +355,8 @@ MIDDLES = [98, 154, 210, 266, 322, 378, 434, 490, 546, 602]
 
 def _levels(outline):
     """The rows a histogram's outline runs along, a bin at a time."""
-    points = outline.lines[0]
-    return [int(points[i, 1]) for i in range(1, len(points), 2)]
+    points = outline.lines[0][1:-1]  # ROOT drops it to the baseline at either end
+    return [int(points[i, 1]) for i in range(0, len(points), 2)]
 
 
 def test_a_histogram_drawn_hist_is_its_outline_with_its_axis_titles_and_title():
@@ -431,10 +433,9 @@ def test_a_weighted_histogram_and_a_profile_draw_error_bars_unasked():
     assert polylines(ax, clipped=True)[:2] == [[[140, 196], [70, 196]], [[140, 196], [210, 196]]]
 
 
-def _mapped(ax):
-    """The one thing on ``ax`` drawn in the colours of a scale."""
-    (mapped,) = [a for a in (*ax.images, *ax.collections) if getattr(a, "norm", None) is not None]
-    return mapped
+def _shaded(ax):
+    """What is drawn on ``ax`` in the colours of a scale: its cells, then the scale itself."""
+    return [a for a in ax.get_children() if isinstance(a, PixelBoxes)]
 
 
 def test_a_histogram_drawn_e2_is_a_box_round_each_bin():
@@ -465,7 +466,7 @@ def test_an_option_the_picture_refuses_draws_as_without_it_and_says_so():
     with pytest.warns(CanvasWarning, match=r"drawn without its option '\*h'"):
         _fig, ax = _drawn(filled(), "*h")
     (outline,) = lines(ax, clipped=True)  # HIST, as without it
-    assert len(outline.lines[0]) == 20
+    assert len(outline.lines[0]) == 22  # both ends of ten bins, and of the drops beside them
 
 
 def test_a_histogram_drawn_bar_is_a_bar_per_bin():
@@ -484,9 +485,12 @@ def test_a_histogram_drawn_text_writes_each_bin_that_is_not_empty():
 def test_a_two_dimensional_histogram_drawn_colz_has_its_colour_scale_beside_it():
     h = Histogram.book("h2", (4, 0.0, 4.0), (2, 0.0, 2.0))
     h.fill(np.array([0.5, 1.5, 1.5]), np.array([0.5, 0.5, 0.5]))
-    fig, ax = _drawn(h, "colz")
-    assert _mapped(ax).get_clim() == (1.0, 2.0)  # an empty bin is not painted
-    assert only(fig, "c palette").get_position().x0 == pytest.approx(0.905)
+    _fig, ax = _drawn(h, "colz")
+    cells, scale = _shaded(ax)
+    assert cells.boxes.tolist() == [[70, 250, 210, 450], [210, 250, 350, 450]]  # no empty bin's
+    assert len(scale.boxes) == 20  # gStyle's levels
+    assert (scale.boxes[:, 0].min(), scale.boxes[:, 2].max()) == (634, 665)  # 0.905 to 0.95
+    assert (scale.boxes[:, 1].min(), scale.boxes[:, 3].max()) == (50, 450)
     assert (ax.get_xlim(), ax.get_ylim()) == ((0.0, 4.0), (0.0, 2.0))
 
 
@@ -494,17 +498,21 @@ def test_a_colour_scale_goes_where_its_saved_palette_axis_was():
     h = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
     h.fill(np.array([0.5]), np.array([0.5]))
     h.functions.append(prim("TPaletteAxis", fX1NDC=0.91, fY1NDC=0.2, fX2NDC=0.95, fY2NDC=0.8))
-    fig, _ax = _drawn(h, "colz")
-    assert only(fig, "c palette").get_position().bounds == pytest.approx((0.91, 0.2, 0.04, 0.6))
+    _fig, ax = _drawn(h, "colz")
+    boxes = _shaded(ax)[1].boxes
+    assert boxes[:, :2].min(axis=0).tolist() == [637, 100]
+    assert boxes[:, 2:].max(axis=0).tolist() == [665, 400]
 
 
 def test_a_colour_plot_on_a_pad_drawn_logz_is_scaled_logarithmically():
-    from matplotlib.colors import LogNorm
-
-    h = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
-    h.fill(np.array([0.5, 0.5, 1.5]), np.array([0.5, 0.5, 1.5]))
-    _fig, ax = _drawn(h, "col", fLogz=1)
-    assert isinstance(_mapped(ax).norm, LogNorm)
+    h = Histogram.book("h2", (3, 0.0, 3.0), (1, 0.0, 1.0))
+    h.fill(np.array([0.5, 1.5, 2.5]), np.array([0.5, 0.5, 0.5]), weight=np.array([1.0, 10, 100]))
+    ranks = []
+    for log in (0, 1):
+        (cells,) = _shaded(_drawn(h, "col", fLogz=log)[1])
+        ranks.append(np.diff(cells.shade).tolist())
+    assert ranks[0][1] > 8 * ranks[0][0]
+    assert ranks[1][1] == pytest.approx(ranks[1][0], abs=14)  # a level is 13 of 255 colours
 
 
 @pytest.mark.parametrize("dimensions", (1, 2))
@@ -523,8 +531,9 @@ def test_axis_draws_only_the_frame_without_bins_statistics_or_a_colour_scale(dim
 def test_a_two_dimensional_histogram_with_no_option_is_shaded():
     h = Histogram.book("h2", (2, 0.0, 2.0), (1, 0.0, 1.0))
     h.fill(np.array([0.5, 1.5]), np.array([0.5, 0.5]), weight=np.array([-2.0, 3.0]))
-    _fig, ax = _drawn(h, "")
-    assert _mapped(ax).get_clim() == (-2.0, 3.0)
+    (cells,) = _shaded(_drawn(h, "")[1])
+    assert cells.boxes.tolist() == [[70, 50, 350, 450], [350, 50, 630, 450]]
+    assert cells.shade.tolist() == [12, 254]  # of 255, the first of twenty levels' and the last
 
 
 def test_a_two_dimensional_histogram_drawn_box_cont_and_text():
@@ -537,7 +546,8 @@ def test_a_two_dimensional_histogram_drawn_box_cont_and_text():
         [[391, 221], [589, 221], [589, 79], [391, 79], [391, 221]],
     ]
     _fig, ax = _drawn(h, "cont")
-    assert ax.collections
+    (area,) = _shaded(ax)  # ROOT fills the one level whose segments here go round anything
+    assert np.unique(area.shade).tolist() == [140] and area.boxes[:, 1].min() == 151
     _fig, ax = _drawn(h, "text")
     assert sorted(t for t in data_words(ax) if t in ("1", "2")) == ["1", "2"]
 
@@ -651,10 +661,11 @@ def test_a_stats_box_describes_the_fit_hung_on_the_histogram_as_fOptFit_asks():
     assert fit_rows(h, 0) == []
     assert [name for name, _ in fit_rows(h, 111)] == ["p0", "p1"]  # never fitted: no chi-square
     f.fit_result = {"chi2": 2.0, "ndf": 3, "npfits": 5}
-    rows = fit_rows(h, 111)
+    rows = fit_rows(h, 1111)
     assert rows[0] == ("#chi^{2} / ndf", "2 / 3")
     assert rows[1][0] == "Prob"
-    assert [name for name, _ in fit_rows(h, 1)] == ["p0", "p1"]
+    for usual in (1, 111):  # ROOT's 1 is 111, which says no probability
+        assert [name for name, _ in fit_rows(h, usual)] == ["#chi^{2} / ndf", "p0", "p1"]
 
 
 def test_a_second_stats_box_made_in_a_pad_goes_below_the_first():
@@ -691,7 +702,7 @@ def test_a_function_is_drawn_over_its_range_and_a_fit_with_its_histogram():
 
 def test_a_function_of_two_variables_is_its_contours_and_one_that_will_not_evaluate_is_left_out():
     two = Function("f2", "x*y", range=[(0.0, 1.0), (0.0, 1.0)])
-    assert make([(two, "")]).plot().axes[0].collections
+    assert _shaded(make([(two, "")]).plot().axes[0])
 
     def refuses(x, p):
         raise UnsupportedFeatureError("this model is compiled code with nothing saved")
@@ -1118,7 +1129,8 @@ def test_the_colours_a_canvas_saved_are_the_ones_it_draws_with():
     shaded, outlined = sub("c_1", [(h2, "col")]), sub("c_2", [(h, "hist")])
     fig = make([(colors, ""), (palette, ""), (line, ""), (shaded, ""), (outlined, "")]).plot()
     assert [a.color for a in lines(fig.axes[0])] == [(0.0, 0.5, 0.0)]
-    assert _mapped(only(fig, "c_1")).cmap.name == "saved"
+    (cells,) = _shaded(only(fig, "c_1"))
+    assert to_rgb(cells.colours[int(cells.shade[0])]) == (0.0, 0.5, 0.0)
     (area,) = fills(only(fig, "c_2"))[:1]
     assert area.get_facecolor()[:3] == pytest.approx((0.0, 0.5, 0.0), abs=0.01)
     (outline,) = lines(only(fig, "c_2"), clipped=True)
@@ -1229,11 +1241,14 @@ def test_a_stats_box_of_a_two_dimensional_histogram_leaves_out_what_only_one_has
     from xrdroot.canvas.statbox import fit_rows, stats_rows
 
     h2 = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
-    assert stats_rows(h2, 110000) == []  # no underflow or overflow line for a grid
+    # no underflow or overflow line for a grid, but three of what is in each place round it
+    assert stats_rows(h2, 110000) == [("0|0|0", "")] * 3
     h = filled()
     h.attach(Function("f", "pol0", range=(0.0, 10.0), parameters=[1.0]))
     h.functions[0].fit_result = {"chi2": 1.0, "ndf": 1, "npfits": 2}
-    assert [name for name, _ in fit_rows(h, 110)] == ["#chi^{2} / ndf", "Prob"]
+    # ROOT's digits are the probability, the chi-square, the errors and the values
+    assert [name for name, _ in fit_rows(h, 1100)] == ["#chi^{2} / ndf", "Prob"]
+    assert [name for name, _ in fit_rows(h, 110)] == ["#chi^{2} / ndf", "p0"]
 
 
 def test_a_hatch_takes_its_colour_where_this_matplotlib_keeps_one(monkeypatch):

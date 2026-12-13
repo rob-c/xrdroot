@@ -4,10 +4,13 @@
 ``n`` levels from the one up to below the other. What is filled afterwards does not move them,
 so a histogram told before it is filled has ``n`` levels of nothing; what works them out again
 is painting the histogram, or asking for all of them at once - unless a program gave them.
+On a pad whose z scale is logarithmic they are spread evenly in the logarithm, and are the
+logarithms themselves.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -50,11 +53,24 @@ class Contoured:
         self._keep_levels(np.asarray(chosen, dtype=np.float64))
 
     def _spread(self, count: int) -> list[float]:
-        low, high = float(self.GetMinimum()), float(self.GetMaximum())
-        if low == high != 0:
-            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
+        low, high = self._levelled()
         step = (high - low) / count
         return [low + step * i for i in range(count)]
+
+    def _levelled(self) -> tuple[float, float]:
+        """The range levels are cut from: the contents', made a fiftieth wide when they are all
+        one value - and on a pad with a logarithmic z scale its logarithms, or if it has none
+        nothing."""
+        from ..graphics import gPad
+
+        low, high = float(self.GetMinimum()), float(self.GetMaximum())
+        if low == high:
+            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
+        if not gPad or not gPad.GetLogz():
+            return low, high
+        if high <= 0:
+            return 0.0, 0.0
+        return math.log10(low if low > 0 else 0.001 * high), math.log10(high)
 
     def GetContour(self, levels: Any = None) -> int:
         """``GetContour(levels)``: how many there are, and - asked for them - each, worked out

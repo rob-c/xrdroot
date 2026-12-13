@@ -45,6 +45,7 @@ from .multierrors import TGraphMultiErrors
 from .output import close_books
 from .pads import TPad, gPad
 from .painters import THistPainter
+from .paletteaxis import TPaletteAxis
 from .paves import TDiamond, TPave, TPaveLabel, TPaveStats, TPavesText, TPaveText
 from .pie import TPie, TPieSlice
 from .postscript import TPDF, TSVG, TPostScript, TVirtualPS, close_devices
@@ -62,7 +63,7 @@ from .shapes import (
     TWbox,
 )
 from .style import TStyle, get_style, gStyle, set_style
-from .text import TAnnotation, TGaxis, TLatex, TMathText, TPaletteAxis, TText
+from .text import TAnnotation, TGaxis, TLatex, TMathText, TText
 from .virtualx import TVirtualX, gVirtualX
 from .webcanvas import TWebCanvas
 

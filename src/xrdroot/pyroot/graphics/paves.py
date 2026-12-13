@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from ..core.objects import Indent
 from .drawn import Drawn
 from .shapes import TLine
 from .text import TLatex
@@ -53,6 +54,13 @@ class TPave(Drawn):
 
     def SetOption(self, option: str = "br") -> None:
         self.members["fOption"] = str(option)
+
+    def ls(self, option: str = "") -> None:
+        """``TPave::ls``: its class, its name and its corners in the axes' units."""
+        del option
+        corners = " ".join(f"{name}={self.members[f'f{name}']:f}" for name in ("Y1", "X2", "Y2"))
+        print(f"{Indent.text()}OBJ: {self.ClassName()}\t{self.GetName()}  \t"
+              f"X1= {self.members['fX1']:f} {corners}")  # fmt: skip
 
     def IsInside(self, x: float, y: float) -> bool:
         """``TBox::IsInside``, which a pave is: within its corners."""

@@ -615,6 +615,10 @@ class FunctionList(TList):
         super().__init__()
         self._functions, self._extras = functions, extras
 
+    def ClassName(self) -> str:
+        """The ``TList`` it is in ROOT."""
+        return "TList"
+
     @property
     def _items(self) -> list[Any]:
         from .wrapping import wrap

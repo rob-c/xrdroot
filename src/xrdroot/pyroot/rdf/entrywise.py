@@ -19,6 +19,7 @@ import numpy as np
 
 from ...cppstd.containers import string as StdString
 from ...cppstd.objects import Pair
+from ...rdf.graph import ByEntry
 from ...tree import Jagged
 from ..stl import _Vector
 from .rvec import _made
@@ -67,6 +68,10 @@ def entrywise(function: Callable[..., Any], slot: bool = False,
         rows = zip(*(_entries(c) for c in columns), strict=False)
         return _column([function(*first, *([] if counted else values)) for values in rows])
 
+    if not slot:  # a frame then calls it in turn with those defined beside it
+        batch._rdf_by_entry = ByEntry(  # type: ignore[attr-defined]
+            (lambda _: function()) if counted else function, _entries, _column
+        )
     return batch
 
 
