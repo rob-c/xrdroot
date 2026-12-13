@@ -2269,8 +2269,14 @@ other end; `ResetAfterMerge` begins the sender's file again with its trees empti
 name keeping its one cycle. `fastMergeServer.C` and `treeClient.C` run so, with ROOT at
 either end too. `TFile::Open("out.root?pmerge=host:port", "RECREATE")` - or `?pmerge=/path`
 for a local socket - is a `TParallelMergingFile`, which does the sending itself at every
-`Write` and as an RNTuple in it is finished; `parallelMergeClient.C` runs against ROOT's
-own `parallelMergeServer.C`.
+`Write` and as an RNTuple in it is finished. `parallelMergeServer.C` and
+`parallelMergeClient.C` run together, and each with ROOT's other half. Between two merges the
+output may be changed: `TFileMerger::GetOutputFile()` is the file itself, open, whose keys
+`TKey::Delete` takes out; `PartialMerge` with `kResetable` alone merges the trees and with
+`kNonResetable` alone everything else; `TMemFile(name, buffer, length, "UPDATE")` opens what
+arrived to have keys taken out of it, or put in with `TKey(directory, key, 0)`, which copies
+the record as it is. `TFileMerger::OutputFile` begins a file that is there again, as ROOT's
+does, unless it is given `"UPDATE"`.
 
 **What a message holds.** A `TMessage` is a length word, a word of its kind
 (`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),

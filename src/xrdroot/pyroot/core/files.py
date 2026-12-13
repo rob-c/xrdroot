@@ -133,8 +133,11 @@ class TKey(TNamed):
 
     CLASS_TITLE = "Header description of a logical record on file"
 
-    def __init__(self, name: Any = "", title: Any = "", classname: str = "", cycle: int = 1,
+    def __init__(self, name: Any = "", title: Any = "", classname: Any = "", cycle: int = 1,
                  directory: Any = None, key: Any = None) -> None:  # fmt: skip
+        if isinstance(name, TDirectoryFile):  # TKey(directory, key, pidoffset)
+            _copied_key(self, name, title)
+            return
         super().__init__(name, title)
         self._classname, self._cycle = str(classname), int(cycle)
         self._directory, self._key = directory, key
@@ -201,6 +204,22 @@ class TKey(TNamed):
         if b is not None and found is not None:
             found.Browse(b)
             b.SetRefreshFlag(True)
+
+    def Delete(self, option: Any = "") -> None:
+        """``Delete``: the record given back to the file, and the key out of its directory's
+        list, as ROOT takes it. A key of a file open to read only is left where it is, with an
+        error, where ROOT crashes."""
+        writer = None if self._directory is None else self._directory._writable()
+        if writer is None:
+            message("Error", "TKey::Delete", "%s is in no file open to be written", self.GetName())
+            return
+        writer.delete(self.GetName(), self._cycle)
+        self._directory._forget_key(self)
+
+    def WriteFile(self, cycle: int = 1, f: Any = None) -> int:
+        """``WriteFile``: how many bytes the record has in the file - where it is already, for a
+        record is written here as its key is made."""
+        return self.GetNbytes()
 
     @templated
     def ReadObj(self) -> Any:
@@ -443,8 +462,10 @@ class TDirectoryFile(TDirectory):
         """A key's record as read: from the file - or, from one still being written, from
         what this session wrote under it."""
         reader = self._reader()
-        again = getattr(key._key, "read", None) if reader is None else None
-        return again() if again is not None else reader[label]
+        again = getattr(key._key, "read", None)
+        if again is not None and (reader is None or isinstance(key._key, _CopiedRecord)):
+            return again()
+        return reader[label]
 
     def _subdirectory(self, name: str, title: str = "") -> TDirectoryFile:
         if name not in self._subdirs:
@@ -573,9 +594,18 @@ class TDirectoryFile(TDirectory):
 
     def _note_key(self, name: str, title: str, classname: str) -> TKey:
         """A key for a record just written: the next cycle, listed before the older ones."""
+        cycle = max((key.GetCycle() for key in self._named(name)), default=0) + 1
+        return self._list_key(TKey(name, title, classname, cycle, self))
+
+    def _forget_key(self, key: TKey) -> None:
+        """A key whose record has gone, out of the list of keys."""
+        self._keys = [held for held in self._keys if held is not key]
+        self._read.pop(f"{key.GetName()};{key.GetCycle()}", None)
+
+    def _list_key(self, made: TKey) -> TKey:
+        """The newest cycle of its name put in the list of keys."""
+        name = made.GetName()
         older = self._named(name)
-        cycle = max((key.GetCycle() for key in older), default=0) + 1
-        made = TKey(name, title, classname, cycle, self)
         at = self._keys.index(older[0]) if older else len(self._keys)
         self._keys.insert(at, made)
         assert self._index is not None  # made by _named, just now
@@ -734,6 +764,40 @@ def _tree(read: Any, key: TKey) -> Any:
         return None
     trees = importlib.import_module("xrdroot.pyroot.trees")
     return trees.wrap(read, key.GetClassName(), key._key)
+
+
+class _CopiedRecord:
+    """A record copied from another file, which that file still reads."""
+
+    def __init__(self, source: Any, key: Any) -> None:
+        self.source, self.key = source, key
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.key, name)
+
+    def read(self) -> Any:
+        return self.source._read(self.key)
+
+
+def _copied_key(made: TKey, directory: TDirectoryFile, key: TKey) -> None:
+    """``TKey(directory, key, pidoffset)``: the next cycle of a key's name in another directory,
+    and its record there, byte for byte."""
+    from ...merging.records import copy_record
+
+    writer, reader = directory._writable(), key._directory._reader()
+    if writer is None or reader is None or not hasattr(key._key, "seek_key"):
+        raise UnsupportedFeatureError(
+            f"a TKey for {key.GetName()} in {directory.GetName()} is a copy of its record, which "
+            "takes a file opened with that record in it already and a directory open to be "
+            "written; write the object itself with TDirectoryFile::WriteTObject instead"
+        )
+    copy_record(writer, key.GetName(), key._key, reader._source, {})
+    cycle = max((held.GetCycle() for held in directory._named(key.GetName())), default=0) + 1
+    record = _CopiedRecord(reader, key._key)
+    made.__init__(  # type: ignore[misc]
+        key.GetName(), key.GetTitle(), key.GetClassName(), cycle, directory, record
+    )
+    directory._list_key(made)
 
 
 class _WrittenObject:
@@ -960,6 +1024,9 @@ class TFile(TDirectoryFile):
 
     #: ``TFile::fgReadaheadSize``: one setting for every file, as ROOT's static is.
     _readahead_size = READAHEAD_SIZE
+    #: ``TFile::EStatusBits``: the bit of a file an error was made writing. An error raises here,
+    #: so nothing sets it.
+    kWriteError = 1 << 14
 
     def __init__(
         self,
@@ -1232,6 +1299,10 @@ class TFile(TDirectoryFile):
 
     def Flush(self) -> None:
         """``Flush``: records go out as they are written."""
+
+    def SumBuffer(self, bufsize: int) -> None:
+        """``SumBuffer``: note the size of a record, for the mean and spread of them ROOT keeps
+        in a file's ``fSumBuffer``; here the records themselves say how long they are."""
 
     def GetStreamerInfoList(self) -> Any:
         """``GetStreamerInfoList()``: ``TStreamerInfo`` entries read or written by this file."""
@@ -1645,7 +1716,8 @@ class TMemFile(TFile):
         if args and isinstance(args[0], (bytes, bytearray, memoryview)):
             size = int(args[1]) if len(args) > 1 else len(args[0])
             self._memory = io.BytesIO(bytes(args[0])[:size])
-            args = ("READ", *args[2:])
+            updating = len(args) > 2 and str(args[2]).upper().strip() == "UPDATE"
+            args = ("UPDATE" if updating else "READ", *args[3:])
         super().__init__(fname, *args)
 
     def _open(self, name: str) -> None:
@@ -1657,6 +1729,9 @@ class TMemFile(TFile):
         if self._option == "READ":
             self._read_file(name)
             return
+        if self._option == "UPDATE" and self._memory.getbuffer().nbytes:
+            self._update()
+            return
         from ...writer import create
 
         algorithm, level = _compression(self._compress)
@@ -1667,6 +1742,21 @@ class TMemFile(TFile):
 
         self._reading = open_root(self._memory)
         self._keys_from(self._reading)
+
+    def _update(self) -> None:
+        """Open the bytes given to be added to, and read what was in them from a copy."""
+        from ...file import open_root
+        from ...wupdate import update
+
+        self._reading = open_root(io.BytesIO(self._memory.getvalue()))
+        self._keys_from(self._reading)
+        self._writing = self._writer = update(self._memory)
+
+    def _snapshot(self) -> bytes:
+        """The file as it is now, whole: one being changed has its bookkeeping written first."""
+        if self._writing is not None and self._option == "UPDATE":
+            self._writing.checkpoint()
+        return self._memory.getvalue()
 
     def GetSize(self) -> int:
         """``GetSize``: the bytes written into memory so far."""

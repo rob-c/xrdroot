@@ -1326,6 +1326,18 @@ CUSTOM_STREAMER_CLASSES = frozenset({
 LOADED_CLASSES: dict[str, TClass] = {}
 
 
+def _reset_after_merge(obj: Any, info: Any = None) -> None:
+    """Empty what has been merged into another file: a file, a directory or a tree."""
+    from .files import TDirectoryFile, TMemFile, _emptied
+
+    if isinstance(obj, TMemFile):
+        obj.ResetAfterMerge(info)
+    elif isinstance(obj, TDirectoryFile):
+        _emptied(obj)
+    else:
+        obj.Reset()
+
+
 class TClass(TNamed):
     """``TClass``: what ``IsA`` answers - a class's name, version, bases, members and layout."""
 
@@ -1488,6 +1500,12 @@ class TClass(TNamed):
 
     def Property(self) -> int:
         return K_IS_TOBJECT if self.IsTObject() else 0
+
+    def GetResetAfterMerge(self) -> Any:
+        """``GetResetAfterMerge``: what empties an object of the class once it has been merged
+        into another file, or null - a tree's and a directory's are the ones there are."""
+        kept = any(self.InheritsFrom(kind) for kind in ("TTree", "TDirectoryFile"))
+        return _reset_after_merge if kept else None
 
     def InheritsFrom(self, other: Any) -> bool:
         """Is this class ``other`` - a name or a ``TClass`` - or derived from it?"""

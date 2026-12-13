@@ -19,6 +19,7 @@ import pytest
 
 from xrdroot import (
     FormatError,
+    Graph,
     Histogram,
     UnsupportedFeatureError,
     create,
@@ -410,6 +411,37 @@ def test_update_refuses_a_directory_with_no_key_list(tmp_path):
     struct.pack_into(">i", data, 100 + nbytes_name + 26, 0)  # the file's own fSeekKeys
     with pytest.raises(FormatError, match="no key list to read"):
         update(io.BytesIO(bytes(data)))
+
+
+def test_a_file_made_and_never_written_to_is_given_its_first_keys():
+    """As ROOT leaves one it has only opened, and a client of a merging server sends one."""
+    data = bytearray(small_file(s="x"))
+    (nbytes_name,) = struct.unpack_from(">i", data, 28)
+    struct.pack_into(">i", data, 100 + nbytes_name + 10, 0)  # fNbytesKeys
+    struct.pack_into(">i", data, 100 + nbytes_name + 26, 0)  # fSeekKeys
+    held = io.BytesIO(bytes(data))
+    with open_root(io.BytesIO(bytes(data))) as before:
+        assert before.keys() == []
+    with update(held) as f:
+        assert f._listed_as[0] == "TFile"
+        f["first"] = "y"
+    with open_root(held) as after:
+        assert (after.keys(), after["first"]) == (["first"], "y")
+
+
+def test_descriptions_carried_after_a_checkpoint_are_written_and_replace_the_last():
+    """A record copied from another file brings what describes it, whenever it comes."""
+    held = io.BytesIO(small_file(s="x"))
+    with update(held) as f:
+        f["h"] = Histogram.new("h", [0.0, 1.0, 2.0], [1.0, 2.0])
+        f.checkpoint()
+        first = f._info_at
+        f["g"] = Graph.new("g", [1.0], [2.0])
+        f.checkpoint()
+        assert f._info_at != first
+    with open_root(held) as after:
+        assert after["h"].values().tolist() == [1.0, 2.0]
+        assert after["g"].classname == "TGraph"
 
 
 def test_update_refuses_a_target_that_cannot_seek():

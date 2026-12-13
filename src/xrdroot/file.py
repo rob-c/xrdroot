@@ -636,8 +636,9 @@ class ROOTFile(Directory):
         self.version = version % 1000000
         self.compression = compression
         source.info = (info, ninfo)
-        record = _directory_record(source, begin + nbytes_name)
-        super().__init__(source, read_keys(source, record["seek_keys"], record["nbytes_keys"]))
+        record = _directory_record(source, begin + nbytes_name, empty=True)
+        keys = read_keys(source, record["seek_keys"], record["nbytes_keys"]) if record else []
+        super().__init__(source, keys)
         self._closed = False
         OPENED[next(_ORDER)] = self
 

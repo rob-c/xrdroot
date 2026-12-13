@@ -156,11 +156,14 @@ def _local_path(target: Any) -> str:
 class _Merger:
     """One merge in progress: the output, and what each name in it has come to so far."""
 
-    def __init__(self, out: WritableFile, fast: bool, keep: bool, trees: bool) -> None:
+    def __init__(
+        self, out: WritableFile, fast: bool, keep: bool, trees: bool, others: bool = True
+    ) -> None:
         self.out = out
         self.fast = fast
         self.keep = keep
         self.trees = trees
+        self.others = others
         self.codes = normal_codes(out._codes)
         self.kinds: dict[str, str] = {}
         self.classes: dict[str, str] = {}
@@ -242,6 +245,8 @@ class _Merger:
             if self.trees:
                 self._replace(path, newest, in_place)
                 self._take_tree(directory, path, newest, label, in_place)
+            return
+        if not self.others:
             return
         if newest.classname == NTUPLE:
             self._replace(path, newest, in_place)
@@ -391,6 +396,7 @@ def merge(
     keep_compression: bool | None = None,
     skip_errors: bool = False,
     trees: bool = True,
+    others: bool = True,
     title: str = "",
 ) -> Merged:
     """Merge ``inputs`` into one ROOT file at ``output``, as ``hadd output inputs...`` does.
@@ -419,9 +425,10 @@ def merge(
     ``skip_keys`` and ``only_keys`` are names - or paths from the top of the
     file, or shell patterns of either - to leave out or to take alone
     (``hadd -L`` with ``-Ltype``); ``trees=False`` leaves the trees out
-    (``hadd -T``). ``skip_errors`` passes over an input that will not open
-    rather than stopping (``hadd -k``). ``title`` is a new output's own, as
-    ``TFile::Open`` gives one; ``hadd`` leaves it empty.
+    (``hadd -T``) and ``others=False`` everything else. ``skip_errors`` passes
+    over an input that will not open rather than stopping (``hadd -k``).
+    ``title`` is a new output's own, as ``TFile::Open`` gives one; ``hadd``
+    leaves it empty.
 
     What was done comes back as a :class:`Merged`.
     """
@@ -433,7 +440,7 @@ def merge(
     keep = compression is None if keep_compression is None else keep_compression
     out, appending = _open_output(output, algorithm, level, append, force, title)
     with out:
-        merger = _Merger(out, fast, keep, trees)
+        merger = _Merger(out, fast, keep, trees, others)
         skipped: list[str] = []
         selection = _Selection(skip_keys, only_keys)
         if appending:

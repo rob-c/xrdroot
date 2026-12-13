@@ -25,7 +25,7 @@ def two_files(tmp_path, monkeypatch):
 def test_the_merging_tutorials_flag_combination_merges_every_key(two_files):
     with ROOT.TFileMerger(False) as merger:
         assert merger.OutputFile("merged.root") is True
-        assert merger.GetOutputFile().GetTitle() == "merged.root"
+        assert merger.GetOutputFile().GetName() == "merged.root"
         for index in range(2):
             assert merger.AddFile(f"tomerge{index}.root") is True
         mode = ROOT.TFileMerger.kAll | ROOT.TFileMerger.kIncremental
@@ -48,7 +48,8 @@ def test_an_open_file_can_be_added_by_its_own_object(two_files):
     assert xrdroot.open_root("merged.root").keys() == ["h0"]
 
 
-def test_a_merger_without_an_output_or_without_inputs_merges_nothing():
+def test_a_merger_without_an_output_or_without_inputs_merges_nothing(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     merger = ROOT.TFileMerger()
     assert merger.GetOutputFile() is None
     assert merger.PartialMerge() is False
@@ -56,10 +57,6 @@ def test_a_merger_without_an_output_or_without_inputs_merges_nothing():
     merger.OutputFile("nowhere.root")
     assert merger.Merge() is False
     assert "0 input(s)" in repr(merger)
-    # the output object answers with its name as ROOT's TFile does, and says so in repr
-    named = ROOT.TFileMergerOutput("out.root")
-    assert named.GetName() == "out.root"
-    assert "out.root" in repr(named)
 
 
 def test_the_flags_are_kept_and_a_merge_without_trees_leaves_them_out(two_files):
