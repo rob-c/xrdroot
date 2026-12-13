@@ -231,19 +231,20 @@ def test_a_clone_fills_entry_by_entry_from_each_members_column():
         assert _basket("entrywise.root", column) == _basket(path, column)
 
 
-def test_a_member_no_column_answers_is_refused_until_the_object_is_bound():
-    """A ``TString`` member is streamed from the object the address bound, and a copy that has
-    no such object says so in a sentence rather than guessing at the member's bytes."""
+def test_a_member_no_column_answers_is_copied_as_the_source_holds_it_or_from_the_object():
+    """A ``TString`` member no column answers is streamed from the object the address bound, and
+    a copy that has no such object takes the bytes the source's basket holds - which are the
+    entry last read, and so none before one was."""
     path = _written(TEXTUAL, "textual.root")
     old = ROOT.TFile.Open(path).Get("T")
-    with pytest.raises(UnsupportedFeatureError) as refused:
-        old.CloneTree(-1)
-    assert "only the object a SetBranchAddress bound" in str(refused.value)
+    out = ROOT.TFile("whole.root", "RECREATE")
+    old.CloneTree(-1).Write()
+    out.Close()
+    assert _basket("whole.root", "e") == _basket(path, "e")
 
     unbound = old.CloneTree(0)
-    with pytest.raises(UnsupportedFeatureError) as refused:
+    with pytest.raises(ValueError, match="read none yet; call GetEntry on it before Fill"):
         unbound.Fill()
-    assert "only the object a SetBranchAddress bound" in str(refused.value)
 
     held: object = Cell(0)
     old.SetBranchAddress("emcl", held)

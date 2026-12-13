@@ -460,9 +460,19 @@ def instance_of(obj: Any, name: str, catalogue: Catalogue) -> Instance:
         members[base] = _base_value(obj, base, catalogue)
     for field, attribute, found in plan.fields:
         value = getattr(obj, attribute, None)
+        if found is not None and _never_null(field, found) and _null(value):
+            value = new_value(found.name)
+            setattr(obj, attribute, value)
         members[field.name] = value if found is None else _plain_member(value, field, catalogue,
                                                                       found)  # fmt: skip
     return Instance(name, members)
+
+
+def _never_null(field: Field, found: Spelled) -> bool:
+    """Does the declaration promise ``T *f; //->`` always points at something? Where it does not
+    when the object is written, ROOT makes it an object there and then - ``TClass::New`` in
+    ``TBufferFile::WriteFastArray`` - and leaves the member pointing at it."""
+    return bool(found.stars) and not field.dims and field.comment.startswith("->")
 
 
 class _Plan(NamedTuple):
@@ -699,8 +709,12 @@ def _present(value: Any, found: Spelled, catalogue: Catalogue) -> Any:
     a default-made one, and a pointer a macro set to 0 as the null it is."""
     if value is None and not found.stars and found.name in catalogue.declarations:
         return new_value(found.name)
-    null = found.stars and isinstance(value, int) and value == 0
-    return None if null else value
+    return None if found.stars and _null(value) else value
+
+
+def _null(value: Any) -> bool:
+    """Is a pointer's value none: one never set, or one a macro set to 0?"""
+    return value is None or (isinstance(value, int) and value == 0)
 
 
 def _plain_object(value: Any, found: Spelled, catalogue: Catalogue) -> Any:
@@ -980,11 +994,31 @@ def _fills_of(cls: type) -> tuple[tuple[str, str, Callable[[Any, Any], Any]], ..
     found = _FILLS.get(cls)
     if found is None:
         found = _FILLS[cls] = tuple(
-            (str(name), _attribute(str(name)), _member_maker(parse_type(str(spelled)), dims))
+            (str(name), _attribute(str(name)),
+             acting(str(comment), _member_maker(parse_type(str(spelled)), dims)))
             for name, spelled, comment, dims in cls.__dict__["_cxx_layout_"][2]
             if not str(comment).startswith("!")
         )
     return found
+
+
+def acting(comment: str, made: Callable[[Any, Any], Any]) -> Callable[[Any, Any], Any]:
+    """How a member is given the value read for it by ``made`` - and, where ``comment`` names an
+    action and the member is a ``TRef``, the bits that number the action, as ``TRef::Streamer``
+    sets them from the element it is reading."""
+    from .references import ACTION_SHIFT, COMMENTED, TRef
+
+    named = COMMENTED.search(comment)
+    if named is None:
+        return made
+
+    def numbered(value: Any, current: Any) -> Any:
+        found = made(value, current)
+        if isinstance(found, TRef):
+            found.SetBit(TRef.AddExec(named.group(1)) << ACTION_SHIFT)
+        return found
+
+    return numbered
 
 
 #: Each class's fill plan, held weakly: a plan says nothing about anything outside the class.
@@ -1221,6 +1255,7 @@ def _dressed(named: str, value: Any) -> Any:
     them, which is what reading the same object as a key of the file does, and the ROOT
     object standing for what comes back is the one a macro holds.
     """
+    from ...hist import Histogram
     from ...kinds import dress
     from .wrapping import from_members, wrap
 
@@ -1229,6 +1264,8 @@ def _dressed(named: str, value: Any) -> Any:
         return made
     dressed = dress(named, value) if isinstance(value, dict) else value
     wrapped = wrap(dressed)
+    if isinstance(dressed, Histogram):
+        wrapped.ResetBit(TObject.kMustCleanup)  # read, it is in no directory: TH1::Streamer
     return None if wrapped is value else wrapped
 
 

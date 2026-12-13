@@ -147,13 +147,18 @@ class TBranch(_TObjectLike):
         self._file_name = ""
 
     def SetFile(self, file_or_name: Any = "") -> None:
-        """``SetFile(file)``: record an external file target for this branch."""
+        """``SetFile(file)``: this branch's baskets, and those of the branches under it, go to a
+        file of their own - found beside the tree's, unless it says where."""
         getter = getattr(file_or_name, "GetName", None)
         self._file_name = str(getter() if callable(getter) else file_or_name)
+        store = getattr(self._tree, "_store", None)
+        if store is not None:
+            store.files.update((each.name, self._file_name) for each in self._info.walk())
+            self._tree._changed()
 
     def GetFileName(self) -> str:
-        """``GetFileName()``: the external file name set by ``SetFile``, or empty string."""
-        return self._file_name
+        """``GetFileName()``: the file of their own the baskets are in, or an empty string."""
+        return self._file_name or self._info.file_name
 
     def GetMakeClass(self) -> int:
         """``GetMakeClass()``: decomposed reading mode flag for this branch."""

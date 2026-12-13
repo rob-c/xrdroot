@@ -1710,6 +1710,28 @@ def _kit_step(member: Member) -> Step | None:
     return None
 
 
+#: ``//EXEC:`` in the comment of a ``TRef`` member: the action that finds what it names.
+ACTION = re.compile(r"EXEC:(\S+)")
+#: The class whose objects ROOT changes as it reads them: it clears a histogram's
+#: ``kMustCleanup``, which says the histogram is in a directory.
+HISTOGRAM = "TH1"
+
+
+def _remarked(name: str, comment: str, read: Callable[[Buffer], Any]) -> Callable[[Buffer], Any]:
+    """How an object of the class ``name`` reads, told to the buffer by name when ROOT would
+    leave another in memory than the one the bytes say: a histogram, and a reference whose
+    member's ``comment`` names an action, which are :meth:`Buffer.noted` as ``TH1`` and as
+    ``EXEC:`` and the action."""
+    what = remark(name, comment)
+    return read if what is None else lambda buf: buf.noted(what, read)
+
+
+def remark(name: str, comment: str) -> str | None:
+    """What an object of the class ``name`` is noted as, or ``None`` for nearly every one."""
+    action = ACTION.search(comment) if name == "TRef" else None
+    return HISTOGRAM if name == HISTOGRAM else None if action is None else action.group(0)
+
+
 def _object_step(member: Member, source: Source, seen: tuple[str, ...]) -> Step | None:
     """How a member that is a whole object reads, or ``None`` if it is not one.
 
@@ -1727,7 +1749,7 @@ def _object_step(member: Member, source: Source, seen: tuple[str, ...]) -> Step 
     if member.stype in OBJECTS:
         # A base class is declared under its own name, with ``BASE`` for a type.
         inside = member.name if member.stype == 0 else member.typename
-        return _plainly(_embedded(inside, source, seen))
+        return _plainly(_remarked(inside, member.title, _embedded(inside, source, seen)))
     if member.stype in OBJECTS_HELD:
         # A pointer the class promises is never null, so ROOT writes what it
         # points at where it stands, with no class name in front of it.

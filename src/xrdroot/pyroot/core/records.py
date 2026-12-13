@@ -39,7 +39,7 @@ def process_index(pid: Any, writer: Any) -> int:
         from .references import TProcessID
 
         pid = TProcessID.GetPID()
-    return int(writer.process_index(pid.GetTitle()))
+    return int(writer.process_index(pid.GetTitle(), pid.GetUniqueID()))
 
 
 def tobject_members(obj: Any, writer: Any = None) -> dict[str, int]:

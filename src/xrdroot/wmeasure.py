@@ -28,7 +28,7 @@ from typing import Any
 from .writer import BITS, WBuffer
 from .writer import IO_FEATURES as WRITER_IO_FEATURES
 
-__all__ = ["IO_FEATURES", "Measuring", "basket_slots", "version"]
+__all__ = ["IO_FEATURES", "Measuring", "basket_slots", "file_named", "version"]
 
 #: What a ROOT 6.40 ``TBranch`` or ``TTree`` streams as its ``fIOFeatures``: a record of
 #: version 0, so with the class's checksum, around its one byte of bits, none set. What the
@@ -52,6 +52,12 @@ WITH_TABLE, WITHOUT_TABLE = 11, 12
 def version(buf: WBuffer, classname: str, ours: int) -> int:
     """The version to stream ``classname`` at: this writer's, or ROOT 6.40's when measuring."""
     return ROOT_VERSIONS.get(classname, ours) if isinstance(buf, Measuring) else ours
+
+
+def file_named(buf: WBuffer, baskets: Any) -> str:
+    """``fFileName``: the file a branch's baskets are in, when that is one of their own."""
+    apart = baskets.home is not None or isinstance(buf, Measuring)
+    return str(baskets.file_name) if apart else ""
 
 
 def basket_slots(buf: WBuffer, column: Any, slots: int) -> None:

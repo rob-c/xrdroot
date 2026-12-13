@@ -333,9 +333,14 @@ def _column(one: Any, two: Any, path: str, tolerance: Tolerance, start: int) -> 
                 return
 
 
+#: The members of a ``TBranch`` that say where in its file its baskets are, and how small they
+#: were packed there: where things lie, which is no more compared than any key's place is.
+LAID_OUT = frozenset({"fBasketSeek", "fBasketBytes", "fZipBytes"})
+
+
 def _dicts(one: dict[str, Any], two: dict[str, Any], path: str, tolerance: Tolerance) -> Found:
     """The members of a class the file describes, member by member."""
-    for name in dict.fromkeys([*one, *two]):
+    for name in (name for name in dict.fromkeys([*one, *two]) if name not in LAID_OUT):
         if name not in one or name not in two:
             yield f"{path}.{name}: only in {tolerance.first if name in one else tolerance.second}"
             continue

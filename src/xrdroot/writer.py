@@ -231,6 +231,10 @@ class Placed(bytes):
         return cls(raw, refs) if refs else raw
 
 
+class Stored(Placed):
+    """An entry another tree's basket holds, to be put in a basket as it is."""
+
+
 class WBuffer:
     """Bytes being written, with the record bookkeeping ROOT wraps them in.
 
@@ -1631,8 +1635,11 @@ def _trefarray(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
 
 def _tprocessid(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     """A ``TProcessID``: a ``TNamed`` - ``ProcessID0`` and on, titled with the UUID."""
-    index = buf.start(1)
-    _write_tnamed(buf, {"fBits": 0, **members})
+    index, named = buf.start(1), buf.start(1)
+    _write_tobject(buf, {"fBits": 0, **members})
+    buf.string(str(members.get("fName", "")))
+    buf.string(str(members.get("fTitle", "")))
+    buf.end(named)
     buf.end(index)
     return ("TProcessID", "TNamed")
 
@@ -2369,13 +2376,14 @@ class WritableDirectory:
         here, leaf = self._place(name)
         here._write(leaf, obj, title, rntuple)
 
-    def process_index(self, uuid: str) -> int:
+    def process_index(self, uuid: str, unique: int = 0) -> int:
         """Which of the file's ``ProcessID`` records the process of this UUID is - written now,
         at the top of the file, if the file has none for it yet: ``TFile::WriteProcessID``.
 
         An object a ``TRef`` may point at is written with this index, and so is
         every ``TRef`` and ``TRefArray``, which is how a reader finds the object
-        a reference names among those its file holds.
+        a reference names among those its file holds. ``unique`` is the process's place among
+        the session's, which ROOT leaves in the record's own ``fUniqueID``.
         """
         top = self._file
         known = top._processes()
@@ -2383,7 +2391,8 @@ class WritableDirectory:
             index = len(known)
             known[uuid] = index
             name = f"ProcessID{index}"
-            top._write(name, Record("TProcessID", {"fName": name, "fTitle": uuid}, uuid), uuid)
+            members = {"fName": name, "fTitle": uuid, "fUniqueID": unique}
+            top._write(name, Record("TProcessID", members, uuid), uuid)
         return known[uuid]
 
     def _write(self, name: str, obj: Any, title: str | None, rntuple: bool = False) -> None:

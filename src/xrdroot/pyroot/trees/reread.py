@@ -87,6 +87,8 @@ def _baskets(record: Any) -> Any:
         zip_bytes=record.zip_bytes,
         basket_size=record.basket_size,
         entry_offset_len=record.entry_offset_len,
+        file_name=record.file_name,
+        home=None,
     )
 
 

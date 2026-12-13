@@ -17,10 +17,12 @@ how a ``TRef`` read beside it finds it again.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import uuid
 import weakref
 from collections.abc import Iterator
+from contextvars import ContextVar
 from typing import Any, ClassVar
 
 import numpy as np
@@ -577,6 +579,27 @@ def current_file() -> Any:
     return None if found is None else found.GetFile() or found
 
 
+#: The file the entry being read is in: a tree read while another file is the current one, as a
+#: macro copying a tree reads it, still names its processes by its own file's records.
+READ: ContextVar[Any] = ContextVar("READ", default=None)
+
+
+@contextlib.contextmanager
+def read_from(file: Any) -> Iterator[None]:
+    """While in this, what is read is read from ``file``, where there is one."""
+    token = READ.set(file)
+    try:
+        yield
+    finally:
+        READ.reset(token)
+
+
+def _read_file() -> Any:
+    """The file being read from: the one named by :func:`read_from`, or else ``gFile``."""
+    found = READ.get()
+    return current_file() if found is None else found
+
+
 def session_identifiers(values: Any, file: Any) -> Any:
     """The identifiers objects of ``file`` were read with, the process in each one's top byte
     numbered as the session numbers it rather than by its record in the file."""
@@ -604,7 +627,7 @@ def filed_object(found: Any, file: Any = None) -> None:
         return
     identifier = _unique(found)
     index = max((identifier >> 24) - PID_OFFSET, 0)
-    pid = named_process(file if file is not None else current_file(), index)
+    pid = named_process(file if file is not None else _read_file(), index)
     if pid is not None:
         pid.PutObjectWithID(found, identifier & NUMBER_MASK)
 
@@ -629,9 +652,8 @@ def _filed(found: Any, tobject: dict[str, Any], pid: TProcessID | None) -> None:
 def _tref_from(members: Any) -> TRef:
     made = TRef()
     tobject = members.get("TObject", {})
-    # ``TRef::Streamer`` resolves its ``fPID`` as it reads, through ``gFile``: a reference
-    # kept in a tree's entry is read with no file handed to it here, and finds none.
-    made._pid = named_process(current_file(), members.get("fPID"))
+    # ``TRef::Streamer`` resolves its ``fPID`` as it reads, in the file it is read from.
+    made._pid = named_process(_read_file(), members.get("fPID"))
     made.SetUniqueID(int(tobject.get("fUniqueID", 0)))
     # ROOT's ``TObject::Streamer`` leaves the memory bits out of what it writes - a stack
     # object's ``kIsOnHeap`` is not the reader's - so an object read is given them afresh.
@@ -644,6 +666,7 @@ def _trefarray_from(members: Any) -> TRefArray:
     made._name = str(members.get("fName", ""))
     made._lower = int(members.get("fLowerBound", 0))
     made._uids = [int(uid) for uid in members.get("fUIDs", ())]
+    made._pid = named_process(_read_file(), members.get("fPID")) or made._pid
     return made
 
 

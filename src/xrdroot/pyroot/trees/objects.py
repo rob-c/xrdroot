@@ -24,7 +24,8 @@ from __future__ import annotations
 import contextlib
 import struct
 import sys
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -42,6 +43,7 @@ from ...wbranch import (
     Collection,
     Described,
     ElementLeaf,
+    Room,
     Spec,
     Split,
     SplitClones,
@@ -57,8 +59,10 @@ from ...wclasses import Layout, declared, harvested
 from ...wcolumns import StreamedColumn
 from ...winfo import INFOS
 from ...wobjects import named, stream, stream_clones
-from ...writer import WBuffer
+from ...writer import Stored, WBuffer
+from ...wsplit import kept
 from .store import OBJECT
+from .stored import source_process, stored
 
 __all__ = ["ObjectSlot", "object_slot", "row_object"]
 
@@ -419,6 +423,23 @@ class MacroSplit(Kind):
     def spec(self, obj: Any, split: int, bufsize: int | None) -> Spec:
         return self._split  # type: ignore[no-any-return]
 
+    def roomed(self, rooms: dict[str, Room]) -> None:
+        """Give each branch the room of the one of its name that it is a copy of."""
+        self._split = replace(self._split, rooms=rooms)
+
+    def untouched(self, made: Callable[[], Any]) -> dict[str, Any]:
+        """What each branch filled with a base or an object whole holds of the object ``made``
+        makes, one nothing was read into."""
+        from ..core.declared import payload_of
+
+        payload = payload_of(made(), NOWHERE)
+        assert payload is not None  # a macro's class is what made this kind
+        return self._split.whole(payload.instance)  # type: ignore[no-any-return]
+
+    def without(self, off: set[str]) -> None:
+        """Leave out the branches named ``off``, as a clone of a tree with them off does."""
+        self._split = replace(self._split, nodes=kept(self._split.nodes, off))
+
     def entry(self, obj: Any) -> Any:
         from ..core.declared import payload_of
 
@@ -466,7 +487,18 @@ def _live(obj: Any, path: tuple[str, ...]) -> list[Any]:
     return found
 
 
-def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> Kind | None:
+class _Nowhere:
+    """What an object is written into only to learn how its class streams: no file, so none of
+    its references' processes is given a record."""
+
+    def process_index(self, uuid: str, unique: int = 0) -> int:
+        return 0
+
+
+NOWHERE = _Nowhere()
+
+
+def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> MacroSplit | None:
     """The kind splitting an object of a macro's class as ROOT does, or ``None`` for one holding
     something this writer does not split - which is then written whole, as it always was."""
     from ...wbranch import Described
@@ -474,7 +506,7 @@ def _split_macro(name: str, obj: Any, split: int, bufsize: int | None) -> Kind |
     from ...wsplit import SplitDeclared, unrolled
     from ..core.declared import payload_of
 
-    made = payload_of(obj)
+    made = payload_of(obj, NOWHERE)
     assert made is not None  # a macro's class is what made this kind
     catalogue = made.catalogue
     with contextlib.suppress(Exception):  # every class one entry reaches, described
@@ -750,22 +782,9 @@ def _renumbered(ref: dict[str, Any], source: Any, file: Any) -> dict[str, Any]:
     """A reference read out of its file, naming the index the file being written gives the
     process it named - the index it had when nothing here can say what that process was, or
     when nothing is being written at all."""
-    uuid = _source_uuid(source, ref["fPID"])
-    index = -1 if uuid is None or file is None else int(file.WriteProcessID(uuid))
+    process = source_process(source, ref["fPID"])
+    index = -1 if process is None or file is None else int(file.WriteProcessID(process))
     return ref if index < 0 else {**ref, "fPID": index}
-
-
-def _source_uuid(source: Any, index: int) -> str | None:
-    """The UUID the file a clone copies from titled its ``ProcessID{index}`` record with, or
-    ``None`` when nothing here knows the file, or it recorded no process at that index."""
-    if source is None:
-        return None
-    try:
-        members = source[f"ProcessID{int(index)}"]
-    except KeyError:  # a reference one file wrote to another's numbering that is not here
-        return None
-    named = members.get("TNamed", members)
-    return str(named.get("fTitle", ""))
 
 
 def _jagged(rows: list[list[Any]], offsets: Any) -> Jagged:
@@ -1383,6 +1402,10 @@ def _bits_value(word: Any, unique: Any) -> Any:
     return _bits_word(int(word) & ~HEAP_BITS, int(unique))
 
 
+#: What the entries a copy takes are numbered, among the columns it reads of them.
+ROWS = "\0rows"
+
+
 class ClonedObject:
     """A split object branch of a class this session declares, which a clone re-branches.
 
@@ -1409,9 +1432,15 @@ class ClonedObject:
         tree: Any,
         columns: tuple[str, ...],
         source: Any,
+        held: dict[str, Any],
+        made: Callable[[], Any],
     ) -> None:
         self.name = self.branch = self.title = name
         self._kind = kind
+        #: The branches copied, by name, whose baskets have every member's bytes already.
+        self._held = held
+        #: Makes an object of the class, as ROOT does for a tree given none to read into.
+        self._made = made
         self._spec = kind.spec(None, 0, None)
         #: How one member's value is made of the columns it was read into, in the order
         #: the spec's branches hold their columns - or ``None`` when the class holds a
@@ -1428,7 +1457,9 @@ class ClonedObject:
         #: The directory of the file these values were read from, whose ``ProcessID``
         #: records an identifier's byte names, which the file being written has to hold.
         self._source = source
-        self.keys = column_keys(name, self._spec.build(name, 32000))
+        built = self._spec.build(name, 32000)
+        self.keys = column_keys(name, built)
+        self._names = [column.name for column in built.columns()]
         self.pending: list[Any] = []
         self.chunks: list[Any] = []
 
@@ -1444,7 +1475,7 @@ class ClonedObject:
         if live is not None:
             return self._kind.entry(live)
         if self.members is None:
-            raise UnsupportedFeatureError(self._unbound())
+            return self._stored([self._last_read()])[0]
         values = {column: follow.get() for column, follow in self._follows.items()}
         return tuple(
             member.make(*(values[name] for name in member.columns)) for member in self.members
@@ -1454,9 +1485,9 @@ class ClonedObject:
         """Every entry copied at once: each member's value, from the columns read."""
         from .copying import _carried_records
 
-        _carried_records(self._source)
         if self.members is None:
-            raise UnsupportedFeatureError(self._unbound())
+            return self._stored(read[ROWS])
+        _carried_records(self._source)
         wanted = {name: read[name] for member in self.members for name in member.columns}
         count = len(next(iter(wanted.values()))) if wanted else 0
         return [
@@ -1467,13 +1498,33 @@ class ClonedObject:
             for at in range(count)
         ]
 
-    def _unbound(self) -> str:
-        """Why a member only the bound object answers stops a copy of the entries."""
-        return (
-            f"the branch {self.name!r} of {self._spec.classname!r} holds members only the object "
-            f"a SetBranchAddress bound to the tree can answer, and none is; bind the "
-            f"address before the clone reads an entry of it"
-        )
+    def _last_read(self) -> int:
+        """The entry the tree copied from read last, for a ``Fill`` to copy."""
+        entry = int(getattr(self._tree, "_read_entry", -1))
+        if entry < 0:
+            raise ValueError(
+                f"the clone reads {self.name!r} from the entry {self._tree.GetName()!r} last "
+                f"read, and it has read none yet; call GetEntry on it before Fill"
+            )
+        return entry
+
+    def _stored(self, rows: Any) -> list[Any]:
+        """These entries as the source's baskets hold them, which is what streaming the object
+        each was read into would make again: a member only an object answers needs none. A base
+        or an object none of whose branches is copied is the one of an object nothing was read
+        into."""
+        bare = {name: [Stored(one)] for name, one in self._kind.untouched(self._made).items()}
+        columns = [
+            bare[name] * len(rows) if name in bare
+            else stored(self._held[name], rows, self._source, self._marks(name))
+            for name in self._names
+        ]
+        return list(zip(*columns, strict=True))
+
+    def _marks(self, name: str) -> Any:
+        """The branch of the bits beside a branch of identifiers; none beside any other."""
+        prefix, _dot, member = name.rpartition("fUniqueID")
+        return None if member or not _dot else self._held.get(f"{prefix}fBits")
 
     def _live(self) -> Any:
         """The object the branch's columns were last read into, if the tree was given one.

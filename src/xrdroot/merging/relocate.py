@@ -26,7 +26,7 @@ from ..buffer import BYTE_COUNT_MASK, CLASS_MASK, MAP_OFFSET, NEW_CLASS_TAG, Buf
 from ..errors import FormatError, UnsupportedFeatureError
 from ..file import Key, Source
 
-__all__ = ["relocated"]
+__all__ = ["Noting", "relocated"]
 
 #: A reference's word.
 WORD = struct.Struct(">I")
@@ -34,7 +34,7 @@ WORD = struct.Struct(">I")
 SELF = 1
 
 
-class _Noting(Buffer):
+class Noting(Buffer):
     """A buffer that notes where every reference it reads sits, and anything it steps over."""
 
     __slots__ = ("places", "whole", "begun")
@@ -91,14 +91,14 @@ class _Noting(Buffer):
         return super().skip_record()
 
 
-def _walked(payload: bytes, keylen: int, classname: str, source: Source) -> _Noting:
+def _walked(payload: bytes, keylen: int, classname: str, source: Source) -> Noting:
     """The record read as its file describes the class, noting every reference."""
     from ..interp import Refused, whole_object
 
     column = whole_object(classname, source)
     if isinstance(column, Refused):
         raise UnsupportedFeatureError(f"a {classname} is not read here: {column.reason}")
-    buf = _Noting(payload, keylen)
+    buf = Noting(payload, keylen)
     try:
         column.value(buf, buf.pos)
     except FormatError as why:

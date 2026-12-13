@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import array
 import heapq
+import os
 import struct
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
@@ -41,8 +42,8 @@ from .buffer import MAP_OFFSET
 from .errors import UnsupportedFeatureError
 from .objects import LEAF_TYPES
 from .tree import Jagged
-from .wmeasure import Measuring, basket_slots, version
-from .writer import BASKET_BYTES, BITS, WBuffer, _checked
+from .wmeasure import Measuring, basket_slots, file_named, version
+from .writer import BASKET_BYTES, BITS, Placed, Stored, WBuffer, _checked
 
 if TYPE_CHECKING:  # pragma: no cover - for the type checker, not for running
     from .writer import WritableDirectory
@@ -420,6 +421,8 @@ class _Column:
         "zip_bytes",
         "compress",
         "part",
+        "file_name",
+        "home",
     )
 
     def __init__(
@@ -456,6 +459,10 @@ class _Column:
         #: ``TBranch::SetCompressionSettings``: how this column's baskets are
         #: compressed, as ROOT spells it; ``None`` for however the file is.
         self.compress: int | None = None
+        #: ``TBranch::SetFile``: the file this column's baskets go to, as the macro named it,
+        #: and that file being written; none for a column whose baskets are the tree's file's.
+        self.file_name = ""
+        self.home: Any = None
 
     def _leaf_class(self) -> tuple[str, str, int, bool]:
         return LEAVES[self.typecode]
@@ -632,6 +639,10 @@ class _Record(_Column):
         return ":".join(f"{leaf}/{self.letter}" for leaf in self.leaves)
 
 
+#: How many baskets of a branch ``TBasket::Update`` tells the branch of the room they grew to.
+GROWN_BASKETS = 10
+
+
 def _room(size: int, entries: int) -> int:
     """How big ROOT's table of entry offsets had grown by the time a basket filled.
 
@@ -696,7 +707,10 @@ class _Variable(_Column):
         super().keep(raw, sizes)
 
     def emptied(self) -> None:
-        self.offset_len = _adapted(self.offset_len, self.pending)
+        size = self.offset_len
+        if len(self.seeks) <= GROWN_BASKETS:
+            size = _room(size, self.pending)
+        self.offset_len = _adapted(size, self.pending)
         self.offsets = []
         super().emptied()
 
@@ -1060,7 +1074,7 @@ def _branch(
     _table(buf, column.sizes, width, "i")  # fBasketBytes
     _table(buf, column.starts, width, "q")  # fBasketEntry
     _table(buf, column.seeks, width, "q")  # fBasketSeek
-    buf.string("")  # fFileName: the baskets are in this file, where they were put
+    buf.string(file_named(buf, column))  # fFileName: none for baskets in this file
     buf.end(index)
     buf.end(at)
     return place
@@ -1245,6 +1259,8 @@ class WritableTree:
         self.friends: list[Friendship] = []
         #: Each cycle's key this tree has written, where it went and how much of it there is.
         self._keys_written: list[tuple[int, int, int, int]] = []
+        #: The files :meth:`divert` sends baskets to, by the name each was given.
+        self._apart: dict[str, Any] = {}
         self._columns: dict[str, _Column] = {}
         self._counters: dict[str, _Counter] = {}
         #: Each branch at the top of the tree: a column, or a branch of objects (see
@@ -1384,6 +1400,39 @@ class WritableTree:
         """
         self._branch(column).compress = int(codes)
 
+    def divert(self, files: Mapping[str, str]) -> None:
+        """``TBranch::SetFile``: the baskets of the branches ``files`` names go to the file it
+        gives for each, beside this one. A tree written in memory, only to be measured or read
+        back, has nothing beside it: it keeps them, and names the file only while measured."""
+        apart = self._file._file._owned
+        for branch in self._every_branch():
+            path = files.get(branch.name)
+            if path is None:
+                continue
+            branch.baskets.file_name = path
+            branch.baskets.home = self._file_apart(path) if apart else None
+
+    def _every_branch(self) -> Iterator[Any]:
+        """Every branch of the tree, those of an object under its own: each has ``baskets``."""
+        for top in (*self._counters.values(), *self._tops):
+            yield from (_Plain(top.name, top),) if isinstance(top, _Column) else top.walk()
+
+    def _file_apart(self, path: str) -> Any:
+        """The file some branches' baskets go to, made as ``TBranch::GetRealFileName`` places
+        it - beside this one, where this one was given by its whole path - and compressed as
+        this one. ROOT makes it only once a basket fills, and keeps the baskets of a tree
+        smaller than that in the tree's record; here they are in the file however few."""
+        if path not in self._apart:
+            from .writer import create
+
+            main = self._file._file
+            placed = os.path.isabs(main.name) and ":/" not in path
+            beside = os.path.join(os.path.dirname(main.name), path) if placed else path
+            self._apart[path] = create(
+                beside, compression=main._algorithm, level=main._level, label=path
+            )
+        return self._apart[path]
+
     def title_leaves(self, column: str, title: str) -> None:
         """Title a branch of several leaves by the leaf list it was declared with, as ROOT
         keeps it - ``Branch("s", &s, "a/I:b:c")`` is titled ``a/I:b:c``, not each leaf's
@@ -1463,7 +1512,7 @@ class WritableTree:
         """Many entries of every column, packed, and how many they are."""
         self._require_open()
         self._require_columns(arrays)
-        packed = {name: col.pack_many(arrays[name]) for name, col in self._columns.items()}
+        packed = {name: _packed_by(col, arrays[name]) for name, col in self._columns.items()}
         counts = {name: _entries(self._columns[name], pair) for name, pair in packed.items()}
         if len(set(counts.values())) > 1:
             raise ValueError(
@@ -1658,7 +1707,7 @@ class WritableTree:
             keylen + len(payload),  # fLast: where the entries end
             0,  # the entries are in the record behind this key, not in the key
         )
-        seek, nbytes = self._file._put(
+        seek, nbytes = (column.home or self._file)._put(
             "TBasket",
             column.name,
             self.basket_tree,
@@ -1756,7 +1805,28 @@ class WritableTree:
         for column in self._branches:
             self._flush(column)
         self._write_key()
+        for top in self._tops:
+            if self._apart and not isinstance(top, _Column):
+                self._write_apart(top)
+        for apart in self._apart.values():
+            apart.close()
         self.finished = True
+
+    def _write_apart(self, top: Any) -> None:
+        """``TBranchElement::Streamer``: a branch that put a basket in a file of its own is
+        written there too, under its own name, unless its top branch is given the same file."""
+        main = self._file._file
+        for branch in top.walk():
+            home, held_by = branch.baskets.home, "" if branch is top else top.baskets.file_name
+            if home is None or not branch.baskets.seeks or branch.baskets.file_name == held_by:
+                continue
+            origin = home._key_length(branch.kind, branch.name, branch.title)
+            payload = branch.alone(origin, self._entries, self._file._codes)
+            cycle = home._next_cycle(branch.name)
+            home._put(branch.kind, branch.name, branch.title, payload, cycle, listed=True)
+            home._file._used.update(main._used)
+            home._file._branched |= main._branched
+            home._file._carried.update(main._carried)
 
     def autosave(self) -> None:
         """``TTree::AutoSave``: the tree's record written into its directory as it stands.
@@ -1930,6 +2000,13 @@ class WritableTree:
         return [origin + place + MAP_OFFSET for place in places[column.name]]
 
 
+class _Plain(NamedTuple):
+    """A branch of one column, as a branch of an object has its own: its name and baskets."""
+
+    name: str
+    baskets: _Column
+
+
 def _object_rows(branch: Any) -> list[tuple[Any, bool]]:
     """A branch of objects' leaves and those of the branches under it, as
     :meth:`WritableTree._leaf_rows` lists them."""
@@ -1986,6 +2063,15 @@ def _sized(
         size = size - size % 512 + 512
     size = max(size, one, low)
     return high if size > TOO_BIG else size
+
+
+def _packed_by(column: _Column, values: Any) -> Packed:
+    """A column's entries, packed: by the column, but for those that are stored already."""
+    if not isinstance(values, list) or not any(isinstance(one, Stored) for one in values):
+        return column.pack_many(values)
+    pieces = [one if isinstance(one, Stored) else column.pack_one(one)[0] for one in values]
+    sizes = np.asarray([len(piece) for piece in pieces], dtype=np.int64)
+    return Placed.joined(pieces), sizes if isinstance(column, _Variable) else None
 
 
 class _Batch:

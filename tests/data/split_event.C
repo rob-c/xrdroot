@@ -102,3 +102,42 @@ void split_show(const char *name)
    t->Print();
    t->Show(3);
 }
+
+// Copies of the tree split_event wrote. Two of its members alone:
+void split_pruned(const char *from, const char *name)
+{
+   TFile old(from);
+   TTree *t = (TTree *)old.Get("t");
+   t->SetBranchStatus("*", false);
+   for (const char *kept : {"event", "fN", "fH"}) t->SetBranchStatus(kept, true);
+   TFile f(name, "RECREATE");
+   t->CloneTree()->Write();
+}
+
+// The baskets of one branch in a file of their own, and enough entries to fill one:
+void split_apart(const char *from, const char *name, const char *apart, const char *branch = "fH")
+{
+   TFile old(from);
+   TTree *t = (TTree *)old.Get("t");
+   TFile f(name, "RECREATE");
+   TTree *copy = t->CloneTree(0);
+   copy->GetBranch(branch)->SetFile(apart);
+   for (Int_t i = 0; i < 8; i++) copy->CopyEntries(t);
+   f.Write();
+}
+
+// The entries an object read from it was filled into again:
+void split_filled(const char *from, const char *name)
+{
+   TFile old(from);
+   TTree *t = (TTree *)old.Get("t");
+   Evt *e = nullptr;
+   t->SetBranchAddress("event", &e);
+   TFile f(name, "RECREATE");
+   TTree *copy = t->CloneTree(0);
+   for (Int_t i = 0; i < t->GetEntries(); i++) {
+      t->GetEntry(i);
+      if (e->fN != 2) copy->Fill();
+   }
+   f.Write();
+}

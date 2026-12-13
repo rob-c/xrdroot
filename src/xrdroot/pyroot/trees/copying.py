@@ -19,12 +19,21 @@ from ...errors import UnsupportedFeatureError
 from ...interp import IS_REFERENCED, PID_OFFSET, UID_MASK, Each, Values
 from ...streamers import read_infos
 from ...tree import Jagged
-from ...wbranch import BITS_TYPE, CLONES, CLONES_MEMBER, DeclaredWhole, Described, clones_members
+from ...wbranch import (
+    BITS_TYPE,
+    CLONES,
+    CLONES_MEMBER,
+    DeclaredWhole,
+    Described,
+    Room,
+    clones_members,
+)
 from ...winfo import INFOS
 from ...wsplit import _number, _walk
 from .addresses import Address
-from .objects import ClonedSlot, _source_uuid
+from .objects import ROWS, ClonedObject, ClonedSlot
 from .store import OBJECT, Slot, memory_tree
+from .stored import source_process, stored
 
 __all__ = ["Follow", "clone", "subset"]
 
@@ -167,11 +176,11 @@ def _carried_records(source: Any) -> None:
     if file is None:
         return
     index = 0
-    uuid = _source_uuid(source, index)
-    while uuid is not None:
-        file.WriteProcessID(uuid)
+    process = source_process(source, index)
+    while process is not None:
+        file.WriteProcessID(process)
         index += 1
-        uuid = _source_uuid(source, index)
+        process = source_process(source, index)
 
 
 def _code(sample: Any) -> str:
@@ -232,18 +241,8 @@ def _object_spec(backing: Any, leaf: Any, branch: Any) -> Any:
         )
     checksum, version, _elements = found[classname]
     described = tuple(Described(name, one[1], one[0], one[2]) for name, one in found.items())
-    return DeclaredWhole(classname, checksum, version, described, split=0)
-
-
-def _entries(branch: Any, rows: Any) -> list[bytes]:
-    """These entries of a whole object's branch, the bytes its baskets hold them as."""
-    found = []
-    for row in rows:
-        for index, low, _high in branch._spans(int(row), int(row) + 1):
-            basket = branch.basket(index)
-            at = basket.start_of(low, branch.leaf.offset)
-            found.append(bytes(basket.data[at : basket.end_of(low)]))
-    return found
+    rooms = _rooms(getattr(branch, "record", None))
+    return DeclaredWhole(classname, checksum, version, described, split=0, rooms=rooms)
 
 
 def _rows(backing: Any, start: int, stop: int, selection: str | None,
@@ -275,8 +274,9 @@ def _objects_read(backing: Any, whole: list[str], read: Any, start: int,
     if not whole:
         return read
     rows = _rows(backing, start, stop, selection, aliases)
+    source = _directory(backing)
     for column in whole:
-        read[column] = _entries(backing[column], rows)
+        read[column] = stored(backing[column], rows, source)
     return read
 
 
@@ -296,7 +296,8 @@ class Raw(Address):
                 f"the clone reads {self.column!r} from the entry {self.tree.GetName()!r} last "
                 f"read, and it has read none yet; call GetEntry on it before Fill"
             )
-        return _entries(self.tree._backing()[self.column], [entry])[0]
+        backing = self.tree._backing()
+        return stored(backing[self.column], [entry], _directory(backing))[0]
 
     def put(self, value: Any) -> None:
         """Nothing: a clone's leaves are the other tree's, which ``GetEntry`` fills there."""
@@ -542,6 +543,8 @@ def _slots(tree: Any, leaves: list[Any], backing: Any) -> tuple[list[Any], set[s
         inside |= consumed
         if top is not None:
             grouped.add(top)
+        if isinstance(slot, ClonedObject) and slot.members is None:
+            grouped |= consumed  # copied as its baskets hold it, so no column of it is read
     return _count_slots(slots) + slots, grouped
 
 
@@ -623,26 +626,63 @@ def _declared_slot(tree: Any, leaf: Any, backing: Any, classname: str, split: in
     did: a branch per member, and a base class's members under the base's own.
     """
     from ..core.declared import find_class
-    from .objects import ClonedObject, _split_macro
 
     declared = find_class(classname)
     assert declared is not None  # _declared_split asked first, and refused without one
-    kind = _split_macro(leaf.column, declared(), split, None)
+    _top, leaves = _under(tree, leaf.column)
+    off = {one.branch for one in leaves if not tree._active(one.column)}
+    record = backing[leaf.column].record
+    kind = _declared_kind(leaf, classname, declared(), split, record, off)
+    values = _answered(backing, leaves)
+    members = None if off else _declared_members(_paired(kind, leaf.column, values))
+    follows = {one.column: Follow(tree, one.column, one.vector, one.text, "") for one in values}
+    columns = tuple(one.column for one in leaves)
+    slot = ClonedObject(leaf.column, kind, members, follows, tree, columns, source,
+                        _held_by(backing, record), declared)  # fmt: skip
+    return slot, {leaf.column, *columns}
+
+
+def _declared_kind(leaf: Any, classname: str, obj: Any, split: int, record: Any,
+                   off: set[str]) -> Any:  # fmt: skip
+    """How ``obj``, one of the class, is split again as the branch of ``record`` is, less the
+    branches switched ``off``, each with the room the branch it copies keeps."""
+    from .objects import _split_macro
+
+    kind = _split_macro(leaf.column, obj, split, None)
     if kind is None:
         raise UnsupportedFeatureError(
             f"the branch {leaf.column!r} holds {classname} split member by member, and this "
             f"writer cannot split the class the session declares for it again; write the tree "
             f"anew from an object of the class instead of cloning this one"
         )
-    _top, leaves = _under(tree, leaf.column)
+    kind.roomed(_rooms(record))
+    if off:
+        kind.without(off)
+    return kind
+
+
+def _answered(backing: Any, leaves: list[Any]) -> list[Any]:
+    """The leaves that answer for a member: every one read, and each collection's count."""
     readable = set(backing.readable())
-    values = [one for one in leaves if one.column in readable]
-    pairs = _paired(kind, leaf.column, values)
-    members = _declared_members(pairs)
-    follows = {one.column: Follow(tree, one.column, one.vector, one.text, "") for one in values}
-    columns = tuple(one.column for one in leaves)
-    slot = ClonedObject(leaf.column, kind, members, follows, tree, columns, source)
-    return slot, {leaf.column, *columns}
+    return [one for one in leaves if one.column in readable or _counts_objects(backing[one.column])]
+
+
+def _held_by(backing: Any, record: Any) -> dict[str, Any]:
+    """The branches of a split object, by the names their records give them."""
+    mine = {id(one) for one in record.walk()}
+    return {one.record.name: one for one in backing.branches.values() if id(one.record) in mine}
+
+
+def _rooms(record: Any) -> dict[str, Room]:
+    """The room each branch of an object keeps, which its copy's keep too."""
+    walked = () if record is None else record.walk()
+    return {one.name: Room(one.basket_size, one.entry_offset_len) for one in walked}
+
+
+def _counts_objects(branch: Any) -> bool:
+    """Is it the count of a split collection that is a member, which no read answers alone?"""
+    record = getattr(branch, "record", None)
+    return record is not None and bool(record.collection)
 
 
 def _paired(kind: Any, branch: str, leaves: list[Any]) -> list[tuple[Any, Any]]:
@@ -663,7 +703,7 @@ def _paired(kind: Any, branch: str, leaves: list[Any]) -> list[tuple[Any, Any]]:
             f"session has, so load the declaration the file was written with first"
         )
     for node, leaf in zip(nodes, leaves, strict=True):
-        if node.name.partition("[")[0] != leaf.name.partition("[")[0]:
+        if node.name.partition("[")[0] != leaf.branch.partition("[")[0]:
             raise UnsupportedFeatureError(
                 f"the branch {branch!r} of {spec.classname!r} is split, and the class this "
                 f"session declares names a member {node.name!r} where the file's tree carries "
@@ -723,11 +763,17 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
         made._store.add(slot)
     if stop > start:
         wanted = [leaf for leaf in leaves if leaf.column not in grouped]
-        read = _read(backing, wanted, start, stop, selection, aliases)
-        count = len(next(iter(read.values()))) if read else 0
-        made._store.extend({slot.name: slot.taken(read) for slot in slots}, count)
+        _taken(made, slots, _read(backing, wanted, start, stop, selection, aliases),
+               _rows(backing, start, stop, selection, aliases))  # fmt: skip
     made._changed()
     return made
+
+
+def _taken(made: Any, slots: list[Any], read: dict[str, Any], rows: Any) -> int:
+    """Give each slot the entries ``rows`` names, whose columns are ``read``; how many."""
+    taken = {**read, ROWS: rows}
+    made._store.extend({slot.name: slot.taken(taken) for slot in slots}, len(rows))
+    return len(rows)
 
 
 def _ensure_slots(dest: Any, slots: list[Any]) -> None:
@@ -748,9 +794,7 @@ def copy_entries(dest: Any, src: Any, nentries: int = -1, option: str = "") -> i
     slots, grouped = _slots(src, leaves, backing)
     _ensure_slots(dest, slots)
     wanted = [leaf for leaf in leaves if leaf.column not in grouped]
-    read = _read(backing, wanted, 0, stop, None, None)
-    count = len(next(iter(read.values()))) if read else 0
-    dest._store.extend({slot.name: slot.taken(read) for slot in slots}, count)
+    count = _taken(dest, slots, _read(backing, wanted, 0, stop, None, None), range(stop))
     dest._changed()
     return count
 

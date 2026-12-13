@@ -10,6 +10,7 @@ from what the entry holds.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
@@ -114,18 +115,16 @@ class _ObjectMember(Address):
     class and all, so a dump walked by the new dictionary answers what the old one wrote.
     """
 
-    def __init__(self, obj: Any, name: str, found: Any) -> None:
+    def __init__(self, obj: Any, name: str, made: Callable[[Any, Any], Any]) -> None:
         from ...pycxx.symbols import member_name
 
-        self.obj, self.name, self.found = obj, member_name(name), found
+        self.obj, self.name, self.made = obj, member_name(name), made
 
     def get(self, count: int | None = None) -> Any:
         return getattr(self.obj, self.name, None)
 
     def put(self, value: Any) -> None:
-        from ..core.declared import converted
-
-        setattr(self.obj, self.name, converted(value, self.found, self.get()))
+        setattr(self.obj, self.name, self.made(value, self.get()))
 
 
 class _BaseMember(Address):
@@ -308,8 +307,9 @@ def _requested(address: Any, classname: str) -> str:
     return spelled if spelled in DECLARED else classname
 
 
-def _members_of(classname: str) -> dict[str, Any]:
-    """The parsed types of the members a session-declared class declares, by member name.
+def _members_of(classname: str) -> dict[str, Callable[[Any, Any], Any]]:
+    """How each member a session-declared class declares is given the value read for it and the
+    one it has, by member name.
 
     A split branch binds one column per member - and per member of a member - so the type
     the class declares is what says how a column's value becomes the member. Empty for a
@@ -318,20 +318,28 @@ def _members_of(classname: str) -> dict[str, Any]:
     class's: the ``TClass`` of one answers them, so a split branch of one - a pair a writer
     splits into ``first`` and ``second`` - binds them as any class's members.
     """
-    from ...wdeclared import parse_type
     from ..core.reflection import _pair_fields
 
     pair = _pair_fields(classname)
     if pair is not None:
-        return {name: parse_type(spelled) for name, spelled, _comment, _dims in pair}
+        return {name: _maker(spelled, comment) for name, spelled, comment, _dims in pair}
     cls = _declared_class(classname)
     if cls is None:
         return {}
     return {
-        str(name): parse_type(str(spelled))
+        str(name): _maker(str(spelled), str(comment))
         for name, spelled, comment, _dims in cls.__dict__["_cxx_layout_"][2]
         if not str(comment).startswith("!")
     }
+
+
+def _maker(spelled: str, comment: str) -> Callable[[Any, Any], Any]:
+    """How a member of the type ``spelled`` is given what was read for it."""
+    from ...wdeclared import parse_type
+    from ..core.declared import acting, converted
+
+    found = parse_type(spelled)
+    return acting(comment, lambda value, current: converted(value, found, current))
 
 
 def _declared_class(classname: str) -> Any:

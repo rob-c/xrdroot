@@ -32,8 +32,8 @@ tree's, :meth:`leaves` names what the tree's list of leaves points at, and
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from .buffer import MAP_OFFSET
@@ -54,7 +54,7 @@ from .wcolumns import (
     nested_members,
 )
 from .winfo import INFOS
-from .wmeasure import Measuring, basket_slots, version
+from .wmeasure import Measuring, basket_slots, file_named, version
 from .wobjects import IGNORED
 from .wpacking import BASIC
 from .writer import BITS, WBuffer
@@ -255,7 +255,8 @@ class NoBaskets:
     """What a branch holding nothing of its own reports in place of baskets."""
 
     tot_bytes = zip_bytes = 0
-    entry_offset_len = NODE_OFFSET_LEN
+    offset_len = NODE_OFFSET_LEN
+    file_name, home = "", None
 
     def __init__(self, basket_size: int) -> None:
         self.basket_size = basket_size
@@ -263,6 +264,24 @@ class NoBaskets:
         self.sizes: list[int] = []
         self.starts = [0]
 
+    @property
+    def entry_offset_len(self) -> int:
+        return self.offset_len
+
+
+class Room(NamedTuple):
+    """The room a branch keeps for its entries: the bytes of a basket, and how many entries a
+    basket's table of where they begin starts with, nought for a branch with no such table."""
+
+    size: int
+    offsets: int
+
+
+class Idle(NoBaskets):
+    """A branch with a leaf of its own that no entry ever filled: its entries are none, however
+    many the tree has."""
+
+    offset_len = 0
 
 
 def streamed_size(
@@ -307,7 +326,7 @@ def tbranch(buf: WBuffer, branch: Branch, refs: LeafRefs) -> None:
             refs.pointer(buf, kid)  # one already streamed is a reference back to it
         buf.end(listed)
     _baskets(buf, branch.baskets)
-    buf.string("")  # fFileName
+    buf.string(file_named(buf, branch.baskets))
     buf.end(index)
 
 
@@ -323,7 +342,8 @@ def _counts(buf: WBuffer, branch: Branch, refs: LeafRefs) -> None:
     buf.i32(0)  # fOffset
     buf.i32(max(MIN_BASKETS, written + 1))  # fMaxBaskets
     buf.i32(branch.split)
-    for count in (refs.entries, 0, baskets.tot_bytes, baskets.zip_bytes):
+    entries = 0 if isinstance(baskets, Idle) else refs.entries
+    for count in (entries, 0, baskets.tot_bytes, baskets.zip_bytes):
         buf.i64(count)  # fEntries, fFirstEntry, fTotBytes, fZipBytes
 
 
@@ -386,11 +406,27 @@ class Branch:
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         at = buf.tag(self.kind)
         refs.places[id(self)] = at  # where the branches under it find what counts them
+        self._members(buf, refs)
+        buf.end(at)
+
+    def _members(self, buf: WBuffer, refs: LeafRefs) -> None:
         index = buf.start(ELEMENT_VERSION)
         tbranch(buf, self, refs)
         self.info.write(buf, refs)
         buf.end(index)
-        buf.end(at)
+
+    def alone(self, origin: int, entries: int, compress: int) -> bytes:
+        """The branch as a record of its own, behind a key ``origin`` bytes long."""
+        buf = WBuffer(origin)
+        buf.backrefs = True
+        self._members(buf, LeafRefs(0, entries, compress))
+        return bytes(buf.data)
+
+    def walk(self) -> Iterator[Branch]:
+        """This branch, and every branch under it."""
+        yield self
+        for child in self.children:
+            yield from child.walk()
 
     def leaves(self) -> list[Any]:
         """Every leaf here and under here, in the order the tree's list has them."""
@@ -493,10 +529,13 @@ def _collection_info(classname: str, clones: str, btype: int) -> ElementInfo:
 @dataclass(frozen=True, kw_only=True)
 class Spec:
     """What every kind of object branch is told: its split level, and its baskets' size
-    when it is not the tree's - ``TTree::Branch``'s ``splitlevel`` and ``bufsize``."""
+    when it is not the tree's - ``TTree::Branch``'s ``splitlevel`` and ``bufsize``. ``rooms``
+    is the room of each branch, by its name, for a clone, whose branches keep that of the
+    branches they copy."""
 
     split: int = 99
     basket_size: int | None = None
+    rooms: Mapping[str, Room] = field(default_factory=dict)
 
     def build(self, name: str, basket_size: int) -> Branch:  # pragma: no cover - each has one
         """The branch, and the columns under it, a tree of baskets this size writes."""
@@ -509,6 +548,16 @@ class Spec:
     def declared(self) -> tuple[Any, ...]:
         """The macro's classes among them, described from their declarations."""
         return ()
+
+    def _roomed(self, made: Branch) -> Branch:
+        """The branch, it and those under it given the rooms this was told of."""
+        for branch in made.walk() if self.rooms else ():
+            room, baskets = self.rooms.get(branch.name), branch.baskets
+            if room is not None:
+                baskets.basket_size = room.size
+            if room is not None and hasattr(baskets, "offset_len"):
+                baskets.offset_len = room.offsets
+        return made
 
     def _size(self, given: int) -> int:
         return self.basket_size or given
@@ -802,8 +851,8 @@ class DeclaredWhole(Spec):
         column = StreamedColumn(name, self._size(basket_size))
         info = ElementInfo(self.classname, "", "", self.checksum, self.version, WHOLE, MEMBER,
                            NOT_A_MEMBER)  # fmt: skip
-        return Branch(name, name, self.split, column, [ElementLeaf(name, name, 0, WHOLE,
-                      NOT_A_MEMBER)], info, flags=self.flags)  # fmt: skip
+        leaf = ElementLeaf(name, name, 0, WHOLE, NOT_A_MEMBER)
+        return self._roomed(Branch(name, name, self.split, column, [leaf], info, flags=self.flags))
 
     def classes(self) -> tuple[str, ...]:
         return (*super().classes(), *self.used)

@@ -10,7 +10,8 @@ streams the branch to (:func:`xrdroot.wbranch.streamed_size`).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import Any
 
 from ...wbranch import (
@@ -20,6 +21,7 @@ from ...wbranch import (
     TSTRING,
     WHOLE,
     Branch,
+    Idle,
     NoBaskets,
     ObjectBranch,
     find_counters,
@@ -32,30 +34,32 @@ from .layout import BranchInfo, LeafInfo
 
 __all__ = ["object_info"]
 
+#: The files of their own the branches' baskets are in, for a tree none was given one of.
+NO_FILES: Mapping[str, str] = MappingProxyType({})
 #: What ``TLeafElement::GetTypeName`` says of a collection's count.
 COUNT_TYPE = "Int_t"
 #: The ``fType`` of the top of a split collection or ``TClonesArray``, which counts objects.
 COUNTING = (COLLECTION, CLONES)
 
 
-def object_info(slot: Any, stats: Any, entries: int, written: bool) -> BranchInfo:
+def object_info(
+    slot: Any, stats: Any, entries: int, written: bool, files: Mapping[str, str] = NO_FILES
+) -> BranchInfo:
     """The branch an object slot fills, its baskets as ``stats`` - the tree read back - has
-    them; until the tree is ``written``, none of them on file."""
+    them; until the tree is ``written``, none of them on file. ``files`` names the file of
+    their own that some branches' are in."""
     tops = getattr(stats, "tops", None)
     if tops is not None:  # a tree being filled: its branch as it stands, baskets and all
         return _info(tops[slot.name], entries, written, stats.basket_key)
     top = slot.spec().build(slot.name, BASKET_BYTES)
     find_counters(top)
     records = getattr(stats, "branches", {})
-    for branch in _walk(top):
+    for branch in top.walk():
+        branch.baskets.file_name = files.get(branch.name, "")
         found = records.get(branch.name)
         if found is not None and not isinstance(branch.baskets, NoBaskets):
             _restore(branch.baskets, found.record)
     return _info(top, entries, written)
-
-
-def _walk(branch: Branch) -> list[Branch]:
-    return [branch, *(below for child in branch.children for below in _walk(child))]
 
 
 def _restore(column: Any, record: Any) -> None:
@@ -81,7 +85,7 @@ def _info(
         branch.title,
         branch.info.classname,
         [_leaf(branch, leaf) for leaf in branch.own],
-        entries,
+        0 if isinstance(baskets, Idle) else entries,
         baskets.tot_bytes,
         baskets.zip_bytes if on_file else 0,
         len(baskets.seeks) if on_file else 0,
@@ -90,6 +94,7 @@ def _info(
         children,
         branch.info.fid,
         branch.info.btype,
+        file_name=baskets.file_name,
     )
 
 

@@ -24,7 +24,7 @@ takes each entry's values for their columns out of an :class:`~.wdobjects.Instan
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass
 from functools import cached_property, partial
 from typing import Any, NamedTuple
@@ -43,6 +43,7 @@ from .wbranch import (
     Described,
     ElementInfo,
     ElementLeaf,
+    Idle,
     NoBaskets,
     Spec,
 )
@@ -124,6 +125,11 @@ class Node(NamedTuple):
     clones: str = ""
     title: str = ""
     leafy: bool = True
+    #: A base or an object whose branches a clone left out: it has no leaf, and is filled with
+    #: the object whole.
+    bare: bool = False
+    #: A member switched off too deep for a clone to leave out: its branch is never filled.
+    idle: bool = False
 
     @property
     def stype(self) -> int:
@@ -140,6 +146,28 @@ def unrolled(
 ) -> tuple[Node, ...]:
     """The branches under a top branch ``name`` of ``sample``'s class split at ``split``."""
     return _Unroller(catalogue, sample).top(name, sample.classname, split)
+
+
+#: How far down ``TTree::CloneTree`` looks for a branch to leave out: one of the top's own, and
+#: one under those.
+REMOVED_LEVELS = 2
+
+
+def kept(nodes: tuple[Node, ...], off: Container[str], level: int = 1) -> tuple[Node, ...]:
+    """The branches ``TTree::CloneTree`` makes of ``nodes`` where those named ``off`` are switched
+    off: it takes each out of the branch holding it, but looks no deeper than
+    :data:`REMOVED_LEVELS`, so one further down stays, and is never filled. A base or an object
+    left with none under it is a branch ``Fill`` streams the object into."""
+    found = []
+    for node in nodes:
+        leaf = node.leafy or node.btype == CLONES
+        if leaf and node.name in off and level <= REMOVED_LEVELS:
+            continue
+        below = kept(node.children, off, level + 1)
+        found.append(node._replace(
+            children=below, bare=not leaf and not below, idle=leaf and node.name in off
+        ))  # fmt: skip
+    return tuple(found)
 
 
 def _full_name(element: Element) -> str:
@@ -608,8 +636,8 @@ class SplitDeclared(Spec):
         top = ElementLeaf(name, name, 0, TOP, NOT_A_MEMBER)
         made: dict[str, Branch] = {}
         children = [self._branch(node, size, made) for node in self.nodes]
-        return Branch(name, name, self.split, NoBaskets(size), [top], info, children,
-                      self._top_flags())  # fmt: skip
+        return self._roomed(Branch(name, name, self.split, NoBaskets(size), [top], info, children,
+                                   self._top_flags()))  # fmt: skip
 
     def classes(self) -> tuple[str, ...]:
         """ROOT's classes the file describes for this branch: those an entry reached, and
@@ -662,13 +690,20 @@ class SplitDeclared(Spec):
             return self._clones(node, size)
         if not node.leafy:
             kids = [self._branch(kid, size, made, holder) for kid in node.children]
-            return Branch(node.name, node.shown, node.split, NoBaskets(size), [], self._info(node),
-                          kids, self._flags(node))  # fmt: skip
+            own = StreamedColumn(node.name, size) if node.bare else NoBaskets(size)
+            return Branch(node.name, node.shown, node.split, own, [], self._info(node), kids,
+                          self._flags(node))  # fmt: skip
+        return self._leafy(node, size, made, holder)
+
+    def _leafy(
+        self, node: Node, size: int, made: dict[str, Branch], holder: Branch | None
+    ) -> Branch:
+        """A branch with a leaf of its own, kept among those ``made``."""
         inner = made.get(_counter_branch(node)) if _counts_numbers(node) else None
         if holder is None:
             holder, inner = inner, None  # what counts the numbers is all that counts anything
         count = holder.own[0] if holder is not None else None
-        column = _column(node, size)
+        column = Idle(size) if node.idle else _column(node, size)
         kind = CollectionBranch if isinstance(column, CounterColumn) else Branch
         leaf = _leaf(node, count)
         branch = kind(node.name, node.shown, node.split, column, [leaf],
@@ -698,6 +733,10 @@ class SplitDeclared(Spec):
         """Each column's way into an entry, made once: the nodes are the same for every entry."""
         return [_taker(node, self) for node in _walk(self.nodes)]
 
+    def whole(self, instance: Instance) -> dict[str, Any]:
+        """What an entry of each branch filled with a base or an object whole holds."""
+        return {node.name: _taker(node, self)(instance) for node in _walk(self.nodes) if node.bare}
+
     def placed_bits(self) -> list[tuple[str, tuple[str, ...]]]:
         """The ``fBits`` branch of every collection's objects, and the path to those objects."""
         return [(node.name, node.path) for node in _walk(self.nodes)
@@ -710,8 +749,9 @@ class SplitDeclared(Spec):
         members = dict(_members(row))
         members[element[1]] = _bare(members.get(element[1]))
         buf = WBuffer()
+        buf.backrefs = True  # an entry names each class once
         _Writer(buf, self.catalogue).element(element, members)
-        return bytes(buf.data)
+        return buf.entry()
 
     def bits(self, row: Any) -> bytes:
         """``TObject::fBits`` as ``TStreamerInfo`` writes it into a split branch: masked of the
@@ -730,7 +770,7 @@ def _walk(nodes: tuple[Node, ...]) -> list[Node]:
     """Every node whose branch fills a column, in the order the branches hold their columns."""
     found: list[Node] = []
     for node in nodes:
-        if node.leafy or node.btype == CLONES:
+        if (node.leafy or node.btype == CLONES or node.bare) and not node.idle:
             found.append(node)
         found += _walk(node.children)
     return found

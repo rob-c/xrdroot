@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.references import read_from
 from ._base import ListOf
 from .addresses import address_of, members_of
 from .bind import bind_object, is_object
@@ -243,11 +244,9 @@ class _Reading(_TreeCore):
             cache._entry_read(entry)
         _being_read(self)
         wanted = self._columns() if columns is None else columns
-        nbytes = 0
-        for column in wanted:
-            if not self._active(column):
-                continue
-            nbytes += self._put(column, entry)
+        directory = self.GetCurrentFile()
+        with read_from(None if directory is None else directory.GetFile()):
+            nbytes = sum(self._put(column, entry) for column in wanted if self._active(column))
         if columns is None:
             self._load_friends(entry)
         return max(nbytes, 1)

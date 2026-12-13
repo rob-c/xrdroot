@@ -1112,7 +1112,9 @@ class TFile(TDirectoryFile):
         from .references import TProcessID
 
         held = pid if pid is not None else TProcessID.GetPID()
-        return int(writer.process_index(held if isinstance(held, str) else held.GetTitle()))
+        if isinstance(held, str):
+            return int(writer.process_index(held))
+        return int(writer.process_index(held.GetTitle(), held.GetUniqueID()))
 
     def ReadProcessID(self, index: int) -> Any:
         """``ReadProcessID``: the process the file's ``ProcessID{index}`` names, as the session

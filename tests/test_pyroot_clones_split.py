@@ -22,6 +22,7 @@ from xrdroot.pycint.execute import run_source
 from xrdroot.pyroot.core.declared import find_class
 from xrdroot.pyroot.trees import copying, objects
 from xrdroot.pyroot.trees.objectinfo import object_info
+from xrdroot.pyroot.trees.stored import source_process
 from xrdroot.wbranch import CloneMember, SplitClones, clones_members, tref_record
 from xrdroot.wclasses import declared
 
@@ -575,8 +576,9 @@ def test_a_clone_with_no_file_to_say_which_process_keeps_the_index_it_read():
         ["r1.fRef"], [member], columns, {"ProcessID0": {"TNamed": {"fTitle": "a-uuid"}}}
     )
     assert columns["r1.fRef"] == [[described]]
-    assert objects._source_uuid({"ProcessID1": {}}, 0) is None  # a file that recorded no process
-    assert objects._source_uuid({"ProcessID0": {"TNamed": {"fTitle": "a-uuid"}}}, 0) == "a-uuid"
+    assert source_process({"ProcessID1": {}}, 0) is None  # a file that recorded no process
+    named = source_process({"ProcessID0": {"TNamed": {"fTitle": "a-uuid"}}}, 0)
+    assert named.GetTitle() == "a-uuid"
 
 
 def _cloned_live_refs(tmp_path) -> tuple[str, list[int]]:

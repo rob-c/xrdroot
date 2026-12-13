@@ -91,6 +91,8 @@ class BranchInfo(NamedTuple):
     compress: int = -1
     #: ``fClonesName``: the class of the objects a ``TClonesArray`` branch holds.
     clones: str = ""
+    #: ``fFileName``: the file its baskets are in, when ``SetFile`` gave them one.
+    file_name: str = ""
 
     def walk(self) -> list[BranchInfo]:
         """This branch and every branch under it, in the order ROOT lists them."""
@@ -153,7 +155,9 @@ def from_store(store: Store, stats: Any = None, written: bool = False) -> list[B
         if slot.kind in (OBJECT, VECTOR, TEXTS):  # a branch of objects: a vector is one too
             from .objectinfo import object_info
 
-            objects[slot.branch] = object_info(slot, stats, store.entries, written)
+            objects[slot.branch] = object_info(
+                slot, stats, store.entries, written, store.files
+            )
             grouped[slot.branch] = []
             continue
         leaf = LeafInfo(
@@ -239,7 +243,7 @@ def _with_record(info: BranchInfo, held: bool = True) -> BranchInfo:
         leaf.counter,
         info.baskets,
     )
-    return info._replace(streamed=streamed(made, held))
+    return info._replace(streamed=streamed(made, held) + len(info.file_name))
 
 
 def _stored(name: str, leaves: list[LeafInfo], store: Store, stats: Any) -> BranchInfo:
@@ -251,7 +255,8 @@ def _stored(name: str, leaves: list[LeafInfo], store: Store, stats: Any) -> Bran
     records = [found.record] if found is not None else []
     compress = records[0].compress if records else -1
     return BranchInfo(
-        name, title, classname, leaves, store.entries, *_sizes(records), compress=compress
+        name, title, classname, leaves, store.entries, *_sizes(records), compress=compress,
+        file_name=store.files.get(name, ""),
     )
 
 
@@ -359,4 +364,5 @@ def _recorded(record: Any, leaves: list[LeafInfo]) -> BranchInfo:
         len(record.basket_seek),
         record.basket_size,
         compress=record.compress,
+        file_name=record.file_name,
     )

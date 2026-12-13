@@ -296,6 +296,8 @@ class Store:
         self.circular = 0
         #: ``TBranch::SetCompressionSettings``: a branch's own compression, by branch.
         self.compressions: dict[str, int] = {}
+        #: The file each branch given one by ``TBranch::SetFile`` sends its baskets to.
+        self.files: dict[str, str] = {}
         #: Where each cluster ``FlushBaskets`` closed ends: one past its last entry.
         self.clusters: list[int] = []
         #: ``TTree::SetAutoFlush``: how many entries make a cluster, so the tree's baskets
@@ -474,6 +476,7 @@ class Store:
             tree, self.live, self.live_done = self.live, None, True
         else:
             tree = self._made(directory, name, title, classname, empty)
+            tree.divert(self.files)
         if self.entries and not live:  # a tree fed as it was filled holds every entry already
             columns = self.columns()
             if columns:
@@ -514,6 +517,7 @@ class Store:
             return
         if self.live is None and self._live_now():
             self.live = self._made(directory, *named, False)
+            self.live.divert(self.files)
             self.live_dir = _bare(directory)
             self._live_watched()
         if self.live is not None and self.entries >= self.live_next:
