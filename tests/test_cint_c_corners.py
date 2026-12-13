@@ -48,7 +48,7 @@ def test_cs_named_types_and_unnamed_parameters_of_every_type_declare_prototypes(
     void t() { time_t *later = stamps + 1; FILE *f = nullptr; }
     """
     text = translate(source, "t.C")
-    assert "stamps = array('long', 3)" in text and "later = stamps[1:]" in text
+    assert "stamps = array('long', 3)" in text and "later = pointer_moved(stamps, 1)" in text
     assert "f = None" in text
 
 

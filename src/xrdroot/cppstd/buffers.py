@@ -17,7 +17,16 @@ from pycxx.std.buffers import (
     pointer_diff as pointer_diff,
 )
 from pycxx.std.buffers import (
+    pointer_moved as pointer_moved,
+)
+from pycxx.std.buffers import (
+    pointer_order as pointer_order,
+)
+from pycxx.std.buffers import (
     put_char as put_char,
+)
+from pycxx.std.buffers import (
+    same_pointer as same_pointer,
 )
 from pycxx.std.buffers import (
     text_into as text_into,
@@ -26,6 +35,9 @@ from pycxx.std.buffers import (
 __all__ = [
     "CharBuffer",
     "pointer_diff",
+    "pointer_moved",
+    "pointer_order",
+    "same_pointer",
     "put_char",
     "text_into",
 ]

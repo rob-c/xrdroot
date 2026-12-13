@@ -22,8 +22,8 @@ def method(source: str) -> str:
 @pytest.mark.parametrize(
     ("source", "fragment"),
     [
-        ("double a[3]; double *p = a + 1;", "p = a[1:]"),
-        ("int *q = nullptr; int *r = q + 2;", "r = q[2:]"),
+        ("double a[3]; double *p = a + 1;", "p = pointer_moved(a, 1)"),
+        ("int *q = nullptr; int *r = q + 2;", "r = pointer_moved(q, 2)"),
         ('std::string s = "a" + name;', "s = 'a' + cstr(ROOT.name)"),
         ("bool n = p == NULL;", "n = ROOT.p is None"),
         ("double r = x / y; int m = x % y;", "r = div(ROOT.x, ROOT.y)"),

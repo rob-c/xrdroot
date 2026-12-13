@@ -302,6 +302,9 @@ ostringstream = _engine.ostringstream
 pointee = _engine.pointee
 pointer_at = _engine.pointer_at
 pointer_diff = _engine.pointer_diff
+pointer_moved = _engine.pointer_moved
+pointer_order = _engine.pointer_order
+same_pointer = _engine.same_pointer
 pointer_now = _engine.pointer_now
 postinc = _engine.postinc
 pow = _engine.pow
@@ -634,6 +637,9 @@ __all__ = [
     "pointee",
     "pointer_at",
     "pointer_diff",
+    "pointer_moved",
+    "pointer_order",
+    "same_pointer",
     "pointer_now",
     "postinc",
     "pow",

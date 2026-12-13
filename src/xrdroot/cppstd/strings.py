@@ -104,6 +104,12 @@ from pycxx.std.strings import (
     pointer_diff as pointer_diff,
 )
 from pycxx.std.strings import (
+    pointer_moved as pointer_moved,
+)
+from pycxx.std.strings import (
+    pointer_order as pointer_order,
+)
+from pycxx.std.strings import (
     put_char as put_char,
 )
 from pycxx.std.strings import (
@@ -111,6 +117,9 @@ from pycxx.std.strings import (
 )
 from pycxx.std.strings import (
     rfind as rfind,
+)
+from pycxx.std.strings import (
+    same_pointer as same_pointer,
 )
 from pycxx.std.strings import (
     std_member as std_member,
@@ -191,6 +200,9 @@ __all__ = [
     "isxdigit",
     "npos",
     "pointer_diff",
+    "pointer_moved",
+    "pointer_order",
+    "same_pointer",
     "put_char",
     "resize",
     "rfind",
