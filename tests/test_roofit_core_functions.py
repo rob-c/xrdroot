@@ -29,7 +29,7 @@ def test_a_formula_var_evaluates_its_formula_as_root_does() -> None:
     x, a, b = variables()
     f = RooFormulaVar("f", "f", "a*x+b", [a, x, b])
     assert f.getVal() == 2.5
-    assert f.expression() == "a*x+b"
+    assert f.expression() == "x[0]*x[1]+x[2]"  # as ROOT 6.40.04 answers: TFormula's form
     assert [one.GetName() for one in f.dependents_list()] == ["a", "x", "b"]
     np.testing.assert_array_equal(f.compute({"x": np.array([0.0, 1.0])}), [-0.5, 1.5])
 
@@ -53,7 +53,6 @@ def test_a_formula_var_serves_only_the_variables_it_uses(
     assert out == "@ RooFormulaVar::f3 = 4 [Auto,Clean] \n  @/V- RooRealVar::a = 2\n"
 
 
-@pytest.mark.xfail(strict=True, reason="ROOT prints the formula as it handed it to TFormula")
 def test_a_formula_var_prints_its_formula_in_tformulas_numbered_form(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
