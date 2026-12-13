@@ -25,6 +25,9 @@ from pycanvas.styles import (
     font as font,
 )
 from pycanvas.styles import (
+    inches as inches,
+)
+from pycanvas.styles import (
     marker as marker,
 )
 from pycanvas.styles import (
@@ -36,6 +39,7 @@ from pycanvas.styles import (
 
 from . import Canvas as _wired  # noqa: F401 - wires pycanvas error hooks
 
-__all__ = ["DPI", "DRAWING", "align", "dashes", "fill", "font", "marker", "marker_size", "points"]
+__all__ = ["DPI", "DRAWING", "align", "dashes", "fill", "font", "inches", "marker",
+           "marker_size", "points"]  # fmt: skip
 
 _sys.modules[__name__] = _importlib.import_module("pycanvas.styles")
