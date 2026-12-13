@@ -629,6 +629,61 @@
     "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
     "runs": 3
    }
+  ],
+  "machine_learning/TMVA_Higgs_Classification.C": [
+   {
+    "path": "machine_learning/TMVA_Higgs_Classification.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 6
+   }
+  ],
+  "machine_learning/TMVA_CNN_Classification.C": [
+   {
+    "path": "machine_learning/TMVA_CNN_Classification.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 6
+   }
+  ],
+  "machine_learning/TMVA_RNN_Classification.C": [
+   {
+    "path": "machine_learning/TMVA_RNN_Classification.C",
+    "draw": "': 6 Minimum Test error found - save the configuration' where the other run has ': 3 Minimum Test error found - save the configuration'",
+    "runs": 6
+   },
+   {
+    "path": "machine_learning/TMVA_RNN_Classification.C",
+    "draw": "': 4 Minimum Test error found - save the configuration' where the other run has ': 8 Minimum Test error found - save the configuration'",
+    "runs": 6
+   },
+   {
+    "path": "machine_learning/TMVA_RNN_Classification.C",
+    "draw": "': 5 Minimum Test error found - save the configuration' where the other run has ': 3 Minimum Test error found - save the configuration'",
+    "runs": 6
+   },
+   {
+    "path": "machine_learning/TMVA_RNN_Classification.C",
+    "draw": "': 5 Minimum Test error found - save the configuration' where the other run has ': 8 Minimum Test error found - save the configuration'",
+    "runs": 6
+   }
+  ],
+  "roofit/roofit/rf704_amplitudefit.py": [
+   {
+    "path": "roofit/roofit/rf704_amplitudefit.py",
+    "draw": "a different file: rf704_amplitudefit.png: similarity 0.9349 < 0.95",
+    "runs": 6
+   }
+  ],
+  "roofit/roofit/rf402_datahandling.py": [
+   {
+    "path": "roofit/roofit/rf402_datahandling.py",
+    "draw": "'3) y = 31.607 L(0 - 40) \"y\"' where the other run has '1) c = Plus(idx = 1)'",
+    "runs": 6
+   },
+   {
+    "path": "roofit/roofit/rf402_datahandling.py",
+    "draw": "'1) x = 9.98 L(-10 - 10) \"x\"' where the other run has '1) c = Plus(idx = 1)'",
+    "runs": 6
+   }
   ]
  }
 }
