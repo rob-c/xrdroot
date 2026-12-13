@@ -74,6 +74,23 @@ def test_a_file_dialogue_is_told_its_filters_and_nobody_chooses():
         ROOT.RFileDialog.OpenFile("Which?")
 
 
+def test_a_fit_panel_holds_what_it_is_given_and_shows_nothing():
+    """As ``fitpanel6.cxx`` uses it, which in batch mode prints nothing and opens nothing."""
+    panel = ROOT.Experimental.RFitPanel("FitPanel")
+    histogram = ROOT.TH1F("fitted", "", 10, -4, 4)
+    panel.AssignHistogram(histogram)
+    assert (panel._objects, panel._chosen) == ([histogram], "panel::fitted")
+    panel.AssignHistogram("hpx")
+    panel.AssignCanvas("c1")
+    assert (panel._objects, panel._chosen, panel._canvas) == ([histogram], "gdir::hpx", "c1")
+    panel.ClearOnClose(panel)
+    assert panel.Show() is None and panel.Hide() is None and panel._kept is panel
+    with pytest.raises(UnsupportedFeatureError, match="TH1::Fit"):
+        panel.GetWindow()
+    with pytest.raises(UnsupportedFeatureError, match="runs no browser"):
+        panel.Show("headless")
+
+
 @pytest.mark.parametrize(("name", "said"), [
     ("RBrowser", "cannot run in web batch mode"),
 ])  # fmt: skip

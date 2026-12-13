@@ -1,4 +1,4 @@
-"""``RFileDialog``, and the classes of ROOT 7's whose work is all a web browser's.
+"""``RFileDialog``, ``RFitPanel``, and the classes of ROOT 7's whose work is all a web browser's.
 
 In batch mode - which is how a macro is run here - ROOT ignores ``Show()`` of a dialogue without
 a word, and so it is here: it keeps what it is given, and nobody chooses a file. Waiting for
@@ -13,7 +13,7 @@ from typing import Any, NoReturn
 from ...errors import UnsupportedFeatureError
 from .rwebwindow import _shown
 
-__all__ = ["RBrowser", "RFileDialog"]
+__all__ = ["RBrowser", "RFileDialog", "RFitPanel"]
 
 
 def _unanswered(what: str, instead: str) -> NoReturn:
@@ -81,6 +81,50 @@ class RFileDialog:
         _unanswered("RFileDialog", "give the file's name to the macro as an argument")
 
     SaveAs = NewFile = OpenFile
+
+
+class RFitPanel:
+    """``RFitPanel``: what is to be fitted from a page, which in batch mode nobody opens."""
+
+    def __init__(self, title: Any = "Fit panel") -> None:
+        self._title = str(title)
+        #: The histograms given, which the panel holds on to, and the name of the one chosen.
+        self._objects: list[Any] = []
+        self._chosen = ""
+        self._canvas: Any = None
+        self._kept: Any = None
+
+    def AssignHistogram(self, histogram: Any) -> None:
+        """``AssignHistogram``: what is fitted - a histogram, or the name of one of the open
+        file's or the session's."""
+        if isinstance(histogram, str):
+            self._chosen = f"gdir::{histogram}"
+            return
+        self._objects.append(histogram)
+        self._chosen = f"panel::{histogram.GetName()}"
+
+    def AssignCanvas(self, canvas: Any) -> None:
+        """``AssignCanvas``: where the fit is drawn - a ``TCanvas``'s name, or an ``RCanvas``."""
+        self._canvas = canvas
+
+    def Show(self, args: Any = "") -> None:
+        """``Show``: nothing, as of a window."""
+        _shown("RFitPanel", args)
+
+    def Hide(self) -> None:
+        """``Hide``: it was not shown."""
+
+    def ClearOnClose(self, handle: Any) -> None:
+        """``ClearOnClose``: what is let go of when the page closes - the panel itself, mostly."""
+        self._kept = handle
+
+    def GetWindow(self) -> NoReturn:
+        """Refused: the page's whole work is to ask for fits, and be sent them."""
+        _unanswered("RFitPanel", "TH1::Fit, TGraph::Fit and TTree::Fit do what its button does")
+
+
+#: What is in ``ROOT::Experimental`` of these.
+EXPERIMENTAL = {"RFitPanel": RFitPanel}
 
 
 class _Refused(type):

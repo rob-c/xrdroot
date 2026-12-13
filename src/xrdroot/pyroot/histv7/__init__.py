@@ -127,13 +127,15 @@ class _Experimental:
 
             return parallel.TTaskGroup
         from .. import eve7, ntuple, rcanvas, rfile
+        from ..web import webwindow
 
         if name in rcanvas.__all__:  # ROOT 7's graphics
             return getattr(rcanvas, name)
         if name == "gEve":
             return eve7.live_manager()
-        # RNTuple's, the file, and the event display
-        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL, **eve7.EXPERIMENTAL}
+        # RNTuple's, the file, the event display, and the fit panel
+        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL, **eve7.EXPERIMENTAL,
+                 **webwindow.EXPERIMENTAL}  # fmt: skip
         if name in found:
             return found[name]
         raise UnsupportedFeatureError(f"ROOT::Experimental::{name} is not supported: of ROOT 7's "

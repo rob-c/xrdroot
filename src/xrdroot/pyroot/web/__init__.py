@@ -16,12 +16,13 @@ from .geomdata import RGeomDescription
 from .geomviewer import RGeomHierarchy, RGeomViewer
 from .httpserver import THttpServer
 from .rwebwindow import RWebWindow, RWebWindowsManager
-from .webwindow import RBrowser, RFileDialog
+from .webwindow import RBrowser, RFileDialog, RFitPanel
 from .wshandler import THttpWSHandler
 
 __all__ = [
     "RBrowser",
     "RFileDialog",
+    "RFitPanel",
     "RGeomDescription",
     "RGeomHierarchy",
     "RGeomViewer",
