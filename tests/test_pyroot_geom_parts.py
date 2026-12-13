@@ -44,8 +44,20 @@ def test_combined_placements_are_made_every_way_root_makes_them() -> None:
     bare = ROOT.TGeoCombiTrans("bare")
     bare.SetTranslation(1.0, 0.0, 0.0)
     bare.SetRotation(turn)
-    expect((both.GetRotation() is turn, True), (copied.GetRotation(), None),
+    given = ROOT.TGeoCombiTrans(1.0, 2.0, 3.0, turn)
+    owned = [one.TestBit(ROOT.TGeoMatrix.kGeoMatrixOwned) for one in (both, copied, given)]
+    expect((given.GetRotation() is turn, True), (both.GetRotation() is turn, False),
+           (copied.GetRotation() is turn, False), (owned, [True, True, False]),
            (list(copied.GetTranslation()), [1.0, 2.0, 3.0]), (bare.IsCombi(), True))  # fmt: skip
+
+
+def test_a_placement_turned_further_turns_a_rotation_of_its_own() -> None:
+    turn = ROOT.TGeoRotation("r", 30.0, 0.0, 0.0)
+    placed = ROOT.TGeoCombiTrans(1.0, 2.0, 3.0, turn)
+    placed.RotateX(20.0)
+    expect((placed.GetRotation() is turn, False),
+           (placed.TestBit(ROOT.TGeoMatrix.kGeoMatrixOwned), True),
+           (turn.GetRotationMatrix()[8], 1.0))  # fmt: skip
 
 
 def test_general_matrices_multiply_on_either_side_and_scales_stretch() -> None:

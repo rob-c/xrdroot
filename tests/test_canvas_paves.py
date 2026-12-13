@@ -79,13 +79,13 @@ def test_a_stats_box_sized_by_its_own_text_size_writes_at_that_size():
     assert {round(t.get_fontsize(), 2) for t in ax.texts} == {round(14 * 0.72, 2)}
 
 
-def test_a_stats_box_of_nothing_it_paints_is_its_box_and_a_bar_line_is_not_measured():
+def test_a_stats_box_of_nothing_it_paints_is_its_box_and_a_bar_line_is_in_thirds():
     ax = make([(_stats([prim("TText", fTitle="not TLatex")]), "")]).plot().axes[0]
     assert not ax.texts and fills(ax)
     held = [prim("TLatex", fTitle="h"), prim("TLatex", fTitle="a | b"),
             prim("TLatex", fTitle="Entries = 10")]  # fmt: skip
     ax = make([(_stats(held, fTextSize=0.0), "")]).plot().axes[0]
-    assert "a | b" in words(ax)
+    assert words(ax)[1:3] == ["a", "b"]
 
 
 

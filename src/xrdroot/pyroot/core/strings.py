@@ -196,7 +196,17 @@ class TString:
         return not self._s
 
     def Hash(self, case: int = 0) -> int:
-        return hash(_cased(self._s, case)) & 0xFFFFFFFF
+        """``Hash``: the number ROOT's hash tables know the characters by: they are taken four
+        at a time, as the processor holds them, with those left over the other way round; or,
+        where a capital is to be as good as a small letter, one at a time as a capital."""
+        text = self._s.encode("utf-8", "surrogateescape")
+        each, text = (1, text.upper()) if case == TString.kIgnoreCase else (4, text)
+        mixed = len(text)
+        for at in range(0, len(text), each):
+            turned = (mixed << 5 | mixed >> 27) & 0xFFFFFFFF
+            word = text[at : at + each]
+            mixed = turned ^ int.from_bytes(word, "little" if len(word) == 4 else "big")
+        return mixed
 
     def Contains(self, pattern: Any, case: int = 0) -> bool:
         return _cased(_text(pattern), case) in _cased(self._s, case)

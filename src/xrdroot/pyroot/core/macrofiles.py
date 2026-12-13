@@ -1,50 +1,40 @@
-"""Where a macro's file is: what ``gROOT->Macro``, ``LoadMacro`` and ``.x`` look for, and say
-when it is not there. ROOT goes on after that message, so a macro that runs several others -
-a benchmark, a demonstration - does every one that it finds."""
+"""Where a macro's file is: what ``gROOT->Macro``, ``LoadMacro``, ``.x`` and ``.L`` look for,
+in each directory of the macro path in turn."""
 
 from __future__ import annotations
 
 import re
-from typing import Any
 
-from .messages import message
-
-__all__ = ["command", "found"]
+__all__ = ["found", "placed"]
 
 #: A macro as it is named: its file, ACLiC's ``+`` and options, and its arguments.
 SPEC = re.compile(r"\s*(?P<file>.*?\.(?:C|cc|cpp|cxx|c|h|hh|hpp|hxx))(?P<rest>(?:\+.*|\(.*)?)\s*$",
                   re.DOTALL)  # fmt: skip
-
-#: The prompt's two commands that take a file, by the method ROOT's message names and the
-#: error a caller is handed: one that could not be run is an error, one not loaded is not.
-COMMANDS = {".x": ("TApplication::ExecuteFile", 1), ".L": ("TRint::ProcessLine", None)}
+#: The prompt's two commands that take a file.
+COMMANDS = (".x", ".X", ".L")
 
 
-def found(spec: Any, path: str, location: str) -> str | None:
-    """``spec`` with the file it names where it is on the macro ``path`` - or, with ROOT's
-    message from ``location`` and ``None``, not on it. What names no source file - a library -
-    is given back as it was: it is looked for elsewhere."""
+def found(spec: str, path: str) -> str | None:
+    """``spec`` with the file it names where it is on the macro ``path``; ``None`` if it is not
+    on it. What names no source file - a library - is given back as it was: it is looked for
+    elsewhere."""
     from .system import gSystem
 
-    named = SPEC.match(str(spec))
+    named = SPEC.match(spec)
     if named is None:
-        return str(spec)
+        return spec
     where = gSystem.Which(path, named["file"])
     if not where:
-        if location:
-            message("Error", location, f"macro {named['file']} not found in path {path}")
         return None
-    inside = where if where != f"./{named['file']}" else named["file"]
+    inside = named["file"] if where == f"./{named['file']}" else where
     return inside + named["rest"]
 
 
-def command(line: str, path: str) -> tuple[str | None, int | None]:
-    """A line for the prompt with the macro it runs or loads found, and no error; or ``None``
-    and the error to hand back, where there is no such macro. Other lines are as they were."""
+def placed(line: str, path: str) -> str:
+    """A line for the prompt, the macro it runs or loads named where it is on the ``path``; or
+    as it was, for a line that names none and for a macro that is nowhere on it."""
     text = line.strip()
-    kind = COMMANDS.get(".L" if text.startswith(".L") else text[:2].lower())
-    if kind is None:
-        return line, None
-    location, error = kind
-    spec = found(text[2:], path, location)
-    return (None, error) if spec is None else (f"{text[:2]} {spec.strip()}", None)
+    if text[:2] not in COMMANDS:
+        return line
+    where = found(text[2:].strip(), path)
+    return line if where is None else f"{text[:2]} {where}"

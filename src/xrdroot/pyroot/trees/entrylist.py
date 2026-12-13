@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.paths import expanded
 from ._base import _TObjectLike
 
 __all__ = ["TEntryList", "TEntryListArray", "TEventList"]
@@ -89,7 +90,7 @@ def file_name(path: str) -> str:
     """The name a list records of a file: its whole path, or its URL as it is."""
     if "://" in path:
         return path
-    return os.path.realpath(os.path.expandvars(os.path.expanduser(path)))
+    return os.path.realpath(expanded(path))
 
 
 def _names_of(tree: Any, entering: bool) -> tuple[str, str]:

@@ -1,0 +1,222 @@
+TGeoVolumeMulti 1
+trd1 : dx1=0.500000, dx2=1.000000, dy=-3.000000, dz=1.000000
+*** Shape out: TGeoConeSeg ***
+    dz    =     5.00000
+    Rmin1 =    -1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+    phi1  =     0.00000
+    phi2  =    70.00000
+ Bounding box:
+*** Shape out: TGeoBBox ***
+    dX =     2.50000
+    dY =     2.34923
+    dZ =     5.00000
+    origin: x=    1.50000 y=    1.40954 z=    0.00000
+*** Shape eltu: TGeoEltu ***
+    A    =     1.00000
+    B    =     2.00000
+    dz   =    -3.00000
+ Bounding box:
+*** Shape eltu: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =    -3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+*** Shape torus: TGeoTorus ***
+    R    =     5.00000
+    Rmin =    -1.00000
+    Rmax =     2.00000
+    Phi1 =     0.00000
+    Dphi =    90.00000
+ Bounding box:
+*** Shape torus: TGeoBBox ***
+    dX =     3.50000
+    dY =     3.50000
+    dZ =     2.00000
+    origin: x=    3.50000 y=    3.50000 z=    0.00000
+*** Shape box: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =    -1.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+*** Shape box: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =    -1.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+box_1 in top: TGeoVolume 2, *** Shape TGeoBBox: TGeoBBox ***
+    dX =     7.00000
+    dY =     2.00000
+    dZ =    25.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+box_2 in top: TGeoVolume 2, *** Shape TGeoBBox: TGeoBBox ***
+    dX =    10.00000
+    dY =     2.00000
+    dZ =    30.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+tube_1 in top: TGeoVolume 3, *** Shape tube: TGeoTube ***
+    Rmin =     0.00000
+    Rmax =     1.00000
+    dz   =    30.00000
+ Bounding box:
+*** Shape tube: TGeoBBox ***
+    dX =     1.00000
+    dY =     1.00000
+    dZ =    30.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+wide_1 in top: TGeoVolume 4, *** Shape wide: TGeoTube ***
+    Rmin =     0.00000
+    Rmax =    10.00000
+    dz   =     3.00000
+ Bounding box:
+*** Shape wide: TGeoBBox ***
+    dX =    10.00000
+    dY =    10.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+cone_1 in top: TGeoVolume 5, *** Shape cone TGeoCone ***
+    dz    =:     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+ Bounding box:
+*** Shape cone: TGeoBBox ***
+    dX =     4.00000
+    dY =     4.00000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+cons_1 in top: TGeoVolume 7, *** Shape cons: TGeoConeSeg ***
+    dz    =     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+    phi1  =     0.00000
+    phi2  =    70.00000
+ Bounding box:
+*** Shape cons: TGeoBBox ***
+    dX =     1.82899
+    dY =     1.87939
+    dZ =     5.00000
+    origin: x=    2.17101 y=    1.87939 z=    0.00000
+out_1 in top: TGeoVolumeMulti 9, *** Shape out: TGeoConeSeg ***
+    dz    =     5.00000
+    Rmin1 =    -1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+    phi1  =     0.00000
+    phi2  =    70.00000
+ Bounding box:
+*** Shape out: TGeoBBox ***
+    dX =     2.50000
+    dY =     2.34923
+    dZ =     5.00000
+    origin: x=    1.50000 y=    1.40954 z=    0.00000
+trd_1 in top: TGeoVolume 10, *** Shape trd: TGeoTrd1 ***
+    dx1 =     1.00000
+    dx2 =     2.00000
+    dy  =     3.00000
+    dz  =     4.00000
+ Bounding box:
+*** Shape trd: TGeoBBox ***
+    dX =     2.00000
+    dY =     3.00000
+    dZ =     4.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+seg_1 in top: TGeoVolume 12, *** Shape seg: TGeoTubeSeg ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+    phi1 =     0.00000
+    phi2 =    90.00000
+ Bounding box:
+*** Shape seg: TGeoBBox ***
+    dX =     1.00000
+    dY =     1.00000
+    dZ =     3.00000
+    origin: x=    1.00000 y=    1.00000 z=    0.00000
+torus_1 in top: TGeoVolume 15, *** Shape torus: TGeoTorus ***
+    R    =     5.00000
+    Rmin =    -1.00000
+    Rmax =     2.00000
+    Phi1 =     0.00000
+    Dphi =    90.00000
+ Bounding box:
+*** Shape torus: TGeoBBox ***
+    dX =     3.50000
+    dY =     3.50000
+    dZ =     2.00000
+    origin: x=    3.50000 y=    3.50000 z=    0.00000
+box_3 in top: TGeoVolumeMulti 2, *** Shape box: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =    -1.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+box_4 in top: TGeoVolumeMulti 2, *** Shape box: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =    -1.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+inner_1 in cone: TGeoVolume 6, *** Shape inner TGeoCone ***
+    dz    =:     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     3.50000
+ Bounding box:
+*** Shape inner: TGeoBBox ***
+    dX =     3.50000
+    dY =     3.50000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+in2_1 in cons: TGeoVolume 8, *** Shape in2: TGeoConeSeg ***
+    dz    =     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+    phi1  =    10.00000
+    phi2  =    50.00000
+ Bounding box:
+*** Shape in2: TGeoBBox ***
+    dX =     1.64822
+    dY =     1.44526
+    dZ =     5.00000
+    origin: x=    2.29101 y=    1.61891 z=    0.00000
+trdin_1 in trd: TGeoVolume 11, *** Shape TGeoTrd1: TGeoTrd1 ***
+    dx1 =     0.50000
+    dx2 =     1.00000
+    dy  =     3.00000
+    dz  =     1.00000
+ Bounding box:
+*** Shape TGeoTrd1: TGeoBBox ***
+    dX =     1.00000
+    dY =     3.00000
+    dZ =     1.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+segin_1 in seg: TGeoVolume 13, *** Shape segin: TGeoTubeSeg ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+    phi1 =    10.00000
+    phi2 =    50.00000
+ Bounding box:
+*** Shape segin: TGeoBBox ***
+    dX =     0.66341
+    dY =     0.67922
+    dZ =     3.00000
+    origin: x=    1.30620 y=    0.85287 z=    0.00000
+eltu_1 in seg: TGeoVolumeMulti 14, *** Shape eltu: TGeoEltu ***
+    A    =     1.00000
+    B    =     2.00000
+    dz   =    -3.00000
+ Bounding box:
+*** Shape eltu: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =    -3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000

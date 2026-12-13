@@ -37,6 +37,8 @@ __all__ = ["DATA", "data_of", "frame_box", "frame_of", "model", "prepare"]
 DATA = (Histogram, Graph, MultiGraph, Stack, Function, Efficiency)
 #: Members that hold drawing classes of their own, which become primitives too.
 HELD = ("fLines", "fPrimitives", "fPieSlices")
+#: Members that point at another object, which is converted the same way.
+POINTED = ("fObject", "fH")
 
 
 def data_of(obj: Any) -> Any:
@@ -54,11 +56,12 @@ def primitive(obj: Drawn) -> Primitive:
     for name in HELD:
         if isinstance(members.get(name), list):
             members[name] = [_converted(one) for one in members[name]]
-    if "fObject" in members:
-        members["fObject"] = _converted(members["fObject"])
+    for name in POINTED:
+        if name in members:
+            members[name] = _converted(members[name])
     if obj.classname == "TPaveLabel":
         members["fTextSize"] = 0.0  # ROOT's is of the box, not of the pad: sized to fit
-    return Primitive("TLatex" if obj.classname == "TMathText" else obj.classname, members)
+    return Primitive(obj.classname, members)
 
 
 def _converted(obj: Any) -> Any:
@@ -128,13 +131,41 @@ def frame_of(pad: TPad) -> tuple[float, float, float, float]:
     bare = _bare(pad, _drawn(pad))
     found = owner(bare)
     if found is None:
-        return tuple(float(pad.members[n]) for n in ("fX1", "fY1", "fX2", "fY2"))  # type: ignore[return-value]
+        return _told(pad)
     xmin, ymin, xmax, ymax = extent(*found, bare)
     (x1, x2), (y1, y2) = (
         _logged(xmin, xmax, bool(pad.members["fLogx"])),
         _logged(ymin, ymax, bool(pad.members["fLogy"])),
     )
     return x1, y1, x2, y2
+
+
+def _told(pad: TPad) -> tuple[float, float, float, float]:
+    """The range of axes a pad with none was told it has: ``RangeAxis``'s, or else ``Range``'s."""
+    names = (("fUxmin", "fX1"), ("fUymin", "fY1"), ("fUxmax", "fX2"), ("fUymax", "fY2"))
+    xmin, ymin, xmax, ymax = (float(pad.members.get(axis, pad.members[own]))
+                              for axis, own in names)  # fmt: skip
+    return xmin, ymin, xmax, ymax
+
+
+def range_of(pad: Any) -> tuple[float, float, float, float]:
+    """``fX1, fY1, fX2, fY2`` of a pad: its own, or once it is painted with axes the range that
+    leaves its margins outside them - ``THistPainter::PadRange``."""
+    if not pad.painted or owner(_bare(pad, _drawn(pad))) is None:
+        x1, y1, x2, y2 = (float(pad.members[name]) for name in ("fX1", "fY1", "fX2", "fY2"))
+        return x1, y1, x2, y2
+    return around(pad, frame_of(pad))
+
+
+def around(pad: TPad, frame: tuple[float, float, float, float]
+           ) -> tuple[float, float, float, float]:  # fmt: skip
+    """The range of a pad whose frame, inside its margins, has this one."""
+    xmin, ymin, xmax, ymax = frame
+    left, right, bottom, top = (float(pad.members[f"f{name}Margin"])
+                                for name in ("Left", "Right", "Bottom", "Top"))  # fmt: skip
+    wide = (xmax - xmin) / (1 - left - right)
+    high = (ymax - ymin) / (1 - bottom - top)
+    return xmin - left * wide, ymin - bottom * high, xmax + right * wide, ymax + top * high
 
 
 def _logged(low: float, high: float, log: bool) -> tuple[float, float]:
@@ -161,20 +192,32 @@ def prepare(pad: TPad) -> list[tuple[Any, str]]:
     drawn = _drawn(pad)
     keep_contours(pad, lambda: frame_of(pad)[:2])
     found = owner(_bare(pad, drawn))
+    pad.painted = found is not None
     return decorate(pad, drawn, found)
 
 
 def model(pad: TPad) -> Pad:
     """A live pad, and every pad in it, as :mod:`xrdroot.canvas` draws a saved one."""
     drawn = prepare(pad)
-    members = dict(pad.members)
+    members = {**pad.members, "fNumberContours": gStyle.GetNumberContours()}
     tables = _colour_tables() if pad.mother is None else []
     members["fPrimitives"] = Listed(
         [obj for obj, _ in drawn] + tables, [option for _, option in drawn] + [""] * len(tables)
     )
-    if pad.mother is not None or not hasattr(pad, "GetWw"):
+    if pad.mother is not None or "fCw" not in pad.members:
         return Pad("TPad", members)
     return Canvas("TCanvas", {"TPad": members, "fCw": pad.GetWw(), "fCh": pad.GetWh()})
+
+
+def in_place(pad: TPad) -> Canvas:
+    """A canvas with ``pad`` where it is in its own, and nothing else."""
+    canvas, inner = pad.GetCanvas(), model(pad)
+    x, y, wide, high = pad._absolute()
+    inner.members.update(fXlowNDC=x, fYlowNDC=y, fWNDC=wide, fHNDC=high)
+    tables = _colour_tables()
+    held = Listed([inner, *tables], [""] * (1 + len(tables)))
+    return Canvas("TCanvas", {"TPad": {**canvas.members, "fPrimitives": held},
+                              "fCw": pad.GetWw(), "fCh": pad.GetWh()})  # fmt: skip
 
 
 def _tabled() -> dict[int, tuple[float, float, float]]:

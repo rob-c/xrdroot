@@ -355,3 +355,16 @@ def test_the_process_info_are_the_kernel_s_own_figures() -> None:
     assert info.fCpuUser >= 0 and info.fCpuSys >= 0
     assert info.fMemResident > 0 and info.fMemVirtual >= info.fMemResident
     assert "ProcInfo_t" in repr(info)
+
+
+def test_the_calendar_of_a_moment_is_roots(capsys):
+    from pathlib import Path
+
+    from xrdroot.pycint import run
+
+    data = Path(__file__).parent / "data"
+    run(data / "datimes.C")
+    assert capsys.readouterr().out == (data / "datimes.txt").read_text()
+    stamp = ROOT.TTimeStamp(2026, 6, 15, 12, 0, 0)
+    assert (stamp.GetDayOfYear(), stamp.GetDayOfWeek(False), stamp.GetWeek(True, 86400 * 7)) == (
+        166, 1, 202626)  # fmt: skip

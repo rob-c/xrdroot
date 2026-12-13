@@ -7,6 +7,7 @@ import math
 import pytest
 
 import xrdroot.pyroot as ROOT
+from pyrootgraphics import fresh_session  # noqa: F401 - the levels are the current pad's scale's
 from xrdroot.canvas.contourlist import joined, level_order
 from xrdroot.pyroot.graphics.contourlist import _mode
 
@@ -131,3 +132,24 @@ def test_a_flat_histogram_has_its_levels_opened_out_about_its_content():
     h.SetBinContent(1, 1, 2)
     h.SetContour(4)
     assert [h.GetContourLevel(i) for i in range(4)] == pytest.approx([1.98, 1.99, 2.0, 2.01])
+
+
+def test_levels_on_a_logarithmic_pad_are_even_in_the_logarithm():
+    """ROOT 6.40.04's levels of a content of 50: from a thousandth of it, or from the minimum
+    set, and nothing but zeros where no content has a logarithm."""
+    canvas = ROOT.TCanvas("c", "c", 400, 400)
+    canvas.SetLogz()
+    h = ROOT.TH2D("logz", "", 2, 0, 2, 2, 0, 2)
+    h.Fill(0.5, 0.5, 50)
+    found = []
+    for least in (None, 0.5):
+        if least is not None:
+            h.SetMinimum(least)
+        h.SetContour(4)
+        found.append([h.GetContourLevel(i) for i in range(4)])
+    assert found[0] == pytest.approx([-1.301029996, -0.5510299957, 0.1989700043, 0.9489700043])
+    assert found[1] == pytest.approx([-0.3010299957, 0.1989700043, 0.6989700043, 1.198970004])
+    h.Scale(-1)
+    h.SetMinimum()
+    h.SetContour(4)
+    assert [h.GetContourLevel(i) for i in range(4)] == [0.0] * 4

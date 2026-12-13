@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pyrootfile import errors as _pyrootfile
 
-__all__ = ["ROOTError", "FormatError", "UnsupportedFeatureError"]
+__all__ = ["ROOTError", "FormatError", "UnsupportedFeatureError", "MissingMacroError"]
 
 
 class ROOTError(Exception):
@@ -30,6 +30,19 @@ class UnsupportedFeatureError(ROOTError, _pyrootfile.UnsupportedFeatureError):
     guessed at: a plausible misreading of physics data is worse than a
     refusal.
     """
+
+
+class MissingMacroError(ROOTError, FileNotFoundError):
+    """The macro a ``.x`` or a ``.L`` names is not there.
+
+    Its own type, so that ``gROOT->ProcessLine`` reports it as ROOT does and goes
+    on, while a file the macro itself fails to open still ends the macro.
+    """
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"there is no macro {path}")
+        #: The macro's file as it was asked for, its arguments and ACLiC's ``+`` taken off.
+        self.path = path
 
 
 #: The reader beneath this library raises these two, not its own, so a catch

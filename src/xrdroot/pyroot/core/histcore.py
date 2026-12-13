@@ -350,8 +350,12 @@ class Booked:
         return int(self._core()["fNcells"])
 
     def SetStats(self, stats: bool = True) -> None:
-        """``SetStats(false)``: draw no statistics box - ``kNoStats``, as ROOT keeps it."""
+        """``SetStats(false)``: draw no statistics box - ``kNoStats``, as ROOT keeps it - and
+        take the one there is, by its name, out of the list of functions."""
         self.SetBit(NO_STATS, not stats)  # type: ignore[attr-defined]
+        if not stats:
+            extras = self.__dict__.setdefault("_extras", [])
+            extras[:] = [one for one in extras if one.GetName() != "stats"]
 
     def GetStats(self, stats: Any = None) -> Any:
         """``GetStats(stats)``: the running sums, into ``stats`` - as many as it holds, where its

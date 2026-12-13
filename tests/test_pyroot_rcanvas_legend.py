@@ -220,6 +220,8 @@ def test_a_pave_is_drawn_from_the_corner_of_the_frame_it_is_bound_to(tmp_path) -
 
 
 def test_a_pad_inside_a_pad_is_drawn_where_it_is_put(tmp_path) -> None:
+    """A pad's place is counted from the top, as ROOT's page has it: in its df104.png the pad
+    at ``RPadPos(0, 0)`` is the upper one."""
     canvas = ROOT.RCanvas.Create("nested")
     canvas.SetSize(200, 200)
     outer = canvas.AddPad(ROOT.RPadPos(0, 0), ROOT.RPadExtent(0.5, 1.0))
@@ -229,20 +231,19 @@ def test_a_pad_inside_a_pad_is_drawn_where_it_is_put(tmp_path) -> None:
     image = tmp_path / "nested.png"
     assert canvas.SaveAs(str(image)) is True
     blue = coloured(image, (0, 0, 255))
-    assert blue[0:100, 0:100].any() and not blue[110:, :].any()
+    assert blue[100:200, 0:100].any() and not blue[:90, :].any()
 
 
 def test_what_the_picture_cannot_hold_is_named_in_a_warning(tmp_path, capsys) -> None:
     canvas = ROOT.RCanvas.Create("refused")
     frame = canvas.AddFrame()
     frame.drawAxes = True
-    canvas.Draw(ROOT.TH1F("h", "h", 4, 0, 1), "E")
     canvas.Draw[ROOT.RFont]("Comic", "comic.woff2")
     image = tmp_path / "refused.png"
     assert canvas.SaveAs(str(image)) is True
     said = capsys.readouterr().err
-    assert "Warning in <RCanvas::SaveAs>: canvas refused holds 3 things this does not draw" in said
-    assert "the frame's axes, TObjectDrawable, RFont" in said
+    assert "Warning in <RCanvas::SaveAs>: canvas refused holds 2 things this does not draw" in said
+    assert "the frame's axes, RFont" in said
 
 
 def test_a_suffix_no_picture_is_written_in_is_refused(capsys) -> None:

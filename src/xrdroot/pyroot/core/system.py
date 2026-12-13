@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from .objects import TNamed
+from .paths import expanded
 from .strings import TString
 
 
@@ -261,6 +262,14 @@ class TSystem(TNamed):
     def SetIncludePath(self, path: Any) -> None:
         self._include_path = str(path)
 
+    def GetSoExt(self) -> str:
+        """``GetSoExt``: what a shared library's name ends with, ``so`` as ROOT has it on every
+        system but Windows."""
+        return "so"
+
+    def IgnoreSignal(self, signal: int, ignore: bool = True) -> None:
+        """``IgnoreSignal``: ROOT's handler of it left out; the session sets none."""
+
     def GetIncludePath(self) -> str:
         return self._include_path
 
@@ -483,11 +492,11 @@ class TSystem(TNamed):
 
     def ExpandPathName(self, path: Any) -> Any:
         """``ExpandPathName``: ``~`` and ``$VARIABLE`` filled in; a ``TString`` in place."""
-        expanded = os.path.expandvars(os.path.expanduser(str(path)))
+        found = expanded(path)
         if isinstance(path, TString):
-            path._s = expanded
+            path._s = found
             return False
-        return expanded
+        return found
 
     def UnixPathName(self, path: Any) -> str:
         return str(path)

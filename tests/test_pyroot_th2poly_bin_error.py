@@ -204,6 +204,17 @@ def test_a_profile_keeps_the_mean_of_what_missed_every_bin_in_its_region() -> No
     expect((found.GetBinEntries(-3), 2.0), (found.GetBinContent(MIDDLE_BIN), 0.0))
 
 
+def test_the_profiles_of_an_array_are_merged_by_pointers_at_them() -> None:
+    """``v.push_back(&layers[i])``, which hist041's sectors are merged by."""
+    from xrdroot.cppstd.cells import ItemRef
+
+    mine, layers = profile(), [profile(), profile()]
+    for layer, value in zip(layers, (3.0, 5.0), strict=True):
+        layer.Fill(*MIDDLE, value)
+    assert mine.Merge([ItemRef(layers, at) for at in range(2)]) == 1
+    expect((mine.GetBinContent(MIDDLE_BIN), 4.0), (mine.GetBinEntries(MIDDLE_BIN), 2.0))
+
+
 def test_a_profile_merged_takes_the_sums_of_every_bin_of_the_other() -> None:
     mine, other = profile(), profile()
     mine.Fill(*MIDDLE, 1.0)
@@ -213,7 +224,7 @@ def test_a_profile_merged_takes_the_sums_of_every_bin_of_the_other() -> None:
     assert mine.Merge([profile()]) == 1
     stranger = ROOT.TProfile2Poly()
     stranger.AddBin(0.0, 0.0, 1.0, 1.0)
-    assert mine.Merge([stranger]) == 0  # binned otherwise, as ROOT refuses it
+    assert mine.Merge([stranger]) == -1  # binned otherwise, as ROOT refuses it
 
 
 def test_a_profile_reset_forgets_its_sums_and_its_moments() -> None:
@@ -273,7 +284,7 @@ def test_a_merge_of_profiles_of_different_binning_says_so_and_adds_nothing() -> 
     one = profile()
     other = ROOT.TProfile2Poly("fewer", "fewer", 0.0, 10.0, 0.0, 10.0)
     other.AddBin(0.0, 0.0, 10.0, 10.0)
-    assert other.Merge([one]) == 0
+    assert other.Merge([one]) == -1
 
 
 def test_a_profile_the_constructor_gave_a_range_registers_no_bin_and_reads_zero() -> None:

@@ -45,6 +45,17 @@ def _stretched(pixels: np.ndarray[Any, Any], top: float) -> np.ndarray[Any, Any]
     return (top / (high - low)) * (pixels - low)
 
 
+def _greys() -> Any:
+    """The palette a picture is given where none is: 256 greys, black to white."""
+    from .graphics.imagepalette import TImagePalette
+
+    palette = TImagePalette(256)
+    palette.fPoints = np.arange(256) / 255.0
+    palette.fColorRed = palette.fColorGreen = palette.fColorBlue = np.arange(256) << 8
+    palette.fColorAlpha = np.full(256, 0xFFFF)
+    return palette
+
+
 class ImageReads:
     """``ReadAsImage``, ``ReadAsMatrix``, ``ReadAsHistogram``, ``GetArrayRow`` and
     ``GetArrayColumn``."""
@@ -66,7 +77,7 @@ class ImageReads:
         if pixels is None:
             return None
         image = TImage.Create()
-        image.SetImage(_stretched(pixels, 255.0), self._sizes[0], pal)
+        image.SetImage(_stretched(pixels, 255.0), self._sizes[0], pal or _greys())
         return image
 
     def ReadAsMatrix(self, layer: int = 0, opt: str = "") -> Any:

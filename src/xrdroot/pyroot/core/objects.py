@@ -688,6 +688,10 @@ class TNamed(TObject):
     def GetTitle(self) -> str:
         return self._title
 
+    def Hash(self) -> int:
+        """``Hash``: the name's, so that a table finds the object by it."""
+        return TString(self.GetName()).Hash()
+
     @property
     def fName(self) -> TString:
         """``TNamed::fName``: the name as the member C++ gives, so that ``fName.Form(...)``

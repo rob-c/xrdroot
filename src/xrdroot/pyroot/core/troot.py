@@ -26,12 +26,13 @@ from typing import Any
 
 from ... import plugins, stdio
 from ...cppstd.cells import Cell
-from ...errors import UnsupportedFeatureError
+from ...errors import MissingMacroError, UnsupportedFeatureError
 from . import macrofiles
 from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
-from .messages import message
+from .messages import Error, message
 from .objects import TNamed, TObject
+from .paths import expanded, tutorials
 from .strings import TString
 
 __all__ = ["TROOT", "gROOT", "gDebug", "gCling", "gInterpreter", "gObjectTable", "TInterpreter",
@@ -97,6 +98,10 @@ def _translator(name: str) -> Any:
         if not str(why.name).startswith(_TRANSLATOR):
             raise
         return None
+
+
+#: What ROOT says a missing macro of ``.x`` is reported by.
+_EXECUTING = "TApplication::ExecuteFile"
 
 
 def _processor(what: str) -> Callable[..., Any]:
@@ -497,6 +502,7 @@ class TROOT(TDirectory):
             key: TList()
             for key in (
                 "Files", "Canvases", "Functions", "Styles", "Specials", "Globals",
+                "GlobalFunctions",
                 "Browsers", "Geometries", "Colors", "Types", "Cleanups", "Tasks",
                 "ClosedObjects", "DataSets", "MappedFiles", "Sockets", "Classes",
                 "MessageHandlers", "StreamerInfo", "SecContexts",
@@ -599,6 +605,12 @@ class TROOT(TDirectory):
             self._listed("Globals").Add(made)
             return made
         return None
+
+    def GetListOfGlobalFunctions(self, load: bool = False) -> TList:
+        """``GetListOfGlobalFunctions``: ROOT fills it with those of its dictionaries when one is
+        looked for, and it is empty until then, as it is here: a macro's own functions are found
+        by name, and not listed."""
+        return self._listed("GlobalFunctions")
 
     def GetListOfTypes(self, load: bool = False) -> TList:
         """``GetListOfTypes``: built-in fundamental ``TDataType``s and registered typedefs."""
@@ -793,16 +805,13 @@ class TROOT(TDirectory):
 
     @staticmethod
     def GetTutorialDir() -> TString:
-        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``. A static, as
-        ``TROOT::GetTutorialDir()`` is."""
-        found = os.environ.get("ROOT_TUTORIAL_DIR")
-        if found is None:
-            found = os.path.join(os.environ.get("ROOTSYS", "."), "tutorials")
-        return TString(found)
+        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``. A static in
+        ROOT, as every one of its directories is."""
+        return TString(tutorials())
 
     @staticmethod
     def GetTutorialsDir() -> TString:
-        return TROOT.GetTutorialDir()
+        return TString(tutorials())
 
     @staticmethod
     def GetDataDir() -> TString:
@@ -872,11 +881,23 @@ class TROOT(TDirectory):
 
     def ProcessLine(self, line: Any, error: Any = None) -> Any:
         """``ProcessLine``: a line of C++, run by :mod:`xrdroot.pycint`."""
-        found, failed = macrofiles.command(str(line), self.GetMacroPath())
-        if found is None:
-            _handed(error, failed)
-            return 0
-        return _line_run(_processor(f"gROOT.ProcessLine({str(line)!r})"), found)
+        said = "TRint::ProcessLine" if str(line).lstrip()[:2] == ".L" else _EXECUTING
+        return self._processed(str(line), error, said, None if said != _EXECUTING else 1)
+
+    def _processed(self, line: str, error: Any, place: str, code: int | None) -> Any:
+        """The line run; or, where the macro it names is missing, that said by ``place`` and
+        ``code`` put in ``error``, as ROOT does - and nothing raised, so what asked goes on."""
+        run = _processor(f"gROOT.ProcessLine({line!r})")
+        try:
+            value = _line_run(run, macrofiles.placed(line, self.GetMacroPath()))
+        except MissingMacroError as why:
+            Error(place, f"macro {why.path} not found in path {self._macro_path}")
+            value = 0
+        else:
+            code = 0
+        if error is not None and code is not None:
+            error.value = code
+        return value
 
     def ProcessLineSync(self, line: Any, error: Any = None) -> Any:
         return self.ProcessLine(line, error)
@@ -886,30 +907,22 @@ class TROOT(TDirectory):
         return _line_run(_fast_processor(f"gROOT.ProcessLineFast({str(line)!r})"), str(line))
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
-        """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`; ``0`` if there is none."""
-        found = macrofiles.found(filename, self.GetMacroPath(), "TROOT::Macro")
-        if found is None:
-            _handed(error, TInterpreter.kFatal)
-            return 0
-        return self.ProcessLine(f".x {found}")
+        """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
+        return self._processed(f".x {expanded(filename)}", error, "TROOT::Macro", 3)
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> int:
         """``LoadMacro``: ``.L filename``, loaded by :mod:`xrdroot.pycint`; ``-1`` if there is
         none. ``check`` only looks whether there is, and says nothing."""
-        location = "" if check else "TROOT::LoadMacro"
-        found = macrofiles.found(filename, self.GetMacroPath(), location)
-        if found is None:
-            _handed(error, TInterpreter.kFatal)
-            return -1
-        if not check:
-            self.ProcessLine(f".L {found}")
-        return 0
-
-
-def _handed(error: Any, code: int | None) -> None:
-    """An error handed back through ``int *error``, where the caller gave one and there is one."""
-    if code is not None and hasattr(error, "value"):
-        error.value = code
+        if check:
+            there = macrofiles.found(expanded(filename), self.GetMacroPath()) is not None
+            if error is not None and not there:
+                error.value = TInterpreter.kFatal
+            return 0 if there else -1
+        status = Cell(0)
+        self._processed(f".L {expanded(filename)}", status, "TROOT::LoadMacro", 3)
+        if error is not None:
+            error.value = status.value
+        return -1 if status.value else 0
 
 
 #: ``ROOT.SetHeuristicMemoryPolicy``'s deprecation text, as ROOT 6.40 gives it.

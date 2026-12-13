@@ -73,7 +73,7 @@ def test_a_poly_profile_averages_its_values_in_its_polygons():
     p = ROOT.TProfile2Poly("pp", "pp", 0, 4, 0, 4)
     first = p.AddBin(1, 1, 2, 2)
     expect(
-        (p.Fill(1.5, 1.5, 3.0), first), (p.Fill(1.5, 1.5, 5.0), first), (p.Fill(9, 9, 7.0), -3),
+        (p.Fill(1.5, 1.5, 3.0), -5), (p.Fill(1.5, 1.5, 5.0), -5), (p.Fill(9, 9, 7.0), -3),
         (p.GetBinContent(first), 4.0), (p.GetBinEntries(first), 2.0),
         (p.GetBinError(first), pytest.approx(1 / np.sqrt(2))), (p.GetBinError(5), 0.0),
         (p.GetEntries(), 2.0), (p.FindBin(1.5, 1.5), first), (p.ClassName(), "TProfile2Poly"),

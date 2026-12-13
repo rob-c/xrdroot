@@ -169,11 +169,15 @@ def test_exporting_a_geometry_with_no_top_volume_is_refused() -> None:
         manager.Export("/dev/null.gdml")
 
 
-def test_a_root_file_name_is_refused_with_what_to_do_instead() -> None:
+def test_a_root_file_name_is_written_as_one_that_is_read_back(tmp_path: Any) -> None:
     manager = ROOT.TGeoManager("exported", "a root file")
     _built(manager)
-    with pytest.raises(UnsupportedFeatureError, match=r"made in memory.*\.gdml instead"):
-        manager.Export("/tmp/exported.export.root")
+    target = str(tmp_path / "exported.root")
+    assert manager.Export(target, "kept", "") == 1
+    assert [key.GetName() for key in ROOT.TFile.Open(target).GetListOfKeys()] == ["kept"]
+    read = ROOT.TGeoManager.Import(target)
+    assert [volume.GetName() for volume in read.GetListOfVolumes()] == [
+        volume.GetName() for volume in manager.GetListOfVolumes()]
 
 
 def test_a_cxx_script_name_is_refused_with_what_to_do_instead() -> None:

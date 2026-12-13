@@ -137,19 +137,53 @@ def _kept(histogram: Any, cut: TCutG, outside: bool) -> Any:
     return made
 
 
-def cut_drawn(obj: Any, option: str) -> tuple[Any, str]:
-    """What is drawn of ``obj`` with ``option``: a 2-D histogram's cells within the cuts its
-    option names - ``[cut]``, or ``[-cut]`` for outside - and the option without them."""
+def _outside(histogram: Any, cut: TCutG, outside: bool) -> Any:
+    """Which of a histogram's bins, by x and y, the cut leaves out."""
+    cx, cy = np.meshgrid(*(axis.centers() for axis in histogram.axes), indexing="ij")
+    return is_inside(cut.GetX(), cut.GetY(), cx, cy) == outside
+
+
+def _in_depth(xrd: Any, cuts: list[tuple[TCutG, bool]]) -> Any:
+    """``LEGO`` or ``SURF`` within the cuts: the bins outside them left out of the picture,
+    while the box is still as high as the highest of all."""
+    from ...canvas.cutout import CutOut
+
+    return CutOut(xrd, np.any([_outside(xrd, cut, flag) for cut, flag in cuts], axis=0))
+
+
+def _surface(obj: Any) -> Any:
+    """The two-dimensional histogram ``obj`` is drawn as - a ``TF2`` the one it fills - or
+    none if it has no such thing."""
+    from ...canvas.data import function_surface
+
+    xrd = getattr(obj, "_xrd", obj)
+    if getattr(xrd, "dimensions", 0) == 2 and hasattr(xrd, "evaluate"):
+        return function_surface(xrd)
+    return xrd if len(getattr(xrd, "axes", ())) == 2 else None
+
+
+def _named(option: str) -> list[tuple[TCutG, bool]]:
+    """The cuts an option names that there are, and whether each is drawn outside of."""
     from ..core.troot import gROOT
 
-    named = CUT_NAME.findall(option)
-    if not named:
-        return obj, option
-    stripped = CUT_NAME.sub("", option)
-    xrd = getattr(obj, "_xrd", obj)
-    if len(getattr(xrd, "axes", ())) != 2:
+    specials = gROOT.GetListOfSpecials()
+    found = ((specials.FindObject(name.strip()), sign == "-")
+             for sign, name in CUT_NAME.findall(option))  # fmt: skip
+    return [(cut, outside) for cut, outside in found if cut is not None]
+
+
+def cut_drawn(obj: Any, option: str) -> tuple[Any, str]:
+    """What is drawn of ``obj`` with ``option``: the cells of a 2-D histogram, or of a
+    ``TF2``'s, within the cuts its option names - ``[cut]``, or ``[-cut]`` for outside - and
+    the option without them."""
+    from ...canvas.legoplot import three_d_kind
+
+    stripped, cuts = CUT_NAME.sub("", option), _named(option)
+    xrd = _surface(obj) if cuts else None
+    if xrd is None:
         return obj, stripped
-    for sign, name in named:
-        cut = gROOT.GetListOfSpecials().FindObject(name.strip())
-        xrd = xrd if cut is None else _kept(xrd, cut, sign == "-")
+    if three_d_kind(stripped):
+        return _in_depth(xrd, cuts), stripped
+    for cut, outside in cuts:
+        xrd = _kept(xrd, cut, outside)
     return xrd, stripped

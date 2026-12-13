@@ -68,6 +68,7 @@ from .shapes import (
     TGeoTube,
     TGeoTubeSeg,
 )  # fmt: skip
+from .vertex import Geom
 from .volumes import (
     TGeoNode,
     TGeoNodeMatrix,
@@ -92,7 +93,7 @@ __all__ = [
     "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
     "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
     "TGeoPatternFinder",
-    "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
+    "Geom", "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
 
 globals().update(PATTERNS)

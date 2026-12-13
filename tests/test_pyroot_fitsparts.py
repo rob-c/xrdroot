@@ -5,12 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
 from xrdroot.canvas.image import paint_image
-from xrdroot.errors import UnsupportedFeatureError
 
 
 def test_a_vector_is_made_every_way_root_makes_one() -> None:
@@ -52,17 +50,6 @@ def test_a_picture_is_made_from_values_and_a_palette() -> None:
     expect((empty, False), (picture.IsValid(), True),
            (picture.rgba[1, 0].tolist(), [0, 0, 255, 255]),
            (picture.rgba[0, 1].tolist(), [255, 0, 0, 255]))  # fmt: skip
-
-
-def test_what_a_picture_cannot_do_yet_is_refused() -> None:
-    with pytest.raises(UnsupportedFeatureError, match="TImage::Open"):
-        ROOT.TImage.Open("x.png")
-    with pytest.raises(UnsupportedFeatureError, match="made to a size"):
-        ROOT.TASImage(10, 10)
-    with pytest.raises(UnsupportedFeatureError, match="TASImage::WriteImage"):
-        ROOT.TImage.Create().WriteImage("x.png")
-    with pytest.raises(AttributeError):
-        ROOT.TImage.Create().Nothing  # noqa: B018
 
 
 def test_an_empty_picture_paints_nothing() -> None:

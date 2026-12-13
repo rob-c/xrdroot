@@ -16,7 +16,10 @@ object puts it on the current pad.
 from __future__ import annotations
 
 import atexit
+from typing import Any
 
+from ...image import Image
+from ..core.wrapping import register
 from . import hook
 from . import padfile as padfile  # teaches the writer what a pad is written as
 from .canvas import TCanvas
@@ -25,12 +28,16 @@ from .compare import compare_images
 from .contextmenu import TContextMenu
 from .curly import TCurlyArc, TCurlyLine
 from .decorations import TFrame
+from .gllights import TGLLightSet
 from .globjects import TGLParametricEquation, TGLTH3Composition, TGLVertex3
 from .glviewer import (
     TGLAutoRotator,
     TGLCamera,
     TGLClip,
     TGLClipSet,
+    TGLFaceSet,
+    TGLOrthoCamera,
+    TGLPerspectiveCamera,
     TGLRnrCtx,
     TGLUtil,
     TGLViewer,
@@ -39,12 +46,13 @@ from .glviewer import (
 from .glwindows import TGLEmbeddedViewer, TGLSAViewer
 from .gradients import TColorGradient, TLinearGradient, TRadialGradient
 from .graphtime import TGraphTime
-from .guinames import TFitPanel, TRootCanvas
+from .guinames import TFitPanel, TRootCanvas, TStructViewer
 from .legend import TLegend, TLegendEntry
 from .multierrors import TGraphMultiErrors
 from .output import close_books
 from .pads import TPad, gPad
 from .painters import THistPainter
+from .paletteaxis import TPaletteAxis
 from .paves import TDiamond, TPave, TPaveLabel, TPaveStats, TPavesText, TPaveText
 from .pie import TPie, TPieSlice
 from .postscript import TPDF, TSVG, TPostScript, TVirtualPS, close_devices
@@ -61,8 +69,9 @@ from .shapes import (
     TPolyMarker,
     TWbox,
 )
+from .signals import TPyDispatcher
 from .style import TStyle, get_style, gStyle, set_style
-from .text import TAnnotation, TGaxis, TLatex, TMathText, TPaletteAxis, TText
+from .text import TAnnotation, TGaxis, TLatex, TMathText, TText
 from .virtualx import TVirtualX, gVirtualX
 from .webcanvas import TWebCanvas
 
@@ -70,10 +79,13 @@ __all__ = [
     "TVirtualX",
     "gVirtualX",
     # the windows ROOT opens, recorded rather than drawn
-    "TRootCanvas", "TRootBrowser", "TFitPanel", "TBrowserPlugin", "TContextMenu",
+    "TRootCanvas", "TRootBrowser", "TFitPanel", "TStructViewer", "TBrowserPlugin",
+    "TContextMenu",
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
-    "TGLClipSet", "TGLCamera", "TGLAutoRotator", "TViewer3DPad",
+    "TGLClipSet", "TGLFaceSet", "TGLLightSet", "TGLCamera", "TGLOrthoCamera",
+    "TGLPerspectiveCamera", "TPyDispatcher",
+    "TGLAutoRotator", "TViewer3DPad",
     "TGLTH3Composition", "TGLParametricEquation", "TGLVertex3",
     # pads
     "TCanvas", "TPad", "gPad", "TFrame",
@@ -99,6 +111,15 @@ __all__ = [
 
 globals().update(PALETTE_NUMBERS)
 
+
+def _picture(image: Any) -> Any:
+    """A ``TASImage`` read from a file; the pictures' own module is loaded for the first one."""
+    from .images import read
+
+    return read(image)
+
+
 hook.install()
+register(kind=Image, factory=_picture)
 atexit.register(close_books)
 atexit.register(close_devices)

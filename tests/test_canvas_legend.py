@@ -9,8 +9,9 @@ for ``f``, a bar for ``e`` - with ends for a graph's - and a marker for ``p``.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
-import pytest
 
 from test_canvas_draw import _graph, filled, fills, lines, make, marks, prim, words
 from xrdroot import Histogram
@@ -52,8 +53,13 @@ def test_a_fill_alone_is_outlined_and_an_error_bar_has_ends_only_for_a_graph():
     assert marks(ax)  # the graph's marker
 
 
-def test_a_two_dimensional_histogram_drawn_lego_same_is_drawn_flat_and_says_so():
+def test_a_two_dimensional_histogram_drawn_lego_same_is_drawn_in_depth_without_axes():
+    """``PaintLego`` draws a box of its own over whatever is there, and leaves out its axes."""
     h = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
     h.fill(np.array([0.5]), np.array([0.5]))
-    with pytest.warns(match="three dimensions"):
-        make([(h, "col"), (h, "lego same")]).plot()
+    alone = make([(h, "lego")]).plot()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        over = make([(h, "lego"), (h, "lego same")]).plot()
+    assert len(over.axes[0].texts) == len(alone.axes[0].texts)
+    assert len(lines(over.axes[0])) > len(lines(alone.axes[0]))

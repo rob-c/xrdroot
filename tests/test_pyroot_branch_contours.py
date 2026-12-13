@@ -44,12 +44,14 @@ def test_a_users_levels_are_the_ones_drawn(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_levels_without_the_users_bit_are_remade(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``fContour`` without ``kUserContour`` - gStyle's own - is remade: twenty levels."""
+    """``fContour`` without ``kUserContour`` is as many levels as ``SetContour`` asked for, and
+    remade as they are drawn: evenly, from the least of the contents up."""
     h = _cone()
     h._core["fContour"] = np.array([0.8, 1.2, 1.6])
     seen = spy(monkeypatch)
     make([(h, "cont3")]).plot()
-    assert len(seen[0]) == 20
+    low, high = h.values().min(), h.values().max()
+    assert seen[0] == pytest.approx([low + (high - low) / 3 * at for at in range(3)])
     assert _user_contours({"fBits": USER_CONTOUR}) == ()
 
 

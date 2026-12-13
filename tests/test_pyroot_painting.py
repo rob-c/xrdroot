@@ -28,8 +28,9 @@ def test_a_histogram_is_painted_with_a_frame_title_and_stats_box_from_gstyle():
     gaussian().Draw()
     assert _classes(c) == ["TFrame", "TH1D", "TPaveText", "TPaveStats"]
     c.Update()
-    assert _stats_lines(c)[:2] == ["h", "Entries = 1000"]
-    assert [line.split(" =")[0] for line in _stats_lines(c)] == ["h", "Entries", "Mean", "Std Dev"]
+    assert _stats_lines(c)[:2] == ["h", "Entries = 1000   "]
+    names = [line.split("=")[0].strip() for line in _stats_lines(c)]
+    assert names == ["h", "Entries", "Mean", "Std Dev"]
     title = c.GetPrimitive("title")
     assert title.GetListOfLines()[0].GetTitle() == "A Gaussian"
     x1, x2 = title.GetX1NDC(), title.GetX2NDC()
@@ -63,7 +64,7 @@ def test_a_stats_box_keeps_its_place_and_its_own_options_across_updates():
     stats.SetOptStat(11)
     c.Update()
     assert c.GetPrimitive("stats") is stats and stats.GetX1NDC() == 0.1
-    assert _stats_lines(c) == ["h", "Entries = 1000"]
+    assert _stats_lines(c) == ["h", "Entries = 1000   "]
 
 
 def test_histograms_drawn_same_have_no_stats_box_and_sames_have_theirs():
@@ -86,7 +87,7 @@ def test_a_fitted_histogram_describes_its_fit_as_opt_fit_asks_in_a_wider_box():
     wrapped.Draw()
     c.Update()
     lines = _stats_lines(c)
-    assert "#chi^{2} / ndf = 30 / 39" in lines and any(line.startswith("p0") for line in lines)
+    assert "#chi^{2} / ndf =    30 / 39" in lines and any(line.startswith("p0") for line in lines)
     stats = c.GetPrimitive("stats")
     assert stats.GetX2NDC() - stats.GetX1NDC() == pytest.approx(0.36)
 
@@ -267,6 +268,10 @@ def test_a_title_box_is_gstyles_size_when_it_sets_one_and_a_pixel_font_is_sized_
     assert height == pytest.approx(1.1 * 20 / max(decorations._pad_pixels(c)))
 
 
+def _painted_names(pad):
+    return [getattr(obj, "members", {}).get("fName") for obj, _ in snapshot.prepare(pad)]
+
+
 def test_the_stats_box_is_in_the_histograms_functions_and_a_renamed_one_stays_drawn():
     """hist016 finds the box by ``GetListOfFunctions()->FindObject("stats")``; hist060 renames
     it, edits its lines and turns the stats off - and ROOT still draws the box it edited."""
@@ -285,12 +290,15 @@ def test_the_stats_box_is_in_the_histograms_functions_and_a_renamed_one_stays_dr
     assert box.GetSize() == 4 and box.GetLine(3).GetTitle() == "Test = 10"
     box.SetName("mystats")
     h.SetStats(0)
-    names = [getattr(obj, "members", {}).get("fName") for obj, _ in snapshot.prepare(c)]
+    names = _painted_names(c)
     assert "mystats" in names
     c.Update()
     assert len(h.GetListOfFunctions()) == 1
-    box.SetName("stats")
-    names = [getattr(obj, "members", {}).get("fName") for obj, _ in snapshot.prepare(c)]
+    box.SetName("stats")  # ROOT 6.40.04 goes on drawing it, until it is told again by that name
+    names = _painted_names(c)
+    assert "stats" in names
+    h.SetStats(0)
+    names = _painted_names(c)
     assert "stats" not in names and "mystats" not in names
 
 
@@ -368,3 +376,85 @@ def test_a_formula_or_a_clamped_title_is_boxed_without_the_plain_one_s_leading(t
     title = "An example fit to the background-only model"
     ROOT.TH2F("h102", title, 4, -4.0, 4.0, 4, -4.0, 4.0).Draw()
     assert _title_ink(clamped, tmp_path / "clamped.png") == 434
+
+
+def _boxed(hist, stat, fit=0, **style):
+    """The stats box ``hist`` is painted with, and its lines."""
+    for name, value in style.items():
+        getattr(ROOT.gStyle, f"Set{name}")(value)
+    ROOT.gStyle.SetOptStat(stat)
+    ROOT.gStyle.SetOptFit(fit)
+    canvas = ROOT.TCanvas("cb", "cb", 700, 500)
+    hist.Draw()
+    canvas.Update()
+    box = hist.GetListOfFunctions().FindObject("stats")
+    return box, [line.GetTitle() for line in box.GetListOfLines()]
+
+
+def _live(name):
+    """``gaussian()`` as a script's own ``TH1D``."""
+    hist = ROOT.TH1D(name, "", 40, -4, 4)
+    for x in np.random.default_rng(1).normal(size=200):
+        hist.Fill(x)
+    return hist
+
+
+def _height_of(box):
+    return round(box.GetY2NDC() - box.GetY1NDC(), 6)
+
+
+def test_a_stats_box_is_as_tall_as_its_options_ask_and_says_a_range_by_its_bins():
+    """The lines and heights are ROOT 6.40.04's of the same histogram."""
+    h = ROOT.TH1D("h", "t", 4, 0, 4)
+    for x in (0.5, 1.5, 1.5, 2.5, 2.5, 2.5, 3.5, -1, 7, 8):
+        h.Fill(x)
+    box, lines = _boxed(h, 222001111)
+    assert lines[2:] == [
+        "Mean  =  2.071", "Std Dev   = 0.9035", "Integral(w) =      7",
+        "Skewness = -0.2135 #pm 0.9258", "Kurtosis = -0.7325 #pm  1.852",
+    ]  # fmt: skip
+    assert _height_of(box) == 0.4
+    h.GetListOfFunctions().Remove(box)
+    h.GetXaxis().SetRange(2, 3)
+    _, lines = _boxed(h, 1001100)
+    assert lines == [f"Mean  = {h.GetMean():6.4g}", f"Std Dev   = {h.GetStdDev():6.4g}",
+                     "Integral =      5"]  # fmt: skip
+
+
+def test_a_stats_box_takes_gstyles_formats_and_a_font_in_pixels_its_size():
+    h = _live("ff")
+    box, lines = _boxed(h, 1100, StatFormat="8.3f", StatFont=43, StatFontSize=14)
+    assert lines[0] == f"Mean  = {h.GetMean():8.3f}"
+    assert (box.members["fTextSize"], _height_of(box)) == (14, 0.08)  # quarters of fStatH
+    box.SetStatFormat("4.1f")
+    drawn = ROOT.gPad.GetCanvas()
+    _elsewhere, _ = ROOT.TCanvas("elsewhere"), ROOT.gStyle.SetOptStat(11)
+    drawn.Modified()
+    drawn.Update()  # what the box says stands, once it is made, but in the current pad
+    assert box.GetListOfLines()[0].GetTitle() == f"Mean  = {h.GetMean():4.1f}"
+
+
+def test_the_fit_of_a_grid_is_given_a_boxs_height_more():
+    h = ROOT.TH2D("g", "t", 2, 0, 2, 2, 0, 2)
+    for x, y in ((0.5, 0.5), (1.5, 0.5), (1.5, 1.5)):
+        h.Fill(x, y)
+    fitted = Function("f", "pol1", range=(0.0, 2.0), parameters=[1.0, 0.0])
+    fitted.fit_result = {"chi2": 0.0, "ndf": 1, "npfits": 3}
+    h._xrd.functions.append(fitted)
+    box, lines = _boxed(h, 11, 1)
+    assert lines[2] == "#chi^{2} / ndf =      0 / 1" and _height_of(box) == 0.24
+
+
+def test_a_stats_box_taken_out_of_the_functions_is_made_again_as_gstyle_then_says():
+    h = _live("again")
+    box, _ = _boxed(h, 11)
+    drawn = ROOT.gPad.GetCanvas()
+    _elsewhere, _ = ROOT.TCanvas("elsewhere"), ROOT.gStyle.SetOptStat(1111)
+    drawn.Modified()
+    drawn.Update()
+    assert len(box.GetListOfLines()) == 2
+    h.GetListOfFunctions().Remove(box)
+    drawn.Modified()
+    drawn.Update()
+    other = h.GetListOfFunctions().FindObject("stats")
+    assert other is not box and len(other.GetListOfLines()) == 4

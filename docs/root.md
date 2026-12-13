@@ -1501,15 +1501,18 @@ read off the object, the same layers, onto the pad's axes. What a pad adds:
 
 | Class | Drawn as |
 | --- | --- |
-| data | onto the pad's frame, whose range, scales and titles are the pad's; a `COLZ` scale where its `TPaletteAxis` was, or in the pad's right margin; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
-| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`) |
+| data | onto the pad's frame, whose range, scales and titles are the pad's; each graph of a multigraph by the option it was added with, and the multigraph's fits over them; in the colours and palette the canvas saved, when it saved any |
+| `COL`, `COLZ` | a two-dimensional histogram's bins as `PaintColorLevels` shades them: each a box of whole pixels in the palette's colour for its level, of `gStyle`'s twenty or those `SetContour` asked for or gave, from the histogram's minimum to its maximum, in logarithms on a pad drawn `SetLogz`; a bin nothing was filled in is left bare. With `Z`, the scale beside the frame as `TPaletteAxis` paints it, the levels as boxes and their axis — where a saved `TPaletteAxis` was, along the bottom if that is wider than it is tall, and with `CJUST` each level labelled where it starts |
+| `TEXT` | each bin's content at its middle, in `gStyle`'s text font at two hundredths of the pad for each unit of the marker's size; over a one-dimensional histogram's bin and on end, unless `TEXTnn` says an angle |
+| stats box | a saved `TPaveStats` with the lines it was saved with, a name on the left and its value on the right; a histogram saved without one, not drawn `SAME` nor told `kNoStats`, gets `gStyle`'s — its name, entries, mean and standard deviation (`SetOptStat(1111)`). Its lines are `PaintStat`'s to the space: along each axis of two or three, a profile's of what it averages as well, errors for a digit of 2, and what lies round a two-dimensional histogram in its eight places |
 | title | the `title` pave a drawn pad saved; one saved undrawn gets its histogram's or graph's title at the top, as `gStyle` puts it |
 | `TText`, `TLatex` | at `fX`, `fY` in the axes' units or, `SetNDC`, the pad's fractions; `TLatex`'s `#` mathematics laid out as `TLatex` lays it out — Greek letters and symbols from the Symbol font, `^{}` and `_{}`, `#sqrt` and `#sqrt[n]`, `#frac`, `#splitline`, `#sum` and `#int` with their limits, `#bar` and the other accents drawn as lines, `#left` and `#right` brackets grown to fit, `#it`, `#bf`, `#font`, `#color`, `#scale`, `#kern`, `#lower` — and a string whose braces do not match drawn as nothing, as ROOT draws it |
 | `TLine`, `TArrow`, `TBox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker` | as their attributes say; an arrow's head by its `fOption` (`"|>"`, `"<|>"`, `"->-"`...), an ellipse's or a crown's slice by `fPhimin` and `fPhimax`, a polyline filled when drawn `f`, a box outlined only when it is hollow |
 | `TGaxis` | as `TGaxis::PaintAxis` draws one, and a frame's axes too: a line graduated from `fWmin` to `fWmax` in round steps as `fNdiv` asks (`THLimitsFinder`'s), logarithmically for `G` in `fChopt`, its ticks on the side `+` or `-` names and its labels opposite (or with them, `=`; none, `U`), a common `×10^n` where the labels would be long, its title at its far end |
 | `TPave`, `TPaveText`, `TPaveLabel`, `TLegend` | the box, its border and shadow (on the sides `fOption` names), and its lines stacked in it, or its entries in `fNColumns` columns as wide as their widest labels, each a symbol — `l` line, `p` marker, `f` fill, `e` error bar, `h` a header of its own row — drawn in the style of the thing it stands for |
-| `LEGO`, `SURF` | a two-dimensional histogram as `THistPainter::PaintLego` and `PaintSurface` draw it: seen from the pad's `fTheta` and `fPhi` through `TView3D`, its blocks or its mesh drawn front to back with the lines behind them hidden (`TPainter3dAlgorithms`' moving screen), the box's back walls lined at the z axis's divisions, and its three axes along the box's nearer edges |
+| `LEGO`, `SURF` | a two-dimensional histogram as `THistPainter::PaintLego` and `PaintSurface` draw it: seen from the pad's `fTheta` and `fPhi` through `TView3D`, its blocks or its mesh drawn front to back with the lines behind them hidden (`TPainter3dAlgorithms`' moving screen), the box's back walls lined at the z axis's divisions, and its three axes along the box's nearer edges. `SURF1` to `SURF7` and `LEGO1` to `LEGO4` fill the faces as ROOT does, by height in the palette's colours, in the fill colour, or lit by a lamp (`SURF4`), with `Z` for the scale, `FB` and `BB` without the box's front or back, `0` without empty blocks, `SAME`, and a `TCutG` by name in square brackets; on logarithmic axes too |
 | three dimensions | a `TH3` drawn `LEGO` or `BOX` as `PaintH3BoxRaster` draws it, a box in each bin as big as the cube root of its share of the highest, hidden lines hidden by the raster screen; drawn `ISO`, the surface where its contents cross their mean, lit as `PaintH3Iso` lights it and filled in 28 shades of its fill colour - found through tetrahedra where ROOT uses its own marching cubes, so its triangles differ a little |
+| `CONT`, `CONT4` | the levels filled in their colours: what each level's joined segments go round, one over another, or each band of heights between the bins' centres |
 | `CONT1`, `CONT2`, `CONT3` | contour lines as `PaintContour` finds them, cell by cell of the bins' centres at `gStyle`'s twenty levels: each level in its palette colour, its line style, or all in the histogram's own line |
 
 Colours are ROOT's by index, from the table [Drawing](#drawing) uses —
@@ -1719,12 +1722,17 @@ it becomes the `Canvas` and `Pad` a file would have given: data as the
 histogram, graph or function it wraps (`._xrd`), every drawing class as a
 `Primitive` of its members. What ROOT adds when it paints a pad is made then,
 from `gStyle`, the way `THistPainter` makes it: the `TFrame`; the `title`
-pave at `TitleX`/`TitleY` by `TitleAlign`; and a `TPaveStats` after each
-histogram shown with its statistics, and each fitted graph with `SetOptFit`,
-of the lines `PaintStat` writes (`"Entries = 1000"`), at `StatX`/`StatY`, a
-quarter of `StatH` tall per line and 1.8 times as wide for a fit. `Update()`
-makes them at once, so `gPad.GetPrimitive("stats")` finds the box to move,
-and a box moved keeps its place. The colours a session makes and a palette
+pave at `TitleX`/`TitleY` by `TitleAlign`; the `TPaletteAxis` of a histogram
+drawn with a `Z`, named `palette` and first in its `GetListOfFunctions()`,
+whose label, title and tick settings are the histogram's z axis's; and a
+`TPaveStats` after each histogram shown with its statistics, and each fitted
+graph with `SetOptFit`, of the lines `PaintStat` writes
+(`"Entries = 1000   "`), at `StatX`/`StatY`, `StatFontSize` tall per line -
+two for a digit of 2 - and 1.8 times as wide for a fit. `Update()` makes them
+at once, so `gPad.GetPrimitive("stats")` or
+`GetListOfFunctions().FindObject("palette")` finds the box to move, and a box
+moved keeps its place; the stats box keeps the options and formats it was
+made with too. The colours a session makes and a palette
 other than `kBird` go with the canvas as the colour tables a saved one
 carries.
 
@@ -1779,10 +1787,11 @@ loads those fonts says so as ROOT does when they are missing.
 
 | What | ROOT's names here |
 | --- | --- |
-| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
+| canvases and pads | `TCanvas`, `TPad`, `gPad`: `cd`, `Divide`, `Draw`, `Clear`, `Close`, `Update`, `Modified`, `Paint`, `SetLogx`/`y`/`z`, `SetGrid`, `SetGridx`/`y`, `SetTicks`, `SetTickx`/`y`, `SetLeftMargin` and the other three, `SetMargin`, `SetFillColor`, `SetFrameFillColor` and the frame's line and border, `SetBorderMode`/`Size`, `Range`, `GetRange`, `GetUxmin`/`Uxmax`/`Uymin`/`Uymax`, `RangeAxis`, `XtoAbsPixel`, `XtoPixel`, `UtoAbsPixel`, `UtoPixel`, `AbsPixeltoX`, `PixeltoX` and the same of `Y` and `V`, `GetFrame`, `DrawFrame`, `BuildLegend`, `GetListOfPrimitives`, `FindObject`, `GetPrimitive`, `GetPad`, `GetMother`, `GetCanvas`, `SaveAs`, `Print`, `ls`, `Write` - the pad and what it draws as ROOT writes them, parallel coordinates with their entry list, so ROOT reads the file back and draws it; a canvas's `GetWw`/`Wh`, `GetWindowWidth`/`Height`, `SetCanvasSize`, `SetWindowSize` |
+| pictures | `TImage`, `TASImage`, `TAttImage`, `TImagePalette`, `gHistImagePalette`, `gWebImagePalette`, `TImageDump`: `TImage::Create`, `Open`, `ReadImage` and `WriteImage` (PNG, JPEG, GIF and animated GIF, XPM, BMP, TIFF), `SetImage` of numbers and a palette, `FromPad`, `Draw` (`N`, `X`, `Z`, `T x,y,#tint`), `Zoom`, `Scale`, `Tile`, `Crop`, `Pad`, `Flip`, `Mirror`, `Merge` in the ways libAfterImage names, `HSV`, `Gray`, `Gradient`, `Bevel`, `Vectorize`, `FillRectangle`, `DrawLine`, `DrawRectangle`, `DrawBox`, `PutPixel`, `DrawText` from a font's file, `GetArgbArray` (the pixels themselves), `GetRgbaArray`, `GetArray`, `GetVecArray`; every pixel as ROOT has it. A colour is read by name too, which ROOT does only where there is an X11 display; polygons, curves, spans and blurs are refused |
 | styles | `TStyle`, `gStyle`: a `Set` and `Get` for every field of ROOT's - `SetOptStat` (digits or `"nemruoisk"`), `SetOptFit`, `SetOptTitle`, `SetStatX`..., `SetTitleX`..., `SetTitleFontSize`, `SetLabelSize(size, "xyz")` and every per-axis field, `SetPadTickX`, `SetPalette(number or kBird, kRainBow...)` or colours of one's own; `set_style("Plain")` for `gROOT->SetStyle` - `Modern`, `Plain`, `Classic`, `Default`, `Bold`, `Video`, `Pub`, `ATLAS`, `BELLE2` |
 | colours | `TColor(index, r, g, b)`, `TColor.GetColor(r, g, b)` or `("#rrggbb")` (an existing colour when there is one), `GetFreeColorIndex` (1179 at the start, as in ROOT), `CreateGradientColorTable`, `GetColorBright`/`Dark`/`Transparent`; `DefinedColors` (whether colours have been defined since it was last asked, counted as ROOT counts them: `1` makes it say yes always, `-1` counts afresh - a canvas written here carries the colours made whatever it says); the palettes `kDeepSea` to `kCividis` by name |
-| text | `TText`, `TLatex`, `TMathText`: `DrawText`, `DrawLatex`, `DrawLatexNDC`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
+| text | `TText`, `TLatex`, `TMathText` (TeX's mathematics, `\frac` and all, set as ROOT's `mathtext` sets it): `DrawText`, `DrawLatex`, `DrawLatexNDC`, `DrawMathText`, `SetNDC`, `SetTextAlign`/`Size`/`Font`/`Angle`/`Color` |
 | paves and legends | `TPave`, `TPaveText` (`AddText`, `AddLine`, `GetLine`, `SetAllWith`), `TPaveLabel` (`DrawPaveLabel`), `TPaveStats`, `TLegend` (`AddEntry(obj or name, label, "lpfe")`, `SetHeader`, `SetNColumns`, `SetBorderSize`, `SetMargin`), `TLegendEntry` |
 | shapes | `TLine`, `TArrow`, `TBox`, `TWbox`, `TEllipse`, `TArc`, `TCrown`, `TMarker`, `TPolyLine`, `TPolyMarker`, `TGaxis`, and their `DrawLine`, `DrawBox`, `DrawArrow`, `DrawEllipse`, `DrawArc`, `DrawMarker`, `DrawPolyLine`, `DrawAxis` |
 | the web canvas | `TWebCanvas`: `ProduceImage`, `ProduceImages`, `BatchImageMode`/`SetBatchImageMode`, `CreatePadJSON`, `CreateCanvasJSON`, `StoreCanvasJSON`, `ProduceJSON`, `IsCustomScripts`/`SetCustomScripts`/`GetCustomScripts`, `AddCustomClass`/`IsCustomClass`, `AddFont`, `IsReadOnly`/`SetReadOnly` - the browser window itself is refused, saying what to use instead |
@@ -1832,7 +1841,9 @@ polycones and polygons, extruded polygons, tessellated solids (from
 Wavefront `.obj` files too) and Boolean composites, which are drawn as their
 components are; `TGeoTranslation`, `TGeoRotation` (Euler's angles or
 GEANT3's, and back), `TGeoCombiTrans`, `TGeoHMatrix`; `TGeoVolume`,
-`TGeoVolumeAssembly`, `TGeoNode`, `TGeoIterator` and iterator plugins; the
+`TGeoVolumeAssembly`, `TGeoNode`, `TGeoIterator` and iterator plugins;
+`InspectShape`, which prints any solid's numbers, and GEANT3's solids with a
+size below zero, which `CloseGeometry` fits to the volume they are put in; the
 visible depth and the visualisation options (`SetVisLevel`,
 `SetVisOption`, `SetTopVisible`, `VisibleDaughters`); and the old package's
 `TGeometry`, `TNode` with its seven visibility codes and `SetBomb`'s
@@ -1862,6 +1873,17 @@ program's own hooks asked first. Drawing picks the visible depth as ROOT's
 painter does: the deepest at which no more than `SetMaxVisNodes` (10000)
 nodes are painted, until `SetVisLevel` fixes one.
 
+**Geometries written to files.** `Export("detector.root")` writes the geometry as
+ROOT does, member for member: elements and isotopes, materials, media, every
+solid above, matrices, volumes with how often each is placed and which of its
+daughters overlap, optical surfaces and the tables they refer to - and, for
+the option `"v"` (the default), each volume's `TGeoVoxelFinder`, its daughters
+sliced along each axis. One that was read is written as it was read. A volume
+divided by a pattern, and the solids there is no class for (`TGeoHalfSpace`,
+`TGeoScaledShape`), are refused by name. A tessellated solid's corners are
+`ROOT::Geom::Vertex_t`, with a vector's arithmetic. A composite's expression
+is read as ROOT's is: `+`, `-` and `*` are done in the order they are written.
+
 **The OpenGL viewer.** `vol->Draw("ogl")`, or `gPad->GetViewer3D("ogl")`,
 gives the pad a `TGLSAViewer`: "ROOT's GL viewer", with ROOT's File, Camera
 and Help menus, drawing with plotly in Qt's web engine. It turns, zooms and
@@ -1871,9 +1893,12 @@ what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
 `SetCurrentCamera(TGLViewer::kCameraOrthoXOY)` and the other ten cameras,
 `CurrentCamera().RotateRad(...)`, `UseLightColorSet`, `SetClearColor`,
 `SetGuideState`, a clip plane or box through `GetClipSet()`,
-`GetAutoRotator()->Start()` - and saves what it shows with `SavePicture`
+`GetAutoRotator()->Start()`, the lamps of `GetLightSet()`, which are kept but
+do not change how the page is lit - and saves what it shows with `SavePicture`
 (PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
 In batch nothing opens; a picture is drawn off the screen.
+`TStructViewer` is recorded, not drawn: it keeps the object, the colours and the links it is
+given, and refuses the sizes in memory ROOT's boxes are drawn by.
 
 ```python
 geom = ROOT.TGeoManager.Import("aleph.root")
@@ -2066,9 +2091,16 @@ entries back. ROOT shows these in a web browser; run in batch there is none, so
 `Show` and `Update` show nothing, as in ROOT's batch mode, and `SaveAs` - which
 ROOT renders through a headless browser - draws the canvas with matplotlib
 instead and writes the image its suffix names (PNG, JPEG, SVG, PDF, EPS, PS),
-with a warning naming what it leaves out: a ROOT 6 object, and a frame's axes.
+with a warning naming what it leaves out: the axes of a frame with no ROOT 6
+object on it, and a font to be fetched. A `TObjectDrawable`'s histogram, graph,
+function or legend is drawn by ROOT 6's painters, inside its pad's frame, on
+the frame's own axes when `drawAxes` is set and they have a range.
 `gEnv`, ROOT's resources from `.rootrc` files, is there for the settings macros
 read and set.
+
+**Windows, buttons and menus.** ROOT's GUI classes - `TGMainFrame`, `TGTextButton`, `TGListBox`, `TGNumberEntry`, `TGPopupMenu` and the rest of them, with their bases, member functions and enumerators - are made and told things as ROOT makes them in batch mode, where no window is opened either: a frame keeps its size, options and children, a button its text less the mark of its key, a list its lines and the one selected, a slider its range. What only a screen could answer is refused in a sentence - where a frame was laid out (`TGFrame::Print`), or a recorded session played back (`TRecorder::Replay`) - and so is Eve's event display (`TEveManager::Create`), which ROOT stops at in batch mode as well. `gEve` is the null pointer. `TClass::GetMenuList` and `MakeCustomMenuList` give the items of a class's context menu, which a macro may add to with `TClassMenuItem`. `TPyDispatcher` makes a Python function a slot.
+
+**Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. A browser of their own - `Show("headless")`, `RBrowser`, `RGeomDescription`'s viewer - and waiting for someone to answer are refused.
 
 **A server of published objects.** `THttpServer("http:8080")` publishes what a program registers with it to a browser: ROOT's own REST endpoints, answered in plain Python's `http.server` from a thread of their own, on the loopback unless the URL names another address. The URL is ROOT's — `http:port` or `http:host:port`, which `http://host:port` and a trailing slash name as well — and its options are ROOT's too: `top=` names the root of the hierarchy, `rw` lets a browser call the published objects' methods, and `thrds=` is accepted and changes nothing here, since every request is already a thread. `Register` publishes an object under its own name in a folder made on the way, `RegisterCommand` publishes a button — a C++ statement, which runs through the translator, or `/path/->Method(args)`, which calls that object's method — and `Hide`, `SetItemField`, `CreateItem`, `SetTopName`, `SetReadOnly`, `SetJSROOT` and `SetDefaultPage` are the rest of what a program says about it.
 
@@ -2083,7 +2115,7 @@ serv.CreateItem("/Debug", "debug output")
 serv.SetItemField("/Debug", "_kind", "Text")
 ```
 
-`/h.json` is the hierarchy the tree is drawn from, `/<path>/root.json` the object as ROOT's `TBufferJSON` writes it (at either of the four compact levels, `?compact=0` to `3`), `/<path>/root.bin` the object streamed as the file writer lays it out, `/<path>/exe.json?method=` the value one of its methods returns, `/<path>/cmd.json` a command — `0` when it ran and `false` when it could not, which is what ROOT answers — and `/<path>/item.json` one item without its children. A browser drawing the tree is told only the fields that decide how an item looks, the ones ROOT spells with a leading `_`; the item's own value, the text of a `Text` item say, comes with `item.json`. The page itself loads JSROOT from the CDN `SetJSROOT` names — ROOT's own by default — and `SetDefaultPage` serves a page of your own in its place.
+`/h.json` is the hierarchy the tree is drawn from, `/<path>/root.json` the object as ROOT's `TBufferJSON` writes it (at either of the four compact levels, `?compact=0` to `3`), `/<path>/root.bin` the object streamed as the file writer lays it out, `/<path>/exe.json?method=` the value one of its methods returns, `/<path>/cmd.json` a command — `0` when it ran and `false` when it could not, which is what ROOT answers — and `/<path>/item.json` one item without its children. A browser drawing the tree is told only the fields that decide how an item looks, the ones ROOT spells with a leading `_`; the item's own value, the text of a `Text` item say, comes with `item.json`. The page itself loads JSROOT from the CDN `SetJSROOT` names — ROOT's own by default — and `SetDefaultPage` serves a page of your own in its place. What the server has no answer for is asked of `MissedRequest`, which a class made from `THttpServer` overrides: it is handed the request as a `THttpCallArg` and puts its answer in it, whole or - with `SetChunked` - a piece at a time.
 
 Nothing of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
 

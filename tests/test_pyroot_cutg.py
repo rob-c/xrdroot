@@ -97,3 +97,68 @@ def test_a_histogram_with_a_cut_is_painted(tmp_path: Any) -> None:
     filled().Draw("col [cut]")
     ROOT.gPad.SaveAs(str(tmp_path / "cut.png"))
     assert (tmp_path / "cut.png").exists()
+
+
+def _square(name: str = "cut") -> Any:
+    """A cut round the middle of :func:`_steps`."""
+    made = ROOT.TCutG(name, 5)
+    for i, (x, y) in enumerate(((1, 1), (3, 1), (3, 3), (1, 3), (1, 1))):
+        made.SetPoint(i, x, y)
+    return made
+
+
+def _steps() -> Any:
+    h = ROOT.TH2F("steps", "", 4, 0, 4, 4, 0, 4)
+    for i in range(16):
+        h.SetBinContent(i % 4 + 1, i // 4 + 1, i + 1)
+    return h
+
+
+INNER = [[False] * 4, [False, True, True, False], [False, True, True, False], [False] * 4]
+
+
+@pytest.mark.parametrize(("option", "outside"), [("surf1 [cut]", False), ("lego2 [-cut]", True)])
+def test_a_surface_drawn_with_a_cut_leaves_bins_out_and_keeps_their_contents(
+    option: str, outside: bool
+) -> None:
+    cut, h = _square(), _steps()
+    drawn, stripped = cut_drawn(h, option)
+    assert "[" not in stripped and cut.GetName() == "cut"
+    assert np.array_equal(~drawn.outside, np.array(INNER) != outside)
+    assert np.array_equal(drawn.values(), h._xrd.values())
+
+
+def test_a_function_of_two_variables_is_drawn_within_a_cut_as_the_histogram_it_fills() -> None:
+    cut, f = _square(), ROOT.TF2("f", "x+y", 0, 4, 0, 4)
+    f.SetNpx(4)
+    f.SetNpy(4)
+    drawn, _option = cut_drawn(f, "surf1 same bb [cut]")
+    assert np.array_equal(~drawn.outside, INNER) and cut.IsInside(2, 2)
+    flat, _option = cut_drawn(f, "col [cut]")
+    assert np.array_equal(flat.values() != 0, INNER)
+
+
+def test_a_cut_there_is_none_of_or_a_drawing_of_one_axis_is_drawn_whole() -> None:
+    _square()
+    h, line = _steps(), ROOT.TH1F("line", "", 4, 0, 4)
+    assert cut_drawn(h, "surf1 [none]") == (h, "surf1 ")
+    assert cut_drawn(line, "hist [cut]") == (line, "hist ")
+
+
+@pytest.mark.parametrize(
+    ("option", "first", "second"),
+    [
+        ("surf1 same", "surf1 ", "surf1 same"),
+        ("SAME lego", " lego", "SAME lego"),
+        ("col [same]", "col [same]", "col [same]"),
+    ],
+)
+def test_a_histogram_drawn_same_on_a_pad_as_it_was_made_has_axes_of_its_own(
+    option: str, first: str, second: str
+) -> None:
+    """``TH1::Draw``: there is nothing to be the same as, unless ``same`` is a cut's name."""
+    canvas = ROOT.TCanvas("first", "", 200, 200)
+    _steps().Draw(option)
+    _steps().Draw(option)
+    options = [one for _obj, one in canvas.primitives]
+    assert options == ([first] if "[" in option else [first, second])

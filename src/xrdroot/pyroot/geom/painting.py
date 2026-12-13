@@ -40,7 +40,7 @@ def walk(volume: Any, matrix: Matrix = IDENTITY, level: int = 1,
          path: tuple[Any, ...] = ()) -> Iterator[Visit]:  # fmt: skip
     """Every node below ``volume``, depth first: the node, its placement in the world, its
     depth (1 for a daughter) and the nodes from the top down to it."""
-    for node in volume.GetNodes():
+    for node in volume._nodes:
         placed = matrix @ node.GetMatrix()._xrd
         below = (*path, node)
         yield node, placed, level, below
@@ -83,7 +83,7 @@ def _below(top: Any, depth: int, option: int, matrix: Matrix = IDENTITY, level: 
            path: tuple[Any, ...] = ()) -> Iterator[Visit]:  # fmt: skip
     """The nodes below ``top`` that are painted, depth first - not going below where ROOT's
     walk stops, so a detector of a million placements costs only the ones drawn."""
-    for node in top.GetNodes():
+    for node in top._nodes:
         placed = matrix @ node.GetMatrix()._xrd
         below = (*path, node)
         paint, stop = _painted(node, level, depth, option)
@@ -109,7 +109,7 @@ def _counted(volume: Any, levels: int, option: int, seen: dict[tuple[int, int], 
     if key in seen:
         return seen[key]
     count = 0
-    for node in volume.GetNodes():
+    for node in volume._nodes:
         below = node.GetVolume()
         paint, stop = _painted(node, 1, levels, option)
         count += int(paint)

@@ -74,6 +74,9 @@ PROVIDERS: dict[tuple[str, str], tuple[str, str, str]] = {
     ('canvas.dress', 'TLatex'): (
         'graphics', 'xrdroot.canvas', 'Primitive',
     ),
+    ('canvas.dress', 'TMathText'): (
+        'graphics', 'xrdroot.canvas', 'Primitive',
+    ),
     ('canvas.dress', 'TLine'): (
         'graphics', 'xrdroot.canvas', 'Primitive',
     ),

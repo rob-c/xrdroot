@@ -291,6 +291,35 @@
     "draw": "'x -> 0.082748 +/- 0.0445293' where the other run has 'x -> 0.0831305 +/- 0.0438783'",
     "runs": 4
    }
+  ],
+  "visualisation/rcanvas/rcanvas_mt.cxx": [
+   {
+    "path": "visualisation/rcanvas/rcanvas_mt.cxx",
+    "draw": "a different file",
+    "runs": 5
+   }
+  ],
+  "hsimple.py": [
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 93 of 102 places, first at 0: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 88 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 90 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 93 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   }
   ]
  }
 }

@@ -215,3 +215,15 @@ def test_display_marker_types_numbers_each_style_it_draws():
     assert (texts[0].GetTextFont(), texts[0].GetTextAlign()) == (62, 22)
     assert texts[0].GetTextSize() == 0.1 and texts[0].GetX() == 1 / 16
     assert len(_figure(c).axes[0].texts) >= 45
+
+
+def test_a_mathtext_is_set_in_tex_and_painted_where_it_is_asked():
+    """Its formula is drawn a character at a time, and no backslash or brace of it is."""
+    c = ROOT.TCanvas("c", "c", 400, 300)
+    maths = ROOT.TMathText(0.1, 0.5, r"\sqrt{\frac{a}{b}} \in \mathbb{R}")
+    maths.Draw()
+    maths.PaintMathText(0.1, 0.2, 30, 0.1, "xy")
+    painted = c.primitives[-1][0]
+    assert (painted.GetTextAngle(), painted.GetTextSize(), maths.GetTextAngle()) == (30, 0.1, 0)
+    drawn = [text.get_text() for text in _figure(c).axes[0].texts]
+    assert sorted(drawn) == sorted("√ab∈ℝxy")  # noqa: RUF001

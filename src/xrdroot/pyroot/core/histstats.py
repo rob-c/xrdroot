@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+from .contours import Contoured
 from .refs import store
 
 __all__: list[str] = []
@@ -23,7 +24,7 @@ FLT_MAX = 3.40282346638528859811704183484516925440e38
 UNSET = -1111.0
 
 
-class Stats:
+class Stats(Contoured):
     """``GetMean``, ``GetStdDev``, ``Integral``, ``GetMaximum`` and the rest."""
 
     _xrd: Any
@@ -33,8 +34,6 @@ class Stats:
     GetXaxis: Any
     GetYaxis: Any
     GetZaxis: Any
-    SetBit: Any
-    ResetBit: Any
 
     def _axes(self) -> list[Any]:
         getters = (self.GetXaxis, self.GetYaxis, self.GetZaxis)[: len(self._xrd.axes)]
@@ -150,34 +149,12 @@ class Stats:
 
     # -- contours -------------------------------------------------------------------------
 
-    def SetContour(self, nlevels: int, levels: Any = None) -> None:
-        """``SetContour(n, levels)``: the levels ``CONT`` draws - those given, a user's, or
-        ``n`` evenly from the lowest content up to below the highest."""
-        self.ResetBit(1 << 10)
-        if int(nlevels) <= 0:
-            self._core()["fContour"] = np.zeros(0)
-            return
-        if levels is not None:
-            self.SetBit(1 << 10)
-            chosen = [float(levels[i]) for i in range(int(nlevels))]
-        else:
-            low, high = self.GetMinimum(), self.GetMaximum()
-            if low == high != 0:
-                low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
-            step = (high - low) / int(nlevels)
-            chosen = [low + step * i for i in range(int(nlevels))]
-        self._core()["fContour"] = np.asarray(chosen, dtype=np.float64)
-
-    def GetContour(self, levels: Any = None) -> int:
+    def _level_array(self) -> np.ndarray[Any, Any]:
         found = self._core().get("fContour")
-        count = 0 if found is None else len(found)
-        for i in range(count if levels is not None else 0):
-            levels[i] = float(found[i])
-        return count
+        return np.zeros(0) if found is None else np.asarray(found)
 
-    def GetContourLevel(self, level: int) -> float:
-        found = self._core().get("fContour")
-        return float(found[level]) if found is not None and 0 <= level < len(found) else 0.0
+    def _keep_levels(self, levels: Any) -> None:
+        self._core()["fContour"] = levels
 
     # -- extremes -------------------------------------------------------------------------
 

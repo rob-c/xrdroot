@@ -47,7 +47,7 @@ def test_a_function_of_three_variables_with_no_integral_has_no_points(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     x, y, z = Cell(7.0), Cell(7.0), Cell(7.0)
-    assert boxed(lambda v, p: 0.0).GetRandom3(x, y, z) is None
+    assert boxed(lambda v, p: 0.0).GetRandom3(x, y, z) == (0.0, 0.0, 0.0)
     assert (x.value, y.value, z.value) == (7.0, 7.0, 7.0)
     boxed(lambda v, p: v[0] - 0.5).GetRandom3(x, y, z)
     heard = "".join(capfd.readouterr())

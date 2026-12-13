@@ -23,6 +23,9 @@ from pyfit.fit.cost import (
 from pyfit.fit.cost import (
     poisson as poisson,
 )
+from pyfit.fit.cost import (
+    threads as threads,
+)
 
 from .. import function as _wired  # noqa: F401 - wires xrdroot error/RNG/formula hooks
 
@@ -33,6 +36,7 @@ __all__ = [
     "effective_chi2",
     "eval_log",
     "poisson",
+    "threads",
 ]
 
 _sys.modules[__name__] = _importlib.import_module("pyfit.fit.cost")

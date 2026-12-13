@@ -1,0 +1,98 @@
+numbers 12 8 zoom 0 0 12 8 values 1
+array 96 0 89
+zoom 12 8 zoom 2 3 4 4 values 1
+zoom further 12 8 zoom 4 7 8 1 values 1
+unzoom 12 8 zoom 0 0 12 8 values 1
+palette 12 8 zoom 2 3 4 4 values 1
+enabled 1
+copy 12 8 zoom 2 3 4 4 values 1
+0 1
+clone 12 8 zoom 2 3 4 4 values 0
+c TASImage
+blank 16 9 zoom 0 0 16 9 values 0
+filled 16 9 zoom 0 0 16 9 values 0
+lines 16 9 zoom 0 0 16 9 values 0
+boxes 16 9 zoom 0 0 16 9 values 0
+a box on nothing 13 9 zoom 0 0 13 9 values 0
+a rectangle on nothing 20 5 zoom 0 0 20 5 values 0
+f.png.
+flip 90 9 16 zoom 0 0 9 16 values 0
+flip 180 9 16 zoom 0 0 9 16 values 0
+flip 270 16 9 zoom 0 0 16 9 values 0
+mirror 16 9 zoom 0 0 16 9 values 0
+mirror across 16 9 zoom 0 0 16 9 values 0
+scale 20 11 zoom 0 0 20 11 values 0
+tile 30 30 zoom 0 0 30 30 values 0
+crop 10 12 zoom 0 0 10 12 values 0
+pad 13 19 zoom 0 0 13 19 values 0
+pad round nothing 104 104 zoom 0 0 104 104 values 0
+gradient 30 10 zoom 0 0 0 0 values 0
+gradient 90 30 10 zoom 0 0 30 10 values 0
+gradient of one 30 10 zoom 0 0 30 10 values 0
+gradient 180 30 10 zoom 0 0 30 10 values 0
+bevel 30 10 zoom 0 0 30 10 values 0
+bevel pressed 30 10 zoom 0 0 30 10 values 0
+bevel on nothing 30 20 zoom 0 0 30 20 values 0
+merge 30 10 zoom 0 0 30 10 values 0
+merge add 30 10 zoom 0 0 30 10 values 0
+hsv 30 10 zoom 0 0 30 10 values 0
+hsv of nothing 30 10 zoom 0 0 30 10 values 0
+hsv of a part 8 6 zoom 0 0 8 6 values 0
+grey 8 6 zoom 0 0 8 6 values 0
+1
+in colour 8 6 zoom 0 0 8 6 values 0
+vectorised 8 6 zoom 0 0 8 6 values 1
+array 48 0.123077 0.869109
+array 144 0.516432 0.0187793
+array 144 0.664073 1.51992e-05
+array 24 0.511737 0.934272
+TImage: "f"
+none invalid
+default 12 0.0000:ffff000000000000 0.2222:ffff00000000ffff 0.5556:ffffffffffff0000 0.8889:ffff80008000a000
+histogram 50 0.0000:ff00f200f200f200 0.1800:ff00cc00c600aa00 0.3600:ff00af00ce00c600 0.5400:ff006d007a008400 0.7200:ff00bf0082007700 0.9000:ff00ff00ff000000
+web 216 0.0000:ffff000000000000 0.1690:ffff330000003300 0.3427:ffff660000006600 0.5164:ffff990000009900 0.6901:ffffcc000000cc00 0.8638:ffffff000000ff00
+own 3 0.0000:ff00ff0000000000 0.3333:ff000000ff000000 0.6667:ff0000000000ff00
+old 50 0.0000:ff00f200f200f200 0.1800:ff00cc00c600aa00 0.3600:ff00af00ce00c600 0.5400:ff006d007a008400 0.7200:ff00bf0082007700 0.9000:ff00ff00ff000000
+rainbow 50 0.0000:0000ff00ff00ff00 0.1800:ff0000004400ff00 0.3600:ff000000ff00e300 0.5400:ff000000ff000d00 0.7200:ff00c800ff000000 0.9000:ff00ff005f000000
+few 0
+deep sea 5 0.0000:ff00000002002b00 0.3400:ff00160005006300 0.6100:ff002d0063009e00 0.8400:ff001600ad00c900 1.0000:ff000000f700f700
+copy 3 0.0000:ff00ff0000000000 0.3333:ff000000ff000000 0.6667:ff0000000000ff00
+42 108 3
+s00.png 09dbb96d
+s01.png 09dbb96d
+s02.png 09dbb96d
+s03.png 09dbb96d
+s04.png 259a48d6
+s05.png 259a48d6
+s06.png 259a48d6
+s07.png 18ac2261
+s08.png 4f7c61e5
+s09.png 18e3b446
+s10.png 4fcada7c
+s11.png 4a2c7d68
+s12.png 52e6c3fa
+s13.png 191317b8
+s14.png 8935b33c
+s15.png e5e24fd0
+s16.png 5eaecffe
+s17.png 4fcada7c
+s18.png 382be9b6
+s19.png da37057b
+s20.png fbaa219d
+s21.png 2bac197b
+s22.png ec035a2f
+s23.png 8616ed56
+s24.png d1f93306
+s25.png d1f93306
+s26.png 7cfae806
+s27.png 048b4892
+s28.png 13f519f5
+s29.png bb194392
+s30.png 48a05cfe
+s31.png b09f7510
+s32.png ebbf2cd9
+s33.png ebbf2cd9
+s34.png ae27a83a
+s35.png 168bdf68
+s36.png ae27a83a
+s37.png ae27a83a

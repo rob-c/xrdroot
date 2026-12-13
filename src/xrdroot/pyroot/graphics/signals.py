@@ -78,6 +78,17 @@ def _slot(receiver: Any, text: str) -> Callable[..., Any] | None:
     return lambda *sent: function(*sent[: len(wanted)])
 
 
+class TPyDispatcher:
+    """``TPyDispatcher``: a function of Python's as an object a signal can be connected to, its
+    ``Dispatch`` the slot - with whatever the signal sends, as each of ROOT's overloads is."""
+
+    def __init__(self, called: Callable[..., Any]) -> None:
+        self._called = called
+
+    def Dispatch(self, *arguments: Any) -> Any:
+        return self._called(*arguments)
+
+
 class Signals:
     """``TQObject``, as a pad is one: what it sends, and who is listening."""
 

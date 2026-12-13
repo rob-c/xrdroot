@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ...rdf.frame import GetThreadPoolSize
 from ..linalg.matrices import TMatrixD, TMatrixDSym  # noqa: F401 - what fits hand back
 from .messages import message
 from .objects import TNamed
@@ -188,12 +189,16 @@ NO_DATA = -1
 
 
 def _found(held: Any, model: Any, option: str, chosen: Any, objective: Any) -> Any:
-    """The fit of the engine's object: its own method's, or to the objective option ``U`` has."""
-    if objective is None:
-        return held.fit(model, option, chosen)
-    from ...fit import fit_object
+    """The fit of the engine's object: its own method's, or to the objective option ``U`` has.
 
-    return fit_object(held, model, option, chosen, objective=objective)
+    Under ``EnableImplicitMT`` ROOT sums the points of every fit in a piece for each thread, and
+    so does this, to end at the same last digits."""
+    from ...fit import cost, fit_object
+
+    with cost.threads(GetThreadPoolSize()):
+        if objective is None:
+            return held.fit(model, option, chosen)
+        return fit_object(held, model, option, chosen, objective=objective)
 
 
 def _show(target: Any, option: str, goption: str) -> None:

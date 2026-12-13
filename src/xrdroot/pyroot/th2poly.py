@@ -25,6 +25,7 @@ from ..polybins import REGIONS, PolyBins
 from ._pythonization._uhi import UnifiedHistogram
 from ._pythonization._uhi.indexing import _compute_common_index
 from ._pythonization._uhi.plotting import _grid_by_copy
+from .core.contours import USER_CONTOUR, Contoured
 from .core.objects import TAttFill, TAttLine, TAttMarker, TNamed
 
 __all__ = ["TH2Poly", "TProfile2Poly", "kERRORMEAN", "kERRORSPREAD", "kERRORSPREADI",
@@ -64,7 +65,24 @@ def _hexagon(x0: float, y0: float, a: float, vertical: bool) -> tuple[list[float
             [y0, y0 + h, y0 + h, y0, y0 - h, y0 - h])  # fmt: skip
 
 
-class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
+def _mean(sums: list[float]) -> float:
+    """The mean of the values whose sums these are, 0 of none: ``UpdateAverage``."""
+    return sums[1] / sums[0] if sums[0] else 0.0
+
+
+def _spread(sums: list[float]) -> float:
+    """The spread of those values about their mean: ``UpdateError``.
+
+    Never below zero: ROOT takes the root of a difference that rounding can leave just
+    short of it, and its spread of one value filled alone is then not a number.
+    """
+    if not sums[0]:
+        return 0.0
+    mean = _mean(sums)
+    return math.sqrt(max(sums[2] / sums[0] - mean * mean, 0.0))
+
+
+class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker, Contoured):
     """``TH2Poly()``, or ``TH2Poly(name, title, xlow, xup, ylow, yup)``: bins of any shape."""
 
     #: The cells of the fixed grid ROOT gives a ``TH2Poly``'s x and y axes.
@@ -79,6 +97,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
     #: is written with.
     _xrd_cells: tuple[int, float, float, int, float, float]
 
+    #: How many moments ``GetStats`` gives: a profile has its values' two besides.
+    _MOMENTS = 7
+
     def __init__(self, name: Any = "NoName", title: Any = "NoTitle", *ranges: float) -> None:
         source = name if isinstance(name, TH2Poly) else None
         super().__init__(*self._called(source, name, title))
@@ -90,8 +111,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         self._extremes, self._stats = [UNSET, UNSET], True
         #: What each bin was added as, where that was an object: its name is the bin's.
         self._xrd_shapes: dict[int, Any] = dict(source._xrd_shapes) if source else {}
-        self._levels: int = source._levels if source else 0
-        self._contours: list[float] | None = source._contours if source else None
+        self._contours: np.ndarray[Any, Any] = source._contours.copy() if source else np.zeros(0)
+        self.SetBit(USER_CONTOUR, source is not None and source.TestBit(USER_CONTOUR))
         self._made: list[tuple[Any, str]] = []
         self._pad: Any = None
         if self._xrd_cells[0]:  # ``nx`` and ``ny`` are the cells a fill's bin is looked for in
@@ -190,28 +211,18 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
     # -- contours ------------------------------------------------------------------------
 
-    def SetContour(self, nlevels: int, levels: Any = None) -> None:
-        """``SetContour``: how many colours the contents are drawn in, or the levels they
-        start at."""
-        self._contours = None if levels is None else [float(levels[i]) for i in range(nlevels)]
-        self._levels = max(0, int(nlevels))
+    def _level_array(self) -> np.ndarray[Any, Any]:
+        return self._contours
 
-    def GetContour(self, levels: Any = None) -> int:
-        """``GetContour``: how many levels there are, none until they are set."""
-        for i in range(self._levels if levels is not None else 0):
-            levels[i] = self.GetContourLevel(i)
-        return self._levels
+    def _keep_levels(self, levels: Any) -> None:
+        self._contours = levels
 
-    def GetContourLevel(self, level: int) -> float:
-        """``GetContourLevel``: a level given, or of those even from the lowest content up."""
-        if not 0 <= level < self._levels:
-            return 0.0
-        if self._contours is not None:
-            return self._contours[level]
-        low, high = self.GetMinimum(), self.GetMaximum()
-        if low == high != 0:  # ``TH1::SetContour`` opens the range out about a lone content
-            low, high = low - 0.01 * abs(low), high + 0.01 * abs(high)
-        return float(low + (high - low) / self._levels * level)
+    def _painted_levels(self) -> None:
+        """The levels made again, as painting in colours does unless they were given."""
+        from .graphics.style import gStyle
+
+        if not self.TestBit(USER_CONTOUR):
+            self.SetContour(self.GetContour() or gStyle.GetNumberContours())
 
     def SetFloat(self, flag: Any = True) -> None:
         """``SetFloat``: whether a bin added outside the axes widens them.
@@ -298,6 +309,20 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
     def SetBinName(self, number: int, name: str) -> None:
         self.__dict__.setdefault("_names", {})[str(name)] = int(number)
+
+    def IsInsideBin(self, binnr: int, x: float, y: float) -> bool:
+        """``TH2Poly::IsInsideBin``: whether ``(x, y)`` is in the bin at ``binnr`` of its list.
+
+        The list's places count from 0, so this is the bin ``GetBinContent`` numbers one
+        higher - ROOT looks its argument up in ``fBins`` as it stands.
+        """
+        return self._xrd_bins.inside(int(binnr) + 1, float(x), float(y))
+
+    def GetStats(self, stats: Any) -> None:
+        """``GetStats``: the fills' moments put into the caller's array, as ROOT orders them."""
+        found = self._stats_array()
+        for at in range(self._MOMENTS):
+            stats[at] = float(found[at])
 
     def GetNumberOfBins(self) -> int:
         return len(self._xrd_bins.polygons)
@@ -484,9 +509,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
                                title=self.GetTitle())  # fmt: skip
         low, high = self.GetMinimum(), self.GetMaximum()
         frame._core.update(fMinimum=low, fMaximum=high)
-        if self._levels:
-            levels = [self.GetContourLevel(i) for i in range(self._levels)]
-            frame._core["fContour"] = np.asarray(levels, dtype=np.float64)
+        if "COL" in option:
+            self._painted_levels()
+        frame._core["fContour"] = self._contours.copy()
         frame._cells()[:] = low - 1.0  # below the palette: no cell of the frame is coloured
         named = frame._core["TNamed"]
         named["fBits"] = int(named.get("fBits", 0) or 0) | NO_STATS
@@ -498,8 +523,8 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         from .graphics.style import gStyle
 
         ncolors = gStyle.GetNumberOfColors()
-        ndiv = self._levels or gStyle.GetNumberContours()
-        if self._contours is not None:
+        ndiv = self.GetContour() or gStyle.GetNumberContours()
+        if self.TestBit(USER_CONTOUR):
             level = sum(z >= start for start in self._contours) - 1
         else:
             level = int(0.01 + (z - low) * (ndiv / (high - low))) if high > low else 0
@@ -525,8 +550,9 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
         bins, made = self._xrd_bins, []
         low, high = self.GetMinimum(), self.GetMaximum()
+        least = self.GetContourLevel(0) if self.TestBit(USER_CONTOUR) else low
         for number, (polygons, z) in enumerate(zip(bins.polygons, bins.contents, strict=False), 1):
-            if "COL" in option and z >= (self._contours or [low])[0]:
+            if "COL" in option and z >= least:
                 made += [self._outline(x, y, self._colour(z, low, high)) for x, y in polygons]
             if "L" in option.replace("COL", ""):
                 made += [self._outline(x, y, None) for x, y in polygons]
@@ -565,6 +591,7 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
 
     #: The bins ``TH2Poly`` lays along each axis of its range.
     GRID = 100
+    _MOMENTS = 9
 
     def __init__(self, name: Any = "NoName", title: Any = "NoTitle", *ranges: float) -> None:
         #: Each bin's sum of weights, of weighted values, of weighted squared values and
@@ -587,39 +614,28 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
     def Fill(  # type: ignore[override]  # a profile's fill takes the value averaged too
         self, x: Any, y: float = 1.0, value: float = 1.0, w: float = 1.0
     ) -> int:
-        """``Fill(x, y, value[, w])``: ``value`` averaged into the bin holding ``(x, y)``.
+        """``Fill(x, y, value[, w])``: ``value`` averaged into every bin holding ``(x, y)``.
 
-        A fill in one of the regions round the range, or within it in no bin, is kept
-        too, as ROOT keeps it: the mean of the values that missed every bin is the
-        content of that region. Only a fill inside the axes adds to the moments, as
-        ``TProfile2D``'s does - which is what the two are compared over.
+        The region round the axes the point is in - the middle one when it is within them,
+        whether a bin holds it or not - averages the value too, and its number is what is
+        answered. Every fill adds to the moments; only those a bin took are entries.
         """
         x, y, value, w = float(x), float(y), float(value), float(w)
         bins = self._xrd_bins
-        found = bins.find(x, y)
-        self._filled(found, value, w)
-        if found > 0 or found == -5:
-            bins.moments(w, x, y)
-            sums = bins.sums
-            sums[7] += w * x * y
-            sums[8] += w * value
-            sums[9] += w * value * value
-        return found
-
-    def IsInsideBin(self, binnr: int, x: float, y: float) -> bool:
-        """``TH2Poly::IsInsideBin``: whether ``(x, y)`` lies inside the polygon of bin ``binnr``.
-
-        A bin holds one or more contours - ROOT's ``fPoly`` is a list of them - so a point is in
-        the bin when it is inside any of them, tested by the crossing count ROOT uses. Bin numbers
-        are ROOT's: 1 for the first, 0 and negatives for the regions outside the axes.
-        """
-        polygons = self._xrd_bins.polygons
-        if binnr < 1 or binnr > len(polygons):
-            return False
-        for xs, ys in polygons[binnr - 1]:
-            if _crosses((xs, ys), x, y):
-                return True
-        return False
+        region = 0
+        if bins.polygons:
+            region = bins.region(x, y)
+            self._filled(region, value, w)
+        taken = bins.holding(x, y)
+        for number in taken:
+            self._filled(number, value, w)
+        bins.moments(w, x, y)
+        sums = bins.sums
+        sums[6] += len(taken) - 1
+        sums[7] += w * x * y
+        sums[8] += w * value
+        sums[9] += w * value * value
+        return region
 
     def SetSliceContent(self, binnr: int, value: float) -> None:
         """``SetSliceContent``: the slice histogram's content for one bin, kept as ROOT keeps it.
@@ -640,48 +656,82 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
         sums[1] += weight * value
         sums[2] += weight * value * value
         sums[3] += weight * weight
-        mean = sums[1] / sums[0] if sums[0] else 0.0
+        self._shown(number, _mean(sums))
+
+    def _shown(self, number: int, content: float) -> None:
+        """What one bin - or one region - is drawn with, and answers as its content."""
         bins = self._xrd_bins
         if number > 0:
-            bins.contents[number - 1] = mean
+            bins.contents[number - 1] = content
         else:
-            bins.overflow[-number - 1] = mean
+            bins.overflow[-number - 1] = content
+
+    def SetContentToAverage(self) -> None:
+        """``SetContentToAverage``: each bin's content is the mean of its values, as it is
+        after every fill."""
+        for number, sums in self._sums.items():
+            self._shown(number, _mean(sums))
+
+    def SetContentToError(self) -> None:
+        """``SetContentToError``: each bin's content is the spread of its values, until the
+        next fill puts that bin's mean back."""
+        for number, sums in self._sums.items():
+            self._shown(number, _spread(sums))
 
     def Reset(self, option: str = "") -> None:
-        """``Reset``: the bins' contents and sums, and the moments, back to nothing."""
-        self._sums.clear()
-        self._xrd_bins.sums = [0.0] * 10
-        self.ClearBinContents()
+        """``Reset``: the bins' contents and sums back to nothing, and the moments.
+
+        ROOT's does not know of what a profile adds to a ``TH2Poly``: the regions round
+        the axes keep their means, and the sums of the values theirs.
+        """
+        self._sums = {number: sums for number, sums in self._sums.items() if number < 0}
+        bins = self._xrd_bins
+        bins.contents[:] = 0.0
+        bins.sums = [0.0] * 8 + bins.sums[8:]
 
     def Merge(self, collection: Any) -> int:
         """``Merge``: every profile of ``collection`` added bin by bin into this one.
 
         A profile is its bins' sums, so those add - the mean a bin then holds is
-        recomputed - and so do the moments and the regions' means.
+        recomputed - and so do the moments and the regions' sums. The answer is 1, or -1
+        with a line on standard output when there is nothing to add or it is binned
+        otherwise - a profile with other bins than the collection's, which ROOT reads past
+        the end of, is told so too.
         """
-        others = [other for other in collection if isinstance(other, TProfile2Poly)]
+        others = [getattr(one, "value", one) for one in collection]  # of an array's, pointers
+        if not others:
+            return self._unmerged("No objects to be merged ")
+        if {one.GetNumberOfBins() for one in others} != {self.GetNumberOfBins()}:
+            return self._unmerged("Bin numbers of TProfile2Polys to be merged differ!")
         for other in others:
-            if other.GetNumberOfBins() != self.GetNumberOfBins():
-                self.Error("Merge", "Bin numbers of TProfile2Polys to be merged differ")
-                return 0
-            for at, value in enumerate(other._xrd_bins.sums):
+            for at, value in enumerate(list(other._xrd_bins.sums)):
                 self._xrd_bins.sums[at] += value
-        self._merged(others)
-        return len(others)
+            self._merged(other)
+        self.SetContentToAverage()
+        return 1
 
-    def _merged(self, others: list[TProfile2Poly]) -> None:
-        """The sums themselves merged, then every content put back to the mean it now has."""
-        for other in others:
-            for number, sums in other._sums.items():
-                mine = self._sums.setdefault(number, [0.0, 0.0, 0.0, 0.0])
-                for at, value in enumerate(sums):
-                    mine[at] += value
-        for number, sums in self._sums.items():
-            mean = sums[1] / sums[0] if sums[0] else 0.0
-            if number > 0:
-                self._xrd_bins.contents[number - 1] = mean
-            else:
-                self._xrd_bins.overflow[-number - 1] = mean
+    @staticmethod
+    def _unmerged(why: str) -> int:
+        print(f"[FAIL] TProfile2Poly::Merge: {why}")
+        return -1
+
+    def _merged(self, other: TProfile2Poly) -> None:
+        """The sums of another's bins and regions added to this one's."""
+        for number, sums in list(other._sums.items()):
+            mine = self._sums.setdefault(number, [0.0, 0.0, 0.0, 0.0])
+            for at, value in enumerate(list(sums)):
+                mine[at] += value
+
+    def GetOverflowContent(self, idx: int) -> float:
+        """``GetOverflowContent``: the weights filled in one of the nine regions, from 0."""
+        return self._sums.get(-int(idx) - 1, _EMPTY)[0]
+
+    def PrintOverflowRegions(self) -> None:
+        """``PrintOverflowRegions``: the nine regions' weights as they lie round the axes."""
+        weights = [self.GetOverflowContent(at) for at in range(REGIONS)]
+        for at in range(0, REGIONS, 3):
+            print("".join(f"\t{weight:g}\t" for weight in weights[at : at + 3]))
+        print(f"Total: {sum(weights):g}")
 
     # -- the grid every TH2 has ---------------------------------------------------------
 
@@ -735,6 +785,18 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
     def GetBinEntries(self, bin: int) -> float:
         return self._sums.get(int(bin), _EMPTY)[0]
 
+    def GetBinEntriesW2(self, bin: int) -> float:
+        """``GetBinEntriesW2``: the sum of the squared weights filled into that bin."""
+        return self._sums.get(int(bin), _EMPTY)[3]
+
+    def GetBinEntriesVW(self, bin: int) -> float:
+        """``GetBinEntriesVW``: the sum of the values filled into that bin, weighted."""
+        return self._sums.get(int(bin), _EMPTY)[1]
+
+    def GetBinEntriesWV2(self, bin: int) -> float:
+        """``GetBinEntriesWV2``: the sum of the squared values, weighted."""
+        return self._sums.get(int(bin), _EMPTY)[2]
+
     def GetBinEffectiveEntries(self, bin: int) -> float:
         """``GetBinEffectiveEntries``: ``(sum w) ** 2 / sum w ** 2`` in that bin."""
         weight, _, _, squares = self._sums.get(int(bin), _EMPTY)
@@ -749,10 +811,7 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
         filled into has none, rather than ROOT's division by zero.
         """
         number = self.GetBin(*args) if len(args) > 1 else int(args[0])
-        weight, total, squares, _ = self._sums.get(number, _EMPTY)
-        if weight == 0:
-            return 0.0
-        spread = math.sqrt(max(squares / weight - (total / weight) ** 2, 0.0))
+        spread = _spread(self._sums.get(number, _EMPTY))
         if self._error_mode == kERRORSPREAD:
             return spread
         count = self.GetBinEffectiveEntries(number)
@@ -797,15 +856,3 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
             "A TProfile2Poly cannot be written as UHI's histogram: its bins are polygons, "
             "which UHI's serialization has no axis for."
         )
-
-def _crosses(contour: Any, x: float, y: float) -> bool:
-    """Whether ``(x, y)`` is inside one polygon contour, by the crossing count ROOT uses."""
-    xs, ys = contour
-    inside = False
-    count = len(xs)
-    for index in range(count):
-        x0, y0 = float(xs[index]), float(ys[index])
-        x1, y1 = float(xs[(index + 1) % count]), float(ys[(index + 1) % count])
-        if (y0 > y) != (y1 > y) and x < (x1 - x0) * (y - y0) / (y1 - y0) + x0:
-            inside = not inside
-    return inside

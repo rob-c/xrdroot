@@ -148,6 +148,7 @@ def test_labels_time_and_extending_are_kept_for_the_drawing():
         (axis.GetBinLabel(2), "two"),
         (axis.GetBinLabel(1), ""),
         (axis._row["_labels_option"], "v"),
+        (axis._row["_changed_labels"], [(1, -1, -1, -1, -1, -1, "one")]),
     )
     axis.SetTimeDisplay(True)
     axis.SetTimeFormat("%H:%M")

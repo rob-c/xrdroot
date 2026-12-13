@@ -18,7 +18,7 @@ import numpy as np
 from ...booking import ERROR_OPTIONS
 from ...cppstd.contraction import fmuladd
 from ...errors import UnsupportedFeatureError
-from ...filling import one_bin, one_values
+from ...filling import flow_counted, one_bin, one_values
 from ...profile import ERROR_MODES
 from .histcore import axis_specs
 from .histops import _histogram
@@ -87,8 +87,8 @@ def _fast_fill(profile: Any, target: tuple[Any, ...], coordinates: Sequence[floa
     """``TProfile::Fill`` of one entry, added where :func:`~.filling.fill_profile_one` adds it.
 
     The same sums in the same order - the bin's value, its square, its squared weights,
-    its weights, then the moments, only what fell inside every axis - so a profile
-    filled through here holds the doubles one filled through the engine holds.
+    its weights, then the moments, only what fell inside every axis unless all is counted -
+    so a profile filled through here holds the doubles one filled through the engine holds.
     """
     found, cell = _fast_place(target, coordinates)
     members, core, nbins = target[3], target[4], target[2]
@@ -102,7 +102,7 @@ def _fast_fill(profile: Any, target: tuple[Any, ...], coordinates: Sequence[floa
     squares[cell] = fmuladd(counts, value, float(squares[cell]))  # ``+= u*y*y``, fused
     _fast_squares(profile, sq2, cell, weight)
     weights[cell] += weight
-    if all(1 <= found[at] <= nbins[at] for at in range(len(nbins))):
+    if all(1 <= found[at] <= nbins[at] for at in range(len(nbins))) or flow_counted(profile):
         _fast_moments(terms, weight, coordinates, value)
     return cell
 

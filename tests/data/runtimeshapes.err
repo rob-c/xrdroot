@@ -1,0 +1,33 @@
+Info in <TGeoManager::TGeoManager>: Geometry run, run-time shapes created
+Info in <TGeoManager::SetTopVolume>: Top volume is top. Master volume is top
+Info in <TGeoNavigator::BuildCache>: --- Maximum geometry depth set to 100
+Error in <TGeoBuilder::MakeTube>: tube wide, Rmin=0 greater than Rmax=-1
+Info in <TGeoManager::CheckGeometry>: Fixing runtime shapes...
+Error in <TGeoConeSeg::GetMakeRuntimeShape>: invalid mother
+Error in <TGeoVolume::CheckShapes>: cannot resolve runtime shape for volume top/out
+
+Error in <TGeoTorus::GetMakeRuntimeShape>: parametrized toruses not supported
+Error in <TGeoVolume::CheckShapes>: cannot resolve runtime shape for volume top/torus
+
+Error in <TGeoBBox::GetFittingBox>: cannot handle parametrized rotated volumes
+Error in <TGeoBBox::GetMakeRuntimeShape>: cannot fit this to mother
+Error in <TGeoVolume::CheckShapes>: cannot resolve runtime shape for volume top/box
+
+Error in <TGeoBBox::GetFittingBox>: wrong matrix - parametrized box is outside this
+Error in <TGeoBBox::GetMakeRuntimeShape>: cannot fit this to mother
+Error in <TGeoVolume::CheckShapes>: cannot resolve runtime shape for volume top/box
+
+Error in <TGeoVolumeMulti::CheckShapes>: volume out has run-time shape
+Error in <TGeoEltu::GetMakeRuntimeShape>: invalid mother
+Error in <TGeoVolume::CheckShapes>: cannot resolve runtime shape for volume seg/eltu
+
+Error in <TGeoVolumeMulti::CheckShapes>: volume eltu has run-time shape
+Error in <TGeoVolume::CheckShapes>: volume torus has run-time shape
+Error in <TGeoVolumeMulti::CheckShapes>: volume box has run-time shape
+Error in <TGeoVolumeMulti::CheckShapes>: volume box has run-time shape
+Info in <TGeoManager::CloseGeometry>: Counting nodes...
+Info in <TGeoManager::Voxelize>: Voxelizing...
+Info in <TGeoManager::CloseGeometry>: Building cache...
+Info in <TGeoManager::CountLevels>: max level = 2, max placements = 12
+Info in <TGeoManager::CloseGeometry>: 18 nodes/ 15 volume UID's in run-time shapes
+Info in <TGeoManager::CloseGeometry>: ----------------modeler ready----------------
