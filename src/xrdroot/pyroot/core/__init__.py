@@ -67,6 +67,7 @@ FAMILIES = (
     "directories",
     "troot",
     "randoms",
+    "randomgen",
     "mulmod",
     "vectors",
     "jsonbuffer",

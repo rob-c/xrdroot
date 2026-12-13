@@ -655,8 +655,13 @@ and the number placed on a straight line within it, with an even axis's edges
 worked out from its ends the way `TAxis` does. `width=True` is ROOT's
 `"width"` option; a histogram with nothing in it gives 0 and draws nothing,
 and one with a negative bin is refused, where ROOT would draw from a NaN
-integral. ROOT's newer engines — `TRandomMixMax`, `TRandomRanluxpp`,
-`TRandomMT64` — are not here.
+integral.
+
+ROOT's newer generators are `TRandom` over an engine, and theirs are ROOT's
+numbers too: `TRandomMixMax`, `TRandomMixMax17`, `TRandomMixMax256`,
+`TRandomMT64`, `TRandomRanlux48`, and `TRandomGen` of any engine ROOT builds
+them from, as in `ROOT.TRandomGen["ROOT::Math::MixMaxEngine<256,4>"]()`.
+`TRandomRanluxpp` is not here.
 
 ### Events from a density: FOAM
 
