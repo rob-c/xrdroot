@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -74,6 +75,10 @@ CLOCK_SEEDS = Path(__file__).resolve().parent / "clock_seeds.json"
 
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
 ORACLE_ONLY = "xrdroot not run (--oracle-only)"
+
+#: Programs that are not ROOT's and tutorials run themselves: ``df034_SaveGraph.C`` has graphviz
+#: draw the graph it wrote.
+PROGRAMS = ("dot",)
 
 #: Environment entries of CI's that name its build tree, replaced by the harness's own.
 BUILD_TREE_VARIABLES = ("PYTHONPATH", "ROOT_INCLUDE_PATH")
@@ -370,7 +375,33 @@ class Harness:
         # xrdroot has none of its own, so it is told where the ones being run
         # are, and both sides read the same files.
         env.setdefault("ROOT_TUTORIAL_DIR", self._tutorial_dir())
+        lent = self._lent_programs()
+        if lent is not None:
+            env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(lent))))
         return env
+
+    def _lent_programs(self) -> Path | None:
+        """A directory of links to the :data:`PROGRAMS` only ROOT's side would find, if any.
+
+        ROOT's run has the directory its ``root`` is in on ``PATH``, and what was installed
+        beside it, graphviz among that; xrdroot's is given those programs and nothing else of
+        ROOT's, which it must never find."""
+        oracle = getattr(self, "oracle", None)
+        if oracle is None:
+            return None
+        beside = Path(oracle.root).parent
+        found = [beside / name for name in PROGRAMS
+                 if shutil.which(name) is None and (beside / name).is_file()]  # fmt: skip
+        if not found:
+            return None
+        digest = hashlib.sha256(str(beside.resolve()).encode()).hexdigest()[:16]
+        links = self.settings.cache.expanduser() / "programs" / digest
+        links.mkdir(parents=True, exist_ok=True)
+        for program in found:
+            link = links / program.name
+            if not link.exists():
+                link.symlink_to(program.resolve())
+        return links
 
     def _tutorial_dir(self) -> str:
         """The tutorials xrdroot is told ROOT has: those being run, and beside them what ROOT

@@ -8,6 +8,10 @@
    "seed": 1234567,
    "clock": true,
    "why": "hist101_TH1_autobinning() seeds its generator with TRandom3 rndm((Long64_t)time(0)) - the clock itself, not gRandom's zero seed - so ROOT's own run of it prints a different TStatistic summary, and fills different histograms, every time it is run. Both sides are given this seed instead: ROOT by a macro definition run before its macro (#define time(timer) 1234567, which is what time(0) answers) and xrdroot by run --seed, which answers time() the same way; ROOT's run is cached under a key that names the seed and the definition."
+  },
+  "legacy/spectrum/FitAwmi.C": {
+   "seed": 12345,
+   "why": "FitAwmi_Create_Spectrum() calls gRandom->SetSeed(0), which its own comment says is to \"make it really random\": the heights of its peaks, and so everything it prints and fits, are different each time ROOT runs it. Both sides are given this seed instead, as for tree121_hvector.C."
   }
  }
 }
