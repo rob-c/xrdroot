@@ -22,11 +22,13 @@ import numpy as np
 
 from ..core.objects import TObject
 from ..products import multiplied
+from ..vectors import TVectorD
 from .decompositions import _Decomp
 from .matrices import (
     THaarMatrixD,
     THilbertMatrixD,
     THilbertMatrixDSym,
+    TMatrixD,
     TMatrixT,
     TMatrixTLazy,  # fmt: skip
     TMatrixTSymLazy,
@@ -724,7 +726,9 @@ class TMatrixDEigen(TObject):
 
     def _solved(self) -> None:
         if self._values is None:
-            self._values, self._vectors = np.linalg.eig(self._a)
+            values, vectors = np.linalg.eig(self._a)
+            order = np.argsort(-np.abs(values), kind="stable")  # ROOT's: the largest first
+            self._values, self._vectors = values[order], vectors[:, order]
 
     def GetEigenValues(self) -> Any:
         """``GetEigenValues()``: the eigenvalues, as a complex vector when they are complex."""
@@ -733,16 +737,16 @@ class TMatrixDEigen(TObject):
 
     def GetEigenValuesRe(self) -> Any:
         """``GetEigenValuesRe()``: their real parts."""
-        return np.real(self.GetEigenValues())
+        return TVectorD(np.real(self.GetEigenValues()))
 
     def GetEigenValuesIm(self) -> Any:
         """``GetEigenValuesIm()``: their imaginary parts."""
-        return np.imag(self.GetEigenValues())
+        return TVectorD(np.imag(self.GetEigenValues()))
 
     def GetEigenVectors(self) -> Any:
         """``GetEigenVectors()``: the right eigenvectors, one per column."""
         self._solved()
-        return np.array(self._vectors)
+        return TMatrixD(self._vectors)
 
     def _assign(self, other: Any) -> Any:
         self._a = other._a.copy()
