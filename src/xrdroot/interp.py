@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import re
 import struct
 import sys
 from collections.abc import Callable
@@ -536,13 +537,18 @@ def _number(text: str) -> float:
     return float(text)
 
 
+#: The bracket naming a counted array's counter, which begins its member's comment.
+_COUNTER_FIRST = re.compile(r"^\[[^],]*\]\s*")
+
+
 def _in_comment(title: str, beg: int) -> bool:
     """Is the bracket at ``beg`` the start of a comment's range, ``//[...]``?
 
     A bracket anywhere else in a title is an array's length rather than a
-    packing recipe, and reading it as one would squeeze the wrong numbers.
+    packing recipe, and reading it as one would squeeze the wrong numbers. A
+    counted array's comment has both, its counter's first: ``[n][0,10,12]``.
     """
-    if beg == 0:
+    if not _COUNTER_FIRST.sub("", title[:beg]):
         return True
     slash = title.rfind("/", 0, beg)
     return slash >= 0 and slash + 2 == beg
@@ -683,8 +689,9 @@ def _packed(leaf: LeafRecord) -> Column:
 
 
 def member_name(leaf: LeafRecord) -> str:
-    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX``."""
-    return leaf.name.rpartition(".")[2]
+    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX`` -
+    and without the ``[fN]`` ROOT leaves on the name of one counted under an object member."""
+    return leaf.name.partition("[")[0].rpartition(".")[2]
 
 
 def _packed_member(

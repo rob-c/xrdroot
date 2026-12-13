@@ -103,12 +103,19 @@ def _leaf(branch: Branch, leaf: Any) -> LeafInfo:
         typename,
         classname,
         getattr(leaf, "length", 1),  # a fixed array's N, as its TLeafElement keeps it
-        None,
+        _counter(branch, leaf),
         branch.name,
         False,
         element_spelling(typename) is not None,
         branch.info.classname if branch.info.fid == TOP and branch.children else "",
     )
+
+
+def _counter(branch: Branch, leaf: Any) -> str | None:
+    """The leaf counting the values of an array member, ``Float_t *fX; //[fN]``: the objects
+    of a collection have a counter too, which their members are not described by here."""
+    counted = 2 * ARRAYS < branch.info.stype < 3 * ARRAYS
+    return str(leaf.count.name) if counted else None
 
 
 def _typename(branch: Branch) -> str:
@@ -120,9 +127,10 @@ def _typename(branch: Branch) -> str:
         return info.classname
     if info.stype == TSTRING:
         return "TString"
-    # A fixed array's type is its numbers': ``UShort_t fEventTime[3]`` is a ``UShort_t``.
-    return BASIC[info.stype - FIXED if FIXED < info.stype < 2 * FIXED else info.stype][2]
+    # An array's type is its numbers': ``UShort_t fEventTime[3]`` is a ``UShort_t``.
+    return BASIC[info.stype % ARRAYS][2]
 
 
-#: ``kOffsetL``: what a fixed array's streamer type carries on top of its numbers' type.
-FIXED = 20
+#: What an array's streamer type carries on top of its numbers', once if its length is fixed
+#: - ``kOffsetL`` - and twice if another member counts it, ``kOffsetP``.
+ARRAYS = 20

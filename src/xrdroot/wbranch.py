@@ -176,6 +176,8 @@ class ElementLeaf:
         self.typename = typename
         #: ``fLen``: one value, or a fixed array's N - ``UShort_t fEventTime[3]`` - per object.
         self.length = length
+        #: ``fIsRange``: does this leaf count another's values, ``TLeaf::SetRange``?
+        self.ranged = False
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         at = buf.tag("TLeafElement")
@@ -186,7 +188,7 @@ class ElementLeaf:
         buf.i32(self.length)
         buf.i32(self.lentype)
         buf.i32(0)  # fOffset
-        buf.u8(0)  # fIsRange
+        buf.u8(int(self.ranged))
         buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
