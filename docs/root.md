@@ -2230,6 +2230,10 @@ line about it for the port; a service's name stands for its port, as in ROOT.
 ROOT's rule and with ROOT's handshake: `pserv.C` and `pclient.C` run between two xrdroot
 processes, and between xrdroot and ROOT with either as the server.
 
+`TUDPSocket("host", port)` sends and receives datagrams with `SendRaw`, `RecvRaw` and
+`Select`, and `SetOption(kNoBlock, 1)` has its reads wait for nothing, `-4` as in ROOT;
+a `Recv` of a message is refused, since a datagram is read whole and ROOT's waits for ever.
+
 **Files merged as they arrive.** `TMemFile::CopyTo(mess)` puts a file in memory into a
 message, and `TMemFile(name, mess.Buffer() + mess.Length(), length)` opens it at the
 other end; `ResetAfterMerge` begins the sender's file again with its trees emptied, and

@@ -66,6 +66,7 @@ __all__ = [
     "kInaddrLoopback",
     "kKeepAlive",
     "kMESS_ZIP",
+    "kNoBlock",
     "kNoDelay",
     "kNoSocket",
     "kOob",
@@ -156,6 +157,7 @@ kOobInline = ESockOptions.kOobInline
 kKeepAlive = ESockOptions.kKeepAlive
 kReuseAddr = ESockOptions.kReuseAddr
 kNoDelay = ESockOptions.kNoDelay
+kNoBlock = ESockOptions.kNoBlock
 kDefault = ESendRecvOptions.kDefault
 kOob = ESendRecvOptions.kOob
 kInaddrAny = ESocketBindOption.kInaddrAny
@@ -287,6 +289,15 @@ def _text_into(target: Any, text: str) -> None:
         target.value = text
         return
     text_into(target, text)
+
+
+def _bytes_of(source: Any, length: int | None) -> bytes:
+    """The bytes a caller handed over, or those of text - and where a length counts it, the
+    NUL that a ``char *`` to the text has at its end."""
+    if not isinstance(source, (str, TString)):
+        return bytes(source)[:length]
+    text = str(source).encode("utf-8", "surrogateescape")
+    return text if length is None else (text + b"\0")[:length]
 
 
 def _bytes_into(target: Any, data: bytes) -> None:
@@ -801,6 +812,8 @@ class TSocket:
     #: is a ``TNamed``; this kit's socket is not an object that can be named or drawn, but a
     #: macro that asks what it is - ``s->IsA() == TServerSocket::Class()`` - gets ROOT's answer.
     ROOT_CLASS = "TSocket"
+    #: What carries it: a connection.
+    KIND = _socket.SOCK_STREAM
 
     __slots__ = (
         "_address",
@@ -863,7 +876,7 @@ class TSocket:
 
     def _connect(self, family: int, where: Any) -> None:
         """Connect to a port or to a path, leaving the socket invalid if it will not answer."""
-        made = _socket.socket(family, _socket.SOCK_STREAM)
+        made = _socket.socket(family, self.KIND)
         try:
             made.connect(where)
         except OSError:  # ROOT's own answer: an invalid socket, and no raised error
@@ -913,6 +926,14 @@ class TSocket:
     def GetTcpWindowSize(self) -> int:
         """The window size asked for when the connection was made, which the system keeps."""
         return self._tcpwindowsize
+
+    def Select(self, interest: Any = kRead, timeout: Any = -1) -> int:
+        """``Select``: wait until the socket can be read or written, at most so many
+        milliseconds: ``1`` once it can, ``0`` when the wait ran out, ``-1`` if it is closed."""
+        if self._socket is None:
+            return -1
+        readable, writable = _waited([(self, int(interest))], _seconds(timeout))
+        return int(bool(readable or writable))
 
     def Close(self, option: Any = "") -> None:
         """``Close``: the connection given up. A second call leaves it as it was."""
@@ -1052,7 +1073,7 @@ class TSocket:
                 "pass ESendRecvOptions.kDefault, and wait for a socket with TMonitor "
                 "rather than writing to it without one."
             )
-        data = bytes(buffer)[: None if length is None else int(length)]
+        data = _bytes_of(buffer, None if length is None else int(length))
         sent = self._write(data)
         self._count(sent=max(sent, 0))
         return sent

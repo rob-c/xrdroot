@@ -66,6 +66,7 @@ FAMILIES = (
     "metautils",
     "net",
     "psocket",
+    "udpsocket",
     "environ",
     "uuids",
     "directories",

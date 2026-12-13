@@ -853,3 +853,22 @@ def test_a_peer_that_leaves_without_acknowledging_is_a_message_not_sent(splittab
     asking.WriteString("ack me")
     plain.shutdown(socket.SHUT_WR)
     expect((sock.Send(asking), -1))
+
+
+def test_text_is_sent_raw_as_its_characters_with_its_nul_where_the_length_counts_it(connected):
+    client, server = connected
+    expect((client.SendRaw("abc"), 3), (client.SendRaw(ROOT.TString("de"), 3), 3))
+    expect((server.RecvRaw(6), b"abcde\0"), (client.SendRaw("long", 2), 2))
+    expect((server.RecvRaw(2), b"lo"))
+
+
+def test_a_socket_is_waited_on_until_it_can_be_read_or_written(connected):
+    client, server = connected
+    expect(
+        (client.Select(TSocket.kRead, 1), 0),
+        (client.Select(TSocket.kWrite, 1000), 1),
+        (server.SendRaw(b"x"), 1),
+        (client.Select(), 1),
+    )
+    client.Close()
+    expect((client.Select(), -1))
