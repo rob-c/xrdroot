@@ -109,10 +109,20 @@ def _split_outside(text: str, separator: str) -> list[str]:
     return parts
 
 
+def _root_name(owner: Any, name: str) -> Any:
+    """What a scope of ROOT's calls by that name, less what the namespace only passes on from
+    ``std``: the containers have looked there before they ask this, and said what they make
+    of it."""
+    found = getattr(owner, name, None) if name.isidentifier() else None
+    if found is None or found is not getattr(std, name, None):
+        return found
+    return found if name in vars(owner) else None
+
+
 def _root_type_part(owner: Any, part: str) -> Any:
     """One ``::`` step of a type name: a name, or a template instantiated with its arguments."""
     base, bracket, rest = part.partition("<")
-    found = getattr(owner, base, None) if base.isidentifier() else None
+    found = _root_name(owner, base)
     if not bracket or found is None:
         return found
     if not rest.endswith(">"):

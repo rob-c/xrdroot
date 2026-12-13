@@ -5216,7 +5216,9 @@ def count(n=10):
 
 Every name the macro did not declare is ROOT's, spelled `ROOT.<name>` and
 looked up in `xrdroot.pyroot` when first used (`ROOT.bind(namespace)` points it
-anywhere else); `std::vector<double>` is `ROOT.std.vector['double']`. The
+anywhere else); `std::vector<double>` is `ROOT.std.vector['double']`. A class of `std`'s is found
+without it too, as PyROOT finds one: `ROOT.istringstream(text)`, which
+`TTree.ReadStream` reads as `ReadFile` reads a file. The
 runtime supplies what C++ has and Python lacks:
 
 | C++ | Python |

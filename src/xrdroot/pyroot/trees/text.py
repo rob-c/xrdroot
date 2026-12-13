@@ -1,4 +1,4 @@
-"""``TTree::ReadFile``: a file of columns of text, read into a tree a line at a time.
+"""``TTree::ReadFile`` and ``ReadStream``: columns of text, read into a tree a line at a time.
 
 The branches are the tree's own - a ``TNtuple``'s - or, where it has none, the
 descriptor's, a leaf list ``x/F:y:z``, or the file's first line's. Lines that are
@@ -21,7 +21,7 @@ import numpy as np
 from ..core.messages import message
 from .leaflist import CODE_LETTERS, parse
 
-__all__ = ["read_file"]
+__all__ = ["read_file", "read_stream"]
 
 #: The most a stream takes for a number: one with a point or an exponent, or a whole one.
 REAL = re.compile(r"\s*([+-]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d*)?))")
@@ -191,16 +191,48 @@ def read_file(tree: Any, filename: str, descriptor: str, delimiter: str) -> int:
         message("Error", "TTree::ReadFile", "File name not specified")
         return 0
     try:
-        with open(filename) as text:
-            lines = text.read().split("\n")
+        with open(filename, newline="") as text:
+            held = text.read()
     except OSError:
         message("Error", "TTree::ReadFile", f"Cannot open file: {filename}")
         return 0
     if delimiter == " " and filename.endswith((".csv", ".CSV")):
         delimiter = ","
-    before = 1
+    return _read(tree, held, descriptor, delimiter)
+
+
+def read_stream(tree: Any, stream: Any, descriptor: str, delimiter: str) -> int:
+    """Fill ``tree`` from the lines a C++ stream has left; how many were filled comes back.
+
+    The stream is left as ROOT's loop leaves it, at its end and no longer good."""
+    if not stream.good():
+        message("Error", STREAM, "Error reading stream")
+        return 0
+    text = stream.rest()
+    stream.extract("std::string")
+    return _read(tree, text, descriptor, delimiter)
+
+
+def _lines(text: str) -> list[str]:
+    """The lines of a text, ended as the first of them is: ``GetNewlineValue`` looks for
+    either ending, takes a carriage return for Windows's two characters, and reads nothing at
+    all of a text that has neither. Where every ending is a carriage return alone ROOT fills
+    the last line a second time, its ``peek`` having ended the stream; here it is read once."""
+    ending = re.search("[\r\n]", text)
+    if ending is None:
+        message("Error", STREAM, "Error reading stream: no newline found.")
+        return []
+    return [line.removeprefix("\n") for line in text.split(ending.group())]
+
+
+def _read(tree: Any, text: str, descriptor: str, delimiter: str) -> int:
+    """Fill ``tree`` from a text, whose first line describes the branches if nothing else does."""
+    lines, before = _lines(text), 1
     if not descriptor and not tree._writable("ReadFile").slots:
         descriptor, lines = _described(lines)
+        if not descriptor:
+            message("Error", STREAM, "Error reading stream")
+            return 0
         before = 2
     reader = _Reader(tree, _columns(tree, _leaves(descriptor, delimiter)), delimiter)
     for number, line in enumerate(lines, start=before):

@@ -564,6 +564,13 @@ class TTree(_Player):
         apart = chr(delimiter) if isinstance(delimiter, int) else str(delimiter)
         return read_file(self, str(filename), str(descriptor), apart)
 
+    def ReadStream(self, stream: Any, descriptor: str = "", delimiter: Any = " ") -> int:
+        """The same of the lines a C++ stream has left - ``ROOT.istringstream(text)``."""
+        from .text import read_stream
+
+        apart = chr(delimiter) if isinstance(delimiter, int) else str(delimiter)
+        return read_stream(self, stream, str(descriptor), apart)
+
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
         """How often ROOT saves the header while filling; here it is saved by Write."""
 
