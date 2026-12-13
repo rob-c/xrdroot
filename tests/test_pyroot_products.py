@@ -42,8 +42,27 @@ def test_a_large_product_is_left_to_blas(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_shapes_that_do_not_fit_are_refused_by_numpy() -> None:
     with pytest.raises(ValueError, match="mismatch"):
         products.multiplied(np.zeros((2, 3)), np.zeros((2, 3)))
-    with pytest.raises(ValueError, match=r"longer|shorter"):
+    with pytest.raises(ValueError, match="mismatch"):
         products.multiplied(np.zeros(2), np.zeros(3))
+
+
+#: ROOT 6.40.04's answers on darwin arm64 to ``test_long_sums_are_taken_in_eights_as_roots_are``.
+LONG = [
+    -1.4540350137066098,
+    7.795086307419226,
+    -1.4540350137066091,
+    0.3662411796858531,
+    -1.8564651228287892,
+    -12.051437380548494,
+    10.94641116964014,
+    -9.622292464745602,
+    -934.8815731445161,
+    -845.9077572287856,
+    812.8144666353755,
+    8.181460748997871,
+    5.738294383033236,
+    -7.978751643753408,
+]
 
 
 def _element(x: int, y: int) -> float:
@@ -69,6 +88,29 @@ def test_the_products_are_those_root_makes() -> None:
     # term may round the other way: some units in the last place of sums of a few numbers.
     tolerance = 0.0 if CONTRACTS else 1e-13
     assert _answers() == pytest.approx(expected, rel=tolerance, abs=tolerance)
+
+
+def test_long_sums_are_taken_in_eights_as_roots_are() -> None:
+    """Seventeen terms: where two rows are multiplied ROOT's compiler takes eight at a time and
+    fuses the last one only, and where a row meets a column it fuses them all."""
+    a = ROOT.TMatrixD(19, 17, [_element(i, j) for i in range(19) for j in range(17)])
+    every = [_element(min(i, j), max(i, j)) for i in range(17) for j in range(17)]
+    s, v = ROOT.TMatrixDSym(17, every), ROOT.TVectorD(17, [_element(i, i) for i in range(17)])
+    turned, along = ROOT.TMatrixDSym(s), ROOT.TVectorD(v)
+    turned.Similarity(a)
+    back = ROOT.TMatrixDSym(turned)
+    back.SimilarityT(a)
+    along *= s
+    square = ROOT.TMatrixDSym(ROOT.TMatrixDSym.kAtA, a)
+    found = [s.Similarity(v), v.Norm2Sqr(), v * (s * v), (s * v)(3), along(16),
+             *turned.values[0, :3], *back.values[0, :3], *square.values[0, :3]]  # fmt: skip
+    tolerance = 0.0 if CONTRACTS else 1e-11
+    assert found == pytest.approx(LONG, rel=tolerance, abs=tolerance)
+
+
+def test_floats_are_multiplied_as_floats() -> None:
+    made = products.multiplied(np.full((2, 2), 0.1, dtype=np.float32), np.ones(2))
+    assert made.tolist() == [0.20000000298023224] * 2
 
 
 def test_a_similarity_takes_its_bounds_from_the_matrix_it_is_by() -> None:

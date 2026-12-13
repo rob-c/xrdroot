@@ -12,9 +12,12 @@ from __future__ import annotations
 import itertools
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, NamedTuple
 
+import numpy as np
+
+from ...function.numeric import adaptively, integrate_by
 from ...numerics import gsl
 from .mathsmore import _Parameters
 from .messages import message
@@ -517,6 +520,38 @@ class IntegratorOneDim:
 
 
 Integrator = IntegratorOneDim
+
+
+def by_default_rule(f: Callable[[Any], Any], pairs: Sequence[tuple[float, float]],
+                     precision: float) -> Any:  # fmt: skip
+    """Each range's integral by the session's default rule, as ``TF1::IntegralOneDim`` has it.
+
+    The precision is both tolerances, or where it is nought the options' own. CERNLIB's rule
+    over finite ranges is done for all of them at once; whatever does not converge is done
+    again by itself, for the message ROOT has of it.
+    """
+    options, kind = IntegratorOneDimOptions, IntegratorOneDimOptions.DefaultIntegratorType()
+    absolute = precision if precision > 0 else options.DefaultAbsTolerance()
+    relative = precision if precision > 0 else options.DefaultRelTolerance()
+    if kind == IntegrationOneDim.kADAPTIVESINGULAR:
+        return adaptively(f, pairs, absolute, relative)
+    if kind == IntegrationOneDim.kGAUSS and np.isfinite(pairs).all():
+        lows, highs = np.transpose(pairs)
+        totals, met = gsl.gauss_many(f, lows, highs, absolute, relative)
+        if met.all():
+            return totals
+    one = IntegratorOneDim(lambda x: f(np.array([x]))[0], kind, absolute, relative)
+    return [_over_ends(one, low, high) for low, high in pairs]
+
+
+def _over_ends(one: IntegratorOneDim, low: float, high: float) -> float:
+    """An integral whose ends may be infinite, by the overload that has it."""
+    if low == -math.inf:
+        return one.Integral() if high == math.inf else one.IntegralLow(high)
+    return one.IntegralUp(low) if high == math.inf else one.Integral(low, high)
+
+
+integrate_by(by_default_rule)
 
 
 class GSLIntegrator(IntegratorOneDim):

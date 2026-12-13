@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from xrdroot import Function
+from xrdroot.cppstd.contraction import fmuladd
 from xrdroot.function import library
 
 
@@ -24,7 +25,9 @@ def test_a_literal_square_preserves_the_parentheses_of_its_surrounding_product(o
     # Keeping a separate outer multiplication matters to its final rounding.
     x = np.linspace(-17.3, 9.7, 4099)
     function = Function("square", f"[0]*x{operator}2+[1]*x+[2]", parameters=[0.17, -0.31, 0.63])
-    expected = 0.17 * (x * x) + (-0.31 * x) + 0.63
+    # So does what cling's compiler fuses, where it does: ``p0*Sq(x) + p1*x`` is one
+    # multiply-add, as ROOT 6.40.04 answers at each of these points on arm64.
+    expected = fmuladd(0.17, x * x, -0.31 * x) + 0.63
     assert_same_bits(function.evaluate(x), expected)
 
 

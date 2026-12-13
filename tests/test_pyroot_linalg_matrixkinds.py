@@ -265,7 +265,9 @@ def test_the_eigen_solvers_give_lapacks_numbers():
     assert eigen.GetEigenValues().shape == (2,)
     symmetric = ROOT.TMatrixDSymEigen(matrix)
     assert sorted(symmetric.GetEigenValuesRe()) == pytest.approx([2, 3])
-    assert symmetric.GetEigenVectors().shape == (2, 2)
+    assert [symmetric.GetEigenValues()(at) for at in range(2)] == [3, 2]  # the largest first
+    vectors = symmetric.GetEigenVectors()  # a TMatrixD, as ROOT's is
+    assert [vectors(i, j) for i in range(2) for j in range(2)] == [0, 1, 1, 0]
     other = ROOT.TMatrixDEigen()
     other._assign(eigen)
     assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])

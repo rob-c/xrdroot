@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ...filling import add_to_cells
 from .messages import message
 from .strings import TString
 
@@ -331,8 +332,10 @@ class Bins:
 
     def _add_to_bin(self, bin: int, weight: float) -> None:
         """``weight`` added to the **global** bin ``bin``, which the histogram's own loops
-        (``Eval``, a function set bin by bin) use where a macro would name the coordinates."""
-        self._xrd._cells()[int(bin)] += float(weight)
+        (``Eval``, a function set bin by bin) use where a macro would name the coordinates.
+        It is added as the bin is stored: a ``TH1F`` takes a ``Float_t``, a ``TH1I`` a whole
+        number, which stops at the largest it holds."""
+        add_to_cells(self._xrd._cells()[int(bin) : int(bin) + 1], float(weight))
 
     def SetContent(self, content: Any) -> bool:
         """``SetContent(content)``: every cell at once, the flow bins included.

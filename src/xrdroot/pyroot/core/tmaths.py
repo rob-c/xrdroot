@@ -395,13 +395,22 @@ def LandauI(x: Any) -> Any:
     return float(analytic.landau_cdf(float(x)))
 
 
+def _check_kappa(kappa: float) -> None:
+    """ROOT's complaint of a ``kappa`` that CERNLIB's approximation was not made for."""
+    least, greatest = vavilov.KAPPA
+    if kappa < least or kappa > greatest:
+        message("Error", "Vavilov distribution", "illegal value of kappa")
+
+
 def Vavilov(x: Any, kappa: float, beta2: float) -> Any:
-    """``TMath::Vavilov(x, kappa, beta2)``: Vavilov energy-loss density."""
+    """``TMath::Vavilov(x, kappa, beta2)``: Vavilov energy-loss density, CERNLIB's fast one."""
+    _check_kappa(kappa)
     return _number_or_array(vavilov.vavilov_pdf(x, kappa, beta2), x)
 
 
 def VavilovI(x: Any, kappa: float, beta2: float) -> Any:
     """``TMath::VavilovI(x, kappa, beta2)``: Vavilov cumulative distribution."""
+    _check_kappa(kappa)
     return _number_or_array(vavilov.vavilov_cdf(x, kappa, beta2), x)
 
 

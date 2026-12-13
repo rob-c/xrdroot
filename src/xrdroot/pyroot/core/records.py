@@ -24,7 +24,7 @@ from typing import Any
 from ...writer import Record
 from .wrapping import from_members, register_members, unwrap, wrap
 
-__all__ = ["recorded", "tobject_members"]
+__all__ = ["process_index", "recorded", "tobject_members"]
 
 #: ``TObject::kIsOnHeap | kNotDeleted``, the bits every object made with ``new`` carries.
 HEAP_BITS = 0x03000000
@@ -32,7 +32,7 @@ HEAP_BITS = 0x03000000
 IS_REFERENCED = 1 << 4
 
 
-def _process_index(pid: Any, writer: Any) -> int:
+def process_index(pid: Any, writer: Any) -> int:
     """The index of ``pid`` - the session's current process when there is none - in the file
     ``writer`` writes into."""
     if pid is None:
@@ -49,7 +49,7 @@ def tobject_members(obj: Any, writer: Any = None) -> dict[str, int]:
     if writer is not None and obj.TestBit(IS_REFERENCED):
         from .references import TProcessID
 
-        found["pidf"] = _process_index(TProcessID.GetProcessWithUID(obj, obj), writer)
+        found["pidf"] = process_index(TProcessID.GetProcessWithUID(obj, obj), writer)
     return found
 
 
@@ -68,7 +68,7 @@ def _held(obj: Any, writer: Any) -> list[Any]:
 
 def _tref(obj: Any, writer: Any) -> dict[str, Any]:
     plain = {"fUniqueID": obj.GetUniqueID(), "fBits": HEAP_BITS | obj._bitword()}
-    return {"TObject": plain, "pidf": _process_index(obj.GetPID(), writer)}
+    return {"TObject": plain, "pidf": process_index(obj.GetPID(), writer)}
 
 
 def _trefarray(obj: Any, writer: Any) -> dict[str, Any]:
@@ -78,7 +78,7 @@ def _trefarray(obj: Any, writer: Any) -> dict[str, Any]:
         "TObject": plain,
         "fName": obj.GetName(),
         "fLowerBound": obj.GetLowerBound(),
-        "pidf": _process_index(obj.GetPID(), writer),
+        "pidf": process_index(obj.GetPID(), writer),
         "fUIDs": uids,
     }
 
@@ -116,7 +116,7 @@ MEMBERS: dict[str, Callable[[Any, Any], Any]] = {
     "TMacro": _macro,
 }
 #: The classes that, written, need a file to say which of its processes they name.
-PROCESSED = ("TRef", "TRefArray")
+PROCESSED = ("TRef", "TRefArray", "TFoam")
 #: The collections that keep a name of their own, which ROOT streams inside their record -
 #: ``TCollection::fName`` - rather than as part of the members it describes.
 NAMED_COLLECTIONS = ("TList", "THashList", "TObjArray")

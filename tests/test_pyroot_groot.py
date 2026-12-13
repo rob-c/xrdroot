@@ -63,6 +63,9 @@ def test_the_tutorial_directory_comes_from_the_environment(monkeypatch):
     expect(
         (ROOT.gROOT.GetTutorialDir(), "/tut"),
         (ROOT.gROOT.GetTutorialsDir(), "/tut"),
+        (ROOT.TROOT.GetTutorialDir(), "/tut"),  # a static, which portfolio.C calls as one
+        (ROOT.TROOT.GetTutorialsDir(), "/tut"),
+        (ROOT.TROOT.GetDirLevel(), 0),
     )
     monkeypatch.delenv("ROOT_TUTORIAL_DIR")
     monkeypatch.setenv("ROOTSYS", "/opt/root")

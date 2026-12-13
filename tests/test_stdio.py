@@ -123,6 +123,36 @@ def test_roofits_unflushed_line_waits_for_the_next_flushed_one(
     assert split_run(monkeypatch, script) == "held\nflushed\nmine\nlast\n"
 
 
+def test_a_fits_table_is_roots_though_an_engine_of_its_own_prints_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """multifit.py: the fit's lines come from pyfit, and are out before the script's even so."""
+    from xrdroot import pyroot as ROOT
+
+    def script() -> None:
+        h = ROOT.TH1D("h", "h", 4, 0, 4)
+        for x, weight in ((0.5, 1.0), (1.5, 2.0), (2.5, 3.0), (3.5, 5.0)):
+            h.Fill(x, weight)
+        print("the script, first")
+        h.Fit("pol1", "0")
+        h.KolmogorovTest(h, "D")
+
+    lines = split_run(monkeypatch, script).splitlines()
+    assert lines[0] == "****************************************"
+    assert lines[-2].startswith(" Kolmo Prob ")
+    assert lines[-1] == "the script, first"
+
+
+def test_code_run_under_no_module_name_is_the_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``exec`` in a namespace whose ``__name__`` is no string is nobody's engine."""
+
+    def script() -> None:
+        exec("print('nameless')", {"__name__": None})
+        stdio.cwrite("ROOT's\n")
+
+    assert split_run(monkeypatch, script) == "ROOT's\nnameless\n"
+
+
 def test_flushing_is_the_writers_own_buffer_and_the_rest_is_pythons_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

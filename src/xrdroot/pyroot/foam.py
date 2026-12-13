@@ -19,8 +19,12 @@ import numpy as np
 from ..cppstd.streams import cout
 from ..foam import TFoam as _Engine
 from ..foam import TFoamIntegrand
+from ..writer import typed_members
+from .core.messages import message
+from .core.records import MEMBERS, process_index
 from .core.refs import store
-from .core.wrapping import unwrap
+from .core.wrapping import register_members, unwrap
+from .foamfile import built_members, random_from, random_record, refer, resume
 
 __all__ = ["TFoam", "TFoamIntegrand"]
 
@@ -109,6 +113,13 @@ class TFoam(_Engine):
         """``fPseRan``: the generator as the script handed it over, or nothing yet."""
         return getattr(self, "_pse_ran", None)
 
+    def SetRho(self, rho: _typing.Any) -> None:
+        """``SetRho``: the density the foam is of - and ROOT's error for none, changing nothing."""
+        if rho is None:
+            message("Error", "TFoam::SetRho", "Bad function \n")
+            return
+        super().SetRho(rho)
+
     def GetRho(self) -> _typing.Any:
         """``fRho``: the density the foam is of."""
         return self._integrand
@@ -165,10 +176,8 @@ class TFoam(_Engine):
     def members(self) -> dict[str, _typing.Any]:
         """The data members ROOT's ``TFoam`` streams, as the foam stands now.
 
-        The cells, the weight monitor, the exploration histograms and the generator are
-        objects of their own that are not written yet: their pointers are null in the file,
-        so one made here holds the settings, the sums, the active cells and their shares, and
-        ROOT reading it back has to ``Initialize`` again before it makes an event.
+        The cells, the weight monitor, the histograms and the generator are objects of their
+        own, made here of what the engine kept, as a file holds them.
         """
         foam = self._foam
         row: dict[str, _typing.Any] = {
@@ -177,10 +186,26 @@ class TFoam(_Engine):
             "fOptDrive": self._opt_drive, "fChat": self._chat, "fOptRej": self._opt_rej,
             "fNBin": self._n_bin, "fNSampl": self._n_sampl, "fEvPerBin": self._ev_per_bin,
             "fLastCe": -1, "fMaxWtRej": self._max_wt_rej, "fWtMax": VLOW, "fWtMin": HIGH,
+            "fPseRan": random_record(getattr(self, "_pse_ran", None)),
         }  # fmt: skip
         if foam is not None:
-            row.update(_built(foam, self._dim, self._cells))
+            row.update(built_members(foam, self._cells))
         return row
+
+    @classmethod
+    def _from_members(cls, row: dict[str, _typing.Any]) -> TFoam:
+        """The foam a file holds: its settings, and - if it was built - its cells, its sums and
+        its generator where it stopped. The density is no part of it: ``SetRho`` gives it one."""
+        made = cls(row["fName"])
+        for setting, name in SETTINGS.items():
+            setattr(made, setting, row[name])
+        random = random_from(row["fPseRan"])
+        if random is not None:
+            made.SetPseRan(random)
+        if row["fCells"]:
+            made._foam = made._engine(_no_density)
+            resume(made._foam, row)
+        return made
 
     def Write(self, name: _typing.Any = "") -> int:
         """``Write``: ROOT puts the foam in the open file, through ``gDirectory``."""
@@ -189,24 +214,28 @@ class TFoam(_Engine):
         return int(gDirectory.WriteObject(self, str(name) or self.GetName()))
 
 
-def _built(foam: _typing.Any, dim: int, cells: int) -> dict[str, _typing.Any]:
-    """What ``Initialize`` and the events since have made of a foam's members.
+def _no_density(points: _typing.Any) -> _typing.Any:
+    """What a foam read from a file evaluates until it is told its density."""
+    raise ValueError(
+        "A TFoam read from a file has no density, which ROOT does not write; give it one with "
+        "SetRho before it makes an event."
+    )
 
-    ``Initialize`` is what allocates a foam's arrays, which is why they are here and not
-    among its settings: ROOT writes one that was never built with each of them null.
-    ``fMCresult`` and ``fMCerror`` are, as in ROOT, the root cell's own estimate of the
-    integral until a generation says better: ``Initialize`` ends by assigning them both.
-    """
-    estimate = float(foam.cells[0].intg)
-    return {
-        "fRNmax": dim + 1, "fCells": [None] * cells, "fAlpha": [0.0] * dim,
-        "fRvec": [0.0] * (dim + 1), "fNoAct": len(foam.active),
-        "fLastCe": len(foam.cells) - 1,
-        "fCellsAct": [int(cell.serial) for cell in foam.active],
-        "fPrimAcu": [float(share) for share in foam.prim_acu],
-        "fMCvect": [float(value) for value in foam.mc_vect], "fMCwt": float(foam.mc_wt),
-        "fNCalls": int(foam.n_calls), "fSumWt": foam.sum_wt, "fSumWt2": foam.sum_wt2,
-        "fSumOve": foam.sum_ove, "fNevGen": foam.nev_gen, "fWtMax": foam.wt_max,
-        "fWtMin": foam.wt_min, "fPrime": float(foam.prime), "fMCresult": estimate,
-        "fMCerror": estimate,
-    }  # fmt: skip
+
+def _recorded(foam: TFoam, writer: _typing.Any) -> dict[str, _typing.Any]:
+    """A foam's members as ``writer``'s file holds them, whose cells' references - to nothing,
+    since a cell names its relations by place - still say which process of the file they are of."""
+    row = foam.members
+    refer(row.get("fCells", ()), process_index(None, writer))
+    return typed_members("TFoam", row)
+
+
+MEMBERS["TFoam"] = _recorded
+register_members("TFoam", TFoam._from_members)
+
+#: Where each setting of a foam is kept, and the member of ROOT's that holds it.
+SETTINGS = {
+    "_dim": "fDim", "_cells": "fNCells", "_n_sampl": "fNSampl", "_n_bin": "fNBin",
+    "_ev_per_bin": "fEvPerBin", "_opt_drive": "fOptDrive", "_opt_rej": "fOptRej",
+    "_max_wt_rej": "fMaxWtRej", "_chat": "fChat",
+}  # fmt: skip

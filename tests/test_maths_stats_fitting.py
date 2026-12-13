@@ -20,18 +20,27 @@ from xrdroot.pyroot.core.fft import TVirtualFFT
 # -- Vavilov, LandauI, and noncentral_chisquared_pdf -------------------------------------------
 
 
-def test_vavilov_pdf_cdf_and_tmath_wrappers() -> None:
-    assert (vavilov_pdf(0.0, -0.1, 0.5), vavilov_pdf(0.0, 0.3, 1.5)) == (0.0, 0.0)
-    assert 0.1 < float(vavilov_pdf(0.0, 0.3, 0.5)) < 0.6
-    assert 0.0 < float(vavilov_cdf(0.0, 0.3, 0.5)) < 1.0
-    # Gaussian asymptotic regime (kappa > 10) for both PDF and CDF.
-    assert float(vavilov_pdf(-3.0, 12.0, 0.5)) > 0.0
-    assert 0.0 < float(vavilov_cdf(-3.0, 12.0, 0.5)) < 1.0
+def test_vavilov_pdf_cdf_and_tmath_wrappers(capfd: pytest.CaptureFixture[str]) -> None:
+    # ROOT 6.40.04's numbers, printed on arm64: CERNLIB's approximation, not the exact density.
+    roots = {(0.02, 0.3): (0.1641579933328875, 0.40809539987022703),
+             (0.12, 0.3): (0.18784041002631122, 0.47669945129077623),
+             (0.29, 0.3): (0.21968756613545856, 0.59381170139768036)}  # fmt: skip
+    for shape, (density, below) in roots.items():
+        assert ROOT.TMath.Vavilov(0.6, *shape) == pytest.approx(density, rel=1e-12)
+        assert ROOT.TMath.VavilovI(0.6, *shape) == pytest.approx(below, rel=1e-12)
     xs = np.array([-1.0, 0.5, 2.0])
-    assert vavilov_pdf(xs, 0.2, 0.5).shape == (3,)
-    assert vavilov_cdf(xs, 0.2, 0.5).shape == (3,)
-    assert ROOT.TMath.Vavilov(0.0, 0.3, 0.5) == pytest.approx(vavilov_pdf(0.0, 0.3, 0.5))
-    assert ROOT.TMath.VavilovI(0.0, 0.3, 0.5) == pytest.approx(vavilov_cdf(0.0, 0.3, 0.5))
+    assert ROOT.TMath.Vavilov(xs, 0.2, 0.5).tolist() == vavilov_pdf(xs, 0.2, 0.5).tolist()
+    assert ROOT.TMath.VavilovI(xs, 0.2, 0.5).tolist() == vavilov_cdf(xs, 0.2, 0.5).tolist()
+    assert capfd.readouterr().err == ""
+
+
+def test_a_kappa_vavilov_was_not_fitted_for_is_complained_of_as_root_complains(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    assert ROOT.TMath.Vavilov(0.0, 0.005, 0.5) == 0.0
+    assert ROOT.TMath.VavilovI(0.0, 12.5, 0.5) == 0.0
+    said = "Error in <Vavilov distribution>: illegal value of kappa\n"
+    assert capfd.readouterr().err == said * 2
 
 
 def test_landau_i_and_noncentral_chisquared_pdf() -> None:

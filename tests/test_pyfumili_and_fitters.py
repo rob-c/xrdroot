@@ -9,11 +9,9 @@ import pytest
 from pyminuit import fumili as pyfumili
 
 from xrdroot.pyroot.core.fitters_extra import (
-    TBinomialEfficiencyFitter,
     TFitEditor,
     TFitPanel,
     TFractionFitFCN,
-    TMultiDimFit,
 )
 from xrdroot.pyroot.core.fumili import TFumili, TFumiliMinimizer
 
@@ -142,53 +140,6 @@ def test_tfumili_minimizer_answers_as_fumili_and_minimises() -> None:
     assert minimizer.Edm() >= 0.0
 
 
-def test_the_binomial_fitter_fits_an_efficiency() -> None:
-    class Line:
-        def GetNpar(self) -> int:
-            return 2
-
-        def Eval(self, x: float) -> float:
-            return 0.5 + 0.2 * x
-
-    fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
-    assert fitter.Fit(Line()) == 0
-    assert isinstance(fitter.GetEfficiency(0), float)
-    assert fitter.GetChi2() >= 0.0
-    assert fitter.GetNDF() >= 0
-
-
-def test_the_binomial_fitter_answers_before_a_fit_and_with_an_empty_denominator() -> None:
-    fitter = TBinomialEfficiencyFitter([1, 2], [0, 0])
-    assert fitter.Fit() == 0
-    assert fitter.GetChi2() == 0.0
-    assert fitter.GetNDF() == 0
-
-
-def test_the_multi_dimensional_fit_solves_a_plane() -> None:
-    fit = TMultiDimFit(2, [1, 1])
-    for x, y in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (2.0, 3.0)):
-        fit.AddRow([x, y], 1.0 + 2.0 * x + 3.0 * y)
-    assert fit.FindMultiDimFit() == 0
-    assert fit.GetNrows() == 4
-    assert fit.GetDimension() == 2
-    assert fit.GetMaxPower(0) == 1
-    assert fit.Eval([2.0, 3.0]) == pytest.approx(14.0, abs=1e-8)
-    assert fit.GetCoefficients().shape == (4,)
-
-
-def test_the_multi_dimensional_fit_sets_its_powers_and_needs_rows() -> None:
-    fit = TMultiDimFit()
-    fit.SetPower(0, 2)
-    assert fit.GetMaxPower(0) == 2
-    fit.SetMaxPowers([1, 2])
-    assert fit.GetDimension() == 2
-    assert fit.FindMultiDimFit() == 1
-    fit.AddRow([1.0, 1.0], 2.0)
-    fit.AddRow([2.0, 2.0], 3.0)
-    fit.FindMultiDimFit()
-    assert fit.GetParameter(0) == pytest.approx(fit.GetCoefficients()[0])
-
-
 def test_the_fraction_fcn_evaluates_and_keeps_its_parameters() -> None:
     fcn = TFractionFitFCN([10.0, 20.0], lambda index: np.array([1.0, 1.0]) * (index + 1))
     assert fcn([0.5, 0.5]) > 0.0
@@ -236,19 +187,6 @@ def test_backends_now_lists_fumili_because_its_module_exists() -> None:
 
     assert "fumili" in backends.FAMILIES
     assert "pyminuit.fumili" in backends.FAMILIES["fumili"][0]
-
-
-def test_the_binomial_fitter_reports_a_coefficient_error() -> None:
-    class Line:
-        def GetNpar(self) -> int:
-            return 2
-
-        def Eval(self, x: float) -> float:
-            return 0.5 + 0.2 * x
-
-    fitter = TBinomialEfficiencyFitter([5, 6, 7, 8], [10, 10, 10, 10])
-    fitter.Fit(Line())
-    assert isinstance(fitter.GetEfficiencyError(0), float)
 
 
 def test_the_fraction_fcn_weights_its_samples_and_can_be_given_parameters() -> None:

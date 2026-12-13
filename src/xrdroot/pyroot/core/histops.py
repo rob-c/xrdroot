@@ -18,6 +18,7 @@ import numpy as np
 
 from ...arithmetic import copied, put_statistics
 from ...errors import UnsupportedFeatureError
+from ...filling import add_to_cells
 from ...moments import statistics
 from .directories import current_directory
 from .histgrowth import rebooked
@@ -66,6 +67,40 @@ def _evaluated(f1: Any, x: list[float], opt: str) -> float | None:
         return None
     fu = float(f1.Eval(*x))
     return float(current_generator().poisson_d(fu)) if "s" in opt else fu
+
+
+def _at_centres(f1: Any, points: Any) -> Any:
+    """``f1`` at each of ``points``, and not a number where it adds nothing: out of its range,
+    or rejected by its own code. A plain function of Python takes every coordinate at once."""
+    if not hasattr(f1, "EvalPar"):
+        return np.asarray(f1(*points.T), dtype=np.float64)
+    inside = np.array([_inside(f1, row) for row in points.tolist()])
+    return np.where(inside, _called(f1, points, inside), np.nan)
+
+
+def _called(f1: Any, points: Any, inside: Any) -> Any:
+    """A formula worked out at every one of ``points``; or a function's code called at those
+    that are ``inside``, one after another, since it may reject one."""
+    if f1._coded() is None:
+        columns = points[:, 0] if f1.GetNdim() == 1 else points[:, : f1.GetNdim()]
+        return np.asarray(unwrap(f1).evaluate(columns, None), dtype=np.float64)
+    found = np.full(len(points), np.nan)
+    for at in np.flatnonzero(inside):
+        f1.RejectPoint(False)
+        value = f1.EvalPar(points[at])
+        found[at] = np.nan if f1.RejectedPoint() else value
+    return found
+
+
+def _means(f1: Any, axis: Any) -> Any:
+    """The mean of ``f1`` over each bin, the flow bins included, and not a number where the
+    bin's centre is out of its range."""
+    found = np.full(axis.GetNbins() + 2, np.nan)
+    for bin in range(len(found)):
+        if _inside(f1, [axis.GetBinCenter(bin)]):
+            low, high = axis.GetBinLowEdge(bin), axis.GetBinUpEdge(bin)
+            found[bin] = f1.Integral(low, high, 0.0) / axis.GetBinWidth(bin)
+    return found
 
 
 def _within(r1: float, low: float, high: float) -> float:
@@ -186,23 +221,32 @@ class Operations:
         """``Add(h1, c1)``, ``Add(h1, h2, c1, c2)``: ``c1*h1 + c2*h2``; ``Add(f1, c1)``: f1."""
         if rest and _histogram(rest[0]):
             numbers = [float(value) for value in rest[1:3]] + [1.0, 1.0]
-            self._xrd.reset()
-            self._xrd.add(unwrap(h1), numbers[0])
-            self._xrd.add(unwrap(rest[0]), numbers[1])
+            self._xrd.become_sum(unwrap(h1), unwrap(rest[0]), *numbers[:2])
             return True
         factor = float(rest[0]) if rest else 1.0
         if not _histogram(h1):
-            return self._add_function(h1, factor)
+            return self._add_function(h1, factor, *rest[1:2])
         self._xrd.add(unwrap(h1), factor)
         return True
 
-    def _add_function(self, f1: Any, c1: float) -> bool:
-        """``Add(TF1, c1)``: each bin gains ``c1`` times the function at its centre."""
-        axis = self._xrd.axes[0]
-        centres = axis.root_centers()
-        cells = self._xrd._cells()
-        cells[:] = cells + c1 * np.asarray(f1.Eval(centres) if hasattr(f1, "Eval") else f1(centres))
-        self._core()["fTsumw"] = 0.0
+    def _add_function(self, f1: Any, c1: float, option: str = "") -> bool:
+        """``Add(TF1, c1[, "I"])``: each bin gains ``c1`` times the function at its centre, or
+        with ``"I"`` its mean over the bin of a one-dimensional histogram; a bin whose centre
+        is outside the function's range gains nothing, and nor does one the function rejects.
+        The running sums are emptied, so the statistics are the bins' from here on."""
+        owner: Any = self  # a histogram, whose bins these are
+        axes = [owner.GetXaxis(), owner.GetYaxis(), owner.GetZaxis()][: owner.GetDimension()]
+        owner.PutStats([0.0] * 11)
+        owner.SetMinimum()
+        owner.SetMaximum()
+        if "i" in str(option).lower() and len(axes) == 1:
+            added = _means(f1, axes[0])
+        else:
+            centres = [axis.root_centers() for axis in self._xrd.axes]
+            grid = np.meshgrid(*reversed(centres), indexing="ij")  # x fastest, as bins go
+            added = _at_centres(f1, np.stack([each.ravel() for each in reversed(grid)], axis=1))
+        reached = ~np.isnan(added)
+        add_to_cells(self._xrd._cells(), np.where(reached, c1 * added, 0.0))
         return True
 
     def Eval(self, f1: Any, option: str = "") -> None:
@@ -274,10 +318,7 @@ class Operations:
         if h2 is None:
             self._xrd.multiply(unwrap(h1))
             return True
-        product = unwrap(h1).copy()
-        product.multiply(unwrap(h2))
-        product.scale(float(c1) * float(c2))
-        self._replace_contents(product)
+        self._xrd.become_product(unwrap(h1), unwrap(h2), float(c1), float(c2))
         return True
 
     def Divide(
@@ -287,18 +328,9 @@ class Operations:
         if h2 is None:
             self._xrd.divide(unwrap(h1))
             return True
-        quotient = unwrap(h1).copy()
-        quotient.scale(float(c1))
-        below = unwrap(h2).copy()
-        below.scale(float(c2))
-        quotient.divide(below, "B" in str(option).upper())
-        self._replace_contents(quotient)
+        binomial = "B" in str(option).upper()
+        self._xrd.become_ratio(unwrap(h1), unwrap(h2), float(c1), float(c2), binomial)
         return True
-
-    def _replace_contents(self, other: Any) -> None:
-        """Take ``other``'s bins, squares and sums, keeping this histogram's name and look."""
-        self._xrd.reset()
-        self._xrd.add(other)
 
     def __add__(self, other: Any) -> Any:
         return wrap(self._xrd + unwrap(other))
@@ -584,13 +616,14 @@ class Operations:
         """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted.
 
         The histogram is drawn with its fit, unless ``option`` says not to with ``0`` or
-        keeps no function to draw, with ``N``.
+        keeps no function to draw, with ``N``, or the histogram has three dimensions.
         """
         from .fits import NO_DATA, fit
         from .hooks import draw_fitted
 
         result = fit(self, f1, option, goption, (xxmin, xxmax))
-        if int(result) != NO_DATA and not {"N", "0"} & set(str(option).upper()):
+        drawn = self.GetDimension() < 3 and not {"N", "0"} & set(str(option).upper())
+        if drawn and int(result) != NO_DATA:
             draw_fitted(self, str(goption))
         return result
 

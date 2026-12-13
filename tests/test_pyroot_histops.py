@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import array
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,9 @@ import pytest
 
 import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
+from xrdroot import cint
+
+DATA = Path(__file__).parent / "data"
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +83,14 @@ def test_adding_a_function_adds_it_at_each_bins_centre():
     assert (h.GetBinContent(1), h.GetBinContent(2)) == (1.0, 3.0)
     h.Add(lambda x: 1.0 + 0 * x)
     assert h.GetBinContent(1) == 2.0
+
+
+def test_a_function_is_added_to_every_kind_of_histogram_as_root_adds_it(capsys):
+    """``tests/data/addf.C`` against ROOT 6.40.04: a ``TH1F`` takes the function as a float, a
+    ``TH1C`` and a ``TH1I`` as a whole number; outside its range, or where its code rejects
+    the point, nothing is added; with ``"I"`` a bin takes the mean over it."""
+    cint.run(DATA / "addf.C", use_cache=False)
+    assert capsys.readouterr().out == (DATA / "addf-6.40.txt").read_text()
 
 
 def test_the_operators_make_new_histograms():

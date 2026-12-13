@@ -1,0 +1,14 @@
+x_0_orig|Original variable # 0|102|0|5.5|120|2.613043478
+x_1_orig|Original variable # 1|102|0|6|120|2.792397661
+x_2_orig|Original variable # 2|102|0|8|120|3.716814159
+d_orig|Original Quantity|102|-3|53.25|120|12.49794505
+x_0_norm|Normalized variable # 0|102|-1|1|120|-0.04980237154
+x_1_norm|Normalized variable # 1|102|-1|1|120|-0.06920077973
+x_2_norm|Normalized variable # 2|102|-1|1|120|-0.07079646018
+d_shifted|Shifted Quantity|102|-15.8375|40.4125|120|-0.339600458
+res_x_0|Computed residual versus x_0|10404|-1|1|120|-0.04980237154
+res_x_1|Computed residual versus x_1|10404|-1|1|120|-0.06920077973
+res_x_2|Computed residual versus x_2|10404|-1|1|120|-0.07079646018
+res_d|Computed residuals vs Quantity|10404|-15.8375|40.4125|120|-0.339600458
+res_train|Computed residuals over training sample|102|-15.8375|40.4125|120|-5.070018479e-16
+res_test|Distribution of residuals from test|102|-15.8375|40.4125|31|-0.2742043621

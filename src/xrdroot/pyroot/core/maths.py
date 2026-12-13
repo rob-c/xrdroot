@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import cmath
 import math
-from typing import Any, ClassVar
+import typing as _typing  # privately: ``using namespace ROOT::Math`` and ``Any(v)`` is VecOps'
 
 import numpy as np
 
@@ -107,13 +107,13 @@ class Minim1D:
     kBRENT, kGOLDENSECTION, kBISECTION = range(3)
 
 
-def _as_cxx_complex(roots: list[complex]) -> Any:
+def _as_cxx_complex(roots: list[complex]) -> _typing.Any:
     """Wrap Python ``complex`` values in ``std::vector<std::complex<double>>``."""
     from ...cppstd.containers import class_for
     from ...cppstd.stdlib import complex_type
 
     ctor = complex_type("double")
-    vec_cls: Any = class_for("std::vector<complex<double>>")
+    vec_cls: _typing.Any = class_for("std::vector<complex<double>>")
     return vec_cls([ctor(float(z.real), float(z.imag)) for z in roots])
 
 
@@ -183,7 +183,7 @@ class Polynomial(IGenFunction):
     high-degree-first analytical constructors ``Polynomial(a, b, c, d, e)`` for quartics.
     """
 
-    def __init__(self, order: Any, *coefficients: Any) -> None:
+    def __init__(self, order: _typing.Any, *coefficients: _typing.Any) -> None:
         if not coefficients:
             self._p = [0.0] * (int(order) + 1)
         elif (
@@ -201,7 +201,7 @@ class Polynomial(IGenFunction):
         """``Order()``: one less than the number of coefficients."""
         return len(self._p) - 1
 
-    def SetParameters(self, *params: Any) -> None:
+    def SetParameters(self, *params: _typing.Any) -> None:
         """``SetParameters``: the ``order+1`` coefficients, constant first.
 
         They come as one array - the pointer ROOT's own signature takes - or one
@@ -233,7 +233,7 @@ class Polynomial(IGenFunction):
             value = value * x + power * self._p[power]
         return value
 
-    def FindNumRoots(self) -> Any:
+    def FindNumRoots(self) -> _typing.Any:
         """``FindNumRoots()``: numerical complex roots via companion-matrix eigenvalues."""
         import numpy as np
 
@@ -241,7 +241,7 @@ class Polynomial(IGenFunction):
         roots = [complex(z) for z in np.roots(high_first)]
         return _as_cxx_complex(roots)
 
-    def FindRoots(self) -> Any:
+    def FindRoots(self) -> _typing.Any:
         """``FindRoots()``: analytical roots for degree <= 4, numerical otherwise."""
         high_first = list(reversed(self._p))
         if len(high_first) == 5 and high_first[0] != 0.0:
@@ -305,7 +305,7 @@ def _e1_of_ix(x: float) -> complex:
     return cmath.exp(-z) / fraction
 
 
-def sinint(x: Any) -> float:
+def sinint(x: _typing.Any) -> float:
     """``sinint(x)``: the sine integral ``Si(x)``, as ``ROOT::Math::sinint`` answers it.
 
     Odd, zero at zero and tending to ``pi/2``. ROOT's own answer is Cephes's, which meets
@@ -323,7 +323,7 @@ def sinint(x: Any) -> float:
     return math.copysign(_HALF_PI + _e1_of_ix(abs(value)).imag, value)
 
 
-def cosint(x: Any) -> float:
+def cosint(x: _typing.Any) -> float:
     """``cosint(x)``: the cosine integral ``Ci(x)``, which is even, so a negative argument
     gives the real part ROOT gives.
 
@@ -349,7 +349,7 @@ class WrappedTF1(IGenFunction):
     whose parameters are set after the wrapping is integrated with those, as in ROOT.
     """
 
-    def __init__(self, function: Any) -> None:
+    def __init__(self, function: _typing.Any) -> None:
         self._function = function
 
     def DoEval(self, x: float) -> float:
@@ -372,14 +372,14 @@ class GSLMinimizer1D:
 
     def __init__(self, kind: int = Minim1D.kBRENT) -> None:
         self._kind = int(kind)
-        self._fn: Any = None
+        self._fn: _typing.Any = None
         self._bounds: tuple[float, float] = (0.0, 1.0)
         self._x = math.nan
         self._fval = math.nan
         self._iterations = 0
         self._status = _GSL_SUCCESS
 
-    def SetFunction(self, fn: Any, *bounds: float) -> bool:
+    def SetFunction(self, fn: _typing.Any, *bounds: float) -> bool:
         """``SetFunction(f, xlow, xup)``: the function to minimise and where to look.
 
         Numbers in front of the two bounds are parameters a minimiser of one
@@ -453,10 +453,10 @@ class MinimizerOptions:
     """
 
     #: The table the engine reads too: RooStats' calculators minimise with these.
-    _defaults: ClassVar[dict[str, Any]] = DEFAULTS
+    _defaults: _typing.ClassVar[dict[str, _typing.Any]] = DEFAULTS
 
     @classmethod
-    def SetDefaultMinimizer(cls, name: Any, algorithm: Any = None) -> None:
+    def SetDefaultMinimizer(cls, name: _typing.Any, algorithm: _typing.Any = None) -> None:
         set_minimizer(name, algorithm)
 
     @classmethod
@@ -477,7 +477,7 @@ class Util:
     """
 
     @staticmethod
-    def ToString(value: Any) -> str:
+    def ToString(value: _typing.Any) -> str:
         """``ToString(value)``: the value as ``std::ostringstream << value`` writes it."""
         if isinstance(value, str):
             return value
@@ -488,7 +488,7 @@ class Util:
         return f"{float(value):g}"
 
     @staticmethod
-    def EvalLog(x: Any) -> float:
+    def EvalLog(x: _typing.Any) -> float:
         """``EvalLog(x)``: ``log(x)``, continued linearly below ``2e-308`` so that a
         likelihood's logarithm stays finite where the density is zero."""
         value = float(x)
@@ -520,14 +520,16 @@ class Delaunay2D:
     on the edge shared by two triangles has to give ROOT's own box to get them.
     """
 
-    def __init__(self, n: int = 0, x: Any = None, y: Any = None, z: Any = None,
+    def __init__(self, n: int = 0, x: _typing.Any = None, y: _typing.Any = None,
+                 z: _typing.Any = None,
                  xmin: float = 0.0, xmax: float = 0.0, ymin: float = 0.0,
                  ymax: float = 0.0) -> None:  # fmt: skip
         self._surface = Delaunay([], [], [])
         self._count = 0
         self.SetInputPoints(n, x, y, z, xmin, xmax, ymin, ymax)
 
-    def SetInputPoints(self, n: int, x: Any = None, y: Any = None, z: Any = None,
+    def SetInputPoints(self, n: int, x: _typing.Any = None, y: _typing.Any = None,
+                       z: _typing.Any = None,
                        xmin: float = 0.0, xmax: float = 0.0, ymin: float = 0.0,
                        ymax: float = 0.0) -> None:  # fmt: skip
         """``SetInputPoints``: the ``n`` points to triangulate, and the box to squeeze them into.

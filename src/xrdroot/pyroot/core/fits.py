@@ -9,6 +9,7 @@ fit, and the result itself through ``->``, which in Python is ``.``.
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import numpy as np
@@ -195,6 +196,25 @@ def _found(held: Any, model: Any, option: str, chosen: Any, objective: Any) -> A
     return fit_object(held, model, option, chosen, objective=objective)
 
 
+def _show(target: Any, option: str, goption: str) -> None:
+    """``StoreAndDrawFitFunction``'s drawing: a fitted histogram goes on the pad, its fit on it.
+
+    It is drawn unless the options say not to keep the fit (``N``) or not to draw it (``0``), it
+    has three dimensions, or the current pad has it already - when the pad is only marked as
+    changed. A graph is never drawn by its fit. The pads belong to the graphics component above
+    this one, so the current one is reached through the namespace, as ``TAxis::UnZoom`` does.
+    """
+    from .hists import TH1
+
+    if not isinstance(target, TH1) or target.GetDimension() > 2 or set("N0") & set(option.upper()):
+        return
+    pad = getattr(sys.modules.get("xrdroot.pyroot"), "gPad", None)
+    if pad and any(item is target for item in pad.GetListOfPrimitives()):
+        pad.Modified()
+    else:
+        target.Draw(goption)
+
+
 def fit(
     target: Any, f1: Any, option: str, goption: str, span: tuple[float, float], xrd: Any = None
 ) -> TFitResultPtr:
@@ -212,5 +232,6 @@ def fit(
         message("Warning", "Fit", "Fit data is empty (%s)", str(why))
         return TFitResultPtr(None, NO_DATA)
     remember(found, target, wrap(found.function) if isinstance(f1, str) else f1, fcn)
+    _show(target, str(option), str(goption))
     name = f"TFitResult-{target.GetName()}-{getattr(unwrap(f1), 'name', f1)}"
     return TFitResultPtr(TFitResult(found, name))

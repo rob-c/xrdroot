@@ -505,6 +505,17 @@ def test_images_score_near_one_alike_and_lower_apart(tmp_path):
     assert "cannot decode" in compare.image_similarity(white, tmp_path / "junk.png").note
 
 
+def test_no_gentler_score_stands_in_for_the_comparer_that_is_missing(tmp_path, monkeypatch):
+    white = _png(tmp_path / "w.png", np.ones((5, 5)))
+    assert compare.image_similarity(white, white).method == compare.COMPARER
+    monkeypatch.setitem(sys.modules, "xrdroot.pyroot.graphics", None)
+    with pytest.raises(ValueError, match="Pictures cannot be compared, so nothing was judged"):
+        compare.image_similarity(white, white)
+    monkeypatch.setattr(compare, "COMPARER", "xrdroot.pyroot.core.no_such_comparer")
+    with pytest.raises(ValueError, match="no_such_comparer could not be loaded"):
+        compare.strict_comparer()
+
+
 def _files(tmp_path: Path, side: str, contents: dict) -> tuple[Path, dict]:
     root = tmp_path / side
     root.mkdir()
@@ -546,6 +557,7 @@ def test_image_outputs_carry_their_score(tmp_path):
         "c.png", tmp_path / "l/c.png", tmp_path / "r/c.png", sums, TOLERANCE
     )
     assert found.score is not None and found.differences[0].startswith("c.png: similarity")
+    assert found.method == compare.COMPARER
     gone = compare.compare_file("c.png", tmp_path / "x.png", tmp_path / "y.png", sums, TOLERANCE)
     assert "too large" in gone.differences[0]
 
@@ -985,6 +997,27 @@ def test_the_cli_lists_the_catalogue_and_redraws_reports(tree, tmp_path, capsys,
     (tmp_path / "old.json").write_text(json.dumps({"schema": "other"}))
     assert cli.main(["report", "--results", str(tmp_path / "old.json")]) == 2
     assert "cannot be redrawn" in capsys.readouterr().err
+
+
+def test_a_run_compared_with_root_stops_before_its_first_tutorial_without_the_comparer(
+    tree, tmp_path, capsys, monkeypatch
+):
+    ran = []
+    monkeypatch.setattr(Harness, "_waves", lambda self, paths, work: ran.append(paths))
+    monkeypatch.setitem(sys.modules, "xrdroot.pyroot.graphics", None)
+    oracle = Oracle(root="root", version="6.40.04")
+    made = Harness(Settings(tutorials=tree, cache=tmp_path / "c"), {}, oracle, log=print)
+    with pytest.raises(ValueError, match="Pictures cannot be compared"):
+        made.run()
+    assert ran == []
+    made.settings = Settings(tutorials=tree, cache=tmp_path / "c", run_xrdroot=False)
+    assert made.run() == [] and ran == [[]]  # ROOT's own runs, to be kept, are compared with none
+
+    monkeypatch.setattr(cli, "find_oracle", lambda *args: oracle)
+    argv = ["run", "--tutorials", str(tree), "--only", "hist/writer.C"]
+    assert cli.main([*argv, "--out", str(tmp_path / "o")]) == 2
+    assert "Pictures cannot be compared" in capsys.readouterr().err
+    assert not (tmp_path / "o" / "results.json").exists()
 
 
 def test_the_cli_runs_uncompared_without_root(tree, tmp_path, capsys, monkeypatch):

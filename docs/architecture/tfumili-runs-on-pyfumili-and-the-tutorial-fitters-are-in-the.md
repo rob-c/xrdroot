@@ -13,14 +13,16 @@ flowchart LR
   A["ROOT.TFumili<br/>pyroot/core/fumili.py"] -->|"_engine() at fit time"| B["backends.require('fumili')"]
   B --> C["pyfumili.minimize<br/>_plan / _descended / _covariance"]
   A --> D["TFumiliMinimizer"]
-  E["pyroot/core/fitters_extra.py<br/>TBinomialEfficiencyFitter, TMultiDimFit,<br/>TFractionFitFCN, TFitPanel, TFitEditor"] -.->|"name in core FAMILIES"| A
+  E["pyroot/core/multidimfit.py<br/>TMultiDimFit,<br/>pyroot/core/fitters_extra.py<br/>TFractionFitFCN, TFitPanel, TFitEditor"] -.->|"name in core FAMILIES"| A
 ```
 
 ## What each piece answers
 
 - `src/pyfumili/__init__.py` — `minimize(fcn, start, *, errors, limits, fixed, up) -> FumiliResult`. Newton steps on a numerically measured Hessian, damped until the function descends; `covariance = 2 * up * H^-1`, fixed parameters keep a zero row and column. The body is split into `_plan`, `_descended` and `_covariance` because the maintainability gate counts NPath (it was 3456 against a limit of 200).
 - `src/xrdroot/pyroot/core/fumili.py` — `TFumili` (`SetFCN`, `SetParameter`, `SetParLimits`, `FixParameter`, `SetErrorDef`, `Minimize`/`Fit`, `GetParameter`, `GetParError`, `GetErrors`, `GetCovarianceMatrix(Element)`, `Chisquare`, `GetNumberTotal/FreeParameters`, `GetMinimizationMethod`) and `TFumiliMinimizer` (`MinimizerType()`/`Algorithm()` → `"Fumili"`). `pyfumili` is imported **inside** `_engine()`, because it is an optional dependency and an eager import fails the contract as `[optional-eager]`.
-- `src/xrdroot/pyroot/core/fitters_extra.py` — `TBinomialEfficiencyFitter` (`Fit`, `GetEfficiency`, `GetEfficiencyError`, `GetChi2`, `GetNDF`), `TMultiDimFit` (`SetMaxPowers`, `SetPower`, `AddRow`, `FindMultiDimFit`, `GetCoefficients`, `GetParameter`, `Eval`), `TFractionFitFCN` (`SetData`, `SetMC`, `SetParameters`, `__call__`), and `TFitPanel`/`TFitEditor` as recorded widgets: `Show`/`Hide`/`SetOptions` and `PerformFit` nothing drawn, which is the project's rule for a click-only widget.
+- `src/xrdroot/pyroot/core/binomialfit.py` — `TBinomialEfficiencyFitter` (`Set`, `SetPrecision`, `Fit`, `GetFitter`, `EvaluateFCN`) over `pyfit.fit.binomial`, by the binomial likelihood and with ROOT's options `I`, `R`, `Q` and `S`.
+- `src/xrdroot/pyroot/core/multidimfit.py` — `TMultiDimFit` over `pyfit.multidim`, which chooses the terms by ROOT's search; `multidimprint.py`, `multidimcode.py` and `multidimhists.py` are what it prints, writes and books.
+- `src/xrdroot/pyroot/core/fitters_extra.py` — `TFractionFitFCN` (`SetData`, `SetMC`, `SetParameters`, `__call__`), and `TFitPanel`/`TFitEditor` as recorded widgets: `Show`/`Hide`/`SetOptions` and `PerformFit` nothing drawn, which is the project's rule for a click-only widget.
 
 ## Registering another one
 

@@ -1061,16 +1061,25 @@ def _write_base(buf: WBuffer, name: str, value: Any, used: dict[str, None]) -> N
         _record(buf, name, value if value is not None else {}, used)
 
 
+def _held_object(buf: WBuffer, typename: str, value: Any, used: dict[str, None]) -> None:
+    """An object held by value, of nothing but defaults if there is none."""
+    if typename in ARRAYS:
+        _array(buf, typename, value)
+        return
+    row = value if value is not None else {}
+    if typename in BY_HAND:  # a TRef, which streams itself
+        used.update(dict.fromkeys(BY_HAND[typename](buf, row)))
+    else:
+        _record(buf, typename, row, used)
+
+
 def _object_element(
     buf: WBuffer, stype: int, typename: str, value: Any, used: dict[str, None]
 ) -> None:
     if stype != 64 and stype != 69 and _names_class(value):  # written in place: its members
         value = _row(value)
-    if stype in (61, 62):  # an object held by value
-        if typename in ARRAYS:
-            _array(buf, typename, value)
-        else:
-            _record(buf, typename, value if value is not None else {}, used)
+    if stype in (61, 62):
+        _held_object(buf, typename, value, used)
     elif stype in (63, 68):  # a pointer promised never null, written in place
         _record(buf, typename.rstrip("*"), value if value is not None else [], used)
     else:  # 64, 69: a pointer that may be null - the only kind left
@@ -1513,7 +1522,7 @@ def _tprocessid(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
     index = buf.start(1)
     _write_tnamed(buf, {"fBits": 0, **members})
     buf.end(index)
-    return ("TNamed",)
+    return ("TProcessID", "TNamed")
 
 
 def _tbits(buf: WBuffer, members: dict[str, Any]) -> tuple[str, ...]:
@@ -1683,7 +1692,7 @@ def _drawing_shaped(obj: Any) -> tuple[str, bytes, tuple[str, ...]] | None:
     if _is_matrix(obj):
         return _matrix_payload(obj)
     if _is_random(obj):
-        return _random_payload(obj)
+        return _record_payload(random_record(obj))
     return None
 
 
@@ -1693,10 +1702,10 @@ def _is_random(obj: Any) -> bool:
     return _tarray_name(obj) == "TRandom3" and callable(getattr(engine, "_engine_export", None))
 
 
-def _random_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
+def random_record(value: Any) -> Record:
     """A ``TRandom3`` as ROOT writes one: its name, seed, and the 624-word Mersenne state."""
     engine = getattr(value, "_xrd", value)
-    state = engine._engine_export()
+    state = engine.state  # where the draws handed out have left it, not those made ahead
     row = {
         "fName": str(getattr(value, "_name", getattr(engine, "_name", ""))),
         "fTitle": str(getattr(value, "_title", getattr(engine, "_title", ""))),
@@ -1704,10 +1713,7 @@ def _random_payload(value: Any) -> tuple[str, bytes, tuple[str, ...]]:
         "fMt": [int(word) for word in state["fMt"]],
         "fCount624": int(state["fCount624"]),
     }
-    buf = WBuffer()
-    used: dict[str, None] = {"TRandom3": None}
-    _record(buf, "TRandom3", row, used)
-    return "TRandom3", bytes(buf.data), tuple(used)
+    return Record("TRandom3", row)
 
 
 def _is_collection(obj: Any) -> bool:
@@ -1882,15 +1888,14 @@ def _is_text(obj: Any) -> bool:
     return _tarray_name(obj) in MEMBERED and isinstance(getattr(obj, "members", None), dict)
 
 
-def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]:
-    """A ``TLatex``: its flat member dict, each number cast to what its element packs as.
+def typed_members(classname: str, members: dict[str, Any]) -> dict[str, Any]:
+    """``members`` with each number cast to what its element packs as.
 
     The row is flat - a base's members sit beside the class's own - so the cast walks every
     class in the description's closure. A member the object does not hold is written as a
     typed zero, because the record has to carry every element the layout declares.
     """
-    classname = _tarray_name(value)
-    row: dict[str, Any] = dict(value.members)
+    row = dict(members)
     for owner in _closure({classname: None}):
         #: The closure is built from classes that have a layout, so every one of them has one.
         info = layout_of(owner)
@@ -1901,10 +1906,16 @@ def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]
             integer = FORMS[stype] in "bBhHiIlLqQ"
             held = row.get(name)
             row[name] = int(held or 0) if integer else float(held or 0.0)
+    return row
+
+
+def _text_payload(value: Any, origin: int) -> tuple[str, bytes, tuple[str, ...]]:
+    """A ``TLatex``, or another object that keeps its members itself: its flat member dict."""
+    classname = _tarray_name(value)
     buf = WBuffer(origin)
     buf.own(value)
     used: dict[str, None] = {classname: None}
-    _record(buf, classname, row, used)
+    _record(buf, classname, typed_members(classname, value.members), used)
     return classname, bytes(buf.data), tuple(used)
 
 
@@ -2781,6 +2792,19 @@ class WritableFile(WritableDirectory):
                 if key.classname == "TProcessID" and key.name.startswith("ProcessID"):
                     self._pids[key.title] = int(key.name[len("ProcessID") :] or 0)
         return self._pids
+
+    def processes_behind(self, known: int) -> list[tuple[str, str]]:
+        """Put the ``ProcessID`` records past the first ``known`` last among the file's keys,
+        and say each one's name and UUID.
+
+        ROOT makes an object's key before it streams the object, and only streaming finds that
+        the object is of a process the file has no record of: so the record lies in front of
+        the object, and its key behind the object's.
+        """
+        fresh = [(f"ProcessID{at}", uuid) for uuid, at in self._processes().items() if at >= known]
+        names = {name for name, _uuid in fresh}
+        self._keys.sort(key=lambda header: Key(Buffer(header)).name in names)
+        return fresh
 
     def __repr__(self) -> str:
         state = "closed" if self._closed else f"{len(self._keys)} keys so far"

@@ -1,0 +1,18 @@
+20261210/035122  At:100    N=140       TFile                     
+20261210/035122  At:240    N=344       TFoam                     
+20261210/035122  At:584    N=5725      StreamerInfo   CX =  3.09 
+20261210/035122  At:6309   N=156       KeysList                  
+20261210/035122  At:6465   N=66        FreeSegments              
+20261210/035122  At:6531   N=1         END           
+At:100    N=140      K=56  O=84        TFile          CX =  1    
+At:240    N=344      K=96  O=248       TFoam          CX =  1    
+At:584    N=5725     K=64  O=17610     StreamerInfo   CX =  3.09 
+At:6309   N=156      K=56  O=100       KeysList       CX =  1    
+At:6465   N=66       K=56  O=10        FreeSegments   CX =  1    
+At:6531   N=1        K=    O=          END           
+20261210/035122  At:100    N=140       TFile                      name: foam-unbuilt-6.40.root  title: 
+20261210/035122  At:240    N=344       TFoam                      name: FoamX             title: General purpose self-adapting Monte Carlo event generator
+20261210/035122  At:584    N=5725      StreamerInfo   CX =  3.09  name: StreamerInfo      title: Doubly linked list
+20261210/035122  At:6309   N=156       KeysList                   name: foam-unbuilt-6.40.root  title: 
+20261210/035122  At:6465   N=66        FreeSegments               name: foam-unbuilt-6.40.root  title: 
+20261210/035122  At:6531   N=1         END           

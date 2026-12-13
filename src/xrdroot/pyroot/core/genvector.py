@@ -302,6 +302,12 @@ class _Vector:
                 dest[index] = value
         return self._c
 
+    def cxx_write(self, stream: Any) -> None:
+        """``os << v``, number by number, so that the stream's own precision writes them."""
+        for at, value in enumerate(self._c):
+            stream << ("," if at else "(") << value
+        stream << ")"
+
     def __str__(self) -> str:
         return _text(self._c)
 

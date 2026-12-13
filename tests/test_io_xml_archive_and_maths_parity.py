@@ -1,4 +1,4 @@
-"""Tests for XML/archive/merger/streamer I/O and TUnfold, GSLMultiFit, TMultiDimFit, VecOps."""
+"""Tests for XML/archive/merger/streamer I/O and TUnfold, GSLMultiFit, VecOps."""
 
 from __future__ import annotations
 
@@ -325,47 +325,6 @@ def test_gsl_multifit_solves_nonlinear_least_squares() -> None:
     mf_bad.SetFunction(lambda p: np.array([1.0 + 10.0 * abs(p[0])]), [0.0])
     mf_bad._lam = 1e-12
     assert mf_bad.Iterate() == 0
-
-
-def test_tmultidimfit_bases_getters_and_virtual_fitter(tmp_path: Path) -> None:
-    bases = (
-        ROOT.TMultiDimFit.kMonomials,
-        ROOT.TMultiDimFit.kChebyshev,
-        ROOT.TMultiDimFit.kLegendre,
-    )
-    for kind in bases:
-        mdf = ROOT.TMultiDimFit(2, kind, "v")
-        mdf.SetMaxPowers([2, 2])
-        mdf.SetMaxFunctions(50)
-        mdf.SetMaxStudy(50)
-        mdf.SetMaxTerms(5)
-        mdf.SetPowerLimit(1.0)
-        mdf.SetMinAngle(10.0)
-        mdf.SetMaxAngle(10.0)
-        mdf.SetMinRelativeError(0.01)
-        mdf.MakeHistograms()
-        for a in (-1.0, 0.0, 1.0):
-            for b in (-1.0, 0.0, 1.0):
-                mdf.AddRow([a, b], 1.0 + 2.0 * a + 3.0 * b)
-        mdf.AddTestRow([0.5, 0.5], 3.5)
-        mdf.FindParameterization()
-        mdf.Fit("M")
-        mdf.Print("p")
-        assert abs(mdf.Eval([0.5, 0.5]) - 3.5) < 1e-6
-    assert (
-        mdf.GetNVariables(),
-        mdf.GetNCoefficients(),
-        mdf.GetChi2() < 1e-9,
-        mdf.GetRMS() < 1e-9,
-        abs(mdf.GetMeanQuantity() - 1.0) < 1e-9,
-        float(mdf.GetMaxVariables()[0]),
-        float(mdf.GetMinVariables()[0]),
-    ) == (2, 5, True, True, True, 1.0, -1.0)
-    assert len(mdf.GetPowers()) == 10 and mdf.GetPowerIndex() == [0, 1, 2, 3, 4]
-    mdf.MakeMethod(str(tmp_path / "GeneratedMDF"))
-    assert (tmp_path / "GeneratedMDF.C").exists()
-    empty_mdf = ROOT.TMultiDimFit(2)
-    assert (empty_mdf.GetChi2(), empty_mdf.GetRMS(), empty_mdf.GetMeanQuantity()) == (0.0, 0.0, 0.0)
 
 
 def test_tvirtualfitter_standalone_minuit_and_vecops_helpers() -> None:

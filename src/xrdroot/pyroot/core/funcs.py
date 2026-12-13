@@ -24,7 +24,7 @@ from ...function import Function, numeric
 from ...function.members import UNSET
 from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
-from .refs import store
+from .refs import store, store_many
 from .wrapping import adopt, register, remember, unwrap, wrap
 
 __all__ = ["TF1", "TF2", "TF3", "TFormula"]
@@ -731,6 +731,21 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
         generator = unwrap(given[0]) if given else current_generator()
         span = (numbers[0], numbers[1]) if len(numbers) >= 2 and numbers[0] < numbers[1] else None
         return float(self._xrd.get_random(rng=generator, range=span))
+
+    def GetQuantiles(self, n: int, xp: Any, p: Any) -> int:
+        """``GetQuantiles(n, xp, p)``: where the integral reaches each share ``p``, into ``xp``."""
+        shares = np.asarray(getattr(p, "value", p), dtype=np.float64).reshape(-1)[: int(n)]
+        try:
+            found = self._xrd.quantiles(shares)
+        except ValueError as why:
+            message("Error", "TF1::GetQuantiles", str(why))
+            return 0
+        if found.negative:
+            message("Warning", "TF1::GetQuantiles",
+                    "function:%s has %d negative values: abs assumed",
+                    self.GetName(), found.negative)  # fmt: skip
+        store_many(xp, found.values.tolist())
+        return int(n)
 
     def Moment(
         self, n: float, a: float, b: float, params: Any = None, epsilon: float = 1e-12

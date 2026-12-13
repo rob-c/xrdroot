@@ -454,11 +454,23 @@ def _declared_name(piece: Piece) -> str | None:
 
 def _caught(chunk: Chunk, pieces: list[Piece]) -> list[Piece]:
     """``pieces``, a last expression statement among them without its ``;``, so its value
-    is caught: unprinted, for the chunk is then ``quiet``."""
-    if not pieces or not _expression(pieces[-1]):
+    is caught: unprinted, for the chunk is then ``quiet``. A last ``return new T();`` hands
+    back what it returns, the line being a function's body to cling."""
+    if not pieces:
+        return pieces
+    last = _returned(pieces[-1])
+    if not _expression(last):
         return pieces
     chunk.quiet = True
-    return [*pieces[:-1], _opened(pieces[-1])]
+    return [*pieces[:-1], _opened(last)]
+
+
+def _returned(piece: Piece) -> Piece:
+    """``return f(1);`` as the expression it returns, and any other piece as it is."""
+    if piece.parts[:1] != ["return"] or piece.parts[1:2] == [";"]:
+        return piece
+    text = piece.text[piece.text.index("return") + len("return") :].lstrip()
+    return replace(piece, text=text, parts=piece.parts[1:])
 
 
 def _opened(piece: Piece) -> Piece:
