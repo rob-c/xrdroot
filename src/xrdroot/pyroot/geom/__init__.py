@@ -9,8 +9,10 @@
 A geometry is built here as ROOT builds it, with ROOT's names and
 arguments, and drawn in a pad as ROOT draws one there in batch - a
 wireframe in the pad's perspective - or handed to plotly or pyvista as a
-scene (:mod:`xrdroot.geom.backends`). What needs ROOT's navigator - where a
-point is, where a ray goes, which volumes overlap - is refused by name.
+scene (:mod:`xrdroot.geom.backends`). Where a point is and where a ray goes, in
+boxes and assemblies, are ``TGeoNavigator``'s to say, with nodes moved one at a
+time (``TGeoPhysicalNode``) and put before what they reach into
+(``TGeoParallelWorld``); any other shape, and ``CheckOverlaps``, it refuses.
 The older geometry classes, ``TGeometry``, ``TNode`` and ``TBRIK`` and
 theirs, are in :mod:`.legacy`.
 """
@@ -34,9 +36,12 @@ from .matrices import (
     TGeoTranslation,
     gGeoIdentity,
 )
+from .navigation import TGeoNavigator
 from .nuclides import TGeoBatemanSol, TGeoDecayChannel, TGeoElementRN, TGeoElemIter
 from .optical import TGDMLMatrix, TGeoBorderSurface, TGeoOpticalSurface, TGeoSkinSurface
+from .parallelworld import TGeoParallelWorld
 from .patterns import PATTERNS, TGeoPatternFinder
+from .physicalnode import TGeoPhysicalNode
 from .polyshapes import (
     TGeoBoolNode,
     TGeoCompositeShape,
@@ -92,7 +97,7 @@ __all__ = [
     "TGeoBoolNode", "TGeoUnion", "TGeoIntersection", "TGeoSubtraction",
     "TGDMLMatrix", "TGeoOpticalSurface", "TGeoSkinSurface", "TGeoBorderSurface",
     "TGeoShapeAssembly", "TGeoVolume", "TGeoVolumeAssembly", "TGeoNode", "TGeoNodeMatrix",
-    "TGeoPatternFinder",
+    "TGeoPatternFinder", "TGeoNavigator", "TGeoParallelWorld", "TGeoPhysicalNode",
     "Geom", "TGeoColorScheme", "EGeoColorSet", "TGeoNodeOffset", "TGeoVolumeMulti", *PATTERNS,
 ]  # fmt: skip
 

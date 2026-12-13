@@ -1,0 +1,141 @@
+Processing geoquestions.C...
+find a slab: slab_0 in '/TOP_1/row_1/slab_0' level 2 step 0 at (-21 1 1) in 0 out 0 edge 0 outside 0 same 0
+find it again: slab_0 in '/TOP_1/row_1/slab_0' level 2 step 0 at (-22 1 1) in 0 out 0 edge 0 outside 0 same 1
+find what holds it: row_1 in '/TOP_1/row_1' level 1 step 0 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+find nothing: - in ' ' level 0 step 0 at (-170 1 1) in 0 out 0 edge 0 outside 1 same 0
+from outside: - in ' ' level 0 step 0 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+safety 20
+look: TOP_1 in ' ' level 0 step 20 at (-60 1 1) in 1 out 0 edge 0 outside 1 same 0
+too short to reach: TOP_1 in ' ' level 0 step 5 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+step too short: - in ' ' level 0 step 5 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+step: TOP_1 in '/TOP_1' level 0 step 20 at (-40 1 1) in 1 out 0 edge 1 outside 0 same 0
+within: row_1 in '/TOP_1/row_1' level 1 step 20 at (-17 1 1) in 1 out 0 edge 0 outside 0 same 0
+look a little: row_1 in '/TOP_1/row_1' level 1 step 0.5 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look further: row_1 in '/TOP_1/row_1' level 1 step 2 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look far: slab_1 in '/TOP_1/row_1' level 1 step 3 at (-17 1 1) in 1 out 0 edge 0 outside 0 same 0
+look from an edge: slab_1 in '/TOP_1/row_1' level 1 step 3 at (-17 1 1) in 1 out 0 edge 1 outside 0 same 0
+look at a slab: slab_4 in '/TOP_1/row_1' level 1 step 27 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look at where it is: row_1 in '/TOP_1/row_1' level 1 step 47 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look at nothing: - in '/TOP_1/row_1' level 1 step 1e+30 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+step a little: row_1 in '/TOP_1/row_1' level 1 step 0.5 at (-16.5 1 1) in 0 out 0 edge 0 outside 0 same 0
+step a little more: row_1 in '/TOP_1/row_1' level 1 step 0.25 at (-16.25 1 1) in 0 out 0 edge 0 outside 0 same 0
+step no way: row_1 in '/TOP_1/row_1' level 1 step 0 at (-16.25 1 1) in 0 out 0 edge 0 outside 0 same 0
+step on: slab_1 in '/TOP_1/row_1/slab_1' level 2 step 2.25 at (-14 1 1) in 1 out 0 edge 1 outside 0 same 0
+step on: row_1 in '/TOP_1/row_1' level 1 step 4 at (-10 1 1) in 0 out 1 edge 1 outside 0 same 0
+step on: slab_2 in '/TOP_1/row_1/slab_2' level 2 step 4 at (-6 1 1) in 1 out 0 edge 1 outside 0 same 0
+step on: row_1 in '/TOP_1/row_1' level 1 step 4 at (-2 1 1) in 0 out 1 edge 1 outside 0 same 0
+back: row_1 in '/TOP_1/row_1' level 1 step 4 at (17 1 1) in 0 out 1 edge 0 outside 0 same 0
+step back: slab_4 in '/TOP_1/row_1/slab_4' level 2 step 3 at (14 1 1) in 1 out 0 edge 1 outside 0 same 0
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (10 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: slab_3 in '/TOP_1/row_1/slab_3' level 2 step 4 at (6 1 1) in 1 out 0 edge 1 outside 0 same 0
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (2 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: slab_2 in '/TOP_1/row_1/slab_2' level 2 step 4 at (-2 1 1) in 1 out 0 edge 1 outside 0 same 0
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (-6 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: slab_1 in '/TOP_1/row_1/slab_1' level 2 step 4 at (-10 1 1) in 1 out 0 edge 1 outside 0 same 0
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (-14 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: slab_0 in '/TOP_1/row_1/slab_0' level 2 step 4 at (-18 1 1) in 1 out 0 edge 1 outside 0 same 0
+step back: row_1 in '/TOP_1/row_1' level 1 step 4.0000000000000018 at (-22 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: TOP_1 in '/TOP_1' level 0 step 8.0000000000000018 at (-30 1 1) in 0 out 1 edge 1 outside 0 same 0
+step back: - in ' ' level 0 step 10.000000000000002 at (-40 1 1) in 0 out 1 edge 1 outside 1 same 0
+step back: - in ' ' level 0 step 1e+30 at (-40.000000000100002 1 1) in 0 out 0 edge 0 outside 1 same 0
+step back: - in ' ' level 0 step 1e+30 at (-40.000000000100002 1 1) in 0 out 0 edge 0 outside 1 same 0
+across: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (1 -9 9) in 0 out 0 edge 0 outside 0 same 0
+step across: TOP_1 in '/TOP_1' level 0 step 19 at (1 10 9) in 0 out 1 edge 1 outside 0 same 0
+step across: - in ' ' level 0 step 29.999999999999996 at (1 40 9) in 0 out 1 edge 1 outside 1 same 0
+step across: - in ' ' level 0 step 1e+30 at (1 40.000000000100002 9) in 0 out 0 edge 0 outside 1 same 0
+slanting: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (-25 -9 9) in 0 out 0 edge 0 outside 0 same 0
+step aslant: slab_0 in '/TOP_1/row_1/slab_0' level 2 step 3.75 at (-22 -6.75 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 5 at (-18 -3.75 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: slab_1 in '/TOP_1/row_1/slab_1' level 2 step 5 at (-14 -0.75000000000000011 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 5 at (-10 2.25 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: slab_2 in '/TOP_1/row_1/slab_2' level 2 step 5 at (-6 5.25 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 5 at (-1.9999999999999998 8.25 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: TOP_1 in '/TOP_1' level 0 step 2.916666666666667 at (0.33333333333333393 10 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: - in ' ' level 0 step 49.583333333333329 at (40 39.749999999999993 9) in 0 out 1 edge 1 outside 1 same 0
+step aslant: - in ' ' level 0 step 1e+30 at (40.00000000008 39.750000000059991 9) in 0 out 0 edge 0 outside 1 same 0
+on a surface: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (30 0 0) in 0 out 0 edge 0 outside 0 same 0
+step off: TOP_1 in '/TOP_1' level 0 step 1e-10 at (30.000000000099998 0 0) in 0 out 1 edge 1 outside 0 same 0
+cd 1
+there (-3 2 3) and back (1 2 3)
+along (1 2 3) and back (1 2 3)
+node slab_2 volume slab mother row_1 above TOP_1 none 0
+matrix global_2 - tr=1  rot=0  refl=0  scl=0 shr=0 reg=0 own=0
+  1.000000    0.000000    0.000000    Tx =  -4.000000
+  0.000000    1.000000    0.000000    Ty =   0.000000
+  0.000000    0.000000    1.000000    Tz =   0.000000
+up /TOP_1/row_1
+top /TOP_1
+down /TOP_1/row_1
+popped /TOP_1/row_1/slab_2
+popped again 0 /TOP_1/row_1/slab_2
+wrong 0 /TOP_1/row_1 check 1 0
+find a slab: slab_5 in '/TOP_1/row_1/slab_5' level 2 step 0 at (-21 1 1) in 0 out 0 edge 0 outside 0 same 0
+find it again: slab_5 in '/TOP_1/row_1/slab_5' level 2 step 0 at (-22 1 1) in 0 out 0 edge 0 outside 0 same 1
+find what holds it: row_1 in '/TOP_1/row_1' level 1 step 0 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+find nothing: - in ' ' level 0 step 0 at (-170 1 1) in 0 out 0 edge 0 outside 1 same 0
+from outside: - in ' ' level 0 step 0 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+safety 20
+look: TOP_1 in ' ' level 0 step 20 at (-60 1 1) in 1 out 0 edge 0 outside 1 same 0
+too short to reach: TOP_1 in ' ' level 0 step 5 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+step too short: - in ' ' level 0 step 5 at (-60 1 1) in 0 out 0 edge 0 outside 1 same 0
+step: TOP_1 in '/TOP_1' level 0 step 20 at (-40 1 1) in 1 out 0 edge 1 outside 0 same 0
+within: row_1 in '/TOP_1/row_1' level 1 step 20 at (-17 1 1) in 1 out 0 edge 0 outside 0 same 0
+look a little: row_1 in '/TOP_1/row_1' level 1 step 0.5 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look further: row_1 in '/TOP_1/row_1' level 1 step 2 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look far: slab_4 in '/TOP_1/row_1' level 1 step 3 at (-17 1 1) in 1 out 0 edge 0 outside 0 same 0
+look from an edge: slab_4 in '/TOP_1/row_1' level 1 step 3 at (-17 1 1) in 1 out 0 edge 1 outside 0 same 0
+look at a slab: slab_4 in '/TOP_1/row_1' level 1 step 3 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look at where it is: row_1 in '/TOP_1/row_1' level 1 step 47 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+look at nothing: - in '/TOP_1/row_1' level 1 step 1e+30 at (-17 1 1) in 0 out 0 edge 0 outside 0 same 0
+step a little: row_1 in '/TOP_1/row_1' level 1 step 0.5 at (-16.5 1 1) in 0 out 0 edge 0 outside 0 same 0
+step a little more: row_1 in '/TOP_1/row_1' level 1 step 0.25 at (-16.25 1 1) in 0 out 0 edge 0 outside 0 same 0
+step no way: row_1 in '/TOP_1/row_1' level 1 step 0 at (-16.25 1 1) in 0 out 0 edge 0 outside 0 same 0
+step on: slab_4 in '/TOP_1/row_1/slab_4' level 2 step 2.25 at (-14 1 1) in 1 out 0 edge 1 outside 0 same 0
+step on: row_1 in '/TOP_1/row_1' level 1 step 4 at (-10 1 1) in 0 out 1 edge 1 outside 0 same 0
+step on: slab_3 in '/TOP_1/row_1/slab_3' level 2 step 4 at (-6 1 1) in 1 out 0 edge 1 outside 0 same 0
+step on: row_1 in '/TOP_1/row_1' level 1 step 4 at (-2 1 1) in 0 out 1 edge 1 outside 0 same 0
+back: row_1 in '/TOP_1/row_1' level 1 step 4 at (17 1 1) in 0 out 1 edge 0 outside 0 same 1
+step back: slab_1 in '/TOP_1/row_1/slab_1' level 2 step 3 at (14 1 1) in 1 out 0 edge 1 outside 0 same 1
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (10 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: slab_2 in '/TOP_1/row_1/slab_2' level 2 step 4 at (6 1 1) in 1 out 0 edge 1 outside 0 same 1
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (2 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: slab_3 in '/TOP_1/row_1/slab_3' level 2 step 4 at (-2 1 1) in 1 out 0 edge 1 outside 0 same 1
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (-6 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: slab_4 in '/TOP_1/row_1/slab_4' level 2 step 4 at (-10 1 1) in 1 out 0 edge 1 outside 0 same 1
+step back: row_1 in '/TOP_1/row_1' level 1 step 4 at (-14 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: slab_5 in '/TOP_1/row_1/slab_5' level 2 step 4 at (-18 1 1) in 1 out 0 edge 1 outside 0 same 1
+step back: row_1 in '/TOP_1/row_1' level 1 step 4.0000000000000018 at (-22 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: TOP_1 in '/TOP_1' level 0 step 8.0000000000000018 at (-30 1 1) in 0 out 1 edge 1 outside 0 same 1
+step back: - in ' ' level 0 step 10.000000000000002 at (-40 1 1) in 0 out 1 edge 1 outside 1 same 1
+step back: - in ' ' level 0 step 1e+30 at (-40.000000000100002 1 1) in 0 out 0 edge 0 outside 1 same 1
+step back: - in ' ' level 0 step 1e+30 at (-40.000000000100002 1 1) in 0 out 0 edge 0 outside 1 same 1
+across: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (1 -9 9) in 0 out 0 edge 0 outside 0 same 0
+step across: TOP_1 in '/TOP_1' level 0 step 19 at (1 10 9) in 0 out 1 edge 1 outside 0 same 0
+step across: - in ' ' level 0 step 29.999999999999996 at (1 40 9) in 0 out 1 edge 1 outside 1 same 0
+step across: - in ' ' level 0 step 1e+30 at (1 40.000000000100002 9) in 0 out 0 edge 0 outside 1 same 0
+slanting: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (-25 -9 9) in 0 out 0 edge 0 outside 0 same 0
+step aslant: slab_5 in '/TOP_1/row_1/slab_5' level 2 step 3.7500000000000004 at (-22 -6.75 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 4.9999999999999991 at (-18 -3.7500000000000004 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: slab_4 in '/TOP_1/row_1/slab_4' level 2 step 5 at (-14 -0.75000000000000056 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 5 at (-10 2.2499999999999996 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: slab_3 in '/TOP_1/row_1/slab_3' level 2 step 5 at (-6 5.2499999999999991 9) in 1 out 0 edge 1 outside 0 same 0
+step aslant: row_1 in '/TOP_1/row_1' level 1 step 5.0000000000000018 at (-1.9999999999999984 8.25 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: TOP_1 in '/TOP_1' level 0 step 2.9166666666666661 at (0.33333333333333454 10 9) in 0 out 1 edge 1 outside 0 same 0
+step aslant: - in ' ' level 0 step 49.583333333333329 at (40 39.749999999999993 9) in 0 out 1 edge 1 outside 1 same 0
+step aslant: - in ' ' level 0 step 1e+30 at (40.00000000008 39.750000000059991 9) in 0 out 0 edge 0 outside 1 same 0
+on a surface: row_1 in '/TOP_1/row_1' level 1 step 1e+30 at (30 0 0) in 0 out 0 edge 0 outside 0 same 0
+step off: TOP_1 in '/TOP_1' level 0 step 1e-10 at (30.000000000099998 0 0) in 0 out 1 edge 1 outside 0 same 0
+cd 1
+there (3 -2 3) and back (1 2 3)
+along (-1 -2 3) and back (1 2 3)
+node slab_2 volume slab mother row_1 above TOP_1 none 0
+matrix global_2 - tr=1  rot=1  refl=0  scl=0 shr=0 reg=0 own=0
+ -1.000000   -0.000000    0.000000    Tx =   4.000000
+  0.000000   -1.000000    0.000000    Ty =  -0.000000
+  0.000000    0.000000    1.000000    Tz =   0.000000
+up /TOP_1/row_1
+top /TOP_1
+down /TOP_1/row_1
+popped /TOP_1/row_1/slab_2
+popped again 0 /TOP_1/row_1/slab_2
+wrong 0 /TOP_1/row_1 check 1 0

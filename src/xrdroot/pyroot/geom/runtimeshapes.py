@@ -16,7 +16,7 @@ import numpy as np
 from ...errors import UnsupportedFeatureError
 from .inspecting import NEGATIVE, is_run_time
 
-__all__ = ["copied", "resolved", "settle"]
+__all__ = ["cloned", "copied", "resolved", "settle"]
 
 #: The solids each kind takes its sizes from - what ROOT calls the same shape bit.
 MOTHERS = {
@@ -136,11 +136,35 @@ def copied(volume: Any, shape: Any) -> Any:
 
     made = TGeoVolume(volume.GetName(), shape, volume.GetMedium())
     made.SetVisibility(volume.IsVisible())
-    for look in ("LineColor", "LineStyle", "LineWidth", "FillColor", "FillStyle"):
-        getattr(made, f"Set{look}")(getattr(volume, f"Get{look}")())
+    _look_like(made, volume)
     made._finder = volume._finder
     made._nodes = [node.copied(made) for node in volume._nodes]
     return made
+
+
+def cloned(volume: Any) -> Any:
+    """``CloneVolume``: a volume of the same shape and number, holding the same nodes - not
+    copies of them - until one is replaced; an assembly takes none of the looks but whether it
+    is seen."""
+    from .volumes import TGeoVolume
+
+    if volume.IsAssembly():
+        made = type(volume)(volume.GetName())
+    else:
+        made = TGeoVolume(volume.GetName(), volume.GetShape(), volume.GetMedium())
+        made.SetTitle(volume.GetTitle())
+        _look_like(made, volume)
+    made._visible, made._daughters_visible = volume._visible, volume._daughters_visible
+    made._nodes, made._finder = list(volume._nodes), volume._finder
+    made._sliced = None if volume._sliced is not False else False
+    made._candidate = volume._candidate
+    made.SetNumber(volume.GetNumber())
+    return made
+
+
+def _look_like(made: Any, volume: Any) -> None:
+    for look in ("LineColor", "LineStyle", "LineWidth", "FillColor", "FillStyle"):
+        getattr(made, f"Set{look}")(getattr(volume, f"Get{look}")())
 
 
 def settle(volume: Any) -> None:
