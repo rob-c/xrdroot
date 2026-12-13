@@ -48,6 +48,7 @@ LATER = (
     "rdf",
     "graphics.ratioplot",
     "graphics.widgets",
+    "graphics.guiconstants",
     "graphics.views3d",
     "graphics.polar",
     "graphics.polargraph",

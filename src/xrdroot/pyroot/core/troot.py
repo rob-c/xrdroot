@@ -501,6 +501,7 @@ class TROOT(TDirectory):
             key: TList()
             for key in (
                 "Files", "Canvases", "Functions", "Styles", "Specials", "Globals",
+                "GlobalFunctions",
                 "Browsers", "Geometries", "Colors", "Types", "Cleanups", "Tasks",
                 "ClosedObjects", "DataSets", "MappedFiles", "Sockets", "Classes",
                 "MessageHandlers", "StreamerInfo", "SecContexts",
@@ -592,6 +593,12 @@ class TROOT(TDirectory):
             self._listed("Globals").Add(made)
             return made
         return None
+
+    def GetListOfGlobalFunctions(self, load: bool = False) -> TList:
+        """``GetListOfGlobalFunctions``: ROOT fills it with those of its dictionaries when one is
+        looked for, and it is empty until then, as it is here: a macro's own functions are found
+        by name, and not listed."""
+        return self._listed("GlobalFunctions")
 
     def GetListOfTypes(self, load: bool = False) -> TList:
         """``GetListOfTypes``: built-in fundamental ``TDataType``s and registered typedefs."""

@@ -2133,6 +2133,19 @@ class TClass(TNamed):
 
         return TList()
 
+    def GetMenuList(self) -> Any:
+        """``GetMenuList``: the items of the menu a right click on an object opens, which at
+        first are one, standing for all ROOT's own; what a macro adds to it stays in it."""
+        from .classmenus import menu_of
+
+        return menu_of(self)
+
+    def MakeCustomMenuList(self) -> None:
+        """``MakeCustomMenuList``: each function of the menu an item of its own, to change."""
+        from .classmenus import write_out
+
+        write_out(self)
+
     def GetSchemaRules(self, create: bool = False) -> Any:
         """``GetSchemaRules``: the :class:`TSchemaRuleSet` registered for this class."""
         from .schemarules import rules_for

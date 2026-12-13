@@ -242,6 +242,14 @@ class TSystem(TNamed):
     def SetIncludePath(self, path: Any) -> None:
         self._include_path = str(path)
 
+    def GetSoExt(self) -> str:
+        """``GetSoExt``: what a shared library's name ends with, ``so`` as ROOT has it on every
+        system but Windows."""
+        return "so"
+
+    def IgnoreSignal(self, signal: int, ignore: bool = True) -> None:
+        """``IgnoreSignal``: ROOT's handler of it left out; the session sets none."""
+
     def GetIncludePath(self) -> str:
         return self._include_path
 

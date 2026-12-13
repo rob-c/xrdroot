@@ -35,6 +35,7 @@ from .glviewer import (
     TGLCamera,
     TGLClip,
     TGLClipSet,
+    TGLFaceSet,
     TGLOrthoCamera,
     TGLPerspectiveCamera,
     TGLRnrCtx,
@@ -68,6 +69,7 @@ from .shapes import (
     TPolyMarker,
     TWbox,
 )
+from .signals import TPyDispatcher
 from .style import TStyle, get_style, gStyle, set_style
 from .text import TAnnotation, TGaxis, TLatex, TMathText, TText
 from .virtualx import TVirtualX, gVirtualX
@@ -81,7 +83,8 @@ __all__ = [
     "TContextMenu",
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
-    "TGLClipSet", "TGLLightSet", "TGLCamera", "TGLOrthoCamera", "TGLPerspectiveCamera",
+    "TGLClipSet", "TGLFaceSet", "TGLLightSet", "TGLCamera", "TGLOrthoCamera",
+    "TGLPerspectiveCamera", "TPyDispatcher",
     "TGLAutoRotator", "TViewer3DPad",
     "TGLTH3Composition", "TGLParametricEquation", "TGLVertex3",
     # pads

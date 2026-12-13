@@ -13,89 +13,59 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...errors import UnsupportedFeatureError
+from .strings import TString
+
 #: The ROOT names this module records, in the order the coverage report lists them.
 NAMES = (
-"FontAttributes_t", "FontMetrics_t", "TDNDData", "TEve3DProjection",
-"TEveArrow", "TEveArrowEditor", "TEveArrowGL", "TEveBox", "TEveBoxGL", "TEveBoxProjected",
-"TEveBoxProjectedGL", "TEveBoxSet", "TEveBoxSetGL", "TEveBrowser", "TEveCalo2D", "TEveCalo2DGL",
-"TEveCalo3D", "TEveCalo3DEditor", "TEveCalo3DGL", "TEveCaloData", "TEveCaloDataHist",
-"TEveCaloDataVec", "TEveCaloLego", "TEveCaloLegoEditor", "TEveCaloLegoGL",
+"TEve3DProjection", "TEveArrow", "TEveArrowEditor", "TEveArrowGL", "TEveBox", "TEveBoxGL",
+"TEveBoxProjected", "TEveBoxProjectedGL", "TEveBoxSet", "TEveBoxSetGL", "TEveBrowser",
+"TEveCalo2D", "TEveCalo2DGL", "TEveCalo3D", "TEveCalo3DEditor", "TEveCalo3DGL", "TEveCaloData",
+"TEveCaloDataHist", "TEveCaloDataVec", "TEveCaloLego", "TEveCaloLegoEditor", "TEveCaloLegoGL",
 "TEveCaloLegoOverlay", "TEveCaloViz", "TEveCaloVizEditor", "TEveChunkManager",
 "TEveCompositeFrame", "TEveCompositeFrameInMainFrame", "TEveCompositeFrameInPack",
 "TEveCompositeFrameInTab", "TEveCompound", "TEveCompoundProjected", "TEveContextMenu",
 "TEveDigitSet", "TEveDigitSetEditor", "TEveDigitSetGL", "TEveElement", "TEveElementEditor",
 "TEveElementList", "TEveElementListProjected", "TEveEventManager", "TEveException",
 "TEveFrameBox", "TEveFrameBoxGL", "TEveGDoubleValuator", "TEveGListTreeEditorFrame",
-"TEveGTriVecValuator", "TEveGValuator", "TEveGValuatorBase", "TEveGedEditor",
-"TEveGedNameFrame", "TEveGedNameTextButton", "TEveGeoManagerHolder", "TEveGeoNode",
-"TEveGeoNodeEditor", "TEveGeoPolyShape", "TEveGeoShape", "TEveGeoShapeExtract",
-"TEveGeoShapeProjected", "TEveGeoTopNode", "TEveGeoTopNodeEditor", "TEveGridStepper",
-"TEveGridStepperEditor", "TEveGridStepperSubEditor", "TEveJetCone", "TEveJetConeEditor",
-"TEveJetConeGL", "TEveJetConeProjected", "TEveJetConeProjectedGL", "TEveLegoEventHandler",
-"TEveLine", "TEveLineEditor", "TEveLineGL", "TEveLineProjected", "TEveListTreeItem",
-"TEveMacro", "TEveMagField", "TEveMagFieldConst", "TEveMagFieldDuo", "TEveManager", "TEvePad",
-"TEvePadHolder", "TEveParamList", "TEveParamListEditor", "TEvePlot3D", "TEvePlot3DGL",
-"TEvePointSelector", "TEvePointSelectorConsumer", "TEvePointSet", "TEvePointSetArray",
-"TEvePointSetArrayEditor", "TEvePointSetProjected", "TEvePolygonSetProjected",
-"TEvePolygonSetProjectedGL", "TEveProjectable", "TEveProjected", "TEveProjection",
-"TEveProjectionAxes", "TEveProjectionAxesEditor", "TEveProjectionAxesGL",
-"TEveProjectionManager", "TEveProjectionManagerEditor", "TEveQuadSet", "TEveQuadSetGL",
-"TEveRGBAPalette", "TEveRGBAPaletteEditor", "TEveRGBAPaletteOverlay",
-"TEveRGBAPaletteSubEditor", "TEveRPhiProjection", "TEveRefBackPtr", "TEveRefCnt",
-"TEveRhoZProjection", "TEveScalableStraightLineSet", "TEveScene", "TEveSceneInfo",
-"TEveSceneList", "TEveSecondarySelectable", "TEveSelection", "TEveSelectorToEventList",
-"TEveShape", "TEveShapeEditor", "TEveStraightLineSet", "TEveStraightLineSetEditor",
-"TEveStraightLineSetGL", "TEveStraightLineSetProjected", "TEveText", "TEveTextEditor",
-"TEveTextGL", "TEveTrack", "TEveTrackEditor", "TEveTrackGL", "TEveTrackList",
-"TEveTrackListEditor", "TEveTrackListProjected", "TEveTrackProjected", "TEveTrackProjectedGL",
-"TEveTrackPropagator", "TEveTrackPropagatorEditor", "TEveTrackPropagatorSubEditor", "TEveTrans",
-"TEveTransEditor", "TEveTransSubEditor", "TEveTriangleSet", "TEveTriangleSetEditor",
-"TEveTriangleSetGL", "TEveUtil", "TEveVSD", "TEveViewer", "TEveViewerList",
-"TEveViewerListEditor", "TEveWindow", "TEveWindowEditor", "TEveWindowFrame",
-"TEveWindowManager", "TEveWindowPack", "TEveWindowSlot", "TEveWindowTab", "TEveXZProjection",
-"TEveYZProjection", "TEveZXProjection", "TEveZYProjection", "TG16ColorSelector",
-"TGApplication", "TGButton", "TGButtonGroup", "TGCanvas", "TGCheckButton", "TGClient",
-"TGColorDialog", "TGColorFrame", "TGColorPalette", "TGColorPick", "TGColorPopup",
-"TGColorSelect", "TGColumnLayout", "TGComboBox", "TGComboBoxPopup", "TGCommandPlugin",
-"TGCompositeFrame", "TGContainer", "TGDNDManager", "TGDimension", "TGDockButton",
-"TGDockHideButton", "TGDockableFrame", "TGDoubleHSlider", "TGDoubleSlider", "TGDoubleVSlider",
-"TGDragWindow", "TGEventHandler", "TGFSComboBox", "TGFileBrowser", "TGFileContainer",
-"TGFileDialog", "TGFileInfo", "TGFileItem", "TGFont", "TGFontDialog", "TGFontPool",
-"TGFontTypeComboBox", "TGFrame", "TGFrameElement", "TGFrameElementPack", "TGGC", "TGGCPool",
-"TGGotoDialog", "TGGroupFrame", "TGHButtonGroup", "TGHProgressBar", "TGHScrollBar", "TGHSlider",
-"TGHSplitter", "TGHeaderFrame", "TGHorizontal3DLine", "TGHorizontalFrame", "TGHorizontalLayout",
-"TGHotString", "TGIcon", "TGIconLBEntry", "TGIdleHandler", "TGImageMap", "TGInputDialog",
-"TGInsets", "TGLBContainer", "TGLBEntry", "TGLVContainer", "TGLVEntry", "TGLabel",
-"TGLayoutHints", "TGLayoutManager", "TGLineLBEntry", "TGLineStyleComboBox",
-"TGLineWidthComboBox", "TGListBox", "TGListDetailsLayout", "TGListLayout", "TGListTree",
-"TGListTreeItem", "TGListTreeItemStd", "TGListView", "TGLongPosition", "TGMainFrame",
-"TGMatrixLayout", "TGMdiButtons", "TGMdiContainer", "TGMdiCornerWinResizer", "TGMdiDecorFrame",
-"TGMdiFrame", "TGMdiFrameList", "TGMdiGeometry", "TGMdiHorizontalWinResizer", "TGMdiMainFrame",
-"TGMdiMenuBar", "TGMdiTitleBar", "TGMdiTitleIcon", "TGMdiVerticalWinResizer", "TGMdiWinResizer",
-"TGMenuBar", "TGMenuEntry", "TGMenuTitle", "TGMime", "TGMimeTypes", "TGMsgBox", "TGNumberEntry",
-"TGNumberEntryField", "TGNumberEntryLayout", "TGNumberFormat", "TGObject", "TGPack",
-"TGPasswdDialog", "TGPicture", "TGPictureButton", "TGPicturePool", "TGPopupMenu", "TGPosition",
-"TGPrintDialog", "TGProgressBar", "TGRadioButton", "TGRectMap", "TGRectangle",
-"TGRedirectOutputGuard", "TGRegion", "TGRegionWithId", "TGResourcePool", "TGRowLayout",
-"TGScrollBar", "TGScrollBarElement", "TGSearchDialog", "TGSearchType", "TGSelectedPicture",
-"TGShapedFrame", "TGShutter", "TGShutterItem", "TGSimpleTable", "TGSimpleTableInterface",
-"TGSlider", "TGSpeedo", "TGSplitButton", "TGSplitFrame", "TGSplitTool", "TGSplitter",
-"TGStatusBar", "TGString", "TGTab", "TGTabElement", "TGTabLayout", "TGTable", "TGTableCell",
-"TGTableFrame", "TGTableHeader", "TGTableHeaderFrame", "TGTableLayout", "TGTableLayoutHints",
-"TGText", "TGTextBuffer", "TGTextButton", "TGTextEdit", "TGTextEditor", "TGTextEntry",
-"TGTextLBEntry", "TGTextLayout", "TGTextLine", "TGTextView", "TGTextViewStreamBuf",
-"TGTextViewostream", "TGTileLayout", "TGToolBar", "TGToolTip", "TGTransientFrame",
-"TGTreeLBEntry", "TGTripleHSlider", "TGTripleVSlider", "TGUndockedFrame",
-"TGUnknownWindowHandler", "TGVButtonGroup", "TGVFileSplitter", "TGVProgressBar", "TGVScrollBar",
-"TGVSlider", "TGVSplitter", "TGVertical3DLine", "TGVerticalFrame", "TGVerticalLayout", "TGView",
-"TGViewFrame", "TGViewPort", "TGWidget", "TGWindow", "TGXYLayout", "TGXYLayoutHints",
-"TGuiBldAction", "TGuiBuilder", "TRootApplication", "TRootBrowser", "TRootBrowserLite",
-"TRootCanvas", "TRootContextMenu", "TRootControlBar", "TRootDialog", "TRootEmbeddedCanvas",
-"TRootGuiFactory", "TRootHelpDialog", "TTableRange", "TViewTimer", "TVirtualDragManager",
-"ToolBarData_t",
+"TEveGTriVecValuator", "TEveGValuator", "TEveGValuatorBase", "TEveGedEditor", "TEveGedNameFrame",
+"TEveGedNameTextButton", "TEveGeoManagerHolder", "TEveGeoNode", "TEveGeoNodeEditor",
+"TEveGeoPolyShape", "TEveGeoShape", "TEveGeoShapeExtract", "TEveGeoShapeProjected",
+"TEveGeoTopNode", "TEveGeoTopNodeEditor", "TEveGridStepper", "TEveGridStepperEditor",
+"TEveGridStepperSubEditor", "TEveJetCone", "TEveJetConeEditor", "TEveJetConeGL",
+"TEveJetConeProjected", "TEveJetConeProjectedGL", "TEveLegoEventHandler", "TEveLine",
+"TEveLineEditor", "TEveLineGL", "TEveLineProjected", "TEveListTreeItem", "TEveMacro",
+"TEveMagField", "TEveMagFieldConst", "TEveMagFieldDuo", "TEveManager", "TEvePad", "TEvePadHolder",
+"TEveParamList", "TEveParamListEditor", "TEvePlot3D", "TEvePlot3DGL", "TEvePointSelector",
+"TEvePointSelectorConsumer", "TEvePointSet", "TEvePointSetArray", "TEvePointSetArrayEditor",
+"TEvePointSetProjected", "TEvePolygonSetProjected", "TEvePolygonSetProjectedGL",
+"TEveProjectable", "TEveProjected", "TEveProjection", "TEveProjectionAxes",
+"TEveProjectionAxesEditor", "TEveProjectionAxesGL", "TEveProjectionManager",
+"TEveProjectionManagerEditor", "TEveQuadSet", "TEveQuadSetGL", "TEveRGBAPalette",
+"TEveRGBAPaletteEditor", "TEveRGBAPaletteOverlay", "TEveRGBAPaletteSubEditor",
+"TEveRPhiProjection", "TEveRefBackPtr", "TEveRefCnt", "TEveRhoZProjection",
+"TEveScalableStraightLineSet", "TEveScene", "TEveSceneInfo", "TEveSceneList",
+"TEveSecondarySelectable", "TEveSelection", "TEveSelectorToEventList", "TEveShape",
+"TEveShapeEditor", "TEveStraightLineSet", "TEveStraightLineSetEditor", "TEveStraightLineSetGL",
+"TEveStraightLineSetProjected", "TEveText", "TEveTextEditor", "TEveTextGL", "TEveTrack",
+"TEveTrackEditor", "TEveTrackGL", "TEveTrackList", "TEveTrackListEditor",
+"TEveTrackListProjected", "TEveTrackProjected", "TEveTrackProjectedGL", "TEveTrackPropagator",
+"TEveTrackPropagatorEditor", "TEveTrackPropagatorSubEditor", "TEveTrans", "TEveTransEditor",
+"TEveTransSubEditor", "TEveTriangleSet", "TEveTriangleSetEditor", "TEveTriangleSetGL", "TEveUtil",
+"TEveVSD", "TEveViewer", "TEveViewerList", "TEveViewerListEditor", "TEveWindow",
+"TEveWindowEditor", "TEveWindowFrame", "TEveWindowManager", "TEveWindowPack", "TEveWindowSlot",
+"TEveWindowTab", "TEveXZProjection", "TEveYZProjection", "TEveZXProjection", "TEveZYProjection",
 )
 
-__all__ = list(NAMES)
+#: How the names end of what a window system numbers - a colour's pixel, a graphics context -
+#: which are all 0 where there is none, as in ROOT's batch mode.
+OF_A_SCREEN = ("Pixel", "Background", "Foreground", "GC")
+
+__all__ = [*NAMES, "gEve"]
+
+#: The event display there is: none, as in ROOT until ``TEveManager::Create`` has made one, which
+#: it does not in batch mode.
+gEve = None
 
 
 class _Widget:
@@ -108,8 +78,10 @@ class _Widget:
         self._given = given
         self._named = named
         #: The text, name, state and value a macro sets and reads back.
-        self._text = ""
+        self._text = next((str(one) for one in given if isinstance(one, (str, TString))), "")
         self._name = ""
+        #: The frame it is built in, which is the first thing most are given.
+        self._within = next((one for one in given if isinstance(one, _Widget)), None)
         self._state = False
         self._value = 0
         self._width = 0
@@ -245,8 +217,30 @@ class _Widget:
         return self
 
     def GetParent(self) -> Any:
-        """The parent frame, which for a widget built here is itself."""
-        return self
+        """The parent frame: the one it was built in, or itself when it was given none."""
+        return self if self._within is None else self._within
+
+    def _asked(self, name: str, *given: Any) -> Any:
+        """What the member function ``name`` does here: a ``Set`` keeps what it is given for its
+        ``Get``, and an action is written down - nothing is drawn by it, as in batch mode."""
+        kept = self.__dict__.setdefault("_kept", {})
+        verb = next((verb for verb in ("Set", "Get", "Is", "Has") if name.startswith(verb)), "")
+        about = name[len(verb):]
+        if verb == "Set":
+            kept[about] = given[0] if len(given) == 1 else given
+        elif not verb:
+            self.__dict__.setdefault("calls", []).append(name)
+        elif about in kept:
+            return kept[about]
+        elif about.endswith(OF_A_SCREEN):
+            return 0
+        else:
+            raise UnsupportedFeatureError(
+                f"{self.ClassName}::{name} has no answer here: xrdroot records what a macro asks "
+                f"of ROOT's windows and draws none of them, so it tells only what was set, and "
+                f"nothing has set this"
+            )
+        return None
 
 
 class _Eve(_Widget):
@@ -328,11 +322,52 @@ class _EveDigitSet(_Eve):
         return None
 
 
+class _EveManager(_Eve):
+    """``TEveManager``: the event display, which is its window."""
+
+    @staticmethod
+    def Create(*given: Any) -> Any:
+        """Refused, as ROOT refuses it: the display is made of the window it is shown in."""
+        raise UnsupportedFeatureError(
+            "TEveManager::Create opens Eve's event display, which is a window with an OpenGL "
+            "scene in it: ROOT itself stops there in batch mode ('TEveManager::Create ROOT is "
+            "running in batch mode'), and xrdroot opens no window; draw the geometry with "
+            "TGeoVolume::Draw, and tracks and points with TPolyLine3D and TPolyMarker3D"
+        )
+
+
+class _EveGeoNode(_Eve):
+    """``TEveGeoNode``: a volume of a geometry in the display."""
+
+    _segments = 64
+
+    @staticmethod
+    def SetCSGExportNSeg(segments: int) -> None:
+        """``SetCSGExportNSeg``: how many sides a round shape is made of, for all of them."""
+        _EveGeoNode._segments = int(segments)
+
+    @staticmethod
+    def GetCSGExportNSeg() -> int:
+        return _EveGeoNode._segments
+
+
+class _EveVSD(_Eve):
+    """``TEveVSD``: an event's tracks and vertices in a file of trees."""
+
+    @staticmethod
+    def DisableTObjectStreamersForVSDStruct() -> None:
+        """``DisableTObjectStreamersForVSDStruct``: nothing here streams those records."""
+
+
+#: The Eve classes that do more than be recorded.
+EVE = {"TEveManager": _EveManager, "TEveGeoNode": _EveGeoNode, "TEveVSD": _EveVSD}
+
+
 def _widget(name: str) -> type[_Widget]:
     """The recorded class for one ROOT GUI or Eve name; an Eve element keeps a position too."""
     base = _Widget
     if name.startswith("TEve"):
-        base = _EveDigitSet if "DigitSet" in name or "PointSet" in name else _Eve
+        base = EVE.get(name, _EveDigitSet if "DigitSet" in name or "PointSet" in name else _Eve)
     return type(name, (base,), {"ClassName": name})
 
 

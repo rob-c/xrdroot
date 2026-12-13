@@ -26,7 +26,7 @@ from ..core.objects import TObject
 from ..core.troot import gROOT
 from .gllights import TGLLightSet
 
-__all__ = ["TGLViewer", "TGLRnrCtx", "TGLUtil", "TGLClip", "TGLClipSet", "TGLCamera",
+__all__ = ["TGLViewer", "TGLRnrCtx", "TGLUtil", "TGLClip", "TGLClipSet", "TGLFaceSet", "TGLCamera",
            "TGLOrthoCamera", "TGLPerspectiveCamera",
            "TGLAutoRotator", "TViewer3DPad", "viewer_for_pad"]  # fmt: skip
 
@@ -53,6 +53,21 @@ class TGLClip:
 
     kClipNone, kClipPlane, kClipBox = 0, 1, 2
     kOutside, kInside = 0, 1
+
+
+class TGLFaceSet:
+    """``TGLFaceSet``: whether a solid's faces are cut into triangles before they are drawn, as
+    this viewer's always are; a solid comes out the same either way."""
+
+    _triangles = False
+
+    @classmethod
+    def SetEnforceTriangles(cls, on: bool) -> None:
+        cls._triangles = bool(on)
+
+    @classmethod
+    def GetEnforceTriangles(cls) -> bool:
+        return cls._triangles
 
 
 def _colour(index: int) -> tuple[float, float, float]:

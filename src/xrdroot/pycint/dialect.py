@@ -155,6 +155,8 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("Circle", 3): (0, 1),
     ("GetRandom2", 2): (0, 1),
     ("GetRandom2", 3): (0, 1),
+    ("GetColorByName", 2): (1,),
+    ("GetPosition", 2): (0, 1),
     ("GetRandom3", 3): (0, 1, 2),
     ("GetRandom3", 4): (0, 1, 2),
     ("GetPoint", 3): (1, 2),

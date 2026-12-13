@@ -1,0 +1,110 @@
+5 300
+120 80
+33 44
+55 66
+Go 7 0
+3.5 3 3.5
+8.25 8.25
+ello there 10
+ello there|new|new|newer
+[]
+20
+2 7 2 7
+a a 1
+2 0 1 1 1
+1
+1 1
+2 2
+1
+ec TCanvas 200 100
+1 1 1
+1 1
+1 1
+1 0
+0
+0 100 0
+100
+-5
+0
+2 7
+3 b 1 4
+-1
+1 1
+0
+9 0 50 25
+12 abc
+5 one && two
+Save 4
+6
+two
+three
+17 9
+6
+30 60
+b a d 1 1 1 1
+a & b & c && d
+plain
+0 1 2 3 4 6 7 8 9 10 11 12 13 14 15
+3
+4 10 20
+2
+8
+16 48
+0
+2 A && B
+0 a&b
+16
+1032
+20
+4 0 10
+8 -1
+1036 -1
+0
+8
+1024
+12
+0 0
+2
+1032 0
+8
+0
+8
+2051
+4
+2
+8
+0
+1 TClassMenuItem
+2 '' '' '' -1 0 1 0
+1
+1 () -1 0
+0 DrawPanel() -1 0
+0 Fit(const char*,Option_t*,Option_t*,Double_t,Double_t) -1 0
+0 FitPanel() -1 0
+0 Normalize(Option_t*) -1 0
+0 Rebin(Int_t,const char*,const Double_t*) -1 0
+0 Scale(Double_t,Option_t*) -1 0
+0 SetHighlight(Bool_t) -1 1
+0 SetMaximum(Double_t) -1 0
+0 SetMinimum(Double_t) -1 0
+0 SetStats(Bool_t) -1 0
+0 ShowBackground(Int_t,Option_t*) -1 0
+0 ShowPeaks(Double_t,Option_t*,Double_t) -1 0
+0 Smooth(Int_t,Option_t*) -1 0
+1 () -1 0
+0 SetName(const char*) -1 0
+0 SetTitle(const char*) -1 0
+1 () -1 0
+0 Delete(Option_t*) -1 0
+0 DrawClass() -1 0
+0 DrawClone(Option_t*) -1 0
+0 Dump() -1 0
+0 Inspect() -1 0
+0 SaveAs(const char*,Option_t*) -1 0
+0 SetDrawOption(Option_t*) -1 0
+1 () -1 0
+0 SetLineAttributes() -1 0
+1 () -1 0
+0 SetFillAttributes() -1 0
+1 () -1 0
+0 SetMarkerAttributes() -1 0
