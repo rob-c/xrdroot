@@ -198,11 +198,8 @@ def _altered(raw: bytearray, reader: _Met, begins: int, processes: _Renumbered) 
 
 def _commented(branch: Any) -> str | None:
     """The action the comment of a branch's member names, for a branch of one ``TRef``."""
-    record = getattr(branch, "record", None)
-    if record is None:
-        return None
-    described = branch._source.streamers().get(record.classname, {})
-    member = described.get(element_named(record, branch._source))
+    described = branch._source.streamers().get(branch.record.classname, {})
+    member = described.get(element_named(branch.record, branch._source))
     return None if member is None else remark(member.typename, member.title)
 
 

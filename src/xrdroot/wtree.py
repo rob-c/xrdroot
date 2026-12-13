@@ -1526,7 +1526,7 @@ class WritableTree:
         """One entry: packed in full before any of it is kept."""
         self._require_open()
         self._require_columns(row)
-        self._take({name: col.pack_one(row[name]) for name, col in self._columns.items()}, 1)
+        self._take({name: _packed_one(col, row[name]) for name, col in self._columns.items()}, 1)
 
     def _take(self, packed: dict[str, Packed], entries: int) -> None:
         """Count the rows, then keep what every column was given - or refuse it all."""
@@ -2065,11 +2065,19 @@ def _sized(
     return high if size > TOO_BIG else size
 
 
+def _packed_one(column: _Column, value: Any) -> Packed:
+    """One entry, packed: by the column, unless it is stored already."""
+    if not isinstance(value, Stored):
+        return column.pack_one(value)
+    sized = isinstance(column, _Variable)
+    return value, np.asarray([len(value)], dtype=np.int64) if sized else None
+
+
 def _packed_by(column: _Column, values: Any) -> Packed:
     """A column's entries, packed: by the column, but for those that are stored already."""
     if not isinstance(values, list) or not any(isinstance(one, Stored) for one in values):
         return column.pack_many(values)
-    pieces = [one if isinstance(one, Stored) else column.pack_one(one)[0] for one in values]
+    pieces = [_packed_one(column, one)[0] for one in values]
     sizes = np.asarray([len(piece) for piece in pieces], dtype=np.int64)
     return Placed.joined(pieces), sizes if isinstance(column, _Variable) else None
 

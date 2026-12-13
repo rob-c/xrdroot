@@ -191,9 +191,15 @@ def _code(sample: Any) -> str:
 def _wanted(tree: Any) -> list[Any]:
     """The leaves a clone takes: every active one, and the counters those need."""
     leaves = tree._leaves()
-    active = {leaf.column for leaf in leaves if tree._active(leaf.column)}
-    active |= {leaf.counter for leaf in leaves if leaf.column in active and leaf.counter}
+    active = _active(tree, leaves)
     return [leaf for leaf in leaves if leaf.column in active]
+
+
+def _active(tree: Any, leaves: list[Any]) -> set[str]:
+    """The columns switched on, and the counters of the arrays among them, which
+    ``SetBranchStatus`` switches on again after whatever it switched off."""
+    active = {leaf.column for leaf in leaves if tree._active(leaf.column)}
+    return active | {leaf.counter for leaf in leaves if leaf.column in active and leaf.counter}
 
 
 def _whole(leaf: Any, branch: Any) -> bool:
@@ -630,7 +636,8 @@ def _declared_slot(tree: Any, leaf: Any, backing: Any, classname: str, split: in
     declared = find_class(classname)
     assert declared is not None  # _declared_split asked first, and refused without one
     _top, leaves = _under(tree, leaf.column)
-    off = {one.branch for one in leaves if not tree._active(one.column)}
+    active = _active(tree, leaves)
+    off = {one.branch for one in leaves if one.column not in active}
     record = backing[leaf.column].record
     kind = _declared_kind(leaf, classname, declared(), split, record, off)
     values = _answered(backing, leaves)

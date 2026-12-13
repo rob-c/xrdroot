@@ -1558,7 +1558,7 @@ class ClonedObject:
 
     def nbytes(self, value: Any) -> int:
         """What ``Fill`` says this entry took: the size of what each member's value is."""
-        return 8 * sum(int(np.size(one)) for one in value)
+        return sum(len(one) if isinstance(one, Stored) else 8 * int(np.size(one)) for one in value)
 
     def takes(self, value: Any) -> int:
         """How many bytes of a basket one entry took, as a store's slot counts."""

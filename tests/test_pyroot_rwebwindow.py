@@ -287,10 +287,11 @@ def test_a_page_with_another_windows_key_is_turned_away(window, heard, opened, c
 
 def test_a_browser_is_asked_to_close_and_does(window, heard, opened):
     first, second = opened(window.GetUrl()), opened(window.GetUrl())
-    for browser in (first, second):
-        browser.ready()
-    numbers = [number for _what, number in heard.wait(2)]
-    window.CloseConnection(numbers[0])
+    first.ready()
+    [(_what, number)] = heard.wait(1)  # whose it is, before the other is ready too
+    second.ready()
+    heard.wait(1)
+    window.CloseConnection(number)
     assert first.read() == (0, "CLOSE")
     window.CloseConnections()
     assert second.read() == (0, "CLOSE")

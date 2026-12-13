@@ -14,6 +14,7 @@ import array
 import pathlib
 from typing import Any
 
+import numpy as np
 import pytest
 
 import xrdroot.pyroot as ROOT
@@ -22,6 +23,7 @@ from xrdroot import open_root
 from xrdroot.pycxx.errors import MacroError
 from xrdroot.pyroot.core.references import TProcessID, TRef
 from xrdroot.tree import Basket
+from xrdroot.writer import Placed
 
 
 @pytest.fixture(autouse=True)
@@ -158,6 +160,9 @@ def test_a_branch_read_from_a_file_may_be_given_another_for_what_it_is_filled_wi
     branch = ROOT.TFile(str(EVENT_DONOR)).Get("t").GetBranch("fN")
     branch.SetFile("other.root")
     assert branch.GetFileName() == "other.root"
+    tree = ROOT.TFile(str(EVENT_DONOR)).Get("t")
+    tree.SetAutoSave(100)  # heard, and nothing is being filled
+    assert tree.GetEntries() == 4
 
 
 def test_a_pointer_marked_never_null_is_made_when_it_is_written(tmp_path: pathlib.Path) -> None:
@@ -184,3 +189,25 @@ void made() {
 }
 """)
     assert _ran(tmp_path, macro) == "1\n3 [] [] 0\n"
+
+
+def test_a_copy_filled_with_an_entry_that_was_read_holds_it_as_the_source_does(
+    tmp_path: pathlib.Path,
+) -> None:
+    """No object was given to read into, and a branch is off: the entry is the source's bytes.
+    The other switched off counts an array that is not, so it is copied all the same."""
+    _ran(tmp_path, EVENT_MACRO, then=(
+        f'TFile f("{EVENT_DONOR}"); TTree *t = (TTree *)f.Get("t"); '
+        't->SetBranchStatus("fN", 0); t->SetBranchStatus("fType*", 0); '
+        'TFile g("one.root", "RECREATE"); '
+        'TTree *c = t->CloneTree(0); t->GetEntry(1); c->Fill(); g.Write();'))  # fmt: skip
+    with open_root(str(tmp_path / "one.root")) as one, open_root(str(EVENT_DONOR)) as two:
+        assert len(one["t"]) == 1 and "fType[8]" not in one["t"].keys()
+        for name in ("fN", "fHits.fE", "fHead.fRun", "fBitsOf.fNbits"):
+            assert np.array_equal(one["t"][name].array()[0], two["t"][name].array()[1])
+
+
+def test_one_byte_of_an_entry_is_a_number_and_several_still_say_where_they_refer_to() -> None:
+    entry = Placed(b"abcdef", (1, 4))
+    assert entry[2] == ord("c")
+    assert entry[3:] == b"def" and entry[3:].refs == (1,)

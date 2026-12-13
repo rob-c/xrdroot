@@ -32,13 +32,13 @@ class Handler(ROOT.THttpWSHandler):
     def __init__(self, name="name1", title="title1"):
         super().__init__(name, title)
         self.asked = queue.Queue()
-        self.completed = []
+        self.completed = queue.Queue()
 
     def GetDefaultPageContent(self):
         return self.page
 
     def CompleteWSSend(self, wsid):
-        self.completed.append(wsid)
+        self.completed.put(wsid)
 
     def ProcessWS(self, arg):
         self.asked.put((str(arg.GetMethod()), self.GetNumWS(), arg.GetPostData()))
@@ -88,7 +88,8 @@ def test_a_handler_hears_of_a_connection_from_its_asking_to_its_end(server, hand
             ("WS_DATA", 1, "hello"), ("WS_DATA", 1, b"\0\1"))  # fmt: skip
         number = handler.GetWS()
         assert number > 0 and handler.HasWS(number) and handler.GetWS(1) == 0
-        assert handler.completed == [number, number]
+        # said after the bytes have gone, which the client may have read by then
+        assert [handler.completed.get(timeout=20) for _ in range(2)] == [number, number]
     assert handler.heard() == ("WS_CLOSE", 0, "")
     assert not handler.HasWS(number)
 
