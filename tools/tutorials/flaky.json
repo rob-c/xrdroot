@@ -320,6 +320,118 @@
     "draw": "a different file: py-hsimple.root: hpx: contents differ in 93 of 102 places, first at 1: 0.0 and 1.0",
     "runs": 5
    }
+  ],
+  "analysis/parallel/mt_fillHistos.C": [
+   {
+    "path": "analysis/parallel/mt_fillHistos.C",
+    "draw": "a different file: myFile_mt001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 652.0 and 618.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mt_fillHistos.C",
+    "draw": "a different file: myFile_mt001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 649.0 and 618.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mt_fillHistos.C",
+    "draw": "a different file: myFile_mt001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 614.0 and 618.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mt_fillHistos.C",
+    "draw": "a different file: myFile_mt001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 633.0 and 618.0",
+    "runs": 5
+   }
+  ],
+  "analysis/parallel/mtbb_fillHistos.C": [
+   {
+    "path": "analysis/parallel/mtbb_fillHistos.C",
+    "draw": "a different file: myFile_mtbb001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 619.0 and 627.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mtbb_fillHistos.C",
+    "draw": "a different file: myFile_mtbb001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 623.0 and 627.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mtbb_fillHistos.C",
+    "draw": "a different file: myFile_mtbb001_0.root: myHisto_0: contents differ in 65 of 66 places, first at 0: 608.0 and 627.0",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mtbb_fillHistos.C",
+    "draw": "a different file: myFile_mtbb001_0.root: myHisto_0: contents differ in 66 of 66 places, first at 0: 617.0 and 627.0",
+    "runs": 5
+   }
+  ],
+  "analysis/parallel/mt_parallelHistoFill.C": [
+   {
+    "path": "analysis/parallel/mt_parallelHistoFill.C",
+    "draw": "'Entries for the snapshot 396008' where the other run has 'Entries for the snapshot 847857'",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mt_parallelHistoFill.C",
+    "draw": "'Entries for the snapshot 0' where the other run has 'Entries for the snapshot 847857'",
+    "runs": 5
+   },
+   {
+    "path": "analysis/parallel/mt_parallelHistoFill.C",
+    "draw": "'Entries for the snapshot 424760' where the other run has 'Entries for the snapshot 847857'",
+    "runs": 5
+   }
+  ],
+  "legacy/thread/stressThreadPool.C": [
+   {
+    "path": "legacy/thread/stressThreadPool.C",
+    "draw": "'Thread 6365933568 was used 8 times' where the other run has 'Thread 6268416000 was used 8 times'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/thread/stressThreadPool.C",
+    "draw": "'Thread 481734717440 was used 8 times' where the other run has 'Thread 6268416000 was used 8 times'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/thread/stressThreadPool.C",
+    "draw": "'Thread 6160642048 was used 8 times' where the other run has 'Thread 6268416000 was used 8 times'",
+    "runs": 5
+   },
+   {
+    "path": "legacy/thread/stressThreadPool.C",
+    "draw": "'Thread 6100054016 was used 8 times' where the other run has 'Thread 6268416000 was used 8 times'",
+    "runs": 5
+   }
+  ],
+  "legacy/thread/threads.C": [
+   {
+    "path": "legacy/thread/threads.C",
+    "draw": "'2 h2:0x<addr> Canceled' where the other run has '2 h2:0x<addr> Running'",
+    "runs": 5
+   }
+  ],
+  "roofit/roofit/rf409_NumPyPandasToRooFit.py": [
+   {
+    "path": "roofit/roofit/rf409_NumPyPandasToRooFit.py",
+    "draw": "'RooFitResult: minimized FCN value: 14302.9, estimated distan' where the other run has 'RooFitResult: minimized FCN value: 14123.6, estimated distan'",
+    "runs": 5
+   },
+   {
+    "path": "roofit/roofit/rf409_NumPyPandasToRooFit.py",
+    "draw": "'RooFitResult: minimized FCN value: 14232.5, estimated distan' where the other run has 'RooFitResult: minimized FCN value: 14123.6, estimated distan'",
+    "runs": 5
+   },
+   {
+    "path": "roofit/roofit/rf409_NumPyPandasToRooFit.py",
+    "draw": "'RooFitResult: minimized FCN value: 14208.3, estimated distan' where the other run has 'RooFitResult: minimized FCN value: 14123.6, estimated distan'",
+    "runs": 5
+   },
+   {
+    "path": "roofit/roofit/rf409_NumPyPandasToRooFit.py",
+    "draw": "'RooFitResult: minimized FCN value: 14254.5, estimated distan' where the other run has 'RooFitResult: minimized FCN value: 14123.6, estimated distan'",
+    "runs": 5
+   }
   ]
  }
 }
