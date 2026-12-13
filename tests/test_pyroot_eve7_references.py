@@ -47,6 +47,11 @@ def _lines_differ(name, text):
     return found + ([(len(theirs), len(ours))] if len(theirs) != len(ours) else [])
 
 
+#: ROOT's own were made on an arm64 Mac, whose compiler fuses a multiplication and an addition:
+#: which of two faces that touch is cut hangs on the last bit of a coordinate.
+pytestmark = pytest.mark.usefixtures("fused")
+
+
 @pytest.mark.parametrize("name", SCENES)
 def test_the_elements_of_a_scene_are_those_root_makes(name, capsys):
     eve7refs.run(name)
