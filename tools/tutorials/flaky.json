@@ -432,6 +432,28 @@
     "draw": "'RooFitResult: minimized FCN value: 14254.5, estimated distan' where the other run has 'RooFitResult: minimized FCN value: 14123.6, estimated distan'",
     "runs": 5
    }
+  ],
+  "machine_learning/TMVAGAexample.C": [
+   {
+    "path": "machine_learning/TMVAGAexample.C",
+    "draw": "': fitness: -134.942 f_0: 11.8966 f_1: 12.1835 f_2: 0' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
+    "runs": 5
+   },
+   {
+    "path": "machine_learning/TMVAGAexample.C",
+    "draw": "': fitness: -160.8 f_0: 14.4828 f_1: 11.7933 f_2: 0' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
+    "runs": 5
+   },
+   {
+    "path": "machine_learning/TMVAGAexample.C",
+    "draw": "': fitness: -176.945 f_0: 15 f_1: 12.7964 f_2: 5' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
+    "runs": 5
+   },
+   {
+    "path": "machine_learning/TMVAGAexample.C",
+    "draw": "': fitness: -136.719 f_0: 12.4138 f_1: 11.819 f_2: 0' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
+    "runs": 5
+   }
   ]
  }
 }
