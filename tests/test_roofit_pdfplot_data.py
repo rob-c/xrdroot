@@ -393,7 +393,20 @@ def test_a_frames_axes_are_titled_after_the_variable_and_the_data_and_can_be_ret
         axis.SetNothing(1)
 
 
-def test_drawing_a_frame_draws_its_axes_then_what_is_visible_on_it_then_its_axes_again() -> None:
+@pytest.fixture
+def drawer_put_back() -> Any:
+    """What draws a frame's parts - the engine's own, or pyroot's once anything has loaded it -
+    is the same after a test that sets another, or no later ``Draw`` reaches a pad."""
+    from xrdroot.roofit.plot import frame as frames
+
+    before = frames._DRAWER[0]
+    yield
+    frames.set_drawer(before)
+
+
+def test_drawing_a_frame_draws_its_axes_then_what_is_visible_on_it_then_its_axes_again(
+    drawer_put_back: None,
+) -> None:
     """``RooPlot::Draw``: ``FUNC``, each visible item with its option, then ``AXISSAME``."""
     from xrdroot.roofit.plot import frame as frames
     from xrdroot.roofit.plot.params import Pave
