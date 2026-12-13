@@ -79,7 +79,8 @@ def test_transform_combines_two_ranges_into_a_third_or_into_the_second(
     printf("%d %d %d\\n", c[0], c[1], c[2]);
     std::transform(a.begin(), a.end(), b.begin(), b.begin(), std::plus<int>());
     printf("%d %d %d\\n", b[0], b[1], b[2]);"""
-    assert block(capsys, body) == "9 18 27\n11 22 33\n"
+    run_source("{\n" + body + "\n}\n", "t.C")
+    assert capsys.readouterr().out == "9 18 27\n11 22 33\n"
 
 
 def test_transform_is_refused_without_what_it_does_to_each() -> None:
