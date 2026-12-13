@@ -1,4 +1,4 @@
-"""ROOT's window classes, recorded: a canvas window, a browser and the fit panel.
+"""ROOT's window classes, recorded: a canvas window, the fit panel and the structure viewer.
 
 Each of these is a GUI class whose whole job in a batch run is to exist, be asked its
 state, and be closed again. ROOT's own implementations are Qt/Cocoa widgets; here they
@@ -15,11 +15,13 @@ from __future__ import annotations
 
 from typing import Any
 
-__all__ = ["TFitPanel", "TRootCanvas"]
+from ...errors import UnsupportedFeatureError
+
+__all__ = ["TFitPanel", "TRootCanvas", "TStructViewer"]
 
 
 class _Recorded:
-    """What the three windows share: the state a caller asks for, and the calls it made."""
+    """What the windows share: the state a caller asks for, and the calls it made."""
 
     #: The title ROOT gives the window when the caller does not.
     TITLE = "ROOT window"
@@ -131,3 +133,77 @@ class TFitPanel(_Recorded):
     def GetFitResult(self) -> Any:
         """``GetFitResult``: what the last ``PerformFit`` found."""
         return self._result
+
+
+class TStructViewer(_Recorded):
+    """``TStructViewer``: the window that shows what an object points at as boxes in 3-D.
+
+    The object, the colours by type and the links are kept as they were given. What the
+    boxes are sized by is how many bytes compiled C++ gives each object in memory, which
+    no object here has, so the two maps of those are refused rather than made up.
+    """
+
+    TITLE = "Struct Viewer"
+
+    def __init__(self, pointer: Any = None, clname: Any = None) -> None:
+        super().__init__(pointer, clname)
+        self._pointer = pointer
+        #: The colour of each type, ``+`` being every type none is given for.
+        self._colours = {"+": 17}
+        self._links = True
+
+    def SetPointer(self, pointer: Any, clname: Any = None) -> None:
+        """``SetPointer``: another object to show; a null one leaves the last."""
+        del clname
+        if pointer is not None:
+            self._pointer = pointer
+
+    def GetPointer(self) -> Any:
+        """``GetPointer``: the object shown."""
+        return self._pointer
+
+    def SetColor(self, name: Any, colour: int) -> None:
+        """``SetColor(name, colour)``: the boxes of the type ``name`` in that colour.
+
+        A type that has one already is given the colour whose pixel - not whose index -
+        the number is, which is what ROOT's does with it.
+        """
+        from .colors import TColor
+
+        known = str(name) in self._colours
+        self._colours[str(name)] = TColor.GetColor(int(colour)) if known else int(colour)
+
+    def GetColor(self, name: Any) -> Any:
+        """``GetColor(name)``: the type's colour, or a new one nothing is drawn in."""
+        from ..core.troot import gROOT
+        from .colors import TColor
+
+        index = self._colours.get(str(name))
+        return TColor() if index is None else gROOT.GetColor(index)
+
+    def SetLinksVisibility(self, visible: bool) -> None:
+        """``SetLinksVisibility``: whether lines join an object to what it points at."""
+        self._links = bool(visible)
+
+    def GetLinksVisibility(self) -> bool:
+        return self._links
+
+    def GetFrame(self) -> Any:
+        """``GetFrame``: the main window, which is all there is of this."""
+        return self
+
+    def Draw(self, option: Any = "") -> None:
+        """``Draw``: the window shown."""
+        del option
+        self.Show()
+
+    def GetLevelMembersCount(self) -> Any:
+        """Refused, with ``GetLevelSize``: what they count is compiled C++'s memory."""
+        raise UnsupportedFeatureError(
+            "TStructViewer measures each object by the bytes compiled C++ gives it and its "
+            "members in memory, and xrdroot's objects are Python's and have no such layout, so "
+            "the members and the size of a level cannot be told; ls() on the object shown "
+            "lists what it holds"
+        )
+
+    GetLevelSize = GetLevelMembersCount

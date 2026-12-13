@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 import xrdroot.pyroot as ROOT
 from xrdroot import Function, Histogram, TRandom3
+from xrdroot.errors import UnsupportedFeatureError
 
 
 def gaussian() -> Histogram:
@@ -76,3 +79,47 @@ def test_the_fit_panel_takes_its_function_on_its_own() -> None:
     panel.SetFitFunction(function)
     assert panel.GetFitFunction() is function
     assert panel.PerformFit() is not None
+
+
+def test_the_structure_viewer_keeps_what_it_shows_and_the_colours_it_is_given() -> None:
+    shown = ROOT.TList()
+    viewer = ROOT.TStructViewer(shown)
+    assert viewer.GetFrame().GetWindowName() == "Struct Viewer"
+    assert viewer.GetPointer() is shown
+    viewer.SetPointer(None)
+    assert viewer.GetPointer() is shown
+    other = ROOT.TList()
+    viewer.SetPointer(other, "TList")
+    assert viewer.GetPointer() is other
+    assert viewer.GetLinksVisibility() is True
+    viewer.SetLinksVisibility(False)
+    assert viewer.GetLinksVisibility() is False
+    viewer.Draw()
+    assert viewer.IsVisible() is True
+
+
+def test_a_type_given_a_colour_twice_is_black_where_no_screen_tells_the_pixels() -> None:
+    viewer = ROOT.TStructViewer()
+    viewer.SetColor("TH1F", 4)
+    assert viewer.GetColor("TH1F").GetNumber() == 4
+    viewer.SetColor("TH1F", 2)
+    assert viewer.GetColor("TH1F").GetNumber() == 1
+    assert isinstance(viewer.GetColor("TGraph"), ROOT.TColor)
+
+
+def test_the_structure_viewer_refuses_the_memory_no_object_here_has() -> None:
+    viewer = ROOT.TStructViewer()
+    for asked in (viewer.GetLevelMembersCount, viewer.GetLevelSize):
+        with pytest.raises(UnsupportedFeatureError, match="bytes compiled C"):
+            asked()
+
+
+def test_every_pixel_is_black_and_every_colour_the_pixel_0_without_a_screen() -> None:
+    colour = ROOT.gROOT.GetColor(4)
+    assert (colour.GetPixel(), ROOT.TColor.Number2Pixel(4)) == (0, 0)
+    assert ROOT.TColor.RGB2Pixel(10, 20, 30) == 0
+    assert ROOT.TColor.GetColor(0xFF0000) == 1
+
+
+def test_a_number_cast_to_a_kind_of_camera_is_that_camera() -> None:
+    assert ROOT.TGLViewer.ECameraType(3) == ROOT.TGLViewer.kCameraOrthoXOY

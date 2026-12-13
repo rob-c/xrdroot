@@ -246,6 +246,8 @@ class TGLViewer(TObject):
     (kCameraPerspXOZ, kCameraPerspYOZ, kCameraPerspXOY, kCameraOrthoXOY, kCameraOrthoXOZ,
      kCameraOrthoZOY, kCameraOrthoZOX, kCameraOrthoXnOY, kCameraOrthoXnOZ, kCameraOrthoZnOY,
      kCameraOrthoZnOX) = range(11)  # fmt: skip
+    #: The type those are of, which a program declares a camera of, or casts a number to.
+    ECameraType = int
     kPushStd, kPushCamCenter, kPushAnnotate = 0, 1, 2
     kDragNone, kDragCameraRotate, kDragCameraTruck, kDragCameraDolly, kDragOverlay = range(5)
 

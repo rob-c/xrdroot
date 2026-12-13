@@ -42,7 +42,7 @@ from .glviewer import (
 from .glwindows import TGLEmbeddedViewer, TGLSAViewer
 from .gradients import TColorGradient, TLinearGradient, TRadialGradient
 from .graphtime import TGraphTime
-from .guinames import TFitPanel, TRootCanvas
+from .guinames import TFitPanel, TRootCanvas, TStructViewer
 from .legend import TLegend, TLegendEntry
 from .multierrors import TGraphMultiErrors
 from .output import close_books
@@ -74,7 +74,8 @@ __all__ = [
     "TVirtualX",
     "gVirtualX",
     # the windows ROOT opens, recorded rather than drawn
-    "TRootCanvas", "TRootBrowser", "TFitPanel", "TBrowserPlugin", "TContextMenu",
+    "TRootCanvas", "TRootBrowser", "TFitPanel", "TStructViewer", "TBrowserPlugin",
+    "TContextMenu",
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
     "TGLClipSet", "TGLCamera", "TGLAutoRotator", "TViewer3DPad",

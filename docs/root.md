@@ -1816,6 +1816,8 @@ what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
 `GetAutoRotator()->Start()` - and saves what it shows with `SavePicture`
 (PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
 In batch nothing opens; a picture is drawn off the screen.
+`TStructViewer` is recorded, not drawn: it keeps the object, the colours and the links it is
+given, and refuses the sizes in memory ROOT's boxes are drawn by.
 
 ```python
 geom = ROOT.TGeoManager.Import("aleph.root")

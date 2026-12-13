@@ -328,10 +328,32 @@ class TColor:
 
     @staticmethod
     def GetColor(*args: Any) -> int:
-        """The index of a colour, by ``"#rrggbb"`` or red, green and blue, made if new."""
+        """The index of a colour, by ``"#rrggbb"`` or red, green and blue, made if new.
+
+        One number is a pixel of the screen's, whose colour the window system tells: with
+        none, as in ROOT's batch mode, every pixel is black.
+        """
+        if len(args) == 1 and isinstance(args[0], int):
+            return _get_color(0, 0, 0)
         if len(args) in (3, 4):  # ROOT's takes the channels to the 255ths it searches with
             args = (*(_eighths(_channel(c)) for c in args[:3]), *args[3:])
         return _get_color(*args)
+
+    def GetPixel(self) -> int:
+        """``GetPixel``: the screen's number for this colour, 0 where there is no screen."""
+        return 0
+
+    @staticmethod
+    def Number2Pixel(index: int) -> int:
+        """``Number2Pixel``: the screen's number for a colour's index, 0 without a screen."""
+        del index
+        return 0
+
+    @staticmethod
+    def RGB2Pixel(red: float, green: float, blue: float) -> int:
+        """``RGB2Pixel``: the screen's number for a red, green and blue, 0 without a screen."""
+        del red, green, blue
+        return 0
 
     @staticmethod
     def GetFreeColorIndex() -> int:
