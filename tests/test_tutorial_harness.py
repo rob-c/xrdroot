@@ -1341,23 +1341,27 @@ def test_root_s_other_draw_of_a_tutorial_is_recorded_when_only_the_order_differs
     kept as one more of ``known_orders``' entries, which is what a match is tested against."""
     path = "roofit/roofit/rf110_normintegration.py"
     tutorial = cat.Tutorial(path, test="t", labels=("tutorial",))
-    cached = result(stdout="message\nvalue = 1\n")
+    cached = result(stdout="message\nvalue = 1 (a,b)\n")
     monkeypatch.setattr(harnessing, "known_orders", lambda path: [(cached, tmp_path / "cached")])
     index = tmp_path / "index.json"
     index.write_text(json.dumps({"orders": {}}))
-    draws = [result(stdout="value = 1\nmessage\n"), result(stdout="something else\n")]
+    draws = [
+        result(stdout="value = 1 (a,b)\nmessage\n"),
+        result(stdout="message\nvalue = 1 (b,a)\n"),  # a set listed the other way round
+        result(stdout="message\nvalue = 2 (a,b)\n"),  # another number: another finding
+    ]
     monkeypatch.setattr(
         variances, "_runs", lambda *args: [(one, tmp_path / "files") for one in draws]
     )
     added = variances.record_order(
         tutorial, Settings(tutorials=tmp_path), None, 2, tmp_path / "work", index
     )
-    assert added == 1  # the permutation; the run whose lines differ is not this finding
+    assert added == 2  # the permutations; the run whose number differs is not this finding
     rows = json.loads(index.read_text())["orders"][tutorial.path]
     assert rows[0]["entry"] == "rf110_normintegration.py/1"
-    assert "interleaved in another order" in rows[0]["draw"]
+    assert "the same words and numbers, in another order" in rows[0]["draw"]
     kept = index.parent / rows[0]["entry"] / "result.json"
-    assert json.loads(kept.read_text())["stdout"] == "value = 1\nmessage\n"
+    assert json.loads(kept.read_text())["stdout"] == "value = 1 (a,b)\nmessage\n"
     assert "<lambda>" == harnessing.known_orders.__name__  # the real index is never written here
 
 
