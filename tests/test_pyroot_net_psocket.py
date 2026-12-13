@@ -26,6 +26,7 @@ from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.core.net import (
     ESocketBindOption,
     ESockOptions,
+    TMessage,
     TServerSocket,
     TSocket,
     kMESS_STRING,
@@ -288,3 +289,16 @@ def test_a_server_socket_of_a_held_port_is_invalid_and_says_why_as_roots_does(ca
     assert "SysError in <TUnixSystem::UnixTcpService>: bind Address already in use" in error
     assert "SysError in <TUnixSystem::UnixUnixService>: bind No such file or directory" in error
     held.Close()
+
+
+def test_a_message_for_nobody_is_not_compressed_so_it_has_no_compressed_length():
+    """``hclient.C`` without its server prints no compression ratio, because ROOT's ``Send``
+    gives up before it compresses."""
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        port = taken.getsockname()[1]  # bound and not listening: a connection is refused
+        alone = TSocket("127.0.0.1", port)
+        alone.SetCompressionLevel(1)
+        message = TMessage(kMESS_STRING)
+        message.WriteString("x" * 4000)
+        assert (alone.IsValid(), alone.Send(message), message.CompLength()) == (False, -1, 0)

@@ -1055,7 +1055,13 @@ class TSocket:
         return sent
 
     def _send(self, message: TMessage) -> int:
-        """Write a message, compressed by the socket's setting where it has none of its own."""
+        """Write a message, compressed by the socket's setting where it has none of its own.
+
+        A socket that reached nobody gives up first, as ROOT's does, so the message has no
+        compressed length to ask for afterwards.
+        """
+        if not self.IsValid():
+            return -1
         if self.GetCompressionLevel() > 0 and message.GetCompressionLevel() == 0:
             message.SetCompressionSettings(self.GetCompressionSettings())
         if message.GetCompressionLevel() > 0:
