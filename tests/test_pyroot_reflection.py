@@ -1554,13 +1554,12 @@ def test_a_member_function_template_is_found_as_one():
 
 
 def test_a_function_only_a_python_name_gives_says_nothing_of_its_prototype():
-    """ROOT's own classes have no signatures here, so one is found where no prototype is
-    asked for and it answers no bits - which is where ``TObject::Print`` is."""
-    printed = ROOT.TObject.Class().GetMethodAny("Print")
-    assert printed.GetName() == "Print"
-    assert (printed.ExtraProperty(), printed.GetReturnTypeName()) == (0, "")
-    assert printed.GetPrototype() == "Print(...)"
-    assert ROOT.TObject.Class().GetMethod("Print", "int") is None
+    """Python-only methods without C++ signatures answer empty prototype metadata."""
+    cloned = ROOT.TObject.Class().GetMethodAny("Clone")
+    assert cloned.GetName() == "Clone"
+    assert (cloned.ExtraProperty(), cloned.GetReturnTypeName()) == (0, "")
+    assert cloned.GetPrototype() == "Clone(...)"
+    assert ROOT.TObject.Class().GetMethod("Clone", "int") is None
 
 
 #: A class of one member of a class, one of a container of it, and a number.
@@ -2095,4 +2094,131 @@ def test_a_method_made_from_a_python_name_alone_names_no_parameters():
 
     bare = TMethod("remember")
     assert bare.GetNargs() == 0
+    assert bare.GetNargsOpt() == 0
+    assert bare.GetSignature() == "()"
     assert bare.GetListOfMethodArgs() == []
+
+
+def test_tclass_execute_arity_menu_items_signature_and_exact_const_match(capsys):
+    from xrdroot.pyroot.core.reflection import TMethod
+
+    cl_n, cl_h = ROOT.TNamed.Class(), ROOT.TH1.Class()
+    supplied = ROOT.TList()
+    m_print = cl_n.GetMethodWithPrototype("Print", "const char*", True, ROOT.kExactMatch)
+    assert (
+        cl_n.GetMenuItems(supplied) is supplied,
+        isinstance(cl_n.GetMenuItems(), ROOT.TList),
+        cl_n.GetMethodAllAny("Sizeof") is not None,
+        cl_n.GetMethodAllAny("Print") is not None,
+        cl_n.GetMethodAllAny("NoSuchMethod"),
+        cl_n.GetMethodWithPrototype("Print", "char*", True) is not None,
+        cl_n.GetMethodWithPrototype("Print", "const char*", False, ROOT.kExactMatch),
+        m_print is not None,
+        m_print.GetSignature(),
+        m_print.GetNargsOpt(),
+    ) == (True, True, True, True, None, True, None, True, "(const char*)", 1)
+
+    named = ROOT.TNamed("n1", "t1")
+    named.Execute("SetName", '"n2"')
+    named.Execute("NoSuchMethod", "")
+    name_after_str = named.GetName()
+    named.Execute(None, 0)
+    arr = ROOT.TObjArray()
+    named.Execute(cl_n.GetMethodAny("SetName"), arr)
+    arr.Add(ROOT.TObjString("n3"))
+    named.Execute(cl_n.GetMethodAny("Sizeof"), arr)
+    named.Execute(cl_n.GetMethodAny("SetName"), arr)
+    h = ROOT.TH1F("h_ex", "h_ex", 2, 0.0, 1.0)
+    h.Execute(cl_h.GetMethodAny("Divide"), ROOT.TObjArray())
+    ROOT.gInterpreter.Execute(named, cl_n, m_print, 0)
+    ROOT.gInterpreter.Execute(named, cl_n, TMethod("NotOnNamed", cl_n), 0)
+    err = capsys.readouterr().err
+    assert (
+        name_after_str,
+        named.GetName(),
+        "No method was defined" in err,
+        "Too many parameters to call Sizeof" in err,
+        "Too few arguments to call SetName" in err,
+        "Too few arguments to call Divide" in err,
+    ) == ("n2", "n3", True, True, True, True)
+
+
+def test_callfunc_set_func_proto_suspend_autoparsing_and_methodcall_execute():
+    from pycxx.std.cells import Cell
+
+    from xrdroot.pyroot.core.interpmeta import CallFunc, TMethodCall, _resolve_callable
+
+    guard = ROOT.TInterpreter.SuspendAutoParsing(ROOT.gInterpreter)
+    guard._destruct()
+
+    cf = ROOT.gInterpreter.CallFunc_Factory()
+    ci_str = ROOT.TClass.GetClass("string").GetClassInfo()
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_str, "string", "", 0)
+    ok_str = ROOT.gInterpreter.CallFunc_IsValid(cf)
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_str, "std::basic_string<char>", "", 0)
+    bad_ns = ROOT.gInterpreter.CallFunc_IsValid(cf)
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_str, "other", "", 0)
+    bad_name = ROOT.gInterpreter.CallFunc_IsValid(cf)
+    ROOT.gInterpreter.CallFunc_SetFuncProto(
+        cf, ci_str, "basic_string<char,char_traits<char>,allocator<char> >",
+        "const string&", 0, ROOT.kExactMatch,
+    )
+    ok_copy = ROOT.gInterpreter.CallFunc_IsValid(cf)
+
+    ci_vec = ROOT.TClass.GetClass("std::vector<float>").GetClassInfo()
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_vec, "at", "vector<_Tp,_Alloc>::size_type", 0)
+    bad_tp = ROOT.gInterpreter.CallFunc_IsValid(cf)
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_vec, "at", "unsigned int", 0)
+    ok_at = ROOT.gInterpreter.CallFunc_IsValid(cf)
+    assert (ok_str, bad_ns, bad_name, ok_copy, bad_tp, ok_at) == (
+        True, False, False, True, False, True,
+    )
+
+    ci_obj = ROOT.TObject.Class().GetClassInfo()
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_obj, "Print", "const char*", 0)
+    assert ROOT.gInterpreter.CallFunc_IsValid(cf)
+    ROOT.gInterpreter.CallFunc_SetFuncProto(cf, ci_obj, "TObject", "", 0)
+    made = ROOT.gInterpreter.CallFunc_ExecInt(cf, 0)
+    assert isinstance(made, ROOT.TObject)
+    assert _resolve_callable(ROOT.TClass("NoSuchClassXYZ"), "f") is None
+    assert _resolve_callable(ROOT.TNamed.Class(), "GetName") is not None
+
+    ROOT.gInterpreter.Declare("int _w6_ret_val() { return 42; }")
+    cf2 = CallFunc()
+    cf2.set_func_proto(ROOT.gInterpreter.ClassInfo_Factory(""), "_w6_ret_val", "")
+    assert ROOT.gInterpreter.CallFunc_ExecInt(cf2, 0) == 42
+
+    out_cell = Cell(0)
+    TMethodCall(None, "_w6_ret_val", "").Execute(out_cell)
+    assert out_cell.value == 42
+    named = ROOT.TNamed("mc1", "mc1")
+    TMethodCall(ROOT.TNamed.Class(), "GetName", "").Execute(Cell(named))
+    txt_cell = Cell(None)
+    TMethodCall(ROOT.TNamed.Class(), "Class_Name", "").Execute(txt_cell)
+    assert txt_cell.value == "TNamed"
+    ROOT.gROOT.ProcessLine("int _w6_err_ok = 1;", 0)
+    ROOT.gROOT.ProcessLine("int _w6_err_cell = 2;", out_cell)
+    assert out_cell.value == 0
+
+
+def test_dot_u_unloads_dot_x_executed_macro_and_cppyy_python_owns(tmp_path):
+    from xrdroot.cppyy import py as cppyy_py
+    from xrdroot.pycint import execute
+    from xrdroot.pycint.interactive import Interpreter
+
+    macro = tmp_path / "w6_x_unload.C"
+    macro.write_text("int w6_x_unload() { return 5; }\n", encoding="utf-8")
+    assert execute.process_line(f".x {macro}") == 5
+    interp = Interpreter()
+    assert list(interp.feed(f".U {macro.name}")) == []
+    assert any("nothing to unload" in s.text for s in interp.feed(".U never_loaded.C"))
+
+    class _Plain:
+        pass
+
+    class _Owned:
+        __python_owns__ = False
+
+    cppyy_py.pythonized(_Plain, "_Plain")
+    cppyy_py.pythonized(_Owned, "_Owned")
+    assert (_Plain.__python_owns__, _Owned.__python_owns__) == (True, False)

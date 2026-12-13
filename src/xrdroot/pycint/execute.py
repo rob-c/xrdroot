@@ -428,6 +428,8 @@ def _compiled(spec: str, args: tuple[Any, ...]) -> int:
 
 #: Macro paths loaded in interpreted mode (``.L macro.C``) in this session.
 _INTERPRETED: set[Path] = set()
+#: Macro basenames executed via ``.x macro.C`` in this session (eligible for ``.U``).
+EXECUTED_MACROS: dict[str, Path] = {}
 
 
 def load(path: str | Path, *, root: Any = None) -> dict[str, Any]:
@@ -564,6 +566,7 @@ def _x_ran(spec: str, given: str, root: Any) -> tuple[Any, Any]:
         value, made = aclic.call(spec, arguments(given))
         return value, made.returns
     where = _path(spec)
+    EXECUTED_MACROS[where.name] = where.resolve()
     source = _read(where)
     # Cling finishes the preprocessor pass over a macro before its statements run, so a
     # `#define` in the macro is kept for the `.x` it runs itself; the run's dialect is the

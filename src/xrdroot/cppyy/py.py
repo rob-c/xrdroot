@@ -55,6 +55,9 @@ def pythonized(found: Any, name: str, namespace: str = "") -> Any:
     """``found``, a class, after callbacks for its bases and itself have run once."""
     if not isinstance(found, type):
         return found
+    if not hasattr(found, "__python_owns__"):
+        target: Any = found
+        target.__python_owns__ = True
     for base in reversed(found.__mro__):
         if base is object:
             continue

@@ -224,7 +224,50 @@ def _resolve_callable(klass: Any, method_name: str) -> Any:
     if klass is None:
         return _find_global(method_name)
     py_cls = klass._class() if hasattr(klass, "_class") else klass
-    return getattr(py_cls, method_name, None) if py_cls is not None else None
+    if py_cls is None:
+        return None
+    short = klass.GetName().rsplit("::", 1)[-1] if hasattr(klass, "GetName") else py_cls.__name__
+    if method_name in (py_cls.__name__, short):
+        return py_cls
+    return getattr(py_cls, method_name, None)
+
+
+def _match_string_ctor(method_name: str, proto: str) -> bool:
+    """Match ``std::string`` / ``basic_string<...>`` constructors per ROOT's ``CallFunc`` rules."""
+    if method_name.startswith("std::"):
+        return False
+    compact = method_name.replace(" ", "")
+    valid_names = ("string", "basic_string<char,char_traits<char>,allocator<char>>")
+    if compact not in valid_names:
+        return False
+    p = proto.replace(" ", "")
+    return p in (
+        "",
+        "conststring&",
+        "conststd::string&",
+        "constbasic_string<char,char_traits<char>,allocator<char>>&",
+        "conststd::basic_string<char,char_traits<char>,allocator<char>>&",
+    )
+
+
+def _match_vector_at(proto: str) -> bool:
+    """Match ``std::vector<T>::at`` prototypes, rejecting uninstantiated template parameters."""
+    p = proto.strip()
+    if not p or "_Tp" in p or "_Alloc" in p:
+        return False
+    return p.endswith("::size_type") or p in ("unsigned int", "unsigned long", "size_t")
+
+
+def _match_stl_proto(cname: str, method_name: str, proto: str) -> bool | None:
+    """Resolve STL ``std::string`` ctors and ``std::vector::at``, else return ``None``."""
+    compact = cname.replace(" ", "")
+    if compact in ("string", "std::string") or compact.startswith(
+        ("basic_string<", "std::basic_string<")
+    ):
+        return _match_string_ctor(method_name, proto)
+    if cname.startswith(("vector<", "std::vector<")) and method_name == "at":
+        return _match_vector_at(proto)
+    return None
 
 
 class CallFunc:
@@ -240,6 +283,25 @@ class CallFunc:
         self.klass = class_info._klass if hasattr(class_info, "_klass") else None
         self.method_name = str(method).strip()
         self.args = list(_parse_arg_string(str(params)))
+        self.valid = _resolve_callable(self.klass, self.method_name) is not None
+
+    def set_func_proto(
+        self, class_info: Any, method: Any, proto: Any = "", mode: Any = 1
+    ) -> None:
+        """Resolve ``method`` on ``class_info`` matching C++ parameter prototype ``proto``."""
+        self.klass = class_info._klass if hasattr(class_info, "_klass") else None
+        self.method_name = str(method).strip()
+        self.args = []
+        text = str(proto).strip()
+        cname = self.klass.GetName() if self.klass is not None else ""
+        stl_match = _match_stl_proto(cname, self.method_name, text)
+        if stl_match is not None:
+            self.valid = stl_match
+            return
+        if self.klass is not None and text:
+            found = self.klass.GetMethodWithPrototype(self.method_name, text, False, int(mode))
+            self.valid = found is not None
+            return
         self.valid = _resolve_callable(self.klass, self.method_name) is not None
 
     def set_args(self, params: Any) -> None:
@@ -303,9 +365,13 @@ class TMethodCall(TNamed):
         if not args:
             return self._call_target(None, self._params, None)
         if len(args) == 1:
-            if hasattr(args[0], "value") and not hasattr(args[0], self._name):
-                return self._call_target(None, self._params, args[0])
-            return self._call_target(args[0], self._params, None)
+            arg0 = args[0]
+            if self._klass is None:
+                return self._call_target(None, self._params, arg0)
+            target = arg0.value if hasattr(arg0, "value") else arg0
+            if hasattr(target, self._name):
+                return self._call_target(target, self._params, None)
+            return self._call_target(None, self._params, arg0)
         ret = args[2] if len(args) >= 3 else None
         return self._call_target(args[0], str(args[1]), ret)
 
@@ -330,6 +396,79 @@ class TMethodCall(TNamed):
         if ret is not None:
             _write_out(ret, returned)
         return returned
+
+
+def _unpack_obj_array(params: Any) -> list[Any]:
+    """Convert a ``TObjArray`` of ``TObjString`` arguments (or null/0) to Python strings."""
+    if params is None or params == 0:
+        return []
+    return [item.GetString() if hasattr(item, "GetString") else str(item) for item in params]
+
+
+def _check_arity(name: str, got: int, low: int, high: int) -> bool:
+    """Report ROOT's ``TInterpreter::Execute`` arity error and return whether ``got`` fits."""
+    from .messages import message
+
+    if got > high:
+        message(
+            "Error",
+            "TInterpreter::Execute",
+            "Too many parameters to call %s, got %d but expected at most %d.",
+            name,
+            got,
+            high,
+        )
+        return False
+    if got < low:
+        if low == high:
+            message(
+                "Error",
+                "TInterpreter::Execute",
+                "Too few arguments to call %s, got only %d but expected %d.",
+                name,
+                got,
+                low,
+            )
+        else:
+            message(
+                "Error",
+                "TInterpreter::Execute",
+                "Too few arguments to call %s, got only %d but expected "
+                "at least %d and at most %d.",
+                name,
+                got,
+                low,
+                high,
+            )
+        return False
+    return True
+
+
+def execute_method(obj: Any, method: Any, params: Any = None, error: Any = None) -> None:
+    """``TObject::Execute`` / ``TInterpreter::Execute``: invoke a method by name or ``TMethod``."""
+    from .messages import message
+
+    if isinstance(method, str):
+        bound = getattr(obj, method, None)
+        if callable(bound):
+            bound(*_parse_arg_string("" if params is None else str(params)))
+        _write_out(error, 0)
+        return
+    if method is None:
+        message("Error", "TInterpreter::Execute", "No method was defined")
+        _write_out(error, 1)
+        return
+    name = method.GetName()
+    args = _unpack_obj_array(params)
+    high = int(method.GetNargs())
+    low = max(0, high - int(method.GetNargsOpt()))
+    if not _check_arity(name, len(args), low, high):
+        _write_out(error, 1)
+        return
+    bound = getattr(obj, name, None)
+    if callable(bound):
+        bound(*args)
+    _write_out(error, 0)
 
 
 def evaluate_into(expr: Any, value: TInterpreterValue) -> bool:

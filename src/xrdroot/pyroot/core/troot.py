@@ -906,7 +906,7 @@ class TROOT(TDirectory):
             value = 0
         else:
             code = 0
-        if error is not None and code is not None:
+        if hasattr(error, "value") and code is not None:
             error.value = code
         return value
 
@@ -997,8 +997,26 @@ class TInterpreter:
 
     #: ``TInterpreter::EErrorCode``: what a declaration or a call reports back, which a macro
     #: compares ``gInterpreter->Declare(...)`` with.
-    EErrorCode = int
+    class EErrorCode(int):
+        """``TInterpreter::EErrorCode``: scoped enum values returned by interpreter calls."""
+
+        kNoError, kRecoverable, kDangerous, kFatal, kProcessing = 0, 1, 2, 3, 99
+
     kNoError, kRecoverable, kDangerous, kFatal, kProcessing = 0, 1, 2, 3, 99
+
+    class SuspendAutoParsing:
+        """``TInterpreter::SuspendAutoParsing``: RAII guard suspending autoparsing."""
+
+        def __init__(self, interp: Any, value: bool = True) -> None:
+            self._interp = interp
+            self._previous = getattr(interp, "_autoparsing", True)
+            interp._autoparsing = not bool(value)
+
+        def _destruct(self) -> None:
+            self._interp._autoparsing = self._previous
+
+        def __del__(self) -> None:
+            self._destruct()
 
     def Declare(self, code: Any) -> bool:
         """``Declare``: C++ declarations, translated, and what they declare put in the namespace.
@@ -1242,10 +1260,26 @@ class TInterpreter:
     ) -> None:
         cf.set_func(ci, method, params)
 
-    def CallFunc_SetFuncProto(
-        self, cf: Any, ci: Any, method: Any, proto: Any = "", offset: Any = None
+    def Execute(
+        self, obj: Any, cl: Any, method: Any, params: Any = None, error: Any = None
     ) -> None:
-        cf.set_func(ci, method, "")
+        """``TInterpreter::Execute``: invoke ``method`` on ``obj`` with arity diagnostics."""
+        from .interpmeta import execute_method
+
+        del cl
+        execute_method(obj, method, params, error)
+
+    def CallFunc_SetFuncProto(
+        self,
+        cf: Any,
+        ci: Any,
+        method: Any,
+        proto: Any = "",
+        offset: Any = None,
+        mode: Any = 1,
+    ) -> None:
+        del offset
+        cf.set_func_proto(ci, method, proto, mode)
 
     def CallFunc_SetArgs(self, cf: Any, params: Any) -> None:
         cf.set_args(params)
@@ -1259,8 +1293,9 @@ class TInterpreter:
     def CallFunc_Exec(self, cf: Any, address: Any = None, result: Any = None) -> Any:
         return cf.exec_on(address, result)
 
-    def CallFunc_ExecInt(self, cf: Any, address: Any = None) -> int:
-        return int(cf.exec_on(address))
+    def CallFunc_ExecInt(self, cf: Any, address: Any = None) -> Any:
+        returned = cf.exec_on(address)
+        return int(returned) if isinstance(returned, (int, float, bool)) else returned
 
     def CallFunc_ExecDouble(self, cf: Any, address: Any = None) -> float:
         return float(cf.exec_on(address))
