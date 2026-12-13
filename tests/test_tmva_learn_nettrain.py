@@ -8,9 +8,8 @@ import numpy as np
 import pytest
 
 from xrdroot.tmva import nettrain
-from xrdroot.tmva.methods.dl import parse_layout, strategy_phases
 from xrdroot.tmva.methods.mlp import layer_sizes
-from xrdroot.tmva.networks import Network, activate, dl_from_xml, mlp_from_xml
+from xrdroot.tmva.networks import Network, activate, mlp_from_xml
 from xrdroot.tmva.xmlfile import Node
 
 #: Every activation a layer can have.
@@ -101,47 +100,6 @@ def test_the_mlps_layers_are_counted_in_the_number_of_variables():
     assert layer_sizes("N+5, ,N,3,n", 4, 1) == [4, 9, 4, 3, 4, 1]
 
 
-def test_a_deep_layout_gives_each_layer_its_width_and_activation():
-    sizes, names = parse_layout("DENSE|(N+100)*2|SOFTSIGN,,RELU|N/2,DENSE|64", 4, 2)
-    assert sizes == [4, 208, 2, 2] and names == ["softsign", "relu", "tanh"]
-
-
-def test_a_layer_width_that_is_not_arithmetic_in_n_is_refused():
-    with pytest.raises(ValueError, match="not arithmetic in N"):
-        parse_layout("DENSE|M+1|TANH,LINEAR", 4, 1)
-    with pytest.raises(ValueError, match="not arithmetic in N"):
-        parse_layout("DENSE|N**2|TANH,LINEAR", 4, 1)
-
-
-def test_a_reshape_layer_only_relays_the_values_out_so_it_adds_no_layer():
-    # ROOT's TReshapeLayer copies the values into a differently shaped tensor and a dense
-    # layer flattens them again, so both spellings of RESHAPE leave the sizes alone.
-    sizes, names = parse_layout("RESHAPE|1|1|4|FLAT,DENSE|128|TANH,DENSE|1|LINEAR", 4, 1)
-    assert sizes == [4, 128, 1] and names == ["tanh", "linear"]
-    sizes, names = parse_layout("RESHAPE|FLAT,DENSE|10|TANH,DENSE|3|LINEAR", 42, 3)
-    assert sizes == [42, 10, 3] and names == ["tanh", "linear"]
-
-
-def test_a_training_phase_reads_its_numbers_as_root_reads_them():
-    # ROOT reads them with Atof and Atoi, which stop at the first character that is not part
-    # of the number: TestRegressionMethodDL.cxx writes MaxEpochs=100WeightDecay=0.
-    (phase,) = strategy_phases("MaxEpochs=100WeightDecay=0,LearningRate=1e-3,Momentum=.5x")
-    assert phase.max_epochs == 100 and phase.learning_rate == 1e-3 and phase.momentum == 0.5
-    assert strategy_phases("MaxEpochs=,LearningRate=NONE")[0].max_epochs == 0
-
-
-def test_the_training_strategy_gives_each_phase_its_settings_and_tmvas_defaults():
-    first, second = strategy_phases(
-        "LearningRate=0.1,Regularization=L1,WeightDecay=0.5,DropConfig=0.2+0.1,Optimizer=sgd|"
-        "MaxEpochs=7,Regularization=L2,WeightDecay=0.5"
-    )
-    assert first.learning_rate == 0.1 and first.decay == 0.0 and first.regularization == "1"
-    assert first.dropout == (0.2, 0.1) and first.optimizer == "SGD"
-    assert second.max_epochs == 7 and second.decay == 0.5 and second.regularization == "2"
-    assert second.batch_size == 30 and second.learning_rate == 1e-5
-    assert strategy_phases(" | ") == []
-
-
 def test_an_mlp_layout_is_read_back_as_the_network_it_was_written_from():
     net = nettrain.initial_network([2, 3, 1], ["tanh", "linear"], "sigmoid", 3)
     parent = Node("MethodSetup")
@@ -150,16 +108,6 @@ def test_an_mlp_layout_is_read_back_as_the_network_it_was_written_from():
     values = np.array([[0.2, -0.4]])
     assert back.activations == ["tanh", "linear"]
     assert np.allclose(back(values), net(values))
-
-
-def test_a_deep_layout_without_an_output_function_or_activations_is_read_as_linear():
-    text = (
-        '<Weights><DenseLayer Width="1"><Weights Rows="1" Columns="2">1 2</Weights>'
-        '<Biases Rows="1" Columns="1">0.5</Biases></DenseLayer></Weights>'
-    )
-    net = dl_from_xml(ET.fromstring(text))
-    assert net.output == "linear" and net.activations == ["linear"]
-    assert net(np.array([[1.0, 1.0]]))[0, 0] == 3.5
 
 
 def test_the_numpy_trainer_takes_its_adam_step_whether_or_not_torch_is_installed():

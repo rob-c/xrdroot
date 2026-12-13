@@ -117,9 +117,10 @@ def test_a_deep_network_by_its_old_name_is_trained_as_dl_is(session):
     assert method.GetMethodTypeName() == "DNN"
 
 
-def test_a_deep_network_with_no_training_phase_keeps_the_network_it_started_with(session):
-    method = train_one(ROOT.TMVA.Types.kDL, "DL", f"{LAYOUT}:TrainingStrategy=")
-    assert method.history == {"trainingError": [], "valError": []}
+def test_a_deep_network_with_no_training_phase_is_refused_where_root_crashes(session):
+    # ROOT 6.40.04 reads the first phase's batch size as it books the method, and has none.
+    with pytest.raises(TMVAError, match="a TrainingStrategy needs one training phase"):
+        train_one(ROOT.TMVA.Types.kDL, "DL", f"{LAYOUT}:TrainingStrategy=")
 
 
 def test_a_deep_network_asked_to_be_verbose_prints_the_options_it_parsed(session, capsys):
@@ -150,7 +151,7 @@ def test_a_layer_of_no_kind_tmva_has_is_refused_by_name(session):
 def test_a_deep_network_descending_too_fast_stops_once_it_no_longer_improves(session):
     strategy = (
         "TrainingStrategy=LearningRate=5,Optimizer=SGD,Momentum=0.9,BatchSize=10,"
-        "MaxEpochs=30,ConvergenceSteps=2"
+        "MaxEpochs=30,ConvergenceSteps=2,TestRepetitions=1"
     )
     method = train_one(ROOT.TMVA.Types.kDL, "DL", f"{LAYOUT}:{strategy}")
     errors = [error for _, error in method.history["valError"]]
