@@ -125,6 +125,7 @@ def test_a_view_whose_own_parts_are_not_made_here_holds_its_frames_quietly(capfd
     windows.AddFrame(ROOT.TGFrame(windows, 10, 10))
     windows.MapSubwindows()
     windows.Layout()
+    ROOT.TRootEmbeddedCanvas("pad", _window(), 80, 60).MapSubwindows()
     assert capfd.readouterr().err == ""
 
 

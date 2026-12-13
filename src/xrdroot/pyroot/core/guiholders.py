@@ -142,6 +142,14 @@ class _Canvas(_Frame):
         #: ``kCanvasScrollBoth``: a bit for each way it may scroll.
         self._scrolls = 3
 
+    def _ours(self) -> bool:
+        """Is what it scrolls made here, as ROOT makes it, and so missed where there is none?"""
+        return self.LISTED and bool(self._view.LISTED)
+
+    def _complain(self, member: str) -> None:
+        if self._ours():
+            Error(f"TGCanvas::{member}", "no canvas container set yet")
+
     def GetViewPort(self) -> Any:
         return self._view
 
@@ -159,7 +167,7 @@ class _Canvas(_Frame):
         """``GetContainer``: the frame it was given, or the null pointer. One of the classes
         whose own frames are not made here hands back one to put things in, as ROOT's would."""
         inside = self._view.GetContainer()
-        if inside is None and not (self.LISTED and self._view.LISTED):
+        if inside is None and not self._ours():
             self._spare = self._spare or MADE["TGCompositeFrame"](self)
             return self._spare
         return inside
@@ -170,8 +178,7 @@ class _Canvas(_Frame):
         inside = self._view.GetContainer()
         if isinstance(inside, _Composite):
             return inside.AddFrame(frame, hints)
-        if self.LISTED:
-            Error("TGCanvas::AddFrame", "no canvas container set yet")
+        self._complain("AddFrame")
         return super().AddFrame(frame)
 
     def SetScrolling(self, ways: int) -> None:
@@ -202,8 +209,8 @@ class _Canvas(_Frame):
         if inside is not None:
             inside.MapSubwindows()
             self.Layout()
-        elif self.LISTED:
-            Error("TGCanvas::MapSubwindows", "no canvas container set yet")
+        else:
+            self._complain("MapSubwindows")
 
     def Layout(self, *given: Any) -> None:
         """``Layout``: the frame in it as big as the window or as it needs to be, and a bar each
@@ -211,8 +218,7 @@ class _Canvas(_Frame):
         del given
         inside = self._view.GetContainer()
         if inside is None:
-            if self.LISTED:
-                Error("TGCanvas::Layout", "no canvas container set yet")
+            self._complain("Layout")
             return
         keeps = tuple(
             inside.IsLayoutBroken() or bool(inside.GetOptions() & fixed)

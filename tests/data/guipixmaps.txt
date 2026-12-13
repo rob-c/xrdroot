@@ -1,0 +1,22 @@
+0
+1 3 2
+0 0
+no picture
+mine__1x1 1 x 1, picture 0 mask 0 scaled 0
+mine__1x1 1 x 1, picture 0 mask 0 scaled 0
+1 1
+1
+other__1x1 1 x 1, picture 7 mask 8 scaled 0
+TGPicture: mine__1x1, ref cnt = 5 0
+TGPicture: mine__1x1, ref cnt = 4 0
+no picture
+Empty 0 x 0, picture 0 mask 0 scaled 0
+a__3x4
+data__4x4 1 x 1, picture 0 mask 0 scaled 0
+0 1
+1
+0 0
+a tip|
+1 1 0 1
+1 1
+0

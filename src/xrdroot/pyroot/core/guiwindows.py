@@ -21,7 +21,7 @@ from typing import Any
 
 from ...errors import UnsupportedFeatureError
 from ...gui.plaintext import HEIGHT, WIDTH
-from . import guiholders, guilayouts, guimenus, guiwidgets
+from . import guiholders, guilayouts, guimenus, guipictures, guiwidgets
 from .guienums import SCOPED, values
 from .guiholders import _unmarked
 from .guimethods import CLASSES
@@ -331,12 +331,67 @@ class _Tree(_Frame):
     def GetFirstItem(self) -> Any:
         return self._children[0] if self._children else None
 
+    def OpenItem(self, item: Any) -> None:
+        """``OpenItem``: those under it are shown."""
+        if item:
+            item.SetOpen(True)
+
+    def CloseItem(self, item: Any) -> None:
+        if item:
+            item.SetOpen(False)
+
+    def SetToolTipItem(self, item: Any, text: Any) -> None:
+        """``SetToolTipItem``: what is said of it where the mouse rests."""
+        if item:
+            item.SetTipText(text)
+
 
 class _Item(_Widget):
     """``TGListTreeItem``: one of them, and those under it."""
 
     #: The items at the top of its tree, which are beside it when it is one.
     _tops: list[Any]
+
+    def __init__(self, text: Any = "", data: Any = None, *given: Any) -> None:
+        super().__init__(text, *given)
+        self._about, self._tip, self._opened = data or None, "", False
+        #: ``kIsDNDSource`` and ``kIsDNDTarget``: may it be dragged, and may another be dropped
+        #: on it?
+        self._dragged, self._dropped = False, False
+
+    def GetUserData(self) -> Any:
+        return self._about
+
+    def SetUserData(self, data: Any, own: bool = False) -> None:
+        del own
+        self._about = data
+
+    def GetTipText(self) -> str:
+        return self._tip
+
+    def GetTipTextLength(self) -> int:
+        return len(self._tip)
+
+    def SetTipText(self, text: Any) -> None:
+        self._tip = str(text)
+
+    def IsOpen(self) -> bool:
+        return self._opened
+
+    def SetOpen(self, on: bool) -> None:
+        self._opened = bool(on)
+
+    def IsDNDSource(self) -> bool:
+        return self._dragged
+
+    def SetDNDSource(self, on: bool) -> None:
+        self._dragged = bool(on)
+
+    def IsDNDTarget(self) -> bool:
+        return self._dropped
+
+    def SetDNDTarget(self, on: bool) -> None:
+        self._dropped = bool(on)
 
     def GetParent(self) -> Any:
         """``GetParent``: the item it is under, the null pointer for one at the top."""
@@ -424,6 +479,7 @@ class _Font(_Widget):
 BEHAVIOUR: dict[str, tuple[type, ...]] = {
     **{name: (made,) for name, made in guilayouts.BEHAVIOUR.items()},
     **{name: (made,) for name, made in guiwidgets.SIZES.items()},
+    **{name: (made,) for name, made in guipictures.PICTURES.items()},
     "TGDimension": (_Dimension,),
     "TGFrame": (_Frame,),
     "TGFrameElement": (_Element,),

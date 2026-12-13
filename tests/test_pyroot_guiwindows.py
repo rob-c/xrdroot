@@ -191,8 +191,9 @@ def test_a_labels_words_are_text_and_roots_string_too():
 def test_the_client_hands_out_fonts_contexts_and_no_pictures():
     client = ROOT.TGClient()
     pool, pixel = client.GetResourcePool(), np.array([7], dtype=np.uint64)
-    assert pool.GetPicturePool() is pool
-    assert (pool.GetPicture("bld_open.png"), client.GetPicture("bld_open.png")) == (None, None)
+    assert pool.GetPicturePool() is client.GetPicturePool()
+    assert client.GetPicturePool().GetPicture("bld_open.png") is None
+    assert client.GetPicture("bld_open.png") is None
     assert pool.GetDefaultFont().GetFontStruct() == client.GetFont("courier").GetFontHandle() == 0
     assert pool.GetFrameGC().GetGC() == client.GetGC().GetGC() == 0
     assert (client.GetColorByName("red", pixel), pixel[0]) == (True, 0)
@@ -248,3 +249,40 @@ def test_a_function_of_pythons_is_dispatched_to():
 def test_a_hot_string_is_read_as_text():
     hot = ROOT.TGHotString("E&xit")
     assert (hot.GetString(), hot.Data(), hot.GetLength()) == ("Exit", "Exit", 4)
+
+
+def test_a_pixmap_and_the_picture_made_of_it_are_what_roots_batch_mode_has(capfd):
+    run(DATA / "guipixmaps.C")
+    printed = capfd.readouterr()
+    assert printed.out == (DATA / "guipixmaps.txt").read_text()
+    assert "Warning in <TASImage::GetMask>: No image" in printed.err
+
+
+def test_a_pixmap_of_no_picture_is_refused():
+    """ROOT reads through a null pointer there, and stops."""
+    with pytest.raises(ValueError, match="no picture to make a pixmap of"):
+        ROOT.TImage.Create().GetPixmap()
+
+
+def test_the_client_frees_a_picture_of_its_pools_and_of_no_other():
+    client = ROOT.TGClient()
+    pool = client.GetPicturePool()
+    ours = pool.GetPicture("ours", 0, 0)
+    client.FreePicture(None)
+    client.FreePicture(ROOT.TGClient().GetPicturePool().GetPicture("ours", 0, 0))
+    assert client.GetPicture("ours__1x1") is ours
+    client.FreePicture(ours)
+    client.FreePicture(ours)
+    assert client.GetPicture("ours__1x1") is None
+
+
+def test_an_item_told_nothing_says_so_and_no_item_is_no_matter():
+    tree = ROOT.TGListTree()
+    item = tree.AddItem(None, "one")
+    assert (item.GetUserData(), item.GetTipText(), item.GetTipTextLength()) == (None, "", 0)
+    item.SetUserData(tree)
+    assert item.GetUserData() is tree
+    tree.OpenItem(None)
+    tree.CloseItem(None)
+    tree.SetToolTipItem(None, "lost")
+    assert not item.IsOpen()
