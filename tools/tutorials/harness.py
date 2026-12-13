@@ -695,7 +695,9 @@ class Harness:
     ) -> tuple[str, str] | None:
         expected = oracle.result.exit_code if oracle is not None else tutorial.passrc
         broke = mine.timed_out or mine.exit_code is None or mine.exit_code < 0
-        traced = classify.last_exception(mine.stderr) is not None
+        # a traceback ROOT's run ends with too is of a program the tutorial starts, as both do
+        theirs = classify.last_exception(oracle.result.stderr) if oracle is not None else None
+        traced = classify.last_exception(mine.stderr) not in (None, theirs)
         if broke or traced or mine.exit_code not in (expected, 0):
             return tuple(classify.failure(mine))  # type: ignore[return-value]
         line = classify.matched_failure(mine.stdout + "\n" + mine.stderr, tutorial.failregex)

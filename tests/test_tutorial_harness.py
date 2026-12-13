@@ -964,6 +964,21 @@ def test_xrdroot_is_lent_the_programs_tutorials_run_and_nothing_else_of_roots(
     assert harness._lent_programs() is None
 
 
+def test_a_traceback_both_sides_print_is_not_a_failure_of_xrdroots(harness):
+    """TMVA_Higgs_Classification.C starts a Python that has no tensorflow, and goes on."""
+    def ended(last, code=0):
+        told = f"Traceback (most recent call last):\n{last}\n"
+        return runner.RunResult([], code, False, 0.0, "", told)
+
+    absent = "ModuleNotFoundError: No module named 'tensorflow'"
+    theirs = harnessing.Outcome(ended(absent), "key")
+    tutorial = harness.tutorials["hist/writer.C"]
+    assert harness._crash(tutorial, theirs, ended(absent)) is None
+    assert harness._crash(tutorial, None, ended(absent)) == ("FAIL", absent)
+    assert harness._crash(tutorial, theirs, ended("ValueError: 3")) == ("FAIL", "ValueError: <n>")
+    assert harness._crash(tutorial, theirs, ended(absent, 3)) == ("FAIL", absent)
+
+
 def test_xrdroot_is_without_the_packages_roots_python_has_not(harness, monkeypatch):
     has = {"keras": False, "tensorflow": False, "torch": True}
     harness.oracle = Oracle(root="root", version="v", python=sys.executable, modules=has)
