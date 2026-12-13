@@ -174,6 +174,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetParameter", 3): (1, 2),
     ("GetParameter", 6): (1, 2, 3, 4, 5),
     ("GetBinXYZ", 4): (1, 2, 3),
+    # A rotation's or a motion's numbers, each into a variable: ``e.GetComponents(a, b, c)``.
+    # Two are an axis and the angle about it, or the beginning and the end of an array.
+    ("GetComponents", 2): (1,),
+    **{("GetComponents", count): tuple(range(count)) for count in (1, 3, 4, 9, 12, 16)},
+    ("GetAngle", 1): (0,),
     ("GetObject", 2): (1,),
     # ``ranluxpp``'s ``to_ranlux(lcg, ranlux, unsigned &c)`` fills the carry the macro hands
     # it, which is how ``to_lcg(ranlux, c, lcg)`` names the state a residue came from.
@@ -329,9 +334,13 @@ VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "D
 #: value`` writes through, and those whose ``operator=`` takes a number or a label rather than
 #: making the object anew - ``RooRealVar x(...); x = 3;`` (rf402) - and a ``TRef``, whose
 #: ``operator=`` writes into the reference, so the action numbered in its bits survives
-#: ``fReference = obj`` (roottest/root/io/references/actions).
+#: ``fReference = obj`` (roottest/root/io/references/actions). So is a rotation, a boost or a
+#: motion of GenVector, whose ``operator=`` converts: ``EulerAngles e; e = Rotation3D(a);`` is
+#: the angles of that rotation.
 ASSIGNED = re.compile(
-    rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooCategory)$",
+    rf"^(?:TRef|TMatrix.*(?:{'|'.join(VIEWS)})|TMatrix[DFS](?:Sym)?|RooRealVar|RooCategory"
+    r"|Rotation(?:3D|X|Y|Z|ZYX)|EulerAngles|AxisAngle|Quaternion|LorentzRotation|Boost[XYZ]?"
+    r"|(?:Transform|Translation|Plane)3D)$",
     re.S,
 )
 
