@@ -68,6 +68,10 @@ class RWebWindowsManager:
             RWebWindowsManager._instance = RWebWindowsManager()
         return RWebWindowsManager._instance
 
+    @staticmethod
+    def SetSingleConnMode(on: bool = True) -> None:
+        """``SetSingleConnMode``: may one browser only have a window open? None has."""
+
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):
             raise AttributeError(name)

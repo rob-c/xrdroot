@@ -41,6 +41,7 @@ import re
 import sys
 import threading
 import weakref
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast
@@ -52,6 +53,7 @@ from ...winfo import INFOS
 from ...writer import WBuffer, _record
 from ..core.objects import TNamed, TObject
 from ..core.strings import TString
+from .callarg import THttpCallArg
 from .rootjson import object_json
 
 __all__ = ["THttpServer"]
@@ -142,6 +144,8 @@ class _Reply:
     content_type: str
     body: bytes
     headers: tuple[tuple[str, str], ...] = ()
+    #: The answer in pieces instead, each made as it is sent.
+    pieces: Iterator[bytes] | None = None
 
 
 @dataclass
@@ -454,12 +458,13 @@ class _Handler(BaseHTTPRequestHandler):
     def _send(self, reply: _Reply, body: bool = True) -> None:
         self.send_response(reply.status)
         self.send_header("Content-Type", reply.content_type)
-        self.send_header("Content-Length", str(len(reply.body)))
+        if reply.pieces is None:  # else the closing of the connection says it is all there
+            self.send_header("Content-Length", str(len(reply.body)))
         for name, value in reply.headers:
             self.send_header(name, value)
         self.end_headers()
         if body:
-            self.wfile.write(reply.body)
+            self.wfile.writelines([reply.body] if reply.pieces is None else reply.pieces)
 
 
 class _Server(ThreadingHTTPServer):
@@ -769,6 +774,31 @@ class THttpServer(TNamed):
 
     # -- answering a request -----------------------------------------------------------
 
+    def SetTimer(self, ms: int = 100, mode: bool = True) -> None:
+        """``SetTimer``: how often ROOT's server looks for requests between the program's own
+        work. This one has a thread that waits for them, so it does not wait any longer."""
+
+    def MissedRequest(self, arg: THttpCallArg) -> None:
+        """``MissedRequest``: asked of every request nothing here answers, for a class made from
+        this one to; on its own a server says that there is nothing at that path."""
+        arg.Set404()
+
+    def _ask(self, arg: THttpCallArg) -> None:
+        with self._lock:
+            self.MissedRequest(arg)
+
+    def _missed(self, address: str, query: str) -> _Reply:
+        """What the program's own ``MissedRequest`` answers, whole or in pieces."""
+        arg = THttpCallArg()
+        arg.SetPathAndFileName(unquote(address))
+        arg.SetQuery(query)
+        self._ask(arg)
+        if arg.Is404():
+            return _Reply(*NOT_FOUND)
+        headers = (*arg.headers(), ("Cache-Control", NO_CACHE))
+        pieces = arg.pieces(self._ask) if arg.IsChunked() else None
+        return _Reply(200, arg.GetContentType(), arg.GetContent(), headers, pieces)
+
     def ProcessRequests(self) -> int:
         """ROOT's own poll of its request queue. This server has a thread of its own, so
         there is never one waiting, which is what ROOT answers for a threaded engine."""
@@ -789,7 +819,8 @@ class THttpServer(TNamed):
         parts = _split(address)
         try:
             with self._lock:
-                return self._route(parts, asked)
+                reply = self._route(parts, asked)
+            return self._missed(address, query) if reply.status == 404 else reply
         except UnsupportedFeatureError as refusal:
             return _refused(refusal)
 
