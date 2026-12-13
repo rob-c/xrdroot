@@ -3943,6 +3943,11 @@ ROOT.RDF.Distributed.DistributeHeaders(["helpers.h"])   # declared on every work
 ROOT.RDF.Distributed.DistributeFiles(["weights.txt"])   # into each worker's directory
 ```
 
+`ROOT.RDF.Distributed.LiveVisualize({h: fit, g: None})`, called before the graph
+runs, draws those results each time more of them return from the cluster, each given
+to its callback first. A callback may fit or style what it is given, and is skipped
+with a warning if its source changes the contents.
+
 `ROOT.RDF.Distributed.Dask.RDataFrame(..., daskclient=client)` and
 `ROOT.RDF.Experimental.Distributed` are the older spellings, warned about
 as in ROOT. The operations are ROOT's distributed ones: a `Histo*D` needs

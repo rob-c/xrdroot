@@ -34,6 +34,7 @@ from ...rdf.sources import Empty, Joined, Table, open_named
 from ..rdf import treeutils
 from ..rdf.experimental import RDatasetSpec
 from . import ComputationGraphGenerator, Ranges, _graph_cache
+from ._live import Drawn, drawn_results
 from .Backends import Utils
 from .Backends.Base import distrdf_mapper, distrdf_reducer
 from .Node import Node
@@ -114,6 +115,8 @@ class HeadNode(Node, ABC):
         self._npartitions = npartitions
         self._user_specified_npartitions = npartitions is not None
         self.rdf_node = localdf
+        #: What ``LiveVisualize`` was given: the callbacks of each result to draw, by its node.
+        self.drawables: dict[int, tuple[Callable[[Any], Any], ...]] = {}
 
     @property
     def npartitions(self) -> int | None:
@@ -172,11 +175,20 @@ class HeadNode(Node, ABC):
         )
         local_nodes = self._get_action_nodes()
         try:
-            returned = self.backend.ProcessAndMerge(self._build_ranges(), mapper, distrdf_reducer)
+            returned = self._run(mapper, drawn_results(self.drawables, local_nodes))
         finally:
             self.backend.cleanup_cache(self.exec_id)
         for node, value in zip(local_nodes, self._handle_returned_values(returned), strict=True):
             Utils.set_value_on_node(value, node, self.backend)
+
+
+    def _run(self, mapper: Callable[[Any], TaskResult], drawn: list[Drawn]) -> TaskResult:
+        """Every task's results added up - and, where some are to be, drawn as they come."""
+        assert self.backend is not None
+        ranges = self._build_ranges()
+        if drawn:
+            return self.backend.ProcessAndMergeLive(ranges, mapper, distrdf_reducer, drawn)
+        return self.backend.ProcessAndMerge(ranges, mapper, distrdf_reducer)
 
 
 def _local_frame(args: tuple[Any, ...]) -> Any:

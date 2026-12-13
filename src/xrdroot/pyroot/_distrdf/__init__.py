@@ -28,7 +28,7 @@ import warnings
 from collections.abc import Iterable
 from typing import Any
 
-from ...errors import UnsupportedFeatureError
+from ._live import LiveVisualize
 from .Backends import build_backends_submodules
 
 __all__ = [
@@ -111,14 +111,6 @@ def FromSpec(jsonfile: str, *args: Any, **kwargs: Any) -> Any:
     from ..rdf.experimental import RetrieveSpecFromJson
 
     return RDataFrame(RetrieveSpecFromJson(jsonfile), *args, **kwargs)
-
-
-def LiveVisualize(drawables: Any, callback: Any = None) -> None:
-    """``LiveVisualize``: refused, as xrdroot draws a distributed result once it is complete."""
-    raise UnsupportedFeatureError(
-        "LiveVisualize draws partial results while a distributed graph runs, which xrdroot "
-        "does not; draw the result once GetValue gives it"
-    )
 
 
 class _DeprecatedModule(types.ModuleType):

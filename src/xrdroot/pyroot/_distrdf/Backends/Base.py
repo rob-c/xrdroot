@@ -18,11 +18,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from ....errors import UnsupportedFeatureError
 from .. import Ranges, _graph_cache
 from . import Utils
 
 if TYPE_CHECKING:
     from .._graph_cache import ExecutionIdentifier
+    from .._live import Drawn
     from ..HeadNode import TaskObjects
 
 __all__ = [
@@ -179,6 +181,21 @@ class BaseBackend(ABC):
     @abstractmethod
     def make_dataframe(self, *args: Any, **kwargs: Any) -> Any:
         """A distributed frame on this backend."""
+
+    def ProcessAndMergeLive(
+        self,
+        ranges: list[Any],
+        mapper: Callable[[Any], TaskResult],
+        reducer: Callable[[TaskResult, TaskResult], TaskResult],
+        drawn: list[Drawn],
+    ) -> TaskResult:
+        """:meth:`ProcessAndMerge` with some results drawn as they are added up: refused by a
+        backend that gives nothing back before the last task is done."""
+        raise UnsupportedFeatureError(
+            f"{type(self).__name__} gives its results back once they are complete, so "
+            f"LiveVisualize has none to draw before; draw the result GetValue gives, or run the "
+            f"graph on Dask"
+        )
 
     def cleanup_cache(self, exec_id: ExecutionIdentifier) -> None:  # noqa: B027
         """Let go of what the workers kept of a run that is over: nothing, unless the backend
