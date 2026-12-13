@@ -3,9 +3,9 @@
 ``TDecompLU lu(A)`` decomposes ``A``; ``lu.Solve(b)`` solves ``A x = b`` in
 place, ``lu.Solve(b, ok)`` hands the solution back and says in ``ok``
 whether there was one, ``lu.Invert()`` is the inverse and ``lu.Det(d1,
-d2)`` the determinant as ``d1 * 2**d2``. The factors of ``LU`` and of the singular
-values are by ROOT's own algorithms, to the signs and the last digits; the others are
-LAPACK's, through NumPy. An SVD of a matrix with more rows than columns solves in
+d2)`` the determinant as ``d1 * 2**d2``. The factors of ``LU``, of Cholesky's and of the
+singular values are by ROOT's own algorithms, to the signs and the last digits; the others
+are LAPACK's, through NumPy. An SVD of a matrix with more rows than columns solves in
 the least-squares sense, and its inverse is the pseudo-inverse.
 """
 
@@ -14,7 +14,13 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from pymaths.linalg import decompose_svd, diagonal_product, solve_lu
+from pymaths.linalg import (
+    decompose_cholesky,
+    decompose_svd,
+    diagonal_product,
+    solve_cholesky,
+    solve_lu,
+)
 
 from ..core.objects import TObject
 from ..products import multiplied
@@ -73,13 +79,14 @@ class _Decomp(TObject):
 
     def Solve(self, b: Any, ok: Any = None) -> Any:
         """``Solve(b)``: ``b`` made the solution, true if there was one; ``Solve(b, ok)``: the
-        solution, ``b`` left as it was, and ``ok`` whether there was one."""
+        solution, ``b`` left as it was, and ``ok`` whether there was one - without one, what
+        is handed back is ``b`` again."""
         try:
             self._ready()
             found = self._solved(values_of(b))
         except np.linalg.LinAlgError:
             hand_back(ok, False)
-            return TVectorD(np.zeros(len(values_of(b)))) if ok is not None else False
+            return TVectorD(values_of(b)) if ok is not None else False
         hand_back(ok, True)
         if ok is not None:
             return TVectorD(found)
@@ -141,7 +148,20 @@ class TDecompChol(_Decomp):
     """``TDecompChol``: ``A = U^T U`` of a symmetric positive-definite matrix."""
 
     def _factor(self) -> None:
-        self._u = np.linalg.cholesky(self._a).T
+        self._u = decompose_cholesky(self._a)
+
+    def _solved(self, b: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+        if float(np.diag(self._u).min()) < self._tol:
+            raise np.linalg.LinAlgError("TDecompChol: the matrix is singular to the tolerance")
+        return np.asarray(solve_cholesky(self._u, b))
+
+    def _inverse(self) -> np.ndarray[Any, Any]:
+        return self._solved(np.eye(len(self._a)))
+
+    def _parts(self) -> tuple[float, float]:
+        """The product of ``U``'s diagonal, squared."""
+        d1, d2 = diagonal_product(np.diag(self._u), self._tol)
+        return d1 * d1, d2 + d2
 
     def GetU(self) -> TMatrixT:
         self._ready()

@@ -79,7 +79,7 @@ def test_a_decomposition_of_what_has_none_says_so() -> None:
     singular = ROOT.TDecompLU(ROOT.TMatrixD(2, 2))
     assert not singular.Decompose()
     ok = Cell(True)
-    assert list(singular.Solve(ROOT.TVectorD([1.0, 1.0]), ok)) == [0.0, 0.0] and not ok.value
+    assert list(singular.Solve(ROOT.TVectorD([1.0, 2.0]), ok)) == [1.0, 2.0] and not ok.value
     assert singular.Solve(ROOT.TVectorD([1.0, 1.0])) is False
     with pytest.raises(np.linalg.LinAlgError, match="cannot be decomposed"):
         singular.Invert()
@@ -103,6 +103,21 @@ def test_the_factors_are_the_ones_roots_decompositions_keep() -> None:
     qr = ROOT.TDecompQRH(ROOT.TMatrixD(3, 3, [12, -51, 4, 6, 167, -68, -4, 24, -41]))
     assert qr.GetR()(0, 0) == pytest.approx(-14.0) and qr.GetQ()(0, 0) == pytest.approx(-6 / 7)
     assert type(ROOT.TDecompChol(_matrix()).Invert()) is ROOT.TMatrixDSym
+
+
+def test_choleskys_decomposition_solves_inverts_and_refuses_as_roots_does() -> None:
+    """The numbers are ROOT 6.40.04's, of ``A^T A + 1`` for a matrix of ten columns."""
+    design = [[((i * 7 + j * 3) % 11 + i * j % 5 - 4) / 3.0 for j in range(10)] for i in range(12)]
+    square = np.array(design).T @ np.array(design) + np.eye(10)
+    cholesky = ROOT.TDecompChol(ROOT.TMatrixDSym(square))
+    solved = ROOT.TVectorD([float(i - 3) for i in range(10)])
+    assert cholesky.Solve(solved) is True
+    assert solved[0] == pytest.approx(-0.33952745652898564, rel=1e-12)
+    assert cholesky.Invert()(8, 9) == pytest.approx(0.025837317565322582, rel=1e-12)
+    assert cholesky.Det() == pytest.approx(float(np.linalg.det(square)))
+    minute = ROOT.TDecompChol(ROOT.TMatrixDSym(np.diag([1e-40, 1.0])))
+    assert minute.Decompose() is True and minute.Solve(ROOT.TVectorD([1.0, 1.0])) is False
+    assert ROOT.TDecompChol(ROOT.TMatrixDSym(np.array([[1.0, 2], [2, 4]]))).Decompose() is False
 
 
 def test_a_view_reads_and_writes_its_part_of_the_matrix() -> None:
