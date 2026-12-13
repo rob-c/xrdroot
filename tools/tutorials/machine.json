@@ -1,5 +1,15 @@
 {
   "pinned": {
+    "analysis/dataframe/df013_InspectAnalysis.C": {
+      "draw": "ROOT's progress bar ends at 90 marks of 100, ours at 100",
+      "why": "OnPartialResultSlot(1800, ...) is called after every 1800 entries of one slot's own, and what is left of a slot's entries at the end is never shown. ROOT's 36 tasks of 5000 entries fall two to each of this machine's 18 slots, so each calls 5 times and 1000 of its 10000 entries are left over; xrdroot's event loop is watched from the one slot that runs every task, which calls all 100 times. Everything else printed is the same",
+      "ref": "measured on 2026-12-13"
+    },
+    "machine_learning/envelope/classification.C": {
+      "draw": "ROOT's table ranks BDT/BDTG above BDT/BDTB, ours the other way round, with the same ROC integral for each of the four methods",
+      "why": "the four methods are trained by four processes, and TProcessExecutor::Collect keeps their answers in the order they arrive, so the rows are in the order the trainings ended. ROOT's two decision-tree trainings take about 2.9 and 2.5 seconds and BDTG's answer came first in 24 runs of 24 on this machine, where BDTB's comes first here",
+      "ref": "measured on 2026-12-13"
+    },
     "math/fit/TwoHistoFit2D.C": {
       "draw": "ROOT prints 'SET PRINT 0 16.85' where ours prints 'SET PRINT 0 0'",
       "why": "the tutorial sets arglist[0] and gives ExecuteCommand two values, so ROOT prints an element of an array on the stack that nothing has written: what an earlier call left there. With the array declared 'double arglist[100] = {};' and nothing else changed, ROOT 6.40.04 prints every line as ours does",
@@ -13,6 +23,11 @@
     "math/fit/fitConvolution.py": {
       "draw": "ROOT's fit ends at Edm 6.207e-07 with p0 = 7.32861 +/- 0.0370982, ours at 1.58469e-07 with 7.3286 +/- 0.0370698, after the same 447 calls and at the same chi2 of 298.12",
       "why": "ROOT transforms with FFTW and xrdroot with NumPy, and the two convolutions agree to one or two units in the last place. Minuit's path to this minimum turns on those: ROOT 6.40.04 itself, its own function moved by at most one unit in the last place, ended eight fits at Edm from 1.57e-07 to 1.72e-06 and p0's error from 0.037048 to 0.0370739, one of them at ours (1.57328e-07, 7.3286 +/- 0.0370689); ours with its transform so moved scatters the same way",
+      "ref": "measured on 2026-12-13"
+    },
+    "math/multidimSampling.C": {
+      "draw": "ROOT's multiDimSampling.root starts at x = 0.1350743812508881, ours at 1.3859070201258594",
+      "why": "the tutorial samples with ROOT's default sampler, Unuran, and with Foam where that is missing. The oracle is built without UNURAN, so it says 'Error loading DistSampler plug-in' and samples with Foam, where xrdroot has UNURAN and samples with it. With Foam named as the default sampler in both, and nothing else changed, all 40000 numbers of the tree are ROOT 6.40.04's, bit for bit",
       "ref": "measured on 2026-12-13"
     },
     "roofit/roofit/rf204b_extendedLikelihood_rangedFit.C": {

@@ -684,6 +684,40 @@
     "draw": "'1) x = 9.98 L(-10 - 10) \"x\"' where the other run has '1) c = Plus(idx = 1)'",
     "runs": 6
    }
+  ],
+  "math/testrandom.C": [
+   {
+    "path": "math/testrandom.C",
+    "draw": "'Rndm.............. 0.000 50.000 5.000 5.000 5.000 5.000 5.00' where the other run has 'Rndm.............. 5.000 0.000 5.000 5.000 5.000 5.000 5.000'",
+    "runs": 4
+   },
+   {
+    "path": "math/testrandom.C",
+    "draw": "'Rndm.............. 5.000 50.000 0.000 5.000 5.000 5.000 10.0' where the other run has 'Rndm.............. 5.000 0.000 5.000 5.000 5.000 5.000 5.000'",
+    "runs": 4
+   },
+   {
+    "path": "math/testrandom.C",
+    "draw": "'Rndm.............. 5.000 0.000 5.000 5.000 5.000 5.000 5.000' where the other run has 'Rndm.............. 5.000 0.000 5.000 5.000 5.000 5.000 5.000'",
+    "runs": 4
+   }
+  ],
+  "visualisation/gl/glViewerLOD.C": [
+   {
+    "path": "visualisation/gl/glViewerLOD.C",
+    "draw": "'Volume 0 : Color 45, Sphere, Radius 17.156780' where the other run has 'Volume 0 : Color 35, Tube, Inner Radius 4.498679, Outer Radi'",
+    "runs": 4
+   },
+   {
+    "path": "visualisation/gl/glViewerLOD.C",
+    "draw": "'Volume 0 : Color 41, Cut Tube, Inner Radius 3.471049, Outer ' where the other run has 'Volume 0 : Color 35, Tube, Inner Radius 4.498679, Outer Radi'",
+    "runs": 4
+   },
+   {
+    "path": "visualisation/gl/glViewerLOD.C",
+    "draw": "'Volume 0 : Color 47, Tube Seg, Inner Radius 11.202969, Outer' where the other run has 'Volume 0 : Color 35, Tube, Inner Radius 4.498679, Outer Radi'",
+    "runs": 4
+   }
   ]
  }
 }

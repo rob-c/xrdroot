@@ -1438,6 +1438,37 @@ def test_root_s_other_draw_of_a_tutorial_is_recorded_when_only_the_order_differs
     assert "<lambda>" == harnessing.known_orders.__name__  # the real index is never written here
 
 
+def test_an_order_that_leaves_directories_is_kept_as_its_print_and_held_to_the_cached_files(
+    harness, tmp_path, monkeypatch
+):
+    """TMVA's trainings end in any order and leave megabytes of weights: what was printed is
+    the only thing that differs, so the files xrdroot writes must still be the cached run's."""
+    tutorial = cat.Tutorial("machine_learning/x.C", test="t", labels=("tutorial",))
+    for side, text in (("cached", "1"), ("drawn", "1"), ("same", "1"), ("other", "2")):
+        (tmp_path / side / "dataset").mkdir(parents=True)
+        (tmp_path / side / "dataset" / "w.txt").write_text(f"{text}\n")
+    files = {"dataset/w.txt": "digest"}
+    cached = runner.RunResult([], 0, False, 1.0, "SVM\nBDT\n", "", files=files, workdir="/a")
+    drawn = runner.RunResult([], 0, False, 1.0, "BDT\nSVM\n", "", files=files, workdir="/b")
+    index = tmp_path / "index.json"
+    variances._store(tutorial, drawn, tmp_path / "drawn", index, "another order")
+    entry = tmp_path / "x.C" / "1"
+    kept = runner.RunResult.load(entry / "result.json")
+    assert (kept.files, [one.name for one in entry.iterdir()]) == ({}, ["result.json"])
+
+    monkeypatch.setattr(harnessing, "known_orders", lambda path: [(kept, entry / "files")])
+    oracle = harnessing.Outcome(cached, tmp_path / "cached")
+    found = {}
+    for side in ("same", "other"):
+        wrote = {"dataset/w.txt": side}  # a digest of its own, so the files themselves are read
+        mine = runner.RunResult([], 0, False, 1.0, drawn.stdout, "", files=wrote, workdir="/c")
+        record = {"details": [], "images": [], "extra_files": []}
+        found[side] = harness._compared(
+            tutorial, oracle, harnessing.Outcome(mine, tmp_path / side), record
+        )[0]
+    assert found == {"same": "PASS", "other": "DIFF"}
+
+
 def test_a_tutorial_whose_sets_iterate_the_other_way_passes_against_its_recorded_order(
     harness, tmp_path
 ):

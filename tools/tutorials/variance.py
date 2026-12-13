@@ -18,6 +18,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -205,11 +206,18 @@ def _runs(
 
 
 def _store(tutorial: Tutorial, result: RunResult, files: Path, index: Path, draw: str) -> None:
-    """One whole ROOT run kept as a ``known_orders`` entry: its ``result.json`` and its outputs."""
+    """One whole ROOT run kept as a ``known_orders`` entry: its ``result.json`` and its outputs.
+
+    A run that leaves directories - TMVA's weights are megabytes of them - is kept as what it
+    printed alone, and what is matched with it has its files held to the cached run's.
+    """
     rows = json.loads(index.read_text()) if index.is_file() else {"orders": {}}
     known = rows.setdefault("orders", {}).setdefault(tutorial.path, [])
     target = index.parent / PurePosixPath(tutorial.path).name / str(len(known) + 1)
     target.mkdir(parents=True, exist_ok=True)
+    if files.is_dir() and any(one.is_dir() for one in files.iterdir()):
+        result = replace(result, files={})
+        files = target / "none"
     result.save(target / "result.json")
     if files.is_dir():
         (target / "files").mkdir(exist_ok=True)

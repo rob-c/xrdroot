@@ -227,6 +227,12 @@
     "draw": "ROOT's own other draw of this tutorial, run 16: the same words and numbers, in another order",
     "entry": "rf504_simwstool.py/5"
    }
+  ],
+  "machine_learning/envelope/classification.C": [
+   {
+    "draw": "ROOT's own other draw of this tutorial, run 2: the same words and numbers, in another order",
+    "entry": "classification.C/1"
+   }
   ]
  },
  "schema": "known-orders/1",

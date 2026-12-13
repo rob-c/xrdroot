@@ -23,7 +23,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -756,6 +756,8 @@ class Harness:
         found, images, extra = self._one_comparison(tutorial, oracle.result, oracle.files, mine)
         if found:
             for result, files in known_orders(tutorial.path):
+                if not result.files:  # kept as what it printed: see ``variance._store``
+                    result, files = replace(result, files=oracle.result.files), oracle.files
                 if not self._one_comparison(tutorial, result, files, mine)[0]:
                     record["details"].append(
                         "differs from the cached ROOT run only by which way its sets iterate; "
