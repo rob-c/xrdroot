@@ -117,19 +117,9 @@ def _ends(phi1: float, phi2: float) -> Members:
             "fCm": math.cos(middle), "fCdfi": math.cos(half)}  # fmt: skip
 
 
-def _turned(phi1: float, phi2: float) -> tuple[float, float]:
-    """A segment's angles as its constructor leaves them: from nought up, the end after the
-    start."""
-    start = phi1 + 360.0 if phi1 < 0 else phi1
-    end = phi2
-    while end <= start:
-        end += 360.0
-    return start, end
-
-
 def _segment(obj: Any, tell: Any) -> Members:
     rmin, rmax, dz, phi1, phi2 = obj._values[:5]
-    return {"TGeoTube": _tube(obj, tell, rmin, rmax, dz), **_ends(*_turned(phi1, phi2))}
+    return {"TGeoTube": _tube(obj, tell, rmin, rmax, dz), **_ends(phi1, phi2)}
 
 
 def _cut(obj: Any, tell: Any) -> Members:
@@ -150,12 +140,11 @@ CONE = ("fDz", "fRmin1", "fRmax1", "fRmin2", "fRmax2")
 
 def _cone_segment(obj: Any, tell: Any) -> Members:
     cone = {"TGeoBBox": _box(obj, tell), **dict(zip(CONE, obj._values, strict=False))}
-    return {"TGeoCone": cone, **_ends(*_turned(*obj._values[5:]))}
+    return {"TGeoCone": cone, **_ends(*obj._values[5:])}
 
 
 def _sphere(obj: Any, tell: Any) -> Members:
-    rmin, rmax, above, below, *phi = obj._values
-    phi1, phi2 = _turned(*phi)
+    rmin, rmax, above, below, phi1, phi2 = obj._values
     rings = int(ROUND * (below - above) / (phi2 - phi1)) + 1
     return {"TGeoBBox": _box(obj, tell), "fNz": max(rings, 2), "fNseg": ROUND, "fRmin": rmin,
             "fRmax": rmax, "fTheta1": above, "fTheta2": below, "fPhi1": phi1,

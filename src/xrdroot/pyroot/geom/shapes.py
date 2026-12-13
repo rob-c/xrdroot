@@ -18,7 +18,9 @@ import numpy as np
 from ...geom import shapes as build
 from ...geom.boxes import boxed, hollow_sphere, sector
 from ...geom.mesh import Mesh
+from ...geom.navigate import BIG, TOLERANCE
 from ..core.objects import TNamed
+from .changes import changed
 
 __all__ = [
     "TGeoShape", "TGeoBBox", "TGeoArb8", "TGeoTrd1", "TGeoTrd2", "TGeoPara", "TGeoTrap",
@@ -86,6 +88,16 @@ class TGeoShape(TNamed):
             return lambda: self.__dict__["_values"][at]
         raise AttributeError(f"ROOT's {type(self).__name__} has {name}; "
                              f"xrdroot.pyroot's does not yet")  # fmt: skip
+
+    @staticmethod
+    def Big() -> float:
+        """``TGeoShape::Big``: the distance of a surface that is never met, 1e30."""
+        return BIG
+
+    @staticmethod
+    def Tolerance() -> float:
+        """``TGeoShape::Tolerance``: how near two surfaces are that count as one, 1e-10."""
+        return TOLERANCE
 
     def _mesh(self, steps: int) -> Mesh:
         raise NotImplementedError
@@ -174,6 +186,7 @@ class TGeoBBox(TGeoShape):
     def SetBoxDimensions(self, dx: float, dy: float, dz: float, origin: Any = None) -> None:
         self._values = [float(dx), float(dy), float(dz)]
         self._extra = [origin]
+        changed()
 
 
 class TGeoArb8(TGeoShape):
@@ -318,6 +331,10 @@ class TGeoSphere(TGeoShape):
 
     PARAMETERS = ("Rmin", "Rmax", "Theta1", "Theta2", "Phi1", "Phi2")
     DEFAULTS = (0.0, 180.0, 0.0, 360.0)
+
+    def __init__(self, *args: Any) -> None:
+        super().__init__(*args)
+        _turned(self._values, 4)
 
     def _mesh(self, steps: int) -> Mesh:
         return _built(build.sphere, self._values, steps=steps)

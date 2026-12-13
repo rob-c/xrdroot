@@ -1950,10 +1950,38 @@ things are done as the file says where ROOT does not: a `<D>` density is read in
 the unit it states, and a placement both turned and mirrored is written with its
 `<scale>`, which ROOT leaves out.
 
-**What is refused.** Whatever needs ROOT's navigator - where a point is,
-where a ray goes (`RandomRays`), which volumes overlap (`CheckOverlaps`),
-parallel worlds, physical nodes - is refused by name, as is
-`TGeoVolume::Divide`. The widgets that exist only to be clicked - `TControlBar`
+**Navigation.** `TGeoNavigator` says which node a point is in (`FindNode`,
+`InitTrack`), where a ray goes from there (`FindNextBoundary`,
+`FindNextBoundaryAndStep`) and how far a point may move and meet nothing
+(`Safety`), and goes about the tree by path (`cd`, `CdUp`, `CdDown`, `GetPath`);
+`TGeoManager` has the same methods, which are its navigator's. Nodes declared to
+overlap (`AddNodeOverlap`) and assemblies are searched in ROOT's order, with its
+tolerances and its rounding, so every path, step and point is ROOT's to the last
+bit. `TGeoPhysicalNode::Align` moves one placed volume and no other like it, and a
+`TGeoParallelWorld` puts the nodes named to it before whatever they have been
+moved into:
+
+```python
+node = geom.MakePhysicalNode("/TOP_1/chip_3")
+node.Align(ROOT.TGeoTranslation(0, -125, 4))
+world = geom.CreateParallelWorld("sensors")
+world.AddNode("/TOP_1/chip_3")
+geom.SetUseParallelWorldNav(True)          # closes the parallel world
+top.RandomRays(100000, 0, 0, -30, "sensor")
+world.PrintDetectedOverlaps()
+```
+
+`RandomRays` draws where rays cross the volume named, or every volume the pad
+shows. Points and rays are followed in boxes (`TGeoBBox`) and assemblies; a
+geometry with any other shape can be gone about by path, and have nodes aligned,
+but a point or a ray in it is refused rather than answered nearly right.
+
+**What is refused.** `CheckOverlaps`, points and rays in volumes that are not
+boxes, divided volumes or stretched placements, the normals of surfaces
+(`FindNormal`), a second navigator, a parallel world searched by a tree of boxes
+(`SetAccelerationMode(kBVH)`) and `TGeoVolume::Divide` are refused by name, as is
+writing a geometry with physical nodes or a parallel world to a ROOT file. The
+widgets that exist only to be clicked - `TControlBar`
 and `TSlider` - are refused too; a `TButton` is drawn, as a picture shows
 it.
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -74,6 +75,10 @@ CLOCK_SEEDS = Path(__file__).resolve().parent / "clock_seeds.json"
 
 #: The reason given for every tutorial ROOT ran when xrdroot was not asked to.
 ORACLE_ONLY = "xrdroot not run (--oracle-only)"
+
+#: Programs that are not ROOT's and tutorials run themselves: ``df034_SaveGraph.C`` has graphviz
+#: draw the graph it wrote.
+PROGRAMS = ("dot",)
 
 #: Environment entries of CI's that name its build tree, replaced by the harness's own.
 BUILD_TREE_VARIABLES = ("PYTHONPATH", "ROOT_INCLUDE_PATH")
@@ -198,6 +203,8 @@ def oracle_key(
     parts += [*tutorial.environment, directory_sum(source.parent), *dependency_keys]
     if tutorial.path.endswith(".py"):
         parts.append("buffered")  # runs kept from before the shell's variables were dropped
+    if tutorial.path in FORKING:
+        parts.append(LINE_BUFFERED)
     seed = clock_seed(tutorial.path)
     if seed is not None:
         parts.append(f"seed={seed}")
@@ -262,6 +269,15 @@ PINNED_SEED = (
 PINNED_CLOCK = "#define time(timer) {seed}"
 
 
+#: The tutorials that fork workers with output still in C's buffer, which each worker then
+#: prints again as it ends: what is written to a terminal once is written to a pipe four times.
+FORKING = frozenset({"analysis/parallel/mp_processSelector.C",
+                     "legacy/multicore/mp104_processH1.C"})  # fmt: skip
+
+#: How ROOT's run of one prints each line as it is made, as it does on a terminal.
+LINE_BUFFERED = "setvbuf(stdout, nullptr, _IOLBF, 0);"
+
+
 def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) -> list[str]:
     """How ROOT runs the tutorial, given the seed its zero seed stands for if it has one."""
     name = PurePosixPath(tutorial.path).name
@@ -274,18 +290,24 @@ def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) 
             )
         return [oracle.python or "python3", name]
     flags = list(tutorial.flags) or ["-b", "-q"]
-    prelude: list[str] = []
-    if seed is not None and clock_pinned(tutorial.path):
-        prelude += ["-e", PINNED_CLOCK.format(seed=seed)]
-    if seed is not None:
-        prelude += ["-e", PINNED_SEED.format(seed=seed)]
     return [
         oracle.root,
         *flags,
         *([] if "-l" in flags else ["-l"]),
-        *prelude,
+        *(word for line in _prelude(tutorial.path, seed) for word in ("-e", line)),
         name + tutorial.suffix,
     ]
+
+
+def _prelude(path: str, seed: int | None) -> list[str]:
+    """The C++ lines ROOT is given before the macro: how it is to write its output, and the
+    clock and generator its seed stands for."""
+    lines = [LINE_BUFFERED] if path in FORKING else []
+    if seed is None:
+        return lines
+    if clock_pinned(path):
+        lines.append(PINNED_CLOCK.format(seed=seed))
+    return [*lines, PINNED_SEED.format(seed=seed)]
 
 
 def ci_environment(tutorial: Tutorial) -> dict[str, str]:
@@ -370,7 +392,33 @@ class Harness:
         # xrdroot has none of its own, so it is told where the ones being run
         # are, and both sides read the same files.
         env.setdefault("ROOT_TUTORIAL_DIR", self._tutorial_dir())
+        lent = self._lent_programs()
+        if lent is not None:
+            env["PATH"] = os.pathsep.join(filter(None, (env.get("PATH"), str(lent))))
         return env
+
+    def _lent_programs(self) -> Path | None:
+        """A directory of links to the :data:`PROGRAMS` only ROOT's side would find, if any.
+
+        ROOT's run has the directory its ``root`` is in on ``PATH``, and what was installed
+        beside it, graphviz among that; xrdroot's is given those programs and nothing else of
+        ROOT's, which it must never find."""
+        oracle = getattr(self, "oracle", None)
+        if oracle is None:
+            return None
+        beside = Path(oracle.root).parent
+        found = [beside / name for name in PROGRAMS
+                 if shutil.which(name) is None and (beside / name).is_file()]  # fmt: skip
+        if not found:
+            return None
+        digest = hashlib.sha256(str(beside.resolve()).encode()).hexdigest()[:16]
+        links = self.settings.cache.expanduser() / "programs" / digest
+        links.mkdir(parents=True, exist_ok=True)
+        for program in found:
+            link = links / program.name
+            if not link.exists():
+                link.symlink_to(program.resolve())
+        return links
 
     def _tutorial_dir(self) -> str:
         """The tutorials xrdroot is told ROOT has: those being run, and beside them what ROOT

@@ -159,6 +159,24 @@
     "draw": "ROOT's own other draw of this tutorial, run 2: the same lines, interleaved in another order",
     "entry": "rs_numberCountingCombination.py/1"
    }
+  ],
+  "roofit/roofit/rf402_datahandling.py": [
+   {
+    "draw": "ROOT's own other draw of this tutorial, run 2: the same lines, interleaved in another order",
+    "entry": "rf402_datahandling.py/1"
+   }
+  ],
+  "roofit/roofit/rf709_BarlowBeeston.py": [
+   {
+    "draw": "ROOT's own other draw of this tutorial, run 5: the same lines, interleaved in another order",
+    "entry": "rf709_BarlowBeeston.py/1"
+   }
+  ],
+  "roofit/roostats/MultivariateGaussianTest.py": [
+   {
+    "draw": "ROOT's own other draw of this tutorial, run 2: the same lines, interleaved in another order",
+    "entry": "MultivariateGaussianTest.py/1"
+   }
   ]
  },
  "schema": "known-orders/1",

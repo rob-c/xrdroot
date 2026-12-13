@@ -2697,6 +2697,12 @@ class TStreamerInfo(TNamed):
         self._built = built
         self._versioned = versioned
         self._from_file = from_file
+        self._as_read = False
+
+    def as_read(self) -> TStreamerInfo:
+        """This layout as a file's record holds it, which nobody has laid out."""
+        self._as_read = True
+        return self
 
     def GetClass(self) -> TClass:
         return TClass(self._name)
@@ -2764,7 +2770,8 @@ class TStreamerInfo(TNamed):
         type, which is what ``checkWarn`` reads back.
         """
         mine = TClass(self._name)._layout()
-        return self._from_file and mine is not None and mine[0] != self._checksum
+        compared = self._from_file and not self._as_read
+        return compared and mine is not None and mine[0] != self._checksum
 
     def _new_types(self) -> list[int]:
         """Each element's *new* type: the code the same member has in the layout in memory,
@@ -2792,8 +2799,10 @@ class TStreamerInfo(TNamed):
         ``offset = AlignUp(offset, element->GetAlignment()); SetOffset(offset); offset +=
         element->GetSize()`` (``io/io/src/TStreamerInfo.cxx``). Measured on the 6.40 oracle: the
         pair's enum is at 0 and the 24-byte ``edm::Ref`` at 4, and ``pair<int,string>``'s string,
-        which this kit models, at 8.
+        which this kit models, at 8. One still as a file's record holds it is laid out nowhere.
         """
+        if self._as_read:
+            return [0] * len(self._elements)
         if self._from_file and TClass(self._name)._layout() is None:
             # A class nothing in memory describes keeps the offsets its file's layout was read
             # with: ROOT lays them out then, and what the session learns afterwards - a loaded

@@ -15,6 +15,7 @@ import numpy as np
 
 from ...geom import Matrix
 from ..core.objects import TNamed
+from .changes import changed
 
 __all__ = [
     "TGeoMatrix", "TGeoIdentity", "TGeoTranslation", "TGeoRotation", "TGeoCombiTrans",
@@ -43,6 +44,12 @@ class TGeoMatrix(TNamed):
 
     def _set(self, matrix: Matrix) -> None:
         self._xrd = matrix
+        self._shifted()
+
+    def _shifted(self) -> None:
+        """Told after any change: whatever a matrix in use places has moved."""
+        if self.TestBit(LISTED):
+            changed()
 
     def _copied(self, other: TGeoMatrix, *unlike: int) -> None:
         """The name, title and bits of the matrix this is a copy of, but that it is listed
@@ -171,12 +178,15 @@ class TGeoTranslation(TGeoMatrix):
 
     def SetDx(self, dx: float) -> None:
         self._xrd.translation[0] = float(dx)
+        self._shifted()
 
     def SetDy(self, dy: float) -> None:
         self._xrd.translation[1] = float(dy)
+        self._shifted()
 
     def SetDz(self, dz: float) -> None:
         self._xrd.translation[2] = float(dz)
+        self._shifted()
 
 
 def _rotation_of(args: tuple[Any, ...]) -> Matrix:

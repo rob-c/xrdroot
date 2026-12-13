@@ -33,13 +33,13 @@ void fmat() {
 
 #: What ROOT's cling prints on arm64, where the five contracted sums are fused.
 FUSED = (
-    "0x1.eb851eb851eb8p-60 0x0.0p+0 0x1.eb851eb851eb8p-60 0x1.eb851eb851eb8p-60 0x0.0p+0 "
-    "0x1.eb851eb851eb8p-60 0x1.3d70a40000000p-29 0x1.47ae148000000p-30\n"
+    "0x1.eb851eb851eb8p-60 0x0p+0 0x1.eb851eb851eb8p-60 0x1.eb851eb851eb8p-60 0x0p+0 "
+    "0x1.eb851eb851eb8p-60 0x1.3d70a4p-29 0x1.47ae148p-30\n"
 )
 #: The same program where nothing is fused: each product rounded before its sum.
 SEPARATE = (
-    "0x0.0p+0 0x0.0p+0 0x0.0p+0 0x0.0p+0 0x0.0p+0 0x0.0p+0 0x1.0000000000000p-29 "
-    "0x1.47ae148000000p-30\n"
+    "0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x1p-29 "
+    "0x1.47ae148p-30\n"
 )
 
 

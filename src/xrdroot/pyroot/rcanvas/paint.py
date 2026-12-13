@@ -78,9 +78,12 @@ DPI = 72.0
 #: The suffixes a canvas is written with.
 FORMATS = frozenset({".png", ".jpg", ".jpeg", ".svg", ".pdf", ".eps", ".ps"})
 
-#: ROOT's line styles, as matplotlib's dash patterns; the rest of ROOT's ten are
-#: variations on the dash-dot.
-DASHES = {1: "-", 2: (0, (6, 4)), 3: (0, (1, 3)), 4: (0, (6, 4, 1, 4))}
+#: The line styles of ROOT's page that are not solid, each the pixels it draws and leaves by
+#: turns, whatever the line's width: ``root_line_styles`` in ``TAttLineHandler.mjs``.
+DASHES = {
+    2: (3, 3), 3: (1, 2), 4: (3, 4, 1, 4), 5: (5, 3, 1, 3), 6: (5, 3, 1, 3, 1, 3, 1, 3),
+    7: (5, 5), 8: (5, 3, 1, 3, 1, 3), 9: (20, 5), 10: (20, 10, 1, 10), 11: (1, 3),
+}  # fmt: skip
 
 #: ROOT's hatches, for the fill styles 3001 to 3025.
 HATCHES = ("/", "\\", "|", "-", "+", "x", "//", "\\\\", "||", "--", "++", "xx")
@@ -93,6 +96,15 @@ ALIGNS = {11: ("left", "bottom"), 12: ("left", "center"), 13: ("left", "top"),
           21: ("center", "bottom"), 22: ("center", "center"), 23: ("center", "top"),
           31: ("right", "bottom"), 32: ("right", "center"), 33: ("right", "top")}  # fmt: skip
 
+
+#: Arial, and the faces that are drawn in its place, by the names they are installed under.
+SANS = ("Arial", "Helvetica", "Liberation Sans")
+
+#: How much wider than it is a label is taken to be when it is fitted to its room.
+SPARE = 1.05
+
+#: How tall a line of Arial is for its size: its ascent and its descent.
+LINE = 1.117
 
 #: The space a legend leaves at each side of a sample or a label, as a fraction of its width.
 MARGIN = 0.02
@@ -179,13 +191,16 @@ def _marker_size(marker: RAttrMarker, height: float) -> float:
     return _size(made, height)
 
 
-def _lined(line: RAttrLine) -> bool:
-    """Whether a line is drawn at all: ROOT's ``kNone`` and no width draw nothing."""
-    return int(line.style) != 0 and float(line.width) > 0.0
+def _wide(line: RAttrLine) -> float:
+    """A line's width in pixels. ROOT's page draws one of no width a pixel wide, and one of
+    style ``kNone`` solid, so a border told to be neither drawn nor wide is there all the same."""
+    return float(line.width) or 1.0
 
 
 def _dashes(line: RAttrLine) -> Any:
-    return DASHES.get(int(line.style), DASHES[4])
+    """A line's dashes as matplotlib takes them, which counts them in the line's widths."""
+    pattern = DASHES.get(int(line.style))
+    return (0, tuple(part / _wide(line) for part in pattern)) if pattern else "-"
 
 
 def _hatch(fill: RAttrFill) -> str | None:
@@ -199,25 +214,35 @@ def _points(axes: Any, pixels: float) -> float:
     return pixels * DPI / float(axes.figure.dpi)
 
 
-def _box(axes: Any, rect: Rect, border: RAttrBorder, fill: RAttrFill) -> None:
-    """``rect`` drawn as ROOT 7 draws a box: its fill - a hatching or a colour - then its border."""
+def _box(axes: Any, rect: Rect, border: RAttrBorder | None, fill: RAttrFill) -> None:
+    """``rect`` drawn as ROOT 7 draws a box: its fill - a hatching or a colour - then its
+    border, which a legend's sample has none of."""
     from matplotlib.patches import FancyBboxPatch
 
-    rounded = max(float(border.rx), float(border.ry))
+    rounded = max(float(border.rx), float(border.ry)) if border else 0.0
     corner = f"round,pad=0,rounding_size={rounded:g}" if rounded else "square,pad=0"
 
     def patch(**style: Any) -> Any:
         return FancyBboxPatch((rect.x, rect.y), rect.width, rect.height, boxstyle=corner,
-                              mutation_aspect=1.0, **style)  # fmt: skip
+                              mutation_aspect=1.0, snap=False, **style)  # fmt: skip
 
     if int(fill.style) != int(RAttrFill.kHollow):
         hatch = _hatch(fill)
         axes.add_patch(patch(facecolor="none" if hatch else _rgba(fill.color),
                              edgecolor=_rgba(fill.color), linewidth=0.0, hatch=hatch))  # fmt: skip
-    if _lined(border):
+    if border:
         axes.add_patch(patch(facecolor="none", edgecolor=_rgba(border.color),
-                             linewidth=_points(axes, float(border.width)),
+                             linewidth=_points(axes, _wide(border)),
                              linestyle=_dashes(border)))  # fmt: skip
+
+
+def _family(font: Any) -> str | None:
+    """The family a text is drawn in: its own, or the Arial ROOT's page writes in where none is
+    given - by whichever name this machine has it, and matplotlib's own face where it has none."""
+    from matplotlib.font_manager import fontManager
+
+    installed = {face.name for face in fontManager.ttflist}
+    return font.family or next((name for name in SANS if name in installed), None)
 
 
 def _write(axes: Any, at: tuple[float, float], content: str, text: RAttrText,
@@ -229,23 +254,21 @@ def _write(axes: Any, at: tuple[float, float], content: str, text: RAttrText,
         at[0], at[1], content, ha=horizontal, va=vertical or placed,
         fontsize=_points(axes, _size(text, height)),
         color=_hex(text.color), alpha=_alpha(text.color), rotation=float(text.angle),
-        rotation_mode="anchor", fontfamily=font.family or None, fontstyle=font.style or None,
+        rotation_mode="anchor", fontfamily=_family(font), fontstyle=font.style or None,
         fontweight=font.weight or None,
     )  # fmt: skip
 
 
 def _stroke(axes: Any, start: tuple[float, float], end: tuple[float, float],
             line: RAttrLine) -> None:  # fmt: skip
-    """The line from ``start`` to ``end``, or nothing where ROOT draws none.
+    """The line from ``start`` to ``end``.
 
     It is not moved onto the pixels' middles: a page draws a level line along the edge
     between two rows of pixels, half on each.
     """
-    if not _lined(line):
-        return
     axes.plot([start[0], end[0]], [start[1], end[1]], color=_hex(line.color),
               alpha=_alpha(line.color), linestyle=_dashes(line),
-              linewidth=_points(axes, float(line.width)),
+              linewidth=_points(axes, _wide(line)),
               solid_capstyle="butt", snap=False)  # fmt: skip
 
 
@@ -373,10 +396,11 @@ def _sample_drawn(axes: Any, entry: RLegendEntry, row: Rect) -> None:
     end = start + row.width / 4.0
     if entry.fill:
         _box(axes, Rect(start, row.y + row.height * 0.1, end - start, row.height * 0.8),
-             RAttrBorder(), fill)  # fmt: skip
-    if entry.line:
+             None, fill)  # fmt: skip
+    seen = line.width or not holds(entry.drawable)  # a ROOT 6 line of no width is not drawn
+    if entry.line and seen:
         _stroke(axes, (start, row.middle), (end, row.middle), line)
-    if entry.error:
+    if entry.error and seen:
         across = (start + end) / 2.0
         _stroke(axes, (across, row.middle - row.height * 0.3),
                 (across, row.middle + row.height * 0.3), line)  # fmt: skip
@@ -395,18 +419,24 @@ def _label(axes: Any, item: RLegend, label: str, room: Rect, size: float) -> Non
 
 
 def _fitted(item: RLegend, rooms: list[tuple[str, Rect]]) -> float:
-    """How tall a legend's text is: the most that fits every label in its room, whatever size
-    its attributes say."""
+    """How tall a legend's text is: what fits its longest label in its room with a twentieth
+    to spare, whatever size its attributes say.
+
+    ROOT's page starts from a row's height over 1.2 and leaves that as it is while the labels
+    are within a twentieth of their rooms, or else divides it by how far from them they are.
+    """
     from matplotlib.font_manager import FontProperties
-    from matplotlib.textpath import TextPath
+    from matplotlib.textpath import text_to_path
 
     font = item.text.font
-    face = FontProperties(family=font.family or None, style=font.style or None,
-                          weight=font.weight or None)  # fmt: skip
     size = rooms[0][1].height / 1.2
-    wide = max((float(TextPath((0, 0), label, size=size, prop=face).get_extents().width)
-                / room.width for label, room in rooms if label.strip()), default=1.0)  # fmt: skip
-    return max(float(math.floor(size / max(wide, 1.0))), 1.0)
+    face = FontProperties(family=_family(font), style=font.style or None,
+                          weight=font.weight or None, size=size)  # fmt: skip
+    boxes = [(text_to_path.get_text_width_height_descent(label, face, False)[0], room)
+             for label, room in rooms if label.strip()]  # fmt: skip
+    filled = max((max(SPARE * width / room.width, LINE * size / room.height)
+                  for width, room in boxes), default=1.0)  # fmt: skip
+    return size if 0.95 <= filled <= 1.05 else max(float(math.floor(size / filled)), 1.0)
 
 
 def _legend(axes: Any, item: RLegend, site: Site, skipped: list[str]) -> None:

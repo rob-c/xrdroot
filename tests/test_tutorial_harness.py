@@ -383,6 +383,27 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
     assert compare.normalise(one) != compare.normalise(two.replace("20260827", "20250417"))
 
 
+@pytest.mark.parametrize(("one", "two", "other"), [
+    ("KEY: TProcessID\tProcessID0;1\t75ffc25d-f325-11f1-aaf9-1b01a8c0beef",
+     "KEY: TProcessID\tProcessID0;1\tb0938fd7-5d1b-4189-ac48-8dee8c0f087b",
+     "KEY: TProcessID\tProcessID1;1\tb0938fd7-5d1b-4189-ac48-8dee8c0f087b"),
+    ('<Info name="Host" value="Darwin a.local 24.6.0 arm64"/>',
+     '<Info name="Host" value="xrdroot"/>',
+     '<Info name="Dir" value="xrdroot"/>'),
+    ('<Info name="TrainingTime" value="1.97601318e-03"/>',
+     '<Info name="TrainingTime" value="8.00792011e-04"/>',
+     '<Info name="Creator" value="8.00792011e-04"/>'),
+    ("Host           : Darwin a.local 24.6.0 arm64", "Host           : xrdroot",
+     "Training events: xrdroot"),
+    (" Time for new Vector 0.246163  0.23", " Time for new Vector 1.70679  1.69896",
+     " Time for old Vector 1.70679  1.69896"),
+    ("Time using TF1::Integral :\t\t\t0.209013", "Time using TF1::Integral :\t\t\t9.09989e-05",
+     "Time using TF2::Integral :\t\t\t0.209013"),
+])  # fmt: skip
+def test_what_is_one_machines_or_one_moments_is_masked_and_what_it_is_of_is_not(one, two, other):
+    assert compare.normalise(one) == compare.normalise(two) != compare.normalise(other)
+
+
 #: The program each side says wrote the file: ROOT names itself in 13 bytes, and xrdroot's own
 #: name and version happen to take 13 as well, so a file's header measures the same either way.
 WRITERS = compare.Writers(ours="xrdroot 0.1.0", theirs="ROOT v6.40.04")
@@ -804,6 +825,22 @@ def test_a_tutorial_that_seeds_itself_from_time_is_told_what_the_clock_answers(t
     assert made.xrdroot_command(tutorial)[-3:] == ["--seed", "1234567", "hist101_TH1_autobinning.C"]
 
 
+def test_root_prints_line_by_line_where_it_forks_with_text_in_its_buffer(tmp_path):
+    """Each of mp_processSelector.C's three workers printed its first line again, as they do
+    only where the output is no terminal: what they were forked with was still unwritten."""
+    oracle = Oracle(root="/opt/root/bin/root", version="v")
+    forking = cat.Tutorial("analysis/parallel/mp_processSelector.C")
+    told = oracle_command(forking, oracle)
+    assert told[told.index("-e") + 1] == harnessing.LINE_BUFFERED
+    (tmp_path / "analysis" / "parallel").mkdir(parents=True)
+    (tmp_path / forking.path).write_text("void mp_processSelector() {}")
+    key = oracle_key(forking, tmp_path, "v", [])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(harnessing, "FORKING", frozenset())
+        assert "-e" not in oracle_command(forking, oracle)
+        assert oracle_key(forking, tmp_path, "v", []) != key  # a run kept from before is not one
+
+
 def test_a_tutorial_seeded_from_g_random_s_zero_seed_is_not_told_about_the_clock():
     assert not harnessing.clock_pinned("io/tree/tree121_hvector.C")
     assert not harnessing.clock_pinned("hist/writer.C")
@@ -880,6 +917,39 @@ def test_a_pyroot_scripts_plotted_variables_are_compared_whatever_their_order():
     assert compare.compare_streams(root, mine, paths, TOLERANCE) is not None
     other = mine.replace("tagFlav", "dt")
     assert compare.compare_streams(root, other, paths, TOLERANCE, python=True) is not None
+
+
+@pytest.mark.parametrize("line", [
+    "[#1] INFO:Plotting -- RooAbsReal::plotOn(model) plot on x averages using data variables (z,y)",
+    "[#1] INFO:Plotting -- RooAbsReal::plotOn(model) only the following components of the "
+    "projection data will be used: (z,y)",
+])  # fmt: skip
+def test_the_variables_a_pyroot_script_averages_over_have_no_order_either(line):
+    """rf316_llratioplot.py: of six runs of ROOT 6.40 five said (z,y), and one (y,z)."""
+    paths: tuple[dict[str, str], dict[str, str]] = ({}, {})
+    other = line.replace("(z,y)", "(y,z)")
+    assert compare.compare_streams(line, other, paths, TOLERANCE, python=True) is None
+    assert compare.compare_streams(line, other, paths, TOLERANCE) is not None
+
+
+def test_xrdroot_is_lent_the_programs_tutorials_run_and_nothing_else_of_roots(
+    harness, tmp_path, monkeypatch
+):
+    beside = tmp_path / "oracle" / "bin"
+    beside.mkdir(parents=True)
+    (beside / "root").write_text("")
+    harness.oracle = Oracle(root=str(beside / "root"), version="v", rootsys="/opt/root")
+    monkeypatch.setattr(harnessing.shutil, "which", lambda name: None)
+    assert harness._lent_programs() is None  # this ROOT has no graphviz beside it
+    (beside / "dot").write_text("")
+    for _ in range(2):  # the links are made once, and kept
+        path = harness._xrdroot_env()["PATH"].split(os.pathsep)
+        assert [one.name for one in Path(path[-1]).iterdir()] == ["dot"]
+        assert str(beside) not in path
+    monkeypatch.setattr(harnessing.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert harness._lent_programs() is None  # the machine's own is found
+    harness.oracle = None
+    assert harness._lent_programs() is None
 
 
 def test_the_writer_each_side_names_is_taken_from_the_oracle_and_this_library(harness, monkeypatch):

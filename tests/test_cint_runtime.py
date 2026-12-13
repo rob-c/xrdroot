@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from xrdroot import cint
 from xrdroot.cppstd.cells import Cell
 from xrdroot.pycint import runtime as rt
 
@@ -26,8 +27,8 @@ from xrdroot.pycint import runtime as rt
         ("%*d|%-*.*f", (4, 1, 8, 2, 3.14159), "   1|3.14    "),
         ("%'d %zu", (1234, 5), "1234 5"),
         ("%s", (None,), "(null)"),
-        ("%a", (1.5,), "0x1.8000000000000p+0"),
-        ("%A", (1.5,), "0X1.8000000000000P+0"),
+        ("%a", (1.5,), "0x1.8p+0"),
+        ("%A", (1.5,), "0X1.8P+0"),
         ("%.0f %.0e", (2.5, 12345.0), "2 1e+04"),
         ("%f %f", (float("inf"), float("nan")), "inf nan"),
     ],
@@ -380,3 +381,10 @@ def test_a_spin_ends_when_another_thread_stores_false() -> None:
     flag.store(False)
     spinning.join(30)
     assert cleared.is_set(), "a spin on an atomic never saw the false another thread stored"
+
+
+def test_a_macro_has_the_maths_header_s_infinity_and_nan(tmp_path, capsys):
+    path = tmp_path / "names.C"
+    path.write_text('void names() { printf("%g %g %g\\n", INFINITY, NAN, -HUGE_VAL); }')
+    cint.run(str(path))
+    assert capsys.readouterr().out == "inf nan -inf\n"

@@ -1,5 +1,15 @@
 {
   "pinned": {
+    "math/fit/fitConvolution.C": {
+      "draw": "ROOT's fit ends at Edm 6.207e-07 with p0 = 7.32861 +/- 0.0370982, ours at 1.58469e-07 with 7.3286 +/- 0.0370698, after the same 447 calls and at the same chi2 of 298.12",
+      "why": "ROOT transforms with FFTW and xrdroot with NumPy, and the two convolutions agree to one or two units in the last place. Minuit's path to this minimum turns on those: ROOT 6.40.04 itself, its own function moved by at most one unit in the last place, ended eight fits at Edm from 1.57e-07 to 1.72e-06 and p0's error from 0.037048 to 0.0370739, one of them at ours (1.57328e-07, 7.3286 +/- 0.0370689); ours with its transform so moved scatters the same way",
+      "ref": "measured on 2026-12-13"
+    },
+    "math/fit/fitConvolution.py": {
+      "draw": "ROOT's fit ends at Edm 6.207e-07 with p0 = 7.32861 +/- 0.0370982, ours at 1.58469e-07 with 7.3286 +/- 0.0370698, after the same 447 calls and at the same chi2 of 298.12",
+      "why": "ROOT transforms with FFTW and xrdroot with NumPy, and the two convolutions agree to one or two units in the last place. Minuit's path to this minimum turns on those: ROOT 6.40.04 itself, its own function moved by at most one unit in the last place, ended eight fits at Edm from 1.57e-07 to 1.72e-06 and p0's error from 0.037048 to 0.0370739, one of them at ours (1.57328e-07, 7.3286 +/- 0.0370689); ours with its transform so moved scatters the same way",
+      "ref": "measured on 2026-12-13"
+    },
     "roofit/roofit/rf204b_extendedLikelihood_rangedFit.C": {
       "draw": "ROOT's degenerate Nsig settles at 1.3553e-08 against ours 4.5698e-08, the same error 1.97e+03 on both",
       "why": "a numerical path whose last bits differ between iminuit and Minuit2 on this arm64 machine, measured in round 90 with the tutorial's own data, model and options: the fit runs down a flat valley and Minuit's path there is chaotic, and the kit's own test_a_fit_with_no_valid_value already documents the class ('arm64 took 66 invalid values to x86-64's 64')",

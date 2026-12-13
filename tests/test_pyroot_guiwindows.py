@@ -110,6 +110,13 @@ def test_a_function_that_is_static_is_asked_of_the_class():
         ROOT.TGLabel.GetFont()
 
 
+def test_a_window_answers_what_it_was_told():
+    """``TGFrame::SetMinSize`` takes two numbers, and a name it has nothing for takes one."""
+    label = ROOT.TGLabel(_frame(), "text")
+    label.SetWrapLength(40)
+    assert label.GetWrapLength() == 40
+
+
 def test_a_canvas_in_a_frame_is_a_canvas():
     frame = ROOT.TRootEmbeddedCanvas("inside", _frame(), 200, 100)
     assert (frame.GetCanvas().GetName(), frame.GetCanvasWindowId()) == ("inside", 0)

@@ -90,6 +90,16 @@ def _check_frame(canvas, histogram, graph, named, option):
         assert canvas.primitives[-1][1] == ("p" if option in ("", "*") else option)
 
 
+def test_a_draw_into_a_histogram_filled_before_counts_what_it_selected_itself():
+    """``>>h`` starts the histogram again, so a draw of fewer entries than the last one is not
+    a negative number of them; ``>>+h`` adds to what is there."""
+    tree = _tree()
+    kept = ROOT.TH1F("drawn", "", 10, 0, 10)
+    assert [tree.Draw("x>>drawn", cut, "goff") for cut in ("x>1", "x>3", "")] == [3, 1, 4]
+    assert (tree.Draw("x>>+drawn", "x>2", "goff"), kept.GetEntries()) == (2, 6)
+    assert tree.Draw("x>>drawn(5, 0, 5)", "x>3", "goff") == 1
+
+
 def test_a_named_scatter_adds_weighted_fills_without_adding_old_points():
     canvas = ROOT.TCanvas("canvas", "canvas", 400, 300)
     tree = _tree()

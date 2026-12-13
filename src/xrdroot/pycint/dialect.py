@@ -506,6 +506,9 @@ ROOT = Dialect(
     # SOFIE's code calls it on a vector of the namespace's own structures.
     associated={"OrganizeMemory": "TMVA::Experimental::SOFIE::OrganizeMemory"},
     member_pattern=re.compile(r"^f[A-Z]\w*$"),
+    # ``TObject``'s, which say whose message it is - ``Info in <MySelector::Begin>`` - where
+    # the functions of the same names in ``TError.h`` say what they are given.
+    member_functions=frozenset({"Info", "Warning", "Error"}),
     member_types=_dnn_members,
     calls={"Format": emit.formatted, emit.CLASS_VERSION: emit.class_version},
     call_classes=frozenset({"TString"}),

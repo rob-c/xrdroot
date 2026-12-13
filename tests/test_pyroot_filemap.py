@@ -27,7 +27,7 @@ def test_a_file_s_map_is_the_one_root_prints_with_each_option(capsys):
     assert capsys.readouterr().out == (DATA / "file-maps-6.40.txt").read_text()
 
 
-def _mapped(tmp_path, capsys, change):
+def _mapped(tmp_path, capsys, change, option="extended"):
     """The map of a small file after ``change`` was made to its bytes."""
     path = tmp_path / "small.root"
     with xrdroot.create(str(path)) as handle:
@@ -36,7 +36,7 @@ def _mapped(tmp_path, capsys, change):
     raw = bytearray(path.read_bytes())
     at = _places(raw)
     change(raw, at)
-    print_map(xrdroot.open_root(io.BytesIO(bytes(raw))), "extended")
+    print_map(xrdroot.open_root(io.BytesIO(bytes(raw))), option)
     return at, capsys.readouterr().out.splitlines()
 
 
@@ -58,6 +58,8 @@ def test_a_gap_is_stepped_over_by_the_length_it_is_of(tmp_path, capsys):
     assert lines[1].endswith(f" name: {'b':<16}  title: ")
     assert lines[2] == f"Address = {at[2]}\tNbytes = {at[2] - at[3]}\t=====G A P==========="
     assert lines[3].split()[1] == f"At:{at[3]}"
+    at, compared = _mapped(tmp_path, capsys, freed, "forcomp")
+    assert compared[2] == lines[2] and compared[3].startswith(f"At:{at[3]}")
 
 
 def test_a_long_name_is_read_as_far_as_the_header_goes():
@@ -108,3 +110,7 @@ def test_a_file_shows_the_layouts_it_describes_its_classes_by(capsys):
     said = capsys.readouterr().out
     assert said.startswith("OBJ: TList\tTList\tDoubly linked list : 0\n")
     assert "StreamerInfo for class: TFoam, version=2, checksum=0x231190da\n" in said
+    rules = said.partition("\n OBJ: TList\tlistOfRules\tDoubly linked list : 0\n")[2]
+    assert rules.startswith('  OBJ: TObjString\ttype=read sourceClass="TFoam" targetClass="TFoam"')
+    assert "\tCollectable string class : 0 at: 0x" in rules  # what its class is, for a title
+    assert said.count("offset=  0") == said.count("offset=") > 20  # nothing is laid out yet

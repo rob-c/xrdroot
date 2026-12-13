@@ -113,7 +113,21 @@ REWRITES = [
     # same bytes differently. The uncompressed "Total" beside them stays exact.
     (re.compile(r"\bFile +Size *= *\d+"), "File Size = <compressed>"),
     (re.compile(r"\b(Tree compression factor|Compression) *= *\d+\.\d+"), r"\1 = <ratio>"),
+    # The process a file's references are of, named in its list of keys by an identifier made
+    # new for every process: "KEY: TProcessID ProcessID0;1 75ffc25d-f325-11f1-aaf9-1b01a8c0beef".
+    (re.compile(r"(\bTProcessID\s+ProcessID\d+;\d+\s+)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b"),
+     r"\1<uuid>"),
+    # The computer ROOT was built on (TSystem::GetBuildNode), which TMVA writes into the weights
+    # and the class it makes of a method: "uname -a" of whoever packaged the ROOT being compared.
+    (re.compile(r'(<Info name="Host" value=")[^"]*"'), r'\1<build host>"'),
+    (re.compile(r"^(\W*Host +: ).+$"), r"\1<build host>"),
+    # And how many seconds it trained for.
+    (re.compile(r'(<Info name="TrainingTime" value=")[^"]*"'), r'\1<time>"'),
     (re.compile(r"[ \t]+"), " "),
+    # How long a step took, as mathcoreVectorIO.C and mathmoreIntegration.C print it: "Time for
+    # new Vector 0.185266 0.17", "Time using TF1::Integral : 0.209013".
+    (re.compile(r"(\bTime (?:for|using) \S.*?)(?: \d+(?:\.\d+)?(?:e[-+]\d+)?){1,2} ?$"),
+     r"\1 <time>"),
 ]  # fmt: skip
 
 #: Lines that are about the run rather than the tutorial, dropped from both sides.
@@ -267,8 +281,11 @@ def first_difference(
     return None
 
 
-#: RooFit's lists of the variables a plot integrates or projects over, in a set's order.
-PLOTTED_OVER = re.compile(r"(\) plot on \S+ (?:integrates over|projects) variables \()([^)]*)\)")
+#: RooFit's lists of the variables a plot integrates, projects or averages over, in a set's order.
+PLOTTED_OVER = re.compile(
+    r"(\) (?:plot on \S+ (?:integrates over|projects|averages using data) variables"
+    r"|only the following components of the projection data will be used:) \()([^)]*)\)"
+)
 
 
 def _sorted_sets(line: str) -> str:
