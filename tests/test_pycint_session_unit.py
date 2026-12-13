@@ -44,6 +44,17 @@ def test_what_one_process_line_declares_the_next_one_sees(
     assert capsys.readouterr().out == "6\n"
 
 
+def test_a_line_that_returns_hands_back_what_it_returns(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``foam_demopers.C`` makes its density so: ``gROOT->ProcessLine("return new TFDISTR();")``."""
+    process_line("struct Held { int v = 2; };")
+    assert process_line("return new Held();").v == 2
+    assert process_line("int seven = 7; return seven - 2;") == 5
+    assert process_line("return;") is None
+    assert capsys.readouterr().out == ""
+
+
 def test_a_pointer_printed_with_percent_p_is_the_object_cast_back_from_it(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

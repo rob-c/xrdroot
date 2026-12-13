@@ -63,6 +63,7 @@ class TRandom3(TRandom):
         self._twister = np.random.MT19937(0)
 
     def _engine_seed(self, seed: int) -> None:
+        self._seed = seed  # ``fSeed``, which nothing draws from and a file holds
         if seed:
             self._load(init_genrand(seed), N)
             return

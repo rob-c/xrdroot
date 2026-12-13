@@ -225,7 +225,8 @@ def test_a_built_foam_s_members_are_what_initialize_and_its_events_made_of_it():
     built = foam.members
     # cells are made in pairs from the root: 199 of the 200 asked for, 100 of them active
     assert (built["fNoAct"], built["fLastCe"], built["fNCalls"]) == (100, 198, 39800)
-    assert (built["fRNmax"], built["fRvec"], built["fAlpha"]) == (3, [0.0] * 3, [0.0] * 2)
+    # the last numbers drawn stay where ``MakeAlpha`` put them, one slot of ``fRvec`` unused
+    assert (built["fRNmax"], built["fRvec"]) == (3, [*built["fAlpha"], 0.0])
     assert (len(built["fCells"]), len(built["fPrimAcu"])) == (200, 100)
     assert built["fPrimAcu"][-1] == pytest.approx(1.0)
     assert built["fPrime"] == foam.GetPrimary()
@@ -264,10 +265,11 @@ def written(tmp_path):
 
 def test_a_foam_writes_itself_through_the_current_directory(written):
     """``FoamX->Write("FoamX")`` puts the foam in whatever file is open, as ROOT's does, and
-    ``Write()`` under the name a ``TObject`` answers to: its class."""
+    ``Write()`` under the name a ``TObject`` answers to: its class. Its cells' references are
+    of this process, which the file then has a record of, as ROOT's ``foam-6.40.root`` has."""
     foam, wrote, classnames, read = written
     assert wrote == (1, 1)
-    assert classnames == {"FoamX": "TFoam", "TFoam": "TFoam"}
+    assert classnames == {"FoamX": "TFoam", "TFoam": "TFoam", "ProcessID0": "TProcessID"}
     assert (_find(read, "fName"), _find(read, "fVersion")) == ("FoamX", "1.02M")
     assert (_find(read, "fNoAct"), _find(read, "fNCalls")) == (100, 39800)
     assert _find(read, "fPrime") == foam.GetPrimary()
@@ -280,9 +282,11 @@ def test_a_written_foam_s_arrays_are_read_back_as_long_as_their_counters_say(wri
     assert len(held["fCellsAct"]) == 100
     assert list(_find(read, "fCellsAct")) == held["fCellsAct"]
     assert list(_find(read, "fPrimAcu")) == held["fPrimAcu"]
-    assert (list(_find(read, "fMCvect")), list(_find(read, "fRvec"))) == ([0.0] * 2, [0.0] * 3)
-    # two hundred slots for cells, none of them written yet, and no monitor
-    assert (_find(read, "fCells"), _find(read, "fMCMonit")) == ([None] * 200, None)
+    assert (list(_find(read, "fMCvect")), list(_find(read, "fRvec"))) == ([0.0] * 2, held["fRvec"])
+    # two hundred slots for cells, the last of them one ROOT made and nothing used
+    cells = _find(read, "fCells")
+    assert [cell["fSerial"] for cell in cells] == list(range(200))
+    assert (cells[199]["fStatus"], cells[199]["fVolume"], cells[199]["fParentIdx"]) == (1, 0.0, -1)
 
 
 def _payload(path, name):
@@ -366,3 +370,130 @@ def test_root_s_own_built_foam_is_read_with_the_objects_its_pointers_lead_to(roo
     assert (monitor["fNent"], monitor["fnBin"], monitor["fwmax"]) == (14.0, 1000, 5.0)
     assert (monitor["fWtHst1"].name, monitor["fWtHst1"].entries) == ("TFoamMaxwt_hst_Wt1", 14.0)
     assert (len(built["fHistEdg"]), list(built["fAlpha"])) == (2, list(built["fRvec"])[:2])
+
+
+# -- written as ROOT writes one, and read back to go on --------------------------------------
+
+
+def _cubic(ndim, x):
+    """``foam_donor.C``'s density, its square stored before it is multiplied, as it is there."""
+    square = x[0] * x[0]
+    return square * x[1]
+
+
+def _donor(events=5):
+    """The foam ``foam_donor.C`` has ROOT build, sample and write into ``foam-6.40.root``."""
+    foam = ROOT.TFoam("FoamX")
+    foam.SetkDim(2)
+    foam.SetnCells(6)
+    foam.SetnSampl(20)
+    foam.SetChat(0)
+    foam.SetRhoInt(_cubic)
+    foam.SetPseRan(ROOT.TRandom3(4357))
+    foam.Initialize()
+    for _ in range(events):
+        foam.MakeEvent()
+    return foam
+
+
+def _numbers(value, path=""):
+    """Every number and string of a record, however deep, each with the way to it."""
+    value = getattr(value, "members", value)
+    if isinstance(value, dict):
+        for key, held in value.items():
+            yield from _numbers(held, f"{path}.{key}")
+    elif isinstance(value, (list, tuple, np.ndarray)):
+        for at, held in enumerate(value):
+            yield from _numbers(held, f"{path}[{at}]")
+    else:
+        yield path, value
+
+
+def _written_foam(foam, path):
+    opened = ROOT.TFile(str(path), "RECREATE")
+    foam.Write("FoamX")
+    listed = [(key.GetName(), key.GetClassName()) for key in opened.GetListOfKeys()]
+    opened.Close()
+    return listed
+
+
+def test_a_written_foam_holds_every_number_of_root_s_to_the_bit(tmp_path, roots):
+    """Cells, monitor, histograms, generator: three and a half thousand values."""
+    _written_foam(_donor(), tmp_path / "ours.root")
+    with xrdroot.open_root(str(tmp_path / "ours.root")) as handle:
+        ours = dict(_numbers(handle["FoamX"]))
+    theirs = dict(_numbers(roots[1]))
+    assert len(theirs) > 3500
+    assert ours == theirs
+
+
+def test_the_process_a_foam_s_cells_are_of_is_listed_behind_the_foam(tmp_path):
+    """ROOT makes the foam's key and then streams the foam, which is when the file turns out to
+    need a ``ProcessID0``: so says ``foam_demo.C``'s ``RootFile.ls()``."""
+    listed = _written_foam(_donor(0), tmp_path / "ours.root")
+    assert listed == [("FoamX", "TFoam"), ("ProcessID0", "TProcessID")]
+    again = ROOT.TFile(str(tmp_path / "ours.root"))
+    assert [(key.GetName(), key.GetClassName()) for key in again.GetListOfKeys()] == listed
+
+
+def _next_events(foam, count=3):
+    foam.SetRhoInt(_cubic)
+    drawn = []
+    for _ in range(count):
+        point = np.zeros(2)
+        foam.MakeEvent()
+        foam.GetMCvect(point)
+        drawn.append((*point.tolist(), foam.GetMCwt()))
+    return drawn
+
+
+#: What ROOT 6.40.04 makes next of ``foam-6.40.root``, read back with ``Get`` and given its
+#: density: three times ``MakeEvent``, printed with ``%.17g``.
+NEXT = [
+    (0.24234830518253148, 0.70786008148570545, 1.0),
+    (0.73670072131790221, 0.62498288680217229, 1.3065508711133953),
+    (0.73907738924026489, 0.2351101374370046, 1.0),
+]
+
+
+def test_root_s_own_foam_goes_on_from_where_root_left_it():
+    """``foam_demopers.C``: read, checked, told its density, and sampled again."""
+    foam = ROOT.TFile(str(DATA / "foam-6.40.root")).Get("FoamX")
+    assert isinstance(foam, ROOT.TFoam)
+    assert (foam.CheckAll(1), foam.GetnCalls()) == (0, 114)
+    assert foam.GetPseRan().ClassName() == "TRandom3"
+    assert _next_events(foam) == NEXT
+    assert foam.members["fNevGen"] == foam.members["fMCMonit"].members["fNent"] == 29.0
+
+
+def test_a_foam_of_our_own_goes_on_the_same_and_is_written_again_unchanged(tmp_path):
+    first, second = tmp_path / "first.root", tmp_path / "second.root"
+    _written_foam(_donor(), first)
+    foam = ROOT.TFile(str(first)).Get("FoamX")
+    _written_foam(foam, second)
+    with xrdroot.open_root(str(first)) as one, xrdroot.open_root(str(second)) as two:
+        assert dict(_numbers(one["FoamX"])) == dict(_numbers(two["FoamX"]))
+    assert _next_events(foam) == NEXT
+
+
+def test_a_foam_read_back_has_no_density_until_it_is_given_one(capsys):
+    foam = ROOT.TFile(str(DATA / "foam-6.40.root")).Get("FoamX")
+    with pytest.raises(ValueError, match="has no density"):
+        foam.MakeEvent()
+    foam.SetRho(None)
+    assert capsys.readouterr().err == "Error in <TFoam::SetRho>: Bad function \n\n"
+    assert foam.GetRho() is None
+
+
+def test_a_foam_never_built_is_read_back_ready_to_be():
+    foam = ROOT.TFile(str(DATA / "foam-unbuilt-6.40.root")).Get("FoamX")
+    assert (foam.GetTotDim(), foam.GetPseRan(), foam.members["fLastCe"]) == (2, None, -1)
+    foam.Initialize(ROOT.TRandom3(1), Slope())
+    assert foam.members["fLastCe"] == 48
+
+
+def test_a_generator_with_no_record_here_is_left_out_of_a_written_foam():
+    """Only a ``TRandom3``'s state has a layout to be written by; ROOT would write any other."""
+    foam = _foam(chat=0)
+    foam.SetPseRan(ROOT.TRandom1(3))
+    assert foam.members["fPseRan"] is None

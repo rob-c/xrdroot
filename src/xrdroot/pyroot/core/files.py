@@ -48,6 +48,7 @@ from .collections import THashList
 from .declared import catalogue_for, made_from, payload_of, plain_value
 from .directories import TDirectory, current_directory, forget_file, set_current
 from .filecache import CACHE, cached, set_directory, wants_cache
+from .filemap import print_map
 from .messages import from_script, message
 from .objects import Indent, TNamed, TObject, templated
 from .records import recorded
@@ -505,11 +506,21 @@ class TDirectoryFile(TDirectory):
             writer.write(called, held)
             self._note_key(called, held.title, held.classname)
             return 1
+        known = len(writer._file._processes())
         made = recorded(obj, writer)
         writer.write(called, made, title=obj.GetTitle())
         key = self._note_key(called, obj.GetTitle(), obj.ClassName())
         key._key = _WrittenObject(made)
+        self._note_processes(writer, known)
         return 1
+
+    def _note_processes(self, writer: Any, known: int) -> None:
+        """List the ``ProcessID`` records that writing an object made the file keep, which
+        are keys of the file's own directory like any other."""
+        if len(writer._file._processes()) == known:
+            return
+        for name, uuid in writer._file.processes_behind(known):
+            self.GetFile()._note_key(name, uuid, "TProcessID")
 
     def WriteObjectAny(
         self, obj: Any, classname: Any, name: Any, option: Any = "", bufsize: int = 0
@@ -1206,6 +1217,14 @@ class TFile(TDirectoryFile):
     def GetStreamerInfoList(self) -> Any:
         """``GetStreamerInfoList()``: ``TStreamerInfo`` entries read or written by this file."""
         return _streamer_info_list(self)
+
+    def ShowStreamerInfo(self) -> None:
+        """``ShowStreamerInfo``: every layout the file describes its classes by, printed."""
+        self.GetStreamerInfoList().ls()
+
+    def Map(self, option: str = "") -> None:
+        """``Map``: every record of the file, in order, with its place, length and class."""
+        print_map(self._reading, option)
 
     def ls(self, option: str = "") -> None:
         """``TFile::ls``: the file, and what it holds; a file that would not open lists nothing."""

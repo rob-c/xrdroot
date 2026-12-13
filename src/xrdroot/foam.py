@@ -16,6 +16,8 @@ from __future__ import annotations
 from pyfoam import Foam as Foam
 from pyfoam import TFoam as TFoam
 from pyfoam import TFoamIntegrand as TFoamIntegrand
+from pyfoam.cells import Cell as Cell
 from pyfoam.monitor import WeightMonitor as WeightMonitor
+from pyfoam.tally import Tally as Tally
 
-__all__ = ["Foam", "TFoam", "TFoamIntegrand", "WeightMonitor"]
+__all__ = ["Cell", "Foam", "Tally", "TFoam", "TFoamIntegrand", "WeightMonitor"]
