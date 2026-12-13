@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from ...scatterplot import ScatterPlot
-from ...stdio import unflushed
+from ...stdio import unflushed_call
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed
 from .wrapping import adopt, register, unwrap, wrap
 
@@ -117,7 +117,7 @@ class TScatter(TNamed, TAttLine, TAttFill, TAttMarker):
     def SetMinMarkerSize(self, size: float) -> None:
         self._xrd.members["fMinMarkerSize"] = float(size)
 
-    @unflushed()
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``Print``: each point's position, colour value and size value."""
         colors, sizes = self.GetColor(), self.GetSize()

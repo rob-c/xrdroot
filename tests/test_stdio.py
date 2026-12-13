@@ -164,6 +164,20 @@ def test_on_a_terminal_or_a_stream_with_no_file_nothing_is_split(
     os.close(read)
 
 
+def test_a_method_marked_unflushed_is_still_xrdroots_own_code() -> None:
+    """``contextlib``'s wrapper is not, and one such method of ``TH1`` had every batched fill
+    of a histogram, which asks whose the class's methods are, refused."""
+    from xrdroot.pyroot import TH1F
+
+    @stdio.unflushed_call
+    def doubled(value: int, *, more: int = 0) -> int:
+        """Twice."""
+        return 2 * value + more
+
+    assert (doubled(4, more=1), doubled.__name__, doubled.__doc__) == (9, "doubled", "Twice.")
+    assert TH1F.KolmogorovTest.__code__.co_filename == stdio.__file__
+
+
 def test_a_script_run_into_a_pipe_prints_its_own_lines_after_roots(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

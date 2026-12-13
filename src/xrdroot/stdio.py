@@ -23,11 +23,16 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, TextIO
+from functools import wraps
+from typing import Any, ParamSpec, TextIO, TypeVar
 
-__all__ = ["split", "active", "cwrite", "printf", "unflushed", "executed", "CStdout"]
+__all__ = ["split", "active", "cwrite", "printf", "unflushed", "unflushed_call", "executed",
+           "CStdout"]  # fmt: skip
+
+P = ParamSpec("P")
+T = TypeVar("T")
 
 #: The size of the C library's buffer on a pipe: it is written out whenever it fills.
 C_BUFFER = 4096
@@ -141,6 +146,21 @@ def unflushed() -> Iterator[None]:
         yield
     finally:
         stream.held -= 1
+
+
+def unflushed_call(function: Callable[P, T]) -> Callable[P, T]:
+    """``function`` with all it prints ROOT's ``printf``, as :func:`unflushed` has it.
+
+    The context manager is a decorator too, but then what it makes is ``contextlib``'s code,
+    and a histogram with a method that is not xrdroot's own is not filled in one batch.
+    """
+
+    @wraps(function)
+    def called(*args: P.args, **keywords: P.kwargs) -> T:
+        with unflushed():
+            return function(*args, **keywords)
+
+    return called
 
 
 def executed(once: str = "") -> None:

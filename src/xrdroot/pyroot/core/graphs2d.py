@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 
 from ...graph2d import GRAPHS2D, UNSET, Graph2D, members
-from ...stdio import unflushed
+from ...stdio import unflushed_call
 from .cformat import c_format
 from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
@@ -126,7 +126,7 @@ class TGraph2D(TNamed, TAttLine, TAttFill, TAttMarker):
             store(into, float(values[int(i)]))
         return int(i)
 
-    @unflushed()
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``TGraph2D::Print``: a line for each point, ``x[0]=1, y[0]=2, z[0]=3`` and its errors."""
         columns = [(name[1:].lower(), self._xrd.members[name]) for name in self.COLUMNS]

@@ -19,7 +19,7 @@ import numpy as np
 from ...arithmetic import copied, put_statistics
 from ...errors import UnsupportedFeatureError
 from ...moments import statistics
-from ...stdio import unflushed
+from ...stdio import unflushed_call
 from .directories import current_directory
 from .histgrowth import rebooked
 from .messages import message
@@ -514,11 +514,11 @@ class Operations:
 
     # -- comparing -----------------------------------------------------------------------
 
-    @unflushed()
+    @unflushed_call
     def KolmogorovTest(self, h2: Any, option: str = "") -> float:
         return float(self._xrd.kolmogorov_test(unwrap(h2), str(option), rng=current_generator()))
 
-    @unflushed()
+    @unflushed_call
     def AndersonDarlingTest(self, h2: Any, option: Any = "") -> float:
         """``AndersonDarlingTest(h2, option)``: whether both came of one distribution, binned.
 
@@ -571,7 +571,7 @@ class Operations:
         kept = errors > 0.0
         return float(np.sum(((contents[kept] - expected[kept]) / errors[kept]) ** 2))
 
-    @unflushed()
+    @unflushed_call
     def Chi2Test(self, h2: Any, option: str = "UU", res: Any = None) -> float:
         """``Chi2Test``: the p-value - or with ``CHI2`` the chi-square - residuals into ``res``."""
         if res is not None:

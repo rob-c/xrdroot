@@ -22,7 +22,7 @@ from ...colors import saved
 from ...errors import UnsupportedFeatureError
 from ...graph import TEXT_ORDERS, Graph, text_delimiter, text_lines
 from ...graph import read_text as read_graph_text
-from ...stdio import unflushed
+from ...stdio import unflushed_call
 from .cformat import c_format
 from .hists import _cpp_text, _number
 from .hooks import update_pad
@@ -583,7 +583,7 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
         moved[low:low + len(window)] = np.asarray(values, dtype=np.float64)[window]
         return moved
 
-    @unflushed()
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``Print``: a line per point, ``x[i]=..., y[i]=...`` and its bars, as ROOT prints them."""
         for i in range(self.GetN()):

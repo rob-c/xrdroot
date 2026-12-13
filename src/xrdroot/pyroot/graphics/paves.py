@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from ...stdio import unflushed
+from ...stdio import unflushed_call
 from ..core.objects import Indent
 from .drawn import Drawn
 from .shapes import TLine
@@ -56,7 +56,7 @@ class TPave(Drawn):
     def SetOption(self, option: str = "br") -> None:
         self.members["fOption"] = str(option)
 
-    @unflushed()
+    @unflushed_call
     def ls(self, option: str = "") -> None:
         """``TPave::ls``: its class, its name and its corners in the axes' units."""
         del option

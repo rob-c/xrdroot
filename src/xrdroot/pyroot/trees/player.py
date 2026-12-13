@@ -22,7 +22,7 @@ from ...drawspec import split_names
 from ...errors import UnsupportedFeatureError
 from ...jagged import Jagged
 from ...limits import DBL_MAX
-from ...stdio import executed, unflushed
+from ...stdio import executed, unflushed, unflushed_call
 from ..binding import handlers
 from ._base import hooks
 from .friends import _Friends
@@ -370,7 +370,7 @@ class _Player(_Friends):
                 count += len(branch.walk())
         print("\n".join(lines))
 
-    @unflushed()
+    @unflushed_call
     def Show(self, entry: int = -1, lenmax: int = 20) -> None:
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
         if entry != -1:
