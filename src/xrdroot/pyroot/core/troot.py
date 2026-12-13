@@ -24,7 +24,7 @@ import warnings
 from collections.abc import Callable
 from typing import Any
 
-from ... import plugins
+from ... import plugins, stdio
 from ...cppstd.cells import Cell
 from ...errors import UnsupportedFeatureError
 from .collections import THashList, TList
@@ -117,6 +117,16 @@ def _fast_processor(what: str) -> Callable[..., Any]:
     or, for a translator that has only the one, what ``ProcessLine`` runs."""
     found = _translator("process_line_fast")
     return found if found is not None else _processor(what)
+
+
+def _line_run(run: Callable[..., Any], line: str) -> Any:
+    """What ``run`` makes of ``line``, and standard output flushed as cling flushes it after a
+    line it executes. ``.L`` and the prompt's other commands execute none, but for ``.x``."""
+    try:
+        return run(line)
+    finally:
+        if not line.lstrip().startswith(".") or line.lstrip()[1:2] in ("x", "X"):
+            stdio.executed()
 
 
 def _graphics(*path: str) -> Any:
@@ -835,14 +845,14 @@ class TROOT(TDirectory):
 
     def ProcessLine(self, line: Any, error: Any = None) -> Any:
         """``ProcessLine``: a line of C++, run by :mod:`xrdroot.pycint`."""
-        return _processor(f"gROOT.ProcessLine({str(line)!r})")(str(line))
+        return _line_run(_processor(f"gROOT.ProcessLine({str(line)!r})"), str(line))
 
     def ProcessLineSync(self, line: Any, error: Any = None) -> Any:
         return self.ProcessLine(line, error)
 
     def ProcessLineFast(self, line: Any, error: Any = None) -> Any:
         """``ProcessLineFast``: a line run without the prompt's echo of what it comes to."""
-        return _fast_processor(f"gROOT.ProcessLineFast({str(line)!r})")(str(line))
+        return _line_run(_fast_processor(f"gROOT.ProcessLineFast({str(line)!r})"), str(line))
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
         """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
@@ -951,7 +961,7 @@ class TInterpreter:
         echo - ``gInterpreter->Calc("1+2")`` prints nothing where ``ProcessLine("1+2")``
         prints ``(int) 3`` - so this is the silent path, the one ``ProcessLineFast`` takes.
         """
-        return _fast_processor(f"gInterpreter.Calc({str(line)!r})")(str(line))
+        return _line_run(_fast_processor(f"gInterpreter.Calc({str(line)!r})"), str(line))
 
     def Load(self, filename: Any, system: bool = False) -> int:
         """``Load``: ``gSystem->Load`` of the library."""

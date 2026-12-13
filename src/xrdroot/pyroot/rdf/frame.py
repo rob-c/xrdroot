@@ -25,7 +25,10 @@ from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
 from ...rdf.tabular import Columns
+from ...rdf.types import Description as _Description
+from ...stdio import unflushed
 from ...tree import Jagged
+from ..binding import bind, bind_result
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
@@ -55,10 +58,27 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+class RDFDescription(_Description):
+    """``RDFDescription``: what ``Describe`` gives, whose ``Print`` writes to ``std::cout`` and
+    ends no line with ``std::endl``: its text waits for whatever flushes the stream next."""
+
+    @classmethod
+    def _of(cls, plain: _Description) -> RDFDescription:
+        made = str.__new__(cls, plain)
+        made.brief = plain.brief
+        return made
+
+    def Print(self, shortFormat: bool = False) -> None:
+        with unflushed():
+            super().Print(shortFormat)
+
+
 def _wrapped(value: Any) -> Any:
     """What a PyROOT script is given back for what xrdroot returned."""
     if isinstance(value, _rdf.RDataFrame):
         return RDataFrame._of(value)
+    if isinstance(value, _Description):
+        return RDFDescription._of(value)
     if isinstance(value, _rdf.Result) or hasattr(value, "IsReady"):
         return RResultPtr(value)  # a booked result, or a booked Snapshot
     return value
@@ -146,6 +166,7 @@ class RResultPtr:
         if not self._given:
             found = _as_named(self._inner, self._kinds, self._inner.GetValue())
             self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
+            bind(type(self._given[0]))
         return self._given[0]
 
     def GetPtr(self) -> Any:
@@ -308,6 +329,7 @@ class _Method:
         an ``RResultHandle`` of it has to be asked for as."""
         if isinstance(found, _rdf.Result):
             found.typed = found.typed or bool(self.types)
+            bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
@@ -421,6 +443,7 @@ class RDataFrame:
             columns = list(columns)
         columns = None if columns == "" else columns
         given = {**keywords_of(options), **keywords}
+        bind_result("Snapshot", ())
         return _Method("Snapshot", self._inner.Snapshot)(str(treename), str(filename), columns,
                                                          **given)  # fmt: skip
 
@@ -464,6 +487,7 @@ class RDataFrame:
         """Every column asked for, as a dict of NumPy arrays: read now, or - ``lazy`` - an
         ``AsNumpyResult`` that reads them when its value is asked for."""
         inner, names, left_out = self._inner, _unwrapped(columns), _unwrapped(exclude)
+        bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
 
