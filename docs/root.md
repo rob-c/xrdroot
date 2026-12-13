@@ -2622,7 +2622,12 @@ point order and stopping rules. Custom models and unsupported normalization choi
 use the ordinary evaluator.
 
 **What it refuses**, by name: `HypoTestInverter`'s rebuilt limit distributions, the
-spline interpolation of a scan, keys-based MCMC intervals, and PROOF.
+spline interpolation of a scan, and PROOF.
+
+An `MCMCInterval` is found from the chain's histogram, from a keys density of its points
+(`SetUseKeys`) - its highest part that holds the level, searched for and printed as ROOT
+does - or, in one parameter, from the bins the chain visits (`SetUseSparseHist`); and
+`ProposalHelper::SetClues` takes a dataset to send the chain to.
 
 ## HistFactory
 

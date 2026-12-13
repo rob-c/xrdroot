@@ -156,9 +156,7 @@ def test_the_proposal_helpers_gaussian_walks_as_roots(settings: Any, expected: A
     assert _helped_chain(helper, w, config, data) == expected
 
 
-def test_the_helper_ignores_what_it_cannot_use_and_refuses_clues(capsys: Any) -> None:
-    from xrdroot.errors import UnsupportedFeatureError
-
+def test_the_helper_ignores_what_it_cannot_use_and_has_no_clues_of_none(capsys: Any) -> None:
     w, _, _ = gaussian("mu,sigma")
     helper = helped(w)
     helper.SetWidthRangeDivisor(0.0)
@@ -170,5 +168,5 @@ def test_the_helper_ignores_what_it_cannot_use_and_refuses_clues(capsys: Any) ->
     fixed = ProposalHelper()  # its Gaussian's means left where they start
     fixed.SetVariables(ROOT.RooArgList(w["mu"], w["sigma"]))
     assert fixed.GetProposalFunction().GetPdf().GetName() == "proposalFunction"
-    with pytest.raises(UnsupportedFeatureError, match="RooNDKeysPdf"):
-        helper.SetClues(None)
+    helper.SetClues(None)
+    assert len(helper.GetProposalFunction().GetPdf().pdfList()) == 1

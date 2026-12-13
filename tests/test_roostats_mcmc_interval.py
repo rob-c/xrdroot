@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 
 import xrdroot.pyroot as ROOT
-from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.roostats.markov import MarkovChain
 from xrdroot.roostats.mcmc import MCMCCalculator, MCMCInterval, kTailFraction
 
@@ -111,11 +110,13 @@ def test_what_an_interval_cannot_be_is_said(capsys: Any) -> None:
     assert found.GetPosteriorHist().GetName() == "MCMCposterior_hist"
 
 
-def test_keys_and_sparse_histograms_are_refused() -> None:
-    with pytest.raises(UnsupportedFeatureError, match="a keys density"):
-        interval(SetUseKeys=True)
-    with pytest.raises(UnsupportedFeatureError, match="a sparse histogram"):
-        interval(SetUseSparseHist=True, SetEpsilon=0.1, SetDelta=0.1)
+def test_a_density_and_a_sparse_histogram_find_about_what_the_histogram_does() -> None:
+    x, binned = interval()
+    _, sparse = interval(SetUseSparseHist=True)
+    _, keys = interval(SetUseKeys=True)
+    ends = [(one.LowerLimit(x), one.UpperLimit(x)) for one in (binned, sparse, keys)]
+    assert ends[0] == pytest.approx(ends[1], rel=1e-12)
+    assert ends[0] == pytest.approx(ends[2], abs=2 * (x.getMax() - x.getMin()) / x.numBins())
 
 
 def test_the_calculator_passes_its_settings_to_the_chain_and_the_interval(capsys: Any) -> None:
@@ -189,7 +190,70 @@ def test_a_plot_of_an_interval_with_no_keys_density_says_so(capsys: Any) -> None
     two.SetUseKeys(True)
     two.SetNumBurnInSteps(5000)
     ROOT.RooStats.MCMCIntervalPlot(two).Draw()
-    assert capsys.readouterr().out == KEYS + (
+    level = "Error in MCMCInterval::GetPosteriorKeysPdf: confidence level not set \n"
+    assert capsys.readouterr().out == f"[#0] ERROR:InputArguments -- {level}{KEYS}" + (
         "[#0] ERROR:InputArguments -- MCMCIntervalPlot::DrawKeysPdfInterval: "
         "Couldn't get posterior Keys PDF.\n"
+    )
+
+
+def keys_chain(names: str) -> tuple[Any, Any]:
+    """A short chain in the parameters ``names`` and its 80% keys interval."""
+    from xrdroot.roostats.markov import MarkovChain
+
+    params = [ROOT.RooRealVar(name, name, 0, 4) for name in names]
+    chain = MarkovChain()
+    for value, weight in ((0.5, 2), (1.25, 3), (1.75, 2), (2.0, 4), (3.25, 1)):
+        for at, one in enumerate(params):
+            one.setVal(value if at == 0 else (3.0 * value) % 4.0)
+            one.setBins(10)
+        chain.Add(ROOT.RooArgSet(*params), 0.0, weight)
+    found = ROOT.RooStats.MCMCInterval("k", ROOT.RooArgSet(*params), chain)
+    found.SetUseKeys(True)
+    found.SetEpsilon(0.1)
+    found.SetConfidenceLevel(0.8)
+    return params, found
+
+
+def drawn(found: Any, title: str = "") -> list[Any]:
+    """What ``MCMCIntervalPlot`` puts on a canvas of its own."""
+    canvas = ROOT.TCanvas("keys", "keys")
+    plot = ROOT.RooStats.MCMCIntervalPlot(found)
+    if title:
+        plot.SetTitle(title)
+    plot.SetLineColor(ROOT.kBlue)
+    plot.Draw()
+    return [plot, *canvas.GetListOfPrimitives()]
+
+
+def test_a_keys_density_is_drawn_over_the_shade_of_its_interval(capsys: Any) -> None:
+    (x,), found = keys_chain("x")
+    plot, _, shade, curve, _, lower, upper = drawn(found)
+    frame = plot._posterior[1]
+    assert (frame.GetTitle(), frame.GetYaxis().GetTitle()) == ("", "Posterior for parameter x")
+    assert (shade.GetFillColor(), shade.GetN() < curve.GetN()) == (ROOT.kGray, True)
+    assert curve.interpolate(2.0) == pytest.approx(found.GetKeysMax(), rel=0.2)
+    assert (lower.GetX1(), upper.GetX1()) == (found.LowerLimit(x), found.UpperLimit(x))
+    assert lower.GetY2() == found.GetKeysMax()
+
+
+def test_two_parameters_keys_interval_is_a_contour_of_the_density(capsys: Any) -> None:
+    _, found = keys_chain("xy")
+    contour = drawn(found, "Two")[1]
+    assert (contour.GetTitle(), contour.GetNbinsX(), contour.GetLineColor()) == (
+        "Two", 10, ROOT.kBlue)  # fmt: skip
+    assert contour.GetContourLevel(0) == found.GetKeysPdfCutoff()
+    assert contour.GetMaximum() > found.GetKeysPdfCutoff()
+
+
+def test_three_parameters_keys_interval_has_no_picture(capsys: Any) -> None:
+    _, found = keys_chain("x")
+    three = [ROOT.RooRealVar(name, name, 0, 1) for name in "abc"]
+    more = ROOT.RooStats.MCMCInterval("m", ROOT.RooArgSet(*three), found.GetChain())
+    more.SetUseKeys(True)
+    capsys.readouterr()
+    ROOT.RooStats.MCMCIntervalPlot(more).Draw()
+    assert capsys.readouterr().out == (
+        "[#0] ERROR:InputArguments -- MCMCIntervalPlot::DrawKeysPdfInterval:  Sorry: 3-D plots "
+        "not currently supported\n"
     )
