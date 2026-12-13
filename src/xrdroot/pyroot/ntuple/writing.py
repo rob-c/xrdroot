@@ -42,10 +42,21 @@ BATCH = 8192
 class RNTupleWriteOptions:
     """``RNTupleWriteOptions``: compression, and how large clusters and pages grow."""
 
+    class EImplicitMT:
+        """Implicit multi-threading setting for buffered RNTuple writing."""
+
+        kOff = 0
+        kDefault = 1
+        kOn = 2
+
     def __init__(self) -> None:
         self._compression = 505
         self._cluster = 128 << 20
         self._page = 1 << 20
+        self._initial_page = 256
+        self._page_buffer_budget = 0
+        self._buffered_write = True
+        self._imt = self.EImplicitMT.kDefault
 
     def SetCompression(self, setting: Any, level: Any = None) -> None:
         self._compression = int(setting) if level is None else 100 * int(setting) + int(level)
@@ -65,8 +76,30 @@ class RNTupleWriteOptions:
     def GetMaxUnzippedPageSize(self) -> int:
         return self._page
 
+    def SetInitialUnzippedPageSize(self, size: Any) -> None:
+        self._initial_page = int(size)
+
+    def GetInitialUnzippedPageSize(self) -> int:
+        return self._initial_page
+
+    def SetPageBufferBudget(self, size: Any) -> None:
+        self._page_buffer_budget = int(size)
+
+    def GetPageBufferBudget(self) -> int:
+        return self._page_buffer_budget
+
     def SetUseBufferedWrite(self, used: Any) -> None:
-        """``SetUseBufferedWrite``: pages are gathered a cluster at a time either way."""
+        """``SetUseBufferedWrite``: toggle buffered cluster writing."""
+        self._buffered_write = bool(used)
+
+    def GetUseBufferedWrite(self) -> bool:
+        return self._buffered_write
+
+    def SetUseImplicitMT(self, mode: Any) -> None:
+        self._imt = int(mode)
+
+    def GetUseImplicitMT(self) -> int:
+        return self._imt
 
     def SetEnablePageChecksums(self, enabled: Any) -> None:
         """``SetEnablePageChecksums``: every page is written with its checksum, as ROOT's are."""
@@ -120,7 +153,12 @@ def _items(held: Any, kind: FieldType | None) -> list[Any]:
     with its value, a vector of a class's each the members of its object."""
     if isinstance(held, _Map):
         return [(_item(pair.first), _item(pair.second)) for pair in cast(Any, held)]
-    if kind is not None and kind.item is not None and kind.cxx.startswith("std::vector<"):
+    if (
+        kind is not None
+        and kind.item is not None
+        and kind.item.record
+        and kind.cxx.startswith("std::vector<")
+    ):
         return [_record(each, kind.item) for each in cast(Any, held)]
     return [_item(each) for each in cast(Any, held)]
 
@@ -417,6 +455,10 @@ class RNTupleWriter(Guarded, _Filling):
     def CloseAttributeSet(self, attributes: Any) -> None:
         """``CloseAttributeSet(set)``: no more ranges; the set is written with the RNTuple."""
         attributes._closed = True
+
+    def CommitDataset(self) -> None:
+        """``CommitDataset()``: finalise all clusters and close the dataset."""
+        self._let_go()
 
     def get(self) -> RNTupleWriter:
         """``unique_ptr::get()``: the writer itself, as every pointer is here."""

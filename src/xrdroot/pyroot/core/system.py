@@ -112,6 +112,18 @@ CLONING = frozenset({
 #: ``ROOT::Internal::RDF``'s functions of a dataset's specification, in :mod:`..rdf.experimental`.
 SPECS = frozenset({"RetrieveSpecFromJson", "MoveOutSamples"})
 
+#: ``ROOT::Internal::RDF``'s column, type and cluster utilities, in :mod:`..rdf.treeutils`.
+RDF_UTILS = frozenset({
+    "ColumnName2ColumnTypeName",
+    "CheckTypesAndPars",
+    "SelectColumns",
+    "FindUnknownColumns",
+    "TypeName2TypeID",
+    "GetDatasetGlobalClusterBoundaries",
+    "RColumnRegister",
+    "ColumnNames_t",
+})
+
 
 class _RDFNamespace:
     """``ROOT::Internal::RDF``: its ``Testing`` globals, what runs a graph again, and what
@@ -128,6 +140,10 @@ class _RDFNamespace:
             from ..rdf import experimental
 
             return getattr(experimental, name)
+        if name in RDF_UTILS:
+            from ..rdf import treeutils
+
+            return getattr(treeutils, name)
         raise AttributeError(f"ROOT has Internal.RDF.{name}; xrdroot.pyroot does not yet")
 
 

@@ -10,6 +10,7 @@ the translation defined it, in the module ``__cint__``.
 
 from __future__ import annotations
 
+import dis
 import functools
 import inspect
 from collections.abc import Callable
@@ -70,13 +71,23 @@ def entrywise(function: Callable[..., Any], slot: bool = False,
     return batch
 
 
+def _pack_jagged(results: list[Any]) -> Jagged | None:
+    """Pack a batch of vector/array rows into a ``Jagged`` unless they are ``std::array``."""
+    if not results or getattr(results[0], "_is_std_array", False):
+        return None
+    if not all(isinstance(each, (_Vector, np.ndarray)) for each in results):
+        return None
+    rows = [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in results]
+    offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows])])
+    return Jagged(np.concatenate(rows), offsets)
+
+
 def _column(results: list[Any]) -> Any:
     """What a batch's answers make: numbers an array, collections a ``Jagged``, else a list -
     which the frame then reads as a collection of objects, when that is what it is."""
-    if results and all(isinstance(each, (_Vector, np.ndarray)) for each in results):
-        rows = [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in results]
-        offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows])])
-        return Jagged(np.concatenate(rows), offsets)
+    jagged = _pack_jagged(results)
+    if jagged is not None:
+        return jagged
     found = _numbers(results)
     return found if found is not None else results
 
@@ -161,6 +172,33 @@ class _Told:
         return hash(self._sample)
 
 
+def _literal_cxx_type(value: Any) -> str | None:
+    """C++ scalar type name for a Python literal returned by a translated macro lambda."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "double"
+    if isinstance(value, str):
+        return "std::string"
+    return None
+
+
+def _is_ord_load(ins: dis.Instruction) -> bool:
+    """Whether ``ins`` loads Python's ``ord`` built-in (translated C++ char literal)."""
+    return ins.opname == "LOAD_GLOBAL" and ins.argval == "ord"
+
+
+def _inferred_return_type(function: Callable[..., Any]) -> str | None:
+    """Infer the C++ return type of a simple translated macro lambda from its bytecode."""
+    ops = [ins for ins in dis.get_instructions(function) if ins.opname != "CACHE"]
+    if any(map(_is_ord_load, ops)):
+        return "char"
+    tail = [ins for ins in ops[-2:] if ins.opname.endswith("CONST")]
+    return _literal_cxx_type(tail[-1].argval) if tail else None
+
+
 def _per_sample(given: list[Any]) -> list[Any]:
     """``DefinePerSample``'s function as a macro writes it - of the slot and the sample's
     information - given the sample alone, which is what the frame hands one. A string is
@@ -178,6 +216,9 @@ def _per_sample(given: list[Any]) -> list[Any]:
         found = function(0, _Told(sample))
         return str(found) if isinstance(found, StdString) else found
 
+    inferred = _inferred_return_type(function)
+    if inferred is not None:
+        of_sample._rdf_return_type = inferred  # type: ignore[attr-defined]
     return [given[0], of_sample, *given[2:]]
 
 
@@ -221,6 +262,9 @@ def _made_entrywise(name: str, given: list[Any], at: int, slot: bool) -> list[An
     columns = list(given[at + 1]) if len(given) > at + 1 else []
     counted = not columns and _arity(given[at]) == int(slot)
     if counted and name in ("Define", "Redefine"):
+        inferred = _inferred_return_type(given[at])
+        if inferred is not None and not hasattr(given[at], "_rdf_return_type"):
+            given[at]._rdf_return_type = inferred
         return given
     given[at] = entrywise(given[at], slot, counted)
     if counted:

@@ -233,6 +233,150 @@ def test_what_a_line_of_cpp_prints_comes_before_the_scripts_earlier_line(
     assert split_run(monkeypatch, script) == "one\ntwo\nthe script's\n"
 
 
+#: A line of C++ for :func:`ordered` to find in the output: ``TH1::Print`` flushes nothing.
+PRINTED = "TH1.Print Name  = h, Entries= 0, Total sum= 0\n"
+
+
+def ordered(monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], Any], again: bool = False) -> str:
+    """Whether ``act`` flushes what ``TH1::Print`` left in C's buffer, said as ROOT 6.40.04 was
+    asked: the size of the output before and after. ``again`` is of the second time."""
+    from xrdroot import pyroot
+    from xrdroot.cli.shims import RootModule
+
+    ROOT: Any = RootModule(pyroot)  # as a script imports it, and not installed for others
+    sizes: list[int] = []
+    histogram = ROOT.TH1F("h", "", 3, 0, 3)
+
+    def script() -> None:
+        stream: Any = sys.stdout
+        assert ROOT.TH1F is type(histogram)  # and bound, as it is in ROOT's probe
+        for _ in range(1 + again):
+            stream.c.flush()
+            histogram.Print()
+            act(ROOT)
+            sizes.append(len(stream.c.pending))
+
+    with monkeypatch.context() as patch:
+        assert split_run(patch, script) == PRINTED * (1 + again)
+    assert sizes[-1] in (0, len(PRINTED))
+    return "kept" if sizes[-1] else "flushed"
+
+
+def counted(text: str = "") -> Callable[[Any], Any]:
+    """An event loop, with or without a string for cling to compile, after a ``Count`` has been
+    booked once: what the loop itself does, and not the first ``RResultPtr``."""
+
+    def act(ROOT: Any) -> None:
+        frame = ROOT.RDataFrame(3)
+        (frame.Filter(text) if text else frame).Count().GetValue()
+
+    return act
+
+
+@pytest.mark.parametrize(
+    ("act", "first", "second"),
+    [
+        (lambda ROOT: None, "kept", "kept"),
+        (lambda ROOT: ROOT.gInterpreter.ProcessLine("1;"), "flushed", "flushed"),
+        (lambda ROOT: ROOT.gROOT.ProcessLineFast("1;"), "flushed", "flushed"),
+        (lambda ROOT: ROOT.gInterpreter.Calc("1+1"), "flushed", "flushed"),
+        (lambda ROOT: ROOT.gInterpreter.Declare("int held_by();"), "kept", "kept"),
+        (counted(), "flushed", "kept"),
+        (counted("rdfentry_ > 1"), "flushed", "kept"),
+        (lambda ROOT: ROOT.RDataFrame(3).Describe(), "flushed", "kept"),
+        (lambda ROOT: ROOT.TGraph, "flushed", "kept"),
+        (lambda ROOT: ROOT.TLatex, "kept", "kept"),
+        (lambda ROOT: ROOT.gStyle, "kept", "kept"),
+    ],
+)
+def test_the_buffer_goes_out_after_a_line_cling_runs_and_not_after_one_it_declares(
+    monkeypatch: pytest.MonkeyPatch, act: Callable[[Any], Any], first: str, second: str
+) -> None:
+    """Each as ROOT has it. An event loop runs no line; binding ``RResultPtr<ULong64_t>`` or
+    ``TGraph`` for Python does, once."""
+    assert ordered(monkeypatch, act) == first
+    assert ordered(monkeypatch, act, again=True) == second
+
+
+def test_a_macro_run_flushes_and_one_loaded_does_not(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    macro = tmp_path / "flushing.C"
+    macro.write_text("void flushing() { int a = 1; }\n")
+    assert ordered(monkeypatch, lambda ROOT: ROOT.gROOT.LoadMacro(str(macro))) == "kept"
+    assert ordered(monkeypatch, lambda ROOT: ROOT.gROOT.Macro(str(macro))) == "flushed"
+
+
+def test_opening_a_file_runs_the_macros_of_its_plugins_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from xrdroot.pyroot import TFile
+
+    name = str(tmp_path / "opened.root")
+    TFile(name, "recreate").Close()
+    assert ordered(monkeypatch, lambda ROOT: TFile.Open(name).Close()) == "flushed"
+    assert ordered(monkeypatch, lambda ROOT: TFile.Open(name).Close(), again=True) == "kept"
+
+
+def test_each_type_of_result_is_bound_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """``Mean`` and ``Max`` are both ``RResultPtr<double>``; a histogram's pointer, a
+    ``Snapshot``'s and ``AsNumpy``'s are others."""
+    from xrdroot import pyroot
+
+    frame = pyroot.RDataFrame(3).Define("x", "1. * rdfentry_")
+    out = str(tmp_path / "snap.root")
+
+    def after(*booked: Callable[[], Any]) -> str:
+        def act(ROOT: Any) -> None:
+            stream: Any = sys.stdout
+            for each in booked[:-1]:
+                each()
+            stream.c.flush()
+            stdio.printf(PRINTED)
+            booked[-1]()
+
+        def script() -> None:
+            act(pyroot)
+            kept.append(bool(sys.stdout.c.pending))  # type: ignore[attr-defined]
+
+        kept: list[bool] = []
+        with monkeypatch.context() as patch:
+            split_run(patch, script)
+        return "kept" if kept[0] else "flushed"
+
+    def mean() -> Any:
+        return frame.Mean("x")
+
+    assert after(mean) == "flushed"
+    assert after(mean, lambda: frame.Max("x")) == "kept"
+    assert after(mean, lambda: frame.Histo1D("x")) == "flushed"
+    assert after(mean, lambda: frame.Take["double"]("x")) == "flushed"
+    assert after(lambda: frame.Histo1D("x"), lambda: frame.Histo1D("x")) == "kept"
+    assert after(mean, lambda: frame.Snapshot("t", out)) == "flushed"
+    assert after(mean, lambda: frame.AsNumpy(["x"])) == "flushed"
+
+
+def test_a_short_describe_left_last_comes_after_the_scripts_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """df033_Describe.py: ``Describe``'s text waits in the buffer. ``Mean`` sends the first out,
+    nothing sends the second, and Python's buffer is written before C's at the end."""
+    from xrdroot import pyroot as ROOT
+
+    frame = ROOT.RDataFrame(3).Define("x", "1. * rdfentry_")
+    described = []
+
+    def script() -> None:
+        described.append(frame.Describe())
+        described[0].Print()
+        print(f"mean {frame.Mean('x').GetValue()}")
+        frame.Describe().Print(shortFormat=True)
+
+    out = split_run(monkeypatch, script)
+    assert out == f"{described[0]}mean 1.0\n{described[0].AsString(True)}"
+    assert out.endswith("Empty dataframe filling 3 rows")
+
+
 def test_a_caller_with_no_module_name_is_not_roots_side() -> None:
     made: dict[str, Any] = {"__name__": None, "side": stdio._root_side}
     exec("answer = side(0)", made)

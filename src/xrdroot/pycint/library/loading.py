@@ -535,10 +535,14 @@ def _digest(file: str) -> str:
 
 def _undefined(module: dict[str, Any], loaded: Loaded) -> None:
     """What a program only declares - ``int CountShapes();`` - the library defines: bound
-    in ``module``, which has no definition of its own."""
+    in ``module``, which has no definition of its own.
+
+    It is bound to what the session has by the name now: the library's function is in a set with
+    the overloads that lines and macros have declared since, and a program keeps what it was
+    given for those after it, so the library's alone would take the others' place."""
     for name, value in loaded.module.items():
         if getattr(value, "__module__", None) == MODULE and name != "main":  # not its start
-            module.setdefault(name, value)
+            module.setdefault(name, DECLARED.get(name, value))
 
 
 def _defined_in(made: Translation) -> list[tuple[str, str]]:

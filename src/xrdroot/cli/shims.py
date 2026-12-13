@@ -117,13 +117,19 @@ class RootModule(ModuleType):
         #: A package, so that ``import ROOT.RDF.Distributed`` looks inside it.
         self.__path__: list[str] = []
         self._namespace = namespace
+        from ..pyroot.binding import bind  # here: the kit is long to import, and loaded by now
+
+        #: What PyROOT does as a script first reaches for a class.
+        self._bind = bind
 
     def __getattr__(self, name: str) -> Any:
         if name == "__all__":
             #: What ``from ROOT import *`` takes: every public name of the namespace, which
             #: is gathered on the way - a script that takes them all takes them all.
             return [each for each in dir(self._namespace) if not each.startswith("_")]
-        return getattr(self._namespace, name)
+        found = getattr(self._namespace, name)
+        self._bind(found, name)
+        return found
 
     def __dir__(self) -> list[str]:
         return dir(self._namespace)

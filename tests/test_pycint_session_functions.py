@@ -121,6 +121,16 @@ def test_python_calls_the_set_by_the_functions_name(
     assert (ROOT.of(7), ROOT.of(7.5)) == (1, 2)
 
 
+def test_a_program_run_after_a_library_leaves_its_functions_overloads(tmp_path: Path) -> None:
+    by_library("int of(int a) { return 1; }", tmp_path)
+    process_line("int of(const char *text) { return 10; }")
+    run_source("void nothing() {}", "nothing.C")
+    ROOT.gInterpreter.Declare("int of(int a, int b) { return 2; }")
+    process_line("int of(double a) { return 3; }")
+    assert (ROOT.of(7), ROOT.of("a"), ROOT.of(7, 7), ROOT.of(7.5)) == (1, 10, 2, 3)
+    assert process_line('of(7) + of("a") + of(7, 7) + of(7.5);') == 16
+
+
 def test_a_declared_function_hides_roots_own_of_that_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ROOT, "gone", "ROOT's own", raising=False)
     ROOT.gInterpreter.Declare("int gone() { return 8; }")

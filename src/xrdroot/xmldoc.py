@@ -91,23 +91,31 @@ class Document:
         self.root: Node | None = None
 
 
-def _written(node: Node, depth: int) -> list[str]:
-    """The lines of a node: text alone in an element on the element's own line, and among
-    other children on one of its own, as a comment is."""
-    pad = "  " * depth
-    if node.kind != "xml":
-        return [f"{pad}{node.name}" if node.kind == "content" else f"{pad}<!--{node.name}-->"]
+def _opening(node: Node) -> str:
+    """An element's name, the namespaces it declares and its attributes, as its tag says them."""
     attrs = [f' xmlns:{ns.name}="{ns.reference}"' for ns in node.declared]
     attrs += [f' {name}="{value}"' for name, value in node.attrs]
-    head = f"{pad}<{node.tag()}{''.join(attrs)}"
+    return f"{node.tag()}{''.join(attrs)}"
+
+
+def _element(node: Node, depth: int) -> list[str]:
+    """The lines of an element: text alone in it on the element's own line, and among other
+    children on one of its own."""
+    pad, text = "  " * depth, node.content
     if not node.children:
-        return [f"{head}/>"]
-    if len(node.children) == 1 and node.content is not None:
-        return [f"{head}>{node.content}</{node.tag()}>"]
-    lines = [f"{head}>"]
-    for child in node.children:
-        lines += _written(child, depth + 1)
-    return [*lines, f"{pad}</{node.tag()}>"]
+        return [f"{pad}<{_opening(node)}/>"]
+    if len(node.children) == 1 and text is not None:
+        return [f"{pad}<{_opening(node)}>{text}</{node.tag()}>"]
+    inside = [line for child in node.children for line in _written(child, depth + 1)]
+    return [f"{pad}<{_opening(node)}>", *inside, f"{pad}</{node.tag()}>"]
+
+
+def _written(node: Node, depth: int) -> list[str]:
+    """The lines of a node: an element's, a text's or a comment's."""
+    if node.kind == "xml":
+        return _element(node, depth)
+    said = node.name if node.kind == "content" else f"<!--{node.name}-->"
+    return ["  " * depth + said]
 
 
 def to_string(document: Document, layout: int = 1) -> str:

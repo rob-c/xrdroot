@@ -157,11 +157,68 @@ def _rvec_of(kind: Any) -> type:
     return RVec[kind]  # type: ignore[no-any-return]
 
 
+_STD_ARRAY_CLASSES: dict[tuple[str, int], type] = {}
+
+
+def _array_init(self: Any, values: Iterable[Any] = ()) -> None:
+    """Initialise a fixed-length ``std::array<T, N>`` with C++ brace-elision semantics."""
+    super(type(self), self).__init__(self._array_size)
+    for index, value in enumerate(_generic._unbraced(values)):
+        self[index] = value
+
+
+def _array_tolist(self: Any) -> list[Any]:
+    """Convert ``std::array<T, N>`` elements to plain Python values recursively."""
+    return [item.tolist() if hasattr(item, "tolist") else item for item in self]
+
+
+def _std_array_of(kind: Any, size: Any) -> type:
+    """``std::array<T, N>`` subclassing ``vector<T>`` with ROOT's exact ``array<T,N>`` name."""
+    inner = _spelled(kind)
+    count = int(str(size).rstrip("uUlL"))
+    key = (inner, count)
+    made = _STD_ARRAY_CLASSES.get(key)
+    if made is None:
+        base = _generic._arrayed(kind)
+        name = f"array<{inner},{count}>"
+        made = type(name, (base,), {
+            "__cpp_name__": f"std::{name}",
+            "__init__": _array_init,
+            "tolist": _array_tolist,
+            "_is_std_array": True,
+            "_array_size": count,
+        })
+        _STD_ARRAY_CLASSES[key] = made
+    return made
+
+
+class _StdArrayTemplate(_ArrayTemplate):
+    """``std::array<T, N>`` template accepting a type and an integer length."""
+
+    def __getitem__(self, arguments: Any) -> type:
+        if isinstance(arguments, str):
+            parts = _split_arguments(arguments)
+            return _std_array_of(parts[0], parts[1])
+        kind, size = arguments
+        return _std_array_of(kind, size)
+
+    def __call__(self, values: list[Any]) -> Any:
+        return super().__getitem__((_generic.deduced(values), len(values)))(values)
+
+
 _generic.set_type_resolver(_resolve_root_type)
 TEMPLATES.update({
     name: _Template("RVec", 1, _rvec_of)
     for name in ("RVec", "ROOT::RVec", "ROOT::VecOps::RVec", "VecOps::RVec")
 })
+def _move(value: Any) -> Any:
+    """``std::move``: transfer ownership for movable wrappers, else return ``value``."""
+    mover = getattr(value, "_cint_move", None)
+    return mover() if callable(mover) else value
+
+
+std.array = _StdArrayTemplate()
+std.move = staticmethod(_move)  # type: ignore[method-assign]
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.

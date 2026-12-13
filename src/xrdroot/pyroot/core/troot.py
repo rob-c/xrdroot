@@ -24,7 +24,7 @@ import warnings
 from collections.abc import Callable
 from typing import Any
 
-from ... import plugins
+from ... import plugins, stdio
 from ...cppstd.cells import Cell
 from ...errors import UnsupportedFeatureError
 from .collections import THashList, TList
@@ -117,6 +117,16 @@ def _fast_processor(what: str) -> Callable[..., Any]:
     or, for a translator that has only the one, what ``ProcessLine`` runs."""
     found = _translator("process_line_fast")
     return found if found is not None else _processor(what)
+
+
+def _line_run(run: Callable[..., Any], line: str) -> Any:
+    """What ``run`` makes of ``line``, and standard output flushed as cling flushes it after a
+    line it executes. ``.L`` and the prompt's other commands execute none, but for ``.x``."""
+    try:
+        return run(line)
+    finally:
+        if not line.lstrip().startswith(".") or line.lstrip()[1:2] in ("x", "X"):
+            stdio.executed()
 
 
 def _graphics(*path: str) -> Any:
@@ -850,14 +860,14 @@ class TROOT(TDirectory):
 
     def ProcessLine(self, line: Any, error: Any = None) -> Any:
         """``ProcessLine``: a line of C++, run by :mod:`xrdroot.pycint`."""
-        return _processor(f"gROOT.ProcessLine({str(line)!r})")(str(line))
+        return _line_run(_processor(f"gROOT.ProcessLine({str(line)!r})"), str(line))
 
     def ProcessLineSync(self, line: Any, error: Any = None) -> Any:
         return self.ProcessLine(line, error)
 
     def ProcessLineFast(self, line: Any, error: Any = None) -> Any:
         """``ProcessLineFast``: a line run without the prompt's echo of what it comes to."""
-        return _fast_processor(f"gROOT.ProcessLineFast({str(line)!r})")(str(line))
+        return _line_run(_fast_processor(f"gROOT.ProcessLineFast({str(line)!r})"), str(line))
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
         """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
@@ -911,6 +921,20 @@ def SetHeuristicMemoryPolicy(enabled: Any) -> bool:
 gROOT = TROOT()
 
 
+def _name_declared(name: str, value: Any) -> None:
+    """``ROOT.name`` of what ``gInterpreter.Declare`` declared: a class, or a global.
+
+    The name is an attribute from now on, so a class is bound here, where its first use would
+    have been. A function is none unless ROOT has the name too: it is found in its set, with
+    those of its name that macros and lines run later declare.
+    """
+    from ..pythonizing import looked_up
+
+    pyroot = sys.modules["xrdroot.pyroot"]
+    if isinstance(value, type) or getattr(pyroot, name, None) is not value:
+        setattr(pyroot, name, looked_up(value, name))
+
+
 class TInterpreter:
     """``gInterpreter``: C++ declared and run - by :mod:`xrdroot.pycint`, when it is there."""
 
@@ -930,7 +954,6 @@ class TInterpreter:
             _processor("gInterpreter.Declare")(str(code))
             return True
         from ...pycxx.runtime.namespace import DECLARED
-        from ..pythonizing import looked_up
         from .interpmeta import record_declared_sources
         from .stringmembers import keep_strings
 
@@ -940,17 +963,10 @@ class TInterpreter:
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
-        pyroot = sys.modules["xrdroot.pyroot"]
         for name, value in declared.items():
             ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
-            if not ours or name.startswith("_"):
-                continue
-            if isinstance(value, type) or getattr(pyroot, name, None) is not value:
-                # A function, a class - or a global it declared. The name is an attribute from
-                # now on, so a class is bound here, where its first use would have been.
-                # A function is none unless ROOT has the name too: it is found in its set,
-                # with those of its name that macros and lines run later declare.
-                setattr(pyroot, name, looked_up(value, name))
+            if ours and not name.startswith("_"):
+                _name_declared(name, value)
         return True
 
     def LoadText(self, code: Any) -> None:
@@ -975,7 +991,7 @@ class TInterpreter:
         echo - ``gInterpreter->Calc("1+2")`` prints nothing where ``ProcessLine("1+2")``
         prints ``(int) 3`` - so this is the silent path, the one ``ProcessLineFast`` takes.
         """
-        return _fast_processor(f"gInterpreter.Calc({str(line)!r})")(str(line))
+        return _line_run(_fast_processor(f"gInterpreter.Calc({str(line)!r})"), str(line))
 
     def Load(self, filename: Any, system: bool = False) -> int:
         """``Load``: ``gSystem->Load`` of the library."""
