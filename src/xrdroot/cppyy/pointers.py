@@ -10,6 +10,7 @@ mistake ROOT 6.40 stopped allowing - and equal to another null.
 
 from __future__ import annotations
 
+import ctypes
 import weakref
 from typing import Any
 
@@ -20,6 +21,9 @@ class _NullPtr:
     """``cppyy.nullptr``: C++'s null pointer, false and printed as ``nullptr``."""
 
     _made: _NullPtr | None = None
+
+    def __hash__(self) -> int:
+        return hash(0)
 
     def __new__(cls) -> _NullPtr:
         if cls._made is None:
@@ -36,29 +40,53 @@ class _NullPtr:
 #: ``cppyy.nullptr``.
 nullptr = _NullPtr()
 
-#: The objects ``addressof`` was asked for, by the number it gave: weakly where they can be.
-_WEAK: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
-_STRONG: dict[int, Any] = {}
-
 #: The null object of each class, made once.
 _NULLS: dict[type, type] = {}
 
 
+class _Slot(ctypes.c_void_p):
+    """A stable location for the handle of a translated object while references exist."""
+
+    owner: Any
+
+
+#: Retain a slot only while an address or a ctypes pointer is using it.
+_SLOTS: weakref.WeakValueDictionary[int, _Slot] = weakref.WeakValueDictionary()
+
+
+class _Reference(int):
+    """A pointer-to-pointer integer whose lifetime keeps its slot and owner alive."""
+
+    slot: _Slot
+
+    def __new__(cls, owner: Any, address: int) -> _Reference:
+        slot = _SLOTS.get(id(owner))
+        if slot is None:
+            slot = _Slot(address)
+            slot.owner = owner
+            _SLOTS[id(owner)] = slot
+        result = super().__new__(cls, ctypes.addressof(slot))
+        result.slot = slot
+        return result
+
+    @property
+    def value(self) -> int:
+        """The current handle, including any write to the slot through ctypes."""
+        return self.slot.value or 0
+
+    @value.setter
+    def value(self, address: int) -> None:
+        self.slot.value = address
+
+
 def addressof(obj: Any, field: Any = None, byref: bool = False) -> Any:
-    """``cppyy.addressof``: the number standing for ``obj`` - or, with a member's name, that
-    member's place - as ``ROOT.addressof`` gives it; ``bind_object`` finds the object again."""
+    """Member addresses are assignable cells. An indirect address holds a pointer slot."""
     from ..pyroot.core.objects import addressof as roots
 
     if field is not None:
         return roots(obj, field)
-    if is_null(obj):
-        return 0
-    address = int(roots(obj))
-    try:
-        _WEAK[address] = obj
-    except TypeError:  # an object without a weak reference: kept for good
-        _STRONG[address] = obj
-    return address
+    address = 0 if is_null(obj) else int(roots(obj))
+    return _Reference(obj, address) if byref else address
 
 
 def is_null(obj: Any) -> bool:
@@ -68,28 +96,35 @@ def is_null(obj: Any) -> bool:
     return isinstance(obj, int) and not isinstance(obj, bool) and obj == 0
 
 
-def bind_object(address: Any, kind: Any) -> Any:
-    """``cppyy.bind_object``: the object at ``address`` seen as of class ``kind`` (a class, or
-    its name); for a null address, the class's null object."""
+def bind_object(address: Any, kind: Any, *, cast: bool = False) -> Any:
+    """Resolve a handle, preserving the dynamic type and rejecting unrelated checked casts.
+
+    No untrusted address is dereferenced. Both Python interfaces share one handle registry.
+    """
+    from ..pyroot.core.objects import BindObject
+
     cls = _class(kind)
+    if isinstance(address, (ctypes.c_void_p, _Reference)):
+        address = address.value
     if is_null(address):
         return object.__new__(_null_class(cls))
-    found = address if not isinstance(address, int) else _WEAK.get(address, _STRONG.get(address))
-    if found is None:
-        raise TypeError(f"no object is known at address {address:#x}: an address is one "
-                        "cppyy.addressof gave, of an object still alive")  # fmt: skip
+    found = BindObject(address, cls)
+    if cast and not isinstance(found, cls):
+        raise TypeError(f"cannot cast {type(found).__name__} to {cls.__name__}")
     return found
 
 
 def _class(kind: Any) -> type:
     if isinstance(kind, type):
         return kind
-    from . import gbl
+    from ..cppstd.containers import element_type
+    from ..pyroot.stl import _resolve_root_type
 
-    found: Any = gbl
-    for part in str(kind).split("::"):
-        found = getattr(found, part)
-    return found  # type: ignore[no-any-return]
+    name = str(kind).strip().removeprefix("::")
+    found = element_type(name) if name.startswith("std::") else _resolve_root_type(name)
+    if not isinstance(found, type) or getattr(found, "opaque", False):
+        raise TypeError(f"{kind!r} is not a known C++ class")
+    return found
 
 
 def _null_class(cls: type) -> type:
@@ -97,7 +132,8 @@ def _null_class(cls: type) -> type:
     made = _NULLS.get(cls)
     if made is None:
         members = {"__bool__": _false, "__eq__": _equal, "__ne__": _unequal,
-                   "__hash__": object.__hash__, "__repr__": _null_repr}  # fmt: skip
+                   "__hash__": _zero_hash, "__repr__": _null_repr,
+                   "__str__": _null_repr, "__getattr__": _dereferenced}  # fmt: skip
         made = _NULLS[cls] = type(cls.__name__, (cls,), members)
     return made
 
@@ -112,7 +148,19 @@ def _equal(self: Any, other: Any) -> bool:
             "a C++ null pointer is not compared with None: test it with bool(), or compare it "
             "with cppyy.nullptr"
         )
+    if type(other) in _NULLS.values():
+        return type(self) is type(other)
     return is_null(other)
+
+
+def _zero_hash(self: Any) -> int:
+    return hash(0)
+
+
+def _dereferenced(self: Any, name: str) -> Any:
+    if name.startswith("__"):
+        raise AttributeError(name)
+    raise ReferenceError(f"attempt to read {name!r} through a null {type(self).__name__} pointer")
 
 
 def _unequal(self: Any, other: Any) -> bool:

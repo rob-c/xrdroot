@@ -673,7 +673,7 @@ class TDirectoryFile(TDirectory):
                     head,
                 )
                 return None
-            found = self._subdirectory(head, str(title) or head)
+            found = self._subdirectory(head, (str(title) or head) if not rest else head)
             self.Append(found)
             found._writable()
             self._note_key(head, found.GetTitle(), "TDirectoryFile")
@@ -1022,6 +1022,9 @@ class TFile(TDirectoryFile):
 
     CLASS_TITLE = "ROOT file"
 
+    #: ``TFile::EStatusBits::k630forwardCompatibility``: forward-compatibility flag for v6.30.
+    k630forwardCompatibility = 1 << 16
+
     #: ``TFile::fgReadaheadSize``: one setting for every file, as ROOT's static is.
     _readahead_size = READAHEAD_SIZE
     #: ``TFile::EStatusBits``: the bit of a file an error was made writing. An error raises here,
@@ -1036,27 +1039,50 @@ class TFile(TDirectoryFile):
         compress: int = DEFAULT_COMPRESSION,
     ) -> None:
         name = expanded(fname)
+        raw_opt = str(option).upper().strip()
         if is_remote(name) and _write_mode(str(option)):  # ROOT's own refusal of this call
             raise _refused_write(name, option)
         super().__init__(name, str(ftitle))
-        self._option = MODES.get(str(option).upper().strip(), "READ")
+        self._option = MODES.get(raw_opt, "READ")
         self._compress = int(compress)
         self._reading: Any = None
         self._writing: Any = None
         self._cache_read: Any = None
         self._cache_reads: list[tuple[Any, Any]] = []
         self._zombie = False
+        self._uuid: Any = None
         #: ``fBytesWrite`` as the file was closed with it.
         self._bytes_written = 0
+        self._apply_env_bits()
         self._open(name)
         if self._zombie and from_script():  # PyROOT's pythonization of the constructor
             raise OSError(f"Failed to open file {name}")
         if not self._zombie:
+            self._register(raw_opt != "READ_WITHOUT_GLOBALREGISTRATION")
+
+    def _apply_env_bits(self) -> None:
+        """Apply ``TFile`` status bits requested via ``gEnv`` (e.g. v6.30 forward compatibility)."""
+        from .environ import gEnv
+
+        if int(gEnv.GetValue("TFile.v630forwardCompatibility", 0)):
+            self.SetBit(self.k630forwardCompatibility)
+
+    def _register(self, globally: bool) -> None:
+        """Register an opened file in ``gROOT`` (unless opted out) and make it current."""
+        if globally:
             from .troot import gROOT
 
             gROOT.GetListOfFiles().Add(self)
-            _OPEN.append(self)
-            self.cd()
+        _OPEN.append(self)
+        self.cd()
+
+    def GetUUID(self) -> Any:
+        """``TFile::GetUUID()``: the file's UUIDv4, generated lazily on first access."""
+        if self._uuid is None:
+            from .uuids import TUUID
+
+            self._uuid = TUUID.UUIDv4()
+        return self._uuid
 
     def _open(self, name: str) -> None:
         """Open the file the way the mode says, or leave a zombie with ROOT's error."""
@@ -1699,6 +1725,53 @@ def _emptied(directory: TDirectoryFile) -> None:
         _emptied(below)
 
 
+class _MemBlock:
+    """Minimal ``TMemFile::TMemBlock`` head exposing ``fBuffer`` for zero-copy checks."""
+
+    def __init__(self, buf: Any = None) -> None:
+        self.fBuffer = buf
+
+
+def _unwrap_external(source: Any) -> tuple[Any, Any, int | None]:
+    """Unwrap an external buffer (``ZeroCopyView_t``, ``shared_ptr``, vector, or bytes)."""
+    if isinstance(source, TMemFile.ZeroCopyView_t):
+        return source, source.fStart, source.fSize
+    inner = source.get() if callable(getattr(source, "get", None)) else source
+    if isinstance(inner, (bytes, bytearray, memoryview)):
+        return inner, inner, len(inner)
+    if hasattr(inner, "__len__") and hasattr(inner, "__getitem__"):
+        return inner, inner, None
+    return None, None, None
+
+
+def _external_bytes(source: Any, size: int | None = None) -> bytes:
+    """Read current bytes from a live external view, vector, string, or bytes-like object."""
+    if isinstance(source, TMemFile.ZeroCopyView_t):
+        raw = source.fStart
+        if isinstance(raw, str):
+            data = raw.encode("utf-8") + b"\x00"
+            return data[: source.fSize]
+        return bytes(raw)[: source.fSize]
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        raw_b = bytes(source)
+        return raw_b if size is None else raw_b[:size]
+    data = bytes(ord(b) if isinstance(b, str) else int(b) & 0xFF for b in source)
+    return data if size is None else data[:size]
+
+
+def _copy_into_ref(container: Any, start: int, data: bytes, maxsize: Any) -> int:
+    """Copy ``data`` into a C++ ``ItemRef`` target (e.g. ``&vec.front()`` or ``&vec[0]``)."""
+    room = max(0, len(container) - start)
+    limit = room if maxsize is None else min(room, int(maxsize))
+    count = min(limit, len(data))
+    data_buf = getattr(container, "_data", container)
+    signed = getattr(getattr(data_buf, "dtype", None), "kind", "") == "i"
+    for i in range(count):
+        byte = data[i]
+        container[start + i] = byte - 256 if signed and byte > 127 else byte
+    return count
+
+
 class TMemFile(TFile):
     """``TMemFile(name, option)``: a ROOT file kept in memory, never on disk.
 
@@ -1710,17 +1783,50 @@ class TMemFile(TFile):
 
     CLASS_TITLE = "A ROOT file in memory"
 
+    class ZeroCopyView_t:
+        """``TMemFile::ZeroCopyView_t``: non-owning buffer + size view for zero-copy reading."""
+
+        def __init__(self, start: Any = b"", size: Any = 0) -> None:
+            self.fStart = start
+            self.fSize = int(size)
+
     def __init__(self, fname: Any, *args: Any) -> None:
         self._memory = io.BytesIO()
-        if args and isinstance(args[0], (bytes, bytearray, memoryview)):
-            size = int(args[1]) if len(args) > 1 else len(args[0])
-            self._memory = io.BytesIO(bytes(args[0])[:size])
-            updating = len(args) > 2 and str(args[2]).upper().strip() == "UPDATE"
-            args = ("UPDATE" if updating else "READ", *args[3:])
+        self._external: Any = None
+        self._external_size: int | None = None
+        self._raw = "filetype=raw" in str(fname).lower()
+        self._raw_open = self._raw
+        self.fBlockList = _MemBlock()
+        if args and not isinstance(args[0], str):
+            args = self._given(args)
         super().__init__(fname, *args)
+
+    def _given(self, args: tuple[Any, ...]) -> tuple[Any, ...]:
+        """Take the buffer ``args`` begin with, if one it is, and give back the option and the
+        title after it. What is added to one opened to be updated goes in a copy of it."""
+        ext, buf, fixed = _unwrap_external(args[0])
+        if ext is None:
+            return args
+        sized = len(args) > 1 and isinstance(args[1], int)
+        size = int(args[1]) if sized else fixed
+        rest = args[2:] if sized else args[1:]
+        self.fBlockList = _MemBlock(buf)
+        self._memory = io.BytesIO(_external_bytes(ext, size))
+        if rest and str(rest[0]).upper().strip() == "UPDATE":
+            return ("UPDATE", *rest[1:])
+        self._external, self._external_size = ext, size
+        return ("READ", *rest[1:])
+
+    def _current_bytes(self) -> bytes:
+        """Current file bytes, re-reading any live external buffer without copying on open."""
+        if self._external is not None:
+            return _external_bytes(self._external, self._external_size)
+        return self._memory.getvalue()
 
     def _open(self, name: str) -> None:
         """Read the bytes given, or write into memory; there is nothing to read without them."""
+        if self._raw:
+            return
         if self._option == "READ" and not self._memory.getbuffer().nbytes:
             message("Error", "TMemFile::TMemFile", "no buffer to read %s from", name)
             self._zombie = True
@@ -1757,8 +1863,28 @@ class TMemFile(TFile):
             self._writing.checkpoint()
         return self._memory.getvalue()
 
+    @templated
+    def Get(self, namecycle: Any) -> Any:
+        """``Get``: refresh from any live external buffer before looking up ``namecycle``."""
+        if self._external is not None and not self._raw:
+            self._memory = io.BytesIO(self._current_bytes())
+            self._keys.clear()
+            self._read.clear()
+            self._list.Clear()
+            self._read_file(self._name)
+        return super().Get(namecycle)
+
+    def IsOpen(self) -> bool:
+        return self._raw_open or super().IsOpen()
+
+    def Close(self, option: str = "") -> None:
+        super().Close(option)
+        self._raw_open = False
+
     def GetSize(self) -> int:
         """``GetSize``: the bytes written into memory so far."""
+        if self._external is not None:
+            return len(self._current_bytes())
         return self._memory.getbuffer().nbytes
 
     def GetBytesWritten(self) -> int:
@@ -1780,10 +1906,12 @@ class TMemFile(TFile):
     def CopyTo(self, target: Any, maxsize: Any = None) -> int:
         """``CopyTo(buffer[, maxsize])``: the file's bytes, as many as fit, into a buffer;
         or all of them, put in a ``TBuffer`` - a message, say - after what it holds."""
-        data = self._memory.getvalue()
+        data = self._current_bytes()
         if hasattr(target, "WriteBuf"):
             target.WriteBuf(data)
             return len(data)
+        if hasattr(target, "container") and hasattr(target, "key"):
+            return _copy_into_ref(target.container, int(target.key), data, maxsize)
         view = memoryview(target).cast("B")
         limit = len(view) if maxsize is None else min(len(view), int(maxsize))
         count = min(limit, len(data))

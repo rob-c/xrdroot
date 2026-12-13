@@ -242,12 +242,17 @@ def MakeNullPointer(t: Any = None) -> Any:
 
 
 #: Objects remembered by ``id`` so ``BindObject(addressof(x), cls)`` recovers ``x``.
-_ADDRESSED_WEAK: dict[int, Any] = {}
+_ADDRESSED_WEAK: weakref.WeakValueDictionary[int, Any] = weakref.WeakValueDictionary()
+#: Lists and other objects unable to hold a weak reference need an explicit keeper.
+_ADDRESSED_STRONG: dict[int, Any] = {}
 
 
 def _remember_addressed(obj: Any) -> int:
     address = id(obj)
-    _ADDRESSED_WEAK[address] = obj
+    try:
+        _ADDRESSED_WEAK[address] = obj
+    except TypeError:
+        _ADDRESSED_STRONG[address] = obj
     return address
 
 
@@ -276,7 +281,7 @@ def BindObject(address: Any, kind: Any = "TObject") -> Any:
     if address is None or (isinstance(address, int) and address == 0):
         return MakeNullPointer(kind)
     if isinstance(address, int):
-        found = _ADDRESSED_WEAK.get(address)
+        found = _ADDRESSED_WEAK.get(address, _ADDRESSED_STRONG.get(address))
         if found is not None:
             return found
         raise TypeError(f"no object is known at address {address:#x}")

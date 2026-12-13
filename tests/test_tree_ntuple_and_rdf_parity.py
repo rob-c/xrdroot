@@ -903,3 +903,210 @@ def test_rdf_friends_snapshot_chain_and_persisted_ffriends(tmp_path: Path) -> No
     with pytest.raises(KeyError):
         _ = ch_miss["x"].typename
     ch_miss.close()
+
+
+def test_tfile_options_uuid_recursive_mkdir_and_decode_name_cycle(tmp_path: Path) -> None:
+    p = tmp_path / "opts.root"
+    ROOT.gEnv.SetValue("TFile.v630forwardCompatibility", 1)
+    try:
+        fw = ROOT.TFile(str(p), "RECREATE")
+        c_dir = fw.mkdir("a/b/c", "leaf title")
+        titles = (
+            c_dir.GetTitle(),
+            c_dir.GetMotherDir().GetTitle(),
+            c_dir.GetMotherDir().GetMotherDir().GetTitle(),
+        )
+        u1 = fw.GetUUID()
+        uuid_ok = (u1 is fw.GetUUID(), u1.AsString()[14] == "4")
+        bit_ok = fw.TestBit(ROOT.TFile.k630forwardCompatibility)
+        fw.Close()
+    finally:
+        ROOT.gEnv.SetValue("TFile.v630forwardCompatibility", 0)
+
+    fr = ROOT.TFile.Open(str(p), "READ_WITHOUT_GLOBALREGISTRATION")
+    not_listed = ROOT.gROOT.GetListOfFiles().FindObject(str(p)) is None
+    fr.Close()
+    assert (titles, uuid_ok, bit_ok, not_listed) == (
+        ("leaf title", "b", "a"), (True, True), True, True,
+    )
+
+    from pycxx.std.cells import Cell
+
+    buf = bytearray(8)
+    cyc = Cell(0)
+    ROOT.TDirectory.DecodeNameCycle("obj;32000", buf, cyc, 8)
+    c1 = cyc.value
+    ROOT.TDirectory.DecodeNameCycle("obj;33000", buf, cyc, 0)
+    c2 = cyc.value
+    small = bytearray(2)
+    ROOT.TDirectory.DecodeNameCycle("abcd;bad", small, cyc, 3)
+    c3 = cyc.value
+    ROOT.TDirectory.DecodeNameCycle("plain", object(), object())
+    assert (c1, c2, c3, bytes(small)) == (32000, 0, 0, b"ab")
+
+
+def test_directory_get_object_checks_requested_pointer_class(tmp_path: Path) -> None:
+    from pycxx.std.cells import Cell
+
+    p = tmp_path / "getobj.root"
+    f = ROOT.TFile.Open(str(p), "RECREATE")
+    sub = f.mkdir("a").mkdir("b")
+    sub.cd()
+    ROOT.TNamed("a", "payload").Write()
+    f.Close()
+
+    fr = ROOT.TFile.Open(str(p))
+    wrong = Cell(None, ctype="TDirectory*")
+    right = Cell(None, ctype="TNamed*")
+    voidp = Cell(None, ctype="void*")
+    unknown = Cell(None, ctype="NoSuchClassXYZ*")
+    fr.GetObject("a/b/a", wrong)
+    fr.GetObject("a/b/a", right)
+    fr.GetObject("a/b/a", voidp)
+    fr.GetObject("a/b/a", unknown)
+    got = (
+        wrong.value is None, right.value.GetTitle(),
+        voidp.value is not None, unknown.value is not None,
+    )
+    assert got == (True, "payload", True, True)
+    fr.Close()
+
+
+def test_tmemfile_external_live_buffer_zero_copy_and_copy_to_itemref() -> None:
+    from pycxx.std.cells import ItemRef
+
+    from xrdroot.pyroot.core.files import _external_bytes, _unwrap_external
+
+    def _make_buf(title: str) -> Any:
+        mf = ROOT.TMemFile("m.root", "RECREATE", "", 0)
+        mf.WriteTObject(ROOT.TNamed("name", title))
+        mf.Write()
+        vec = ROOT.std.vector["char"](mf.GetSize())
+        mf.CopyTo(ItemRef(vec, 0), len(vec))
+        mf.Close()
+        return vec
+
+    class _Shared:
+        def __init__(self, target: Any) -> None:
+            self._t = target
+
+        def get(self) -> Any:
+            return self._t
+
+    v1 = _make_buf("first title!")
+    v2 = _make_buf("other title!")
+    ro = ROOT.TMemFile("ro.root", _Shared(v1))
+    t1 = ro.Get("name").GetTitle()
+    for i, b in enumerate(_external_bytes(v2)):
+        v1[i] = b - 256 if b > 127 else b
+    t2 = ro.Get("name").GetTitle()
+    wret = ro.WriteTObject(ROOT.TNamed("x", "y"))
+
+    raw_bytes = _external_bytes(v2)
+    ro_b = ROOT.TMemFile("rob.root", raw_bytes)
+    t3 = ro_b.Get("name").GetTitle()
+
+    view_str = ROOT.TMemFile.ZeroCopyView_t("Hello!", 7)
+    raw = ROOT.TMemFile("raw.bin?filetype=raw", view_str)
+    out = ROOT.std.vector["char"](raw.GetSize())
+    copied = raw.CopyTo(ItemRef(out, 0))
+    view_b = ROOT.TMemFile.ZeroCopyView_t(b"abc", 3)
+    raw_b = ROOT.TMemFile("b.bin?filetype=raw", view_b)
+    ba = bytearray(4)
+    nb = raw_b.CopyTo(ba, 2)
+    raw_get = raw.Get("none")
+    for mf in (ro, ro_b, raw, raw_b):
+        mf.Close()
+    assert (t1, t2, t3, wret, copied, raw.fBlockList.fBuffer, nb, bytes(ba[:2]), raw_get) == (
+        "first title!", "other title!", "other title!", 0, 7, "Hello!", 2, b"ab", None,
+    )
+    assert (_unwrap_external(123), _external_bytes(b"abcd", 2), _external_bytes([65, 66], 1)) == (
+        (None, None, None), b"ab", b"A",
+    )
+    bad = ROOT.TMemFile("bad.root", 123)
+    assert bad.IsZombie()
+
+
+def test_tchain_deferred_friend_address_empty_notify_and_collection_notify(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p_main, p_fr, p_empty = tmp_path / "m.root", tmp_path / "f.root", tmp_path / "e.root"
+    ROOT.RDataFrame(2).Define("m", "rdfentry_ + 1").Snapshot("tm", str(p_main))
+    ROOT.RDataFrame(2).Define("f", "rdfentry_ + 10").Snapshot("tf", str(p_fr))
+    fe = ROOT.TFile(str(p_empty), "RECREATE")
+    te = ROOT.TTree("tm", "tm")
+    dummy = array.array("q", [0])
+    te.Branch("m", dummy, "m/L")
+    te.Write()
+    fe.Close()
+
+    # Empty friend TChain deferred SetBranchAddress + late Add + Scan
+    fm = ROOT.TFile(str(p_main))
+    tm = fm.Get("tm")
+    fc = ROOT.TChain("tf")
+    tm.AddFriend(fc)
+    vm, vf, vmiss = array.array("Q", [0]), array.array("Q", [0]), array.array("Q", [0])
+    rets = (
+        tm.SetBranchAddress("m", vm),
+        tm.SetBranchAddress("f", vf),
+        tm.SetBranchAddress("nope", vmiss),
+    )
+    fc.Add(str(p_fr))
+    tm.GetEntry(1)
+    scanned = tm.Scan("m:f")
+    fm.Close()
+    assert (rets, vm[0], vf[0], scanned) == ((0, 5, 5), 2, 11, 2)
+
+    # TChain::SetBranchAddress error uses TChain class name + TTree/TChain Notify & TList.Add(None)
+    seen: list[int] = []
+
+    class _Notified:
+        def Notify(self) -> bool:
+            seen.append(ch.GetTree().GetEntries())
+            return True
+
+    ch = ROOT.TChain("tm")
+    ch.Add(str(p_empty))
+    ch.Add(str(p_main))
+    ch.Add(str(p_empty))
+    capsys.readouterr()
+    miss_ret = ch.SetBranchAddress("wrong", vm)
+    err_text = capsys.readouterr().err
+    ch.SetNotify(_Notified())
+    ch.LoadTree(-1)
+    for e in range(3):
+        ch.LoadTree(e)
+    ch_plain = ROOT.TChain("tm")
+    ch_plain.Add(str(p_empty))
+    ch_plain.LoadTree(0)
+    ch_jump = ROOT.TChain("tm")
+    ch_jump.Add(str(p_main))
+    ch_jump.Add(str(p_main))
+    ch_jump.SetNotify(_Notified())
+    ch_jump.LoadTree(2)
+    assert (miss_ret < 0, "Error in <TChain::SetBranchAddress>" in err_text, seen[:3]) == (
+        True, True, [0, 2, 0],
+    )
+
+    tl, arr = ROOT.TList(), ROOT.TObjArray()
+    fired: list[int] = []
+
+    class _N:
+        def __init__(self, k: int) -> None:
+            self.k = k
+
+        def Notify(self) -> bool:
+            fired.append(self.k)
+            return True
+
+    tl.Add(_N(1))
+    tl.Add(None)
+    tl.Add(object())
+    arr.Add(_N(2))
+    t0 = ROOT.TTree("t0", "t0")
+    t0.LoadTree(0)
+    t0.SetNotify(tl)
+    t0.LoadTree(0)
+    t0.SetNotify(arr)
+    t0.LoadTree(0)
+    assert fired == [1, 2]

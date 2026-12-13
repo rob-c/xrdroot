@@ -15,6 +15,7 @@ class rule: Foo``, as both rootcling and genreflex warn and carry on.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from collections.abc import Sequence
@@ -33,6 +34,7 @@ __all__ = [
     "BuildError",
     "Strictness",
     "build_dictionary",
+    "generate_dictionary",
     "build_library",
     "build_aclic",
     "explained",
@@ -69,12 +71,14 @@ def explained(why: CxxError) -> BuildError:
 
 
 def _unit(
-    name: str, files: Sequence[Path], includes: Sequence[Path]
+    name: str, files: Sequence[Path], includes: Sequence[Path], *,
+    prefix: str = "", suffix: str = "",
 ) -> tuple[Library, Declared]:
     """``files`` translated as one unit into the library ``name``, and what they declare.
     What the translator refuses is raised as it refuses it: a build that cannot be done,
     not one that failed."""
     source = "".join(f'#include "{path.resolve()}"\n' for path in files)
+    source = prefix + source + suffix
     unity = str(Path.cwd() / name)
     directories = [*includes, *(path.parent for path in files), Path.cwd()]
     made, found = translated_unit(source, unity, list(dict.fromkeys(directories)))
@@ -118,6 +122,72 @@ def _elsewhere(rule: str) -> bool:
 
     head = bare.split("::")[0]
     return hasattr(pyroot, head)
+
+
+def _headers(headers: str, includes: list[Path]) -> list[Path]:
+    """Resolve quoted headers as local files, leaving system declarations to the dialect."""
+    files: list[Path] = []
+    for item in headers.split(";"):
+        name = item.strip().strip('<>"')
+        if not name:
+            continue
+        paths = (directory / name for directory in [Path.cwd(), *includes])
+        found = next((path for path in paths if path.is_file()), None)
+        if found is not None:
+            files.append(found.resolve())
+        elif not _virtual_header(name):
+            raise BuildError(f"Header '{name}' was not found on the interpreter's include path.")
+    return list(dict.fromkeys(files))
+
+
+def _virtual_header(name: str) -> bool:
+    """Standard headers and the dialect's own classes already have their implementations."""
+    if name in STANDARD or name in {"utility", "memory", "string_view", "type_traits"}:
+        return True
+    from ... import pyroot
+
+    return name == "ROOT/RVec.hxx" or hasattr(pyroot, Path(name).stem)
+
+
+def _generated(classes: list[str], headers: str) -> Library:
+    """Form one translation unit, forcing concrete template types through typedefs.
+
+    A typedef uses the type without constructing an instance, so a private or absent
+    default constructor does not get in the way of reflecting a specialisation.
+    """
+    from .aclic import _flags
+
+    defines, includes = _flags()
+    files = _headers(headers, includes)
+    suffix = "".join(
+        f"typedef {name} __dictionary_type_{i};\n"
+        for i, name in enumerate(classes) if "<" in name
+    )
+    library, found = _unit("AutoDict", files, includes, prefix="".join(defines), suffix=suffix)
+    absent = _unused(classes, found)
+    if absent:
+        raise BuildError(" ".join(absent))
+    library.aliases = {k: v for k, v in library.aliases.items()
+                       if not k.startswith("__dictionary_type_")}  # fmt: skip
+    signature = repr((classes, library.sources, defines, library.digest))
+    library.name = "AutoDict_" + hashlib.sha256(signature.encode()).hexdigest()[:16]
+    library.kind, library.selected = "dictionary", classes
+    return library
+
+
+def generate_dictionary(classes: str, headers: str) -> int:
+    """Install a generated dictionary in this session, only after the unit translates."""
+    from ...pyroot.core.messages import message
+    from .loading import load_library
+
+    selected_names = [name.strip() for name in classes.split(";") if name.strip()]
+    try:
+        library = _generated(selected_names, headers)
+    except CxxError as why:
+        message("Error", "TInterpreter::GenerateDictionary", str(why))
+        return 1
+    load_library(library)
+    return 0
 
 
 def _finish_dictionary(

@@ -38,12 +38,22 @@ def test_overloads_are_chosen_by_count_and_then_by_type(
     source = """
     int f(int a) { return 1; }
     int f(double a) { return 2; }
-    int f(int a, int b = 3) { return 10 + b; }
+    int f(int a, int b, int c = 0) { return 10 + b + c; }
     int g(const char *s) { return 100; }
     int g(int n) { return 200; }
     void t() { printf("%d %d %d %d %d\\n", f(1), f(1.5), f(1, 2), g("x"), g(4)); }
     """
     assert output(capsys, source) == "1 2 12 100 200\n"
+
+
+def test_default_arguments_do_not_break_an_overload_tie() -> None:
+    source = """
+    int f(int a) { return 1; }
+    int f(int a, int b = 3) { return 10 + b; }
+    int t() { return f(1); }
+    """
+    with pytest.raises(Refusal, match="ambiguous"):
+        run_source(source, "t.C", root=fake())
 
 
 def test_a_class_is_built_and_used_as_cpp_builds_and_uses_it(

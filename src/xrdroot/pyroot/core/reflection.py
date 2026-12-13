@@ -1161,6 +1161,15 @@ class ClassInfo:
         """``ClassInfo_Size``: how many bytes one object of the class takes."""
         return self._klass.Size() if self._klass is not None else 0
 
+    def FileName(self) -> str:
+        return self._klass.GetDeclFileName() if self._klass is not None else ""
+
+    def Property(self) -> int:
+        if self._klass is None:
+            return kIsNamespace
+        kind = self._klass._declaration()[2]
+        return {"struct": kIsStruct, "union": kIsUnion}.get(kind, kIsClass)
+
     def Tagnum(self) -> int:
         """``ClassInfo_Tagnum``: the interpreter's own number for the class, which is 0 here
         since nothing is tagged: a macro that memoises by it memoises once."""
@@ -1254,7 +1263,8 @@ class TClassTable(TObject):
         A name may be given qualified - ``geo::Shape`` - as ROOT's own table takes one: the
         class is the last part of it, which is the name the dictionary is under.
         """
-        text = _last(_known_as(str(name)))
+        normal = _known_as(str(name))
+        text = normal if "<" in normal else _last(normal)
         return TClass.GetClass(text, False, silent) if text in _with_dictionary() else None
 
     @staticmethod
@@ -1396,7 +1406,7 @@ class TClass(TNamed):
         alias = _double32_alias(spelled, text)
         if alias is not None:
             return alias
-        _autoload_shared_lib(text, load)
+        _autoload_shared_lib(text, load, spelled)
         found = TClass(text)
         LOADED_CLASSES[found.GetName()] = found
         return found
@@ -1537,20 +1547,31 @@ class TClass(TNamed):
         info = self._layout()
         return info[0] if info is not None else 0
 
+    def _declaration(self) -> tuple[str, int, str]:
+        """Where a class was declared, excluding the interpreter's unnamed input."""
+        file, line, kind = getattr(self._declared(), "_cxx_decl_", ("", -1, "class"))
+        if self._name not in GENERATED:
+            return "", -1, kind
+        return file, line, kind
+
     def GetDeclFileName(self) -> str:
-        return ""
+        return self._declaration()[0]
 
     def GetImplFileName(self) -> str:
         return ""
 
-    def GetDeclFileLine(self) -> int:
+    def GetImplFileLine(self) -> int:
         return -1
+
+    def GetDeclFileLine(self) -> int:
+        return self._declaration()[1]
 
     def Size(self) -> int:
         head = self._name.removeprefix("std::").split("<", 1)[0]
         if head in _STL_CLASS_SIZES:
             return _STL_CLASS_SIZES[head]
-        return 8 * max(1, len(self._fields()))
+        size = getattr(self._declared(), "_cxx_size_", None)
+        return int(size) if size is not None else 8 * max(1, len(self._fields()))
 
     GetClassSize = Size
 
@@ -1678,6 +1699,8 @@ class TClass(TNamed):
         current = self._layout()
         if current is None:
             return self._file_layout()
+        if not self.IsVersioned():
+            return current
         return next((info for info in FILE_INFOS.get(self._name, [])
                      if info[1] == current[1] and info[0] != current[0]), current)
 
@@ -1698,14 +1721,13 @@ class TClass(TNamed):
         if int(version) in slots:
             # ``TClass::GetStreamerInfo`` is the array's ``At(version)`` - the object a load's
             # duplicate sits at as much as any other, which is what ``pairEnumEvo`` walks.
-            return slots[int(version)]
-        _signature, held, _by_version = self._held()
-        current = self._current_layout()
-        if current is not None and int(version) in (0, int(current[1])):
-            return held[0] if held else None
-        # A version the class has no layout of answers its current one: ``TClass::GetStreamerInfo``
-        # is ``At(version)`` with a fall-back to the class's.
-        return None if not held else held[0]
+            found: TStreamerInfo | None = slots[int(version)]
+        else:
+            _signature, held, _by_version = self._held()
+            found = held[0] if held else None
+        if found is not None and self._layout() is None:
+            found.Build()
+        return found
 
     def _entry(self, layout: Layout, built: bool, from_memory: bool) -> TStreamerInfo:
         """One layout as the class lists it, set against the class in memory where there is one."""
@@ -1789,7 +1811,12 @@ class TClass(TNamed):
         declaration's, a member's dictionary's - treats a file's copy of that spelling as that
         layout.
         """
-        return self._reemulated() or self._own_dictionary()
+        file_first = (
+            not self._versioned()
+            and self._name in FILE_INFOS
+            and DESCRIBED.get(self._name) is None
+        )
+        return self._reemulated() or self._own_dictionary() or file_first
 
     def _held_layouts(self, mine: Layout | None, current: Layout | None) -> list[TStreamerInfo]:
         """The current layout, the one in memory where the file's is another, then each a file
@@ -1797,19 +1824,21 @@ class TClass(TNamed):
         keeps = self._keeps_records()
         held = [] if current is None else self._current_entries(current, mine, keeps)
         same = current[0] if current is not None else None
+        emulated_built = mine is None and _synthetic_pair(self._name)
         for info in FILE_INFOS.get(self._name, []):
             if keeps or info[0] != same:
-                held.append(self._entry(info, mine is None, False))
+                held.append(self._entry(info, emulated_built, False))
         return held
 
     def _current_entries(
         self, current: Layout, mine: Layout | None, keeps: bool
     ) -> list[TStreamerInfo]:
         """The current layout, the duplicate a load makes of it, and the one in memory."""
-        entries = [self._entry(current, True, current is mine)]
+        built = mine is not None or _synthetic_pair(self._name)
+        entries = [self._entry(current, built, current is mine)]
         if self._name in RELOADED and not keeps:
             # A load re-emulated the class, so its current layout is in the array twice.
-            entries.append(self._entry(current, True, current is mine))
+            entries.append(self._entry(current, built, current is mine))
         if mine is not None and mine[0] != current[0]:
             entries.append(self._entry(mine, True, True))
         return entries
@@ -1875,7 +1904,7 @@ class TClass(TNamed):
         made = TObjArray(STREAMER_INFO_SLOTS)
         slots: dict[int, TStreamerInfo] = {}
         mine = self._layout()
-        if self._own_dictionary():
+        if self._own_dictionary() and not self._versioned():
             # A class with a dictionary of its **own** is listed from slot 0: ROOT registers the
             # layout that dictionary gives it there - an unversioned class has no class version to
             # file it under - and each record a file holds from 1, in the order it was met. That is
@@ -2787,9 +2816,15 @@ class TStreamerInfo(TNamed):
         recorded - a type a hundred above the file's own - its offset missing, and no new
         type, which is what ``checkWarn`` reads back.
         """
-        mine = TClass(self._name)._layout()
-        compared = self._from_file and not self._as_read
-        return compared and mine is not None and mine[0] != self._checksum
+        cls = TClass(self._name)
+        mine = cls._layout()
+        compared = self._from_file and not self._as_read and cls.IsVersioned()
+        return (
+            compared
+            and mine is not None
+            and mine[1] == self._version
+            and mine[0] != self._checksum
+        )
 
     def _new_types(self) -> list[int]:
         """Each element's *new* type: the code the same member has in the layout in memory,
@@ -3360,8 +3395,20 @@ def _double32_alias(spelled: Any, text: str) -> TClass | None:
     return LOADED_CLASSES.get(alt)
 
 
-def _autoload_shared_lib(text: str, load: bool) -> None:
-    """Load any library manually mapped to ``text`` via ``SetClassSharedLibs``."""
+def _load_container(text: str) -> None:
+    """Type information for a standard collection asks for its dictionary library."""
+    from .system import gSystem
+    from .troot import gInterpreter
+
+    head = text.partition("<")[0]
+    if gInterpreter.autoloading and head in COLLECTIONS:
+        gSystem.Load(f"lib{head}Dict")
+
+
+def _autoload_shared_lib(text: str, load: bool, spelled: Any = None) -> None:
+    """Look up type information, explicitly mapped libraries and qualified names."""
+    if spelled is not None and load:
+        _load_container(text)
     if not load or _declared(text) is not None or _class_named(text) is not None:
         return
     from .interpmeta import get_class_shared_libs
@@ -3371,6 +3418,11 @@ def _autoload_shared_lib(text: str, load: bool) -> None:
         from .system import gSystem
 
         gSystem.Load(lib)
+    elif "::" in text:
+        from .troot import gInterpreter
+
+        if gInterpreter.autoloading:
+            gInterpreter.AutoLoad(text)
 
 
 #: LP64 ``sizeof`` for standard library containers reported by ``TClass::GetClassSize``.

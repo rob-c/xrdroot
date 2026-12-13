@@ -221,6 +221,23 @@ class TDirectory(TNamed):
             cached[name] = found
         return cached[name]
 
+    @staticmethod
+    def DecodeNameCycle(
+        namecycle: Any, name: Any, cycle: Any, namesize: int = 0
+    ) -> None:
+        """``TDirectory::DecodeNameCycle``: split ``name;cycle`` into buffer and 16-bit cycle."""
+        base, sep, raw = str(namecycle).partition(";")
+        limit = int(namesize) - 1 if int(namesize) > 0 else len(base)
+        encoded = base.encode("utf-8")[:limit]
+        if hasattr(name, "__setitem__"):
+            for i, byte in enumerate(encoded):
+                name[i] = byte
+            if len(encoded) < len(name):
+                name[len(encoded)] = 0
+        cyc = _parse_cycle(raw) if sep else 9999
+        if hasattr(cycle, "value"):
+            cycle.value = cyc
+
     def GetObject(self, namecycle: Any, holder: Any = None) -> Any:
         """``GetObject(name, ptr)``: what ``Get`` finds, read *as the class the pointer names*,
         into ``ptr`` - and handed back.
@@ -236,7 +253,10 @@ class TDirectory(TNamed):
         if hasattr(holder, "value"):
             from .declared import requested_object
 
-            found = requested_object(found, str(getattr(holder, "ctype", "") or ""))
+            ctype = str(getattr(holder, "ctype", "") or "")
+            found = requested_object(found, ctype)
+            if found is not None and not _matches_requested(found, ctype):
+                found = None
             holder.value = found
         return found
 
@@ -519,6 +539,28 @@ class _CurrentFile:
 
 #: ``gFile``, always the current file.
 gFile: Any = _CurrentFile()
+
+
+def _parse_cycle(raw: str) -> int:
+    """Parse ``name;cycle`` suffix as signed 16-bit ``short`` (overflow or bad text -> 0)."""
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return 0
+    return parsed if -32768 <= parsed <= 32767 else 0
+
+
+def _matches_requested(found: Any, spelled: str) -> bool:
+    """Whether ``found`` satisfies ``GetObject``'s requested C++ pointer class."""
+    name = spelled.replace("const ", "").replace("*", "").strip()
+    if not name or name in ("void", "TObject") or not hasattr(found, "InheritsFrom"):
+        return True
+    from .reflection import TClass
+
+    cls = TClass.GetClass(name)
+    if cls is None or not cls.HasDictionary():
+        return True
+    return bool(found.InheritsFrom(name))
 
 
 def _in_open_file(path: str) -> Any:

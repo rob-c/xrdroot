@@ -157,6 +157,8 @@ class _Reading(_TreeCore):
         """Return the first friend tree owning branch or leaf ``name``, else ``None``."""
         all_friends = getattr(self, "_all_friends", lambda: list(getattr(self, "_friends", ())))
         for _, friend in all_friends():
+            if hasattr(friend, "_files") and not friend._files:
+                continue
             if friend._branch_info(name) is not None or friend._leaf_info(name) is not None:
                 return friend
         return None
@@ -184,8 +186,34 @@ class _Reading(_TreeCore):
         owner = self._friend_has_branch(name)
         if owner is not None:
             return int(owner.SetBranchAddress(name, address, ptr))
-        print(f"Error in <TTree::SetBranchAddress>: unknown branch -> {name}", file=sys.stderr)
+        if self._defer_to_empty_friends(name, address, ptr):
+            return 5  # TTree::kNoCheck: friend chain has no files yet
+        cls = getattr(self, "_classname", "TTree")
+        print(f"Error in <{cls}::SetBranchAddress>: unknown branch -> {name}", file=sys.stderr)
         return MISSING_BRANCH
+
+    def _defer_to_empty_friends(self, name: str, address: Any, ptr: Any) -> bool:
+        """Queue ``(name, address, ptr)`` on any friend ``TChain`` with no files yet."""
+        all_friends = getattr(self, "_all_friends", lambda: list(getattr(self, "_friends", ())))
+        empty = [f for _, f in all_friends() if hasattr(f, "_files") and not f._files]
+        if not empty:
+            return False
+        from ..core.messages import message
+
+        for friend in empty:
+            message(
+                "Warning",
+                "TChain::SetBranchAddress",
+                'Could not load the first tree in chain "%s", no dataset schema available. '
+                'Thus, it is not possible to know whether the branch name "%s" corresponds '
+                "to an available branch or not. This could happen if the chain has no files "
+                "connected yet, make sure to add files to the chain before calling "
+                "'TChain::SetBranchAddress'.",
+                friend.GetName(),
+                name,
+            )
+            friend._pending_addresses.append((name, address, ptr))
+        return True
 
     def _own(self, column: str, address: Any) -> None:
         """Keep ``address`` for this tree's own reads: the object a branch was declared with.
@@ -268,6 +296,8 @@ class _Reading(_TreeCore):
 
     def LoadTree(self, entry: int) -> int:
         """Make ``entry`` the one being read; which it is in its own tree comes back."""
+        if getattr(self, "_notify", None) is not None:
+            self._notify.Notify()
         if not 0 <= entry < self.GetEntries():
             return -2
         self._read_entry = int(entry)

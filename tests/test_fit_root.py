@@ -174,7 +174,7 @@ def test_a_fit_under_implicit_multithreading_sums_its_points_as_roots_threads_do
 ):
     """``data/threaded_fits.C``'s lines beside ROOT 6.40.04's own: the EDM to its last digit is
     another for each number of threads. Minuit2 and the formula are fused as well, by switches of
-    their own."""
+    their own. The machine is one of four cores, since no more threads than cores are given."""
     from pyfit.function import nodes
     from pyminuit.minuit2 import fma
 
@@ -182,5 +182,6 @@ def test_a_fit_under_implicit_multithreading_sums_its_points_as_roots_threads_do
 
     monkeypatch.setattr(fma, "CONTRACTS", True)
     monkeypatch.setattr(nodes, "CONTRACTS", True)
+    monkeypatch.setattr("os.cpu_count", lambda: 4)
     run(DATA / "threaded_fits.C")
     assert capsys.readouterr().out == (DATA / "threaded_fits.txt").read_text()

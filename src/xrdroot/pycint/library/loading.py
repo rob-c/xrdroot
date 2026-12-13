@@ -115,6 +115,15 @@ class CxxNamespace:
 
         return looked_up(found, name, object.__getattribute__(self, "__cpp_name__"))
 
+    def __getattr__(self, name: str) -> Any:
+        """A later library can extend an existing namespace, including a nested one."""
+        from ...pyroot.core.troot import gInterpreter
+
+        if not name.startswith("_") and gInterpreter.autoloading:
+            if autoload(f"{self.__cpp_name__}::{name}"):
+                return self.__getattribute__(name)
+        raise AttributeError(name)
+
 
 @dataclass
 class Loaded:
@@ -610,7 +619,22 @@ def provides(library: Library, name: str) -> bool:
     """
     if name in library.names or any(each.get("name") == name for each in library.enums):
         return True
+    if "::" in name:
+        return name in library.classes or _contains(library.namespaces, name)
     return any(each.split("::")[0] == name for each in library.classes)
+
+
+def _contains(scope: dict[str, Any], name: str) -> bool:
+    """Check a complete qualified name without triggering another lookup."""
+    parts = name.split("::")
+    for part in parts[:-1]:
+        inside = scope.get(part)
+        if isinstance(inside, CxxNamespace):
+            inside = vars(inside)
+        if not isinstance(inside, dict):
+            return False
+        scope = inside
+    return parts[-1] in scope
 
 
 def _candidates() -> list[Path]:
@@ -623,7 +647,8 @@ AUTOLOADING: set[str] = set()
 
 def autoload(name: str) -> bool:
     """Load the library on the search path that provides ``name``; whether it is declared now."""
-    return _providing_loaded(name) and name in DECLARED
+    bare = name.partition("<")[0].strip().removeprefix("::")
+    return _providing_loaded(bare) and _contains(DECLARED, bare)
 
 
 def autoload_enum(name: str) -> bool:
@@ -675,7 +700,7 @@ MAPPED = ("class", "namespace", "typedef", "enum")
 ROOTMAPS: dict[str, tuple[int, dict[str, str]]] = {}
 
 
-def parse_rootmap(text: str) -> dict[str, str]:
+def parse_rootmap(text: str, *, qualified: bool = False) -> dict[str, str]:
     """What a rootmap file says: for each name a program may ask for, the library it is in.
 
     A section opens with its library in brackets - ``[ libFoo ]``, the first one named when
@@ -690,7 +715,10 @@ def parse_rootmap(text: str) -> dict[str, str]:
         if line.startswith("["):
             library = "".join(line[1:].partition("]")[0].split()[:1])
         elif library and kind in MAPPED:
-            found.setdefault(listed.split("<")[0].split("::")[0].strip(), library)
+            name = listed.partition("<")[0].strip()
+            found.setdefault(name.partition("::")[0], library)
+            if qualified:
+                found.setdefault(name, library)
     return found
 
 
@@ -700,7 +728,8 @@ def _rootmap(path: Path) -> dict[str, str]:
         stamp = path.stat().st_mtime_ns
         kept = ROOTMAPS.get(str(path))
         if kept is None or kept[0] != stamp:
-            kept = ROOTMAPS[str(path)] = stamp, parse_rootmap(path.read_text(errors="replace"))
+            mapping = parse_rootmap(path.read_text(errors="replace"), qualified=True)
+            kept = ROOTMAPS[str(path)] = stamp, mapping
     except OSError:
         return {}
     return kept[1]

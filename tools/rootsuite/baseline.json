@@ -1860,7 +1860,7 @@
   "roottest/root/meta/autoloading/ROOT7114": "PASS",
   "roottest/root/meta/autoloading/ROOT7114classes-libgen-build": "PASS",
   "roottest/root/meta/autoloading/TriggerTypeDefs-libgen-build": "PASS",
-  "roottest/root/meta/autoloading/Typeinfo": "FAIL",
+  "roottest/root/meta/autoloading/Typeinfo": "PASS",
   "roottest/root/meta/autoloading/avoidAutoParsing/avoidParsingNoSpace": "PASS",
   "roottest/root/meta/autoloading/avoidAutoParsing/avoidParsingSpace": "PASS",
   "roottest/root/meta/autoloading/avoidAutoParsing/libDataObject-build": "PASS",
