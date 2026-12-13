@@ -29,6 +29,10 @@ Report = Callable[[str, str, str], None]
 #: The smallest ratio of a pivot, or an eigenvalue, to the largest that is not taken for zero.
 EPSILON = 1.0e-13
 
+#: What rounding leaves of a pivot that is zero, as a part of the diagonal element it was and for
+#: each row that was taken from it: a double's last place.
+_ROUNDING = float(np.finfo(np.float64).eps)
+
 _METHOD = "InvertMSparseSymmPos"
 
 
@@ -93,14 +97,25 @@ def _elimination_order(matrix: Matrix) -> _Order:
     return _Order(indices[:alone], indices[alone:stop], indices[stop:])
 
 
-def _cholesky_inverse(matrix: Matrix, epsilon: float) -> Matrix | None:
-    """The inverse from a Cholesky factor, or nothing where a pivot is as good as zero."""
+def _rounding(matrix: Matrix) -> Matrix:
+    """How large a pivot of each row may be, and be nothing but what rounding left of zero."""
+    return _ROUNDING * len(matrix) * np.diagonal(matrix)
+
+
+def _cholesky_inverse(matrix: Matrix, epsilon: float, nothing: Matrix) -> Matrix | None:
+    """The inverse from a Cholesky factor, or nothing where a pivot is as good as zero.
+
+    The last pivot of a singular matrix is what rounding left of nothing, above zero or below it
+    as the processor has it, and the factor holds its square root, which is far from as small. So
+    the square is compared with ``nothing``, the rounding of the diagonal element it was before
+    any row was taken from it: a matrix is singular on every machine, or on none.
+    """
     try:
         factor = np.linalg.cholesky(matrix)
     except np.linalg.LinAlgError:
         return None
     pivots = np.diagonal(factor)
-    if pivots.min() / pivots.max() < epsilon * len(matrix):
+    if (pivots * pivots <= nothing).any() or pivots.min() / pivots.max() < epsilon * len(matrix):
         return None
     inverse = np.linalg.inv(factor)
     return np.asarray(inverse.T @ inverse)
@@ -114,7 +129,8 @@ def _bordered_inverse(matrix: Matrix, order: _Order, epsilon: float) -> Matrix |
         return None
     border = matrix[np.ix_(rest, linked)]
     folded = -border / pivots
-    lower = _cholesky_inverse(matrix[np.ix_(rest, rest)] + folded @ border.T, epsilon)
+    folded_in = matrix[np.ix_(rest, rest)] + folded @ border.T
+    lower = _cholesky_inverse(folded_in, epsilon, _rounding(matrix)[rest])
     if lower is None:
         return None
     side = lower @ folded
