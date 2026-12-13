@@ -563,9 +563,12 @@ def test_the_integrator_defaults_are_settable_and_read_back():
 
     options = maths.IntegratorOneDimOptions
     was = options.GetDefaultIntegrator()
+    relative, absolute = options.GetDefaultRelTolerance(), options.GetDefaultAbsTolerance()
     options.SetDefaultIntegrator("Gauss")
     assert options.GetDefaultIntegrator() == "Gauss"
     options.SetDefaultRelTolerance(1e-6)
     options.SetDefaultAbsTolerance(1e-9)
     assert options.GetDefaultRelTolerance() == 1e-6 and options.GetDefaultAbsTolerance() == 1e-9
     options.SetDefaultIntegrator(was)
+    options.SetDefaultRelTolerance(relative)  # every integrator made after this starts with them
+    options.SetDefaultAbsTolerance(absolute)
