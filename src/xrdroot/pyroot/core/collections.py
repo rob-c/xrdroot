@@ -284,10 +284,21 @@ class TCollection(TObject):
 
     def Add(self, obj: Any, opt: str = "") -> None:
         """``Add(obj[, opt])``: at the end, ROOT's option naming the object when it names one."""
+        if obj is None and type(self) is TList:
+            from .messages import message
+
+            message("Error", "TList::AddLast", "argument is a null pointer")
         _named_by(obj, opt)
         with MUTEX:
             self._items.append(obj)
             self._included(obj)
+
+    def Notify(self) -> bool:
+        """``TCollection::Notify()``: invoke ``Notify()`` on every non-null element."""
+        for item in self._items:
+            if item is not None and hasattr(item, "Notify"):
+                item.Notify()
+        return True
 
     def AddLast(self, obj: Any) -> None:
         with MUTEX:

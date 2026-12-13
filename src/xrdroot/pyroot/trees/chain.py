@@ -144,6 +144,8 @@ class TChain(TTree):
 
     def __init__(self, name: str = "", title: str = "", *rest: Any) -> None:
         self._loaded_trees: dict[int, Any] = {}
+        self._pending_addresses: list[tuple[str, Any, Any]] = []
+        self._notifying_tree: int | None = None
         super().__init__(name, title, dir=False)
         self._directory = None
         self._store = None
@@ -190,7 +192,20 @@ class TChain(TTree):
         self._files.extend((each, tree) for each in found)
         self._source = None
         self._changed()
+        self._bind_pending()
         return len(found)
+
+    def _bind_pending(self) -> None:
+        """Bind addresses deferred before files were added to this chain."""
+        if not self._files or not self._pending_addresses:
+            return
+        remaining: list[tuple[str, Any, Any]] = []
+        for bname, address, ptr in self._pending_addresses:
+            if self._branch_info(bname) is not None or self._leaf_info(bname) is not None:
+                self.SetBranchAddress(bname, address, ptr)
+            else:
+                remaining.append((bname, address, ptr))
+        self._pending_addresses = remaining
 
     def AddFile(self, name: str, nentries: int = -1, tname: str = "") -> int:
         return self.Add(f"{name}/{tname}" if tname else name)
@@ -241,6 +256,8 @@ class TChain(TTree):
 
     def GetTreeNumber(self) -> int:
         """Which file the entry last read is in, counting from zero."""
+        if self._notifying_tree is not None:
+            return self._notifying_tree
         if self._read_entry < 0:
             return -1
         return self._home(self._read_entry)[0]
@@ -250,13 +267,32 @@ class TChain(TTree):
         number = max(at for at, start in enumerate(starts[:-1]) if start <= entry)
         return number, entry - starts[number]
 
+    def _notify_empty(self, low: int, high: int) -> None:
+        """Invoke ``Notify()`` for any 0-entry trees in ``range(low, high)``."""
+        if self._notify is None or low >= high:
+            return
+        starts = self._backing().starts()
+        for idx in range(low, high):
+            if starts[idx] == starts[idx + 1]:
+                self._notifying_tree = idx
+                try:
+                    self._notify.Notify()
+                finally:
+                    self._notifying_tree = None
+                self._file_number = idx
+
     def LoadTree(self, entry: int) -> int:
         """Make ``entry`` the one being read; its number in its own file's tree comes back."""
-        if not 0 <= entry < self.GetEntries():
+        total = self.GetEntries()
+        if not 0 <= entry < total:
+            if entry >= total and self._files:
+                self._notify_empty(self._file_number + 1, len(self._files))
             return -2
+        number, local = self._home(int(entry))
+        self._notify_empty(self._file_number + 1, number)
         self._read_entry = int(entry)
         self._take_up(int(entry))
-        return self._home(int(entry))[1]
+        return local
 
     def GetEntry(self, entry: int = 0, getall: int = 0) -> int:
         """``TChain::GetEntry``: the entry read; the file it was read from is held after."""

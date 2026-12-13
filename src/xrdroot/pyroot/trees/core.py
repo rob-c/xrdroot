@@ -264,16 +264,21 @@ class _TreeCore(_TObjectLike):
 
     def _befriend(self, backing: Any) -> None:
         """Give what is read the friends that can be read beside it, entry for entry."""
+        if not hasattr(backing, "add_friend"):
+            return
         for alias, friend in self._friends:
-            if len({tree for _, tree in getattr(friend, "_files", [])}) > 1:
-                continue  # a chain of trees of names of their own is read as a patchwork
-            other = friend._backing()
-            if not hasattr(backing, "add_friend") or alias in backing.friends:
-                continue
-            # A tree with no entries of its own takes its friends' count, so a friend is
-            # attached to it however long it is; otherwise the two read entry for entry.
-            if len(backing) == 0 or len(other) >= len(backing):
-                backing.add_friend(other, alias)
+            self._attach_friend(backing, alias, friend)
+
+    def _attach_friend(self, backing: Any, alias: str, friend: Any) -> None:
+        """Attach one friend to ``backing`` when it is populated and compatible."""
+        if alias in backing.friends:
+            return
+        files = getattr(friend, "_files", None)
+        if files is not None and (not files or len({tree for _, tree in files}) > 1):
+            return
+        other = friend._backing()
+        if len(backing) == 0 or len(other) >= len(backing):
+            backing.add_friend(other, alias)
 
     def _layout(self) -> list[BranchInfo]:
         if self._layout_cache is None:

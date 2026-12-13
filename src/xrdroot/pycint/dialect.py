@@ -318,6 +318,9 @@ RETURNED = {
     #: the base's address, which is how roottest's ``datamodelevolution`` generator walks a
     #: class's bases. Without the type the sum reads as a string concatenation.
     ("TClass", "GetBaseClassOffset"): "Int_t",
+    ("TChain", "GetCurrentFile"): "TFile*",
+    ("TTree", "GetCurrentFile"): "TFile*",
+    ("TChain", "GetFile"): "TFile*",
     #: The same for a member of a class a macro declares: ``*(int *)(((char *)obj) +
     #: member->GetOffset()) = v`` is how roottest's ``datamodelevolution`` fills one, and a sum of
     #: no known type reads as a string concatenation there too.

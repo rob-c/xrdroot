@@ -209,9 +209,12 @@ class _Friends(_Reading):
         return view
 
     def _chain_friends(self, backing: Any) -> Any:
-        """Attach unindexed friends to a ``Chain`` view when ``backing`` has no ``friends`` map."""
+        """Attach unindexed friends to ``backing`` (or a ``Chain`` view without ``add_friend``)."""
         friends = self._all_friends()
-        if not friends or hasattr(backing, "add_friend"):
+        if not friends:
+            return backing
+        if hasattr(backing, "add_friend"):
+            self._befriend(backing)
             return backing
         from .copying import subset
 
