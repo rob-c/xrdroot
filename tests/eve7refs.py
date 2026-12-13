@@ -161,16 +161,35 @@ def _buffers_differ(root: list[list[float]], buffers: Any, unordered: bool) -> l
     return found
 
 
-def scene_differs(name: str, unordered: tuple[str, ...] = ()) -> list[str]:
+def _filled(vertices: Any) -> Any:
+    """The least box round some vertices: its two corners."""
+    places = np.asarray(vertices, dtype=float).reshape(-1, 3)
+    return np.vstack([places.min(axis=0), places.max(axis=0)])
+
+
+def _fill_differs(root: list[list[float]], buffers: Any) -> list[str]:
+    """Whether a shape that was cut fills another box than ROOT's, or is placed elsewhere."""
+    theirs, ours = _filled(root[1]), _filled(buffers.vertices)
+    near = np.allclose(ours, theirs, rtol=0, atol=1e-4 * float(np.abs(theirs).max()))
+    placed = len(root[0]) == len(buffers.matrix) and np.allclose(root[0], buffers.matrix, atol=1e-4)
+    return ([] if near else ["the box it fills"]) + ([] if placed else ["where it is"])
+
+
+def scene_differs(
+    name: str, unordered: tuple[str, ...] = (), cut: tuple[str, ...] = ()
+) -> list[str]:
     """How the display differs from ROOT's dump of a macro's. The triangles of the elements
-    called ``unordered`` are counted only, GLU having found others that cover the same faces."""
+    called ``unordered`` are counted only, GLU having found others that cover the same faces, and
+    those called ``cut`` are asked only which box they fill."""
     theirs, ours = [_dumped(line) for line in _read(name, "dump").splitlines()], elements()
     if len(theirs) != len(ours):
         return [f"{len(theirs)} elements in ROOT, {len(ours)} here"]
     found = []
     for (depth, core, buffers), (here, told, drawn) in zip(theirs, ours, strict=True):
         differs = told_apart(core, told) + ([] if depth == here else ["its depth"])
-        if buffers is not None:
+        if buffers is not None and core["fName"].removesuffix(" [P]") in cut:
+            differs = _fill_differs(buffers, drawn)
+        elif buffers is not None:
             differs += _buffers_differ(buffers, drawn, core["fName"] in unordered)
         found += [f"{core['_typename']} {core['fName']!r}: {one}" for one in differs]
     return found

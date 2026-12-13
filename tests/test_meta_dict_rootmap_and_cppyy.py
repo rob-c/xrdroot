@@ -205,7 +205,9 @@ def test_tclass_cansplit_stl_size_and_list_of_functions() -> None:
     pings = methods.GetListForObject("ping")
     assert pings is not None and pings.GetSize() >= 1
     assert methods.GetListForObject("no_such_method") is None
-    # an enumeration is a class of its own in PyROOT, whose values are its numbers
+
+
+def test_the_interpreters_error_code_is_a_class_of_its_own_as_in_pyroot() -> None:
     assert ROOT.TInterpreter.EErrorCode is not int
     assert issubclass(ROOT.TInterpreter.EErrorCode, int)
     assert ROOT.TInterpreter.EErrorCode.kProcessing == ROOT.TInterpreter.kProcessing == 99

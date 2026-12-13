@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import platform
+from types import SimpleNamespace
 
 import pytest
 
@@ -27,6 +29,11 @@ PRINTED = (
 )  # fmt: skip
 #: Those whose triangles on a plane GLU finds in another order.
 UNORDERED = {"elements": ("ball [P]", "rings [P]"), "oddments": ("part polycone [P]",)}
+#: Shapes one of which was cut by another along faces that touch. Which of two such faces is
+#: kept, and so how many corners there are, hangs on the last bit of a sine or a cosine, where
+#: glibc's are not those of the Mac ROOT ran on: elsewhere they are asked which box they fill.
+CUT = {} if platform.system() == "Darwin" else {
+    "cuts": ("k6", "k7", "k9", "k10"), "elements": ("cut",)}  # fmt: skip
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +63,16 @@ pytestmark = pytest.mark.usefixtures("fused")
 def test_the_elements_of_a_scene_are_those_root_makes(name, capsys):
     eve7refs.run(name)
     assert _lines_differ(name, capsys.readouterr().out) == []
-    assert eve7refs.scene_differs(name, UNORDERED.get(name, ())) == []
+    assert eve7refs.scene_differs(name, UNORDERED.get(name, ()), CUT.get(name, ())) == []
+
+
+def test_a_cut_shape_fills_the_box_roots_does_whichever_faces_were_kept():
+    """What is asked of one on a machine whose sines are not ROOT's, asked of it on every one."""
+    eve7refs.run("cuts")
+    assert eve7refs.scene_differs("cuts", cut=("k6", "k7", "k9", "k10")) == []
+    drawn = SimpleNamespace(matrix=[], vertices=[0, 0, 0, 1, 1, 2])
+    assert eve7refs._fill_differs([[], [0, 0, 0, 1, 1, 2.1]], drawn) == ["the box it fills"]
+    assert eve7refs._fill_differs([[1.0], [0, 0, 0, 1, 1, 2]], drawn) == ["where it is"]
 
 
 @pytest.mark.parametrize("name", PRINTED)
