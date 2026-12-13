@@ -1,7 +1,7 @@
 """Scenes and viewers: the trees that are shown, and the cameras they are shown to.
 
-A scene notes which of its elements changed, which ROOT's server sends to a page. There is no
-server here, so the notes are kept for whoever asks, and nothing is sent.
+A scene of ROOT's notes which of its elements changed for the pages that show it, and notes no
+change while there are none, as in batch mode; only what was taken out of it is noted always.
 """
 
 from __future__ import annotations
@@ -24,8 +24,6 @@ class REveScene(REveElement):
         super().__init__(name, title)
         self.fScene = self
         self.fMandatory, self.fIsOverlay, self.fHierarchical = True, False, False
-        self.fAcceptingChanges = False
-        self.fChangedElements: list[Any] = []
         self.fRemovedElements: list[int] = []
         self.fCommands: list[dict[str, Any]] = []
         self.fDenyDestroy = 1
@@ -46,20 +44,24 @@ class REveScene(REveElement):
         return size
 
     def IsChanged(self) -> bool:
-        return bool(self.fChangedElements or self.fRemovedElements)
+        return bool(self.fRemovedElements)
+
+    def HasSubscribers(self) -> bool:
+        """``HasSubscribers``: does a page show the scene? None does, in batch mode."""
+        return False
 
     def IsAcceptingChanges(self) -> bool:
-        return self.fAcceptingChanges
+        """``IsAcceptingChanges``: are changes noted? Not while no page shows the scene."""
+        return self.HasSubscribers()
 
     def BeginAcceptingChanges(self) -> None:
-        self.fAcceptingChanges = True
+        """``BeginAcceptingChanges``: note the changes from now on, for the pages there are."""
 
     def EndAcceptingChanges(self) -> None:
-        self.fAcceptingChanges = False
+        """``EndAcceptingChanges``: note no more of them."""
 
     def SceneElementChanged(self, element: Any) -> None:
-        if not any(element is e for e in self.fChangedElements):
-            self.fChangedElements.append(element)
+        """``SceneElementChanged``: note that one, which nothing calls for while no page does."""
 
     def SceneElementRemoved(self, number: int) -> None:
         self.fRemovedElements.append(number)
@@ -76,12 +78,10 @@ class REveSceneList(REveElement):
         return any(scene.IsChanged() for scene in self.fChildren)
 
     def BeginAcceptingChanges(self) -> None:
-        for scene in self.fChildren:
-            scene.BeginAcceptingChanges()
+        """``BeginAcceptingChanges``: each scene's, for the pages there are."""
 
     def EndAcceptingChanges(self) -> None:
-        for scene in self.fChildren:
-            scene.EndAcceptingChanges()
+        """``EndAcceptingChanges``: each scene's."""
 
     def DestroyScenes(self) -> None:
         for scene in list(self.fChildren):

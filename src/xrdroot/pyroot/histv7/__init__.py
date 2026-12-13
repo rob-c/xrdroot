@@ -130,9 +130,10 @@ class _Experimental:
 
         if name in rcanvas.__all__:  # ROOT 7's graphics
             return getattr(rcanvas, name)
-        if (shown := eve7.found(name)) is not None:  # and its event display
-            return shown
-        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL}  # RNTuple's, and the file
+        if name == "gEve":
+            return eve7.live_manager()
+        # RNTuple's, the file, and the event display
+        found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL, **eve7.EXPERIMENTAL}
         if name in found:
             return found[name]
         raise UnsupportedFeatureError(f"ROOT::Experimental::{name} is not supported: of ROOT 7's "

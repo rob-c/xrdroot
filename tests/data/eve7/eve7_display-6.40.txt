@@ -1,0 +1,34 @@
+no display 1
+again 1
+replace 1 update 1
+insert 1, title [] tag [], denied 1
+replace 0 update 0
+model other
+REveManager::GetGeometry geometry alias 'nothing' not registered.
+REveManager::GetGeometry geometry alias 'Default' not registered.
+REveManager::GetGeometry loading: 'small.root' -> 'small.root'.
+REveManager::GetGeometry loading: 'small.root' -> 'small.root'.
+small, again 1
+accepting 0 0
+guarded 0 0
+after 0 0
+single 1, mandatory 1 overlay 0 hierarchical 0
+hidden 1: 0 0
+changed 0 any 0
+bits 0
+bits 0
+bits 0
+removed 1 any 1, accepting 0
+ended 0 any 0
+REveViewer::AddScene scene already in the viewer.
+SI - Geometry scene: Geometry scene of Default Viewer, single 1
+REveElement::AddElement parent 'SI - Geometry scene' rejects 'child'.
+parts 1 1 0
+out 0, scene 0, id kept 1
+out 0 0, left 0
+
+WARNING!
+Disabling loopback mode may leads to security problem.
+See https://root.cern/about/security/ for more information.
+
+done

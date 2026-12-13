@@ -15,11 +15,12 @@ from xrdroot.pyroot.eve7.element import MANAGER
 SCENES = ("collections", "cuts", "digits", "elements", "geotop", "textures", "towers", "tracks")
 #: Those that print what they ask.
 PRINTED = (
-    "bars", "box_corners", "compound_colours", "compounds", "cut_offs", "extracts",
+    "bars", "box_corners", "compound_colours", "compounds", "cut_offs", "display", "extracts",
     "geometry", "geometry_keep", "geometry_phy", "geometry_phz", "geometry_sea",
     "geometry_view", "geometry_view2", "least_share", "limits", "marks", "objects", "paths",
-    "pick_rules", "picks", "placements", "points_projected", "projections", "removal", "sets",
-    "setters", "shares", "stepping", "towers_asked", "tracks_made", "tree", "vectors",
+    "pick_rules", "picks", "placements", "points_projected", "projections", "remainder",
+    "removal", "sets", "setters", "shares", "stepping", "towers_asked", "tracks_made", "tree",
+    "vectors",
 )  # fmt: skip
 #: Those whose triangles on a plane GLU finds in another order.
 UNORDERED = {"elements": ("ball [P]", "rings [P]")}

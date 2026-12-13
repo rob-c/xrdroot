@@ -33,6 +33,10 @@ def live_manager() -> Any:
 class REveRenderData(Buffers, Rooted):
     """``REveRenderData``: an element's vertices, normals and indices, as the page gets them."""
 
+    def __init__(self, function: Any = "", *sizes: int) -> None:
+        del sizes  # how much to keep room for, which a list has no need of
+        super().__init__(str(function))
+
     GL_POINTS, GL_LINES, GL_LINE_LOOP, GL_LINE_STRIP, GL_TRIANGLES = range(5)
 
     def PushV(self, *given: Any) -> None:
@@ -103,7 +107,7 @@ class REveElement(Rooted):
         self.fMainTrans: REveTrans | None = None
         self.fRenderData: REveRenderData | None = None
         self.fPickable = False
-        self.fCSCBits = self.fChangeBits = 0
+        self.fCSCBits = 0
 
     # -- what it is called
 
@@ -155,8 +159,8 @@ class REveElement(Rooted):
     def HasMother(self) -> bool:
         return self.fMother is not None
 
-    def RefChildren(self) -> list[Any]:
-        return self.fChildren
+    def RefChildren(self) -> Any:
+        return self.List_t(self.fChildren)
 
     def NumChildren(self) -> int:
         return len(self.fChildren)
@@ -323,8 +327,8 @@ class REveElement(Rooted):
     def RemoveAunt(self, aunt: Any) -> None:
         self.fAunts = [a for a in self.fAunts if a is not aunt]
 
-    def RefAunts(self) -> list[Any]:
-        return self.fAunts
+    def RefAunts(self) -> Any:
+        return std.list["REveAunt*"](self.fAunts)
 
     def NumAunts(self) -> int:
         return len(self.fAunts)
@@ -597,16 +601,15 @@ class REveElement(Rooted):
     # -- what the page is told of
 
     def AddStamp(self, bits: int) -> None:
-        """``AddStamp``: note a change, for the scene to send when it next sends."""
-        self.fChangeBits |= bits
-        if self.fScene is not None:
-            self.fScene.SceneElementChanged(self)
+        """``AddStamp``: note a change for the pages that show the scene; with none, as in
+        batch mode, ROOT notes nothing either."""
 
     def ClearStamps(self) -> None:
-        self.fChangeBits = 0
+        """``ClearStamps``: let go of the changes noted."""
 
     def GetChangeBits(self) -> int:
-        return self.fChangeBits
+        """``GetChangeBits``: the changes noted, of which there are none."""
+        return 0
 
     def StampColorSelection(self) -> None:
         self.AddStamp(self.kCBColorSelection)

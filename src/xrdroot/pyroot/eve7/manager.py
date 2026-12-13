@@ -33,23 +33,8 @@ class REveManager(Rooted):
     """``REveManager``: made once, by ``Create``."""
 
     class ChangeGuard:
-        """``REveManager::ChangeGuard``: changes are made for as long as it is there."""
-
-        def __init__(self) -> None:
-            live_manager().BeginChange()
-            self._open = True
-
-        def __enter__(self) -> Any:
-            return self
-
-        def __exit__(self, *how: Any) -> None:
-            if self._open:
-                self._open = False
-                live_manager().EndChange()
-
-        def __del__(self) -> None:
-            if live_manager() is not None:
-                self.__exit__()
+        """``REveManager::ChangeGuard``: changes are made for as long as it is there, which is
+        for the pages to be told of, and there are none."""
 
     def __init__(self) -> None:
         if MANAGER:
@@ -167,12 +152,12 @@ class REveManager(Rooted):
     # -- changes
 
     def BeginChange(self) -> None:
-        self.fWorld.BeginAcceptingChanges()
-        self.fScenes.BeginAcceptingChanges()
+        """``BeginChange``: tell the pages of what follows, all at once; nobody is told."""
 
     def EndChange(self) -> None:
-        self.fScenes.EndAcceptingChanges()
-        self.fWorld.EndAcceptingChanges()
+        """``EndChange``: tell them now, and forget what there was to tell."""
+        for scene in (self.fWorld, *self.fScenes.RefChildren()):
+            scene.fRemovedElements.clear()
 
     def FullRedraw3D(self, cameras: Any = False, logicals: Any = False) -> None:
         """``FullRedraw3D``: what the classic display had and this one has no need of, which is
@@ -211,7 +196,6 @@ class REveManager(Rooted):
             return True
         model.IncDenyDestroy()
         model.SetRnrChildren(False)
-        model.SetVizTag(tag)
         self.fVizDB[str(tag)] = model
         return True
 
@@ -233,14 +217,13 @@ class REveManager(Rooted):
     # -- geometries
 
     def GetGeometry(self, filename: Any) -> Any:
-        """``GetGeometry``: the geometry a file holds, read once, with ROOT's line on it."""
+        """``GetGeometry``: the geometry a file holds, read once, with ROOT's line on it each
+        time it is asked for."""
         from ..geom import TGeoManager
 
         name = os.path.expandvars(str(filename))
-        if name in self.fGeometries:
-            return self.fGeometries[name]
         print(f"REveManager::GetGeometry loading: '{filename}' -> '{name}'.")
-        found = TGeoManager.Import(name)
+        found = self.fGeometries.get(name) or TGeoManager.Import(name)
         if found is None:
             raise ValueError(f"REveManager::GetGeometry TGeoManager::Import() failed for '{name}'.")
         self.fGeometries[name] = found

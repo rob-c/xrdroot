@@ -54,24 +54,5 @@ EXPERIMENTAL: dict[str, Any] = {
 __all__: list[str] = []  # nothing of it is in ROOT's global namespace
 
 REveManager = manager.REveManager
+#: ``gEve``: the display there is, ``None`` before ``REveManager::Create`` makes it.
 live_manager = element.live_manager
-
-
-def found(name: str) -> Any:
-    """What ``ROOT::Experimental`` has under a name of the display's, or ``None``: one of its
-    classes, or ``gEve``, the display there is."""
-    if name == "gEve":
-        return live_manager() if live_manager() is not None else _Unmade()
-    return EXPERIMENTAL.get(name)
-
-
-class _Unmade:
-    """``gEve`` before ``REveManager::Create``: false, and nothing can be asked of it."""
-
-    def __bool__(self) -> bool:
-        return False
-
-    def __getattr__(self, name: str) -> Any:
-        raise AttributeError(f"gEve is null - REveManager::Create has made no display - so it "
-                             f"has no {name}")  # fmt: skip
-
