@@ -63,7 +63,8 @@ class Source:
         return list(self.columns)
 
     def __contains__(self, name: object) -> bool:
-        return name in self.columns
+        """Whether there is such a branch, a friend's bare name being one, as in a ``Tree``."""
+        return name in self.columns or any(name in friend for friend in self.friends.values())
 
     def __getitem__(self, name: str) -> Branch:
         """A branch of its own, a friend's under ``alias.name``, or a friend's bare name."""

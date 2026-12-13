@@ -182,6 +182,8 @@ def test_a_block_that_opens_a_namespace_of_roots_again_adds_to_it() -> None:
         assert "MyTool" not in vars(ROOT)
     finally:
         del ROOT.RooStats.MyTool, ROOT.RooStats.Mine
+
+
 TWICE = """
 namespace TwiceA { struct S { int get() { return 1; } }; enum E { kOne = 3, kTwo = kOne + 1 };
   int f() { return S().get(); } namespace In { struct S { int get() { return 9; } }; } }

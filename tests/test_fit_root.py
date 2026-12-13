@@ -22,7 +22,6 @@ import pathlib
 import numpy as np
 import pytest
 
-from refmachine import roots
 from xrdroot import Function, Histogram, TRandom3, create, open_root
 from xrdroot.cppstd.contraction import CONTRACTS
 from xrdroot.fit import cost, minimize
@@ -56,9 +55,6 @@ def test_the_chi_square_at_roots_parameters_is_the_chi_square_root_stored():
     # the other number: 15 units in the last place away, and as exact.
     stored = theirs.fit_result["chi2"]
     assert fcn(theirs.parameters) == (36.43636834438339 if CONTRACTS else stored)
-    # The file was written where nothing is fused. Where a product and a sum are rounded at
-    # once each of the ten points of the line may be an ulp away, and so the sum of squares.
-    assert fcn(theirs.parameters) == roots(theirs.fit_result["chi2"], rel=1e-14)
 
 
 def test_refitting_roots_multigraph_gives_roots_parameters_errors_and_chi_square(capsys):

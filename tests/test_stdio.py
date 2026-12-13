@@ -128,7 +128,8 @@ def test_roofits_unflushed_line_waits_for_the_next_flushed_one(
 def test_a_fits_table_is_roots_though_an_engine_of_its_own_prints_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """multifit.py: the fit's lines come from pyfit, and are out before the script's even so."""
+    """multifit.py: the fit's lines come from pyfit, and are out before the script's even so.
+    The test's come from pyhist and are ``printf``'s, which wait until after it, as in ROOT."""
     from xrdroot import pyroot as ROOT
 
     def script() -> None:
@@ -141,8 +142,11 @@ def test_a_fits_table_is_roots_though_an_engine_of_its_own_prints_it(
 
     lines = split_run(monkeypatch, script).splitlines()
     assert lines[0] == "****************************************"
-    assert lines[-2].startswith(" Kolmo Prob ")
-    assert lines[-1] == "the script, first"
+    assert lines[5].startswith("p1 ")
+    assert lines[6] == "the script, first"
+    assert [line.split("=")[0].rstrip() for line in lines[7:]] == [
+        " Kolmo Prob  h1", " Kolmo Prob  h2", " Kolmo Prob",
+    ]  # fmt: skip
 
 
 def test_code_run_under_no_module_name_is_the_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
