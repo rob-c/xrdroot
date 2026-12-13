@@ -2239,7 +2239,10 @@ message, and `TMemFile(name, mess.Buffer() + mess.Length(), length)` opens it at
 other end; `ResetAfterMerge` begins the sender's file again with its trees emptied, and
 `TFileMerger::PartialMerge(kAllIncremental)` merges each arrival into the output, every
 name keeping its one cycle. `fastMergeServer.C` and `treeClient.C` run so, with ROOT at
-either end too.
+either end too. `TFile::Open("out.root?pmerge=host:port", "RECREATE")` - or `?pmerge=/path`
+for a local socket - is a `TParallelMergingFile`, which does the sending itself at every
+`Write` and as an RNTuple in it is finished; `parallelMergeClient.C` runs against ROOT's
+own `parallelMergeServer.C`.
 
 **What a message holds.** A `TMessage` is a length word, a word of its kind
 (`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),

@@ -18,6 +18,7 @@ from typing import Any
 
 from ...file import open_root
 from ...merging.files import merge as _merge
+from .messages import message
 
 __all__ = ["TFileMerger", "TFileMergerOutput"]
 
@@ -79,6 +80,7 @@ class TFileMerger:
         self._notrees = False
         self._max_opened = 500
         self._options = TFileMerger.kAll
+        self._said: int | str = self._options
 
     # --- what to merge -------------------------------------------------------
 
@@ -163,12 +165,17 @@ class TFileMerger:
     def SetMsgPrefix(self, prefix: Any = "TFileMerger") -> None:
         """``SetMsgPrefix``: the name ROOT's merger's own messages carry - it says none."""
 
-    def SetMergeOptions(self, options: int) -> None:
-        """``SetMergeOptions``: the flags a later ``PartialMerge`` merges with."""
-        self._options = int(options)
+    def SetMergeOptions(self, options: Any) -> None:
+        """``SetMergeOptions``: what a later ``Merge`` merges with - the flags of
+        ``PartialMerge``, or ROOT's words for how RNTuples whose fields differ are merged
+        (``"rntuple.MergingMode=Union"``), which are kept: those merged here are alike."""
+        self._said = options if isinstance(options, int) else str(options)
+        if isinstance(options, int):
+            self._options = options
 
-    def GetMergeOptions(self) -> int:
-        return self._options
+    def GetMergeOptions(self) -> Any:
+        """``GetMergeOptions``: what ``SetMergeOptions`` was given."""
+        return self._said
 
     # --- merging -------------------------------------------------------------
 
@@ -186,8 +193,10 @@ class TFileMerger:
         trees = not flags & TFileMerger.kNoTrees
         only = self._names if flags & TFileMerger.kOnlyListed else None
         skip = self._names if flags & TFileMerger.kSkipListed else None
-        _merge(self._output, list(self._inputs), append=True, trees=trees,
-               only_keys=only, skip_keys=skip)
+        done = _merge(self._output, list(self._inputs), append=True, trees=trees,
+                      only_keys=only, skip_keys=skip)  # fmt: skip
+        if "rntuple" in done.objects.values():
+            message("Warning", "TFileMerger::MergeRecursive", "Merging RNTuples is experimental")
         self._inputs.clear()
         return True
 

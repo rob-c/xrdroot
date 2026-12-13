@@ -299,6 +299,8 @@ class _Sink:
         self.lock = threading.Lock()
         self.names = list(specs)
         self._closed = False
+        #: What a file that is sent on somewhere does once a dataset in it is whole.
+        self.committed: Any = getattr(place, "DatasetCommitted", None)
 
     @property
     def closed(self) -> bool:
@@ -321,6 +323,8 @@ class _Sink:
         if self.file is not None:
             self.file.close()
             self.file = None
+        if self.committed is not None:
+            self.committed()
 
 
 def _directory(place: Any, options: RNTupleWriteOptions) -> tuple[Any, Any]:

@@ -1704,9 +1704,14 @@ class TMemFile(TFile):
 
 def _opener(name: str) -> Any:
     """What opens ``name``, as ``TFile::Open``'s plug-ins choose it: a web file for a URL, an
-    XML file for a name that ends in ``.xml``, and a ROOT file for everything else."""
+    XML file for a name that ends in ``.xml``, one in memory for a name that says where it is
+    merged - ``out.root?pmerge=host:port`` - and a ROOT file for everything else."""
     if is_remote(name):
         return lambda name, option, *_: TWebFile(name, option)
+    if ".root?pmerge" in name:
+        from .mergingfile import TParallelMergingFile
+
+        return TParallelMergingFile
     if name.lower().endswith(".xml"):
         from .xmlbuffer import TXMLFile
 
