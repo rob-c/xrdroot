@@ -15,6 +15,7 @@ import math
 
 import numpy as np
 import pytest
+from pymaths import contraction
 
 from xrdroot.random import TRandom3
 from xrdroot.roofit.generation.foam import Foam, FoamGenerator
@@ -195,12 +196,21 @@ def peak(points: np.ndarray) -> np.ndarray:
     )
 
 
+#: The first weight where ROOT's library fuses its multiply-adds, as it does on arm64: the
+#: sum of the squared weights, and so the driver's integral, is rounded once there. Every
+#: other number above is the same on both machines.
+FUSED_WEIGHT = {(1, 0): 1.1501940585385275, (1, 1): 1.0456309623077522}
+
+
+@pytest.mark.parametrize("fused", [False, True], ids=["x86-64", "arm64"])
 @pytest.mark.parametrize(("drive", "rej"), sorted(BARE))
 def test_a_bare_foam_builds_and_draws_as_root_does_for_each_driver_and_rejection(
-    drive: int,
-    rej: int,
+    drive: int, rej: int, fused: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(contraction, "CONTRACTS", fused)
     events, after, prime, calls = BARE[(drive, rej)]
+    if fused and (drive, rej) in FUSED_WEIGHT:
+        events = [(*events[0][:2], FUSED_WEIGHT[drive, rej]), *events[1:]]
     rng = TRandom3(12345)
     foam = Foam(peak, 2, rng, n_cells=60, n_sampl=300, opt_drive=drive, opt_rej=rej)
     foam.initialize()
