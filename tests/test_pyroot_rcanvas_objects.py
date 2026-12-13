@@ -248,3 +248,12 @@ def test_a_page_s_axis_letters_are_the_size_asked_and_the_object_keeps_its_own()
     assert _paged(held).GetLineWidth() == 3 and hist.GetLineWidth() == 0
     line = ROOT.TLine(0, 0, 1, 1)
     assert _paged(ROOT.TObjectDrawable(line, "")) is line  # with no axes to write on
+
+
+def test_a_frame_s_edges_and_size_are_whole_pixels_as_a_page_s_are() -> None:
+    from xrdroot.pyroot.rcanvas.rootobjects import Held, _framed
+
+    held = Held((0.0, 0.0, 1.0, 0.5), (0.143, 0.051, 0.1, 0.02), None, [])
+    left, right, bottom, top = _framed(held, (301, 401))
+    edges = (left * 301, (1 - right) * 301, top * 200.5, (1 - bottom) * 200.5)
+    assert edges == pytest.approx((43, 43 + 243, 4, 4 + 176))  # 43.04, 242.6, 4.01 and 176.4

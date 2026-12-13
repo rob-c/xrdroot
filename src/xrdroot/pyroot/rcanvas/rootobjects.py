@@ -11,6 +11,7 @@ keeps its: ROOT changes the copy it sends to the page.
 
 from __future__ import annotations
 
+import math
 from typing import Any, NamedTuple
 
 from ..graphics.colors import TColor, rgb_of
@@ -155,13 +156,28 @@ def _axes(pad: TPad, frame: Any) -> None:
     pad.add(made, "")
 
 
+def _whole(value: float) -> int:
+    """JavaScript's ``Math.round``, which takes a half up."""
+    return math.floor(value + 0.5)
+
+
+def _framed(held: Held, size: tuple[float, float]) -> tuple[float, float, float, float]:
+    """The margins of a pad's frame with its edge and its size whole pixels, as a page has it."""
+    assert held.margins is not None
+    left, right, bottom, top = held.margins
+    across, up = held.place[2] * size[0], held.place[3] * size[1]
+    first, last = _whole(across * left), _whole(across * (1 - left - right))
+    high, tall = _whole(up * top), _whole(up * (1 - bottom - top))
+    return first / across, 1 - (first + last) / across, 1 - (high + tall) / up, high / up
+
+
 def _pad(sheet: _Sheet, number: int, held: Held) -> None:
     """One pad of the sheet, and the objects in it."""
     x, y, width, height = held.place
     pad = TPad(f"rpad_{number}", "", x, y, x + width, y + height)
     pad.members.update(fFillStyle=CLEAR, fFrameFillStyle=CLEAR, fBorderMode=0, paged=True)
     if held.margins is not None:
-        pad.SetMargin(*held.margins)
+        pad.SetMargin(*_framed(held, (sheet.GetWw(), sheet.GetWh())))
     sheet._adopt(pad, number)
     if held.frame is not None and held.frame.drawAxes and _ranged(held.frame):
         _axes(pad, held.frame)
