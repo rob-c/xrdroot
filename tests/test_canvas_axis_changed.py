@@ -25,6 +25,25 @@ def test_a_label_of_size_zero_is_erased_and_the_first_change_of_a_label_wins():
     assert texts == ["0", "2", "4", "6", "8"]
 
 
+def test_a_histograms_axis_keeps_its_changes_as_a_gaxis_does_and_is_drawn_with_them(tmp_path):
+    import xrdroot.pyroot as ROOT
+    from xrdroot import Histogram
+    from xrdroot.canvas.dressing import axis_of
+    from xrdroot.pyroot.graphics.snapshot import prepare
+
+    canvas = ROOT.TCanvas("changed", "", 400, 300)
+    histogram = ROOT.TH1D("changed_h", "", 4, 0, 4)
+    histogram.GetXaxis().ChangeLabel(2, 45, 0.06, -1, 2, 62, "two")
+    histogram.GetXaxis().ChangeLabelByValue(1.0, -1, 0)
+    histogram.Draw()
+    (drawn,) = [each for each, _ in prepare(canvas) if isinstance(each, Histogram)]
+    axis = axis_of(drawn._core["fXaxis"], x0=0, y0=0, x1=1, y1=0, wmin=0, wmax=4)
+    assert axis.changed == (
+        (2, 45.0, 0.06, -1, 2, 62, "two"), (0, -1.0, 0.0, -1, -1, -1, "", 1.0),
+    )  # fmt: skip
+    canvas.Close()
+
+
 def test_a_gaxis_keeps_one_change_per_label_and_forgets_them_all_at_zero():
     axis = TGaxis(0, 0, 1, 0, 0, 1)
     axis.ChangeLabel(1, -1, 0)

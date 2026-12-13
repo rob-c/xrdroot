@@ -114,6 +114,20 @@ def test_both_axes_of_a_two_dimensional_histogram_grow_and_deflate():
     )
 
 
+def test_the_last_way_of_turning_labels_is_the_one_bit_the_axis_has(capsys):
+    """ROOT's ``LabelsOption`` looks for ``h``, ``v``, ``u`` and ``d`` in turn, and keeps one."""
+    h = ROOT.TH1D("turned", "", 2, 0, 2)
+    turned = ROOT.TAxis.kLabelsHori | ROOT.TAxis.kLabelsVert | ROOT.TAxis.kLabelsUp
+    turned |= ROOT.TAxis.kLabelsDown
+    h.LabelsOption("v")
+    assert "Warning in <TH1D::LabelsOption>: Axis xaxis has no labels!" in capsys.readouterr().err
+    assert h.GetXaxis().TestBits(turned) == 0
+    h.GetXaxis().SetBinLabel(1, "one")
+    for option, bit in (("v", "Vert"), ("h", "Hori"), ("vu", "Up"), ("D", "Down"), (">", "Down")):
+        h.LabelsOption(option)
+        assert h.GetXaxis().TestBits(turned) == getattr(ROOT.TAxis, f"kLabels{bit}")
+
+
 def test_labelled_bins_sort_by_label_or_by_content_errors_and_all():
     h = ROOT.TH1D("h", "", 3, 0, 3)
     h.Sumw2()

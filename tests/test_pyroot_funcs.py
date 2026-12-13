@@ -433,7 +433,8 @@ def test_a_function_said_to_be_vectorised_says_so_and_an_axis_keeps_labels_chang
     assert f.IsVectorized()
     axis = ROOT.TAxis(4, 0.0, 1.0)
     axis.ChangeLabelByValue(0.5, -1, -1, -1, ROOT.kRed, -1, "half")
-    assert axis._row["_changed_labels_by_value"] == [(0.5, -1, -1, -1, ROOT.kRed, -1, "half")]
+    # Among the changes by number, as number 0 with the value after, which the drawing reads.
+    assert axis._row["_changed_labels"] == [(0, -1, -1, -1, ROOT.kRed, -1, "half", 0.5)]
 
 
 def test_a_tf1_of_an_object_and_a_member_calls_the_member_on_the_object():

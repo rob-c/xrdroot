@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from ..core.labelchanges import LabelChanges
 from .drawn import CAN_DELETE, NDC_BIT, Drawn
 
 __all__ = ["TGaxis", "TLatex", "TMathText", "TAnnotation", "TText"]
@@ -106,7 +107,7 @@ class TMathText(TText):
         return self._draw_at(x, y, text)
 
 
-class TGaxis(Drawn):
+class TGaxis(LabelChanges, Drawn):
     """An axis from ``(xmin, ymin)`` to ``(xmax, ymax)``, graduated ``wmin`` to ``wmax``.
 
     A function's name in place of ``wmin`` and ``wmax`` graduates it over
@@ -156,29 +157,8 @@ class TGaxis(Drawn):
     def SetOption(self, chopt: str = "") -> None:
         self.members["fChopt"] = str(chopt)
 
-    def ChangeLabel(
-        self, labNum: int = 0, labAngle: float = -1.0, labSize: float = -1.0, labAlign: int = -1,
-        labColor: int = -1, labFont: int = -1, labText: str = "",
-    ) -> None:  # fmt: skip
-        """``ChangeLabel``: one label restyled - a size of zero erases it - or, for ``0``, none.
-
-        A second change of the same label replaces the first, as ROOT keeps one per number.
-        """
-        kept = [c for c in self.members.get("_changed_labels", []) if c[0] != int(labNum)]
-        if int(labNum):
-            kept.append((int(labNum), float(labAngle), float(labSize), int(labAlign),
-                         int(labColor), int(labFont), str(labText)))  # fmt: skip
-        self.members["_changed_labels"] = kept if int(labNum) else []
-
-    def ChangeLabelByValue(
-        self, labValue: float, labAngle: float = -1.0, labSize: float = -1.0, labAlign: int = -1,
-        labColor: int = -1, labFont: int = -1, labText: str = "",
-    ) -> None:  # fmt: skip
-        """``ChangeLabelByValue``: the label of that value restyled, among the changes by
-        number in the order made - numbered ``0``, the value after."""
-        self.members.setdefault("_changed_labels", []).append(
-            (0, float(labAngle), float(labSize), int(labAlign), int(labColor), int(labFont),
-             str(labText), float(labValue)))  # fmt: skip
+    def _changes_in(self) -> dict[str, Any]:
+        return self.members
 
     def SetTitleFont(self, font: int) -> None:
         """``SetTitleFont``: the axis's text font - which ROOT's title is drawn in."""

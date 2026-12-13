@@ -323,6 +323,10 @@ class TH1(
         """
         text = str(option)
         axis = self._axes()["XYZ".index(str(ax).upper()[:1] or "X")]
+        if axis.GetLabels() is None:
+            message("Warning", f"{self.ClassName()}::LabelsOption",
+                    "Axis %s has no labels!", axis.GetName())  # fmt: skip
+            return
         axis.store_labels_option(text)
         order = next((key for key in "a><" if key in text), None)
         if order is not None and self.GetDimension() == 1:
