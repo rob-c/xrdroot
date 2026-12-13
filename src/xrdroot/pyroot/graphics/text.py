@@ -2,9 +2,9 @@
 
 ``TLatex`` and ``TText`` are a string at ``(x, y)`` - in the pad's axes'
 units, or its fractions once ``SetNDC`` - and ``DrawLatex``/``DrawText``
-draw a copy at a new place with a new string. ``TMathText`` takes real
-LaTeX, which is drawn by matplotlib's mathtext as it is. ``TGaxis`` is a
-graduated line of its own scale.
+draw a copy at a new place with a new string. ``TMathText`` takes TeX's own
+mathematics, which pycanvas sets by TeX's rules as ROOT's ``mathtext``
+does. ``TGaxis`` is a graduated line of its own scale.
 """
 
 from __future__ import annotations
@@ -97,6 +97,10 @@ class TMathText(TText):
     """A string at ``(x, y)`` in LaTeX's own mathematics, ``\\alpha`` and all."""
 
     classname = "TMathText"
+
+    def PaintMathText(self, x: float, y: float, angle: float, size: float, text: str) -> None:
+        """``PaintMathText``: ``text`` painted at ``(x, y)``, turned by ``angle``, at ``size``."""
+        self._paint_at(x, y, str(text), False, fTextAngle=float(angle), fTextSize=float(size))
 
     def DrawMathText(self, x: float, y: float, text: str) -> Any:
         return self._draw_at(x, y, text, False)

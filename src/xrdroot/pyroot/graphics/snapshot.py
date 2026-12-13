@@ -61,7 +61,7 @@ def primitive(obj: Drawn) -> Primitive:
             members[name] = _converted(members[name])
     if obj.classname == "TPaveLabel":
         members["fTextSize"] = 0.0  # ROOT's is of the box, not of the pad: sized to fit
-    return Primitive("TLatex" if obj.classname == "TMathText" else obj.classname, members)
+    return Primitive(obj.classname, members)
 
 
 def _converted(obj: Any) -> Any:
