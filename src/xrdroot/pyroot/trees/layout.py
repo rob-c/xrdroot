@@ -204,7 +204,7 @@ def _labelled_branch(info: BranchInfo, top: str, seen: set[str]) -> BranchInfo:
 
 
 def _label(name: str, top: str, seen: set[str]) -> str:
-    label = f"{top}.{name}" if top and name != top and name in seen else name
+    label = f"{top}.{name}" if top and name in seen else name
     seen.add(label)
     return label
 

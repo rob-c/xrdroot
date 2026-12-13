@@ -18,7 +18,7 @@ from .buffer import Buffer, gather
 from .compression import decompress
 from .drawable import Drawable
 from .errors import UnsupportedFeatureError
-from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build
+from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build, element_named
 from .jagged import Jagged as Jagged
 from .jagged import _bounds as _bounds
 from .jagged import concatenate as concatenate
@@ -676,8 +676,9 @@ class TTree(Drawable):
         """What a branch named ``name`` under the top branch ``top`` is kept under: its name,
         or - when a branch of another object already has it, as two objects of a class with
         members ``fMer`` both do - the top branch's name and its own, ``top2.fMer``, which is
-        what ROOT's ``TTree::GetBranch`` finds the second one by too."""
-        if not top or name == top or name not in self.branches:
+        what ROOT's ``TTree::GetBranch`` finds the second one by too. So is a base of an object
+        whose name has a dot in it, which ROOT's branch of it gives the object's own name."""
+        if not top or name not in self.branches:
             return name
         label = f"{top}.{name}"
         self._own_names[label] = name
@@ -734,7 +735,10 @@ class TTree(Drawable):
         prefix = f"{record.name}."
         for child in record.branches:
             for label in self._add(child, source, top):
-                group.members[self._own_names.get(label, label).removeprefix(prefix)] = label
+                member = self._own_names.get(label, label).removeprefix(prefix)
+                if member == record.name:  # a base named for the object: the class's own name
+                    member = element_named(child, source) or member
+                group.members[member] = label
 
     def __repr__(self) -> str:
         return (

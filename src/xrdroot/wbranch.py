@@ -186,7 +186,9 @@ class ElementLeaf:
         buf.i32(self.length)
         buf.i32(self.lentype)
         buf.i32(0)  # fOffset
-        buf.u8(0)  # fIsRange
+        # fIsRange: an array's leaf is as long as this one says. ``TLeaf::GetLeafCounter`` marks
+        # the one it finds by the bare name in the array's title, which a dotted one is not.
+        buf.u8(int(self.ftype == COUNTER and "." not in self.name))
         buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
@@ -202,6 +204,8 @@ UNSIGNED_TYPES = frozenset({11, 12, 13, 14, 17})
 #: ``kOffsetL`` and ``kOffsetP``, which a fixed and a counted array's streamer type carry on
 #: top of their numbers' type.
 OFFSET_L, OFFSET_P = 20, 40
+#: ``kCounter``: the ``Int_t`` a counted array's ``//[n]`` names.
+COUNTER = 6
 
 
 def _unsigned(stype: int) -> bool:
@@ -407,7 +411,8 @@ class ObjectBranch(Branch):
 
 
 class CollectionBranch(Branch):
-    """The top of a split collection, whose ``fMaximum`` is the most objects an entry held."""
+    """The top of a split collection, whose ``fMaximum`` is the most objects an entry held - or
+    the member that counts an array's numbers, whose ``fMaximum`` is the most it said."""
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         self.info = self.info._replace(maximum=self.baskets.maximum)

@@ -120,9 +120,10 @@ def _typename(branch: Branch) -> str:
         return info.classname
     if info.stype == TSTRING:
         return "TString"
-    # A fixed array's type is its numbers': ``UShort_t fEventTime[3]`` is a ``UShort_t``.
-    return BASIC[info.stype - FIXED if FIXED < info.stype < 2 * FIXED else info.stype][2]
+    # An array's type is its numbers', fixed or counted: ``UShort_t fEventTime[3]`` is a
+    # ``UShort_t``, whose streamer type carries ``kOffsetL`` on top or, counted, ``kOffsetP``.
+    return BASIC[info.stype % FIXED][2]
 
 
-#: ``kOffsetL``: what a fixed array's streamer type carries on top of its numbers' type.
+#: ``kOffsetL``, which ``kOffsetP`` is twice of.
 FIXED = 20

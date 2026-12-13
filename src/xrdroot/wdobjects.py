@@ -33,7 +33,6 @@ from .buffer import Listed, Written
 from .errors import UnsupportedFeatureError
 from .interp import MEMBER_WISE
 from .wdeclared import (
-    ANY,
     CHAR_STAR,
     MAPS,
     OBJECT,
@@ -60,7 +59,8 @@ __all__ = ["Clones", "Instance", "DeclaredObject", "flat_record", "write_instanc
 
 #: ``TObject``'s ``kIsOnHeap`` and ``kNotDeleted``, which ROOT keeps out of what it writes.
 MEMORY_BITS = 0x03000000
-#: The version ROOT 6.40 gives the record round a container or string inside an object:
+#: The version ROOT 6.40 gives the record round a container, a string or an array of
+#: ``TString``s, ``TObject``s or ``TNamed``s inside an object:
 #: ``TStreamerInfo``'s own class version.
 STL_VERSION = 10
 #: How ``cppstd`` writes the name a ``std::complex`` gives itself: ``complex<float>``.
@@ -398,7 +398,14 @@ class _Writer:
             self.buf.raw(payload)
             return
         row = dict(_members(value)) if value is not None else {}
+        if classname == "TObject":
+            self._tobject(row)
+            return
         _record(self.buf, classname, row, self.catalogue.used)
+
+    def _tobject(self, row: Mapping[str, Any]) -> None:
+        """``TObject::Streamer``: a version, the identifier and the bits, and no byte count."""
+        self.buf.tobject(int(row.get("fBits", 0)) & ~MEMORY_BITS, int(row.get("fUniqueID", 0)))
 
     def _clones(self, clones: Clones) -> None:
         """``TClonesArray::Streamer``: its ``TObject``, name, class and version, how many and
@@ -519,7 +526,7 @@ class _Writer:
         stype = element[3]
         row = _members(value) if value is not None else {}
         if stype == 66:  # TObject, which streams itself
-            self.buf.tobject(int(row.get("fBits", 0)) & ~MEMORY_BITS, int(row.get("fUniqueID", 0)))
+            self._tobject(row)
         elif stype == 67:  # TNamed, likewise
             bits = int(row.get("fBits", 0)) & ~MEMORY_BITS
             self.buf.named(str(row.get("fName", "")), str(row.get("fTitle", "")), bits)
@@ -571,8 +578,8 @@ class _Writer:
     def _tstring(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
         """A ``TString`` member - or the array ``TString f[N]`` ROOT lays out as that same
         element with the array offset on its type, whose N strings it writes one after
-        another, each with the length byte the one is written with. A slot the object holds
-        no string for is the empty one ROOT's own default-made ``TString`` is."""
+        another in one record, each with the length byte the one is written with. A slot the
+        object holds no string for is the empty one ROOT's own default-made ``TString`` is."""
         length = int(element[5])  # the N of the array, which a lone string has none of
         if not length:
             self.buf.string(_text(value))
@@ -582,8 +589,10 @@ class _Writer:
             raise ValueError(
                 f"{element[1]} holds {len(held)} strings where its array has room for {length}"
             )
+        at = self.buf.start(STL_VERSION)
         for one in (*held, *("" for _ in range(length - len(held)))):
             self.buf.string(one)
+        self.buf.end(at)
 
     def _stl_string(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
         at = self.buf.start(STL_VERSION)
@@ -656,13 +665,17 @@ class _Writer:
         by its declaration and one of ROOT's by the layout this writer carries.
 
         An array of them, ``T a[N]``, is that record once per element, in turn, and no count
-        of its own anywhere: how long the array is, the declaration said.
+        of its own anywhere: how long the array is, the declaration said. Those of ``TObject``
+        and ``TNamed`` stand in one record besides, as the strings of :meth:`_tstring` do.
         """
-        if element[3] in (OBJECT + OFFSET_L, ANY + OFFSET_L):
-            for one in _run_of(value, element):
-                self.record(element[8], one)
+        if element[3] < OBJECT + OFFSET_L:
+            self.record(element[8], value)
             return
-        self.record(element[8], value)
+        at = self.buf.start(STL_VERSION) if element[8] in ("TObject", "TNamed") else None
+        for one in _run_of(value, element):
+            self.record(element[8], one)
+        if at is not None:
+            self.buf.end(at)
 
     def _pointed(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
         """``T *member``, or the array of them ``T *member[N]``, which ROOT describes as that
