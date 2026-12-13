@@ -491,3 +491,14 @@ def test_a_kit_without_the_binding_still_answers_with_its_interpreter(monkeypatc
     monkeypatch.delitem(namespace.__dict__, "gInterpreter")
     monkeypatch.delitem(sys.modules, "cppyy", raising=False)
     assert type(importlib.import_module("xrdroot.pyroot").gInterpreter).__name__ == "TInterpreter"
+
+
+def test_the_class_answers_what_root_keeps_in_statics(monkeypatch):
+    """``static`` in ROOT 6.40's ``TROOT.h``, so a script asks ``ROOT.TROOT`` itself, as
+    ``csv2tntuple.py`` does for the tutorials; ``gROOT`` answers the same."""
+    monkeypatch.setenv("ROOT_TUTORIAL_DIR", "/tut")
+    monkeypatch.setattr(ROOT.TROOT, "_macro_path", ".")
+    assert ROOT.TROOT.GetTutorialDir() == ROOT.TROOT.GetTutorialsDir() == "/tut"
+    ROOT.TROOT.SetMacroPath("/macros")
+    assert (ROOT.TROOT.GetMacroPath(), ROOT.gROOT.GetMacroPath()) == ("/macros", "/macros")
+    assert ROOT.TROOT.GetDirLevel() == ROOT.gROOT.GetDirLevel()
