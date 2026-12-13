@@ -51,7 +51,7 @@ The layouts it writes trees with were harvested the same way — from
 | `tformula-v14.root` | the same functions written by ROOT 6.34, whose `TFormula` is version 14 and carries `fNumber` |
 | `embedded-tbox.root` | a `TH1F` ROOT filled with `FillRandom("gaus", 5)` from `gRandom` at its first seed, with a `TBox` among its functions |
 | `tgme.root` | a `TGraphMultiErrors` whose containers are written field by field, and a `TMultiGraph` fitted with `pol1`, whose `fSave` is ROOT's own evaluation of it |
-| `th2poly.root` | two `TH2Poly` written by `th2poly.C`: one of plain bins with titled axes, one whose first bin is two polygons, with weights and limits |
+| `th2poly_drawn.root` | two `TH2Poly` written by `th2poly_drawn.C`: one of plain bins with titled axes, one whose first bin is two polygons, with weights and limits |
 | `chain.1.root`, `chain.2.root` | one tree of whole objects written as two files, read as one chain |
 | `chain.flat.1.root`, `chain.flat.2.root` | thirty-five columns in two files of five entries, each value the negative of its entry across both |
 | `join1.root`, `join2.root`, `join3.root` | three trees of ten entries each, read as friends of one another |
@@ -234,6 +234,14 @@ differences but the shape of an empty struct.
 
 scikit-hep-testdata is BSD-3-Clause too; its licence is in
 `rntuple/LICENSE.scikit-hep-testdata`.
+
+## Arrays counted by a member, and histograms of polygons
+
+`counted-members-6.40.root` is a tree of objects whose classes hold arrays counted by
+another of their members, split as `TTree::Branch` splits them. ROOT 6.40.04 wrote it
+from `counted_members.C`, which says how; `tests/test_pyroot_trees_counted_members.py` holds the split
+writer's branches to it. `th2poly.root` has a `TH2Poly` and a `TProfile2Poly` ROOT
+6.40.04 wrote, which `tests/test_pyroot_th2poly_file.py` reads.
 
 ## ROOT tutorial macros
 

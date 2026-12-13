@@ -212,9 +212,16 @@ def _list_from(cls: Any) -> Any:
 
 def _poly_from(members: Any) -> Any:
     """A ``TH2Poly`` again, by the part of the kit that has the class, gathered for it."""
-    from ..polyread import poly_from
+    from ..polyrecords import poly_from
 
     return poly_from(members)
+
+
+def _profile_poly_from(members: Any) -> Any:
+    """A ``TProfile2Poly`` again, likewise."""
+    from ..polyrecords import profile_from
+
+    return profile_from(members)
 
 
 def _geometry_from(members: Any) -> Any:
@@ -230,6 +237,7 @@ def _register() -> None:
 
     register_members("TGeoManager", _geometry_from)
     register_members("TH2Poly", _poly_from)
+    register_members("TProfile2Poly", _profile_poly_from)
     register_members("TNamed", _named_from)
     register_members("TObjString", _objstring_from)
     register_members("TObject", _tobject_from)

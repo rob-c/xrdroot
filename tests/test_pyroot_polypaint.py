@@ -1,8 +1,8 @@
 """How a ``TH2Poly`` is painted, and read back from a file, as ROOT 6.40.04 has it.
 
-``data/th2poly.C`` wrote ``data/th2poly.root``; what is asserted of it is what ROOT prints of
-the histograms it reads from there, and what is painted is what ROOT's pictures of the same
-options show.
+``data/th2poly_drawn.C`` wrote ``data/th2poly_drawn.root``; what is asserted of it is what ROOT
+prints of the histograms it reads from there, and what is painted is what ROOT's pictures of the
+same options show.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _poly() -> Any:
 
 
 def _read(name: str) -> Any:
-    with ROOT.TFile.Open(str(DATA / "th2poly.root")) as file:
+    with ROOT.TFile.Open(str(DATA / "th2poly_drawn.root")) as file:
         return file.Get(name)
 
 
