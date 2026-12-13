@@ -43,13 +43,11 @@ class TXMLEngine(TObject):
         return doc.root
 
     def SaveDoc(self, doc: Document, filename: str, layout: int = 1) -> None:
-        del layout
-        save(doc, str(filename))
+        save(doc, str(filename), layout)
 
     def SaveDocToString(self, doc: Document, out: Any = None, layout: int = 1) -> str:
         """``SaveDocToString``: render ``doc`` to XML text (storing into ``out`` if given)."""
-        del layout
-        rendered = to_string(doc)
+        rendered = to_string(doc, layout)
         if hasattr(out, "value"):
             out.value = rendered
         return rendered
@@ -73,10 +71,16 @@ class TXMLEngine(TObject):
 
     def NewChild(self, parent: Node | None, ns: Namespace | None, name: str,
                  content: str | None = None) -> Node:  # fmt: skip
-        node = Node(str(name), ns, None if content is None else str(content))
+        node = Node(str(name), ns or None, None if content is None else str(content))
         if parent is not None:
             parent.add(node)
         return node
+
+    def AddComment(self, parent: Node | None, comment: str) -> bool:
+        """``AddComment``: a comment after the node's other children; ``false`` with no node."""
+        if parent is not None:
+            parent.add(Node(str(comment), kind="comment"))
+        return parent is not None
 
     def AddChild(self, parent: Node, child: Node) -> None:
         parent.add(child)
@@ -116,8 +120,9 @@ class TXMLEngine(TObject):
         return node.parent
 
     def ShiftToNext(self, node: Any) -> None:
-        """``ShiftToNext(xmlnode)``: the pointer moved to the next sibling, in the cell given."""
-        node.value = node.value.following()
+        """``ShiftToNext(xmlnode)``: the pointer moved to the next element beside it, in the
+        cell given."""
+        node.value = self.GetNext(node.value)
 
     def GetNodeName(self, node: Node) -> str:
         return node.name

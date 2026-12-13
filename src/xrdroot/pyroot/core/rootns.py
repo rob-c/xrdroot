@@ -170,6 +170,13 @@ class _TSeqIterator:
 TSeq = TSeqL = TSeqU = TSeqUL = TSeqI
 
 
+def _get_root() -> Any:
+    """``ROOT::GetROOT()``: return the global ``gROOT`` instance."""
+    from .troot import gROOT
+
+    return gROOT
+
+
 class _Namespace:
     """``ROOT::``: its own few functions, then whatever the namespace's top has by that name."""
 
@@ -178,6 +185,7 @@ class _Namespace:
     IsImplicitMTEnabled = staticmethod(IsImplicitMTEnabled)
     GetThreadPoolSize = staticmethod(GetThreadPoolSize)
     EnableThreadSafety = staticmethod(EnableThreadSafety)
+    GetROOT = staticmethod(_get_root)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__"):

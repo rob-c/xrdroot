@@ -10,12 +10,50 @@ no friend has a value for are then the ones ``DefaultValueFor`` and
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from ...rdf.patchwork import Befriended, Friend, Patched
 from ...rdf.sources import Source, Table
 
-__all__ = ["source_of"]
+__all__ = ["entry_list_indices", "source_of"]
+
+
+def _matching_sublist(elists: list[Any], path: str, treename: str) -> Any:
+    """Return the ``TEntryList`` sublist belonging to ``(treename, path)``, or ``None``."""
+    resolved = str(Path(path).resolve())
+    for each in elists:
+        ename, efile = each._names()
+        if ename == treename and (efile == path or str(Path(efile).resolve()) == resolved):
+            return each
+    return None
+
+
+def entry_list_indices(tree: Any) -> np.ndarray[Any, Any] | None:
+    """Global entry numbers selected by ``tree.GetEntryList()``, or ``None`` if unset."""
+    getter = getattr(tree, "GetEntryList", None)
+    elist = getter() if callable(getter) else None
+    if elist is None:
+        return None
+    sublists = getattr(elist, "_lists", None)
+    files = getattr(tree, "_files", None)
+    if sublists is None or not files:
+        return np.asarray(elist._entries(), dtype=np.int64)
+    from ...file import open_root
+
+    selected: list[np.ndarray[Any, Any]] = []
+    offset = 0
+    for path, tname in files:
+        with open_root(path) as opened:
+            size = int(opened[tname].num_entries)
+        sub = _matching_sublist(sublists, path, tname)
+        if sub is not None:
+            local = np.asarray(sub._entries(), dtype=np.int64)
+            selected.append(local[(local >= 0) & (local < size)] + offset)
+        offset += size
+    return np.concatenate(selected) if selected else np.zeros(0, dtype=np.int64)
 
 
 def _patched(tree: Any) -> Patched | None:

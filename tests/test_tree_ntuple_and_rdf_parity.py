@@ -1,0 +1,693 @@
+"""Tests for TTree/TChain indexing, MakeClass/MakeProxy, RNTuple depth, and RDF utilities."""
+
+from __future__ import annotations
+
+import array
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+import xrdroot.pyroot as ROOT
+from xrdroot.pyroot.core.files import _decode_cutflow, _encode_cutflow
+from xrdroot.pyroot.core.objects import get_ownership
+from xrdroot.pyroot.rdf.treeutils import (
+    CheckTypesAndPars,
+    ColumnName2ColumnTypeName,
+    ColumnNames_t,
+    FindUnknownColumns,
+    GetDatasetGlobalClusterBoundaries,
+    Pair,
+    RColumnRegister,
+    SelectColumns,
+    TypeName2TypeID,
+    _chain_like_ranges,
+    _ClusterRanges,
+    _leaf_in_branch,
+    _source_basket_starts,
+    _source_cluster_ranges,
+    _tree_cluster_ranges,
+)
+from xrdroot.pyroot.trees.core import _basket_starts, _cluster_boundaries
+from xrdroot.pyroot.trees.selector import _branch_proxies, _flat_leaves, _proxies
+
+
+def _write_simple_tree(path: Path, tname: str, col: str, vals: list[int]) -> None:
+    f = ROOT.TFile(str(path), "RECREATE")
+    t = ROOT.TTree(tname, "title")
+    buf = array.array("i", [0])
+    t.Branch(col, buf, f"{col}/I")
+    for v in vals:
+        buf[0] = v
+        t.Fill()
+    f.Write()
+    f.Close()
+
+
+def test_tree_index_and_chain_index_clone_best_match_and_properties(tmp_path: Path) -> None:
+    f1 = tmp_path / "idx1.root"
+    _write_simple_tree(f1, "t", "k", [10, 30, 20])
+    chain = ROOT.TChain("t", "t")
+    chain.Add(str(f1))
+    assert chain.GetEntryNumberWithBestIndex(10) == -1
+    assert chain.BuildIndex("k") == 3
+    idx = chain.GetTreeIndex()
+    assert isinstance(idx, ROOT.TChainIndex)
+    assert (idx.ClassName(), idx.IsValid(), idx.GetTree() is chain) == ("TChainIndex", True, True)
+    assert (
+        idx.GetEntryNumberWithIndex(20),
+        idx.GetEntryNumberWithBestIndex(20),
+        idx.GetEntryNumberWithBestIndex(25),
+        idx.GetEntryNumberWithBestIndex(5),
+        chain.GetEntryNumberWithBestIndex(35),
+    ) == (2, 2, 2, -1, 1)
+
+    cloned = idx.Clone("copy")
+    cloned.SetTree(chain)
+    chain.SetTreeIndex(cloned)
+    assert isinstance(cloned, ROOT.TChainIndex)
+    assert chain.GetTreeIndex() is cloned
+
+
+def test_chain_save_as_macro_and_friends_draw(tmp_path: Path) -> None:
+    p1 = tmp_path / "c1.root"
+    pf = tmp_path / "cf.root"
+    _write_simple_tree(p1, "main_t", "x", [1, 2, 3])
+    _write_simple_tree(pf, "fr_t", "y", [10, 20, 30])
+
+    c = ROOT.TChain("main_t", "Chain title")
+    c.AddFile(str(p1))
+    c.AddFriend("fr_t", str(pf))
+    c.SetMarkerStyle(7)
+    c.SetMarkerColor(4)
+    macro = tmp_path / "saved_chain.C"
+    c.SaveAs(str(macro), "friend")
+    text = macro.read_text(encoding="utf-8")
+    assert 'AddFriend("fr_t"' in text and "SetMarkerStyle(7)" in text
+    assert c.Draw("y:x", "", "goff") == 3
+
+    plain_macro = tmp_path / "saved_no_friend.C"
+    c.SaveAs(str(plain_macro), "")
+    assert "AddFriend" not in plain_macro.read_text(encoding="utf-8")
+
+    c_mem = ROOT.TChain("main_t", "t")
+    c_mem.AddFile(str(p1))
+    mem_fr = ROOT.TTree("mem_fr", "m")
+    c_mem.AddFriend(mem_fr)
+    assert c_mem._friend_macro_lines("friend") == []
+
+    c_idx = ROOT.TChain("main_t", "t")
+    c_idx.AddFile(str(p1))
+    fr_idx = ROOT.TChain("fr_t", "fr")
+    fr_idx.AddFile(str(pf))
+    fr_idx.BuildIndex("y")
+    c_idx.AddFriend(fr_idx)
+    assert c_idx.Draw("x", "", "goff") == 3
+
+
+def test_event_list_set_operations_and_sorting() -> None:
+    ev1 = ROOT.TEventList("ev1", "first")
+    ev1.Enter(5)
+    ev1.Enter(2)
+    ev1.Enter(5)
+    assert (len(ev1), ev1.GetN(), list(ev1)) == (2, 2, [5, 2])
+    assert (ev1.Contains(2), ev1.Contains(9), ev1.GetEntry(0), ev1.GetEntry(99)) == (
+        True, False, 5, -1,
+    )
+    assert (ev1.GetIndex(2), ev1.GetIndex(99)) == (1, -1)
+    ev1.Sort()
+    ev2 = ROOT.TEventList("ev2", "second")
+    ev2.Enter(5)
+    ev2.Enter(8)
+    ev1.Add(ev2)
+    assert list(ev1) == [2, 5, 8]
+    ev1.Intersect(ev2)
+    ev1.Subtract(ROOT.TEventList("empty", ""))
+    ev1.SetReapplyCut(True)
+    assert (list(ev1), ev1.GetReapplyCut()) == ([5, 8], True)
+    ev1.Reset()
+    assert ev1.GetN() == 0
+
+
+def test_event_list_directory_ownership() -> None:
+    ev1 = ROOT.TEventList("ev1", "first")
+    mem = ROOT.TMemFile("ev_dir.root", "RECREATE")
+    assert ev1.GetDirectory() is None
+    ev1.SetDirectory(mem)
+    assert (ev1.GetDirectory() is mem, get_ownership(ev1)) == (True, False)
+    ev1.SetDirectory(object())
+    ev1.SetDirectory(None)
+    assert (ev1.GetDirectory(), get_ownership(ev1)) == (None, True)
+    mem.Close()
+
+
+def test_cluster_iterator_and_prefetch_over_snapshotted_and_empty_trees(tmp_path: Path) -> None:
+    empty = ROOT.TTree("empty", "e")
+    empty.SetClusterPrefetch(True)
+    it0 = empty.GetClusterIterator(0)
+    assert it0.Next() == 0 and it0.GetStartEntry() == 0 and it0.GetNextEntry() == 0
+    assert _basket_starts(object()) == []
+
+    p = tmp_path / "clustered.root"
+    opts = ROOT.RDF.RSnapshotOptions()
+    opts.fAutoFlush = 25
+    ROOT.RDataFrame(75).Define("i", "rdfentry_").Snapshot("t", str(p), ["i"], opts)
+    f = ROOT.TFile(str(p))
+    tree = f.Get("t")
+    it = tree.GetClusterIterator(20)
+    starts = []
+    while (entry := it.Next()) < 75:
+        starts.append((entry, it.GetNextEntry()))
+    assert starts == [(25, 50), (50, 75)]
+    f.Close()
+
+    class _MemTree:
+        _source = None
+        _auto_flush = 10
+
+    assert _cluster_boundaries(_MemTree(), 25) == [0, 10, 20]
+    _MemTree._auto_flush = 0
+    assert _cluster_boundaries(_MemTree(), 25) == [0]
+
+
+def test_make_class_and_upgraded_make_proxy_for_split_and_friend_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    p = tmp_path / "mc.root"
+    pf = tmp_path / "mc_fr.root"
+    _write_simple_tree(p, "t", "x", [1, 2])
+    _write_simple_tree(pf, "fr", "y", [3, 4])
+    f = ROOT.TFile(str(p))
+    ff = ROOT.TFile(str(pf))
+    tree = f.Get("t")
+    tree.AddFriend("fr", str(pf))
+    tree.AddFriend("fr_open=fr", ff)
+    assert tree.MakeClass("MyReader") == 0
+    assert (tmp_path / "MyReader.h").is_file() and (tmp_path / "MyReader.C").is_file()
+    assert "Int_t x;" in (tmp_path / "MyReader.h").read_text(encoding="utf-8")
+
+    members, left = _proxies(tree)
+    assert any("fr_y" in decl for decl, _ in members) and left == []
+    ff.Close()
+    f.Close()
+
+    class _FakeLeaf:
+        def __init__(self, name: str, typename: str, col: str) -> None:
+            self.name, self.typename, self.column = name, typename, col
+
+    class _FakeBranch:
+        def __init__(self, name: str, leaves: list[Any], children: list[Any] = ()) -> None:
+            self.name = name
+            self.classname = ""
+            self.leaves = leaves
+            self.children = list(children)
+
+    leaf_a = _FakeLeaf("a", "Int_t", "s.a")
+    leaf_b = _FakeLeaf("b", "Double_t", "s.b")
+    leaf_bad = _FakeLeaf("u", "Unknown", "u")
+    split_br = _FakeBranch("s", [], [_FakeBranch("s.a", [leaf_a]), _FakeBranch("s.b", [leaf_b])])
+    multi_br = _FakeBranch("m", [leaf_a, leaf_b])
+    bad_br = _FakeBranch("bad", [leaf_bad])
+    assert len(_flat_leaves([split_br, bad_br])) == 2
+    assert len(_branch_proxies(split_br)[0]) == 2
+    assert len(_branch_proxies(multi_br)[0]) == 2
+    assert _branch_proxies(bad_br) == ([], ["bad"])
+
+
+def test_rntuple_field_validation_model_accessors_and_composite_fields() -> None:
+    model = ROOT.RNTupleModel.Create()
+    with pytest.raises(ROOT.RException, match="name cannot be empty string") as exc_empty:
+        model.MakeField["float"]("")
+    assert "empty" in exc_empty.value.what()
+    with pytest.raises(ROOT.RException, match=r"cannot contain character '\.'"):
+        model.MakeField["float"]("a.b")
+    with pytest.raises(ROOT.RException, match="invalid field"):
+        model.GetConstField("")
+
+    model.MakeField["float"]("pt", "momentum")
+    f_pt = model.GetMutableField("pt")
+    assert f_pt.GetFieldDescription() == "momentum"
+    f_pt.SetColumnRepresentatives([[ROOT.ENTupleColumnType.kReal32]])
+    assert f_pt.GetColumnRepresentatives() == [[ROOT.ENTupleColumnType.kReal32]]
+
+    model.MakeField["std::vector<float>"]("vs")
+    assert model.GetConstField("vs._0").GetQualifiedFieldName() == "vs._0"
+    with pytest.raises(ROOT.RException, match="invalid field"):
+        model.GetConstField("vs.missing")
+    with pytest.raises(ROOT.RException, match="invalid field"):
+        model.GetConstField("nope")
+    with pytest.raises(ROOT.RException, match="already exists"):
+        model.AddField(ROOT.RField["float"]("pt"))
+    assert model.GetMutableFieldZero().GetQualifiedFieldName() == ""
+    model.Freeze()
+    assert model.GetConstFieldZero().GetFieldName() == ""
+    with pytest.raises(ROOT.RException, match="frozen model"):
+        model.AddField(ROOT.RField["float"]("late"))
+    with pytest.raises(ROOT.RException, match="frozen model"):
+        model.GetMutableField("pt")
+    with pytest.raises(ROOT.RException, match="frozen model"):
+        model.GetMutableFieldZero()
+
+
+def test_rntuple_typed_fields_enforce_subfield_names_and_uniqueness() -> None:
+    good0 = ROOT.RField["char"]("_0")
+    good1 = ROOT.RField["char"]("_1")
+    bad = ROOT.RField["char"]("x")
+
+    assert ROOT.RAtomicField("a", good0).GetFieldName() == "a"
+    assert ROOT.RArrayField("ar", good0, 2).GetFieldName() == "ar"
+    assert ROOT.RSetField("s", ROOT.RSetField.ESetType.kSet, good0).GetFieldName() == "s"
+    pair = ROOT.RPairField("p", [good0, good1])
+    assert pair.GetFieldName() == "p"
+    pair_zero = ROOT.RPairField("_0", [good0, good1])
+    assert ROOT.RMapField("m", ROOT.RMapField.EMapType.kMap, pair_zero).GetFieldName() == "m"
+
+    with pytest.raises(ROOT.RException, match="invalid subfield name"):
+        ROOT.RVectorField("v", bad)
+    with pytest.raises(ROOT.RException, match="invalid subfield name"):
+        ROOT.RTupleField("t", [good0, bad])
+
+    zero = ROOT.RFieldZero()
+    zero.Attach(ROOT.RField["char"]("c"))
+    assert len(zero.GetSubFields()) == 1
+    with pytest.raises(ROOT.RException, match="duplicate field name"):
+        zero.Attach(ROOT.RField["char"]("c"))
+
+    rec = ROOT.RRecordField("r", [ROOT.RField["char"]("u")])
+    assert rec.GetFieldName() == "r"
+    with pytest.raises(ROOT.RException, match="duplicate field name"):
+        ROOT.RRecordField("r2", [ROOT.RField["char"]("u"), ROOT.RField["char"]("u")])
+
+
+def test_rntuple_importer_live_tree_inspector_and_merger(tmp_path: Path) -> None:
+    src_path = tmp_path / "src_tree.root"
+    _write_simple_tree(src_path, "tree", "x", [1, 2, 3])
+    f = ROOT.TFile(str(src_path))
+    live_tree = f.Get("tree")
+
+    out1 = tmp_path / "imp1.root"
+    imp = ROOT.Experimental.RNTupleImporter.Create(live_tree, str(out1))
+    imp.SetIsQuiet(True)
+    imp.Import()
+    with pytest.raises(ROOT.RException, match="already contains"):
+        imp.Import()
+    imp_other = ROOT.Experimental.RNTupleImporter.Create(live_tree, str(out1))
+    imp_other.SetNTupleName("tree_other")
+    imp_other.SetIsQuiet(True)
+    imp_other.Import()
+    f.Close()
+
+    insp = ROOT.Experimental.RNTupleInspector.Create("tree", str(out1))
+    assert insp.GetFieldCount() == 1 and insp.GetColumnCount() == 1
+    assert insp.GetCompressedSize() > 0 and insp.GetCompressionFactor() >= 1.0
+    desc = insp.GetDescriptor()
+    fdesc = desc.GetTopLevelFields()[0]
+    assert fdesc.GetFieldName() == "x" and fdesc.GetFieldDescription() == ""
+    assert fdesc.GetLogicalId() >= 0
+    insp.PrintColumnTypeInfo()
+
+    empty_src = tmp_path / "empty_tree.root"
+    _write_simple_tree(empty_src, "empty_t", "x", [])
+    empty_nt = tmp_path / "empty_nt.root"
+    emp_imp = ROOT.Experimental.RNTupleImporter.Create(str(empty_src), "empty_t", str(empty_nt))
+    emp_imp.SetIsQuiet(True)
+    emp_imp.Import()
+
+    merged_path = tmp_path / "merged.root"
+    opts = ROOT.Experimental.RNTupleMergeOptions()
+    merger = ROOT.Experimental.RNTupleMerger(str(merged_path))
+    merger.Merge([("empty_t", str(empty_nt)), ("tree", str(out1))], options=opts)
+    reader = ROOT.RNTupleReader.Open("empty_t", str(merged_path))
+    assert reader.GetNEntries() == 3
+    with pytest.raises(ROOT.RException, match="at least one source"):
+        merger.Merge([])
+
+
+def test_cutflow_report_file_roundtrip_and_asnumpy_objects(tmp_path: Path) -> None:
+    assert _encode_cutflow(object(), "x") is None
+    assert _decode_cutflow(ROOT.TNamed("n", "plain")) is None
+
+    df = ROOT.RDataFrame(6).Filter("rdfentry_ > 2", "gt2")
+    rep = df.Report()
+    out = tmp_path / "rep.root"
+    f = ROOT.TFile(str(out), "RECREATE")
+    f.WriteObject(rep.GetPtr(), "report")
+    f.Close()
+
+    f2 = ROOT.TFile(str(out))
+    restored = f2.Get("report")
+    assert restored["gt2"].GetPass() == 3 and restored["gt2"].GetAll() == 6
+    f2.Close()
+
+    arr_cls = ROOT.std.array["unsigned int, 3"]
+    assert "array<unsigned int,3>" in str(arr_cls)
+    df_arr = ROOT.RDataFrame(3).Define("a", "std::array<unsigned int, 3>({1, 2, 3})")
+    npy = df_arr.AsNumpy()
+    assert npy["a"].size == 3 and "array<unsigned int,3>" in str(type(npy["a"][0]))
+
+    ROOT.gInterpreter.Declare('TH1F mk_h_parity(int i) { return TH1F("h", "h", 4, 0, 1); }')
+    npy_h = ROOT.RDataFrame(3).Define("h", "mk_h_parity(rdfentry_)").AsNumpy()
+    assert npy_h["h"].size == 3 and "TH1F" in str(type(npy_h["h"][0]))
+
+
+def test_internal_rdf_column_selection_and_validation() -> None:
+    assert (ColumnNames_t(["a", "b"]).size(), ColumnNames_t("a", "b", "c").size()) == (2, 3)
+    CheckTypesAndPars(2, 2)
+    with pytest.raises(RuntimeError):
+        CheckTypesAndPars(2, 3)
+
+    assert list(SelectColumns(2, ["x", "y"], [])) == ["x", "y"]
+    assert list(SelectColumns(2, [], ["a", "b", "c"])) == ["a", "b"]
+    with pytest.raises(RuntimeError):
+        SelectColumns(2, ["x"], [])
+    with pytest.raises(RuntimeError):
+        SelectColumns(3, [], ["a"])
+
+
+def test_internal_rdf_type_deduction_and_unknown_columns() -> None:
+    t = ROOT.TTree("t", "t")
+    buf = array.array("i", [1, 2])
+    cnt = array.array("i", [2])
+    t.Branch("cnt", cnt, "cnt/I")
+    t.Branch("a", buf, "a[2]/I")
+    t.Branch("va", buf, "v[cnt]/I")
+    t.Branch("s", buf, "x/I:y/I")
+    assert (
+        str(ColumnName2ColumnTypeName("cnt", t)),
+        str(ColumnName2ColumnTypeName("va.v", t)),
+        str(ColumnName2ColumnTypeName("a.a", t)),
+        str(ColumnName2ColumnTypeName("a", t, vector2rvec=False)),
+    ) == ("Int_t", "ROOT::VecOps::RVec<Int_t>", "ROOT::VecOps::RVec<Int_t>", "Int_t*")
+    assert (_leaf_in_branch(None, "x"), _leaf_in_branch(t.GetBranch("s"), "missing")) == (
+        None, None,
+    )
+    with pytest.raises(RuntimeError):
+        ColumnName2ColumnTypeName("missing", t)
+
+    class _FakeDS:
+        def GetTypeName(self, col: str) -> str:
+            return f"ds_{col}"
+
+    assert str(ColumnName2ColumnTypeName("z", None, _FakeDS())) == "ds_z"
+
+    t2 = ROOT.TTree("t2", "t2")
+    t2.Branch("k", cnt, "k/I")
+    t.AddFriend(t2)
+    t2.AddFriend(t)
+    lm = ROOT.Detail.RDF.RLoopManager(t, [])
+    reg = RColumnRegister(lm)
+    reg.AddAlias("al", "a")
+    cols = lm.GetDataSource().GetColumnNames()
+    assert list(FindUnknownColumns(["a", "al", "s.x", "k", "nope"], reg, cols)) == ["nope"]
+    assert (TypeName2TypeID("float").name(), ROOT.Internal.RDF.TypeName2TypeID("float").name()) == (
+        "f", "f",
+    )
+
+
+def test_cluster_boundary_helpers_handle_trees_and_ntuples(tmp_path: Path) -> None:
+    p = tmp_path / "cl_df.root"
+    opts = ROOT.RDF.RSnapshotOptions()
+    opts.fAutoFlush = 20
+    ROOT.RDataFrame(40).Define("i", "rdfentry_").Snapshot("t", str(p), ["i"], opts)
+    bounds = GetDatasetGlobalClusterBoundaries(ROOT.RDataFrame("t", str(p)))
+    assert (bounds.size(), bounds.empty(), bounds.front().first, bounds.back().second) == (
+        2, False, 0, 40,
+    )
+
+    p_nt = tmp_path / "cl_nt.root"
+    nt_opts = ROOT.RDF.RSnapshotOptions()
+    nt_opts.fOutputFormat = ROOT.RDF.ESnapshotOutputFormat.kRNTuple
+    ROOT.RDataFrame(10).Define("i", "rdfentry_").Snapshot("nt", str(p_nt), ["i"], nt_opts)
+    b_nt = GetDatasetGlobalClusterBoundaries(ROOT.RDF.FromRNTuple("nt", str(p_nt)))
+    assert b_nt.size() >= 1 and b_nt.back().second == 10
+
+
+def test_cluster_boundary_helpers_handle_edge_sources() -> None:
+    assert (_tree_cluster_ranges([]), _tree_cluster_ranges([1, 2, 3])) == ([], [(0, 3)])
+    assert (_source_basket_starts(object()), _source_cluster_ranges([1, 2, 3])) == ([], [(0, 3)])
+
+    class _FakeCluster:
+        first_entry = 0
+
+    class _FakeNT:
+        clusters = (_FakeCluster(),)
+
+        def __len__(self) -> int:
+            return 5
+
+    class _WrapNT:
+        _ntuple = _FakeNT()
+
+    class _WrapMany:
+        _sources = (_WrapNT(), ())
+
+    assert _source_cluster_ranges(_WrapMany()) == [(0, 5)]
+    assert _chain_like_ranges([[1, 2], [3]]) == [(0, 2), (2, 3)]
+    assert _ClusterRanges([Pair(0, 1)]).size() == 1
+    assert not hasattr(ROOT.Detail.RDF, "NoSuchDetailSymbol")
+    assert not hasattr(ROOT.Internal.RDF, "NoSuchInternalSymbol")
+
+    from xrdroot.pyroot.rdf.entrywise import _column
+
+    packed = _column([ROOT.std.vector["int"]([1, 2]), ROOT.std.vector["int"]([3])])
+    assert [row.tolist() for row in packed] == [[1, 2], [3]]
+
+
+def test_rdf_move_result_ptr_trivial_ds_and_from_numpy_refcount() -> None:
+    import gc
+    import sys
+
+    res = ROOT.RDataFrame(2).Count()
+    moved = ROOT.std.move(res)
+    assert res == None and res.GetPtr() is None and not res.IsReady() and not bool(res)  # noqa: E711
+    assert int(moved.GetValue()) == 2
+    assert ROOT.std.move(42) == 42
+
+    tds = ROOT.RDF.RTrivialDS(4, skipEvenEntries=True)
+    assert list(ROOT.RDataFrame(tds).AsNumpy(["col0"])["col0"]) == [1, 3]
+    assert list(ROOT.RDF.MakeTrivialDataFrame(3).AsNumpy(["col0"])["col0"]) == [0, 1, 2]
+
+    arr = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+    gc.collect()
+    ref_before = sys.getrefcount(arr)
+    df = ROOT.RDF.FromNumpy({"x": arr, "s": np.array(["a", "b", "c"])})
+    mean = df.Mean("x")
+    gc.collect()
+    assert sys.getrefcount(arr) == ref_before + 1
+    del df
+    assert mean.GetValue() == 2.0
+    del mean
+    gc.collect()
+    assert sys.getrefcount(arr) == ref_before
+
+
+def test_rdf_lambda_return_type_inference() -> None:
+    from xrdroot.pyroot.rdf.entrywise import _inferred_return_type, _literal_cxx_type
+
+    assert (_literal_cxx_type(True), _literal_cxx_type(1), _literal_cxx_type(1.5)) == (
+        "bool", "int", "double",
+    )
+    assert (_literal_cxx_type("a"), _literal_cxx_type(object())) == ("std::string", None)
+
+    def _ret_int() -> int:
+        return 7
+
+    def _ret_char() -> int:
+        return ord("c")
+
+    def _ret_none(v: int) -> int:
+        return v + 1
+
+    assert (_inferred_return_type(_ret_int), _inferred_return_type(_ret_char)) == ("int", "char")
+    assert _inferred_return_type(_ret_none) is None
+
+    def _macro_dps(_slot: int, _info: Any) -> int:
+        return 42
+
+    def _macro_dps_none(_slot: int, info: Any) -> Any:
+        return info.AsString()
+
+    def _macro_redef() -> int:
+        return ord("z")
+
+    def _macro_redef_none() -> int:
+        return int("1")
+
+    for fn in (_macro_dps, _macro_dps_none, _macro_redef, _macro_redef_none):
+        fn.__module__ = "__cint__"
+    df_m = (
+        ROOT.RDataFrame(1)
+        .DefinePerSample("a", _macro_dps)
+        .DefinePerSample("b", _macro_dps_none)
+        .Define("c", _macro_redef)
+        .Redefine("c", _macro_redef_none)
+    )
+    assert (df_m.GetColumnType("a"), df_m.GetColumnType("c")) == ("int", "std::string")
+
+
+def test_a_frame_goes_through_the_entries_its_trees_list_names(tmp_path: Path) -> None:
+    p1, p2 = tmp_path / "el1.root", tmp_path / "el2.root"
+    _write_simple_tree(p1, "t", "e", [0, 1, 2, 3])
+    _write_simple_tree(p2, "t", "e", [10, 11, 12, 13])
+
+    f1 = ROOT.TFile(str(p1))
+    t1 = f1.Get("t")
+    el_single = ROOT.TEntryList("e1", "e1")
+    t1.SetEntryList(el_single)
+    el_single.Enter(0)
+    el_single.Enter(3)
+    assert sorted(ROOT.RDataFrame(t1).Take["int"]("e").GetValue()) == [0, 3]
+    f1.Close()
+
+    el1 = ROOT.TEntryList("e1", "e1", "t", str(p1))
+    el1.Enter(1)
+    el2 = ROOT.TEntryList("e2", "e2", "t", str(p2))
+    el2.Enter(2)
+    el_chain = ROOT.TEntryList()
+    el_chain.Add(el1)
+    el_chain.Add(el2)
+    ch = ROOT.TChain("t")
+    ch.Add(str(p1))
+    ch.Add(str(p2))
+    ch.SetEntryList(el_chain)
+    assert sorted(ROOT.RDataFrame(ch).Take["int"]("e").GetValue()) == [1, 12]
+
+    el_none = ROOT.TEntryList()
+    el_none.AddSubList(ROOT.TEntryList("other", "other", "other", str(p1)))
+    ch.SetEntryList(el_none)
+    assert ch.GetEntryNumber(0) == -1
+    assert list(ROOT.RDataFrame(ch).Take["int"]("e").GetValue()) == []
+    el_none.AddSubList(el_other := ROOT.TEntryList("other", "other", "other", str(p2)))
+    el_other.Enter(1)
+    ch.SetEntryList(el_none)
+    assert ch.GetEntryList() is None and ch.GetEntryNumber(0) == 0
+
+
+def test_rntuple_nested_vector_field_memory_estimate_and_commit_dataset(tmp_path: Path) -> None:
+    from xrdroot.pyroot.ntuple.fields import FieldType, field_type
+    from xrdroot.pyroot.ntuple.model import _column_count
+
+    rec_ft = FieldType("Rec", None, False, members=(("a", field_type("int")),))
+    assert _column_count(rec_ft) == 1
+    model = ROOT.RNTupleModel.CreateBare()
+    model.MakeField["int"]("i")
+    model.MakeField["std::vector<std::vector<float>>"]("vv")
+    model.MakeField["std::string"]("s")
+    model.MakeField["std::array<float, 2>"]("ar")
+    copied = ROOT.RField["float"](ROOT.RField["float"]("pt", description="pT"))
+    assert (copied.GetFieldName(), copied.GetDescription()) == ("pt", "pT")
+
+    opts = ROOT.RNTupleWriteOptions()
+    opts.SetInitialUnzippedPageSize(16)
+    opts.SetMaxUnzippedPageSize(100)
+    opts.SetApproxZippedClusterSize(1000)
+    assert (opts.GetInitialUnzippedPageSize(), opts.GetPageBufferBudget()) == (16, 0)
+    assert model.EstimateWriteMemoryUsage(opts) == 7 * 100 + 7 * 16 + 3 * 1000
+    opts.SetPageBufferBudget(500)
+    opts.SetUseImplicitMT(ROOT.RNTupleWriteOptions.EImplicitMT.kOff)
+    assert model.EstimateWriteMemoryUsage(opts) == 500 + 7 * 16 + 1000
+    opts.SetUseBufferedWrite(False)
+    assert model.EstimateWriteMemoryUsage(opts) == 500
+
+    p = tmp_path / "commit_ds.root"
+    m2 = ROOT.RNTupleModel.Create()
+    ptr = m2.MakeField["float"]("x")
+    writer = ROOT.RNTupleWriter.Recreate(m2, "nt", str(p))
+    ptr.value = 2.5
+    writer.Fill()
+    writer.CommitDataset()
+    assert ROOT.RNTupleReader.Open("nt", str(p)).GetNEntries() == 1
+
+
+def test_selector_get_selector_abort_and_interpreted_tformula(tmp_path: Path) -> None:
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+    from xrdroot.pyroot.trees.copying import _subset_columns
+    from xrdroot.pyroot.trees.leaflist import parse as parse_leaflist
+
+    class _FakeBacking:
+        def readable(self) -> list[str]:
+            return ["a[4]", "a", "bad.col"]
+
+    assert _subset_columns(_FakeBacking()) == {"a[4]": "a"}
+    assert [leaf.name for leaf in parse_leaflist("X/F:Y/F:3A")] == ["X", "Y", "3A"]
+
+    p1, p2 = tmp_path / "ab1.root", tmp_path / "ab2.root"
+    _write_simple_tree(p1, "T1", "x", [1, 2, 3])
+    _write_simple_tree(p2, "T2", "x", [4, 5, 6])
+    ch = ROOT.TChain("T")
+    ch.Add(f"{p1}/T1")
+    ch.Add(f"{p2}/T2")
+
+    class _AbortSel(ROOT.TSelector):
+        def __init__(self) -> None:
+            super().__init__()
+            self.label = ROOT.TString("init")
+            self.seen: list[tuple[int, int]] = []
+
+        def Version(self) -> int:
+            return 2
+
+        def Process(self, entry: int) -> bool:
+            tn = self.fTree.GetTreeNumber()
+            self.seen.append((tn, entry))
+            if tn == 0 and entry == 0:
+                self.Abort("skip T1", ROOT.TSelector.kAbortFile)
+            elif tn == 1 and entry == 1:
+                self.Abort("stop all", ROOT.TSelector.kAbortProcess)
+            return True
+
+    sel = _AbortSel()
+    sel.label = "assigned"
+    assert type(sel.label) is str and sel.label == "assigned"  # Python's own attribute
+    sel.SetStatus(7)
+    assert sel.GetStatus() == 7
+    sel.Abort("noop", ROOT.TSelector.kContinue)
+    # ROOT's loop steps on once more past a file it leaves, so the next one's first is missed
+    assert ch.Process(sel) == -1 and sel.seen == [(0, 0), (1, 1)]
+
+    macro = tmp_path / "MyQuickSel.C"
+    macro.write_text(
+        "#include <TSelector.h>\n"
+        "class MyQuickSel : public TSelector {\n"
+        "public:\n"
+        "  int n = 0;\n"
+        "  MyQuickSel(TTree* = 0) {}\n"
+        "  Int_t Version() const override { return 2; }\n"
+        "  Bool_t Process(Long64_t) override { n++; return true; }\n"
+        "};\n",
+        encoding="utf-8",
+    )
+    loaded = ROOT.TSelector.GetSelector(f"{macro}+O")
+    assert ch.Process(loaded, "", 2, 0) == 0 and loaded.n == 2
+
+    class _OldSel(ROOT.TSelector):
+        """Of no version, so ROOT asks it ``ProcessCut`` and not ``Process``."""
+
+        seen = 0
+
+        def Process(self, entry: int) -> bool:
+            self.seen += 1
+            return True
+
+    old = _OldSel()
+    old.SetStatus(7)
+    assert ch.Process(old, "", 2, 0) == 7 and old.seen == 0
+
+    class _Cls:
+        @staticmethod
+        def calc(a: float, b: float) -> float:
+            return a * b
+
+    DECLARED["__test_free_fn"] = lambda a, b, c: a + b + c
+    DECLARED["__test_cls"] = _Cls
+    try:
+        f1 = ROOT.TFormula("fi1", "__test_free_fn(x, y, z)")
+        f2 = ROOT.TFormula("fi2", "__test_cls::calc(x, y)")
+        assert f1.Eval(3, 4.5, -10) == -2.5 and f2.Eval(3, 5) == 15.0
+        with pytest.raises(ValueError, match="not a function"):
+            ROOT.TFormula("fbad", "nonexistent_fn_xyz(x)")
+    finally:
+        DECLARED.pop("__test_free_fn", None)
+        DECLARED.pop("__test_cls", None)

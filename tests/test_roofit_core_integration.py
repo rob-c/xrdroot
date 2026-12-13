@@ -52,10 +52,10 @@ def test_an_open_ended_integral_maps_each_open_end_as_roots_improper_integrator(
 
 
 def test_an_open_ended_integral_is_announced_as_the_improper_integrator(capsys: Any) -> None:
-    """RooFit names the integrator it picked when an integral is made."""
+    """RooFit names the integrator it picked when an integral is first evaluated."""
     x, f = open_line()
     capsys.readouterr()
-    f.createIntegral(RooArgSet(x), "hi")
+    f.createIntegral(RooArgSet(x), "hi").getVal()
     assert capsys.readouterr().out == (
         "[#1] INFO:NumericIntegration -- RooRealIntegral::init(f_Int[x|hi]) using numeric "
         "integrator RooImproperIntegrator1D to calculate Int(x)\n"

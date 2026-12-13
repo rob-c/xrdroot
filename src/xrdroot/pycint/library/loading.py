@@ -41,6 +41,7 @@ from typing import Any
 
 from ...pycxx.execute import MODULE, label, placed
 from ...pycxx.runtime.namespace import DECLARED
+from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
 from ..dialect import ROOT as DIALECT
 from .manifest import SUFFIX, Library, read, stem_of
@@ -256,9 +257,13 @@ def _declare(loaded: Loaded) -> None:
     """What a library defines, kept where every later program looks: its functions and
     classes, its variables, and its namespaces as objects."""
     module = loaded.module
+    functions = loaded.library.functions
     for name, value in module.items():
-        if getattr(value, "__module__", None) == MODULE or name in loaded.library.names:
+        if name not in functions and (
+            getattr(value, "__module__", None) == MODULE or name in loaded.library.names
+        ):
             DECLARED[name] = value
+    declare_functions(module, functions)
     for name, members in loaded.library.namespaces.items():
         DECLARED[name] = _namespace(DECLARED.get(name), name, members, module)
     _aliased(loaded)
@@ -530,10 +535,14 @@ def _digest(file: str) -> str:
 
 def _undefined(module: dict[str, Any], loaded: Loaded) -> None:
     """What a program only declares - ``int CountShapes();`` - the library defines: bound
-    in ``module``, which has no definition of its own."""
+    in ``module``, which has no definition of its own.
+
+    It is bound to what the session has by the name now: the library's function is in a set with
+    the overloads that lines and macros have declared since, and a program keeps what it was
+    given for those after it, so the library's alone would take the others' place."""
     for name, value in loaded.module.items():
         if getattr(value, "__module__", None) == MODULE and name != "main":  # not its start
-            module.setdefault(name, value)
+            module.setdefault(name, DECLARED.get(name, value))
 
 
 def _defined_in(made: Translation) -> list[tuple[str, str]]:

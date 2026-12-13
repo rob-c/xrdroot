@@ -5,7 +5,7 @@ Its own ``print`` goes into Python's buffer, which - when the output is a
 pipe or a file rather than a terminal - is written out only when it holds
 8 KiB or when the interpreter exits. What ROOT prints goes through the C
 library's ``stdout`` instead, which ROOT's C++ mostly flushes as it goes
-(``std::endl``, and cling after every line it runs), and which is flushed
+(``std::endl``, and cling after every line it runs: :func:`executed`), and which is flushed
 last of all at exit, after Python's. So a script that prints a line and
 then fits shows the fit first and its own line at the very end; ROOT's
 tutorials' expected output is in that order, and xrdroot keeps it.
@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, TextIO
 
-__all__ = ["split", "active", "cwrite", "printf", "unflushed", "CStdout"]
+__all__ = ["split", "active", "cwrite", "printf", "unflushed", "executed", "CStdout"]
 
 #: The size of the C library's buffer on a pipe: it is written out whenever it fills.
 C_BUFFER = 4096
@@ -83,6 +83,8 @@ class _Split:
         self.c = c
         #: How many :func:`unflushed` blocks are open: ROOT's writes are ``printf``'s in one.
         self.held = 0
+        #: The lines cling has run but once, by what for: see :func:`executed`.
+        self.once: set[str] = set()
 
     def write(self, text: str) -> int:
         if _root_side(1):
@@ -132,6 +134,21 @@ def unflushed() -> Iterator[None]:
         yield
     finally:
         stream.held -= 1
+
+
+def executed(once: str = "") -> None:
+    """cling has run a line of C++, after which it flushes ``std::cout`` and C's ``stdout``.
+
+    ``once`` names what the line was for, if ROOT needs it run a single time in a process -
+    to bind a class, to load a plugin's handlers: a second call for the same changes nothing.
+    What only declares (``Declare``, ``.L``) runs nothing, and neither does an event loop.
+    """
+    stream = sys.stdout
+    if not isinstance(stream, _Split) or once in stream.once:
+        return
+    if once:
+        stream.once.add(once)
+    stream.c.flush()
 
 
 def _pipe(stream: TextIO) -> int | None:

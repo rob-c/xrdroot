@@ -431,12 +431,14 @@ def field_type(cxx: Any, seen: frozenset[str] = frozenset()) -> FieldType:
 
 
 def _vector_type(text: str, whole: str, seen: frozenset[str]) -> FieldType:
-    """A vector: of numbers, a column of its items; of a class - ``std::vector<Track>`` - a
-    collection over the class's record, which is how ROOT writes a vector of objects."""
+    """A vector: of numbers, a column of its items; of a class or nested vector, a collection."""
     inner = text[text.index("<") + 1 : -1]
     try:
         item = _number(inner, whole)
     except UnsupportedFeatureError:
+        if text.startswith("vector<") and inner.startswith(("std::vector<", "vector<")):
+            nested = field_type(inner, seen)
+            return FieldType(f"std::vector<{nested.cxx}>", None, False, item=nested)
         if not (text.startswith("vector<") and _is_class(inner)):
             raise
         record = _record(inner, seen)

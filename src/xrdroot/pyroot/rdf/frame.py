@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import io
 import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
@@ -25,7 +24,10 @@ from ...cppstd.containers import string as StdString
 from ...errors import UnsupportedFeatureError
 from ...hist import Histogram
 from ...rdf.tabular import Columns
+from ...rdf.types import Description as _Description
+from ...stdio import unflushed
 from ...tree import Jagged
+from ..binding import bind, bind_result
 from ..stl import is_vector
 from ..trees import hooks
 from . import naming
@@ -55,10 +57,27 @@ def _unwrapped(value: Any) -> Any:
     return value
 
 
+class RDFDescription(_Description):
+    """``RDFDescription``: what ``Describe`` gives, whose ``Print`` writes to ``std::cout`` and
+    ends no line with ``std::endl``: its text waits for whatever flushes the stream next."""
+
+    @classmethod
+    def _of(cls, plain: _Description) -> RDFDescription:
+        made = str.__new__(cls, plain)
+        made.brief = plain.brief
+        return made
+
+    def Print(self, shortFormat: bool = False) -> None:
+        with unflushed():
+            super().Print(shortFormat)
+
+
 def _wrapped(value: Any) -> Any:
     """What a PyROOT script is given back for what xrdroot returned."""
     if isinstance(value, _rdf.RDataFrame):
         return RDataFrame._of(value)
+    if isinstance(value, _Description):
+        return RDFDescription._of(value)
     if isinstance(value, _rdf.Result) or hasattr(value, "IsReady"):
         return RResultPtr(value)  # a booked result, or a booked Snapshot
     return value
@@ -124,6 +143,13 @@ class RResultPtr:
     def __class_getitem__(cls, kind: Any) -> type[RResultPtr]:
         return cls
 
+    def _cint_move(self) -> RResultPtr:
+        """Transfer ownership to a new ``RResultPtr`` and leave this pointer null."""
+        moved = RResultPtr(self)
+        self._inner = None
+        self._given = []
+        return moved
+
     def __deepcopy__(self, memo: dict[int, Any]) -> RResultPtr:
         """A copy points at the same result, as a copied ``RResultPtr`` shares ROOT's: a
         container holding its elements by value - ``results[i] = frame.Mean("x")`` - keeps
@@ -146,6 +172,7 @@ class RResultPtr:
         if not self._given:
             found = _as_named(self._inner, self._kinds, self._inner.GetValue())
             self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
+            bind(type(self._given[0]))
         return self._given[0]
 
     def GetPtr(self) -> Any:
@@ -264,6 +291,13 @@ def _column(values: Any) -> Any:
         for at in range(len(values)):
             made[at] = np.asarray(values[at])
         return made
+    if isinstance(values, list) and values and not isinstance(
+        values[0], (bool, int, float, str, bytes, np.generic)
+    ):
+        made = np.empty(len(values), dtype=object)
+        for at, item in enumerate(values):
+            made[at] = item
+        return made
     return np.asarray(values)
 
 
@@ -276,6 +310,45 @@ KEYWORDS = {
 
 #: The actions on one column, whose name C++ takes as a ``std::string_view``.
 ONE_COLUMN = frozenset({"Sum", "Mean", "Min", "Max", "StdDev", "Stats", "Take"})
+
+#: Fundamental and 1-D container Python types that Numba signature inference supports.
+_NUMBA_COMPATIBLE = (bool, int, float, np.generic, np.ndarray)
+
+
+def _probe_column_type(defined: dict[str, Any], col: str) -> None:
+    """Validate that a nullary jitted column produces a Numba-compatible value type."""
+    from ..stl import _Vector
+
+    sample_fn = getattr(getattr(defined.get(col), "compute", None), "_rdf_sample_fn", None)
+    if not callable(sample_fn):
+        return
+    sample = sample_fn()
+    if not isinstance(sample, (*_NUMBA_COMPATIBLE, _Vector, list, tuple)):
+        raise TypeError(
+            f"Cannot infer Numba signature for column {col!r} of type "
+            f"{type(sample).__name__!r}; provide an explicit @ROOT.Numba.Declare signature"
+        )
+
+
+def _script_define_columns(name: str, frame: Any, given: list[Any]) -> tuple[Any, ...]:
+    """Return column names to validate for an undecorated PyROOT script ``Define``, else ``()``."""
+    from .entrywise import is_scripts
+
+    if name not in ("Define", "Redefine") or frame is None or len(given) < 3:
+        return ()
+    if not is_scripts(given[1]) or hasattr(given[1], "numba_func"):
+        return ()
+    return tuple(given[2]) if given[2] else ()
+
+
+def _check_script_signature(name: str, frame: Any, given: list[Any]) -> None:
+    """Refuse an undecorated PyROOT script callable on columns whose type cannot be inferred."""
+    cols = _script_define_columns(name, frame, given)
+    if not cols:
+        return
+    defined = getattr(frame, "_columns", {})
+    for col in cols:
+        _probe_column_type(defined, col)
 
 
 class _Method:
@@ -290,6 +363,7 @@ class _Method:
     def __call__(self, *arguments: Any, **options: Any) -> Any:
         arguments = _bound_extra(arguments, options.pop("extra_args", None))
         given = weighted_by_type(self.name, _given(self.name, arguments), self.types)
+        _check_script_signature(self.name, getattr(self.found, "__self__", None), given)
         given = per_entry(self.name, given)
         renamed = KEYWORDS.get(self.name, {})
         keywords = {renamed.get(key, key): _unwrapped(value) for key, value in options.items()}
@@ -308,6 +382,7 @@ class _Method:
         an ``RResultHandle`` of it has to be asked for as."""
         if isinstance(found, _rdf.Result):
             found.typed = found.typed or bool(self.types)
+            bind_result(self.name, self.types)
             return RResultPtr(found, taken=self.name == "Take", kinds=self.types)
         return _wrapped(found)
 
@@ -361,6 +436,18 @@ def _bound_extra(arguments: tuple[Any, ...], extra: Any) -> tuple[Any, ...]:
     return (*arguments[:at], bound, *rest)
 
 
+def _with_entry_list(frame: Any, arguments: tuple[Any, ...]) -> Any:
+    """Filter ``frame`` to ``arguments[0].GetEntryList()`` when a single tree carries one."""
+    if len(arguments) != 1:
+        return frame
+    from .treesource import entry_list_indices
+
+    selected = entry_list_indices(arguments[0])
+    if selected is None:
+        return frame
+    return frame.Filter(lambda entries: np.isin(entries, selected), ["rdfentry_"])
+
+
 class RDataFrame:
     """``ROOT.RDataFrame``, and every node a transformation of it makes."""
 
@@ -388,7 +475,7 @@ class RDataFrame:
             return
         special = source_of(arguments[0]) if len(arguments) == 1 else None
         given = [special] if special is not None else [_unwrapped(each) for each in arguments[:3]]
-        self._inner = _rdf.RDataFrame(*given, **options)
+        self._inner = _with_entry_list(_rdf.RDataFrame(*given, **options), arguments)
 
     @classmethod
     def _of(cls, inner: Any) -> RDataFrame:
@@ -421,6 +508,7 @@ class RDataFrame:
             columns = list(columns)
         columns = None if columns == "" else columns
         given = {**keywords_of(options), **keywords}
+        bind_result("Snapshot", ())
         return _Method("Snapshot", self._inner.Snapshot)(str(treename), str(filename), columns,
                                                          **given)  # fmt: skip
 
@@ -464,6 +552,7 @@ class RDataFrame:
         """Every column asked for, as a dict of NumPy arrays: read now, or - ``lazy`` - an
         ``AsNumpyResult`` that reads them when its value is asked for."""
         inner, names, left_out = self._inner, _unwrapped(columns), _unwrapped(exclude)
+        bind_result("AsNumpy", ())  # its columns' ``Take``s
         made = AsNumpyResult(lambda: inner.AsNumpy(names, left_out), columns_of)
         return made if lazy else made.GetValue()
 
@@ -485,18 +574,33 @@ def _numpy_column(name: str, values: Any) -> Any:
     return found
 
 
-def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
-    """``RDF.FromNumpy``: a frame of a dict of arrays, a column per key."""
-    from ...file import open_root
-    from ...writer import create
+_NUMPY_CXX = {
+    "bool": "bool",
+    "int8": "Char_t",
+    "uint8": "UChar_t",
+    "int16": "Short_t",
+    "uint16": "UShort_t",
+    "int32": "Int_t",
+    "uint32": "UInt_t",
+    "int64": "Long64_t",
+    "uint64": "ULong64_t",
+    "float32": "Float_t",
+    "float64": "Double_t",
+}
 
-    buffer = io.BytesIO()
-    with create(buffer) as out:
-        out["numpy"] = {str(name): _numpy_column(str(name), values) for name, values in
-                        columns.items()}
-    made = RDataFrame(open_root(io.BytesIO(buffer.getvalue()))["numpy"])
-    made._inner._graph.source.data_source = "RVecDS"
-    return made
+
+def _numpy_cxx_type(arr: np.ndarray[Any, Any]) -> str:
+    """C++ type name for a column passed to ``RDF.FromNumpy``."""
+    if arr.dtype.kind in "OUS":
+        return "std::string"
+    return _NUMPY_CXX.get(arr.dtype.name, "Double_t")
+
+
+def _from_numpy(columns: dict[str, Any]) -> RDataFrame:
+    """``RDF.FromNumpy``: a frame over caller-owned NumPy arrays, a column per key."""
+    held = {str(name): _numpy_column(str(name), values) for name, values in columns.items()}
+    types = {name: _numpy_cxx_type(arr) for name, arr in held.items()}
+    return RDataFrame(Columns(held, types, "RVecDS"))
 
 
 def _from_pandas(frames: Any) -> RDataFrame:
@@ -512,13 +616,19 @@ def _from_pandas(frames: Any) -> RDataFrame:
     )
 
 
+class RTrivialDS:
+    """``ROOT::RDF::RTrivialDS``: demonstration data source with a ``col0`` counter column."""
+
+    def __init__(self, size: int, skipEvenEntries: bool = False) -> None:
+        numbers = np.arange(int(size), dtype=np.uint64)
+        held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
+        self._xrd = Columns(held, {"col0": "ULong64_t"}, "TrivialDS")
+
+
 def _trivial(size: int, skipEvenEntries: bool = False) -> RDataFrame:
     """``RDF.MakeTrivialDataFrame``: ROOT's demonstration source, one column ``col0`` of each
     entry's number - the odd entries only, when the even ones are skipped."""
-    numbers = np.arange(int(size), dtype=np.uint64)
-    held = {"col0": numbers[1::2] if skipEvenEntries else numbers}
-    # a data source of its own, as it is ROOT's: of no file, and a range of entries a slot
-    return RDataFrame(Columns(held, {"col0": "ULong64_t"}, "TrivialDS"))
+    return RDataFrame(RTrivialDS(size, skipEvenEntries))
 
 
 def _from_csv(*arguments: Any, **options: Any) -> RDataFrame:
@@ -574,10 +684,12 @@ class _RDF:
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)
     FromSqlite = staticmethod(_from_sqlite)
+    FromRNTuple = staticmethod(lambda name, files: RDataFrame(name, files))
     MakeLazyDataFrame = staticmethod(_from_results)
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)
     RCsvDS = RCsvDS
+    RTrivialDS = RTrivialDS
     TH1DModel = staticmethod(_model)
     TH2DModel = staticmethod(_model)
     TH3DModel = staticmethod(_model)

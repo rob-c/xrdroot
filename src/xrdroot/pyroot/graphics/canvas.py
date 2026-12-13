@@ -62,6 +62,7 @@ class TCanvas(CanvasSignals, TPad):
         for old in [c for c in CANVASES if c.GetName() == self.GetName()]:
             CANVASES.remove(old)  # ROOT deletes a canvas of the same name
         CANVASES.append(self)
+        self.__python_owns__ = False
         set_current(self)
 
     def ToggleEventStatus(self) -> None:
