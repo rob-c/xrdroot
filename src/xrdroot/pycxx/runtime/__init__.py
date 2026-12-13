@@ -38,6 +38,7 @@ from . import (
     units,
 )
 from . import printf as _printf_module  # noqa: F401 - registers the leaf's alias
+from . import sincos as _sincos_module  # noqa: F401 - the same
 from .cstdio import (  # the star the runtime gathers, made visible to a type checker
     EOF as EOF,
 )
@@ -618,6 +619,7 @@ __all__ = [
     "ofstream",
     "ostream",
     "ostringstream",
+    "paired_sin",
     "pointee",
     "pointer_at",
     "pointer_diff",
