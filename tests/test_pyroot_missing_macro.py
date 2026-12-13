@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,15 @@ import xrdroot.pyroot as ROOT
 from xrdroot.cppstd.cells import Cell
 from xrdroot.errors import MissingMacroError
 from xrdroot.pycint import process_line, run
+
+
+@pytest.fixture(autouse=True)
+def _path() -> Iterator[None]:
+    """The path macros are looked for in as a session starts with it."""
+    before = ROOT.gROOT.GetMacroPath()
+    ROOT.gROOT.SetMacroPath(".")
+    yield
+    ROOT.gROOT.SetMacroPath(before)
 
 
 @pytest.mark.parametrize(

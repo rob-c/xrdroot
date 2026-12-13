@@ -17,6 +17,7 @@ import math
 import pytest
 
 from xrdroot import FormulaError, Function, UnsupportedFeatureError
+from xrdroot.cppstd.contraction import CONTRACTS
 from xrdroot.function.language import parse
 from xrdroot.function.nodes import Node
 
@@ -95,9 +96,11 @@ def test_a_word_the_parser_cannot_start_with_is_refused_where_it_stands():
 def test_a_parameter_is_a_number_in_brackets_or_the_name_the_formula_was_given():
     """``[0]`` and ``[1]`` are the parameters by number; ``[mean]`` is the same parameter by the
     name ``Function`` was handed, resolved to its index before the tree is built."""
-    assert (
-        shape(parse("[0]*x + [1]", {}))
-        == "Binary(op='+', Binary(op='*', Param(index=0), Var(index=0)), Param(index=1))"
+    product = "Param(index=0), Var(index=0)"
+    assert shape(parse("[0]*x + [1]", {})) == (
+        f"Fused({product}, Param(index=1))"
+        if CONTRACTS  # the processor rounds the product and the sum at once
+        else f"Binary(op='+', Binary(op='*', {product}), Param(index=1))"
     )
     assert Function("f", "[0]*x + [1]", range=(0, 1), parameters=[2.0, 3.0])(0.5) == 4.0
     named = Function("f", "[mean]*x", range=(0, 1), parameters=[2.0], parameter_names=["mean"])

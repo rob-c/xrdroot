@@ -565,7 +565,10 @@ def test_the_integrator_defaults_are_settable_and_read_back():
     was = options.GetDefaultIntegrator()
     options.SetDefaultIntegrator("Gauss")
     assert options.GetDefaultIntegrator() == "Gauss"
+    tolerances = options.GetDefaultRelTolerance(), options.GetDefaultAbsTolerance()
     options.SetDefaultRelTolerance(1e-6)
     options.SetDefaultAbsTolerance(1e-9)
     assert options.GetDefaultRelTolerance() == 1e-6 and options.GetDefaultAbsTolerance() == 1e-9
     options.SetDefaultIntegrator(was)
+    options.SetDefaultRelTolerance(tolerances[0])
+    options.SetDefaultAbsTolerance(tolerances[1])
