@@ -698,17 +698,34 @@ two fused multiply-adds included where this machine's clang fuses them. A foam
 is a `TObject` and no `TNamed`: `GetName()` is `"TFoam"`, which is the key a
 bare `Write()` makes.
 
-`Write` lays the foam out as ROOT does — one never built is ROOT 6.40's bytes
-but for the version number of the record round `fCellsAct`, and ROOT
-complains reading it as it does reading its own, since `fNCells` is written
-and no cell is — with its settings, its sums, the active cells and their
-shares. The
-cells themselves, the weight monitor, the exploration histograms and the
-generator are not written yet: their pointers are null, so ROOT reading the
-file has to `Initialize` again. ROOT's own foams are read whole, as their
-members; a foam read back is not yet one to make events from, so `ResetRho`
-and `ResetPseRan` are not here, nor `GetnEffev`, `SetInhiDiv`, `SetXdivPRD`,
-`CheckAll`, `PrintCells` and `RootPlot2dim`.
+`Write` lays the foam out as ROOT does, whole: its settings and sums, every
+cell, the weight monitor, the exploration histograms and the `TRandom3` it
+draws from. ROOT reads the file and goes on with the same events, and a foam
+ROOT wrote goes on here: `SetRho` gives it its density again and `MakeEvent`
+makes the next event. `CheckAll` looks for faults in the cells. A generator
+other than `TRandom3` is not written, and `ResetRho`, `ResetPseRan`,
+`GetnEffev`, `SetInhiDiv`, `SetXdivPRD`, `PrintCells` and `RootPlot2dim` are
+not here.
+
+### The least of a quadratic: `TGondzioSolver`, `TMehrotraSolver`
+
+`TQpProbDens(nx, my, mz)` states a quadratic programme — `nx` unknowns under
+`my` equations and `mz` bounded rows, each unknown with bounds or without — and
+`MakeData`, `MakeVariables` and `MakeResiduals` make what a solver's `Solve`
+takes:
+
+```python
+qp = ROOT.TQpProbDens(nx, my, mz)
+data = qp.MakeData(c, Q, xlo, ixlo, xup, ixup, A, b, C, clo, iclo, cup, icup)
+variables, residuals = qp.MakeVariables(data), qp.MakeResiduals(data)
+if ROOT.TGondzioSolver(qp, data).Solve(data, variables, residuals) == 0:
+    print(list(variables.fX))
+```
+
+The searches are `pymaths.quadprog`'s, step for step ROOT's: the same number
+of iterations, and on arm64 the same doubles. The sparse formulation,
+`TQpProbSparse`, is not here, and `MakeLinSys` and `MakeRandomData` are
+refused.
 
 ### Limits on a small signal: `TFeldmanCousins`, `TRolke`, `TLimit`
 

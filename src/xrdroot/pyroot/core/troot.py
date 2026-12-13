@@ -769,15 +769,18 @@ class TROOT(TDirectory):
         """``GetConfigFeatures``: the features built in - this kit's own Python ones."""
         return "pyroot"
 
-    def GetTutorialDir(self) -> TString:
-        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``."""
+    @staticmethod
+    def GetTutorialDir() -> TString:
+        """``GetTutorialDir``: ``$ROOT_TUTORIAL_DIR``, else ``$ROOTSYS/tutorials``. A static, as
+        ``TROOT::GetTutorialDir()`` is."""
         found = os.environ.get("ROOT_TUTORIAL_DIR")
         if found is None:
             found = os.path.join(os.environ.get("ROOTSYS", "."), "tutorials")
         return TString(found)
 
-    def GetTutorialsDir(self) -> TString:
-        return self.GetTutorialDir()
+    @staticmethod
+    def GetTutorialsDir() -> TString:
+        return TROOT.GetTutorialDir()
 
     @staticmethod
     def GetDataDir() -> TString:
@@ -794,7 +797,8 @@ class TROOT(TDirectory):
     def SetMacroPath(self, path: Any) -> None:
         self._macro_path = str(path)
 
-    def GetDirLevel(self) -> int:
+    @staticmethod
+    def GetDirLevel() -> int:
         from .objects import Indent
 
         return Indent.level

@@ -66,6 +66,7 @@ LATER = (
     "particles",
     "vectors",
     "linalg",
+    "quadp",
     "minuit2",
     "unfold",
     "foam",

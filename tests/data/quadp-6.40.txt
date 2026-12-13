@@ -1,0 +1,135 @@
+
+Duality Gap: 701.814
+ *** Iteration 1 *** 
+ mu = 1.002e+06 relative residual norm = 250
+ *** sigma = 0.000890655
+**** Entering the correction loop ****
+
+Duality Gap: 33253.3
+ Number of Corrections = 1 alpha = 0.959144
+ *** Iteration 2 *** 
+ mu = 49226.2 relative residual norm = 10.214
+ *** sigma = 0.0216931
+**** Entering the correction loop ****
+
+Duality Gap: 1372.94
+ Number of Corrections = 0 alpha = 0.989135
+ *** Iteration 3 *** 
+ mu = 881.062 relative residual norm = 0.110973
+ *** sigma = 0.0391822
+**** Entering the correction loop ****
+
+Duality Gap: 536.536
+ Number of Corrections = 1 alpha = 1
+ *** Iteration 4 *** 
+ mu = 134.134 relative residual norm = 1.10975e-09
+ *** sigma = 2.40212e-10
+**** Entering the correction loop ****
+
+Duality Gap: 0.334918
+ Number of Corrections = 0 alpha = 0.999376
+ *** Iteration 5 *** 
+ mu = 0.0837295 relative residual norm = 7.26467e-13
+ *** sigma = 0.101819
+**** Entering the correction loop ****
+
+Duality Gap: 0.0702304
+ Number of Corrections = 0 alpha = 1
+ *** Iteration 6 *** 
+ mu = 0.0175576 relative residual norm = 5.55112e-17
+ *** sigma = 0.00688943
+**** Entering the correction loop ****
+
+Duality Gap: 0.00532657
+ Number of Corrections = 0 alpha = 0.992558
+ *** Iteration 7 *** 
+ mu = 0.00133164 relative residual norm = 5.66885e-17
+ *** sigma = 0.00460491
+**** Entering the correction loop ****
+
+Duality Gap: 0.000288431
+ Number of Corrections = 0 alpha = 1
+ *** Iteration 8 *** 
+ mu = 7.21079e-05 relative residual norm = 5.14479e-17
+ *** sigma = 1.1897e-05
+**** Entering the correction loop ****
+
+Duality Gap: 2.65098e-07
+ Number of Corrections = 0 alpha = 1
+ *** Iteration 9 *** 
+ mu = 6.62744e-08 relative residual norm = 1.07095e-16
+ *** sigma = 1.68761e-14
+**** Entering the correction loop ****
+
+Duality Gap: 2.77556e-15
+ Number of Corrections = 1 alpha = 1
+ *** Iteration 10 *** 
+ mu = 7.34394e-16 relative residual norm = 1.11022e-16
+
+ *** SUCCESSFUL TERMINATION ***
+Gondzio: status 0 after 10 iterations
+x = 0.700000 0.000000 0.300000, value -0.350000
+y = 0.950000 z = -1.250000 s = 0.700000
+u = 0.000000 pi = 1.250000 gamma = 0.000000, 3 and 0
+pairs 4, size 4.0, mu below 1e-08: 1
+
+Duality Gap: 701.814
+ *** Iteration 1 *** 
+ mu = 1.002e+06 relative residual norm = 250
+
+Duality Gap: 40234.7
+ alpha = 0.953589
+ *** Iteration 2 *** 
+ mu = 55585.3 relative residual norm = 11.6028
+
+Duality Gap: 1381.15
+ alpha = 0.982091
+ *** Iteration 3 *** 
+ mu = 1356.27 relative residual norm = 0.207799
+
+Duality Gap: 782.991
+ alpha = 0.960662
+ *** Iteration 4 *** 
+ mu = 223.132 relative residual norm = 0.00817432
+
+Duality Gap: 12.7998
+ alpha = 1
+ *** Iteration 5 *** 
+ mu = 3.19995 relative residual norm = 8.18288e-11
+
+Duality Gap: 0.458254
+ alpha = 0.964297
+ *** Iteration 6 *** 
+ mu = 0.114563 relative residual norm = 2.92211e-12
+
+Duality Gap: 0.116498
+ alpha = 1
+ *** Iteration 7 *** 
+ mu = 0.0291244 relative residual norm = 2.77556e-17
+
+Duality Gap: 0.00738642
+ alpha = 0.985133
+ *** Iteration 8 *** 
+ mu = 0.0018466 relative residual norm = 3.85239e-17
+
+Duality Gap: 0.000454285
+ alpha = 1
+ *** Iteration 9 *** 
+ mu = 0.000113571 relative residual norm = 7.63278e-17
+
+Duality Gap: 9.4182e-07
+ alpha = 1
+ *** Iteration 10 *** 
+ mu = 2.35455e-07 relative residual norm = 6.245e-17
+
+Duality Gap: 3.20854e-14
+ alpha = 1
+ *** Iteration 11 *** 
+ mu = 7.96917e-15 relative residual norm = 5.55112e-17
+
+ *** SUCCESSFUL TERMINATION ***
+Mehrotra: status 0 after 11 iterations
+x = 0.700000 0.000000 0.300000, value -0.350000
+y = 0.950000 z = -1.250000 s = 0.700000
+u = 0.000000 pi = 1.250000 gamma = 0.000000, 3 and 0
+pairs 4, size 4.0, mu below 1e-08: 1
