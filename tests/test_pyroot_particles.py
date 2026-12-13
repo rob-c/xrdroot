@@ -31,6 +31,14 @@ from xrdroot.pyroot.particles.particle import _from_members
 
 DATA = pathlib.Path(__file__).parent / "data"
 
+
+@pytest.fixture(autouse=True)
+def _the_one_table() -> None:
+    """The first table made is the one ``Instance()`` answers with from then on, as in ROOT:
+    made here, it is never one that a test fills with particles of its own."""
+    TDatabasePDG.Instance()
+
+
 #: The four-momentum the PhaseSpace tutorial's beam and target make, and its three masses.
 #: In ROOT 6.40 that tutorial is ``legacy/PhaseSpace.C``, where it was ``math/PhaseSpace.C``.
 TARGET = (0.0, 0.0, 0.0, 0.938)

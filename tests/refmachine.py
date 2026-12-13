@@ -25,7 +25,7 @@ from typing import Any
 
 import pytest
 
-__all__ = ["FIT_REL", "PROFILE_REL", "ROOTS_MACHINE", "roots"]
+__all__ = ["FIT_REL", "ORACLES_MACHINE", "PROFILE_REL", "ROOTS_MACHINE", "roots"]
 
 #: Whether this is the kind of machine the references were printed on - which
 #: ``XRDROOT_TEST_OTHER_MACHINE=1`` denies, to try the tolerances where it is.
@@ -35,6 +35,14 @@ ROOTS_MACHINE = (
     and not os.environ.get("XRDROOT_TEST_OTHER_MACHINE")
 )
 
+#: Whether this is the kind of machine the later references were printed on, ROOT 6.40.04 from
+#: conda-forge on an arm64 Mac - which the same variable denies. What its compiler fuses, the
+#: ``fused`` fixture fuses anywhere; its C library's ``exp`` and ``cos`` are only here.
+ORACLES_MACHINE = (
+    sys.platform == "darwin"
+    and platform.machine() == "arm64"
+    and not os.environ.get("XRDROOT_TEST_OTHER_MACHINE")
+)
 
 #: How close a fitted value or HESSE error is to ROOT's: 1e-8 on ROOT's machine, and 1e-7
 #: elsewhere. HESSE's errors are second differences over steps Minuit2 sizes from the
