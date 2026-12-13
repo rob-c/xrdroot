@@ -1223,12 +1223,19 @@ class WritableTree:
 
     def _objects(self, name: str, spec: Any, basket_size: int) -> None:
         """A branch of objects, and each column under it by the name :mod:`.wbranch` gives it."""
-        from .wbranch import column_keys
+        from .wbranch import column_keys, find_counters
 
         top = spec.build(name, basket_size)
+        find_counters(top, self._leaves_so_far())
         self._specs.append(spec)
         self._tops.append(top)
         self._columns.update(zip(column_keys(name, top), top.columns(), strict=True))
+
+    def _leaves_so_far(self) -> list[str]:
+        """The name of every leaf of the branches declared before."""
+        return [name for top in self._tops for name in (
+            [top.leaf_name] if isinstance(top, _Column) else [leaf.name for leaf in top.leaves()]
+        )]  # fmt: skip
 
     def _in_order(self) -> list[_Column]:
         """Every branch as it goes into the tree: each counter before what it counts.

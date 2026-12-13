@@ -582,7 +582,7 @@ class _Writer:
         file gives it back.
         """
         counter = str(element[9][1])
-        count = int(_number(members.get(counter, 0)))
+        count = int(_number(self._held(counter, members) or 0))
         values = list(_numbers(value))[:count] if value is not None else []
         if not values:
             self.buf.u8(0)
@@ -592,6 +592,20 @@ class _Writer:
             raise ValueError(f"{element[1]} holds {held} values where {counter} says {count}")
         self.buf.u8(1)
         self.buf.raw(pack_member(element[3] - OFFSET_P, element[2], _numeric(values)))
+
+    def _held(self, name: str, members: Mapping[str, Any]) -> Any:
+        """The member ``name`` of an object, or of a base of it: an array may be counted by
+        what its class inherits, which the object keeps under the base's own name. None where
+        there is none."""
+        if name in members:
+            return members[name]
+        for base, value in members.items():
+            if value is None or self.catalogue.declared(base) is None:
+                continue
+            found = self._held(name, _members(value))
+            if found is not None:
+                return found
+        return None
 
     def _tstring(self, element: Element, value: Any, members: Mapping[str, Any]) -> None:
         """A ``TString`` member - or the array ``TString f[N]`` ROOT lays out as that same
@@ -632,7 +646,7 @@ class _Writer:
         typename = element[8]
         noun = "strings" if typename.rstrip("*") in STRING_NAMES else "objects"
         counter = str(element[9][1])
-        count = int(_number(members.get(counter, 0)))
+        count = int(_number(self._held(counter, members) or 0))
         items = list(() if value is None else value)[:count]
         if len(items) < count:
             raise ValueError(

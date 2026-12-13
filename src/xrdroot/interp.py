@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import re
 import struct
 import sys
 from collections.abc import Callable
@@ -177,8 +178,6 @@ KINDS = {
     10: "a legacy char",
     63: "a pointer to an object",
     64: "a pointer to an object",
-    66: "a TObject",
-    67: "a TNamed",
     365: "an STL string",
     500: "a class with a streamer of its own",
     501: "a loop over a member of another class",
@@ -536,13 +535,18 @@ def _number(text: str) -> float:
     return float(text)
 
 
+#: The bracket naming a counted array's counter, which begins its member's comment.
+_COUNTER_FIRST = re.compile(r"^\[[^],]*\]\s*")
+
+
 def _in_comment(title: str, beg: int) -> bool:
     """Is the bracket at ``beg`` the start of a comment's range, ``//[...]``?
 
     A bracket anywhere else in a title is an array's length rather than a
-    packing recipe, and reading it as one would squeeze the wrong numbers.
+    packing recipe, and reading it as one would squeeze the wrong numbers. A
+    counted array's comment has both, its counter's first: ``[n][0,10,12]``.
     """
-    if beg == 0:
+    if not _COUNTER_FIRST.sub("", title[:beg]):
         return True
     slash = title.rfind("/", 0, beg)
     return slash >= 0 and slash + 2 == beg
@@ -683,8 +687,9 @@ def _packed(leaf: LeafRecord) -> Column:
 
 
 def member_name(leaf: LeafRecord) -> str:
-    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX``."""
-    return leaf.name.rpartition(".")[2]
+    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX`` -
+    and without the ``[fN]`` ROOT leaves on the name of one counted under an object member."""
+    return leaf.name.partition("[")[0].rpartition(".")[2]
 
 
 def _packed_member(
@@ -704,7 +709,7 @@ def _packed_member(
             f"streamer information does not describe, so the range it was squeezed into "
             f"is not knowable"
         )
-    found = _packing(member.title, PACKED[kind])
+    found = _packing(_range_text(member), PACKED[kind])
     if found is None:
         return _unreadable_range(member.title)
     prim, unpack = found
@@ -1602,6 +1607,15 @@ _KIT_BASES: dict[int, Callable[[Buffer], dict[str, Any]]] = {
 }
 
 
+def _range_text(member: Member) -> str:
+    """The comment a packed member's range is in, or nothing where it packs nothing.
+
+    A counted array whose element does not say it has a range is plain floats, whatever its
+    comment says, and ROOT reads it so: this kit's own writer once left such arrays. It left
+    fixed arrays without that word too, but those it did pack."""
+    return member.title if member.ranged or not member.count else ""
+
+
 def _member_prim(member: Member, kind: int) -> tuple[Prim, Unpack | None]:
     """How wide one of a numeric member's values is, and how it decodes.
 
@@ -1612,7 +1626,7 @@ def _member_prim(member: Member, kind: int) -> tuple[Prim, Unpack | None]:
     prim = BASIC.get(kind)
     if prim is not None:
         return prim, None
-    found = _packing(member.title, PACKED[kind])
+    found = _packing(_range_text(member), PACKED[kind])
     if found is None:
         raise _Unreadable(
             f"{member.name!r}, a packed float whose range is written "
@@ -2772,6 +2786,8 @@ def element_named(branch: BranchRecord, source: Source) -> str:
 
 def _base_member(branch: BranchRecord, source: Source) -> Column:
     """A base held whole in a branch of its own, as split level 1 leaves one - ``kBase``."""
+    if branch.element is None:  # no record of which element of its class it is
+        return Refused(f"{KINDS[0]}, which this reader does not decode")
     name = element_named(branch, source)
     if not name:
         return Refused(

@@ -1346,7 +1346,11 @@ def test_an_event_of_objects_references_and_histograms_goes_whole_into_a_tree():
     with open_root("event.root") as f:
         entry = f.tree("T")["event"].array(0, 1)[0]
     expect(
-        ((entry["fName"], entry["fN"], list(entry["fValues"])), ("evt", 3, [0.0, 1.0, 2.0])),
+        # sixteen bits over [0, 10], as ROOT 6.40 reads this same macro's entry back
+        (
+            (entry["fName"], entry["fN"], list(entry["fValues"])),
+            ("evt", 3, [0.0, 1.00006103515625, 1.999969482421875]),
+        ),
         (bytes(entry["fType"][:4]), b"kind"),
         ((len(entry["fHits"]), entry["fHits"][2]["fE"]), (3, 2.5)),
         (list(entry["fMore"]), [2.5]),
@@ -2914,3 +2918,15 @@ def test_a_class_only_a_transient_member_reaches_is_not_laid_out():
     by_value = catalogue_of(DECLARED["ValueMember"]).declarations
     assert "Inner" not in transient, "a transient member's class is not reached"
     assert "Inner" in by_value, "a persistent value member's class is reached"
+
+
+def test_a_counted_array_is_unpacked_only_where_its_element_says_it_has_a_range():
+    """ROOT reads a ``Double32_t *d; //[n][0,10,16]`` whose element lacks ``kHasRange`` as
+    plain floats, which is how this kit's writer once left one; a fixed array it packed."""
+    from xrdroot.interp import _range_text
+    from xrdroot.streamers import Member
+
+    title, shape = "[n][0,10,16]", ("double*", 0, "n", ())
+    assert _range_text(Member("d", title, 49, *shape)) == title
+    assert _range_text(Member("d", title, 49, *shape, False)) == ""
+    assert _range_text(Member("d", "[0,10,16]", 29, "double", 3, "", (), False)) == "[0,10,16]"

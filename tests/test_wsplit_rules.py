@@ -96,6 +96,11 @@ def test_a_member_marked_unsplittable_is_written_whole() -> None:
     assert _nodes([marked], {}) == [("fS", 0, 0)]
 
 
+#: A class whose own member counts its array, which a branch per object would count twice over.
+COUNTED = Declaration("Q", 1, False, ("TObject",), (
+    Field("fN", "int", "", ()), Field("fX", "float*", "[fN]", ())), True)  # fmt: skip
+
+
 @pytest.mark.parametrize(("classes", "members", "says"), [
     ([_class("I", ("fI", "int"), bases=()), _class("V", ("fV", "std::vector<I>"), bases=())],
      {}, "container of objects"),
@@ -115,6 +120,8 @@ def test_a_member_marked_unsplittable_is_written_whole() -> None:
      {"fT": Clones("T", "ts", [])}, "does not write"),
     ([_class("K", ("fC", "TClonesArray"), bases=()), _class("L", ("fK", "K"), bases=())],
      {}, "holds no array"),
+    ([COUNTED, _class("Y", ("fQ", "TClonesArray*"))],
+     {"fQ": Clones("Q", "qs", [])}, "does not write"),
 ])  # fmt: skip
 def test_a_member_this_writer_does_not_split_leaves_the_object_whole(
     classes: list[Declaration], members: dict[str, Any], says: str

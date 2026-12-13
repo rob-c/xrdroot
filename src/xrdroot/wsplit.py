@@ -654,7 +654,8 @@ class SplitDeclared(Spec):
         count = holder.own[0] if holder is not None else None
         column = _column(node, size)
         kind = CollectionBranch if isinstance(column, CounterColumn) else Branch
-        branch = kind(node.name, node.shown, node.split, column, [_leaf(node, count)],
+        leaf = _leaf(node, count)
+        branch = kind(node.name, node.shown, node.split, column, [leaf],
                       self._info(node, holder), flags=self._flags(node))  # fmt: skip
         made[node.name] = branch
         return branch

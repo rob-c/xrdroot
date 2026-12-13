@@ -131,9 +131,10 @@ void none() {}
 #: The class declared with a container member, which this writer cannot split again.
 VECTORED = r"""
 #include <vector>
+struct Cell { int at; };
 class Emcl : public TObject {
 public:
-   std::vector<int> v;
+   std::vector<Cell> v;
    int e;
    Emcl() : v(), e(0) {}
    ClassDefOverride(Emcl,1)
@@ -277,7 +278,7 @@ def test_a_class_the_session_declares_wider_than_the_file_is_refused():
 
 
 def test_a_class_the_session_declares_unsplittably_is_refused():
-    """A later model holding a container member cannot be split by this writer again, so
+    """A later model with a container of objects in it cannot be split by this writer again, so
     there is no branch tree to re-stream through; the clone says to write the tree anew."""
     path = _written(EMCL, "emcl.root")
     run_source(VECTORED, "vectored.C")

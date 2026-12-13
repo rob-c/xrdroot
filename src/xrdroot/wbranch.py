@@ -32,7 +32,7 @@ tree's, :meth:`leaves` names what the tree's list of leaves points at, and
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -116,7 +116,7 @@ class ElementInfo(NamedTuple):
         buf.string(self.parent)
         buf.string(self.clones)
         buf.u32(self.checksum)
-        buf.i16(self.version)
+        buf.i16(abs(self.version))  # a foreign class is of version -1, and ROOT says 1
         for value in (self.fid, self.btype, self.stype, self.maximum):
             buf.i32(value)
         refs.pointer(buf, self.count)  # fBranchCount
@@ -447,6 +447,22 @@ CXX = {
     "d": "double",
     "?": "bool",
 }
+
+
+def find_counters(top: Branch, before: Iterable[str] = ()) -> None:
+    """What ``TLeaf``'s constructor makes of each counted array's leaf, ``in.dd[k]``.
+
+    It looks for the counter by its bare name, ``k``, among the leaves the tree has so far -
+    ``before``, those of the branches made earlier, and this branch's own. Finding none, it
+    leaves the array's leaf named with its brackets and of length -1, and ROOT's files have
+    it so: the branch is what points at ``in.k``.
+    """
+    found = set(before)
+    for leaf in top.leaves():
+        if OFFSET_P < getattr(leaf, "ftype", 0) < OFFSET_P + OFFSET_L:
+            if leaf.title.partition("[")[2].rstrip("]") not in found:
+                leaf.name, leaf.length = leaf.title, -1
+        found.add(leaf.name)
 
 
 def column_keys(name: str, branch: Branch) -> list[str]:
