@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from ...colors import saved
+from ...filling import count_flow
 from ...graph import text_delimiter
 from ...stdio import unflushed
 from .._pythonization._uhi import UnifiedHistogram
@@ -105,9 +106,6 @@ class TH1(
     kIgnore, kConsider, kNeutral = 0, 1, 2
     #: ``TH1::EStatOverflows``, as the enum's own name: ``TH1::EStatOverflows::kNeutral``.
     EStatOverflows: Any
-    #: ``TH1::fgStatOverflows``: whether a statistical method counts the flow bins - what a
-    #: histogram made ``kNeutral`` asks, and what ``TH1::StatOverflows(on)`` sets.
-    _stat_overflows = False
 
     def GetStatOverflows(self) -> int:
         """``GetStatOverflows``: this histogram's own flag, ``kNeutral`` until it is set."""
@@ -136,9 +134,10 @@ class TH1(
 
     @staticmethod
     def StatOverflows(value: Any = True) -> None:
-        """``TH1::StatOverflows(on)``: the global flag, which a ``kNeutral`` histogram asks,
-        and which asking with nothing means to turn on, as ROOT's default argument does."""
-        TH1._stat_overflows = bool(value)
+        """``TH1::StatOverflows(on)``: the global flag - ``fgStatOverflows``, whether what fell
+        off the axes counts in the moments - which a ``kNeutral`` histogram asks, and which
+        asking with nothing means to turn on, as ROOT's default argument does."""
+        count_flow(bool(value))
 
     @staticmethod
     def SetDefaultBufferSize(bufsize: Any = 1000) -> None:

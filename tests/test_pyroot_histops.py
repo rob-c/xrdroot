@@ -396,6 +396,18 @@ def test_a_histogram_asks_a_global_flag_for_its_statistics_overflows():
     ROOT.TH1.StatOverflows(False)
 
 
+def test_the_moments_count_what_fell_off_the_axes_where_root_counts_it(capsys):
+    """``data/stat_overflows.C``'s lines beside ROOT 6.40.04's own: of fills and made again from
+    the bins, with the flag of every histogram, with one's own, and with a range set."""
+    from pathlib import Path
+
+    from xrdroot.pycint import run
+
+    data = Path(__file__).parent / "data"
+    run(data / "stat_overflows.C")
+    assert capsys.readouterr().out == (data / "stat_overflows.txt").read_text()
+
+
 def test_add_bin_content_takes_one_bin_number_per_axis_then_the_weight():
     """``TH1::AddBinContent(bin[, w])`` and the overloads ``TH2``/``TH3`` add - the bin
     numbers are one per axis, so a 2-D histogram's third argument is its y bin and not a
