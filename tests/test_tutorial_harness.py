@@ -392,6 +392,8 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
      '<Info name="Dir" value="xrdroot"/>'),
     ("Host           : Darwin a.local 24.6.0 arm64", "Host           : xrdroot",
      "Training events: xrdroot"),
+    ('<Info name="TrainingTime" value="5.2e-02"/>', '<Info name="TrainingTime" value="3.9e-01"/>',
+     '<Info name="TrainingEvents" value="5.2e-02"/>'),
     (" Time for new Vector 0.246163  0.23", " Time for new Vector 1.70679  1.69896",
      " Time for old Vector 1.70679  1.69896"),
     ("Time using TF1::Integral :\t\t\t0.209013", "Time using TF1::Integral :\t\t\t9.09989e-05",
