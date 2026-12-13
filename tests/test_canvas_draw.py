@@ -31,6 +31,7 @@ from xrdroot.buffer import Listed
 from xrdroot.canvas import Pad, Primitive, fonts, render
 from xrdroot.canvas.boxes import PixelBoxes
 from xrdroot.canvas.marks import MARKER_GID
+from xrdroot.canvas.model import lookup
 from xrdroot.canvas.paint import CanvasWarning
 from xrdroot.canvas.raster import PixelLine
 from xrdroot.profile import Profile
@@ -1402,8 +1403,10 @@ def test_a_function_of_two_variables_drawn_surf_is_its_histogram_in_a_box():
     assert made._core["TAttLine"]["fLineColor"] == 2 and list(made._core["fContour"]) == [0.5, 1]
     _fig, ax = _drawn(f, "surf1")
     assert not ax.axison
+    assert lookup(made, "fBits") & 1 << 10  # kUserContour: the levels are the function's own
     f.members["fContour"] = np.array([-9999.0] * 3)  # levels the painter has yet to spread
-    assert not len(function_surface(f)._core["fContour"])
+    spread = function_surface(f)
+    assert len(spread._core["fContour"]) == 3 and not lookup(spread, "fBits", 0)
 
 
 def test_a_control_bar_records_its_buttons_and_a_slider_its_range():
