@@ -743,6 +743,28 @@ one statistic, `GetAverageCLs` and `GetAverageCLsb` sum their weights in the ord
 they were made, which ROOT's sort does not keep, so those two can differ from
 ROOT's after the fourth digit.
 
+### Detector smearing undone: `TUnfold`, `TSVDUnfold`
+
+`TUnfoldDensity` finds the distribution that, passed through a detector's response,
+gives the one measured, by a regularised least-squares fit:
+
+```python
+unfold = ROOT.TUnfoldDensity(response, ROOT.TUnfold.kHistMapOutputHoriz,
+                             ROOT.TUnfold.kRegModeCurvature)
+unfold.SetInput(data)
+unfold.ScanLcurve(30, 0.0, 0.0)          # the strength at the corner of the L-curve
+truth = unfold.GetOutput("truth")        # a TH1 with its errors
+errors = unfold.GetEmatrixTotal("errors")
+```
+
+`TUnfold`, `TUnfoldSys` (backgrounds, correlated and uncorrelated systematic errors),
+`TUnfoldDensity` (`ScanTau`, the choice of regularisation and of density) and
+`TUnfoldIterativeEM` are there, with `TUnfoldBinning` for distributions in several
+variables mapped on one axis, and `TUnfoldBinningXML` to read and write its schemes.
+`TSVDUnfold` is the singular-value method, with its toys' covariance matrices. They
+are written from the methods' descriptions rather than from ROOT's sources, whose
+licence is another; the tutorials of `analysis/unfold` are compared with ROOT's runs.
+
 ### Events from a density: UNU.RAN and `DistSampler`
 
 `TUnuran` makes random numbers of a distribution given by its density, by
@@ -2423,6 +2445,12 @@ initializes the available samplers.
   writes into the current `TFile` or subdirectory and returns the written workspace
   key's byte count. Unsupported model or dataset forms are refused before an existing
   file is truncated.
+- **Moments and morphs**: `mean(x)`, `sigma(x)` and `moment(x, order, central, root)`
+  are functions of the parameters, and `RooMomentMorphFuncND` moves and stretches
+  densities by them, between those of a grid.
+- **Models compiled for a set**: `RooFit.Detail.compileForNormSet(pdf, set)` gives the
+  copy a likelihood evaluates, its densities normalised; `redirectServers` and
+  `recursiveRedirectServers` give a function other inputs.
 - **Messages**: `RooMsgService` and `RooAbsReal` evaluation-error logging controls.
   `setEvalErrorLoggingMode` accepts the constants or names `PrintErrors`, `CollectErrors`,
   `CountErrors` and `Ignore`. `logEvalError` follows that policy; `numEvalErrors` counts
@@ -3931,6 +3959,14 @@ rows = ROOT.RDF.FromSqlite("stats.sqlite", "SELECT Version FROM accesslog")
 The one type SQLite's own tools do not say is a column its table declares
 with no type: ROOT types it by its first value, and here - the declared
 types found through a temporary view of the query - it is a blob.
+
+#### SQL itself: `TSQLServer`
+
+`TSQLServer::Connect("sqlite://file.db", "", "")` opens an SQLite file, through
+Python's own `sqlite3`: `Query` gives a `TSQLResult` whose rows are `TSQLRow`s, and
+`Statement` a `TSQLStatement` with its parameters bound by place. A server of any other
+kind - `mysql://`, `pgsql://`, `oracle://` - is refused by name, as xrdroot has no client
+for one.
 
 ### Distributed RDataFrame
 
