@@ -103,3 +103,31 @@ def test_a_tobject_no_reference_names_carries_no_process_number() -> None:
     """Without the bit there is no third word, so the row is the identifier and the bits alone."""
     payload = struct.pack(">HII", 1, 5, 0)
     assert interp._bookkeeping(Buffer(payload)) == {"fUniqueID": 5, "fBits": 0}
+
+
+def test_an_array_in_each_object_whose_length_nothing_says_is_refused():
+    """The file does not describe the member, or describes it with no count."""
+    from xrdroot.objects import BranchRecord, LeafRecord
+
+    class Undescribed:
+        def streamers(self):
+            return {}
+
+    branch, leaf = BranchRecord(), LeafRecord("TLeafElement")
+    branch.name, branch.classname = "tracks.fPoints", "Track"
+    branch.element = ("Track", "Track", 0, 1, 0, 31, 48, 0)
+    leaf.name, leaf.ltype = "fPoints", 48
+    refused = interp._arrays_of_each(branch, leaf, Undescribed())
+    assert isinstance(refused, interp.Refused)
+    assert "does not describe which member of Track says how long each is" in refused.reason
+
+
+def test_an_array_in_each_object_counted_by_no_branch_is_refused():
+    from xrdroot.tree import TTree
+
+    tree = object.__new__(TTree)
+    tree.branches = {}
+    column = interp.Arrays("fN", lambda buf, counts: None)
+    refused = tree._with_counts(column, "tracks.fPoints", "event")
+    assert isinstance(refused, interp.Refused)
+    assert "counted by tracks.fN, which is no branch of this tree" in refused.reason

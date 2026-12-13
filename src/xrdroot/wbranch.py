@@ -551,11 +551,10 @@ class Spec:
 
     def _roomed(self, made: Branch) -> Branch:
         """The branch, it and those under it given the rooms this was told of."""
-        for branch in made.walk() if self.rooms else ():
-            room, baskets = self.rooms.get(branch.name), branch.baskets
-            if room is not None:
-                baskets.basket_size = room.size
-            if room is not None and hasattr(baskets, "offset_len"):
+        for branch in (one for one in made.walk() if one.name in self.rooms):
+            room, baskets = self.rooms[branch.name], branch.baskets
+            baskets.basket_size = room.size
+            if hasattr(baskets, "offset_len"):
                 baskets.offset_len = room.offsets
         return made
 

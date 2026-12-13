@@ -286,3 +286,18 @@ def test_an_item_told_nothing_says_so_and_no_item_is_no_matter():
     tree.CloseItem(None)
     tree.SetToolTipItem(None, "lost")
     assert not item.IsOpen()
+
+
+def test_a_recorded_widget_keeps_what_it_is_given_and_answers_with_it():
+    """Nothing is drawn: a size asked for is the size, what is set is what is got."""
+    from xrdroot.pyroot.core.guirecords import _Widget
+
+    widget = _Widget()
+    widget.SetSize(30, 20)
+    assert (widget.GetWidth(), widget.GetHeight()) == (30, 20)
+    widget._asked("SetNdivisions", 5)
+    widget._asked("SetLimits", 1, 9)
+    assert (widget._asked("GetNdivisions"), widget._asked("GetLimits")) == (5, (1, 9))
+    assert widget._asked("GetForeground") == 0  # a screen's, and there is none
+    with pytest.raises(UnsupportedFeatureError, match="nothing has set this"):
+        widget._asked("GetSpacing")

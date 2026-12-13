@@ -19,6 +19,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from test_root_wsplit import DATA, EVENT_DONOR, EVENT_MACRO, _ran
 from xrdroot import open_root
+from xrdroot.pycxx.errors import MacroError
 from xrdroot.pyroot.core.references import TProcessID, TRef
 from xrdroot.tree import Basket
 
@@ -130,3 +131,56 @@ def test_a_branch_of_numbers_given_a_file_is_not_a_record_of_it(
         assert read["t"]["n"].array().tolist() == [5, 5]
         assert read["t"]["m"].array().tolist() == [6, 6]
         assert numbers.keys() == []
+
+
+def test_objects_naming_a_class_twice_are_written_and_copied_as_root_does(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The second is named by where the first was, counted from its basket's key: an entry put in
+    another basket has it counted again."""
+    written, copied = "pointing-6.40.root", "pointing-copied-6.40.root"
+    _ran(tmp_path, DATA / "pointing.C", then="pointing()")
+    _ran(tmp_path, DATA / "pointing.C", then=f'pointing_copied("{DATA / written}", "{copied}")')
+    for name in (written, copied):
+        ours = _branches(tmp_path / name)
+        assert ours == _branches(DATA / name)
+        assert len(ours[0][7]) == 2  # of the baskets, the second's counted from its own
+
+
+def test_a_copy_filled_before_an_entry_is_read_says_to_read_one(tmp_path: pathlib.Path) -> None:
+    lines = (f'TFile f("{EVENT_DONOR}"); TTree *t = (TTree *)f.Get("t"); '
+             't->SetBranchStatus("fN", 0); t->CloneTree(0)->Fill();')  # fmt: skip
+    with pytest.raises(MacroError, match="read none yet; call GetEntry on it before Fill"):
+        _ran(tmp_path, EVENT_MACRO, then=lines)
+
+
+def test_a_branch_read_from_a_file_may_be_given_another_for_what_it_is_filled_with() -> None:
+    branch = ROOT.TFile(str(EVENT_DONOR)).Get("t").GetBranch("fN")
+    branch.SetFile("other.root")
+    assert branch.GetFileName() == "other.root"
+
+
+def test_a_pointer_marked_never_null_is_made_when_it_is_written(tmp_path: pathlib.Path) -> None:
+    """``//->``: ROOT makes an object of the class where there is none, and the object written
+    keeps it. An action its comment names is a ``TRef``'s: one of another class has no bits to
+    number it in."""
+    macro = tmp_path / "made.C"
+    macro.write_text("""
+class Made : public TObject { public:
+   TNamed *fHeld = nullptr; //->
+   TNamed fNamed; //EXEC:GetIt
+   Int_t fN = 3;
+   ClassDef(Made, 1)
+};
+void made() {
+   TFile f("made.root", "RECREATE"); TTree t("t", "t"); Made *m = new Made;
+   t.Branch("made", &m, 32000, 0); t.Fill();
+   printf("%d\\n", m->fHeld != nullptr);
+   t.Write(); f.Close();
+   TFile g("made.root"); TTree *r = (TTree *)g.Get("t"); Made *back = nullptr;
+   r->SetBranchAddress("made", &back); r->GetEntry(0);
+   printf("%d [%s] [%s] %d\\n", back->fN, back->fHeld->GetName(), back->fNamed.GetName(),
+          (int)back->fNamed.TestBits(0xff0000));
+}
+""")
+    assert _ran(tmp_path, macro) == "1\n3 [] [] 0\n"

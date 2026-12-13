@@ -46,8 +46,8 @@ def test_every_reference_moves_by_the_difference_in_key_length():
         assert after == (before & CLASS_MASK) | ((before & ~CLASS_MASK) + 7)
 
 
-def noting(words: list[int], tail: bytes = b"") -> relocating._Noting:
-    return relocating._Noting(struct.pack(f">{len(words)}I", *words) + tail, 100)
+def noting(words: list[int], tail: bytes = b"") -> relocating.Noting:
+    return relocating.Noting(struct.pack(f">{len(words)}I", *words) + tail, 100)
 
 
 def test_an_object_pointed_at_before_it_was_read_makes_the_record_unmovable():

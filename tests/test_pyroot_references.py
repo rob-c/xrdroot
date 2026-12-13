@@ -190,6 +190,7 @@ def test_bits_compact_reset_and_clear_as_roots_do():
     bits.ResetAllBits(True)
     assert bits.CountBits() == 0 and bits.FirstNullBit() == 0  # ROOT clears, whatever it is told
     bits.Clear()
+    bits.Compact()  # nothing to bring down
     assert bits.GetNbits() == 0 and ROOT.TBits(0).GetNbits() == 0
     assert ROOT.TBits(0).GetNbytes() == 1  # none asked for, and room for eight, as ROOT
     assert ROOT.TBits().LastSetBit() == 8 and ROOT.TBits() != 3  # none set: fNbits, as ROOT
@@ -402,3 +403,39 @@ def test_assigning_into_a_reference_keeps_the_bits_the_action_is_numbered_in():
     numbered._assign(other)
     assert numbered.GetPID() is other.GetPID()
     assert numbered.GetUniqueID() == other.GetUniqueID() and numbered.TestBits(0xFF0000) == 1 << 16
+
+
+def test_the_action_of_a_members_comment_is_set_by_the_object_that_holds_it(monkeypatch):
+    """``TRef fWeb; //EXEC:GetWeb``: of the class's references, the one asked; one without an
+    action in its comment is given none."""
+    from pyrootsupport import fresh  # noqa: F401 - what declares a class needs a session
+    from xrdroot.pycint.execute import run_source
+    from xrdroot.pyroot.core.declared import DECLARED, find_class
+    from xrdroot.pyroot.core.references import TRef
+
+    monkeypatch.setattr(TRef, "_execs", [])
+    before = dict(DECLARED)
+    try:
+        run_source("class Holder : public TObject { public: TRef fPlain; // none\n"
+                   "TRef fWeb; //EXEC:GetWeb\n ClassDef(Holder, 1) };", "holder.C", call=False)
+        held = find_class("Holder")()
+        held.fPlain.SetAction(held)
+        held.fWeb.SetAction(held)
+        ROOT.TRef().SetAction(held)  # one the object does not hold
+        assert TRef._execs == ["GetWeb"]
+        assert held.fWeb.TestBits(0xFFFFFF) and not held.fPlain.TestBits(0xFF0000)
+    finally:
+        DECLARED.clear()
+        DECLARED.update(before)
+
+
+def test_a_clones_array_is_cleared_and_deleted_past_the_slots_it_has_empty():
+    array = ROOT.TClonesArray("TNamed", 4)
+    for at in (0, 2):
+        array.ConstructedAt(at).SetName(f"n{at}")
+    assert array.At(1) is None
+    array.Clear("C")
+    assert array.GetEntriesFast() == 0
+    again = array.ConstructedAt(2)
+    array.Delete()
+    assert array.GetEntriesFast() == 0 and array.ConstructedAt(2) is not again

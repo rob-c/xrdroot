@@ -402,3 +402,22 @@ def test_a_branch_record_older_than_its_features_member_is_read_past_it_or_not()
     offset = Buffer((5).to_bytes(4, "big"))
     assert not _branch_features(offset)
     assert offset.i32() == 5  # no member: the offset is where it was
+
+
+def test_a_branch_that_has_its_features_already_grows_by_nothing_when_written_again():
+    """``TTree::Print`` counts a branch as it would be written now: one read without the member
+    is longer by it."""
+    from xrdroot.buffer import BYTE_COUNT_MASK, Buffer
+    from xrdroot.objects import FEATURES_BYTES, BranchRecord, _branch_header
+
+    record = (BYTE_COUNT_MASK | 3).to_bytes(4, "big") + b"\x00\x01\x00"
+    grown = []
+    for features in (record, b""):
+        branch = BranchRecord()
+        # the fill, four counters and an entry number; then the offset, a size and the split level
+        before, after = [101, 32000, 0, 1, 0, 0], [0, 10, 99, *[0] * 12]
+        raw = [b"".join(word.to_bytes(4, "big") for word in words) for words in (before, after)]
+        _branch_header(Buffer(record + raw[0] + features + raw[1]), branch, 12, True)
+        grown.append(branch.regrown)
+        assert (branch.basket_size, branch.split) == (32000, 99)
+    assert grown == [0, FEATURES_BYTES]

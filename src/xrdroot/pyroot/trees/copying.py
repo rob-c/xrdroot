@@ -770,7 +770,10 @@ def clone(tree: Any, made: Any, start: int, stop: int, selection: str | None,
 
 
 def _taken(made: Any, slots: list[Any], read: dict[str, Any], rows: Any) -> int:
-    """Give each slot the entries ``rows`` names, whose columns are ``read``; how many."""
+    """Give each slot the entries ``rows`` names, whose columns are ``read``; how many. With no
+    slot there is nothing to read of an entry, at which ROOT stops, having copied none."""
+    if not slots:
+        return 0
     taken = {**read, ROWS: rows}
     made._store.extend({slot.name: slot.taken(taken) for slot in slots}, len(rows))
     return len(rows)

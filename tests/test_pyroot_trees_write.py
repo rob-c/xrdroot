@@ -851,3 +851,11 @@ def test_a_read_of_a_file_that_carries_its_own_schema_prints_no_build_warning(
         assert read.GetEntry(0) > 0
     assert (back.value.fBefore, back.value.fAfter) == (3, 4)
     assert "will not be saved" not in capsys.readouterr().err, "the read built nothing"
+
+
+def test_a_stream_of_numbers_is_read_with_a_macros_delimiter(tmp_path):
+    """A macro's ``','`` is a char, which is a number."""
+    t = TTree("t", "")
+    assert t.ReadStream(ROOT.istringstream("1,2\n3,4\n"), "x/I:y/F", ord(",")) == 2
+    got = _written(tmp_path, t)
+    assert got["x"].tolist() == [1, 3] and got["y"].tolist() == [2.0, 4.0]

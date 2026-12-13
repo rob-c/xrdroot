@@ -364,3 +364,22 @@ def test_a_collections_members_are_printed_without_a_line_break_between_them():
     )
     lines = show_lines(0, [(leaf, np.arange(9, 0, -1))])
     assert lines == ["======> EVENT:0", " N.fUniqueID     = 9, 8, 7, 6, 5, 4, 3, 2, 1"]
+
+
+def test_a_records_characters_bases_and_absent_members_are_said_each_its_own_way():
+    """A ``char[]`` is its text up to the null, a base's members are further in, and a pointer
+    to nothing is not said."""
+    from xrdroot.pyroot.trees.printing import show_lines
+
+    leaf = SimpleNamespace(
+        name="r1", branch="r1", text=False, vector=False, classname="", typename="R"
+    )
+    record = {
+        "fType": np.frombuffer(b"run\0\0", np.int8),
+        "fRaw": b"raw\0x",
+        "Base": {"fIn": 4},
+        "fNone": None,
+    }
+    assert show_lines(0, [(leaf, record)])[1:] == [
+        " fType           = run", " fRaw            = raw", "   fIn             = 4",
+    ]  # fmt: skip

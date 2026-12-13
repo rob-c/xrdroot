@@ -1169,9 +1169,8 @@ class TFile(TDirectoryFile):
         """``WriteProcessID``: the file's index for the process ``pid`` - its ``ProcessID``
         record written now if the file has none - or -1 for a file not being written.
 
-        ``pid`` is the process itself, or the UUID another file titled its record with: a
-        clone copies references whose process the new file has only ever seen from that
-        side, and what it has to write is the record the reference was numbered against.
+        ``pid`` is the process itself - another file's, for a clone copying references: the
+        record written is of the process the reference was numbered against.
         """
         writer = self._writable()
         if writer is None:
@@ -1179,8 +1178,6 @@ class TFile(TDirectoryFile):
         from .references import TProcessID
 
         held = pid if pid is not None else TProcessID.GetPID()
-        if isinstance(held, str):
-            return int(writer.process_index(held))
         return int(writer.process_index(held.GetTitle(), held.GetUniqueID()))
 
     def ReadProcessID(self, index: int) -> Any:

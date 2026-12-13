@@ -10,6 +10,7 @@ tree it shows, what is drawn and where, the status bar, the tabs and the menus.
 
 from __future__ import annotations
 
+import gc
 import os
 import time
 from pathlib import Path
@@ -565,7 +566,9 @@ def test_a_canvas_made_while_embedding_is_embedded_in_the_new_tab(live: Any) -> 
     window.StopEmbedding()
 
 
-def test_a_plugin_is_a_line_or_a_macro_and_nothing_without_either(live: Any, small: Path) -> None:
+def test_a_plugin_is_a_line_or_a_macro_and_nothing_without_either(
+    live: Any, small: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
     browser, window, _files = live
     assert browser.ExecPlugin("none", None, None) == 0
     before = window.frame.GetNumberOfTabs(kRight)
@@ -580,6 +583,12 @@ def test_a_plugin_is_a_line_or_a_macro_and_nothing_without_either(live: Any, sma
                       kRight)  # fmt: skip
     window.SetTab(kRight, window.frame.GetNumberOfTabs(kRight) - 1)
     assert window.current_frame().kind == "command" and window.frame.menu_titles()[-1] == "Help"
+    tabs = window.frame.GetNumberOfTabs(kRight)
+    window.ExecPlugin("HTML", None, "new TGHtmlBrowser(gROOT->GetName());", kRight)
+    assert capfd.readouterr().err == (
+        "Error in <TRootBrowser::ExecPlugin>: new TGHtmlBrowser(gROOT->GetName()); is not "
+        "available: there is no HTML browser to embed here\n")  # fmt: skip
+    assert window.frame.GetNumberOfTabs(kRight) == tabs + 1  # made before the line is run
 
 
 def test_the_browsers_timer_refreshes_on_the_tick_after_one_is_asked_for(
@@ -1271,3 +1280,37 @@ def test_double_clicking_th3_and_tgraph2d_renders_both_without_warnings(
         assert (tmp_path / "h3_default.png").stat().st_size > 1000
     finally:
         opened.Close()
+
+
+def test_a_listener_to_every_browser_that_has_gone_hears_nothing(
+    live: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Held weakly, as a geometry's checkboxes are: one dropped is passed over."""
+    monkeypatch.setattr(rootbrowser, "CLASS_SIGNALS", {})
+    heard = []
+
+    class Listener:
+        def hear(self, obj: Any, checked: bool) -> None:
+            heard.append((self, obj, checked))
+
+    kept, dropped = Listener(), Listener()
+    rootbrowser.connect_class("Checked(TObject*,Bool_t)", dropped.hear)
+    rootbrowser.connect_class("Checked(TObject*,Bool_t)", kept.hear)
+    del dropped
+    gc.collect()
+    live[1].Checked("a volume", True)
+    assert heard == [(kept, "a volume", True)]
+
+
+def test_a_geometrys_key_clicked_once_is_not_read(live: Any, small: Path) -> None:
+    """Reading one builds the whole detector, which ROOT leaves for a double click."""
+    geometry = ROOT.TGeoManager("world", "a world")
+    top = geometry.MakeBox("top", ROOT.TGeoMedium("none", 1, ROOT.TGeoMaterial("none")), 1, 1, 1)
+    geometry.SetTopVolume(top)
+    geometry.CloseGeometry()
+    geometry.Export(str(small / "geometry.root"))
+    opened = ROOT.TFile.Open(str(small / "geometry.root"))
+    _browser, _window, files = live
+    key = opened.GetListOfKeys().At(0)
+    assert key.GetClassName() == "TGeoManager"
+    assert files._clicked_key(_files_item(files.fListTree), key) is key
