@@ -97,6 +97,11 @@ ALIGNS = {11: ("left", "bottom"), 12: ("left", "center"), 13: ("left", "top"),
           31: ("right", "bottom"), 32: ("right", "center"), 33: ("right", "top")}  # fmt: skip
 
 
+#: How far under a text's position its baseline is drawn, as a fraction of its size: on it for
+#: a text standing on the position, half the height of an ``x`` for one centred on it, and what
+#: ROOT's page moves one hanging from it by.
+BASELINES = {"bottom": 0.0, "center": 0.26, "top": 0.8}
+
 #: Arial, and the faces that are drawn in its place, by the names they are installed under.
 SANS = ("Arial", "Helvetica", "Liberation Sans")
 
@@ -250,9 +255,11 @@ def _write(axes: Any, at: tuple[float, float], content: str, text: RAttrText,
     """``content`` written at ``at`` in the attributes' font, ``height`` being the pad's."""
     font = text.font
     horizontal, placed = ALIGNS.get(int(text.align), ("center", "center"))
+    size, turned = _size(text, height), math.radians(float(text.angle))
+    under = round(BASELINES[vertical or placed] * size)
     axes.text(
-        at[0], at[1], content, ha=horizontal, va=vertical or placed,
-        fontsize=_points(axes, _size(text, height)),
+        at[0] + under * math.sin(turned), at[1] - under * math.cos(turned), content,
+        ha=horizontal, va="baseline", fontsize=_points(axes, size),
         color=_hex(text.color), alpha=_alpha(text.color), rotation=float(text.angle),
         rotation_mode="anchor", fontfamily=_family(font), fontstyle=font.style or None,
         fontweight=font.weight or None,

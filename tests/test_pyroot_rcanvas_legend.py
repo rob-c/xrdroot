@@ -360,3 +360,32 @@ def test_a_legend_of_a_pad_that_has_no_frame_is_placed_on_the_pad(tmp_path) -> N
     assert canvas.SaveAs(str(image)) is True
     blue = coloured(image, (0, 0, 255))
     assert blue[0:50, 0:50].any() and not blue[60:, 60:].any()
+
+
+#: The rows ROOT 6.40.04's page drew an ``H`` of 40 pixels in, at 150 down a pad, by how the
+#: text is aligned: standing on that row, centred on it, and hanging from it.
+ROWS = {"kLeftBottom": (121, 150), "kLeftCenter": (131, 160), "kLeftTop": (153, 182)}
+
+
+@pytest.mark.parametrize("align", ROWS)
+def test_a_text_is_placed_by_its_baseline_as_roots_page_places_it(tmp_path, align) -> None:
+    canvas = ROOT.RCanvas.Create(align)
+    canvas.SetSize(100, 300)
+    text = canvas.Draw[ROOT.RText](ROOT.RPadPos(0.5, 0.5), "H")
+    text.text.align, text.text.size = getattr(ROOT.RAttrText, align), 40
+    image = tmp_path / "text.png"
+    assert canvas.SaveAs(str(image)) is True
+    rows = np.where((_pixels(image)[..., 0] < 0.6).any(axis=1))[0]
+    assert abs(rows.min() - ROWS[align][0]) <= 2 and abs(rows.max() + 1 - ROWS[align][1]) <= 1
+
+
+def test_a_turned_text_is_moved_to_its_baseline_along_its_own_turn(tmp_path) -> None:
+    canvas = ROOT.RCanvas.Create("turned")
+    canvas.SetSize(300, 100)
+    text = canvas.Draw[ROOT.RText](ROOT.RPadPos(0.5, 0.5), "H")
+    text.text.align, text.text.size = ROOT.RAttrText.kCenterTop, 40
+    text.text.angle = 90
+    image = tmp_path / "text.png"
+    assert canvas.SaveAs(str(image)) is True
+    columns = np.where((_pixels(image)[..., 0] < 0.6).any(axis=0))[0]
+    assert abs(columns.min() - 153) <= 2 and abs(columns.max() + 1 - 182) <= 1
