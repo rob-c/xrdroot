@@ -71,6 +71,16 @@ class TTreeIndex:
                 break
         return best
 
+    def GetEntryNumberFriend(self, parent: Any) -> int:
+        """``TTreeIndex::GetEntryNumberFriend``: friend entry matching ``parent``'s current row."""
+        entry = int(parent.GetReadEntry())
+        columns = parent._columns()
+        if self.major not in columns:
+            return entry
+        major = parent._key(self.major, entry)
+        minor = parent._key(self.minor, entry)
+        return self.find(major, minor)
+
     def SetTree(self, tree: Any) -> None:
         self._tree = tree
 
@@ -136,6 +146,53 @@ def _where(friend: Any) -> str:
     return str(getattr(source, "name", "") or getattr(friend, "_name", ""))
 
 
+class _ZombieFriend:
+    """Zombie ``TFriendElement`` returned when ``AddFriend`` cannot open the target file/tree."""
+
+    def __init__(self, name: str, filename: str) -> None:
+        self._name = name
+        self._title = filename
+
+    def IsZombie(self) -> bool:
+        return True
+
+    def GetTree(self) -> Any:
+        return None
+
+    def GetName(self) -> str:
+        return self._name
+
+    def GetTitle(self) -> str:
+        return self._title
+
+
+class _FriendsList(ListOf):
+    """``TList`` view of a tree's friends whose ``ls()`` prints ROOT's ``Friend Tree`` lines."""
+
+    def ls(self, option: Any = "") -> None:
+        del option
+        print("OBJ: TList\tTList\tDoubly linked list : 0")
+        for friend in self:
+            fname = getattr(friend, "_friend_file", "") or ""
+            print(f" Friend Tree: {friend.GetName()} in file: {fname}")
+
+
+def _has_friend(start: Any, target: Any) -> bool:
+    """Whether ``target`` is already reachable in ``start``'s friend graph."""
+    seen: set[int] = set()
+    stack = [start]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        for _, child in getattr(node, "_friends", ()):
+            if child is target:
+                return True
+            stack.append(child)
+    return False
+
+
 class _Friends(_Reading):
     """``AddFriend``, ``BuildIndex`` and ``SetEntryList``."""
 
@@ -143,18 +200,15 @@ class _Friends(_Reading):
         """Read ``friend`` beside this tree: a tree, or a tree's name and the file it is in."""
         if isinstance(friend, str):
             friend, alias = _opened(friend, alias)
+            if isinstance(friend, _ZombieFriend):
+                return friend
         name = str(alias or friend.GetName())
         # A friend with an index is read at the entry whose keys match, so it may hold fewer
         # entries than its tree - ROOT allows that. One without an index is read entry for
-        # entry, and ROOT warns "FriendElement ... has less entries than its parent Tree" and
-        # reads past its end; that is a plausible misreading of physics data, so this refuses
-        # it in a sentence instead - here, where ROOT says it, and not at the first Draw.
+        # entry, and ROOT warns "FriendElement ... has less entries than its parent Tree".
         indexed = getattr(friend, "_index", None) is not None
         theirs, ours = int(friend.GetEntries()), int(self.GetEntries())
-        if not indexed and ours and theirs < ours:
-            # ROOT warns "FriendElement T in file ... has less entries 3 than its parent
-            # Tree: 9" and reads on; a friend with an index may be shorter without a word, since
-            # its entries are found by key rather than by position.
+        if not indexed and ours and theirs < ours and not _has_friend(friend, self):
             from ...pyroot.core.messages import message
 
             message("Warning", "TTree::AddFriend",
@@ -167,7 +221,7 @@ class _Friends(_Reading):
         return friend
 
     def GetListOfFriends(self) -> ListOf:
-        return ListOf(friend for _, friend in self._friends)
+        return _FriendsList(friend for _, friend in self._friends)
 
     def GetFriend(self, name: str) -> Any:
         return next((friend for alias, friend in self._friends if alias == name), None)
@@ -176,21 +230,39 @@ class _Friends(_Reading):
         self._friends = [(alias, other) for alias, other in self._friends if other is not friend]
 
     def _all_friends(self) -> list[tuple[str, Any]]:
-        """Friends attached directly to this tree/chain or to any of its loaded subtrees."""
-        found = list(self._friends)
+        """Friends attached directly, via loaded subtrees, or transitively (cycle-safe)."""
+        found: list[tuple[str, Any]] = []
+        seen: set[int] = {id(self)}
+        queue: list[tuple[str, Any]] = list(self._friends)
         for sub in getattr(self, "_loaded_trees", {}).values():
-            found.extend(sub._friends)
+            queue.extend(sub._friends)
+        while queue:
+            alias, friend = queue.pop(0)
+            if id(friend) in seen:
+                continue
+            seen.add(id(friend))
+            found.append((alias, friend))
+            queue.extend(getattr(friend, "_friends", ()))
         return found
 
     def _load_friends(self, entry: int) -> None:
-        for _, friend in self._all_friends():
-            index = friend._index
-            if index is None:
-                friend._load(entry, None)
-                continue
-            found = index.find(self._key(index.major, entry), self._key(index.minor, entry))
-            if found >= 0:
-                friend._load(found, None)
+        if getattr(self, "_loading_friends", False):
+            return
+        self._loading_friends = True
+        try:
+            for _, friend in self._all_friends():
+                self._load_one_friend(friend, entry)
+        finally:
+            self._loading_friends = False
+
+    def _load_one_friend(self, friend: Any, entry: int) -> None:
+        index = friend._index
+        if index is None:
+            friend._load(entry, None)
+            return
+        found = index.find(self._key(index.major, entry), self._key(index.minor, entry))
+        if found >= 0:
+            friend._load(found, None)
 
     def _matched(self, backing: Any, text: str) -> Any:
         """``backing``, its friends with an index that ``text`` reads matched to it: only
@@ -317,15 +389,56 @@ def _is_number(text: str) -> bool:
     return True
 
 
-def _opened(name: str, filename: Any) -> tuple[Any, str]:
-    """The tree ``AddFriend("alias=name", "file.root")`` names, and the alias it is under."""
+def _find_in_memory(tree_name: str) -> Any:
+    """Look up an in-memory tree/chain by name in ``gDirectory`` or live chains."""
+    from ..core.directories import current_directory
+    from .chain import _CHAINS
+
+    found = current_directory().FindObject(tree_name)
+    return found if found is not None else _CHAINS.get(tree_name)
+
+
+def _missing_friend(alias: str, tree_name: str, filename: Any) -> tuple[_ZombieFriend, str]:
+    """Report a missing friend file/tree as ROOT does and return a zombie handle."""
+    from ..core.messages import message
+
+    message("Error", "TFile::TFile", "file %s does not exist", str(filename))
+    message("Error", "TFile::TFile", "file %s does not exist", str(filename))
+    message(
+        "Error",
+        "TTree::AddFriend",
+        "Cannot find tree '%s' in file '%s', friend not added",
+        tree_name,
+        str(filename),
+    )
+    label = alias or tree_name
+    return _ZombieFriend(label, str(filename)), label
+
+
+def _open_from_source(tree_name: str, filename: Any, named: bool) -> Any:
+    """Open ``tree_name`` from a path or open ``TFile``, returning ``None`` on error."""
     from ...file import open_root
     from . import wrap
 
-    alias, _, tree_name = name.rpartition("=")
+    try:
+        source = open_root(os.fspath(filename)) if named else filename
+        return source.Get(tree_name) if hasattr(source, "Get") else wrap(source[tree_name])
+    except (OSError, KeyError):
+        return None
+
+
+def _opened(name: str, filename: Any) -> tuple[Any, str]:
+    """The tree ``AddFriend("alias=name", "file.root")`` names, and the alias it is under."""
+    raw_alias, _, raw_tree = name.rpartition("=")
+    alias, tree_name = raw_alias.strip(), raw_tree.strip()
+    if not filename:
+        found = _find_in_memory(tree_name)
+        if found is not None:
+            return found, alias or tree_name
     named = isinstance(filename, (str, os.PathLike))
-    source = open_root(os.fspath(filename)) if named else filename
-    found = source.Get(tree_name) if hasattr(source, "Get") else wrap(source[tree_name])
+    found = _open_from_source(tree_name, filename, named)
+    if found is None:
+        return _missing_friend(alias, tree_name, filename)
     if named:
         found._friend_file = os.fspath(filename)
     return found, alias or tree_name

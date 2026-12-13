@@ -135,8 +135,11 @@ class TSelector(TObject):
 
     def Abort(self, why: Any, what: int = ABORT_PROCESS) -> None:
         """``Abort(why, what)``: stop, after this entry, the whole loop or this file of it."""
+        from ..core.messages import message
+
         self.fAbort = int(what)
-        self.Info("AbortProcess" if what == ABORT_PROCESS else "AbortFile", "%s", str(why))
+        where = "TSelector::AbortProcess" if what == ABORT_PROCESS else "TSelector::AbortFile"
+        message("Info", where, "%s", str(why))
 
     def GetAbort(self) -> int:
         return int(self.fAbort)

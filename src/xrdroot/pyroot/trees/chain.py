@@ -11,6 +11,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import weakref
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,8 @@ __all__ = ["TChain"]
 
 _URL_RE = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*://[^/]+)(/?)(.*)$")
 _MULTI_SLASH = re.compile(r"/{2,}")
+#: Live named ``TChain`` instances, so ``AddFriend("T2")`` finds an in-memory chain by name.
+_CHAINS: weakref.WeakValueDictionary[str, Any] = weakref.WeakValueDictionary()
 
 
 def _normalise_remote(path: str) -> str:
@@ -152,6 +155,8 @@ class TChain(TTree):
         self._files: list[tuple[str, str]] = []
         #: The entries of the entry list by their numbers here, and how many it had then.
         self._chosen: tuple[int, Any] | None = None
+        if self._name:
+            _CHAINS[self._name] = self
 
     def _changed(self) -> None:
         super()._changed()
@@ -287,11 +292,12 @@ class TChain(TTree):
         if not 0 <= entry < total:
             if entry >= total and self._files:
                 self._notify_empty(self._file_number + 1, len(self._files))
-            return -2
+            return int(entry) if self._load_tree_friends(int(entry)) else -2
         number, local = self._home(int(entry))
         self._notify_empty(self._file_number + 1, number)
         self._read_entry = int(entry)
         self._take_up(int(entry))
+        self._load_tree_friends(int(entry))
         return local
 
     def GetEntry(self, entry: int = 0, getall: int = 0) -> int:
@@ -355,6 +361,15 @@ class TChain(TTree):
     def _read_cache(self, create: bool = True) -> Any:
         """No cache while there is no file: its size is remembered, as ROOT remembers it."""
         return super()._read_cache(create) if self._files else None
+
+    def GetReadCache(self, file: Any = None) -> Any:
+        """``TChain::GetReadCache``: the read cache for the current file, or ``None``."""
+        del file
+        return self._read_cache(create=False)
+
+    def GetStatus(self) -> Any:
+        """``TChain::GetStatus``: list facade whose ``Delete()`` resets branch addresses/status."""
+        return _ChainStatusList(self)
 
     def _open_file(self, path: str) -> Any:
         """The ``TFile`` of one file of the chain, opened and the script left where it was.
@@ -459,3 +474,19 @@ class TChain(TTree):
             ("SetFillStyle", self.GetFillStyle(), 1001),
         )
         return [f"   chain->{setter}({val});" for setter, val, default in attrs if val != default]
+
+
+class _ChainStatusList:
+    """List facade for ``TChain::GetStatus()`` whose ``Delete()`` resets branch state."""
+
+    def __init__(self, chain: TChain) -> None:
+        self._chain = chain
+
+    def Delete(self, option: Any = "") -> None:
+        del option
+        self._chain._addresses.clear()
+        self._chain._disabled.clear()
+        self._chain._pending_addresses.clear()
+
+    def Clear(self, option: Any = "") -> None:
+        self.Delete(option)

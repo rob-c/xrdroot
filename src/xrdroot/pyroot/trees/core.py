@@ -266,7 +266,7 @@ class _TreeCore(_TObjectLike):
         """Give what is read the friends that can be read beside it, entry for entry."""
         if not hasattr(backing, "add_friend"):
             return
-        for alias, friend in self._friends:
+        for alias, friend in self._all_friends():
             self._attach_friend(backing, alias, friend)
 
     def _attach_friend(self, backing: Any, alias: str, friend: Any) -> None:
@@ -277,7 +277,7 @@ class _TreeCore(_TObjectLike):
         if files is not None and (not files or len({tree for _, tree in files}) > 1):
             return
         other = friend._backing()
-        if len(backing) == 0 or len(other) >= len(backing):
+        if len(backing) == 0 or len(other) == len(backing):
             backing.add_friend(other, alias)
 
     def _layout(self) -> list[BranchInfo]:
@@ -349,13 +349,18 @@ class _TreeCore(_TObjectLike):
         return kept
 
     def _selection_aliases(self) -> dict[str, str] | None:
-        """What a selection is compiled with: ROOT's ``SetAlias`` names and the session's cuts.
+        """What a selection is compiled with: ROOT's ``SetAlias`` names, this tree's own
+        ``name.branch`` prefix, and the session's cuts.
 
         A graphical cut is a name a selection may write, as it is in ROOT, and it
-        arrives the way an alias does; see :mod:`~xrdroot.pyroot.trees.cuts`. The
-        answer is ``None`` when neither adds anything, which is the usual one.
+        arrives the way an alias does; see :mod:`~xrdroot.pyroot.trees.cuts`.
         """
-        return selection_aliases(self._backing(), self._aliases)
+        backing = self._backing()
+        combined = dict(self._aliases)
+        if self._name:
+            for column in backing.keys():
+                combined.setdefault(f"{self._name}.{column}", column)
+        return selection_aliases(backing, combined)
 
     def GetEntriesFast(self) -> int:
         return self.GetEntries()

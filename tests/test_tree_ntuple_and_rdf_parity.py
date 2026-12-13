@@ -1110,3 +1110,103 @@ def test_tchain_deferred_friend_address_empty_notify_and_collection_notify(
     t0.SetNotify(arr)
     t0.LoadTree(0)
     assert fired == [1, 2]
+
+
+def _int_tree(name: str, col: str, count: int, offset: int = 0) -> Any:
+    import array
+
+    tree = ROOT.TTree(name, name)
+    buf = array.array("i", [0])
+    tree.Branch(col, buf, f"{col}/I")
+    for i in range(count):
+        buf[0] = i + offset
+        tree.Fill()
+    return tree
+
+
+def test_circular_and_transitive_friends_lookup_status_and_index(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a, b, c = _int_tree("a", "va", 2), _int_tree("b", "vb", 2, 10), _int_tree("c", "vc", 2, 20)
+    a.GetListOfFriends().ls()
+    b.AddFriend(c, "fc")
+    a.AddFriend(b, "fb")
+    b.AddFriend(a, "fa")
+    a.AddFriend(a, "self_a")
+    a.GetListOfFriends().ls()
+    a.GetEntry(1)
+    assert (a.FindBranch("fb.vb") is not None, a.FindBranch("missing_xyz")) == (True, None)
+    assert (a.GetLeaf("fb.vb") is not None, a.GetLeaf("missing_xyz")) == (True, None)
+    a.SetBranchStatus("fb.vb", 0)
+    a.SetBranchStatus("va", 1)
+
+    short, tall = _int_tree("short", "vs", 2), _int_tree("tall", "vt", 4, 30)
+    short.AddFriend(tall, "ft")
+    tall.AddFriend(short, "fs")
+    assert (short.LoadTree(3), short.LoadTree(9)) == (3, -2)
+    extra = _int_tree("extra", "ve", 5)
+    extra.AddFriend(short, "fshort")
+
+    a.BuildIndex("va", "0")
+    b.BuildIndex("vb", "0")
+    a.LoadTree(1)
+    assert (
+        a.GetTreeIndex().GetEntryNumberFriend(a),
+        b.GetTreeIndex().GetEntryNumberFriend(a),
+    ) == (1, 1)
+    a.Scan("a.va:fb.vb:fc.vc", "", "", 2)
+    capsys.readouterr()
+
+
+def test_zombie_friends_chain_status_memory_lookup_and_unnamed_aliases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    p1 = tmp_path / "f1.root"
+    ROOT.RDataFrame(2).Define("x", "int(rdfentry_)").Snapshot("t1", str(p1))
+
+    a, tall = _int_tree("a2", "va", 2), _int_tree("tall2", "vt", 4)
+    z = a.AddFriend("no_tree", str(tmp_path / "does_not_exist.root"))
+    assert (z.IsZombie(), z.GetTree(), z.GetName()) == (True, None, "no_tree")
+    assert "does_not_exist.root" in z.GetTitle()
+
+    ch_empty = ROOT.TChain()
+    ch_empty.AddFriend(tall, "ft")
+    ch_empty.SetBranchStatus("ft.vt", 1)
+    assert (ch_empty.GetReadCache(), ch_empty.LoadTree(2), ch_empty.LoadTree(9)) == (None, 2, -2)
+    ch_empty.GetStatus().Clear()
+    ch_empty.GetStatus().Delete()
+
+    ch_named = ROOT.TChain("named_chain")
+    ch_named.Add(str(p1) + "/t1")
+    ch_main = ROOT.TChain("main_chain")
+    ch_main.Add(str(p1) + "/t1")
+    assert ch_main.AddFriend("named_chain") is ch_named
+    mem = ROOT.TMemFile("mem_lookup.root", "RECREATE")
+    b_mem = _int_tree("b_mem", "vb", 2)
+    assert ch_main.AddFriend("b_mem") is b_mem
+    mem.Close()
+    assert ch_main.AddFriend("no_such_mem_tree", "").IsZombie()
+    f_open = ROOT.TFile.Open(str(p1), "READ")
+    assert ch_main.AddFriend("t1", f_open) is not None
+    f_open.Close()
+
+    unnamed = _int_tree("", "u", 1)
+    assert unnamed._selection_aliases() is None
+    capsys.readouterr()
+
+
+def test_aclic_load_warns_when_script_was_already_loaded_interpreted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xrdroot.pycint import execute
+
+    fresh = tmp_path / "aclic_fresh_demo.C"
+    fresh.write_text("int aclic_fresh_demo_fn() { return 3; }\n", encoding="utf-8")
+    execute.load(f"{fresh}+")
+    assert "already been loaded" not in capsys.readouterr().err
+    macro = tmp_path / "aclic_warn_demo.C"
+    macro.write_text("int aclic_warn_demo_fn() { return 7; }\n", encoding="utf-8")
+    execute.load(str(macro))
+    capsys.readouterr()
+    execute.load(f"{macro}+")
+    assert "script has already been loaded in interpreted mode" in capsys.readouterr().err

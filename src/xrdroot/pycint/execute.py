@@ -426,16 +426,26 @@ def _compiled(spec: str, args: tuple[Any, ...]) -> int:
     return DIALECT.status(value, made.returns)
 
 
+#: Macro paths loaded in interpreted mode (``.L macro.C``) in this session.
+_INTERPRETED: set[Path] = set()
+
+
 def load(path: str | Path, *, root: Any = None) -> dict[str, Any]:
     """``.L path``: translate the macro and define what it declares, calling nothing - or, for
     ``path+``, build and load its library; for ``libFoo.so``, load that library."""
     text = str(path).strip()
     if aclic.split(text)[1]:
-        _read(_path(text))
+        source_path = _path(text)
+        _read(source_path)
+        if source_path.resolve() in _INTERPRETED:
+            from ..pyroot.core.messages import message
+
+            message("Info", "ACLiC", "script has already been loaded in interpreted mode")
         return aclic.load(text).module
     if aclic.is_library(text):
         return _library(text)
     where = _path(path)
+    _INTERPRETED.add(where.resolve())
     from .interactive.commands import remember_source  # the prompt's ``.typedef`` reads it
 
     remember_source(where)
