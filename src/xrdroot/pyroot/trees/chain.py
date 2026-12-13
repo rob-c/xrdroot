@@ -262,3 +262,45 @@ class TChain(TTree):
         if "keep" not in str(option).lower():
             file.Close()
         return 1
+
+    def SaveAs(self, filename: str = "", option: str = "") -> None:
+        """``TChain::SaveAs``: save as a C++ macro recreating the chain, files and friends."""
+        from pathlib import Path
+
+        target = str(filename) or f"{self._name}.C"
+        lines = [
+            "{",
+            f'   TChain *chain = new TChain("{self._name}", "{self._title}");',
+            *(f'   chain->AddFile("{path}");' for path, _ in self._files),
+            *self._friend_macro_lines(str(option)),
+            *self._style_macro_lines(),
+            "   gROOT->GetListOfDataSets()->Add(chain);",
+            "}",
+        ]
+        Path(target).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def _friend_macro_lines(self, option: str) -> list[str]:
+        """Emit ``chain->AddFriend(...)`` lines when friends are saved with the chain."""
+        if "friend" not in option.lower():
+            return []
+        lines: list[str] = []
+        for alias, friend in self._friends:
+            fpath = getattr(friend, "_friend_file", "")
+            if fpath:
+                fname = friend.GetName()
+                spec = f"{alias}={fname}" if alias and alias != fname else fname
+                lines.append(f'   chain->AddFriend("{spec}", "{fpath}");')
+        return lines
+
+    def _style_macro_lines(self) -> list[str]:
+        """Emit non-default marker/line/fill attribute setters for ``SaveAs``."""
+        attrs = (
+            ("SetMarkerStyle", self.GetMarkerStyle(), 1),
+            ("SetMarkerColor", self.GetMarkerColor(), 1),
+            ("SetLineColor", self.GetLineColor(), 602),
+            ("SetLineStyle", self.GetLineStyle(), 1),
+            ("SetLineWidth", self.GetLineWidth(), 1),
+            ("SetFillColor", self.GetFillColor(), 0),
+            ("SetFillStyle", self.GetFillStyle(), 1001),
+        )
+        return [f"   chain->{setter}({val});" for setter, val, default in attrs if val != default]

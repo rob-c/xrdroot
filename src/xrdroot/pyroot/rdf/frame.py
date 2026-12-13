@@ -263,6 +263,13 @@ def _column(values: Any) -> Any:
         for at in range(len(values)):
             made[at] = np.asarray(values[at])
         return made
+    if isinstance(values, list) and values and not isinstance(
+        values[0], (bool, int, float, str, bytes, np.generic)
+    ):
+        made = np.empty(len(values), dtype=object)
+        for at, item in enumerate(values):
+            made[at] = item
+        return made
     return np.asarray(values)
 
 
@@ -635,6 +642,7 @@ class _RDF:
     FromCSV = staticmethod(_from_csv)
     MakeCsvDataFrame = staticmethod(_from_csv)
     FromSqlite = staticmethod(_from_sqlite)
+    FromRNTuple = staticmethod(lambda name, files: RDataFrame(name, files))
     MakeLazyDataFrame = staticmethod(_from_results)
     MakeTrivialDataFrame = staticmethod(_trivial)
     MakeSqliteDataFrame = staticmethod(_from_sqlite)

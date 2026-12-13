@@ -70,13 +70,23 @@ def entrywise(function: Callable[..., Any], slot: bool = False,
     return batch
 
 
+def _pack_jagged(results: list[Any]) -> Jagged | None:
+    """Pack a batch of vector/array rows into a ``Jagged`` unless they are ``std::array``."""
+    if not results or getattr(results[0], "_is_std_array", False):
+        return None
+    if not all(isinstance(each, (_Vector, np.ndarray)) for each in results):
+        return None
+    rows = [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in results]
+    offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows])])
+    return Jagged(np.concatenate(rows), offsets)
+
+
 def _column(results: list[Any]) -> Any:
     """What a batch's answers make: numbers an array, collections a ``Jagged``, else a list -
     which the frame then reads as a collection of objects, when that is what it is."""
-    if results and all(isinstance(each, (_Vector, np.ndarray)) for each in results):
-        rows = [np.asarray(each.data() if isinstance(each, _Vector) else each) for each in results]
-        offsets = np.concatenate([[0], np.cumsum([len(row) for row in rows])])
-        return Jagged(np.concatenate(rows), offsets)
+    jagged = _pack_jagged(results)
+    if jagged is not None:
+        return jagged
     found = _numbers(results)
     return found if found is not None else results
 

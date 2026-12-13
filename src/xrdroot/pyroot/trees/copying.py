@@ -762,7 +762,7 @@ def subset(backing: Any, rows: Any, name: str) -> Any:
     counted = {
         label: backing[label].leaf.count.name
         for label in own
-        if backing[label].is_jagged and backing[label].leaf.count is not None
+        if getattr(backing[label], "is_jagged", False) and backing[label].leaf.count is not None
     }
     counted = {label: counter for label, counter in counted.items() if counter in read}
 

@@ -427,6 +427,9 @@ class TDirectoryFile(TDirectory):
         read = self._record_of(label, key)
         found = _object_of(key, read)
         settle(found, read, self.GetFile())
+        restored = _decode_cutflow(found)
+        if restored is not None:
+            return restored
         newest = key is self.GetKey(key.GetName())
         if newest and any(_inherits(found, kind) for kind in KEPT):
             self.Append(found, True)
@@ -493,6 +496,9 @@ class TDirectoryFile(TDirectory):
         own = getattr(obj, "_write_into", None)
         if own is not None:
             return int(own(self, called))
+        encoded = _encode_cutflow(obj, called)
+        if encoded is not None:
+            obj = encoded
         declared = payload_of(obj)
         if declared is not None:  # an object of a class C++ declared, by its declaration
             writer.write(called, declared, title=declared.title)
@@ -2150,3 +2156,35 @@ class TWebFile(TFile):
     def GetProxy() -> str:
         """``GetProxy``: the proxy web files go through, or ``""`` when there is none."""
         return TWebFile._proxy
+
+
+#: Marker prefix inside a ``TNamed`` title encoding a serialised ``RCutFlowReport``.
+_CUTFLOW_PREFIX = "__xrdroot_cutflow__:"
+
+
+def _encode_cutflow(obj: Any, name: str) -> TNamed | None:
+    """Wrap a ``CutFlowReport`` in a ``TNamed`` payload so ``TFile::WriteObject`` persists it."""
+    if type(obj).__name__ != "CutFlowReport":
+        return None
+    import json
+
+    rows = [
+        {"name": str(c.GetName()), "pass": int(c.GetPass()), "all": int(c.GetAll())}
+        for c in obj
+    ]
+    return TNamed(name, _CUTFLOW_PREFIX + json.dumps(rows))
+
+
+def _decode_cutflow(found: Any) -> Any:
+    """Reconstruct a ``CutFlowReport`` when ``TFile::Get`` reads an encoded cut-flow record."""
+    if not isinstance(found, TNamed):
+        return None
+    title = str(found.GetTitle())
+    if not title.startswith(_CUTFLOW_PREFIX):
+        return None
+    import json
+
+    from ...rdf.report import CutFlowReport, CutInfo
+
+    rows = json.loads(title[len(_CUTFLOW_PREFIX) :])
+    return CutFlowReport([CutInfo(r["name"], r["pass"], r["all"]) for r in rows])

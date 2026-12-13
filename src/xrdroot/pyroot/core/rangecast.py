@@ -188,6 +188,10 @@ class _DetailRDF:
             from ..rdf import mergeable
 
             return getattr(mergeable, name)
+        if name == "RLoopManager":
+            from ..rdf.treeutils import RLoopManager
+
+            return RLoopManager
         raise AttributeError(f"ROOT has Detail.RDF.{name}; xrdroot.pyroot does not yet")
 
 

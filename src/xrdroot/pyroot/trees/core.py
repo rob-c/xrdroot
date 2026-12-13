@@ -232,6 +232,12 @@ class _TreeCore(_TObjectLike):
 
         return make_selector(self, name, option)
 
+    def MakeClass(self, classname: str = "", option: str = "") -> int:
+        """``MakeClass``: write ``Name.h`` and ``Name.C`` with branch variables and ``Loop()``."""
+        from .selector import make_class
+
+        return make_class(self, classname, option)
+
     def Process(
         self, filename: Any, option: Any = "", nentries: int = -1, firstentry: int = 0
     ) -> int:
@@ -355,6 +361,73 @@ class _TreeCore(_TObjectLike):
         return self._directory
 
     GetCurrentFile = GetDirectory
+
+    def SetClusterPrefetch(self, prefetch: bool = True) -> None:
+        """``TTree::SetClusterPrefetch``: toggle cluster prefetching hint."""
+        self._cluster_prefetch = bool(prefetch)
+
+    def GetClusterIterator(self, firstentry: int = 0) -> TClusterIterator:
+        """``TTree::GetClusterIterator(firstentry)``: iterate basket/cluster entry boundaries."""
+        return TClusterIterator(self, int(firstentry))
+
+
+class TClusterIterator:
+    """``TTree::TClusterIterator``: steps through a tree's cluster entry boundaries."""
+
+    def __init__(self, tree: Any, firstentry: int = 0) -> None:
+        self._tree = tree
+        self._total = int(tree.GetEntries())
+        self._boundaries = _cluster_boundaries(tree, self._total)
+        self._pos = 0
+        while self._pos < len(self._boundaries) and self._boundaries[self._pos] < firstentry:
+            self._pos += 1
+        self._start = -1
+        self._next = self._peek_next()
+
+    def _peek_next(self) -> int:
+        return self._boundaries[self._pos] if self._pos < len(self._boundaries) else self._total
+
+    def Next(self) -> int:
+        """Advance to the next cluster and return its starting entry (or total entries at end)."""
+        if self._pos >= len(self._boundaries):
+            self._start = self._total
+            self._next = self._total
+            return self._total
+        self._start = self._boundaries[self._pos]
+        self._pos += 1
+        self._next = self._peek_next()
+        return self._start
+
+    __call__ = Next
+
+    def GetStartEntry(self) -> int:
+        return self._start
+
+    def GetNextEntry(self) -> int:
+        return self._next
+
+
+def _cluster_boundaries(tree: Any, total: int) -> list[int]:
+    """Extract sorted unique cluster start entries for ``tree``."""
+    if total <= 0:
+        return []
+    source = getattr(tree, "_source", None)
+    starts = _basket_starts(source) if source is not None else []
+    if starts:
+        return starts
+    autoflush = int(getattr(tree, "_auto_flush", 0) or 0)
+    if autoflush > 0:
+        return list(range(0, total, autoflush))
+    return [0]
+
+
+def _basket_starts(source: Any) -> list[int]:
+    """Read cluster start entries from a file-backed tree's ``clustering``, if present."""
+    clustering = getattr(source, "clustering", None)
+    ends = getattr(clustering, "range_ends", ()) if clustering is not None else ()
+    if not ends:
+        return []
+    return [0, *(int(e) + 1 for e in ends[:-1])]
 
 
 def _first_tree(source: Any) -> Any:

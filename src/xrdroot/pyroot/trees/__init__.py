@@ -24,8 +24,10 @@ from .basket import TBasket
 from .branches import TBranch, TBranchElement, TBranchObject, TLeaf
 from .cache import TTreeCache, TTreePerfStats
 from .chain import TChain
-from .entrylist import TEntryList, TEntryListArray
+from .core import TClusterIterator
+from .entrylist import TEntryList, TEntryListArray, TEventList
 from .formula import TTreeFormula
+from .friends import TChainIndex, TTreeIndex
 from .ntuple import TNtuple, TNtupleD
 from .processors import TTreeProcessorMP, TTreeProcessorMT
 from .proxies import *  # noqa: F403  # ROOT's branch proxies, each by its own name
@@ -46,6 +48,10 @@ __all__ = [
     "TLeaf",
     "TEntryList",
     "TEntryListArray",
+    "TEventList",
+    "TTreeIndex",
+    "TChainIndex",
+    "TClusterIterator",
     "TTreeFormula",
     "TTreeReader",
     "TTreeReaderValue",
