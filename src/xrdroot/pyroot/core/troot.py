@@ -502,6 +502,17 @@ class TROOT(TDirectory):
     def GetListOfFiles(self) -> TList:
         return self._listed("Files")
 
+    def GetPluginManager(self) -> Any:
+        """``gROOT->GetPluginManager()``: session plugin manager."""
+        manager = getattr(self, "_plugin_manager", None)
+        if manager is None:
+            from .systemsession import TPluginHandler, TPluginManager
+
+            manager = TPluginManager()
+            manager._handlers["TFile"] = TPluginHandler("", "")
+            self._plugin_manager = manager
+        return manager
+
     def GetListOfCanvases(self) -> TList:
         """``GetListOfCanvases``: the graphics' canvases, when the graphics are installed."""
         canvases = _graphics("pads", "CANVASES")

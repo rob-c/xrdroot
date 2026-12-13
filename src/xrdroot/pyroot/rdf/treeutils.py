@@ -10,6 +10,7 @@ builds the chain from the answers.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 from typing import Any
 
@@ -270,6 +271,44 @@ def _collect_tree_columns(tree: Any, out: list[str], visited: set[int]) -> None:
         _collect_tree_columns(friend, out, visited)
 
 
+class RSlotStack:
+    """``ROOT::Internal::RSlotStack``: thread-safe pool of unique worker slot indices."""
+
+    def __init__(self, nslots: Any) -> None:
+        self._size = int(nslots)
+        self._free = list(reversed(range(self._size)))
+        self._cond = threading.Condition()
+
+    def GetSlot(self) -> int:
+        with self._cond:
+            while not self._free:
+                self._cond.wait()
+            return self._free.pop()
+
+    def ReturnSlot(self, slot: Any) -> None:
+        with self._cond:
+            if len(self._free) >= self._size:
+                raise RuntimeError("Trying to return a slot to a full RSlotStack.")
+            self._free.append(int(slot))
+            self._cond.notify()
+
+
+class RSlotStackRAII:
+    """``ROOT::Internal::RSlotStackRAII``: RAII guard acquiring and releasing a slot."""
+
+    def __init__(self, stack: RSlotStack) -> None:
+        self._stack = stack
+        self.fSlot = stack.GetSlot()
+        self._released = False
+
+    def _destruct(self) -> None:
+        if not self._released:
+            self._released = True
+            self._stack.ReturnSlot(self.fSlot)
+
+    __del__ = _destruct
+
+
 class RLoopManager:
     """``ROOT::Detail::RDF::RLoopManager``: loop-manager handle for RDF internal utilities."""
 
@@ -277,9 +316,31 @@ class RLoopManager:
         self._tree = tree
         self._default_branches = list(default_branches)
         self._ds = _TreeDataSource(tree)
+        self._to_jit: list[str] = []
 
     def GetDataSource(self) -> _TreeDataSource:
         return self._ds
+
+    def GetLoopManagerUnchecked(self) -> RLoopManager:
+        return self
+
+    def ToJitExec(self, code: Any) -> None:
+        self._to_jit.append(str(code))
+
+    def Run(self) -> None:
+        if self._to_jit:
+            from ..core.troot import _translator
+
+            run_source = _translator("run_source")
+            code = "\n".join(self._to_jit)
+            self._to_jit.clear()
+            if run_source is not None:
+                try:
+                    run_source(code, "<rdf_jit>", call=False)
+                except Exception as exc:
+                    raise RuntimeError(f"Failed to JIT code: {exc}") from exc
+        if self._tree is None:
+            raise RuntimeError("An invalid event loop was run!")
 
 
 class RColumnRegister:

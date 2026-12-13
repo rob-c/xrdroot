@@ -174,8 +174,15 @@ class _Friends(_Reading):
     def RemoveFriend(self, friend: Any) -> None:
         self._friends = [(alias, other) for alias, other in self._friends if other is not friend]
 
+    def _all_friends(self) -> list[tuple[str, Any]]:
+        """Friends attached directly to this tree/chain or to any of its loaded subtrees."""
+        found = list(self._friends)
+        for sub in getattr(self, "_loaded_trees", {}).values():
+            found.extend(sub._friends)
+        return found
+
     def _load_friends(self, entry: int) -> None:
-        for _, friend in self._friends:
+        for _, friend in self._all_friends():
             index = friend._index
             if index is None:
                 friend._load(entry, None)
@@ -202,12 +209,13 @@ class _Friends(_Reading):
 
     def _chain_friends(self, backing: Any) -> Any:
         """Attach unindexed friends to a ``Chain`` view when ``backing`` has no ``friends`` map."""
-        if not self._friends or hasattr(backing, "friends"):
+        friends = self._all_friends()
+        if not friends or hasattr(backing, "add_friend"):
             return backing
         from .copying import subset
 
         view = subset(backing, np.arange(len(backing), dtype=np.int64), self._name or "tree")
-        for alias, friend in self._friends:
+        for alias, friend in friends:
             if friend._index is None:
                 view.add_friend(friend._backing(), alias)
         return view
@@ -222,7 +230,7 @@ class _Friends(_Reading):
         """
         attached = getattr(backing, "friends", {})
         found = []
-        for alias, friend in self._friends:
+        for alias, friend in self._all_friends():
             if friend._index is None or alias in attached:
                 continue
             if re.search(rf"(?<![\w.]){re.escape(alias)}\.", text):

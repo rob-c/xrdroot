@@ -147,10 +147,26 @@ class _RDFNamespace:
         raise AttributeError(f"ROOT has Internal.RDF.{name}; xrdroot.pyroot does not yet")
 
 
+class _TreeUtilsNamespace:
+    """``ROOT::Internal::TreeUtils``: glob expansion and tree helpers."""
+
+    @staticmethod
+    def ExpandGlob(pattern: Any) -> list[str]:
+        """Expand a local glob pattern, raising ``RuntimeError`` if its directory is missing."""
+        import glob as _glob
+
+        text = str(pattern)
+        parent = os.path.dirname(text)
+        if parent and not any(ch in parent for ch in "*?[") and not os.path.isdir(parent):
+            raise RuntimeError(f"ExpandGlob: could not open directory '{parent}'.")
+        return sorted(p for p in _glob.glob(text) if os.path.isfile(p))
+
+
 class _Internal:
     """``ROOT::Internal``: the one of its functions a program calls directly here."""
 
     RDF = _RDFNamespace()
+    TreeUtils = _TreeUtilsNamespace()
 
     @staticmethod
     def GetCryptoRandom(buffer: Any, length: Any) -> int:
@@ -169,6 +185,10 @@ class _Internal:
         return InternalExecutor(*args)
 
     def __getattr__(self, name: str) -> Any:
+        if name in ("RSlotStack", "RSlotStackRAII"):
+            from ..rdf import treeutils
+
+            return getattr(treeutils, name)
         raise AttributeError(f"ROOT has Internal.{name}; xrdroot.pyroot does not yet")
 
 

@@ -885,6 +885,28 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
+def _tree_friends(buf: WBuffer, friends: list[tuple[str, str, str]]) -> None:
+    """``fFriends``: none, or a ``TList`` of ``TFriendElement`` records."""
+    if not friends:
+        buf.u32(0)
+        return
+    at = buf.tag("TList")
+    record = buf.start(5)
+    buf.tobject(0)
+    buf.string("")
+    buf.i32(len(friends))
+    for alias, tree_name, file_name in friends:
+        item = buf.tag("TFriendElement")
+        elem = buf.start(2)
+        buf.named(alias, file_name)
+        buf.string(tree_name)
+        buf.end(elem)
+        buf.end(item)
+        buf.u8(0)
+    buf.end(record)
+    buf.end(at)
+
+
 def _tree_index(buf: WBuffer, index: Any) -> None:
     """``fTreeIndex``: none, or the ``TTreeIndex`` as its own ``Streamer`` writes it - its
     ``TVirtualIndex`` base, the two names, how many entries, and three arrays of that many:
@@ -1188,6 +1210,8 @@ class WritableTree:
         self.basket_tree = name
         #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
         self.index: Any = None
+        #: ``TFriendElement`` ``(alias, tree_name, file_name)`` records written in ``fFriends``.
+        self.friends: list[tuple[str, str, str]] = []
         #: Each cycle's key this tree has written, where it went and how much of it there is.
         self._keys_written: list[tuple[int, int, int, int]] = []
         self._columns: dict[str, _Column] = {}
@@ -1749,7 +1773,7 @@ class WritableTree:
         buf.i32(0)  # fIndexValues: an empty TArrayD
         buf.i32(0)  # fIndex: an empty TArrayI
         _tree_index(buf, self.index)
-        buf.u32(0)  # fFriends: none
+        _tree_friends(buf, self.friends)
         buf.u32(0)  # fUserInfo: none
         buf.u32(0)  # fBranchRef: none
         buf.end(index)
@@ -1760,6 +1784,10 @@ class WritableTree:
         describes it, and the index itself, streamed by hand, is not."""
         self.index = index
         self._file._file._used["TVirtualIndex"] = None
+
+    def set_friends(self, friends: list[tuple[str, str, str]]) -> None:
+        """Write ``friends`` into the tree's ``fFriends`` ``TList`` of ``TFriendElement``s."""
+        self.friends = list(friends)
 
     def _cluster_ranges(self) -> list[int]:
         """``fClusterRangeEnd``: the last entry of each cluster :meth:`flush` closed - none when
