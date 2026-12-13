@@ -45,7 +45,6 @@ from ..cppstd.containers import _pair_class as _pair_class
 from ..cppstd.containers import _resolved_class as _root_class
 from ..cppstd.containers import _spelled as _spelled
 from ..cppstd.containers import _split_arguments as _split_arguments
-from ..cppstd.containers import _Stream as _Stream
 from ..cppstd.containers import _Template as _Template
 from ..cppstd.containers import _templated as _templated
 from ..cppstd.containers import _Vector as _Vector

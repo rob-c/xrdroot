@@ -26,6 +26,7 @@ from ...graph import Graph
 from ...hist import Histogram
 from ...scatterplot import ScatterPlot
 from ...stacks import MultiGraph, Stack
+from ..binding import handlers
 from . import colors
 from .drawn import Drawn
 from .pads import TPad
@@ -166,6 +167,8 @@ def prepare(pad: TPad) -> list[tuple[Any, str]]:
     drawn = _drawn(pad)
     keep_contours(pad, lambda: frame_of(pad)[:2])
     found = owner(_bare(pad, drawn))
+    if found is not None:
+        handlers("TVirtualHistPainter")
     return decorate(pad, drawn, found)
 
 

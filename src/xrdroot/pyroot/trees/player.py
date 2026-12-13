@@ -22,6 +22,8 @@ from ...drawspec import split_names
 from ...errors import UnsupportedFeatureError
 from ...jagged import Jagged
 from ...limits import DBL_MAX
+from ...stdio import executed, unflushed
+from ..binding import handlers
 from ._base import hooks
 from .friends import _Friends
 from .printing import element_lines, show_lines, tree_lines
@@ -84,7 +86,9 @@ class _Player(_Friends):
 
     def _view(self, text: str = "") -> Any:
         """What is drawn and scanned: every entry, or the ones the entry list names - and of
-        those, when ``text`` reads a friend with an index, the ones that friend has."""
+        those, when ``text`` reads a friend with an index, the ones that friend has. What
+        draws and scans is ROOT's ``TTreePlayer``, a plugin."""
+        handlers("TVirtualTreePlayer")
         backing = self._backing()
         if self._entry_list is None:
             return self._matched(backing, text)
@@ -304,6 +308,20 @@ class _Player(_Friends):
         registry[name] = made
         return len(kept)
 
+    def Project(
+        self,
+        hname: str,
+        varexp: str,
+        selection: str = "",
+        option: str = "",
+        nentries: int = MAX_ENTRIES,
+        firstentry: int = 0,
+    ) -> int:
+        """``TTree::Project``: the named histogram filled with what ``Draw`` would draw."""
+        return self.Draw(
+            f"{varexp}>>{hname}", selection, f"goff{option}", nentries, firstentry
+        )
+
     def Scan(
         self,
         varexp: str = "",
@@ -314,18 +332,21 @@ class _Player(_Friends):
     ) -> int:
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
         settings, conversions = _scan_settings(option)
-        text = self._view().scan(
-            str(varexp or ""),
-            str(selection or ""),
-            entries=_count(nentries),
-            first_entry=int(firstentry),
-            width=settings.get("colsize"),
-            precision=settings.get("precision"),
-            conversions=conversions,
-            file=sys.stdout,
-            aliases=self._selection_aliases(),
-            on_error=_column_refused,
-        )
+        with unflushed():
+            text = self._view().scan(
+                str(varexp or ""),
+                str(selection or ""),
+                entries=_count(nentries),
+                first_entry=int(firstentry),
+                width=settings.get("colsize"),
+                precision=settings.get("precision"),
+                conversions=conversions,
+                file=sys.stdout,
+                aliases=self._selection_aliases(),
+                on_error=_column_refused,
+            )
+        if selection:  # a formula of its own, which ROOT has cling compile a line for
+            executed()
         found = re.search(r"==> (\d+) selected", text)
         if found is not None:
             return int(found.group(1))
@@ -349,6 +370,7 @@ class _Player(_Friends):
                 count += len(branch.walk())
         print("\n".join(lines))
 
+    @unflushed()
     def Show(self, entry: int = -1, lenmax: int = 20) -> None:
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
         if entry != -1:

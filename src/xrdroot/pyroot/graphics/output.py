@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from ...errors import UnsupportedFeatureError
+from ..binding import handlers
 
 __all__ = ["BOOKS", "FORMATS", "PICTURES", "produce", "produce_pages", "save"]
 
@@ -42,6 +43,8 @@ FORMATS = {
     "png": "png", "jpg": "jpg", "jpeg": "jpg", "gif": "gif", "bmp": "bmp", "svg": "svg",
     "pdf": "pdf", "eps": "eps", "ps": "ps", "tiff": "tiff", "tif": "tiff",
 }  # fmt: skip
+#: Those drawn by a ``TVirtualPS`` alone, with no ``TImage`` to hold the pixels.
+VECTORS = ("svg", "pdf", "eps", "ps")
 #: The PDF books open, by file name: ``None`` until a first page is added to one.
 BOOKS: dict[str, Any] = {}
 
@@ -88,6 +91,7 @@ def _filed(pad: Any, name: str) -> None:
     from ..core.directories import TDirectory
     from ..core.files import TFile
 
+    handlers("TFile")
     with TDirectory.TContext():
         target = TFile(name, "RECREATE")
         target.WriteTObject(pad)
@@ -118,6 +122,9 @@ def save(pad: Any, filename: str, option: str = "") -> None:
     if kind == "root":
         _filed(pad, name)
         return
+    handlers("TVirtualPS")  # for the raster formats too, where it notes what is painted
+    if kind not in VECTORS:
+        handlers("TImage")
     with rc_context(DRAWING):  # text is drawn when saved, and drawn as ROOT's only so
         if kind == "pdf" and (bracket or name in BOOKS):
             _book(pad, name, bracket)

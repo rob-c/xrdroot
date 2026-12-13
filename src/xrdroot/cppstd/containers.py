@@ -260,9 +260,6 @@ from pycxx.std.containers import (
     _split_arguments as _split_arguments,
 )
 from pycxx.std.containers import (
-    _Stream as _Stream,
-)
-from pycxx.std.containers import (
     _Template as _Template,
 )
 from pycxx.std.containers import (

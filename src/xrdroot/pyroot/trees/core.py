@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ..binding import handlers
 from ..stl import std
 from ._base import _TObjectLike, hooks
 from .addresses import Address
@@ -322,6 +323,7 @@ class _TreeCore(_TObjectLike):
         return self._store.entries if self._store is not None else len(self._source)
 
     def _selected(self, selection: str) -> int:
+        handlers("TVirtualTreePlayer")  # which is what counts them
         kept = 0
         source = self._backing()
         aliases = selection_aliases(source, self._aliases)

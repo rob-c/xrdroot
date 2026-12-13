@@ -13,7 +13,7 @@ from typing import Any
 
 from .. import stdio
 
-__all__ = ["bind", "bind_result"]
+__all__ = ["bind", "bind_result", "handlers"]
 
 #: The classes cppyy has a line run for, each for members of its own and not of a base. Found
 #: by binding every class of this namespace in ROOT 6.40.04, bases first, and noting each
@@ -51,11 +51,12 @@ DOUBLES = frozenset({"Sum", "Min", "Max", "Mean", "StdDev"})
 
 def bind(klass: Any, name: str = "") -> None:
     """``klass`` is in the script's hands, by ``name`` if it was looked up: cling has run its
-    lines, and its bases', if this is the first time."""
+    lines, and its bases', if this is the first time. ``TFormula`` is no base of ROOT's
+    ``TF1``, as it is here, so the first of each has lines of its own run."""
     if not stdio.active() or not isinstance(klass, type):
         return
     for each in (name, *(base.__name__ for base in klass.__mro__)):
-        if each in MEMBERS:
+        if each in MEMBERS and (each != "TFormula" or klass.__name__ == each):
             stdio.executed(each)
 
 
@@ -68,3 +69,9 @@ def bind_result(action: str, types: tuple[str, ...]) -> None:
     else:
         value = f"{action} {', '.join(types)}" if action == "Take" else action
     stdio.executed(f"RResultPtr<{value}>")
+
+
+def handlers(base: str) -> None:
+    """A plugin for ``base`` is wanted. ROOT's plugin manager looks for one by running the
+    macros of that base's directory, once for each base, and a macro is run by cling."""
+    stdio.executed(f"the plugin handlers of {base}")

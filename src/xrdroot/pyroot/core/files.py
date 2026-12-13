@@ -36,7 +36,6 @@ from typing import Any
 
 import numpy as _np
 
-from ... import stdio
 from ...compression import spelled
 from ...cppstd.containers import std
 from ...errors import ROOTError, UnsupportedFeatureError
@@ -45,6 +44,7 @@ from ...wdeclared import COMPLEX_TEMPLATES, Catalogue, parse_type
 from ...wdobjects import write_value
 from ...writer import Record as _Record
 from ...writer import WBuffer, info_entry, object_payload, record_payload
+from ..binding import handlers
 from .collections import THashList
 from .declared import catalogue_for, made_from, payload_of, plain_value
 from .directories import TDirectory, current_directory, forget_file, set_current
@@ -1023,7 +1023,7 @@ class TFile(TDirectoryFile):
         text = str(name)
         if "#" in text:
             return _open_archive_member(text)
-        stdio.executed("the plugin handlers of TFile")  # its macros, which are run
+        handlers("TFile")
         made = _opener(text)(name, option, ftitle, compress)
         return None if made.IsZombie() else made
 
