@@ -454,6 +454,155 @@
     "draw": "': fitness: -136.719 f_0: 12.4138 f_1: 11.819 f_2: 0' where the other run has ': fitness: -162.598 f_0: 13.4483 f_1: 12.8342 f_2: 0'",
     "runs": 5
    }
+  ],
+  "machine_learning/TMVAMultipleBackgroundExample.C": [
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-k63n4ak_' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-8pvsg_lt' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-te71yl6n' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-td21t0de' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-_a1t5buc' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "'cutValue[0] = -0.962765;' where the other run has 'cutValue[0] = -0.960921;'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-lvqivpdg' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "'cutValue[0] = -0.954628;' where the other run has 'cutValue[0] = -0.960921;'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5okvdqvx' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-80mpm5zx' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-o2zs2wxe' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-p2hh8ijn' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-u9oxuptr' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-nubfp4et' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-fhal85y8' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-mp0w8qu3' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-yyu6j46h' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "'cutValue[0] = -0.961461;' where the other run has 'cutValue[0] = -0.960921;'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-0d9woucq' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-f4o8k71p' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-bicwr5gb' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-xk4iew_4' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-7upbt_on' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-jqi4z6fh' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-d2isb1_l' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-_84a7ukg' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-pnz81lfx' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   },
+   {
+    "path": "machine_learning/TMVAMultipleBackgroundExample.C",
+    "draw": "a different file: TMVASignalBackground0.root: datasetBkg0/Method_BDT/BDTG/TrainingPath.fString: '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-_gls_c50' and '/private/var/folders/9z/hrfxpzqn2mggs_8j89f7tx2r0000gr/T/tutorial-5cizehos'",
+    "runs": 30
+   }
+  ],
+  "legacy/multicore/mp104_processH1.C": [
+   {
+    "path": "legacy/multicore/mp104_processH1.C",
+    "draw": "a different file: mp104_processH1.log: line 13: ROOT 'dstarmb.root', xrdroot '(tree: 0x<addr>)'",
+    "runs": 4
+   }
   ]
  }
 }

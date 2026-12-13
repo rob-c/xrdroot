@@ -14,6 +14,7 @@ from pyrootfile.streamers import (
     read_info,
     read_infos,
     read_layouts,
+    read_rules,
     read_streamers,
     reconcile,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "read_info",
     "read_infos",
     "read_layouts",
+    "read_rules",
     "read_streamers",
     "reconcile",
 ]

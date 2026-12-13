@@ -1116,6 +1116,10 @@ class TObjString(TNamed):
     def __init__(self, text: Any = "") -> None:
         super().__init__(str(text), "")
 
+    def GetTitle(self) -> str:
+        """``TObject::GetTitle``: what the class is, a ``TObjString`` having no title itself."""
+        return self.CLASS_TITLE
+
     def GetString(self) -> TString:
         """``GetString``: the string, a ``const TString &`` in ROOT, which answers ``Data``."""
         return TString(self.GetName())

@@ -1705,8 +1705,11 @@ def _open_archive_member(url: str) -> Any:
 
 
 def _streamer_info_list(tfile: TFile) -> Any:
-    """Build ``TFile::GetStreamerInfoList()`` from read and/or written streamer infos."""
-    from ...streamers import read_infos
+    """Build ``TFile::GetStreamerInfoList()`` from read and/or written streamer infos.
+
+    The list is the file's record read there and then: nothing in it has been set against a
+    class in memory, so a listing of it has no offset yet to say."""
+    from ...streamers import read_infos, read_rules
     from ...writer import _closure, layout_of
     from .collections import TList
     from .reflection import TStreamerInfo
@@ -1717,12 +1720,26 @@ def _streamer_info_list(tfile: TFile) -> Any:
         try:
             for name, desc in read_infos(tfile._reading._source):
                 seen.add(name)
-                made.Add(TStreamerInfo(name, desc, from_file=True))
+                made.Add(TStreamerInfo(name, desc, from_file=True).as_read())
+            _append_rules(made, read_rules(tfile._reading._source))
         except Exception:
             pass
     if tfile._writing is not None:
         _append_written_infos(tfile._writing, made, seen, _closure, layout_of, TStreamerInfo)
     return made
+
+
+def _append_rules(made: Any, rules: list[str] | None) -> None:
+    """``listOfRules``, the list after the layouts of the rules for reading older ones."""
+    from .collections import TList, TObjString
+
+    if rules is None:
+        return
+    listed = TList()
+    listed.SetName("listOfRules")
+    for rule in rules:
+        listed.Add(TObjString(rule))
+    made.Add(listed)
 
 
 def _append_written_infos(

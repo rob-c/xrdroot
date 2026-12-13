@@ -110,3 +110,7 @@ def test_a_file_shows_the_layouts_it_describes_its_classes_by(capsys):
     said = capsys.readouterr().out
     assert said.startswith("OBJ: TList\tTList\tDoubly linked list : 0\n")
     assert "StreamerInfo for class: TFoam, version=2, checksum=0x231190da\n" in said
+    rules = said.partition("\n OBJ: TList\tlistOfRules\tDoubly linked list : 0\n")[2]
+    assert rules.startswith('  OBJ: TObjString\ttype=read sourceClass="TFoam" targetClass="TFoam"')
+    assert "\tCollectable string class : 0 at: 0x" in rules  # what its class is, for a title
+    assert said.count("offset=  0") == said.count("offset=") > 20  # nothing is laid out yet
