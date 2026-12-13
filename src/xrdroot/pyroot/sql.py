@@ -10,10 +10,12 @@ is the loop every ROOT SQL macro writes.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 import typing as _typing
 
 from ..errors import UnsupportedFeatureError
+from .core.messages import message
 
 __all__ = [
     "TSQLColumnInfo",
@@ -40,13 +42,26 @@ def _type_of(value: _typing.Any) -> str:
     return {int: "INTEGER", float: "REAL", bytes: "BLOB"}.get(type(value), "TEXT")
 
 
+def _text(value: _typing.Any) -> str | None:
+    """A field as SQLite writes it: a real number is asked of SQLite, whose digits are fifteen
+    or seventeen by its version."""
+    if not isinstance(value, float):
+        return None if value is None else str(value)
+    return str(_writer().execute("SELECT CAST(? AS TEXT)", (value,)).fetchone()[0])
+
+
+@functools.cache
+def _writer() -> sqlite3.Connection:
+    """A connection to no file, which numbers are written as text by."""
+    return sqlite3.connect(":memory:", check_same_thread=False)
+
+
 class TSQLRow:
     """One row of a result: each field as the text ROOT's ``GetField`` returns."""
 
     def __init__(self, fields: _typing.Sequence[_typing.Any] = ()) -> None:
         #: The field values in column order, with SQL's ``NULL`` kept as ``None``.
-        self.fields: list[_typing.Any] = [None if value is None else str(value)
-                                          for value in fields]  # fmt: skip
+        self.fields: list[_typing.Any] = [_text(value) for value in fields]
 
     def GetField(self, index: int) -> _typing.Any:
         """One field as text, or ``None`` where the row holds SQL's ``NULL``."""
@@ -209,6 +224,10 @@ class TSQLTableInfo:
         return len(self.columns)
 
 
+#: The kinds of server ROOT connects to through a client library of theirs.
+CLIENTS = frozenset({"mysql", "mysqls", "pgsql", "oracle", "odbc", "odbcn", "odbcd", "sapdb"})
+
+
 class TSQLServer:
     """``TSQLServer``: the abstract face - a connection hands out query results."""
 
@@ -227,13 +246,35 @@ class TSQLServer:
             'TSQLiteServer.Open("file.db") and query that'
         )
 
-    def Exec(self, sql: str) -> int:
-        """Run a statement that answers no rows, as ``CREATE TABLE`` does."""
-        result = self.Query(sql)
-        return 0 if result is None else result.GetRowCount()
+    @staticmethod
+    def Connect(url: _typing.Any, user: _typing.Any = "",
+                password: _typing.Any = "") -> TSQLServer | None:  # fmt: skip
+        """``TSQLServer::Connect("sqlite://file.db", "", "")``: the server of a URL's kind, or
+        nothing where it cannot be opened or is of no kind ROOT has."""
+        kind = str(url).partition(":")[0]
+        if kind in CLIENTS:
+            raise UnsupportedFeatureError(
+                f"TSQLServer::Connect cannot reach {str(url)!r}, as xrdroot has no {kind} client; "
+                'it opens SQLite files, as in TSQLServer::Connect("sqlite://file.db", "", "").'
+            )
+        return _opened(str(url), str(user)) if str(url).startswith("sqlite://") else None
+
+    def Exec(self, sql: str) -> bool:
+        """Run a statement that answers no rows, as ``CREATE TABLE`` does; whether it ran."""
+        return self.Query(sql) is not None
 
     def GetDataBase(self) -> str:
         return self.url
+
+    def GetDBMS(self) -> str:
+        """``GetDBMS()``: the kind of database this server speaks to."""
+        return "SQLite"
+
+    def GetPort(self) -> int:
+        return 0
+
+    def IsConnected(self) -> bool:
+        return False
 
     def GetHost(self) -> str:
         return ""
@@ -241,10 +282,9 @@ class TSQLServer:
     def GetUser(self) -> str:
         return self.user
 
-    @staticmethod
-    def GetDB() -> str:
-        """ROOT's static: the backend this server speaks."""
-        return "SQLite"
+    def GetDB(self) -> str:
+        """``GetDB()``: the database that is open, a file for SQLite."""
+        return self.url
 
     def Close(self) -> None:
         """Close the connection."""
@@ -274,16 +314,36 @@ class TSQLiteServer(TSQLServer):
             raise UnsupportedFeatureError(
                 "TSQLiteServer.Open needs a database filename; pass the .db file to open"
             )
-        return cls(sqlite3.connect(name), name)
+        # each statement is kept as it is run, as SQLite itself does and ROOT leaves it
+        return cls(sqlite3.connect(name, isolation_level=None), name)
 
-    def Query(self, sql: str) -> TSQLResult:
-        """Run one statement and keep its rows, as ROOT's own SQLite server does."""
+    def IsConnected(self) -> bool:
+        return self._connection is not None
+
+    def ServerInfo(self) -> str:
+        """``ServerInfo()``: the library's name and version."""
+        return f"SQLite {sqlite3.sqlite_version}"
+
+    def Exec(self, sql: str) -> bool:
+        """Run a statement that answers no rows; whether it ran, said on ``stderr`` if not."""
+        return self._ran(sql, "Exec") is not None
+
+    def Query(self, sql: str) -> TSQLResult | None:
+        """Run one statement and keep its rows; one SQLite refuses gives nothing, and what is
+        wrong with it on ``stderr``."""
+        return self._ran(sql, "Query")
+
+    def _ran(self, sql: str, method: str) -> TSQLResult | None:
         if self._connection is None:
             raise UnsupportedFeatureError(
                 "this TSQLiteServer has no connection; open it with "
                 'TSQLiteServer.Open("file.db") rather than the bare constructor'
             )
-        cursor = self._connection.execute(str(sql))
+        try:
+            cursor = self._connection.execute(str(sql))
+        except sqlite3.Error as wrong:
+            message("Error", f"TSQLiteServer::{method}", "SQL Error: 1 %s", str(wrong))
+            return None
         columns = [column[0] for column in cursor.description or ()]
         rows = cursor.fetchall() if cursor.description else []
         first = rows[0] if rows else ()
@@ -313,3 +373,15 @@ class TSQLiteServer(TSQLServer):
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+
+def _opened(url: str, user: str) -> TSQLServer | None:
+    """The SQLite file a URL names, made if it is not there, or nothing where it cannot be."""
+    try:
+        made = TSQLiteServer.Open(url)
+    except sqlite3.Error as wrong:
+        message("Error", "TSQLiteServer::TSQLiteServer", "opening of %s failed with error: 14 %s",
+                url.removeprefix("sqlite://"), str(wrong))  # fmt: skip
+        return None
+    made.user = user
+    return made
