@@ -1,0 +1,95 @@
+1, 12 numbers: 1 2 3 5 2 3 5 7 3 1 7 3
+1, 12 numbers: 1 2 3 5 2 3 5 2 8 1 2 8
+1, 9 numbers: 0 0 0 1 0 0 1 1 0
+2, 24 numbers: 1 7 3 5 7 3 5 2 3 1 2 3 1 7 9 5 7 9 5 2 9 1 2 9
+2, 24 numbers: -3 7 -3 5 7 -3 5 -3 -3 -3 -3 -3 -3 7 9 5 7 9 5 -3 9 -3 -3 9
+2.5 1 1 632 600
+1 1
+10 100, 10 100, 1 1 0
+10 80, 0 80
+20 160, 0 160
+-20 500
+632 416 600
+default 255 0 0 255
+under 0 255 0 255
+over 0 0 255 255
+0 3: 0 1 1 1 1
+  0 255 0 255
+  53 42 134 255
+  45 183 163 255
+  249 249 14 255
+  15 140 209 255
+1 2: 1 1 1 1 1
+  0 255 0 255
+  53 42 134 255
+  45 183 163 255
+  249 249 14 255
+  249 249 14 255
+2 1: 1 1 1 1 1
+  53 42 134 255
+  53 42 134 255
+  45 183 163 255
+  249 249 14 255
+  0 0 255 255
+3 0: 1 1 1 1 0
+  229 193 71 255
+  53 42 134 255
+  45 183 163 255
+  249 249 14 255
+  0 0 255 255
+in steps 28 174 180 255
+0 1
+1
+0
+last second 1
+0 40, palette 0
+0 40, 1
+REveDigitSet::GetShapeIdxFromAtomIdx:: Atom with idx 0 does not have a visible shape 
+0:0:-1:2 REveDigitSet::GetShapeIdxFromAtomIdx:: Atom with idx 1 does not have a visible shape 
+REveDigitSet::GetAtomIdxFromShapeIdx Error locating atom idx from shape idx 1
+1:0:-1:-1 REveDigitSet::GetAtomIdxFromShapeIdx Error locating atom idx from shape idx 2
+2:1:0:-1 REveDigitSet::GetShapeIdxFromAtomIdx:: Atom with idx 3 does not have a visible shape 
+REveDigitSet::GetAtomIdxFromShapeIdx Error locating atom idx from shape idx 3
+3:0:-1:-1 REveDigitSet::GetShapeIdxFromAtomIdx:: Atom with idx 4 does not have a visible shape 
+REveDigitSet::GetAtomIdxFromShapeIdx Error locating atom idx from shape idx 4
+4:0:-1:-1 
+99, colours 0, cap 0
+[boxes idx=2] [boxes]
+[boxes; idx=2] [second]
+[digit 2 of boxes]
+512
+4030201 ff070605
+0 1
+1 holds 0
+REveBoxSet::AddBox expect axis-aligned fixed-dimension box-type.
+REveBoxSet::AddBox expect axis-aligned box-type.
+REveBoxSet::AddMat4Box expect Mat4 box-type.
+REveBoxSet::AddBox expect free box-type.
+2 holds 1
+REveBoxSet::AddBox expect axis-aligned box-type.
+REveBoxSet::AddMat4Box expect Mat4 box-type.
+REveBoxSet::AddBox expect free box-type.
+REveBoxSet::AddBox expect axis-aligned fixed-dimension box-type.
+3 holds 2
+REveBoxSet::AddMat4Box expect Mat4 box-type.
+REveBoxSet::AddBox expect free box-type.
+REveBoxSet::AddBox expect axis-aligned fixed-dimension box-type.
+REveBoxSet::AddBox expect axis-aligned box-type.
+4 holds 3
+0 of 3
+1 2 3 4 5 9 12 9 of 16
+set a title 9 22 632, set 9
+0 of 2
+2 14 6
+2 lines, 2 markers
+4: 0,0 2,0 2,2 0,2
+1 REveProjectionManager
+REveProjectionManager::SetProjection projection type not valid.
+RhoZ (0.0), empty 0, depth 4, 2D 1 3D 0
+1 0 1
+group [P] set [P], of set, 1
+5 5 4, deep 4
+5 5 4, 1 1
+50 60 1
+2 another
+0

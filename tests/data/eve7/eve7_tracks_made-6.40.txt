@@ -1,0 +1,70 @@
+particle 'mu-' label 7 index -2147483648 status 0 pdg 13 charge -1, 1 2 3, 0.3 0.4 1.2, 0 marks
+Index=<undef>, Label=7
+Chg=-1, Pdg=13
+pT=0.500, pZ=1.200
+V=(1.000, 2.000, 3.000)
+simulated 'pi+' label 5 index 6 status 0 pdg 0 charge 1, 0 0 1, 1 0 0.5, 0 marks
+Index=6, Label=5
+Chg=1, Pdg=0
+pT=1.000, pZ=0.500
+V=(0.000, 0.000, 1.000)
+pt 0.5
+REveTrack 'third', number of path marks 2, label 8
+  Daughter   p: 0.100000 0.100000 0.000000 Vertex: 5.000000e+00 2.000000e+00 1.000000e+00 0 Extra:0.000000 0.000000 1.000000
+  Reference  p: 0.400000 0.200000 0.000000 Vertex: 1.000000e+01 2.000000e+00 1.000000e+00 0 Extra:0.000000 0.000000 2.000000
+copied 'third' label 8 index -1 status 3 pdg 0 charge -1, 1 1 1, 0.3 0.4 0, 2 marks
+Index=-1, Label=8
+Chg=-1, Pdg=0
+pT=0.500, pZ=0.000
+V=(1.000, 1.000, 1.000)
+color 632 width 3, one rule 1
+as the first 'third' label 7 index -2147483648 status 3 pdg 13 charge -1, 1 2 3, 0.3 0.4 1.2, 0 marks
+Index=<undef>, Label=7
+Chg=-1, Pdg=13
+pT=0.500, pZ=1.200
+V=(1.000, 2.000, 3.000)
+2 0.25 0
+0 1 1: 42 points, mark 1, ends 0.5471 -0.8371 0.0000
+0 1 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+0 0 1: 23 points, mark 1, ends 2.2159 0.2998 0.5000
+0 0 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+1 1 1: 30 points, mark 1, ends 1.0258 -1.1627 0.4944
+1 1 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+1 0 1: 23 points, mark 1, ends 2.2159 0.2998 0.5000
+1 0 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+2 1 1: 4 points, mark 1, ends 1.3278 1.8007 0.4944
+2 1 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+2 0 1: 23 points, mark 1, ends 2.2159 0.2998 0.5000
+2 0 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+3 1 1: 22 points, mark 1, ends 2.2307 0.2403 0.4650
+3 1 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+3 0 1: 23 points, mark 1, ends 2.2159 0.2998 0.5000
+3 0 1000: 23 points, mark 0, ends 2.2159 0.2998 0.5000
+locked: 1 points, mark 0, ends 0.0000 0.0000 0.0000
+not followed: 0 points, mark 0, ends 0.0000 0.0000 0.0000
+followed: 19 points, mark 0, ends 0.8729 -0.4879 0.0000
+marked where it starts: 20 points, mark 1, ends 0.8729 -0.4879 0.0000
+'a list' '' '' 1 1
+REveElement::AddElement parent 'a list' rejects 'no track'.
+pt 0 to 2 of 2, p 0 to 2.9 of 2.9, recurse 1
+t3 t2, 1 1
+t1 0 t2 1 t3 1 t4 0 t1 0 t2 1 t3 0 t4 0 
+color 416 width 2
+0
+strength 3.5
+v(1.000000, 2.000000, 3.000000) B(0.000000, 0.000000, 3.500000) 
+v(61.000000, 2.000000, 3.000000) B(0.000000, 0.000000, -2.000000) 
+constant 5
+v(0.000000, 0.000000, 0.000000) B(0.000000, 0.000000, 3.500000) 
+-2
+22 5 3
+1 0
+at 0, 0 gone
+19 points, 39.9989 of 362.0111 gone
+left 182.0160
+20 points held
+rebuilt: 4 points, mark 0, ends 1.1033 1.9449 0.5000
+flat one [P] LineSegments:
+seg 0 size 12 start 0 ::(0.000000, 0.000000, 0.000000) (11.066717, 33.258041, 0.000000)
+seg 1 size 7 start 12 ::(11.066726, -33.258057, 0.000000) (16.589285, -37.152603, 0.000000)
+3

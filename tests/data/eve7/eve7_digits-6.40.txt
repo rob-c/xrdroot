@@ -1,0 +1,14 @@
+parts; idx=0|
+parts; idx=2|
+pal 80 130 0 130
+0: 0 0 0 255 visible 0
+79: 0 0 0 255 visible 0
+80: 53 42 134 255 visible 1
+81: 46 50 149 255 visible 1
+90: 18 114 216 255 visible 1
+105: 45 183 163 255 visible 1
+120: 225 192 74 255 visible 1
+129: 249 241 20 255 visible 1
+130: 249 249 14 255 visible 1
+131: 249 249 14 255 visible 1
+range 0 200

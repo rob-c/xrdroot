@@ -1,0 +1,24 @@
+4 3 22 2.5 5 markers 0 lines 0 depth 0 main 7 line 7
+1 1 20 1 2 markers 1 lines 1 depth 1 main 7 line 7
+22 2.5 1 1
+22 2.5 1 1
+22 2.5 5 5
+22 2.5 5 5
+22 2.5 5 main 7 width 4 style 3 line 0 points 1 smooth 1 color 7
+22 2.5 5 main 7 width 4 style 3 line 0 points 1 smooth 1 color 7
+fill 7 line 12 main 7 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 7 line 12 main 7 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 6 line 3 main 6 alpha 44 33 tr 0 width 4.5 frame 0 high 1
+fill 7 line 12 main 7 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 416 line 12 main 416 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 416 line 12 main 416 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 6 line 3 main 6 alpha 44 33 tr 0 width 4.5 frame 0 high 1
+fill 416 line 12 main 416 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 2 line 12 main 2 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 2 line 12 main 2 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 6 line 3 main 6 alpha 44 33 tr 0 width 4.5 frame 0 high 1
+fill 2 line 12 main 2 alpha 255 255 tr 0 width 1.0 frame 1 high 0
+fill 6 line 3 main 6 alpha 44 33 tr 50 width 4.5 frame 0 high 1
+fill 2 line 12 main 2 alpha 255 255 tr 50 width 1.0 frame 1 high 0
+fill 9 line 3 main 9 alpha 44 33 tr 50 width 4.5 frame 0 high 1
+fill 2 line 12 main 2 alpha 255 255 tr 50 width 1.0 frame 1 high 0

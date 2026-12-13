@@ -1,0 +1,112 @@
+made: 9 0 100000 4 1 20 103 0 [] off=0 draw=0 search=[] title=[] h1 c1
+set: 9 5000 100000 3 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+T: 9 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+nosuch: 9 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+all: 9 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+C: 2 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+win 0 addr[] url[]
+shown: 2 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[] h1 c1
+geo: 9 0 100000 4 1 20 103 1 [clip] off=0 draw=0 search=[] title=[a title] h1 c1
+none: 0 0 0 0 2 33 103 0 [] off=0 draw=0 search=[] title=[a title] h0 c0
+4 0 0 0 0
+ONLY {
+  "_typename" : "ROOT::RGeomDrawing",
+  "cfg" : {
+    "_typename" : "ROOT::RGeomConfig",
+    "vislevel" : 0,
+    "maxnumnodes" : 0,
+    "maxnumfaces" : 0,
+    "showtop" : false,
+    "build_shapes" : 1,
+    "nsegm" : 0,
+    "drawopt" : ""
+  },
+  "numnodes" : 4,
+  "nodes" : [{
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 0,
+    "name" : "B",
+    "chlds" : [1, 3],
+    "vis" : 1,
+    "nochlds" : false,
+    "color" : "#ff0000",
+    "material" : "Alu",
+    "matr" : []
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 1,
+    "name" : "C_1",
+    "chlds" : [2],
+    "vis" : 1,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "vac",
+    "matr" : []
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 2,
+    "name" : "P_1",
+    "chlds" : [],
+    "vis" : 99,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "vac",
+    "matr" : []
+  }, {
+    "_typename" : "ROOT::RGeomNode",
+    "id" : 3,
+    "name" : "P_3",
+    "chlds" : [],
+    "vis" : 99,
+    "nochlds" : false,
+    "color" : "#f2f2f2",
+    "material" : "vac",
+    "matr" : [5, 5, 5]
+  }],
+  "visibles" : [{
+    "_typename" : "ROOT::RGeomVisible",
+    "nodeid" : 2,
+    "seqid" : 2,
+    "stack" : [0, 0],
+    "color" : "#f2f2f2",
+    "opacity" : 1,
+    "ri" : {
+      "_typename" : "ROOT::RGeomShapeRenderInfo",
+      "shape" : {
+        "_typename" : "TGeoBBox",
+        "fUniqueID" : 0,
+        "fBits" : 0,
+        "fName" : "P",
+        "fTitle" : "",
+        "fShapeId" : 256,
+        "fShapeBits" : 1024,
+        "fDX" : 1,
+        "fDY" : 1,
+        "fDZ" : 1,
+        "fOrigin" : [0, 0, 0]
+      }
+    }
+  }, {
+    "_typename" : "ROOT::RGeomVisible",
+    "nodeid" : 3,
+    "seqid" : 3,
+    "stack" : [1],
+    "color" : "#f2f2f2",
+    "opacity" : 1,
+    "ri" : {"$ref":7}
+  }]
+}
+sig B x
+sig A y
+sig B y
+sig B z
+act 
+same 1 1 0 1
+J103 {"cfg":{"_typename":"ROOT::RGeomConfig","vislevel":0,"maxnumnodes":0,"maxnumfaces":0,"showtop":false,"build_shapes":1,"nsegm":0,"drawopt":""},"numnodes":4,"nodes":[{"id":0,"name":"B","chlds":[1,3],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[]},{"id":1,"name":"C_1","chlds":[2],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":2,"name":"P_1","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":3,"name":"P_3","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[5,5,5]}],"visibles":[{"nodeid":2,"seqid":2,"stack":[0,0],"color":"#f2f2f2","opacity":1,"ri":{"shape":{"_typename":"TGeoBBox","fUniqueID":0,"fBits":0,"fName":"P","fTitle":"","fShapeId":256,"fShapeBits":1024,"fDX":1,"fDY":1,"fDZ":1,"fOrigin":[0,0,0]}}},{"nodeid":3,"seqid":3,"stack":[1],"color":"#f2f2f2","opacity":1,"ri":{"$ref":7}}]}
+FOR2 1 {"cfg":{"_typename":"ROOT::RGeomConfig","vislevel":0,"maxnumnodes":0,"maxnumfaces":0,"showtop":false,"build_shapes":1,"nsegm":0,"drawopt":""},"numnodes":4,"nodes":[{"id":0,"name":"B","chlds":[1,3],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[]},{"id":1,"name":"C_1","chlds":[2],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":2,"name":"P_1","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]}],"visibles":[{"nodeid":2,"seqid":2,"stack":[0,0],"color":"#f2f2f2","opacity":1,"ri":{"shape":{"_typename":"TGeoBBox","fUniqueID":0,"fBits":0,"fName":"P","fTitle":"","fShapeId":256,"fShapeBits":1024,"fDX":1,"fDY":1,"fDZ":1,"fOrigin":[0,0,0]}}}]}
+FOR2 1 {"cfg":{"_typename":"ROOT::RGeomConfig","vislevel":4,"maxnumnodes":0,"maxnumfaces":0,"showtop":false,"build_shapes":1,"nsegm":0,"drawopt":""},"numnodes":4,"nodes":[{"id":0,"name":"B","chlds":[1,3],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[]},{"id":1,"name":"C_1","chlds":[2],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":2,"name":"P_1","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":3,"name":"P_3","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[5,5,5]}],"visibles":[{"nodeid":2,"seqid":2,"stack":[0,0],"color":"#f2f2f2","opacity":1,"ri":{"shape":{"_typename":"TGeoBBox","fUniqueID":0,"fBits":0,"fName":"P","fTitle":"","fShapeId":256,"fShapeBits":1024,"fDX":1,"fDY":1,"fDZ":1,"fOrigin":[0,0,0]}}},{"nodeid":3,"seqid":3,"stack":[1],"color":"#f2f2f2","opacity":1,"ri":{"$ref":7}}]}
+FOR0 0 NO
+P|{}
+PS {}
+SV 0 [FOUND:RESET] []
+J3 {"cfg":{"vislevel":4,"maxnumnodes":0,"maxnumfaces":0,"showtop":false,"build_shapes":3,"nsegm":0,"drawopt":""},"numnodes":4,"nodes":[{"id":0,"name":"B","chlds":[1,3],"vis":1,"nochlds":false,"color":"#ff0000","material":"Alu","matr":[]},{"id":1,"name":"C_1","chlds":[2],"vis":1,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":2,"name":"P_1","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[]},{"id":3,"name":"P_3","chlds":[],"vis":99,"nochlds":false,"color":"#f2f2f2","material":"vac","matr":[5,5,5]}],"visibles":[{"nodeid":2,"seqid":2,"stack":[0,0],"color":"#f2f2f2","opacity":1,"ri":{"raw":{"$arr":"Uint8","len":96,"b":"AACAvwAAgL8AAIC/AACAvwAAgD8AAIC/AACAPwAAgD8AAIC/AACAPwAAgL8AAIC/AACAvwAAgL8AAIA/AACAvwAAgD8AAIA/AACAPwAAgD8AAIA/AACAPwAAgL8AAIA/"},"idx":[0,4,5,0,5,1,1,5,6,1,6,2,2,6,7,2,7,3,3,7,4,3,4,0,1,2,3,1,3,0,4,7,6,4,6,5]}},{"nodeid":3,"seqid":3,"stack":[1],"color":"#f2f2f2","opacity":1,"ri":{"$ref":7}}]}

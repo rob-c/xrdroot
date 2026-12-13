@@ -1,0 +1,50 @@
+12 P
+  17 A [P]
+    18 comp [P]
+      19 a [P]
+    20 b [P]
+DestroyElements
+12 P
+  17 A [P]
+13 A
+AnnihilateElements
+12 P
+  17 A [P]
+  25 B [P]
+Destroy
+12 P
+  17 A [P]
+  25 B [P]
+  33 C [P]
+Annihilate child
+12 P
+  17 A [P]
+  25 B [P]
+  33 C [P]
+  41 D [P]
+    44 b [P]
+Destroy child
+12 P
+  17 A [P]
+  25 B [P]
+  33 C [P]
+  41 D [P]
+    44 b [P]
+  49 E [P]
+    52 b [P]
+Remove child
+12 P
+  17 A [P]
+  25 B [P]
+  33 C [P]
+  41 D [P]
+    44 b [P]
+  49 E [P]
+scene emptied
+12 P
+8 Event scene
+  13 A
+  21 B
+  37 D
+    40 b
+  45 E

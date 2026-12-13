@@ -198,6 +198,21 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # how ROOT's own unit test reads the name back.
     ("GetCppName", 2): (0,),
     ("GetInterpreterTypeName", 2): (1,),
+    # ``RGeomDescription::SearchVisibles(find, hjson, json)`` and ``ProduceDrawingFor(id,
+    # json)`` write the messages a page is sent into the strings they are handed.
+    ("SearchVisibles", 3): (1, 2),
+    ("ProduceDrawingFor", 2): (1,),
+    ("ProduceDrawingFor", 3): (1,),
+    # What the event display's calorimeters, digits and placements answer by reference.
+    ("ScanMinMaxValues", 2): (0, 1),
+    ("GetEtaLimits", 2): (0, 1),
+    ("GetRnrFrame", 2): (0, 1),
+    ("GetPhiLimits", 2): (0, 1),
+    ("Unscale", 3): (0, 1, 2),
+    ("GetScale", 3): (0, 1, 2),
+    ("GetPos", 3): (0, 1, 2),
+    ("ProjectPoint", 4): (0, 1, 2),
+    ("ProjectPoint", 5): (0, 1, 2),
     ("GetInterpreterTypeName", 3): (1,),
     # ``TSocket::Recv(TMessage *&mess)`` and ``Recv(char *mess, Int_t max)`` fill what they are
     # handed - the message, or the characters of a string message - as

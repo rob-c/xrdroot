@@ -126,16 +126,19 @@ class _Experimental:
             from ..core import parallel
 
             return parallel.TTaskGroup
-        from .. import ntuple, rcanvas, rfile
+        from .. import eve7, ntuple, rcanvas, rfile
 
         if name in rcanvas.__all__:  # ROOT 7's graphics
             return getattr(rcanvas, name)
+        if (shown := eve7.found(name)) is not None:  # and its event display
+            return shown
         found = {**ntuple.EXPERIMENTAL, **rfile.EXPERIMENTAL}  # RNTuple's, and the file
         if name in found:
             return found[name]
         raise UnsupportedFeatureError(f"ROOT::Experimental::{name} is not supported: of ROOT 7's "
                                       "classes, xrdroot has the histograms, RHist and its axes, "
-                                      "the graphics, RCanvas and what it draws, RFile, and "
+                                      "the graphics, RCanvas and what it draws, the event "
+                                      "display, REveManager and its elements, RFile, and "
                                       "RNTuple's processor and importer.")
 
     def __repr__(self) -> str:

@@ -1,0 +1,11 @@
+set 0 lev 7 n 70 f 77 seg 9 top 0 stack 0
+vol 4 lev 7 n 70 f 77 seg 9 top 0 stack 0
+novol 0 lev 7 n 70 f 77 seg 9 top 0 stack 0
+nomgr 0 lev 7 n 70 f 77 seg 9 top 0 stack 0
+mgr 9 lev 4 n 0 f 100000 seg 20 top 0 stack 1
+vol2 4 lev 4 n 0 f 100000 seg 20 top 0 stack 0
+many 1101 lev 4 n 0 f 100000 seg 20 top 0 stack 0
+BREPL:{"_typename":"ROOT::RBrowserReply","path":[],"nchilds":1,"first":0,"nodes":[{"_typename":"ROOT::RGeoItem","name":"TT","nchilds":1100,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":true,"id":0,"color":"#f2f2f2","material":"vac","vis":1,"pvis":1,"top":true}]}
+BREPL:{"_typename":"ROOT::RBrowserReply","path":[],"nchilds":1,"first":0,"nodes":[{"_typename":"ROOT::RGeoItem","name":"TT","nchilds":1100,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":true,"id":0,"color":"#f2f2f2","material":"vac","vis":1,"pvis":1,"top":false}]}
+BREPL:{"_typename":"ROOT::RBrowserReply","path":[],"nchilds":1,"first":0,"nodes":[{"_typename":"ROOT::RGeoItem","name":"TT","nchilds":1100,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":true,"id":0,"color":"#f2f2f2","material":"vac","vis":1,"pvis":1,"top":false}]}
+BREPL:{"_typename":"ROOT::RBrowserReply","path":["TT"],"nchilds":1100,"first":0,"nodes":[{"_typename":"ROOT::RGeoItem","name":"H_0","nchilds":0,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":false,"id":1,"color":"#f2f2f2","material":"vac","vis":99,"pvis":99,"top":false},{"_typename":"ROOT::RGeoItem","name":"H_1","nchilds":0,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":false,"id":2,"color":"#f2f2f2","material":"vac","vis":99,"pvis":99,"top":false},{"_typename":"ROOT::RGeoItem","name":"H_2","nchilds":0,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":false,"id":3,"color":"#f2f2f2","material":"vac","vis":99,"pvis":99,"top":true},{"_typename":"ROOT::RGeoItem","name":"H_3","nchilds":0,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":false,"id":4,"color":"#f2f2f2","material":"vac","vis":99,"pvis":99,"top":false},{"_typename":"ROOT::RGeoItem","name":"H_4","nchilds":0,"icon":"","title":"","fsize":"","mtime":"","checked":false,"expanded":false,"id":5,"color":"#f2f2f2","material":"vac","vis":99,"pvis":99,"top":false}]}
