@@ -553,6 +553,7 @@ ROOT = Dialect(
     counted_loop=emit.counted_loop,
     range_loop=emit.range_loop,
     while_loop=emit.while_loop,
+    do_loop=emit.do_loop,
     spelling=returned.spelling,
     shown=returned.shown,
     status=returned.status,

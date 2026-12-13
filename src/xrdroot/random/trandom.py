@@ -30,19 +30,28 @@ import functools
 import math
 import operator
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
 
 from ..cppstd.contraction import fmuladd
 from . import gauss, histogram, landau, libm, poisson
+from .ahead import Ahead, Step
 
 __all__ = ["Sampler", "TRandom", "nonzero", "pin_clock_seed", "pinned_seed", "uuid_bytes"]
 
 #: The fewest draws made at a time, so that drawing one number at a time
 #: costs a slice of an array rather than a trip to the generator.
 SPARE = 1024
+#: The most made ahead for a program that goes on drawing one number at a time: each run is
+#: twice the last, since what is worked out for a whole run costs least a draw for a long one.
+MOST_SPARE = 16384
+#: How many normal numbers are made one by one before a run's are all worked out at once
+#: (:mod:`.ahead`), which costs about as much as this many.
+WORTH = 128
+#: How many tries of a rejection loop are made one by one before the rest are searched for.
+TRIES = 3
 #: Up to how many numbers a rejection algorithm makes one by one, in Python,
 #: rather than an array at a time: below this, setting up the arrays costs more.
 ONE_BY_ONE = 8
@@ -228,10 +237,12 @@ def _lcg_steps(size: int) -> tuple[Any, Any]:
 class Sampler:
     """The draws of a generator made ahead, each run with the state it was made from."""
 
-    __slots__ = ("_held", "_offset", "_runs")
+    __slots__ = ("_ahead", "_held", "_offset", "_runs")
 
     def __init__(self) -> None:
         self._runs: list[tuple[Any, Any]] = []
+        #: The run whose numbers are worked out, and those.
+        self._ahead: tuple[Any, Ahead] | None = None
         self._offset = 0
         self._held = 0
 
@@ -279,6 +290,13 @@ class Sampler:
         return Cursor(self, self._runs[0][1], self._offset)
 
 
+    def ahead(self, run: Any) -> Ahead:
+        """What every draw of ``run`` begins, worked out once however often it is asked for."""
+        if self._ahead is None or self._ahead[0] is not run:
+            self._ahead = run, Ahead(run)
+        return self._ahead[1]
+
+
 class Cursor:
     """The run of draws being handed out, and where in it the next one is.
 
@@ -291,9 +309,10 @@ class Cursor:
     :meth:`Sampler.take_one` would, in the same order.
     """
 
-    __slots__ = ("_at", "_run", "_sampler", "_start")
+    __slots__ = ("_ahead", "_at", "_run", "_sampler", "_start")
 
     def __init__(self, sampler: Sampler, run: Any, at: int) -> None:
+        self._ahead: Ahead | None = None
         self._sampler = sampler
         self._run = run
         self._at = self._start = at
@@ -307,6 +326,23 @@ class Cursor:
     def spent(self) -> bool:
         """Whether every draw in the run it reads has been handed out."""
         return self._at >= len(self._run)
+
+    def normal(self) -> float | None:
+        """``Gaus(0, 1)`` from the draws that come next, handed out - or ``None``, and none
+        of them is, if it would take more of them than the run has."""
+        if self._ahead is None:
+            self._ahead = self._sampler.ahead(self._run)
+        found = self._ahead.normal(self._at)
+        if found is None:
+            return None
+        self._at = found[1]
+        return found[0]
+
+    def search(self, steps: Any, make: Any, again: Any) -> float | None:
+        """The try a rejection loop keeps, its draws and those before it handed out - or
+        ``None`` if the run ends first, every try that was not kept having been handed out."""
+        found, self._at = self._sampler.ahead(self._run).search(self._at, steps, make, again)
+        return found
 
     def sync(self) -> None:
         """Hand the draws it gave out to the sampler's own count, run by run."""
@@ -331,10 +367,16 @@ class TRandom:
     DEFAULT_SEED = 65539
 
     def __init__(self, seed: int = DEFAULT_SEED) -> None:
-        self._fast: Cursor | None = None
-        self._held = Sampler()
+        self._forget()
         self._engine_init()
         self.set_seed(seed_value(seed) % UINT)
+
+    def _forget(self) -> None:
+        """Hold no draws, and know nothing of how they are asked for: a stream's beginning."""
+        self._fast: Cursor | None = None
+        self._held = Sampler()
+        #: How many draws are made ahead next, and how many normal numbers were taken singly.
+        self._spare, self._normals = SPARE, 0
 
     # -- the generator: what a subclass replaces ---------------------------------------
 
@@ -383,8 +425,7 @@ class TRandom:
     def set_seed(self, seed: int) -> None:
         """``SetSeed(seed)``: restart the stream. Zero asks for an unrepeatable seed, as in ROOT."""
         value = seed_value(seed)
-        self._fast = None
-        self._held = Sampler()
+        self._forget()
         self._engine_seed(_with_pin(value))
 
     def get_seed(self) -> int:
@@ -400,16 +441,14 @@ class TRandom:
 
     def set_state(self, state: dict[str, Any]) -> None:
         """Put the generator in a state :attr:`state` gave, from this object or another."""
-        self._fast = None
-        self._held = Sampler()
+        self._forget()
         self._engine_import(dict(state))
 
     def __getstate__(self) -> dict[str, Any]:
         return self.state
 
     def __setstate__(self, state: dict[str, Any]) -> None:
-        self._fast = None
-        self._held = Sampler()
+        self._forget()
         self._engine_init()
         self._engine_import(state)
 
@@ -458,7 +497,8 @@ class TRandom:
         """One draw the Cursor cannot cover: the end of its run, or the very first one."""
         self._sync()
         if not self._held.held():
-            self._peek(1)
+            self._held.add(self._engine_export(), self._engine_fill(self._spare))
+            self._spare = min(2 * self._spare, MOST_SPARE)
         self._fast = self._held.cursor()
         return self._fast()
 
@@ -512,14 +552,49 @@ class TRandom:
 
     def gaus(self, mean: Any = 0.0, sigma: Any = 1.0, n: Count = None) -> Any:
         """``Gaus(mean, sigma)``, by ROOT's acceptance-complement algorithm (see :mod:`.gauss`)."""
+        if n is None and isinstance(mean, (int, float)) and isinstance(sigma, (int, float)):
+            return float(fmuladd(float(sigma), self._normal(), float(mean)))
         count, shape = _count(n, mean, sigma)
-        if shape is None:
-            return float(fmuladd(float(sigma), gauss.one(self._next), float(mean)))
         if count <= ONE_BY_ONE:
             result = self._one_by_one(count, gauss.one)
         else:
             (result,) = self._sequential(count, gauss.standard, 1, 1.5)
         return _shaped(fmuladd(_float(sigma), _like(result, shape), _float(mean)), shape)
+
+    def _normal(self) -> float:
+        """One number of ``Gaus(0, 1)``: looked up, once enough have been asked for."""
+        cursor = self._fast
+        if self._normals < WORTH:
+            self._normals += 1
+        elif cursor is not None:
+            found = cursor.normal()
+            if found is not None:
+                return found
+        return gauss.one(self._next)
+
+    def rejected(
+        self,
+        steps: Sequence[Step],
+        make: Callable[..., Any],
+        again: Callable[[Any], Any],
+    ) -> float:
+        """The number a rejection loop ends with, and the generator where the loop leaves it.
+
+        ``do { x = r->Exp(2) + r->Gaus(); } while (x > 1);`` is ``steps`` of ``("Exp", (2,))``
+        and ``("Gaus", ())``, a ``make`` that adds the two, and an ``again`` that says whether
+        what it made is above one. Both take numbers or arrays of them. A few tries are made
+        as the loop makes them, and the rest looked for among all there could be
+        (:meth:`.ahead.Ahead.search`).
+        """
+        draws = [(getattr(self, name.lower()), given) for name, given in steps]
+        while True:
+            for _ in range(TRIES):
+                made = make(*[draw(*given) for draw, given in draws])
+                if not again(made):
+                    return float(made)
+            found = self._fast.search(steps, make, again) if self._fast is not None else None
+            if found is not None:
+                return found
 
     def rannor(self, n: Count = None) -> tuple[Any, Any]:
         """``Rannor(a, b)``: two independent standard normal numbers, by Box-Muller.

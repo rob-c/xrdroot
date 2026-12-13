@@ -31,7 +31,7 @@ from ..pycxx.nodes import (
     Unary,
 )
 
-__all__ = ["LastDraw", "VectorDraw", "last_draw", "vector_fill"]
+__all__ = ["LastDraw", "Plan", "Typeof", "VectorDraw", "last_draw", "vector_fill"]
 
 #: ``TRandom``'s draws that take ``n`` for an array of them, the stream's next ``n`` in order.
 DRAWS = frozenset(
@@ -74,7 +74,7 @@ def vector_fill(body: Stmt, counter: str, typeof: Typeof) -> VectorDraw | None:
     and written as the loop.
     """
     stmts = body.body if isinstance(body, Block) else [body]
-    plan = _Plan(counter, typeof)
+    plan = Plan(counter, typeof)
     pair = plan.rannor(stmts[0]) if stmts else None
     if pair is not None:
         return _paired(plan, pair, stmts[1:])
@@ -82,7 +82,7 @@ def vector_fill(body: Stmt, counter: str, typeof: Typeof) -> VectorDraw | None:
     return VectorDraw(plan.draws[0], ()) if found else None
 
 
-def _paired(plan: _Plan, pair: Call, rest: list[Stmt]) -> VectorDraw | None:
+def _paired(plan: Plan, pair: Call, rest: list[Stmt]) -> VectorDraw | None:
     """A body that ``Rannor`` begins: with fills from its pair after it, or nothing more."""
     if rest and (not plan.scanned(rest) or plan.draws):
         return None
@@ -110,7 +110,7 @@ def last_draw(body: Stmt, counter: str, typeof: Typeof) -> LastDraw | None:
     held = typeof(target)
     if held is None or held.name not in ("double", "float") or not held.scalar:
         return None
-    if not _Plan(counter, typeof).repeats(func, args, target.last):
+    if not Plan(counter, typeof).repeats(func, args, target.last):
         return None
     return LastDraw(target, held.name == "float", func, args)
 
@@ -173,7 +173,7 @@ def _promoted(left: str | None, right: str | None) -> str | None:
     return None if None in (left, right) else "int"
 
 
-class _Plan:
+class Plan:
     """What a fill loop's expressions may hold, and the draw and the temporaries met."""
 
     def __init__(self, counter: str, typeof: Typeof) -> None:

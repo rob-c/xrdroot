@@ -7,7 +7,7 @@ counted loop filling histograms from ``gRandom`` draws every turn at once,
 and a loop over ``ROOT::TSeq`` reading an ntuple into one histogram fills it
 in a batch when it can, as does a ``while`` over a reader's entries filling one
 histogram with one of its values, or histograms with what each element of one of its
-arrays is asked.
+arrays is asked. A loop that draws numbers until it likes one looks for that one.
 """
 
 from __future__ import annotations
@@ -16,12 +16,13 @@ from typing import Any
 
 from ..pycxx.base import Out, P
 from ..pycxx.ctype import CType
-from ..pycxx.nodes import Block, Call, Expr, For, Name, RangeFor, VarDecl, While
+from ..pycxx.nodes import Binary, Block, Call, DoWhile, Expr, For, Name, RangeFor, VarDecl, While
 from .fill_loops import LastDraw, VectorDraw, last_draw, vector_fill
+from .rejection import JOINED, Rejection, drawn_as, rejection
 from .tree_loops import ArrayFill, NtupleFill, array_fill, ntuple_fill, reader_fill
 
 __all__ = ["formatted", "class_version", "changing", "counted_loop", "range_loop",
-            "while_loop", "SEQUENCES", "CLASS_VERSION"]
+            "while_loop", "do_loop", "SEQUENCES", "CLASS_VERSION"]
 
 #: The function ``RootClassVersion`` is written as: not one a program calls, so that the
 #: class it names keeps the version as a class of the translation rather than as a call.
@@ -123,6 +124,51 @@ def while_loop(emitter: Any, node: While) -> bool:
     with emitter.out.indented():
         emitter.while_loop(node)
     return True
+
+
+def do_loop(emitter: Any, node: DoWhile) -> bool:
+    """``do { x = r->Exp(2) + r->Gaus(); } while (x > 1);``: the tries of a rejection loop, the
+    first to be kept looked for by the runtime among all there could be - else not written
+    here."""
+    found = rejection(node, emitter.typeof)
+    if found is None:
+        return False
+    with emitter.scoped():
+        for stmt in found.first:
+            emitter.statement(stmt)
+        _redrawn(emitter, found)
+    return True
+
+
+def _redrawn(emitter: Any, loop: Rejection) -> None:
+    """``x = redrawn(r, steps, make, again)``: what a try draws, what it makes of that, and
+    whether it is to be made again."""
+    steps, target = "", emitter.value(loop.target)
+    for draw, func in loop.draws:
+        given = "".join(f"{emitter.value(arg)}, " for arg in draw.args)
+        steps += f"({func.name!r}, ({given})), "
+    generator = emitter.value(loop.draws[0][1].obj)
+    double = CType("double")
+    with emitter.scoped():
+        drawn = [emitter.declare(f"drawn{at}", "local", double) for at in range(len(loop.draws))]
+        names = {id(draw): name.name for (draw, _), name in zip(loop.draws, drawn, strict=True)}
+        make = emitter.value(drawn_as(loop.value, names))
+    with emitter.scoped():
+        made = emitter.declare(loop.target.last, "local", double)
+        again = _again(emitter, loop.cond)
+    taken = ", ".join(name.py for name in drawn)
+    emitter.out.line(f"{target} = redrawn({generator}, ({steps}), lambda {taken}: {make}, "
+                     f"lambda {made.py}: {again})", loop.target.where)  # fmt: skip
+
+
+def _again(emitter: Any, cond: Expr) -> str:
+    """A condition of numbers, or of arrays of them: ``|`` and ``&`` join either's answers."""
+    assert isinstance(cond, Binary)  # :func:`.rejection.rejection` found nothing else in it
+    if cond.op in JOINED:
+        return f" {JOINED[cond.op]} ".join(
+            _again(emitter, side) for side in (cond.left, cond.right)
+        ).join("()")
+    return f"({emitter.value(cond.left)} {cond.op} {emitter.value(cond.right)})"
 
 
 def _array_fill(emitter: Any, node: While, batch: ArrayFill) -> None:

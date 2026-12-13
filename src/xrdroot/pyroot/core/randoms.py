@@ -103,6 +103,8 @@ class TRandom(TNamed):
         return _number(self._xrd.uniform(x1, x2, n))
 
     def Gaus(self, mean: float = 0.0, sigma: float = 1.0, n: Any = None) -> Any:
+        if n is None:  # a number already, or the array parameters ask for
+            return self._xrd.gaus(mean, sigma)
         return _number(self._xrd.gaus(mean, sigma, n))
 
     def Exp(self, tau: float, n: Any = None) -> Any:
