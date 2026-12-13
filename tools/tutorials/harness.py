@@ -771,10 +771,14 @@ class Harness:
 
         ROOT's ``gROOT->GetTutorialDir()`` is its installation's own
         ``tutorials`` - not the checkout the harness was given, which is what
-        xrdroot answers - so both are masked the same: as the tutorials.
+        xrdroot answers - so both are masked the same: as the tutorials. What
+        ROOT keeps in its installation's ``etc``, xrdroot keeps in its own
+        package's, so that is masked as where ROOT is installed.
         """
         paths = {result.workdir: "<workdir>", str(self.settings.tutorials): "<tutorials>"}
         paths[self._tutorial_dir()] = "<tutorials>"  # the links beside them, when there are
+        if self.settings.xrdroot_src is not None:
+            paths[str(self.settings.xrdroot_src / "xrdroot")] = "<rootsys>"
         if self.oracle is not None and self.oracle.rootsys:
             paths[self.oracle.rootsys] = "<rootsys>"
             paths[str(Path(self.oracle.rootsys) / "tutorials")] = "<tutorials>"

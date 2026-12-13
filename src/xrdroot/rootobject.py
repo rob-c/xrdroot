@@ -14,7 +14,10 @@ from typing import Any
 
 from .errors import UnsupportedFeatureError
 
-__all__ = ["BITS", "TObjectBase"]
+__all__ = ["BITS", "RootClass", "TObjectBase", "as_proxy"]
+
+#: The packages whose classes stand in for ROOT's own, which a program's are not.
+HERE = ("xrdroot", "pyroofit")
 
 #: ``TObject::EStatusBits``: the bits every object carries. A macro writes them as
 #: ``TObject::kZombie``, and a dictionary lists them among the class's own members.
@@ -33,7 +36,27 @@ BITS = {
 }
 
 
-class TObjectBase:
+def as_proxy(value: Any) -> str | None:
+    """How PyROOT shows ``value``, a class standing in for one of ROOT's or an object of one:
+    by its C++ name in ``cppyy.gbl``. ``None`` for a class a program derives in Python, which
+    cppyy leaves Python to show."""
+    made = value if isinstance(value, type) else type(value)
+    if made.__module__.partition(".")[0] not in HERE:
+        return None
+    name = next(one.__name__ for one in made.__mro__ if not one.__name__.startswith("_"))
+    if made is value:
+        return f"<class cppyy.gbl.{name} at {id(value):#x}>"
+    return f"<cppyy.gbl.{name} object at {id(value):#x}>"
+
+
+class RootClass(type):
+    """The class of ROOT's classes, which shows them as PyROOT does."""
+
+    def __repr__(cls) -> str:
+        return as_proxy(cls) or super().__repr__()
+
+
+class TObjectBase(metaclass=RootClass):
     """The half of ``TObject`` that needs nothing above it: identity, options and no-ops."""
 
     #: What ``ClassDef`` says of the class, which is a ``TObject``'s title.

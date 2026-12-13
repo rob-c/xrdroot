@@ -346,3 +346,14 @@ def test_a_class_keeping_its_name_elsewhere_answers_the_same_members():
         (axis._row["TNamed"]["fTitle"], "an axis"),
         (text.String(), "bye!"),
     )
+
+
+def test_a_class_and_its_objects_are_shown_by_their_names_in_cppyy():
+    class Mine(ROOT.TNamed):
+        pass
+
+    assert repr(ROOT.TNamed) == f"<class cppyy.gbl.TNamed at {id(ROOT.TNamed):#x}>"
+    assert repr(Mine).startswith("<class 'test_pyroot_objects.")  # Python's, as cppyy leaves it
+    assert repr(ROOT.RooRealVar) == f"<class cppyy.gbl.RooRealVar at {id(ROOT.RooRealVar):#x}>"
+    x = ROOT.RooRealVar("x", "x", 0, 1)
+    assert repr(x) == f"<cppyy.gbl.RooRealVar object at {id(x):#x}>"

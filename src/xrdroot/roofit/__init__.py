@@ -12,6 +12,7 @@ from pyroofit import _numerics as _pr_numerics
 from pyroofit import _random as _pr_random
 from pyroofit import errors as _pr_errors
 from pyroofit import hooks as _pr_hooks
+from pyroofit import showing as _pr_showing
 from pyroofit.fitting import hfnative as _pr_hfnative
 
 from .. import library as _library
@@ -26,6 +27,7 @@ from ..formula import functions as _formula_functions
 from ..graph import Graph as _Graph
 from ..numerics import rootfinder as _rootfinder
 from ..random import TRandom3 as _TRandom3
+from ..rootobject import as_proxy as _as_proxy
 
 
 def _writer(name: str) -> Any:
@@ -45,6 +47,7 @@ _pr_errors.use_error_types(FormatError, UnsupportedFeatureError)
 _pr_errors.use_cpp_error_types(_CppInvalidArgument, _CppRuntimeError)
 _pr_hooks.use_plugin_hooks(_plugins.lookup, _plugins.require)
 _pr_hooks.use_stdio(_stdio)
+_pr_showing.show_with(_as_proxy)
 _pr_hooks.use_graph_cls(_Graph)
 _pr_hooks.use_module_loader(_library._module)
 _pr_hooks.use_numbers(_std.vector("double"))
