@@ -1222,9 +1222,11 @@ class TFile(TDirectoryFile):
         return "CREATE" if self._option == "RECREATE" else self._option
 
     def GetSize(self) -> int:
-        """``GetSize``: the file's size in bytes, as it is now."""
+        """``GetSize``: the file's size in bytes, as it is now; of one on a server, as it says."""
         name = self.GetName()
-        return os.path.getsize(name) if _local(name) and os.path.exists(name) else -1
+        if _local(name) and os.path.exists(name):
+            return os.path.getsize(name)
+        return -1 if self._reading is None else int(getattr(self._reading, "end", -1))
 
     def GetEND(self) -> int:
         """``GetEND``: where the next record goes - the end of what is written, while it is."""

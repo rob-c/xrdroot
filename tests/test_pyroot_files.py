@@ -247,6 +247,18 @@ def test_a_remote_name_is_taken_to_be_there():
     )
 
 
+def test_a_file_that_is_not_on_this_disk_is_as_big_as_its_header_says(tmp_path, monkeypatch):
+    made = ROOT.TFile(str(tmp_path / "far.root"), "RECREATE")
+    ROOT.TH1F("h", "", 10, 0.0, 1.0).Write()
+    made.Close()
+    far = ROOT.TFile(str(tmp_path / "far.root"))
+    size = far.GetSize()
+    monkeypatch.setattr(files, "_local", lambda name: False)
+    assert far.GetSize() == size == (tmp_path / "far.root").stat().st_size
+    far.Close()
+    assert far.GetSize() == -1
+
+
 def test_objects_of_classes_with_no_wrapper_come_back_named_by_their_class():
     source = ROOT.TFile(str(DATA / "tformula.root"))
     other = source.Get("fconv")

@@ -651,6 +651,11 @@ class ROOTFile(Directory):
         return single(unpacked / stored)
 
     @property
+    def end(self) -> int:
+        """Where the last record ends, as the header says: the size of a file that was closed."""
+        return int(self._extent[1])
+
+    @property
     def name(self) -> str:
         """Where this file came from."""
         return self._source.name
