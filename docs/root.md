@@ -1761,7 +1761,9 @@ polycones and polygons, extruded polygons, tessellated solids (from
 Wavefront `.obj` files too) and Boolean composites, which are drawn as their
 components are; `TGeoTranslation`, `TGeoRotation` (Euler's angles or
 GEANT3's, and back), `TGeoCombiTrans`, `TGeoHMatrix`; `TGeoVolume`,
-`TGeoVolumeAssembly`, `TGeoNode`, `TGeoIterator` and iterator plugins; the
+`TGeoVolumeAssembly`, `TGeoNode`, `TGeoIterator` and iterator plugins;
+`InspectShape`, which prints any solid's numbers, and GEANT3's solids with a
+size below zero, which `CloseGeometry` fits to the volume they are put in; the
 visible depth and the visualisation options (`SetVisLevel`,
 `SetVisOption`, `SetTopVisible`, `VisibleDaughters`); and the old package's
 `TGeometry`, `TNode` with its seven visibility codes and `SetBomb`'s

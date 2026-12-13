@@ -1,0 +1,478 @@
+trd1 : dx1=1.000000, dx2=-2.000000, dy=3.000000, dz=4.000000
+trd2 : dx1=1.000000, dx2=2.000000, dy1=-3.000000, dy2=4.000000, dz=5.000000
+*** Shape box: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    1.00000 y=    2.00000 z=    3.00000
+run-time 0
+*** Shape TGeoBBox: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape arb: TGeoArb8 ***
+  = TWISTED
+    point #0 : x=  -30.00000 y=  -25.00000 z=  -20.00000
+    point #1 : x=  -25.00000 y=   25.00000 z=  -20.00000
+    point #2 : x=    5.00000 y=   25.00000 z=  -20.00000
+    point #3 : x=   25.00000 y=  -25.00000 z=  -20.00000
+    point #4 : x=  -28.00000 y=  -23.00000 z=   20.00000
+    point #5 : x=  -23.00000 y=   27.00000 z=   20.00000
+    point #6 : x=   23.00000 y=   27.00000 z=   20.00000
+    point #7 : x=   13.00000 y=  -27.00000 z=   20.00000
+ Bounding box:
+*** Shape arb: TGeoBBox ***
+    dX =    27.50000
+    dY =    27.00000
+    dZ =    20.00000
+    origin: x=   -2.50000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape trap: TGeoArb8 ***
+  = TWISTED
+    point #0 : x=   -3.09093 y=   -3.30154 z=   -5.00000
+    point #1 : x=   -1.56600 y=    2.69846 z=   -5.00000
+    point #2 : x=    0.43400 y=    2.69846 z=   -5.00000
+    point #3 : x=    0.90907 y=   -3.30154 z=   -5.00000
+    point #4 : x=   -2.52149 y=   -3.69846 z=    5.00000
+    point #5 : x=   -0.82158 y=    4.30154 z=    5.00000
+    point #6 : x=    3.17842 y=    4.30154 z=    5.00000
+    point #7 : x=    3.47851 y=   -3.69846 z=    5.00000
+ Bounding box:
+*** Shape trap: TGeoBBox ***
+    dX =     3.28472
+    dY =     4.00000
+    dZ =     5.00000
+    origin: x=    0.19379 y=    0.30154 z=    0.00000
+run-time 0
+*** Shape flat: TGeoArb8 ***
+    point #0 : x=   -2.00000 y=   -3.00000 z=   -5.00000
+    point #1 : x=   -2.00000 y=    3.00000 z=   -5.00000
+    point #2 : x=    2.00000 y=    3.00000 z=   -5.00000
+    point #3 : x=    2.00000 y=   -3.00000 z=   -5.00000
+    point #4 : x=   -2.00000 y=   -3.00000 z=    5.00000
+    point #5 : x=   -2.00000 y=    3.00000 z=    5.00000
+    point #6 : x=    2.00000 y=    3.00000 z=    5.00000
+    point #7 : x=    2.00000 y=   -3.00000 z=    5.00000
+ Bounding box:
+*** Shape flat: TGeoBBox ***
+    dX =     2.00000
+    dY =     3.00000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape gtra: TGeoArb8 ***
+  = TWISTED
+    point #0 : x=   -2.67929 y=   -3.57279 z=   -5.00000
+    point #1 : x=   -1.95056 y=    2.57493 z=   -5.00000
+    point #2 : x=    0.03233 y=    2.83598 z=   -5.00000
+    point #3 : x=    1.28649 y=   -3.05068 z=   -5.00000
+    point #4 : x=   -3.01444 y=   -3.22867 z=    5.00000
+    point #5 : x=   -0.28487 y=    4.48101 z=    5.00000
+    point #6 : x=    3.68091 y=    3.95890 z=    5.00000
+    point #7 : x=    2.93423 y=   -4.01182 z=    5.00000
+ Bounding box:
+*** Shape gtra: TGeoBBox ***
+    dX =     3.34768
+    dY =     4.24642
+    dZ =     5.00000
+    origin: x=    0.33323 y=    0.23459 z=    0.00000
+run-time 0
+*** Shape trd1: TGeoTrd1 ***
+    dx1 =     1.00000
+    dx2 =     2.00000
+    dy  =     3.00000
+    dz  =     4.00000
+ Bounding box:
+*** Shape trd1: TGeoBBox ***
+    dX =     2.00000
+    dY =     3.00000
+    dZ =     4.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape trd2: TGeoTrd2 ***
+    dx1 =     1.00000
+    dx2 =     2.00000
+    dy1 =     3.00000
+    dy2 =     4.00000
+    dz  =     5.00000
+ Bounding box:
+*** Shape trd2: TGeoBBox ***
+    dX =     2.00000
+    dY =     4.00000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape para: TGeoPara ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    alpha =    30.00000
+    theta =    15.00000
+    phi   =    30.00000
+ Bounding box:
+*** Shape para: TGeoBBox ***
+    dX =     2.85085
+    dY =     2.40192
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape tube: TGeoTube ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+ Bounding box:
+*** Shape tube: TGeoBBox ***
+    dX =     2.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape tubs: TGeoTubeSeg ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+    phi1 =   330.00000
+    phi2 =   405.00000
+ Bounding box:
+*** Shape tubs: TGeoBBox ***
+    dX =     0.64645
+    dY =     1.20711
+    dZ =     3.00000
+    origin: x=    1.35355 y=    0.20711 z=    0.00000
+run-time 0
+*** Shape ctub: TGeoCtub ***
+    lx =     0.00000
+    ly =     0.00000
+    lz =    -1.00000
+    tx =     0.00000
+    ty =     0.60000
+    tz =     0.80000
+*** Shape ctub: TGeoTubeSeg ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+    phi1 =    30.00000
+    phi2 =    80.00000
+ Bounding box:
+*** Shape ctub: TGeoBBox ***
+    dX =     0.77920
+    dY =     0.73481
+    dZ =     2.81250
+    origin: x=    0.95285 y=    1.23481 z=   -0.18750
+run-time 0
+*** Shape cone TGeoCone ***
+    dz    =:     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+ Bounding box:
+*** Shape cone: TGeoBBox ***
+    dX =     4.00000
+    dY =     4.00000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape cons: TGeoConeSeg ***
+    dz    =     5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+    phi1  =   340.00000
+    phi2  =   430.00000
+ Bounding box:
+*** Shape cons: TGeoBBox ***
+    dX =     1.82899
+    dY =     2.56343
+    dZ =     5.00000
+    origin: x=    2.17101 y=    1.19534 z=    0.00000
+run-time 0
+*** Shape sph: TGeoSphere ***
+    Rmin =     1.00000
+    Rmax =     2.00000
+    Th1  =    10.00000
+    Th2  =    80.00000
+    Ph1  =    20.00000
+    Ph2  =   100.00000
+ Bounding box:
+*** Shape sph: TGeoBBox ***
+    dX =     1.09643
+    dY =     0.95511
+    dZ =     0.89798
+    origin: x=    0.75441 y=    1.01450 z=    1.07163
+run-time 0
+*** Shape tor: TGeoTorus ***
+    R    =    10.00000
+    Rmin =     1.00000
+    Rmax =     2.00000
+    Phi1 =    20.00000
+    Dphi =    90.00000
+ Bounding box:
+*** Shape tor: TGeoBBox ***
+    dX =     7.69028
+    dY =     4.63192
+    dZ =     2.00000
+    origin: x=    3.58603 y=    7.36808 z=    0.00000
+run-time 0
+*** Shape eltu: TGeoEltu ***
+    A    =     1.00000
+    B    =     2.00000
+    dz   =     3.00000
+ Bounding box:
+*** Shape eltu: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape parab: TGeoParaboloid ***
+    rlo    =     1.00000
+    rhi    =     2.00000
+    dz     =     3.00000
+ Bounding box:
+*** Shape parab: TGeoBBox ***
+    dX =     2.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape hype: TGeoHype ***
+    Rin  =     1.00000
+    sin  =    10.00000
+    Rout =     3.00000
+    sout =    20.00000
+    dz   =     4.00000
+ Bounding box:
+*** Shape hype: TGeoBBox ***
+    dX =     3.33460
+    dY =     3.33460
+    dZ =     4.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape pcon: TGeoPcon ***
+    Nz    = 3
+    phi1  =    10.00000
+    dphi  =    90.00000
+     plane 0: z=   -3.00000 Rmin=    1.00000 Rmax=    2.00000
+     plane 1: z=    0.00000 Rmin=    1.00000 Rmax=    3.00000
+     plane 2: z=    4.00000 Rmin=    0.50000 Rmax=    1.00000
+ Bounding box:
+*** Shape pcon: TGeoBBox ***
+    dX =     1.73768
+    dY =     1.45659
+    dZ =     3.50000
+    origin: x=    1.21674 y=    1.54341 z=    0.50000
+run-time 0
+*** Shape pgon: TGeoPgon ***
+    Nedges = 6
+*** Shape pgon: TGeoPcon ***
+    Nz    = 2
+    phi1  =     0.00000
+    dphi  =   360.00000
+     plane 0: z=   -3.00000 Rmin=    1.00000 Rmax=    2.00000
+     plane 1: z=    3.00000 Rmin=    1.00000 Rmax=    3.00000
+ Bounding box:
+*** Shape pgon: TGeoBBox ***
+    dX =     3.46410
+    dY =     3.46410
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape xtru: TGeoXtru ***
+    Nz    = 2
+    List of (x,y) of polygon vertices:
+    x =     0.00000  y =     0.00000
+    x =     0.00000  y =     2.00000
+    x =     3.00000  y =     2.00000
+    x =     3.00000  y =     0.00000
+     plane 0: z=   -1.00000 x0=    0.00000 y0=    0.00000 scale=    1.00000
+     plane 1: z=    2.00000 x0=    0.50000 y0=    0.25000 scale=    2.00000
+ Bounding box:
+*** Shape xtru: TGeoBBox ***
+    dX =     3.25000
+    dY =     2.12500
+    dZ =     1.50000
+    origin: x=    3.25000 y=    2.12500 z=    0.50000
+run-time 0
+*** TGeoCompositeShape : comp = A+B
+ Bounding box:
+*** Shape comp: TGeoBBox ***
+    dX =     1.00000
+    dY =     2.00000
+    dZ =     5.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 0
+*** Shape rbox: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rtrap: TGeoArb8 ***
+  = TWISTED
+    point #0 : x=   -1.43400 y=   -2.69846 z=    5.00000
+    point #1 : x=    0.09093 y=    3.30154 z=    5.00000
+    point #2 : x=    2.09093 y=    3.30154 z=    5.00000
+    point #3 : x=    2.56600 y=   -2.69846 z=    5.00000
+    point #4 : x=   -4.17842 y=   -4.30154 z=   -5.00000
+    point #5 : x=   -2.47851 y=    3.69846 z=   -5.00000
+    point #6 : x=    1.52149 y=    3.69846 z=   -5.00000
+    point #7 : x=    1.82158 y=   -4.30154 z=   -5.00000
+ Bounding box:
+*** Shape rtrap: TGeoBBox ***
+    dX =     0.00000
+    dY =     0.00000
+    dZ =     0.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rtrd1: TGeoTrd1 ***
+    dx1 =     1.00000
+    dx2 =    -2.00000
+    dy  =     3.00000
+    dz  =     4.00000
+ Bounding box:
+*** Shape rtrd1: TGeoBBox ***
+    dX =     0.00000
+    dY =     0.00000
+    dZ =     0.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rtrd2: TGeoTrd2 ***
+    dx1 =     1.00000
+    dx2 =     2.00000
+    dy1 =    -3.00000
+    dy2 =     4.00000
+    dz  =     5.00000
+ Bounding box:
+*** Shape rtrd2: TGeoBBox ***
+    dX =     0.00000
+    dY =     0.00000
+    dZ =     0.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rpara: TGeoPara ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    alpha =    30.00000
+    theta =    15.00000
+    phi   =    30.00000
+ Bounding box:
+*** Shape rpara: TGeoBBox ***
+    dX =     0.00000
+    dY =     0.00000
+    dZ =     0.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rtube: TGeoTube ***
+    Rmin =     1.00000
+    Rmax =    -2.00000
+    dz   =     3.00000
+ Bounding box:
+*** Shape rtube: TGeoBBox ***
+    dX =    -2.00000
+    dY =    -2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rtubs: TGeoTubeSeg ***
+    Rmin =     1.00000
+    Rmax =    -2.00000
+    dz   =     3.00000
+    phi1 =    30.00000
+    phi2 =    45.00000
+ Bounding box:
+*** Shape rtubs: TGeoBBox ***
+    dX =     1.29904
+    dY =     1.06066
+    dZ =     3.00000
+    origin: x=   -0.43301 y=   -0.35355 z=    0.00000
+run-time 1
+*** Shape rctub: TGeoCtub ***
+    lx =     0.00000
+    ly =     0.00000
+    lz =    -1.00000
+    tx =     0.00000
+    ty =     0.60000
+    tz =     0.80000
+*** Shape rctub: TGeoTubeSeg ***
+    Rmin =    -1.00000
+    Rmax =     2.00000
+    dz   =     3.00000
+    phi1 =    30.00000
+    phi2 =    80.00000
+ Bounding box:
+*** Shape rctub: TGeoBBox ***
+    dX =     1.29904
+    dY =     1.47721
+    dZ =     3.36930
+    origin: x=    0.43301 y=    0.49240 z=    0.36930
+run-time 1
+*** Shape rcone TGeoCone ***
+    dz    =:    -5.00000
+    Rmin1 =     1.00000
+    Rmax1 =     2.00000
+    Rmin2 =     3.00000
+    Rmax2 =     4.00000
+ Bounding box:
+*** Shape rcone: TGeoBBox ***
+    dX =     0.00000
+    dY =     0.00000
+    dZ =     0.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rcons: TGeoConeSeg ***
+    dz    =     3.00000
+    Rmin1 =   -26.00000
+    Rmax1 =   -27.00000
+    Rmin2 =   -26.00000
+    Rmax2 =   -27.00000
+    phi1  =     0.00000
+    phi2  =    70.00000
+ Bounding box:
+*** Shape rcons: TGeoBBox ***
+    dX =     0.00000
+    dY =    12.68585
+    dZ =     3.00000
+    origin: x=  -27.00000 y=  -12.68585 z=    0.00000
+run-time 1
+*** Shape rtor: TGeoTorus ***
+    R    =    10.00000
+    Rmin =    -1.00000
+    Rmax =     2.00000
+    Phi1 =    20.00000
+    Dphi =    90.00000
+ Bounding box:
+*** Shape rtor: TGeoBBox ***
+    dX =     7.69028
+    dY =     4.63192
+    dZ =     2.00000
+    origin: x=    3.58603 y=    7.36808 z=    0.00000
+run-time 1
+*** Shape reltu: TGeoEltu ***
+    A    =    -1.00000
+    B    =     2.00000
+    dz   =     3.00000
+ Bounding box:
+*** Shape reltu: TGeoBBox ***
+    dX =    -1.00000
+    dY =     2.00000
+    dZ =     3.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1
+*** Shape rhype: TGeoHype ***
+    Rin  =     1.00000
+    sin  =    10.00000
+    Rout =     3.00000
+    sout =    20.00000
+    dz   =    -4.00000
+ Bounding box:
+*** Shape rhype: TGeoBBox ***
+    dX =     3.33460
+    dY =     3.33460
+    dZ =    -4.00000
+    origin: x=    0.00000 y=    0.00000 z=    0.00000
+run-time 1

@@ -381,7 +381,7 @@ class _Tree:
             if id(volume) not in depth:
                 depth[id(volume)] = 0  # one being counted answers with no daughters below it
                 depth[id(volume)] = max((1 + deepest(node.GetVolume())
-                                         for node in volume.GetNodes()), default=0)  # fmt: skip
+                                         for node in volume._nodes), default=0)  # fmt: skip
             return depth[id(volume)]
 
         return deepest(self.top)

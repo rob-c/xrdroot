@@ -10,8 +10,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ..core.messages import Error
 from . import polyshapes, shapes
-from .volumes import TGeoVolume, TGeoVolumeAssembly
+from .volumes import TGeoVolume, TGeoVolumeAssembly, TGeoVolumeMulti
 
 __all__ = ["Makers", "MAKERS"]
 
@@ -28,9 +29,20 @@ MAKERS: dict[str, type] = {
 }  # fmt: skip
 
 
-def _maker(shape: type) -> Callable[..., Any]:
+#: The makers whose volume is a ``TGeoVolumeMulti`` - one for each place it is put - when a
+#: size of its shape is below zero, and so its mother's to say.
+SEVERAL = {"MakeBox", "MakePara", "MakeTube", "MakeTubs", "MakeEltu", "MakeHype", "MakeCone",
+           "MakeCons", "MakeTrd1", "MakeTrd2"}  # fmt: skip
+
+
+def _maker(made: str, shape: type) -> Callable[..., Any]:
     def make(self: Any, name: Any, medium: Any, *parameters: Any) -> Any:
-        return TGeoVolume(name, shape(str(name), *parameters), medium)
+        if made == "MakeTube" and parameters[0] > parameters[1]:
+            Error("TGeoBuilder::MakeTube", f"tube {name}, Rmin={parameters[0]:g} greater than "
+                  f"Rmax={parameters[1]:g}")  # fmt: skip
+        solid = shape(str(name), *parameters)
+        several = made in SEVERAL and solid.IsRunTimeShape()
+        return (TGeoVolumeMulti if several else TGeoVolume)(name, solid, medium)
 
     make.__doc__ = f"A volume of a new ``{shape.__name__}`` of the same name, in ``medium``."
     return make
@@ -45,4 +57,4 @@ class Makers:
 
 
 for _name, _shape in MAKERS.items():
-    setattr(Makers, _name, _maker(_shape))
+    setattr(Makers, _name, _maker(_name, _shape))

@@ -266,7 +266,7 @@ class _Exporter:
             material = self.names[id(volume.GetMaterial())] if volume.GetMaterial() else ""
             solid = self.solid(volume.GetShape(), volume)
         made = Volume(name, solid, material)
-        for node in volume.GetNodes():
+        for node in volume._nodes:
             if id(node.GetVolume()) not in self.names:
                 self.volume(node.GetVolume())
             made.placements.append(self.placement(node))

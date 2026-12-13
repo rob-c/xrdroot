@@ -34,7 +34,7 @@ _CURRENT: list[TGeoManager] = []
 #: ``SetExportPrecision``'s digits, kept to be asked back.
 _SETTINGS = {"verbose": 1, "precision": 17}
 #: Whether the navigator's cache has been built yet: ROOT makes room for one depth of geometry
-#: per process, so only the first geometry read is told what depth that is.
+#: per process, so only the first geometry is told what depth that is.
 _CACHE = {"said": False}
 
 
@@ -45,7 +45,7 @@ def _said(place: str, text: str) -> None:
 
 
 def _navigator_cache() -> tuple[str, str] | None:
-    """``TGeoNavigator::BuildCache``'s report, the first time a geometry is read in a process."""
+    """``TGeoNavigator::BuildCache``'s report, the first time there is one in a process."""
     if _CACHE["said"]:
         return None
     _CACHE["said"] = True
@@ -189,6 +189,9 @@ class TGeoManager(Makers, OpticalTables):
             volume.Grab()
             _said("TGeoManager::SetTopVolume",
                   f"Top volume is {volume.GetName()}. Master volume is {volume.GetName()}")
+            depth = _navigator_cache()
+            if depth is not None:
+                _said(*depth)
             self._navigator()
 
     def _navigator(self) -> None:
@@ -275,11 +278,11 @@ class TGeoManager(Makers, OpticalTables):
             return
         if self._master.GetRefCount() > 1:
             self._master.Release()  # what SetTopVolume counted, now its daughters are counted
+        self._check_geometry()
         nodes = list(walk(self._top))
         depth = max((level for *_, level, _ in nodes), default=0)
         widest = max((volume.GetNdaughters() for volume in self._lists["volumes"]), default=0)
         for place, said in (
-            ("CheckGeometry", "Fixing runtime shapes..."), ("CheckGeometry", "...Nothing to fix"),
             ("CloseGeometry", "Counting nodes..."), ("Voxelize", "Voxelizing..."),
             ("CloseGeometry", "Building cache..."),
             ("CountLevels", f"max level = {depth}, max placements = {widest}"),
@@ -289,6 +292,14 @@ class TGeoManager(Makers, OpticalTables):
         ):  # fmt: skip
             _said(f"TGeoManager::{place}", said)
         self._closed = True
+
+    def _check_geometry(self) -> None:
+        """``CheckGeometry``: the solids with a size below zero made to fit their mothers."""
+        _said("TGeoManager::CheckGeometry", "Fixing runtime shapes...")
+        if any(shape.IsRunTimeShape() for shape in self._lists["shapes"]):
+            self._top.CheckShapes()
+        else:
+            _said("TGeoManager::CheckGeometry", "...Nothing to fix")
 
     def _report_loaded(self) -> None:
         """What ROOT says closing a geometry read from a file: where the tree came from, and

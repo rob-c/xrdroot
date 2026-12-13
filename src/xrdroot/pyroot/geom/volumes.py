@@ -16,6 +16,7 @@ import numpy as np
 
 from ...errors import UnsupportedFeatureError
 from ...geom.mesh import Mesh, merged
+from ..core.collections import TObjArray
 from ..core.objects import TAttFill, TAttLine, TNamed
 from .materials import filled
 from .matrices import TGeoMatrix, gGeoIdentity
@@ -39,6 +40,13 @@ class TGeoNode(TNamed):
         self._volume, self._number, self._mother = volume, int(number), mother
         self._matrix = matrix if matrix is not None else gGeoIdentity
         self._overlapping = False
+
+    def copied(self, mother: Any) -> Any:
+        """``MakeCopyNode``, in ``mother``: the same volume placed the same way."""
+        made = type(self)(self._volume, self._number, mother, self._matrix)
+        made.SetName(self.GetName())
+        made.SetOverlapping(self._overlapping)
+        return made
 
     def GetVolume(self) -> Any:
         return self._volume
@@ -162,6 +170,22 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
     def IsAssembly(self) -> bool:
         return False
 
+    def InspectShape(self) -> None:
+        """``InspectShape``: what the shape is, on standard output."""
+        self._shape.InspectShape()
+
+    def MakeCopyVolume(self, newshape: Any) -> Any:
+        """``MakeCopyVolume``: a volume of another shape with this one's looks and daughters."""
+        from .runtimeshapes import copied
+
+        return copied(self, newshape)
+
+    def CheckShapes(self) -> None:
+        """``CheckShapes``: the solids put in it with a size below zero made to fit."""
+        from .runtimeshapes import settle
+
+        settle(self)
+
     # -- its daughters ------------------------------------------------------------
 
     def AddNode(self, volume: Any, number: int = 0, matrix: Any = None, option: str = "") -> Any:
@@ -184,8 +208,13 @@ class TGeoVolume(TNamed, TAttLine, TAttFill):
     def GetNdaughters(self) -> int:
         return len(self._nodes)
 
-    def GetNodes(self) -> list[TGeoNode]:
-        return list(self._nodes)
+    def GetNodes(self) -> Any:
+        """``GetNodes``: the daughters themselves, as an array; a volume without any has none."""
+        if not self._nodes:
+            return None
+        array = TObjArray()
+        array._items = self._nodes
+        return array
 
     def GetNode(self, which: Any) -> Any:
         """The daughter at ``which``, or the one named ``which``; ``None`` if there is none."""
@@ -323,7 +352,7 @@ class TGeoShapeAssembly(TGeoShape):
 
     def _mesh(self, steps: int) -> Mesh:
         return merged([node.GetVolume().GetShape()._mesh(steps).transformed(node.GetMatrix()._xrd)
-                       for node in self._volume.GetNodes()])  # fmt: skip
+                       for node in self._volume._nodes])  # fmt: skip
 
     def _box(self) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]]:
         """Nothing at all until there is a daughter."""

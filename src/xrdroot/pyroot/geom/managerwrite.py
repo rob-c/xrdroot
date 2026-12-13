@@ -89,7 +89,7 @@ def _placements(manager: Any) -> dict[int, int]:
     """How often each volume is placed, the top one once by the geometry itself."""
     found = {id(manager.GetTopVolume()): 1}
     for volume in manager.GetListOfVolumes():
-        for node in volume.GetNodes():
+        for node in volume._nodes:
             at = id(node.GetVolume())
             found[at] = found.get(at, 0) + 1
     return found
@@ -210,7 +210,7 @@ def _boxes(volume: Any) -> Any:
 
 def _ordered(volume: Any) -> list[Any]:
     """A volume's nodes as closing a geometry leaves them: those that may overlap last."""
-    return sorted(volume.GetNodes(), key=lambda node: bool(node.IsOverlapping()))
+    return sorted(volume._nodes, key=lambda node: bool(node.IsOverlapping()))
 
 
 #: The members of one axis of a ``TGeoVoxelFinder``, as each is called with the axis's letter,
