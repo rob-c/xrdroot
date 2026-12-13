@@ -56,11 +56,11 @@ def _argument(value: Any, letter: str) -> Any:
 
 
 def c_format(fmt: str, *args: Any) -> str:
-    """``fmt`` filled from ``args`` as ``printf`` fills it."""
+    """``fmt`` filled from ``args`` as ``printf`` fills it, which reads none past the last
+    conversion: an argument the format does not ask for is left out."""
     text = CONVERSION.sub(_converted, str(fmt))
-    taken = _taken(str(fmt))
-    values = tuple(_argument(value, next(taken, "")) for value in args)
-    return text % values
+    taken = zip(args, list(_taken(str(fmt))), strict=False)
+    return text % tuple(_argument(value, letter) for value, letter in taken)
 
 
 def Form(fmt: str, *args: Any) -> str:
