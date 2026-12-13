@@ -388,4 +388,7 @@ def test_a_turned_text_is_moved_to_its_baseline_along_its_own_turn(tmp_path) -> 
     image = tmp_path / "text.png"
     assert canvas.SaveAs(str(image)) is True
     columns = np.where((_pixels(image)[..., 0] < 0.6).any(axis=0))[0]
-    assert abs(columns.min() - 153) <= 2 and abs(columns.max() + 1 - 182) <= 1
+    # matplotlib before 3.11 rounds the corner of a turned letter's picture a pixel further on,
+    # both its edges alike, so it is as long as ROOT's there too
+    assert abs(columns.min() - 153) <= 2 and abs(columns.max() + 1 - 182) <= 2
+    assert abs(np.ptp(columns) + 1 - 29) <= 2
