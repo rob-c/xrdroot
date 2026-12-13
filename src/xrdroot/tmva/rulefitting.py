@@ -6,17 +6,17 @@ import importlib as _importlib
 import sys as _sys
 
 from pytmva.rulefitting import (
-    Path as Path,
+    Events as Events,
 )
 from pytmva.rulefitting import (
-    fit_path as fit_path,
+    GradientPath as GradientPath,
 )
 from pytmva.rulefitting import (
-    scan_tau as scan_tau,
+    Terms as Terms,
 )
 
 from . import Factory as _wired  # noqa: F401 - wires pytmva hooks
 
-__all__ = ["Path", "fit_path", "scan_tau"]
+__all__ = ["Events", "GradientPath", "Terms"]
 
 _sys.modules[__name__] = _importlib.import_module("pytmva.rulefitting")

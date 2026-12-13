@@ -23,7 +23,10 @@ from ..tmva import dnn as _dnn
 from ..tmva.log import CONFIG
 from . import sofie as _sofie
 from . import tmvafoams as _tmvafoams  # noqa: F401 - which has the engine write ROOT's foams
+from .core.randoms import current_generator
 from .tmvaplot import ROCCurve
+
+_tmva.use_random(current_generator)
 
 __all__ = ["DNN", "Experimental", "TMVA"]
 

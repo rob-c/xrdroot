@@ -5,20 +5,18 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import xrdroot
 import xrdroot.pyroot as ROOT
 from tmvafitsupport import reader
 from tmvasupport import classify, loader, session
 from xrdroot.tmva import TMVAError
-from xrdroot.tmva.rulefitting import fit_path, scan_tau
-from xrdroot.tmva.rules import Rule, _node_rules, grow_rules, rule_matrix
+from xrdroot.tmva.rules import Rule, rule_matrix
 
 __all__ = ["session"]
 
 RULEFIT = ROOT.TMVA.Types.kRuleFit
 #: A forest and a path small enough to be quick.
 SMALL = "!H:!V:nTrees=3:GDNSteps=300:GDTau=0.5"
-#: What a path is fitted with.
-PATH = {"GDStep": 0.01, "GDNSteps": 300, "GDErrScale": 1.1, "GDTau": -1.0, "GDTauPrec": 0.01}
 
 
 def _extremes(title: str) -> tuple[float, float]:
@@ -78,49 +76,20 @@ def test_a_rule_of_no_rules_is_a_matrix_of_no_columns():
     assert inside[:, 0].tolist() == [1.0, 0.0]
 
 
-def test_a_path_with_nothing_to_move_stops_at_once():
-    zeros = (np.zeros((4, 2)), np.ones(4), np.ones(4))
-    found = fit_path(zeros, zeros, 0.5, PATH)
-    assert found.step == 0 and found.coefficients.tolist() == [0.0, 0.0]
+def test_rules_are_thinned_by_draws_of_the_scripts_own_generator(session):
+    """``RemoveSimilarRules`` asks ``gRandom``, so a script that seeds it gets other rules."""
+    kept = []
+    for seed in (1, 1, 2):
+        ROOT.gRandom.SetSeed(seed)
+        classify([(RULEFIT, "RuleFit", f"{SMALL}:Model=ModRule")])
+        kept.append(_extremes("RuleFit"))
+    assert kept[0] == kept[1] != kept[2]
 
 
-def test_a_path_whose_validation_risk_grows_is_stopped_where_it_was_least():
-    rng = np.random.default_rng(3)
-    features = rng.normal(size=(40, 3))
-    target = np.where(features[:, 0] > 0, 1.0, -1.0)
-    sample = (features, target, np.ones(40))
-    valid = (features, -target, np.ones(40))
-    found = fit_path(sample, valid, 0.0, {**PATH, "GDStep": 0.5, "GDNSteps": 1000})
-    assert found.step == 0
-    tolerant = fit_path(sample, valid, 0.0, {**PATH, "GDStep": 0.5, "GDErrScale": 1e9})
-    assert tolerant.step == 0
-    assert scan_tau(sample, sample, {**PATH, "GDTau": 0.3}).tau == 0.3
-
-
-def test_a_cut_off_between_the_tenths_is_kept_when_its_path_is_better():
-    rng = np.random.default_rng(0)
-    features = rng.normal(size=(40, 3))
-    target = np.where(features[:, 0] + 0.5 * rng.normal(size=40) > 0, 1.0, -1.0)
-    sample = (features[:20], target[:20], np.ones(20))
-    valid = (features[20:], target[20:], np.ones(20))
-    found = scan_tau(sample, valid, {**PATH, "GDNSteps": 1000, "GDTauPrec": 0.01})
-    assert found.tau not in [tenth / 10 for tenth in range(11)]
-
-
-def test_a_threshold_between_single_precision_values_cuts_strictly_between_them():
-    from sklearn.tree import DecisionTreeClassifier
-
-    below = np.float32(16) + np.float32(2**-19)
-    above = np.float32(16) + np.float32(2**-18)
-    values = np.array([[below], [above]], dtype=np.float64)
-    tree = DecisionTreeClassifier().fit(values, [0, 1])
-    left, right = _node_rules(tree)
-    assert left.cuts[0][0] is None and float(below) < left.cuts[0][1] <= float(above)
-    assert float(below) <= right.cuts[0][0] < float(above)
-
-
-def test_a_forest_of_perfect_trees_is_not_reweighted():
-    options = {"ForestType": "AdaBoost", "nTrees": 2, "fEventsMin": 0.1, "fEventsMax": 0.2}
-    values = np.array([[0.0], [1.0], [2.0], [3.0]])
-    rules, generated = grow_rules(values, np.array([0, 0, 1, 1]), np.ones(4), options)
-    assert generated == 4 and len(rules) == 2
+def test_what_the_rules_are_is_written_beside_the_linear_terms(session):
+    classify([(RULEFIT, "RuleFit", f"{SMALL}:MinImp=0")])
+    found = xrdroot.open_root("out.root")["dataset/Method_RuleFit/RuleFit"]
+    rules = found["MonitorNtuple_RuleFit"].arrays()
+    assert set(np.unique(rules["type"])) <= {-1, 1} and max(rules["importance"]) <= 1.0
+    assert found["RuleDistNtuple"].num_entries == found["RuleDist"].entries
+    assert found["sigvar0"].entries > 0 and found["bkgvar0"].entries > 0

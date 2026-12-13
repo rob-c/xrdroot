@@ -39,7 +39,7 @@ def test_a_discriminant_foam_is_written_as_the_object_tmva_streams(session):
     assert [str(entry["fString"]) for entry in held["fVariableNames"]] == [
         "var1", "var2", "var3", "var4"
     ]  # fmt: skip
-    assert held["fVolFrac"] == 0.5
+    assert held["fVolFrac"] == np.float32(1 / 15)  # which the option VolFrac=0.5 is not told to
 
 
 def test_the_cells_of_a_written_foam_name_their_parents_and_daughters_by_reference(session):

@@ -74,6 +74,12 @@ def use_foam_writer(writer: Callable[[str, list[Any]], None]) -> None:
     _pt_hooks.use_io_hooks(write_foams=writer)
 
 
+def use_random(provider: Callable[[], Any]) -> None:
+    """Have the engine draw from the generator ``provider`` gives wherever TMVA draws from
+    ``gRandom``, which a script may have seeded or replaced since."""
+    _pt_hooks.use_random(provider)
+
+
 __all__ = [
     "Config",
     "CrossValidation",
@@ -95,4 +101,5 @@ __all__ = [
     "gTools",
     "pyapi",
     "use_foam_writer",
+    "use_random",
 ]

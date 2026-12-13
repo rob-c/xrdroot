@@ -20,6 +20,9 @@ from .core.records import HEAP_BITS, process_index, tobject_members
 from .core.references import TProcessID
 from .tmvafoamlayouts import FOAM_INFOS
 
+#: ``fVolFrac``, which ``PDEFoam`` keeps for old files alone: no option of the method's sets it.
+VOLUME_FRACTION = 1.0 / 15.0
+
 __all__ = ["write_foams"]
 
 for _name, _info in FOAM_INFOS.items():
@@ -52,7 +55,7 @@ def _members(foam: Any, out: Any) -> dict[str, Any]:
         "fLastCe": foam.last, "fCells": _cells(foam, out), "fHistEdg": _edges(foam),
         "fRvec": drawn, "fPseRan": _generator(foam.random), "fAlpha": drawn, "fFoamType": 0,
         "fXmin": foam.xmin.tolist(), "fXmax": foam.xmax.tolist(), "fNElements": 0,
-        "fNmin": foam.nmin, "fMaxDepth": foam.max_depth, "fVolFrac": foam.fraction,
+        "fNmin": foam.nmin, "fMaxDepth": foam.max_depth, "fVolFrac": VOLUME_FRACTION,
         "fFillFoamWithOrigWeights": foam.original_weights, "fDTSeparation": 0, "fPeekMax": True,
         "fVariableNames": [ObjString(name) for name in foam.variables],
     }  # fmt: skip
