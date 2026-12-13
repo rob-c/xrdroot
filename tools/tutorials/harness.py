@@ -28,7 +28,14 @@ from typing import Any
 
 from . import classify
 from .catalog import Tutorial, closure, levels
-from .compare import Tolerance, Writers, compare_files, compare_streams, extra_files
+from .compare import (
+    Tolerance,
+    Writers,
+    compare_files,
+    compare_streams,
+    extra_files,
+    strict_comparer,
+)
 from .environment import Oracle
 from .runner import RunResult, Sandbox, run_in_sandbox
 
@@ -525,6 +532,7 @@ class Harness:
 
     def run(self) -> list[dict[str, Any]]:
         """Both sides' runs of every selected tutorial, and a verdict on each."""
+        self._can_judge()
         chosen = selected(sorted(self.tutorials), self.settings.only)
         needed = self._unskipped(closure(self.tutorials, chosen))
         if self.oracle is not None and self.settings.run_oracle:
@@ -534,6 +542,11 @@ class Harness:
         if self.settings.run_xrdroot:
             self._waves(runnable, self._xrdroot_one)
         return [self.verdict(path) for path in chosen]
+
+    def _can_judge(self) -> None:
+        """Load what compares pictures now, or stop: the verdicts come hours from here."""
+        if self.oracle is not None and self.settings.run_xrdroot:
+            strict_comparer()
 
     def _unskipped(self, paths: Iterable[str]) -> list[str]:
         """The paths ROOT runs here; the others' reasons are kept in :attr:`skips`."""
@@ -700,7 +713,8 @@ class Harness:
             paths, self.writers,
         ):  # fmt: skip
             if compared.score is not None:
-                images.append({"file": compared.name, "score": compared.score})
+                images.append({"file": compared.name, "score": compared.score,
+                               "method": compared.method})  # fmt: skip
             found.extend((_diff_kind(compared.kind, line), line) for line in compared.differences)
         return found, images, extra_files(theirs.files, ours.files)
 

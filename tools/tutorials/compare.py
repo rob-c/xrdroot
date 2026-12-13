@@ -27,7 +27,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 __all__ = [
     "Tolerance",
@@ -37,6 +37,7 @@ __all__ = [
     "compare_streams",
     "compare_root_files",
     "image_similarity",
+    "strict_comparer",
     "compare_files",
     "ImageScore",
 ]
@@ -377,14 +378,27 @@ class ImageScore(NamedTuple):
     note: str = ""
 
 
-def _external_comparer() -> Callable[..., Any] | None:
-    """``xrdroot.pyroot.graphics.compare_images``, when the graphics layer has one."""
+#: The graphics layer's comparison, which is the only judge of a picture there is.
+COMPARER = "xrdroot.pyroot.graphics.compare_images"
+
+
+def strict_comparer() -> Callable[..., Any]:
+    """:data:`COMPARER`, or a refusal to judge any picture at all where it cannot be had.
+
+    There is no stand-in. A gentler score passes pictures this one fails - one tutorial's
+    was 0.99 by blocks of grey and 0.93 by this - and a run that quietly used it would
+    record as passing what is not. A run asks for this before its first tutorial.
+    """
+    module, _, name = COMPARER.rpartition(".")
     try:
-        module = importlib.import_module("xrdroot.pyroot.graphics")
-    except Exception:
-        return None
-    found = getattr(module, "compare_images", None)
-    return found if callable(found) else None
+        found = getattr(importlib.import_module(module), name)
+    except Exception as why:
+        raise ValueError(
+            f"Pictures cannot be compared, so nothing was judged: {COMPARER} could not be "
+            f"loaded into the harness's own Python ({type(why).__name__}: {why}). Run the "
+            f"harness with an xrdroot and engines that import, and that nobody is editing."
+        ) from why
+    return cast("Callable[..., Any]", found)
 
 
 def _grey(path: Path) -> Any:
@@ -399,34 +413,6 @@ def _grey(path: Path) -> Any:
     return pixels
 
 
-#: The side of the grid pictures are pooled to before they are compared.
-POOL = 64
-
-
-def _pooled(pixels: Any, grid: tuple[int, int]) -> Any:
-    """The picture averaged down to ``grid`` blocks, whatever its shape."""
-    import numpy as np
-
-    rows = np.array_split(np.arange(pixels.shape[0]), grid[0])
-    cols = np.array_split(np.arange(pixels.shape[1]), grid[1])
-    return np.array([[pixels[np.ix_(r, c)].mean() for c in cols] for r in rows])
-
-
-def _fallback_similarity(expected: Path, actual: Path) -> ImageScore:
-    """One minus the mean difference of the two pictures, in grey, pooled to one grid.
-
-    Pooling makes pictures of different sizes comparable and forgives a line
-    drawn a pixel over; the size mismatch itself is said in the note.
-    """
-    import numpy as np
-
-    one, two = _grey(expected), _grey(actual)
-    note = "" if one.shape == two.shape else f"sizes {one.shape[::-1]} and {two.shape[::-1]}"
-    grid = (min(POOL, one.shape[0], two.shape[0]), min(POOL, one.shape[1], two.shape[1]))
-    score = 1.0 - float(np.abs(_pooled(one, grid) - _pooled(two, grid)).mean())
-    return ImageScore(round(score, 4), "numpy-pooled-grey", note)
-
-
 def _size_note(expected: Path, actual: Path) -> str:
     """What to say about two pictures' sizes: nothing when they are the same."""
     one, two = _grey(expected), _grey(actual)
@@ -434,27 +420,24 @@ def _size_note(expected: Path, actual: Path) -> str:
 
 
 def image_similarity(expected: Path, actual: Path) -> ImageScore:
-    """The graphics layer's comparison if it has one, else the NumPy fallback.
+    """The graphics layer's comparison, by :func:`strict_comparer`.
 
-    Both pictures are decoded here first whichever scores them, so a picture
-    that is not one, or two of different sizes, is said the same way either
-    way - the graphics layer's score resizes silently, and a canvas saved at
-    the wrong size is a difference worth reporting in its own right.
+    Both pictures are decoded here first, so that a picture that is not one,
+    or two of different sizes, is said - the graphics layer's score resizes
+    silently, and a canvas saved at the wrong size is a difference worth
+    reporting in its own right.
     """
+    comparer = strict_comparer()
     try:
         note = _size_note(expected, actual)
     except Exception as why:
-        return ImageScore(0.0, "numpy-pooled-grey", f"cannot decode: {why}")
-    comparer = _external_comparer()
-    if comparer is None:
-        return _fallback_similarity(expected, actual)
-    method = "xrdroot.pyroot.graphics.compare_images"
+        return ImageScore(0.0, COMPARER, f"cannot decode: {why}")
     try:
         found = comparer(str(expected), str(actual))
     except Exception as why:
-        return ImageScore(0.0, method, f"failed: {why}")
+        return ImageScore(0.0, COMPARER, f"failed: {why}")
     score = found[0] if isinstance(found, tuple) else getattr(found, "score", found)
-    return ImageScore(round(float(score), 4), method, note)
+    return ImageScore(round(float(score), 4), COMPARER, note)
 
 
 # --- every output ----------------------------------------------------------
@@ -472,12 +455,14 @@ UNORDERED = {".dot"}
 
 
 class FileComparison(NamedTuple):
-    """One output compared: its name, the kind of comparison, what differed, any score."""
+    """One output compared: its name, the kind of comparison, what differed, and any score
+    with what gave it."""
 
     name: str
     kind: str
     differences: list[str]
     score: float | None = None
+    method: str = ""
 
 
 def _text_file(expected: Path, actual: Path, tolerance: Tolerance,
@@ -573,7 +558,8 @@ def _image(name: str, expected: Path, actual: Path, tolerance: Tolerance,
     low = score.score < tolerance.image_threshold
     said = f"{name}: similarity {score.score} < {tolerance.image_threshold}"
     note = f" ({score.note})" if score.note else ""
-    return FileComparison(name, "image", [said + note] if low else [], score.score)
+    return FileComparison(name, "image", [said + note] if low else [], score.score,
+                          score.method)  # fmt: skip
 
 
 def _text(name: str, expected: Path, actual: Path, tolerance: Tolerance,
