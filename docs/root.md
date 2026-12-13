@@ -1813,7 +1813,8 @@ what ROOT's does - `SetStyle(TGLRnrCtx::kWireFrame)`,
 `SetCurrentCamera(TGLViewer::kCameraOrthoXOY)` and the other ten cameras,
 `CurrentCamera().RotateRad(...)`, `UseLightColorSet`, `SetClearColor`,
 `SetGuideState`, a clip plane or box through `GetClipSet()`,
-`GetAutoRotator()->Start()` - and saves what it shows with `SavePicture`
+`GetAutoRotator()->Start()`, the lamps of `GetLightSet()`, which are kept but
+do not change how the page is lit - and saves what it shows with `SavePicture`
 (PNG, JPEG, SVG, WebP; GIF with Pillow) at the GL area's size, as ROOT does.
 In batch nothing opens; a picture is drawn off the screen.
 `TStructViewer` is recorded, not drawn: it keeps the object, the colours and the links it is

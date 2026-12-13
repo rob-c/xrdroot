@@ -24,8 +24,10 @@ from typing import Any
 from ...errors import UnsupportedFeatureError
 from ..core.objects import TObject
 from ..core.troot import gROOT
+from .gllights import TGLLightSet
 
 __all__ = ["TGLViewer", "TGLRnrCtx", "TGLUtil", "TGLClip", "TGLClipSet", "TGLCamera",
+           "TGLOrthoCamera", "TGLPerspectiveCamera",
            "TGLAutoRotator", "TViewer3DPad", "viewer_for_pad"]  # fmt: skip
 
 
@@ -180,6 +182,29 @@ class TGLCamera(TObject):
         self.RotateRad(horizontal, vertical)
 
 
+class TGLPerspectiveCamera(TGLCamera):
+    """``TGLPerspectiveCamera``: the three that see nearer things larger."""
+
+
+class TGLOrthoCamera(TGLCamera):
+    """``TGLOrthoCamera``: the eight that look along an axis, every distance to one scale.
+
+    They start unable to turn. What they may do is the viewer's *Camera* menu's to say of them
+    all at once, and here it is the viewer's alone."""
+
+    def SetEnableRotate(self, allowed: bool) -> None:
+        self._viewer._ortho_rotate = bool(allowed)
+
+    def GetEnableRotate(self) -> bool:
+        return bool(self._viewer._ortho_rotate)
+
+    def SetDollyToZoom(self, zooms: bool) -> None:
+        self._viewer._ortho_dolly = not zooms
+
+    def GetDollyToZoom(self) -> bool:
+        return not self._viewer._ortho_dolly
+
+
 class TGLAutoRotator(TObject):
     """``TGLAutoRotator``: the camera turning on its own, ``WPhi`` radians a second."""
 
@@ -269,6 +294,8 @@ class TGLViewer(TObject):
         self._depth: int | None = None
         self._clip_set = TGLClipSet(self)
         self._rotator: TGLAutoRotator | None = None
+        self._lights = TGLLightSet()
+        self._ortho_rotate = self._ortho_dolly = False
         self._shown: list[Any] = []
         self._by_path: dict[str, Any] = {}
         #: Each piece's volume drawn and the nodes down to it, for finding what is beneath.
@@ -439,10 +466,14 @@ class TGLViewer(TObject):
         self._view_call("camera", self._camera)
 
     def CurrentCamera(self) -> TGLCamera:
-        return TGLCamera(self, self._camera)
+        return self.RefCamera(self._camera)
 
     def RefCamera(self, camera: int) -> TGLCamera:
-        return TGLCamera(self, int(camera))
+        made = TGLPerspectiveCamera if camera <= self.kCameraPerspXOY else TGLOrthoCamera
+        return made(self, int(camera))
+
+    def GetLightSet(self) -> TGLLightSet:
+        return self._lights
 
     def GetAutoRotator(self) -> TGLAutoRotator:
         if self._rotator is None:

@@ -28,12 +28,15 @@ from .compare import compare_images
 from .contextmenu import TContextMenu
 from .curly import TCurlyArc, TCurlyLine
 from .decorations import TFrame
+from .gllights import TGLLightSet
 from .globjects import TGLParametricEquation, TGLTH3Composition, TGLVertex3
 from .glviewer import (
     TGLAutoRotator,
     TGLCamera,
     TGLClip,
     TGLClipSet,
+    TGLOrthoCamera,
+    TGLPerspectiveCamera,
     TGLRnrCtx,
     TGLUtil,
     TGLViewer,
@@ -78,7 +81,8 @@ __all__ = [
     "TContextMenu",
     # the OpenGL viewer
     "TGLViewer", "TGLSAViewer", "TGLEmbeddedViewer", "TGLRnrCtx", "TGLUtil", "TGLClip",
-    "TGLClipSet", "TGLCamera", "TGLAutoRotator", "TViewer3DPad",
+    "TGLClipSet", "TGLLightSet", "TGLCamera", "TGLOrthoCamera", "TGLPerspectiveCamera",
+    "TGLAutoRotator", "TViewer3DPad",
     "TGLTH3Composition", "TGLParametricEquation", "TGLVertex3",
     # pads
     "TCanvas", "TPad", "gPad", "TFrame",

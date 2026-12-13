@@ -247,6 +247,45 @@ def test_the_clip_set_keeps_a_plane_and_a_box_and_clips_with_the_one_chosen(
     assert _summary(drawn)["clip"]["type"] == 0
 
 
+def test_an_orthographic_camera_is_one_and_says_whether_it_may_turn(drawn: TGLViewer) -> None:
+    assert type(drawn.CurrentCamera()) is ROOT.TGLPerspectiveCamera
+    drawn.SetCurrentCamera(TGLViewer.kCameraOrthoXOY)
+    camera = drawn.CurrentCamera()
+    assert type(camera) is ROOT.TGLOrthoCamera and camera.IsOrthographic()
+    assert (camera.GetEnableRotate(), camera.GetDollyToZoom()) == (False, True)
+    camera.SetEnableRotate(True)
+    camera.SetDollyToZoom(False)
+    assert (camera.GetEnableRotate(), camera.GetDollyToZoom()) == (True, False)
+
+
+def test_the_lamps_are_put_out_one_at_a_time_as_roots_are(
+    drawn: TGLViewer, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """What ROOT 6.40.04's ``TGLLightSet`` answers to the same calls."""
+    lights = drawn.GetLightSet()
+    assert lights is drawn.GetLightSet() and lights.GetLightState() == 31
+    lights.SetLight(ROOT.TGLLightSet.kLightLeft, False)
+    lights.ToggleLight(ROOT.TGLLightSet.kLightTop)
+    assert lights.GetLightState() == 21
+    lights.ToggleLight(ROOT.TGLLightSet.kLightSpecular)
+    assert not lights.GetUseSpecular()
+    lights.SetLight(ROOT.TGLLightSet.kLightSpecular, True)
+    assert lights.GetUseSpecular() and lights.GetLightState() == 277
+    lights.SetLight(31, True)
+    lights.ToggleLight(31)
+    assert capfd.readouterr().err == (
+        "Error in <TGLLightSet::TGLViewer::ToggleLight>: invalid light type\n"
+        "Error in <TGLLightSet::TGLLightSet::ToggleLight>: invalid light type\n"
+    )
+    lights.SetUseSpecular(False)
+    powers = lights.GetFrontPower(), lights.GetSidePower(), lights.GetSpecularPower()
+    assert powers == (0.4, 0.7, 0.8)
+    for number, name in enumerate(("Front", "Side", "Specular")):
+        getattr(lights, f"Set{name}Power")(number)
+        assert getattr(lights, f"Get{name}Power")() == number
+    assert not lights.GetUseSpecular()
+
+
 def test_the_auto_rotator_turns_the_camera_until_stopped(drawn: TGLViewer) -> None:
     rotator = drawn.GetAutoRotator()
     assert rotator is drawn.GetAutoRotator()
@@ -440,6 +479,15 @@ def test_the_window_is_roots_gl_viewer_with_its_menus(window: glwindows.TGLSAVie
     assert cameras["Perspective (Floor XOZ)"].isChecked()
     assert "Ortho allow dolly" in cameras
     assert list(_menu(window, "&Help")) == ["Help on GL Viewer...", "&About ROOT..."]
+
+
+def test_a_program_is_told_when_the_window_is_closed(window: glwindows.TGLSAViewer) -> None:
+    """``sav->GetFrame()->Connect("CloseWindow()", "TTimer", &timer, "TurnOff()")``."""
+    timer = ROOT.TTimer(25)
+    timer.TurnOn()
+    assert window.GetFrame().Connect("CloseWindow()", "TTimer", timer, "TurnOff()")
+    window.CloseWindow()
+    assert not timer.IsRunning()
 
 
 def test_the_menus_change_the_camera_and_say_which_is_in_use(

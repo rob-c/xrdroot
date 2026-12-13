@@ -19,6 +19,7 @@ from typing import Any
 from ..core.troot import gROOT
 from .glpieces import _volume_of
 from .glviewer import TGLViewer
+from .signals import Signals
 
 __all__ = ["TGLSAViewer", "TGLEmbeddedViewer"]
 
@@ -51,6 +52,12 @@ def _showing() -> bool:
     from ...gui.browser.qt import has_display
 
     return not gROOT.IsBatch() and has_display()
+
+
+class _Frame(Signals):
+    """What a program connects to of the frame a viewer sits in: that it was closed."""
+
+    signals = frozenset({"CloseWindow()"})
 
 
 class _Menus:
@@ -93,7 +100,7 @@ class TGLSAViewer(TGLViewer):
         super().__init__(_pad_of(given))
         self._window: Any = None
         self._frame: Any = None
-        self._menus_hidden = self._ortho_rotate = self._ortho_dolly = False
+        self._menus_hidden = False
         self._close_entries = True
         browser = _embedding_browser()
         if browser is not None:
@@ -107,8 +114,9 @@ class TGLSAViewer(TGLViewer):
         if self._window is None:
             from ...gui.glviewer.window import GLWindow
 
-            self._window = GLWindow(self._make_view(), self.TITLE, self.WIDTH, self.HEIGHT,
-                                    _Menus(self).all)  # fmt: skip
+            made = type("TGLSAFrame", (_Frame, GLWindow), {})
+            self._window = made(self._make_view(), self.TITLE, self.WIDTH, self.HEIGHT,
+                                _Menus(self).all)  # fmt: skip
         return self._window
 
     def Show(self) -> None:
@@ -169,6 +177,7 @@ class TGLSAViewer(TGLViewer):
         if self._frame is not None:
             self._frame.browser.RemoveTab(*self._frame.place())
         if self._window is not None:
+            self._window.Emit("CloseWindow()")
             self._window.close()
             self._window = None
         self.Close()
@@ -204,7 +213,7 @@ class TGLEmbeddedViewer(TGLSAViewer):
     its tab. Made with no browser filling a tab, it opens as the stand-alone one does."""
 
 
-class _GLFrame:
+class _GLFrame(_Frame):
     """The viewer as one of a browser's right-hand tabs: its menus, and the tree it follows."""
 
     kind = "opengl"
