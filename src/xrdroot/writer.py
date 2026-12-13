@@ -1373,9 +1373,8 @@ MAP_KINDS = (4, 5, 12, 13)
 #: ``TStreamerElement::kHasRange``: the element's title holds a packing range, which ROOT
 #: reads the title for only when this bit says to - without it the range is not there.
 HAS_RANGE = 1 << 6
-#: The streamer types a range packs: ``Double32_t`` and ``Float16_t`` - and, with ``kOffsetL``
-#: or ``kOffsetP`` on top, a fixed array of them and one another member counts.
-PACKED_TYPES = (9, 19, 29, 39, 49, 59)
+#: The streamer types a range packs: ``Double32_t`` and ``Float16_t``.
+PACKED_TYPES = (9, 19)
 
 
 def _ranged(stype: int, title: str) -> bool:

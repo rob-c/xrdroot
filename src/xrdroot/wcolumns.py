@@ -21,7 +21,6 @@ from .wtree import _Column, _rows_of, _Variable
 
 __all__ = [
     "MemberColumn",
-    "CounterColumn",
     "MemberRows",
     "StringRows",
     "CountColumn",
@@ -95,20 +94,6 @@ class MemberColumn(_ElementColumn, _Column):
                 f"{self.name!r} takes one number per entry, and these are shaped {given.shape}"
             )
         return pack_member(self.stype, self.comment, given), None
-
-
-class CounterColumn(MemberColumn):
-    """The member saying how long another is - the ``fN`` of ``Float_t *fX; //[fN]`` - the
-    most it ever said kept, which is the ``fMaximum`` of its branch."""
-
-    __slots__ = ("maximum",)
-
-    def __init__(self, name: str, stype: int, comment: str, basket_size: int) -> None:
-        super().__init__(name, stype, comment, basket_size)
-        self.maximum = 0
-
-    def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
-        self.maximum = max(self.maximum, int(np.frombuffer(raw, ">i4").max(initial=0)))
 
 
 class MemberRows(_ElementColumn, _Variable):

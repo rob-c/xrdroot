@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from ...wpacking import BASIC
 from .sizes import Streamed, streamed
 from .store import OBJECT, TEXT, TEXTS, VECTOR, Store
 
@@ -277,7 +276,7 @@ def _read_leaf(label: str, branch: Any) -> LeafInfo:
     from ...cppstd.containers import element_spelling
 
     vector = leaf.classname == "TLeafElement" and element_spelling(record.classname) is not None
-    typename = _element_type(record) if leaf.classname == "TLeafElement" else _typename(leaf)
+    typename = record.classname if leaf.classname == "TLeafElement" else _typename(leaf)
     counter = leaf.count.name if leaf.count is not None else None
     return LeafInfo(
         leaf.name or label,
@@ -294,17 +293,6 @@ def _read_leaf(label: str, branch: Any) -> LeafInfo:
     )
 
 
-def _element_type(record: Any) -> str:
-    """``TBranchElement::GetTypeName``: the type of the number - or of each of the numbers - a
-    member is, by its streamer type, and the branch's class for anything else."""
-    stype = record.element[6] if record.element is not None else WHOLE_OBJECT
-    number = BASIC.get(stype % ARRAYS) if 0 < stype < OBJECTS else None
-    return str(record.classname) if number is None else number[2]
-
-
-#: ``fStreamerType``: a branch of a whole object's, what ``kOffsetL`` and ``kOffsetP`` add to
-#: the type of an array's numbers, and where the types of objects begin.
-WHOLE_OBJECT, ARRAYS, OBJECTS = -1, 20, 60
 #: ``TBranchElement``'s ``fID`` for the top of a split object.
 SPLIT_TOP = -2
 
