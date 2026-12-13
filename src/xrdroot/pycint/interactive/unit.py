@@ -37,6 +37,12 @@ from ...pycxx.errors import CxxError as CintError
 from ...pycxx.errors import Refusal
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.runtime.objects import static_storage
+from ...pycxx.runtime.overloads import (
+    declare_functions,
+    forget_functions,
+    overloaded_elsewhere,
+    refresh_functions,
+)
 from ..declaring import translate_declaring
 from ..execute import session_dialect
 from .classify import Kind, kind
@@ -240,7 +246,8 @@ class Unit:
         source = "\n".join(self.lines + chunk.lines) + "\n"
         try:
             directories = [self.directory, *self.includes]
-            return translate_declaring(source, FILE, directories, session_dialect())
+            shared = overloaded_elsewhere(self.namespace)
+            return translate_declaring(source, FILE, directories, session_dialect(), shared)
         except Refusal as why:
             refused = self._diagnostic(chunk, why.where, why.why)
             refused.translating = True
@@ -278,7 +285,7 @@ class Unit:
         if outcome.valued:
             outcome.value = self.namespace.pop(declared[chunk.capture][0], None)
         self._keep(chunk, keys, declared)
-        _export(self.namespace, declared)
+        _export(self.namespace, declared, made.functions)
         return outcome
 
     def _outcome(self, chunk: Chunk, declared: dict[str, tuple[str, str | None]]) -> Outcome:
@@ -336,13 +343,12 @@ class Unit:
         label = f"<ROOT_prompt {self.serial}>"
         self.serial += 1
         self.maps[label] = made.source_map
-        code = compile(ast.Module(body=selected, type_ignores=[]), label, "exec")
         classes = {statement.name: self.namespace[statement.name] for statement in selected
                    if isinstance(statement, ast.ClassDef)
                    and isinstance(self.namespace.get(statement.name), type)}  # fmt: skip
         before = set(self.namespace)
         try:
-            exec(code, self.namespace)
+            self._define(made, selected, label)
             merged(self.namespace, classes)
             self.bound = [name for name in self.namespace if name not in before]
         except (SystemExit, KeyboardInterrupt):
@@ -352,6 +358,20 @@ class Unit:
         except Exception as why:
             where = self._located(why)
             raise self._diagnostic(chunk, where, f"{type(why).__name__}: {why}") from None
+
+    def _define(self, made: Any, selected: list[ast.stmt], label: str) -> None:
+        """Run an input's statements in two: up to the last function it defines, and those
+        after, which are to find that function in one set with the others of its name that
+        the inputs and the macros before it defined."""
+        functions = {name: notes for name, notes in made.functions.items()
+                     if not name.startswith("xrdroot_")}  # fmt: skip
+        last = max((index for index, statement in enumerate(selected, start=1)
+                    if _defines(statement, functions)), default=0)  # fmt: skip
+        refresh_functions(self.namespace)
+        for part in (selected[:last], selected[last:]):
+            code = compile(ast.Module(body=part, type_ignores=[]), label, "exec")
+            exec(code, self.namespace)
+            declare_functions(self.namespace, functions)
 
     def _located(self, why: BaseException) -> tuple[str, int] | None:
         """The C++ line ``why`` was raised at: of the innermost prompt line it went through."""
@@ -387,7 +407,7 @@ class Unit:
                 self.code.pop(key, None)
             for name in reversed(names):
                 _destroyed(self.namespace.pop(name, None))
-                DECLARED.pop(name, None)
+                forget_functions(name, FILE)
 
     # -- reporting -----------------------------------------------------------------------
 
@@ -447,19 +467,30 @@ def _opened(piece: Piece) -> Piece:
     return replace(piece, text=text[:-1].rstrip(), end="open", parts=piece.parts[:-1])
 
 
-def _export(namespace: dict[str, Any], declared: dict[str, tuple[str, str | None]]) -> None:
+def _export(
+    namespace: dict[str, Any], declared: dict[str, tuple[str, str | None]], functions: Any
+) -> None:
     """What the unit has declared, where a macro run later looks for the names it does not
     declare itself: cling's macros see the prompt's variables, functions and classes.
 
-    A variable is handed over as it is now - an object is that object, a number its value.
+    A variable is handed over as it is now - an object is that object, a number its value. The
+    ``functions`` are there already, in one set a name with those the macros declared.
     """
     names = {name: namespace[python] for name, (python, _) in declared.items()
-             if not name.startswith("xrdroot_") and python in namespace}  # fmt: skip
+             if python in namespace}  # fmt: skip
     names.update({name: value for name, value in namespace.items()
-                  if getattr(value, "__module__", None) == "__cint__"
-                  and not name.startswith("xrdroot_")})  # fmt: skip
+                  if getattr(value, "__module__", None) == "__cint__"})  # fmt: skip
     DECLARED.update({name: value.value if isinstance(value, Cell) else value
-                     for name, value in names.items()})  # fmt: skip
+                     for name, value in names.items()
+                     if not name.startswith("xrdroot_") and name not in functions})  # fmt: skip
+
+
+def _defines(statement: ast.stmt, functions: Any) -> bool:
+    """Whether ``statement`` gives one of ``functions`` its name: a ``def``, or the set that
+    chooses among several."""
+    if isinstance(statement, ast.Assign):
+        return isinstance(statement.targets[0], ast.Name) and statement.targets[0].id in functions
+    return isinstance(statement, ast.FunctionDef) and statement.name in functions
 
 
 def _destroyed(value: Any) -> None:

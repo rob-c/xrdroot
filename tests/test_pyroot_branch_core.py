@@ -77,12 +77,15 @@ def test_contour_levels_are_even_by_default_or_the_users_given() -> None:
     assert (h.GetContour(), h.TestBit(1 << 10)) == (0, False)
 
 
-def test_the_chi_square_density_at_its_origin_is_roots() -> None:
+def test_the_chi_square_density_at_its_origin_is_roots(monkeypatch: Any) -> None:
     """At ``x0``: infinite for one degree of freedom, a half for two, zero for three."""
     pdf = ROOT.Math.chisquared_pdf
     assert (pdf(0, 1), pdf(0, 2), pdf(0, 3), pdf(-1, 3)) == (math.inf, 0.5, 0.0, 0.0)
     assert pdf(2.5, 3) == pytest.approx(0.18072239266818127, rel=1e-15)
-    assert ROOT.TMath.ChisquareQuantile(0.95, 3) == 7.814727903253585
+    # x86-64's digits, and arm64's, where ROOT's compiler fuses each multiply and add
+    for contracts, digits in ((False, 7.814727903253585), (True, 7.81472790325358)):
+        monkeypatch.setattr("pymaths.contraction.CONTRACTS", contracts)
+        assert ROOT.TMath.ChisquareQuantile(0.95, 3) == digits
 
 
 def test_the_minimizer_defaults_are_the_one_table_the_engine_reads(monkeypatch: Any) -> None:

@@ -272,6 +272,13 @@ def test_an_address_printed_straight_after_text_is_masked_and_a_short_hex_number
     assert lines == ["ctor TMrbSubevent_Caen0x<addr>", "mask0x1f", "id 0x<addr>"]
 
 
+def test_the_day_pythias_banner_was_printed_is_masked_and_no_other_date_in_words_is():
+    lines = compare.normalise(
+        "Now is 08 Dec 2026 at 21:14:05 |\nThe first run was taken on 08 Dec 2026"
+    )
+    assert lines == ["Now is <date> at <time> |", "The first run was taken on 08 Dec 2026"]
+
+
 def test_a_stopwatchs_times_are_masked_and_the_rest_of_its_line_kept():
     """minuit2FitBench2D.C prints each fitter's real and CPU time, which differ run to run."""
     lines = compare.normalise("Fumili, npass=0  : RT=  2.013 s, Cpu=  0.110 s\nRT= 1 s")

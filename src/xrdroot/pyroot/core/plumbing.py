@@ -22,7 +22,7 @@ NAMES = (
 "TFileHandler", "TFileInfoMeta", "TFileMergeInfo", "TFunction",
 "TGLManager", "TGLPaintDevice", "TGlobalMappedFunction", "TGuiFactory",
 "TInspectorImp", "TIsAProxy", "TListOfDataMembers",
-"TListOfEnumsWithLockIter", "TListOfFunctionTemplates", "TListOfFunctions",
+"TListOfEnumsWithLockIter", "TListOfFunctionTemplates",
 "TListOfFunctionsIter", "TLockGuard", "TMD5", "TMacOSXSystem", "TMemberInspector",
 "TMemberStreamer", "TMessageHandler", "TNotifyLinkBase",
 "TObjOptLink", "TObjectRefSpy", "TObjectSpy", "TObjectTable", "TOptionListItem",

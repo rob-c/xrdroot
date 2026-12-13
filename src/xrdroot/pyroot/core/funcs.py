@@ -177,6 +177,52 @@ def standard_function(name: str) -> Any:
     return found
 
 
+_CALL_IDENT = re.compile(r"\b([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*\(")
+_VAR_NDIM = (("t", 4), ("z", 3), ("y", 2))
+
+
+def _resolve_declared_call(name: str, declared: dict[str, Any]) -> Any:
+    """Resolve a C++ free function or ``Class::method`` callable from ``DECLARED``."""
+    parts = name.split("::")
+    cur: Any = declared.get(parts[0])
+    for part in parts[1:]:
+        cur = getattr(cur, part, None) if cur is not None else None
+    return cur if callable(cur) else None
+
+
+def _coord(xs: Any, index: int) -> int | float:
+    """Coordinate ``index`` as ``int`` when integral, else ``float``."""
+    val = float(xs[index]) if len(xs) > index else 0.0
+    return int(val) if val.is_integer() else val
+
+
+def _interpreted_formula(name: str, text: str, title: str) -> Any:
+    """Build a callable-backed :class:`Function` when ``text`` invokes interpreted C++ calls."""
+    from ...pycxx.runtime.namespace import DECLARED
+
+    calls = {m.group(1) for m in _CALL_IDENT.finditer(text)}
+    env: dict[str, Any] = {}
+    expr = text
+    for idx, call in enumerate(sorted(calls, key=len, reverse=True)):
+        fn = _resolve_declared_call(call, DECLARED)
+        if fn is not None:
+            alias = f"_fn_{idx}"
+            env[alias] = fn
+            expr = re.sub(rf"\b{re.escape(call)}\b", alias, expr)
+    if not env:
+        return None
+    ndim = next((dim for var, dim in _VAR_NDIM if re.search(rf"\b{var}\b", expr)), 1)
+    code = compile(expr, "<TFormula>", "eval")
+
+    def model(xs: Any, _params: Any) -> float:
+        ns = {**env, "x": _coord(xs, 0), "y": _coord(xs, 1), "z": _coord(xs, 2), "t": _coord(xs, 3)}
+        return float(eval(code, {"__builtins__": {}}, ns))
+
+    made = Function.from_callable(name, adapted(model, ndim), 0, dimensions=ndim, range=(0.0, 1.0))
+    made._named()["fTitle"] = title
+    return made
+
+
 class TFormula(TNamed):
     """``TFormula``: a formula of variables and parameters, in ROOT's language."""
 
@@ -186,8 +232,15 @@ class TFormula(TNamed):
     def __init__(self, name: Any = "", formula: Any = "", *rest: Any) -> None:
         super().__init__()
         text = composed(str(formula)) if formula else "0"
-        # A formula is a TFormula of its own, as ROOT writes one, not the TF1 holding it.
-        self._xrd = Function(str(name), text, title=str(formula) or "0").as_formula()
+        title = str(formula) or "0"
+        try:
+            # A formula is a TFormula of its own, as ROOT writes one, not the TF1 holding it.
+            self._xrd = Function(str(name), text, title=title).as_formula()
+        except Exception:
+            interpreted = _interpreted_formula(str(name), text, title)
+            if interpreted is None:
+                raise
+            self._xrd = interpreted
         remember(self._xrd, self)
         if name:
             _register(self)

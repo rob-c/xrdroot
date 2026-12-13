@@ -284,9 +284,14 @@ class Booked:
         """``SetDirectory``: kept in ``directory`` from now on - or, given ``nullptr``, nowhere."""
         if self._directory is not None:
             self._directory.Remove(self)
-        if directory is not None and directory != 0:
+        if directory is not None and directory != 0 and bool(directory):
             real = directory.__real__() if hasattr(directory, "__real__") else directory
             real.Append(self, True)
+            self._directory = real
+            self.__python_owns__ = False
+        else:
+            self._directory = None
+            self.__python_owns__ = True
 
     def GetDirectory(self) -> Any:
         return self._directory

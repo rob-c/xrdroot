@@ -115,6 +115,19 @@ class Drawn:
                 return self._accessor(name[:3], found)
         raise AttributeError(f"ROOT's {self.classname} has {name}; xrdroot.pyroot's does not yet")
 
+    @property
+    def __python_owns__(self) -> bool:
+        """Whether Python owns this drawable's lifetime (matches PyROOT/cppyy)."""
+        from ..core.objects import get_ownership
+
+        return get_ownership(self)
+
+    @__python_owns__.setter
+    def __python_owns__(self, owned: bool) -> None:
+        from ..core.objects import SetOwnership
+
+        SetOwnership(self, owned)
+
     def _accessor(self, verb: str, found: tuple[str, str, type]) -> Callable[..., Any]:
         member, _field, kind = found
         if verb == "Get":

@@ -288,19 +288,21 @@ def run_source(
     use_cache: bool = False,
     call: bool = True,
     dialect: Any = None,
+    kept: bool = True,
 ) -> Any:
     """Translate and run a macro's text; call its function (or unnamed block) with ``args``.
 
     With ``root``, ROOT's names are looked up there rather than in
     :mod:`xrdroot.pyroot`; with ``call`` false, the macro's names are what is
     handed back. ``dialect`` is the run's, when the caller took it before the
-    macro's own ``#define`` lines were kept for it.
+    macro's own ``#define`` lines were kept for it. With ``kept`` false, what the
+    text declares is no macro's, and lines run later do not find it.
     """
     preload(source)
     before = dict(DECLARED) if declares_namespaces(source) else None
     done = _cxx.run_source(
         source, file, args, dialect=dialect or session_dialect(), namespace=root,
-        use_cache=use_cache, call=call,
+        use_cache=use_cache, call=call, kept=kept,
     )
     if before is None:
         return done

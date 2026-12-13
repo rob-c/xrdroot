@@ -166,11 +166,68 @@ def _rvec_of(kind: Any) -> type:
     return RVec[kind]  # type: ignore[no-any-return]
 
 
+_STD_ARRAY_CLASSES: dict[tuple[str, int], type] = {}
+
+
+def _array_init(self: Any, values: Iterable[Any] = ()) -> None:
+    """Initialise a fixed-length ``std::array<T, N>`` with C++ brace-elision semantics."""
+    super(type(self), self).__init__(self._array_size)
+    for index, value in enumerate(_generic._unbraced(values)):
+        self[index] = value
+
+
+def _array_tolist(self: Any) -> list[Any]:
+    """Convert ``std::array<T, N>`` elements to plain Python values recursively."""
+    return [item.tolist() if hasattr(item, "tolist") else item for item in self]
+
+
+def _std_array_of(kind: Any, size: Any) -> type:
+    """``std::array<T, N>`` subclassing ``vector<T>`` with ROOT's exact ``array<T,N>`` name."""
+    inner = _spelled(kind)
+    count = int(str(size).rstrip("uUlL"))
+    key = (inner, count)
+    made = _STD_ARRAY_CLASSES.get(key)
+    if made is None:
+        base = _generic._arrayed(kind)
+        name = f"array<{inner},{count}>"
+        made = type(name, (base,), {
+            "__cpp_name__": f"std::{name}",
+            "__init__": _array_init,
+            "tolist": _array_tolist,
+            "_is_std_array": True,
+            "_array_size": count,
+        })
+        _STD_ARRAY_CLASSES[key] = made
+    return made
+
+
+class _StdArrayTemplate(_ArrayTemplate):
+    """``std::array<T, N>`` template accepting a type and an integer length."""
+
+    def __getitem__(self, arguments: Any) -> type:
+        if isinstance(arguments, str):
+            parts = _split_arguments(arguments)
+            return _std_array_of(parts[0], parts[1])
+        kind, size = arguments
+        return _std_array_of(kind, size)
+
+    def __call__(self, values: list[Any]) -> Any:
+        return super().__getitem__((_generic.deduced(values), len(values)))(values)
+
+
 _generic.set_type_resolver(_resolve_root_type)
 TEMPLATES.update({
     name: _Template("RVec", 1, _rvec_of)
     for name in ("RVec", "ROOT::RVec", "ROOT::VecOps::RVec", "VecOps::RVec")
 })
+def _move(value: Any) -> Any:
+    """``std::move``: transfer ownership for movable wrappers, else return ``value``."""
+    mover = getattr(value, "_cint_move", None)
+    return mover() if callable(mover) else value
+
+
+std.array = _StdArrayTemplate()
+std.move = staticmethod(_move)  # type: ignore[method-assign]
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.
@@ -180,6 +237,50 @@ vars(_generic).update({
     "_rvec_of": _rvec_of,
 })
 _generic.STRINGS = STRINGS
+
+
+class _UnderlyingTag:
+    """Type tag returned by ``std::underlying_type<E>::type`` for ``typeid(...)`` lookup."""
+
+    def __init__(self, cpp_type: str) -> None:
+        self._cpp_type = cpp_type
+
+    def ClassName(self) -> str:
+        return self._cpp_type
+
+
+def _underlying_tag(kind: Any) -> _UnderlyingTag:
+    """Resolve the underlying integer type name for ``std::underlying_type<E>::type``."""
+    from .core.reflection import DATA_TYPES
+    from .core.troot import find_enum
+
+    name = str(kind).strip()
+    found = find_enum(name)
+    if found is not None:
+        entry = DATA_TYPES.get(found.GetUnderlyingType())
+        if entry is not None:
+            return _UnderlyingTag(entry[0])
+    return _UnderlyingTag("unsigned int" if name == "int" else name)
+
+
+class _UnderlyingTypeAttr:
+    """``std::underlying_type::type[T]`` as emitted when ``::type`` is indexed directly."""
+
+    def __getitem__(self, kind: Any) -> _UnderlyingTag:
+        return _underlying_tag(kind)
+
+
+class _UnderlyingTypeTrait:
+    """``std::underlying_type<E>::type`` supporting both ``[E].type`` and ``.type[E]`` forms."""
+
+    type = _UnderlyingTypeAttr()
+
+    def __getitem__(self, kind: Any) -> Any:
+        tag = _underlying_tag(kind)
+        return type("_UnderlyingResult", (), {"type": tag})
+
+
+std.underlying_type = _UnderlyingTypeTrait()  # type: ignore[attr-defined]
 # ``ROOT.vector``: cppyy resolves a bare ``vector`` in the ROOT namespace to ``std::vector``,
 # so a script writes ``ROOT.vector[float]()`` as readily as ``ROOT.std.vector('float')``.
 _generic.__dict__["vector"] = TEMPLATES["vector"]

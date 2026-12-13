@@ -84,6 +84,23 @@ class TGraph2D(TNamed, TAttLine, TAttFill, TAttMarker):
         TNamed.SetTitle(self, title)
         self._xrd.members["TNamed"]["fTitle"] = str(title)
 
+    def GetDirectory(self) -> Any:
+        return getattr(self, "_directory", None)
+
+    def SetDirectory(self, directory: Any) -> None:
+        current = getattr(self, "_directory", None)
+        if current is not None and hasattr(current, "Remove"):
+            current.Remove(self)
+        if directory is not None and directory != 0 and bool(directory):
+            real = directory.__real__() if hasattr(directory, "__real__") else directory
+            if hasattr(real, "Append"):
+                real.Append(self, True)
+            self._directory: Any = real
+            self.__python_owns__ = False
+        else:
+            self._directory = None
+            self.__python_owns__ = True
+
     # -- points ------------------------------------------------------------------------------
 
     def GetN(self) -> int:

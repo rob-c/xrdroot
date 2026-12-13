@@ -96,7 +96,9 @@ class MCMCIntervalPlot(Named):
 
         shortest = self._interval.GetIntervalType() == kShortest
         dimension = len(list(self._interval.GetAxes()))
-        if dimension == 2 and shortest:
+        if shortest and self._interval.GetUseKeys():
+            self._draw_keys(dimension)
+        elif dimension == 2 and shortest:
             self._draw_2d(str(options or ""))
         elif dimension == 1:
             self._draw_1d(str(options or ""), shortest)
@@ -104,6 +106,32 @@ class MCMCIntervalPlot(Named):
             where = "DrawHistInterval" if shortest else "DrawTailFractionInterval"
             log(None, ERROR, "InputArguments", f"MCMCIntervalPlot::{where}:  Sorry: "
                 f"{dimension}-D plots not currently supported")  # fmt: skip
+
+    def _draw_keys(self, dimension: int) -> None:
+        """``DrawKeysPdfInterval``, of a chain with no keys density to draw: what ROOT says of
+        one of two parameters. The interval refuses any other chain's itself."""
+        interval = self._interval
+        interval.GetPosteriorKeysPdf()
+        where = "DrawKeysPdfInterval" if dimension == 2 else "DrawPosteriorKeysPdf"
+        log(None, ERROR, "InputArguments",
+            f"MCMCIntervalPlot::{where}: Couldn't get posterior Keys PDF.")  # fmt: skip
+        if dimension == 2:
+            return
+        param = next(iter(interval.GetAxes()))
+        height = interval.GetKeysMax()
+        upper, lower = interval.UpperLimit(param), interval.LowerLimit(param)
+        self._kept = self._ends(lower, upper, height, "")
+
+    def _ends(self, lower: float, upper: float, height: float, options: str) -> list[Any]:
+        """A line at each end of the interval."""
+        from ..graphics.shapes import TLine
+
+        lines = [TLine(lower, 0, lower, height), TLine(upper, 0, upper, height)]
+        for line in lines:
+            line.SetLineColor(self._line_color)
+            line.SetLineWidth(self._line_width)
+            line.Draw(options)
+        return lines
 
     def _draw_2d(self, options: str) -> None:
         """``DrawHistInterval`` of two parameters: the posterior's contour at the cutoff."""
@@ -122,8 +150,6 @@ class MCMCIntervalPlot(Named):
         hist.Draw(options)
 
     def _draw_1d(self, options: str, shortest: bool) -> None:
-        from ..graphics.shapes import TLine
-
         param = next(iter(self._interval.GetAxes()))
         upper, lower = self._interval.UpperLimit(param), self._interval.LowerLimit(param)
         if self._posterior is None:
@@ -147,12 +173,7 @@ class MCMCIntervalPlot(Named):
         copy.SetFillColor(self._shade_color)
         hist.Draw(options)
         copy.Draw("HIST SAME")
-        lines = [TLine(lower, 0, lower, 1), TLine(upper, 0, upper, 1)]
-        for line in lines:
-            line.SetLineColor(self._line_color)
-            line.SetLineWidth(self._line_width)
-            line.Draw(options)
-        self._kept = [copy, *lines]
+        self._kept = [copy, *self._ends(lower, upper, 1, options)]
 
     def DrawChainScatter(self, xVar: Any, yVar: Any) -> None:
         """The chain's walk in two parameters: its points in violet, its burn-in pink, its

@@ -19,8 +19,29 @@ from .attributes import (
     RNTupleAttrSetWriter,
 )
 from .fields import RFieldPtr
-from .importer import RNTupleImporter
-from .model import REntry, RField, RFieldBase, RFieldToken, RNTupleModel, RResult
+from .importer import RNTupleImporter, RNTupleInspector, RNTupleMergeOptions, RNTupleMerger
+from .model import (
+    ENTupleColumnType,
+    RArrayField,
+    RAtomicField,
+    REntry,
+    RException,
+    RField,
+    RFieldBase,
+    RFieldToken,
+    RFieldZero,
+    RMapField,
+    RNTupleModel,
+    ROptionalField,
+    RPairField,
+    RRecordField,
+    RResult,
+    RRVecField,
+    RSetField,
+    RTupleField,
+    RVariantField,
+    RVectorField,
+)
 from .processor import RNTupleOpenSpec, RNTupleProcessor
 from .reading import ENTupleInfo, RNTupleDescriptor, RNTupleReader, RNTupleView
 from .views import (
@@ -38,10 +59,24 @@ from .writing import (
 )
 
 __all__ = [
+    "RException",
+    "ENTupleColumnType",
     "RNTupleModel",
     "REntry",
     "RField",
     "RFieldBase",
+    "RFieldZero",
+    "RAtomicField",
+    "RVectorField",
+    "RRVecField",
+    "ROptionalField",
+    "RVariantField",
+    "RTupleField",
+    "RPairField",
+    "RArrayField",
+    "RSetField",
+    "RMapField",
+    "RRecordField",
     "RResult",
     "RFieldPtr",
     "RFieldToken",
@@ -53,6 +88,9 @@ __all__ = [
     "RNTupleReader",
     "RNTupleView",
     "RNTupleDescriptor",
+    "RNTupleInspector",
+    "RNTupleMerger",
+    "RNTupleMergeOptions",
     "ENTupleInfo",
     "RNTupleOpenSpec",
     "RNTupleProcessor",
@@ -74,6 +112,9 @@ EXPERIMENTAL: dict[str, Any] = {
     "RNTupleAttrSetReader": RNTupleAttrSetReader,
     "RNTupleAttrSetWriter": RNTupleAttrSetWriter,
     "RNTupleImporter": RNTupleImporter,
+    "RNTupleInspector": RNTupleInspector,
+    "RNTupleMerger": RNTupleMerger,
+    "RNTupleMergeOptions": RNTupleMergeOptions,
 }
 
 #: ``ROOT::NTupleSize_t``: an entry's number, which is a Python ``int``.

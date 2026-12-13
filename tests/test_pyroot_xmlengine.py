@@ -92,3 +92,89 @@ def test_nodes_are_added_after_others_moved_and_unlinked(tmp_path: Any) -> None:
     empty = xml.NewDoc()
     xml.SaveDoc(empty, str(tmp_path / "empty.xml"))
     assert (tmp_path / "empty.xml").read_text() == '<?xml version="1.0"?>\n'
+
+
+#: A document of every kind of child, and what ROOT 6.40.04's ``SaveDoc`` writes of it when it
+#: has been read: the blanks before a text are dropped and those after it are kept.
+MIXED = """<?xml version="1.0"?>
+<m a="1">
+  <c1>Content</c1>
+  <!-- a note -->
+  <c2><s>t</s><s/></c2>
+  <c3>text<b/></c3>
+  <c4><b/>tail</c4>
+  <c6>  two  words </c6>
+</m>
+"""
+MIXED_AS_ROOT_SAVES_IT = """<?xml version="1.0"?>
+<m a="1">
+  <c1>Content</c1>
+  <!-- a note -->
+  <c2>
+    <s>t</s>
+    <s/>
+  </c2>
+  <c3>
+    text
+    <b/>
+  </c3>
+  <c4>
+    <b/>
+    tail
+  </c4>
+  <c6>two  words </c6>
+</m>
+"""
+
+
+def test_the_text_and_the_comments_of_a_document_read_are_written_back_as_such(
+    tmp_path: Any,
+) -> None:
+    xml = ROOT.TXMLEngine()
+    doc = xml.ParseString(MIXED)
+    xml.SaveDoc(doc, str(tmp_path / "lines.xml"))
+    xml.SaveDoc(doc, str(tmp_path / "line.xml"), 0)
+    one_line = "".join(line.lstrip() for line in MIXED_AS_ROOT_SAVES_IT.splitlines())
+    assert (tmp_path / "lines.xml").read_text() == MIXED_AS_ROOT_SAVES_IT
+    assert (tmp_path / "line.xml").read_text() == one_line
+
+
+def test_the_text_of_an_element_is_the_first_of_its_children() -> None:
+    """``GetNodeContent`` answers for a text that comes first, and no other, as in ROOT."""
+    xml = ROOT.TXMLEngine()
+    main = xml.DocGetRootElement(xml.ParseString(MIXED))
+    walked = []
+    child = xml.GetChild(main)
+    while child is not None:
+        walked.append((xml.GetNodeName(child), xml.GetNodeContent(child)))
+        child = xml.GetNext(child)
+    assert walked == [
+        ("c1", "Content"), ("c2", None), ("c3", "text"), ("c4", None), ("c6", "two  words "),
+    ]  # fmt: skip
+
+
+def test_a_text_is_set_before_the_children_there_are_and_a_comment_after_them() -> None:
+    xml = ROOT.TXMLEngine()
+    main = xml.NewChild(None, 0, "main")
+    made = xml.NewChild(main, 0, "new", "made")
+    xml.NewChild(made, 0, "sub", "x")
+    late = xml.NewChild(main, 0, "late")
+    xml.NewChild(late, 0, "z")
+    xml.SetNodeContent(made, "changed")
+    xml.SetNodeContent(late, "first")
+    assert (xml.AddComment(main, "c"), xml.AddComment(None, "c")) == (True, False)
+    doc = xml.NewDoc()
+    xml.DocSetRootElement(doc, main)
+    assert xml.SaveDocToString(doc) == """<?xml version="1.0"?>
+<main>
+  <new>
+    changed
+    <sub>x</sub>
+  </new>
+  <late>
+    first
+    <z/>
+  </late>
+  <!--c-->
+</main>
+"""
