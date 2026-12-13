@@ -116,7 +116,8 @@ def _read_record(source: Source, seek: int) -> _Record:
     record = _Record(
         created, nbytes_keys, nbytes_name, seek_dir, seek_parent, seek_keys, buf.take(16)
     )
-    if record.seek_keys <= 0 or record.nbytes_keys <= 0:
+    made_only = record.seek_keys == 0 and record.nbytes_keys == 0
+    if not made_only and (record.seek_keys <= 0 or record.nbytes_keys <= 0):
         raise FormatError("a directory in this file has no key list to read")
     return record
 
@@ -141,13 +142,16 @@ def _adopt(directory: WritableDirectory, source: Source, record: _Record) -> Non
     """Make ``directory`` the one this record describes, with all it holds.
 
     Its key list is only rewritten if something is put in it; the
-    directories inside it are only read if something is put in them.
+    directories inside it are only read if something is put in them. One that was made and
+    never written to has no list, and is given its first.
     """
     directory._ctime = record.created
     directory._uuid = record.uuid
     directory._seek = record.seek_dir
     directory._parent_seek = record.seek_parent
     directory._nname = record.nbytes_name
+    if not record.seek_keys:
+        return
     listed, keys = _key_list(source, record.seek_keys, record.nbytes_keys)
     directory._listed_as = (listed.classname, listed.name, listed.title)
     directory._replaced = (record.seek_keys, record.nbytes_keys)
@@ -347,6 +351,8 @@ class UpdatedFile(WritableFile):
         _require_room(source, header)
         record = _read_record(source, at)
         WritableDirectory.__init__(self, self, "", "", header.begin, 0, header.nbytes_name)
+        front = Key(Buffer(source.read(header.begin, header.nbytes_name)))
+        self._listed_as = (front.classname, front.name, front.title)
         _adopt(self, source, record)
         self.name = name
         self._version = header.version % WIDE_FILE
@@ -379,7 +385,8 @@ class UpdatedFile(WritableFile):
         entries = _info_entries(names) + b"".join(extra)
         payload = self._infos.merged(entries, len(names) + len(extra), keylen)
         self._release(self._info_at)
-        return self._put("TList", "StreamerInfo", title, payload, 1, listed=False)
+        self._info_at = self._put("TList", "StreamerInfo", title, payload, 1, listed=False)
+        return self._info_at
 
 
 def _undescribed(used: dict[str, None], known: set[tuple[str, int]]) -> list[str]:

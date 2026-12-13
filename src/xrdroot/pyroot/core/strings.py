@@ -27,7 +27,18 @@ def Printf(fmt: Any, *args: Any) -> None:
     print(c_format(str(fmt), *args))
 
 
+def _counted(text: Any, count: int | None) -> str:
+    """What is added to a string: one character ``count`` times, or that many of several."""
+    piece = chr(text) if isinstance(text, int) else _text(text)
+    if count is None:
+        return piece
+    return piece * int(count) if len(piece) == 1 else piece[: int(count)]
+
+
 def _text(value: Any) -> str:
+    """Text, whatever holds it: the bytes a connection brought are the characters they spell."""
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", "surrogateescape")
     return str(value)
 
 
@@ -274,18 +285,21 @@ class TString:
 
     # -- changing it, in place ---------------------------------------------------------
 
-    def Append(self, text: Any, times: int = 1) -> TString:
-        piece = chr(text) if isinstance(text, int) else _text(text)
-        self._s += piece * int(times)
+    def Append(self, text: Any, count: int | None = None) -> TString:
+        """``Append``: text, or the first ``count`` characters of it, or one character so
+        many times over."""
+        self._s += _counted(text, count)
         return self
 
-    def Prepend(self, text: Any, times: int = 1) -> TString:
-        piece = chr(text) if isinstance(text, int) else _text(text)
-        self._s = piece * int(times) + self._s
+    def Prepend(self, text: Any, count: int | None = None) -> TString:
+        """``Prepend``: as ``Append`` does, in front."""
+        self._s = _counted(text, count) + self._s
         return self
 
-    def Insert(self, position: int, text: Any) -> TString:
-        self._s = self._s[:position] + _text(text) + self._s[position:]
+    def Insert(self, position: int, text: Any, count: int | None = None) -> TString:
+        """``Insert``: text, or the first ``count`` characters of it, put in at ``position``."""
+        piece = _text(text) if count is None else _text(text)[: int(count)]
+        self._s = self._s[:position] + piece + self._s[position:]
         return self
 
     def Remove(self, position: int, length: int | None = None) -> TString:

@@ -24,6 +24,22 @@ def test_a_memory_file_is_written_read_back_from_its_bytes_and_never_touches_dis
     assert not list(tmp_path.iterdir())
 
 
+def test_a_memory_file_is_put_in_a_message_and_opened_where_it_lies_in_one():
+    """``treeClient.C`` and ``fastMergeServer.C``: the file's bytes after the words before them."""
+    made = ROOT.TMemFile("sent.root", "RECREATE")
+    histogram = ROOT.TH1D("h", "h", 4, 0, 1)
+    histogram.Fill(0.5)
+    made.Write()
+    message = ROOT.TMessage(ROOT.kMESS_ANY)
+    message.WriteTString(made.GetName())
+    message.WriteLong64(made.GetEND())
+    assert made.CopyTo(message) == made.GetEND()
+    back = ROOT.TMessage._received(message.Buffer()[4:])
+    assert (str(back.ReadTString()), back.ReadLong64()) == ("sent.root", made.GetEND())
+    there = ROOT.TMemFile("there.root", back.Buffer() + back.Length(), made.GetEND())
+    assert there.Get("h").GetEntries() == 1
+
+
 def test_a_memory_file_with_nothing_to_read_is_a_zombie(capfd):
     assert ROOT.TMemFile("empty.root", "READ").IsZombie()
     assert "no buffer to read empty.root" in capfd.readouterr().err

@@ -23,6 +23,7 @@ from xrdroot.pycint.execute import run_source
 from xrdroot.pyroot.core.net import (
     COMPRESSED_DEFAULT,
     TMessage,
+    kMESS_ANY,
     kMESS_OBJECT,
     kMESS_OK,
     kMESS_STRING,
@@ -189,7 +190,7 @@ def test_a_message_that_holds_nothing_is_the_kind_it_was_given():
     expect(
         (sent.What(), kMESS_OK),
         (sent.Length(), 8),
-        (sent.Buffer(), b""),
+        (sent.Buffer()[8:], b""),
         (sent.ReadObject(), None),
         (sent.GetClass(), None),
         (repr(sent), "<TMessage 1 of 8 bytes>"),
@@ -205,7 +206,7 @@ def test_a_message_that_holds_nothing_is_the_kind_it_was_given():
 def test_a_string_goes_in_and_comes_out_with_the_nul_that_ends_it():
     sent = TMessage(kMESS_STRING)
     sent.WriteString("go 0")
-    expect((sent.Buffer(), b"go 0\x00"))  # ROOT's WriteString writes no length
+    expect((sent.Buffer()[8:], b"go 0\x00"))  # ROOT's WriteString writes no length
     back = TMessage._received(sent._wire()[4:])
     expect(
         (back.ReadString(), "go 0"),
@@ -233,7 +234,7 @@ def test_a_string_read_into_a_buffer_is_still_the_string_python_is_given():
 def test_a_number_goes_in_as_four_bytes_and_comes_back_as_it_was():
     sent = TMessage(kMESS_STRING)
     sent.WriteInt(42)
-    expect((sent.Buffer(), struct.pack(">i", 42)))
+    expect((sent.Buffer()[8:], struct.pack(">i", 42)))
     back = TMessage._received(sent._wire()[4:])
     expect((back.ReadInt(), 42))
 
@@ -306,7 +307,7 @@ def test_a_tstring_and_an_eight_byte_number_are_written_as_root_writes_them():
     message.WriteLong64(5000000000)
     message.WriteTString("x" * 300)
     payload = bytes.fromhex("00000007026162000000012a05f200ff0000012c") + b"x" * 300
-    expect((message.Buffer(), payload), (message.Length(), 328))
+    expect((message.Buffer()[8:], payload), (message.Length(), 328))
     back = TMessage._received(message._wire()[4:])
     expect((back.ReadInt(), 7), (back.ReadTString(), "ab"), (back.ReadLong64(), 5000000000))
 
@@ -327,3 +328,39 @@ def test_what_a_message_holds_is_read_into_the_places_a_macro_hands_it(capfd):
     )
     ROOT.gSystem.ProcessEvents()
     assert capfd.readouterr().out == "7 300 5000000000 ab\n"
+
+
+def test_bytes_are_put_in_a_message_as_they_are_and_read_from_wherever_one_is_told_to():
+    message = TMessage(kMESS_ANY)
+    message.WriteInt(7)
+    message.WriteBuf(b"abcdef", 3)
+    message.WriteBuf(bytearray(b"gh"))
+    expect((message.Buffer()[12:], b"abcgh"), (message.BufferSize(), message.Length()))
+    back = TMessage._received(message.Buffer()[4:])
+    back.SetBufferOffset(8)  # past the length and the kind: where the number begins
+    expect((back.ReadInt(), 7), (back.Buffer()[back.Length() :], b"abcgh"))
+    expect((back.Buffer() + back.Length(), b"abcgh"), (len(back.Buffer() + b"!"), 18))
+    back.SetBufferOffset()
+    expect((back.ReadInt(), 7))
+
+
+def test_roots_core_objects_and_a_list_of_them_go_in_a_message_and_come_back():
+    """Read by ROOT 6.40 from this kit over a socket, and by this kit from ROOT."""
+    held = ROOT.TList()
+    held.Add(ROOT.TNamed("a", "b"))
+    held.Add(ROOT.TObjString("text"))
+    array = ROOT.TObjArray()
+    array.Add(ROOT.TNamed("c", "d"))
+    back = []
+    for obj in (ROOT.TNamed("n", "t"), ROOT.TObjString("x"), held, array):
+        sent = TMessage(kMESS_OBJECT)
+        sent.WriteObject(obj)
+        got = TMessage._received(sent.Buffer()[4:])
+        back.append(got.ReadObject())
+        expect((back[-1].ClassName(), obj.ClassName()), (got.GetClass().GetName(), obj.ClassName()))
+    expect(
+        ((back[0].GetName(), back[0].GetTitle()), ("n", "t")),
+        (str(back[1].GetString()), "x"),
+        ([each.GetName() for each in back[2]], ["a", "text"]),
+        ([each.GetTitle() for each in back[3]], ["d"]),
+    )

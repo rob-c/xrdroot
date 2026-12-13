@@ -143,13 +143,7 @@ def test_a_style_gives_a_drawable_the_values_of_the_blocks_that_pick_it_out() ->
     assert ROOT.RStyle.Parse("stray text") is None
 
 
-def test_the_web_window_manager_is_there_but_serves_nothing() -> None:
-    manager = ROOT.RWebWindowsManager.Instance()
-    assert ROOT.RWebWindowsManager.Instance() is manager
-    with pytest.raises(UnsupportedFeatureError, match="RWebWindowsManager::CreateWindow"):
-        manager.CreateWindow()
-    with pytest.raises(AttributeError):
-        manager.__wrapped__  # noqa: B018
+def test_the_experimental_names_are_the_same_classes_and_no_others() -> None:
     assert ROOT.Experimental.RCanvas is ROOT.RCanvas
     with pytest.raises(UnsupportedFeatureError, match="RCanvas and what it draws"):
         ROOT.Experimental.RNothing  # noqa: B018

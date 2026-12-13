@@ -442,7 +442,6 @@ def test_custom_scripts_are_in_the_snapshot_a_browser_would_be_given():
     lambda: TWebCanvas(_canvas(), "canvas", 0, 0, 300, 200),
     lambda: TWebCanvas.CreateWebWindow(),
     lambda: TWebCanvas.ShowWebWindow("--web=chrome"),
-    lambda: TWebCanvas.CreateWebCanvas("c", "c"),
     lambda: TWebCanvas.NewCanvas(_canvas(), "c", 0, 0, 300, 200),
 ])  # fmt: skip
 def test_asking_for_the_browser_window_is_refused_with_what_to_do_instead(ask):
@@ -451,6 +450,20 @@ def test_asking_for_the_browser_window_is_refused_with_what_to_do_instead(ask):
     said = str(raised.value)
     assert said.startswith("TWebCanvas cannot open an interactive web window")
     assert "TWebCanvas::ProduceImage" in said and said.endswith("StoreCanvasJSON.")
+
+
+def test_a_web_canvas_is_a_canvas_until_its_window_is_asked_for(tmp_path):
+    """As ``webwindow.cxx`` makes one: ROOT's batch mode draws it and shows nobody."""
+    import xrdroot.pyroot as ROOT
+
+    canvas = TWebCanvas.CreateWebCanvas("web", "Example of web canvas")
+    assert isinstance(canvas, ROOT.TCanvas)
+    assert (canvas.GetName(), canvas.GetTitle()) == ("web", "Example of web canvas")
+    assert (canvas.GetWindowWidth(), canvas.GetWindowHeight()) == (1200, 800)
+    canvas.Add(ROOT.TH1I("web_h", "", 4, 0, 1))
+    canvas.Update()
+    canvas.SaveAs(str(tmp_path / "web.png"))
+    assert (tmp_path / "web.png").stat().st_size > 0
 
 
 def test_the_namespace_has_the_class_a_macro_names():

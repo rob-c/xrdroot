@@ -128,7 +128,7 @@ def test_a_browser_opens_nothing_in_batch_and_says_so(capsys: pytest.CaptureFixt
     assert hasattr(browser, "GetBrowserImp") and browser.IsWeb() is False
 
 
-def test_a_timer_keeps_what_it_is_told_and_never_fires() -> None:
+def test_a_timer_keeps_what_it_is_told() -> None:
     timer = ROOT.TTimer(20)
     timer.SetCommand("Animate()")
     timer.TurnOn()

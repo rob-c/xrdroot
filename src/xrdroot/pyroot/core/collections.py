@@ -89,13 +89,14 @@ def _named(item: Any, name: str) -> bool:
 def _looked_up(name: Any) -> str | None:
     """The name a lookup is by, or ``None`` when the object itself is looked for.
 
-    A ``std::string`` is taken as the name it holds, which a C++ program writes as
-    ``s.c_str()``: the translator emits that call as the string itself, since a ``std::string``
-    is Python's ``str`` here - and roottest's ``execEnumsTest`` looks a constant up with one.
+    A ``TString`` is the ``const char *`` C++ converts it to. A ``std::string`` is taken as the
+    name it holds, which a C++ program writes as ``s.c_str()``: the translator emits that call
+    as the string itself, since a ``std::string`` is Python's ``str``
+    here - and roottest's ``execEnumsTest`` looks a constant up with one.
     """
     if isinstance(name, str):
         return name
-    return str(name) if isinstance(name, StdString) else None
+    return str(name) if isinstance(name, (StdString, TString)) else None
 
 
 def _named_by(obj: Any, option: str) -> None:

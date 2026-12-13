@@ -365,6 +365,36 @@ def test_appending_merges_into_what_the_output_already_holds(tmp_path):
         assert f["note;1"] == "kept" and f["note;2"] == "more"
 
 
+def test_appending_takes_the_place_of_the_newest_cycle_and_leaves_an_older_one(tmp_path):
+    """ROOT writes over the key it merged from; the backups before it are none of its business."""
+    out = tmp_path / "out.root"
+    with create(out) as f:
+        f["h"] = np.histogram([0.5], bins=3, range=(0, 3))
+        f["h"] = np.histogram([1.5], bins=3, range=(0, 3))
+        f["d/h"] = np.histogram([2.5], bins=3, range=(0, 3))
+    with create(tmp_path / "again.root") as f:
+        f["h"] = np.histogram([0.5], bins=3, range=(0, 3))
+        f["d/h"] = np.histogram([2.5], bins=3, range=(0, 3))
+    for _ in range(2):
+        merge(out, [tmp_path / "again.root"], append=True)
+    with open_root(str(out)) as f:
+        assert sorted(key.cycle for key in f._keys if key.name == "h") == [1, 2]
+        assert f["h;1"].values().tolist() == [1, 0, 0]
+        assert f["h;2"].values().tolist() == [2, 1, 0]
+        assert f["d/h"].values().tolist() == [0, 0, 3]
+        assert [key.cycle for key in f["d"]._keys] == [1]
+
+
+def test_a_merge_that_fails_leaves_what_it_was_adding_to_as_it_was(tmp_path):
+    out = histogram_file(tmp_path / "out.root")
+    with create(tmp_path / "other.root") as f:
+        f["h"] = np.histogram([0.5], bins=7, range=(0, 3))
+    with pytest.raises(ValueError, match="cannot be merged"):
+        merge(out, [tmp_path / "other.root"], append=True)
+    with open_root(str(out)) as f:
+        assert f["h"].values().tolist() == [1.0, 2.0, 3.0]
+
+
 def test_appending_to_a_file_not_there_yet_makes_it(tmp_path):
     more = histogram_file(tmp_path / "more.root")
     merge(tmp_path / "new.root", [more], append=True)

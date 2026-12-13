@@ -25,6 +25,7 @@ from __future__ import annotations
 import select as _select
 import socket as _socket
 import struct
+import sys
 import time
 from typing import Any
 
@@ -32,14 +33,17 @@ from ...buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG, Buffer
 from ...compression import compress, decompress, spelled
 from ...cppstd.buffers import text_into
 from ...errors import FormatError, UnsupportedFeatureError
+from ...interp import LISTS, OBJECT_ARRAYS
 from ...kinds import dress
 from ...rdobjects import reader_for
-from ...wdeclared import Catalogue
+from ...wdeclared import Catalogue, parse_type
 from ...winfo import INFOS
 from ...writer import WBuffer, _payload
+from .messages import message as report
+from .records import recorded
 from .refs import store
 from .strings import TString
-from .wrapping import unwrap, wrap
+from .wrapping import from_members, wrap
 
 __all__ = [
     "ESendRecvOptions",
@@ -64,6 +68,7 @@ __all__ = [
     "kInaddrLoopback",
     "kKeepAlive",
     "kMESS_ZIP",
+    "kNoBlock",
     "kNoDelay",
     "kNoSocket",
     "kOob",
@@ -154,6 +159,7 @@ kOobInline = ESockOptions.kOobInline
 kKeepAlive = ESockOptions.kKeepAlive
 kReuseAddr = ESockOptions.kReuseAddr
 kNoDelay = ESockOptions.kNoDelay
+kNoBlock = ESockOptions.kNoBlock
 kDefault = ESendRecvOptions.kDefault
 kOob = ESendRecvOptions.kOob
 kInaddrAny = ESocketBindOption.kInaddrAny
@@ -253,8 +259,16 @@ class _AnyClass(dict[str, Any]):
     those do not describe is stepped over by ``Buffer.any`` and comes back as its name.
     """
 
+    #: The class asked for first, which is the object's own: those it holds come after.
+    first = ""
+
     def get(self, name: Any, default: Any = None) -> Any:
         del default
+        self.first = self.first or str(name)
+        if name in LISTS:  # a collection, which streams itself and no description tells how
+            return lambda buf: buf.tlist(self)
+        if name in OBJECT_ARRAYS:
+            return lambda buf: buf.objarray(self)
         if name not in INFOS:
             return None
         return reader_for(str(name), NOTHING_DECLARED)
@@ -265,8 +279,20 @@ class _AnyClass(dict[str, Any]):
 NOTHING_DECLARED = Catalogue({})
 #: The length byte a ``TString`` of so many characters or more is written with, its length after.
 LONG_STRING = 255
-#: What ``Buffer.any`` is handed to find out how to read a name a message names.
-ANY_CLASS = _AnyClass()
+
+
+def _made_of(name: str, found: Any) -> Any:
+    """An object of the class ``name``, from what was read of it: this kit's own, one of
+    ROOT's core classes from its members, or the members themselves."""
+    from .declared import converted
+
+    if name in OBJECT_ARRAYS:
+        return converted(found, parse_type(f"{name}*"), None)
+    made = wrap(dress(name, found))
+    if made is not found:
+        return made
+    again = from_members(name, found)
+    return found if again is None else again
 
 
 def _is_number_s_place(target: Any) -> bool:
@@ -287,6 +313,25 @@ def _text_into(target: Any, text: str) -> None:
     text_into(target, text)
 
 
+def _bytes_of(source: Any, length: int | None) -> bytes:
+    """The bytes a caller handed over, or those of text - and where a length counts it, the
+    NUL that a ``char *`` to the text has at its end."""
+    if not isinstance(source, (str, TString)):
+        return bytes(source)[:length]
+    text = str(source).encode("utf-8", "surrogateescape")
+    return text if length is None else (text + b"\0")[:length]
+
+
+def _bytes_into(target: Any, data: bytes) -> None:
+    """Put ``data`` at the start of the memory a caller handed over, whatever it is an array of."""
+    if isinstance(target, str):
+        raise UnsupportedFeatureError(
+            "TSocket::RecvRaw cannot fill a char array declared char name[n], which is text a "
+            "macro's translation cannot change in place; pass it memory from new char[n]."
+        )
+    memoryview(target).cast("B")[: len(data)] = data
+
+
 #: The socket options ``GetOption`` reads, by ``ESockOptions``'s number, as ``(level, option)``.
 READABLE_OPTIONS = {
     ESockOptions.kSendBuffer: (_socket.SOL_SOCKET, _socket.SO_SNDBUF),
@@ -305,6 +350,15 @@ WRITABLE_OPTIONS = {
 }
 
 
+class _Characters(bytes):
+    """The ``char *`` a message's buffer is: ``mess->Buffer() + n`` is what begins ``n`` on."""
+
+    def __add__(self, other: Any) -> bytes:
+        if isinstance(other, int):
+            return _Characters(self[other:])
+        return super().__add__(other)
+
+
 class TMessage:
     """``TMessage``: one message, put together and taken apart the way ROOT does it.
 
@@ -318,13 +372,18 @@ class TMessage:
     ``[length][kind | kMESS_ZIP][the uncompressed length][ROOT's blocks]``.
     """
 
-    __slots__ = ("_class", "_compress", "_data", "_evolution", "_packed", "_pos", "_what")
+    __slots__ = ("_came", "_class", "_compress", "_data", "_evolution", "_packed", "_pos",
+                 "_reading", "_what")  # fmt: skip
 
     def __init__(self, what: Any = kMESS_ANY, bufsize: Any = 0) -> None:
         del bufsize  # ROOT's initial capacity: a Python bytearray grows by itself
         self._what = int(what) & 0xFFFFFFFF
         self._data = bytearray()
         self._pos = 0
+        #: Was it received, and so is read? One made by a program is written.
+        self._reading = False
+        #: How many bytes of it came over a connection.
+        self._came = 0
         self._compress = 0
         self._packed: bytes | None = None
         self._class: str | None = None
@@ -334,7 +393,7 @@ class TMessage:
         self._evolution = False
 
     def __repr__(self) -> str:
-        return f"<TMessage {self._what} of {self.Length()} bytes>"
+        return f"<TMessage {self._what} of {self._size()} bytes>"
 
     # -- what it is ----------------------------------------------------------
 
@@ -356,16 +415,47 @@ class TMessage:
         self._class = None
 
     def Length(self) -> int:
+        """``Length``: how far into its buffer the message has been written - or read.
+
+        ROOT's answer is where the cursor is, the two words of the header counted: the whole
+        length of a message being written, and of one received, how much has been read - which
+        is how a macro finds the bytes after what it has read, ``mess->Buffer() +
+        mess->Length()``.
+        """
+        return HEADER + (self._pos if self._reading else len(self._data))
+
+    def _size(self) -> int:
         """How long the message is on the wire, in bytes, before any compression."""
         return HEADER + len(self._data)
+
+    def _arrived(self) -> int:
+        """What ``TSocket::Recv`` answers for the message: the bytes that came after the length
+        word, which are fewer than it holds where they came compressed."""
+        return max(self._came, 1)
 
     def CompLength(self) -> int:
         """How long the compressed form is, or ``0`` when it has none."""
         return 0 if self._packed is None else len(self._packed)
 
     def Buffer(self) -> bytes:
-        """The payload, which is what a C++ caller would hold a ``char *`` to."""
-        return bytes(self._data)
+        """``Buffer``: the whole message as it goes uncompressed - its length, its kind, and
+        the payload - which is what :meth:`Length` counts from the beginning of."""
+        return _Characters(struct.pack(">II", self._size() - 4, self._what) + bytes(self._data))
+
+    def BufferSize(self) -> int:
+        """``BufferSize``: how many bytes the buffer holds, and none beyond them that are not
+        used yet, which ROOT's may."""
+        return self._size()
+
+    def SetBufferOffset(self, offset: int = 0) -> None:
+        """``SetBufferOffset``: read on from so many bytes into :meth:`Buffer`."""
+        self._pos = max(int(offset) - HEADER, 0)
+
+    def WriteBuf(self, data: Any, length: Any = None) -> None:
+        """``WriteBuf``: bytes as they are, with nothing said of how many."""
+        self._data += bytes(memoryview(data).cast("B")[: None if length is None else int(length)])
+        self._packed = None
+        self._pos = len(self._data)
 
     def GetClass(self) -> Any:
         """The class of the object in the message as ``TClass``, or ``None`` if it holds none.
@@ -408,7 +498,7 @@ class TMessage:
         to the first spelling of the name, which is why the count is taken from a
         buffer whose positions are the message's own.
         """
-        classname, payload, _used = _payload(unwrap(obj))
+        classname, payload, _used = _payload(recorded(obj))
         buf = WBuffer(origin=HEADER)
         at = buf.tag(classname)
         buf.raw(payload)
@@ -440,12 +530,13 @@ class TMessage:
             return None
         buf = Buffer(bytes(self._data), HEADER)
         buf.pos = HEADER + self._pos
-        found = buf.any(ANY_CLASS)
+        classes = _AnyClass()
+        found = buf.any(classes)
         self._pos = buf.pos - HEADER
-        name = getattr(found, "classname", "") or self._class or ""
+        name = getattr(found, "classname", "") or classes.first or self._class or ""
         if name:
             self._class = name
-        return found if not name else wrap(dress(name, found))
+        return found if not name else _made_of(name, found)
 
     # -- the numbers and strings in it ---------------------------------------
 
@@ -568,7 +659,7 @@ class TMessage:
         if self.GetCompressionLevel() <= 0:
             self._packed = None
             return 0
-        if self.Length() <= SMALLEST_COMPRESSED:
+        if self._size() <= SMALLEST_COMPRESSED:
             return 0
         setting = self.GetCompressionSettings()
         blocks = compress(bytes(self._data), _algorithm(setting), self.GetCompressionLevel())
@@ -576,7 +667,7 @@ class TMessage:
             self._packed = None
             return -1
         self._packed = struct.pack(
-            ">III", HEADER + len(blocks), (self._what | kMESS_ZIP) & 0xFFFFFFFF, self.Length()
+            ">III", HEADER + len(blocks), (self._what | kMESS_ZIP) & 0xFFFFFFFF, self._size()
         ) + blocks
         return 0
 
@@ -584,7 +675,7 @@ class TMessage:
         """The bytes a socket sends: the length of what follows, the kind, and the payload."""
         if self._packed is not None:
             return self._packed
-        return struct.pack(">II", self.Length() - 4, self._what) + bytes(self._data)
+        return self.Buffer()
 
     @classmethod
     def _received(cls, body: bytes) -> TMessage:
@@ -593,6 +684,7 @@ class TMessage:
             raise FormatError(f"a message of {len(body)} bytes has no room for its kind")
         what = struct.unpack_from(">I", body)[0]
         made = cls(what & ~kMESS_ZIP)
+        made._reading, made._came = True, len(body)
         payload = body[4:]
         if what & kMESS_ZIP:
             made._unpack(payload)
@@ -711,6 +803,18 @@ def _address_of(connected: Any, peer: bool) -> TInetAddress:
     return TInetAddress(host, port, name, valid=True)
 
 
+def _unreached(where: Any) -> TInetAddress:
+    """The address of a server that did not answer: its number, if it has one, and no port."""
+    try:
+        number = _socket.gethostbyname(where[0]) if isinstance(where, tuple) else EMPTY_ADDRESS
+    except OSError:  # a host no one knows: the empty address a socket starts with
+        return TInetAddress()
+    if number == EMPTY_ADDRESS:
+        return TInetAddress(EMPTY_ADDRESS, LOCAL_PORT, UNKNOWN_HOST)
+    name = LOOPBACK_NAME if number.startswith("127.") else str(where[0])
+    return TInetAddress(number, LOCAL_PORT, name, valid=True)
+
+
 class TSocket:
     """``TSocket``: one connection, ROOT's messages going both ways over it.
 
@@ -731,6 +835,8 @@ class TSocket:
     #: is a ``TNamed``; this kit's socket is not an object that can be named or drawn, but a
     #: macro that asks what it is - ``s->IsA() == TServerSocket::Class()`` - gets ROOT's answer.
     ROOT_CLASS = "TSocket"
+    #: What carries it: a connection.
+    KIND = _socket.SOCK_STREAM
 
     __slots__ = (
         "_address",
@@ -753,6 +859,10 @@ class TSocket:
         del address  # ROOT's choice of IPv4 or IPv6: this kit connects by name
         self._start(None)
         self._tcpwindowsize = int(tcpwindowsize)
+        self._reach(host, port)
+
+    def _reach(self, host: Any, port: Any) -> None:
+        """Connect to a host's port, or service, or to a path - whichever was named."""
         if port is None and "/" in str(host):
             self._connect(_socket.AF_UNIX, str(host))
             return
@@ -761,7 +871,9 @@ class TSocket:
                 f"TSocket({host!r}) names neither a port to connect to nor a path with a / "
                 'in it: pass TSocket("host", port) or TSocket("/tmp/socket").'
             )
-        self._connect(_socket.AF_INET, (str(host), int(port)))
+        number = _port_number(port)
+        if number >= 0:
+            self._connect(_socket.AF_INET, (_host_name(host), number))
 
     def __repr__(self) -> str:
         state = "closed" if self._socket is None else f"connected to {self._address}"
@@ -787,11 +899,12 @@ class TSocket:
 
     def _connect(self, family: int, where: Any) -> None:
         """Connect to a port or to a path, leaving the socket invalid if it will not answer."""
-        made = _socket.socket(family, _socket.SOCK_STREAM)
+        made = _socket.socket(family, self.KIND)
         try:
             made.connect(where)
         except OSError:  # ROOT's own answer: an invalid socket, and no raised error
             made.close()
+            self._address = _unreached(where)
             return
         self._start(made)
 
@@ -799,6 +912,9 @@ class TSocket:
 
     def IsValid(self) -> bool:
         return self._socket is not None
+
+    def ClassName(self) -> str:
+        return self.ROOT_CLASS
 
     def IsA(self) -> Any:
         """``IsA``: the ``TClass`` of this socket, as a ROOT object answers with its class."""
@@ -833,6 +949,14 @@ class TSocket:
     def GetTcpWindowSize(self) -> int:
         """The window size asked for when the connection was made, which the system keeps."""
         return self._tcpwindowsize
+
+    def Select(self, interest: Any = kRead, timeout: Any = -1) -> int:
+        """``Select``: wait until the socket can be read or written, at most so many
+        milliseconds: ``1`` once it can, ``0`` when the wait ran out, ``-1`` if it is closed."""
+        if self._socket is None:
+            return -1
+        readable, writable = _waited([(self, int(interest))], _seconds(timeout))
+        return int(bool(readable or writable))
 
     def Close(self, option: Any = "") -> None:
         """``Close``: the connection given up. A second call leaves it as it was."""
@@ -925,6 +1049,13 @@ class TSocket:
         of a message of the kind beside it (``Send(status, kind)``).
         """
         message = self._message_for(mess, kind)
+        sent = self._send(message)
+        if isinstance(mess, str) and sent > 0:
+            return sent - 4  # ROOT leaves the kind's word out as well, of a string and no other
+        return sent
+
+    def _send(self, message: TMessage) -> int:
+        """Write a message, compressed by the socket's setting where it has none of its own."""
         if self.GetCompressionLevel() > 0 and message.GetCompressionLevel() == 0:
             message.SetCompressionSettings(self.GetCompressionSettings())
         if message.GetCompressionLevel() > 0:
@@ -965,28 +1096,41 @@ class TSocket:
                 "pass ESendRecvOptions.kDefault, and wait for a socket with TMonitor "
                 "rather than writing to it without one."
             )
-        data = bytes(buffer)[: None if length is None else int(length)]
+        data = _bytes_of(buffer, None if length is None else int(length))
         sent = self._write(data)
-        self._sent += sent
+        self._count(sent=max(sent, 0))
         return sent
+
+    def _count(self, sent: int = 0, received: int = 0) -> None:
+        """Note how many bytes crossed, which ``GetBytesSent`` and ``GetBytesRecv`` answer."""
+        self._sent += sent
+        self._received += received
+
+    def _write_message(self, wire: bytes) -> int:
+        """Write a message's wire form: in one go, where one connection carries it all."""
+        return self._write(wire)
 
     def _put(self, message: TMessage) -> int:
         """Write one message's wire form, and answer how much of it went."""
-        sent = self._write(message._wire())
+        sent = self._write_message(message._wire())
         if sent < 0:
             return -1
-        self._sent += sent
+        self._count(sent=sent)
         self.Touch()
-        if message.What() & kMESS_ACK:
-            self._acknowledge()
+        if message.What() & kMESS_ACK and not self._acknowledged():
+            return -1
         return sent - 4  # the length word, which ROOT does not count
 
-    def _acknowledge(self) -> None:
-        """Wait for the ``ok`` that a message asking to be acknowledged is answered with."""
+    def _acknowledged(self) -> bool:
+        """Wait for the ``ok`` that a message asking to be acknowledged is answered with, and
+        say whether the other end was still there to send it."""
         got = self._read(2)
-        self._received += len(got)
+        self._count(received=len(got))
+        if len(got) < 2:
+            return False
         if got != b"ok":
             raise FormatError(f"a message asked to be acknowledged and was answered {got!r}")
+        return True
 
     def _write(self, data: bytes) -> int:
         """Write it all, or answer ``-1`` as ROOT does when the connection is gone."""
@@ -1008,7 +1152,7 @@ class TSocket:
         and ``None`` when the other end closed or no whole message came.
 
         A translated macro hands over the places for what is read, and is answered with the
-        number of bytes read - ``0`` for a closed connection - as C++ is: ``Recv(str, 64)``,
+        number of bytes read - ``-1`` for a closed connection - as C++ is: ``Recv(str, 64)``,
         ``-1`` too for a message of another kind, which is what
         ``if (s->Recv(req, sizeof(req)) <= 0)`` tests; ``Recv(str, 64, kind)`` for one of any
         kind; ``Recv(status, kind)`` for what ``Send(status, kind)`` sent; and ``Recv(mess)``.
@@ -1016,21 +1160,22 @@ class TSocket:
         message = self._read_message()
         if maxlen is not None:
             return self._received_into(message, size, maxlen, kind)
-        if message is None or size is None:
+        if size is None:
             return message
         if isinstance(size, int):
-            return message.ReadString(None, size) if message.What() == kMESS_STRING else None
+            text = message is not None and message.What() == kMESS_STRING
+            return message.ReadString(None, size) if text else None
         store(size, message)
-        return message
+        return -1 if message is None else message._arrived()
 
     def _received_into(self, message: Any, target: Any, second: Any, kind: Any) -> int:
         """Put a message where ``Recv``'s two or three places say, and count its bytes."""
         if message is None:
-            return 0
+            return -1
         if kind is None and _is_number_s_place(target):
             store(second, message.What())
             store(target, message.ReadInt())
-            return int(max(message.Length() - 4, 1))
+            return int(message._arrived())
         if kind is None and message.What() != kMESS_STRING:
             return -1
         if kind is not None:
@@ -1038,7 +1183,7 @@ class TSocket:
         text = message.ReadString(None, int(getattr(second, "value", second)))
         if not isinstance(target, int):
             _text_into(target, text)
-        return int(max(message.Length() - 4, 1))
+        return int(message._arrived())
 
     def _read_message(self) -> Any:
         """One whole message off the connection, the class descriptions stepped over."""
@@ -1049,7 +1194,7 @@ class TSocket:
             body = self._read(struct.unpack(">I", head)[0])
             if len(body) < struct.unpack(">I", head)[0]:
                 return None
-            self._received += 4 + len(body)
+            self._count(received=4 + len(body))
             message = TMessage._received(body)
             if message.What() in (kMESS_STREAMERINFO, kMESS_PROCESSID):
                 # ROOT sends these before an object of a class the other end has not had
@@ -1057,25 +1202,33 @@ class TSocket:
                 # classes by the descriptions it commits, so both are stepped over.
                 continue
             if message.What() & kMESS_ACK:
-                self._sent += 2
+                self._count(sent=2)
                 self._write(b"ok")
                 message.SetWhat(message.What() & ~kMESS_ACK)
             self.Touch()
             return message
 
-    def RecvRaw(self, buffer: Any, length: Any = None) -> bytes:
+    #: What ``RecvRaw`` answers when the connection ended before all of it came.
+    ENDED = 0
+
+    def RecvRaw(self, buffer: Any, length: Any = None) -> Any:
         """Read bytes as they are, with no framing at all: ROOT's ``RecvRaw``.
 
-        Python is given the bytes back. ``buffer`` is then either the number to
-        read, or the bytearray to put them in - which is what a translated C++
-        caller has to hand, and what a ``length`` beside it is for.
+        ``RecvRaw(n)`` gives Python the bytes. Handed a place to put them - a bytearray, or
+        the ``char *`` of a translated macro - and a ``length``, it fills that and answers as
+        ROOT does: how many bytes came, ``0`` for a connection that ended before they all
+        had, and ``-1`` where there is none.
         """
-        count = int(buffer) if isinstance(buffer, int) else int(length or 0)
+        place = not isinstance(buffer, int)
+        count = int(length or 0) if place else int(buffer)
         got = self._read(count)
-        self._received += len(got)
-        if not isinstance(buffer, int):
-            buffer[: len(got)] = got
-        return got
+        self._count(received=len(got))
+        if not place:
+            return got
+        _bytes_into(buffer, got)
+        if self._socket is None:
+            return -1
+        return count if len(got) == count else self.ENDED
 
     def _read(self, size: int) -> bytes:
         """Exactly ``size`` bytes, or fewer when the connection closes first."""
@@ -1120,24 +1273,25 @@ class TServerSocket:
         option: Any = None,
     ) -> None:
         self._socket: Any = None
-        self._address = TInetAddress("")
         self._option = ESocketBindOption.kInaddrAny if option is None else int(option)
         self._windowsize = int(windowsize)
         self._used = time.time()
+        self._address = TInetAddress("")
         backlog = self.kDefaultBacklog if backlog is None else int(backlog)
         if isinstance(port, (str, TString)):
             self._bind_path(str(port), backlog, windowsize)
-            return
-        wanted = int(port)
-        if wanted < 0:
-            return  # ROOT's own: a server socket that binds nothing
+        elif int(port) >= 0:  # a negative one is ROOT's own server socket that binds nothing
+            self._bind_port(int(port), bool(reuse), backlog)
+
+    def _bind_port(self, wanted: int, reuse: bool, backlog: int) -> None:
+        """Hold a TCP port open, of every interface or of the loopback alone."""
         loopback = self._option == ESocketBindOption.kInaddrLoopback
         made = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
         if reuse:
             made.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
-        made.bind(("127.0.0.1" if loopback else "0.0.0.0", wanted))
-        made.listen(backlog)
-        self._socket = made
+        if not self._bound(made, ("127.0.0.1" if loopback else "0.0.0.0", wanted), backlog,
+                           "UnixTcpService"):  # fmt: skip
+            return
         bound, taken = made.getsockname()[:2]
         name = LOOPBACK_NAME if loopback else _hostname()
         self._address = TInetAddress(bound, taken, name, valid=True)
@@ -1157,11 +1311,23 @@ class TServerSocket:
                 'a / in it, so pass one of those - as TServerSocket(0) or TServerSocket("/tmp/x").'
             )
         made = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-        made.bind(path)
-        made.listen(backlog)
-        self._socket = made
+        if not self._bound(made, path, backlog, "UnixUnixService"):
+            return
         self._address = TInetAddress(EMPTY_ADDRESS, LOCAL_PORT, UNKNOWN_HOST, valid=True)
         self._windowsize = 0 if windowsize is None or int(windowsize) < 0 else int(windowsize)
+
+    def _bound(self, made: Any, where: Any, backlog: int, service: str) -> bool:
+        """Bind ``made`` and listen there; or say why not, as ROOT does, and bind nothing."""
+        try:
+            made.bind(where)
+            made.listen(backlog)
+        except OSError as refused:
+            made.close()
+            self._address = TInetAddress(EMPTY_ADDRESS, LOCAL_PORT, UNKNOWN_HOST)
+            report("SysError", f"TUnixSystem::{service}", "bind %s", str(refused.strerror))
+            return False
+        self._socket = made
+        return True
 
     def Accept(self, opt: Any = 0, timeout: Any = None) -> Any:
         """``Accept``: the next connection, as a ``TSocket`` - ROOT's blocking wait.
@@ -1214,6 +1380,9 @@ class TServerSocket:
 
     def IsValid(self) -> bool:
         return self._socket is not None
+
+    def ClassName(self) -> str:
+        return self.ROOT_CLASS
 
     def IsA(self) -> Any:
         """``IsA``: the ``TClass`` of this listener - ``TServerSocket``, as ROOT names it."""
@@ -1422,6 +1591,25 @@ def _is_ready(sock: Any, interest: int, readable: list[Any], writable: list[Any]
     reading = bool(interest & TSocket.kRead) and handle in readable
     writing = bool(interest & TSocket.kWrite) and handle in writable
     return reading or writing
+
+
+def _host_name(host: Any) -> str:
+    """The host a connection is to be made to: its name, or the number of a ``TInetAddress``."""
+    return host.GetHostAddress() if isinstance(host, TInetAddress) else str(host)
+
+
+def _port_number(port: Any) -> int:
+    """The port's number - which a service's name has in the system's table, and ``-1`` for a
+    name that is not in it, said in ROOT's words."""
+    if not isinstance(port, (str, TString)):
+        return int(port)
+    try:
+        return _socket.getservbyname(str(port), "tcp")
+    except OSError:
+        system = "TMacOSXSystem" if sys.platform == "darwin" else "TUnixSystem"
+        report("Error", f"{system}::GetServiceByName",
+               'no service "%s" with protocol "%s"\n', str(port), "tcp")  # fmt: skip
+        return -1
 
 
 def _hostname() -> str:

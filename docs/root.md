@@ -1757,7 +1757,8 @@ decoration: 4 pixels narrower and 28 shorter, so 700 by 500 saves as 696 by
 472. A negative width asks for the picture itself to be that size.
 
 **Pictures without a window.** `TWebCanvas` is ROOT's canvas drawn in a web
-browser, and the browser window itself is refused in a full sentence; its batch
+browser, and the browser window itself is refused in a full sentence;
+`CreateWebCanvas` gives a canvas like any other, as it is in batch. Its batch
 API is here, and produces pictures with the renderer `SaveAs` uses —
 `TWebCanvas.ProduceImage(c, "x.png")` writes the bytes `c.SaveAs("x.png")`
 writes, and its `width` and `height` ask for those many pixels instead of the
@@ -2130,7 +2131,17 @@ read and set.
 
 **Windows, buttons and menus.** ROOT's GUI classes - `TGMainFrame`, `TGTextButton`, `TGListBox`, `TGNumberEntry`, `TGPopupMenu` and the rest of them, with their bases, member functions and enumerators - are made and told things as ROOT makes them in batch mode, where no window is opened either: a frame keeps its size, options and children, a button its text less the mark of its key, a list its lines and the one selected, a slider its range. Each is where ROOT puts it and as big: the layout managers (`TGVerticalLayout`, `TGHorizontalLayout`, `TGMatrixLayout`, `TGRowLayout`, `TGTableLayout`, `TGXYLayout`, `TGTileLayout` and its two) are worked out as ROOT works them out, with batch mode's letters of five pixels, and `TGFrame::Print` lists the numbers ROOT lists. A class whose own parts are not made here (`TGTextView`, `TGMdiMainFrame`, the dialogues) refuses that list by name. An image's `GetPixmap` and `GetMask` are 0, as with no window system they are ROOT's, and `TGPicturePool` shares the pictures made of them; one of ROOT's own icons is the null pointer. What only a screen could answer is refused in a sentence - a recorded session played back (`TRecorder::Replay`) - and so is Eve's event display (`TEveManager::Create`), which ROOT stops at in batch mode as well. `gEve` is the null pointer. `TClass::GetMenuList` and `MakeCustomMenuList` give the items of a class's context menu, which a macro may add to with `TClassMenuItem`. `TPyDispatcher` makes a Python function a slot, and `TQObjSender` sends the signals of a class that is no `TQObject`.
 
-**Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. A browser of their own - `Show("headless")`, `RBrowser`, `RGeomDescription`'s viewer - and waiting for someone to answer are refused.
+**Web windows.** `ROOT::RWebWindow` and `ROOT::RFileDialog` keep what they are told, and `Show()` shows nothing and returns 0, as in ROOT's batch mode. xrdroot starts no browser, so `Show("headless")`, `RBrowser` and `RGeomDescription`'s viewer are refused. A window may be opened in a browser of your own all the same: `GetUrl()` starts the windows' server, on the loopback, and gives an address with a key that lets one browser in, once.
+
+```python
+window = ROOT.RWebWindow.Create()
+window.SetDefaultPage("file:ping.html")      # the files beside it are served too
+window.SetDataCallBack(lambda connection, text: window.Send(connection, text))
+print(window.GetUrl())                       # http://localhost:9210/win1/?key=...#...
+window.Run(60)                               # or gSystem.ProcessEvents() in a loop
+```
+
+The page talks to it with JSROOT's own `connectWebWindow`, which it loads from where `THttpServer::SetJSROOT` says: every message is signed with the window's key and the session's and numbered, so nobody else can join in or repeat one, and `CanSend`, `SetMaxQueueLength` and the credits a browser gives are ROOT's. Callbacks are called when the program has a moment - `ProcessEvents`, `Sync`, `WaitFor`, `WaitForTimed`, `Run` - or at once, in the connection's thread, after `UseServerThreads`. `SetConnToken`, `SetRequireAuthKey`, `SetConnLimit` with `RWebWindowsManager::SetSingleConnMode(false)`, and a page that is loaded again work as in ROOT. A window or a canvas inside another's page is not there, nor are the openui5 panels of `SetPanelName`, whose page is part of ROOT's installation. The port is one of 8800 to 9799, or the one `WebGui.HttpPort` names.
 
 **A server of published objects.** `THttpServer("http:8080")` publishes what a program registers with it to a browser: ROOT's own REST endpoints, answered in plain Python's `http.server` from a thread of their own, on the loopback unless the URL names another address. The URL is ROOT's — `http:port` or `http:host:port`, which `http://host:port` and a trailing slash name as well — and its options are ROOT's too: `top=` names the root of the hierarchy, `rw` lets a browser call the published objects' methods, and `thrds=` is accepted and changes nothing here, since every request is already a thread. `Register` publishes an object under its own name in a folder made on the way, `RegisterCommand` publishes a button — a C++ statement, which runs through the translator, or `/path/->Method(args)`, which calls that object's method — and `Hide`, `SetItemField`, `CreateItem`, `SetTopName`, `SetReadOnly`, `SetJSROOT` and `SetDefaultPage` are the rest of what a program says about it.
 
@@ -2147,7 +2158,24 @@ serv.SetItemField("/Debug", "_kind", "Text")
 
 `/h.json` is the hierarchy the tree is drawn from, `/<path>/root.json` the object as ROOT's `TBufferJSON` writes it (at either of the four compact levels, `?compact=0` to `3`), `/<path>/root.bin` the object streamed as the file writer lays it out, `/<path>/exe.json?method=` the value one of its methods returns, `/<path>/cmd.json` a command — `0` when it ran and `false` when it could not, which is what ROOT answers — and `/<path>/item.json` one item without its children. A browser drawing the tree is told only the fields that decide how an item looks, the ones ROOT spells with a leading `_`; the item's own value, the text of a `Text` item say, comes with `item.json`. The page itself loads JSROOT from the CDN `SetJSROOT` names — ROOT's own by default — and `SetDefaultPage` serves a page of your own in its place. What the server has no answer for is asked of `MissedRequest`, which a class made from `THttpServer` overrides: it is handed the request as a `THttpCallArg` and puts its answer in it, whole or - with `SetChunked` - a piece at a time.
 
-Nothing of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
+**Web sockets.** A class made from `THttpWSHandler` holds a conversation with a page, as `tutorials/http/ws.C` does. Registered with `Register` - or with `RegisterWS`, which lists it nowhere - it has its page at `<path>/`, which `GetDefaultPageContent` gives as text or as `file:` and a name, and its socket at `<path>/root.websocket`. Its `ProcessWS` is asked about each connection: `WS_CONNECT`, which it may refuse, `WS_READY`, `WS_DATA` with what the page sent in `GetPostData()`, and `WS_CLOSE`. `SendCharStarWS`, `SendWS` and `SendHeaderWS` send text, bytes or both to a connection, `CloseWS` ends it, and `GetNumWS`, `GetWS` and `HasWS` say who is there.
+
+```python
+class Echo(ROOT.THttpWSHandler):
+    def GetDefaultPageContent(self):
+        return "file:ws.htm"
+
+    def ProcessWS(self, arg):
+        if arg.IsMethod("WS_DATA"):
+            self.SendCharStarWS(arg.GetWSId(), f"you said {arg.GetPostData()}")
+        return True
+
+serv.Register("/folder1", Echo("name1", "title1"))   # http://127.0.0.1:8080/folder1/name1/
+```
+
+The protocol is RFC 6455's, whole messages of up to 64 MiB. A browser lets any page open a socket to any address, the loopback's too, so only the server's own pages may, unless `SetCors` - or `?cors=` in the URL - names another's origin, or `*`; a program that is no browser names none and is let in. The files beside a page are served where the handler's `CanServeFiles` says so, but never a hidden one or one outside its directory. ROOT's long polls, for a browser with no web sockets, are not answered. `ProcessWS` is called in the connection's own thread, one at a time with the server's other work, so it needs no event loop; a `TTimer` does, and fires when the program calls `gSystem->ProcessEvents()`.
+
+Nothing else of the disk is served: `AddLocation` is refused rather than offered, and so is a `fastcgi:` or `https:` engine, which needs a web server or a certificate in front of it, a command that asks the browser for an argument (`%arg1%`), a page whose JSROOT `SetJSROOT("")` has taken away, and a class this kit has no JSON for — each in a sentence saying what to register or call instead. A port another program already holds is not one of those: ROOT writes its two lines about it and goes on with no engine — `IsAnyEngine()` is false and `GetPort()` is 0 — so a macro that publishes its histograms still fills them and still ends, which is what `tutorials/http/httpserver.C` does with the browser port taken. A server stops at `SetTerminate`, at the end of a `with` block, or when it is dropped: the socket closes with the object, so nothing is left listening, and the interpreter stops every server still up before it takes its modules apart, since a daemon thread cannot be waited for once it is going.
 
 **Complex numbers and URLs.** `TComplex` keeps ROOT's names (`Re`, `Im`,
 `Rho`, `Theta`, static `Sqrt`, `Exp`, `Power`) and print, `(4,0i)`, and does
@@ -2221,7 +2249,34 @@ connection was ever made, and a socket given a compression level sends its messa
 compressed. A `TMonitor` watches any of them - `Add`, `Select(milliseconds)`, which
 answers the one with something waiting, `GetActive`, `DeActivateAll` - and a wait
 that ran out is `kNoSocket`, which compares equal to ROOT's `(TSocket *)-1`; a wait
-with nothing watched is still a wait, and answers when its timeout runs out.
+with nothing watched is still a wait, and answers when its timeout runs out. A port
+already held, or a server that does not answer, leaves the socket invalid, with ROOT's
+line about it for the port; a service's name stands for its port, as in ROOT.
+
+**Several connections used as one.** `TPSocket("host", port, size)` asks a
+`TPServerSocket` for `size` connections and shares each transfer out among them, by
+ROOT's rule and with ROOT's handshake: `pserv.C` and `pclient.C` run between two xrdroot
+processes, and between xrdroot and ROOT with either as the server.
+
+`TUDPSocket("host", port)` sends and receives datagrams with `SendRaw`, `RecvRaw` and
+`Select`, and `SetOption(kNoBlock, 1)` has its reads wait for nothing, `-4` as in ROOT;
+a `Recv` of a message is refused, since a datagram is read whole and ROOT's waits for ever.
+
+**Files merged as they arrive.** `TMemFile::CopyTo(mess)` puts a file in memory into a
+message, and `TMemFile(name, mess.Buffer() + mess.Length(), length)` opens it at the
+other end; `ResetAfterMerge` begins the sender's file again with its trees emptied, and
+`TFileMerger::PartialMerge(kAllIncremental)` merges each arrival into the output, every
+name keeping its one cycle. `fastMergeServer.C` and `treeClient.C` run so, with ROOT at
+either end too. `TFile::Open("out.root?pmerge=host:port", "RECREATE")` - or `?pmerge=/path`
+for a local socket - is a `TParallelMergingFile`, which does the sending itself at every
+`Write` and as an RNTuple in it is finished. `parallelMergeServer.C` and
+`parallelMergeClient.C` run together, and each with ROOT's other half. Between two merges the
+output may be changed: `TFileMerger::GetOutputFile()` is the file itself, open, whose keys
+`TKey::Delete` takes out; `PartialMerge` with `kResetable` alone merges the trees and with
+`kNonResetable` alone everything else; `TMemFile(name, buffer, length, "UPDATE")` opens what
+arrived to have keys taken out of it, or put in with `TKey(directory, key, 0)`, which copies
+the record as it is. `TFileMerger::OutputFile` begins a file that is there again, as ROOT's
+does, unless it is given `"UPDATE"`.
 
 **What a message holds.** A `TMessage` is a length word, a word of its kind
 (`kMESS_STRING`, `kMESS_OBJECT`, `kMESS_ANY`, plus `kMESS_ACK` and `kMESS_ZIP`),
@@ -2234,6 +2289,31 @@ bins and all, and `GetClass` names it. `SetCompressionLevel` and
 message is the message ROOT sends for it, and `hserv.C` with two `hclient.C`s, and
 `spyserv.C` answering a client's `"get hpx"`, run between xrdroot processes as they
 do between ROOT ones. The pre-2005 compression algorithm is refused by name.
+
+**Objects shared through a mapped file.** `TMapFile::Create("hsimple.map",
+"RECREATE", size, title)` makes a file that several processes map at once. An
+object made while its directory is current, or given to `Add`, is put there again
+at every `Update()`; another process opens the file and takes a copy of an object
+as it stood at the last one with `Get("hpx", old)`. `Print`, `ls`, `GetFirst` and
+`Remove` are ROOT's, so `hprod.C` in one process and `hcons.C` in another run as
+they do with `rootn.exe`, ROOT's one program that has mapped files.
+
+```python
+import xrdroot.pyroot as ROOT
+
+shared = ROOT.TMapFile.Create("hsimple.map", "RECREATE", 1000000, "Demo")
+h = ROOT.TH1F("hpx", "px", 100, -4, 4)       # made in the file's directory, so shared
+h.FillRandom("gaus", 1000)
+shared.Update()
+print(ROOT.TMapFile.Create("hsimple.map").Get("hpx").GetEntries())  # in any process
+```
+
+The layout of the file is xrdroot's own: a header, and each object's name, class
+and bytes as a message would carry them, changed under a lock. ROOT's is the C++
+heap of the process that made it, at the address it had there, so neither can read
+the other's, and each says so. An object that no longer fits ends the program with
+ROOT's "storage exhausted". What only a C++ heap has - `GetMmallocDesc`,
+`OrgAddress`, `WhichMapFile`, `SetMapAddress` - is refused by name.
 
 **An object ROOT asks about.** `ROOT::Detail::HasBeenDeleted(obj)` answers whether
 the object a macro holds has gone; nothing here destructs an object in place, so it
@@ -4815,8 +4895,8 @@ keeps the first input's setting and copies baskets as they are — `-f101` asks
 for `hadd`'s. `-j` is taken and ignored because the inputs are merged in one
 process, one at a time; `-n` because only one input is ever open. With `-a`
 what the output already holds is the first input: its trees' baskets are
-left where they are and pointed at, and each merged object is a new cycle of
-its name. `skip_keys` and `only_keys` take names, paths from the top of the
+left where they are and pointed at, and each merged object takes the place, and
+the cycle, of the one there. `skip_keys` and `only_keys` take names, paths from the top of the
 file, or shell patterns of either; a directory named in `only_keys` is taken
 whole.
 

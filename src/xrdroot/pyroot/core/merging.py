@@ -13,27 +13,33 @@ compression.
 
 from __future__ import annotations
 
+import io
+import os
 from typing import Any
 
+from ...file import open_root
 from ...merging.files import merge as _merge
+from .directories import TDirectory
+from .files import _OPEN, TFile, TMemFile
+from .messages import message
+from .troot import gROOT
 
-__all__ = ["TFileMerger", "TFileMergerOutput"]
+__all__ = ["TFileMerger"]
 
 
-class TFileMergerOutput:
-    """The merger's output, as ROOT's ``GetOutputFile`` hands it over: a file by name."""
+def _opened(name: str) -> TFile:
+    """The output, open to be looked through and to have keys taken out of it between one merge
+    and the next; whatever directory was current still is."""
+    with TDirectory.TContext():
+        return TFile(name, "UPDATE")
 
-    def __init__(self, name: str) -> None:
-        self._name = name
 
-    def GetName(self) -> str:
-        return self._name
-
-    def GetTitle(self) -> str:
-        return self._name
-
-    def __repr__(self) -> str:
-        return f"<TFileMergerFile {self._name!r}>"
+def _reopened(output: TFile) -> None:
+    """The output closed for a merge to add to, the same object open again upon the result."""
+    output._keys, output._subdirs, output._read = [], {}, {}
+    output._open(output.GetName())
+    gROOT.GetListOfFiles().Add(output)
+    _OPEN.append(output)
 
 
 class TFileMerger:
@@ -45,8 +51,9 @@ class TFileMerger:
     ``AddObjectNames`` listed - a listed directory going whole. ``kNoTrees`` is
     this library's own bit (ROOT's enum leaves ``BIT(0)`` unused), and the
     fast tree merge is the only one this library has - so asking for it changes
-    nothing. ``kResetable``/``kNonResetable`` make no difference: everything
-    mergeable is merged either way, as ``kAll`` says.
+    nothing. ``kResetable`` alone merges the trees, which a client empties once
+    they are merged, and ``kNonResetable`` alone everything else; both or
+    neither merge everything, as ROOT's enum says of them.
     """
 
     kRegular = 0
@@ -70,38 +77,49 @@ class TFileMerger:
         """
         self._is_local = bool(is_local)
         self._histo_one_go = bool(histo_one_go)
-        self._inputs: list[str] = []
-        self._staged: list[str] = []
+        self._inputs: list[Any] = []
         self._names: list[str] = []
         self._output: str | None = None
+        self._held: TFile | None = None
         self._fast = True
         self._notrees = False
         self._max_opened = 500
         self._options = TFileMerger.kAll
+        self._said: int | str = self._options
 
     # --- what to merge -------------------------------------------------------
 
-    def OutputFile(
-        self, name: Any, xrootd: Any = False, compression: Any = None
-    ) -> bool:
-        """``OutputFile``: where the merged file goes (2- or 3-argument ROOT overloads)."""
-        self._output = str(name)
+    def OutputFile(self, name: Any, mode: Any = "RECREATE", compression: Any = None) -> bool:
+        """``OutputFile``: where the merged file goes, and what is done about one there: begun
+        again, unless ``mode`` is ``"UPDATE"`` - and for ``"CREATE"``, or false, refused."""
+        self._let_go()
+        self._output, path = None, str(name)
+        how = mode.upper() if isinstance(mode, str) else "RECREATE" if mode else "CREATE"
+        if how != "UPDATE" and os.path.exists(path):
+            if how in ("CREATE", "NEW"):
+                message("Error", "TFile::TFile", "file %s already exists", path)
+                message("Error", "TFileMerger::OutputFile", "cannot open the MERGER output file ")
+                return False
+            os.remove(path)
+        self._output = path
         return True
 
-    def GetOutputFile(self) -> TFileMergerOutput | None:
-        """``GetOutputFile``: the output's own object, or nothing before one is named."""
-        return None if self._output is None else TFileMergerOutput(self._output)
+    def GetOutputFile(self) -> TFile | None:
+        """``GetOutputFile``: the output itself, open, or nothing before one is named."""
+        if self._held is None and self._output is not None:
+            self._held = _opened(self._output)
+        return self._held
+
+    def _let_go(self) -> None:
+        """Close the output, if it was asked for, and forget it."""
+        if self._held is not None:
+            self._held.Close()
+            self._held = None
 
     def AddFile(self, source: Any, adopt: bool = True) -> bool:
         """``AddFile``: one more input, named, open ``TFile``, or in-memory ``TMemFile``."""
-        memory = getattr(source, "_memory", None)
-        if memory is not None:
-            import tempfile
-
-            with tempfile.NamedTemporaryFile(suffix=".root", delete=False) as tmp:
-                tmp.write(memory.getvalue())
-                self._staged.append(tmp.name)
-                self._inputs.append(tmp.name)
+        if isinstance(source, TMemFile):
+            self._inputs.append(open_root(io.BytesIO(source._snapshot())))
             return True
         opened = getattr(source, "GetName", None)
         self._inputs.append(str(opened() if callable(opened) else source))
@@ -151,8 +169,6 @@ class TFileMerger:
 
     def Cp(self, src: Any, dst: Any, progressbar: bool = False) -> bool:
         """``Cp(src, dst)``: copy ``src`` to ``dst`` via :meth:`TFile.Cp`."""
-        from .files import TFile
-
         return bool(TFile.Cp(src, dst, progressbar=progressbar))
 
     def SetCompressionAlgorithm(self, algorithm: Any = 0) -> None:
@@ -167,12 +183,17 @@ class TFileMerger:
     def SetMsgPrefix(self, prefix: Any = "TFileMerger") -> None:
         """``SetMsgPrefix``: the name ROOT's merger's own messages carry - it says none."""
 
-    def SetMergeOptions(self, options: int) -> None:
-        """``SetMergeOptions``: the flags a later ``PartialMerge`` merges with."""
-        self._options = int(options)
+    def SetMergeOptions(self, options: Any) -> None:
+        """``SetMergeOptions``: what a later ``Merge`` merges with - the flags of
+        ``PartialMerge``, or ROOT's words for how RNTuples whose fields differ are merged
+        (``"rntuple.MergingMode=Union"``), which are kept: those merged here are alike."""
+        self._said = options if isinstance(options, int) else str(options)
+        if isinstance(options, int):
+            self._options = options
 
-    def GetMergeOptions(self) -> int:
-        return self._options
+    def GetMergeOptions(self) -> Any:
+        """``GetMergeOptions``: what ``SetMergeOptions`` was given."""
+        return self._said
 
     # --- merging -------------------------------------------------------------
 
@@ -180,18 +201,31 @@ class TFileMerger:
         """``PartialMerge``: merge what has been added so far, leaving the merger usable.
 
         A ``mode`` of ``kAll`` or with ``kIncremental`` set merges into an output
-        that is already there - a second cycle of each name, as ``hadd -a``
-        writes it - and ``kNoTrees`` leaves the trees out.
+        that is already there - each name in the place of what it was merged from,
+        as ``hadd -a`` writes it - and ``kNoTrees`` leaves the trees out. What has
+        been merged is forgotten, so that the next call merges only what is added after it.
         """
         if self._output is None or not self._inputs:
             return False
-        flags = int(mode)
-        trees = not flags & TFileMerger.kNoTrees
-        only = self._names if flags & TFileMerger.kOnlyListed else None
-        skip = self._names if flags & TFileMerger.kSkipListed else None
-        _merge(self._output, list(self._inputs), append=True, trees=trees,
-               only_keys=only, skip_keys=skip)
+        if self._held is not None:
+            self._held.Close()
+        done = _merge(self._output, list(self._inputs), append=True, **self._chosen(int(mode)))
+        if self._held is not None:
+            _reopened(self._held)
+        if "rntuple" in done.objects.values():
+            message("Warning", "TFileMerger::MergeRecursive", "Merging RNTuples is experimental")
+        self._inputs.clear()
         return True
+
+    def _chosen(self, flags: int) -> dict[str, Any]:
+        """What the flags of a merge leave in, as :func:`xrdroot.merge` is told it."""
+        kinds = flags & TFileMerger.kAll or TFileMerger.kAll
+        return {
+            "trees": bool(kinds & TFileMerger.kResetable) and not flags & TFileMerger.kNoTrees,
+            "others": bool(kinds & TFileMerger.kNonResetable),
+            "only_keys": self._names if flags & TFileMerger.kOnlyListed else None,
+            "skip_keys": self._names if flags & TFileMerger.kSkipListed else None,
+        }
 
     def Merge(self) -> bool:
         """``Merge``: everything added, into the output file."""
@@ -201,18 +235,6 @@ class TFileMerger:
     def Reset(self) -> None:
         """``Reset``: forget the inputs, keeping the output, as the tutorial's loop does."""
         self._inputs.clear()
-        self._cleanup_staged()
-
-    def _cleanup_staged(self) -> None:
-        import os
-
-        for path in self._staged:
-            if os.path.exists(path):
-                os.unlink(path)
-        self._staged.clear()
-
-    def __del__(self) -> None:
-        self._cleanup_staged()
 
     def __enter__(self) -> TFileMerger:
         return self

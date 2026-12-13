@@ -2902,7 +2902,7 @@ class WritableFile(WritableDirectory):
         #: second checkpoint writes only what is new and a close after one writes nothing twice.
         self._finished: set[int] = set()
         self._streamer_record: tuple[int, int] | None = None
-        self._streamers_for = 0
+        self._streamers_for = (0, 0)
 
     def _processes(self) -> dict[str, int]:
         """The file's ``ProcessID`` records - those it had already, when it is being updated."""
@@ -3031,13 +3031,15 @@ class WritableFile(WritableDirectory):
     def write_streamers(self) -> None:
         """``TFile::WriteStreamerInfo``: the classes this file describes so far, written now.
 
-        Only when a class new since the last record has been used, as ROOT writes one only
+        Only when a class new since the last record has been used, or come with a record copied
+        from another file, as ROOT writes one only
         when it has something to add: a file that saves a tree part way - ``TTree::AutoSave``
         does, and writes this behind the tree's own record - must not write it twice over.
         """
-        if self._streamer_record is None or self._streamers_for != len(self._used):
+        described = len(self._used), len(self._carried)
+        if self._streamer_record is None or self._streamers_for != described:
             self._streamer_record = self._write_streamers()
-            self._streamers_for = len(self._used)
+            self._streamers_for = described
     def _write_streamers(self) -> tuple[int, int]:
         """The file's ``StreamerInfo`` record, and where it went."""
         keylen = self._key_length("TList", "StreamerInfo", "Doubly linked list")
