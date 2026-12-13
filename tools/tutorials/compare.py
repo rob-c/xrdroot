@@ -502,6 +502,13 @@ def _kind(name: str) -> str:
     return "text" if suffix in TEXT else "bytes"
 
 
+def _is_root(path: Path) -> bool:
+    """Whether a file is a ROOT file by what it begins with, whatever it is called: its dates
+    and its UUID are each run's own, so two that hold the same are never the same bytes."""
+    with path.open("rb") as stream:
+        return stream.read(4) == b"root"
+
+
 def compare_file(
     name: str,
     expected: Path,
@@ -520,6 +527,8 @@ def compare_file(
         return FileComparison(name, kind, [])
     if not (expected.is_file() and actual.is_file()):
         return FileComparison(name, kind, [f"{name}: too large to keep, and checksums differ"])
+    if kind == "bytes" and _is_root(expected) and _is_root(actual):
+        kind = "root"
     if kind == "root":
         return _root_file(name, expected, actual, tolerance, writers, paths)
     return _BY_KIND[kind](name, expected, actual, tolerance, writers)
