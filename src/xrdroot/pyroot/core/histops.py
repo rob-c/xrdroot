@@ -616,13 +616,14 @@ class Operations:
         """``Fit(f, option, goption, xmin, xmax)``: a ``TFitResultPtr``, and ``f`` fitted.
 
         The histogram is drawn with its fit, unless ``option`` says not to with ``0`` or
-        keeps no function to draw, with ``N``.
+        keeps no function to draw, with ``N``, or the histogram has three dimensions.
         """
         from .fits import NO_DATA, fit
         from .hooks import draw_fitted
 
         result = fit(self, f1, option, goption, (xxmin, xxmax))
-        if int(result) != NO_DATA and not {"N", "0"} & set(str(option).upper()):
+        drawn = self.GetDimension() < 3 and not {"N", "0"} & set(str(option).upper())
+        if drawn and int(result) != NO_DATA:
             draw_fitted(self, str(goption))
         return result
 
