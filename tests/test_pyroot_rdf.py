@@ -298,3 +298,11 @@ def test_a_column_in_braces_is_the_one_name_they_make() -> None:
     frame = ROOT.RDataFrame(4).Define("x", "rdfentry_ + 1.0")
     assert frame.Sum["double"](["x"]).GetValue() == 10
     assert frame.Max["double"](["x"]).GetValue() == frame.Max("x").GetValue() == 4
+
+
+def test_a_macro_using_roots_maths_still_finds_the_vectors_own_any():
+    from xrdroot.pycint.runtime.root import RootProxy
+
+    host = RootProxy()  # its own: what a macro says it uses, the session's host keeps
+    host.use("Math")
+    assert host.Any(ROOT.RVecB([0, 1])) and not host.Any(ROOT.RVecB([0, 0]))
