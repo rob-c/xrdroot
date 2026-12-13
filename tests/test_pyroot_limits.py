@@ -293,6 +293,7 @@ def test_nothing_is_expected_past_two_deviations(name):
     assert math.isnan(made.GetExpectedCLs_b(3))
 
 
+@pytest.mark.usefixtures("fused")
 def test_a_limit_from_histograms_warns_of_bins_with_no_background(capsys):
     made = ROOT.TLimit.ComputeLimit(*channels(ROOT.TH1D, "d"), 2000)
     assert capsys.readouterr().out == (

@@ -141,14 +141,21 @@ class _Reading(_TreeCore):
         found = next((leaf for leaf in leaves if leaf.column == name), None)
         return found or next((leaf for leaf in leaves if leaf.name == name), None)
 
+    def _friend_has_branch(self, name: str) -> Any:
+        """Return the first friend tree owning branch or leaf ``name``, else ``None``."""
+        all_friends = getattr(self, "_all_friends", lambda: list(getattr(self, "_friends", ())))
+        for _, friend in all_friends():
+            if friend._branch_info(name) is not None or friend._leaf_info(name) is not None:
+                return friend
+        return None
+
     def SetBranchAddress(self, name: str, address: Any, ptr: Any = None) -> int:
         """Read branch ``name`` into ``address`` from now on; ``-5`` if there is no such
         branch, ``-2`` if the address is a buffer of another type than the branch's."""
         branch = self._branch_info(name)
         leaf = self._leaf_info(name) if branch is None else None
         if branch is None and leaf is None:
-            print(f"Error in <TTree::SetBranchAddress>: unknown branch -> {name}", file=sys.stderr)
-            return MISSING_BRANCH
+            return self._missing_branch_address(name, address, ptr)
         wrong = _mismatch(branch.leaves if branch is not None else [leaf], address, name)
         if wrong is not None:
             print(wrong, file=sys.stderr)  # the address bound before stays bound, as ROOT's does
@@ -159,6 +166,14 @@ class _Reading(_TreeCore):
         if hasattr(ptr, "value"):  # SetBranchAddress(name, &x, &branch): the branch handed back
             ptr.value = self.GetBranch(name)
         return MATCH
+
+    def _missing_branch_address(self, name: str, address: Any, ptr: Any) -> int:
+        """Delegate ``SetBranchAddress`` to a friend owning ``name``, else report missing."""
+        owner = self._friend_has_branch(name)
+        if owner is not None:
+            return int(owner.SetBranchAddress(name, address, ptr))
+        print(f"Error in <TTree::SetBranchAddress>: unknown branch -> {name}", file=sys.stderr)
+        return MISSING_BRANCH
 
     def _own(self, column: str, address: Any) -> None:
         """Keep ``address`` for this tree's own reads: the object a branch was declared with.

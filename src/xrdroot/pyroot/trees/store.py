@@ -473,8 +473,11 @@ class Store:
             tree = self._made(directory, name, title, classname, empty)
         if self.entries and not live:  # a tree fed as it was filled holds every entry already
             columns = self.columns()
-            first = self._first_flush(directory, (name, title, classname), columns)
-            self._clustered(tree, columns, finish, first)
+            if columns:
+                first = self._first_flush(directory, (name, title, classname), columns)
+                self._clustered(tree, columns, finish, first)
+            else:
+                tree._entries = self.entries
         return tree
 
     def _made(self, directory: Any, name: str, title: str, classname: str, empty: bool) -> Any:
