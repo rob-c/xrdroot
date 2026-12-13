@@ -138,6 +138,9 @@ def test_xrdroot_run_loads_libraries_first_and_names_the_program(
           '  printf("%s\\n", argv[0]);\n  return fromA(); }\n')  # fmt: skip
     assert main(["run", "--library", "libA", "--argv0", "./p", "p.cxx"]) == 3
     assert capsys.readouterr().out == "./p\n"
+    Path("p.cxx").rename("main.cxx")  # no macro called main, whose value root would print
+    assert main(["run", "--library", "libA", "--argv0", "./p", "main.cxx"]) == 3
+    assert capsys.readouterr().out == "./p\n"
     write("m.C", "int m(int n) { return n; }")
     assert main(["run", "m.C+(5)"]) == 5
     assert main(["run", "--python", "m.C+"]) == 0

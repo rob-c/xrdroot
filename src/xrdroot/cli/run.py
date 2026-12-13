@@ -225,8 +225,10 @@ def _program(args: argparse.Namespace, paths: list[Path], given: str, argv: list
     logons = () if args.no_logon else (LOGON, LOGOFF)
     for name in logons[:1]:
         _session_macro(name, not args.no_cache)
-    program = [getattr(args, "argv0", None) or Path(split_aclic(str(paths[0]))[0]).stem, *argv]
-    status = run_program(paths, arguments(given), program, use_cache=not args.no_cache)
+    built = getattr(args, "argv0", None)  # which ``xrdroot build executable`` gives its program
+    program = [built or Path(split_aclic(str(paths[0]))[0]).stem, *argv]
+    status = run_program(paths, arguments(given), program, use_cache=not args.no_cache,
+                         compiled=built is not None)  # fmt: skip
     for name in logons[1:]:  # after the returned value's line, before root exits with it
         _session_macro(name, not args.no_cache)
     return status

@@ -348,6 +348,39 @@ def test_a_namespace_two_libraries_declare_holds_both_libraries_names() -> None:
     assert (ROOT.ns.a(), ROOT.ns.b()) == (1, 2)
 
 
+def test_a_dictionary_of_a_header_alone_gets_its_methods_from_the_library_and_the_program(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One source of three defines each of the class's members, as a project built with CMake
+    has it: the dictionary first, then the library linked to it, then the executable."""
+    write("Hit.h", """
+        #include <cstdio>
+        struct Hit { Hit(int n); void clear(); int twice() const; int n; static int made; };
+    """)
+    lib = write("Hit.cxx", """
+        #include "Hit.h"
+        int Hit::made = 0;
+        Hit::Hit(int k) : n(k) { ++made; }
+        void Hit::clear() { n = 0; }
+    """)
+    main = write("main.cxx", """
+        #include "Hit.h"
+        int Hit::twice() const { return 2 * n; }
+        int main() {
+            Hit h(4);
+            printf("%d %d\\n", h.twice(), Hit::made);
+            h.clear();
+            printf("%d\\n", h.n);
+            return 0;
+        }
+    """)
+    build_dictionary("G__Hit", [Path("Hit.h")], rootmap=False)
+    build_library("Hit", [lib], libraries=["libG__Hit"])
+    assert load("libHit") == 0
+    run_program([main])
+    assert capfd.readouterr().out.startswith("8 1\n0\n")
+
+
 def test_a_macro_including_a_loaded_library_s_header_uses_the_library_s_definitions(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
