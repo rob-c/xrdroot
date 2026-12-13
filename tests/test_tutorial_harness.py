@@ -395,10 +395,21 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
      '<Info name="Creator" value="8.00792011e-04"/>'),
     ("Host           : Darwin a.local 24.6.0 arm64", "Host           : xrdroot",
      "Training events: xrdroot"),
+    ('<Info name="TrainingTime" value="5.2e-02"/>', '<Info name="TrainingTime" value="3.9e-01"/>',
+     '<Info name="TrainingEvents" value="5.2e-02"/>'),
     (" Time for new Vector 0.246163  0.23", " Time for new Vector 1.70679  1.69896",
      " Time for old Vector 1.70679  1.69896"),
     ("Time using TF1::Integral :\t\t\t0.209013", "Time using TF1::Integral :\t\t\t9.09989e-05",
      "Time using TF2::Integral :\t\t\t0.209013"),
+    ("Best path found with tau = 0.0800 after 0.913 sec      ",
+     "Best path found with tau = 0.0800 after 2 sec      ",
+     "Best path found with tau = 0.0900 after 2 sec      "),
+    ("          : 1 |     0.668007    0.627344     0.07449    0.007047      165117           0",
+     "          : 1 |     0.668007    0.627344   0.0626641  0.00369092      188832           0",
+     "          : 1 |     0.668007    0.627344   0.0626641  0.00369092      188832           1"),
+    ("          : 1 |     0.668007    0.627344     0.07449    0.007047      165117           0",
+     "          : 1 |     0.668007    0.627344   0.0626641  0.00369092      188832           0",
+     "          : 1 |     0.668007    0.627345   0.0626641  0.00369092      188832           0"),
 ])  # fmt: skip
 def test_what_is_one_machines_or_one_moments_is_masked_and_what_it_is_of_is_not(one, two, other):
     assert compare.normalise(one) == compare.normalise(two) != compare.normalise(other)

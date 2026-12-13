@@ -58,6 +58,7 @@ def tree_lines(
     key: Any = None,
     record: int | None = None,
     packed: int = 0,
+    regrown: int = 0,
 ) -> list[str]:
     """The header ``TTree::Print`` puts above the branches.
 
@@ -65,14 +66,15 @@ def tree_lines(
     :class:`xrdroot.Key` the tree was read from, when whoever read it says,
     ``record`` the length of the tree's key and record when it is known
     otherwise - in memory, or written in this session - and ``packed`` that
-    record's bytes on file. Without a key the tree is one made here, and ROOT's
+    record's bytes on file. ROOT counts the record as it would write it today, which
+    is ``regrown`` bytes more than the file's. Without a key the tree is one made here, and ROOT's
     total is then the baskets plus whatever the tree streams to, which
     :func:`tree_record` counts when every branch is one it can count.
     """
     every = [below for branch in branches for below in branch.walk()]
     tot = sum(branch.tot_bytes for branch in every)
     zipped = sum(branch.zip_bytes for branch in every)
-    total = tot + _own_record(name, title, branches, key, record)
+    total = tot + _own_record(name, title, branches, key, record) + regrown
     on_file = zipped + packed if key is None else zipped + key.nbytes
     return [
         STARS,

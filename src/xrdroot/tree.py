@@ -629,6 +629,7 @@ class TTree(Drawable):
         "records",
         "clustering",
         "index",
+        "regrown",
         "_own_names",
         # What formulas learn of the objects the tree holds whole is kept against the
         # tree itself, so a tree has to be pointable at: a table of names lives as long
@@ -671,6 +672,8 @@ class TTree(Drawable):
         self.clustering = Clustering(num_entries)
         #: The ``TTreeIndex`` the file keeps with the tree, if ``BuildIndex`` made one.
         self.index: Any = None
+        #: How many bytes more than its record in the file ROOT 6.40 would write the tree in.
+        self.regrown = 0
         #: The name each branch has of its own, by the name it is kept under where the two
         #: differ: a member's branch named as another object's already is, kept under both.
         self._own_names: dict[str, str] = {}

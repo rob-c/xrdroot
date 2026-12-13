@@ -603,6 +603,32 @@
     "draw": "a different file: mp104_processH1.log: line 13: ROOT 'dstarmb.root', xrdroot '(tree: 0x<addr>)'",
     "runs": 4
    }
+  ],
+  "machine_learning/TMVAClassification.C": [
+   {
+    "path": "machine_learning/TMVAClassification.C",
+    "draw": "': Par(0): 0.491175' where the other run has ': Par(0): 0.292185'",
+    "runs": 3
+   },
+   {
+    "path": "machine_learning/TMVAClassification.C",
+    "draw": "': Par(0): 0.506045' where the other run has ': Par(0): 0.292185'",
+    "runs": 3
+   }
+  ],
+  "machine_learning/TMVAMulticlass.C": [
+   {
+    "path": "machine_learning/TMVAMulticlass.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 3
+   }
+  ],
+  "machine_learning/TMVARegression.C": [
+   {
+    "path": "machine_learning/TMVARegression.C",
+    "draw": "': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9' where the other run has ': Training phase 1 of 1: Optimizer ADAM (beta1=0.9,beta2=0.9'",
+    "runs": 3
+   }
   ]
  }
 }

@@ -12,6 +12,7 @@ from tmvasupport import classify, loader, session, weights
 from xrdroot.tmva import efficiency, evaluation, hists, weightfile
 from xrdroot.tmva.log import Logger
 from xrdroot.tmva.optiondump import DL_OPTIONS, print_parsed
+from xrdroot.tmva.options import Options
 
 __all__ = ["session"]
 
@@ -71,7 +72,9 @@ def test_a_test_without_output_densities_has_no_separation():
 
 def test_the_option_dump_lists_the_given_options_and_the_defaults(capsys):
     print_parsed(
-        Logger("DL"), "!H:V:Layout=DENSE|8|RELU:Architecture:!BatchLayout:RandomSeed=", DL_OPTIONS
+        Logger("DL"),
+        Options("!H:V:Layout=DENSE|8|RELU:Architecture:!BatchLayout:RandomSeed="),
+        DL_OPTIONS,
     )
     printed = capsys.readouterr().out
     assert printed.count("Parsing option string: ") == 2
@@ -132,7 +135,8 @@ def test_an_option_given_twice_is_warned_of_when_the_method_is_booked(session, c
     factory = ROOT.TMVA.Factory("job", "!V:AnalysisType=Classification")
     factory.BookMethod(loader(), "LD", "LD", "VarTransform=N:VarTransform=D")
     printed = capsys.readouterr().out
-    assert "Value for option VarTransform was previously set to N" in printed
+    # ``OptionBase::GetName`` is the name in lower case, however it was declared or written.
+    assert "Value for option vartransform was previously set to N" in printed
 
 
 def test_a_factory_given_its_options_before_a_file_takes_them_as_its_options(session):

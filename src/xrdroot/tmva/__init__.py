@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from pytmva import (
     EXPERIMENTAL as EXPERIMENTAL,
 )
@@ -63,6 +66,20 @@ _pt_hooks.use_formula_hooks(
     cast=_formula_ops.cast,
 )
 
+
+
+def use_foam_writer(writer: Callable[[str, list[Any]], None]) -> None:
+    """Have the engine keep foams as ``writer`` does, rather than as a tree of cells each: what
+    :mod:`xrdroot.pyroot.tmvafoams` does, which can number the objects a ``TRef`` points at."""
+    _pt_hooks.use_io_hooks(write_foams=writer)
+
+
+def use_random(provider: Callable[[], Any]) -> None:
+    """Have the engine draw from the generator ``provider`` gives wherever TMVA draws from
+    ``gRandom``, which a script may have seeded or replaced since."""
+    _pt_hooks.use_random(provider)
+
+
 __all__ = [
     "Config",
     "CrossValidation",
@@ -83,4 +100,6 @@ __all__ = [
     "gConfig",
     "gTools",
     "pyapi",
+    "use_foam_writer",
+    "use_random",
 ]

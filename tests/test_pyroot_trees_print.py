@@ -246,7 +246,8 @@ def test_the_attributes_a_tree_draws_with_are_kept_for_graphics():
 
 
 def test_print_and_show_of_a_file_root_wrote_are_what_root_6_40_prints(capsys):
-    """Every line but the tree's own total, which counts ROOT's in-memory record."""
+    """Every line, the tree's own total too: it counts the tree as ROOT 6.40 would write it,
+    with the features an older file's branches have not and without the nulls it pads with."""
     import pathlib
 
     import xrdroot
@@ -259,8 +260,7 @@ def test_print_and_show_of_a_file_root_wrote_are_what_root_6_40_prints(capsys):
         tree.Print()
         tree.Show(3)
     printed = capsys.readouterr().out.splitlines()
-    assert printed[:2] + printed[3:] == expected[:2] + expected[3:]
-    assert printed[2].endswith("File  Size =      10452 *")
+    assert printed == expected
 
 
 def test_a_draw_replaces_the_histogram_it_made_last_time_and_says_nothing(tmp_path, capsys):

@@ -6,6 +6,9 @@ import importlib as _importlib
 import sys as _sys
 
 from pytmva.foam import (
+    SEED as SEED,
+)
+from pytmva.foam import (
     Density as Density,
 )
 from pytmva.foam import (
@@ -17,6 +20,6 @@ from pytmva.foam import (
 
 from . import Factory as _wired  # noqa: F401 - wires pytmva hooks
 
-__all__ = ["Density", "Foam", "ranges"]
+__all__ = ["SEED", "Density", "Foam", "ranges"]
 
 _sys.modules[__name__] = _importlib.import_module("pytmva.foam")

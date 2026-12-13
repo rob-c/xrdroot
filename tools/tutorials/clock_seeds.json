@@ -12,6 +12,14 @@
   "legacy/spectrum/FitAwmi.C": {
    "seed": 12345,
    "why": "FitAwmi_Create_Spectrum() calls gRandom->SetSeed(0), which its own comment says is to \"make it really random\": the heights of its peaks, and so everything it prints and fits, are different each time ROOT runs it. Both sides are given this seed instead, as for tree121_hvector.C."
+  },
+  "machine_learning/TMVA_CNN_Classification.C": {
+   "seed": 12345,
+   "why": "MakeImagesTree() calls gRandom->SetSeed(0) before it makes the images everything else is trained on, so ROOT's own two runs of this tutorial have no event in common. Both sides are given this seed instead, as for tree121_hvector.C; its deep networks, which are booked without a RandomSeed, still draw their first weights from the clock inside ROOT's library."
+  },
+  "machine_learning/TMVA_RNN_Classification.C": {
+   "seed": 12345,
+   "why": "MakeTimeData() calls gRandom->SetSeed(0) before it makes the time series everything else is trained on, so ROOT's own two runs of this tutorial have no event in common. Both sides are given this seed instead, as for tree121_hvector.C; its deep networks, which are booked without a RandomSeed, still draw their first weights from the clock inside ROOT's library."
   }
  }
 }

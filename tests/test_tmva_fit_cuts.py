@@ -90,11 +90,11 @@ def test_a_fit_method_xrdroot_does_not_have_is_refused_by_name(session):
 def test_a_table_keeps_the_first_box_of_least_background_in_each_bin_and_ignores_the_rest():
     table = CutTable(nbins=4, nvar=1)
     box = np.array([[0.0], [1.0], [2.0]])
-    table.offer_batch(np.array([0.3, 0.3, 1.0]), np.array([0.5, 0.2, 0.1]), box, box + 1)
+    table.offer(np.array([0.3, 0.3, 1.0]), np.array([0.5, 0.2, 0.1]), box, box + 1)
     assert table.effb[1] == 0.2 and table.lower[1, 0] == 1.0
-    table.offer_batch(np.array([0.3]), np.array([0.4]), box[:1], box[:1] + 1)
+    table.offer(np.array([0.3]), np.array([0.4]), box[:1], box[:1] + 1)
     assert table.effb[1] == 0.2
-    table.offer_batch(np.array([1.0]), np.array([0.0]), box[:1], box[:1] + 1)
+    table.offer(np.array([1.0]), np.array([0.0]), box[:1], box[:1] + 1)
     assert list(table.effb) == [-0.1, 0.2, -0.1, -0.1]
 
 

@@ -121,13 +121,18 @@ REWRITES = [
     # and the class it makes of a method: "uname -a" of whoever packaged the ROOT being compared.
     (re.compile(r'(<Info name="Host" value=")[^"]*"'), r'\1<build host>"'),
     (re.compile(r"^(\W*Host +: ).+$"), r"\1<build host>"),
-    # And how many seconds it trained for.
+    # How long TMVA took to train the method, which it writes there too.
     (re.compile(r'(<Info name="TrainingTime" value=")[^"]*"'), r'\1<time>"'),
     (re.compile(r"[ \t]+"), " "),
     # How long a step took, as mathcoreVectorIO.C and mathmoreIntegration.C print it: "Time for
     # new Vector 0.185266 0.17", "Time using TF1::Integral : 0.209013".
     (re.compile(r"(\bTime (?:for|using) \S.*?)(?: \d+(?:\.\d+)?(?:e[-+]\d+)?){1,2} ?$"),
      r"\1 <time>"),
+    # How long TMVA searched for RuleFit's path: "Best path found with tau = 0.0800 after 0.7 sec".
+    (re.compile(r"(\bafter) \d+(?:\.\d+)?(?:e[-+]\d+)? sec ?$"), r"\1 <time> sec"),
+    # An epoch of TMVA's deep networks: its two errors, then the seconds it took, the seconds its
+    # loss took and the events trained on in a second, then the epochs since the best of them.
+    (re.compile(r"^( ?: \d+ \|(?: \S+){2})(?: \S+){3}( \d+) ?$"), r"\1 <time> <time> <rate>\2"),
 ]  # fmt: skip
 
 #: Lines that are about the run rather than the tutorial, dropped from both sides.

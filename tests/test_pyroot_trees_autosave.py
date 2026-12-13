@@ -396,9 +396,9 @@ def test_a_branch_record_older_than_its_features_member_is_read_past_it_or_not()
 
     record = (BYTE_COUNT_MASK | 3).to_bytes(4, "big") + b"\x00\x01\x00" + (7).to_bytes(4, "big")
     features = Buffer(record)
-    _branch_features(features)
+    assert _branch_features(features)
     assert features.i32() == 7  # the offset after the seven-byte member
 
     offset = Buffer((5).to_bytes(4, "big"))
-    _branch_features(offset)
+    assert not _branch_features(offset)
     assert offset.i32() == 5  # no member: the offset is where it was
