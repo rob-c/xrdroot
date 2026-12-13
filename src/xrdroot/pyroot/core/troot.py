@@ -26,10 +26,10 @@ from typing import Any
 
 from ... import plugins
 from ...cppstd.cells import Cell
-from ...errors import UnsupportedFeatureError
+from ...errors import MissingMacroError, UnsupportedFeatureError
 from .collections import THashList, TList
 from .directories import TDirectory, current_directory, set_current
-from .messages import message
+from .messages import Error, message
 from .objects import TNamed, TObject
 from .paths import expanded, tutorials
 from .strings import TString
@@ -97,6 +97,10 @@ def _translator(name: str) -> Any:
         if not str(why.name).startswith(_TRANSLATOR):
             raise
         return None
+
+
+#: What ROOT says a missing macro of ``.x`` is reported by.
+_EXECUTING = "TApplication::ExecuteFile"
 
 
 def _processor(what: str) -> Callable[..., Any]:
@@ -836,7 +840,23 @@ class TROOT(TDirectory):
 
     def ProcessLine(self, line: Any, error: Any = None) -> Any:
         """``ProcessLine``: a line of C++, run by :mod:`xrdroot.pycint`."""
-        return _processor(f"gROOT.ProcessLine({str(line)!r})")(str(line))
+        said = "TRint::ProcessLine" if str(line).lstrip()[:2] == ".L" else _EXECUTING
+        return self._processed(str(line), error, said, None if said != _EXECUTING else 1)
+
+    def _processed(self, line: str, error: Any, place: str, code: int | None) -> Any:
+        """The line run; or, where the macro it names is missing, that said by ``place`` and
+        ``code`` put in ``error``, as ROOT does - and nothing raised, so what asked goes on."""
+        run = _processor(f"gROOT.ProcessLine({line!r})")
+        try:
+            value = run(line)
+        except MissingMacroError as why:
+            Error(place, f"macro {why.path} not found in path {self._macro_path}")
+            value = 0
+        else:
+            code = 0
+        if error is not None and code is not None:
+            error.value = code
+        return value
 
     def ProcessLineSync(self, line: Any, error: Any = None) -> Any:
         return self.ProcessLine(line, error)
@@ -847,12 +867,15 @@ class TROOT(TDirectory):
 
     def Macro(self, filename: Any, error: Any = None, padUpdate: bool = True) -> Any:
         """``Macro``: ``.x filename``, run by :mod:`xrdroot.pycint`."""
-        return self.ProcessLine(f".x {expanded(filename)}")
+        return self._processed(f".x {expanded(filename)}", error, "TROOT::Macro", 3)
 
     def LoadMacro(self, filename: Any, error: Any = None, check: bool = False) -> int:
         """``LoadMacro``: ``.L filename``, loaded by :mod:`xrdroot.pycint`."""
-        self.ProcessLine(f".L {expanded(filename)}")
-        return 0
+        status = Cell(0)
+        self._processed(f".L {expanded(filename)}", status, "TROOT::LoadMacro", 3)
+        if error is not None:
+            error.value = status.value
+        return -1 if status.value else 0
 
 
 #: ``ROOT.SetHeuristicMemoryPolicy``'s deprecation text, as ROOT 6.40 gives it.

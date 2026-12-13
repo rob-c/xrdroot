@@ -26,6 +26,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ..errors import MissingMacroError
 from ..pycxx import execute as _cxx
 from ..pycxx.errors import MacroError, NothingToRun, Refusal
 from ..pycxx.runtime.namespace import DECLARED
@@ -253,6 +254,12 @@ def exists(spec: str) -> bool:
     return libraries.find(path) is not None if aclic.is_library(path) else Path(path).is_file()
 
 
+def _found(spec: str) -> None:
+    """Say the macro is missing, as a type of its own, before anything of it is run."""
+    if not exists(spec):
+        raise MissingMacroError(aclic.split(spec)[0])
+
+
 def _preread(where: Path) -> None:
     """A macro's libraries loaded before its library is built or called - when it is a
     macro, not a library."""
@@ -443,9 +450,13 @@ def process_line(line: str, *, root: Any = None, echo: bool = True) -> Any:
     a statement's value printed as cling's prompt prints it unless ``echo`` says otherwise."""
     text = line.strip()
     if text.startswith((".x", ".X")):
+        _found(called(text[2:]))
         return _executed(text[2:], root)
     if text.startswith(".L"):
-        load(called(text[2:]), root=root)
+        spec = called(text[2:])
+        if not aclic.is_library(spec):  # whose loading says what it did not find
+            _found(spec)
+        load(spec, root=root)
         return 0
     if text.startswith("."):
         from .interactive.lines import command  # the prompt's, which runs on this module
