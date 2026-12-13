@@ -3746,6 +3746,14 @@ without running the loop: with `None` - is it the null pointer
 null pointer's `GetPtr()` is `None`, and its value is refused in ROOT's
 words.
 
+A result can be looked at while the loop fills it: `h.OnPartialResult(50, f)`
+has the loop call `f(h)` after every 50 entries it reads, `h.kOnce` in their
+place once before the first, and `OnPartialResultSlot(50, f)` calls `f(slot, h)`.
+What `f` is given is the result as it stands then, and stays as it was when the
+loop goes on; ROOT gives the object it is filling. As in ROOT, a `StdDev` or a
+`Snapshot` has nothing to show partway and is refused. The loop of implicit
+multithreading runs in one slot here, so a callback sees every entry.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the
