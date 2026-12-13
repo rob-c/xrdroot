@@ -229,6 +229,20 @@ def test_the_catalogue_keeps_ci_return_codes_flags_and_dependencies(tree):
     assert found["hist/reader.C"].language == "cxx" and found["hist/helper.py"].language == "py"
 
 
+def test_a_vetoed_tutorial_still_comes_after_those_whose_files_it_reads(tree):
+    """ROOT declares no test for ``tree110_copy.C``, but says that it would read what
+    ``tree108_tree.C`` writes: run on its own it would fail for want of the file."""
+    (tree / "CMakeLists.txt").write_text(
+        MINI_CMAKE + "set(gui-g-depends tutorial-hist-writer tutorial-odd-o tutorial-gui-g gone)\n"
+        "set(odd-o-depends tutorial-hist-helper-py)\n"
+    )
+    found = cat.catalog(tree, {})
+    assert found["gui/g.C"].vetoed == "needs a display (GUI)"
+    assert found["gui/g.C"].depends == ("hist/writer.C", "odd/o.C")
+    assert found["odd/o.C"].depends == ("hist/helper.py",)
+    assert found["roofit/r.C"].depends == ()
+
+
 def test_a_directory_without_cmakelists_is_all_tutorials(tree):
     (tree / "CMakeLists.txt").unlink()
     assert all(t.vetoed is None for t in cat.catalog(tree, {}).values())

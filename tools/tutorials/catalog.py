@@ -168,6 +168,7 @@ def catalog(
     interpreter = Interpreter(root, variables, targets, module).run_file(cmakelists)
     tested = _tested(interpreter.tests, str(root) + "/")
     names = {test.name: path for path, (test, _) in tested.items()}
+    named = {**_named(paths), **names}
     vetoes = _veto_lists(interpreter)
     found: dict[str, Tutorial] = {}
     for path in paths:
@@ -175,8 +176,25 @@ def catalog(
             test, suffix = tested[path]
             found[path] = _from_test(path, test, suffix, names)
         else:
-            found[path] = Tutorial(path, vetoed=veto_reason(vetoes.get(path)))
+            after = interpreter.values(f"{_dashed(path)}-depends")
+            found[path] = Tutorial(
+                path, vetoed=veto_reason(vetoes.get(path)),
+                depends=tuple(named[one] for one in after if named.get(one, path) != path),
+            )  # fmt: skip
     return found
+
+
+def _dashed(path: str) -> str:
+    """What ROOT's CMakeLists calls a tutorial among its variables and its tests' names."""
+    return PurePosixPath(path).with_suffix("").as_posix().replace("/", "-")
+
+
+def _named(paths: Iterable[str]) -> dict[str, str]:
+    """Every tutorial by the name its test has, or would have had but for the veto: what one
+    that is vetoed reads may come from another that is."""
+    return {
+        f"tutorial-{_dashed(path)}{'-py' if path.endswith('.py') else ''}": path for path in paths
+    }
 
 
 def closure(tutorials: Mapping[str, Tutorial], chosen: Iterable[str]) -> list[str]:
