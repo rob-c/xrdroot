@@ -125,6 +125,14 @@ def test_a_matrix_assigned_a_number_or_another_is_written_through_in_place() -> 
     assert (matrix.GetNrows(), matrix.GetNcols()) == (3, 1)
 
 
+@pytest.mark.parametrize("declared", ["TVectorD v(3)", "TVectorF v(3)", "TMatrixDSym v(3)"])
+def test_a_macro_fills_a_vector_or_a_symmetric_matrix_with_a_number(declared: str) -> None:
+    """``v = 1`` is the class's ``operator=``: the object is filled, not its name rebound."""
+    from xrdroot.pycint import translate
+
+    assert "assign_into(v, 1)" in translate(f"void f() {{ {declared}; v = 1; }}")
+
+
 def _square(*rows: list[float]) -> object:
     return ROOT.TMatrixD(np.array(rows))
 

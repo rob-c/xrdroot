@@ -369,8 +369,12 @@ def _deep_net_members(args: list[CType]) -> dict[str, CType]:
     }
 
 
-#: ROOT's matrices, whose ``m = 1.0`` sets every element: ``operator=(const TElement &)``.
-NUMBER_FILLED = frozenset({"TMatrixT", "TMatrixTSym", "TMatrixTSparse", "TMatrixD", "TMatrixF"})
+#: ROOT's matrices and vectors, whose ``m = 1.0`` sets every element: ``operator=(Element)``.
+NUMBER_FILLED = frozenset(
+    {"TMatrixT", "TMatrixTSym", "TMatrixTSparse", "TVectorT"}
+    | {f"{name}{kind}" for name in ("TMatrix", "TVector") for kind in "DF"}
+    | {f"TMatrix{kind}Sym" for kind in "DF"}
+)
 
 #: ``ROOT::RVecF`` and its kind: ``RVec``s whose element type their name gives.
 TYPED_VECTORS = frozenset(
@@ -453,6 +457,7 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    addresses=frozenset({"Calc", "Macro", "ProcessLine", "ProcessLineFast", "ProcessLineSync"}),
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
     layouts=LAYOUTS,
