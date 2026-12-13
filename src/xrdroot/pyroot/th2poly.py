@@ -15,7 +15,6 @@ kept, and asked of it, but not drawn.
 from __future__ import annotations
 
 import math
-from copy import deepcopy
 from typing import Any
 
 import numpy as np
@@ -82,10 +81,7 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
 
     def __init__(self, name: Any = "NoName", title: Any = "NoTitle", *ranges: float) -> None:
         source = name if isinstance(name, TH2Poly) else None
-        #: The three axes, which keep their titles and looks; x and y end where the bins do.
-        self._axes = self._laid(source)
         super().__init__(*self._called(source, name, title))
-        self._titled(source, title)
         #: ``TH2Poly(h2p)`` copies the bins, as ROOT's copy constructor copies them.
         self._xrd_bins = source._xrd_bins.copy() if source else PolyBins(*self._booked(ranges))
         #: ``fCellX``/``fCellY`` and the two ranges, as the constructor was given them: ROOT's
@@ -108,30 +104,6 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         if source is None:
             return str(name), str(title)
         return str(source.GetName()), str(source.GetTitle())
-
-    def _laid(self, source: TH2Poly | None) -> tuple[Any, Any, Any]:
-        """The axes of a new histogram, or copies of those of the one being copied."""
-        from .core.axes import TAxis
-
-        if source is not None:
-            x, y, z = (TAxis._of(deepcopy(axis._row), None) for axis in source._axes)
-            return x, y, z
-        x, y, z = (TAxis(cells, 0.0, 1.0) for cells in (self.GRID, self.GRID, 1))
-        y.SetName("yaxis")
-        z.SetName("zaxis")
-        return x, y, z
-
-    def _titled(self, source: TH2Poly | None, title: Any) -> None:
-        """Give a new histogram's axes the titles that came with its own; a copy has them."""
-        if source is None:
-            self.SetTitle(title)
-
-    def SetTitle(self, title: Any = "") -> None:
-        """``SetTitle("title;x;y;z")``: the title, and that of each axis named after it."""
-        own, *axes = str(title).split(";")
-        super().SetTitle(own)
-        for axis, given in zip(self._axes, axes, strict=False):
-            axis.SetTitle(given)
 
     @staticmethod
     def _cell_counts(ranges: tuple[float, ...]) -> tuple[int, float, float, int, float, float]:
@@ -340,15 +312,19 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
         return 2
 
     def GetXaxis(self) -> Any:
-        self._axes[0].SetLimits(*self._xrd_bins.xrange)
-        return self._axes[0]
+        from .core.axes import TAxis
+
+        return TAxis(self.GRID, *self._xrd_bins.xrange)
 
     def GetYaxis(self) -> Any:
-        self._axes[1].SetLimits(*self._xrd_bins.yrange)
-        return self._axes[1]
+        from .core.axes import TAxis
+
+        return TAxis(self.GRID, *self._xrd_bins.yrange)
 
     def GetZaxis(self) -> Any:
-        return self._axes[2]
+        from .core.axes import TAxis
+
+        return TAxis(1, 0.0, 1.0)
 
     def GetNcells(self) -> int:
         """ROOT's cell count: the bins, then the nine under/overflow regions round them."""
@@ -501,18 +477,11 @@ class TH2Poly(TNamed, TAttLine, TAttFill, TAttMarker):
             self._pad.Clear()
         self._pad.add(self, str(option))
 
-    def _dress(self, frame: Any) -> None:
-        """The frame's axes titled, and looking, as the histogram's own."""
-        for member, axis in zip(("fXaxis", "fYaxis", "fZaxis"), self._axes, strict=True):
-            for part in ("TNamed", "TAttAxis"):
-                frame._core[member][part].update(axis._row[part])
-
     def _frame(self, option: str) -> tuple[Any, str]:
         """The frame the bins are drawn in: the axes' range, the palette's for ``COLZ``."""
         bins = self._xrd_bins
         frame = Histogram.book(f"{self.GetName()}_frame", (1, *bins.xrange), (1, *bins.yrange),
                                title=self.GetTitle())  # fmt: skip
-        self._dress(frame)
         low, high = self.GetMinimum(), self.GetMaximum()
         frame._core.update(fMinimum=low, fMaximum=high)
         if self._levels:
@@ -718,6 +687,16 @@ class TProfile2Poly(UnifiedHistogram, TH2Poly):
 
     def GetDimension(self) -> int:
         return 2
+
+    def GetXaxis(self) -> Any:
+        from .core.axes import TAxis
+
+        return TAxis(self.GRID, *self._xrd_bins.xrange)
+
+    def GetYaxis(self) -> Any:
+        from .core.axes import TAxis
+
+        return TAxis(self.GRID, *self._xrd_bins.yrange)
 
     def GetNbinsX(self) -> int:
         return self.GRID
