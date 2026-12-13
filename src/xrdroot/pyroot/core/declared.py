@@ -1093,11 +1093,29 @@ def fill_base(obj: Any, cls: type, base: str, row: Any) -> None:
     """
     if not isinstance(row, Mapping):
         return
-    declared = find_class(base)
+    declared = _ancestor(cls, base)
     if declared is not None and isinstance(obj, declared):
         _fill(obj, declared, row)
         return
     fill_root(obj, row)
+
+
+def _ancestor(cls: type, base: str) -> type | None:
+    """The class C++ declared as ``base`` among those ``cls`` derives from - or ``None`` where
+    ``base`` is one of ROOT's own.
+
+    Only what a class derives from can be its base, and that never changes, so the answer is
+    kept: a ``TObject`` under each of ``tree130_jets``'s five million objects is otherwise a
+    search of every class of the session, which finds nothing and so remembers nothing.
+    """
+    known = _ANCESTORS.setdefault(cls, {})
+    if base not in known:
+        known[base] = _searched(base, {str(at): one for at, one in enumerate(cls.__mro__[1:])})
+    return known[base]
+
+
+#: The declared bases of each class by the name its declaration gives them, held weakly.
+_ANCESTORS: WeakKeyDictionary[type, dict[str, type | None]] = WeakKeyDictionary()
 
 
 #: Kept under the private name the module's own whole-record fill uses.

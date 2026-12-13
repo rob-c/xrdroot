@@ -215,9 +215,10 @@ def _session_member(name: str) -> _typing.Any:
 
 
 def __getattr__(name: str) -> _typing.Any:
-    """A name one of the modules the namespace has not gathered yet exports; an object
-    ``gROOT`` finds by that name, as PyROOT falls back to - ``ROOT.h1``, a geometry's
-    ``ROOT.YK01`` - or else a name ROOT has and this namespace does not yet."""
+    """A name one of the modules the namespace has not gathered yet exports; what C++ run so
+    far declared by that name; an object ``gROOT`` finds by it, as PyROOT falls back to -
+    ``ROOT.h1``, a geometry's ``ROOT.YK01`` - or else a name ROOT has and this namespace
+    does not yet."""
     if name in _LAZY:
         return _interpreter()
     if name in ("TRint", "TApplication", "gApplication", "CPyCppyy"):
@@ -232,17 +233,9 @@ def __getattr__(name: str) -> _typing.Any:
             found = globals().get(name)
             if found is not None:
                 return found
-        found = globals()["gROOT"].FindObject(name)
+        found = _searched(name)
         if found is not None:
             return found
-        declared = _declared(name)
-        if declared is not None:
-            from .pythonizing import looked_up
-
-            return looked_up(declared, name)
-        standard = _standard(name)
-        if standard is not None:
-            return standard
     raise AttributeError(f"ROOT has {name}; xrdroot.pyroot does not yet")
 
 
@@ -300,14 +293,31 @@ def _standard(name: str) -> _typing.Any:
     return None if isinstance(found, (FunctionType, Manipulator)) else found
 
 
+def _searched(name: str) -> _typing.Any:
+    """A public name the namespace does not hold itself, from wherever else it may be - C++'s
+    own first, in PyROOT as in C++: a function the session declared is the one called, at each
+    of a data frame's rows, whatever histogram shares its name."""
+    for search in (_declared, globals()["gROOT"].FindObject, _autoloaded, _standard):
+        found = search(name)
+        if found is not None:
+            return found
+    return None
+
+
 def _declared(name: str) -> _typing.Any:
-    """What C++ run so far declared by that name - a macro, ``Declare``, a library loaded -
-    or else what the library on the search path providing it declares, autoloaded."""
+    """What C++ run so far declared by that name - a macro, ``Declare``, a library loaded."""
     from ..pycxx.runtime.namespace import DECLARED
-    from .core.troot import _translator, gInterpreter
+    from .pythonizing import looked_up
 
     for each in (name, name + "_"):  # ``compile_``: a C++ name a Python builtin also has
         if each in DECLARED:
-            return DECLARED[each]
+            return looked_up(DECLARED[each], name)
+    return None
+
+
+def _autoloaded(name: str) -> _typing.Any:
+    """What the library on the search path that provides ``name`` declares by it, loaded."""
+    from .core.troot import _translator, gInterpreter
+
     autoload = _translator("autoload") if gInterpreter.autoloading else None
-    return DECLARED.get(name) if autoload is not None and autoload(name) else None
+    return _declared(name) if autoload is not None and autoload(name) else None

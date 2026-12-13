@@ -10,7 +10,7 @@ already there where ROOT would fill it in place.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -109,8 +109,9 @@ def clones_of_columns(value: Any, current: Any, clones: str = "") -> Any:
     classname = str(getattr(value, "classname", None) or getattr(current, "_class", clones))
     made = current if isinstance(current, TClonesArray) else TClonesArray(classname)
     made.Clear()
+    rows = _Rows(classname)
     for at, members in enumerate(_objects(value)):
-        obj = _member(classname, members)
+        obj = rows.made(members)
         if obj is None:
             flat = _flat(members)
             obj = from_members(classname, flat)
@@ -121,21 +122,34 @@ def clones_of_columns(value: Any, current: Any, clones: str = "") -> Any:
     return made
 
 
-def _member(classname: str, members: Any) -> Any:
-    """One object of a class C++ declared in this session, from the members read for it - or
-    ``None`` when no class of that name was declared, and a part of the kit makes it instead.
+class _Rows:
+    """The objects of one read of a class C++ declared in this session, from their members.
 
     The branches under a split object name a member by its own name alone, never by the base
     that declares it, so the row a class's reader takes - a base's members under the base's
     name - is put together here from the declaration, which is all ROOT's dictionary knows
-    of a class too.
+    of a class too. Where each member goes is the same for every object with the same
+    columns, so it is worked out once for a read: an entry of ``tree130_jets``'s events holds
+    thousands of hits, and the classes declared are searched by name to place each member.
     """
-    from ..core.declared import made_from
 
-    cls = _described(classname)
-    if cls is None or not isinstance(members, dict):
-        return None
-    return made_from(classname, _by_base(cls, members))
+    def __init__(self, classname: str) -> None:
+        self._classname = classname
+        self._cls = _described(classname)
+        self._plans: dict[tuple[str, ...], _Plan] = {}
+
+    def made(self, members: Any) -> Any:
+        """One object from its members - or ``None`` when no class of that name was declared,
+        and a part of the kit makes it instead."""
+        from ..core.declared import made_from
+
+        if self._cls is None or not isinstance(members, dict):
+            return None
+        names = tuple(members)
+        plan = self._plans.get(names)
+        if plan is None:
+            plan = self._plans[names] = _plan(self._cls, names)
+        return made_from(self._classname, _by_base(plan, members))
 
 
 def _described(classname: str) -> Any:
@@ -146,43 +160,66 @@ def _described(classname: str) -> Any:
     return cls if getattr(cls, "__dict__", {}).get("_cxx_layout_") is not None else None
 
 
-def _by_base(cls: Any, flat: dict[str, Any]) -> dict[str, Any]:
-    """One object's members grouped under the base each belongs to, as a class's reader takes
-    them: the members ``cls`` declares itself, and under each of its bases - declared, or one
-    of the namespace's own - the members of that base.
-    """
+class _Plan(NamedTuple):
+    """Where the columns of one object's row go, as a class's reader takes its members."""
+
+    #: The members the class declares itself, each with the column that holds it - or, for a
+    #: member that is an object split in its turn, the columns of that object's own members.
+    own: tuple[tuple[str, str | dict[str, str]], ...]
+    #: The columns no declared class names, which are those of a base the namespace describes.
+    rest: tuple[str, ...]
+    #: The bases by name, each with its own plan where C++ declared it.
+    bases: tuple[tuple[str, _Plan | None], ...]
+
+
+def _plan(cls: Any, names: tuple[str, ...]) -> _Plan:
+    """Which of the columns ``names`` belong to ``cls`` itself, and which to each base."""
     _name, bases, fields = cls.__dict__["_cxx_layout_"]
-    row = {}
-    for key, *_ in fields:
-        found = _column(flat, str(key))
-        if found is not _MISSING:
-            row[str(key)] = found
-    rest = {key: value for key, value in flat.items() if not _declares(cls, key)}
-    for base in bases:
-        owner = _described(str(base))
-        row[str(base)] = _by_base(owner, flat) if owner is not None else dict(rest)
+    columns = ((str(key), _column(names, str(key))) for key, *_ in fields)
+    return _Plan(
+        own=tuple((key, column) for key, column in columns if column),
+        rest=tuple(name for name in names if not _declares(cls, name)),
+        bases=tuple((str(base), _plan_of_base(str(base), names)) for base in bases),
+    )
+
+
+def _plan_of_base(base: str, names: tuple[str, ...]) -> _Plan | None:
+    """The plan of a base C++ declared, or ``None`` for one of the namespace's own."""
+    owner = _described(base)
+    return None if owner is None else _plan(owner, names)
+
+
+def _by_base(plan: _Plan, flat: dict[str, Any]) -> dict[str, Any]:
+    """One object's members grouped under the base each belongs to, as a class's reader takes
+    them: the members its class declares itself, and under each of its bases - declared, or
+    one of the namespace's own - the members of that base.
+    """
+    row: dict[str, Any] = {
+        key: flat[column]
+        if isinstance(column, str)
+        else {inner: flat[name] for inner, name in column.items()}
+        for key, column in plan.own
+    }
+    for base, owner in plan.bases:
+        row[base] = (
+            {name: flat[name] for name in plan.rest} if owner is None else _by_base(owner, flat)
+        )
     return row
 
 
-#: What :func:`_column` answers for a member the row has no column for.
-_MISSING = object()
-
-
-def _column(flat: dict[str, Any], key: str) -> Any:
-    """One member's value from an object's row: the column named for it, or the one named for
-    it and the dimensions of a fixed array - ``fEventTime[3]`` is ``fEventTime``'s three
-    numbers, which the branch is named after and the member is not. A member that is an object
-    split in its turn has a column for each of its own, ``fTriggerBits.fNbits``.
+def _column(names: tuple[str, ...], key: str) -> str | dict[str, str]:
+    """The column that holds one member: the one named for it, or the one named for it and the
+    dimensions of a fixed array - ``fEventTime[3]`` is ``fEventTime``'s three numbers, which
+    the branch is named after and the member is not. A member that is an object split in its
+    turn has a column for each of its own, ``fTriggerBits.fNbits``; one with no column at all
+    has none of those either.
     """
-    if key in flat:
-        return flat[key]
-    for name, value in flat.items():
+    if key in names:
+        return key
+    for name in names:
         if name.startswith(f"{key}["):
-            return value
-    inside = {
-        name.partition(".")[2]: value for name, value in flat.items() if name.startswith(f"{key}.")
-    }
-    return inside or _MISSING
+            return name
+    return {name.partition(".")[2]: name for name in names if name.startswith(f"{key}.")}
 
 
 def _declares(cls: Any, key: str) -> bool:

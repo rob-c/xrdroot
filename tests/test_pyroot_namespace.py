@@ -196,3 +196,16 @@ def test_memset_refuses_a_fill_that_runs_past_the_characters_it_has():
     land in; guessing at the length would write a shorter string than ROOT's."""
     with pytest.raises(UnsupportedFeatureError, match=r"keeps no capacity"):
         ROOT.memset("abc", ord("y"), 10)
+
+
+def test_a_name_the_session_declared_is_found_before_a_histogram_called_the_same(monkeypatch):
+    """PyROOT asks C++'s global scope before ``gROOT``, as C++ itself does: the function
+    declared is the one ROOT 6.40 gives for a name a histogram has too, and the histogram is
+    what the name finds while nothing declares it."""
+    from xrdroot.pycxx.runtime.namespace import DECLARED
+
+    held = ROOT.TH1F("counted_twice", "", 1, 0, 1)
+    assert ROOT.counted_twice is held
+    monkeypatch.setitem(DECLARED, "counted_twice", lambda x: 2 * x)
+    assert ROOT.counted_twice(3.0) == 6.0
+    assert ROOT.gROOT.FindObject("counted_twice") is held

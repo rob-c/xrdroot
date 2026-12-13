@@ -355,7 +355,7 @@ def test_a_member_of_a_member_that_holds_a_clones_array_is_the_array_it_made(
 def test_a_fixed_array_members_column_is_named_for_its_dimensions() -> None:
     """``fTimes[2]`` is the branch's name for ``fTimes``, which is the member's: the object's
     row takes the two numbers the branch gave it."""
-    from xrdroot.pyroot.trees.rebuild import _by_base
+    from xrdroot.pyroot.trees.rebuild import _by_base, _plan
 
     class Hit:
         _cxx_layout_ = ("BoundHit", (), (("fNumber", "int", "", ()), ("fTimes", "int", "", (2,))))
@@ -363,11 +363,13 @@ def test_a_fixed_array_members_column_is_named_for_its_dimensions() -> None:
         def __init__(self) -> None:
             self.fNumber, self.fTimes = 0, [0, 0]
 
-    assert _by_base(Hit, {"fNumber": 3, "fTimes[2]": [7, 8]}) == {
+    row = {"fNumber": 3, "fTimes[2]": [7, 8]}
+    assert _by_base(_plan(Hit, tuple(row)), row) == {
         "fNumber": 3,
         "fTimes": [7, 8],
     }
-    assert _by_base(Hit, {"fNumber": 3}) == {"fNumber": 3}  # the column the entry never held
+    bare = {"fNumber": 3}
+    assert _by_base(_plan(Hit, tuple(bare)), bare) == bare  # the column the entry never held
 
 
 #: ROOT's own helper of its SetBranchAddress tests, renamed: a class whose one member is a fixed

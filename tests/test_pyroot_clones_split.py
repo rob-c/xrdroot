@@ -479,14 +479,27 @@ def test_a_base_a_macro_declared_takes_its_members_under_its_own_name(monkeypatc
     the members it declares itself: the row nests a declared base's members under the base's
     name, and leaves out a member of the file that nothing declares.
     """
-    from xrdroot.pyroot.trees.rebuild import _by_base
+    from xrdroot.pyroot.trees.rebuild import _by_base, _plan
 
     _declared_in_cxx(monkeypatch, _Base)
     _declared_in_cxx(monkeypatch, _Derived)
-    assert _by_base(_Derived, {"fX": 1, "fY": 2, "fLost": 3}) == {
+    row = {"fX": 1, "fY": 2, "fLost": 3}
+    assert _by_base(_plan(_Derived, tuple(row)), row) == {
         "fY": 2,
         "_Base": {"fX": 1},
     }
+
+
+def test_a_base_declared_again_is_still_the_base_of_a_class_made_before(monkeypatch):
+    """A class keeps the base it was made with: when the session declares another class of the
+    base's name, what is read for the base still fills the members the object has of it."""
+    from xrdroot.pyroot.core.declared import made_from
+
+    held = type("_Held", (_Base,), {"_cxx_layout_": ("_Held", ("_Base",), ()), "fX": 0})
+    again = type("_Base", (), {"_cxx_layout_": _Base._cxx_layout_})
+    _declared_in_cxx(monkeypatch, held)
+    _declared_in_cxx(monkeypatch, again)
+    assert made_from("_Held", {"_Base": {"fX": 5}}).fX == 5
 
 
 def test_a_class_nobody_declared_is_made_by_the_part_of_the_kit_that_knows_it():
@@ -494,11 +507,11 @@ def test_a_class_nobody_declared_is_made_by_the_part_of_the_kit_that_knows_it():
     registered for it, and one of neither is refused by the namespace rather than made
     empty, so a session that never declared the class does not read silent blanks.
     """
-    from xrdroot.pyroot.trees.rebuild import _member
+    from xrdroot.pyroot.trees.rebuild import _Rows
 
-    assert _member("TNamed", {"fName": "n", "fTitle": ""}) is None
-    assert _member("Nowhere", {"fName": "n"}) is None
-    assert _member("TNamed", ["n"]) is None  # not a row of members at all
+    assert _Rows("TNamed").made({"fName": "n", "fTitle": ""}) is None
+    assert _Rows("Nowhere").made({"fName": "n"}) is None
+    assert _Rows("TNamed").made(["n"]) is None  # not a row of members at all
 
 
 def _written_refs(path: str) -> None:
