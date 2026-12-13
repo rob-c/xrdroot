@@ -907,6 +907,20 @@ def SetHeuristicMemoryPolicy(enabled: Any) -> bool:
 gROOT = TROOT()
 
 
+def _name_declared(name: str, value: Any) -> None:
+    """``ROOT.name`` of what ``gInterpreter.Declare`` declared: a class, or a global.
+
+    The name is an attribute from now on, so a class is bound here, where its first use would
+    have been. A function is none unless ROOT has the name too: it is found in its set, with
+    those of its name that macros and lines run later declare.
+    """
+    from ..pythonizing import looked_up
+
+    pyroot = sys.modules["xrdroot.pyroot"]
+    if isinstance(value, type) or getattr(pyroot, name, None) is not value:
+        setattr(pyroot, name, looked_up(value, name))
+
+
 class TInterpreter:
     """``gInterpreter``: C++ declared and run - by :mod:`xrdroot.pycint`, when it is there."""
 
@@ -926,7 +940,6 @@ class TInterpreter:
             _processor("gInterpreter.Declare")(str(code))
             return True
         from ...pycxx.runtime.namespace import DECLARED
-        from ..pythonizing import looked_up
         from .interpmeta import record_declared_sources
         from .stringmembers import keep_strings
 
@@ -936,17 +949,10 @@ class TInterpreter:
         keep_strings([one for name, one in DECLARED.items() if before.get(name) is not one])
         if not _PRELUDE:
             _PRELUDE.update(running("", "<Declare>", call=False))
-        pyroot = sys.modules["xrdroot.pyroot"]
         for name, value in declared.items():
             ours = getattr(value, "__module__", None) == "__cint__" or name not in _PRELUDE
-            if not ours or name.startswith("_"):
-                continue
-            if isinstance(value, type) or getattr(pyroot, name, None) is not value:
-                # A function, a class - or a global it declared. The name is an attribute from
-                # now on, so a class is bound here, where its first use would have been.
-                # A function is none unless ROOT has the name too: it is found in its set,
-                # with those of its name that macros and lines run later declare.
-                setattr(pyroot, name, looked_up(value, name))
+            if ours and not name.startswith("_"):
+                _name_declared(name, value)
         return True
 
     def LoadText(self, code: Any) -> None:
