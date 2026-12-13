@@ -14,6 +14,7 @@ a collection of the same class.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from typing import Any
 
@@ -55,6 +56,11 @@ __all__ = [
 #: Not ROOT's name, so not in the namespace; what ``GetListOfFunctions`` hands back.
 _PRIVATE = ["FunctionList"]
 
+
+#: What ``gROOTMutex`` and ``gCoreMutex`` are to ROOT: held while a collection, or a directory
+#: keeping its objects in one, is changed in more than one step. One lock for both, which a
+#: thread may take again, so that there is no order of taking two of them to get wrong.
+MUTEX = threading.RLock()
 
 #: ``TObject::kSingleKey``: a collection written under one key, rather than a key an object.
 SINGLE_KEY = 1 << 0
@@ -278,12 +284,14 @@ class TCollection(TObject):
     def Add(self, obj: Any, opt: str = "") -> None:
         """``Add(obj[, opt])``: at the end, ROOT's option naming the object when it names one."""
         _named_by(obj, opt)
-        self._items.append(obj)
-        self._included(obj)
+        with MUTEX:
+            self._items.append(obj)
+            self._included(obj)
 
     def AddLast(self, obj: Any) -> None:
-        self._items.append(obj)
-        self._included(obj)
+        with MUTEX:
+            self._items.append(obj)
+            self._included(obj)
 
     def AddFirst(self, obj: Any) -> None:
         self._items.insert(0, obj)
@@ -309,26 +317,29 @@ class TCollection(TObject):
     def FindObject(self, name: Any) -> Any:
         """The first object called ``name``, or the object itself if held; ``None`` if neither."""
         text = _looked_up(name)
-        if text is not None:
-            found = self._indexed().get(text)
-            return found[0] if found else None
-        return next((item for item in self._items if item is name), None)
+        with MUTEX:
+            if text is not None:
+                found = self._indexed().get(text)
+                return found[0] if found else None
+            return next((item for item in self._items if item is name), None)
 
     def IndexOf(self, obj: Any) -> int:
         return next((at for at, item in enumerate(self._items) if item is obj), -1)
 
     def Remove(self, obj: Any) -> Any:
         """``Remove``: take ``obj`` out and hand it back, or ``None`` if it is not held."""
-        at = self.IndexOf(obj)
-        if at < 0:
-            return None
-        self._excluded(obj)
-        return self._items.pop(at)
+        with MUTEX:
+            at = self.IndexOf(obj)
+            if at < 0:
+                return None
+            self._excluded(obj)
+            return self._items.pop(at)
 
     def Clear(self, option: str = "") -> None:
-        self._items.clear()
-        self._by_name.clear()
-        self._stamp += 1
+        with MUTEX:
+            self._items.clear()
+            self._by_name.clear()
+            self._stamp += 1
 
     def Delete(self, option: str = "") -> None:
         from ...pycxx.runtime.objects import delete
