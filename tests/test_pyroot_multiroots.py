@@ -40,6 +40,7 @@ def valley(algorithm=""):
     return finder
 
 
+@pytest.mark.usefixtures("fused")
 def test_the_solution_is_printed_as_root_prints_it(capsys):
     finder = valley("hybrids")
     finder.SetPrintLevel(1)

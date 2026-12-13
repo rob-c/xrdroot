@@ -1368,12 +1368,14 @@ class TClass(TNamed):
             found = TClass(getattr(name, "__cpp_name__", name.__name__), name)
             LOADED_CLASSES[found.GetName()] = found
             return found
+        if name is None:
+            return None
         spelled = getattr(name, "_spelled", None)
         # ROOT keeps a class under the name it shortens the type to - GetClass("string")
         # and GetClass("basic_string<char,char_traits<char> >") are the one class, called
         # "string" - so the same shortening is what this is called by.
         text = _known_as(str(spelled if spelled is not None else name))
-        if text in FUNDAMENTAL:
+        if not text or text in FUNDAMENTAL:
             return None
         alias = _double32_alias(spelled, text)
         if alias is not None:

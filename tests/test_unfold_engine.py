@@ -277,8 +277,8 @@ def test_a_place_in_a_node_of_named_bins_is_its_bin():
 
 
 def test_a_matrix_that_is_not_positive_is_not_inverted_by_its_factor():
-    assert _cholesky_inverse(np.array([[1.0, 2.0], [2.0, 1.0]]), 1e-13) is None
-    assert _cholesky_inverse(np.diag([1.0, 1e-40]), 1e-13) is None
+    assert _cholesky_inverse(np.array([[1.0, 2.0], [2.0, 1.0]]), 1e-13, np.zeros(2)) is None
+    assert _cholesky_inverse(np.diag([1.0, 1e-40]), 1e-13, np.zeros(2)) is None
 
 
 # - the decomposition
@@ -299,3 +299,14 @@ def test_a_variance_that_is_used_up_leaves_its_row_of_the_factor_empty():
 def test_an_axis_of_even_bins_has_the_edges_root_adds_up():
     axis = Axis.even("x", 3, 0.0, 0.3, False, True)
     assert axis.edges == tuple(0.0 + at * (0.3 / 3) for at in range(4))
+
+
+@pytest.mark.parametrize("nudge", [-1, 0, 1])
+def test_a_singular_matrix_is_singular_whichever_side_of_zero_its_last_pivot_falls(nudge):
+    """Its last pivot is nothing but rounding: above zero on one processor, below on another."""
+    rows = np.array([[2.0, 1.0, 3.0], [1.0, 2.0, 3.0], [3.0, 3.0, 6.0]])
+    matrix, said = rows.copy(), []
+    matrix[2, 2] += nudge * np.spacing(6.0)
+    found = invert(matrix, report=lambda _, __, text: said.append(text))
+    assert found.rank == 2 and len(said) == 1
+    assert (rows @ found.matrix) @ rows == pytest.approx(rows, abs=1e-12)
