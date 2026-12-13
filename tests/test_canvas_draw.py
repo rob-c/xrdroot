@@ -356,7 +356,7 @@ MIDDLES = [98, 154, 210, 266, 322, 378, 434, 490, 546, 602]
 
 def _levels(outline):
     """The rows a histogram's outline runs along, a bin at a time."""
-    points = outline.lines[0][1:-1]  # ROOT drops it to the baseline at either end
+    points = outline.lines[0]  # which ends where its first and last bins do, as ROOT's does
     return [int(points[i, 1]) for i in range(0, len(points), 2)]
 
 
@@ -467,14 +467,17 @@ def test_an_option_the_picture_refuses_draws_as_without_it_and_says_so():
     with pytest.warns(CanvasWarning, match=r"drawn without its option '\*h'"):
         _fig, ax = _drawn(filled(), "*h")
     (outline,) = lines(ax, clipped=True)  # HIST, as without it
-    assert len(outline.lines[0]) == 22  # both ends of ten bins, and of the drops beside them
+    assert len(outline.lines[0]) == 20  # both ends of ten bins
 
 
 def test_a_histogram_drawn_bar_is_a_bar_per_bin():
     _fig, ax = _drawn(filled(), "bar")
-    bars = [line for line in polylines(ax, clipped=True) if len(line) == 5]
-    assert len(bars) == 10
-    assert bars[3] == [[244, 450], [288, 450], [288, 69], [244, 69], [244, 450]]  # a tenth in
+    bars = fills(ax)[:10]
+    assert np.asarray(bars[3].get_xy())[:4].tolist() == [  # the whole bin, down to the frame
+        [238, 450], [294, 450], [294, 69], [238, 69],
+    ]  # fmt: skip
+    # A histogram with no fill is of the frame's own colour, and PaintBar takes the next one.
+    assert {to_rgb(bar.get_facecolor()[:3]) for bar in bars} == {(0.0, 0.0, 0.0)}
 
 
 def test_a_histogram_drawn_text_writes_each_bin_that_is_not_empty():
@@ -541,8 +544,9 @@ def test_a_two_dimensional_histogram_drawn_box_cont_and_text():
     h = Histogram.book("h2", (2, 0.0, 2.0), (2, 0.0, 2.0))
     h.fill(np.array([0.5, 0.5, 1.5]), np.array([0.5, 0.5, 1.5]))
     _fig, ax = _drawn(h, "box")
-    boxes = [line for line in polylines(ax, clipped=True) if len(line) == 5]
-    assert boxes == [  # the fullest bin fills its cell, the other a box of half its area
+    boxes = lines(ax)[0].lines  # one artist of them all, under the frame's own side
+    # The fullest bin fills its cell, and the other is a box of half its area.
+    assert [box.tolist() for box in boxes] == [
         [[70, 450], [350, 450], [350, 250], [70, 250], [70, 450]],
         [[391, 221], [589, 221], [589, 79], [391, 79], [391, 221]],
     ]
@@ -846,16 +850,19 @@ def _stack():
     )
 
 
-def test_a_stack_is_drawn_each_histogram_on_the_ones_added_before_it():
+def test_a_stack_is_drawn_each_sum_over_the_one_above_it_as_root_paints_them():
+    """The sum of all first, then each lower sum over it, the colour of the pad under it first."""
     fig = make([(_stack(), "")]).plot()
     (ax,) = fig.axes
     outlines = lines(ax, clipped=True)
     tops = [int(min(y for _, y in outline.lines[0])) for outline in outlines]
-    assert tops == [round(450 - 3 / 6.3 * 400), round(450 - 6 / 6.3 * 400)]  # the second on top
-    first, second = fills(ax)
+    least, most = round(450 - 3 / 6.3 * 400), round(450 - 6 / 6.3 * 400)
+    assert tops == [most, least, least]  # the second stands on the first
+    second, blank, first = fills(ax)
     assert (first.get_facecolor()[:3], second.get_facecolor()[:3]) == ((1, 0, 0), (0, 0, 1))
-    bottom = np.asarray(second.get_xy())[len(second.get_xy()) // 2 :, 1]
-    assert min(bottom) == tops[0]  # filled down to the first's top, which still shows
+    assert min(blank.get_facecolor()[:3]) > 0.99
+    assert np.array_equal(blank.get_xy(), first.get_xy())
+    assert min(np.asarray(first.get_xy())[:, 1]) == least  # so the second shows only above it
     assert ax.get_ylim()[1] == pytest.approx(6.3)
 
 
