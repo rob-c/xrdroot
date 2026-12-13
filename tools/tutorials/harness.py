@@ -203,6 +203,8 @@ def oracle_key(
     parts += [*tutorial.environment, directory_sum(source.parent), *dependency_keys]
     if tutorial.path.endswith(".py"):
         parts.append("buffered")  # runs kept from before the shell's variables were dropped
+    if tutorial.path in FORKING:
+        parts.append(LINE_BUFFERED)
     seed = clock_seed(tutorial.path)
     if seed is not None:
         parts.append(f"seed={seed}")
@@ -267,6 +269,15 @@ PINNED_SEED = (
 PINNED_CLOCK = "#define time(timer) {seed}"
 
 
+#: The tutorials that fork workers with output still in C's buffer, which each worker then
+#: prints again as it ends: what is written to a terminal once is written to a pipe four times.
+FORKING = frozenset({"analysis/parallel/mp_processSelector.C",
+                     "legacy/multicore/mp104_processH1.C"})  # fmt: skip
+
+#: How ROOT's run of one prints each line as it is made, as it does on a terminal.
+LINE_BUFFERED = "setvbuf(stdout, nullptr, _IOLBF, 0);"
+
+
 def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) -> list[str]:
     """How ROOT runs the tutorial, given the seed its zero seed stands for if it has one."""
     name = PurePosixPath(tutorial.path).name
@@ -279,7 +290,7 @@ def oracle_command(tutorial: Tutorial, oracle: Oracle, seed: int | None = None) 
             )
         return [oracle.python or "python3", name]
     flags = list(tutorial.flags) or ["-b", "-q"]
-    prelude: list[str] = []
+    prelude = ["-e", LINE_BUFFERED] if tutorial.path in FORKING else []
     if seed is not None and clock_pinned(tutorial.path):
         prelude += ["-e", PINNED_CLOCK.format(seed=seed)]
     if seed is not None:

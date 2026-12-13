@@ -55,11 +55,12 @@ def _scan_settings(option: str) -> tuple[dict[str, int], list[str] | None]:
 
 
 def _entries_before(varexp: str, registry: Any) -> float:
-    """The entries of the histogram ``>>name`` fills, if it is there already - to count fills by."""
+    """The entries a histogram has that ``>>+name`` adds to - to count the fills by. ``>>name``
+    starts it again, so whatever it had, all it has afterwards is what the draw filled."""
     from ...drawspec import target
 
-    name = target(varexp).name
-    held = registry.get(name) if name is not None else None
+    found = target(varexp)
+    held = registry.get(found.name) if found.add and found.name is not None else None
     return float(getattr(held, "entries", 0.0))
 
 

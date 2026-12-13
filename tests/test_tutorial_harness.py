@@ -390,6 +390,9 @@ def test_a_benchmarks_speed_is_masked_as_its_timings_are():
     ('<Info name="Host" value="Darwin a.local 24.6.0 arm64"/>',
      '<Info name="Host" value="xrdroot"/>',
      '<Info name="Dir" value="xrdroot"/>'),
+    ('<Info name="TrainingTime" value="1.97601318e-03"/>',
+     '<Info name="TrainingTime" value="8.00792011e-04"/>',
+     '<Info name="Creator" value="8.00792011e-04"/>'),
     ("Host           : Darwin a.local 24.6.0 arm64", "Host           : xrdroot",
      "Training events: xrdroot"),
     (" Time for new Vector 0.246163  0.23", " Time for new Vector 1.70679  1.69896",
@@ -820,6 +823,22 @@ def test_a_tutorial_that_seeds_itself_from_time_is_told_what_the_clock_answers(t
     made = Harness(Settings(tutorials=tree), {}, None, log=lambda line: None)
     made.has_run = True
     assert made.xrdroot_command(tutorial)[-3:] == ["--seed", "1234567", "hist101_TH1_autobinning.C"]
+
+
+def test_root_prints_line_by_line_where_it_forks_with_text_in_its_buffer(tmp_path):
+    """Each of mp_processSelector.C's three workers printed its first line again, as they do
+    only where the output is no terminal: what they were forked with was still unwritten."""
+    oracle = Oracle(root="/opt/root/bin/root", version="v")
+    forking = cat.Tutorial("analysis/parallel/mp_processSelector.C")
+    told = oracle_command(forking, oracle)
+    assert told[told.index("-e") + 1] == harnessing.LINE_BUFFERED
+    (tmp_path / "analysis" / "parallel").mkdir(parents=True)
+    (tmp_path / forking.path).write_text("void mp_processSelector() {}")
+    key = oracle_key(forking, tmp_path, "v", [])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(harnessing, "FORKING", frozenset())
+        assert "-e" not in oracle_command(forking, oracle)
+        assert oracle_key(forking, tmp_path, "v", []) != key  # a run kept from before is not one
 
 
 def test_a_tutorial_seeded_from_g_random_s_zero_seed_is_not_told_about_the_clock():

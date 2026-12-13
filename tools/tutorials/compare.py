@@ -121,6 +121,8 @@ REWRITES = [
     # and the class it makes of a method: "uname -a" of whoever packaged the ROOT being compared.
     (re.compile(r'(<Info name="Host" value=")[^"]*"'), r'\1<build host>"'),
     (re.compile(r"^(\W*Host +: ).+$"), r"\1<build host>"),
+    # And how many seconds it trained for.
+    (re.compile(r'(<Info name="TrainingTime" value=")[^"]*"'), r'\1<time>"'),
     (re.compile(r"[ \t]+"), " "),
     # How long a step took, as mathcoreVectorIO.C and mathmoreIntegration.C print it: "Time for
     # new Vector 0.185266 0.17", "Time using TF1::Integral : 0.209013".

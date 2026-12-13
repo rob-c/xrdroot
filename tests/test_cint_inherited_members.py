@@ -14,6 +14,7 @@ from __future__ import annotations
 import pytest
 
 from pyrootsupport import fresh
+from xrdroot import cint
 from xrdroot.pycint import translate
 from xrdroot.pycint.execute import run_source
 from xrdroot.pycxx.runtime.namespace import DECLARED
@@ -160,3 +161,30 @@ def test_a_roots_base_member_written_beside_a_static_is_still_the_objects():
     )
     assert "self.fTitle = 'x'" in python and "Mine.fSeen = 2" in python
     assert "_cxx_statics_ = ['fSeen']" in python
+
+
+#: What ROOT 6.40.04 prints on its standard error, less the class without ``ClassDef``.
+SAID = """\
+Info in <Sel::Begin>: here 1
+Warning in <Sel::W>: w
+Error in <Sel::E>: e
+Info in <Free>: f
+Info in <Plain>: p
+Info in <TNamed::x>: y
+"""
+
+SAYING = """
+class Sel : public TSelector { public: Sel() {}
+   void Begin(TTree *) override {
+      Info("Begin", "here %d", 1); Warning("W", "w"); Error("E", "e"); ::Info("Free", "f"); }
+   ClassDefOverride(Sel, 0) };
+class Plain { public: void go() { Info("Plain", "p"); } };
+void says() { Sel s; s.Begin(nullptr); Plain p; p.go(); TNamed n("a", "b"); n.Info("x", "y"); }
+"""
+
+
+def test_an_object_s_message_says_whose_it_is_and_a_free_one_does_not(tmp_path, capsys):
+    path = tmp_path / "says.C"
+    path.write_text(SAYING)
+    cint.run(str(path))
+    assert capsys.readouterr().err == SAID
