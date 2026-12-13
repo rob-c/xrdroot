@@ -33,15 +33,17 @@ from ...buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG, Buffer
 from ...compression import compress, decompress, spelled
 from ...cppstd.buffers import text_into
 from ...errors import FormatError, UnsupportedFeatureError
+from ...interp import LISTS, OBJECT_ARRAYS
 from ...kinds import dress
 from ...rdobjects import reader_for
-from ...wdeclared import Catalogue
+from ...wdeclared import Catalogue, parse_type
 from ...winfo import INFOS
 from ...writer import WBuffer, _payload
 from .messages import message as report
+from .records import recorded
 from .refs import store
 from .strings import TString
-from .wrapping import unwrap, wrap
+from .wrapping import from_members, wrap
 
 __all__ = [
     "ESendRecvOptions",
@@ -257,8 +259,16 @@ class _AnyClass(dict[str, Any]):
     those do not describe is stepped over by ``Buffer.any`` and comes back as its name.
     """
 
+    #: The class asked for first, which is the object's own: those it holds come after.
+    first = ""
+
     def get(self, name: Any, default: Any = None) -> Any:
         del default
+        self.first = self.first or str(name)
+        if name in LISTS:  # a collection, which streams itself and no description tells how
+            return lambda buf: buf.tlist(self)
+        if name in OBJECT_ARRAYS:
+            return lambda buf: buf.objarray(self)
         if name not in INFOS:
             return None
         return reader_for(str(name), NOTHING_DECLARED)
@@ -269,8 +279,20 @@ class _AnyClass(dict[str, Any]):
 NOTHING_DECLARED = Catalogue({})
 #: The length byte a ``TString`` of so many characters or more is written with, its length after.
 LONG_STRING = 255
-#: What ``Buffer.any`` is handed to find out how to read a name a message names.
-ANY_CLASS = _AnyClass()
+
+
+def _made_of(name: str, found: Any) -> Any:
+    """An object of the class ``name``, from what was read of it: this kit's own, one of
+    ROOT's core classes from its members, or the members themselves."""
+    from .declared import converted
+
+    if name in OBJECT_ARRAYS:
+        return converted(found, parse_type(f"{name}*"), None)
+    made = wrap(dress(name, found))
+    if made is not found:
+        return made
+    again = from_members(name, found)
+    return found if again is None else again
 
 
 def _is_number_s_place(target: Any) -> bool:
@@ -476,7 +498,7 @@ class TMessage:
         to the first spelling of the name, which is why the count is taken from a
         buffer whose positions are the message's own.
         """
-        classname, payload, _used = _payload(unwrap(obj))
+        classname, payload, _used = _payload(recorded(obj))
         buf = WBuffer(origin=HEADER)
         at = buf.tag(classname)
         buf.raw(payload)
@@ -508,12 +530,13 @@ class TMessage:
             return None
         buf = Buffer(bytes(self._data), HEADER)
         buf.pos = HEADER + self._pos
-        found = buf.any(ANY_CLASS)
+        classes = _AnyClass()
+        found = buf.any(classes)
         self._pos = buf.pos - HEADER
-        name = getattr(found, "classname", "") or self._class or ""
+        name = getattr(found, "classname", "") or classes.first or self._class or ""
         if name:
             self._class = name
-        return found if not name else wrap(dress(name, found))
+        return found if not name else _made_of(name, found)
 
     # -- the numbers and strings in it ---------------------------------------
 

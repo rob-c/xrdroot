@@ -2256,6 +2256,31 @@ message is the message ROOT sends for it, and `hserv.C` with two `hclient.C`s, a
 `spyserv.C` answering a client's `"get hpx"`, run between xrdroot processes as they
 do between ROOT ones. The pre-2005 compression algorithm is refused by name.
 
+**Objects shared through a mapped file.** `TMapFile::Create("hsimple.map",
+"RECREATE", size, title)` makes a file that several processes map at once. An
+object made while its directory is current, or given to `Add`, is put there again
+at every `Update()`; another process opens the file and takes a copy of an object
+as it stood at the last one with `Get("hpx", old)`. `Print`, `ls`, `GetFirst` and
+`Remove` are ROOT's, so `hprod.C` in one process and `hcons.C` in another run as
+they do with `rootn.exe`, ROOT's one program that has mapped files.
+
+```python
+import xrdroot.pyroot as ROOT
+
+shared = ROOT.TMapFile.Create("hsimple.map", "RECREATE", 1000000, "Demo")
+h = ROOT.TH1F("hpx", "px", 100, -4, 4)       # made in the file's directory, so shared
+h.FillRandom("gaus", 1000)
+shared.Update()
+print(ROOT.TMapFile.Create("hsimple.map").Get("hpx").GetEntries())  # in any process
+```
+
+The layout of the file is xrdroot's own: a header, and each object's name, class
+and bytes as a message would carry them, changed under a lock. ROOT's is the C++
+heap of the process that made it, at the address it had there, so neither can read
+the other's, and each says so. An object that no longer fits ends the program with
+ROOT's "storage exhausted". What only a C++ heap has - `GetMmallocDesc`,
+`OrgAddress`, `WhichMapFile`, `SetMapAddress` - is refused by name.
+
 **An object ROOT asks about.** `ROOT::Detail::HasBeenDeleted(obj)` answers whether
 the object a macro holds has gone; nothing here destructs an object in place, so it
 is `False` for every live one, which keeps a server loop going.

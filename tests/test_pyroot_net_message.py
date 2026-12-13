@@ -342,3 +342,25 @@ def test_bytes_are_put_in_a_message_as_they_are_and_read_from_wherever_one_is_to
     expect((back.Buffer() + back.Length(), b"abcgh"), (len(back.Buffer() + b"!"), 18))
     back.SetBufferOffset()
     expect((back.ReadInt(), 7))
+
+
+def test_roots_core_objects_and_a_list_of_them_go_in_a_message_and_come_back():
+    """Read by ROOT 6.40 from this kit over a socket, and by this kit from ROOT."""
+    held = ROOT.TList()
+    held.Add(ROOT.TNamed("a", "b"))
+    held.Add(ROOT.TObjString("text"))
+    array = ROOT.TObjArray()
+    array.Add(ROOT.TNamed("c", "d"))
+    back = []
+    for obj in (ROOT.TNamed("n", "t"), ROOT.TObjString("x"), held, array):
+        sent = TMessage(kMESS_OBJECT)
+        sent.WriteObject(obj)
+        got = TMessage._received(sent.Buffer()[4:])
+        back.append(got.ReadObject())
+        expect((back[-1].ClassName(), obj.ClassName()), (got.GetClass().GetName(), obj.ClassName()))
+    expect(
+        ((back[0].GetName(), back[0].GetTitle()), ("n", "t")),
+        (str(back[1].GetString()), "x"),
+        ([each.GetName() for each in back[2]], ["a", "text"]),
+        ([each.GetTitle() for each in back[3]], ["d"]),
+    )

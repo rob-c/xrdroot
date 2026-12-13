@@ -68,6 +68,7 @@ FAMILIES = (
     "psocket",
     "udpsocket",
     "mergingfile",
+    "mapfile",
     "environ",
     "uuids",
     "directories",
