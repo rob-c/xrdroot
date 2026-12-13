@@ -1,9 +1,10 @@
-"""Compatibility shim backed by standalone ``pyroofit.pdfs.lagrangian``."""
+"""Compatibility shim backed by standalone ``pyroofit.pdfs.lagrangian``.
+
+The package stays itself, rather than standing for the engine's: its modules would otherwise be
+looked for in the engine's directory, and be loaded a second time under these names.
+"""
 
 from __future__ import annotations
-
-import importlib as _importlib
-import sys as _sys
 
 from pyroofit.pdfs.lagrangian import (
     RooLagrangianMorphFunc,
@@ -12,5 +13,3 @@ from pyroofit.pdfs.lagrangian import (
 __all__ = [
     "RooLagrangianMorphFunc",
 ]
-
-_sys.modules[__name__] = _importlib.import_module("pyroofit.pdfs.lagrangian")

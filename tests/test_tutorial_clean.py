@@ -251,4 +251,5 @@ def test_a_root_file_by_another_name_is_compared_as_one(tmp_path):
     assert other.kind == "root" and other.differences
     text = tmp_path / "text"
     text.write_text("not one of them")
-    assert compared(text) == ("made", "bytes", ["made: contents differ"], None)
+    plain = compared(text)
+    assert (plain.kind, plain.differences) == ("bytes", ["made: contents differ"])

@@ -1,9 +1,10 @@
-"""Compatibility shim backed by standalone ``pyroofit.hs3``."""
+"""Compatibility shim backed by standalone ``pyroofit.hs3``.
+
+The package stays itself, rather than standing for the engine's: its modules would otherwise be
+looked for in the engine's directory, and be loaded a second time under these names.
+"""
 
 from __future__ import annotations
-
-import importlib as _importlib
-import sys as _sys
 
 from pyroofit.hs3 import (
     JSONIO,
@@ -24,5 +25,3 @@ __all__ = [
     "JSONIO",
     "RooJSONFactoryWSTool",
 ]
-
-_sys.modules[__name__] = _importlib.import_module("pyroofit.hs3")
