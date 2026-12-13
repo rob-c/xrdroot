@@ -230,6 +230,21 @@ def _no_session_declarations():
 
 
 @pytest.fixture(autouse=True)
+def _histograms_in_their_directory():
+    """Every test makes its histograms in the current directory, as a session of ROOT's starts.
+
+    ``TH1::AddDirectory(False)`` is for the whole process: left so by one test, the next one's
+    ``tree->Project("into", ...)`` finds no histogram of that name and fills one of its own.
+    """
+    import sys
+
+    yield
+    booked = getattr(sys.modules.get("xrdroot.pyroot.core.histcore"), "Booked", None)
+    if booked is not None:
+        booked.AddDirectory(True)
+
+
+@pytest.fixture(autouse=True)
 def _a_session_in_batch():
     """Every test runs as ``root -b`` does: no window, whatever an earlier test left set.
 

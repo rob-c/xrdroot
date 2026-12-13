@@ -578,11 +578,11 @@ class RWebWindow:
         return found
 
     def Run(self, seconds: float = 0.0) -> None:
-        """``Run``: deal with events for so long, or for 0 until the browsers have all gone."""
+        """``Run``: deal with events for so long, or for 0 with what the browsers have sent."""
         if float(seconds) > 0:
             self.WaitForTimed(lambda spent: 0, seconds)
         else:
-            self.WaitFor(lambda spent: not self.NumConnections(True))
+            self.Sync()
 
     def TerminateROOT(self) -> None:
         """``TerminateROOT``: end the program, at its next moment for events."""

@@ -152,7 +152,8 @@ def test_a_deep_network_descending_too_fast_stops_once_it_no_longer_improves(ses
         "TrainingStrategy=LearningRate=5,Optimizer=SGD,Momentum=0.9,BatchSize=10,"
         "MaxEpochs=30,ConvergenceSteps=2,TestRepetitions=1"
     )
-    method = train_one(ROOT.TMVA.Types.kDL, "DL", f"{LAYOUT}:{strategy}")
+    # Seeded: unseeded, TMVA starts from the clock, and now and then its last epoch is its best.
+    method = train_one(ROOT.TMVA.Types.kDL, "DL", f"{LAYOUT}:RandomSeed=1:{strategy}")
     errors = [error for _, error in method.history["valError"]]
     assert len(errors) < 30 and min(errors) < errors[-1]
 

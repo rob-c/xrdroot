@@ -15,6 +15,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from types import SimpleNamespace
 
 import pytest
 
@@ -396,8 +397,11 @@ def test_a_wait_comes_to_what_its_check_does_or_runs_out_of_time(window, opened)
     assert window.WaitFor(lambda spent: 5) == 5
     window.Run(0.02)
     browser.close()
-    window.Run()  # until the last has gone
+    assert window.WaitForTimed(lambda spent: not window.NumConnections(True), 20.0) is True
     assert window.NumConnections() == 0
+    window._news.append(("data", (1, "said")))
+    assert window.Run() is None  # ROOT's deals with what has come, and waits for nobody
+    assert not window._news
 
 
 def test_the_program_ends_at_its_next_moment_once_it_is_told_to(window):
@@ -468,3 +472,16 @@ def test_a_connection_that_has_just_gone_is_sent_nothing(window, opened):
     assert window.WaitForTimed(lambda spent: window.CanSend(0), 20.0) is True
     window._handler._left(window._handler._connection(window._open[0].socket))
     window.Send(0, "late")
+
+
+def test_a_window_that_goes_hangs_up_on_whoever_is_still_connected(window, opened):
+    """Whether a browser is there when the last of a window is let go is a matter of time, so
+    what is done then is asked for here with one connected."""
+    opened(window.GetUrl()).ready()
+    assert window.WaitForTimed(lambda spent: window.CanSend(0), 20.0) is True
+    handler, served = window._handler, []
+    assert handler.GetNumWS() == 1
+    rwebwindow._withdrawn(handler, lambda: SimpleNamespace(UnregisterWS=served.append))
+    assert served == [handler]
+    assert handler.GetNumWS() == 0
+    assert handler.IsDisabled()
