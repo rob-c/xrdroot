@@ -291,6 +291,13 @@
     "draw": "'x -> 0.082748 +/- 0.0445293' where the other run has 'x -> 0.0831305 +/- 0.0438783'",
     "runs": 4
    }
+  ],
+  "visualisation/rcanvas/rcanvas_mt.cxx": [
+   {
+    "path": "visualisation/rcanvas/rcanvas_mt.cxx",
+    "draw": "a different file",
+    "runs": 5
+   }
   ]
  }
 }
