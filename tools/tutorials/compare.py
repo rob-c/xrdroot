@@ -130,6 +130,9 @@ REWRITES = [
      r"\1 <time>"),
     # How long TMVA searched for RuleFit's path: "Best path found with tau = 0.0800 after 0.7 sec".
     (re.compile(r"(\bafter) \d+(?:\.\d+)?(?:e[-+]\d+)? sec ?$"), r"\1 <time> sec"),
+    # An epoch of TMVA's deep networks: its two errors, then the seconds it took, the seconds its
+    # loss took and the events trained on in a second, then the epochs since the best of them.
+    (re.compile(r"^( ?: \d+ \|(?: \S+){2})(?: \S+){3}( \d+) ?$"), r"\1 <time> <time> <rate>\2"),
 ]  # fmt: skip
 
 #: Lines that are about the run rather than the tutorial, dropped from both sides.
