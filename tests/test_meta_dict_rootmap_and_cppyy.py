@@ -205,8 +205,8 @@ def test_tclass_cansplit_stl_size_and_list_of_functions() -> None:
     pings = methods.GetListForObject("ping")
     assert pings is not None and pings.GetSize() >= 1
     assert methods.GetListForObject("no_such_method") is None
-    assert issubclass(ROOT.TInterpreter.EErrorCode, int)
-    assert ROOT.TInterpreter.EErrorCode.kNoError == 0
+    err_code = ROOT.TInterpreter.EErrorCode
+    assert (issubclass(err_code, int), err_code.kNoError) == (True, 0)
 
 
 def test_tclass_typeid_double32_lookup_precedence() -> None:
