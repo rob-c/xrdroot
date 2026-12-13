@@ -19,6 +19,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG
 from xrdroot.errors import FormatError, UnsupportedFeatureError
+from xrdroot.pycint.execute import run_source
 from xrdroot.pyroot.core.net import (
     COMPRESSED_DEFAULT,
     TMessage,
@@ -295,3 +296,34 @@ def test_a_profile_in_a_message_keeps_the_weights_of_every_bin():
         (received.GetBinEntries(52), 1.0),
         (received.GetBinContent(52), profile.GetBinContent(52)),
     )
+
+
+def test_a_tstring_and_an_eight_byte_number_are_written_as_root_writes_them():
+    """The bytes ROOT 6.40.04 makes of the same five calls, printed from its buffer."""
+    message = TMessage(0)
+    message.WriteInt(7)
+    message.WriteTString("ab")
+    message.WriteLong64(5000000000)
+    message.WriteTString("x" * 300)
+    payload = bytes.fromhex("00000007026162000000012a05f200ff0000012c") + b"x" * 300
+    expect((message.Buffer(), payload), (message.Length(), 328))
+    back = TMessage._received(message._wire()[4:])
+    expect((back.ReadInt(), 7), (back.ReadTString(), "ab"), (back.ReadLong64(), 5000000000))
+
+
+def test_what_a_message_holds_is_read_into_the_places_a_macro_hands_it(capfd):
+    """``fastMergeServer.C`` reads a client's number, its file's name and its length so."""
+    sent = TMessage(0)
+    sent.WriteInt(7)
+    sent.WriteTString("x" * 300)
+    sent.WriteLong64(5000000000)
+    sent.WriteTString("ab")
+    run_source(
+        "void f(TMessage *m) { Int_t who; TString name, last; Long64_t size; m->ReadInt(who);"
+        " m->ReadTString(name); m->ReadLong64(size); m->ReadTString(last);"
+        ' printf("%d %d %lld %s\\n", who, name.Length(), size, last.Data()); }',
+        "f.C",
+        (TMessage._received(sent._wire()[4:]),),
+    )
+    ROOT.gSystem.ProcessEvents()
+    assert capfd.readouterr().out == "7 300 5000000000 ab\n"

@@ -18,6 +18,7 @@ from typing import Any
 
 from ... import plugins
 from ...errors import UnsupportedFeatureError
+from ...rdf.asked import asked
 
 __all__ = ["JIT_METHODS", "jitted", "retried", "sampled", "translatable"]
 
@@ -51,7 +52,7 @@ def jitted(frame: Any, text: str) -> tuple[Any, list[str]]:
 
     run_source = plugins.require("interpreter.run_source")
 
-    used = list(dict.fromkeys(n for n in NAME.findall(text) if frame.HasColumn(n)))
+    used = asked(n for n in NAME.findall(text) if frame.HasColumn(n))
     parameters = ", ".join(f"{frame.GetColumnType(name)} {name}" for name in used)
     source = f"auto rdf_jitted({parameters}) {{\n{_body(text)}\n}}\n"
     try:

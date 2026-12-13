@@ -349,6 +349,7 @@ def run_program(
     *,
     use_cache: bool = True,
     session: str = PROGRAM,
+    compiled: bool = False,
 ) -> int:
     """``xrdroot run a.cxx b.cxx -- argv``: the files as one program, run from its entry point.
 
@@ -359,7 +360,9 @@ def run_program(
     status, as a compiled program's; else the GoogleTest tests the files
     define, as ``gtest_main`` runs them; else - nothing to run - a refusal,
     but for one macro on its own, which ROOT then only loads (:func:`_only_loaded`).
-    ``argv`` is the program's whole command line, its name first.
+    ``argv`` is the program's whole command line, its name first. One
+    ``compiled`` is an executable that was built, started at its ``main``
+    even when a file of it is called ``main.cxx``.
 
     ``session`` is the name ``gROOT`` takes while it runs. A program started by
     ``xrdroot run`` is the compiled program's kin, so its ``gROOT`` is ROOT's own
@@ -385,7 +388,9 @@ def run_program(
     # a ``.x`` inside it pushes its own name and finds this one again when it returns.
     with named(session), running(paths[0]):
         try:
-            return _cxx.run_program(wheres, args, argv, dialect=dialect, use_cache=use_cache)
+            return _cxx.run_program(
+                wheres, args, argv, dialect=dialect, use_cache=use_cache, compiled=compiled
+            )
         except NothingToRun:
             if len(wheres) > 1 or GTEST.search(_read(wheres[0])):
                 raise

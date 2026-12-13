@@ -226,6 +226,7 @@ def fake(tutorials: str = ".") -> types.SimpleNamespace:
 
     std = types.SimpleNamespace(
         vector=_Template(Vector),
+        array=_Template(Vector),  # ``std::array values{1, 2}``, the type and count deduced
         map=_Template(Map),
         # The sequences a translated program names in a call's template arguments, which
         # are the template objects themselves rather than the classes they make.

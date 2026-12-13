@@ -184,14 +184,13 @@ def test_a_pointer_to_a_map_of_objects_reads_as_the_map_it_points_at() -> None:
 def test_an_array_of_tstrings_reads_one_string_per_position() -> None:
     """``TString fNames[12]`` is described as the one string element with the array offset on
     its type, exactly as ``vector<double> f[4]`` is, and its twelve strings go where the
-    declaration said. A ``TString`` is a length byte and its characters with no record round
-    a run of them, so reading the single string the element looks like leaves the rest of the
-    array - and every member after it - eleven bytes out of step.
+    declaration said - in one record, as ``TStreamerInfo::WriteBufferAux`` writes them: ROOT
+    6.40's ``TString f[2]`` of ``one`` and ``two`` is ``4000000a 000a 036f6e65 0374776f``.
     """
     member = _element("TStreamerSTLstring", "fNames", 85, "TString", 3)
     step = _container_step(member, _File({}), ())
     assert step is not None
-    assert step(Buffer(bytes.fromhex("0161 00 026262")), {}) == ["a", "", "bb"]
+    assert step(Buffer(bytes.fromhex("40000008 000a 0161 00 026262")), {}) == ["a", "", "bb"]
 
 
 def test_an_array_of_pointers_reads_one_pointer_per_position() -> None:

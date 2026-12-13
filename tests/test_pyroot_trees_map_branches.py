@@ -805,3 +805,21 @@ def test_a_branch_of_an_unordered_set_of_containers_round_trips(tmp_path):
         for row in back:
             made = one if next(iter(row)).GetName() == "h1" else two
             assert next(iter(row)).GetBinContent(5) == made.GetBinContent(5)
+
+
+def test_a_histogram_of_an_open_file_is_copied_into_a_vector_without_its_file(tmp_path):
+    """A vector holds its items by value, and the copy is in no directory: it was copied with
+    the file it was in, which an open file refuses, unless the histogram was in none."""
+    import xrdroot.pyroot as ROOT
+    from xrdroot.cppstd.containers import class_for
+
+    with ROOT.TFile.Open(str(tmp_path / "held.root"), "RECREATE") as file:
+        booked = ROOT.TH1F("booked", "ht", 10, -2.0, 2.0)
+        booked.SetDirectory(file)
+        booked.Fill(0.5)
+        held = class_for("vector<TH1F>")()
+        held.push_back(booked)
+        booked.Fill(0.5)
+        assert (held[0].GetEntries(), booked.GetEntries()) == (1, 2)
+        assert (held[0].GetName(), held[0].GetDirectory()) == ("booked", None)
+        assert booked.GetDirectory().GetName() == file.GetName()

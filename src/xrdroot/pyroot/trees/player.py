@@ -12,8 +12,11 @@ the selection keeps, as ``TTree::Draw(">>elist", cut, "entrylist")`` does.
 from __future__ import annotations
 
 import fnmatch
+import io
 import re
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -22,6 +25,8 @@ from ...drawspec import split_names
 from ...errors import UnsupportedFeatureError
 from ...jagged import Jagged
 from ...limits import DBL_MAX
+from ...stdio import executed, unflushed, unflushed_call
+from ..binding import handlers
 from ._base import hooks
 from .friends import _Friends
 from .printing import element_lines, show_lines, tree_lines
@@ -87,6 +92,23 @@ def _write_scan(scan_file: str, output: str) -> None:
     Path(scan_file).write_text(body + "\n", encoding="utf-8")
 
 
+@contextmanager
+def _scan_sink(player: TTreePlayer | None) -> Iterator[Any]:
+    """Where ``Scan`` writes: the output, as ROOT's ``printf`` does, or - redirected by the
+    tree's player - the file it names, once the table is whole.
+
+    No method of the tree's: what makes a context manager is ``contextlib``'s code, and an
+    ntuple with a method that is not xrdroot's own is not read in one batch.
+    """
+    if player is None or not (player._scan_redirect and player._scan_file):
+        with unflushed():
+            yield sys.stdout
+        return
+    table = io.StringIO()
+    yield table
+    _write_scan(player._scan_file, table.getvalue())
+
+
 class TTreePlayer:
     """``TTreePlayer``: player facade holding scan redirection settings for a tree."""
 
@@ -121,7 +143,9 @@ class _Player(_Friends):
 
     def _view(self, text: str = "") -> Any:
         """What is drawn and scanned: every entry, or the ones the entry list names - and of
-        those, when ``text`` reads a friend with an index, the ones that friend has."""
+        those, when ``text`` reads a friend with an index, the ones that friend has. What
+        draws and scans is ROOT's ``TTreePlayer``, a plugin."""
+        handlers("TVirtualTreePlayer")
         backing = self._backing()
         if self._entry_list is None:
             return self._matched(backing, text)
@@ -343,10 +367,19 @@ class _Player(_Friends):
         registry[name] = made
         return len(kept)
 
-    def _scan_file(self) -> str:
-        """Scan redirect destination path, or empty string when printing to stdout."""
-        player = getattr(self, "_tree_player", None)
-        return player._scan_file if player is not None and player._scan_redirect else ""
+    def Project(
+        self,
+        hname: str,
+        varexp: str,
+        selection: str = "",
+        option: str = "",
+        nentries: int = MAX_ENTRIES,
+        firstentry: int = 0,
+    ) -> int:
+        """``TTree::Project``: the named histogram filled with what ``Draw`` would draw."""
+        return self.Draw(
+            f"{varexp}>>{hname}", selection, f"goff{option}", nentries, firstentry
+        )
 
     def Scan(
         self,
@@ -357,25 +390,22 @@ class _Player(_Friends):
         firstentry: int = 0,
     ) -> int:
         """``TTree::Scan``: print ROOT's table of values; how many entries it selected."""
-        import io
-
         settings, conversions = _scan_settings(option)
-        scan_file = self._scan_file()
-        sink: Any = io.StringIO() if scan_file else sys.stdout
-        text = self._view().scan(
-            str(varexp or ""),
-            str(selection or ""),
-            entries=_count(nentries),
-            first_entry=int(firstentry),
-            width=settings.get("colsize"),
-            precision=settings.get("precision"),
-            conversions=conversions,
-            file=sink,
-            aliases=self._selection_aliases(),
-            on_error=_column_refused,
-        )
-        if scan_file:
-            _write_scan(scan_file, sink.getvalue())
+        with _scan_sink(getattr(self, "_tree_player", None)) as sink:
+            text = self._view().scan(
+                str(varexp or ""),
+                str(selection or ""),
+                entries=_count(nentries),
+                first_entry=int(firstentry),
+                width=settings.get("colsize"),
+                precision=settings.get("precision"),
+                conversions=conversions,
+                file=sink,
+                aliases=self._selection_aliases(),
+                on_error=_column_refused,
+            )
+        if selection:  # a formula of its own, which ROOT has cling compile a line for
+            executed()
         found = re.search(r"==> (\d+) selected", text)
         if found is not None:
             return int(found.group(1))
@@ -399,6 +429,7 @@ class _Player(_Friends):
                 count += len(branch.walk())
         print("\n".join(lines))
 
+    @unflushed_call
     def Show(self, entry: int = -1, lenmax: int = 20) -> None:
         """``TTree::Show``: every leaf's values in one entry - the last read, unless told."""
         if entry != -1:

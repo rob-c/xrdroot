@@ -508,7 +508,6 @@ class TROOT(TDirectory):
                 "MessageHandlers", "StreamerInfo", "SecContexts",
             )
         }  # fmt: skip
-        self._macro_path = "."
         self._def_canvas = "c1"
 
     # -- the lists -------------------------------------------------------------------
@@ -822,11 +821,16 @@ class TROOT(TDirectory):
         """
         return TString(os.environ.get("ROOTSYS", "."))
 
-    def GetMacroPath(self) -> str:
-        return self._macro_path
+    #: The one macro path of the session, which ROOT keeps in a static too.
+    _macro_path = "."
 
-    def SetMacroPath(self, path: Any) -> None:
-        self._macro_path = str(path)
+    @staticmethod
+    def GetMacroPath() -> str:
+        return TROOT._macro_path
+
+    @staticmethod
+    def SetMacroPath(path: Any) -> None:
+        TROOT._macro_path = str(path)
 
     @staticmethod
     def GetDirLevel() -> int:

@@ -221,12 +221,11 @@ def _member(
 ) -> Address:
     # ROOT names the branch of a member that is a fixed array with its dimensions - `foo[2]` -
     # and the member the numbers go to is `foo`.
-    parts = [part.partition("[")[0] for part in column.split(".")]
-    if parts[0] == branch.rstrip(".") and len(parts) > 1:
-        # A split branch prefixes its members' columns with its own name - and an object
-        # branch keeps the trailing dot ROOT's `TBranchElement` gives it, so `TestA.`'s
-        # columns are `TestA.m_c`: the prefix is the branch's name without its dot.
-        parts = parts[1:]
+    # A split branch prefixes its members' columns with its own name - and an object branch
+    # keeps the trailing dot ROOT's `TBranchElement` gives it, so `TestA.`'s columns are
+    # `TestA.m_c`: the prefix is the branch's name without its dot, which may have others in it.
+    own = column.removeprefix(f"{branch.rstrip('.')}.") if branch else column
+    parts = [part.partition("[")[0] for part in own.split(".")]
     if getattr(obj, "SYSTEM", None) is not None and parts[-1] in COORDINATES:
         return _Coordinate(obj, COORDINATES[parts[-1]])  # an engine object: its last part names it
     return _class_member(obj, parts, members, bases)
@@ -282,11 +281,12 @@ def bind_object(branch: Any, address: Any) -> dict[str, Address]:
         obj = _object(address, classname)
         members = _members_of(classname)
         bases = _bases_of(classname)
-        leaves = [leaf for child in branch.children for b in child.walk() for leaf in b.leaves]
+        held = [b for child in branch.children for b in child.walk()]
         return {
-            leaf.column: _member(obj, leaf.column, members, branch.name, bases)
-            for leaf in leaves
-        }
+            leaf.column: _BaseMember(obj, bases[b.fid]) if b.name == branch.name and bases
+            else _member(obj, leaf.column, members, branch.name, bases)
+            for b in held for leaf in b.leaves
+        }  # fmt: skip
     # A whole object's branch is read into the class the pointer asked for where the session
     # declares it - the same law the split read keeps above - and the branch's own otherwise.
     whole = _Whole(address, _requested(address, branch.classname), branch.clones)

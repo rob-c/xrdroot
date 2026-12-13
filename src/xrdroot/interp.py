@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import math
+import re
 import struct
 import sys
 from collections.abc import Callable
@@ -177,8 +178,6 @@ KINDS = {
     10: "a legacy char",
     63: "a pointer to an object",
     64: "a pointer to an object",
-    66: "a TObject",
-    67: "a TNamed",
     365: "an STL string",
     500: "a class with a streamer of its own",
     501: "a loop over a member of another class",
@@ -536,13 +535,18 @@ def _number(text: str) -> float:
     return float(text)
 
 
+#: The bracket naming a counted array's counter, which begins its member's comment.
+_COUNTER_FIRST = re.compile(r"^\[[^],]*\]\s*")
+
+
 def _in_comment(title: str, beg: int) -> bool:
     """Is the bracket at ``beg`` the start of a comment's range, ``//[...]``?
 
     A bracket anywhere else in a title is an array's length rather than a
-    packing recipe, and reading it as one would squeeze the wrong numbers.
+    packing recipe, and reading it as one would squeeze the wrong numbers. A
+    counted array's comment has both, its counter's first: ``[n][0,10,12]``.
     """
-    if beg == 0:
+    if not _COUNTER_FIRST.sub("", title[:beg]):
         return True
     slash = title.rfind("/", 0, beg)
     return slash >= 0 and slash + 2 == beg
@@ -683,8 +687,9 @@ def _packed(leaf: LeafRecord) -> Column:
 
 
 def member_name(leaf: LeafRecord) -> str:
-    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX``."""
-    return leaf.name.rpartition(".")[2]
+    """The member a split leaf is, without the branches above it: ``fX`` of ``V0s.fParamN.fX`` -
+    and without the ``[fN]`` ROOT leaves on the name of one counted under an object member."""
+    return leaf.name.partition("[")[0].rpartition(".")[2]
 
 
 def _packed_member(
@@ -704,7 +709,7 @@ def _packed_member(
             f"streamer information does not describe, so the range it was squeezed into "
             f"is not knowable"
         )
-    found = _packing(member.title, PACKED[kind])
+    found = _packing(_range_text(member), PACKED[kind])
     if found is None:
         return _unreadable_range(member.title)
     prim, unpack = found
@@ -1602,6 +1607,15 @@ _KIT_BASES: dict[int, Callable[[Buffer], dict[str, Any]]] = {
 }
 
 
+def _range_text(member: Member) -> str:
+    """The comment a packed member's range is in, or nothing where it packs nothing.
+
+    A counted array whose element does not say it has a range is plain floats, whatever its
+    comment says, and ROOT reads it so: this kit's own writer once left such arrays. It left
+    fixed arrays without that word too, but those it did pack."""
+    return member.title if member.ranged or not member.count else ""
+
+
 def _member_prim(member: Member, kind: int) -> tuple[Prim, Unpack | None]:
     """How wide one of a numeric member's values is, and how it decodes.
 
@@ -1612,7 +1626,7 @@ def _member_prim(member: Member, kind: int) -> tuple[Prim, Unpack | None]:
     prim = BASIC.get(kind)
     if prim is not None:
         return prim, None
-    found = _packing(member.title, PACKED[kind])
+    found = _packing(_range_text(member), PACKED[kind])
     if found is None:
         raise _Unreadable(
             f"{member.name!r}, a packed float whose range is written "
@@ -1669,6 +1683,8 @@ def _kit_step(member: Member) -> Step | None:
         return _plainly(lambda buf: {})
     if member.stype in _KIT_BASES:
         return _plainly(_KIT_BASES[member.stype])
+    if member.stype - OFFSET_L in _KIT_BASES:
+        return _plainly(_recorded(member.length, _KIT_BASES[member.stype - OFFSET_L]))
     return None
 
 
@@ -1795,16 +1811,19 @@ def _containers_held(
     return _array_of_members(columns, length, name)
 
 
-def _strings(length: int) -> Callable[[Buffer], list[str]]:
-    """The ``length`` ``TString``s an array member holds, one after another.
+def _recorded(length: int, one: Callable[[Buffer], Any]) -> Callable[[Buffer], list[Any]]:
+    """An array of ``TString``, ``TObject`` or ``TNamed``: its elements in one record.
 
-    A ``TString`` is a length byte and its characters with no record to introduce a run of
-    them, so an array of them is read where the declaration says it is - and reading it as
-    the single string it looks like leaves the rest of the entry eleven bytes out of step.
+    Unlike an array of any other class, ``TStreamerInfo::WriteBufferAux`` puts a version of
+    its own and a byte count in front of all of them - ``TString f[2]`` holding ``one`` and
+    ``two`` is ``4000000a 000a 036f6e65 0374776f`` - whatever the object is written in.
     """
 
-    def read(buf: Buffer) -> list[str]:
-        return [buf.string() for _ in range(length)]
+    def read(buf: Buffer) -> list[Any]:
+        _version, end = buf.header()
+        found = [one(buf) for _ in range(length)]
+        buf.resume(end)
+        return found
 
     return read
 
@@ -1865,16 +1884,15 @@ def _parsed_step(member: Member, node: Any, named: str) -> Step:
 
     A name that says one container is one container, unless the declaration gave it an
     array, and then the whole array stands in one record: ``vector<double> f[4]`` is four
-    counts and their items in turn, where ``TString fNames[12]`` is twelve strings - a
-    ``TString`` being a length byte with no record round a run of them, while a
-    ``std::string`` carries one and is written one string to the record. A member that is
+    counts and their items in turn, and ``TString fNames[12]`` is twelve strings, each a
+    length byte and its characters. A member that is
     no array at all is described with a length of one, ROOT's maximum index, or none.
     """
     if isinstance(node, Str) and member.length > 1 and not node.record:
         # ``TString fNames[12]``: ROOT describes an array of strings as the one string
         # element with the array offset on its type, exactly as it describes
         # ``vector<double> f[4]``, and writes the twelve where the declaration said.
-        return _plainly(_strings(member.length))
+        return _plainly(_recorded(member.length, _string))
     if member.stype == STL_ARRAY and isinstance(node, Seq):
         # ``vector<double> f[4]``: the whole array in one record, each element's count
         # and items in turn - which is one reading per element and not one for the lot.
@@ -2749,13 +2767,55 @@ def build(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column:
     return Refused(leaf.reason)
 
 
+#: The members that are always in one shape, which needs no description, by streamer type: a
+#: ``TString``, with no header, a ``TObject`` and a ``TNamed``.
+_ITSELF: dict[int, tuple[str, Callable[[Buffer], Any]]] = {
+    65: ("str", _string), TOBJECT: ("dict", _bookkeeping), TNAMED: ("dict", _titled),
+}  # fmt: skip
+
+
+def element_named(branch: BranchRecord, source: Source) -> str:
+    """The member or base a branch of a split object is, by its place among its class's
+    elements: ROOT names a base's branch for the object, and not for the base, when the
+    object's name has a dot in it. Nothing for a branch that is no element of a class the
+    file describes."""
+    elements = list(source.streamers().get(branch.classname, {}))
+    at = branch.element[4] if branch.element is not None else -1
+    return elements[at] if 0 <= at < len(elements) else ""
+
+
+def _base_member(branch: BranchRecord, source: Source) -> Column:
+    """A base held whole in a branch of its own, as split level 1 leaves one - ``kBase``."""
+    if branch.element is None:  # no record of which element of its class it is
+        return Refused(f"{KINDS[0]}, which this reader does not decode")
+    name = element_named(branch, source)
+    if not name:
+        return Refused(
+            f"a base class of {branch.classname or 'a class'} that this file's streamer "
+            f"information does not describe, so which it is is not knowable"
+        )
+    try:
+        return Values("dict", _embedded(name, source, ()))
+    except _Unreadable as why:
+        return Refused(f"{name}, which holds {why.reason}")
+
+
+def _held_itself(leaf: LeafRecord) -> Column | None:
+    """A member always in one shape, or a fixed array of them; nothing for any other."""
+    if leaf.ltype in _ITSELF:
+        return _per_object(Values(*_ITSELF[leaf.ltype]), leaf)
+    if leaf.ltype - OFFSET_L in _ITSELF and leaf.count is None:
+        return Values("list", _recorded(leaf.length, _ITSELF[leaf.ltype - OFFSET_L][1]))
+    return None
+
+
 def _element(branch: BranchRecord, leaf: LeafRecord, source: Source) -> Column:
     """Interpret a ``TLeafElement`` from its ROOT type code."""
-    if leaf.ltype == 65:
-        return _per_object(Values("str", _string), leaf)  # a TString, with no header
-    primitive = _primitive_element(branch, leaf, source)
-    if primitive is not None:
-        return primitive
+    if leaf.ltype == 0 and not branch.whole:
+        return _base_member(branch, source)
+    found = _held_itself(leaf) or _primitive_element(branch, leaf, source)
+    if found is not None:
+        return found
     if leaf.ltype not in KINDS or leaf.ltype in OBJECTS_INLINE + OBJECTS_POINTED:
         return _declared(branch, leaf, source)
     if branch.whole:

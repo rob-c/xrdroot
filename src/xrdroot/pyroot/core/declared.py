@@ -1403,6 +1403,10 @@ def _refilled_objects(value: list[Any], found: Spelled, current: Any) -> Any:
 
 
 def _text(value: Any, found: Spelled, current: Any) -> Any:
+    if isinstance(value, list) and current is not None:  # ``TString f[N]``: read into each
+        for at, one in enumerate(value):
+            current[at] = _text(one, found, current[at])
+        return current
     text = str(value)
     if found.name == "TString" and current is not None:
         return type(current)(text)

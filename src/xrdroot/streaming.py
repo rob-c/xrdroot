@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import queue
 import threading
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
@@ -175,6 +176,19 @@ class Stream:
         if index not in walk.coming:
             self._short(walk)
         return self._arrived(walk, index)
+
+    def expect(self, records: Iterable[BranchRecord], entry: int) -> None:
+        """A loop is about to read these branches in order from ``entry``: they are walked from
+        there already, and what they want first is sent for together - where each would have
+        waited for a basket of its own, one after another."""
+        for record in records:
+            index = bisect_right(record.basket_entry, entry, 0, len(record.basket_seek)) - 1
+            if index >= 0:
+                walk = self._walks.setdefault(id(record), _Walk(record))
+                if index not in walk.coming:
+                    self._forget(walk)
+                    walk.expected = walk.ahead = index
+        self._send()
 
     def served(self, record: BranchRecord, last: int) -> None:
         """The caller read a branch's baskets up to ``last`` itself."""

@@ -26,6 +26,7 @@ from ...graph import Graph
 from ...hist import Histogram
 from ...scatterplot import ScatterPlot
 from ...stacks import MultiGraph, Stack
+from ..binding import handlers
 from . import colors
 from .drawn import Drawn
 from .pads import TPad
@@ -89,6 +90,8 @@ def _painted(pad: TPad) -> list[tuple[Any, str]]:
     for obj, _ in list(pad.primitives):
         if _lays_out(obj):
             obj.paint_pad()
+        if callable(getattr(type(obj), "at_paint", None)):  # a stack, whose frame is made now
+            obj.at_paint()
     from .cutg import cut_drawn
 
     cut = [cut_drawn(obj, option) for obj, option in pad.primitives if not _lays_out(obj)]
@@ -193,6 +196,8 @@ def prepare(pad: TPad) -> list[tuple[Any, str]]:
     keep_contours(pad, lambda: frame_of(pad)[:2])
     found = owner(_bare(pad, drawn))
     pad.painted = found is not None
+    if found is not None:
+        handlers("TVirtualHistPainter")
     return decorate(pad, drawn, found)
 
 

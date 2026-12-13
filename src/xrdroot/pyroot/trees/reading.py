@@ -300,7 +300,8 @@ class _Reading(_TreeCore):
         trailing dot, and only then as a **leaf**: ``GetLeaf(name)``, the branch's own leaf of
         that name, or the one leaf of a branch that holds exactly one. A branch holding an
         object answers the object it points at, which is why ``entry.structb`` has the struct's
-        members rather than a row of them.
+        members rather than a row of them. ``GetBranch`` asks the friends, in turn, for what
+        the tree has not got.
         """
         if name.startswith("_"):
             raise AttributeError(name)
@@ -311,7 +312,8 @@ class _Reading(_TreeCore):
             return held
         leaf = self._asked_leaf(asked, branch)
         if leaf is None:
-            return super().__getattr__(name)
+            friend = self._friend_has_branch(asked)
+            return super().__getattr__(name) if friend is None else getattr(friend, asked)
         return python_value(self._current(leaf.column), leaf)
 
     def _asked_branch(self, name: str) -> Any:

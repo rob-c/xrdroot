@@ -78,26 +78,18 @@ def _matched(tree: Any, friend: Any) -> bool:
 
 
 class _FriendSource(Befriended):
-    """``Befriended`` that also resolves unambiguous bare friend column names."""
-
-    def _bare_names(self) -> list[str]:
-        taken = set(self.main.names())
-        counts: dict[str, int] = {}
-        for one in self.friends:
-            for col in one.source.names():
-                if col not in taken:
-                    counts[col] = counts.get(col, 0) + 1
-        return [col for col, n in counts.items() if n == 1]
+    """``Befriended`` whose friends' columns are known by their bare names too, as a tree's
+    are: the first friend with a column of that name is the one read."""
 
     def names(self) -> list[str]:
-        return list(dict.fromkeys([*super().names(), *self._bare_names()]))
+        theirs = [column for one in self.friends for column in one.source.names()]
+        return list(dict.fromkeys([*super().names(), *theirs]))
 
     def _split(self, name: str) -> tuple[Friend, str] | None:
         found = super()._split(name)
         if found is not None or name in self.main.names():
             return found
-        matches = [one for one in self.friends if name in one.source.names()]
-        return (matches[0], name) if len(matches) == 1 else None
+        return next(((one, name) for one in self.friends if name in one.source.names()), None)
 
 
 def source_of(tree: Any) -> Source | None:

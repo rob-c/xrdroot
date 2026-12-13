@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any, NoReturn
 
 from ...objects import DEFAULT_CACHE
+from ...wtree import Friendship
 from .addresses import Collection, Map, Vector, address_of, members_of
 from .branches import TBranch, TBranchRef
 from .cache import TTreeCache
@@ -35,6 +36,16 @@ __all__ = ["TTree"]
 PLATFORM = {"l": "q", "L": "Q"}
 #: The type codes a leaf can be.
 CODES = "bBhHiIqQfd?"
+
+
+def _opened(friend: Any) -> bool:
+    """Whether a friend was given by the name of its file, which ROOT then opens for it."""
+    return bool(getattr(friend, "_friend_file", ""))
+
+
+def _root_file(directory: Any) -> Any:
+    """The ``TFile`` a directory is in; ``None`` for one in memory, or for no directory."""
+    return directory.GetFile() if hasattr(directory, "GetFile") else None
 
 
 def _undeclared(address: Any, name: str) -> NoReturn:
@@ -417,19 +428,18 @@ class TTree(_Player):
     def Write(self, name: str | None = None, option: int = 0, bufsize: int = 0) -> int:
         """Write every entry so far into the tree's directory, as a new cycle of it.
 
-        A tree given no branches has nothing a reader could make anything of,
-        and is left out of the file - a macro stopped before its ``Branch`` call
-        leaves its file closing over such a tree.
+        A tree given no branches is written too: its name, its title, how many times it was
+        filled and the friends it has are there for a reader.
         """
         return self._write_to(self._directory, name or self._name)
 
     def _write_to(self, directory: Any, name: str) -> int:
         """The tree written into ``directory`` under ``name``, as ``Write`` writes it."""
         store = self._writable("Write")
-        if not store.slots and not self._friends:
-            return 0
         directory = getattr(directory, "_xrd", directory)
         if directory is None or not hasattr(directory, "tree"):
+            if not store.slots:
+                return self._write_where_it_stands(name)
             raise ValueError(
                 f"{self._name!r} is in memory, in no file; open one for writing before "
                 f"making the tree, or give it one with SetDirectory, then Write"
@@ -449,19 +459,31 @@ class TTree(_Player):
         if self._index is not None:
             self._wrote.set_index(self._index.record())
         if self._friends:
-            self._wrote.set_friends(self._friend_records(directory))
+            self._wrote.set_friends(self._friend_records())
         if self._ref_branch is not None:
             self._wrote._ref_table = self._ref_branch._described()
 
-    def _friend_records(self, directory: Any) -> list[tuple[str, str, str]]:
-        """``(alias, tree_name, file_name)`` entries to persist in ``fFriends``."""
-        records: list[tuple[str, str, str]] = []
-        for alias, friend in self._friends:
-            fdir = getattr(friend, "_directory", None)
-            same = fdir is not None and getattr(fdir, "_xrd", fdir) is directory
-            fname = "" if same else str(getattr(friend, "_friend_file", ""))
-            records.append((alias, str(friend.GetName()), fname))
-        return records
+    def _write_where_it_stands(self, name: str) -> int:
+        """A tree in no file, written where the program is, as ``TObject::Write`` writes: ROOT
+        says so, and writes nothing, when that is no file either."""
+        from ..core.directories import current_directory
+
+        return int(current_directory().WriteTObject(self, name))
+
+    def _friend_records(self) -> list[Friendship]:
+        """What ``fFriends`` says of each friend: what it is called here and in its own file,
+        and which file that is - nothing said for one in the file this tree is in."""
+        return [
+            Friendship(alias, str(friend.GetName()), self._file_of(friend), _opened(friend))
+            for alias, friend in self._friends
+        ]
+
+    def _file_of(self, friend: Any) -> str:
+        """The name of a friend's file, as ``TFriendElement`` titles itself with it."""
+        if _opened(friend):
+            return str(friend._friend_file)
+        theirs, ours = (_root_file(tree.GetDirectory()) for tree in (friend, self))
+        return "" if theirs is None or theirs is ours else str(theirs.GetName())
 
     def _check_ref(self, directory: Any) -> None:
         """A tree whose references were recorded can be written only where the writer puts
@@ -481,15 +503,10 @@ class TTree(_Player):
     def _write_into(self, directory: Any, name: str) -> int:
         """``WriteObject``/``WriteTObject``: the tree written into ``directory`` under ``name`` -
         with no branches at all, when it has none, as ROOT writes it asked to."""
-        store = self._writable("WriteObject")
+        self._writable("WriteObject")
         held, self._directory = self._directory, directory
         try:
-            if store.slots:
-                return self.Write(name)
-            target = getattr(directory, "_xrd", directory)
-            self._wrote = store.write(target, name, self._title, self._classname, empty=True)
-            self._written = True
-            return 1
+            return self.Write(name)
         finally:
             self._directory = held
 
@@ -581,6 +598,13 @@ class TTree(_Player):
         # a macro's ' ' is a char, which is a number
         apart = chr(delimiter) if isinstance(delimiter, int) else str(delimiter)
         return read_file(self, str(filename), str(descriptor), apart)
+
+    def ReadStream(self, stream: Any, descriptor: str = "", delimiter: Any = " ") -> int:
+        """The same of the lines a C++ stream has left - ``ROOT.istringstream(text)``."""
+        from .text import read_stream
+
+        apart = chr(delimiter) if isinstance(delimiter, int) else str(delimiter)
+        return read_stream(self, stream, str(descriptor), apart)
 
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
         """How often ROOT saves the header while filling; here it is saved by Write."""

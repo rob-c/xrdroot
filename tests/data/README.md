@@ -51,6 +51,7 @@ The layouts it writes trees with were harvested the same way — from
 | `tformula-v14.root` | the same functions written by ROOT 6.34, whose `TFormula` is version 14 and carries `fNumber` |
 | `embedded-tbox.root` | a `TH1F` ROOT filled with `FillRandom("gaus", 5)` from `gRandom` at its first seed, with a `TBox` among its functions |
 | `tgme.root` | a `TGraphMultiErrors` whose containers are written field by field, and a `TMultiGraph` fitted with `pol1`, whose `fSave` is ROOT's own evaluation of it |
+| `th2poly_drawn.root` | two `TH2Poly` written by `th2poly_drawn.C`: one of plain bins with titled axes, one whose first bin is two polygons, with weights and limits |
 | `chain.1.root`, `chain.2.root` | one tree of whole objects written as two files, read as one chain |
 | `chain.flat.1.root`, `chain.flat.2.root` | thirty-five columns in two files of five entries, each value the negative of its entry across both |
 | `join1.root`, `join2.root`, `join3.root` | three trees of ten entries each, read as friends of one another |
@@ -75,6 +76,8 @@ The layouts it writes trees with were harvested the same way — from
 | `vector-6.40.root` | a `TVectorD` of three elements, written by ROOT 6.40.04 with `TVectorD v(3); v[0] = 1.5; v[1] = 2.5; v[2] = -0.5; v.Write("v");` |
 | `parallel-canvas-6.40.root` | a `TCanvas` of two pads written by ROOT 6.40.04 from `parallel_canvas.C`: parallel coordinates of a twelve-entry tree with a range on one axis in the first, a `TH3D` drawn `lego1` in the second - the donor of `TPad`, `TVirtualPad`, `TAttPad`, `TAttCanvas`, `TFrame`, `TWbox`, the `TParallelCoord` classes and `TEntryList` with its blocks |
 | `parallel_canvas.C` | not a ROOT file: the macro ROOT ran to write `parallel-canvas-6.40.root` |
+| `friends-6.40.root` | a tree with no branches, one filled with none, and a tree with four friends - one in its own file, two given by the name of theirs and one given as a tree - made by ROOT 6.40.04 from `friends_donor.C`: the donor of the `TFriendElement` layout and of how a tree's `fFriends` is streamed |
+| `friends_donor.C` | not a ROOT file: the macro ROOT ran to write `friends-6.40.root` |
 | `map-branches-6.40.root` | one branch of every associative container and complex sequence this kit writes, both ways ROOT writes one, made by ROOT 6.40.04 through the dictionary `map_branches.h` carries the commands for - the donor of the split map's branch fields and the whole column's member-wise head |
 | `map_branches.C` | not a ROOT file: the macro ROOT ran to write `map-branches-6.40.root` |
 | `map_branches.h` | not a ROOT file: the `#pragma link` lines `rootcling` needs before ROOT can branch a map or a sequence of complexes |

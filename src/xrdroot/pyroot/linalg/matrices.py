@@ -28,6 +28,7 @@ from pymaths.linalg import (
 )
 
 from ...errors import UnsupportedFeatureError
+from ...stdio import unflushed_call
 from ..core.messages import message
 from ..core.objects import TObject
 from ..products import multiplied
@@ -354,6 +355,7 @@ class TMatrixT(TObject):
         self.values = values_of(value).astype(self.DTYPE) if np.ndim(value) else (
             np.full_like(self.values, float(value)))  # fmt: skip
 
+    @unflushed_call
     def Print(self, option: Any = "") -> None:
         """``TMatrixTBase::Print``: sheets of five columns (ten for a narrow ``f=`` format),
         each headed by its columns' numbers set in a bar as wide as ROOT makes it."""

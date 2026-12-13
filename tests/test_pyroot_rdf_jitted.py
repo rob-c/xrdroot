@@ -92,3 +92,29 @@ def test_a_function_of_no_columns_for_each_entry_takes_its_turn_too() -> None:
     batch = entrywise(lambda: len(calls) or calls.append(1) or 0, counted=True)
     call, rows, column = batch._rdf_by_entry
     assert column([call(entry) for entry in rows(np.arange(3))]).tolist() == [0, 1, 1]
+
+
+def test_columns_drawn_from_the_generator_take_its_numbers_in_the_order_root_asks() -> None:
+    """df016_vecOps.py in short, against ROOT 6.40.04: ``r`` names ``x`` first and has ``y`` made
+    first, so ``y`` is given the first numbers, and the two means are not each other's."""
+    ROOT.gRandom.SetSeed(4357)
+    points = (
+        "ROOT::RVecD v(len); std::transform(v.begin(), v.end(), v.begin(), "
+        "[](double){return gRandom->Uniform(-1.0, 1.0);}); return v;"
+    )
+    frame = (
+        ROOT.RDataFrame(64)
+        .Define("len", "gRandom->Uniform(0, 16)")
+        .Define("x", points)
+        .Define("y", points)
+        .Define("r", "sqrt(x*x + y*y)")
+        .Define("ring", "r > .5 && r < 1 && x*y < 0")
+        .Define("yRing", "y[ring]")
+        .Define("xRing", "x[ring]")
+    )
+    model = ("ring", "", 64, -1.1, 1.1, 64, -1.1, 1.1)
+    ring = frame.Histo2D(model, "xRing", "yRing").GetValue()
+    assert ring.GetEntries() == 144
+    assert [ring.GetMean(1), ring.GetMean(2)] == pytest.approx(
+        [-0.00893040202532, -0.0665941479739], rel=1e-11
+    )

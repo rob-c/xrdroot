@@ -15,10 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 from .....errors import UnsupportedFeatureError
 from ... import DataFrame, HeadNode
+from ..._live import LiveCanvas
 from .. import Base, Utils
 
 if TYPE_CHECKING:
     from ..._graph_cache import ExecutionIdentifier
+    from ..._live import Drawn
 
 __all__ = ["DaskBackend", "dask_modules", "get_total_cores"]
 
@@ -95,16 +97,46 @@ class DaskBackend(Base.BaseBackend):
     ) -> Base.TaskResult:
         """A task per range, their results reduced two at a time, all computed on the cluster."""
         dask, _ = dask_modules()
-        for paths in (self.headers, self.shared_libraries, self.pcms, self.files):
-            self.distribute_unique_paths(paths)
-        dmapper = dask.delayed(DaskBackend.dask_mapper)
         dreducer = dask.delayed(reducer)
-        sent = [sorted(paths) for paths in (self.headers, self.shared_libraries, self.pcms,
-                                            self.files)]  # fmt: skip
-        pending = [dmapper(each, *sent, mapper) for each in ranges]
+        pending = self._tasks(ranges, mapper)
         while len(pending) > 1:
             pending.append(dreducer(pending.pop(0), pending.pop(0)))
         return self.client.compute(pending.pop()).result()  # type: ignore[no-any-return]
+
+    def _tasks(self, ranges: list[Any], mapper: Callable[[Any], Base.TaskResult]) -> list[Any]:
+        """A task for each range, not started yet, and what they all need sent ahead."""
+        dask, _ = dask_modules()
+        needed = self.headers, self.shared_libraries, self.pcms, self.files
+        for paths in needed:
+            self.distribute_unique_paths(paths)
+        dmapper = dask.delayed(DaskBackend.dask_mapper)
+        sent = [sorted(paths) for paths in needed]
+        return [dmapper(each, *sent, mapper) for each in ranges]
+
+    def ProcessAndMergeLive(
+        self,
+        ranges: list[Any],
+        mapper: Callable[[Any], Base.TaskResult],
+        reducer: Callable[[Base.TaskResult, Base.TaskResult], Base.TaskResult],
+        drawn: list[Drawn],
+    ) -> Base.TaskResult:
+        """The same, with the results added up in this process as the tasks end, and some of
+        them drawn every time more have, in a canvas there is until the last is in."""
+        _, distributed = dask_modules()
+        futures = self.client.compute(self._tasks(ranges, mapper))
+        canvas = LiveCanvas(drawn)
+        merged: Base.TaskResult | None = None
+        try:
+            for batch in distributed.as_completed(futures).batches():
+                for future in batch:
+                    result = future.result()
+                    merged = result if merged is None else reducer(merged, result)
+                assert merged is not None
+                canvas.show(merged)
+        finally:
+            canvas.close()
+        assert merged is not None, "a graph has one range or more"
+        return merged
 
     def distribute_unique_paths(self, paths: Iterable[str]) -> None:
         """Each file uploaded to every worker's local directory."""

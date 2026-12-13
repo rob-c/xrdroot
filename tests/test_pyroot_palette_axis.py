@@ -134,7 +134,10 @@ def test_unzoom_forgets_the_least_and_the_most_the_histogram_was_given(_canvas):
     assert solid.GetMinimumStored() == 2
 
 
-@pytest.mark.parametrize("name", ["boxes", "colourlevels", "contourfill", "paletteaxis"])
+@pytest.mark.parametrize("name", [
+    "axisnames", "boxes", "boxplot", "colourlevels", "contourfill", "extents", "histlayers",
+    "paletteaxis",
+])  # fmt: skip
 def test_the_canvas_package_has_its_engines_modules_by_their_names(name):
     engine = importlib.import_module(f"pycanvas.{name}")
     assert importlib.import_module(f"xrdroot.canvas.{name}") is engine

@@ -167,13 +167,39 @@ class RResultPtr:
         """The value, the same object every time it is asked for; a histogram in
         ``gStyle``'s attributes, as ``TH1``'s constructor gives the one ROOT fills. A null
         pointer has none, and says so in the words of ROOT's ``std::runtime_error``."""
-        if self._inner is None:
-            raise RuntimeError("Trying to access the contents of a null RResultPtr.")
         if not self._given:
-            found = _as_named(self._inner, self._kinds, self._inner.GetValue())
-            self._given.append(presented(_vector_of(found, self._kinds) if self._taken else found))
+            self._given.append(self._shown(self._booked().GetValue()))
             bind(type(self._given[0]))
         return self._given[0]
+
+    def _booked(self) -> Any:
+        if self._inner is None:
+            raise RuntimeError("Trying to access the contents of a null RResultPtr.")
+        return self._inner
+
+    def _shown(self, value: Any) -> Any:
+        """What the loop made, as the PyROOT object of the type that was booked."""
+        found = _as_named(self._inner, self._kinds, value)
+        return presented(_vector_of(found, self._kinds) if self._taken else found)
+
+    #: ``RResultPtr::kOnce``: a callback for one call, before the loop has read an entry.
+    kOnce = 0
+
+    def OnPartialResult(self, every: int, callback: Any) -> RResultPtr:
+        """``OnPartialResult(n, callback)``: the event loop calls ``callback(result)`` after
+        every ``n`` entries it reads - ``kOnce``, once before it starts - with the result as
+        it stands then. ROOT hands over the object it is filling; this is one filled so far,
+        which stays as it was when the loop goes on."""
+        self._booked().OnPartialResult(int(every), lambda value: callback(self._shown(value)))
+        return self
+
+    def OnPartialResultSlot(self, every: int, callback: Any) -> RResultPtr:
+        """The same, calling ``callback(slot, result)``: of every slot's own result in ROOT,
+        and here of the one slot that does the work."""
+        self._booked().OnPartialResultSlot(
+            int(every), lambda slot, value: callback(slot, self._shown(value))
+        )
+        return self
 
     def GetPtr(self) -> Any:
         """The pointer to the value, the loop run for it first; a null pointer's is null,

@@ -128,6 +128,10 @@ def _pinned(seed: int | None) -> None:
         pin_clock_seed(seed)
 
 
+#: Where a process that a script starts finds ``ROOT``: see the module in it.
+SPAWNED = Path(__file__).parent / "spawned"
+
+
 def _script(path: Path, argv: list[str]) -> int:
     """A PyROOT script, run with ``import ROOT`` meaning :mod:`xrdroot.pyroot`.
 
@@ -141,13 +145,15 @@ def _script(path: Path, argv: list[str]) -> int:
 
     install_root()
     install_cppyy()
-    before, warned = sys.argv, python_warnings(True)
+    before, warned, spawned = sys.argv, python_warnings(True), str(SPAWNED)
     sys.argv = [str(path), *argv]
+    sys.path.insert(0, spawned)
     try:
         with split():
             runpy.run_path(str(path), run_name="__main__")
     finally:
         sys.argv = before
+        sys.path.remove(spawned)
         python_warnings(warned)
     return 0
 
@@ -225,8 +231,10 @@ def _program(args: argparse.Namespace, paths: list[Path], given: str, argv: list
     logons = () if args.no_logon else (LOGON, LOGOFF)
     for name in logons[:1]:
         _session_macro(name, not args.no_cache)
-    program = [getattr(args, "argv0", None) or Path(split_aclic(str(paths[0]))[0]).stem, *argv]
-    status = run_program(paths, arguments(given), program, use_cache=not args.no_cache)
+    built = getattr(args, "argv0", None)  # which ``xrdroot build executable`` gives its program
+    program = [built or Path(split_aclic(str(paths[0]))[0]).stem, *argv]
+    status = run_program(paths, arguments(given), program, use_cache=not args.no_cache,
+                         compiled=built is not None)  # fmt: skip
     for name in logons[1:]:  # after the returned value's line, before root exits with it
         _session_macro(name, not args.no_cache)
     return status

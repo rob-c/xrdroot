@@ -16,7 +16,7 @@ from xrdroot.cppstd.cells import Cell
 @pytest.fixture(autouse=True)
 def _looked_for_here(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(ROOT.gROOT, "_macro_path", ".:macros")
+    monkeypatch.setattr(ROOT.TROOT, "_macro_path", ".:macros")
 
 
 @pytest.mark.parametrize(

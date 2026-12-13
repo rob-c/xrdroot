@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 
+from ..binding import handlers
 from ..stl import std
 from ._base import _TObjectLike, hooks
 from .addresses import Address
@@ -93,6 +94,13 @@ def array_dims(title: str) -> tuple[int, ...]:
         if number.strip().isdigit():
             found.append(int(number))
     return tuple(found)
+
+
+def as_root_reads(tree: Any) -> Any:
+    """``tree``, reading a bare name that several of its friends have as ROOT does: it is the
+    first friend's, in the order they were added."""
+    tree.first_friend = True
+    return tree
 
 
 class _TreeCore(_TObjectLike):
@@ -177,15 +185,15 @@ class _TreeCore(_TObjectLike):
     def _backing(self) -> Any:
         """What is read: the tree from the file, or what has been filled, read back."""
         if self._store is None:
-            return self._source
+            return as_root_reads(self._source)
         if self._snapshot is None or self._snapshot_entries != self._store.entries:
             store, name, title = self._store, self._name or "tree", self._title
             # A tree of no branches is the one ROOT writes asked to: the tree whose columns
             # are all its friends', which a draw reads through those friends.
             empty = not store.slots
-            self._snapshot = memory_tree(
+            self._snapshot = as_root_reads(memory_tree(
                 name, lambda out: store.write(out, name, title, empty=empty), self._compression()
-            )
+            ))  # fmt: skip
             self._snapshot_entries = store.entries
             self._befriend(self._snapshot)
         return self._snapshot
@@ -327,6 +335,7 @@ class _TreeCore(_TObjectLike):
         return self._store.entries if self._store is not None else len(self._source)
 
     def _selected(self, selection: str) -> int:
+        handlers("TVirtualTreePlayer")  # which is what counts them
         kept = 0
         source = self._backing()
         aliases = selection_aliases(source, self._aliases)

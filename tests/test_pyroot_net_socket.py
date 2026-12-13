@@ -24,6 +24,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect
 from xrdroot.buffer import BYTE_COUNT_MASK, NEW_CLASS_TAG
 from xrdroot.errors import FormatError, UnsupportedFeatureError
+from xrdroot.pycint.execute import run_source
 from xrdroot.pyroot.core.net import (
     ESendRecvOptions,
     ESocketBindOption,
@@ -782,3 +783,25 @@ def test_an_object_root_reports_as_deleted_is_one_this_kit_never_reports():
         (ROOT.Detail.HasBeenDeleted(None), True),
         (ROOT.Detail.HasBeenDeleted(object()), False),
     )
+
+
+def test_a_status_and_its_kind_are_received_into_the_places_handed_for_them(connected, capfd):
+    """``treeClient.C``'s handshake: ``Recv(Int_t &status, Int_t &kind)``, and the same of a
+    string of any kind, with ``Recv(char *, Int_t, Int_t &kind)``."""
+    client, server = connected
+    server.Send(3, 1)
+    server.Send("hello", 77)
+    server.Send("cut short", 78)
+    run_source(
+        "void f(TSocket *s) { Int_t status, kind, most = 4; char text[16];"
+        ' int n = s->Recv(status, kind); printf("%d %d %d\\n", n, status, kind);'
+        ' n = s->Recv(text, 16, kind); printf("%d %s %d\\n", n, text, kind);'
+        ' n = s->Recv(text, most, kind); printf("%d %s %d\\n", n, text, kind); }',
+        "f.C",
+        (client,),
+    )
+    ROOT.gSystem.ProcessEvents()
+    assert capfd.readouterr().out == "8 3 1\n10 hello 77\n14 cut 78\n"
+    server.Close()
+    status, kind = Cell(5, "int"), Cell(6, "int")
+    expect((client.Recv(status, kind), 0), ((status.value, kind.value), (5, 6)))

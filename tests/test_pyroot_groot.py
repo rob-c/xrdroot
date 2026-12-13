@@ -161,7 +161,7 @@ def test_cpp_is_refused_by_name_without_the_translator(monkeypatch):
 def test_cpp_goes_to_the_translator_when_it_is_installed(monkeypatch, tmp_path):
     seen = []
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(ROOT.gROOT, "_macro_path", ".")
+    monkeypatch.setattr(ROOT.TROOT, "_macro_path", ".")
     (tmp_path / "m.C").write_text("void m() {}")  # a macro is looked for before it is run
     fake = types.ModuleType("xrdroot.pycint.execute")
     fake.process_line = lambda text: seen.append(text) or 7
@@ -510,3 +510,14 @@ def test_the_tutorials_are_found_where_a_macro_looks_for_them_under_rootsys(monk
     )
     monkeypatch.setenv("ROOTSYS", "/opt/root")
     assert str(ROOT.gSystem.ExpandPathName(under)) == "/opt/root/tutorials/hist/a.C"
+
+
+def test_the_class_answers_what_root_keeps_in_statics(monkeypatch):
+    """``static`` in ROOT 6.40's ``TROOT.h``, so a script asks ``ROOT.TROOT`` itself, as
+    ``csv2tntuple.py`` does for the tutorials; ``gROOT`` answers the same."""
+    monkeypatch.setenv("ROOT_TUTORIAL_DIR", "/tut")
+    monkeypatch.setattr(ROOT.TROOT, "_macro_path", ".")
+    assert ROOT.TROOT.GetTutorialDir() == ROOT.TROOT.GetTutorialsDir() == "/tut"
+    ROOT.TROOT.SetMacroPath("/macros")
+    assert (ROOT.TROOT.GetMacroPath(), ROOT.gROOT.GetMacroPath()) == ("/macros", "/macros")
+    assert ROOT.TROOT.GetDirLevel() == ROOT.gROOT.GetDirLevel()

@@ -163,6 +163,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetPosition", 2): (0, 1),
     ("GetRandom3", 3): (0, 1, 2),
     ("GetRandom3", 4): (0, 1, 2),
+    ("ComputeRange", 4): (0, 1, 2, 3),
     ("GetPoint", 3): (1, 2),
     ("GetPoint", 4): (1, 2, 3),
     # ``TSpline::GetKnot(i, x, y)`` and ``GetCoeff(i, x, y, b, c, d)``, with two more for a
@@ -175,7 +176,6 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetResult", 3): (1, 2),
     ("GetRange", 2): (0, 1),
     ("GetRange", 4): (0, 1, 2, 3),
-    ("ComputeRange", 4): (0, 1, 2, 3),
     ("GetRange", 6): (0, 1, 2, 3, 4, 5),
     ("GetParLimits", 3): (1, 2),
     ("GetParameter", 3): (1, 2),
@@ -203,8 +203,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     # ``TSocket::GetOption(id, int &val)`` fills the number it was asked for. Without these the
     # cell hserv.C reads is empty and the macro's ``strcmp`` would compare nothing.
     ("Recv", 1): (0,),
-    ("Recv", 2): (0,),
+    ("Recv", 2): (0, 1),
+    ("Recv", 3): (0, 2),
     ("ReadString", 2): (0,),
+    ("ReadInt", 1): (0,),
+    ("ReadLong64", 1): (0,),
     ("GetOption", 2): (1,),
     # ``SMatrix::Inverse(int &ifail)`` sets ``ifail`` to 0 where the inversion worked and to 1
     # where it did not (``Math/SMatrix.h``), so the macro's own local is a cell - and a macro
@@ -361,6 +364,15 @@ READ_ONLY = frozenset(
     GetListOfKeys numEntries getSize GetNumberOfBins GetNofBins""".split()
 )
 
+#: The methods that read another entry into the variables ``SetBranchAddress`` was given, or
+#: ``TTree::Branch``: ``n`` of ``for (int i = 0; i < n; ++i) tree->GetEntry(i)`` may be one.
+REFILLING = frozenset(
+    """GetEntry GetEvent GetEntryWithIndex Next SetEntry SetLocalEntry Draw Scan
+    Process""".split()
+)
+#: What such a method changes by itself, being made with the reader it is read by.
+REFILLED = frozenset({"TTreeReaderValue", "TTreeReaderArray"})
+
 #: What a view of part of a matrix is called after: ``TMatrixDRow``, ``TMatrixTDiag<double>``.
 VIEWS = ("Row", "Column", "Diag", "Sub", "Flat", "Row_const", "Column_const", "Diag_const")
 
@@ -507,6 +519,8 @@ ROOT = Dialect(
     text_methods=TEXT_METHODS,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
+    refilling=REFILLING,
+    refilled=REFILLED,
     layouts=LAYOUTS,
     string_classes=frozenset({"TString"}),
     buffer_methods=frozenset(

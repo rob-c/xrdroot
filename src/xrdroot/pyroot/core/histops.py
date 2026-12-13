@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from copy import deepcopy
 from typing import Any, cast
 
 import numpy as np
@@ -20,6 +21,7 @@ from ...arithmetic import copied, put_statistics
 from ...errors import UnsupportedFeatureError
 from ...filling import add_to_cells
 from ...moments import statistics
+from ...stdio import unflushed_call
 from .directories import current_directory
 from .histgrowth import rebooked
 from .messages import message
@@ -195,6 +197,15 @@ class Operations:
         made = wrap(self._xrd.copy(str(newname) if newname else None))
         if made._add_directory[0]:
             current_directory().Append(made, False)
+        return made
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        """The copy ``copy.deepcopy`` or a ``std::vector<TH1F>`` makes: all that is the
+        histogram's own, and not the directory it is in - a file, open, cannot be copied."""
+        made = type(self).__new__(type(self))
+        memo[id(self)] = made
+        for name, value in self.__dict__.items():
+            made.__dict__[name] = None if name == "_directory" else deepcopy(value, memo)
         return made
 
     def Copy(self, obj: Any) -> None:
@@ -545,9 +556,11 @@ class Operations:
 
     # -- comparing -----------------------------------------------------------------------
 
+    @unflushed_call
     def KolmogorovTest(self, h2: Any, option: str = "") -> float:
         return float(self._xrd.kolmogorov_test(unwrap(h2), str(option), rng=current_generator()))
 
+    @unflushed_call
     def AndersonDarlingTest(self, h2: Any, option: Any = "") -> float:
         """``AndersonDarlingTest(h2, option)``: whether both came of one distribution, binned.
 
@@ -600,6 +613,7 @@ class Operations:
         kept = errors > 0.0
         return float(np.sum(((contents[kept] - expected[kept]) / errors[kept]) ** 2))
 
+    @unflushed_call
     def Chi2Test(self, h2: Any, option: str = "UU", res: Any = None) -> float:
         """``Chi2Test``: the p-value - or with ``CHI2`` the chi-square - residuals into ``res``."""
         if res is not None:

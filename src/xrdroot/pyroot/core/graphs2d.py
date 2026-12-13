@@ -14,6 +14,8 @@ from typing import Any
 import numpy as np
 
 from ...graph2d import GRAPHS2D, UNSET, Graph2D, members
+from ...stdio import unflushed_call
+from .cformat import c_format
 from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
 from .refs import store
@@ -37,6 +39,8 @@ class TGraph2D(TNamed, TAttLine, TAttFill, TAttMarker):
     """``TGraph2D``: points in space, and the surface through them."""
 
     CLASS_TITLE = "Graph 2D graphics class"
+    #: The arrays a point has a number in, as ``Print`` lists them.
+    COLUMNS: tuple[str, ...] = ("fX", "fY", "fZ")
 
     def __init__(self, *args: Any) -> None:
         classname = type(self).__name__ if type(self).__name__ in GRAPHS2D else "TGraph2D"
@@ -138,6 +142,13 @@ class TGraph2D(TNamed, TAttLine, TAttFill, TAttMarker):
         for into, values in ((x, self._xrd.x), (y, self._xrd.y), (z, self._xrd.z)):
             store(into, float(values[int(i)]))
         return int(i)
+
+    @unflushed_call
+    def Print(self, option: str = "") -> None:
+        """``TGraph2D::Print``: a line for each point, ``x[0]=1, y[0]=2, z[0]=3`` and its errors."""
+        columns = [(name[1:].lower(), self._xrd.members[name]) for name in self.COLUMNS]
+        for i in range(self.GetN()):
+            print(", ".join(c_format(f"{name}[%d]=%g", i, values[i]) for name, values in columns))
 
     def GetX(self) -> np.ndarray[Any, Any]:
         return np.asarray(self._xrd.members["fX"])
@@ -293,6 +304,7 @@ class TGraph2DErrors(TGraph2D):
     """``TGraph2DErrors``: points in space with an error each way."""
 
     CLASS_TITLE = "Graph 2D graphics class with errors"
+    COLUMNS = (*TGraph2D.COLUMNS, "fEX", "fEY", "fEZ")
 
     def SetPointError(self, i: int, ex: float, ey: float, ez: float) -> None:
         """``SetPointError(i, ex, ey, ez)``: point ``i``'s errors, the graph grown to hold it."""

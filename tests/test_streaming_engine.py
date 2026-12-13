@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from xrdroot import file, streaming
+from xrdroot import create, file, streaming
+from xrdroot.chain import Chain
 from xrdroot.file import ROOTFile, Source, open_root
 from xrdroot.streaming import Stream
 from xrdroot.tree import DEFAULT_STEP, Basket, _held_on
@@ -307,3 +308,39 @@ def test_a_file_is_closed_even_when_a_friend_s_file_will_not_close() -> None:
     with pytest.raises(ConnectionError, match="the server has gone"):
         source.close()
     assert mine.closed
+
+
+def test_the_branches_a_loop_says_it_will_read_come_together_before_any_is_asked_for() -> None:
+    log: list = []
+    stream, _ = stream_of(log)
+    one, two, empty = record(3), record(3, start=1000), record(0)
+    stream.expect([one, two, empty], 15)  # entry 15 is in the second basket of ten
+    assert stream.take(two, 1) == (1010, False)
+    assert stream.take(one, 1) == (110, False)
+    assert log == [[(110, 10), (1010, 10), (120, 10), (1020, 10)]]
+    stream.expect([one], 25)  # on its way already, and so not asked for again
+    assert stream.take(one, 2) == (120, False)
+    stream.expect([one], 0)  # a second loop, from the start
+    assert stream.take(one, 0) == (100, False)
+    assert log[1] == [(100, 10), (110, 10), (120, 10)]
+    stream.close()
+
+
+def test_a_tree_and_a_chain_send_for_the_columns_they_are_told_of(tmp_path, monkeypatch) -> None:
+    paths = []
+    for number in range(2):
+        paths.append(str(tmp_path / f"{number}.root"))
+        with create(paths[-1]) as made:
+            made["t"] = {"x": np.arange(5.0), "y": np.arange(5)}
+    told: list = []
+    with Chain("t", paths) as chain:
+        chain.expect(["x"], 7)  # files that are here: nothing to send for
+        monkeypatch.setattr(
+            Source, "stream", lambda self: SimpleNamespace(
+                expect=lambda records, entry: told.append(
+                    (self is chain.tree(1)._source, [each.name for each in records], entry))),
+        )  # fmt: skip
+        chain.tree(1).branches["y"].record.file_name = "another.root"
+        chain.expect(["x", "y", "no such column"], 7)
+        chain.expect(["x"], 10)  # past the last entry there is no file
+    assert told == [(True, ["x"], 2)]

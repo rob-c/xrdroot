@@ -458,7 +458,7 @@ void mixed(const char *name) {
 def test_roots_bases_objects_and_pointers_never_null_are_written_in_place():
     run_source(MIXED, "mixed.C", ("mixed.root",))
     infos = _streamers("mixed.root")
-    assert infos["Lined"]["always"].stype == 68 and infos["Lined"]["named"].stype == 61
+    assert infos["Lined"]["always"].stype == 68 and infos["Lined"]["named"].stype == 67  # kTNamed
     lined = ROOT.TFile("mixed.root").Get("l")
     assert lined.GetLineColor() == 3 and lined.always.p == 1 and lined.nd.x == 4
     assert (lined.wholes[0].p, lined.wholes[0].part.p, lined.wholes[0].w) == (1, 1, 2.0)
@@ -2578,11 +2578,14 @@ def _a_class_holding_an_array_of_tstrings() -> Catalogue:
 
 
 def test_an_array_of_tstrings_is_written_one_string_after_another():
-    """ROOT writes the N strings of a ``TString f[N]`` in turn, each with the length byte the
-    one string is written with, and a slot the object holds no string for as the empty string
-    ROOT's own default-made ``TString`` is."""
+    """ROOT writes the N strings of a ``TString f[N]`` in turn, in one record of
+    ``TStreamerInfo``'s version, each with the length byte the one string is written with: its
+    own ``TString s[2]`` is ``4000000a 000a 036f6e65 0374776f`` on file. A
+    slot the object holds no string for is the empty string ROOT's own default-made
+    ``TString`` is."""
     made = _a_class_holding_an_array_of_tstrings()
-    for given, expected in ((("ab", "cd"), "026162026364"), (("ab",), "02616200")):
+    for given, expected in ((("ab", "cd"), "40000008000a026162026364"),
+                            (("ab",), "40000006000a02616200")):
         buf = WBuffer()
         write_instance(buf, Instance("P", {"TObject": {}, "f": list(given)}), made)
         assert bytes(buf.data).endswith(bytes.fromhex(expected)), given
@@ -2915,3 +2918,15 @@ def test_a_class_only_a_transient_member_reaches_is_not_laid_out():
     by_value = catalogue_of(DECLARED["ValueMember"]).declarations
     assert "Inner" not in transient, "a transient member's class is not reached"
     assert "Inner" in by_value, "a persistent value member's class is reached"
+
+
+def test_a_counted_array_is_unpacked_only_where_its_element_says_it_has_a_range():
+    """ROOT reads a ``Double32_t *d; //[n][0,10,16]`` whose element lacks ``kHasRange`` as
+    plain floats, which is how this kit's writer once left one; a fixed array it packed."""
+    from xrdroot.interp import _range_text
+    from xrdroot.streamers import Member
+
+    title, shape = "[n][0,10,16]", ("double*", 0, "n", ())
+    assert _range_text(Member("d", title, 49, *shape)) == title
+    assert _range_text(Member("d", title, 49, *shape, False)) == ""
+    assert _range_text(Member("d", "[0,10,16]", 29, "double", 3, "", (), False)) == "[0,10,16]"

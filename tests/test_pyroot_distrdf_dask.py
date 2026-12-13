@@ -107,8 +107,7 @@ def test_what_rdf_distributed_has_and_what_it_refuses(client):
     assert module.Dask.__package__ == "ROOT.RDF.Distributed" and module.__package__ == "ROOT.RDF"
     assert module.Spark.RDataFrame is not None and module.initialize is _distrdf.initialize
     assert module.FromSpec is _distrdf.FromSpec
-    with pytest.raises(UnsupportedFeatureError, match="LiveVisualize draws partial results"):
-        module.LiveVisualize({})
+    assert module.LiveVisualize is _distrdf.LiveVisualize
     with pytest.raises(UnsupportedFeatureError, match="no Vary"):
         module.VariationsFor(ROOT.RDataFrame(5, executor=client).Count())
 

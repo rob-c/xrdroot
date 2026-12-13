@@ -209,6 +209,24 @@ class TTreeReader(_TObjectLike):
         return self._tree is not None and self._tree.ClassName() == "TChain"
 
 
+def _unflattened(row: Mapping[str, Any], branch: str = "") -> dict[str, Any]:
+    """The members of an object a file split, as the class nests them: by their own names.
+
+    A split branch names each member's after itself - ``b1.time`` under ``b1.`` - those of a
+    member of a class after that member, ``in.a``, with no level of their own for it, and an
+    array's with its dimensions, ``m_a[3]``.
+    """
+    own = branch.rstrip(".") + "."
+    made: dict[str, Any] = {}
+    for key, value in row.items():
+        *path, name = key.removeprefix(own).partition("[")[0].split(".")
+        holder = made
+        for step in path:
+            holder = holder.setdefault(step, {})
+        holder[name] = _unflattened(value) if isinstance(value, Mapping) else value
+    return made
+
+
 class _Read:
     """What a value and an array share: the reader, the branch, and its value now."""
 
@@ -284,6 +302,8 @@ class _Read:
             # A container of any kind - the rows a whole branch gave, the members a split
             # one did, or the very container the leaf dressed the value as - is asked what
             # the reader was declared for before it is handed over.
+            if isinstance(value, Mapping) and self._branch.children:
+                value = _unflattened(value, self._branch.name)
             made = self._made(value)
             return value if made is None else made
         return value

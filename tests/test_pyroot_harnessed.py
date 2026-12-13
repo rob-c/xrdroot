@@ -96,7 +96,7 @@ def test_macros_are_loaded_once_by_the_interpreter(tmp_path, monkeypatch):
     """``.L m.C`` once and then ``.x n.C``: the line processor is the namespace's own hook, so the
     macros only have to be there, as ROOT looks for them before it loads or runs one."""
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(ROOT.gROOT, "_macro_path", ".")
+    monkeypatch.setattr(ROOT.TROOT, "_macro_path", ".")
     for name in ("m.C", "n.C"):
         (tmp_path / name).touch()
     seen = []

@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from ...stdio import unflushed_call
 from .cformat import c_format
 from .messages import Error
 from .objects import TNamed, TObject
@@ -260,6 +261,7 @@ class TDatime(TObject):
     def AsSQLString(self) -> str:
         return time.strftime("%Y-%m-%d %H:%M:%S", self._t)
 
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         print(f"Date/Time = {self.AsString()}")
 

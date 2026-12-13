@@ -32,7 +32,7 @@ from __future__ import annotations
 import array
 import heapq
 import struct
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import numpy as np
@@ -58,6 +58,8 @@ TREE_KINDS = {"TTree": None, "TNtuple": 2, "TNtupleD": 1}
 BRANCH_VERSION = 13
 #: ``TTreeIndex``'s version: the one that keeps the minor values beside the major.
 TREE_INDEX_VERSION = 2
+#: The ``TList`` a tree's friends are in, and the ``TFriendElement`` each of them is.
+LIST_VERSION, FRIEND_VERSION = 5, 2
 LEAF_VERSION = 2
 SUBLEAF_VERSION = 1
 OBJARRAY_VERSION = 3
@@ -885,24 +887,46 @@ def _objarray(buf: WBuffer, count: int, bits: int = BITS) -> int:
     return index
 
 
-def _tree_friends(buf: WBuffer, friends: list[tuple[str, str, str]]) -> None:
-    """``fFriends``: none, or a ``TList`` of ``TFriendElement`` records."""
+class Friendship(NamedTuple):
+    """A tree read beside another, as the ``TFriendElement`` written with that one says it."""
+
+    #: The name its columns are asked for under, ``alias.branch``.
+    alias: str
+    #: The friend's own name, in its own file.
+    tree_name: str
+    #: The file it is in, or empty for the file of the tree it befriends.
+    file_name: str = ""
+    #: Whether ROOT opened that file for it, having been given the file's name.
+    opened: bool = False
+
+
+def _tree_friends(buf: WBuffer, friends: Sequence[Friendship], origin: int) -> None:
+    """``fFriends``: none, or the ``TList`` of ``TFriendElement`` ROOT writes.
+
+    ROOT spells the class out in front of the first and refers back to it from the others,
+    which counts from the key ``origin`` bytes in front of the record, and puts the option a
+    ``TList`` keeps of each behind it - which is none.
+    """
     if not friends:
         buf.u32(0)
         return
     at = buf.tag("TList")
-    record = buf.start(5)
+    record = buf.start(LIST_VERSION)
     buf.tobject(0)
     buf.string("")
     buf.i32(len(friends))
-    for alias, tree_name, file_name in friends:
+    held = buf.origin, buf.backrefs
+    buf.origin, buf.backrefs = origin, True
+    for friend in friends:
         item = buf.tag("TFriendElement")
-        elem = buf.start(2)
-        buf.named(alias, file_name)
-        buf.string(tree_name)
-        buf.end(elem)
+        element = buf.start(FRIEND_VERSION)
+        buf.named(friend.alias, friend.file_name)
+        buf.string(friend.tree_name)
+        buf.u8(int(friend.opened))
+        buf.end(element)
         buf.end(item)
-        buf.u8(0)
+        buf.string("")
+    buf.origin, buf.backrefs = held
     buf.end(record)
     buf.end(at)
 
@@ -1210,8 +1234,8 @@ class WritableTree:
         self.basket_tree = name
         #: The ``TTreeIndex`` written with the tree - an ``IndexRecord`` - if it has one.
         self.index: Any = None
-        #: ``TFriendElement`` ``(alias, tree_name, file_name)`` records written in ``fFriends``.
-        self.friends: list[tuple[str, str, str]] = []
+        #: The trees read beside this one, which ``fFriends`` says.
+        self.friends: list[Friendship] = []
         #: Each cycle's key this tree has written, where it went and how much of it there is.
         self._keys_written: list[tuple[int, int, int, int]] = []
         self._columns: dict[str, _Column] = {}
@@ -1247,12 +1271,19 @@ class WritableTree:
 
     def _objects(self, name: str, spec: Any, basket_size: int) -> None:
         """A branch of objects, and each column under it by the name :mod:`.wbranch` gives it."""
-        from .wbranch import column_keys
+        from .wbranch import column_keys, find_counters
 
         top = spec.build(name, basket_size)
+        find_counters(top, self._leaves_so_far())
         self._specs.append(spec)
         self._tops.append(top)
         self._columns.update(zip(column_keys(name, top), top.columns(), strict=True))
+
+    def _leaves_so_far(self) -> list[str]:
+        """The name of every leaf of the branches declared before."""
+        return [name for top in self._tops for name in (
+            [top.leaf_name] if isinstance(top, _Column) else [leaf.name for leaf in top.leaves()]
+        )]  # fmt: skip
 
     def _in_order(self) -> list[_Column]:
         """Every branch as it goes into the tree: each counter before what it counts.
@@ -1773,7 +1804,7 @@ class WritableTree:
         buf.i32(0)  # fIndexValues: an empty TArrayD
         buf.i32(0)  # fIndex: an empty TArrayI
         _tree_index(buf, self.index)
-        _tree_friends(buf, self.friends)
+        _tree_friends(buf, self.friends, origin)
         buf.u32(0)  # fUserInfo: none
         buf.u32(0)  # fBranchRef: none
         buf.end(index)
@@ -1785,9 +1816,11 @@ class WritableTree:
         self.index = index
         self._file._file._used["TVirtualIndex"] = None
 
-    def set_friends(self, friends: list[tuple[str, str, str]]) -> None:
-        """Write ``friends`` into the tree's ``fFriends`` ``TList`` of ``TFriendElement``s."""
+    def set_friends(self, friends: Sequence[Friendship]) -> None:
+        """Write ``friends`` with the tree, as ROOT writes what ``AddFriend`` was given. The
+        file then describes ``TFriendElement`` too, which a tree does not say it can hold."""
         self.friends = list(friends)
+        self._file._file._used["TFriendElement"] = None
 
     def _cluster_ranges(self) -> list[int]:
         """``fClusterRangeEnd``: the last entry of each cluster :meth:`flush` closed - none when

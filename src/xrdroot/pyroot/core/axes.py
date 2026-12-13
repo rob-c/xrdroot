@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 
@@ -36,7 +36,7 @@ CENTER_TITLE = 1 << 12
 ROTATE_TITLE = 1 << 15
 CENTER_LABELS = 1 << 14
 NO_EXPONENT = 1 << 17
-MORE_LOG_LABELS = 1 << 16
+MORE_LOG_LABELS = 1 << 23
 #: ``TAxis``'s bits in its ``fBits2``: of categories, able to grow, never of categories.
 ALPHANUMERIC, CAN_EXTEND, NOT_ALPHA = 1, 2, 4
 
@@ -137,6 +137,10 @@ class TAxis(ChangedLabels, TNamed, TAttAxis):
     kLabelsUp = 1 << 21
     kIsInteger = 1 << 22
     kMoreLogLabels = 1 << 23
+    #: The bit each letter of ``LabelsOption`` sets, in the order ROOT looks for them.
+    TURNED: ClassVar[dict[str, int]] = {
+        "h": kLabelsHori, "v": kLabelsVert, "u": kLabelsUp, "d": kLabelsDown,
+    }  # fmt: skip
 
     def __init__(self, *args: Any) -> None:
         """``TAxis(nbins, xlow, xup)`` or ``TAxis(nbins, edges)``, standing alone."""
@@ -412,8 +416,13 @@ class TAxis(ChangedLabels, TNamed, TAttAxis):
         self.store_labels_option(option)
 
     def store_labels_option(self, option: str) -> None:
-        """How labels are drawn, kept for the drawing."""
+        """How labels are drawn, kept for the drawing: the last of ``h``, ``v``, ``u`` and ``d``
+        there is, as the one bit of the axis's that ``TH1::LabelsOption`` leaves set."""
         self._row["_labels_option"] = str(option)
+        turned = [bit for word, bit in self.TURNED.items() if word in str(option).lower()]
+        if turned:
+            for bit in self.TURNED.values():
+                self.SetBit(bit, bit == turned[-1])
 
     def _drawn_as(self) -> dict[str, Any]:
         return self._row

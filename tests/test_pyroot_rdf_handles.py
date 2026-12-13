@@ -173,7 +173,8 @@ def test_a_null_pointer_is_null_to_every_question_and_refuses_its_value():
     assert null == None and not null != None and null == other  # noqa: E711
     assert null.GetPtr() is None and null.GetSharedPtr() is None
     assert not null.IsReady() and not null and null != ROOT.RDataFrame(1).Count()
-    for method in (null.GetValue, lambda: null.GetEntries(), lambda: null.OnPartialResult):
+    looked_at = lambda: null.OnPartialResult(1, print)  # noqa: E731
+    for method in (null.GetValue, lambda: null.GetEntries(), looked_at):
         with pytest.raises(RuntimeError) as why:
             method()
         assert str(why.value) == "Trying to access the contents of a null RResultPtr."

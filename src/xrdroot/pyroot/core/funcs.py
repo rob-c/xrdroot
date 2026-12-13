@@ -22,6 +22,7 @@ import numpy as np
 
 from ...function import Function
 from ...function.members import UNSET
+from ...stdio import unflushed_call
 from .boxes import Cells, box_integral, cells, drawn
 from .messages import message
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, renamed
@@ -381,6 +382,7 @@ class TFormula(TNamed):
         given = None if params is None else np.asarray(params, dtype=np.float64)[: self.GetNpar()]
         return float(self._xrd.evaluate(column, given)[0])
 
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``TFormula::Print``: the name and title, then the expression."""
         print(f" {self.GetName():>20} : {self.GetTitle()} Ndim= {self.GetNdim()}, "
@@ -778,6 +780,7 @@ class TF1(TFormula, TAttLine, TAttFill, TAttMarker):
 
     # -- printing, copying, drawing ------------------------------------------------------------
 
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``TF1::Print``: a formula's name and expression, or what code it is made of."""
         if self._xrd.formula is not None:

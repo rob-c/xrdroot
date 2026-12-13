@@ -920,7 +920,11 @@ ROOT_CLASSES = frozenset(
         # reads nothing of the class behind it. ``secondindex`` reads a file that describes
         # one, and ROOT - which has the dictionary - opens it saying nothing, so the only line
         # that differs from the .ref is the warning this kit must not print.
+        "TFriendElement",
         "TVirtualIndex",
+        # A bin of a ``TH2Poly``: read as part of the histogram, and no object of its own here.
+        "TH2PolyBin",
+        "TProfile2PolyBin",
     }
 )
 

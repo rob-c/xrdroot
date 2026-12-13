@@ -22,10 +22,12 @@ from ...colors import saved
 from ...errors import UnsupportedFeatureError
 from ...graph import TEXT_ORDERS, Graph, text_delimiter, text_lines
 from ...graph import read_text as read_graph_text
+from ...stdio import unflushed_call
 from .cformat import c_format
 from .hists import _cpp_text, _number
 from .hooks import update_pad
 from .objects import TAttFill, TAttLine, TAttMarker, TNamed, TObject
+from .padlogs import log_axes
 from .refs import store
 from .wrapping import adopt, register, remember, unwrap, wrap
 
@@ -581,6 +583,7 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
         moved[low:low + len(window)] = np.asarray(values, dtype=np.float64)[window]
         return moved
 
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``Print``: a line per point, ``x[i]=..., y[i]=...`` and its bars, as ROOT prints them."""
         for i in range(self.GetN()):
@@ -717,37 +720,33 @@ class TGraph(TNamed, TAttLine, TAttFill, TAttMarker):
 
     # -- the frame it is drawn in ----------------------------------------------------------------
 
-    def ComputeRange(self, *ends: Any) -> tuple[float, float, float, float]:
-        """``ComputeRange(xmin, ymin, xmax, ymax)``: the least and greatest x and y, bars
-        included, stored in what is given as well as given back."""
-        found = self._reach()
-        for place, end in zip(ends, found, strict=False):
-            store(place, end)
-        return found
+    def ComputeRange(
+        self, xmin: Any = None, ymin: Any = None, xmax: Any = None, ymax: Any = None
+    ) -> tuple[float, float, float, float]:
+        """``ComputeRange``: the least and greatest x and y, bars included, into the variables
+        given and returned.
 
-    def _reach(self) -> tuple[float, float, float, float]:
-        x, y = self._points
-        if not len(x):
-            return 0.0, 0.0, 0.0, 0.0
-        left = self._bars.get("ex", self._bars.get("exl", np.zeros(len(x))))
-        right = self._bars.get("ex", self._bars.get("exh", np.zeros(len(x))))
-        down = self._bars.get("ey", self._bars.get("eyl", np.zeros(len(x))))
-        up = self._bars.get("ey", self._bars.get("eyh", np.zeros(len(x))))
-        return (float(np.min(x - left)), float(np.min(y - down)),
-                float(np.max(x + right)), float(np.max(y + up)))  # fmt: skip
-
-    def _point_range(self) -> tuple[float, float, float, float]:
-        """``TGraph::ComputeRange`` over the points themselves, the bars left out.
-
-        ``TMultiGraph::GetHistogram`` merges this, one graph at a time, and pads the
-        result its own way; :meth:`ComputeRange` is the other question, how far a drawn
-        graph reaches, and answers it with the bars. ROOT's log-axis rule - the least
-        positive value rather than the least - keeps the minimum whenever that minimum
-        is positive, and changes nothing when it is not, so the plain minimum is what it
-        comes to. The caller leaves a graph of no points out.
+        On an axis the pad draws logarithmically only a positive point lowers the least, and a
+        bar that reaches zero is taken to end at a third of its point.
         """
-        x, y = self._points
-        return float(np.min(x)), float(np.min(y)), float(np.max(x)), float(np.max(y))
+        from ...canvas.extents import reach
+
+        low, high = zip(
+            *(reach(values, self._bars_along(axis), log) if len(values) else (0.0, 0.0)
+              for values, axis, log in zip(self._points, "xy", log_axes(), strict=True)),
+            strict=True,
+        )  # fmt: skip
+        for room, value in zip((xmin, ymin, xmax, ymax), (*low, *high), strict=True):
+            store(room, value)
+        return (*low, *high)
+
+    def _bars_along(self, axis: str) -> tuple[Any, Any] | None:
+        """How far each point's bars reach below and above it along ``axis``, if it has any."""
+        both = self._bars.get(f"e{axis}")
+        if both is not None:
+            return both, both
+        below, above = (self._bars.get(f"e{axis}{side}") for side in "lh")
+        return None if below is None or above is None else (below, above)
 
     def GetHistogram(self) -> Any:
         """``GetHistogram``: the frame - a ``TH1F`` a tenth wider than the points - made once."""

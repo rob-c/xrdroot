@@ -134,7 +134,7 @@ def test_a_class_member_at_split_level_one_is_a_branch_of_its_own() -> None:
     spec = tree._store.specs()["lvl1"]
     built = spec.build("lvl1", 32000)
     held = {child.name: child for child in built.children}
-    assert held["m_in"].bits == ELEMENT_BITS | BRANCH_ANY, "InitializeOffsets' childless bit"
+    assert held["m_in"].bits == 0x120000, "InitializeOffsets' childless bit, the map used"
     assert held["fX"].bits == ELEMENT_BITS, "a number's branch carries no object bit"
 
 
@@ -272,7 +272,7 @@ void holdarr() {}
     built = spec.build("h", 32000)
     held = {child.name: child for child in built.children}
     for name in ("a4[42]", "a5[42]"):
-        assert held[name].bits == ELEMENT_BITS | BRANCH_ANY, "InitializeOffsets' childless bit"
+        assert held[name].bits == 0x120000, "InitializeOffsets' childless bit, the map used"
 
 
 def test_the_array_s_branch_holds_the_records_the_oracle_writes() -> None:
@@ -418,12 +418,12 @@ void mine() {}
     assert "fX" in [child.name for child in built.children], "the class split, no crash"
 
 
-def test_the_bits_ask_the_class_the_member_is() -> None:
-    """A ``TObject``-derived member of a plain class is a ``TObject`` where it sits: ROOT asks
-    ``CanSelfReference`` of the branch's own class, so the member's branch carries
-    ``kBranchObject`` though its owner is no ``TObject`` - which the owner-asking question
-    this used to be would have answered ``kBranchAny``, the bit whose ``TObject*`` cast
-    does not belong on a class that is one."""
+def test_the_bits_ask_the_class_that_has_the_member() -> None:
+    """A member's branch is of the class declaring it, which is what ROOT asks whether it is
+    a ``TObject``: a ``TObject``-derived member of a plain class is given ``kBranchAny``, and
+    the first fill takes that off a branch with others under it. ROOT 6.40 writes ``fB`` of
+    this very ``Holder`` with ``0x500000``, and its base's, of a class that is one,
+    ``0x501000``."""
     source = r"""
 #include "TObject.h"
 class Base : public TObject {
@@ -447,7 +447,9 @@ void holdbase() {}
     spec = tree._store.specs()["h"]
     built = spec.build("h", 32000)
     held = {child.name: child for child in built.children}
-    assert held["fB"].bits == ELEMENT_BITS | BRANCH_OBJECT, "the member's own class"
+    assert held["fB"].bits == ELEMENT_BITS, "the owner is no TObject"
+    (base, _number) = held["fB"].children
+    assert base.bits == ELEMENT_BITS | BRANCH_OBJECT, "the base's branch is of Base"
     assert built.bits == ELEMENT_BITS | BRANCH_ANY, "the top's own class"
 
 

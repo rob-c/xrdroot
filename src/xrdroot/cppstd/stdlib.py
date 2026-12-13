@@ -299,6 +299,9 @@ from pycxx.std.stdlib import (
     remove as remove,
 )
 from pycxx.std.stdlib import (
+    rename as rename,
+)
+from pycxx.std.stdlib import (
     reverse_iterator as reverse_iterator,
 )
 from pycxx.std.stdlib import (
@@ -383,6 +386,7 @@ __all__ = [
     "regex_replace",
     "regex_search",
     "remove",
+    "rename",
     "reverse_iterator",
     "smart_pointer",
     "srand",

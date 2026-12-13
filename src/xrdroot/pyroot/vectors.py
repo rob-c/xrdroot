@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..errors import UnsupportedFeatureError
+from ..stdio import unflushed_call
 from .core.objects import TObject
 from .products import multiplied
 
@@ -190,6 +191,7 @@ class TVectorD(TObject):
     def Norm2Sqr(self) -> float:
         return float(multiplied(self._v, self._v))
 
+    @unflushed_call
     def Print(self, option: str = "") -> None:
         """``TVectorT::Print``: a one-column sheet, every value by ``%g``."""
         print(f"\nVector ({len(self._v)}) {option} is as follows\n\n     |        1  |")

@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 import xrdroot
+import xrdroot.pyroot as ROOT
 from xrdroot.pyroot.stl import std
 from xrdroot.pyroot.trees import TNtuple, TNtupleD, TTree, hooks
 
@@ -513,8 +514,35 @@ def test_read_file_without_a_file_or_a_line_in_it_fills_nothing(tmp_path, capfd)
         "Error in <TTree::ReadFile>: Cannot open file: no.dat\n")  # fmt: skip
     empty = tmp_path / "empty.dat"
     empty.write_text("# nothing\n\n")
-    with pytest.raises(ValueError, match="is not a leaf"):
-        t.ReadFile(str(empty))
+    assert (t.ReadFile(str(empty)), t.GetNbranches()) == (0, 0)
+    empty.write_text("1 2")
+    assert (t.ReadFile(str(empty), "x:y"), t.GetEntries()) == (0, 0)
+    assert capfd.readouterr().err == (
+        "Error in <TTree::ReadStream>: Error reading stream\n"
+        "Error in <TTree::ReadStream>: Error reading stream: no newline found.\n")  # fmt: skip
+
+
+@pytest.mark.parametrize(("text", "given", "rows"), [
+    ("1 2\n3 4\n", ("x/I:y/F",), [(1, 2.0), (3, 4.0)]),
+    ("x/I:y/F\n1 2\n3 4", (), [(1, 2.0), (3, 4.0)]),
+    ("x/I:y/F\r\n1 2\r\n3 4\r\n", (), [(1, 2.0), (3, 4.0)]),
+    ("1,2\r3,4\r", ("x/I:y/F", ","), [(1, 2.0), (3, 4.0)]),
+    ("1,2\n", ("x/I:y/F", ord(",")), [(1, 2.0)]),
+])  # fmt: skip
+def test_a_stream_is_read_as_the_file_of_its_text_is(text, given, rows):
+    """What ROOT 6.40 fills for each, the stream left at its end and no longer good - but for
+    the fourth, whose last line ROOT fills twice."""
+    tree, stream = ROOT.TTree("t", "t"), ROOT.istringstream(text)
+    assert tree.ReadStream(stream, *given) == tree.GetEntries() == len(rows)
+    assert [(event.x, event.y) for event in tree] == rows
+    assert not stream.good()
+
+
+def test_a_stream_that_has_failed_is_not_read(capfd):
+    stream = ROOT.istringstream("")
+    stream.extract("int")
+    assert ROOT.TTree("t", "t").ReadStream(stream, "x/I") == 0
+    assert capfd.readouterr().err == "Error in <TTree::ReadStream>: Error reading stream\n"
 
 
 def test_a_tree_read_from_a_file_is_not_filled(tmp_path):

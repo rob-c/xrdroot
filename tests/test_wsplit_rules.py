@@ -79,25 +79,49 @@ def test_members_root_writes_whole_are_one_branch_each() -> None:
                      ("fW.fS", 0, 0)]  # fmt: skip
 
 
+def test_a_container_of_anything_but_objects_is_one_branch_of_split_level_nought() -> None:
+    """As ``TBranchElement::Init`` leaves one whose value class is none, a string or another
+    container, and one of pointers: measured on ROOT 6.40, at the top and in a member."""
+    kinds = ("std::vector<int>", "std::vector<std::string>", "std::set<std::vector<int>>",
+             "std::vector<TObject*>", "std::bitset<8>", "std::string")  # fmt: skip
+    held = _class("Held", *((f"f{n}", kind) for n, kind in enumerate(kinds)), bases=())
+    assert _nodes([held], {}) == [(f"f{n}", 0, 0) for n in range(len(kinds))]
+    outer = _class("Outer", ("fIn", "Held"), bases=())
+    assert _nodes([held, outer], {}) == [
+        ("fIn", 2, 98), *((f"fIn.f{n}", 0, 0) for n in range(len(kinds)))]  # fmt: skip
+
+
 def test_a_member_marked_unsplittable_is_written_whole() -> None:
     marked = _class("Marked", ("fS", "TString"), bases=(), comment="|| kept whole")
     assert _nodes([marked], {}) == [("fS", 0, 0)]
 
 
+#: A class whose own member counts its array, which a branch per object would count twice over.
+COUNTED = Declaration("Q", 1, False, ("TObject",), (
+    Field("fN", "int", "", ()), Field("fX", "float*", "[fN]", ())), True)  # fmt: skip
+
+
 @pytest.mark.parametrize(("classes", "members", "says"), [
-    ([_class("V", ("fV", "std::vector<int>"), bases=())], {}, "container"),
+    ([_class("I", ("fI", "int"), bases=()), _class("V", ("fV", "std::vector<I>"), bases=())],
+     {}, "container of objects"),
+    ([_class("W", ("fW", "std::map<int,double>"), bases=())], {}, "container of objects"),
     ([_class("P", ("fP", "TNamed*"), bases=())], {}, "does not write"),
     ([_class("A", ("fA", "TAttLine"), bases=())], {}, "TAttLine"),
     ([_class("C", ("fC", "TClonesArray*"), bases=())], {}, "holds no array"),
-    ([_class("S", ("fS", "TString", 2), bases=())], {}, "does not write"),
-    ([_class("D", ("fV", "std::vector<int>"), bases=()), _class("E", ("fD", "D"), bases=())],
-     {}, "container"),
+    ([_class("S", ("fS", "TString", 2)), _class("R", ("fR", "TClonesArray*"))],
+     {"fR": Clones("S", "rs", [])}, "does not write"),
+    ([_class("N", ("fN", "int"), ("fX", "float*"), comment="[fN]"),
+      _class("M", ("fM", "TClonesArray*"))], {"fM": Clones("N", "ms", [])}, "does not write"),
+    ([_class("I", ("fI", "int"), bases=()), _class("D", ("fV", "std::list<I>"), bases=()),
+      _class("E", ("fD", "D"), bases=())], {}, "container of objects"),
     ([_class("H", ("fV", "std::vector<int>")), _class("J", ("fH", "TClonesArray*"))],
      {"fH": Clones("H", "hs", [])}, "does not write"),
     ([_class("T", ("fX", "int"), bases=("TVector3",)), _class("U", ("fT", "TClonesArray*"))],
      {"fT": Clones("T", "ts", [])}, "does not write"),
     ([_class("K", ("fC", "TClonesArray"), bases=()), _class("L", ("fK", "K"), bases=())],
      {}, "holds no array"),
+    ([COUNTED, _class("Y", ("fQ", "TClonesArray*"))],
+     {"fQ": Clones("Q", "qs", [])}, "does not write"),
 ])  # fmt: skip
 def test_a_member_this_writer_does_not_split_leaves_the_object_whole(
     classes: list[Declaration], members: dict[str, Any], says: str

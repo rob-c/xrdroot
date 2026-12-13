@@ -33,9 +33,11 @@ import numpy as np
 
 from .errors import UnsupportedFeatureError
 from .wbranch import (
+    COUNTER,
     ELEMENT_BITS,
     NOT_A_MEMBER,
     TOP,
+    WHOLE_BITS,
     Branch,
     CollectionBranch,
     Described,
@@ -44,9 +46,9 @@ from .wbranch import (
     NoBaskets,
     Spec,
 )
-from .wcolumns import HeldCount, MemberColumn, MemberRows, StreamedColumn, StringRows
-from .wdeclared import Catalogue
-from .wdobjects import Clones, Instance, _Writer
+from .wcolumns import CounterColumn, HeldCount, MemberColumn, MemberRows, StreamedColumn, StringRows
+from .wdeclared import STL, Catalogue
+from .wdobjects import Clones, Instance, _Writer, holds_objects
 from .winfo import Element
 from .wpacking import BASIC
 from .writer import Record, WBuffer
@@ -64,8 +66,16 @@ BITS, OFFSET_L, OFFSET_P, OBJECT, ANY, TSTRING = 15, 20, 40, 61, 62, 65
 #: The fixed arrays of objects, strings and ``TObject``s that ``CannotSplit`` refuses outright.
 UNSPLIT_ARRAYS = frozenset({ANY + OFFSET_L, OBJECT + OFFSET_L, 66 + OFFSET_L, TSTRING + OFFSET_L,
                             67 + OFFSET_L})  # fmt: skip
+#: ``kTObject`` and ``kTNamed``: a member of one of these classes is a branch of its own whole,
+#: where ROOT splits an object of any other.
+ITSELF = (66, 67)
+#: The arrays written as one record, which is one for every object of a ``TClonesArray`` too -
+#: a form this writer has not.
+RECORDED = frozenset(stype + OFFSET_L for stype in (TSTRING, *ITSELF))
 #: The streamer types of a pointer to an object, which ROOT does not split but to a clones array.
 POINTERS = frozenset({63, 64, 68, 69})
+#: The elements of a member that is one of C++'s containers, ``std::string`` among them.
+CONTAINERS = ("TStreamerSTL", "TStreamerSTLstring")
 #: ROOT's one array of objects that splits.
 CLONES_CLASS = "TClonesArray"
 #: The classes of ROOT's a member of which is written whole: each streams itself by hand, and
@@ -166,6 +176,11 @@ def _class_of(element: Element) -> str | None:
     return str(element[8]).rstrip("*").strip()
 
 
+def _streams_no_object(element: Element) -> bool:
+    """Is it a string or a container, which no entry adds to the buffer's map of objects?"""
+    return element[0] in CONTAINERS or _class_of(element) == "TString"
+
+
 def _a_pointer(element: Element) -> bool:
     return int(element[3]) in POINTERS or str(element[8]).endswith("*")
 
@@ -213,15 +228,23 @@ class _Unroller:
             return self.base(node)
         if _class_of(element) == CLONES_CLASS:
             return self.clones(node)
-        if element[0] == "TStreamerSTL":
-            raise UnsupportedFeatureError(
-                f"{owner}::{element[1]} is a container, and a container member of a split "
-                f"object is not split here yet; give the branch split level 0 and it is "
-                f"written whole"
-            )
+        if element[0] in CONTAINERS:
+            return self.container(node)
         if node.stype in (OBJECT, ANY) and not _a_pointer(element):
             return self.object_member(node)
         return self.held_whole(node)
+
+    def container(self, node: Node) -> Node:
+        """A container member's branch: one, of split level 0, for numbers, strings, pointers
+        and containers, which ``TBranchElement::Init`` finds nothing to split in."""
+        held = str(node.element[8])  # which the element of a base does not give
+        if not held or holds_objects(self.catalogue, held):
+            raise UnsupportedFeatureError(
+                f"{node.owner}::{node.element[1]} is a container of objects, or a base that is a "
+                f"container, which is not split here yet; give the branch split level 0 and the "
+                f"object is written whole"
+            )
+        return self.held_whole(node._replace(split=0))
 
     def base(self, node: Node) -> Node:
         """A base's branch: its elements' branches under it, ``fType`` 1."""
@@ -307,7 +330,7 @@ class _Unroller:
         held = _class_of(element)
         if at.split > 1 and element[0] in ("TStreamerObject", "TStreamerObjectAny"):
             return self.split_object(at, element, branch)
-        if element[0] == "TStreamerSTL":
+        if element[0] in CONTAINERS:
             return [self.member(branch, at.owner, at.fid, 0 if at.btype else at.split - 1,
                                 at.btype, at.parent, at.path)]  # fmt: skip
         if at.btype not in (CLONES_MEMBER, STL_MEMBER) and held == CLONES_CLASS:
@@ -335,18 +358,18 @@ class _Unroller:
         if str(element[2]).startswith("||"):
             return True
         held = _class_of(element)
-        if held is None or element[0] == "TStreamerSTL":  # a container: see :meth:`member`
+        if held is None or element[0] in CONTAINERS:  # see :meth:`container`
             return False
-        if _a_pointer(element) and held != CLONES_CLASS and element[0] != "TStreamerSTL":
+        if _a_pointer(element) and held != CLONES_CLASS:
             return True
         if int(element[3]) in UNSPLIT_ARRAYS:
             return True
         return not self.can_split(held)
 
     def can_split(self, classname: str) -> bool:
-        """``TClass::CanSplit``: ``TObject`` and ``TClonesArray`` do, a class streaming itself
-        does not, and a class of the program's does when it holds anything at all."""
-        if classname in ("TObject", CLONES_CLASS):
+        """``TClass::CanSplit``: ``TObject``, ``TNamed`` and ``TClonesArray`` do, a class
+        streaming itself does not, and a class of the program's does when it holds anything."""
+        if classname in ("TObject", "TNamed", CLONES_CLASS):
             return True
         if classname in SELF_STREAMING:
             return False
@@ -360,7 +383,8 @@ class _Unroller:
 
     def held_whole(self, node: Node) -> Node:
         """A branch holding its member whole, when the member is one this writer has written
-        as ROOT does: a number or a fixed array of them, a ``TString``, one of
+        as ROOT does: a number, a fixed array of them or as many as another member says, a
+        base at split level 1, a ``TString``, one of
         :data:`WRITTEN_WHOLE`, or a class the program declared held by value - which is the
         branch ROOT gives a class member at split level 1, where it splits the object's
         members and each member's own members stay whole inside it. A *fixed array* of a
@@ -368,22 +392,30 @@ class _Unroller:
         it - ``TStreamerElement::CannotSplit`` refuses the array, and the branch holds the
         whole of it - measured on the 6.40 oracle: the branch named with its dimensions,
         ``a4[42]``, one leaf typed the class, and ``kBranchAny``, the first fill's bit for a
-        childless sub-branch whose streamer type is past ``kObject``. Anything else, a
-        container or a pointer, keeps the whole object unsplit, which is how it was
-        written before."""
-        element, stype = node.element, node.stype
-        numbers = stype in BASIC or _numbers(stype)
-        if element[0] == "TStreamerBasicType" and numbers:
-            return node
-        if stype == TSTRING or (stype in (OBJECT, ANY) and _class_of(element) in WRITTEN_WHOLE):
-            return node
-        held = (OBJECT, ANY, OBJECT + OFFSET_L, ANY + OFFSET_L)
-        if stype in held and _declared_class(self.catalogue, element):
+        childless sub-branch whose streamer type is past ``kObject``. A container is one
+        record. Anything else, a pointer, keeps the whole object unsplit, which is how it
+        was written before."""
+        if node.btype != CLONES_MEMBER and _counts_numbers(node):
+            return node._replace(title=f"{node.name}[{_counter(node.element)}]")
+        if _itself(node) or _a_container(node) or self._an_object(node):
             return node
         raise UnsupportedFeatureError(
-            f"{node.owner}::{element[1]} is a member this writer does not write into a branch "
+            f"{node.owner}::{node.element[1]} is a member this writer does not write into a branch "
             f"of its own yet; give the branch split level 0 and the object is written whole"
         )
+
+
+    def _an_object(self, node: Node) -> bool:
+        """Is it an object held by value, or a fixed array of them, this writer lays out?"""
+        stype, held = node.stype, _class_of(node.element)
+        if stype in (OBJECT, ANY) and held in WRITTEN_WHOLE:
+            return True
+        if stype in UNSPLIT_ARRAYS:
+            if node.btype == CLONES_MEMBER and stype in RECORDED:
+                return False
+            stype -= OFFSET_L
+        declared = stype in (OBJECT, ANY) and _declared_class(self.catalogue, node.element)
+        return declared or stype in (TSTRING, *ITSELF)
 
 
 #: The classes of ROOT's a member of a split object is written whole by here, each as its own
@@ -466,11 +498,42 @@ def _numbers(stype: int) -> bool:
     return OFFSET_L < stype < OFFSET_P and _number(stype - OFFSET_L)
 
 
+def _itself(node: Node) -> bool:
+    """Is it a number, a fixed array of them, or a base not in a collection's objects?"""
+    kind = node.element[0]
+    if kind == "TStreamerBase":
+        return node.btype != CLONES_MEMBER
+    return kind == "TStreamerBasicType" and (node.stype in BASIC or _numbers(node.stype))
+
+
+def _a_container(node: Node) -> bool:
+    """Is it one container or ``std::string``, held by value and not by a collection's objects?"""
+    return node.btype != CLONES_MEMBER and node.stype == STL and bool(node.element[8])
+
+
+def _counts_numbers(node: Node) -> bool:
+    """Is it as many plain numbers as another member says, ``Float_t *fX; //[fN]``?"""
+    return node.element[0] == "TStreamerBasicPointer" and _number(node.stype - OFFSET_P)
+
+
+def _counter(element: Element) -> str:
+    """The member a counted array's comment names."""
+    return str(element[9][1])
+
+
+def _counter_branch(node: Node) -> str:
+    """The branch of a counted array's counter: the one named beside it."""
+    prefix, dot, _name = node.name.rpartition(".")
+    return f"{prefix}{dot}{_counter(node.element)}"
+
+
 def _column(node: Node, size: int) -> Any:
     """The column a leaf's branch fills: numbers packed by their type, rows of them for every
     object of a collection, strings, or what the member's own writer made of it."""
     stype, comment = node.stype, str(node.element[2])
     if node.btype != CLONES_MEMBER:
+        if stype == COUNTER:
+            return CounterColumn(node.name, stype, comment, size)
         if _number(stype):
             return MemberColumn(node.name, stype, comment, size)
         return StreamedColumn(node.name, size)
@@ -484,8 +547,12 @@ def _column(node: Node, size: int) -> Any:
 
 
 def _width(stype: int) -> int:
-    """The ``fLenType`` ``TLeafElement`` gives a member: its numbers' width, else nothing."""
-    bare = stype - OFFSET_L if _numbers(stype) else stype
+    """The ``fLenType`` ``TLeafElement`` gives a member: its numbers' width, else nothing -
+    a counter's included, which ``TLeafElement`` has no width for."""
+    if stype == COUNTER:
+        return 0
+    offset = OFFSET_P if OFFSET_P < stype < OBJECT else OFFSET_L if _numbers(stype) else 0
+    bare = stype - offset
     return BASIC[bare][1] if _number(bare) else 0
 
 
@@ -495,6 +562,7 @@ def _leaf(node: Node, count: Any = None) -> ElementLeaf:
     length = max(1, int(node.element[5]))
     name = node.name.partition("[")[0]
     held = _class_of(node.element) if node.stype >= OBJECT and node.stype != TSTRING else None
+    held = "BASE" if node.element[0] == "TStreamerBase" else held  # TStreamerBase's type name
     return ElementLeaf(name, node.shown, _width(node.stype), node.fid, node.stype, count,
                        held or "", length=length)  # fmt: skip
 
@@ -524,9 +592,10 @@ class SplitDeclared(Spec):
         info = ElementInfo(self.classname, "", "", self.checksum, self.version, TOP, MEMBER,
                            NOT_A_MEMBER)  # fmt: skip
         top = ElementLeaf(name, name, 0, TOP, NOT_A_MEMBER)
-        children = [self._branch(node, size) for node in self.nodes]
+        made: dict[str, Branch] = {}
+        children = [self._branch(node, size, made) for node in self.nodes]
         return Branch(name, name, self.split, NoBaskets(size), [top], info, children,
-                      self._flags(self.classname))  # fmt: skip
+                      self._top_flags())  # fmt: skip
 
     def classes(self) -> tuple[str, ...]:
         """ROOT's classes the file describes for this branch: those an entry reached, and
@@ -546,43 +615,50 @@ class SplitDeclared(Spec):
         return ElementInfo(node.owner, node.parent, node.clones, checksum, version, node.fid,
                            node.btype, node.stype, count=count)  # fmt: skip
 
-    def _flags(self, owner: str, stype: int = BASE_TYPE, children: tuple[Node, ...] = ()) -> int:
+    def _flags(self, node: Node) -> int:
         """The bits a branch carries, as ROOT's own two passes leave them.
 
-        The constructor's ``Init`` sets ``kBranchObject`` - or for a class not deriving from
-        ``TObject`` ``kBranchAny`` - on the top and on a base or an object member, an object
-        pointer among them, whose class may point back at itself; the first fill's
-        ``InitializeOffsets`` then sets ``kBranchAny``, whatever the class, on a sub-branch
-        with no branches under it whose member's streamer type is past ``kObject`` - which is
-        how a class member without a ``ClassDef`` held whole (``kAny``) comes to carry the
-        bit, the branch a level-1 split gives it. ``owner`` is the branch's own class - for
-        the top the class it holds, for a member the class the member is - because ROOT asks
-        ``CanSelfReference`` of the branch's class, not of the class that declared the member."""
-        if stype in (ANY, ANY + OFFSET_L, OBJECT + OFFSET_L) and not children:
-            # InitializeOffsets' law, whatever the class: every class that reaches here is a
-            # plain one that may point back at itself, because CanSelfReference's two
-            # exclusions live outside the callers - a ``TString`` member's ``kTString`` is not
-            # in SELF_REFERENCING, and a container member is refused a split before this.
-            # The array's own stype - ``kAny`` or ``kObject`` with ``kOffsetL`` - is past
-            # ``kObject`` too and childless, so it carries the same bit even when the class
-            # derives from ``TObject``, whose ``kBranchObject`` the constructor's list never
-            # gives an array.
-            return ELEMENT_BITS | BRANCH_ANY
-        if stype not in SELF_REFERENCING:
-            return ELEMENT_BITS
-        return ELEMENT_BITS | (BRANCH_OBJECT if self.catalogue.tobject(owner) else BRANCH_ANY)
+        The constructor's ``Init`` sets ``kBranchObject`` on a base's branch or an object's,
+        when the class *declaring* it derives from ``TObject`` - it is the branch's class, and
+        so what ROOT asks. The first fill's ``InitializeOffsets`` then leaves ``kBranchAny``,
+        whatever the class, only on a branch with none under it whose streamer type is past
+        ``kObject``: a member without a ``ClassDef``, an array of objects, ``TObject``,
+        ``TNamed`` - but no container, nor a string. Writing an entry of a leaf with either
+        puts its object in the buffer's map, which is the end of ``kDoNotUseBufferMap``.
+        Measured on the 6.40 oracle over every kind of member and base of owners of both
+        sorts, at split levels 1 to 99."""
+        own = node.stype in SELF_REFERENCING and self.catalogue.tobject(node.owner)
+        past = node.leafy and node.stype > OBJECT and not _streams_no_object(node.element)
+        kept = ELEMENT_BITS if not node.leafy or not (own or past) else WHOLE_BITS & ~BRANCH_OBJECT
+        return kept | (BRANCH_OBJECT if own else 0) | (BRANCH_ANY if past else 0)
 
-    def _branch(self, node: Node, size: int, holder: Any = None, count: Any = None) -> Branch:
-        """One node's branch, and the branches under it."""
+    def _top_flags(self) -> int:
+        """The top's: of the class it holds, which is its own."""
+        return ELEMENT_BITS | (
+            BRANCH_OBJECT if self.catalogue.tobject(self.classname) else BRANCH_ANY
+        )
+
+    def _branch(
+        self, node: Node, size: int, made: dict[str, Branch], holder: Branch | None = None
+    ) -> Branch:
+        """One node's branch, and the branches under it. What counts its rows is ``holder``, or
+        for an array of numbers the branch of its counter, among those ``made`` before it."""
         if node.btype == CLONES:
             return self._clones(node, size)
-        flags = self._flags(_class_of(node.element) or node.owner, node.stype, node.children)
         if not node.leafy:
-            kids = [self._branch(kid, size, holder, count) for kid in node.children]
+            kids = [self._branch(kid, size, made, holder) for kid in node.children]
             return Branch(node.name, node.shown, node.split, NoBaskets(size), [], self._info(node),
-                          kids, flags)  # fmt: skip
-        return Branch(node.name, node.shown, node.split, _column(node, size), [_leaf(node, count)],
-                      self._info(node, holder), flags=flags)  # fmt: skip
+                          kids, self._flags(node))  # fmt: skip
+        if _counts_numbers(node):
+            holder = made.get(_counter_branch(node))
+        count = holder.own[0] if holder is not None else None
+        column = _column(node, size)
+        kind = CollectionBranch if isinstance(column, CounterColumn) else Branch
+        leaf = _leaf(node, count)
+        branch = kind(node.name, node.shown, node.split, column, [leaf],
+                      self._info(node, holder), flags=self._flags(node))  # fmt: skip
+        made[node.name] = branch
+        return branch
 
     def _clones(self, node: Node, size: int) -> Branch:
         """A ``TClonesArray`` member: a branch counting its objects - ``fMaximum`` the most an
@@ -590,9 +666,8 @@ class SplitDeclared(Spec):
         leaf = ElementLeaf(node.title, node.title, 0, node.fid, node.stype)
         top = CollectionBranch(node.name, node.title, node.split, HeldCount(node.name, size),
                                [leaf], self._info(node),
-                               flags=self._flags(_class_of(node.element) or node.owner,
-                                                 node.stype))
-        top.children = [self._branch(kid, size, top, leaf) for kid in node.children]
+                               flags=self._flags(node))
+        top.children = [self._branch(kid, size, {}, top) for kid in node.children]
         return top
 
     # -- one entry ------------------------------------------------------------------------

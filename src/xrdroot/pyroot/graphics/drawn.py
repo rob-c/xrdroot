@@ -19,10 +19,13 @@ from typing import Any, ClassVar
 from ..core import draw_hook
 from .style import gStyle
 
-__all__ = ["GROUPS", "NDC_BIT", "ON_HEAP", "Drawn"]
+__all__ = ["CAN_DELETE", "GROUPS", "NDC_BIT", "ON_HEAP", "Drawn"]
 
 #: ``SetNDC``'s bit of ``fBits``.
 NDC_BIT = 1 << 14
+#: ``kCanDelete``: the bit of what a pad may delete, as it may all that ``DrawLine`` and its
+#: like make.
+CAN_DELETE = 1 << 0
 #: ``kIsOnHeap``: the bit ``TObject::IsOnHeap`` asks about.
 ON_HEAP = 0x01000000
 #: The bits every object on the heap has, as every drawn one is.

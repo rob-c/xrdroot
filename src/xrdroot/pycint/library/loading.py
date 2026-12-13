@@ -41,6 +41,7 @@ from typing import Any
 
 from ...pycxx.apart import as_written
 from ...pycxx.execute import MODULE, label, placed
+from ...pycxx.runtime.linkage import completed, same_class
 from ...pycxx.runtime.namespace import DECLARED
 from ...pycxx.runtime.overloads import declare_functions
 from ...pycxx.translation import Translation
@@ -488,14 +489,21 @@ def rebind(module: dict[str, Any], made: Translation) -> None:
 
 
 def _rebound(module: dict[str, Any], made: Translation, headers: dict[str, Loaded]) -> None:
-    """Bind ``module``'s names that came from one of ``headers`` to its library's objects."""
+    """Bind ``module``'s names that came from one of ``headers`` to its library's objects -
+    a class there with the methods this translation defines and that library only declares,
+    as a dictionary made from a header alone does of every one not written in it."""
     owners = _owners(made.included, headers)
     if not owners:
         return
     for name, file in _defined_in(made):
         loaded = owners.get(file)
         if loaded is not None and name in loaded.module:
-            module[name] = loaded.module[name]
+            module[name] = _linked(loaded.module[name], module.get(name))
+
+
+def _linked(held: Any, made: Any) -> Any:
+    """The one definition of what two translations each made from a header."""
+    return completed(held, made) if same_class(held, made) else held
 
 
 def _owners(included: list[str], headers: dict[str, Loaded]) -> dict[str, Loaded]:

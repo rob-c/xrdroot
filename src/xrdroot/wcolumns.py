@@ -189,6 +189,24 @@ class CountColumn(_ElementColumn, _Variable):
         self.maximum = max(self.maximum, int(found.max(initial=0)))
 
 
+class CounterColumn(MemberColumn):
+    """The member that says how long an array beside it is - ``Int_t n`` of ``Float_t *x;
+    //[n]`` - and the most it ever said, which ROOT refuses to read an entry past."""
+
+    __slots__ = ("maximum",)
+
+    def __init__(self, name: str, stype: int, comment: str, basket_size: int) -> None:
+        super().__init__(name, stype, comment, basket_size)
+        self.maximum = 0
+
+    def _leaf_class(self) -> tuple[str, str, int, bool]:
+        return "TLeafElement", "", NO_WIDTH, False
+
+    def note(self, raw: bytes, sizes: np.ndarray[Any, Any] | None) -> None:
+        found = np.frombuffer(raw, ">i4")
+        self.maximum = max(self.maximum, int(found.max(initial=0)))
+
+
 class HeldCount(_ElementColumn, _Column):
     """How many objects a ``TClonesArray`` member of a split object holds each entry: four bytes
     an entry and no table of where each begins, since ``TBranchElement::Init`` gives the branch

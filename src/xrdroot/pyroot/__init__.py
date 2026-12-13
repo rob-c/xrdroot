@@ -239,6 +239,9 @@ def __getattr__(name: str) -> _typing.Any:
             from .pythonizing import looked_up
 
             return looked_up(declared, name)
+        standard = _standard(name)
+        if standard is not None:
+            return standard
     raise AttributeError(f"ROOT has {name}; xrdroot.pyroot does not yet")
 
 
@@ -280,6 +283,19 @@ def memset(memory: _typing.Any, value: int = 0, count: int = 1) -> _typing.Any:
         )
     written = (chr(filled) if filled else "\\0") * min(length, len(text)) + text[length:]
     return written.split("\\0")[0]
+
+
+def _standard(name: str) -> _typing.Any:
+    """What ``std`` calls by that name, which cppyy finds in C++'s global scope too:
+    ``ROOT.istringstream`` is ``ROOT.std.istringstream``. Only a class, a template, a stream or
+    a namespace is found so - ROOT has no ``ROOT.endl`` and no ``ROOT.sort``, which are
+    functions and need their arguments to be one at all."""
+    from types import FunctionType
+
+    from ..cppstd.streams import Manipulator
+
+    found = getattr(globals()["std"], name, None)
+    return None if isinstance(found, (FunctionType, Manipulator)) else found
 
 
 def _declared(name: str) -> _typing.Any:

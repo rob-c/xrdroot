@@ -6,11 +6,13 @@ import io
 import os
 import re
 import sys
+from array import array
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from xrdroot import stdio
@@ -190,6 +192,20 @@ def test_on_a_terminal_or_a_stream_with_no_file_nothing_is_split(
             assert not stdio.active()
         monkeypatch.undo()
     os.close(read)
+
+
+def test_a_method_marked_unflushed_is_still_xrdroots_own_code() -> None:
+    """``contextlib``'s wrapper is not, and one such method of ``TH1`` had every batched fill
+    of a histogram, which asks whose the class's methods are, refused."""
+    from xrdroot.pyroot import TH1F
+
+    @stdio.unflushed_call
+    def doubled(value: int, *, more: int = 0) -> int:
+        """Twice."""
+        return 2 * value + more
+
+    assert (doubled(4, more=1), doubled.__name__, doubled.__doc__) == (9, "doubled", "Twice.")
+    assert TH1F.KolmogorovTest.__code__.co_filename == stdio.__file__
 
 
 def test_a_script_run_into_a_pipe_prints_its_own_lines_after_roots(
@@ -378,6 +394,153 @@ def test_a_short_describe_left_last_comes_after_the_scripts_line(
 
 
 def test_a_caller_with_no_module_name_is_not_roots_side() -> None:
-    made: dict[str, Any] = {"__name__": None, "side": stdio._root_side}
-    exec("answer = side(0)", made)
-    assert made["answer"] is False
+    made: dict[str, Any] = {"__name__": None, "writer": stdio._writer}
+    exec("answer = writer(0)", made)
+    assert made["answer"] == ""
+    assert stdio._root_side(made["answer"]) is False
+
+
+#: The actions of a script that print, by whether what they print is left in C's buffer, as
+#: ROOT 6.40.04 was asked: the size of the output before and after each.
+PRINTERS = {
+    "now": """v.ls() l.Print() n.Print() n.ls() r.Print() lv.Print() cut.Print() ax.Print()
+        t.Print() t.Scan("b","b>0") ROOT.said() ROOT.sent() ROOT.gROOT.ls() h.Fit("pol0")""",
+    "held": """v.Print() m.Print() f1.Print() ROOT.TFormula("fz","x+3").Print() g.Print() ge.Print()
+        g2.Print() mg.Print() empty.Print() leg.ls() d.Print() h.Print("all") pf.Print() t.Show(1)
+        t.Scan("b") h.Chi2Test(h2,"P") h.KolmogorovTest(h2,"D") h.AndersonDarlingTest(h2,"D")
+        ROOT.waits() ROOT.formatted() ROOT.put()""",
+}
+
+
+@pytest.fixture(scope="module")
+def printing() -> dict[str, Any]:
+    """Something of each class that prints, and functions of C++ that end their lines two ways."""
+    from xrdroot import pyroot as ROOT
+
+    two = np.array([1.0, 2.0])
+    h, h2 = (ROOT.TH1F(name, "", 3, 0, 3) for name in ("h", "h2"))
+    for x in (0.5, 0.5, 1.5, 2.5):
+        h.Fill(x)
+        h2.Fill(x / 1.1)
+    t, b = ROOT.TTree("t", "t"), array("d", [1.0])
+    t.Branch("b", b, "b/D")
+    t.Fill()
+    t.Fill()
+    g, mg = ROOT.TGraph(2, two, two), ROOT.TMultiGraph()
+    full, n = ROOT.TList(), ROOT.TNamed("n", "n")
+    mg.Add(g)
+    full.Add(n)
+    g2 = ROOT.TGraph2D(2, two, two, two)
+    ROOT.gInterpreter.Declare("""
+        void said() { std::cout << 1.5 << std::endl; }
+        void sent() { std::cout << "a" << std::flush; }
+        void waits() { std::cout << "a\\n"; } void formatted() { printf("a\\n"); }
+        void put() { puts("a"); }""")  # fmt: skip
+    return {
+        "ROOT": ROOT, "h": h, "h2": h2, "t": t, "g": g, "mg": mg, "l": full, "n": n,
+        "g2": g2,        "empty": ROOT.TList(), "v": ROOT.TVectorD(2), "m": ROOT.TMatrixD(2, 2),
+        "f1": ROOT.TF1("f1", "x*[0]", 0, 1), "ge": ROOT.TGraphErrors(2, two, two, two, two),
+        "r": h.Fit("pol0", "QS"), "lv": ROOT.TLorentzVector(1, 2, 3, 4), "cut": ROOT.TCut("a", "b"),
+        "ax": h.GetXaxis(), "leg": ROOT.TLegend(0, 0, 1, 1), "d": ROOT.TDatime(2000, 1, 1, 1, 1, 1),
+        "pf": ROOT.TProfile("pf", "pf", 2, 0, 1),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("line", "when"),
+    [(line, when) for when, lines in PRINTERS.items() for line in lines.split()],
+)
+def test_what_is_printed_waits_where_root_does_not_flush_it(
+    printing: dict[str, Any], monkeypatch: pytest.MonkeyPatch, line: str, when: str
+) -> None:
+    left: list[bytes] = []
+
+    def script() -> None:
+        stream: Any = sys.stdout
+        stream.c.flush()
+        eval(line, printing)
+        left.append(stream.c.pending)
+
+    with monkeypatch.context() as patch:
+        out = split_run(patch, script)
+    assert out
+    assert (left[0].decode(), when) == (out if when == "held" else "", when)
+
+
+def _plugins(ROOT: Any) -> dict[str, Callable[[], Any]]:
+    """The actions ROOT first looks for a plugin in."""
+    pad = ROOT.TCanvas("plugged", "", 100, 100)
+    line, h = ROOT.TLine(0, 0, 1, 1), ROOT.TH1F("drawn", "", 3, 0, 3)
+    t, b = ROOT.TTree("t", "t"), array("d", [1.0])
+    t.Branch("b", b, "b/D")
+    t.Fill()
+    return {
+        "line": lambda: (pad.cd(), line.Draw(), pad.Update()),
+        "histogram": lambda: (pad.cd(), h.Draw(), pad.Update()),
+        "pdf": lambda: pad.SaveAs("a.pdf"), "png": lambda: pad.SaveAs("a.png"),
+        "svg": lambda: pad.SaveAs("a.svg"), "macro": lambda: pad.SaveAs("a.C"),
+        "root": lambda: pad.SaveAs("a.root"), "count": lambda: t.GetEntries("b>0"),
+        "project": lambda: t.Project("drawn", "b"), "all": lambda: t.GetEntries(),
+        "formula": lambda: ROOT.TFormula("fa", "x+2"),
+        "function": lambda: ROOT.TF1("fb", "x+3", 0, 1),
+        "another": lambda: ROOT.TF1("fc", "x+4", 0, 1),
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "acts",
+    [
+        "line kept histogram flushed histogram kept pdf flushed png flushed svg kept macro kept"
+        " root flushed",
+        "png flushed pdf kept png kept",
+        "all kept count flushed project kept",
+        "project flushed count kept",
+        "function flushed another kept formula flushed",
+        "formula flushed function flushed",
+    ],
+)
+def test_the_first_use_of_a_plugin_has_cling_run_its_handlers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, acts: str
+) -> None:
+    """Asked of ROOT 6.40.04 in a fresh process for each line of these."""
+    from xrdroot import pyroot
+    from xrdroot.cli.shims import RootModule
+
+    ROOT: Any = RootModule(pyroot)
+    monkeypatch.chdir(tmp_path)
+    plugins, said = _plugins(pyroot), acts.split()
+    found: list[str] = []
+
+    def script() -> None:
+        stream: Any = sys.stdout
+        for name in said[::2]:
+            stream.c.write("left", flush=False)
+            if name in ("formula", "function", "another"):  # bound as a script looks it up
+                _ = ROOT.TFormula if name == "formula" else ROOT.TF1
+            plugins[name]()
+            found.extend((name, "kept" if stream.c.pending else "flushed"))
+            stream.c.flush()
+
+    with monkeypatch.context() as patch:
+        split_run(patch, script)
+    assert found == said
+
+
+def test_a_graph_in_space_prints_its_points_and_a_tree_projects_into_a_histogram(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from xrdroot import pyroot as ROOT
+
+    one, two = np.array([1.0]), np.array([2e7])
+    ROOT.TGraph2D(1, one, two, one).Print()
+    ROOT.TGraph2DErrors(1, one, two, one, one, one, two).Print()
+    assert capsys.readouterr().out == (
+        "x[0]=1, y[0]=2e+07, z[0]=1\nx[0]=1, y[0]=2e+07, z[0]=1, ex[0]=1, ey[0]=1, ez[0]=2e+07\n"
+    )
+    t, b = ROOT.TTree("t", "t"), array("d", [0.0])
+    t.Branch("b", b, "b/D")
+    for b[0] in (0.5, 1.5, 1.5):
+        t.Fill()
+    into = ROOT.TH1F("into", "", 2, 0, 2)
+    assert t.Project("into", "b", "b>1") == 2
+    assert [into.GetBinContent(at) for at in (1, 2)] == [0, 2]

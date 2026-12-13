@@ -18,7 +18,7 @@ from .buffer import Buffer, gather
 from .compression import decompress
 from .drawable import Drawable
 from .errors import UnsupportedFeatureError
-from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build
+from .interp import Column, Each, Flat, Members, Refused, Rows, Values, build, element_named
 from .jagged import Jagged as Jagged
 from .jagged import _bounds as _bounds
 from .jagged import concatenate as concatenate
@@ -624,6 +624,7 @@ class TTree(Drawable):
         "_source",
         "_friends",
         "_friend_entries",
+        "first_friend",
         "_recorded",
         "records",
         "clustering",
@@ -657,6 +658,10 @@ class TTree(Drawable):
         self._friends: dict[str, Any] = {}
         #: How many entries the longest friend holds: what a tree with none of its own reads.
         self._friend_entries = 0
+        #: Whether a bare name several friends have is the first one's, as it is to ROOT's
+        #: ``GetBranch``, rather than refused for being no one friend's: what reads the tree
+        #: for a ROOT program says so.
+        self.first_friend = False
         #: The friends the file recorded, found and opened the first time a
         #: friend is asked for rather than every time a tree is opened.
         self._recorded = list(friends)
@@ -676,8 +681,9 @@ class TTree(Drawable):
         """What a branch named ``name`` under the top branch ``top`` is kept under: its name,
         or - when a branch of another object already has it, as two objects of a class with
         members ``fMer`` both do - the top branch's name and its own, ``top2.fMer``, which is
-        what ROOT's ``TTree::GetBranch`` finds the second one by too."""
-        if not top or name == top or name not in self.branches:
+        what ROOT's ``TTree::GetBranch`` finds the second one by too. So is a base of an object
+        whose name has a dot in it, which ROOT's branch of it gives the object's own name."""
+        if not top or name not in self.branches:
             return name
         label = f"{top}.{name}"
         self._own_names[label] = name
@@ -734,7 +740,10 @@ class TTree(Drawable):
         prefix = f"{record.name}."
         for child in record.branches:
             for label in self._add(child, source, top):
-                group.members[self._own_names.get(label, label).removeprefix(prefix)] = label
+                member = self._own_names.get(label, label).removeprefix(prefix)
+                if member == record.name:  # a base named for the object: the class's own name
+                    member = element_named(child, source) or member
+                group.members[member] = label
 
     def __repr__(self) -> str:
         return (
@@ -824,18 +833,30 @@ class TTree(Drawable):
             self.num_entries = self._friend_entries
 
     def _befriended(self, name: str) -> Any:
-        """A friend's column: ``alias.branch``, or a bare name only one friend has."""
+        """A friend's column: ``alias.branch``, or a bare name only one friend has - or,
+        with :attr:`first_friend`, the first friend that has it."""
         friends = self.friends
         alias, dot, rest = name.partition(".")
         if dot and alias in friends and rest in friends[alias].keys():
             return friends[alias][rest]
         holders = [alias for alias, tree in friends.items() if name in tree.keys()]
-        if len(holders) > 1:
+        if len(holders) > 1 and not self.first_friend:
             raise KeyError(
                 f"{name!r} is a branch of {len(holders)} friends of {self.name!r} "
                 f"({', '.join(holders)}); ask for it as alias.{name}"
             )
         return friends[holders[0]][name] if holders else None
+
+    def expect(self, names: Sequence[str], entry: int) -> None:
+        """A loop is about to read these columns in order, from ``entry`` on.
+
+        Of a file on a network their first baskets are sent for now, all together. Nothing
+        is done for a file that is here, nor for a branch whose baskets are in another file.
+        """
+        streamed = self._source.stream()
+        if streamed is not None:
+            found = [self.branches[name].record for name in names if name in self.branches]
+            streamed.expect([record for record in found if not record.file_name], entry)
 
     def keys(self) -> list[str]:
         """Every column, readable here or not."""

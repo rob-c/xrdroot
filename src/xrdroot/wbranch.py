@@ -32,7 +32,7 @@ tree's, :meth:`leaves` names what the tree's list of leaves points at, and
 from __future__ import annotations
 
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -116,7 +116,7 @@ class ElementInfo(NamedTuple):
         buf.string(self.parent)
         buf.string(self.clones)
         buf.u32(self.checksum)
-        buf.i16(self.version)
+        buf.i16(abs(self.version))  # a foreign class is of version -1, and ROOT says 1
         for value in (self.fid, self.btype, self.stype, self.maximum):
             buf.i32(value)
         refs.pointer(buf, self.count)  # fBranchCount
@@ -186,7 +186,9 @@ class ElementLeaf:
         buf.i32(self.length)
         buf.i32(self.lentype)
         buf.i32(0)  # fOffset
-        buf.u8(0)  # fIsRange
+        # fIsRange: an array's leaf is as long as this one says. ``TLeaf::GetLeafCounter`` marks
+        # the one it finds by the bare name in the array's title, which a dotted one is not.
+        buf.u8(int(self.ftype == COUNTER and "." not in self.name))
         buf.u8(int(_unsigned(self.ftype)))
         refs.pointer(buf, self.count)
         buf.end(inner)
@@ -202,6 +204,8 @@ UNSIGNED_TYPES = frozenset({11, 12, 13, 14, 17})
 #: ``kOffsetL`` and ``kOffsetP``, which a fixed and a counted array's streamer type carry on
 #: top of their numbers' type.
 OFFSET_L, OFFSET_P = 20, 40
+#: ``kCounter``: the ``Int_t`` a counted array's ``//[n]`` names.
+COUNTER = 6
 
 
 def _unsigned(stype: int) -> bool:
@@ -407,7 +411,8 @@ class ObjectBranch(Branch):
 
 
 class CollectionBranch(Branch):
-    """The top of a split collection, whose ``fMaximum`` is the most objects an entry held."""
+    """The top of a split collection, whose ``fMaximum`` is the most objects an entry held - or
+    the member that counts an array's numbers, whose ``fMaximum`` is the most it said."""
 
     def write(self, buf: WBuffer, refs: LeafRefs) -> None:
         self.info = self.info._replace(maximum=self.baskets.maximum)
@@ -442,6 +447,22 @@ CXX = {
     "d": "double",
     "?": "bool",
 }
+
+
+def find_counters(top: Branch, before: Iterable[str] = ()) -> None:
+    """What ``TLeaf``'s constructor makes of each counted array's leaf, ``in.dd[k]``.
+
+    It looks for the counter by its bare name, ``k``, among the leaves the tree has so far -
+    ``before``, those of the branches made earlier, and this branch's own. Finding none, it
+    leaves the array's leaf named with its brackets and of length -1, and ROOT's files have
+    it so: the branch is what points at ``in.k``.
+    """
+    found = set(before)
+    for leaf in top.leaves():
+        if OFFSET_P < getattr(leaf, "ftype", 0) < OFFSET_P + OFFSET_L:
+            if leaf.title.partition("[")[2].rstrip("]") not in found:
+                leaf.name, leaf.length = leaf.title, -1
+        found.add(leaf.name)
 
 
 def column_keys(name: str, branch: Branch) -> list[str]:

@@ -20,6 +20,7 @@ from typing import Any
 
 from ...cppstd.containers import TEMPLATES as _TEMPLATES
 from ...cppstd.containers import string as StdString
+from ...stdio import printf
 from . import objects
 from .objects import Indent, TNamed, TObject
 from .strings import TString
@@ -363,14 +364,14 @@ class TCollection(TObject):
 
     def Print(self, option: str = "", *rest: Any) -> None:
         """``Print``: ROOT's ``Collection name=...`` header, then each entry one level in."""
-        print(
+        printf(
             f"{Indent.text()}Collection name='{self.GetName()}', class='{self.ClassName()}', "
-            f"size={self.GetSize()}"
+            f"size={self.GetSize()}\n"
         )
         Indent.deeper()
         try:
             for item in self._items:
-                print(Indent.text(), end="")
+                printf(Indent.text())
                 item.Print(option)
         finally:
             Indent.deeper(-1)

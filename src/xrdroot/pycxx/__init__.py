@@ -42,6 +42,7 @@ from . import (
     limits,
     literals,
     loops,
+    movement,
     nodes,
     nrvo,
     operators,
@@ -111,6 +112,7 @@ labels = _import_module("pycxx.labels")  # the engine's own object  # noqa: F811
 limits = _import_module("pycxx.limits")  # the engine's own object  # noqa: F811 - the engine's own binding
 literals = _import_module("pycxx.literals")  # the engine's own object  # noqa: F811 - the engine's own binding
 loops = _import_module("pycxx.loops")  # the engine's own object  # noqa: F811 - the engine's own binding
+movement = _import_module("pycxx.movement")  # the engine's own object  # noqa: F811 - the engine's own binding
 nodes = _import_module("pycxx.nodes")  # the engine's own object  # noqa: F811 - the engine's own binding
 nrvo = _import_module("pycxx.nrvo")  # the engine's own object  # noqa: F811 - the engine's own binding
 operators = _import_module("pycxx.operators")  # the engine's own object  # noqa: F811 - the engine's own binding
@@ -167,6 +169,7 @@ __all__ = [
     "limits",
     "literals",
     "loops",
+    "movement",
     "nodes",
     "nrvo",
     "operators",

@@ -22,6 +22,7 @@ from ...wbranch import (
     Branch,
     NoBaskets,
     ObjectBranch,
+    find_counters,
     streamed_size,
 )
 from ...wpacking import BASIC
@@ -43,6 +44,7 @@ def object_info(slot: Any, stats: Any, entries: int, written: bool) -> BranchInf
     if tops is not None:  # a tree being filled: its branch as it stands, baskets and all
         return _info(tops[slot.name], entries, written, stats.basket_key)
     top = slot.spec().build(slot.name, BASKET_BYTES)
+    find_counters(top)
     records = getattr(stats, "branches", {})
     for branch in _walk(top):
         found = records.get(branch.name)
@@ -103,12 +105,20 @@ def _leaf(branch: Branch, leaf: Any) -> LeafInfo:
         typename,
         classname,
         getattr(leaf, "length", 1),  # a fixed array's N, as its TLeafElement keeps it
-        None,
+        _counter(branch, leaf),
         branch.name,
         False,
         element_spelling(typename) is not None,
         branch.info.classname if branch.info.fid == TOP and branch.children else "",
     )
+
+
+def _counter(branch: Branch, leaf: Any) -> str | None:
+    """The leaf counting the values of an array member, ``Float_t *fX; //[fN]``: the objects
+    of a collection have a counter too, which their members are not described by here. One of
+    a base class has no branch of the name ROOT looks for, unless the object's has no dot."""
+    counted = 2 * FIXED < branch.info.stype < 3 * FIXED and leaf.count is not None
+    return str(leaf.count.name) if counted else None
 
 
 def _typename(branch: Branch) -> str:
@@ -120,9 +130,10 @@ def _typename(branch: Branch) -> str:
         return info.classname
     if info.stype == TSTRING:
         return "TString"
-    # A fixed array's type is its numbers': ``UShort_t fEventTime[3]`` is a ``UShort_t``.
-    return BASIC[info.stype - FIXED if FIXED < info.stype < 2 * FIXED else info.stype][2]
+    # An array's type is its numbers', fixed or counted: ``UShort_t fEventTime[3]`` is a
+    # ``UShort_t``, whose streamer type carries ``kOffsetL`` on top or, counted, ``kOffsetP``.
+    return BASIC[info.stype % FIXED][2]
 
 
-#: ``kOffsetL``: what a fixed array's streamer type carries on top of its numbers' type.
+#: ``kOffsetL``, which ``kOffsetP`` is twice of.
 FIXED = 20

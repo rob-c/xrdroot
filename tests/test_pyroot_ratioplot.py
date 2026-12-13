@@ -30,7 +30,10 @@ def session():
 
     ROOT.gRandom.SetSeed(4357)
     fitters.LATEST.update(result=None, fitter=None, room=0)
+    before = ROOT.gStyle.GetOptStat()
     ROOT.gStyle.SetOptStat(0)
+    yield
+    ROOT.gStyle.SetOptStat(before)  # the session's, which other tests' pictures are drawn by
 
 
 def fitted(entries=2000, option="0"):

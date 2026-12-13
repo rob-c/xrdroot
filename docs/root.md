@@ -1961,7 +1961,7 @@ it.
 `TGraphPolargram` - circles, spokes and labels in degrees, radians or grads
 - as ROOT draws it; `TH2Poly` has bins of any polygon (`AddBin`,
 `Honeycomb`, filled by point or by name, drawn `COL` with its palette's
-range); `TCutG` says which points are inside it as ROOT's crossing test
+range, read back from a file, its `GetBins` each a `TH2PolyBin`); `TCutG` says which points are inside it as ROOT's crossing test
 does, cuts what is drawn with `[cutname]`, and stands for that region when its
 name is written in a selection; `TExec` runs its line of C++
 each time its pad is painted - what it paints with `PaintText` put where it
@@ -3438,7 +3438,8 @@ A friend has to have exactly as many entries, since entry `i` of it is read as
 entry `i` of the tree. Its columns are there by `alias.branch` — the alias is
 the friend's own name unless given — and by their bare names too, when neither
 the tree nor another friend has one of the same name; a name two friends share
-has to be asked for by alias. A `Chain` can be a friend as well as a tree.
+has to be asked for by alias, except of a tree read through `xrdroot.pyroot`,
+where it is the first such friend's, as it is in ROOT. A `Chain` can be a friend as well as a tree.
 
 ROOT records the friends a tree was given when it was written, and those are
 read back: `tree.friends` finds them the first time it is asked for. A friend
@@ -3866,6 +3867,14 @@ without running the loop: with `None` - is it the null pointer
 null pointer's `GetPtr()` is `None`, and its value is refused in ROOT's
 words.
 
+A result can be looked at while the loop fills it: `h.OnPartialResult(50, f)`
+has the loop call `f(h)` after every 50 entries it reads, `h.kOnce` in their
+place once before the first, and `OnPartialResultSlot(50, f)` calls `f(slot, h)`.
+What `f` is given is the result as it stands then, and stays as it was when the
+loop goes on; ROOT gives the object it is filling. As in ROOT, a `StdDev` or a
+`Snapshot` has nothing to show partway and is refused. The loop of implicit
+multithreading runs in one slot here, so a callback sees every entry.
+
 A column that is a collection of objects - ROOT reads a
 `std::vector<ROOT::Math::XYZTVector>` branch as an
 `ROOT::VecOps::RVec<ROOT::Math::XYZTVector>` - is one column, of the
@@ -4062,6 +4071,11 @@ ROOT.RDF.Distributed.DistributeCppCode("int twice(int x) { return 2 * x; }")
 ROOT.RDF.Distributed.DistributeHeaders(["helpers.h"])   # declared on every worker
 ROOT.RDF.Distributed.DistributeFiles(["weights.txt"])   # into each worker's directory
 ```
+
+`ROOT.RDF.Distributed.LiveVisualize({h: fit, g: None})`, called before the graph
+runs, draws those results each time more of them return from the cluster, each given
+to its callback first. A callback may fit or style what it is given, and is skipped
+with a warning if its source changes the contents.
 
 `ROOT.RDF.Distributed.Dask.RDataFrame(..., daskclient=client)` and
 `ROOT.RDF.Experimental.Distributed` are the older spellings, warned about
@@ -5344,7 +5358,9 @@ def count(n=10):
 
 Every name the macro did not declare is ROOT's, spelled `ROOT.<name>` and
 looked up in `xrdroot.pyroot` when first used (`ROOT.bind(namespace)` points it
-anywhere else); `std::vector<double>` is `ROOT.std.vector['double']`. The
+anywhere else); `std::vector<double>` is `ROOT.std.vector['double']`. A class of `std`'s is found
+without it too, as PyROOT finds one: `ROOT.istringstream(text)`, which
+`TTree.ReadStream` reads as `ReadFile` reads a file. The
 runtime supplies what C++ has and Python lacks:
 
 | C++ | Python |

@@ -8,6 +8,7 @@ import pytest
 import xrdroot.pyroot as ROOT
 from pyrootgraphics import fresh_session, gaussian  # noqa: F401
 from xrdroot.pyroot.graphics import snapshot
+from xrdroot.pyroot.graphics.drawn import NDC_BIT
 
 
 def _figure(c):
@@ -76,6 +77,38 @@ def test_draw_helpers_draw_a_styled_copy_at_the_new_place():
     assert made[5].GetR2() == 0.1
     figure = _figure(c)
     assert len(figure.axes[0].texts) > 6
+
+
+def test_a_text_set_in_the_pads_fractions_draws_every_text_there():
+    """df105_WBosonAnalysis.py: ``SetNDC`` once, then ``DrawLatex`` for each line. ROOT's lines
+    and markers do not hand it on."""
+    for maker, draw in (
+        (ROOT.TLatex(), "DrawLatex"), (ROOT.TLatex(), "DrawText"),
+        (ROOT.TText(), "DrawText"), (ROOT.TMathText(), "DrawMathText"),
+    ):  # fmt: skip
+        assert not getattr(maker, draw)(0.2, 0.8, "a").GetNDC()
+        maker.SetNDC()
+        assert getattr(maker, draw)(0.2, 0.8, "a").GetNDC()
+    line, arrow = ROOT.TLine(), ROOT.TArrow()
+    for maker, draw in ((line, line.DrawLine), (arrow, arrow.DrawArrow)):
+        maker.SetNDC()
+        assert not draw(0, 0, 1, 1).TestBit(NDC_BIT)
+    assert line.DrawLineNDC(0, 0, 1, 1).TestBit(NDC_BIT)
+
+
+def test_what_a_draw_helper_makes_is_the_pads_to_delete():
+    """``TObject::kCanDelete``, as ROOT sets it in each; the maker's own is as it was."""
+    x = np.array([0.1, 0.2])
+    latex, line = ROOT.TLatex(), ROOT.TLine()
+    made = [
+        latex.DrawLatex(0.1, 0.1, "a"), latex.DrawLatexNDC(0.1, 0.1, "a"),
+        latex.DrawText(0.1, 0.1, "a"), line.DrawLine(0, 0, 1, 1), line.DrawLineNDC(0, 0, 1, 1),
+        ROOT.TMarker().DrawMarker(1, 1), ROOT.TBox().DrawBox(0, 0, 1, 1),
+        ROOT.TEllipse().DrawEllipse(0, 0, 1, 1, 0, 1, 0), ROOT.TArc().DrawArc(0, 0, 1),
+        ROOT.TPolyLine().DrawPolyLine(2, x, x),
+    ]  # fmt: skip
+    assert all(each.TestBit(ROOT.TObject.kCanDelete) for each in made)
+    assert not latex.TestBit(ROOT.TObject.kCanDelete)
 
 
 def test_shapes_hold_what_roots_constructors_give_them():

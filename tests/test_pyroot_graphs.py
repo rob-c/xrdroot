@@ -301,6 +301,63 @@ def test_a_stack_adds_up_its_histograms():
     assert stack.GetNhists() == 1
 
 
+def _stacked(*histograms, title=""):
+    stack = ROOT.THStack("hs", title)
+    for at, (count, *span) in enumerate(histograms):
+        stack.Add(ROOT.TH1D(f"stacked_{at}", "one;its x;its y", count, *span))
+    return stack
+
+
+def test_a_stacks_frame_reaches_as_far_as_any_histogram_in_as_many_bins_as_the_first():
+    """As ROOT 6.40 books it: a ``TH1F`` with axes of its own and no statistics box."""
+    stack = _stacked((2, -1, 2), (4, 0, 4), title="all;across;up")
+    stack.GetHists().At(0).GetXaxis().SetBinLabel(1, "one")
+    stack.GetHists().At(0).GetXaxis().SetLabelSize(0.1)
+    frame, axis = stack.GetHistogram(), stack.GetXaxis()
+    expect(
+        ((frame.ClassName(), frame.GetName(), frame.GetTitle()), ("TH1F", "hs", "all")),
+        ((axis.GetNbins(), axis.GetXmin(), axis.GetXmax()), (2, -1, 4)),
+        ((axis.GetTitle(), stack.GetYaxis().GetTitle()), ("across", "up")),
+        ((axis.GetBinLabel(1), axis.GetBinLabel(2)), ("one", "")),
+        (round(axis.GetLabelSize(), 6), round(ROOT.gStyle.GetLabelSize("x"), 6)),
+        (bool(frame.TestBit(ROOT.TH1.kNoStats)), True),
+        (frame.GetDirectory(), None),
+        (stack.GetHistogram() is frame, True),
+    )
+
+
+def test_a_stacks_frame_has_the_edges_the_first_histogram_has_if_none_goes_past_it():
+    uneven = np.array([0.0, 1.0, 5.0])
+    axis = _stacked((2, uneven), (4, 0, 4)).GetXaxis()
+    assert [axis.GetBinUpEdge(at) for at in range(3)] == [0, 1, 5]
+    axis = _stacked((2, uneven), (4, 0, 7)).GetXaxis()
+    assert [axis.GetBinUpEdge(at) for at in range(3)] == [0, 3.5, 7]
+
+
+def test_a_stack_of_two_or_three_dimensions_has_a_frame_of_as_many():
+    flat, solid = ROOT.THStack("flat", "t"), ROOT.THStack("solid", "t")
+    flat.Add(ROOT.TH2D("two", "", 2, 0, 2, 3, 0, 3))
+    flat.Add(ROOT.TH2D("more", "", 2, 0, 2, 3, 0, 6))
+    solid.Add(ROOT.TH3D("three", "", 2, 0, 2, 3, 0, 3, 4, 0, 4))
+    expect(
+        (flat.GetHistogram().ClassName(), "TH2F"),
+        ((flat.GetYaxis().GetNbins(), flat.GetYaxis().GetXmax()), (3, 6)),
+        ((solid.GetHistogram().GetDimension(), solid.GetHistogram().GetTitle()), (3, "t")),
+    )
+
+
+def test_a_running_sum_is_in_the_look_of_the_histogram_it_ends_with():
+    stack = _stacked((2, 0, 2), (2, 0, 2))
+    for colour, histogram in enumerate(stack.GetHists(), 2):
+        histogram.SetFillColor(colour)
+        histogram.Fill(0.5)
+    last = stack.GetStack().Last()
+    expect(
+        ((last.GetName(), last.GetFillColor(), last.GetBinContent(1)), ("stacked_1", 3, 2)),
+        (stack.GetStack().At(0).GetFillColor(), 2),
+    )
+
+
 def test_a_stack_prints_each_of_its_histograms(capsys):
     stack = ROOT.THStack("hs", "")
     stack.Add(ROOT.TH1F("a", "", 1, 0, 1))
@@ -356,6 +413,58 @@ def test_a_multigraph_frame_on_a_log_pad_is_widened_by_its_ratios_logarithm():
         (frame.GetMaximum(), pytest.approx(79.960188962911516)),
         (frame.GetNbinsX(), len(energy)),
         (frame.GetXaxis().GetXmin(), pytest.approx(-998097.69466180552)),
+    )
+
+
+#: The graphs ``test_how_far_a_graph_reaches_is_as_roots_compute_range_has_it`` asks, as a macro.
+REACHES = """
+void reaches() {
+   double x[] = {-1, 2, 0, 4}, y[] = {3, 2, -1, 4}, e[] = {.2, .2, .2, .2}, n[] = {-3, -2, -1, -.5};
+   auto c = new TCanvas("c", "", 400, 300);
+   for (int log = 0; log < 2; log++) {
+      c->SetLogx(log); c->SetLogy(log);
+      for (TGraph *g : {new TGraph(4, x, y), (TGraph *)new TGraphErrors(4, x, y, e, e),
+                        (TGraph *)new TGraphAsymmErrors(4, x, y, e, e, e, e),
+                        (TGraph *)new TGraphMultiErrors("m", "", 4, x, y, e, e, e, e),
+                        new TGraph(4, n, n), new TGraph(1, x, y), new TGraph()}) {
+         double a = 9, b = 9, r = 9, s = 9;
+         g->ComputeRange(a, b, r, s);
+         printf("%g %g %g %g\\n", a, b, r, s);
+      }
+   }
+}
+"""
+#: What ROOT 6.40.04 prints for them: on a logarithmic axis a bar past zero ends at a third.
+BARRED, BARRED_LOG = "-1.2 -1.2 4.2 4.2", "-1 -0.333333 4.2 4.2"
+REACHED = [
+    "-1 -1 4 4", BARRED, BARRED, BARRED, "-3 -3 -0.5 -0.5", "-1 3 -1 3", "0 0 0 0",
+    "-1 2 4 4", BARRED_LOG, BARRED_LOG, BARRED_LOG, "-3 -3 -0.5 -0.5", "-1 3 -1 3", "0 0 0 0",
+]  # fmt: skip
+
+
+def test_how_far_a_graph_reaches_is_as_roots_compute_range_has_it(capfd, tmp_path):
+    from xrdroot.cint import run
+
+    macro = tmp_path / "reaches.C"
+    macro.write_text(REACHES)
+    run(str(macro))
+    assert capfd.readouterr().out.splitlines()[-14:] == REACHED
+
+
+def test_a_multigraphs_frame_has_room_for_its_graphs_error_bars(monkeypatch):
+    """ROOT's 0.63 and 4.37 for points from 1 to 4 whose bars are 0.2 long."""
+    from xrdroot.pyroot.graphics import pads
+
+    monkeypatch.setattr(pads, "_CURRENT", [None])
+    mg = ROOT.TMultiGraph("mg", "")
+    bars = np.full(4, 0.2)
+    mg.Add(ROOT.TGraphErrors(4, np.arange(1.0, 5), np.array([1.0, 3, 6, 2]), bars, bars))
+    frame = mg.GetHistogram()
+    expect(
+        (frame.GetXaxis().GetXmin(), pytest.approx(0.63)),
+        (frame.GetXaxis().GetXmax(), pytest.approx(4.37)),
+        (frame.GetMinimum(), pytest.approx(0.53)),
+        (frame.GetMaximum(), pytest.approx(6.47)),
     )
 
 

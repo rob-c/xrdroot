@@ -69,6 +69,12 @@ from pycxx.runtime.cstdio import (
     rand as rand,
 )
 from pycxx.runtime.cstdio import (
+    remove as remove,
+)
+from pycxx.runtime.cstdio import (
+    rename as rename,
+)
+from pycxx.runtime.cstdio import (
     rewind as rewind,
 )
 from pycxx.runtime.cstdio import (
@@ -104,6 +110,8 @@ __all__ = [
     "fwrite",
     "getenv",
     "rand",
+    "remove",
+    "rename",
     "rewind",
     "srand",
     "sscanf",

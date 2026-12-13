@@ -45,7 +45,6 @@ from ..cppstd.containers import _pair_class as _pair_class
 from ..cppstd.containers import _resolved_class as _root_class
 from ..cppstd.containers import _spelled as _spelled
 from ..cppstd.containers import _split_arguments as _split_arguments
-from ..cppstd.containers import _Stream as _Stream
 from ..cppstd.containers import _Template as _Template
 from ..cppstd.containers import _templated as _templated
 from ..cppstd.containers import _Vector as _Vector
@@ -110,10 +109,20 @@ def _split_outside(text: str, separator: str) -> list[str]:
     return parts
 
 
+def _root_name(owner: Any, name: str) -> Any:
+    """What a scope of ROOT's calls by that name, less what the namespace only passes on from
+    ``std``: the containers have looked there before they ask this, and said what they make
+    of it."""
+    found = getattr(owner, name, None) if name.isidentifier() else None
+    if found is None or found is not getattr(std, name, None):
+        return found
+    return found if name in vars(owner) else None
+
+
 def _root_type_part(owner: Any, part: str) -> Any:
     """One ``::`` step of a type name: a name, or a template instantiated with its arguments."""
     base, bracket, rest = part.partition("<")
-    found = getattr(owner, base, None) if base.isidentifier() else None
+    found = _root_name(owner, base)
     if not bracket or found is None:
         return found
     if not rest.endswith(">"):
@@ -250,7 +259,7 @@ def _set_insert(self: Any, value: Any) -> _InsertResult:
 _StdSet.insert = _set_insert  # type: ignore[method-assign,assignment]
 _ifstream.rdbuf = _ifstream_rdbuf  # type: ignore[attr-defined]
 std.array = _StdArrayTemplate()
-std.move = staticmethod(_move)  # type: ignore[method-assign]
+std.move = _move  # type: ignore[method-assign]
 
 # Compatibility imports share the implementation's globals, including rebinding.
 # A second alias dictionary would bypass user callbacks in numeric lookup tables.

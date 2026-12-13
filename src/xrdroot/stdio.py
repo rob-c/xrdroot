@@ -23,11 +23,16 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any, TextIO
+from functools import wraps
+from typing import Any, ParamSpec, TextIO, TypeVar
 
-__all__ = ["split", "active", "cwrite", "printf", "unflushed", "executed", "CStdout"]
+__all__ = ["split", "active", "cwrite", "printf", "unflushed", "unflushed_call", "executed",
+           "CStdout"]  # fmt: skip
+
+P = ParamSpec("P")
+T = TypeVar("T")
 
 #: The size of the C library's buffer on a pipe: it is written out whenever it fills.
 C_BUFFER = 4096
@@ -38,6 +43,9 @@ ROOT_SIDE = frozenset(
      "pygeom", "pyhist", "pymaths", "pyminuit", "pymultiplot", "pyrandom", "pyrdf", "pyroofit",
      "pyrootfile", "pyspectrum", "pytmva"}
 )  # fmt: skip
+#: Where ``cout``, ``printf`` and ``puts`` are, which flush when the program says so: with
+#: ``std::endl`` or ``fflush``.
+STANDARD_LIBRARY = "pycxx.std."
 #: How the name of a module a macro was translated into starts.
 TRANSLATED = "__cint"
 
@@ -67,11 +75,14 @@ class CStdout:
             data = data[os.write(self.fd, data) :]
 
 
-def _root_side(depth: int) -> bool:
-    """Whether the code writing, ``depth`` frames up, is ROOT's side rather than the script's."""
+def _writer(depth: int) -> str:
+    """The module of the code writing, ``depth`` frames up, or nothing if it has no name."""
     name = sys._getframe(depth + 1).f_globals.get("__name__", "")
-    if not isinstance(name, str):
-        return False
+    return name if isinstance(name, str) else ""
+
+
+def _root_side(name: str) -> bool:
+    """Whether code in the module ``name`` is ROOT's side rather than the script's."""
     return name.startswith(TRANSLATED) or name.partition(".")[0] in ROOT_SIDE
 
 
@@ -87,14 +98,15 @@ class _Split:
         self.once: set[str] = set()
 
     def write(self, text: str) -> int:
-        if _root_side(1):
-            self.c.write(text, flush=not self.held)
+        writer = _writer(1)
+        if _root_side(writer):
+            self.c.write(text, flush=not (self.held or writer.startswith(STANDARD_LIBRARY)))
         else:
             self.python.write(text)
         return len(text)
 
     def flush(self) -> None:
-        (self.c if _root_side(1) else self.python).flush()
+        (self.c if _root_side(_writer(1)) else self.python).flush()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.python, name)
@@ -134,6 +146,21 @@ def unflushed() -> Iterator[None]:
         yield
     finally:
         stream.held -= 1
+
+
+def unflushed_call(function: Callable[P, T]) -> Callable[P, T]:
+    """``function`` with all it prints ROOT's ``printf``, as :func:`unflushed` has it.
+
+    The context manager is a decorator too, but then what it makes is ``contextlib``'s code,
+    and a histogram with a method that is not xrdroot's own is not filled in one batch.
+    """
+
+    @wraps(function)
+    def called(*args: P.args, **keywords: P.kwargs) -> T:
+        with unflushed():
+            return function(*args, **keywords)
+
+    return called
 
 
 def executed(once: str = "") -> None:
