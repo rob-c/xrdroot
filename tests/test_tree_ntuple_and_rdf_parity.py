@@ -997,8 +997,8 @@ def test_tmemfile_external_live_buffer_zero_copy_and_copy_to_itemref() -> None:
     v2 = _make_buf("other title!")
     ro = ROOT.TMemFile("ro.root", _Shared(v1))
     t1 = ro.Get("name").GetTitle()
-    for i in range(len(v1)):
-        v1[i] = v2[i]
+    for i, b in enumerate(_external_bytes(v2)):
+        v1[i] = b - 256 if b > 127 else b
     t2 = ro.Get("name").GetTitle()
     wret = ro.WriteTObject(ROOT.TNamed("x", "y"))
 

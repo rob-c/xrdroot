@@ -1679,7 +1679,8 @@ def _copy_into_ref(container: Any, start: int, data: bytes, maxsize: Any) -> int
     room = max(0, len(container) - start)
     limit = room if maxsize is None else min(room, int(maxsize))
     count = min(limit, len(data))
-    signed = getattr(getattr(container, "dtype", None), "kind", "") == "i"
+    data_buf = getattr(container, "_data", container)
+    signed = getattr(getattr(data_buf, "dtype", None), "kind", "") == "i"
     for i in range(count):
         byte = data[i]
         container[start + i] = byte - 256 if signed and byte > 127 else byte
@@ -1751,6 +1752,7 @@ class TMemFile(TFile):
         self._reading = open_root(self._memory)
         self._keys_from(self._reading)
 
+    @templated
     def Get(self, namecycle: Any) -> Any:
         """``Get``: refresh from any live external buffer before looking up ``namecycle``."""
         if self._external is not None and not self._raw:
