@@ -60,6 +60,42 @@ from pycxx.runtime.strings import (
     find_last_of as find_last_of,
 )
 from pycxx.runtime.strings import (
+    isalnum as isalnum,
+)
+from pycxx.runtime.strings import (
+    isalpha as isalpha,
+)
+from pycxx.runtime.strings import (
+    isblank as isblank,
+)
+from pycxx.runtime.strings import (
+    iscntrl as iscntrl,
+)
+from pycxx.runtime.strings import (
+    isdigit as isdigit,
+)
+from pycxx.runtime.strings import (
+    isgraph as isgraph,
+)
+from pycxx.runtime.strings import (
+    islower as islower,
+)
+from pycxx.runtime.strings import (
+    isprint as isprint,
+)
+from pycxx.runtime.strings import (
+    ispunct as ispunct,
+)
+from pycxx.runtime.strings import (
+    isspace as isspace,
+)
+from pycxx.runtime.strings import (
+    isupper as isupper,
+)
+from pycxx.runtime.strings import (
+    isxdigit as isxdigit,
+)
+from pycxx.runtime.strings import (
     npos as npos,
 )
 from pycxx.runtime.strings import (
@@ -138,6 +174,18 @@ __all__ = [
     "find_first_of",
     "find_last_not_of",
     "find_last_of",
+    "isalnum",
+    "isalpha",
+    "isblank",
+    "iscntrl",
+    "isdigit",
+    "isgraph",
+    "islower",
+    "isprint",
+    "ispunct",
+    "isspace",
+    "isupper",
+    "isxdigit",
     "npos",
     "pointer_diff",
     "put_char",

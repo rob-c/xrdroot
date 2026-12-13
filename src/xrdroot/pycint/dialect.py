@@ -318,6 +318,13 @@ RETURNED = {
                     "GetEYhigh", "GetEXlowd", "GetEXhighd", "GetEYlowd", "GetEYhighd")},
 }
 
+#: ROOT's methods that answer a ``const char *`` in every class that has one.
+TEXT_METHODS = frozenset(
+    """c_str Data GetName GetTitle GetOption GetDrawOption ClassName GetClassName GetField
+    GetFieldName GetFieldTypeName GetTypeName GetFullTypeName GetTrueTypeName GetBinLabel
+    GetTimeFormat""".split()
+)
+
 #: ROOT's getters, whose call leaves the object as it was: a loop bound using them is fixed.
 READ_ONLY = frozenset(
     """GetN GetNbinsX GetNbinsY GetNbinsZ GetEntries GetEntriesFast GetSize GetLast GetNpar
@@ -456,6 +463,7 @@ ROOT = Dialect(
     returns={"Form": CType("char", pointer=1)},
     numeric_namespaces={"TMath": (TMATH_INTEGERS, TMATH_OVERLOADED)},
     method_returns=RETURNED,
+    text_methods=TEXT_METHODS,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
     layouts=LAYOUTS,
