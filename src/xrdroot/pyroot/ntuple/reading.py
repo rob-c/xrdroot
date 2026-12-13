@@ -63,6 +63,25 @@ def _ntuple(name: Any, place: Any) -> tuple[Any, Any]:
     return opened[str(name)], opened
 
 
+class RFieldDescriptor:
+    """``ROOT::RFieldDescriptor``: metadata of one field inside an :class:`RNTupleDescriptor`."""
+
+    def __init__(self, field: Any) -> None:
+        self._field = field
+
+    def GetFieldName(self) -> str:
+        return str(self._field.name)
+
+    def GetTypeName(self) -> str:
+        return str(self._field.type)
+
+    def GetFieldDescription(self) -> str:
+        return str(self._field.description)
+
+    def GetLogicalId(self) -> int:
+        return int(self._field.id)
+
+
 class RNTupleDescriptor:
     """``RNTupleDescriptor``: the RNTuple's name, description and size, as its header says."""
 
@@ -97,6 +116,14 @@ class RNTupleDescriptor:
     def GetNFields(self) -> int:
         """Every field, the hidden top one ROOT counts included."""
         return len(self._ntuple._store.schema.fields) + 1
+
+    def GetTopLevelFields(self) -> list[RFieldDescriptor]:
+        """``GetTopLevelFields()``: descriptors of top-level fields in schema order."""
+        return [
+            RFieldDescriptor(field)
+            for field in self._ntuple._store.schema.fields
+            if getattr(field, "top", True)
+        ]
 
     def GetClusterDescriptor(self, index: int) -> RClusterDescriptor:
         """The ``index``-th cluster, in the order the groups list them."""

@@ -24,7 +24,7 @@ import numpy as np
 
 from ._base import _TObjectLike
 
-__all__ = ["TEntryList", "TEntryListArray"]
+__all__ = ["TEntryList", "TEntryListArray", "TEventList"]
 
 #: An empty run of entries.
 _NONE = np.zeros(0, dtype=np.int64)
@@ -332,3 +332,85 @@ class TEntryListArray(TEntryList):
     """``TEntryListArray``: a ``TEntryList`` extended for sub-entry selections within arrays."""
 
     _classname = "TEntryListArray"
+
+
+class TEventList(_TObjectLike):
+    """``TEventList``: classic ROOT list of selected entry numbers with set operations."""
+
+    _classname = "TEventList"
+
+    def __init__(self, name: str = "", title: str = "") -> None:
+        super().__init__(name, title)
+        self._list: list[int] = []
+        self._directory: Any = None
+        self._reapply_cut = False
+
+    def Enter(self, entry: int) -> None:
+        idx = int(entry)
+        if idx not in self._list:
+            self._list.append(idx)
+
+    def Contains(self, entry: int) -> bool:
+        return int(entry) in self._list
+
+    def GetEntry(self, index: int) -> int:
+        pos = int(index)
+        return self._list[pos] if 0 <= pos < len(self._list) else -1
+
+    def GetIndex(self, entry: int) -> int:
+        try:
+            return self._list.index(int(entry))
+        except ValueError:
+            return -1
+
+    def GetN(self) -> int:
+        return len(self._list)
+
+    def __len__(self) -> int:
+        return len(self._list)
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(self._list)
+
+    def Reset(self, option: Any = "") -> None:
+        del option
+        self._list.clear()
+
+    def Sort(self) -> None:
+        self._list.sort()
+
+    def Add(self, other: TEventList) -> None:
+        for entry in other._list:
+            self.Enter(entry)
+
+    def Subtract(self, other: TEventList) -> None:
+        drop = set(other._list)
+        self._list = [entry for entry in self._list if entry not in drop]
+
+    def Intersect(self, other: TEventList) -> None:
+        keep = set(other._list)
+        self._list = [entry for entry in self._list if entry in keep]
+
+    def GetReapplyCut(self) -> bool:
+        return self._reapply_cut
+
+    def SetReapplyCut(self, apply: bool = False) -> None:
+        self._reapply_cut = bool(apply)
+
+    def GetDirectory(self) -> Any:
+        return self._directory
+
+    def SetDirectory(self, directory: Any) -> None:
+        from ..core.objects import SetOwnership
+
+        if self._directory is not None and hasattr(self._directory, "Remove"):
+            self._directory.Remove(self)
+        if directory is not None and directory != 0 and bool(directory):
+            real = directory.__real__() if hasattr(directory, "__real__") else directory
+            if hasattr(real, "Append"):
+                real.Append(self, True)
+            self._directory = real
+            SetOwnership(self, False)
+        else:
+            self._directory = None
+            SetOwnership(self, True)

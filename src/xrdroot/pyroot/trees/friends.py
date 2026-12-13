@@ -18,20 +18,29 @@ import numpy as np
 from ._base import ListOf
 from .reading import _Reading
 
-__all__ = ["_Friends"]
+__all__ = ["TTreeIndex", "TChainIndex", "_Friends"]
 
 
-class _Index:
+class TTreeIndex:
     """``TTreeIndex``: the entry for each pair of major and minor values."""
 
-    def __init__(self, major: str, minor: str, keys: list[tuple[int, int]]) -> None:
-        self.major = major
-        self.minor = minor
+    def __init__(
+        self,
+        major: str = "",
+        minor: str = "0",
+        keys: list[tuple[int, int]] | None = None,
+        *,
+        tree: Any = None,
+    ) -> None:
+        self.major = str(major)
+        self.minor = str(minor)
+        self._tree = tree
         #: Every entry's two values, by entry: what is written, sorted, with the tree.
-        self.keys = list(keys)
+        self.keys = list(keys or ())
         self.entries: dict[tuple[int, int], int] = {}
-        for entry, key in enumerate(keys):
+        for entry, key in enumerate(self.keys):
             self.entries.setdefault(key, entry)
+        self._sorted: list[tuple[tuple[int, int], int]] = sorted(self.entries.items())
 
     def record(self) -> Any:
         """The ``TTreeIndex`` as a file keeps it: the entries in the order their major and
@@ -44,6 +53,35 @@ class _Index:
 
     def find(self, major: Any, minor: Any) -> int:
         return self.entries.get((int(major), int(minor)), -1)
+
+    def GetEntryNumberWithIndex(self, major: Any, minor: Any = 0) -> int:
+        return self.find(major, minor)
+
+    def GetEntryNumberWithBestIndex(self, major: Any, minor: Any = 0) -> int:
+        """Return exact entry for ``(major, minor)``, else greatest entry ``<= (major, minor)``."""
+        target = (int(major), int(minor))
+        if target in self.entries:
+            return self.entries[target]
+        best = -1
+        for key, entry in self._sorted:
+            if key <= target:
+                best = entry
+            else:
+                break
+        return best
+
+    def SetTree(self, tree: Any) -> None:
+        self._tree = tree
+
+    def GetTree(self) -> Any:
+        return self._tree
+
+    def Clone(self, newname: Any = "") -> TTreeIndex:
+        del newname
+        return type(self)(self.major, self.minor, list(self.keys), tree=self._tree)
+
+    def IsValid(self) -> bool:
+        return bool(self.major)
 
     def GetMajorName(self) -> str:
         return self.major
@@ -66,6 +104,16 @@ class _Index:
                 rec.majors.tolist(), rec.minors.tolist(), rec.entries.tolist(), strict=True
             ):
                 print(f"({major}, {minor}) -> {entry}")
+
+
+class TChainIndex(TTreeIndex):
+    """``TChainIndex``: index over a ``TChain`` spanning multiple files."""
+
+    def ClassName(self) -> str:
+        return "TChainIndex"
+
+
+_Index = TTreeIndex
 
 
 def index_of(tree: Any) -> _Index | None:
@@ -146,7 +194,7 @@ class _Friends(_Reading):
         of those values - as ROOT's draw passes over an entry its friend has no match for."""
         indexed = self._indexed_read(backing, text)
         if not indexed:
-            return backing
+            return self._chain_friends(backing)
         from .copying import subset
 
         found = [self._entries_in(backing, friend._index) for _, friend in indexed]
@@ -154,6 +202,18 @@ class _Friends(_Reading):
         view = subset(backing, rows, self._name or "tree")
         for (alias, friend), matched in zip(indexed, found, strict=True):
             view.add_friend(subset(friend._backing(), matched[rows], alias), alias)
+        return view
+
+    def _chain_friends(self, backing: Any) -> Any:
+        """Attach unindexed friends to a ``Chain`` view when ``backing`` has no ``friends`` map."""
+        if not self._friends or hasattr(backing, "friends"):
+            return backing
+        from .copying import subset
+
+        view = subset(backing, np.arange(len(backing), dtype=np.int64), self._name or "tree")
+        for alias, friend in self._friends:
+            if friend._index is None:
+                view.add_friend(friend._backing(), alias)
         return view
 
     def _indexed_read(self, backing: Any, text: str) -> list[tuple[str, Any]]:
@@ -191,11 +251,16 @@ class _Friends(_Reading):
         """``GetTreeIndex()``: the index built by ``BuildIndex`` or read from file, or ``None``."""
         return self._index
 
+    def SetTreeIndex(self, index: Any) -> None:
+        """``SetTreeIndex(index)``: attach a ``TTreeIndex`` or ``TChainIndex`` to this tree."""
+        self._index = index
+
     def BuildIndex(self, major: str, minor: str = "0") -> int:
         """Index the entries by ``major`` and ``minor``; how many were indexed comes back."""
         read = self._backing().arrays([major, minor], aliases=self._aliases)
         keys = list(zip(_integers(read[major]), _integers(read[minor]), strict=False))
-        self._index = _Index(major, minor, keys)
+        cls = TChainIndex if getattr(self, "_classname", "") == "TChain" else TTreeIndex
+        self._index = cls(major, minor, keys, tree=self)
         return len(keys)
 
     def GetEntryNumberWithIndex(self, major: Any, minor: Any = 0) -> int:
@@ -203,6 +268,12 @@ class _Friends(_Reading):
         if self._index is None:
             return -1
         return int(self._index.find(major, minor))
+
+    def GetEntryNumberWithBestIndex(self, major: Any, minor: Any = 0) -> int:
+        """The exact or nearest preceding entry for ``(major, minor)``, or ``-1``."""
+        if self._index is None:
+            return -1
+        return int(self._index.GetEntryNumberWithBestIndex(major, minor))
 
     def GetEntryWithIndex(self, major: Any, minor: Any = 0) -> int:
         """Read the entry whose index values are these; its bytes, or ``-1`` if there is none."""
@@ -246,4 +317,6 @@ def _opened(name: str, filename: Any) -> tuple[Any, str]:
     named = isinstance(filename, (str, os.PathLike))
     source = open_root(os.fspath(filename)) if named else filename
     found = source.Get(tree_name) if hasattr(source, "Get") else wrap(source[tree_name])
+    if named:
+        found._friend_file = os.fspath(filename)
     return found, alias or tree_name

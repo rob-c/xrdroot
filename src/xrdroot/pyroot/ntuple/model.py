@@ -21,8 +21,108 @@ from ..core.objects import typed
 from ..stl import std
 from .fields import FieldType, RFieldPtr, field_type, inherited, is_base
 
-__all__ = ["RField", "RFieldBase", "RResult", "REntry", "RRawPtrWriteEntry", "RFieldToken",
-           "RNTupleModel"]
+__all__ = [
+    "RException",
+    "ENTupleColumnType",
+    "RField",
+    "RFieldBase",
+    "RFieldZero",
+    "RAtomicField",
+    "RVectorField",
+    "RRVecField",
+    "ROptionalField",
+    "RVariantField",
+    "RTupleField",
+    "RPairField",
+    "RArrayField",
+    "RSetField",
+    "RMapField",
+    "RRecordField",
+    "RResult",
+    "REntry",
+    "RRawPtrWriteEntry",
+    "RFieldToken",
+    "RNTupleModel",
+]
+
+
+class RException(RuntimeError):
+    """``ROOT::RException``: runtime error raised by RNTuple model, field and I/O checks."""
+
+    def what(self) -> str:
+        return str(self)
+
+
+class _RValueError(RException, ValueError):
+    """An :class:`RException` that is also a Python ``ValueError``."""
+
+
+class _RKeyError(RException, KeyError):
+    """An :class:`RException` that is also a Python ``KeyError``."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
+class ENTupleColumnType:
+    """``ROOT::ENTupleColumnType``: on-disk column storage encodings."""
+
+    kUnknown = 0
+    kIndex64 = 1
+    kIndex32 = 2
+    kSwitch = 3
+    kByte = 4
+    kChar = 5
+    kBit = 6
+    kReal64 = 7
+    kReal32 = 8
+    kReal16 = 9
+    kInt64 = 10
+    kUInt64 = 11
+    kInt32 = 12
+    kUInt32 = 13
+    kInt16 = 14
+    kUInt16 = 15
+    kInt8 = 16
+    kUInt8 = 17
+    kSplitIndex64 = 18
+    kSplitIndex32 = 19
+    kSplitReal64 = 20
+    kSplitReal32 = 21
+    kSplitInt64 = 22
+    kSplitUInt64 = 23
+    kSplitInt32 = 24
+    kSplitUInt32 = 25
+    kSplitInt16 = 26
+    kSplitUInt16 = 27
+    kReal32Trunc = 28
+    kReal32Quant = 29
+
+
+def _check_field_name(name: str) -> None:
+    """Validate a top-level or child field name according to ROOT's RNTuple naming rules."""
+    if not name:
+        raise _RValueError("name cannot be empty string")
+    if "." in name:
+        raise _RValueError(f"name '{name}' cannot contain character '.'")
+
+
+def _check_single_subfield(item: Any) -> Any:
+    """Ensure a single-child container/wrapper subfield is named ``_0``."""
+    sub_name = item.GetFieldName() if hasattr(item, "GetFieldName") else str(item)
+    if sub_name != "_0":
+        raise _RValueError(f"invalid subfield name: '{sub_name}' (expected '_0')")
+    return item
+
+
+def _check_indexed_subfields(items: Any) -> list[Any]:
+    """Ensure positional subfields are named ``_0``, ``_1``, ... in order."""
+    collected = list(items)
+    for idx, item in enumerate(collected):
+        sub_name = item.GetFieldName() if hasattr(item, "GetFieldName") else str(item)
+        if sub_name != f"_{idx}":
+            raise _RValueError(f"invalid subfield name: '{sub_name}' (expected '_{idx}')")
+    return collected
 
 #: The schemas models are made with, one number each: a model and its clones share one.
 _SCHEMAS = itertools.count(1)
@@ -105,6 +205,7 @@ class RField(RFieldBase, metaclass=_FieldClass):
         #: The qualified name of the field this one is a subfield of; empty at the top.
         self._parent = parent
         self._walked: list[RField] | None = None
+        self._column_reps: list[list[int]] = []
 
     #: The C++ type an ``RField<T>`` made by ``RField[T]`` is of.
     kind_name = "double"
@@ -129,8 +230,18 @@ class RField(RFieldBase, metaclass=_FieldClass):
     def GetDescription(self) -> str:
         return self._description
 
+    GetFieldDescription = GetDescription
+
     def SetDescription(self, description: Any) -> None:
         self._description = str(description)
+
+    def SetColumnRepresentatives(self, reps: Any) -> None:
+        """``SetColumnRepresentatives``: override on-disk column encoding representatives."""
+        self._column_reps = [[int(code) for code in group] for group in reps]
+
+    def GetColumnRepresentatives(self) -> list[list[int]]:
+        """``GetColumnRepresentatives``: the configured column encoding representatives."""
+        return [list(group) for group in self._column_reps]
 
     def Clone(self, name: Any) -> RField:
         """``Clone(newName)``: a field of the same type under another name."""
@@ -492,20 +603,52 @@ class RNTupleModel:
         """``AddField``: a field made apart - an ``RField`` or a clone of another model's."""
         name = field.GetFieldName()
         if self._frozen:
-            raise RuntimeError("invalid attempt to modify frozen model: a model a writer or a "
-                               "reader holds has the fields it was given")  # fmt: skip
+            raise RException("invalid attempt to modify frozen model: a model a writer or a "
+                             "reader holds has the fields it was given")  # fmt: skip
+        _check_field_name(name)
         if name in self._fields:
-            raise ValueError(f"field name '{name}' already exists in NTuple model")
+            raise _RValueError(f"field name '{name}' already exists in NTuple model")
         self._fields[name] = field
         if self._entry is not None:
             self._entry._values[name] = field.kind().holder()
             self._entry._fields = self._fields
 
     def GetField(self, name: Any) -> RField:
-        found = self._fields.get(str(name))
-        if found is None:
-            raise KeyError(f"invalid field: {name}")
-        return found
+        wanted = str(name)
+        if not wanted:
+            raise _RKeyError("invalid field: ''")
+        found = self._fields.get(wanted)
+        if found is not None:
+            return found
+        head, sep, _ = wanted.partition(".")
+        if sep and head in self._fields:
+            for sub in self._fields[head]._subfields():
+                if sub.GetQualifiedFieldName() == wanted:
+                    return sub
+        raise _RKeyError(f"invalid field: {name}")
+
+    def GetConstField(self, name: Any) -> RField:
+        """``GetConstField(name)``: look up a top-level or nested field by qualified name."""
+        return self.GetField(name)
+
+    def GetMutableField(self, name: Any) -> RField:
+        """``GetMutableField(name)``: look up a field while the model is unfrozen."""
+        if self._frozen:
+            raise RException("invalid attempt to modify frozen model")
+        return self.GetField(name)
+
+    def GetConstFieldZero(self) -> RFieldZero:
+        """``GetConstFieldZero()``: root container field holding every top-level field."""
+        zero = RFieldZero()
+        for field in self._fields.values():
+            zero._children[field.GetFieldName()] = field
+        return zero
+
+    def GetMutableFieldZero(self) -> RFieldZero:
+        """``GetMutableFieldZero()``: mutable root field, refused once the model is frozen."""
+        if self._frozen:
+            raise RException("invalid attempt to modify frozen model")
+        return self.GetConstFieldZero()
 
     def GetFieldNames(self) -> list[str]:
         return list(self._fields)
@@ -570,3 +713,134 @@ class RNTupleModel:
         made = self.Clone()
         made._entry = self._entry
         return made
+
+
+class RFieldZero(RFieldBase):
+    """``ROOT::RFieldZero``: synthetic root field owning an RNTuple's top-level fields."""
+
+    def __init__(self) -> None:
+        self._children: dict[str, Any] = {}
+
+    def GetFieldName(self) -> str:
+        return ""
+
+    def GetQualifiedFieldName(self) -> str:
+        return ""
+
+    def Attach(self, field: Any) -> None:
+        name = field.GetFieldName()
+        _check_field_name(name)
+        if name in self._children:
+            raise _RValueError(f"duplicate field name: '{name}'")
+        self._children[name] = field
+
+    def GetSubFields(self) -> list[Any]:
+        return list(self._children.values())
+
+
+class _SingleSubfield(RFieldBase):
+    """Base for RNTuple wrapper/collection fields requiring one subfield named ``_0``."""
+
+    def __init__(self, name: Any, item: Any) -> None:
+        self._name = str(name)
+        _check_field_name(self._name)
+        self._item = _check_single_subfield(item)
+
+    def GetFieldName(self) -> str:
+        return self._name
+
+
+class RAtomicField(_SingleSubfield):
+    """``ROOT::RAtomicField``: atomic wrapper field with ``_0`` inner subfield."""
+
+
+class RVectorField(_SingleSubfield):
+    """``ROOT::RVectorField``: ``std::vector`` field with ``_0`` item subfield."""
+
+
+class RRVecField(_SingleSubfield):
+    """``ROOT::RRVecField``: ``ROOT::RVec`` field with ``_0`` item subfield."""
+
+
+class ROptionalField(_SingleSubfield):
+    """``ROOT::ROptionalField``: ``std::optional`` field with ``_0`` value subfield."""
+
+
+class RArrayField(_SingleSubfield):
+    """``ROOT::RArrayField``: fixed-length ``std::array`` field with ``_0`` item subfield."""
+
+    def __init__(self, name: Any, item: Any, array_length: int) -> None:
+        super().__init__(name, item)
+        self._array_length = int(array_length)
+
+
+class RSetField(_SingleSubfield):
+    """``ROOT::RSetField``: ``std::set`` / ``std::unordered_set`` field with ``_0`` item."""
+
+    class ESetType:
+        kSet = 0
+        kUnorderedSet = 1
+        kMultiSet = 2
+        kUnorderedMultiSet = 3
+
+    def __init__(self, name: Any, set_type: Any, item: Any) -> None:
+        super().__init__(name, item)
+        self._set_type = int(set_type)
+
+
+class RMapField(_SingleSubfield):
+    """``ROOT::RMapField``: ``std::map`` / ``std::unordered_map`` field with ``_0`` pair."""
+
+    class EMapType:
+        kMap = 0
+        kUnorderedMap = 1
+        kMultiMap = 2
+        kUnorderedMultiMap = 3
+
+    def __init__(self, name: Any, map_type: Any, item: Any) -> None:
+        super().__init__(name, item)
+        self._map_type = int(map_type)
+
+
+class _MultiSubfield(RFieldBase):
+    """Base for positional composite fields requiring subfields named ``_0``, ``_1``, ..."""
+
+    def __init__(self, name: Any, items: Any) -> None:
+        self._name = str(name)
+        _check_field_name(self._name)
+        self._items = _check_indexed_subfields(items)
+
+    def GetFieldName(self) -> str:
+        return self._name
+
+
+class RVariantField(_MultiSubfield):
+    """``ROOT::RVariantField``: ``std::variant`` field with indexed ``_i`` alternatives."""
+
+
+class RTupleField(_MultiSubfield):
+    """``ROOT::RTupleField``: ``std::tuple`` field with indexed ``_i`` elements."""
+
+
+class RPairField(_MultiSubfield):
+    """``ROOT::RPairField``: ``std::pair`` field with ``_0`` and ``_1`` elements."""
+
+
+class RRecordField(RFieldBase):
+    """``ROOT::RRecordField``: untyped/typed struct field refusing duplicate member names."""
+
+    def __init__(self, name: Any, items: Any) -> None:
+        self._name = str(name)
+        _check_field_name(self._name)
+        seen: set[str] = set()
+        self._items: list[Any] = []
+        for item in items:
+            sub_name = item.GetFieldName()
+            _check_field_name(sub_name)
+            if sub_name in seen:
+                raise _RValueError(f"duplicate field name: '{sub_name}'")
+            seen.add(sub_name)
+            self._items.append(item)
+
+    def GetFieldName(self) -> str:
+        return self._name
