@@ -267,15 +267,20 @@ def test_the_eigen_solvers_give_lapacks_numbers():
     assert list(map(abs, (vectors(0, 0), vectors(0, 1)))) == [0, 1]
     assert list(map(abs, (vectors(1, 0), vectors(1, 1)))) == [1, 0]
     assert eigen.GetEigenValues().shape == (2,)
+    other = ROOT.TMatrixDEigen()
+    other._assign(eigen)
+    assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])
+    assert eigen._destruct() is None
+
+
+def test_the_symmetric_eigen_solver_gives_its_values_and_vectors_largest_first():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[0][1], matrix[1][0], matrix[1][1] = 2.0, 0.0, 0.0, 3.0
     symmetric = ROOT.TMatrixDSymEigen(matrix)
     assert sorted(symmetric.GetEigenValuesRe()) == pytest.approx([2, 3])
     assert [symmetric.GetEigenValues()(at) for at in range(2)] == [3, 2]  # the largest first
     vectors = symmetric.GetEigenVectors()  # a TMatrixD, as ROOT's is
     assert [vectors(i, j) for i in range(2) for j in range(2)] == [0, 1, 1, 0]
-    other = ROOT.TMatrixDEigen()
-    other._assign(eigen)
-    assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])
-    assert eigen._destruct() is None
 
 
 def test_the_symmetric_eigen_solver_gives_as_many_directions_as_rows():

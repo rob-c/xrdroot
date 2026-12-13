@@ -60,7 +60,7 @@ def test_a_generated_header_is_run_like_any_other():
     assert list(session.infer(np.array([1, 2], dtype=np.float32))) == wanted([1, 2])
 
 
-def test_a_model_knows_its_tensors_and_prints_them(capsys):
+def test_a_model_knows_its_tensors():
     model = small("SofieKnown.onnx")
     assert model.CheckIfTensorAlreadyExist("w") and not model.CheckIfTensorAlreadyExist("z")
     assert model.UseSession()
@@ -72,6 +72,11 @@ def test_a_model_knows_its_tensors_and_prints_them(capsys):
     assert model.IsInitializedTensor("w") and not model.IsInitializedTensor("h")
     assert list(model.GetTensorData["float"]("b")) == BIAS.tolist()
     assert list(model.GetTensorData["float"]("h")) == []
+
+
+def test_a_model_prints_its_tensors_its_summary_and_its_code(capsys):
+    model = small("SofieKnown.onnx")
+    model.Initialize()
     model.PrintRequiredInputTensors()
     model.PrintInitializedTensors()
     model.PrintIntermediateTensors()
