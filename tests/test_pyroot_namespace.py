@@ -116,6 +116,9 @@ def test_form_fills_a_format_as_printf_does():
         (ROOT.Form("%d%%", True), "1%"),
         (ROOT.Form("plain"), "plain"),
         (ROOT.Form("%p", 255), "0xff"),
+        (ROOT.Form("%*d|%6p|%%|%s", 4, 7, None, None), "   7|   0x0|%|(null)"),
+        (ROOT.Form("%p", ROOT.gStyle), hex(id(ROOT.gStyle))),
+        (ROOT.Form("one %d", 1, 2, 3), "one 1"),  # C reads no argument the format has no use for
     )
 
 

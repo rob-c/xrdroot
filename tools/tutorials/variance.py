@@ -15,6 +15,7 @@ first, and say in one sentence how they differ.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
@@ -39,6 +40,9 @@ __all__ = [
 
 #: How much of a contrasting line the recorded sentence quotes.
 QUOTE = 60
+
+#: A word or a number of an output, apart from what a list is written with.
+WORD = re.compile(r"[^\s,()\[\]{}]+")
 
 #: Where two runs' outputs were kept, one directory each, in the order the runs are named.
 Places = tuple[Path, Path]
@@ -215,6 +219,11 @@ def _store(tutorial: Tutorial, result: RunResult, files: Path, index: Path, draw
     index.write_text(json.dumps(rows, indent=1) + "\n")
 
 
+def _said(result: RunResult) -> Counter[str]:
+    """The words and numbers a run printed, whatever order and list each was printed in."""
+    return Counter(WORD.findall("\n".join(normalise(result.stdout))))
+
+
 def record_order(
     tutorial: Tutorial,
     settings: Settings,
@@ -228,10 +237,11 @@ def record_order(
     RooFit's message stream and a script's ``print`` are two buffers into one file, and ROOT
     interleaves them differently run to run - so the harness, which compares positionally,
     fails an output ROOT itself produced against the one draw it has cached. Such a run is
-    not a difference in *content*: its lines are the same, in another order. Each is kept as
+    not a difference in *content*: its words and numbers are the same, in another order - of
+    lines, or within one that lists a Python set, as ``(hc_bkg,hc_sig)`` does. Each is kept as
     one more of ``known_orders``' entries, which is what a match is tested against, and the
-    recording says so in its own sentence. A run whose lines differ is a different finding -
-    that is ``varying``', and the two are never mixed.
+    recording says so in its own sentence. A run with a word or a number the first has not is
+    a different finding - that is ``varying``', and the two are never mixed.
     """
     from .harness import KNOWN_ORDERS, known_orders
 
@@ -239,20 +249,20 @@ def record_order(
     recorded = [one for one, _ in known_orders(tutorial.path)]
     reference: Counter[str] | None = None
     for one in recorded:
-        reference = Counter(normalise(one.stdout))
+        reference = _said(one)
         break
     added = 0
     draws = _runs(tutorial, settings, oracle, runs, work)
     for number, (result, files) in enumerate(draws, start=1):
-        lines = Counter(normalise(result.stdout))
+        said = _said(result)
         if reference is None:
-            reference = lines
+            reference = said
             continue
-        if lines != reference or any(same_order(result, one) for one in recorded):
+        if said != reference or any(same_order(result, one) for one in recorded):
             continue
         _store(tutorial, result, files, index,
-               f"ROOT's own other draw of this tutorial, run {number}: the same lines, "
-               "interleaved in another order")  # fmt: skip
+               f"ROOT's own other draw of this tutorial, run {number}: the same words "
+               "and numbers, in another order")  # fmt: skip
         recorded.append(result)
         added += 1
     return added
