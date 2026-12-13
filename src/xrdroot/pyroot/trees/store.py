@@ -324,6 +324,9 @@ class Store:
         #: ``None`` until the tree's own baskets have been seen to pass the threshold.
         self.live_at = 0
         self.live_first: int | None = None
+        #: The entries at which ``live`` next sends something to its file: until the fill
+        #: comes to them there is nothing for it to be handed.
+        self.live_next = 0
         #: Whether a ``Write`` finished the live tree, so that a later one is a new cycle.
         self.live_done = False
 
@@ -487,6 +490,7 @@ class Store:
             empty=empty, basket_sizes=self.basket_sizes, leaf_parts=self.leaf_parts(),
         )  # fmt: skip
         tree.only_at_cluster = self.only_at_cluster
+        tree.auto_flush, tree.auto_save = self.auto_flush, self.auto_save
         tree.basket_tree = self.basket_tree or tree.name
         for slot in self.slots.values():
             codes = self.compressions.get(slot.branch)
@@ -502,9 +506,9 @@ class Store:
         ROOT sends a basket as soon as it is full and saves the tree at its first autoflush,
         so a program that asks the file mid-fill what it has written is told of the baskets
         and the record already there. This does the same: once the entries come near the
-        autoflush's threshold they are fed to a tree in the file as they are filled - one at
-        a time until the tree finds the entry its own flush comes at, then a cluster at a
-        time - so that the file says what ROOT's says at every entry.
+        autoflush's threshold they are fed to a tree in the file as they are filled, each
+        time there are enough of them to fill a basket or to end a cluster - so that the file
+        says what ROOT's says at every entry.
         """
         if self.live_done or self._live_off():
             return
@@ -512,8 +516,18 @@ class Store:
             self.live = self._made(directory, *named, False)
             self.live_dir = _bare(directory)
             self._live_watched()
-        if self.live is not None:
+        if self.live is not None and self.entries >= self.live_next:
             self._live_feed()
+            self.live_next = self.live_at + self._live_quiet()
+
+    def _live_quiet(self) -> int:
+        """How many more entries bring the live tree to its file again: those that fill its
+        next basket, or those that end the cluster or come to the save before that."""
+        ends: list[int] = [self.live.next_basket()]
+        if self.live_first is not None:
+            every = (self.live_first, self.live.auto_save)
+            ends += [count - self.live_at % count for count in every if count > 0]
+        return min(ends)
 
     def _live_watched(self) -> None:
         """Tell the live tree to say at which entry its baskets pass the autoflush, or -
@@ -558,18 +572,17 @@ class Store:
         self.live_at = self.entries
 
     def _live_crossed(self, columns: dict[str, Any], base: int) -> None:
-        """Feed one entry at a time until the tree's own baskets pass the autoflush's bytes.
+        """Feed entries until the tree's own baskets pass the autoflush's bytes, if they do.
 
-        One at a time is what tells the entry: ROOT looks at the bytes on file after every
-        ``Fill``, and only a tree holding the entries one by one can say which of them made
-        the baskets that went out pass the threshold. ``columns`` hold the entries from
-        ``base`` on.
+        ROOT looks at the bytes on file after every ``Fill``, and flushes at the entry that
+        made the baskets that went out pass the threshold: the tree is fed up to that one and
+        no further. ``columns`` hold the entries from ``base`` on.
         """
         tree = self.live
-        while self.live_at < self.entries and tree.crossed is None:
-            rows = np.array([self.live_at - base])
-            tree.extend({key: take(values, rows) for key, values in columns.items()})
-            self.live_at += 1
+        rows = np.arange(self.live_at - base, self.entries - base)
+        self.live_at += tree.extend_watched(
+            {key: take(values, rows) for key, values in columns.items()}
+        )
         if tree.crossed is not None:
             self.live_first = tree.auto_flush = int(tree.crossed)
             tree._flush_all()  # TTree::Fill flushes every basket before it resizes them
@@ -663,7 +676,8 @@ class Store:
         """
         if stop == first:
             tree.optimise_baskets(every)
-            tree.auto_save = self.auto_save = _autosave(first or 0, tree.zipped())
+            before = tree.zipped_before or tree.tot_bytes()
+            tree.auto_save = self.auto_save = _autosave(self.auto_save, first or 0, before)
         if tree.auto_save and stop % tree.auto_save == 0:
             tree.autosave()
 
@@ -687,12 +701,18 @@ class Store:
         self.live, self.live_done = None, True
 
 
-def _autosave(first: int, zipped: int) -> int:
-    """``fAutoSave`` as ``TTree::Fill`` sets it at the first autoflush, ``first`` entries in
-    and ``zipped`` bytes on file: the most whole clusters whose bytes stay within ROOT's
-    default three hundred million - at least one, so the tree is saved there and then when
-    a cluster already passes them."""
-    return max(first, first * ((AUTO_SAVE // max(zipped, 1)) // first))
+def _autosave(given: int, first: int, taken: int) -> int:
+    """``fAutoSave`` as ``TTree::Fill`` sets it at the first autoflush, ``first`` entries in.
+
+    ``given`` is what it was: so many bytes, negated - ROOT's default is three hundred million
+    - which become the most whole clusters that stay within them, at least one, so the tree is
+    saved there and then when a cluster already passes them; or so many entries, which become
+    whole clusters too. A cluster is ``taken`` to be the compressed bytes of the baskets that
+    had filled by then, the rest of them not - or, where none had, every byte unpacked.
+    """
+    if given >= 0:
+        return first * (given // first)
+    return max(first, first * ((-given // max(taken, 1)) // first))
 
 
 def _bare(directory: Any) -> Any:

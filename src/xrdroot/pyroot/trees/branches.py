@@ -244,10 +244,10 @@ class TBranch(_TObjectLike):
         return self._tree.GetReadEntry()
 
     def GetBasketSize(self) -> int:
-        """``GetBasketSize``: the bytes of an entry this branch's basket holds."""
-        store = getattr(self._tree, "_store", None)
-        if store is not None and self.GetName() in store.basket_sizes:
-            return int(store.basket_sizes[self.GetName()])
+        """``GetBasketSize``: the bytes of an entry this branch's basket holds - as it is now:
+        ``TTree::Fill`` sizes every basket anew at the tree's first autoflush."""
+        if getattr(self._tree, "_store", None) is not None:
+            return int((self._tree.GetBranch(self.GetName()) or self)._info.basket_size)
         return self._info.basket_size
 
     def SetBasketSize(self, bufsize: int = 16000) -> None:
@@ -261,6 +261,7 @@ class TBranch(_TObjectLike):
         if store is None:  # a tree read from a file: the size it was written with is the answer
             return
         store.basket_sizes[self.GetName()] = max(int(bufsize), 100 + len(self.GetName()))
+        self._tree._changed()
 
     def GetTotBytes(self) -> int:
         return self._info.tot_bytes

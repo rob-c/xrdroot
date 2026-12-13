@@ -137,3 +137,79 @@ def test_a_tstring_names_a_branch_as_the_characters_it_holds() -> None:
     value = ctypes.c_int()
     tree.Branch(ROOT.TString("v"), value, ROOT.TString("v/I"))
     assert [branch.GetName() for branch in tree.GetListOfBranches()] == ["v"]
+
+
+def test_a_branch_has_the_basket_it_was_asked_for_and_then_the_one_the_tree_gives_it() -> None:
+    """ROOT 6.40's own numbers: the sizes ``Branch`` was given, never under a hundred, and -
+    the tree flushing itself after twenty thousand bytes, 464 entries in - those
+    ``TTree::OptimizeBaskets`` gives each branch, with the baskets they come to."""
+    holder = ROOT.TFile("sizes.root", "RECREATE")
+    holder.SetCompressionLevel(0)
+    tree = ROOT.TTree("t", "t")
+    tree.SetAutoFlush(-20000)
+    x, k, v = np.ones(1), np.zeros(1, dtype="i4"), np.zeros(9, dtype="f4")
+    made = [
+        tree.Branch("x", x, "x/D", 1000), tree.Branch("y", x, 1500), tree.Branch("k", k, "k/I", 50),
+        tree.Branch("v", v, "v[k]/F", 2000), tree.Branch("z", x, "z/D"),
+    ]  # fmt: skip
+    assert [branch.GetBasketSize() for branch in made] == [1000, 1500, 100, 2000, 32000]
+    for at in range(3000):
+        k[0] = at % 9
+        tree.Fill()
+    tree.Write()
+    assert [branch.GetBasketSize() for branch in made] == [1024, 1536, 512, 7168, 21504]
+    baskets = [branch.GetWriteBasket() for branch in tree.GetListOfBranches()]
+    assert baskets == [26, 20, 85, 17, 7]
+    # the saves are worked out from what had gone out before the flush: 300000000 / 21551 / 464
+    assert (tree.GetAutoFlush(), tree.GetAutoSave()) == (464, 13920)
+    holder.Close()
+
+
+def test_a_tree_told_how_often_to_save_itself_saves_at_the_end_of_whole_clusters() -> None:
+    """``TTree::Fill`` makes what ``SetAutoSave`` was given whole clusters of the first."""
+    holder = ROOT.TFile("saves.root", "RECREATE")
+    for given, kept in ((1250, 1000), (0, 0), (-10**9, 500 * (10**9 // 4065 // 500))):
+        tree = ROOT.TTree("t", "t")
+        tree.SetAutoFlush(500)
+        tree.SetAutoSave(given)
+        assert tree.GetAutoSave() == given
+        x = np.zeros(1)
+        tree.Branch("x", x, "x/D")
+        for _ in range(1200):
+            tree.Fill()
+        tree.Write()
+        assert tree.GetAutoSave() == kept
+    holder.Close()
+
+
+def test_a_tree_told_to_flush_at_nothing_says_so() -> None:
+    holder = ROOT.TFile("never.root", "RECREATE")
+    tree = ROOT.TTree("t", "t")
+    tree.SetAutoFlush(0)
+    x = np.zeros(1)
+    tree.Branch("x", x, "x/D")
+    tree.Fill()
+    tree.Write()
+    assert tree.GetAutoFlush() == 0
+    holder.Close()
+
+
+def test_a_tree_says_what_its_baskets_on_file_take_packed_and_unpacked() -> None:
+    """ROOT 6.40's numbers, part way through the fill and at its end. The compressed ones are
+    its zlib's, so what they are held to here is that they are the smaller."""
+    holder = ROOT.TFile("bytes.root", "RECREATE")
+    tree = ROOT.TTree("t", "t")
+    x, n = np.zeros(1), np.zeros(4, dtype="i4")
+    n[0] = 1
+    tree.Branch("x", x, "x/D", 3000)
+    tree.Branch("n", n, "n[4]/I")
+    for at in range(12000):
+        x[0] = at % 100
+        if at == 7000:
+            assert tree.GetTotBytes() == 152822
+        tree.Fill()
+    assert tree.GetTotBytes() == 287686
+    tree.Write()
+    assert tree.GetTotBytes() == 290600
+    assert 0 < tree.GetZipBytes() < 20000
+    holder.Close()

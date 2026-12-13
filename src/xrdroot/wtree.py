@@ -1224,6 +1224,9 @@ class WritableTree:
         #: ``fAutoFlush``, negated - when that is watched for; 0 when it is not. ``crossed``
         #: is how many entries the tree held when its baskets first passed them.
         self.watched = 0
+        #: The compressed bytes the tree's baskets had come to when its part-filled ones were
+        #: last sent out, those not counted: what ``TTree::Fill`` works its auto-save out from.
+        self.zipped_before = 0
         self.crossed: int | None = None
         #: Whether ``TTree::AutoSave`` has written the tree into its directory while it was
         #: being filled, which leaves a key ``TTree::Print`` counts.
@@ -1249,6 +1252,8 @@ class WritableTree:
         parts = dict(leaf_parts or {})
         for column, spec in columns.items():
             self._declare(column, spec, own.get(column, basket_size), types, parts.get(column))
+        for counter in self._counters.values():  # no column declares one, but it is a branch
+            counter.basket_size = own.get(counter.name, counter.basket_size)
         self._branches = self._in_order()
 
     def _declare(
@@ -1418,7 +1423,40 @@ class WritableTree:
         for row in rows:
             self._row(row)
 
+    def extend_watched(self, arrays: Mapping[str, Any]) -> int:
+        """Add entries as :meth:`extend` does, but none after the one at which the baskets on
+        file first pass the :attr:`watched` bytes; how many were added.
+
+        ROOT looks at those bytes after every entry, and they change only when a basket goes
+        out, so the entries are added a basket's worth at a time - up to the one that fills
+        the first basket of any column to be full.
+        """
+        packed, count = self._packed(arrays)
+        batch, done = _Batch(packed, count), 0
+        while done < count and self.crossed is None:
+            filling = [
+                self._until_full(column, batch.sizes(name, done))
+                for name, column in self._columns.items()
+            ]
+            filling += [self._until_full(counter, None) for counter in self._counters.values()]
+            step = min(count - done, *filling)
+            self._take(batch.rows(done, done + step), step)
+            done += step
+        return done
+
+    def next_basket(self) -> int:
+        """How many more entries fill a basket, the one that fills it among them: until that
+        one, nothing goes to the file. It is known where every entry of every column is one
+        size; where one is not, the very next entry might be it."""
+        if any(isinstance(column, _Variable) for column in self._branches):
+            return 1
+        return min(self._until_full(column, None) for column in self._branches)
+
     def _columns_at_once(self, arrays: Mapping[str, Any]) -> None:
+        self._take(*self._packed(arrays))
+
+    def _packed(self, arrays: Mapping[str, Any]) -> tuple[dict[str, Packed], int]:
+        """Many entries of every column, packed, and how many they are."""
         self._require_open()
         self._require_columns(arrays)
         packed = {name: col.pack_many(arrays[name]) for name, col in self._columns.items()}
@@ -1429,7 +1467,7 @@ class WritableTree:
                 f"({', '.join(f'{name}: {count}' for name, count in counts.items())}); a "
                 f"tree whose columns disagree about that is a tree nothing can read"
             )
-        self._take(packed, next(iter(counts.values())))
+        return packed, next(iter(counts.values()))
 
     def _row(self, row: Mapping[str, Any]) -> None:
         """One entry: packed in full before any of it is kept."""
@@ -1481,8 +1519,7 @@ class WritableTree:
         if self.only_at_cluster:  # ROOT's one-basket-per-cluster: nothing closes on size
             column.keep(raw, None)
             return
-        room = column.basket_size - self._basket_keylen(column) - column.size
-        per = max(1, -(-room // column.size))
+        per = self._per_basket(column)
         at = 0
         while at < len(raw):
             take = (per - column.pending) * column.size
@@ -1506,21 +1543,38 @@ class WritableTree:
         if self.only_at_cluster:  # ROOT's one-basket-per-cluster: nothing closes on size
             column.keep(raw, sizes)
             return
-        ends = np.cumsum(sizes)
-        keylen = self._basket_keylen(column)
-        done = 0
+        at = done = 0
         while done < len(sizes):
-            base = int(ends[done - 1]) if done else 0
-            held = len(column.buffer) - base
-            counts = column.pending + np.arange(1, len(sizes) - done + 1)
-            weights = keylen + held + ends[done:] + 2 * 4 * counts + sizes[done:]
-            over = np.flatnonzero(weights >= column.basket_size)
-            stop = done + int(over[0]) + 1 if len(over) else len(sizes)
-            column.keep(raw[base : int(ends[stop - 1])], sizes[done:stop])
-            done = stop
-            if len(over):
+            filling = self._until_full(column, sizes[done:])
+            rows = sizes[done : done + filling]
+            full = len(rows) == filling
+            end = at + int(rows.sum())
+            column.keep(raw[at:end], rows)
+            at, done = end, done + len(rows)
+            if full:
                 yield done
                 self._flush(column, self._entries + done)
+
+    def _until_full(self, column: _Column, sizes: np.ndarray[Any, Any] | None) -> int:
+        """How many more entries fill a column's basket, the one that fills it among them.
+
+        ``sizes`` are those of the entries to come where they differ; if all of them do not
+        fill it, the answer is one more than they are.
+        """
+        if sizes is None:
+            return self._per_basket(column) - column.pending
+        # Eight bytes of every entry are its offsets', so no basket holds more than these.
+        near = sizes[: column.basket_size // 8 + 1]
+        counts = column.pending + np.arange(1, len(near) + 1)
+        held = self._basket_keylen(column) + len(column.buffer)
+        weights = held + np.cumsum(near) + 2 * 4 * counts + near
+        over = np.flatnonzero(weights >= column.basket_size)
+        return int(over[0]) + 1 if len(over) else len(sizes) + 1
+
+    def _per_basket(self, column: _Column) -> int:
+        """How many entries of one size close a basket of the column."""
+        room = column.basket_size - self._basket_keylen(column) - column.size
+        return max(1, -(-room // column.size))
 
     def _basket_keylen(self, column: _Column) -> int:
         """How long the key of each of a column's baskets is: the wide key ROOT gives them."""
@@ -1656,6 +1710,7 @@ class WritableTree:
 
     def _flush_all(self) -> None:
         """Send out every basket part filled, so what comes next starts a basket afresh."""
+        self.zipped_before = self.zipped()
         for column in self._branches:
             self._flush(column)
 
@@ -1925,6 +1980,35 @@ def _sized(
         size = size - size % 512 + 512
     size = max(size, one, low)
     return high if size > TOO_BIG else size
+
+
+class _Batch:
+    """Entries packed for every column, to be taken a few at a time."""
+
+    def __init__(self, packed: dict[str, Packed], count: int) -> None:
+        self.packed, self.count = packed, count
+        #: Where each entry of a column ends, for those whose entries differ in size.
+        self.ends = {
+            name: np.cumsum(sizes) for name, (_, sizes) in packed.items() if sizes is not None
+        }
+
+    def sizes(self, name: str, low: int) -> np.ndarray[Any, Any] | None:
+        """The sizes of a column's entries from ``low`` on, where they differ."""
+        sizes = self.packed[name][1]
+        return None if sizes is None else sizes[low:]
+
+    def rows(self, low: int, high: int) -> dict[str, Packed]:
+        """The entries from ``low`` up to ``high``, packed as they were."""
+        return {name: self._column(name, low, high) for name in self.packed}
+
+    def _column(self, name: str, low: int, high: int) -> Packed:
+        raw, sizes = self.packed[name]
+        if sizes is None:
+            width = len(raw) // self.count
+            return raw[low * width : high * width], None
+        ends = self.ends[name]
+        begin = int(ends[low - 1]) if low else 0
+        return raw[begin : int(ends[high - 1])], sizes[low:high]
 
 
 def _interleaved(feeds: list[Iterator[int]]) -> None:

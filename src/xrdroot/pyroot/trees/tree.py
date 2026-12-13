@@ -168,6 +168,10 @@ def _root_branch_name(name: str, given: Any, splitlevel: int) -> str:
     return name[:-1]
 
 
+#: The least ``TBranch``'s constructor makes a basket, whatever it is asked for.
+SMALLEST_BASKET = 100
+
+
 def _arranged(address: Any, leaflist: Any, bufsize: int, splitlevel: int) -> tuple[Any, ...]:
     """``Branch``'s arguments in their places, whichever of ROOT's forms they came in.
 
@@ -335,6 +339,7 @@ class TTree(_Player):
             self._own(slot.name, one)
         if len(leaves) > 1:
             store.titles[name] = title
+        store.basket_sizes[name] = max(int(bufsize), SMALLEST_BASKET)
         return self._added(name)
 
     def Bronch(
@@ -607,7 +612,20 @@ class TTree(_Player):
         return read_stream(self, stream, str(descriptor), apart)
 
     def SetAutoSave(self, autos: int = -300_000_000) -> None:
-        """How often ROOT saves the header while filling; here it is saved by Write."""
+        """``SetAutoSave``: how many entries there are between the tree's own saves, or how many
+        compressed bytes when negative; none at all for 0. ``TTree::Fill`` makes whole
+        clusters of either at the tree's first autoflush."""
+        store = self._store_if_writable("SetAutoSave")
+        if store is not None:
+            store.auto_save = int(autos)
+
+    def GetTotBytes(self) -> int:
+        """``GetTotBytes``: what the baskets of every branch on file take unpacked, keys and all."""
+        return sum(int(branch.tot_bytes) for branch in self._layout())
+
+    def GetZipBytes(self) -> int:
+        """``GetZipBytes``: what the baskets of every branch on file take as they are there."""
+        return sum(int(branch.zip_bytes) for branch in self._layout())
 
     def SetAutoFlush(self, autof: int = -30_000_000) -> None:
         """``SetAutoFlush``: how many entries make a cluster, so the tree flushes where one ends.
