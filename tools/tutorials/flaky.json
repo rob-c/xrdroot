@@ -298,6 +298,28 @@
     "draw": "a different file",
     "runs": 5
    }
+  ],
+  "hsimple.py": [
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 93 of 102 places, first at 0: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 88 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 90 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   },
+   {
+    "path": "hsimple.py",
+    "draw": "a different file: py-hsimple.root: hpx: contents differ in 93 of 102 places, first at 1: 0.0 and 1.0",
+    "runs": 5
+   }
   ]
  }
 }
