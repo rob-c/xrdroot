@@ -851,7 +851,7 @@ class TTree(_Player):
         """
         from .viewer import TTreeViewer
 
-        viewer = TTreeViewer(self)
+        viewer = TTreeViewer(self, announced=False)
         viewer.Show()
         return viewer
 

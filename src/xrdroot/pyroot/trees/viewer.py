@@ -15,13 +15,18 @@ graphical cuts, see :mod:`~xrdroot.pyroot.trees.cuts`.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from ...scan import scan
 from ...treedraw import draw
 from ...treeview import TTreeViewer as _Spreadsheet
 from ...treeview import _asked, _where
+from ..core.strings import TString
+from .viewerface import NoTree, ViewerFace
 
 __all__ = ["TTreeViewer"]
 
@@ -83,8 +88,19 @@ class _CutTree:
         return len(self._tree)
 
 
-class TTreeViewer(_Spreadsheet):
+def _in_roots_name(tree: Any) -> Any:
+    """An engine tree as ``TFile::Get`` hands it back, which is what ROOT's methods are on."""
+    from . import wrap  # the package, which this module is a part of
+
+    return wrap(tree)
+
+
+class TTreeViewer(ViewerFace, _Spreadsheet):
     """``TTreeViewer(tree)``: the tree as a spreadsheet — browse, page, plot, cut.
+
+    ``TTreeViewer(name)`` takes the tree of that name, and ``TTreeViewer()`` none, which a
+    session that ``SaveSource`` wrote gives it afterwards. What a macro sets on the axes, draws
+    and records is in :mod:`.viewerface`.
 
     >>> viewer = TTreeViewer(tree)                  # doctest: +SKIP
     >>> viewer[0:50]                                # the first page of rows
@@ -95,8 +111,22 @@ class TTreeViewer(_Spreadsheet):
 
     classname = "TTreeViewer"
 
-    def __init__(self, source: Any) -> None:
-        super().__init__(source)
+    def __init__(self, source: Any = None, announced: bool = True) -> None:
+        named = source is None or isinstance(source, (str, TString))
+        self._look_at(NoTree() if named else source)
+        self._begin()
+        if named:
+            self._announce()
+            self.SetTreeName(source)
+        elif announced and hasattr(source, "_xrd"):
+            self._announce()
+            self.SetTree(source)
+        else:  # opened from Python, where what ROOT's prints would be in the way
+            self._hold(source if hasattr(source, "_xrd") else _in_roots_name(source))
+
+    def _look_at(self, source: Any) -> None:
+        """Read from ``source`` from now on: a session of its own, with no cut yet."""
+        _Spreadsheet.__init__(self, source)
         #: The tree as it was handed in - the pyroot one, whose directory says whether a file
         #: is still being written - since what this viewer reads through is the engine tree.
         self._source = source
@@ -170,9 +200,19 @@ class TTreeViewer(_Spreadsheet):
         from ...gui.browser import qt
 
         served = bool(qt.OPEN)
-        qtbench.open_window(paths=[where[0]], tree=where[1], session=None)
+        with self._session_file() as session:
+            qtbench.open_window(paths=[where[0]], tree=where[1], session=session)
         if not served:
             qt.run()
+
+    @contextmanager
+    def _session_file(self) -> Iterator[str | None]:
+        """What was drawn here as the session the window opens with, if anything was."""
+        if not self.session.steps:
+            yield None
+            return
+        with TemporaryDirectory() as folder:
+            yield self.save_session(str(Path(folder) / "session.json"))
 
     def _aliases(self) -> Mapping[str, str] | None:
         """A selection's names: the tree's own aliases and the session's graphical cuts."""

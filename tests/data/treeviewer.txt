@@ -1,0 +1,186 @@
+(TTreeViewer *) ADDRESS
+1 10
+0 '' '-empty-' '' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '' '-empty-' '' 0 1
+4 '' '' '' 0 0
+5 '' '-empty-' '' 0 1
+6 '' '-empty-' '' 0 1
+7 '' '-empty-' '' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 '' '-empty-' '' 0 1
+16 '' '-empty-' '' 0 1
+0 0 1
+(TTreeViewer *) ADDRESS
+File name : treeviewer.root
+1 10 '' 1 0
+0 '' '-empty-' '' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '' '-empty-' '' 0 1
+4 '' '' '' 0 0
+5 '' '-empty-' '' 0 1
+6 '' '-empty-' '' 0 1
+7 '' '-empty-' '' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 'px' 'px' 'px' 0 1
+16 'py' 'py' 'py' 0 1
+17 'n' 'n' 'n' 0 1
+Tree found
+found at index 0
+Tree found
+found at index 0
+0 '~Twice+1' '~More' 'sqrt(px*px+py*py)*2+1' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '~Cut1&&n>3' '~Both' 'px>0&&n>3' 0 1
+4 '' '' '' 0 0
+5 'sqrt(px*px+py*py)' '~Pt' 'sqrt(px*px+py*py)' 0 1
+6 'px>0' '~Cut1' 'px>0' 1 1
+7 '~Pt*2' '~Twice' 'sqrt(px*px+py*py)*2' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 'px' 'px' 'px' 0 1
+16 'py' 'py' 'py' 0 1
+17 'n' 'n' 'n' 0 1
+htemp 'sqrt(px*px+py*py)*2+1 {px>0&&n>3}' 'More' '' '' 21 100 5.93033
+htemp 'sqrt(px*px+py*py)*2+1 {px>0&&n>3}' 'More' '' '' 21 100 5.93033
+0 ''
+'~Twice+1' '~Twice+1' '~More' '' '-empty-' '~Cut1&&n>3' 0 1
+'Py and px' '' '' 0 1
+the code ran
+htemp 'Py and px' 'px' 'up' '' 21 40 2
+htemp '~Twice+1' 'More' '' '' 21 100 5.93033
+Py and px Py and px ~Twice+1 ~Twice+1 Py and px
+Py and px Py and px
+changed e 1
+1 0 printf("more\n");
+more
+C++ Macro file: saved.C has been generated
+1 ~Twice+1
+only
+0 1
+************************************************
+*    Row   *        px *        py *         n *
+************************************************
+*        0 *        -3 *        -2 *         0 *
+*        1 *        -2 *        -1 *         1 *
+*        2 *        -1 *         0 *         2 *
+************************************************
+==> 3 selected entries
+Graphics option lego not valid for 3D histograms
+htemp 'n:py:px' 'px' 'py' 'n' -1 20 -1
+htemp 'n:py' 'py' 'n' '' 0 40 0
+shown
+0 'n' 'n' 'n' 0 1
+1 'py' 'py' 'py' 0 1
+2 'n' '~n' 'n' 0 1
+3 'n<3' '~few' 'n<3' 0 1
+4 'px:py:n' 'Scan box' 'px:py:n' 0 1
+5 'sqrt(px*px+py*py)' '~Pt' 'sqrt(px*px+py*py)' 0 1
+6 'px>0' '~Cut1' 'px>0' 1 1
+7 '~Pt*2' '~Twice' 'sqrt(px*px+py*py)*2' 0 1
+8 '~Pt*2' '~Twice' 'sqrt(px*px+py*py)*2' 0 1
+9 'n' '~n' 'n' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 'px' 'px' 'px' 0 1
+16 'py' 'py' 'py' 0 1
+17 'n' 'n' 'n' 0 1
+11 0
+0
+0 '' '-empty-' '' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '' '-empty-' '' 0 1
+4 '' 'Scan box' '' 0 1
+5 '' '-empty-' '' 0 1
+6 '' '-empty-' '' 0 1
+7 '' '-empty-' '' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 '' '-empty-' '' 0 1
+16 'px' 'px' 'px' 0 1
+17 'py' 'py' 'py' 0 1
+18 'n' 'n' 'n' 0 1
+50
+1
+(TTreeViewer *) ADDRESS
+File name : treeviewer.root
+1
+(TTreeViewer *) ADDRESS
+File name : treeviewer.root
+0 '' '-empty-' '' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '' '-empty-' '' 0 1
+4 '' '' '' 0 0
+5 '' '-empty-' '' 0 1
+6 '' '-empty-' '' 0 1
+7 '' '-empty-' '' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 'pos' 'pos' 'pos' 0 1
+16 'pos.x' 'pos.x' 'pos.x' 0 1
+17 'pos.y' 'pos.y' 'pos.y' 0 1
+18 'pos.hits' 'pos.hits' 'pos.hits' 0 1
+19 'size' 'size' 'size' 0 1
+20 'v' 'v' 'v' 0 1
+21 'm' 'm' 'm' 0 1
+File name : treeviewer.root
+0 '' '-empty-' '' 0 1
+1 '' '-empty-' '' 0 1
+2 '' '-empty-' '' 0 1
+3 '' '-empty-' '' 0 1
+4 '' '' '' 0 0
+5 '' '-empty-' '' 0 1
+6 '' '-empty-' '' 0 1
+7 '' '-empty-' '' 0 1
+8 '' '-empty-' '' 0 1
+9 '' '-empty-' '' 0 1
+10 '' '-empty-' '' 0 1
+11 '' '-empty-' '' 0 1
+12 '' '-empty-' '' 0 1
+13 '' '-empty-' '' 0 1
+14 '' '-empty-' '' 0 1
+15 'px' 'px' 'px' 0 1
+16 'py' 'py' 'py' 0 1
+17 'n' 'n' 'n' 0 1
+(TTree *) ADDRESS
+1
+(TTree *) ADDRESS
+more another
+1 |px*2|||
+py ~up ~up '' 1
+1

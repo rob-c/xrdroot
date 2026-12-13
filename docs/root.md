@@ -3115,6 +3115,29 @@ written, or one in memory, is told in one sentence on standard error what to run
 once its file is closed, and no window is opened. A batch session (`xrdroot run`,
 the tutorial and suite harnesses, a test) opens nothing and says nothing.
 
+A macro that sets ROOT's viewer up itself is answered by the same viewer.
+`TTreeViewer("T")` takes the tree of that name and `TTreeViewer()` none until
+`SetTreeName`; `ExpressionItem(i)` is a `TTVLVEntry` - X, Y, Z, the cut and the scan
+list, then the user's own expressions (`SetNexpressions`) and the tree's leaves - and
+an alias that begins with `~` may be used in the others. `ExecuteDraw` is `TTree::Draw`
+of them. A `TTVSession` keeps `TTVRecord`s, each what was on the axes, the cut, the
+option and the code to run, and `Show` draws one again:
+
+```cpp
+auto viewer = new TTreeViewer("T");
+viewer->ExpressionItem(5)->SetExpression("sqrt(px*px+py*py)", "~pt");
+viewer->ExpressionItem(0)->SetExpression("~pt*2", "~twice");
+auto session = new TTVSession(viewer);
+viewer->SetSession(session);
+session->Show(session->AddRecord());
+viewer->SaveSource("again.C");            // a macro that opens all of this again
+```
+
+Each draw is a step of the viewer's own session, so `viewer.Show()` opens the workbench
+with those pictures in it. The macro `SaveSource` writes runs here and in ROOT; the one
+ROOT 6.40 writes itself does not compile. What is only for ROOT's own window - the
+dialogue of `EditExpression`, `ExecuteSpider`, `ProcessMessage` - is refused by name.
+
 The viewer is also where the studies live — the four an analysis asks for by
 habit, each one gesture from the grid:
 
