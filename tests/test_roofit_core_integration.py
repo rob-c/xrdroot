@@ -115,12 +115,21 @@ def three_variables() -> RooFormulaVar:
     return RooFormulaVar("three", "three", "q*z*z+y*y", RooArgList(q, y, z))
 
 
-def test_two_closed_dimensions_are_integrated_by_cubature_once_per_event() -> None:
-    """ROOT's ``RooAdaptiveIntegratorND``, for ``q`` = 1 and 2.5: 193.33 and 233.33."""
+def integrated_by_cubature(first: float) -> None:
+    """``RooAdaptiveIntegratorND``'s integrals for ``q`` = 1 and 2.5: 193.33 and 233.33."""
     three = three_variables()
-    assert float(three.integrate(frozenset({"y", "z"}), {})) == 193.3333333333333
+    assert float(three.integrate(frozenset({"y", "z"}), {})) == first
     found = three.integrate(frozenset({"y", "z"}), {"q": np.array([1.0, 2.5])})
-    assert found.tolist() == [193.3333333333333, 233.33333333333331]
+    assert found.tolist() == [first, 233.33333333333331]
+
+
+def test_two_closed_dimensions_are_integrated_by_cubature_once_per_event(unfused: None) -> None:
+    """ROOT's on x86-64, whose compiler rounds the rule's products and sums apart."""
+    integrated_by_cubature(193.3333333333333)
+
+
+def test_a_cubature_fused_as_on_arm64_gives_that_machines_last_digit(fused: None) -> None:
+    integrated_by_cubature(193.33333333333331)
 
 
 def test_two_closed_dimensions_are_announced_as_the_adaptive_integrator(capsys: Any) -> None:

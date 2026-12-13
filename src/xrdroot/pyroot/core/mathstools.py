@@ -18,12 +18,14 @@ import numpy as np
 from ...fit.defaults import DEFAULTS
 from ...tmva import genetic as tmva_genetic
 from . import fitdata, messages
+from .distsampler import UnBinData, create_sampler
 from .funcbase import (
     IBaseFunctionMultiDim,
     IBaseFunctionOneDim,
     IGradientFunctionMultiDim,
     IGradientFunctionOneDim,
 )
+from .minimizervariables import VariableSettings
 from .refs import store
 
 __all__ = [
@@ -600,6 +602,7 @@ class _FitNamespace:
     FitConfig = FitConfig
     ParameterSettings = ParameterSettings
     BinData = fitdata.BinData
+    UnBinData = UnBinData
     Chi2Function = fitdata.Chi2Function
     #: ``ROOT::Fit::Chi2FCN``: the same chi-square under the name ROOT's own fit code
     #: gives it, a class template whose argument a macro has to write out.
@@ -613,7 +616,7 @@ class _FitNamespace:
 Fit = _FitNamespace()
 
 
-class Minimizer:
+class Minimizer(VariableSettings):
     """``ROOT::Math::Minimizer``, as ``Factory::CreateMinimizer("Minuit2")`` makes one."""
 
     def __init__(self, name: str = "Minuit2", algorithm: str = "") -> None:
@@ -622,6 +625,7 @@ class Minimizer:
                           "strategy": 1}  # fmt: skip
         self._fcn: Any = None
         self._variables: dict[int, list[Any]] = {}
+        self._fixed: set[int] = set()
         self._found: Any = None
 
     def SetMaxFunctionCalls(self, calls: int) -> None:
@@ -687,18 +691,26 @@ class Minimizer:
     def Minimize(self) -> bool:
         """``Minimize``: MIGRAD from the variables set, and - at print level 1 - ROOT's lines."""
         order = sorted(self._variables)
-        names = [self._variables[at][0] for at in order]
-        made = _minuit(self._fcn, [self._variables[at][1] for at in order], names)
-        made.errors = [self._variables[at][2] for at in order]
-        for place, at in enumerate(order):
-            bounds = self._variables[at][3]
-            made.limits[place] = bounds if bounds is not None else (-np.inf, np.inf)
-        made.tol, made.strategy = self._settings["tolerance"], self._settings["strategy"]
+        set_up = [self._variables[at] for at in order]
+        made = self._about_to_minimise(set_up, [at in self._fixed for at in order])
         made.migrad(ncall=self._settings["calls"] or None, iterate=1, use_simplex=False)
         self._found = made
         if self._settings["print"] > 0:
-            self._report(names)
+            self._report([variable[0] for variable in set_up])
+        # the next minimisation begins where this one ended, with steps of the errors found
+        for variable, value, error in zip(set_up, made.values, made.errors, strict=True):
+            variable[1:3] = float(value), float(error) or variable[2]
         return bool(made.valid)
+
+    def _about_to_minimise(self, set_up: list[list[Any]], fixed: list[bool]) -> Any:
+        """Minuit2 about to minimise the function from what the variables are set to."""
+        names, values, errors, limits = zip(*set_up, strict=True)
+        made = _minuit(self._fcn, list(values), list(names))
+        made.errors = errors
+        # whole lists: an element put in what the minimiser gives back of them changes nothing
+        made.limits, made.fixed = [_open_ended(ends) for ends in limits], fixed
+        made.tol, made.strategy = self._settings["tolerance"], self._settings["strategy"]
+        return made
 
     def _report(self, names: list[str]) -> None:
         found, settings = self._found, self._settings
@@ -707,8 +719,16 @@ class Minimizer:
         verdict = "Valid minimum" if found.valid else "Invalid minimum"
         print(f"{self._name}Minimizer : {verdict} - status = {self.Status()}")
         print(f"FVAL  = {found.fval:.18g}\nEdm   = {found.fmin.edm:.18g}\nNfcn  = {found.nfcn}")
-        for name, value, error in zip(names, found.values, found.errors, strict=False):
-            print(f"{name}\t  = {value:g}\t +/-  {error:g}")
+        for at, name, value, error in zip(sorted(self._variables), names, found.values,
+                                          found.errors, strict=False):  # fmt: skip
+            spread = "" if at in self._fixed else f" +/-  {error:g}"
+            print(f"{name}\t  = {value:g}\t{spread}{self._note(at)}")
+
+    def _note(self, index: int) -> str:
+        """What Minuit2 says of a variable that is not free to go anywhere."""
+        if index in self._fixed:
+            return " (fixed)"
+        return "\t(limited)" if self._variables[index][3] is not None else ""
 
     def GetMinosError(self, index: int, errLow: Any = None, errUp: Any = None,
                       option: int = 0) -> bool:  # fmt: skip
@@ -839,7 +859,7 @@ class GeneticMinimizer(Minimizer):
         #: when one is given, so that a search is repeatable from the constructor alone.
         self._parameters.fSeed = int(i)
         self._ranges: dict[int, tuple[float, float]] = {}
-        self._fixed: dict[int, float] = {}
+        self._pinned: dict[int, float] = {}
         self._result: list[float] = []
         self._ndim = 0
         self._best = math.inf
@@ -857,7 +877,7 @@ class GeneticMinimizer(Minimizer):
         ``Clear`` does - ``SetFunction`` starts from here, so set the variables after it.
         The status of the last search stays, as ROOT's own ``Clear`` leaves it."""
         self._fcn = None
-        self._ranges, self._fixed, self._result = {}, {}, []
+        self._ranges, self._pinned, self._result = {}, {}, []
         self._ndim, self._best, self._calls = 0, math.inf, 0
 
     def SetFunction(self, fcn: Any) -> None:
@@ -891,7 +911,7 @@ class GeneticMinimizer(Minimizer):
         The function is given the value at every point the search tries rather than the
         coordinate being drawn, so ``NFree`` counts what is left to search over.
         """
-        self._fixed[int(index)] = float(value)
+        self._pinned[int(index)] = float(value)
         return True
 
     def SetParameters(self, parameters: GeneticMinimizerParameters) -> None:
@@ -985,14 +1005,14 @@ class GeneticMinimizer(Minimizer):
     def _ranges_in_order(self) -> list[tuple[float, float]]:
         """The ranges of the coordinates the search may move, in the order of their
         indices, which is the order the function's own coordinates are in."""
-        return [self._ranges[at] for at in sorted(self._ranges) if at not in self._fixed]
+        return [self._ranges[at] for at in sorted(self._ranges) if at not in self._pinned]
 
     def _point(self, factors: Any) -> list[float]:
         """The function's coordinates: the ones drawn, with the fixed values filled in."""
-        if not self._fixed:
+        if not self._pinned:
             return list(factors)
         free = iter(factors)
-        return [self._fixed[at] if at in self._fixed else next(free) for at in range(self._ndim)]
+        return [self._pinned[at] if at in self._pinned else next(free) for at in range(self._ndim)]
 
     def _evaluate(self, factors: Any) -> float:
         """The function at one point of the population, as the search asks for it."""
@@ -1051,6 +1071,12 @@ class GeneticMinimizer(Minimizer):
         return self._status
 
 
+def _open_ended(bounds: Any) -> tuple[float, float]:
+    """A variable's limits as two numbers, infinite on a side that has none."""
+    low, high = bounds or (None, None)
+    return -np.inf if low is None else low, np.inf if high is None else high
+
+
 def _minuit(fcn: Any, start: Any, names: list[str]) -> Any:
     """iminuit's Minuit over ``fcn``, with its gradient when it can say one."""
     from ...fit import minuit as core
@@ -1077,7 +1103,10 @@ def _no_gradient() -> bool:
 
 
 class Factory:
-    """``ROOT::Math::Factory``: minimisers by name - Minuit2's, or the genetic search."""
+    """``ROOT::Math::Factory``: minimisers by name - Minuit2's, or the genetic search - and the
+    samplers of a distribution, UNU.RAN's or FOAM's."""
+
+    CreateDistSampler = staticmethod(create_sampler)
 
     @staticmethod
     def CreateMinimizer(name: Any = "Minuit2", algorithm: Any = "") -> Minimizer:

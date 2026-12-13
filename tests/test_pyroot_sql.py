@@ -49,16 +49,19 @@ def test_a_row_and_a_result_say_nothing_outside_their_range():
     assert result.GetFieldName(-1) is None
 
 
-def test_an_exec_answers_the_rows_a_statement_touched(server):
+def test_an_exec_answers_whether_the_statement_ran(server):
     server.Query("CREATE TABLE b (i INTEGER)")
-    assert server.Exec("INSERT INTO b VALUES (1)") == 0
+    assert server.Exec("INSERT INTO b VALUES (1)") is True
 
 
 def test_the_server_names_its_database_and_its_user(server):
     assert server.GetDataBase().endswith("queries.db")
     assert (server.GetHost(), server.GetUser()) == ("", "")
-    assert TSQLServer.GetDB() == "SQLite"
+    assert server.GetDBMS() == "SQLite" and server.GetDB() == server.GetDataBase()
+    assert server.GetPort() == 0 and server.ServerInfo().startswith("SQLite 3.")
+    assert server.IsConnected() is True and TSQLServer().IsConnected() is False
     server.Close()
+    assert server.IsConnected() is False
 
 
 def test_a_bare_server_is_an_interface_and_says_so():
@@ -132,3 +135,43 @@ def test_a_tables_columns_carry_their_sql_type(server):
 def test_a_column_of_an_unknown_type_answers_zero():
     assert TSQLColumnInfo("x", "WEIRD").GetType() == 0
     assert TSQLTableInfo().GetColumnsCount() == 0
+
+
+def test_connect_opens_the_sqlite_file_of_a_url_and_keeps_what_is_put_in_it(tmp_path):
+    url = f"sqlite://{tmp_path / 'kept.db'}"
+    first = TSQLServer.Connect(url, "me", "pw")
+    assert isinstance(first, TSQLiteServer) and first.GetUser() == "me"
+    first.Exec("CREATE TABLE a (i INT, s TEXT, r REAL)")
+    first.Exec("INSERT INTO a VALUES (2, NULL, 1e10)")
+    first.Close()
+    row = TSQLServer.Connect(url, "", "").Query("SELECT * FROM a").Next()
+    assert row.GetFields() == ["2", None, "10000000000.0"]  # SQLite's own text of a number
+
+
+def test_connect_gives_nothing_for_a_file_it_cannot_open_or_a_kind_there_is_not(capfd):
+    assert TSQLServer.Connect("nothing://x", "", "") is None
+    assert TSQLServer.Connect("sqlite://no/such/dir/x.db", "", "") is None
+    assert capfd.readouterr().err == (
+        "Error in <TSQLiteServer::TSQLiteServer>: opening of no/such/dir/x.db failed with "
+        "error: 14 unable to open database file\n"
+    )
+
+
+def test_connect_to_a_server_there_is_no_client_for_says_so():
+    with pytest.raises(UnsupportedFeatureError, match="has no mysql client; it opens SQLite"):
+        TSQLServer.Connect("mysql://localhost/test", "nobody", "")
+
+
+def test_a_statement_sqlite_refuses_is_an_error_message_and_no_result(server, capfd):
+    assert server.Exec("nonsense") is False and server.Query("bad query") is None
+    assert capfd.readouterr().err == (
+        'Error in <TSQLiteServer::Exec>: SQL Error: 1 near "nonsense": syntax error\n'
+        'Error in <TSQLiteServer::Query>: SQL Error: 1 near "bad": syntax error\n'
+    )
+
+
+def test_a_real_number_is_text_as_sqlite_writes_it():
+    """A third has fifteen digits or seventeen, by the version of SQLite."""
+    row = TSQLRow([1.5, 2.0, 1e20, 1 / 3])
+    assert row.GetFields()[:3] == ["1.5", "2.0", "1.0e+20"]
+    assert row.GetField(3).startswith("0.333333333333333")

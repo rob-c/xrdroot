@@ -1087,6 +1087,51 @@ class TF3(TF2):
     def GetZmax(self) -> float:
         return self.GetRange()[5]
 
+    def _boxes(self) -> Any:
+        """``GetRandom3``'s table, made once for the function as it is: the running sum of its
+        size at the middle of each of ``Npx`` by ``Npy`` by ``Npz`` boxes, x fastest, over the
+        whole of it - or nothing for a function that is zero in all of them."""
+        counts, limits = self._counts(), self.GetRange()
+        key = (tuple(self._xrd.parameters), limits, *counts)
+        held = self.__dict__.get("_table")
+        if held is not None and held[0] == key:
+            return held[1]
+        middles = [limits[d] + (np.arange(count) + 0.5) * ((limits[d + 3] - limits[d]) / count)
+                   for d, count in enumerate(counts)]  # fmt: skip
+        z, y, x = np.meshgrid(*middles[::-1], indexing="ij")
+        columns = [x.ravel(), y.ravel(), z.ravel()]
+        values = np.asarray(self._xrd._raw(columns, self._xrd.parameters), dtype=np.float64)
+        negative = int(np.count_nonzero(values < 0))
+        if negative:
+            message("Warning", "TF3::GetRandom3",
+                    "function:%s has %d negative values: abs assumed", self.GetName(), negative)
+        sums = np.concatenate([[0.0], np.cumsum(np.abs(values))])
+        table = sums / sums[-1] if sums[-1] else None
+        self.__dict__["_table"] = key, table
+        return table
+
+    def GetRandom3(self, x: Any = None, y: Any = None, z: Any = None,
+                   rng: Any = None) -> tuple[float, float, float] | None:  # fmt: skip
+        """``GetRandom3(x, y, z)``: a point distributed as the function, by ROOT's grid of
+        boxes: one number picks the box, and three more the place in it."""
+        from .randoms import current_generator
+
+        sums = self._boxes()
+        if sums is None:
+            message("Error", "TF3::GetRandom3", "Integral of function is zero")
+            return None
+        generator = unwrap(rng) if rng is not None else current_generator()
+        box = int(np.searchsorted(sums[:-1], generator.rndm(), side="right")) - 1
+        counts, limits = self._counts(), self.GetRange()
+        size = [(limits[d + 3] - limits[d]) / counts[d] for d in range(3)]
+        rest, i = divmod(box, counts[0])
+        k, j = divmod(rest, counts[1])
+        point = [float(limits[d] + size[d] * cell + size[d] * float(generator.rndm()))
+                 for d, cell in enumerate((i, j, k))]  # fmt: skip
+        for target, value in zip((x, y, z), point, strict=True):
+            store(target, value)
+        return point[0], point[1], point[2]
+
 
 for _cls in (TF1, TF2, TF3, TFormula):
     register(_cls.__name__, factory=partial(adopt, _cls))

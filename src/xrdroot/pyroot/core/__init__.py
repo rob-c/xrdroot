@@ -67,6 +67,7 @@ FAMILIES = (
     "directories",
     "troot",
     "randoms",
+    "randomgen",
     "mulmod",
     "vectors",
     "jsonbuffer",
@@ -146,6 +147,7 @@ for _constant in (
 __all__ = [*_gather(globals()), "TMath", "Math", "Maths", "Fit", "draw_hook",
            "set_draw_hook", "DRAWN"]  # fmt: skip
 
+from . import formulatmath as _formulatmath  # noqa: E402, F401 - TMath in formulas
 from . import mathsformula as _mathformula  # noqa: E402, F401 - ROOT::Math in formulas
 from . import treelinks  # noqa: E402
 

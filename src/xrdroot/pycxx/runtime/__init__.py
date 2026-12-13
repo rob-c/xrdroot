@@ -39,6 +39,7 @@ from . import (
     units,
 )
 from . import printf as _printf_module  # noqa: F401 - registers the leaf's alias
+from . import sincos as _sincos_module  # noqa: F401 - the same
 from .cstdio import (  # the star the runtime gathers, made visible to a type checker
     EOF as EOF,
 )
@@ -258,11 +259,23 @@ inherited = _engine.inherited
 integer_cast = _engine.integer_cast
 ios = _engine.ios
 iota_range = _engine.iota_range
+isalnum = _engine.isalnum
+isalpha = _engine.isalpha
+isblank = _engine.isblank
+iscntrl = _engine.iscntrl
+isdigit = _engine.isdigit
 isfinite = _engine.isfinite
+isgraph = _engine.isgraph
 isinf = _engine.isinf
+islower = _engine.islower
 isnan = _engine.isnan
+isprint = _engine.isprint
+ispunct = _engine.ispunct
+isspace = _engine.isspace
 istream = _engine.istream
 istringstream = _engine.istringstream
+isupper = _engine.isupper
+isxdigit = _engine.isxdigit
 iterate = _engine.iterate
 left = _engine.left
 lgamma = _engine.lgamma
@@ -571,12 +584,24 @@ __all__ = [
     "integer_cast",
     "ios",
     "iota_range",
+    "isalnum",
+    "isalpha",
+    "isblank",
+    "iscntrl",
+    "isdigit",
     "isfinite",
+    "isgraph",
     "isinf",
+    "islower",
     "isnan",
+    "isprint",
+    "ispunct",
+    "isspace",
     "istream",
     "istreams",
     "istringstream",
+    "isupper",
+    "isxdigit",
     "iterate",
     "left",
     "lgamma",
@@ -602,6 +627,7 @@ __all__ = [
     "ofstream",
     "ostream",
     "ostringstream",
+    "paired_sin",
     "pointee",
     "pointer_at",
     "pointer_diff",

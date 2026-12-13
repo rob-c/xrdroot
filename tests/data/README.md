@@ -234,6 +234,14 @@ differences but the shape of an empty struct.
 scikit-hep-testdata is BSD-3-Clause too; its licence is in
 `rntuple/LICENSE.scikit-hep-testdata`.
 
+## Arrays counted by a member, and histograms of polygons
+
+`counted-members-6.40.root` is a tree of objects whose classes hold arrays counted by
+another of their members, split as `TTree::Branch` splits them. ROOT 6.40.04 wrote it
+from `counted_members.C`, which says how; `tests/test_pyroot_trees_counted_members.py` holds the split
+writer's branches to it. `th2poly.root` has a `TH2Poly` and a `TProfile2Poly` ROOT
+6.40.04 wrote, which `tests/test_pyroot_th2poly_file.py` reads.
+
 ## ROOT tutorial macros
 
 `cint/` holds eight of ROOT's own tutorial macros, copied unchanged from ROOT

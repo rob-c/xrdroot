@@ -55,7 +55,7 @@ def test_a_function_prints_its_value_as_root_does(capsys: pytest.CaptureFixture[
     f.Print()
     f.Print("v")
     assert capsys.readouterr().out == (
-        'RooFormulaVar::f[ actualVars=(x) formula="x*x" ] = 1\n'
+        'RooFormulaVar::f[ actualVars=(x) formula="x[0]*x[0]" ] = 1\n'
         '--- RooAbsReal ---\n\n  Plot label is "f"\n'
     )
     assert f.printValue() == "1"

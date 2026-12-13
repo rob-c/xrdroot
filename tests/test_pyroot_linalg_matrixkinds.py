@@ -261,7 +261,11 @@ def test_the_eigen_solvers_give_lapacks_numbers():
     eigen = ROOT.TMatrixDEigen(matrix)
     assert sorted(eigen.GetEigenValuesRe()) == pytest.approx([2, 3])
     assert list(eigen.GetEigenValuesIm()) == pytest.approx([0, 0])
-    assert eigen.GetEigenVectors().shape == (2, 2)
+    assert list(eigen.GetEigenValuesRe()) == [3, 2]  # the largest first, as ROOT has them
+    assert eigen.GetEigenValuesIm().Norm2Sqr() == 0  # a TVectorD, as ROOT's is
+    vectors = eigen.GetEigenVectors()  # and a TMatrixD
+    assert list(map(abs, (vectors(0, 0), vectors(0, 1)))) == [0, 1]
+    assert list(map(abs, (vectors(1, 0), vectors(1, 1)))) == [1, 0]
     assert eigen.GetEigenValues().shape == (2,)
     symmetric = ROOT.TMatrixDSymEigen(matrix)
     assert sorted(symmetric.GetEigenValuesRe()) == pytest.approx([2, 3])
@@ -272,6 +276,15 @@ def test_the_eigen_solvers_give_lapacks_numbers():
     other._assign(eigen)
     assert sorted(other.GetEigenValuesRe()) == pytest.approx([2, 3])
     assert eigen._destruct() is None
+
+
+def test_the_symmetric_eigen_solver_gives_as_many_directions_as_rows():
+    matrix = ROOT.TMatrixD(2, 2)
+    matrix[0][0], matrix[1][1] = 2.0, 3.0
+    symmetric = ROOT.TMatrixDSymEigen(matrix)
+    assert sorted(symmetric.GetEigenValuesRe()) == pytest.approx([2, 3])
+    directions = symmetric.GetEigenVectors()
+    assert (directions.GetNrows(), directions.GetNcols()) == (2, 2)
 
 
 def test_a_decomposition_reports_its_condition_and_its_determinant():

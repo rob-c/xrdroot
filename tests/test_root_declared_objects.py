@@ -1346,7 +1346,11 @@ def test_an_event_of_objects_references_and_histograms_goes_whole_into_a_tree():
     with open_root("event.root") as f:
         entry = f.tree("T")["event"].array(0, 1)[0]
     expect(
-        ((entry["fName"], entry["fN"], list(entry["fValues"])), ("evt", 3, [0.0, 1.0, 2.0])),
+        # sixteen bits over [0, 10], as ROOT 6.40 reads this same macro's entry back
+        (
+            (entry["fName"], entry["fN"], list(entry["fValues"])),
+            ("evt", 3, [0.0, 1.00006103515625, 1.999969482421875]),
+        ),
         (bytes(entry["fType"][:4]), b"kind"),
         ((len(entry["fHits"]), entry["fHits"][2]["fE"]), (3, 2.5)),
         (list(entry["fMore"]), [2.5]),

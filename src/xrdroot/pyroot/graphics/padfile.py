@@ -34,7 +34,9 @@ from ..core.records import MEMBERS, recorded
 from .drawn import HEAP, Drawn
 from .pads import TPad
 from .parallel import TParallelCoord, TParallelCoordRange, TParallelCoordSelect
+from .parallelcandle import quartiles
 from .paves import TPave
+from .text import TGaxis
 
 __all__ = ["canvas_members", "drawn_entry", "pad_members"]
 
@@ -56,6 +58,8 @@ REAL_WIDTH = 20.0
 #: What a drawing class keeps that its members here leave to ROOT's constructor: a pave not
 #: yet painted, and a ``TLatex``'s limit on how far a font may grow and the size it began at.
 DRAWN_DEFAULTS = {"fInit": 0, "fLimitFactorSize": 3, "fOriginSize": 0.04}
+#: What a ``TGaxis`` with no label restyled and no time format set has besides.
+PLAIN_AXIS = {"fNModLabs": 0, "fModLabs": None, "fTimeFormat": "", "fName": "", "fTitle": ""}
 
 #: ``TParallelCoord``'s bits: axes upright, and entries painted, as ``Init`` sets them.
 VERTICAL, PAINT_ENTRIES = 1 << 14, 1 << 16
@@ -167,6 +171,8 @@ def _drawn(obj: Drawn) -> Record:
     members = {**DRAWN_DEFAULTS, **obj.members}
     if isinstance(obj, TPave):
         members.update(obj.written_members())
+    if isinstance(obj, TGaxis) and not members.get("_changed_labels"):
+        members = {**PLAIN_AXIS, **members}
     lines = members.get("fLines")
     if lines is not None:
         members["fLines"] = BookedList(_drawn(line) for line in lines)
@@ -208,7 +214,8 @@ def _parallel(obj: TParallelCoord, memo: dict[int, Record]) -> Record:
     entries = _entry_list(obj.entries(), tree, held)
     made.members.update(
         TNamed={"fName": obj.GetName(), "fTitle": obj.GetTitle(),
-                "fBits": HEAP | obj._bitword() | VERTICAL | PAINT_ENTRIES},
+                "fBits": HEAP | obj._bitword() | VERTICAL
+                | (0 if obj.candles() else PAINT_ENTRIES)},
         fNvar=obj.GetNvar(), fCurrentFirst=obj.GetCurrentFirst(), fCurrentN=obj.GetCurrentN(),
         fNentries=obj.GetNentries(), fDotsSpacing=obj.GetDotsSpacing(),
         fLineColor=_attribute(obj, "TAttLine", "fLineColor"),
@@ -241,8 +248,7 @@ def _variable(var: Any, owner: Record, memo: dict[int, Record]) -> Record:
     """A ``TParallelCoordVar``: its axis, its values' extremes, mean and quartiles, its
     ranges, and a pointer back to the parallel coordinates it is one axis of."""
     made = memo[id(var)] = Record("TParallelCoordVar", {}, var.GetTitle())
-    shown = var._shown_values()
-    quartiles = np.quantile(shown, [0.25, 0.5, 0.75]) if len(shown) else np.zeros(3)
+    low, middle, high = quartiles(var).tolist()
     made.members.update(
         TNamed={"fName": var.GetName(), "fTitle": var.GetTitle(),
                 "fBits": HEAP | var._bitword() | SHOW_BAR_HISTO},
@@ -251,7 +257,7 @@ def _variable(var: Any, owner: Record, memo: dict[int, Record]) -> Record:
         fNentries=var.GetNentries(), fX1=var._x1, fX2=var._x2, fY1=var._y1, fY2=var._y2,
         fMinInit=var.GetMinInit(), fMaxInit=var.GetMaxInit(), fMean=var.GetMean(),
         fMinCurrent=var.GetCurrentMin(), fMaxCurrent=var.GetCurrentMax(),
-        fQua1=float(quartiles[0]), fMed=float(quartiles[1]), fQua3=float(quartiles[2]),
+        fQua1=low, fMed=middle, fQua3=high,
         fHistoHeight=var.GetHistogramHeight(),
         fRanges=BookedList(_range(one, memo) for one in var.GetRanges()), fParallel=owner,
     )  # fmt: skip

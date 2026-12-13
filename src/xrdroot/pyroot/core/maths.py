@@ -25,6 +25,7 @@ from ..linalg.smatrix import *  # noqa: F403 - ROOT::Math's fixed-size vectors a
 from ..linalg.smatrix import __all__ as _linear
 from .coordinates import *  # noqa: F403 - the coordinate systems a vector is built on
 from .coordinates import __all__ as _coordinates
+from .distsampler import DistSampler, DistSamplerOptions  # noqa: F401 - by name
 from .fitdata import WrappedMultiTF1  # noqa: F401 - ROOT::Math's, by name
 from .funcbase import *  # noqa: F403 - ROOT's function interfaces, which macros derive from
 from .funcbase import IGenFunction
@@ -620,6 +621,8 @@ __all__ = sorted(
     + list(_integrators)
     + list(_linear)
     + [
+        "DistSampler",
+        "DistSamplerOptions",
         "Factory",
         "GoFTest",
         "GSLRandomEngine",

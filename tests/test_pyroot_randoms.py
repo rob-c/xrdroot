@@ -145,19 +145,17 @@ def test_a_translated_float_filled_by_reference_is_rounded_as_cpp_rounds_it():
     assert px.value != x and wide.value == x
 
 
-def test_mixmax_is_root_interface_over_a_stream_that_is_not_mixmaxs():
-    """ROOT's ``TRandomMixMax`` is ``TRandomGen<MixMaxEngine<240,0>>``, and its numbers come
-    from seeding that ROOT does with a table of skip coefficients this does not carry, so the
-    class says in its docstring that the stream is a Mersenne twister's instead. This pins the
-    substitution: the same seed gives ``TRandom3``'s stream, under ROOT's name and title."""
-    made, beneath = ROOT.TRandomMixMax(11), ROOT.TRandom3(11)
+def test_mixmax_draws_the_numbers_roots_does():
+    """ROOT's ``TRandomMixMax`` is ``TRandomGen<MixMaxEngine<240,0>>``; the numbers are the
+    ones ROOT 6.40.04 prints after ``SetSeed(4357)``."""
+    made = ROOT.TRandomMixMax(4357)
     expect(
-        (made.ClassName(), "TRandomMixMax"),
+        (made.ClassName(), "TRandomGen<ROOT::Math::MixMaxEngine<240,0> >"),
         (str(made.GetName()), "Random_MixMax240"),
         (str(made.GetTitle()), "Random number generator: MixMax240"),
-        (made.Rndm(), beneath.Rndm()),
-        (made.Gaus(-3, 1.5), beneath.Gaus(-3, 1.5)),
-        ("not MIXMAX's" in type(made).__doc__, True),
+        (made.Rndm(), 0.77143350994354931),
+        (made.Rndm(), 0.45051910099084108),
+        (made.GetSeed(), 65539),
     )
 
 

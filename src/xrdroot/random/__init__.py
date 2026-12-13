@@ -19,12 +19,14 @@ through exactly as ROOT's loops take them (see :mod:`.chain`).
 
 from __future__ import annotations
 
+from .engines import EngineRandom
 from .mersenne import TRandom3
 from .ranlux import TRandom1
 from .tausworthe import TRandom2
 from .trandom import TRandom, pin_clock_seed, pinned_seed
 
 __all__ = [
+    "EngineRandom",
     "TRandom",
     "TRandom1",
     "TRandom2",

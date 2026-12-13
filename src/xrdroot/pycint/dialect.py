@@ -147,6 +147,9 @@ TEST_HEADERS = ("gtest/gtest.h", "gmock/gmock.h", "ROOT/TestSupport.hxx", "ROOTU
 OUT_OF_SCOPE = (
     (re.compile(r"^(?:Q[A-Z]\w*|Qt\w+/.*)$"), "a Qt widget program, which builds against Qt"),
     (re.compile(r"^(?:sycl/.*|CL/sycl\.hpp)$"), "a SYCL program, which runs on a device queue"),
+    (re.compile(r"^TR(?:Interface|Object|FunctionExport|FunctionImport|DataFrame|Internal\w*)\.h$"),
+     "a program in R, which runs where an R interpreter is installed"),
+    (re.compile(r"^(?:TMPIFile|mpi)\.h$"), "an MPI program, whose ranks mpirun starts"),
 )
 
 #: ROOT methods that write through references, by name and number of arguments: which ones.
@@ -170,6 +173,7 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetResult", 3): (1, 2),
     ("GetRange", 2): (0, 1),
     ("GetRange", 4): (0, 1, 2, 3),
+    ("ComputeRange", 4): (0, 1, 2, 3),
     ("GetRange", 6): (0, 1, 2, 3, 4, 5),
     ("GetParLimits", 3): (1, 2),
     ("GetParameter", 3): (1, 2),
@@ -275,6 +279,11 @@ OUT_PARAMETERS: dict[tuple[str, int], tuple[int, ...]] = {
     ("GetCriticalNumber", 2): (0,),
     # ``LikelihoodInterval``'s ends: ``interval->FindLimits(s, lower, upper)``.
     ("FindLimits", 3): (1, 2),
+    # ``DistSampler::SampleBin(prob, value, error)``, its error by address, and the
+    # ``GetDomain(xmin, xmax)`` of UNU.RAN's distributions.
+    ("SampleBin", 2): (1,),
+    ("SampleBin", 3): (1,),
+    ("GetDomain", 2): (0, 1),
 }
 
 
@@ -335,6 +344,12 @@ DATA_MEMBERS = {
         ("edge_index", "int"),
     )
 }
+#: ROOT's methods that answer a ``const char *`` in every class that has one.
+TEXT_METHODS = frozenset(
+    """c_str Data GetName GetTitle GetOption GetDrawOption ClassName GetClassName GetField
+    GetFieldName GetFieldTypeName GetTypeName GetFullTypeName GetTrueTypeName GetBinLabel
+    GetTimeFormat""".split()
+)
 
 #: ROOT's getters, whose call leaves the object as it was: a loop bound using them is fixed.
 READ_ONLY = frozenset(
@@ -486,6 +501,7 @@ ROOT = Dialect(
     method_returns=RETURNED,
     data_members=DATA_MEMBERS,
     addresses=frozenset({"Calc", "Macro", "ProcessLine", "ProcessLineFast", "ProcessLineSync"}),
+    text_methods=TEXT_METHODS,
     field_makers=frozenset({"MakeField"}),
     read_only=READ_ONLY,
     layouts=LAYOUTS,

@@ -72,6 +72,7 @@ LATER = (
     "foam",
     "limits",
     "splots",
+    "unuran",
     "fitshdu",
     "graphics.images",
     "tmva",
@@ -94,6 +95,7 @@ LATER = (
     "cmdlineutils",
     "sql",
     "web",
+    "foreign",
 )
 
 #: The modules the namespace is made from, in order: a later one's name wins.

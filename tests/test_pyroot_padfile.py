@@ -16,7 +16,7 @@ import xrdroot.pyroot as ROOT
 from pyrootsupport import expect, fresh
 from xrdroot.errors import UnsupportedFeatureError
 from xrdroot.pyroot.graphics import hook
-from xrdroot.pyroot.graphics.padfile import _block, _entry_list
+from xrdroot.pyroot.graphics.padfile import _block, _entry_list, _parallel
 
 
 @pytest.fixture(autouse=True)
@@ -69,6 +69,39 @@ def test_a_canvas_is_written_with_its_pads_and_what_each_draws():
         )
         block = para["fInitEntries"]["fBlocks"][0]
         assert block["fIndices"][0] == 0b111111111000  # entries 3 to 11, a bit each
+
+
+def test_a_candle_chart_is_written_with_its_bits_quartiles_and_scale():
+    """The bits are the ones ROOT 6.40.04 gives its own: upright, one scale, candles."""
+    tuple_ = ROOT.TNtuple("nt", "points", "a:b:c:d")
+    for i in range(21):
+        tuple_.Fill(i, 21 - i, i % 2, 7)
+    out = ROOT.TFile("candle.root", "RECREATE")
+    canvas = ROOT.TCanvas("c", "candles")
+    tuple_.Draw("a:b:c:d", "", "candle")
+    canvas.Write()
+    out.Close()
+    made = _parallel(canvas.GetListOfPrimitives().FindObject("ParaCoord"), {}).members
+    assert made["TNamed"]["fBits"] & 0x3EC000 == 1589248
+    assert made["fVarList"].members[1].members["TNamed"]["fBits"] & 0x1C000 == 98304
+    with xrdroot.open_root("candle.root") as file:
+        _, (para, _), _, (axis, _) = file["c"].primitives
+        b = para["fVarList"][1]
+        expect(
+            ((axis.classname, axis["fWmin"], axis["fWmax"]), ("TGaxis", 0.0, 21.0)),
+            ([b["fQua1"], b["fMed"], b["fQua3"]], [6.0, 11.0, 16.0]),
+        )
+
+
+def test_an_axis_with_a_label_of_its_own_is_not_written():
+    out = ROOT.TFile("axis.root", "RECREATE")
+    canvas = ROOT.TCanvas("c", "c")
+    axis = ROOT.TGaxis(0.1, 0.1, 0.9, 0.1, 0.0, 1.0)
+    axis.ChangeLabel(1, -1, 0.0)
+    canvas.add(axis, "")
+    with pytest.raises(UnsupportedFeatureError, match="fNModLabs"):
+        canvas.Write()
+    out.Close()
 
 
 def test_a_pad_is_written_alone_and_read_back_as_a_pad():

@@ -13,6 +13,7 @@ import math
 from typing import Any
 
 from ...cppstd.contraction import fmuladd
+from ...cppstd.sincos import sincos
 from .cformat import c_format
 from .messages import message
 from .objects import TObject
@@ -127,7 +128,7 @@ class TVector2(TObject):
         return self.Unit()
 
     def Rotate(self, phi: float) -> TVector2:
-        c, s = math.cos(phi), math.sin(phi)
+        s, c = sincos(phi)
         return TVector2(_products((self._x, c), (-self._y, s)),
                         _products((self._x, s), (self._y, c)))  # fmt: skip
 
@@ -139,7 +140,7 @@ class TVector2(TObject):
         return self - self.Proj(v)
 
     def SetMagPhi(self, mag: float, phi: float) -> None:
-        self._x, self._y = abs(mag) * math.cos(phi), abs(mag) * math.sin(phi)
+        self._y, self._x = (abs(mag) * part for part in sincos(phi))
 
     def Print(self, option: str = "") -> None:
         print(c_format("%s %s (x,y)=(%f,%f) (rho,phi)=(%f,%f)", self.GetName(), self.GetTitle(),
@@ -323,40 +324,37 @@ class TVector3(TObject):
             self._x, self._y = self._x * r / p, self._y * r / p
 
     def SetTheta(self, th: float) -> None:
-        ma, ph = self.Mag(), self.Phi()
-        self.SetXYZ(ma * math.sin(th) * math.cos(ph), ma * math.sin(th) * math.sin(ph),
-                    ma * math.cos(th))  # fmt: skip
+        self.SetMagThetaPhi(self.Mag(), th, self.Phi())
 
     def SetPhi(self, ph: float) -> None:
         xy = self.Perp()
-        self._x, self._y = xy * math.cos(ph), xy * math.sin(ph)
+        self._y, self._x = (xy * part for part in sincos(ph))
 
     def SetMagThetaPhi(self, mag: float, theta: float, phi: float) -> None:
         amag = abs(mag)
-        self.SetXYZ(amag * math.sin(theta) * math.cos(phi),
-                    amag * math.sin(theta) * math.sin(phi), amag * math.cos(theta))  # fmt: skip
+        (s, c), (sine, cosine) = sincos(theta), sincos(phi)
+        self.SetXYZ(amag * s * cosine, amag * s * sine, amag * c)
 
     def SetPtEtaPhi(self, pt: float, eta: float, phi: float) -> None:
-        apt = abs(pt)
-        self.SetXYZ(apt * math.cos(phi), apt * math.sin(phi),
-                    apt / math.tan(2.0 * math.atan(math.exp(-eta))))  # fmt: skip
+        apt, (s, c) = abs(pt), sincos(phi)
+        self.SetXYZ(apt * c, apt * s, apt / math.tan(2.0 * math.atan(math.exp(-eta))))
 
     def SetPtThetaPhi(self, pt: float, theta: float, phi: float) -> None:
-        tan = math.tan(theta)
-        self.SetXYZ(pt * math.cos(phi), pt * math.sin(phi), pt / tan if tan else 0.0)
+        tan, (s, c) = math.tan(theta), sincos(phi)
+        self.SetXYZ(pt * c, pt * s, pt / tan if tan else 0.0)
 
     # -- rotations -------------------------------------------------------------------
 
     def RotateX(self, angle: float) -> None:
-        s, c = math.sin(angle), math.cos(angle)
+        s, c = sincos(angle)
         self._y, self._z = _turned(c, s, self._y, self._z)
 
     def RotateY(self, angle: float) -> None:
-        s, c = math.sin(angle), math.cos(angle)
+        s, c = sincos(angle)
         self._z, self._x = _turned(c, s, self._z, self._x)
 
     def RotateZ(self, angle: float) -> None:
-        s, c = math.sin(angle), math.cos(angle)
+        s, c = sincos(angle)
         self._x, self._y = _turned(c, s, self._x, self._y)
 
     def Rotate(self, angle: float, axis: TVector3) -> None:
@@ -481,7 +479,7 @@ class TRotation(TObject):
             self.Error("Rotate(angle,axis)", "zero axis")
             return self
         u = [axis.X() / length, axis.Y() / length, axis.Z() / length]
-        c, s = math.cos(angle), math.sin(angle)
+        s, c = sincos(angle)
         made = [[(1 - c) * u[i] * u[j] + (c if i == j else 0.0) for j in range(3)]
                 for i in range(3)]  # fmt: skip
         for i, j, k in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):

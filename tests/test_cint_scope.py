@@ -1,4 +1,4 @@
-"""What the preprocessor says of a macro's build: MathMore present, Qt and SYCL programs out."""
+"""What the preprocessor says of a macro's build: MathMore present, programs of other kinds out."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ def test_mathmore_is_there_as_it_is_in_a_released_root() -> None:
         ("<QtWidgets/QApplication>", "a Qt widget program"),
         ("<sycl/sycl.hpp>", "a SYCL program"),
         ("<CL/sycl.hpp>", "a SYCL program"),
+        ("<TRInterface.h>", "a program in R"),
+        ('"TMPIFile.h"', "an MPI program"),
     ],
 )
 def test_a_qt_or_sycl_program_is_refused_by_what_it_includes(header: str, what: str) -> None:

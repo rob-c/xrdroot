@@ -60,22 +60,22 @@ def _entries_before(varexp: str, registry: Any) -> float:
 
 def _picture(option: str, parts: int) -> str | None:
     """What a draw of more than three expressions makes: nothing with ``goff``, parallel
-    coordinates with ``para``, the OpenGL data set with ``gl5d`` of five; ``None`` for a
-    picture that is not drawn here."""
+    coordinates with ``para`` or ``candle``, the OpenGL data set with ``gl5d`` of five;
+    ``None`` for a picture that is not drawn here."""
     if "goff" in option:
         return "goff"
-    if "para" in option and "candle" not in option:
+    if "para" in option or "candle" in option:
         return "para"
     return "gl5d" if "gl5d" in option and parts == 5 else None
 
 
-def _refuse_picture(text: str, option: str) -> None:
+def _refuse_picture(text: str) -> None:
     from ...errors import UnsupportedFeatureError
 
-    drawn = "candles of each variable" if "candle" in option else "a picture of them"
     raise UnsupportedFeatureError(
-        f"{text!r} draws more than three variables at once, and {drawn} is not drawn here; "
-        f"draw with option para for parallel coordinates, or goff and use GetVal(i)"
+        f"{text!r} draws more than three variables at once, and a picture of them is not "
+        f"drawn here; draw with option para for parallel coordinates, candle for a box plot of "
+        f"each, or goff and use GetVal(i)"
     )
 
 
@@ -223,14 +223,16 @@ class _Player(_Friends):
         lowered = option.lower()
         picture = _picture(lowered, len(split_names(text.split(">>")[0])))
         if picture is None:
-            _refuse_picture(text, lowered)
+            _refuse_picture(text)
         values = self._evaluated(text, selection, count, first)
         self._drawn = values
         if picture == "para":
             from ..graphics.parallel import drawn_from
 
             entries = self._evaluated("Entry$", selection, count, first)[0]
-            drawn_from(self, split_names(text.split(">>")[0]), values, selection, entries)
+            shown = "candle" if "candle" in lowered else ""
+            parts = split_names(text.split(">>")[0])
+            drawn_from(self, parts, values, selection, entries, shown)
         elif picture == "gl5d":
             from ..graphics.gl5d import TGL5DDataSet
 

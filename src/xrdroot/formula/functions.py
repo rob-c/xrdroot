@@ -108,11 +108,11 @@ def _breit_wigner(x: Array, mean: Array = 0.0, gamma: Array = 1.0) -> Array:
 
 
 def _even(values: Array) -> Array:
-    return (values.astype(np.int64) % 2) == 0
+    return (np.asarray(values).astype(np.int64) % 2) == 0
 
 
 def _odd(values: Array) -> Array:
-    return (values.astype(np.int64) % 2) != 0
+    return (np.asarray(values).astype(np.int64) % 2) != 0
 
 
 _LOG10 = _c(np.log10, math.log10, 1e-12, 1e6)

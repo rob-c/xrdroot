@@ -128,9 +128,9 @@ def test_a_picture_of_more_than_three_variables_is_refused_by_what_it_would_be()
     tree = ROOT.TTree("para", "para")
     tree.Branch("x", x, "x/D")
     tree.Fill()
-    for option, said in (("candle", "candles"), ("", "a picture")):
-        with pytest.raises(UnsupportedFeatureError, match=said):
-            tree.Draw("x:x:x:x", "", option)
+    with pytest.raises(UnsupportedFeatureError, match="a picture"):
+        tree.Draw("x:x:x:x", "", "")
     ROOT.TCanvas("para", "para")
-    assert tree.Draw("x:x:x:x", "", "para") == 1  # parallel coordinates are drawn
+    assert tree.Draw("x:x:x:x", "", "candle") == 1  # a box plot of each is drawn
+    assert tree.Draw("x:x:x:x", "", "para") == 1  # and so are parallel coordinates
     assert ROOT.gPad.GetListOfPrimitives().FindObject("ParaCoord").GetNvar() == 4
