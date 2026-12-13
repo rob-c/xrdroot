@@ -370,7 +370,9 @@ class ChainedBranch:
 
     def _branch(self, index: int) -> Any:
         tree = self.chain.tree(index)
-        found = tree.branches.get(self.name) or tree._befriended(self.name)
+        found = tree.branches.get(self.name)
+        if found is None:  # and not merely empty, as a branch of no entries is
+            found = tree._befriended(self.name)
         if found is None:
             raise KeyError(
                 f"{self.name!r} is a branch of {self.chain.tree_name!r} in "
